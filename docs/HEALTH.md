@@ -89,7 +89,7 @@ a new value would make an older app reject the whole status). Anyone who can rea
 banner proves a refusal happened, not who sent it.
 
 Under the rows, two notes appear when they apply: a missing TTS command and a SQLite without FTS5.
-**Send test alert** sends one fixed test message down every configured path, whatever the quiet window says, and reports what actually happened (or `Nobody to alert: no subscribed device and ntfy off.`).
+**Send test alert** sends one fixed test message down every configured path, whatever the quiet window says, and reports what actually happened (or `Nobody to alert: no subscribed device and ntfy off.` when there is no browser push subscription, no iPhone with native push (APNs) and no ntfy topic).
 The screen asks the relay for `GET /api/status` every 30 seconds while it is visible.
 
 ## Settings that matter

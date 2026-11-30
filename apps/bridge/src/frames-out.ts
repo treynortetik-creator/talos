@@ -25,6 +25,8 @@ export const replyFrame = (
     silent?: boolean
     settings_changed?: boolean
     sent_always_allowed?: boolean
+    /** The fixed notice that a shell was opened from this device (term/wiring.ts): the relay pushes it to every other device, through quiet hours. */
+    shell_opened?: string
   } = {},
 ): Of<'reply'> => ({
   ...env(now),
@@ -33,6 +35,7 @@ export const replyFrame = (
   ...(extra.silent ? { silent: true } : {}),
   ...(extra.settings_changed ? { settings_changed: true as const } : {}),
   ...(extra.sent_always_allowed ? { sent_always_allowed: true as const } : {}),
+  ...(extra.shell_opened ? { shell_opened: { device_id: extra.shell_opened } } : {}),
 })
 
 export const ackFrame = (now: number, ref: string, stage: 'delivered' | 'consumed'): Of<'ack'> => ({

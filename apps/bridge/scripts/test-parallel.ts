@@ -192,6 +192,7 @@ function descendants(root: number): number[] {
 /** SIGKILL, not SIGTERM: a process stuck in a system call never gets to handle a signal. Only ids this run started. */
 function killTree(tree: readonly number[]): void {
   for (const pid of tree) {
+    if (!(Number.isSafeInteger(pid) && pid > 1)) continue // 0 would be this run's own group
     try {
       process.kill(pid, 'SIGKILL')
     } catch {}

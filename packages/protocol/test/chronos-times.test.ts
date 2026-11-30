@@ -21,6 +21,7 @@ import {
   ScheduleWhen,
   ScheduleWhenEditable,
   scheduleFromChronos,
+  TIMES_MAX_EDITABLE,
   TIMES_MIN_GAP_MIN,
   timesGapProblem,
 } from '../src/index.ts'
@@ -62,10 +63,7 @@ describe('HB1 fixtures: every file the real Chronos 0.4 CLI printed parses with 
       expect(verb, `no verb mapping for ${f}`).not.toBeNull()
       const raw = load(name)
       const r = CHRONOS_API[verb as ChronosVerb].safeParse(raw)
-      // Chronos accepts a 45-minute gap (its floor is 15). Talos's schema for what the owner may write refuses it, which
-      // is the point: the adapter turns that into a refusal, see apps/bridge/test/schedules/times.test.ts.
-      const talosRefuses = name === 'validate-times-45-minutes'
-      expect(r.success, r.success ? '' : JSON.stringify(r.error.issues.slice(0, 3), null, 1)).toBe(!talosRefuses)
+      expect(r.success, r.success ? '' : JSON.stringify(r.error.issues.slice(0, 3), null, 1)).toBe(true)
     })
   }
 })
@@ -312,7 +310,7 @@ describe('one bad row degrades that row only (class 2)', () => {
   })
 })
 
-describe('the 60-minute floor (protocol entry: the owner form and the agent both build a ScheduleChange)', () => {
+describe("the fire-time limits are Chronos's own (protocol entry: the owner form and the agent both build a ScheduleChange)", () => {
   const create = (times: string[], days: unknown = 'weekdays') => ({
     op: 'create',
     draft: {
@@ -331,30 +329,39 @@ describe('the 60-minute floor (protocol entry: the owner form and the agent both
       prompt: 'Check things.',
     },
   })
-  it('the floor is 60', () => {
-    expect(TIMES_MIN_GAP_MIN).toBe(60)
+  const at = (minutes: number) =>
+    `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
+  const chronos = readFileSync(join(here, '..', '..', '..', 'apps', 'chronos', 'lib', 'chronoslib.py'), 'utf8')
+  const chronosConst = (name: string) => Number(new RegExp(`^${name} = (\\d+)`, 'm').exec(chronos)?.[1])
+  it("the limits are read from Chronos's own source: gap and count are the same numbers", () => {
+    expect(TIMES_MIN_GAP_MIN).toBe(chronosConst('TIMES_MIN_GAP_MIN'))
+    expect(TIMES_MAX_EDITABLE).toBe(chronosConst('TIMES_MAX'))
+    expect([TIMES_MIN_GAP_MIN, TIMES_MAX_EDITABLE]).toEqual([15, 24])
   })
-  it('rejects a 45-minute gap and says which two times', () => {
-    const r = ScheduleChange.safeParse(create(['09:00', '09:45']))
+  it('a 14-minute gap is refused (and says which two times), a 15-minute gap is accepted', () => {
+    const r = ScheduleChange.safeParse(create(['09:00', '09:14']))
     expect(r.success).toBe(false)
-    expect(JSON.stringify(r.error?.issues)).toContain('60 minutes')
+    expect(JSON.stringify(r.error?.issues)).toContain('15 minutes')
     expect(JSON.stringify(r.error?.issues)).toContain('09:00')
+    expect(ScheduleChange.safeParse(create(['09:00', '09:15'])).success).toBe(true)
   })
-  it('accepts exactly 60, and the 15-minute floor of Chronos itself is not enough', () => {
-    expect(ScheduleChange.safeParse(create(['09:00', '10:00'])).success).toBe(true)
-    expect(ScheduleChange.safeParse(create(['09:00', '09:15'])).success).toBe(false)
+  it('counts the gap across midnight when the job can run two days in a row (23:50 and 00:04 are 14 apart)', () => {
+    expect(ScheduleChange.safeParse(create(['00:04', '23:50'])).success).toBe(false)
+    expect(ScheduleChange.safeParse(create(['00:05', '23:50'])).success).toBe(true)
+    expect(ScheduleChange.safeParse(create(['00:04', '23:50'], 'daily')).success).toBe(false)
+    expect(ScheduleChange.safeParse(create(['00:04', '23:50'], ['mon', 'tue'])).success).toBe(false)
+    expect(ScheduleChange.safeParse(create(['00:04', '23:50'], ['sun', 'mon'])).success).toBe(false)
   })
-  it('counts the gap across midnight (23:30 and 00:15 are 45 apart)', () => {
-    expect(ScheduleChange.safeParse(create(['00:15', '23:30'])).success).toBe(false)
-    expect(ScheduleChange.safeParse(create(['00:30', '23:30'])).success).toBe(true)
+  it('does not count it across midnight when the days are never next to each other (Chronos accepts that)', () => {
+    expect(ScheduleChange.safeParse(create(['00:04', '23:50'], ['mon', 'wed'])).success).toBe(true)
+    expect(ScheduleChange.safeParse(create(['00:04', '23:50'], ['mon'])).success).toBe(true)
   })
-  it('wants them in order, 1 to 12 of them', () => {
+  it('wants them in order, 1 to 24 of them: 24 are accepted, 25 are not', () => {
     expect(ScheduleChange.safeParse(create(['12:00', '09:00'])).success).toBe(false)
     expect(ScheduleChange.safeParse(create([])).success).toBe(false)
-    const thirteen = Array.from({ length: 13 }, (_, i) => `${String(i * 1 + 8).padStart(2, '0')}:00`).filter(
-      (t) => t < '24',
-    )
-    expect(ScheduleChange.safeParse(create(thirteen.slice(0, 13))).success).toBe(false)
+    const hourly = Array.from({ length: 25 }, (_, i) => at(i * 30)) // 00:00 .. 12:00, 30 minutes apart
+    expect(ScheduleChange.safeParse(create(hourly.slice(0, 24))).success).toBe(true)
+    expect(ScheduleChange.safeParse(create(hourly)).success).toBe(false)
   })
   it('an update `set.when` is held to it as well', () => {
     const upd = (times: string[]) => ({
@@ -363,17 +370,17 @@ describe('the 60-minute floor (protocol entry: the owner form and the agent both
       base_etag: `sha256:${'a'.repeat(64)}`,
       set: { when: { type: 'times', days: 'daily', times } },
     })
-    expect(ScheduleChange.safeParse(upd(['09:00', '09:45'])).success).toBe(false)
-    expect(ScheduleChange.safeParse(upd(['09:00', '10:00'])).success).toBe(true)
+    expect(ScheduleChange.safeParse(upd(['09:00', '09:14'])).success).toBe(false)
+    expect(ScheduleChange.safeParse(upd(['09:00', '09:15'])).success).toBe(true)
   })
-  it('a job already on the Mac with a 45-minute gap is still READ: the floor is for what the owner writes', () => {
-    expect(ScheduleWhen.safeParse({ type: 'times', days: 'weekdays', times: ['09:00', '09:45'] }).success).toBe(true)
+  it('a job already on the Mac with a 10-minute gap is still READ: the limits are for what the owner writes', () => {
+    expect(ScheduleWhen.safeParse({ type: 'times', days: 'weekdays', times: ['09:00', '09:10'] }).success).toBe(true)
     const p = parseChronosSnapshot(load('snapshot-times-slot-waiting'))
     expect(p.ok && p.jobs.find((j) => j.id === 'tight')).toBeTruthy()
   })
   it('timesGapProblem is the one rule', () => {
-    expect(timesGapProblem(['09:00', '10:00'])).toBeNull()
-    expect(timesGapProblem(['09:00', '09:45'])).toContain('45')
+    expect(timesGapProblem(['09:00', '09:15'])).toBeNull()
+    expect(timesGapProblem(['09:00', '09:14'])).toContain('14')
   })
 })
 

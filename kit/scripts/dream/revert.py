@@ -32,9 +32,20 @@ def main(argv=None):
         by_file.setdefault(e["file"], []).append(e)
     for f, es in by_file.items():
         path = os.path.join(C.ROOT, f)
+        if not os.path.isfile(path):
+            print("%s was deleted since; left deleted" % f)
+            missing += len(es)
+            continue
         cur = C.read(path)
-        pre_p = os.path.join(run, "preimage", f.replace("/", "__"))
-        pre = C.read(pre_p) if os.path.isfile(pre_p) else ""
+        # a backup is used only when it is the note as it was before the first dream edit (its recorded sha); the last name is the one
+        # older runs used, which two different notes could share
+        names = [e.get("preimage") for e in es if e.get("preimage")] + [f.replace("/", "__")]
+        pre = ""
+        for n in names:
+            cand = os.path.join(run, "preimage", n)
+            if os.path.isfile(cand) and sha(C.read(cand)) == es[0].get("before_sha"):
+                pre = C.read(cand)
+                break
         if pre and sha(cur) == es[-1]["after_sha"]:
             C.write(path, pre)
             restored += len(es)
@@ -44,6 +55,9 @@ def main(argv=None):
             idx = [i for i, l in enumerate(lines) if l == e["bullet"]]
             if not idx:
                 missing += 1
+                if sha(cur) != es[0].get("before_sha"):
+                    print("%s is not as the dream left it and not as it was before (edited since, or a write was cut short): "
+                          "left as it is. The backup copy, if any, is in %s" % (f, os.path.join(run, "preimage")))
                 continue
             del lines[idx[-1]]
             cur = "\n".join(lines)

@@ -113,12 +113,22 @@ describe('discovery', () => {
       userHome: dir,
       tz: 'UTC',
     }) as unknown as BridgeEnv
+  /**
+   * The Mac's name comes from a stub that answers at once: the real scutil is a call of its own with a deadline of its own, so on
+   * a loaded Mac it could be killed too and be counted as the stuck call (and a test must not read the host's name).
+   */
+  const scutilStub = () => {
+    const bin = join(dir, 'scutil')
+    writeFileSync(bin, '#!/bin/sh\necho "Test Mac"\n', { mode: 0o755 })
+    return bin
+  }
   const deps = (timeoutMs: number) =>
     ({
       meta: { threadOf: () => undefined, offerAgeS: () => null },
       now: () => Date.now(),
       clockIso: () => new Date().toISOString(),
       timeoutMs,
+      scutilBin: scutilStub(),
     }) as unknown as Parameters<typeof discover>[1]
 
   test(

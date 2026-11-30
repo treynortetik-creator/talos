@@ -224,8 +224,9 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   __resetAudioForTests()
-  vi.useRealTimers()
+  // spies first: a setTimeout spy made under fake timers wraps the FAKE one, and restoring it after useRealTimers put the fake back
   vi.restoreAllMocks()
+  vi.useRealTimers()
   setPlatform(webPlatform)
   localStorage.clear()
 })

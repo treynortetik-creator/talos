@@ -132,8 +132,8 @@ describe('talos-app init', () => {
 describe('talos-app post, digest, status, doctor', () => {
   const env = (hh: Harness) => ({ TALOS_APP_HOME: hh.home, TALOS_APP_RELAY_URL: hh.relay.httpUrl })
 
-  test('post sends a headless reply over signed HTTP and opens no socket', async () => {
-    h = await startHarness({ startBridge: false })
+  test('post sends a headless reply (the bridge signs it) and opens no relay socket', async () => {
+    h = await startHarness({ startBridge: false, cliStub: true })
     const { out, io } = cliIO()
     expect(await runCli(['post', 'general', 'nightly', 'report', 'ready'], io, env(h))).toBe(0)
     expect(out[0]).toMatch(/^sent \(id: m_/)
@@ -166,7 +166,7 @@ describe('talos-app post, digest, status, doctor', () => {
   })
 
   test('digest prints the relay digest inside the untrusted wrapper', async () => {
-    h = await startHarness({ startBridge: false })
+    h = await startHarness({ startBridge: false, cliStub: true })
     const { out, io } = cliIO()
     expect(await runCli(['digest', '--since', '2026-10-28T00:00:00.000Z'], io, env(h))).toBe(0)
     const text = out.join('\n')

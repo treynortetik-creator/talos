@@ -7,6 +7,7 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it, vi } from 'vitest'
+import { killGroup } from '../../packages/testkit/src/pid-guard.ts'
 import { t as scaled } from '../../packages/testkit/src/time-factor.ts'
 import { fakeTool } from '../fake-tool'
 
@@ -18,7 +19,7 @@ const pids: number[] = []
 afterAll(() => {
   for (const p of pids) {
     try {
-      process.kill(-p, 'SIGKILL')
+      killGroup(p, 'SIGKILL')
     } catch {}
   }
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })

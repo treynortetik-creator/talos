@@ -1,6 +1,6 @@
 // D61: `talos-app update` against a throwaway repository (a bare origin and two clones). pnpm is a recorder; git is real.
 import { describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runCli } from '../src/cli.ts'
@@ -37,6 +37,16 @@ function world() {
     sh(seed, 'push', '-q', origin, 'HEAD:main')
   }
   return { root, install, seed, origin, push, sha: (dir = install) => sh(dir, 'rev-parse', '--short=7', 'HEAD') }
+}
+
+/** Puts a pnpm-style node_modules in `repo` with one file that also has a name in a store outside it (git ignores it). */
+function linkNodeModules(repo: string) {
+  const real = join(repo, 'node_modules', '.pnpm', 'zod@1.0.0', 'node_modules', 'zod')
+  mkdirSync(real, { recursive: true })
+  writeFileSync(join(real, 'index.cjs'), 'module.exports = 1\n')
+  const store = mkdtempSync(join(tmpdir(), 'talos-store-'))
+  linkSync(join(real, 'index.cjs'), join(store, 'index.cjs'))
+  writeFileSync(join(repo, '.git', 'info', 'exclude'), 'node_modules\n')
 }
 
 /** `bun`: what the pulled code's Bun check answers (the stand-in for running apps/bridge/src/bun-floor.ts). */
@@ -78,7 +88,9 @@ describe('talos-app update', () => {
     expect(await h.run()).toBe(0)
     expect(w.sha()).not.toBe(old)
     expect(h.out[0]).toBe(`updated: ${old} -> ${w.sha()}`)
-    expect(h.calls.some((c) => c.join(' ') === 'pnpm install --frozen-lockfile')).toBe(true)
+    expect(
+      h.calls.some((c) => c.join(' ') === 'pnpm install --frozen-lockfile --config.package-import-method=copy'),
+    ).toBe(true)
     const text = h.out.join('\n')
     expect(text).toContain('Restart the agent')
     expect(text).toContain('never restarts the agent')
@@ -98,7 +110,20 @@ describe('talos-app update', () => {
     const h = harness(w.install)
     expect(await h.run()).toBe(0)
     expect(h.out[0]).toBe(`already up to date: ${w.sha()} (packages checked)`)
-    expect(h.calls.some((c) => c.join(' ') === 'pnpm install --frozen-lockfile')).toBe(true)
+    expect(
+      h.calls.some((c) => c.join(' ') === 'pnpm install --frozen-lockfile --config.package-import-method=copy'),
+    ).toBe(true)
+  })
+
+  test('a clone whose node_modules still has linked files is installed with --force, once, so the copy setting takes effect', async () => {
+    const w = world()
+    linkNodeModules(w.install)
+    w.push('two')
+    const h = harness(w.install)
+    expect(await h.run()).toBe(0)
+    expect(
+      h.calls.some((c) => c.join(' ') === 'pnpm install --force --frozen-lockfile --config.package-import-method=copy'),
+    ).toBe(true)
   })
 
   test('rerunning after an install that failed does not skip the install', async () => {
@@ -108,7 +133,9 @@ describe('talos-app update', () => {
     expect(await failing.run()).toBe(1)
     const again = harness(w.install, 0) // the pull already happened: the commit does not move on this run
     expect(await again.run()).toBe(0)
-    expect(again.calls.some((c) => c.join(' ') === 'pnpm install --frozen-lockfile')).toBe(true)
+    expect(
+      again.calls.some((c) => c.join(' ') === 'pnpm install --frozen-lockfile --config.package-import-method=copy'),
+    ).toBe(true)
   })
 
   test('step 3 names both scripts, because build-app.sh alone leaves the old app installed', async () => {
@@ -171,7 +198,7 @@ describe('talos-app update', () => {
     expect(await h.run()).toBe(1)
     const e = h.err.join('\n')
     expect(e).toContain(`now at ${w.sha()}`)
-    expect(e).toContain('pnpm install --frozen-lockfile failed')
+    expect(e).toContain('pnpm install --frozen-lockfile --config.package-import-method=copy failed')
     expect(h.out.join('\n')).not.toContain('updated:')
   })
 

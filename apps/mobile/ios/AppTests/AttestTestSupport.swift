@@ -21,6 +21,8 @@ final class StubAttester: AttestRunning {
     func run(origin: URL, relayID: String, pinnedFP: String, cookie: String?, context: BridgeAttest.Context) async -> AttestOutcome {
         calls.append(Call(origin: origin, relayID: relayID, pinnedFP: pinnedFP, cookie: cookie, context: context))
         if holds { await withCheckedContinuation { waiting = $0 } }
+        // A cancelled task makes URLSession throw .cancelled, which the transport reports as no answer.
+        if Task.isCancelled { return .unreachable(.network) }
         return outcomes.isEmpty ? fallback : outcomes.removeFirst()
     }
 

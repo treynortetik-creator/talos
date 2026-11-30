@@ -258,7 +258,7 @@ describe('restore: a git folder', () => {
       if (!done.ok) throw new Error(done.why)
       expect(done.rewritten).toContain('a.txt')
       expect(done.deleted).toEqual([])
-      expect(done.failed).toEqual(['out/deep/new.txt'])
+      expect(done.notDeleted).toEqual(['out/deep/new.txt'])
       expect(read(join(r, 'a.txt'))).toBe('a\n')
     } finally {
       chmodSync(join(r, 'out', 'deep'), 0o755)
@@ -674,7 +674,7 @@ describe('restore: a git folder', () => {
     expect(plan.noDeletes).toEqual({ why: 'ignored_gone', example: 'build/sub/secret' })
   })
 
-  test('one more ignored file than the record keeps: the point is marked incomplete and offers no deletions', async () => {
+  test('one more ignored file than the record keeps: the point is marked incomplete, and the plan warns but still offers the new file', async () => {
     const r = repo()
     writeFileSync(join(r, '.gitignore'), '.env\ncache/\n')
     mkdirSync(join(r, 'cache'))
@@ -684,7 +684,8 @@ describe('restore: a git folder', () => {
     const undoDir = fresh('store')
     const s = await snapshotFolder({ folder: r, thread: 'main', turn: 'm_9', undoDir, env })
     if (s.state !== 'ready' || s.kind !== 'git') throw new Error('no git point')
-    expect(s.ignoredIncomplete).toBe(true)
+    expect(s.ignoredIncomplete).toBeUndefined()
+    expect(s.ignoredSkipped).toEqual(['cache/'])
     points.record({ message_id: 'm_9', thread_id: 'main', turn: 'm_9', snapshot: s, at: Date.now() })
     const row = points.get('m_9')
     if (row?.state !== 'ready') throw new Error('no point')
@@ -692,8 +693,9 @@ describe('restore: a git folder', () => {
     writeFileSync(join(r, 'made.txt'), 'new\n')
     const plan = await planRestore(row, { ...trusted(), undoDir, env })
     if (!plan.ok) throw new Error(plan.why)
-    expect(plan.extra).toEqual([])
-    expect(plan.noDeletes).toEqual({ why: 'incomplete' })
+    expect(plan.extra).toEqual(['made.txt'])
+    expect(plan.noDeletes).toBeUndefined() // past a cap is a warning: the new file is still offered
+    expect(plan.warning).toEqual({ why: 'incomplete' })
   }, 120_000)
 
   test('cp .env .env.bak, then .env edited: the copy is the only old content, so nothing is deleted', async () => {
@@ -815,18 +817,22 @@ describe('restore: a git folder', () => {
     // ~160 bytes a name: the listing (~240 KB) is under the cap, the record with its stats (~290 KB) past it, and
     // 1500 files is far under the count cap
     const { s, stored, plan } = await ignoredFiles(1500, (i) => `${'n'.repeat(150)}${i}`)
-    expect(s.ignoredIncomplete).toBe(true)
-    expect(stored).toBeLessThan(100)
-    expect(plan.noDeletes).toEqual({ why: 'incomplete' })
+    expect(s.ignoredIncomplete).toBeUndefined()
+    expect(s.ignoredSkipped).toEqual(['cache/'])
+    expect(stored).toBeLessThan(200)
+    expect(plan.noDeletes).toBeUndefined() // past a cap is a warning: the new file is still offered
+    expect(plan.warning).toEqual({ why: 'incomplete' })
   }, 120_000)
 
   test('the size cap counts bytes as stored: names of 3-byte characters past it are incomplete too', async () => {
     // ~120 UTF-16 units but ~275 bytes an entry: 1200 of them (~145K units, ~330 KB) is under the cap in units,
     // past it in bytes
     const { s, stored, plan } = await ignoredFiles(1200, (i) => `${'文'.repeat(80)}${i}`)
-    expect(s.ignoredIncomplete).toBe(true)
-    expect(stored).toBeLessThan(100)
-    expect(plan.noDeletes).toEqual({ why: 'incomplete' })
+    expect(s.ignoredIncomplete).toBeUndefined()
+    expect(s.ignoredSkipped).toEqual(['cache/'])
+    expect(stored).toBeLessThan(200)
+    expect(plan.noDeletes).toBeUndefined() // past a cap is a warning: the new file is still offered
+    expect(plan.warning).toEqual({ why: 'incomplete' })
   }, 120_000)
 
   test('a record just under its size cap is kept whole, and a new file is still offered', async () => {

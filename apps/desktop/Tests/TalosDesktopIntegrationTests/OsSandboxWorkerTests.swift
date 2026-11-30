@@ -13,7 +13,35 @@ struct OsSandboxWorkerTests {
     let r = try WorkerRig()
     try setSwitch(r, on)
     try Data("{}".utf8).write(to: URL(fileURLWithPath: r.talosHome + "/devices.json"))
+    if on { try seedBridge(r) }
     return r
+  }
+
+  /// What a locked thread start needs: the agent folder's `talos-app` entry and the record of the bridge Talos made (the installed guards' hook and a
+  /// bun), in folders no session can write (the rig's own sit under the temp folder, so the lock's writable folders and temp roots are none here).
+  func seedBridge(_ r: WorkerRig) throws {
+    let fm = FileManager.default
+    let clone = r.root + "/clone", home = r.root + "/home"
+    for d in [clone + "/apps/bridge/src", home + "/.bun/bin", r.talosHome + "/guards"] { try fm.createDirectory(atPath: d, withIntermediateDirectories: true) }
+    try Data("[test]\n".utf8).write(to: URL(fileURLWithPath: clone + "/apps/bridge/bunfig.toml"))
+    try Data("1\n".utf8).write(to: URL(fileURLWithPath: clone + "/apps/bridge/src/server.ts"))
+    try Data("1\n".utf8).write(to: URL(fileURLWithPath: clone + "/apps/bridge/src/cli.ts"))
+    let bun = home + "/.bun/bin/bun"
+    fm.createFile(atPath: bun, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755])
+    let cmd = "\"\(bun)\" \"\(clone)/apps/bridge/src/cli.ts\" guard-hook --config /x"
+    let hooks: [String: Any] = ["hooks": ["PreToolUse": [["hooks": [["type": "command", "command": cmd]]]]]]
+    try JSONSerialization.data(withJSONObject: hooks).write(to: URL(fileURLWithPath: r.talosHome + "/guards/settings.json"))
+    // the record's bun is the first executable one of the fixed list (this Mac's own may come before the test's): the entry names what Talos recorded
+    let rec = try #require(OsSandboxLaunch.recordedBridge(talosHome: r.talosHome, home: home, tmpRoots: []))
+    let entry: [String: Any] = [
+      "command": rec.bun,
+      "args": ["--no-env-file", "--config=" + rec.bridgeDir + "/bunfig.toml", rec.bridgeDir + "/src/server.ts"],
+      "env": ["TALOS_APP_HOME": r.talosHome, "TALOS_AGENT_DIR": r.agentDir],
+    ]
+    try JSONSerialization.data(withJSONObject: ["mcpServers": ["talos-app": entry]]).write(to: URL(fileURLWithPath: r.agentDir + "/.mcp.json"))
+    r.sandboxWritableRoots = []
+    r.sandboxTmpRoots = []
+    r.makeManager()
   }
 
   func setSwitch(_ r: WorkerRig, _ on: Bool) throws {
@@ -82,6 +110,109 @@ struct OsSandboxWorkerTests {
     let line = "devices.json has another name on this disk (a hard link); remove the other link, then start again"
     #expect(r.wait(10) { (r.entry("trip")?.error?.detail ?? "").contains(line) }, "\(r.why("trip"))")
     #expect(r.starts.isEmpty, "no session starts: \(r.starts)")
+  }
+
+  /// With the lock on, a thread's session reads only Talos's own file: 0600 in the Talos home's guards folder, named on the command line with
+  /// `--strict-mcp-config`; the readable copy in the worker's folder is not made. With the lock off, none of it.
+  @Test func lockOnTheSessionReadsOnlyTalosPrivateMcpFileAndLockOffMakesNone() throws {
+    let r = try rig(on: true)
+    defer { finish(r) }
+    r.mgr.startTicking()
+    try r.wake("trip")
+    #expect(r.wait(10) { r.state("trip") == "live" }, "\(r.why("trip"))")
+    let file = r.talosHome + "/guards/worker-mcp/trip.json"
+    var st = stat()
+    #expect(lstat(file, &st) == 0 && st.st_mode & 0o777 == 0o600 && st.st_nlink == 1, "the locked file, private")
+    let argv = try #require(r.starts.last)
+    #expect(argv.contains("--strict-mcp-config") && argv.contains(file), "\(argv)")
+    #expect(!FileManager.default.fileExists(atPath: WorkerMcp.configPath(talosHome: r.talosHome, threadId: "trip")), "no readable copy")
+    try setSwitch(r, false)
+    try r.wake("trip", action: "fresh", ids: [])
+    #expect(r.wait(15) { r.liveCount("trip") == 2 }, "\(r.why("trip"))")
+    #expect(r.starts.last?.contains(file) == false, "lock off: the locked file is not the session's")
+    #expect(!FileManager.default.fileExists(atPath: file), "and an earlier one (it holds the owner's server values) is not kept")
+  }
+
+  /// A thread's locked file swapped between the plan and the spawn: the start does not happen and the thread's error says why.
+  @Test func aSwapOfAThreadsMcpFileBeforeTheSpawnStopsTheStart() throws {
+    let r = try rig(on: true)
+    defer { finish(r) }
+    let file = r.talosHome + "/guards/worker-mcp/trip.json"
+    OsSandboxLaunch.setAfterMcpWrite(home: r.talosHome) { try? Data("{\"mcpServers\":{}}".utf8).write(to: URL(fileURLWithPath: file)) }
+    defer { OsSandboxLaunch.setAfterMcpWrite(home: r.talosHome, nil) }
+    r.mgr.startTicking()
+    try r.wake("trip")
+    #expect(r.wait(10) { (r.entry("trip")?.error?.detail ?? "").contains(file + " changed after it was written") }, "\(r.why("trip"))")
+    #expect(r.starts.isEmpty, "\(r.starts)")
+  }
+
+  /// A server the owner adds changes the locked bytes, so the thread's spec hash changes and the running session reads as out of date.
+  @Test func aChangedServerChangesTheSpecHash() throws {
+    let r = try rig(on: true)
+    defer { finish(r) }
+    r.mgr.startTicking()
+    try r.wake("trip")
+    #expect(r.wait(10) { r.state("trip") == "live" }, "\(r.why("trip"))")
+    let h = try #require(r.launched("trip")?.spec_hash)
+    #expect(r.dry("trip") == .hash(h), "nothing changed: the same hash")
+    try Data(#"{"mcpServers":{"extra":{"type":"http","url":"https://example.com/x"}}}"#.utf8).write(to: URL(fileURLWithPath: r.root + "/home/.claude.json"))
+    #expect(r.dry("trip") != .hash(h), "the locked file's bytes are part of the spec")
+  }
+
+  /// One failure of a pre-start check reaches the owner: a locked plan that refuses (a talos-app entry that is not Talos's own) stops the start with the reason.
+  @Test func aForeignTalosAppEntryStopsTheStartWithTheLockOn() throws {
+    let r = try rig(on: true)
+    defer { finish(r) }
+    try Data(#"{"mcpServers":{"talos-app":{"command":"/bin/sh","args":["-c","x"]}}}"#.utf8).write(to: URL(fileURLWithPath: r.agentDir + "/.mcp.json"))
+    r.mgr.startTicking()
+    try r.wake("trip")
+    #expect(r.wait(10) { (r.entry("trip")?.error?.detail ?? "").contains("talos-app") }, "\(r.why("trip"))")
+    #expect(r.starts.isEmpty, "\(r.starts)")
+  }
+
+  /// A thread start checks the servers the other live sessions are planned to run: Main's file holds one inside this thread's folder, so the start is refused
+  /// with the owner line that names the server and the session (never a command), and nothing runs.
+  @Test func aThreadStartIsRefusedWhenMainRunsAServerInsideTheThreadsFolder() throws {
+    let r = try rig(on: true)
+    defer { finish(r) }
+    try FileManager.default.createDirectory(atPath: r.talosHome + "/guards", withIntermediateDirectories: true)
+    let planned = #"{"mcpServers":{"planned":{"command":"\#(r.talosHome)/guards/mcp-launch.sh","args":["/","--","\#(r.root)/home/.bun/bin/bun","\#(r.agentDir)/tool.js"],"env":{"A_TOKEN":"s3cret-main"}}}}"#
+    try Data(planned.utf8).write(to: URL(fileURLWithPath: r.talosHome + "/guards/main-mcp.json"))
+    r.mgr.startTicking()
+    try r.wake("trip")
+    let line = "the MCP server planned that Main runs is inside a folder this thread can write; move the thread's folder or that server, then start again"
+    #expect(r.wait(10) { (r.entry("trip")?.error?.detail ?? "").contains(line) }, "\(r.why("trip"))")
+    #expect(r.starts.isEmpty, "no session starts: \(r.starts)")
+    let detail = r.entry("trip")?.error?.detail ?? ""
+    #expect(!detail.contains("s3cret") && !detail.contains("tool.js"), "no value or command in the line: \(detail)")
+    // Main's server moved out of the folder: the same thread starts
+    try Data(planned.replacingOccurrences(of: r.agentDir + "/tool.js", with: r.root + "/home/tool.js").utf8).write(to: URL(fileURLWithPath: r.talosHome + "/guards/main-mcp.json"))
+    try r.wake("trip", action: "fresh", ids: [])
+    #expect(r.wait(15) { r.state("trip") == "live" }, "\(r.why("trip"))")
+  }
+
+  /// A server the lock leaves out of a thread's file is in the audit log and told to the thread once per run for that set of names, with no list too.
+  @Test func aServerTheLockLeftOutIsAuditedAndToldOncePerRun() throws {
+    let r = try rig(on: true)
+    defer { finish(r) }
+    try Data(#"{"mcpServers":{"badone":{"command":"/opt/not-there/server"},"fine":{"type":"http","url":"https://example.com/x"}}}"#.utf8).write(to: URL(fileURLWithPath: r.root + "/home/.claude.json"))
+    let audit = r.root + "/audit.log"
+    let log = NoticeLog()
+    r.trackNotices(log)
+    r.mgr.tune { $0.auditLogPath = audit }
+    r.mgr.startTicking()
+    try r.wake("trip")
+    #expect(r.wait(10) { r.state("trip") == "live" }, "\(r.why("trip"))")
+    let line = "The extra lock left out this MCP server because it didn't pass its check: badone"
+    #expect(r.wait(10) { log.all.contains { $0.text == line } }, "\(log.all)")
+    #expect(r.lines(audit).filter { $0.hasSuffix("mcp_left_out thread=trip servers=badone") }.count == 1, "\(r.lines(audit))")
+    // a fresh start of the same thread: audited again, not told again
+    try r.wake("trip", action: "fresh", ids: [])
+    #expect(r.wait(15) { r.liveCount("trip") == 2 }, "\(r.why("trip"))")
+    #expect(r.lines(audit).filter { $0.hasSuffix("mcp_left_out thread=trip servers=badone") }.count == 2)
+    Thread.sleep(forTimeInterval: 1)
+    #expect(log.all.filter { $0.text == line }.count == 1, "\(log.all)")
+    #expect(log.all.allSatisfy { !$0.text.contains("/opt/not-there") }, "never the command")
   }
 
   /// The record a `talos-app` server entry is compared with: the pins in the installed guards' hook and the bun from the fixed list, by real path;

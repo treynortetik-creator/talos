@@ -7,10 +7,11 @@ import { BugReporter } from './features/bugreport/BugReporter.tsx'
 import { openBugReport } from './features/bugreport/store.ts'
 import { useAnnounceNeedsYou } from './features/cards/useAnnounceNeedsYou.ts'
 import { useAwaitingOwner } from './features/cards/useAwaitingOwner.ts'
+import { LookTransition } from './features/look/LookTransition.tsx'
 import { noteViewedThread } from './features/native/capture.ts'
 import { type ActionCtx, DIALOG_GUARDED, dialogOpen, runAction } from './features/palette/actions.ts'
+import { paletteAllowed, togglePaletteHere } from './features/palette/allowed.ts'
 import { Palette } from './features/palette/Palette.tsx'
-import { attachPullToSearch } from './features/palette/pull.ts'
 import { usePalette } from './features/palette/store.ts'
 import { PaneColumn } from './features/panes/Panes.tsx'
 import { PHONE_QUERY, PhoneChrome } from './features/phone/PhoneChrome.tsx'
@@ -103,7 +104,8 @@ export function Shell() {
       threads,
       currentThreadId: viewing,
       topCardId: awaiting[0]?.id ?? null,
-      togglePalette: (mode) => usePalette.getState().toggle(mode),
+      // only with a fine pointer (allowed.ts); refused, the chord goes back to the browser
+      togglePalette: (mode) => togglePaletteHere(mode),
       openBugReport: () => void openBugReport(),
       // The docked panel on a desktop, the drawer on a phone; with no Session on screen the chord is left to the browser.
       toggleSession: () => {
@@ -140,13 +142,12 @@ export function Shell() {
     }),
     [ctx, approving],
   )
-  // The phone's pull-down: only on the two list screens, and only a deliberate pull from the very top (see pull.ts).
-  const listScreen = loc.pathname === '/' || loc.pathname === '/threads'
+  // Losing the fine pointer (a mouse unplugged) takes an open palette away; a narrow window alone does not.
+  const finePointer = useMediaQuery('(any-pointer: fine)')
+  // biome-ignore lint/correctness/useExhaustiveDependencies: finePointer is the trigger; paletteAllowed reads the live query
   useEffect(() => {
-    const main = document.getElementById('main')
-    if (!phone || !listScreen || !main) return
-    return attachPullToSearch(main, () => usePalette.getState().open('palette'))
-  }, [phone, listScreen])
+    if (!paletteAllowed()) usePalette.getState().close()
+  }, [finePointer])
   useGlobalKeys(handlers, { macApp })
   useKeyboardLayout()
   const close = useCallback(() => setDetail(null), [])
@@ -212,6 +213,7 @@ export function Shell() {
             </SheetContent>
           </Sheet>
         </div>
+        <LookTransition />
         <ThreadBanner />
         <FirstRunGate />
         <UpdateReady />

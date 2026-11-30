@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
+import { killGroup, killPid } from '../packages/testkit/src/pid-guard.ts'
 import { timeFactor } from '../packages/testkit/src/time-factor.ts'
 import { waitForever, waitForFile } from './wait-loop.ts'
 
@@ -195,7 +196,7 @@ describe('heavy-lock.sh run: one holder at a time, first come first served', () 
     await m.until(
       () => m.tickets().length === 1 && !m.tickets()[0].endsWith('.part') && b.err().includes('held by pid'),
     )
-    process.kill(b.c.pid as number, 'SIGTERM')
+    killPid(b.c.pid, 'SIGTERM')
     // bounded, so a waiter that does not go says where it is instead of using up the test's whole budget
     const ps = () =>
       spawnSync('ps', ['-o', 'pid,ppid,stat,command', '-g', String(b.c.pid)], { encoding: 'utf8' }).stdout
@@ -538,7 +539,7 @@ describe('heavy-lock.sh: a holder that dies frees the lock', () => {
     // the holder writes its command's group into its run record just after starting it: under load, after a.ran. A holder
     // killed before that has left nothing to stop, which is not the case this test is about
     await m.until(() => m.recorded(cmdPid))
-    process.kill(a.c.pid as number, 'SIGKILL') // the wrapper only: its command keeps running, as it would
+    killPid(a.c.pid, 'SIGKILL') // the wrapper only: its command keeps running, as it would
     await a.done
     // the next one's own command looks: the dead holder's command is gone before it runs, not some time after
     const look = `if kill -0 ${cmdPid} 2>/dev/null; then echo "still running: $(ps -o stat= -p ${cmdPid})"; else echo stopped; fi`
@@ -575,7 +576,7 @@ describe('heavy-lock.sh: a holder that dies frees the lock', () => {
       expect(r.status, r.stderr).toBe(0)
       expect(alive(member)).toBe(true) // a group we can't prove is ours is left alone: a leak, never a kill
       expect(r.stderr).toContain(`left group ${pgid} running`) // and said, so a stray can be found
-      process.kill(member, 'SIGKILL')
+      killPid(member, 'SIGKILL')
     })
 
   it('a run ending itself (own) still stops what its jobs left in a group whose leader has exited; a reap of another run leaves it', async () => {
@@ -602,7 +603,7 @@ describe('heavy-lock.sh: a holder that dies frees the lock', () => {
       expect(alive(member), `own=${own}`).toBe(!own)
       if (!own) {
         expect(r.stderr).toContain(`left group ${g.pid} running`)
-        process.kill(member, 'SIGKILL')
+        killPid(member, 'SIGKILL')
       }
     }
   })
@@ -684,9 +685,11 @@ describe('the gate and the Swift suites take the heavy lock', () => {
   // rename or a move can't switch the lock off for everyone without a red here
   it("this checkout's gate.sh and desktop ci.sh find heavy-lock.sh where they call it", () => {
     const gate = readFileSync(join(here, 'gate.sh'), 'utf8')
-    expect(gate).toContain('bash scripts/heavy-lock.sh run ')
-    expect(gate).toContain('[ ! -f scripts/heavy-lock.sh ]')
-    expect(existsSync(join(here, '..', 'scripts/heavy-lock.sh'))).toBe(true)
+    // the gate reads its machinery from the folder the script lives in ($GS: a gate run from a pinned checkout is the pin's own)
+    expect(gate).toContain('bash "$GS/heavy-lock.sh" run ')
+    expect(gate).toContain('[ ! -f "$GS/heavy-lock.sh" ]')
+    expect(gate).toMatch(/^GS=/m)
+    expect(existsSync(join(here, 'heavy-lock.sh'))).toBe(true)
     const ci = readFileSync(join(here, '../apps/desktop/scripts/ci.sh'), 'utf8')
     expect(ci).toContain('HEAVY_LOCK="$(dirname "$0")/../../../scripts/heavy-lock.sh"')
     expect(existsSync(join(here, '../apps/desktop/scripts', '../../../scripts/heavy-lock.sh'))).toBe(true)
@@ -1381,7 +1384,7 @@ describe('heavy lock slots: N holders at once, one queue, each slot its own', ()
     const cmdPid = Number(readFileSync(join(m.cache, 'b.ran'), 'utf8'))
     await m.until(() => m.recorded(cmdPid))
     expect(readFileSync(join(lockOf(m, 3), 'what'), 'utf8')).toContain('b: ') // b is the one in slot 3
-    process.kill(b.c.pid as number, 'SIGKILL')
+    killPid(b.c.pid, 'SIGKILL')
     await b.done
     const look = `if kill -0 ${cmdPid} 2>/dev/null; then echo running; else echo stopped; fi`
     const r = m.run(['run', 'next', '--', 'sh', '-c', look], { HEAVY_LOCK_TIMEOUT: secs(20) })
@@ -1453,7 +1456,7 @@ describe('heavy lock slots: N holders at once, one queue, each slot its own', ()
     const cmdPid = Number(readFileSync(join(m.cache, 'a.ran'), 'utf8'))
     await m.until(() => m.recorded(cmdPid))
     writeFileSync(join(dir, 'file'), 'x')
-    process.kill(a.c.pid as number, 'SIGKILL')
+    killPid(a.c.pid, 'SIGKILL')
     await a.done
     const r = m.run(['run', 'next', '--', 'sh', '-c', `test ! -e "${dir}/file" && echo clean`], {
       HEAVY_LOCK_TIMEOUT: secs(20),
@@ -1928,7 +1931,7 @@ describe('heavy lock slots: N holders at once, one queue, each slot its own', ()
     const killGroups = () => {
       for (const g of groups) {
         try {
-          process.kill(-g, 'SIGKILL')
+          killGroup(g, 'SIGKILL')
         } catch {}
       }
       groups.clear()
@@ -1951,7 +1954,7 @@ describe('heavy lock slots: N holders at once, one queue, each slot its own', ()
       while (leftovers().length > 0 && Date.now() < end) await sleep(50)
       const left = leftovers()
       for (const l of left) {
-        for (const kill of [() => process.kill(-l.pgid, 'SIGKILL'), () => process.kill(l.pid, 'SIGKILL')]) {
+        for (const kill of [() => killGroup(l.pgid, 'SIGKILL'), () => killPid(l.pid, 'SIGKILL')]) {
           try {
             kill()
           } catch {}
@@ -2174,7 +2177,7 @@ describe('heavy lock slots: N holders at once, one queue, each slot its own', ()
       const done = new Promise<number | null>((r) => c.on('exit', (code) => r(code)))
       await m.until(() => m.ran('a'))
       await m.until(() => m.recorded(Number(readFileSync(join(m.cache, 'a.ran'), 'utf8'))))
-      process.kill(c.pid as number, 'SIGTERM')
+      killPid(c.pid, 'SIGTERM')
       expect(await done).toBe(143)
       expect(existsSync(join(m.cache, 'int.seen'))).toBe(true)
     })

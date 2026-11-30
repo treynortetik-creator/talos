@@ -86,13 +86,14 @@ EXPORT='
 use strict; use warnings;
 use IPC::Open2; use File::Path qw(make_path); use Encode (); use Digest::SHA qw(sha1_hex);
 my ($repo, $mode, $sha, $root) = @ARGV;
+my $GIT = $ENV{GIT_BIN} || "git"; # the land broker names the one git (never whatever PATH finds first)
 my $s12 = substr($sha, 0, 12);
 my @entries;
 {
   local $/ = "\0";
   my @cmd = $mode eq "tree"
-    ? ("git", "-C", $repo, "ls-tree", "-r", "-z", "--full-tree", "--full-name", $sha)
-    : ("git", "-C", $repo, "diff-tree", "-r", "-z", "--no-renames", "--diff-filter=d", "-c", "--root", "--no-commit-id", "--full-index", $sha);
+    ? ($GIT, "-C", $repo, "ls-tree", "-r", "-z", "--full-tree", "--full-name", $sha)
+    : ($GIT, "-C", $repo, "diff-tree", "-r", "-z", "--no-renames", "--diff-filter=d", "-c", "--root", "--no-commit-id", "--full-index", $sha);
   open(my $fh, "-|", @cmd) or die "git listing: $!\n";
   if ($mode eq "tree") {
     while (my $rec = <$fh>) { chomp $rec; my ($meta, $path) = split /\t/, $rec, 2; my ($m, undef, $b) = split / /, $meta; push @entries, [$m, $b, $path]; }
@@ -143,7 +144,7 @@ sub leaves {
   for my $s (split m{/}, $t) { next if $s eq "" || $s eq "."; if ($s eq "..") { return 1 if --$depth < 0 } else { $depth++ } }
   return 0;
 }
-my $pid = open2(my $out, my $in, "git", "-C", $repo, "cat-file", "--batch");
+my $pid = open2(my $out, my $in, $GIT, "-C", $repo, "cat-file", "--batch");
 binmode $out; binmode $in; { my $o = select $in; $| = 1; select $o; }
 sub blob {
   my ($b) = @_; local $/ = "\n";
@@ -172,7 +173,7 @@ for my $e (@entries) {
 close $in; waitpid($pid, 0); die "cat-file failed\n" if $?;
 put(($mode eq "tree" ? ".tree-paths." : ".changed-paths.") . $s12, join("", map { "$_\n" } @paths)) if @paths;
 if ($mode ne "tree") {
-  open(my $lg, "-|", "git", "-C", $repo, "log", "-1", "--format=%B", $sha) or die "git log: $!\n";
+  open(my $lg, "-|", $GIT, "-C", $repo, "log", "-1", "--format=%B", $sha) or die "git log: $!\n";
   local $/; my $msg = <$lg>; close($lg) or die "git log failed\n"; put(".commit-message.$s12", defined $msg ? $msg : "");
 }
 close $map or die; close $notes or die; close $sym or die;

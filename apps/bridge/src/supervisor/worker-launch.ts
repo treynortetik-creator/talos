@@ -6,6 +6,7 @@
 import { realpathSync } from 'node:fs'
 import { ThreadSessionOptsStrict, WORKER_TIMING, WorkerLaunched, type WorkerLaunchedT } from '@talos-app/protocol'
 import { osSandboxRecheck, SWITCH_UNREADABLE_NOTE } from '../guards/os-sandbox.ts'
+import { mcpLauncherPath, mcpRecheck } from '../guards/os-sandbox-mcp.ts'
 import { subThreadFence, subThreadTarget } from './worker-policy.ts'
 import type { UnreadOpt, WorkerRuntime, WorkerThread } from './worker-types.ts'
 
@@ -303,7 +304,7 @@ export function workerLaunch(
   thread: string,
   argv: string[],
   spec: { cwd: string; env: Record<string, string> },
-  lock: { home: string; folder: string } | null,
+  lock: { home: string; folder: string; mcp?: { file: string; bytes: string } } | null,
   unreadable = false,
 ) {
   return {
@@ -312,7 +313,14 @@ export function workerLaunch(
       argv,
       cwd: spec.cwd,
       env: spec.env,
-      ...(lock ? { beforeStart: osSandboxRecheck(lock.home, lock.folder) } : {}),
+      ...(lock
+        ? {
+            // the lock's own check, then the locked MCP file (still the bytes that were planned, one name) and its launcher
+            beforeStart: () =>
+              osSandboxRecheck(lock.home, lock.folder)() ??
+              (lock.mcp ? mcpRecheck(lock.mcp.file, lock.mcp.bytes, mcpLauncherPath(lock.home))() : null),
+          }
+        : {}),
     },
     ...(unreadable ? { lockNote: SWITCH_UNREADABLE_NOTE } : {}),
   }

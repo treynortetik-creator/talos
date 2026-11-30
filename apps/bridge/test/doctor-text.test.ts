@@ -53,7 +53,7 @@ function stabilise(l: string): string {
 describe('talos-app doctor text', () => {
   test('prints exactly these lines for a healthy setup', async () => {
     const claudeDir = emptyHome()
-    h = await startHarness({ startBridge: false })
+    h = await startHarness({ startBridge: false, cliStub: true })
     const agent = writeKit(mkdtempSync(join(tmpdir(), 'talos-agent-')))
     const env = { TALOS_APP_HOME: h.home, TALOS_APP_RELAY_URL: h.relay.httpUrl }
     const out: string[] = []

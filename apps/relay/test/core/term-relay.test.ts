@@ -11,7 +11,7 @@ import {
 } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { TERM_FORWARDED_MAX } from '../../src/core/term.ts'
+import { TERM_FORWARDED_MAX, TERM_OPEN_ANSWER_MS } from '../../src/core/term.ts'
 import { frame, type Replay, startReplay, uid } from '../replay/replay-harness.ts'
 
 vi.setConfig({ testTimeout: t(60_000) })
@@ -354,6 +354,51 @@ describe('the Mac away, an older Mac, and the limit', () => {
     await r.bridgeSend(bridge!, frame('term.closed', { term_id: ids[0], why: 'closed' }))
     await r.appSend(app, await open(r, termId()))
     expect(ofType(r, 'bridge', 'term.open')).toHaveLength(TERM_MAX_OPEN + 1)
+  })
+})
+
+describe('an open the Mac never answers', () => {
+  it(`frees its place after ${TERM_OPEN_ANSWER_MS} ms, tells the asker the Mac did not answer, and the next open works`, async () => {
+    const { r, bridge, app } = await setup()
+    const ids: string[] = []
+    for (let i = 0; i < TERM_MAX_OPEN; i++) {
+      ids.push(termId())
+      await r.appSend(app, await open(r, ids[i] as string))
+    }
+    const refused = await open(r, termId())
+    await r.appSend(app, refused)
+    expect(sent(r, 'app').filter((f) => f.type === 'error' && f.ref === refused.id)).toHaveLength(1) // full now
+    // not yet: the Mac has until the limit
+    r.clock.advance(TERM_OPEN_ANSWER_MS - 1)
+    expect(r.relay.runtime.hub.term.count()).toBe(TERM_MAX_OPEN)
+    const at = r.log.length
+    r.clock.advance(1)
+    expect(r.relay.runtime.hub.term.count()).toBe(0)
+    // each asker hears what the page already reads as a Mac that did not answer, and the Mac is told the viewer is gone
+    const openIds = ofType(r, 'bridge', 'term.open').map((f) => f.id)
+    expect(
+      sent(r, 'app', at)
+        .filter((f) => f.type === 'error')
+        .map((f) => [f.code, f.ref]),
+    ).toEqual(openIds.map((id) => ['mac_offline', id]))
+    expect(
+      ofType(r, 'bridge', 'term.closed')
+        .map((f) => f.term_id)
+        .sort(),
+    ).toEqual([...ids].sort())
+    await r.appSend(app, await open(r, termId())) // the 5th open works
+    expect(ofType(r, 'bridge', 'term.open')).toHaveLength(TERM_MAX_OPEN + 1)
+    expect(bridge).not.toBeNull()
+  })
+
+  it('an open the Mac answered is never freed by the limit', async () => {
+    const { r, bridge, app } = await setup()
+    const id = termId()
+    await r.appSend(app, await open(r, id))
+    await accepted(r, bridge!, id)
+    r.clock.advance(TERM_OPEN_ANSWER_MS * 3)
+    expect(r.relay.runtime.hub.term.count()).toBe(1)
+    expect(sent(r, 'app').filter((f) => f.type === 'error')).toEqual([])
   })
 })
 

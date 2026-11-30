@@ -10,9 +10,18 @@ export const POLL_EVERY_S = 180
 const OVERLAP_MS = 5 * 60_000
 const PAGE = 50
 const MAX_PAGES = 3
+// A burst of updates can fill a whole poll (MAX_PAGES x PAGE) without the cursor moving past what the window re-reads.
+// Then the poll pages deeper, up to this many pages (1,000 updates) of work, until it reaches something new.
+const HARD_MAX_PAGES = 20
+// A drain's window keeps this much overlap (clock skew between us and Jira, search-index lag); event dedup absorbs the repeats.
+const DRAIN_OVERLAP_MS = 60_000
 const FIELDS = ['summary', 'status', 'assignee', 'reporter', 'issuetype', 'priority', 'updated', 'created', 'comment']
 
-type Cursor = { since: number; cloudId: string; me: string }
+// `drain` is set after a poll that stopped at its page cap with more waiting: the next window starts 1 minute before `since`
+// instead of 5, so the cap's worth of updates is not read over and over and the rest is read from where it stopped.
+// `drainFrom` is the `since` the drain began at: an issue read late in a drain still gets its changelog and comments from
+// the whole drain (the payload's `since`, which normalize.ts filters by, stays back there until a poll ends the drain).
+type Cursor = { since: number; cloudId: string; me: string; drain?: true; drainFrom?: number }
 
 export function validSite(site: string): boolean {
   return /^[a-z0-9][a-z0-9-]{0,60}\.atlassian\.net$/.test(site)
@@ -30,8 +39,8 @@ function parseCursor(c: string | null): Cursor | null {
   }
 }
 
-export function jqlFor(sinceMs: number, nowMs: number): string {
-  const minutes = Math.max(1, Math.ceil((nowMs - sinceMs + OVERLAP_MS) / 60_000))
+export function jqlFor(sinceMs: number, nowMs: number, overlapMs = OVERLAP_MS): string {
+  const minutes = Math.max(1, Math.ceil((nowMs - sinceMs + overlapMs) / 60_000))
   return `(assignee = currentUser() OR watcher = currentUser()) AND updated >= -${minutes}m ORDER BY updated ASC`
 }
 
@@ -73,9 +82,12 @@ export async function pollJira(ctx: PollContext): Promise<PollResult> {
   let newest = cur.since
   let pageToken: string | undefined
   let truncated = false
-  for (let page = 0; page < MAX_PAGES; page++) {
+  let fresh = 0 // updates read that are newer than the cursor
+  const payloadSince = Math.min(cur.drainFrom ?? cur.since, cur.since) - OVERLAP_MS
+  const jql = jqlFor(cur.since, ctx.now, cur.drain ? DRAIN_OVERLAP_MS : OVERLAP_MS)
+  for (let page = 0; page < HARD_MAX_PAGES; page++) {
     const body: Record<string, unknown> = {
-      jql: jqlFor(cur.since, ctx.now),
+      jql,
       fields: FIELDS,
       expand: 'changelog',
       maxResults: PAGE,
@@ -90,9 +102,10 @@ export async function pollJira(ctx: PollContext): Promise<PollResult> {
       },
     )
     for (const issue of r.issues ?? []) {
-      const payload = { talos: { source: 'poll', site, me: cur.me, since: cur.since - OVERLAP_MS }, issue }
+      const payload = { talos: { source: 'poll', site, me: cur.me, since: payloadSince }, issue }
       const upd = Date.parse((issue as { fields?: { updated?: string } }).fields?.updated ?? '')
       if (Number.isFinite(upd) && upd > newest) newest = Math.min(upd, ctx.now)
+      if (Number.isFinite(upd) && upd > cur.since) fresh++
       deliveries.push({
         headers: { 'x-talos-poll': 'jira' },
         rawBody: enc.encode(JSON.stringify(payload)),
@@ -102,12 +115,30 @@ export async function pollJira(ctx: PollContext): Promise<PollResult> {
     }
     pageToken = r.nextPageToken
     if (!pageToken) break
-    if (page === MAX_PAGES - 1) truncated = true
+    // Results come oldest first, so what was read is a prefix. At the cap, stop once a cap's worth of updates newer than the
+    // cursor was read (the next poll resumes from the newest); if not, the cap was mostly re-read ground, so keep paging.
+    if (page >= MAX_PAGES - 1 && fresh >= MAX_PAGES * PAGE) {
+      truncated = true
+      break
+    }
+    if (page === HARD_MAX_PAGES - 1) {
+      truncated = true
+      // Over 1,000 updates in the minute or two the window re-reads. If any newer update was read, the cursor sits at the
+      // newest of them and the next poll goes on from there. Only when the whole poll was re-read ground is the cursor stepped
+      // past that stretch (and past the overlap) rather than looping forever.
+      if (fresh === 0) newest = Math.min(ctx.now, cur.since + DRAIN_OVERLAP_MS + 60_000)
+    }
   }
-  // The window keeps a 5 minute overlap (event dedup absorbs it); the cursor never moves backward.
+  // Normally the window keeps a 5 minute overlap (event dedup absorbs it). After a truncated poll the next one drains from
+  // the cursor with a short overlap. The cursor never moves backward.
+  const next: Cursor = { since: Math.max(cur.since, newest), cloudId: cur.cloudId, me: cur.me }
+  if (truncated) {
+    next.drain = true
+    next.drainFrom = Math.min(cur.drainFrom ?? cur.since, cur.since)
+  }
   return {
     deliveries,
-    cursor: JSON.stringify({ ...cur, since: Math.max(cur.since, newest) } satisfies Cursor),
+    cursor: JSON.stringify(next),
     nextInS: POLL_EVERY_S,
     ...(truncated ? { truncated } : {}),
   }

@@ -60,7 +60,7 @@ describe('CC-C5 review', () => {
   // R1: the CLI runs a headless bridge, and set_status in headless mode returns "status ignored". Every progress label
   // the wrapper sends is dropped, so the thread never shows Codex working. The unit tests miss it (they spy on call()).
   test('R1: progress from `talos-app codex run` reaches the thread (silent message; headless drops status)', async () => {
-    h = await startHarness({ startBridge: false })
+    h = await startHarness({ startBridge: false, cliStub: true })
     expect(await runCli(['codex', 'run', '--thread', 'general', '--', 'print the word ok'], io(), env(h))).toBe(0)
     const f = await h.relay.expectFrame('reply', (r) => String(r.message.text).startsWith('Codex: starting'), {
       direction: 'from_bridge',
@@ -73,7 +73,7 @@ describe('CC-C5 review', () => {
   // R2: the reply tool caps text at 32,000 characters. A long Codex answer is posted uncapped, the reply is refused,
   // runCodex throws, and neither the owner (thread) nor the agent (summary JSON) gets anything back.
   test('R2: a Codex answer over 32k characters still lands in the thread', async () => {
-    h = await startHarness({ startBridge: false })
+    h = await startHarness({ startBridge: false, cliStub: true })
     set('FAKE_LAST', `long answer ${'x'.repeat(40_000)}`)
     expect(await runCli(['codex', 'run', '--thread', 'general', '--', 'review this repo'], io(), env(h))).toBe(0)
     await h.relay.expectFrame('reply', (r) => String(r.message.text).startsWith('Codex: long answer'), {
@@ -85,7 +85,7 @@ describe('CC-C5 review', () => {
   // R3: produced files go straight into reply.files. The media layer refuses any .env / .env.* file and the whole reply
   // fails with it. A routine scaffold task that writes .env.example loses its entire result.
   test('R3: a produced .env.example does not sink the whole result', async () => {
-    h = await startHarness({ startBridge: false })
+    h = await startHarness({ startBridge: false, cliStub: true })
     const dir = mkdtempSync(join(root, 'repo-'))
     Bun.spawnSync(['git', '-C', dir, 'init', '-q'])
     set('FAKE_WRITE', '.env.example')

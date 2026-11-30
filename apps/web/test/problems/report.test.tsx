@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
+import { LOOK_DEBUG_KEY, recordLookLine, resetLookLines, withLookTrace } from '../../src/features/look/debug.ts'
 import { installProblems, uninstallProblems } from '../../src/features/problems/controller.ts'
 import type { PostResult } from '../../src/features/problems/queue.ts'
 import { previewLines, ReportProblem } from '../../src/features/problems/ReportProblem.tsx'
@@ -64,6 +65,32 @@ describe('Report a problem', () => {
     expect(lines().join('\n')).toMatch(/Your note: tapped Send/)
     expect(lines().join('\n')).toMatch(/Screenshot: none/)
     expect(screen.getByText(/Your messages and cards are never included/)).toBeTruthy()
+  })
+
+  it('with the look debug flag on, the last look lines go in the note (words and numbers only); with it off, nothing', async () => {
+    const posted: ProblemT[] = []
+    const { ui } = world(async (p) => {
+      posted.push(p)
+      return { ok: true }
+    })
+    localStorage.setItem(LOOK_DEBUG_KEY, '1')
+    resetLookLines()
+    recordLookLine({ path: 'crossfade', why: 'not-ready' })
+    recordLookLine({ path: '3d', why: 'ok', warmMs: 120, prepMs: 30, firstMs: 9, medianMs: 16 })
+    try {
+      render(ui(<ReportProblem startOpen />))
+      await userEvent.type(screen.getByLabelText(/What were you doing/), 'jar flashed')
+      await userEvent.click(screen.getByRole('button', { name: 'Send report' }))
+      await waitFor(() => expect(posted).toHaveLength(1))
+      expect(posted[0]?.steps).toContain('jar flashed')
+      expect(posted[0]?.steps).toContain('Look trace')
+      expect(posted[0]?.steps).toContain('look path=3d why=ok warm=120 prep=30 first=9 median=16')
+      expect(posted[0]?.steps).toContain('look path=crossfade why=not-ready')
+    } finally {
+      localStorage.removeItem(LOOK_DEBUG_KEY)
+      resetLookLines()
+    }
+    expect(withLookTrace('note')).toBe('note') // flag off and lines cleared: nothing is added
   })
 
   it('what is previewed is exactly what is posted', async () => {

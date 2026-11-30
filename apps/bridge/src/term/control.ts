@@ -7,7 +7,7 @@
 // someone watched), so read-only rests on this file: its stdin has ONE writer, writeControl, which throws before writing anything but
 // the read commands in `controlCommands` (capture-pane and display-message, with exact formats).
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
-import { isPaneId } from '../supervisor/tmux-commands.ts'
+import { isPaneId, VIEW_TERM } from '../supervisor/tmux-commands.ts'
 
 /** The pane's output bytes of one `%output` line, with the octal escapes undone. A malformed escape stays as it is. */
 export function unescapeOutput(data: Uint8Array): Uint8Array {
@@ -148,6 +148,8 @@ export type TmuxSourceOptions = {
   extraArgs?: string[]
   /** How many lines of history a keyframe carries above the screen. */
   historyLines?: number
+  /** Where a fixed line goes when the view's own work fails (never pane content or an exception's text). */
+  log?: (line: string) => void
 }
 
 const HISTORY_LINES = 1000
@@ -155,8 +157,10 @@ const HISTORY_LINES = 1000
 const PANE = '%[0-9]{1,9}'
 const SESSION = '[A-Za-z][A-Za-z0-9_-]{0,39}'
 const SIZE_FMT = '#{pane_width} #{pane_height}'
+// The mode flags are conditionals, so they are always a 0 or a 1: a tmux that does not know a variable (3.2, 3.3) expands a bare one
+// to nothing, which would leave the reply short and stop every view from opening.
 const CURSOR_FMT =
-  '#{cursor_x} #{cursor_y} #{alternate_on} #{cursor_flag} #{scroll_region_upper} #{scroll_region_lower}'
+  '#{cursor_x} #{cursor_y} #{alternate_on} #{cursor_flag} #{scroll_region_upper} #{scroll_region_lower} #{?keypad_cursor_flag,1,0} #{?keypad_flag,1,0} #{?bracket_paste_flag,1,0} #{?origin_flag,1,0} #{?insert_flag,1,0}'
 const FIRST_FMT = '#{pane_id} #{pane_width} #{pane_height}'
 
 /** The only commands the view ever writes to the control client, built here and nowhere else. */
@@ -179,7 +183,8 @@ const ALLOWED = [
 
 /**
  * Queues the waiter for one command's reply and writes the command, in that order, but only AFTER the allowlist has passed it: a refused
- * command throws before a waiter is queued, so no reply is ever handed to the wrong asker.
+ * command is never written and no waiter is queued for it, so no reply is ever handed to the wrong asker. It never throws: a refused
+ * command, a closed or failing stdin and an ended client all answer null, so the caller (the opener) always settles.
  */
 export function askOn<T>(
   waiters: Array<(r: T) => void>,
@@ -188,7 +193,7 @@ export function askOn<T>(
   ended: () => boolean,
   gone?: T,
 ): Promise<T | null> {
-  if (!isAllowedControlCommand(cmd)) throw new Error('refused: not a command the terminal view may send')
+  if (!isAllowedControlCommand(cmd)) return Promise.resolve(null)
   return new Promise((res) => {
     if (ended()) return res(gone ?? null)
     waiters.push(res as (r: T) => void)
@@ -238,7 +243,7 @@ export const attachArgs = (
   `=${session}`,
 ]
 
-const cleanEnv = (env: Record<string, string | undefined>): Record<string, string> => {
+export const cleanEnv = (env: Record<string, string | undefined>): Record<string, string> => {
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(env))
     if (v !== undefined && !['TMUX', 'TMUX_PANE', 'TMUX_TMPDIR'].includes(k)) out[k] = v
@@ -262,7 +267,7 @@ export function tmuxSourceOpener(o: TmuxSourceOptions): OpenSource {
       try {
         child = spawn(o.tmux, attachArgs(o, session), {
           stdio: ['pipe', 'pipe', 'pipe'],
-          env: cleanEnv(o.env ?? process.env),
+          env: { ...cleanEnv(o.env ?? process.env), TERM: VIEW_TERM },
         })
       } catch {
         return resolve({ error: 'unavailable' })
@@ -310,18 +315,19 @@ export function tmuxSourceOpener(o: TmuxSourceOptions): OpenSource {
               ask(controlCommands.cursor(paneId)),
             ])
             if (!cap?.ok || !cur?.ok) return null
-            const meta = ints(cur.lines[0], 6)
-            if (!meta) return null
+            const parsed = parseCursorReply(cur.lines[0])
+            if (!parsed) return null
             // `cap.at` was read as the reply arrived, and no output lands inside a reply: the picture is exact for it
             if (cap.at === cur.at || attempt === 2)
               return {
                 at: cap.at,
-                bytes: keyframeBytes(cap.lines, meta[0] as number, meta[1] as number, {
-                  alt: meta[2] === 1,
-                  cursorHidden: meta[3] === 0,
+                bytes: keyframeBytes(cap.lines, parsed.cx, parsed.cy, {
+                  ...parsed.modes,
                   // the whole screen is no region: only a region the app set is put back
                   region:
-                    rows > 0 && (meta[4] !== 0 || meta[5] !== rows - 1) ? [meta[4] as number, meta[5] as number] : null,
+                    rows > 0 && parsed.region && (parsed.region[0] !== 0 || parsed.region[1] !== rows - 1)
+                      ? parsed.region
+                      : null,
                 }),
               }
           }
@@ -342,16 +348,22 @@ export function tmuxSourceOpener(o: TmuxSourceOptions): OpenSource {
           }, 1000).unref()
         },
       }
+      // Never rejects: it runs from a layout event with no one to catch it. A failure logs one fixed line and the next event asks again.
       const checkSize = async () => {
-        if (checking || ended) return
+        if (checking || ended || paneId === '') return
         checking = true
-        const r = await ask(controlCommands.size(paneId))
-        checking = false
-        const v = r?.ok ? ints(r.lines[0], 2) : null
-        if (v && (v[0] !== cols || v[1] !== rows)) {
-          cols = v[0] as number
-          rows = v[1] as number
-          for (const cb of resizeCbs) cb({ cols, rows })
+        try {
+          const r = await ask(controlCommands.size(paneId))
+          const v = r?.ok ? ints(r.lines[0], 2) : null
+          if (v && (v[0] !== cols || v[1] !== rows)) {
+            cols = v[0] as number
+            rows = v[1] as number
+            for (const cb of resizeCbs) cb({ cols, rows })
+          }
+        } catch {
+          o.log?.('terminal view size check failed')
+        } finally {
+          checking = false
         }
       }
       child.stdout.on('data', (chunk: Buffer) => {
@@ -381,22 +393,49 @@ export function tmuxSourceOpener(o: TmuxSourceOptions): OpenSource {
       child.on('close', () => finish(opened ? 'pane_gone' : 'error'))
       child.stdin.on('error', () => {})
       // the first reply names the pane and its size; a session with nothing to show ends the client before it comes
-      void ask(controlCommands.first(session)).then((r) => {
-        const first = text(r?.lines[0] ?? new Uint8Array(0))
-          .trim()
-          .split(' ')
-        const dims = first.length === 3 ? [Number(first[1]), Number(first[2])] : []
-        if (!r?.ok || !isPaneId(first[0] ?? '') || !dims.every((n) => Number.isInteger(n) && (n as number) > 0)) {
-          source.close()
-          return resolve({ error: 'no_pane' })
-        }
-        paneId = first[0] as string
-        cols = dims[0] as number
-        rows = dims[1] as number
-        opened = true
-        resolve(source)
-      })
+      void ask(controlCommands.first(session))
+        .catch(() => null)
+        .then((r) => {
+          const first = text(r?.lines[0] ?? new Uint8Array(0))
+            .trim()
+            .split(' ')
+          const dims = first.length === 3 ? [Number(first[1]), Number(first[2])] : []
+          if (!r?.ok || !isPaneId(first[0] ?? '') || !dims.every((n) => Number.isInteger(n) && (n as number) > 0)) {
+            source.close()
+            return resolve({ error: 'no_pane' })
+          }
+          paneId = first[0] as string
+          cols = dims[0] as number
+          rows = dims[1] as number
+          opened = true
+          resolve(source)
+        })
     })
+}
+
+/** The cursor and mode reply (`controlCommands.cursor`): the cursor, the modes, and the scroll region as tmux says it. Null when it is not 11 numbers. */
+export function parseCursorReply(line: Uint8Array | undefined): {
+  cx: number
+  cy: number
+  region: [number, number]
+  modes: Omit<KeyModes, 'region'>
+} | null {
+  const m = ints(line, 11)
+  if (!m) return null
+  return {
+    cx: m[0] as number,
+    cy: m[1] as number,
+    region: [m[4] as number, m[5] as number],
+    modes: {
+      alt: m[2] === 1,
+      cursorHidden: m[3] === 0,
+      appCursor: m[6] === 1,
+      appKeypad: m[7] === 1,
+      bracketedPaste: m[8] === 1,
+      origin: m[9] === 1,
+      insert: m[10] === 1,
+    },
+  }
 }
 
 export type KeyModes = {
@@ -404,6 +443,13 @@ export type KeyModes = {
   alt: boolean
   /** The pane's cursor is hidden (`#{cursor_flag}` 0). */
   cursorHidden: boolean
+  /** The pane's app asked for application cursor keys (DECCKM), the application keypad (DECKPAM) and bracketed paste. */
+  appCursor?: boolean
+  appKeypad?: boolean
+  bracketedPaste?: boolean
+  /** Origin mode (DECOM) and insert mode (IRM): put back last, after the rows are drawn. */
+  origin?: boolean
+  insert?: boolean
   /** The pane's scroll region (0-based top and bottom rows) when it is not the whole screen. */
   region: [number, number] | null
 }
@@ -462,12 +508,12 @@ export function keyframeBytes(
   maxBytes = 128 * 1024,
 ): Uint8Array {
   const head = enc.encode(
-    `\x1bc${modes.alt ? '\x1b[?1049h' : ''}${modes.cursorHidden ? '\x1b[?25l' : ''}\x1b[H\x1b[2J\x1b[3J`,
+    `\x1bc${modes.alt ? '\x1b[?1049h' : ''}${modes.cursorHidden ? '\x1b[?25l' : ''}${modes.appCursor ? '\x1b[?1h' : ''}${modes.appKeypad ? '\x1b=' : ''}${modes.bracketedPaste ? '\x1b[?2004h' : ''}\x1b[H\x1b[2J\x1b[3J`,
   )
   // The scroll region goes AFTER the rows, not before: set first, every row would be squeezed through it (the rows outside it left
   // blank), and setting it homes the cursor, so the cursor is placed after it.
   const tail = enc.encode(
-    `\x1b[0m${modes.region ? `\x1b[${modes.region[0] + 1};${modes.region[1] + 1}r` : ''}\x1b[${cy + 1};${cx + 1}H`,
+    `\x1b[0m${modes.region ? `\x1b[${modes.region[0] + 1};${modes.region[1] + 1}r` : ''}${modes.origin ? '\x1b[?6h' : ''}\x1b[${cy + 1 - (modes.origin ? (modes.region?.[0] ?? 0) : 0)};${cx + 1}H${modes.insert ? '\x1b[4h' : ''}`,
   )
   const sep = enc.encode('\r\n')
   const overhead = head.length + tail.length

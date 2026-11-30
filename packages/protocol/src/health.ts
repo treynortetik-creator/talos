@@ -12,7 +12,7 @@ export const DISK_LOW_BYTES = 2 * 1024 ** 3
 /** Back above this the episode is over and the next fill-up pushes again (the gap stops it flapping around the line). */
 export const DISK_RECOVERED_BYTES = 4 * 1024 ** 3
 
-/** `no_alert_path` = 0 push subscriptions AND ntfy off. */
+/** `no_alert_path` = 0 push subscriptions AND ntfy off AND no iPhone reachable by APNs. */
 export const RelayProblem = z.enum(['storage_full', 'no_alert_path'])
 /** After 5 min / MOD_QUIET_MIN. */
 export const MacProblem = z.enum(['bridge_offline', 'mod_quiet'])

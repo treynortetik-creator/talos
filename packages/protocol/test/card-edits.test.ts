@@ -113,6 +113,54 @@ describe('checkEditAllowed', () => {
   })
 })
 
+// A card that repeats a field key (Phase 5 audit): an edit of the editable copy must never reach a read-only field with the
+// same key, because the owner approves the read-only text as shown. New cards with a repeated key are refused; an older stored
+// one is still safe to edit.
+describe('a repeated field key', () => {
+  const dup = bindingFrom(
+    Card.parse({
+      ...base,
+      kind: 'email',
+      fields: [
+        { key: 'to', label: 'To (as approved)', value: 'a@example.com', editable: false },
+        { key: 'to', label: 'To', value: 'a@example.com', editable: true },
+        { key: 'subject', label: 'Subject', value: 'Hello', editable: false },
+      ],
+    }),
+  )
+  it('is refused at creation', () => {
+    expect(validateCard({ ...base, fields: dup.fields })).toContain('duplicate_field_key')
+    expect(validateCard({ ...base, fields: binding.fields })).toEqual([])
+  })
+  it('an edit of the editable copy leaves the read-only copy as shown, and the hash covers exactly that', () => {
+    const edited = { fields: [{ key: 'to', value: 'b@example.net' }] }
+    expect(checkEditAllowed(dup, edited)).toEqual({ ok: true })
+    const next = applyCardEdits(dup, edited)
+    expect(next.fields.map((f) => [f.label, f.value])).toEqual([
+      ['To (as approved)', 'a@example.com'],
+      ['To', 'b@example.net'],
+      ['Subject', 'Hello'],
+    ])
+    const expected = structuredClone(dup)
+    ;(expected.fields[1] as { value: string }).value = 'b@example.net'
+    expect(editedHash(dup, edited)).toBe(payloadHash(expected))
+  })
+  it('never changes a read-only field, even when the key matches no editable one', () => {
+    const next = applyCardEdits(binding, { fields: [{ key: 'subject', value: 'changed' }] })
+    expect(next.fields[2]?.value).toBe('Hello')
+  })
+  it('forbids an edit whose key names two editable fields (which one was meant cannot be told)', () => {
+    const twoEditable: CardBinding = {
+      ...dup,
+      fields: dup.fields.map((f) => (f.key === 'to' ? { ...f, editable: true } : f)),
+    }
+    expect(checkEditAllowed(twoEditable, { fields: [{ key: 'to', value: 'x' }] })).toMatchObject({
+      ok: false,
+      code: 'card_edit_forbidden',
+    })
+  })
+})
+
 describe('allow_edit lives in the binding', () => {
   it('flipping it changes the hash and turns every edit into card_edit_forbidden', () => {
     const off = { ...binding, allow_edit: false }

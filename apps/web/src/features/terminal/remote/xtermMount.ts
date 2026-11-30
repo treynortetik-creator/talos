@@ -5,9 +5,23 @@
 // file Vite emits. A test (test/terminal/remote-terminal.spec.ts) fails on any CSP violation, so a new <style> after an upgrade
 // shows up there and not as silently missing colours.
 //
-// Read-only: `disableStdin`, no `onData` listener (so nothing xterm would emit, a key or an answer to a query, goes anywhere),
-// and the helper textarea can neither take focus nor show a keyboard.
+// A view is read-only: `disableStdin`, no `onData` listener (so nothing xterm would emit, a key or an answer to a query, goes anywhere),
+// and the helper textarea can neither take focus nor show a keyboard. A TYPE view (piece 2, `typing`) listens to xterm and sends only
+// what the OWNER typed: a key (xterm's `onKey`, which fires just before its `onData`), a paste (stripped of control bytes, by our own
+// handler), or plain text with no control byte (an IME word). Everything else xterm emits, above all the terminal ANSWERING the
+// agent (device attributes, cursor position, mode and colour reports), is dropped here and never written to the pane: tmux answers.
+import { TERM_INPUT_SEND_MAX_BYTES } from '@talos-app/protocol'
+import { acceptTerminalData, stripControls } from './keys.ts'
 import type { TermSink } from './session.ts'
+
+export type TypingHooks = {
+  /** The owner typed these bytes. */
+  send(bytes: Uint8Array): void
+  /** A paste was over 4 KiB and was refused (nothing was sent). */
+  tooLong(): void
+  /** A touch device: the keys bar and the text line type, and the terminal itself never raises a keyboard. */
+  coarse: boolean
+}
 
 /**
  * Runs `open` (xterm's `term.open(host)`) with `document.createElement('style')` returning a comment node whose `textContent`
@@ -42,6 +56,10 @@ export function openWithAdoptedStyles(doc: Document, open: () => void): void {
 
 export interface MountedTerminal {
   sink: TermSink
+  /** Application cursor keys mode is on in the terminal (the arrows are then SS3). */
+  applicationCursorKeys(): boolean
+  /** Puts the keyboard focus in the terminal (a type view on a pointer device). */
+  focus(): void
   /** Makes the pane's columns fit `width` px by choosing the font size (9 to 14 px); narrower still, the box scrolls sideways. */
   fitTo(width: number): void
   dispose(): void
@@ -75,7 +93,13 @@ const THEME = {
 export const FONT_MIN = 9
 export const FONT_MAX = 14
 
-export async function mountTerminal(host: HTMLElement, size: { cols: number; rows: number }): Promise<MountedTerminal> {
+const enc = new TextEncoder()
+
+export async function mountTerminal(
+  host: HTMLElement,
+  size: { cols: number; rows: number },
+  typing: TypingHooks | null = null,
+): Promise<MountedTerminal> {
   // one dynamic import each, and the stylesheet as a real file (same-origin, so style-src 'self' allows it)
   const [{ Terminal }, { FitAddon }] = await Promise.all([
     import('@xterm/xterm'),
@@ -85,7 +109,7 @@ export async function mountTerminal(host: HTMLElement, size: { cols: number; row
   const term = new Terminal({
     cols: size.cols,
     rows: size.rows,
-    disableStdin: true,
+    disableStdin: !typing,
     cursorBlink: false,
     scrollback: 1000,
     fontFamily: "'JetBrains Mono Variable', 'JetBrains Mono', Menlo, ui-monospace, monospace",
@@ -103,9 +127,49 @@ export async function mountTerminal(host: HTMLElement, size: { cols: number; row
   const faint = new CSSStyleSheet()
   faint.replaceSync('.xterm .xterm-rows .xterm-dim { color: #9fb3bd !important; }')
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, faint]
-  // never a keyboard on a phone, and never a way for the page's focus to land where a key could be taken
   const area = host.querySelector('textarea')
-  if (area) {
+  if (typing) {
+    // the keys bar and the text line type on a touch device: the terminal's own helper never raises a keyboard there
+    if (area && typing.coarse) {
+      area.setAttribute('inputmode', 'none')
+      area.setAttribute('aria-hidden', 'true')
+      area.tabIndex = -1
+      area.addEventListener('focus', () => area.blur())
+    }
+    // On a touch device nothing the terminal emits is sent at all (the keys bar and the text line type, and the terminal's own
+    // answers to the agent never leave this page): no listener is registered.
+    if (!typing.coarse) {
+      let keyData: string | null = null
+      let pasting = false
+      term.onKey(({ key }) => {
+        keyData = key
+      })
+      term.onData((data) => {
+        const byKey = keyData !== null && data === keyData
+        keyData = null
+        // a key or our own paste is the owner's; anything else is sent only as plain text, and never as an answer to the agent
+        if (acceptTerminalData(data, { byKey, pasting })) typing.send(enc.encode(data))
+      })
+      host.addEventListener(
+        'paste',
+        (ev) => {
+          ev.preventDefault()
+          ev.stopImmediatePropagation()
+          const text = stripControls((ev as ClipboardEvent).clipboardData?.getData('text') ?? '')
+          if (text.length === 0) return
+          if (enc.encode(text).length > TERM_INPUT_SEND_MAX_BYTES) return typing.tooLong()
+          pasting = true
+          try {
+            term.paste(text) // wraps it for bracketed paste when the app asked for that; fires onData at once
+          } finally {
+            pasting = false
+          }
+        },
+        true,
+      )
+    }
+  } else if (area) {
+    // never a keyboard on a phone, and never a way for the page's focus to land where a key could be taken
     area.setAttribute('readonly', '')
     area.setAttribute('inputmode', 'none')
     area.setAttribute('aria-hidden', 'true')
@@ -122,6 +186,8 @@ export async function mountTerminal(host: HTMLElement, size: { cols: number; row
         term.resize(cols, rows)
       },
     },
+    applicationCursorKeys: () => term.modes.applicationCursorKeysMode,
+    focus: () => term.focus(),
     fitTo(width) {
       host.style.width = `${Math.max(0, Math.floor(width))}px`
       let fs = FONT_MAX

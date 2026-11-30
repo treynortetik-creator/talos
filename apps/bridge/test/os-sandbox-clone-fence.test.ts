@@ -278,10 +278,12 @@ describe('review fixes', () => {
 })
 
 test('refresh still reads a guard hook written before the cache switch (and can then rewrite it)', () => {
-  const cmd = hookCommand('/opt/b/bun', '/opt/c', '/opt/g.json', 'a'.repeat(64)).replace(
-    'BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 ',
-    '',
-  )
+  // the shape before the cache switch and before the bun flags: neither the env, nor the bunfig.toml check, nor the two flags
+  const cmd = hookCommand('/opt/b/bun', '/opt/c', '/opt/g.json', 'a'.repeat(64))
+    .replace('BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 ', '')
+    .replace(' && [ -f "/opt/c/apps/bridge/bunfig.toml" ]', '')
+    .replace(' && unset BUN_OPTIONS', '')
+    .replace(' --no-env-file --config="/opt/c/apps/bridge/bunfig.toml"', '')
   expect(cmd).not.toContain('BUN_RUNTIME')
   const h = ourHook({ hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: cmd }] }] } })
   expect(h?.bun).toBe('/opt/b/bun')

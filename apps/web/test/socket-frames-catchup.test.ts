@@ -73,4 +73,21 @@ describe('catch-up frames', () => {
     await waitFor(() => rig.client.store.getState().catchup !== null, 2000, 'summary')
     expect(rig.client.store.getState().catchup).toMatchObject({ since_seq: 1, open_cards: 3 })
   })
+
+  it('catchup.reset puts lastSeq at min_seq - 1 when the device is ahead of a restored relay', async () => {
+    rig.relay.sendToApps(mkFrame('reply', { message: row(newId('m'), 900), ...STAMP(900) }))
+    await waitFor(() => rig.client.store.getState().lastSeq === 900, 2000, 'ahead at 900')
+    // the relay came back from a backup with nothing below seq 1 to offer and a lower max: it resyncs the device (hub-history.ts sendCatchup, `since > maxSeq`)
+    rig.relay.sendToApps(mkFrame('catchup.reset', { min_seq: 1 }))
+    await waitFor(() => rig.client.store.getState().lastSeq === 0, 2000, 'reset to the relay floor')
+    rig.relay.sendToApps(mkFrame('reply', { message: row(newId('m'), 301), ...STAMP(301) }))
+    await waitFor(() => rig.client.store.getState().lastSeq === 301, 2000, 'live again')
+  })
+
+  it('catchup.reset for a device behind the floor gives min_seq - 1, as before', async () => {
+    rig.relay.sendToApps(mkFrame('reply', { message: row(newId('m'), 5), ...STAMP(5) }))
+    await waitFor(() => rig.client.store.getState().lastSeq === 5, 2000, 'at 5')
+    rig.relay.sendToApps(mkFrame('catchup.reset', { min_seq: 20 }))
+    await waitFor(() => rig.client.store.getState().lastSeq === 19, 2000, 'floor')
+  })
 })

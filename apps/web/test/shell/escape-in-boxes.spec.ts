@@ -28,6 +28,8 @@ const imeEsc = (box: Locator) =>
   })
 
 test.describe('the command palette', () => {
+  // only a computer has it: a phone has no way to open it (palette/phone-never.test.tsx, shell/palette.spec.ts)
+  test.skip(({ viewport }) => (viewport?.width ?? 0) < 768, 'desktop only')
   test('Esc clears the text and stays; a second Esc closes it, once', async ({ page }) => {
     await page.goto('/t/general')
     await openPalette(page)

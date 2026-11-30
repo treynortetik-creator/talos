@@ -67,6 +67,7 @@ except Exception:                                   # Python 3.9 has it; a minim
 
 UTC = dt.timezone.utc
 WARNINGS = []
+UNREADABLE = set()                                                # UIDs of events seen in the file whose start could not be read
 MAX_WORDS = 60
 DEFAULTS = {"soon_minutes": 150, "changes_hours": 24, "deadline_hours": 48, "track_days": 7}
 CLOSED_SECTIONS = re.compile(r"recently closed|closed|done|archive|completed", re.I)
@@ -217,6 +218,9 @@ def read_vevents(text, cfg_tz):
         if u == "END:VEVENT":
             if cur is not None and cur.get("start") is not None:
                 events.append(cur)
+            elif cur is not None and cur.get("uid"):
+                UNREADABLE.add(cur["uid"])                   # kept as it was last time, not reported cancelled
+                warn("an event's start time could not be read; it is left as it was")
             cur = None
             continue
         if cur is None:
@@ -285,6 +289,15 @@ def wall_occurrences(ev, horizon_wall):
         warn("RRULE FREQ=%s is not supported: only the first occurrence is used" % (freq or "?"))
         yield d0
         return
+    if freq == "MONTHLY" and "BYMONTHDAY" in rule:
+        try:
+            ok_days = all(1 <= int(x) <= 31 for x in rule["BYMONTHDAY"].split(","))
+        except ValueError:
+            ok_days = False
+        if not ok_days:
+            warn("RRULE BYMONTHDAY %s is not supported: only the first occurrence is used" % rule["BYMONTHDAY"])
+            yield d0
+            return
     count = None
     if "COUNT" in rule:
         try:
@@ -416,7 +429,15 @@ def events_from_json(text, cfg_tz, lo, hi):
 
 # --------------------------------------------------------------------------- calendar sources
 class SourceError(Exception):
-    pass
+    """str(e) is what the owner reads in the message; e.detail (if any) is the technical part, written to the log line only."""
+    def __init__(self, msg, detail=""):
+        Exception.__init__(self, msg)
+        self.detail = detail
+
+
+def complete_ics(text):
+    t = text.upper()
+    return "BEGIN:VCALENDAR" in t and t.rstrip().endswith("END:VCALENDAR")
 
 
 def fetch_calendar(cfg, lo, hi, cfg_tz):
@@ -453,6 +474,10 @@ def fetch_calendar(cfg, lo, hi, cfg_tz):
                 raise SourceError("could not read the ICS file (%s)" % type(e).__name__)
         else:
             raise SourceError('calendar type "ics" needs "url" or "path"')
+        if not complete_ics(text):
+            # a login page, an error page, or a file cut short is not an empty (or smaller) calendar
+            raise SourceError("The calendar answer was cut off or wasn't a calendar, so nothing was changed.",
+                              "no whole calendar in the answer: it needs BEGIN:VCALENDAR and ends with END:VCALENDAR")
         return expand_ics(text, cfg_tz, lo, hi)
     if typ == "command":
         cmd = str(cal.get("command") or "").strip()
@@ -472,11 +497,16 @@ def fetch_calendar(cfg, lo, hi, cfg_tz):
         out = r.stdout.strip()
         try:
             if out.upper().startswith("BEGIN:VCALENDAR"):
+                if not complete_ics(out):
+                    raise SourceError("The calendar command's answer stopped early, so nothing was changed.",
+                                      "the command printed BEGIN:VCALENDAR but no END:VCALENDAR at the end")
                 return expand_ics(out, cfg_tz, lo, hi)
             if out[:1] in ("[", "{"):
                 return events_from_json(out, cfg_tz, lo, hi)
             if not out:
                 return []
+        except SourceError:
+            raise
         except Exception as e:
             raise SourceError("the calendar command output could not be parsed (%s)" % type(e).__name__)
         raise SourceError("the calendar command printed neither ICS nor JSON")
@@ -578,27 +608,44 @@ def fmt_day(d_utc, tz, now):
     return "today" if a == b else ("tomorrow" if (a - b).days == 1 else a.strftime("%a"))
 
 
-def build_message(job, soon, deadlines, changes, errors, tz, now):
+def compose_message(job, soon, deadlines, changes, errors, tz, now):
+    """-> (message, kept): the message, and the (kind, item) pairs whose whole text is in it. The 60-word cut drops whole items from
+    the end (and says so with "..."), so what is returned as kept is exactly what the owner can read."""
     parts = []
     for e in soon[:3]:
         mins = int((e["start"] - now).total_seconds() // 60)
-        parts.append("%s %s (in %dm)." % (fmt_clock(e["start"], tz), clip_title(e["title"]), max(mins, 0)))
-    for d, txt, _ in deadlines[:3]:
-        parts.append("Due %s: %s." % (d.strftime("%a %m-%d"), clip_title(txt, 6)))
-    for kind, e, old in changes[:3]:
+        parts.append((("soon", e), "%s %s (in %dm)." % (fmt_clock(e["start"], tz), clip_title(e["title"]), max(mins, 0))))
+    for it in deadlines[:3]:
+        parts.append((("deadline", it), "Due %s: %s." % (it[0].strftime("%a %m-%d"), clip_title(it[1], 6))))
+    for c in changes[:3]:
+        kind, e = c[0], c[1]
         if kind == "moved":
-            parts.append("Moved: %s to %s %s." % (clip_title(e["title"], 4), fmt_day(e["start"], tz, now), fmt_clock(e["start"], tz)))
+            parts.append((("change", c), "Moved: %s to %s %s." % (clip_title(e["title"], 4), fmt_day(e["start"], tz, now), fmt_clock(e["start"], tz))))
         elif kind == "new":
-            parts.append("New: %s %s %s." % (clip_title(e["title"], 4), fmt_day(e["start"], tz, now), fmt_clock(e["start"], tz)))
+            parts.append((("change", c), "New: %s %s %s." % (clip_title(e["title"], 4), fmt_day(e["start"], tz, now), fmt_clock(e["start"], tz))))
         else:
-            parts.append("Cancelled: %s." % clip_title(e["title"], 4))
+            parts.append((("change", c), "Cancelled: %s." % clip_title(e["title"], 4)))
     for er in errors[:1]:
-        parts.append("Calendar source problem: %s." % er)
+        parts.append((("error", er), "Calendar source problem: %s." % er.rstrip(".")))
     head = "Talos %s check-in." % job if job else "Talos check-in."
-    words = (head + " " + " ".join(parts)).split()
-    if len(words) > MAX_WORDS:
-        words = words[:MAX_WORDS - 1] + ["..."]
-    return " ".join(words)
+    used, kept, cut = len(head.split()), [], False
+    out = [head]
+    room = MAX_WORDS if used + sum(len(t.split()) for _, t in parts) <= MAX_WORDS else MAX_WORDS - 1     # room for "..." when cutting
+    for ref, text in parts:
+        n = len(text.split())
+        if used + n > room:
+            cut = True
+            break
+        out.append(text)
+        kept.append(ref)
+        used += n
+    if cut:
+        out.append("...")
+    return " ".join(out), kept
+
+
+def build_message(job, soon, deadlines, changes, errors, tz, now):
+    return compose_message(job, soon, deadlines, changes, errors, tz, now)[0]
 
 
 # --------------------------------------------------------------------------- notify
@@ -696,22 +743,27 @@ def run(args):
             if seen.get("last_error") != sig:                     # report a given failure once, not every run
                 errors.append(str(e))
             seen["last_error"] = sig
-            sys.stderr.write("watcher: %s\n" % e)
+            sys.stderr.write("watcher: %s%s\n" % (e, " (%s)" % e.detail if getattr(e, "detail", "") else ""))
         except Exception as e:                                    # a parser bug must not become a traceback
             errors.append("calendar parsing failed (%s)" % type(e).__name__)
             sys.stderr.write("watcher: calendar parsing failed (%s)\n" % type(e).__name__)
 
     soon, changes, snapshot = [], [], None
     new_alerts = {}
+    soon_keys = {}
     if events is not None:
         seen.pop("last_error", None)
         snapshot = {e["key"]: {"start": e["start"].isoformat(), "title": e["title"]} for e in events}
+        if isinstance(seen.get("events"), dict):                  # an event that is in the file but could not be read stays as it was
+            for k, v in seen["events"].items():
+                if k not in snapshot and k.split("|", 1)[0] in UNREADABLE:
+                    snapshot[k] = v
         soon_end = now + dt.timedelta(minutes=setting(cfg, "soon_minutes"))
         for e in sorted(events, key=lambda x: x["start"]):
             k = "soon|%s|%s" % (e["key"], e["start"].isoformat())
             if not e["all_day"] and now <= e["start"] <= soon_end and k not in alerted:
                 soon.append(e)
-                new_alerts[k] = now.isoformat()
+                soon_keys[id(e)] = k
         prev = seen.get("events")
         if isinstance(prev, dict):                                # no baseline on the first run: record, do not alert
             ch_end = now + dt.timedelta(hours=setting(cfg, "changes_hours"))
@@ -723,25 +775,23 @@ def run(args):
                 else:
                     old = dt.datetime.fromisoformat(prev[k]["start"])
                     if old != e["start"] and (old <= ch_end or e["start"] <= ch_end):
-                        changes.append(("moved", e, old))
+                        changes.append(("moved", e, old, {"restore": k}))
             for k, v in prev.items():
-                if k not in snapshot:
+                if k not in snapshot and k.split("|", 1)[0] not in UNREADABLE:
                     old = dt.datetime.fromisoformat(v["start"])
                     if now <= old <= ch_end:
-                        gone.append({"title": v["title"], "start": old, "all_day": False})
+                        gone.append({"title": v["title"], "start": old, "all_day": False, "key": k})
             for a in adds:                                        # same title gone and added = a move by a source with no stable uid
                 m = next((g for g in gone if g["title"] == a["title"]), None)
                 if m:
                     gone.remove(m)
-                    changes.append(("moved", a, m["start"]))
+                    changes.append(("moved", a, m["start"], {"drop": a["key"], "restore": m["key"]}))
                 else:
-                    changes.append(("new", a, None))
+                    changes.append(("new", a, None, {"drop": a["key"]}))
             for g in gone:
-                changes.append(("cancelled", g, None))
+                changes.append(("cancelled", g, None, {"restore": g["key"]}))
             changes = [c for c in changes if "chg|%s" % hashlib.sha1(
                 ("%s|%s|%s" % (c[0], c[1]["title"], c[1]["start"].isoformat())).encode()).hexdigest()[:12] not in alerted]
-            for c in changes:
-                new_alerts["chg|%s" % hashlib.sha1(("%s|%s|%s" % (c[0], c[1]["title"], c[1]["start"].isoformat())).encode()).hexdigest()[:12]] = now.isoformat()
 
     deadlines = []
     if dl_on:
@@ -749,7 +799,6 @@ def run(args):
         for it in items:
             if it[2] not in alerted:
                 deadlines.append(it)
-                new_alerts[it[2]] = now.isoformat()
 
     if not (soon or deadlines or changes or errors):
         if args.dry_run:
@@ -760,7 +809,26 @@ def run(args):
             sys.stderr.write("watcher: %s\n" % w)
         return 0
 
-    msg = build_message(args.job, soon, deadlines, changes, errors, tz, now)
+    msg, kept = compose_message(args.job, soon, deadlines, changes, errors, tz, now)
+    # Only what the final text names (after the three-item and 60-word cuts) counts as announced. A soon event or deadline left out is
+    # simply not marked, so it comes up again. A change is found by comparing with the remembered events, so each change left out
+    # puts its remembered entry back (a move gets its old time, a cancellation keeps its entry, a new event is forgotten again):
+    # the next run finds it again.
+    shown = {id(ref) for kind, ref in kept if kind == "change"}
+    remembered = seen.get("events") if isinstance(seen.get("events"), dict) else {}
+    for c in changes:
+        if id(c) not in shown and snapshot is not None:
+            if c[3].get("drop"):
+                snapshot.pop(c[3]["drop"], None)
+            if c[3].get("restore") in remembered:
+                snapshot[c[3]["restore"]] = remembered[c[3]["restore"]]
+    for kind, ref in kept:
+        if kind == "soon":
+            new_alerts[soon_keys[id(ref)]] = now.isoformat()
+        elif kind == "deadline":
+            new_alerts[ref[2]] = now.isoformat()
+        elif kind == "change":
+            new_alerts["chg|%s" % hashlib.sha1(("%s|%s|%s" % (ref[0], ref[1]["title"], ref[1]["start"].isoformat())).encode()).hexdigest()[:12]] = now.isoformat()
     for w in WARNINGS:
         sys.stderr.write("watcher: %s\n" % w)
     if args.dry_run:

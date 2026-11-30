@@ -130,10 +130,14 @@ export interface ModuleExtras {
   /**
    * Runs after verification, before the pre-filter: what this delivery teaches the connection about itself (`extra` keys,
    * merged into the stored extra before the pre-filter runs), or a refusal with its own reason (`refuse`, recorded as the
-   * delivery's reason in Recent deliveries; 200, nothing stored).
+   * delivery's reason in Recent deliveries; 200, nothing stored), or a hold with its own reason (`hold`: the relay stores the
+   * delivery unprocessed and replays it once the module no longer asks to hold it; bounded in count and age by the relay).
    * Slack: a bot connection learns its bot user id from its first event and refuses another bot's events after that.
    */
-  learn?(raw: RawDelivery, conn: NormalizeConnection): { extra: Record<string, string> } | { refuse: string } | null
+  learn?(
+    raw: RawDelivery,
+    conn: NormalizeConnection,
+  ): { extra: Record<string, string> } | { refuse: string } | { hold: string } | null
   /**
    * Values from the connection's siblings (the other connections of the same integration) that it needs to see, merged
    * into its `extra` whenever the relay hands it to `prefilter`/`normalize`. Slack: the owner's connection gets the bot

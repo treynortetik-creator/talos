@@ -791,7 +791,7 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     configPath: join(home, SUPERVISOR_FILES.config),
     readConfig: readSupervisorConfig,
     resolveClaude: resolveOnPath,
-    env: processEnv,
+    loginEnv,
     extras: () => mainExtras,
     pinnedKey: (id) => pairedDevices.pinnedKey(id),
   })

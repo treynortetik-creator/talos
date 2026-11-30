@@ -275,25 +275,32 @@ describe('slack bot connection', () => {
   it("first event: a new bot connection that has not learned its bot holds back bots' messages to the owner, for a day", () => {
     const owner = conn({ integration: 'slack', thread: 'work', work: true, extra: { owner_slack_id: 'U0OWNER001' } })
     const fresh = bc({ identity: 'bot' })
-    expect(sibs(owner, [fresh])).toEqual({ sibling_bot_unknown: '1' })
+    expect(sibs(owner, [fresh])).toMatchObject({ sibling_bot_unknown: '1' })
     // a set user id but no app id yet is still unknown: a custom-name post would carry only the app id
-    expect(sibs(owner, [bc({ identity: 'bot', bot_user_id: BOT })])).toEqual({
+    expect(sibs(owner, [bc({ identity: 'bot', bot_user_id: BOT })])).toMatchObject({
       sibling_bot_ids: BOT,
       sibling_bot_unknown: '1',
     })
     const held = { ...owner, extra: { ...owner.extra, sibling_bot_unknown: '1' } }
     const bodyFrom = (ev: object) => raw(JSON.stringify({ ...base, event: { ...base.event, ...ev } }))
-    // refused with its own reason (Recent deliveries shows it), not silently pre-filtered
-    expect(ex.learn?.(bodyFrom({ user: BOT, bot_id: 'B0BOT00001' }), held)).toEqual({ refuse: 'held_bot_unknown' })
+    // held with its own reason (Recent deliveries shows it) and replayed later, not silently pre-filtered
+    expect(ex.learn?.(bodyFrom({ user: BOT, bot_id: 'B0BOT00001' }), held)).toEqual({ hold: 'held_bot_unknown' })
     expect(ex.learn?.(bodyFrom({ subtype: 'bot_message', bot_id: 'B0BOT00009' }), held)).toEqual({
-      refuse: 'held_bot_unknown',
+      hold: 'held_bot_unknown',
     })
     expect(ex.learn?.(bodyFrom({}), held)).toBeNull() // people are never held back
     expect(ex.learn?.(bodyFrom({ user: BOT, bot_id: 'B0BOT00001' }), owner)).toBeNull()
     // never installed: a day after the bot connection was made, nothing is held back any more
     const DAY = 24 * 3_600_000
-    expect(sibs(owner, [fresh], NOW - DAY + 1)).toEqual({ sibling_bot_unknown: '1' })
-    expect(sibs(owner, [fresh], NOW - DAY)).toEqual({})
+    const win = (madeAt: number) => `${madeAt}-${madeAt + DAY}`
+    expect(sibs(owner, [fresh], NOW - DAY + 1)).toEqual({
+      sibling_bot_unknown: '1',
+      sibling_bot_windows: win(NOW - DAY + 1),
+    })
+    // ... the window is listed for as long as the bot has not learned (the relay judges each held message by it)
+    expect(sibs(owner, [fresh], NOW - DAY)).toEqual({ sibling_bot_windows: win(NOW - DAY) })
+    expect(sibs(owner, [fresh], NOW - 2 * DAY - 1)).toEqual({ sibling_bot_windows: win(NOW - 2 * DAY - 1) })
+    expect(sibs(owner, [bc()], NOW - DAY)).toEqual({ sibling_bot_ids: BOT, sibling_bot_apps: APP })
     // once known, only that bot is dropped; other bots reach the owner
     const known = { ...owner, extra: { ...owner.extra, ...sibs(owner, [bc()]) } }
     expect(known.extra.sibling_bot_unknown).toBeUndefined()
@@ -306,7 +313,7 @@ describe('slack bot connection', () => {
     expect(slack.prefilter?.(toBot({ user: BOT, bot_id: 'B0BOT00001' }), fresh)).toBe(false)
     // a bot connection takes nothing from its siblings; malformed ids are never passed on
     expect(sibs(bc(), [owner, bc()])).toEqual({})
-    expect(sibs(owner, [bc({ identity: 'bot', bot_user_id: 'x,U0OWNER001', bot_app_id: 'A,B' })])).toEqual({
+    expect(sibs(owner, [bc({ identity: 'bot', bot_user_id: 'x,U0OWNER001', bot_app_id: 'A,B' })])).toMatchObject({
       sibling_bot_unknown: '1',
     })
   })

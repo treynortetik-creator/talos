@@ -2,6 +2,7 @@
 // only when the sleep ends (30 s). Every grandchild started here is killed by the pid it printed, by `killHeldPipes`.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { isSignalablePid } from '../../../packages/testkit/src/pid-guard.ts'
 
 const pids: number[] = []
 
@@ -18,7 +19,7 @@ export function heldPipeBin(dir: string, name: string, pidFile: string, then = '
 }
 
 export function trackPid(pid: number) {
-  if (pid > 0 && !pids.includes(pid)) pids.push(pid)
+  if (isSignalablePid(pid) && !pids.includes(pid)) pids.push(pid)
 }
 
 /** Reads the grandchild pids recorded in `files` and kills them (our own, by pid). */

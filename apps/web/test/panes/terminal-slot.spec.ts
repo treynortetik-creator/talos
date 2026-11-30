@@ -92,6 +92,33 @@ test.describe('with the shell-pane feature', () => {
     expect(close).toEqual([{ type: 'shell_pane_close', thread_id: 'general' }])
   })
 
+  test('our own aria-modal overlay (no data-state) covers the slot; a closed Radix dialog does not', async ({
+    page,
+  }) => {
+    await open(page)
+    await terminalButton(page).click()
+    await expect.poll(async () => (await last(page))?.rect ?? null).not.toBeNull()
+    await page.evaluate(() => {
+      const el = document.createElement('div')
+      el.id = 'own-overlay'
+      el.setAttribute('role', 'dialog')
+      el.setAttribute('aria-modal', 'true')
+      document.body.appendChild(el)
+    })
+    await expect.poll(async () => (await last(page))?.rect).toBeNull()
+    await page.evaluate(() => document.getElementById('own-overlay')?.remove())
+    await expect.poll(async () => (await last(page))?.rect ?? null).not.toBeNull()
+    await page.evaluate(() => {
+      const el = document.createElement('div')
+      el.id = 'closed-radix'
+      el.setAttribute('role', 'dialog')
+      el.setAttribute('data-state', 'closed')
+      document.body.appendChild(el)
+    })
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+    expect((await last(page))?.rect).not.toBeNull()
+  })
+
   test('switching threads is one message with the new id; a pane collapsed or hidden is never a close', async ({
     page,
   }) => {

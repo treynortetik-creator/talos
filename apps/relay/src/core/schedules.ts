@@ -13,6 +13,7 @@ import {
 import { RateLimiter } from '../auth/limits.ts'
 import type { Clock, Logger } from '../services.ts'
 import type { EphemeralRouter } from './ephemeral.ts'
+import type { HubTimers } from './hub-helpers.ts'
 import type { Store } from './store.ts'
 
 // A request_id is answerable for 30 s (S4.2), 100 in flight per socket: both kept by the shared router, core/ephemeral.ts
@@ -49,7 +50,7 @@ export interface ScheduleHost {
   notify(intent: PushIntent): void
   anyVisible(): boolean
   quietNow(): boolean
-  track(handle: unknown): void
+  timers: HubTimers
   /** The hub's shared request router: schedule reads are answered by request_id through it. */
   requests: EphemeralRouter
 }
@@ -79,7 +80,7 @@ export class ScheduleRouter {
 
   stop(): void {
     this.stopped = true
-    if (this.holdTimer) this.h.clock.clearTimeout(this.holdTimer)
+    if (this.holdTimer) this.h.timers.cancel(this.holdTimer)
     this.holdTimer = null
   }
 
@@ -251,8 +252,7 @@ export class ScheduleRouter {
       this.held.clear()
       if (!this.h.anyVisible()) for (const template of templates) this.h.notify({ template })
     }
-    this.holdTimer = this.h.clock.setTimeout(poll, this.h.holdPollMs ?? HOLD_POLL_MS)
-    this.h.track(this.holdTimer)
+    this.holdTimer = this.h.timers.later(poll, this.h.holdPollMs ?? HOLD_POLL_MS)
   }
 
   prune(): void {

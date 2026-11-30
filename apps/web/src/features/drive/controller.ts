@@ -42,6 +42,8 @@ export type DriveDeps = {
   setTimeout(fn: () => void, ms: number): unknown
   clearTimeout(h: unknown): void
   fallbackEnabled(): boolean
+  /** Turns driving off at the relay (setDriving(client, false)); optional: tests run without. */
+  turnOff?: () => Promise<{ ok: boolean }>
   loadThread(): string | null
   saveThread(id: string): void
   /** Survives the PWA being killed. Optional: tests run without. */
@@ -85,6 +87,12 @@ export class DriveController {
   /** /drive is open on this device. */
   private screenOpen = false
   private textThread = new Map<string, string>()
+  /** The owner left with Exit but turning driving off failed: it is tried again once the link is up (memory only). */
+  private offWish = false
+  /** The wish has had its one try for this stretch of being online. */
+  private offTried = false
+  /** The drive window the wish is about: a new window (driving turned on again, here or on another device) ends it. */
+  private offFor: string | null = null
 
   constructor(private readonly d: DriveDeps) {
     this.store = createStore<DriveState>(() => ({
@@ -125,8 +133,29 @@ export class DriveController {
   // ---- which device reads aloud ---------------------------------------------------------------------------------------
   /** A tap on this device turned driving on (Settings, the thread menu, Start driving). */
   claim(): void {
+    this.offWish = false // a turn-on tap ends any earlier wish to turn it off
     this.claimed = true
     this.becomeLocal()
+  }
+  /**
+   * The owner left /drive for good but driving could not be turned off (offline): this device stops reading aloud now, and
+   * driving is turned off once the link is back. Driving itself stays as the relay says.
+   */
+  release(): void {
+    this.local = false
+    this.claimed = false
+    this.sayQueue = []
+    if (this.sayTimer) this.d.clearTimeout(this.sayTimer)
+    this.sayTimer = null
+    for (const p of this.pending.values()) this.d.clearTimeout(p.handle)
+    this.pending.clear()
+    this.d.speech.cancel()
+    this.d.queue.clear()
+    this.d.persist?.saveLocal?.(null)
+    this.offWish = true
+    const st = this.d.client.store.getState()
+    this.offFor = st.config?.voice_notes.driving_until ?? null
+    this.offTried = st.connection === 'online'
   }
   /** A turn-on tap that did not go through. */
   unclaim(): void {
@@ -178,7 +207,11 @@ export class DriveController {
     const act = s.config ? drivingActive(s.config, Date.now()) : false
     if (act && !this.active) this.activate(s)
     else if (!act && this.active) this.deactivate()
-    if (!this.active) return
+    if (!this.active) {
+      this.offWish = false
+      return
+    }
+    this.retryOff(s)
     const until = s.config?.voice_notes.driving_until ?? null
     if (until !== this.expiryFor && this.expiryFor !== null) {
       // Re-extended: the saved marks follow the new window, so a relaunch still finds them.
@@ -188,6 +221,37 @@ export class DriveController {
     this.armExpiry(until)
     this.scanMessages(s)
     this.scanCards(s)
+  }
+
+  /** The wish to turn driving off: one try each time the link comes up, never a loop. */
+  private retryOff(s: ClientState) {
+    if (!this.offWish) return
+    if ((s.config?.voice_notes.driving_until ?? null) !== this.offFor) {
+      this.offWish = false // a new drive window: not the one the owner left
+      return
+    }
+    if (s.connection !== 'online') {
+      this.offTried = false
+      return
+    }
+    if (this.offTried || !this.d.turnOff) return
+    this.offTried = true
+    // The client says online before it applies the ready frame's config (socket-connection.ts), so the window is
+    // checked again on the next tick, when a drive started elsewhere meanwhile has arrived.
+    this.d.setTimeout(() => {
+      const now = this.d.client.store.getState()
+      if (!this.offWish || !this.active || now.connection !== 'online') return
+      if ((now.config?.voice_notes.driving_until ?? null) !== this.offFor) {
+        this.offWish = false
+        return
+      }
+      void this.d.turnOff?.().then(
+        (r) => {
+          if (r.ok) this.offWish = false
+        },
+        () => {}, // a chunk that did not load: the next reconnect tries again
+      )
+    }, 0)
   }
 
   private activate(s: ClientState) {

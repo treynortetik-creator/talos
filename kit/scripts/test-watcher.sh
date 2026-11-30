@@ -91,6 +91,8 @@ check("...and says so", any("ordinal" in x for x in w.WARNINGS), True)
 t = ics("UID:i\nSUMMARY:Folded long\nDTSTART:20261028T090000Z\nDESCRIPTION:x")
 t = t.replace("SUMMARY:Folded long", "SUMMARY:Folded\r\n  long")
 check("line folding", [e["title"] for e in w.expand_ics(t, w.ZoneInfo("UTC"), lo, hi)], ["Folded long"])
+t = ics("UID:m\nSUMMARY:Last day\nDTSTART:20261029T090000Z\nRRULE:FREQ=MONTHLY;BYMONTHDAY=-1")
+check("a BYMONTHDAY the reader cannot expand keeps the first occurrence (it does not vanish)", starts(t), ["10-29 09:00"])
 bad = 0
 for name, okk, got, want in res:
     print(("OK   " if okk else "FAIL ") + name + ("" if okk else "  got %r want %r" % (got, want)))
@@ -101,7 +103,7 @@ done > "$SB/unit.out"
 while IFS= read -r line; do
   case "$line" in "ok   "*) ok "ics: ${line#ok   }";; "FAIL "*) no "ics: ${line#FAIL }";; *) [ -n "${line// /}" ] && no "unit helper output" "$line";; esac
 done < "$SB/unit.out"
-[ "$(grep -c '^ok' "$SB/unit.out")" -ge 9 ] || no "fewer unit checks passed than expected"
+[ "$(grep -c '^ok' "$SB/unit.out")" -ge 10 ] || no "fewer unit checks passed than expected"
 
 # ---------------------------------------------------------------- 3. hits, message shape, dedup
 reset; cfg_ics
@@ -263,6 +265,185 @@ before=$( (cd "$SB" && find agent home/.config -type f | sort; find agent home/.
 run --job eve >/dev/null 2>&1
 after=$( (cd "$SB" && find agent home/.config -type f | sort; find agent home/.config -type f -exec cksum {} + | sort) | cksum)
 [ "$before" = "$after" ] && ok "nothing under the agent folder or the config folder was written" || no "watcher wrote outside the state dir"
+
+# ---------------------------------------------------------------- 12. a bad answer from the calendar is a failed read, not an empty calendar
+reset; cfg_ics
+mkics <<'E'
+x|Budget review|DTSTART:20261029T020000Z
+y|Vendor call|DTSTART:20261029T040000Z
+k|Keep as is|DTSTART:20261029T060000Z
+E
+run >/dev/null 2>&1
+printf '<!DOCTYPE html><html><body><h1>Sign in to continue</h1></body></html>
+' > "$ICS"
+run >/dev/null 2>&1
+grep -q "Cancelled" "$LOG" && no "a login page was read as an empty calendar: every meeting reported cancelled" "$(cat "$LOG")" || ok "an HTML answer does not cancel every meeting"
+grep -q "Calendar source problem" "$LOG" && ok "...it is reported as a calendar source problem" || no "html answer not reported" "$(cat "$LOG")"
+n=$(python3 -c 'import json,sys;print(len(json.load(open(sys.argv[1])).get("events",{})))' "$(seenfile)")
+[ "$n" = 3 ] && ok "...and the remembered events are left as they were" || no "snapshot replaced by the bad answer" "events=$n"
+mkics <<'E'
+x|Budget review|DTSTART:20261029T020000Z
+y|Vendor call|DTSTART:20261029T040000Z
+k|Keep as is|DTSTART:20261029T060000Z
+E
+run >/dev/null 2>&1; [ "$(nlines)" = 1 ] && ok "when the real calendar is back nothing is reported as new or moved" || no "false changes after recovery" "$(cat "$LOG")"
+
+reset; cfg_ics
+mkics <<'E'
+x|Budget review|DTSTART:20261029T020000Z
+y|Vendor call|DTSTART:20261029T040000Z
+E
+run >/dev/null 2>&1
+mkics <<'E'
+x|Budget review|DTSTART:20261029T020000Z
+y|Vendor call|DTSTART:not-a-date
+E
+run >/dev/null 2>&1
+grep -q "Cancelled" "$LOG" && no "an event whose start could not be read was reported cancelled" "$(cat "$LOG")" || ok "an event with an unreadable start is not reported cancelled"
+
+reset
+printf '{"timezone":"UTC","calendar":{"type":"none"}}
+' > "$CFG"
+cat > "$AGENT/memory/STATE.md" <<'S'
+## FUSES
+| Alpha task | 2026-10-29 | open |
+| Bravo task | 2026-10-29 | open |
+| Charlie task | 2026-10-30 | open |
+| Delta task | 2026-10-30 | open |
+S
+run >/dev/null 2>&1
+{ [ "$(nlines)" = 1 ] && ! grep -q Delta "$LOG"; } && ok "four deadlines: the message names three" || no "deadline message" "$(cat "$LOG")"
+run >/dev/null 2>&1
+grep -q "Delta task" "$LOG" && ok "the fourth deadline, never shown, is announced on the next run" || no "the fourth deadline was marked as announced but never shown" "$(cat "$LOG")"
+rm -f "$AGENT/memory/STATE.md"
+
+# a calendar that was cut short is a failed read too
+reset; cfg_ics
+mkics <<'E'
+x|Budget review|DTSTART:20261029T020000Z
+y|Vendor call|DTSTART:20261029T040000Z
+k|Keep as is|DTSTART:20261029T060000Z
+E
+run >/dev/null 2>&1
+size=$(wc -c < "$ICS"); head -c $((size / 2)) "$ICS" > "$SB/half.ics"; cp "$SB/half.ics" "$ICS"
+run >/dev/null 2>&1
+grep -q "Cancelled" "$LOG" && no "a half file was read as a calendar with fewer meetings: the rest reported cancelled" "$(cat "$LOG")" || ok "a calendar cut short (no END:VCALENDAR) does not cancel the meetings that were cut off"
+grep -q "Calendar source problem" "$LOG" && ok "...it is reported as a calendar source problem" || no "half file not reported" "$(cat "$LOG")"
+
+# only what the message really names counts as announced, after the 60-word cut too
+reset
+printf '{"timezone":"UTC","calendar":{"type":"ics","path":"%s"}}
+' "$ICS" > "$CFG"
+mkics <<'E'
+m1|Design sync with Acme folks one|DTSTART:20261029T020000Z
+m2|Design sync with Acme folks two|DTSTART:20261029T020000Z
+m3|Design sync with Acme folks three|DTSTART:20261029T020000Z
+E
+run >/dev/null 2>&1
+mkics <<'E'
+m1|Design sync with Acme folks one|DTSTART:20261029T030000Z
+m2|Design sync with Acme folks two|DTSTART:20261029T030000Z
+m3|Design sync with Acme folks three|DTSTART:20261029T030000Z
+s1|Quarterly planning review with the vendor team one|DTSTART:20261028T170000Z
+s2|Quarterly planning review with the vendor team two|DTSTART:20261028T171000Z
+s3|Quarterly planning review with the vendor team three|DTSTART:20261028T172000Z
+E
+cat > "$AGENT/memory/STATE.md" <<'S'
+## FUSES
+| Domain renewal alpha | 2026-10-29 | open |
+| Domain renewal bravo | 2026-10-29 | open |
+| Domain renewal charlie | 2026-10-29 | open |
+S
+run >/dev/null 2>&1
+shown=$(grep -oE 'Moved:|New:' "$LOG" | wc -l | tr -d ' ')
+marked=$(python3 -c 'import json,sys;print(len([k for k in json.load(open(sys.argv[1])).get("alerted",{}) if k.startswith("chg|")]))' "$(seenfile)")
+[ "$shown" = "$marked" ] && ok "the changes marked as announced are the changes in the text after the 60-word cut ($shown)" || no "marked $marked changes as announced but the message names $shown" "$(cat "$LOG")"
+n=$(python3 -c 'import json,sys;print(len([k for k in json.load(open(sys.argv[1])).get("alerted",{}) if k.startswith(("soon|","deadline|"))]))' "$(seenfile)")
+[ "$n" = 6 ] && ok "...and the three soon events and three deadlines that fit are marked" || no "soon/deadline marks: $n" "$(cat "$LOG")"
+rm -f "$AGENT/memory/STATE.md"
+
+# ---------------------------------------------------------------- 13. changes the message left out come up on the next run
+later(){ TALOS_WATCHER_NOW="2026-10-28T16:30:00+00:00" python3 "$W" "$@"; }
+count(){ grep -o "$1" "$LOG" | wc -l | tr -d ' '; }
+reset; printf '{"timezone":"UTC","calendar":{"type":"ics","path":"%s"}}\n' "$ICS" > "$CFG"
+mkics <<'E'
+m1|Design sync with Acme folks one|DTSTART:20261029T020000Z
+m2|Design sync with Acme folks two|DTSTART:20261029T020000Z
+m3|Design sync with Acme folks three|DTSTART:20261029T020000Z
+E
+run >/dev/null 2>&1
+mkics <<'E'
+m1|Design sync with Acme folks one|DTSTART:20261029T030000Z
+m2|Design sync with Acme folks two|DTSTART:20261029T030000Z
+m3|Design sync with Acme folks three|DTSTART:20261029T030000Z
+s1|Quarterly planning review with the vendor team one|DTSTART:20261028T170000Z
+s2|Quarterly planning review with the vendor team two|DTSTART:20261028T171000Z
+s3|Quarterly planning review with the vendor team three|DTSTART:20261028T172000Z
+E
+cat > "$AGENT/memory/STATE.md" <<'S'
+## FUSES
+| Domain renewal alpha | 2026-10-29 | open |
+| Domain renewal bravo | 2026-10-29 | open |
+| Domain renewal charlie | 2026-10-29 | open |
+S
+run >/dev/null 2>&1; m1=$(count 'Moved:')
+later >/dev/null 2>&1; m2=$(count 'Moved:')
+{ [ "$m1" -ge 1 ] && [ "$m1" -lt 3 ] && [ "$m2" = 3 ]; } && ok "3 moved + 3 soon + 3 deadlines: the moves the 60-word cut left out come up on the next run (3 in all)" || no "moves lost to the cut: $m1 in run 1, $m2 in all" "$(cat "$LOG")"
+rm -f "$AGENT/memory/STATE.md"
+
+reset; printf '{"timezone":"UTC","deadlines":false,"calendar":{"type":"ics","path":"%s"}}\n' "$ICS" > "$CFG"
+mkics <<'E'
+a1|Alpha review call|DTSTART:20261029T020000Z
+a2|Bravo review call|DTSTART:20261029T030000Z
+a3|Charlie review call|DTSTART:20261029T040000Z
+a4|Delta review call|DTSTART:20261029T050000Z
+a5|Echo review call|DTSTART:20261029T060000Z
+E
+run >/dev/null 2>&1
+mkics <<'E'
+E
+run >/dev/null 2>&1; c1=$(count 'Cancelled:')
+later >/dev/null 2>&1; c2=$(count 'Cancelled:')
+{ [ "$c1" = 3 ] && [ "$c2" = 5 ]; } && ok "5 cancellations: three in the first message, the other two on the next run" || no "cancellations lost: $c1 in run 1, $c2 in all" "$(cat "$LOG")"
+later >/dev/null 2>&1; [ "$(count 'Cancelled:')" = 5 ] && ok "...and nothing is repeated after that" || no "cancellations repeated" "$(cat "$LOG")"
+
+reset
+mkics <<'E'
+x|Standing item|DTSTART:20261029T010000Z
+E
+run >/dev/null 2>&1
+mkics <<'E'
+x|Standing item|DTSTART:20261029T010000Z
+a1|Alpha review call|DTSTART:20261029T020000Z
+a2|Bravo review call|DTSTART:20261029T030000Z
+a3|Charlie review call|DTSTART:20261029T040000Z
+a4|Delta review call|DTSTART:20261029T050000Z
+a5|Echo review call|DTSTART:20261029T060000Z
+E
+run >/dev/null 2>&1; n1=$(count 'New:')
+later >/dev/null 2>&1; n2=$(count 'New:')
+{ [ "$n1" = 3 ] && [ "$n2" = 5 ]; } && ok "5 new events: three in the first message, the other two on the next run" || no "new events lost: $n1 in run 1, $n2 in all" "$(cat "$LOG")"
+
+# ---------------------------------------------------------------- 14. what the owner reads says what happened first; the technical part is in the log only
+cfg_ics; reset
+mkics <<'E'
+x|Budget review|DTSTART:20261029T020000Z
+E
+run >/dev/null 2>&1
+printf '<!DOCTYPE html><html><body>Sign in</body></html>\n' > "$ICS"
+run >/dev/null 2>"$SB/err.txt"
+grep -q "The calendar answer was cut off or wasn't a calendar, so nothing was changed." "$LOG" && ok "an answer that is not a calendar: the message says so in plain words" || no "plain wording missing" "$(cat "$LOG")"
+grep -q "VCALENDAR" "$LOG" && no "the notification carries the BEGIN/END:VCALENDAR detail" "$(cat "$LOG")" || ok "...without the BEGIN/END:VCALENDAR detail"
+grep -q "BEGIN:VCALENDAR" "$SB/err.txt" && ok "...which is in the log line" || no "the log line lost the technical detail" "$(cat "$SB/err.txt")"
+reset
+cat > "$SB/half.sh" <<'A'
+#!/bin/bash
+printf 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a\r\nSUMMARY:Cut\r\n'
+A
+printf '{"timezone":"UTC","deadlines":false,"calendar":{"type":"command","command":"bash %s"}}\n' "$SB/half.sh" > "$CFG"
+run >/dev/null 2>"$SB/err.txt"
+grep -q "The calendar command's answer stopped early, so nothing was changed." "$LOG" && ! grep -q "could not be parsed" "$LOG" && ok "a command whose calendar stops early: the plain line, not 'could not be parsed (SourceError)'" || no "command wording" "$(cat "$LOG")"
+grep -q "END:VCALENDAR" "$SB/err.txt" && ok "...with the END:VCALENDAR detail in the log line" || no "no detail in the log line" "$(cat "$SB/err.txt")"
 
 echo "watcher: PASS $PASS FAIL $FAIL"
 [ "$FAIL" -eq 0 ]

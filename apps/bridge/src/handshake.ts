@@ -26,6 +26,7 @@ import {
   PLUGIN_ADD_FEATURE,
   PROBLEMS_FEATURE,
   PROBLEMS_INSTALL_FEATURE,
+  PROBLEMS_OWN_ATTACHED_FEATURE,
   RUN_FEATURE,
   RUN_PANE_FEATURE,
   SCHEDULES_FEATURE,
@@ -36,6 +37,8 @@ import {
   SPEAK_FEATURE,
   SUBTHREADS_FEATURE,
   signChallenge,
+  TERM_SHELL_FEATURE,
+  TERM_TYPE_FEATURE,
   TERM_VIEW_FEATURE,
   THEMES_V2_FEATURE,
   THREAD_SESSIONS_FEATURE,
@@ -83,7 +86,7 @@ export function bridgeFeatures(svc: {
   /** Run in the terminal pane (src/pane-run.ts): only while the Mac app's run channel answers. */
   paneRun?: { available: boolean } | undefined
   /** The read-only terminal view (src/term): the live main bridge with tmux. */
-  term?: { available: boolean } | undefined
+  term?: { available: boolean; canType?: boolean; canShell?: boolean } | undefined
   /** "Add plugin to agent" (src/plugins): present on a live main bridge, which is the one that answers `plugin.add.request`. */
   agentPlugins?: unknown
   /** Sub-threads: advertised only while the Mac app reports it checks a sub-thread's folder (workers.json). */
@@ -129,12 +132,18 @@ export function bridgeFeatures(svc: {
     THEMES_V2_FEATURE,
     // reads the newer Always allow kinds (generic, schedule, undo, config); before attest/1, which a test pins last
     ALWAYS_ALLOW_2_FEATURE,
+    // files the log and error lines of the owner's own report (R1-6); before attest/1, which a test pins last
+    ...(svc.problems ? [PROBLEMS_OWN_ATTACHED_FEATURE] : []),
     // answers a phone's attest.request (BYOR phase 4): last, where an older page goes without it
     ATTEST_FEATURE,
     // last: an older page goes without it. Only while the Mac app's run channel is connected
     ...(svc.paneRun?.available ? [RUN_PANE_FEATURE] : []),
     // after everything else: a page that reads only the first 20 goes without it, as it goes without the view
     ...(svc.term?.available ? [TERM_VIEW_FEATURE] : []),
+    // typing into the pane (piece 2): only when the Mac can write keys; it follows the view, so an older page goes without it too
+    ...(svc.term?.available && svc.term.canType ? [TERM_TYPE_FEATURE] : []),
+    // a login shell on the Mac app's shell.sock (piece 3): last of all, after typing, so an older page goes without it too
+    ...(svc.term?.available && svc.term.canShell ? [TERM_SHELL_FEATURE] : []),
   ]
 }
 

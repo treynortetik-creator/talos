@@ -14,6 +14,7 @@ import {
   readdirSync,
   readFileSync,
   readSync,
+  statSync,
   writeFileSync,
   writeSync,
 } from 'node:fs'
@@ -22,7 +23,7 @@ import type { MessageT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
-import { dropSearchTables, openHistoryOrKeepAside } from '../src/history-recover.ts'
+import { dropSearchTables, openHistoryOrKeepAside, quickCheckCoversFts5 } from '../src/history-recover.ts'
 import { openHistory } from '../src/history-store.ts'
 import { nullLogger } from '../src/log.ts'
 import { WorkerStore } from '../src/worker/store.ts'
@@ -379,6 +380,18 @@ const atLeast = (v: string, min: string) => {
 }
 const FTS5_IN_QUICK_CHECK = atLeast(sqliteVersion, '3.44.0')
 const ftsTest = FTS5_IN_QUICK_CHECK ? test : test.skip
+/** Whether a read-only connection to this file answers queries here, and the code's own detection says quick_check covers FTS5. */
+const readOnlyAnswers = (path: string): boolean => {
+  let db: Database | undefined
+  try {
+    db = new Database(path, { readonly: true })
+    return quickCheckCoversFts5(db)
+  } catch {
+    return false
+  } finally {
+    db?.close()
+  }
+}
 /** The search index's own check runs only where quick_check does not cover FTS5 (before 3.44.0): its seam is reached only there. */
 const indexCheckTest = FTS5_IN_QUICK_CHECK ? test.skip : test
 const freeTrunk = (path: string) => readFileSync(path).readUInt32BE(32)
@@ -650,6 +663,9 @@ describe('what is moved and what is not', () => {
     readonly: () => sqliteError(8, 'SQLITE_READONLY'),
     ioerr: () => sqliteError(10, 'SQLITE_IOERR'),
     ioerrVnode: () => sqliteError(10 | (27 << 8), 'SQLITE_IOERR_VNODE'),
+    ioerrNomem: () => sqliteError(10 | (12 << 8), 'SQLITE_IOERR_NOMEM'),
+    cantopenEmfile: () =>
+      Object.assign(sqliteError(14, 'SQLITE_CANTOPEN'), { message: 'unable to open database file' }),
     corrupt: () => sqliteError(11, 'SQLITE_CORRUPT'),
     corruptVtab: () => sqliteError(11 | (1 << 8), 'SQLITE_CORRUPT_VTAB'),
     full: () => sqliteError(13, 'SQLITE_FULL'),
@@ -708,6 +724,8 @@ describe('what is moved and what is not', () => {
       'misuse',
       'schema',
       'interrupt',
+      'ioerrNomem',
+      'plain',
     ] as const) {
       const f = fresh()
       let repairs = 0
@@ -742,12 +760,16 @@ describe('what is moved and what is not', () => {
     )
   })
 
-  test('a passing error (busy, locked, I/O, a WAL lock, memory) is tried again after a short wait; others are refused at once', () => {
-    for (const k of ['busy', 'locked', 'ioerr', 'protocol', 'nomem'] as const) {
+  // (out of memory from quick_check goes to the tables outside search first; their own out of memory is retried: see below)
+  test('a passing error (busy, locked, I/O, a WAL lock) is tried again after a short wait; others are refused at once', () => {
+    for (const k of ['busy', 'locked', 'ioerr', 'protocol'] as const) {
       const f = fresh()
       const waits: number[] = []
       const q = query([k, k, 'ok'])
+      // the plain path (macOS): on Linux a read-only check that met the error first holds the side files, and a held start
+      // is not retried
       const opened = openHistoryOrKeepAside(f.path, nullLogger, NOW, {
+        platform: 'darwin',
         quickCheck: q.quickCheck,
         sleep: (ms) => waits.push(ms),
       })
@@ -758,12 +780,14 @@ describe('what is moved and what is not', () => {
     }
     const f = fresh()
     const q = query(['perm', 'ok'])
-    expect(() => openHistoryOrKeepAside(f.path, nullLogger, NOW, { quickCheck: q.quickCheck, sleep: noWait })).toThrow()
+    expect(() =>
+      openHistoryOrKeepAside(f.path, nullLogger, NOW, { platform: 'darwin', quickCheck: q.quickCheck, sleep: noWait }),
+    ).toThrow()
     expect(q.seen).toEqual(['perm'])
   })
 
-  test('content errors (corrupt, not a database, a plain SQL error, out of memory every time) go to the repair, then aside', () => {
-    for (const k of ['corrupt', 'corruptVtab', 'notadb', 'plain', 'nomem', 'not ok'] as const) {
+  test('only damage (corrupt, not a database, a check that is not ok) goes to the repair, then aside', () => {
+    for (const k of ['corrupt', 'corruptVtab', 'notadb', 'not ok'] as const) {
       // the repair fixes it (damage only in search): the history opens as it is, nothing moved
       let f = fresh()
       let opened = openHistoryOrKeepAside(f.path, nullLogger, NOW, {
@@ -783,6 +807,123 @@ describe('what is moved and what is not', () => {
       expect(opened.keptAs, k).toBeDefined()
       opened.store.close()
     }
+  })
+
+  // Out of memory was read as damage, so a healthy history was moved aside and the owner saw an empty one. Resource
+  // and passing errors, every time, in the open of the check's connection, the check itself or the search repair, leave the
+  // file exactly as it is (the real repair included) and refuse the start with a line that names the code.
+  test('out of memory and every resource or passing error, every time, in the open, the check or the repair: the file is untouched', () => {
+    const kinds = ['nomem', 'ioerrNomem', 'full', 'busy', 'locked', 'cantopenEmfile', 'ioerr', 'ioerrVnode'] as const
+    const codeOf = (k: (typeof kinds)[number]) => (E[k]() as unknown as { code: string }).code
+    for (const k of kinds)
+      for (const where of ['open', 'check', 'repair'] as const) {
+        const f = fresh()
+        const fail = () => {
+          throw E[k]()
+        }
+        const hooks =
+          where === 'open'
+            ? { openCheck: fail, sleep: noWait }
+            : where === 'check'
+              ? { quickCheck: fail, tableCheck: fail, sleep: noWait } // the tables outside search fail the same way
+              : { quickCheck: query(['not ok']).quickCheck, dropSearch: fail, sleep: noWait }
+        // the read-only check's own -shm and empty -wal (made when no read-write connection reached the file) hold no data
+        const sides = () =>
+          readdirSync(f.home)
+            .filter((n) => !n.endsWith('-shm') && !(n.endsWith('-wal') && statSync(join(f.home, n)).size === 0))
+            .sort()
+        const files = sides()
+        expect(() => openHistoryOrKeepAside(f.path, nullLogger, NOW, hooks), `${k} ${where}`).toThrow(
+          new RegExp(`could not be checked \\(${codeOf(k)}: .*\\); it was left as it is`),
+        )
+        expect(quarantined(f.home), `${k} ${where}`).toHaveLength(0)
+        expect(readFileSync(f.path).equals(f.before), `${k} ${where}`).toBe(true)
+        expect(sides(), `${k} ${where}`).toEqual(files)
+      }
+    // and damage still recovers as before: not a database, the search repair cannot fix it, and the file is kept aside
+    const f = fresh()
+    const opened = openHistoryOrKeepAside(f.path, nullLogger, NOW, {
+      quickCheck: query(['notadb']).quickCheck,
+      dropSearch: () => false,
+      sleep: noWait,
+    })
+    expect(opened.keptAs).toBeDefined()
+    opened.store.close()
+  })
+
+  // Out of memory from quick_check can be garbled search data: the tables outside search are then checked one by one, and the
+  // search repair runs (it keeps every message). A repair that does not fix it (its own check not ok, or corrupt) is damage and
+  // sets the file aside; its own out of memory or a passing error refuses the start, naming that code. Out of memory from the
+  // tables outside search is not damage either: nothing is repaired or moved, and the start is refused.
+  test('out of memory from quick_check: the tables outside search decide; their own out of memory leaves the file untouched', () => {
+    const run = (tables: 'real' | 'nomem' | 'not ok', repairWorks: boolean | (() => boolean)) => {
+      const f = fresh()
+      let repairs = 0
+      const checked: string[] = []
+      let opened: ReturnType<typeof openHistoryOrKeepAside> | undefined
+      let threw: unknown
+      try {
+        opened = openHistoryOrKeepAside(f.path, nullLogger, NOW, {
+          platform: 'darwin',
+          sleep: noWait,
+          quickCheck: () => {
+            throw E.nomem()
+          },
+          ...(tables === 'real'
+            ? {}
+            : {
+                tableCheck: (_db: Database, table: string) => {
+                  checked.push(table)
+                  if (tables === 'nomem') throw E.nomem()
+                  return [{ quick_check: '*** in database main ***' }]
+                },
+              }),
+          dropSearch: () => {
+            repairs++
+            return typeof repairWorks === 'function' ? repairWorks() : repairWorks
+          },
+        })
+      } catch (e) {
+        threw = e
+      }
+      const out = {
+        threw,
+        repairs,
+        checked,
+        keptAs: opened?.keptAs,
+        moved: quarantined(f.home).length,
+        same: readFileSync(f.path).equals(f.before),
+      }
+      opened?.store.close()
+      return out
+    }
+    // the tables outside search are sound: the search repair runs and the history opens, nothing moved
+    let r = run('real', true)
+    expect([r.threw, r.repairs, r.keptAs, r.moved]).toEqual([undefined, 1, undefined, 0])
+    // the repair does not fix it (its own check not ok, or corrupt or not a database): a failed check, the file is set aside
+    r = run('real', false)
+    expect([r.threw, r.repairs, r.keptAs !== undefined]).toEqual([undefined, 1, true])
+    // the repair itself runs out of memory or meets a passing error: refused naming that code, the file as it was
+    for (const k of ['nomem', 'busy'] as const) {
+      r = run('real', () => {
+        throw E[k]()
+      })
+      expect([r.repairs, r.keptAs, r.moved, r.same], k).toEqual([1, undefined, 0, true])
+      expect(String(r.threw), k).toMatch(
+        new RegExp(
+          `could not be checked \\(${k === 'nomem' ? 'SQLITE_NOMEM' : 'SQLITE_BUSY'}: .*\\); it was left as it is`,
+        ),
+      )
+    }
+    // the tables outside search run out of memory too (every try): no repair, no move, the file untouched, refused
+    r = run('nomem', true)
+    expect([r.repairs, r.keptAs, r.moved, r.same]).toEqual([0, undefined, 0, true])
+    expect(String(r.threw)).toMatch(/could not be checked \(SQLITE_NOMEM: .*\); it was left as it is/)
+    expect(r.checked.some((t) => /fts/.test(t))).toBe(false) // only tables outside search are checked one by one
+    expect(r.checked.length).toBe(3) // the first one, on each of three tries
+    // a table outside search is not ok: that is damage, and a repair that cannot fix it sets the file aside as before
+    r = run('not ok', false)
+    expect([r.repairs, r.keptAs !== undefined]).toEqual([1, true])
   })
 
   indexCheckTest(
@@ -823,7 +964,7 @@ describe('what is moved and what is not', () => {
         const r = run(k)
         expect([r.threw, r.repairs, r.keptAs, r.moved], k).toEqual([undefined, 1, undefined, 0])
       }
-      // out of memory every time is read as the content, as from quick_check
+      // out of memory reading the index is search only, as a corrupt answer: the search repair runs, nothing is moved
       expect(run('nomem').repairs).toBe(1)
       // a passing error is tried again (three checks in all), then the start is refused; not about the file: refused at once
       for (const k of ['busy', 'locked', 'ioerr', 'ioerrVnode', 'protocol'] as const) {
@@ -902,7 +1043,9 @@ describe('what is moved and what is not', () => {
   test('a lock that ends in a can-not-tell error after the retries still refuses, and moves nothing', () => {
     const f = fresh()
     const q = query(['busy', 'busy', 'ioerr'])
-    expect(() => openHistoryOrKeepAside(f.path, nullLogger, NOW, { quickCheck: q.quickCheck, sleep: noWait })).toThrow()
+    expect(() =>
+      openHistoryOrKeepAside(f.path, nullLogger, NOW, { platform: 'darwin', quickCheck: q.quickCheck, sleep: noWait }),
+    ).toThrow()
     expect(q.seen).toEqual(['busy', 'busy', 'ioerr'])
     expect(quarantined(f.home)).toHaveLength(0)
   })
@@ -936,6 +1079,64 @@ describe('what is moved and what is not', () => {
     expect(keptAs).toBeDefined()
     expect(readdirSync(home).filter((f) => f.endsWith('.held'))).toEqual([])
     expect(existsSync(join(home, `${keptAs}-wal`))).toBe(false)
+  })
+
+  // The D note: a clean read-only check that covered the search index is the whole verdict, so the read-write check is not run a
+  // second time. It still runs, and still judges, after a read-only check that was not clean or could not run.
+  test('Linux: a clean read-only check is not followed by a second one; one that could not run or was not clean is', () => {
+    const run = (kinds: Kind[], openFails?: 'readonly') => {
+      const f = fresh()
+      const q = query(kinds)
+      const opens: boolean[] = []
+      let out: { keptAs?: string; threw?: unknown } = {}
+      try {
+        const opened = openHistoryOrKeepAside(f.path, nullLogger, NOW, {
+          platform: 'linux',
+          quickCheck: q.quickCheck,
+          dropSearch: () => false,
+          sleep: noWait,
+          openCheck: (path, readonly) => {
+            opens.push(readonly)
+            if (readonly && openFails) throw E.cantopenEmfile()
+            return new Database(path, readonly ? { readonly: true } : { readwrite: true })
+          },
+        })
+        out = { keptAs: opened.keptAs }
+        opened.store.close()
+      } catch (e) {
+        out = { threw: e }
+      }
+      return {
+        ...out,
+        seen: q.seen,
+        opens,
+        same: readFileSync(f.path).equals(f.before),
+        moved: quarantined(f.home).length,
+      }
+    }
+    // clean, and quick_check covered FTS5: one check, read-only only. The read-write one still runs where the code's own detection
+    // says quick_check misses FTS5 (an older SQLite), and where this SQLite cannot query a read-only copy of the fixture: on
+    // macOS a WAL file copied without its -shm opens read-only but answers SQLITE_CANTOPEN to every query, so the read-only
+    // check could not run. Both are read the way the code reads them, so the case checks the right answer on every platform.
+    const whole = readOnlyAnswers(fresh().path)
+    const clean = run(['ok'])
+    expect(clean.seen).toEqual(whole ? ['ok'] : ['ok', 'ok'])
+    expect(clean.opens).toEqual(whole ? [true] : [true, false])
+    expect([clean.keptAs, clean.threw, clean.moved]).toEqual([undefined, undefined, 0])
+    // the read-only check could not open the file: the read-write check runs and judges
+    const noOpen = run(['ok'], 'readonly')
+    expect([noOpen.seen, noOpen.opens, noOpen.keptAs, noOpen.threw]).toEqual([
+      ['ok'],
+      [true, false],
+      undefined,
+      undefined,
+    ])
+    // the read-only check met an error: the read-write one runs, and an error there still refuses and moves nothing
+    const busy = run(['busy'])
+    expect([busy.seen, busy.threw !== undefined, busy.moved, busy.same]).toEqual([['busy', 'busy'], true, 0, true])
+    // the read-only check was not ok: the read-write one runs, and damage it finds is kept aside as before
+    const bad = run(['not ok'])
+    expect([bad.seen, bad.keptAs !== undefined]).toEqual([['not ok', 'not ok'], true])
   })
 
   test('the -wal and -shm are held only on Linux, and only for a file a read-only check did not find healthy', () => {

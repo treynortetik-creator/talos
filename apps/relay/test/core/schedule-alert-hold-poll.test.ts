@@ -3,6 +3,7 @@
 import type { PushIntent } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
 import { describe, expect, it } from 'vitest'
+import { HubTimers } from '../../src/core/hub-helpers.ts'
 import { type ScheduleHost, ScheduleRouter } from '../../src/core/schedules.ts'
 import { RelayEnvSchema } from '../../src/env.ts'
 
@@ -11,6 +12,13 @@ function world(holdPollMs?: number) {
   const sent: PushIntent[] = []
   let quiet = true
   const tracked = { n: 0 }
+  // the hub's real timer set, counting each poll it arms
+  const timers = new HubTimers(clock)
+  const later = timers.later.bind(timers)
+  timers.later = (fn, ms) => {
+    tracked.n++
+    return later(fn, ms)
+  }
   const seen = new Map<string, number>()
   const host = {
     store: { seenAt: (k: string) => seen.get(k), rememberSeen: (k: string) => void seen.set(k, clock.now()) },
@@ -20,7 +28,7 @@ function world(holdPollMs?: number) {
     notify: (i: PushIntent) => void sent.push(i),
     anyVisible: () => false,
     quietNow: () => quiet,
-    track: () => void tracked.n++,
+    timers,
     ...(holdPollMs !== undefined ? { holdPollMs } : {}),
   } as unknown as ScheduleHost
   const router = new ScheduleRouter(host)

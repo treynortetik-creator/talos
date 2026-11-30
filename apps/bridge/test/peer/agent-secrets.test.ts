@@ -34,6 +34,7 @@ afterEach(async () => {
 async function start(lock = false) {
   const base = await startHarness({
     startBridge: false,
+    cliStub: true,
     config: (c) => ({ ...c, ...(lock ? { settings_lock: true } : {}) }),
   })
   h = Object.assign(base, { secrets: memorySecrets() })
@@ -370,7 +371,11 @@ describe('a keychain-wide key store is kept per Talos home', () => {
     const was = ACCOUNT_HOME_TEST.home
     ACCOUNT_HOME_TEST.home = account // the seam: the account's home is this folder, so its default Talos home is under it
     try {
-      const base = await startHarness({ startBridge: false, home: join(account, '.config', 'talos', 'app') })
+      const base = await startHarness({
+        startBridge: false,
+        cliStub: true,
+        home: join(account, '.config', 'talos', 'app'),
+      })
       h = Object.assign(base, { secrets: memorySecrets() })
       put(file(), FAKE_SECRET)
       const r = await cli(['peer', 'add', 'work', '--url', URL_ARG, '--secret-file', file()], {

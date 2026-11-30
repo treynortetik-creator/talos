@@ -238,22 +238,26 @@ public struct TmuxCommands: Equatable, Sendable {
 
   public func killSession() -> [String] { base + ["kill-session", "-t", sessionTarget] }
 
-  /// `#{client_activity}` (seconds since 1970) of each client attached to the session that is a person's terminal (Option C's typing
-  /// guard). A control-mode client (the remote terminal view's: `-C attach -f ignore-size`, never typed through) prints an empty row,
-  /// so watching the pane is never read as the owner being at the keyboard (startup keys, restarts, idle parking). Same format as the
-  /// bridge's tmux-commands.ts.
+  /// `#{client_activity}` (seconds since 1970) of each client attached to the session, with a `V` row for the remote terminal view's
+  /// own client (Option C's typing guard). The view starts its `-C attach -f ignore-size` client with `TERM=talos-view`, and a client's
+  /// `#{client_termname}` is the TERM it was started with, so the view is told apart by that name and not by control mode: an iTerm2
+  /// `-CC` client is a control-mode client too, but it is a person, and its number row counts. Watching the pane is never read as the
+  /// owner being at the keyboard (startup keys, restarts, idle parking). Same format as the bridge's tmux-commands.ts.
   public func listClientsActivity() -> [String] {
-    base + ["list-clients", "-t", sessionTarget, "-F", "#{?client_control_mode,,#{client_activity}}"]
+    base + ["list-clients", "-t", sessionTarget, "-F", "#{?#{==:#{client_termname},talos-view},V,#{client_activity}}"]
   }
 
-  /// `listClientsActivity` output → one time per attached client that is a person's terminal, empty when there is none. An empty row
-  /// is a control-mode client (the remote view) and is skipped. nil when any other row can't be read: that isn't "nobody is typing".
+  /// `listClientsActivity` output → one time per attached client that is a person's terminal, empty when there is none. A `V` row is
+  /// the remote view and is skipped. nil when any other row can't be read, an empty one included: that can't be told from a person at
+  /// the keyboard, and isn't "nobody is typing". tmux ends every row with a newline, so one at the very end is not a row.
   public static func parseClientActivity(_ out: String) -> [Double]? {
-    let rows = out.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+    if out.isEmpty { return [] }
+    var rows = out.components(separatedBy: "\n")
+    if rows.last == "" { rows.removeLast() }  // the newline after tmux's last row, not an empty client row
     var times: [Double] = []
-    for r in rows {
-      if r.isEmpty { continue }  // a control-mode client (the remote view): not someone at the keyboard
-      guard let t = Double(r) else { return nil }
+    for r in rows.map({ $0.trimmingCharacters(in: .whitespaces) }) {
+      if r == "V" { continue }  // the remote view's client: not someone at the keyboard
+      guard let t = Double(r), t.isFinite else { return nil }
       times.append(t)
     }
     return times

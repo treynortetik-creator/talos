@@ -11,6 +11,7 @@ import {
   type DeviceKey,
   newUlid,
   PROBLEMS_FEATURE,
+  PROBLEMS_OWN_ATTACHED_FEATURE,
   type ProblemT,
   sha256Hex,
   signOwnerFrame,
@@ -131,6 +132,63 @@ describe('queued to the relay own bridge', () => {
     expect(got && sha256Hex(got.bytes)).toBe(shot?.sha256)
     expect(Buffer.from(got?.bytes ?? []).equals(PNG)).toBe(true)
     expect(queuedAt(r, body.id)).not.toBeNull()
+  })
+
+  it('R1-6: a Mac that lists problems-own/1 gets the log and error lines in attached, redacted as any report', async () => {
+    const { r, dev } = await world()
+    const mac = await connect(r, [PROBLEMS_FEATURE, PROBLEMS_OWN_ATTACHED_FEATURE])
+    const key = `sk-${'A1b2C3d4'.repeat(6)}`
+    const body = await signedPost(dev, { logs: `line one\nBearer ${key}\nline three` })
+    expect((await send(r, body, dev.deviceId)).status).toBe(201)
+    await mac.waitNotified('problem.item')
+    const p = items(mac)[0]?.problem as ProblemT
+    expect(p).toMatchObject({ source: 'web', kind: 'owner' })
+    expect(p.install).toBeUndefined()
+    expect(p.attached?.errors).toEqual(['TypeError: x is not a function'])
+    expect(p.attached?.logs).toContain('line one')
+    expect(p.attached?.logs).toContain('line three')
+    expect(p.attached?.what_went_wrong).toBe(TEXT)
+    expect(JSON.stringify(p)).not.toContain(key)
+  })
+
+  it('R1-6: queued for a Mac with problems-own/1, resent to the same Mac downgraded: it arrives without attached', async () => {
+    const { r, dev } = await world()
+    // a Mac that takes the frame but never files it (consume: manual), then goes away and comes back as an older build
+    const newer = await kit(r)
+      .bridge({
+        autoReply: false,
+        verifyOwner: false,
+        consume: 'manual',
+        features: [PROBLEMS_FEATURE, PROBLEMS_OWN_ATTACHED_FEATURE],
+      })
+      .connect()
+    const body = await signedPost(dev)
+    expect((await send(r, body, dev.deviceId)).status).toBe(201)
+    const first = (await newer.expectFrame('problem.item')) as unknown as { id: string; problem: ProblemT }
+    expect(first.problem.attached?.logs).toContain('line one')
+    await newer.close()
+    const older = await connect(r, [PROBLEMS_FEATURE])
+    await older.waitNotified('problem.item')
+    const [again] = items(older)
+    expect(again?.id).toBe(first.id)
+    expect(again?.problem.attached).toBeUndefined()
+    expect(again?.problem.message).toContain(TEXT)
+    expect(again?.problem.steps).toContain(TEXT)
+    // what the older Mac's schema still accepts: an owner report from the web with no attached
+    expect(again?.problem).toMatchObject({ source: 'web', kind: 'owner' })
+  })
+
+  it('R1-6: a log too big for the frame is dropped from attached and the problem says it was cut', async () => {
+    const { r, dev } = await world()
+    const mac = await connect(r, [PROBLEMS_FEATURE, PROBLEMS_OWN_ATTACHED_FEATURE])
+    // 60 Ki characters of three UTF-8 bytes each: under the post's character cap, over the frame's byte budget
+    const body = await signedPost(dev, { logs: '漢'.repeat(60 * 1024) })
+    expect((await send(r, body, dev.deviceId)).status).toBe(201)
+    await mac.waitNotified('problem.item')
+    const p = items(mac)[0]?.problem as ProblemT
+    expect(p.attached?.errors).toEqual(['TypeError: x is not a function'])
+    expect(p.attached?.logs).toBeUndefined()
+    expect(p.truncated).toBe(true)
   })
 
   it('names the app that sent it and the screens visited; source stays web', async () => {
@@ -302,5 +360,45 @@ describe('end to end: the owner phone to his Mac', () => {
     expect(shown.attached).toBeUndefined()
     expect(readFileSync(shown.screenshot_path).equals(PNG)).toBe(true)
     expect(notices.join(' ')).not.toContain('another install')
+  })
+  it('R1-6: with problems-own/1 the Mac files and shows his log and error lines', async () => {
+    const { r, dev } = await world()
+    const mac = await connect(r, [PROBLEMS_FEATURE, PROBLEMS_OWN_ATTACHED_FEATURE])
+    const body = await signedPost(dev)
+    expect((await send(r, body, dev.deviceId)).status).toBe(201)
+    await mac.waitNotified('problem.item')
+    const item = items(mac)[0] as { problem: ProblemT }
+    const root = mkdtempSync(join(tmpdir(), 'talos-own-report-e2e-'))
+    dirs.push(root)
+    const home = join(root, 'app')
+    mkdirSync(home, { recursive: true, mode: 0o700 })
+    const svc = new ProblemService({
+      home,
+      clock: { now: () => Date.now(), setTimeout: () => null, clearTimeout: () => undefined },
+      log: createLogger(null, 'error', () => {}),
+      timezone: () => 'UTC',
+      bridgeVersion: '9.9.9',
+      notice: async () => {},
+      fetchScreenshot: async (ref) => {
+        const got = await r.relay.services.media.get(ref.media_id)
+        if (!got) throw new Error('not verified')
+        const path = join(root, `${ref.media_id}.png`)
+        writeFileSync(path, got.bytes)
+        return { path }
+      },
+    })
+    expect(await svc.onItem(item.problem)).toBe('done')
+    await waitFor(() => cli(home, ['errors', 'list']).out.includes(TEXT), 15_000, 'a problem filed')
+    const id = cli(home, ['errors', 'list'])
+      .out.split('\n')
+      .find((l) => l.includes(TEXT))
+      ?.slice(0, 12) as string
+    const show = cli(home, ['errors', 'show', id])
+    expect(show.code).toBe(0)
+    const shown = JSON.parse(show.out.slice(show.out.indexOf('{')))
+    expect(shown.source).toBe('web')
+    expect(shown.install).toBeUndefined()
+    expect(shown.attached.errors).toEqual(['TypeError: x is not a function'])
+    expect(shown.attached.logs).toContain('line two')
   })
 })

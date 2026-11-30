@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it, vi } from 'vitest'
+import { killGroup } from '../packages/testkit/src/pid-guard.ts'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 import { fakeTool } from './fake-tool'
 
@@ -477,7 +478,7 @@ describe('pre-push hook', () => {
       interval: 25,
     })
     const pid = readFileSync(pidFile, 'utf8').trim()
-    process.kill(-(hook.pid as number), 'SIGINT')
+    killGroup(hook.pid, 'SIGINT')
     expect(await code).toBe(130)
     await vi.waitUntil(() => spawnSync('kill', ['-0', pid]).status !== 0, { timeout: 10_000, interval: 25 })
     expect(readdirSync(tmp)).toEqual([])

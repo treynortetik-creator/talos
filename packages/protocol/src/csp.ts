@@ -32,5 +32,11 @@ export function appCsp(origin: string): string {
 export const PAGE_CSP =
   "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:"
 
+/**
+ * The strictest page policy: sandboxed, nothing loads and no script runs. /media/:id/page serves an MCP app page whose stored
+ * policy no longer opens or parses under it, never under PAGE_CSP (R1-4).
+ */
+export const LOCKED_PAGE_CSP = "sandbox; default-src 'none'"
+
 /** The `sandbox` attribute of the frame that shows such a page: script only, never `allow-same-origin` (the web lint refuses it). */
 export const PAGE_SANDBOX_ATTR = 'allow-scripts'

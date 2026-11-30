@@ -45,6 +45,14 @@ final class TalosBridgeViewController: CAPBridgeViewController {
     #else
     static let attester: @MainActor () -> AttestRunning = { LiveAttester() }
     #endif
+    /// The second a resume or handoff check waits after the path is back, and the timer of the quiet retries. Only a DEBUG build (the tests) can replace them.
+    #if DEBUG
+    static var resumePause: (TimeInterval) async -> Void = AttestCoordinator.sleep
+    static var retryScheduler: (TimeInterval, @escaping @MainActor () async -> Void) -> () -> Void = AttestCoordinator.scheduleAfterSleep
+    #else
+    static let resumePause: (TimeInterval) async -> Void = AttestCoordinator.sleep
+    static let retryScheduler: (TimeInterval, @escaping @MainActor () async -> Void) -> () -> Void = AttestCoordinator.scheduleAfterSleep
+    #endif
     private let repinPrompt = RepinPrompt()
     private var trustBanner: TrustBannerView?
     private var trustBlock: TrustBlockView?
@@ -57,6 +65,8 @@ final class TalosBridgeViewController: CAPBridgeViewController {
     /// For tests: the address the last `loadRelay` asked the web view for.
     private(set) var lastRelayLoad: URL?
     private var pathMonitor: NWPathMonitor?
+    /// What the path monitor last said: the Mac check waits on it after a resume or a handoff.
+    private let pathGate = NetworkPathGate()
     private var launchWatchdog: Timer?
     private var revival: WebViewRevival?
     private var launchStarted = Date()
@@ -109,6 +119,7 @@ final class TalosBridgeViewController: CAPBridgeViewController {
         launchWatchdog = nil
         attestTimer?.invalidate()
         attestTimer = nil
+        pathGate.releaseWaiters()
         hardBlockTimer?.invalidate()
         hardBlockTimer = nil
     }
@@ -367,7 +378,9 @@ final class TalosBridgeViewController: CAPBridgeViewController {
                 return await self.repinPrompt.ask(host: host) { self.topPresenter() }
             },
             changed: { [weak self] in self?.trustChanged() },
-            remove: { [weak self] in self?.removeRelay() })
+            remove: { [weak self] in self?.removeRelay() },
+            path: pathGate, pause: TalosBridgeViewController.resumePause,
+            scheduleRetry: TalosBridgeViewController.retryScheduler)
         attestCoordinator = coordinator
         attestTimer = Timer.scheduledTimer(withTimeInterval: AttestSchedule.timerInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -410,7 +423,9 @@ final class TalosBridgeViewController: CAPBridgeViewController {
             removeBanner(); removeBlock()
         case let .unverified(lastVerified, reason):
             removeBlock()
-            showBanner(TrustWords.banner(lastVerified: lastVerified, reason: reason, host: host, now: now))
+            showBanner(
+                line: TrustWords.bannerLine(for: reason),
+                details: TrustWords.details(lastVerified: lastVerified, reason: reason, host: host, now: now))
         case let .failed(reason):
             removeBanner()
             showBlock(title: TrustWords.failTitle, text: TrustWords.failBody(host: host), retry: false)
@@ -437,6 +452,8 @@ final class TalosBridgeViewController: CAPBridgeViewController {
     }
 
     /// For tests: what the native trust surfaces show.
+    var pathGateForTests: NetworkPathGate { pathGate }
+    var trustBannerForTests: TrustBannerView? { trustBanner }
     var isShowingTrustBanner: Bool { trustBanner?.superview != nil }
     var trustBannerText: String? { trustBanner?.message.text }
     var isShowingTrustBlock: Bool { trustBlock?.superview != nil }
@@ -453,10 +470,10 @@ final class TalosBridgeViewController: CAPBridgeViewController {
         "running=\(isLaunchWatchdogRunning) paused=\(watchdogPaused) finished=\(relayPageFinished) fallback=\(showingFallback) appState=\(UIApplication.shared.applicationState.rawValue)"
     }
 
-    private func showBanner(_ text: String) {
+    private func showBanner(line: String, details: String) {
         launchSpinner.stopAnimating()
         if trustBanner == nil {
-            let banner = TrustBannerView(onRetry: { [weak self] in self?.retryTapped() }, onRemove: { [weak self] in self?.removeRelay() })
+            let banner = TrustBannerView(onRetry: { [weak self] in self?.retryTapped() }, onRemove: { [weak self] in self?.askToRemoveRelay() })
             banner.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(banner)
             NSLayoutConstraint.activate([
@@ -466,8 +483,9 @@ final class TalosBridgeViewController: CAPBridgeViewController {
             ])
             trustBanner = banner
         }
-        if trustBanner?.message.text != text { UIAccessibility.post(notification: .announcement, argument: text) }
-        trustBanner?.message.text = text
+        if trustBanner?.message.text != line { UIAccessibility.post(notification: .announcement, argument: line) }
+        trustBanner?.message.text = line
+        trustBanner?.setDetails(details)
         if let banner = trustBanner { view.bringSubviewToFront(banner) }
         applyBannerInset()
     }
@@ -527,7 +545,15 @@ final class TalosBridgeViewController: CAPBridgeViewController {
         runAttest(.retry)
     }
 
-    /// Remove goes straight to the native Add-relay sheet (the phone's list loses this relay first).
+    /// Remove from the banner's Details: the owner is asked first, and Cancel removes nothing. Remove then goes the way the full-screen
+    /// screens' Remove does (`removeRelay`).
+    private func askToRemoveRelay() {
+        guard presentedViewController == nil else { return }
+        topPresenter().present(RemoveConfirm.alert { [weak self] in self?.removeRelay() }, animated: true)
+    }
+
+    /// Remove goes straight to the native Add-relay sheet (the phone's list loses this relay first). It asks nothing itself: the banner
+    /// asks before it calls this, the full-screen fail and hard-block screens call it from their own button.
     private func removeRelay() {
         guard let profile = relayContext?.active.profile,
               let scene = view.window?.windowScene?.delegate as? SceneDelegate, scene.window?.rootViewController === self else { return }
@@ -605,6 +631,7 @@ final class TalosBridgeViewController: CAPBridgeViewController {
             MainActor.assumeIsolated {
                 // The offline page or a blank view is retried first. The page is checked either way: a stuck web process cannot
                 // hide behind a load that is running or the offline page.
+                self?.attestCoordinator?.resumeRetries()
                 self?.resumeLaunchWatchdog()
                 self?.retryIfNeeded()
                 self?.revival?.appDidForeground()
@@ -616,14 +643,17 @@ final class TalosBridgeViewController: CAPBridgeViewController {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.revival?.cancel()
+                    self?.attestCoordinator?.pauseRetries()
                     if name == UIApplication.didEnterBackgroundNotification { self?.pauseLaunchWatchdog() }
                 }
             }
         }
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
-            guard path.status == .satisfied else { return }
+            let satisfied = path.status == .satisfied
             DispatchQueue.main.async {
+                self?.pathGate.update(satisfied: satisfied)
+                guard satisfied else { return }
                 self?.retryIfNeeded()
                 self?.runAttest(.network)
             }

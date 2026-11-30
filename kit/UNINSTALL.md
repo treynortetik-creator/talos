@@ -30,9 +30,10 @@ What to remove, in order. Nothing here happens automatically; that is on purpose
    It also removes the block the optional `--global-pointer` flag added to your global `~/.claude/CLAUDE.md`
    (exactly that block, nothing else; a one-time backup `CLAUDE.md.bak-before-talos` stays beside it).
    Opt-in extras that live outside the agent folder are removed on request:
-   `./uninstall.sh --remove-memory-search` deletes the semantic-search venv and model
-   (`~/.local/share/talos/venv` and `/models`, which also holds the optional reranker, voice and diarization models); the
-   voice environments `venv-qwen` and `venv-stt` in `~/.local/share/talos/` and your own voice clip in
+   `./uninstall.sh --remove-memory-search` deletes the semantic-search model and the optional reranker
+   (`~/.local/share/talos/models/fastembed` and `/models/bge-reranker-v2-m3-int8`) and the shared venv
+   (`~/.local/share/talos/venv`), except that the venv stays when the voice or yt-fetch uses it too. The voice and diarization models
+   are kept; the voice environments `venv-qwen` and `venv-stt` in `~/.local/share/talos/` and your own voice clip in
    `~/.config/talos/voice/` are kept by uninstall and removed by hand (see `setup/local-models.md`, "Removing things"). Hook state (claim-gate and channel-debt records, kill
    switches) is in `~/.local/state/talos/`; it is safe to delete.
 2. **Saved approvals.** Approvals you gave in ordinary sessions live in `.claude/settings.local.json`

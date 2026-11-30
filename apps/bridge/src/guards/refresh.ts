@@ -18,7 +18,7 @@
 import { closeSync, constants, lstatSync, openSync, statSync, unlinkSync, writeSync } from 'node:fs'
 import { basename, dirname, join, sep } from 'node:path'
 import type { BridgeEnv } from '../config.ts'
-import { BUN_CACHE_OFF } from '../mcp-config.ts'
+import { BUN_CACHE_OFF, bridgeBunfig } from '../mcp-config.ts'
 import { processStartTime } from '../proc-identity.ts'
 import { readRegularFile } from '../safe-open.ts'
 import { parseGuardConfig } from './hook.ts'
@@ -65,9 +65,28 @@ const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 type Shape = { re: RegExp; pick(m: RegExpExecArray): [string, string, string, string] | undefined }
 /**
  * The hook commands install has written, each read back to its bun, cli.ts, rules file and hash. Another shape is one more entry here.
- * Current: fails closed when it cannot start (`hookCommand`). Before 2026-11-14: the bare command.
+ * Current: fails closed when it cannot start, and runs bun with no .env and the checkout's own bunfig.toml (`hookCommand`). Before 2026-11-27:
+ * the same without those two flags and without `unset BUN_OPTIONS` (both read as ours). Before 2026-11-14: the bare command.
  */
 const SHAPES: Shape[] = [
+  {
+    re: new RegExp(
+      `^\\[ -f (${Q}) \\] && \\[ -x (${Q}) \\] && \\[ -f (${Q}) \\] && \\[ -f (${Q}) \\] && (?:unset BUN_OPTIONS && )?${BUN_CACHE_OFF.name}=${BUN_CACHE_OFF.value} exec (${Q}) --no-env-file --config=(${Q}) (${Q}) guard-hook --config (${Q}) --sha ${HEX} \\|\\| printf '%s\\\\n' '${esc(GUARD_HOOK_GONE_JSON)}'$`,
+    ),
+    // the bunfig.toml is the one beside the cli.ts's `src` folder (the checkout's own), nothing else
+    pick: (m) => {
+      if (m[1] !== m[2] || m[1] !== m[5] || m[3] !== m[7] || m[4] !== m[6]) return undefined
+      try {
+        const cli = JSON.parse(m[3] as string) as string
+        const want = cli.endsWith('/src/cli.ts') && bridgeBunfig(cli.slice(0, -'/src/cli.ts'.length))
+        return want && JSON.parse(m[4] as string) === want
+          ? ([m[1], m[3], m[8], m[9]] as [string, string, string, string])
+          : undefined
+      } catch {
+        return undefined
+      }
+    },
+  },
   {
     re: new RegExp(
       `^\\[ -f (${Q}) \\] && \\[ -x (${Q}) \\] && \\[ -f (${Q}) \\] && (?:${BUN_CACHE_OFF.name}=${BUN_CACHE_OFF.value} )?exec (${Q}) (${Q}) guard-hook --config (${Q}) --sha ${HEX} \\|\\| printf '%s\\\\n' '${esc(GUARD_HOOK_GONE_JSON)}'$`,

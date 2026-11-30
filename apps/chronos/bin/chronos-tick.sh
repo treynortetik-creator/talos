@@ -75,11 +75,15 @@ elif [ -e "$CH_HOME/headless.blocked" ]; then
   echo "$(date '+%F %T') TRIGGERS skipped: headless runs are blocked (see headless.blocked)" >> "$CH_LOGS/chronos.log"
 else
   # Whatever the pass printed is kept even when it ends badly (killed at its deadline, rc 137). Every printed line is an event the pass has
-  # already marked as seen (state saved, webhook queue file deleted), so dropping the output would lose those events for good. Each line is
+  # already marked as seen (state saved; a webhook delivery stays queued until its claim), so dropping the output would lose those events for good. Each line is
   # written whole and is checked again below (id, hash, claim-event, the event file).
   HITS=$(ch_step "$CH_TRIGGER_DEADLINE_S" triggers "$PYBIN" "$DIR/chronos" triggers 2>>"$CH_LOGS/chronos.log")
   while IFS='|' read -r tid thash tfile ttype; do
     [ -n "$tid" ] && [ -n "$thash" ] || continue
+    if [ "$tid" = NOTICE ]; then     # NOTICE|<job id>|<text>: told to the owner through the notify command, with CHRONOS_JOB exported like the session-wait notice
+      ( CHRONOS_JOB="$thash" CHRONOS_EVENT=hold_released ch_step "$CH_STEP_DEADLINE_S" notify "$DIR/chronos-notify" "$tfile" ) >/dev/null 2>&1 &
+      continue
+    fi
     case "$thash" in *[!0123456789abcdef]*) continue ;; esac  # spelled out: a-f matches capitals under a UTF-8 locale on bash 3.2
     [ "$(ch_step "$CH_STEP_DEADLINE_S" claim-event "$PYBIN" "$DIR/chronos" claim-event "$tid" "$thash")" = "CLAIMED" ] || { echo "$(date '+%F %T') TRIGGER claim busy $tid $thash" >> "$CH_LOGS/chronos.log"; continue; }
     echo "$(date '+%F %T') CLAIMED $tid TRIGGER $ttype $thash -> spawning event run" >> "$CH_LOGS/chronos.log"

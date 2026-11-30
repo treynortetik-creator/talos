@@ -1,6 +1,6 @@
-// The bug reporter in a real browser (fake mode, production build): opened from the palette and from Help, desktop and 375 x 812,
-// both themes with axe, the keyboard (focus in, Esc out and back), Blur drawn on the real capture, the preview is the payload,
-// and Send reaches the client with a picture. The fake Mac answers `context` from made-up data.
+// The bug reporter in a real browser (fake mode, production build): opened from the palette (its button on a phone) and from
+// Help, desktop and 375 x 812, both themes with axe, the keyboard (focus in, Esc out and back), Blur drawn on the real capture,
+// the preview is the payload, and Send reaches the client with a picture. The fake Mac answers `context` from made-up data.
 import { expect, type Page } from '@playwright/test'
 import { expectAxeClean } from '../cards/e2e.ts'
 import { test } from '../helpers/ios-readback.ts'
@@ -8,11 +8,17 @@ import { openPalette } from '../helpers/keys.ts'
 
 test.use({ bypassCSP: true, serviceWorkers: 'block' })
 
+/** The palette where it may open (a fine pointer, as palette/allowed.ts decides); a phone has none, so the way a user opens it
+ *  there: the Report a bug button. */
 async function openFromPalette(page: Page) {
   await page.goto('/')
-  await openPalette(page)
-  await page.getByRole('combobox').fill('report a bug')
-  await page.keyboard.press('Enter')
+  if (await page.evaluate(() => matchMedia('(any-pointer: fine)').matches)) {
+    await openPalette(page)
+    await page.getByRole('combobox').fill('report a bug')
+    await page.keyboard.press('Enter')
+  } else {
+    await page.getByTestId('bug-button').filter({ visible: true }).first().click()
+  }
   // the form loads on first use; on a loaded machine that can take longer than expect's 5 s (see the Help row test)
   await expect(page.getByRole('dialog', { name: 'Report a bug' })).toBeVisible({ timeout: 0 })
 }
@@ -130,7 +136,8 @@ test('Text tool: a word typed on the picture is kept, and Esc in its field leave
   await expect(d).toBeHidden()
 })
 
-test('keyboard: focus goes into the form and Esc closes it and gives focus back', async ({ page }) => {
+test('keyboard: focus goes into the form and Esc closes it and gives focus back', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'opened from the palette by its chord: a phone has no palette')
   await page.goto('/')
   const opener = page.getByRole('button', { name: /search and commands/i }).first()
   await opener.focus({ timeout: 1000 }).catch(() => undefined)
@@ -173,10 +180,9 @@ test.describe('phone 375 x 812', () => {
       bugs.context = () => (h === 'never' ? new Promise(() => undefined) : Promise.reject(new Error('away')))
     }, how)
   }
+  /** On the page as it is: the phone's Report a bug button (the phone has no palette). */
   async function openHere(page: Page) {
-    await page.keyboard.press('ControlOrMeta+k')
-    await page.getByRole('combobox').fill('report a bug')
-    await page.keyboard.press('Enter')
+    await page.getByTestId('bug-button').filter({ visible: true }).first().click()
     await expect(page.getByRole('dialog', { name: 'Report a bug' })).toBeVisible()
   }
 

@@ -160,6 +160,8 @@ export const appFrames = {
       case 'term.open':
       case 'term.resume':
       case 'term.close':
+      case 'term.input':
+      case 'term.resize':
         if (!this.ownerDeviceOk(a, frame.device_id, frame.id)) return
         return this.term.onApp(a.id, frame.device_id, frame, raw)
       case 'term.ack':

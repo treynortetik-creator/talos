@@ -5,7 +5,12 @@
 //
 // The offsets: the stream's absolute byte offset counts every `%output` byte of the pane. `term.out{at}` carries the offset of its
 // first byte; `term.key{at}` is a picture exact for `at`; `term.ack{upto}` and `term.resume{from}` are in the same offsets.
-// There is no typing path here: nothing in this file writes to a pane, and the control client's stdin takes only the read commands of control.ts (writeControl).
+// The control client's stdin takes only the read commands of control.ts (writeControl), and it never writes to a pane. Typing (piece 2,
+// the 'type' tier) goes through `writeKeys`, which runs the normal `send-keys -H` after leaving copy mode on its own tmux invocation
+// (wiring.ts), and ONLY for a frame that passes every check in `input()`: the view is open and of tier 'type', the signer opened it,
+// and `n` is exactly the last written + 1. The caller (inbound-term.ts) has already verified the signature, that the id was never
+// seen, and that `ts` is within two minutes. Input is at most once: nothing is ever retried, and what is typed is never stored or
+// logged here (the audit row counts bytes and frames only).
 //
 // Time goes through the bridge's clock only (the 16 ms coalescing, the idle and the maximum time), so a test drives it with a
 // fake one. The frames that open, resume and close a view were verified by the caller (inbound-term.ts): signature, pinned
@@ -22,14 +27,18 @@ import {
   TERM_OPEN_MAX_AGE_MS,
   TERM_OUT_MAX_BYTES,
   TERM_RING_BYTES,
+  TERM_SHELL_MAX,
+  TERM_SHELL_RING_BYTES,
   TERM_WINDOW_BYTES,
   TERM_WINDOW_FRAMES,
+  termBytes,
 } from '@talos-app/protocol'
 import type { Clock } from '../clock.ts'
 import type { Logger } from '../log.ts'
 import type { TermAudit } from './audit.ts'
 import type { OpenSource, PaneSource } from './control.ts'
 import { Ring } from './ring.ts'
+import type { ShellOpener, ShellSource } from './shell-link.ts'
 
 type Watch = {
   session: string
@@ -43,6 +52,8 @@ type View = {
   termId: string
   deviceId: string
   target: string
+  /** 'view' (read-only), 'type' (also takes keys) or 'shell' (a login shell the Mac app runs; its source is a ShellSource). */
+  tier: 'view' | 'type' | 'shell'
   watch: Watch
   /** The next offset to send, and the offset the page has acked up to, and where each frame not yet acked ends. */
   next: number
@@ -62,6 +73,14 @@ type View = {
   bytes: number
   frames: number
   closed: boolean
+  /** Input: the last `n` taken (counted the moment it passed the checks), the last one actually written, and the write queue. */
+  lastN: number
+  written: number
+  chain: Promise<void>
+  bytesIn: number
+  framesIn: number
+  /** Acks sent so far: an answer to a refusal that waited out a write is dropped when the write's own ack went out meanwhile. */
+  acksSent: number
 }
 
 export type TermServiceDeps = {
@@ -75,6 +94,22 @@ export type TermServiceDeps = {
   sessionOf(target: string): string | null
   /** Is this device still pinned and not revoked? Asked now and then while its views are open. Absent: always. */
   deviceOk?(deviceId: string): boolean
+  /**
+   * Types bytes into a session's pane (leaving copy mode first); true when tmux took them. Absent: this Mac does not take typing,
+   * does not list term-type/1, and answers a type open `unsupported`. Never retried, never logged with its bytes.
+   */
+  writeKeys?(session: string, paneId: string, bytes: Uint8Array): Promise<boolean>
+  /** Typing happened on this session (seconds since 1970): the supervisor reads it as the owner being at the keyboard. */
+  noteTyping?(session: string, atSeconds: number): void
+  /** The last type view of a session closed: the mark is removed (the supervisor must not read old typing as the owner there). */
+  clearTyping?(session: string): void
+  /**
+   * Opens a shell on the Mac app (shell-link.ts) with the owner's signed open frame as received. Absent: this Mac cannot (not a Mac,
+   * or a test), does not list term-shell/1, and answers a shell open `unsupported`.
+   */
+  openShell?: ShellOpener
+  /** A shell was opened by this device (it passed the app's own checks and started): the notice to Main and the other devices. */
+  shellOpened?(deviceId: string): void
   idleS?: number
   maxS?: number
 }
@@ -84,11 +119,22 @@ export const KEY_MIN_GAP_MS = 2000
 const KEY_RAPID_MAX = 5
 const GONE_MAX = 1000
 const DEVICE_CHECK_MS = 1000
+/** Typing is noted for the supervisor at most this often per session. */
+const TYPING_NOTE_MS = 5000
 
 const env = (clock: Clock) => ({ v: 1 as const, id: newUlid(), ts: new Date(clock.now()).toISOString() })
 
 export class TermService {
   readonly available = true
+  /** True when this Mac can write keys into a pane (the 'type' tier, feature term-type/1). */
+  get canType(): boolean {
+    return this.d.writeKeys !== undefined
+  }
+  /** True when this Mac can open a shell on the Mac app (the 'shell' tier, feature term-shell/1). */
+  get canShell(): boolean {
+    return this.d.openShell !== undefined
+  }
+  private typingNoted = new Map<string, number>()
   private views = new Map<string, View>()
   private watches = new Map<string, Watch>()
   private opening = new Map<string, Promise<Watch | 'no_pane' | 'unavailable'>>()
@@ -129,10 +175,18 @@ export class TermService {
 
   // ---- frames from the page (verified by the caller) ---------------------------------------------------------------
 
-  async open(frame: { term_id: string; target: string }, deviceId: string): Promise<void> {
+  async open(
+    frame: { term_id: string; target?: string | undefined; tier?: 'view' | 'type' | 'shell' },
+    deviceId: string,
+    /** The owner's signed frame as received (a shell passes it on to the app, which checks the signature itself). */
+    raw?: Record<string, unknown>,
+  ): Promise<void> {
     const d = this.d
     const termId = frame.term_id
+    const tier = frame.tier ?? 'view'
     if (this.stopped) return void this.sendClosed(termId, 'restart')
+    if (tier === 'type' && !this.canType) return void this.sendClosed(termId, 'unsupported')
+    if (tier === 'shell' && !this.canShell) return void this.sendClosed(termId, 'unsupported')
     const left = this.gone.get(termId)
     if (left !== undefined && d.clock.now() - left <= TERM_OPEN_MAX_AGE_MS)
       return void this.sendClosed(termId, 'refused')
@@ -143,30 +197,11 @@ export class TermService {
       return void this.closeView(same, 'refused', true)
     }
     if (this.views.size >= TERM_MAX_OPEN) return void this.sendClosed(termId, 'too_many')
-    const session = d.sessionOf(frame.target)
-    if (!session) return void this.sendClosed(termId, 'no_pane')
+    if (tier === 'shell') return this.openShell(termId, deviceId, raw)
+    const session = frame.target === undefined ? null : d.sessionOf(frame.target)
+    if (!session || frame.target === undefined) return void this.sendClosed(termId, 'no_pane')
     // Counted before the first await: two opens at once must not both pass the limit.
-    const reserve: View = {
-      termId,
-      deviceId,
-      target: frame.target,
-      watch: undefined as unknown as Watch,
-      next: 0,
-      acked: 0,
-      inflight: [],
-      needKey: true,
-      keying: false,
-      lastKeyAt: Number.NEGATIVE_INFINITY,
-      rapidKeys: 0,
-      keyWait: null,
-      waited: false,
-      keyFor: 'mac',
-      idle: null,
-      max: null,
-      bytes: 0,
-      frames: 0,
-      closed: false,
-    }
+    const reserve = this.reserve(termId, deviceId, frame.target, tier)
     this.views.set(termId, reserve)
     this.starting.set(session, (this.starting.get(session) ?? 0) + 1)
     const watch = await this.watchFor(session)
@@ -187,19 +222,229 @@ export class TermService {
     const maxMs = (d.maxS ?? TERM_MAX_S) * 1000
     reserve.idle = d.clock.setTimeout(() => this.closeView(reserve, 'idle', true), idleMs)
     reserve.max = d.clock.setTimeout(() => this.closeView(reserve, 'max', true), maxMs)
-    d.audit.open({ term_id: termId, tier: 'view', device_id: deviceId, target: frame.target, opened_at: d.clock.now() })
+    d.audit.open({ term_id: termId, tier, device_id: deviceId, target: frame.target, opened_at: d.clock.now() })
     const size = watch.source.size()
     d.send({
       ...env(d.clock),
       type: 'term.opened',
       term_id: termId,
-      tier: 'view',
+      tier,
       cols: size.cols,
       rows: size.rows,
       idle_s: d.idleS ?? TERM_IDLE_S,
       max_s: d.maxS ?? TERM_MAX_S,
     })
     this.pump(reserve)
+  }
+
+  /** A view that is counted at once (before the first await), and not yet attached to a watch. */
+  private reserve(termId: string, deviceId: string, target: string, tier: View['tier']): View {
+    return {
+      termId,
+      deviceId,
+      target,
+      tier,
+      watch: undefined as unknown as Watch,
+      next: 0,
+      acked: 0,
+      inflight: [],
+      needKey: true,
+      keying: false,
+      lastKeyAt: Number.NEGATIVE_INFINITY,
+      rapidKeys: 0,
+      keyWait: null,
+      waited: false,
+      keyFor: 'mac',
+      idle: null,
+      max: null,
+      bytes: 0,
+      frames: 0,
+      closed: false,
+      lastN: 0,
+      written: 0,
+      chain: Promise.resolve(),
+      bytesIn: 0,
+      framesIn: 0,
+      acksSent: 0,
+    }
+  }
+
+  /**
+   * A shell: the Mac app runs the pty (shell-link.ts), so there is no tmux watch to share; the shell's own ring (512 KiB) and its one
+   * viewer are the watch. At most TERM_SHELL_MAX at once (the relay says so too). The answer is the app's: no app is `no_mac_app`,
+   * its own refusal is `refused`, and `opened` is passed on with the app's size and times.
+   */
+  private async openShell(termId: string, deviceId: string, raw: Record<string, unknown> | undefined): Promise<void> {
+    const d = this.d
+    if (!d.openShell || !raw) return void this.sendClosed(termId, 'refused')
+    let shells = 0
+    for (const v of this.views.values()) if (v.tier === 'shell') shells++
+    if (shells >= TERM_SHELL_MAX) return void this.sendClosed(termId, 'too_many')
+    const reserve = this.reserve(termId, deviceId, '', 'shell')
+    this.views.set(termId, reserve)
+    let source: ShellSource | { error: string }
+    try {
+      source = await d.openShell(raw, termId)
+    } catch {
+      source = { error: 'no_mac_app' }
+    }
+    if ('error' in source || this.stopped || reserve.closed) {
+      if (this.views.get(termId) === reserve) this.views.delete(termId)
+      if (!('error' in source)) source.end(this.stopped ? 'restart' : 'socket_closed') // nobody is looking any more: the shell must not run for nobody
+      if (!reserve.closed)
+        this.sendClosed(termId, 'error' in source ? source.error : this.stopped ? 'restart' : 'socket_closed')
+      return
+    }
+    const watch = this.makeWatch(`shell:${termId}`, source, TERM_SHELL_RING_BYTES)
+    source.onSkip((at) => watch.ring.skipTo(at))
+    source.onClosed((why) => this.closeView(reserve, why, true))
+    reserve.watch = watch
+    watch.views.add(reserve)
+    reserve.idle = d.clock.setTimeout(() => this.closeView(reserve, 'idle', true), (d.idleS ?? TERM_IDLE_S) * 1000)
+    reserve.max = d.clock.setTimeout(() => this.closeView(reserve, 'max', true), (d.maxS ?? TERM_MAX_S) * 1000)
+    d.audit.open({ term_id: termId, tier: 'shell', device_id: deviceId, target: '', opened_at: d.clock.now() })
+    const size = source.size()
+    d.send({
+      ...env(d.clock),
+      type: 'term.opened',
+      term_id: termId,
+      tier: 'shell',
+      cols: size.cols,
+      rows: size.rows,
+      idle_s: source.idleS,
+      max_s: source.maxS,
+    })
+    try {
+      d.shellOpened?.(deviceId)
+    } catch (e) {
+      d.log.warn('shell open notice failed', { error: (e as Error).message })
+    }
+    this.pump(reserve)
+  }
+
+  /**
+   * `term.input`, after the caller verified it (signature, pinned device, an id never seen, `ts` within two minutes). Written only
+   * when the view is open and of tier 'type', the signer opened it, and `n` is exactly the last taken + 1; anything else writes
+   * NOTHING (a duplicate or a gap is answered with the last n written, so the page learns where the Mac is). The writes of a view
+   * run one at a time in n order; a write that fails is never retried or acked: the view closes (`input_failed`) and the page
+   * shows every unacked key as Not sent.
+   */
+  async input(
+    frame: { term_id: string; n: number; bytes_b64: string },
+    deviceId: string,
+    /** The owner's signed frame as received: a shell forwards it to the app, which checks the signature itself. */
+    raw?: Record<string, unknown>,
+  ): Promise<void> {
+    const v = this.views.get(frame.term_id)
+    if (!v || v.closed || !v.watch) return // no such session (a restart, a closed view, one still starting): nothing to write to
+    if (v.deviceId !== deviceId)
+      return void this.d.log.security('terminal input from another device', { term_id: frame.term_id })
+    const shell = v.tier === 'shell' ? (v.watch.source as ShellSource) : null
+    if (v.tier === 'view' || (shell ? !raw : !this.d.writeKeys))
+      return void this.d.log.security('terminal input on a view that does not take typing', { term_id: frame.term_id })
+    this.touch(v) // typing is the page speaking
+    this.sweepDevices()
+    if (v.closed) return
+    if (frame.n !== v.lastN + 1) return void this.ackAfterWrites(v)
+    let bytes: Uint8Array
+    try {
+      bytes = termBytes(frame.bytes_b64)
+    } catch {
+      return void this.ackAfterWrites(v) // the schema refused this before it got here; belt and braces
+    }
+    // taken NOW, before the first await: the same n arriving again an instant later is a duplicate, never a second write
+    v.lastN = frame.n
+    const n = frame.n
+    const write = this.d.writeKeys
+    v.chain = v.chain.then(async () => {
+      if (v.closed) return
+      if (shell && raw) {
+        // The app writes it (after its own signature, device, n, id and age checks) and says which n it reached: that is what the page is told.
+        let reached: number | null = null
+        try {
+          reached = await shell.input(raw)
+        } catch {
+          reached = null // never the error's text
+        }
+        if (v.closed) return
+        if (reached === null) {
+          this.d.log.warn('shell input was not answered by the app; view closed')
+          return void this.closeView(v, 'input_failed', true)
+        }
+        if (reached < n) {
+          // The app refused this frame, but the bridge has already taken `n`: from here every key would be a gap at the app and the page
+          // would sit deaf with keys Not sent. Like a failed write at a tmux pane, the view ends and the page is told why.
+          this.d.log.warn('shell input was refused by the app; view closed')
+          return void this.closeView(v, 'input_failed', true)
+        }
+        v.bytesIn += bytes.length
+        v.framesIn++
+        v.written = reached
+        return void this.sendInputAck(v)
+      }
+      if (!write) return
+      let ok = false
+      try {
+        ok = await write.call(this.d, v.watch.session, v.watch.source.paneId, bytes)
+      } catch {
+        ok = false // never the error's text: it could carry the bytes
+      }
+      if (v.closed) return
+      if (!ok) {
+        this.d.log.warn('terminal input could not be written; view closed')
+        return void this.closeView(v, 'input_failed', true)
+      }
+      v.written = n
+      v.bytesIn += bytes.length
+      v.framesIn++
+      this.sendInputAck(v)
+      this.noteTyping(v.watch.session)
+    })
+    await v.chain
+  }
+
+  /** A signed input that failed its age check (late): nothing is written; the owner's own device is told where the Mac is. */
+  refusedInput(termId: string, deviceId: string): void {
+    const v = this.views.get(termId)
+    if (!v || v.closed || !v.watch || v.deviceId !== deviceId || v.tier === 'view') return
+    this.ackAfterWrites(v)
+  }
+
+  /**
+   * `term.resize`, after the caller verified it: the owner's window changed size. Only a shell takes it (it is the owner's own pty; the
+   * agent's pane keeps its size) and only from the device that opened it; the app gets the clamped size.
+   */
+  resize(termId: string, cols: number, rows: number, deviceId: string): void {
+    const v = this.views.get(termId)
+    if (!v || v.closed || !v.watch || v.tier !== 'shell') return
+    if (v.deviceId !== deviceId)
+      return void this.d.log.security('terminal resize from another device', { term_id: termId })
+    this.touch(v)
+    ;(v.watch.source as ShellSource).resize(cols, rows)
+  }
+
+  /**
+   * An answer to a refused frame says where the Mac IS, so it waits for every write already taken: a duplicate of the frame being
+   * written must not make the page read "refused" (the key is landing), and a write that then fails sends no ack at all.
+   */
+  private ackAfterWrites(v: View): void {
+    const mark = v.acksSent
+    // A write that finished meanwhile sent its own ack (the same n): a second one would reach a page that has already moved on.
+    void v.chain.then(() => v.acksSent === mark && this.sendInputAck(v))
+  }
+
+  private sendInputAck(v: View): void {
+    if (v.closed) return
+    v.acksSent++
+    this.d.send({ ...env(this.d.clock), type: 'term.input_ack', term_id: v.termId, n: v.written })
+  }
+
+  private noteTyping(session: string): void {
+    const now = this.d.clock.now()
+    const last = this.typingNoted.get(session)
+    if (!this.d.noteTyping || (last !== undefined && now - last < TYPING_NOTE_MS)) return
+    this.typingNoted.set(session, now)
+    this.d.noteTyping(session, Math.floor(now / 1000))
   }
 
   /** The page asks again from offset `from` (after a lag, or a reconnect on the same connection). */
@@ -295,51 +540,65 @@ export class TermService {
     if (have) return Promise.resolve(have)
     let p = this.opening.get(session)
     if (!p) {
-      p = this.d.openSource(session).then((s) => {
-        this.opening.delete(session)
-        if ('error' in s) return s.error === 'unavailable' ? ('unavailable' as const) : ('no_pane' as const)
-        const watch: Watch = { session, source: s, ring: new Ring(TERM_RING_BYTES), views: new Set(), flush: null }
-        this.watches.set(session, watch)
-        s.onOutput((data) => {
-          watch.ring.push(data)
-          // coalesced: at most one flush per 16 ms, whatever the pane prints
-          watch.flush ??= this.d.clock.setTimeout(() => {
-            watch.flush = null
-            this.sweepDevices()
-            for (const v of [...watch.views]) this.pump(v)
-          }, TERM_COALESCE_MS)
+      // an opener that throws or rejects is "unavailable", and is never remembered as this session's opener
+      let started: ReturnType<typeof this.d.openSource>
+      try {
+        started = this.d.openSource(session)
+      } catch {
+        started = Promise.resolve({ error: 'unavailable' as const })
+      }
+      p = started
+        .catch(() => ({ error: 'unavailable' as const }))
+        .then((s) => {
+          this.opening.delete(session)
+          if ('error' in s) return s.error === 'unavailable' ? ('unavailable' as const) : ('no_pane' as const)
+          return this.makeWatch(session, s, TERM_RING_BYTES)
         })
-        s.onResize(() => {
-          // The pane's size changed under the view (the Mac's own window, never a remote one: a remote viewer cannot resize it).
-          // Each page is told the new size and then gets a fresh picture.
-          for (const v of [...watch.views]) {
-            const size = s.size()
-            this.d.send({
-              ...env(this.d.clock),
-              type: 'term.opened',
-              term_id: v.termId,
-              tier: 'view',
-              cols: size.cols,
-              rows: size.rows,
-              idle_s: this.d.idleS ?? TERM_IDLE_S,
-              max_s: this.d.maxS ?? TERM_MAX_S,
-            })
-            v.needKey = true
-            v.keyFor = 'mac'
-            v.inflight = []
-            v.acked = v.next
-            this.pump(v)
-          }
-        })
-        s.onEnd(() => {
-          for (const v of [...watch.views]) this.closeView(v, 'pane_gone', true)
-          this.dropWatch(watch)
-        })
-        return watch
-      })
       this.opening.set(session, p)
     }
     return p
+  }
+
+  /** A watch on a source: its ring, its output pump (coalesced), its size changes and its end. Kept in `watches` by session. */
+  private makeWatch(session: string, s: PaneSource, ringBytes: number): Watch {
+    const watch: Watch = { session, source: s, ring: new Ring(ringBytes), views: new Set(), flush: null }
+    this.watches.set(session, watch)
+    s.onOutput((data) => {
+      watch.ring.push(data)
+      // coalesced: at most one flush per 16 ms, whatever the pane prints
+      watch.flush ??= this.d.clock.setTimeout(() => {
+        watch.flush = null
+        this.sweepDevices()
+        for (const v of [...watch.views]) this.pump(v)
+      }, TERM_COALESCE_MS)
+    })
+    s.onResize(() => {
+      // The pane's size changed under the view (the Mac's own window, never a remote one: a remote viewer cannot resize it).
+      // Each page is told the new size and then gets a fresh picture.
+      for (const v of [...watch.views]) {
+        const size = s.size()
+        this.d.send({
+          ...env(this.d.clock),
+          type: 'term.opened',
+          term_id: v.termId,
+          tier: v.tier,
+          cols: size.cols,
+          rows: size.rows,
+          idle_s: this.d.idleS ?? TERM_IDLE_S,
+          max_s: this.d.maxS ?? TERM_MAX_S,
+        })
+        v.needKey = true
+        v.keyFor = 'mac'
+        v.inflight = []
+        v.acked = v.next
+        this.pump(v)
+      }
+    })
+    s.onEnd(() => {
+      for (const v of [...watch.views]) this.closeView(v, 'pane_gone', true)
+      this.dropWatch(watch)
+    })
+    return watch
   }
 
   private dropWatch(w: Watch): void {
@@ -463,8 +722,14 @@ export class TermService {
     if (this.views.get(v.termId) === v) this.views.delete(v.termId)
     if (tell) this.sendClosed(v.termId, why)
     if (!v.watch) return
-    this.d.audit.close(v.termId, this.d.clock.now(), why, v.bytes, v.frames)
+    // a shell ends with a word to the app; the connection closing is what stops the shell there, whatever the word
+    if (v.tier === 'shell') (v.watch.source as ShellSource).end(why)
+    this.d.audit.close(v.termId, this.d.clock.now(), why, v.bytes, v.frames, v.bytesIn, v.framesIn)
     v.watch.views.delete(v)
+    if (v.tier === 'type' && ![...v.watch.views].some((o) => o.tier === 'type')) {
+      this.typingNoted.delete(v.watch.session)
+      this.d.clearTyping?.(v.watch.session)
+    }
     this.dropIfEmpty(v.watch) // the last viewer left: the control client stops
   }
 }

@@ -25,7 +25,12 @@ folder, in the same shape. Today that is one kind: the thread sessions' heartbea
   default 64 KiB body cap). `202` once queued for the Mac, `429` with `Retry-After`, `400` for a body that is not a report.
 - **One frame.** `problem.item`, relay to Mac, durable and consumable. The Mac answers `consumed` only after the file is on
   disk; a write that fails is not consumed, so the relay sends it again. The relay holds the frame until the Mac's hello lists
-  `problems/1` (a report from another install, until it lists `problems-install/1`). The frame id is the problem id, so a retried
+  `problems/1` (a report from another install, until it lists `problems-install/1`). The owner's own "Report a problem"
+  carries his error lines, cleaned log, thread and screen, and the messages he chose to attach in `attached` (capped and
+  scrubbed as a report from another install is) when the Mac's hello lists `problems-own/1`; to an older Mac it goes without
+  them, because that Mac refuses `attached` on a report that is not from another install. That is decided at each send and
+  resend, so a report queued for a newer Mac still reaches one downgraded since. Only the relay builds `attached`:
+  `POST /api/problems` refuses a report that carries it. The frame id is the problem id, so a retried
   POST is stored once. A report the Mac has not taken outlives the relay's buffer (`BUFFER_DAYS`, 7 by default): it and its
   screenshot stay for up to 30 days, the newest 500 of them, and past that backstop they go with a `bug reports dropped`
   warning in the relay log. From the day the oldest held report is 5 days old, the owner's default thread gets one plain

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { isSignalablePid, killPid, startedPid } from '../src/pid-guard.ts'
 import { namesFolder, type RunProcess, scanRun, startRunTmp } from '../src/run-tmp.ts'
 import { t } from '../src/time-factor.ts'
 
@@ -14,10 +15,20 @@ const tmpBefore = process.env.TMPDIR
 const pathBefore = process.env.PATH
 let outer = ''
 const kept: number[] = []
-/** Records stand-in pids for the end of the test; gives them back. */
+/** Records stand-in pids for the end of the test; gives them back. A pid that is not a started process's is a plain failure. */
 const keep = (...pids: number[]) => {
-  kept.push(...pids)
+  kept.push(...pids.map((pid) => startedPid(pid, 'a stand-in')))
   return pids
+}
+/** Stops the stand-ins this test recorded, and no others (never pid 0 or below: that is the runner's own group). */
+function stopKept() {
+  for (const pid of kept.splice(0)) {
+    try {
+      killPid(pid, 'SIGKILL')
+    } catch {
+      // already stopped
+    }
+  }
 }
 
 beforeEach(() => {
@@ -28,14 +39,7 @@ afterEach(() => {
   process.env.PATH = pathBefore
   if (tmpBefore === undefined) delete process.env.TMPDIR
   else process.env.TMPDIR = tmpBefore
-  // the pids this test recorded as its own stand-ins, and no others
-  for (const pid of kept.splice(0)) {
-    try {
-      process.kill(pid, 'SIGKILL')
-    } catch {
-      // already stopped
-    }
-  }
+  stopKept()
   rmSync(outer, { recursive: true, force: true })
 })
 
@@ -53,18 +57,19 @@ const LOOP = 'n=0; while [ $n -lt 3000 ]; do sleep 0.2; n=$((n + 1)); done'
 /** A child of the test process (so below the runner) with `path` in its command line. */
 function child(path: string): number {
   const c = spawn('sh', ['-c', LOOP, 'sh', path], { detached: true, stdio: 'ignore' })
+  c.on('error', () => {}) // a failed start is the plain error below, not an unhandled event
   c.unref()
-  if (c.pid === undefined) throw new Error('did not start')
-  keep(c.pid)
-  return c.pid
+  return keep(startedPid(c.pid, 'a child stand-in'))[0]
 }
+
+/** The pid a stand-in's starting shell printed: a plain failure when the shell did not run or printed none. */
+const printedPid = (r: ReturnType<typeof spawnSync>, what: string) =>
+  startedPid(r.error ? undefined : Number(String(r.stdout ?? '').trim()), what)
 
 /** An orphan running `argv`: its parent exits at once, so init has it. Gives its pid. */
 function orphanOf(...argv: string[]): number {
   const r = spawnSync('sh', ['-c', '"$@" >/dev/null 2>&1 </dev/null & echo $!', 'sh', ...argv], { encoding: 'utf8' })
-  const pid = Number(r.stdout.trim())
-  keep(pid)
-  return pid
+  return keep(printedPid(r, 'an orphan stand-in'))[0]
 }
 const orphan = (path: string) => orphanOf('sh', '-c', LOOP, 'sh', path)
 
@@ -78,7 +83,7 @@ function foreign(path: string, body = LOOP): number {
     ['-c', 'P="$1" sh -c \'sh -c "$0" sh "$P"; :\' "$2" >/dev/null 2>&1 </dev/null & echo $!', 'sh', path, body],
     { encoding: 'utf8' },
   )
-  return keep(Number(r.stdout.trim()))[0]
+  return keep(printedPid(r, "someone else's stand-in"))[0]
 }
 
 /** Whether `pid` still runs (a stopped child waiting to be reaped is not running). */
@@ -315,6 +320,45 @@ describe('a run started inside another run', () => {
     expect(run.dir).toBe(made)
     run.end()
     expect(existsSync(made)).toBe(false)
+  })
+})
+
+describe('a stand-in that did not start', () => {
+  /** A folder alone on the PATH: empty (no sh at all), or with an sh that starts nothing and prints no pid. */
+  function pathWith(sh: string | null) {
+    const bin = join(outer, 'bin')
+    mkdirSync(bin)
+    if (sh !== null) {
+      writeFileSync(join(bin, 'sh'), sh)
+      chmodSync(join(bin, 'sh'), 0o755)
+    }
+    process.env.PATH = bin
+  }
+  it.each([
+    ['no sh on the PATH (a missing binary)', null],
+    ['an sh that fails and prints no pid', '#!/bin/sh\nexit 1\n'],
+    ['an sh that prints 0', '#!/bin/sh\necho 0\n'],
+  ])('%s: a plain failure for each helper, and nothing is signalled', (_n, sh) => {
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => true) // nothing below may reach a real process
+    pathWith(sh)
+    const errors: string[] = []
+    // child() starts sh itself, so only a missing sh fails it; the other two read the pid their shell prints
+    const helpers = [() => orphan('/home/alex/x'), () => foreign('/home/alex/x')]
+    if (sh === null) helpers.push(() => child('/home/alex/x'))
+    for (const start of helpers) {
+      try {
+        start()
+        errors.push('started')
+      } catch (e) {
+        errors.push(String(e))
+      }
+    }
+    process.env.PATH = pathBefore
+    stopKept()
+    expect(errors).toHaveLength(helpers.length)
+    for (const e of errors) expect(e).toMatch(/stand-in did not start: its pid is /)
+    expect(kill.mock.calls.filter(([pid]) => !isSignalablePid(pid))).toEqual([])
+    expect(kill).not.toHaveBeenCalled()
   })
 })
 

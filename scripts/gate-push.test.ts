@@ -10,9 +10,10 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it, vi } from 'vitest'
+import { killGroup } from '../packages/testkit/src/pid-guard.ts'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 import { fakeTool } from './fake-tool'
-import { gateTestEnv } from './gate-test-env'
+import { gateTestEnv, groupLimited } from './gate-test-env'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(here, '..')
@@ -48,7 +49,13 @@ function setup() {
     GIT_COMMITTER_NAME: 't',
     GIT_COMMITTER_EMAIL: 't@example.com',
   })
-  const git = (cwd: string, ...a: string[]) => spawnSync('git', a, { cwd, env, encoding: 'utf8' })
+  // limited like gatePush: a fake git on PATH that loops must fail the test, not hang it (groupLimited)
+  const git = (cwd: string, ...a: string[]) =>
+    spawnSync('/usr/bin/perl', groupLimited(scaled(60_000) / 1000, ['git', ...a]).slice(1), {
+      cwd,
+      env,
+      encoding: 'utf8',
+    })
   const ok = (cwd: string, ...a: string[]) => {
     const r = git(cwd, ...a)
     if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`)
@@ -97,6 +104,7 @@ exit 0`,
     'gate-excuse.sh',
     'gate-excuse.pl',
     'ci-alert-tests.pl',
+    'fleet-names.sh', // the pre-push hook's rule for refs/fleet/stop/<name> reads it
   ]) {
     mkdirSync(join(clone, 'scripts'), { recursive: true })
     cpSync(join(here, f), join(clone, 'scripts', f))
@@ -135,11 +143,16 @@ exit 0`,
     rmSync(log, { force: true })
     rmSync(`${log}.once`, { force: true })
     rmSync(`${log}.first`, { force: true })
-    const r = spawnSync('bash', ['scripts/gate.sh', '--push', ...args], {
-      cwd: clone,
-      env: { ...env, ...e },
-      encoding: 'utf8',
-    })
+    // a run that hangs fails here in minutes, naming itself (groupLimited, gate-test-env.ts)
+    const r = spawnSync(
+      '/usr/bin/perl',
+      groupLimited(scaled(240_000) / 1000, ['bash', 'scripts/gate.sh', '--push', ...args]).slice(1),
+      {
+        cwd: clone,
+        env: { ...env, ...e },
+        encoding: 'utf8',
+      },
+    )
     return { code: r.status, err: r.stderr }
   }
   const calls = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : [])
@@ -437,7 +450,7 @@ describe('the push lease', () => {
     const queue = () => r.ok(r.clone, 'ls-remote', 'origin', 'refs/locks/wait/*')
     await vi.waitUntil(() => queue() !== '', { timeout: 30_000, interval: 100 })
     expect(queue()).toContain('refs/locks/wait/cyclops')
-    process.kill(-(child.pid as number), 'SIGINT')
+    killGroup(child.pid, 'SIGINT')
     await exited
     expect(queue()).toBe('')
     expect(r.ok(r.clone, 'log', '-1', '--format=%B', r.lease().split('\t')[0] as string)).toContain('machine=lemnos')
@@ -477,7 +490,7 @@ describe('the push lease', () => {
       exited,
       new Promise<string>((res) => setTimeout(() => res('still waiting'), 20_000)),
     ])
-    if (code === 'still waiting') process.kill(-(child.pid as number), 'SIGKILL')
+    if (code === 'still waiting') killGroup(child.pid, 'SIGKILL')
     expect(existsSync(lost)).toBe(true)
     expect(code).toBe(130)
     expect(queue()).toBe('')
@@ -497,7 +510,7 @@ describe('the push lease', () => {
     })
     const exited = new Promise<number | null>((res) => child.on('exit', (c) => res(c)))
     await vi.waitUntil(() => existsSync(mark), { timeout: scaled(30_000), interval: 50 })
-    process.kill(-(child.pid as number), 'SIGINT')
+    killGroup(child.pid, 'SIGINT')
     expect(await exited).toBe(130)
     expect(r.lease()).toBe('')
     expect(r.ok(r.origin, 'rev-parse', 'main')).not.toBe(r.ok(r.clone, 'rev-parse', 'HEAD')) // nothing pushed
@@ -529,12 +542,12 @@ describe('the push lease', () => {
     })
     const exited = new Promise<number | null>((res) => child.on('exit', (c) => res(c)))
     await vi.waitUntil(() => existsSync(mark), { timeout: scaled(30_000), interval: 50 })
-    process.kill(-(child.pid as number), 'SIGINT')
+    killGroup(child.pid, 'SIGINT')
     const code = await Promise.race([
       exited,
       new Promise<string>((res) => setTimeout(() => res('still waiting'), 10_000)),
     ])
-    if (code === 'still waiting') process.kill(-(child.pid as number), 'SIGKILL')
+    if (code === 'still waiting') killGroup(child.pid, 'SIGKILL')
     expect(code).toBe(130)
     expect(r.ok(r.clone, 'ls-remote', 'origin', 'refs/locks/wait/*')).toBe('')
   })
@@ -785,7 +798,7 @@ describe('the push lease', () => {
       exited,
       new Promise<string>((res) => setTimeout(() => res('still running'), 30_000)),
     ])
-    if (code === 'still running') process.kill(-(child.pid as number), 'SIGKILL')
+    if (code === 'still running') killGroup(child.pid, 'SIGKILL')
     expect(code).toBe(0)
     expect(r.lease()).toBe('')
   })
@@ -2578,5 +2591,173 @@ describe('the whole bridge suite a gate passed is written down for CI to reuse (
     expect(p.err).toContain('gate: tests (the whole bridge suite) failed, EXCUSED')
     expect(existsSync(results(r))).toBe(false)
     expect(p.err).toContain('not recorded for CI (bun-all): the step passed with an excused failure')
+  })
+})
+
+describe('gate.sh --push --stop-refs: a stop ref on the remote ends the push, under the lease, just before it', () => {
+  /** A stop ref on origin as the real pre-push hook accepts it (scripts/fleet-stop.sh builds the same): parentless, one file
+   *  `reason`, the subject equal to the reason. Pushed WITHOUT --no-verify. */
+  const stopCommit = (r: ReturnType<typeof setup>, message: string) => {
+    const blob = spawnSync('git', ['hash-object', '-w', '--stdin'], {
+      cwd: r.clone,
+      env: r.env,
+      input: `${message}\n`,
+      encoding: 'utf8',
+    }).stdout.trim()
+    const tree = spawnSync('git', ['mktree'], {
+      cwd: r.clone,
+      env: r.env,
+      input: `100644 blob ${blob}\treason\n`,
+      encoding: 'utf8',
+    }).stdout.trim()
+    return r.ok(r.clone, 'commit-tree', tree, '-m', message)
+  }
+  const stopAt = (r: ReturnType<typeof setup>, ref: string, message: string) => {
+    r.ok(r.clone, 'push', '-q', 'origin', `${stopCommit(r, message)}:${ref}`)
+  }
+  const ALL = 'refs/fleet/stop/all'
+  const NAMED = 'refs/fleet/stop/feature'
+  const STOP_LIST = `${ALL},${NAMED}`
+
+  it('no stop ref: it pushes as before', () => {
+    const r = setup()
+    r.change(r.clone, { 'apps/web/src/b.ts': 'y\n' })
+    const p = r.gatePush({}, ['--stop-refs', STOP_LIST])
+    expect(p.code, p.err).toBe(0)
+    expect(p.err).not.toContain('stopped by')
+    expect(r.ok(r.origin, 'rev-parse', 'main')).toBe(r.ok(r.clone, 'rev-parse', 'HEAD'))
+  })
+
+  it('a stop ref before the push: exit 4, "stopped by <ref> (<message>)", main unchanged, the lease let go', () => {
+    const r = setup()
+    const before = r.ok(r.origin, 'rev-parse', 'main')
+    stopAt(r, ALL, 'hold everything: release freeze')
+    r.change(r.clone, { 'apps/web/src/b.ts': 'y\n' })
+    const p = r.gatePush({}, ['--stop-refs', STOP_LIST])
+    expect(p.code, p.err).toBe(4)
+    expect(p.err).toContain('stopped by refs/fleet/stop/all (hold everything: release freeze)')
+    expect(r.ok(r.origin, 'rev-parse', 'main')).toBe(before)
+    expect(r.lease()).toBe('')
+  })
+
+  it('the second ref of the list stops it too, and a blob stop ref gives its first line', () => {
+    const r = setup()
+    const before = r.ok(r.origin, 'rev-parse', 'main')
+    const blob = spawnSync('git', ['hash-object', '-w', '--stdin'], {
+      cwd: r.clone,
+      env: r.env,
+      input: 'bad idea\nsecond line\n',
+      encoding: 'utf8',
+    }).stdout.trim()
+    r.ok(r.clone, 'push', '-q', '--no-verify', 'origin', `${blob}:${NAMED}`) // the hook allows no blob here: the reader still copes with one
+    r.change(r.clone, { 'apps/web/src/b.ts': 'y\n' })
+    const p = r.gatePush({}, ['--stop-refs', STOP_LIST])
+    expect(p.code, p.err).toBe(4)
+    expect(p.err).toContain('stopped by refs/fleet/stop/feature (bad idea)')
+    expect(p.err).not.toContain('second line')
+    expect(r.ok(r.origin, 'rev-parse', 'main')).toBe(before)
+    expect(r.lease()).toBe('')
+  })
+
+  it('a stop that arrives while the gate runs still stops the push (the check is the last thing before it)', () => {
+    const r = setup()
+    const before = r.ok(r.origin, 'rev-parse', 'main')
+    const c = stopCommit(r, 'stop mid-gate')
+    r.change(r.clone, { 'apps/web/src/b.ts': 'y\n' })
+    const p = r.gatePush({ ON_TYPECHECK: `git -C '${r.clone}' push -q origin ${c}:${ALL}` }, ['--stop-refs', STOP_LIST])
+    expect(p.code, p.err).toBe(4)
+    expect(r.calls().filter((x) => x === TYPECHECK)).toHaveLength(1) // the gate did run: the stop came after it
+    expect(p.err).toContain('stopped by refs/fleet/stop/all (stop mid-gate)')
+    expect(r.ok(r.origin, 'rev-parse', 'main')).toBe(before)
+    expect(r.lease()).toBe('')
+  })
+
+  it('without --stop-refs a stop ref changes nothing (the option is the only switch)', () => {
+    const r = setup()
+    stopAt(r, ALL, 'ignored here')
+    r.change(r.clone, { 'apps/web/src/b.ts': 'y\n' })
+    const p = r.gatePush()
+    expect(p.code, p.err).toBe(0)
+    expect(r.ok(r.origin, 'rev-parse', 'main')).toBe(r.ok(r.clone, 'rev-parse', 'HEAD'))
+  })
+
+  it('a stop-refs value that is not plain ref names is refused before any gate runs', () => {
+    const r = setup()
+    r.change(r.clone, { 'apps/web/src/b.ts': 'y\n' })
+    for (const bad of ['refs/x;touch hacked', 'refs/../x', 'notrefs/x', 'refs/a,,refs/b', '$(id)']) {
+      const p = r.gatePush({}, ['--stop-refs', bad])
+      expect(p.code, bad).toBe(1)
+      expect(p.err).toContain('--stop-refs')
+      expect(r.calls()).toHaveLength(0)
+    }
+  })
+
+  it('a remote that cannot be asked for the stop refs is exit 5 (a blip: not "no stop", not a refusal of the change): nothing is pushed', () => {
+    const r = setup()
+    const before = r.ok(r.origin, 'rev-parse', 'main')
+    // a git in front of the real one that fails only the bare `git ls-remote <remote>` the stop check makes
+    // unset -f: gate.sh exports a git function (GATE_GIT) that reaches the tests; without it `command -v git` says just "git",
+    // and a fake that execs "git" execs itself forever (a broker gate hung on it 2026-11-28)
+    const real = spawnSync('sh', ['-c', 'unset -f git; command -v git'], { encoding: 'utf8' }).stdout.trim()
+    fakeTool(
+      join(r.T, 'bin'),
+      'git',
+      `#!/bin/sh\n[ "$1" = ls-remote ] && [ $# = 2 ] && [ -n "$STOP_READ_FAILS" ] && exit 128\nexec '${real}' "$@"\n`,
+    )
+    r.change(r.clone, { 'apps/web/src/b.ts': 'y\n' })
+    const p = r.gatePush({ STOP_READ_FAILS: '1' }, ['--stop-refs', STOP_LIST])
+    expect(p.code, p.err).toBe(5)
+    expect(p.err).toContain('the stop refs could not be read')
+    expect(r.ok(r.origin, 'rev-parse', 'main')).toBe(before)
+    expect(r.lease()).toBe('')
+  })
+})
+
+describe('gate.sh --push: GATE_TEST_WRAP (only the land broker sets it) wraps the test steps and nothing else', () => {
+  /** A wrapper that writes down what it was asked to run, then runs it. */
+  const wrapper = (r: ReturnType<typeof setup>) => {
+    const w = join(r.T, 'wrap.sh')
+    writeFileSync(w, `#!/bin/sh\necho "wrapped $*" >> "$CALLS.wrap"\nexec "$@"\n`)
+    return w
+  }
+  const wrapped = (r: ReturnType<typeof setup>) => {
+    const f = join(r.T, 'calls.log.wrap')
+    return existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean) : []
+  }
+
+  it('unset: the test steps run as they always did, with no wrapper in the way', () => {
+    const r = setup()
+    r.change(r.clone, { 'apps/web/src/b.ts': 'y\n' })
+    const p = r.gatePush()
+    expect(p.code, p.err).toBe(0)
+    expect(wrapped(r)).toEqual([])
+    expect(r.calls().filter((c) => c.startsWith('pnpm exec vitest related'))).toHaveLength(1)
+  })
+
+  it('set: the vitest, typecheck and lint steps run through the wrapper; the personal check and the push do not', () => {
+    const r = setup()
+    r.change(r.clone, { 'apps/web/src/b.ts': 'y\n' })
+    const p = r.gatePush({ GATE_TEST_WRAP: `sh ${wrapper(r)}` })
+    expect(p.code, p.err).toBe(0)
+    const w = wrapped(r)
+    expect(w.length).toBeGreaterThan(0)
+    expect(w.some((l) => l.startsWith('wrapped pnpm exec vitest'))).toBe(true)
+    expect(w.some((l) => l.includes('typecheck'))).toBe(true)
+    expect(w.some((l) => l.includes('biome'))).toBe(true)
+    expect(w.some((l) => l.includes('check-no-personal') || l.includes('git push'))).toBe(false)
+    // the same calls happened as without it, and the push went through (outside the wrapper)
+    expect(r.calls().filter((c) => c.startsWith('pnpm exec vitest related'))).toHaveLength(1)
+    expect(r.ok(r.origin, 'rev-parse', 'main')).toBe(r.ok(r.clone, 'rev-parse', 'HEAD'))
+  })
+
+  it('a wrapper that refuses to run its command fails the step (a sandbox that will not start is never a pass)', () => {
+    const r = setup()
+    r.change(r.clone, { 'apps/web/src/b.ts': 'y\n' })
+    const bad = join(r.T, 'bad-wrap.sh')
+    writeFileSync(bad, '#!/bin/sh\nexit 71\n')
+    const before = r.ok(r.origin, 'rev-parse', 'main')
+    const p = r.gatePush({ GATE_TEST_WRAP: `sh ${bad}` })
+    expect(p.code).not.toBe(0)
+    expect(r.ok(r.origin, 'rev-parse', 'main')).toBe(before)
   })
 })

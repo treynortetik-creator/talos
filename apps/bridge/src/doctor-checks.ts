@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { bunDoctorRow } from './bun-floor.ts'
 import { CHANNEL_OFF_TEXT } from './claude-env.ts'
 import { type CliDeps, type CliIO, describeBridge, probeRelayAuth } from './cli-main.ts'
+import { cloneLinksDoctorRow } from './clone-install.ts'
 import { checkCodex } from './codex.ts'
 import type { BridgeEnv } from './config.ts'
 import { paths } from './config.ts'
@@ -14,11 +15,11 @@ import { deafThreadChecks } from './doctor-deaf.ts'
 import { actionRulesUnreadableCheck, guardTimeoutsCheck } from './doctor-guards.ts'
 import { memorySearchCheck } from './doctor-memory.ts'
 import { modDoctorChecks } from './doctor-mods.ts'
-import { osSandboxCheck } from './doctor-sandbox.ts'
+import { osSandboxCheck, osSandboxSocketCheck } from './doctor-sandbox.ts'
 import { wslDoctorChecks } from './doctor-wsl.ts'
 import { fileMode, readJsonFile } from './fsutil.ts'
 import { readOsSandboxSwitch } from './guards/os-sandbox.ts'
-import { loadKeyFile } from './keys.ts'
+import { readKeyPublic } from './keys.ts'
 import { hasTalosKit, isPlainFolder, noKitMessage, plainFolderWarning } from './kit-marker.ts'
 import { installMcp, mcpEntry, mcpEntryState, mcpProtectedRoots, readMcpEntry } from './mcp-config.ts'
 import { say } from './owner-words.ts'
@@ -174,8 +175,12 @@ export async function runDoctorChecks(
   checks.push(...deafThreadChecks(env.home))
   const guards = guardTimeoutsCheck(agentDir)
   if (guards) checks.push(guards)
+  const links = cloneLinksDoctorRow(readOsSandboxSwitch(env.home), BRIDGE_DIR)
+  if (links) checks.push(links)
   const sandbox = osSandboxCheck(env.home, agentDir)
   if (sandbox) checks.push(sandbox)
+  const sandboxSockets = osSandboxSocketCheck(env.home)
+  if (sandboxSockets) checks.push(sandboxSockets)
   const ruleFiles = actionRulesUnreadableCheck(agentDir)
   if (ruleFiles) checks.push(ruleFiles)
   if (entry && !(typeof entry.env?.TALOS_AGENT_DIR === 'string' && entry.env.TALOS_AGENT_DIR !== ''))
@@ -207,10 +212,12 @@ export async function runDoctorChecks(
     ],
     deps.wsl,
   )
-  const key = await loadKeyFile(p.bridgeKey).catch((e: Error) => {
-    add('FAIL', 'bridge key', e.message)
-    return undefined
-  })
+  let key: ReturnType<typeof readKeyPublic>
+  try {
+    key = readKeyPublic(p.bridgeKey)
+  } catch (e) {
+    add('FAIL', 'bridge key', (e as Error).message)
+  }
   if (key) add('ok', 'bridge key', `id ${key.keyId}`)
   const cfg = readJsonFile(p.configJson)
   const parsed = cfg ? parseConfig(cfg) : undefined
@@ -276,12 +283,18 @@ export async function runDoctorChecks(
     }
     // D55: /healthz answers anybody. A signed read-only call proves the relay accepts THIS Mac's key.
     if (reachable) {
-      const auth = await probeRelayAuth(env, io.now())
+      const auth = await probeRelayAuth(env, io.now(), deps.bridgeAnswerMs)
       if (auth.ok)
         add(
           'ok',
           say({ mac: 'relay accepts this Mac', linux: 'relay accepts this computer' }),
           'a signed read-only call was accepted',
+        )
+      else if (auth.threadSession)
+        add(
+          'ok',
+          say({ mac: 'relay accepts this Mac', linux: 'relay accepts this computer' }),
+          'not checked here: a thread session does not make this check, Main does',
         )
       else
         add(

@@ -1,0 +1,116 @@
+;; The land broker's seatbelt for the gate's test steps (scripts/gate/broker-test-wrap.sh runs them under it; docs/CI-MACHINES.md,
+;; "The land broker"). A change the broker lands runs ITS OWN test code, and nobody has read it as code that runs with the owner's
+;; keys: so a test process may not read the credential stores, may not reach the keychain service, and may not talk to any host but
+;; this machine. Everything else is allowed, because the tests need a Mac's ordinary working: a deny-by-default profile for node, bun,
+;; Playwright and tmux is a project of its own, and every extra allow is a hole to keep small.
+;;
+;; Parameters (sandbox-exec -D NAME=value):
+;;   REAL_HOME     the owner's home: the paths below are under it. A test passes a stand-in folder, never the real one.
+;;   PRIVATE_LIST  the private personal-data list (a file), denied on its own wherever it is.
+;;   PIN           the broker's pinned checkout (where the gate and the helpers run from): no writes.
+;;   WT            the worktree under test: its .git file and .githooks: no writes.
+;;   COMMON        the git common directory of that worktree: its config, hooks/, info/ and each worktree's config.worktree,
+;;                 commondir and gitdir: no writes (what a later git command, outside this profile, would read and run).
+;;   MAIN_TREE     the main checkout (the parent of COMMON): its .githooks: no writes.
+;;   STATE, LOG    the broker's state folder and log: no writes.
+;;   XCRUN_TMP     the user temp folder (getconf DARWIN_USER_TEMP_DIR, with its slash): no writes to xcrun_db*.
+;;
+;; THE ALLOWS (everything else is the base rule, (allow default)). One line each, with the reason:
+;;   1. (allow default)                     the base: the tests need processes, files, temp folders, ptys and the Mac's own services;
+;;                                          the denies below take the dangerous parts out.
+;;   2. (allow network-outbound localhost)  the bridge, the relay and the web server of a test listen on 127.0.0.1 and are called there.
+;;   3. (allow network-outbound unix-socket) tmux, the bridge's sockets and the system resolver are unix sockets.
+;; THE HOLES THAT REMAIN (named so nobody thinks they are closed):
+;;   - a file the list below does not name is readable if its path is known (another dotfile, a browser profile, a project outside
+;;     the home). The throwaway HOME means a test that looks in ~ finds nothing, but an absolute path still works.
+;;   - writes anywhere the user can write, outside the denied paths (a test can change the checkout it runs in, and the caches).
+;;   - the machine itself can still be reached on localhost: another local service that trusts local callers is in reach.
+;;   - processes the test starts inherit this profile; a launchd job or an app started through a service that is not a child (an
+;;     `open`, a launchctl bootstrap) runs outside it. The agent directories and shell start-up files are denied for writing below,
+;;     which closes the usual plants but not every route.
+;;   - the heavy lock, the CI cache and the tool caches are read and written (they are where the real stores live).
+;;
+;; Later rules win; the denies come after (allow default), the network allows after the network deny.
+(version 1)
+(allow default)
+
+;; credentials and keys: read AND write denied (a test must not plant a credential helper or a key either), one form each
+(deny file-read* file-write* (subpath (string-append (param "REAL_HOME") "/.ssh")))
+(deny file-read* file-write* (subpath (string-append (param "REAL_HOME") "/.config/gh")))
+(deny file-read* file-write* (subpath (string-append (param "REAL_HOME") "/.config/git")))
+(deny file-read* file-write* (literal (string-append (param "REAL_HOME") "/.gitconfig")))
+(deny file-read* file-write* (literal (string-append (param "REAL_HOME") "/.git-credentials")))
+(deny file-read* file-write* (subpath (string-append (param "REAL_HOME") "/.railway")))
+(deny file-read* file-write* (subpath (string-append (param "REAL_HOME") "/.config/railway")))
+(deny file-read* file-write* (literal (string-append (param "REAL_HOME") "/.netrc")))
+(deny file-read* file-write* (literal (string-append (param "REAL_HOME") "/.npmrc")))
+(deny file-read* file-write* (subpath (string-append (param "REAL_HOME") "/Library/Keychains")))
+(deny file-read* file-write* (subpath (string-append (param "REAL_HOME") "/.talos-land")))
+(deny file-read* file-write* (subpath (string-append (param "REAL_HOME") "/.config/talos")))
+(deny file-read* file-write* (subpath (string-append (param "REAL_HOME") "/.aws")))
+(deny file-read* file-write* (subpath (string-append (param "REAL_HOME") "/.docker")))
+(deny file-read* file-write* (subpath (string-append (param "REAL_HOME") "/.kube")))
+(deny file-read* file-write* (subpath (string-append (param "REAL_HOME") "/.gnupg")))
+(deny file-read* file-write* (subpath (string-append (param "REAL_HOME") "/.config/gcloud")))
+(deny file-read* file-write* (subpath (string-append (param "REAL_HOME") "/.azure")))
+(deny file-read* file-write* (subpath (string-append (param "REAL_HOME") "/.claude")))
+(deny file-read* file-write* (literal (param "PRIVATE_LIST")))
+
+;; the broker's own code and records, and what git runs later outside this profile (hooks, config): no writes
+(deny file-write* (subpath (param "PIN")))
+(deny file-write* (literal (string-append (param "COMMON") "/config")))
+(deny file-write* (subpath (string-append (param "COMMON") "/hooks")))
+(deny file-write* (subpath (string-append (param "COMMON") "/info")))
+(deny file-write* (regex (string-append "^" (param "COMMON") "/worktrees/[^/]+/(config[.]worktree|commondir|gitdir)$")))
+(deny file-write* (literal (string-append (param "WT") "/.git")))
+(deny file-write* (subpath (string-append (param "WT") "/.githooks")))
+(deny file-write* (subpath (string-append (param "MAIN_TREE") "/.githooks")))
+(deny file-write* (subpath (param "STATE")))
+(deny file-write* (literal (param "LOG")))
+(deny file-write* (subpath (string-append (param "REAL_HOME") "/.local/state/talos-land-broker")))
+(deny file-write* (literal (string-append (param "REAL_HOME") "/Library/Logs/talos-land-broker.log")))
+;; the private list wherever a copy of it is (the file name is the rule), and the file sync's folder
+(deny file-read* file-write* (regex #"/personal-denylist[.]txt$"))
+;; ...except a fixture a test makes for itself in its own run folder (talos-vitest-run-*): those tests build their own list in a temp tree
+(allow file-read* file-write* (regex #"^/.*/talos-vitest-run-[^/]*/.*/personal-denylist[.]txt$"))
+;; ...and never inside the tree under test, the pinned checkout or the main checkout, wherever they sit (that is where a copy of the real list would be put)
+(deny file-read* file-write* (regex (string-append "^" (param "WT") "/.*personal-denylist[.]txt$")))
+(deny file-read* file-write* (regex (string-append "^" (param "PIN") "/.*personal-denylist[.]txt$")))
+(deny file-read* file-write* (regex (string-append "^" (param "MAIN_TREE") "/.*personal-denylist[.]txt$")))
+(deny file-read* file-write* (subpath (string-append (param "REAL_HOME") "/Library/Application Support/Syncthing")))
+
+;; the tools the gate runs outside this profile (a planted binary or config runs later with the owner's keys): no writes. The folders of
+;; the gate's PATH are added by broker-test-wrap.sh, from the PATH of the run.
+(deny file-write* (subpath "/opt/homebrew"))
+(deny file-write* (subpath "/usr/local"))
+(deny file-write* (subpath (string-append (param "REAL_HOME") "/.nvm")))
+(deny file-write* (subpath (string-append (param "REAL_HOME") "/.bun")))
+(deny file-write* (literal (string-append (param "REAL_HOME") "/.bunfig.toml")))
+(deny file-write* (subpath (string-append (param "REAL_HOME") "/.config/pnpm")))
+;; the corepack cache: the package manager the broker runs unwrapped is loaded from here (it can be read, not changed)
+(deny file-write* (subpath (string-append (param "REAL_HOME") "/.cache/node/corepack")))
+;; the xcrun launcher's own database in the user temp folder (XCRUN_TMP ends with a slash; the wrapper passes the real path)
+(deny file-write* (regex (string-append "^" (param "XCRUN_TMP") "xcrun_db")))
+(deny file-write* (subpath (string-append (param "REAL_HOME") "/Library/pnpm")))
+(deny file-write* (subpath (string-append (param "REAL_HOME") "/Library/Preferences/pnpm")))
+
+;; persistence: a test may not plant something that runs later, outside this profile
+(deny file-write* (subpath (string-append (param "REAL_HOME") "/Library/LaunchAgents")))
+(deny file-write* (literal (string-append (param "REAL_HOME") "/.zshrc")))
+(deny file-write* (literal (string-append (param "REAL_HOME") "/.zprofile")))
+(deny file-write* (literal (string-append (param "REAL_HOME") "/.zshenv")))
+(deny file-write* (literal (string-append (param "REAL_HOME") "/.bashrc")))
+(deny file-write* (literal (string-append (param "REAL_HOME") "/.bash_profile")))
+(deny file-write* (literal (string-append (param "REAL_HOME") "/.profile")))
+
+;; the keychain and the credential daemons
+(deny mach-lookup
+  (global-name "com.apple.SecurityServer")
+  (global-name "com.apple.securityd")
+  (global-name "com.apple.secd")
+  (global-name "com.apple.security.agent"))
+
+;; the network: this machine only. Unix sockets stay (tmux, the bridge, DNS to the local resolver go through them).
+(deny network-outbound)
+(allow network-outbound (remote ip "localhost:*"))
+(allow network-outbound (remote unix-socket))

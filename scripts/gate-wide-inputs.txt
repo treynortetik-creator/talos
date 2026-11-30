@@ -36,7 +36,8 @@
 (^|/)tsconfig[^/]*$
 (^|/)biome\.jsonc?$
 (^|/)vitest\.[^/]*(config|workspace)\.[^/]+$
-^vitest\.run-tmp\.ts$
+^vitest\.(run-tmp|leak-guard)\.ts$
+^packages/testkit/src/leak-guard\.ts$
 (^|/)vite\.[^/]+\.[cm]?ts$
 (^|/)playwright\.config\.[^/]+$
 ^\.nvmrc$
@@ -45,7 +46,7 @@
 (^|/)bunfig\.toml$
 # the runners' setup files, and the bridge suite's preload with the two test-only files it loads
 (^|/)(global-setup|setup-clock)\.ts$
-^apps/bridge/test/(preload|run-tmp|fake-claude)\.ts$
+^apps/bridge/test/(preload|preload-leak-guard|run-tmp|fake-claude)\.ts$
 ^apps/web/test/helpers/pw-port\.ts$
 # Swift packages, git attributes, and the .gitignore files biome lints with
 (^|/)Package\.(swift|resolved)$

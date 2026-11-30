@@ -124,8 +124,40 @@ describe('guard decisions', () => {
     for (const f of ['bridge.key', 'bridge.key.next', 'bridge.key.prev']) {
       expect(bash(`cat ${home}/${f}`), f).toBeDefined()
       expect(write(join(home, f)), f).toBeDefined()
-      expect(guardDecision({ tool_name: 'Read', tool_input: { file_path: join(home, f) } }, cfg), f).toBeDefined()
     }
+  })
+  // The hook is registered for Bash and the write tools only (HOOK_MATCHER), so Read, Grep and Glob never reach guardDecision. Their
+  // protection is Claude Code's own `Read(...)` deny rules (keys, the secrets folder); how far they reach for a Grep or Glob rooted
+  // above them, or a symlinked spelling, is unconfirmed until a real-Claude run (docs/FOLLOWUPS.md).
+  test('Read, Grep and Glob are the permission rules’ to refuse, not guardDecision’s (no dead branch for tools the hook never sees)', () => {
+    const deny = denyRules(cfg)
+    // the rules name the resolved home (macOS /tmp is /private/tmp), as every other deny rule does
+    const realHome = join(realpathSync(root), 'user', '.config', 'talos')
+    for (const f of ['bridge.key', 'bridge.key.next', 'bridge.key.prev']) {
+      expect(deny, f).toContain(`Read(/${join(realHome, f)})`)
+      for (const tool_name of ['Read', 'Grep', 'Glob'])
+        expect(
+          guardDecision({ tool_name, tool_input: { file_path: join(home, f), path: join(home, f) } }, cfg),
+        ).toBeUndefined()
+    }
+    expect(deny).toContain(`Read(/${join(realHome, 'secrets')}/**)`)
+    expect(
+      guardDecision({ tool_name: 'Read', tool_input: { file_path: join(home, 'secrets', 'k') } }, cfg),
+    ).toBeUndefined()
+  })
+  test("the bridge's socket is refused by its relative spellings too, as bridge.key is (R3)", () => {
+    const at = (command: string, cwd: string) => guardDecision({ tool_name: 'Bash', tool_input: { command }, cwd }, cfg)
+    expect(bash(`cd ${home}/run && nc -U hub.sock`), 'cd into run/').toBeDefined()
+    expect(bash(`cd ${home} && nc -U run/hub.sock`), 'cd into the home').toBeDefined()
+    expect(at('nc -U hub.sock', join(home, 'run')), 'cwd run/').toBeDefined()
+    expect(at('nc -U run/hub.sock', home), 'cwd home').toBeDefined()
+    expect(at('nc -U ../run/hub.sock', join(home, 'workers')), 'from workers/').toBeDefined()
+  })
+  test("the bridge's own socket is a name no command may touch: it signs and sends for whoever connects (R0754)", () => {
+    expect(bash(`nc -U ${home}/run/hub.sock`)).toBeDefined()
+    expect(
+      bash(`python3 -c "import socket; socket.socket(socket.AF_UNIX).connect('${home}/run/hub.sock')"`),
+    ).toBeDefined()
   })
 
   test('denies writes to the recovery request file and the saved-setup folders in the Talos home', () => {
@@ -667,10 +699,10 @@ describe('guard decisions', () => {
     // them through `talos-app peer ...`, never raw
     const f = join(home, 'secrets', 'peer-atlas.txt')
     const read = (file_path: string, tool_name = 'Read') => guardDecision({ tool_name, tool_input: { file_path } }, cfg)
-    test('the file tools refuse a file under secrets/', () => {
-      for (const tool of ['Read', 'Write', 'Edit', 'MultiEdit']) expect(read(f, tool), tool).toBeDefined()
-      expect(read(join(home, 'secrets'), 'Read')).toBeDefined()
-      expect(read(join(home, 'media', '..', 'secrets', 'x'))).toBeDefined()
+    test('the write tools refuse a file under secrets/ (the reading tools: the Read( ) deny rules below)', () => {
+      for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(read(f, tool), tool).toBeDefined()
+      expect(read(join(home, 'secrets'), 'Write')).toBeDefined()
+      expect(read(join(home, 'media', '..', 'secrets', 'x'), 'Write')).toBeDefined()
     })
     test('shell forms are refused: cat, cp, bun -e, ~, $TALOS_APP_HOME, a symlinked home, a bare name from inside', () => {
       for (const c of [
@@ -778,15 +810,11 @@ describe('guard decisions', () => {
       mkdirSync(home, { recursive: true })
       symlinkSync(home, link)
       expect(bash(`cat ${link}/secrets/peer-atlas.txt`)).toBeDefined()
-      expect(read(join(link, 'secrets', 'peer-atlas.txt'))).toBeDefined()
+      expect(read(join(link, 'secrets', 'peer-atlas.txt'), 'Write')).toBeDefined()
       rmSync(link)
     })
     test('a wildcard that reaches the folder is refused', () => {
       expect(bash(`cat ${home}/secr*/*`)).toBeDefined()
-    })
-    test('Grep and Glob inside the folder are refused', () => {
-      expect(read(join(home, 'secrets'), 'Grep')).toBeDefined()
-      expect(read(join(home, 'secrets'), 'Glob')).toBeDefined()
     })
     test('the rule is in the deny list', () => {
       // the rules name the resolved home (macOS /tmp is /private/tmp), as every other deny rule does

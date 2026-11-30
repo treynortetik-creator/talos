@@ -12,6 +12,7 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { cloneInstallArgv, cloneInstallWords } from './clone-install.ts'
 import { type BridgeEnv, loadEnv, paths } from './config.ts'
 import { IN_PROGRESS } from './git-in-progress.ts'
 import { readGoodStarts } from './good-starts.ts'
@@ -199,10 +200,11 @@ export async function cmdRollback(
       )
     }
   }
-  const install = run(['pnpm', 'install', '--frozen-lockfile'], repo)
+  const installArgv = cloneInstallArgv(join(repo, 'apps', 'bridge'))
+  const install = run(installArgv, repo)
   if (install.code !== 0) {
     throw new Error(
-      `the code is now at ${short(target.commit)}, but pnpm install --frozen-lockfile failed (${install.code === 127 ? 'pnpm is not installed: run corepack enable' : install.out.split('\n').slice(-3).join(' ')}). Fix that and run it in ${repo}; do not run rollback again for this, it would go back one more version.`,
+      `the code is now at ${short(target.commit)}, but ${installArgv.join(' ')} failed (${install.code === 127 ? 'pnpm is not installed: run corepack enable' : install.out.split('\n').slice(-3).join(' ')}). Fix that and run it in ${repo}; do not run rollback again for this, it would go back one more version.`,
     )
   }
   const forward = branchName || 'the branch you were on'
@@ -214,7 +216,7 @@ export async function cmdRollback(
     '  1. Restart the agent so the bridge runs the older code. A bridge that is already running keeps what it loaded. talos-app never restarts the agent for you: that would end the live conversation. Stop it, then run talos-app start --agent-dir <your agent folder> again.',
   )
   io.out(
-    `  2. To go forward again later: git switch ${forward} (it was not moved), then pnpm install --frozen-lockfile, then talos-app update. Install first: the newer code may need packages this older one does not have.`,
+    `  2. To go forward again later: git switch ${forward} (it was not moved), then ${cloneInstallWords()}, then talos-app update. Install first: the newer code may need packages this older one does not have.`,
   )
   io.out(
     '  3. HEAD is detached here. A commit made now belongs to no branch; to keep work from this version, run git switch -c <new-branch-name> first.',

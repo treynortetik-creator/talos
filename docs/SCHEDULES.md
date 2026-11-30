@@ -107,8 +107,9 @@ installed, and does not bump `SCHEDULES_PROTOCOL` (an app one step behind would 
   changes go through the agent and a card.
 - **Old Chronos.** A change that writes `times` or `meta` is refused in plain words when `chronos api version` doesn't list that
   feature ("your Chronos is too old for several times a day; update Chronos").
-- **Floor.** Chronos allows fire times 15 minutes apart; Talos allows 60 for what the owner or agent writes (2 to 12 slots in
-  HEARTBEAT, 1 to 12 here), counted across midnight. The rule lives in the `ScheduleWhenEditable` schema, so the
+- **Floor.** Talos's limits on fire times are Chronos's own: 15 minutes apart and 1 to 24 a day, counted across midnight when
+  the days can run two in a row (`TIMES_MIN_GAP_MIN`, `TIMES_MAX_EDITABLE`; a test reads Chronos's source and fails if either
+  moves). The Heartbeat form keeps its own cadences (2 to 3 hours). The rule lives in the `ScheduleWhenEditable` schema, so the
   `schedule.patch` frame (the owner form can't write `times` yet) and `schedule_propose` both pass through it, and the adapter checks it again before and after
   `validate`. A job already on the Mac with closer times is shown, not refused.
 
@@ -402,8 +403,8 @@ export const ScheduleCardPayload = z.strictObject({
 })
 ```
 
-The 120 stays (every shipped app refuses a longer `when_text`). Chronos's own words for many fire times run past it (12 times,
-the documented maximum, is about 140 characters), so the bridge cuts its validate answer where it reads it
+The 120 stays (every shipped app refuses a longer `when_text`). Chronos's own words for many fire times run past it (24 times,
+the documented maximum, is about 280 characters), so the bridge cuts its validate answer where it reads it
 (`shortWhenText`, `ChronosValidateOk`): as many times as fit, then "and N more"; any other long text ends in an ellipsis.
 
 **Runner storage (Chronos fields; the only mapping):**

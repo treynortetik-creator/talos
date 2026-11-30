@@ -173,9 +173,15 @@ export class PeerService {
     const taint = readTaint(this.ctx)
     let replyTo = a.in_reply_to
     if (taint) {
-      if (taint.peers.length !== 1 || taint.peers[0] !== peer)
+      // Two peers' messages are both in main's context, so a send to either could carry the other's words to it: peers are other
+      // people's installs, and that is a privacy harm. Kept on purpose until the owner speaks (docs/LINKED-AGENTS.md).
+      if (taint.peers.length > 1)
         return no(
-          `Not sent: a message from ${taint.peers.join(' and ')} reached you since the owner last spoke to you, so nothing goes to ${peer} now. Answer ${taint.peers.length === 1 ? taint.peers[0] : 'them'} with peer_send, or ask the owner.`,
+          "Two linked agents have written since you last spoke, so I can't tell whose message this answers. Reply here first (anything), then send again.",
+        )
+      if (taint.peers[0] !== peer)
+        return no(
+          `Not sent: a message from ${taint.peers[0]} reached you since the owner last spoke to you, so nothing goes to ${peer} now. Answer ${taint.peers[0]} with peer_send, or ask the owner.`,
         )
       replyTo ??= taint.last_msg_id
     }

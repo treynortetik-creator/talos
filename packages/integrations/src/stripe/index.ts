@@ -16,6 +16,9 @@ import { stripeSetup } from './setup.ts'
 
 export const STRIPE_EVENTS = [
   'checkout.session.completed',
+  // the outcome of a checkout that completed unpaid (bank debits and other delayed methods)
+  'checkout.session.async_payment_succeeded',
+  'checkout.session.async_payment_failed',
   'invoice.paid',
   'charge.dispute.created',
   'customer.subscription.deleted',
@@ -94,13 +97,48 @@ function normalize(raw: RawDelivery, conn: NormalizeConnection): NormalizedEvent
         ? obj.customer_details.email
         : undefined
   const actor = email ? { email } : {}
-  if (j.type === 'checkout.session.completed' || j.type === 'invoice.paid') {
-    const amt = j.type === 'invoice.paid' ? money(obj.amount_paid, obj.currency) : money(obj.amount_total, obj.currency)
+  if (j.type === 'checkout.session.completed') {
+    // A completed checkout is not always a paid one: bank debits and other async methods report 'unpaid' and settle later.
+    const amt = money(obj.amount_total, obj.currency)
+    const tail = amt ? `: ${amt}` : ''
+    const status = obj.payment_status
+    const [title, summary] =
+      status === 'paid'
+        ? [`Payment received${tail}`, `Checkout completed${tail}`]
+        : status === 'no_payment_required'
+          ? ['Checkout completed, no payment required', 'Checkout completed. No payment was due.']
+          : status === 'unpaid'
+            ? [
+                `Checkout completed, payment pending${tail}`,
+                `Checkout completed${tail}. The payment is still pending and may yet fail.`,
+              ]
+            : [`Checkout completed${tail}`, `Checkout completed${tail}. Stripe did not say whether it was paid.`]
+    return [makeEvent(conn, 'stripe', { kind: 'stripe.payment', title, summary, actor, priority: 'normal', ...base })]
+  }
+  if (j.type === 'checkout.session.async_payment_succeeded' || j.type === 'checkout.session.async_payment_failed') {
+    const ok = j.type === 'checkout.session.async_payment_succeeded'
+    const amt = money(obj.amount_total, obj.currency)
+    const tail = amt ? `: ${amt}` : ''
+    return [
+      makeEvent(conn, 'stripe', {
+        kind: 'stripe.payment',
+        title: ok ? `Payment received${tail}` : `Payment failed${tail}`,
+        summary: ok
+          ? `A checkout that was waiting for its payment has been paid${tail}`
+          : `A checkout that was waiting for its payment did not go through${tail}. The customer was not charged.`,
+        actor,
+        priority: 'normal',
+        ...base,
+      }),
+    ]
+  }
+  if (j.type === 'invoice.paid') {
+    const amt = money(obj.amount_paid, obj.currency)
     return [
       makeEvent(conn, 'stripe', {
         kind: 'stripe.payment',
         title: amt ? `Payment received: ${amt}` : 'Payment received',
-        summary: `${j.type === 'invoice.paid' ? 'Invoice paid' : 'Checkout completed'}${amt ? `: ${amt}` : ''}`,
+        summary: `Invoice paid${amt ? `: ${amt}` : ''}`,
         url: obj.hosted_invoice_url,
         actor,
         priority: 'normal',

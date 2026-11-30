@@ -142,6 +142,8 @@ export type SocketCtx = {
   flushAgain: boolean
   connection: number
   saveTimer: ReturnType<typeof setTimeout> | null
+  /** The retry of an inbox queue save the storage refused; null when the saved copy is current. */
+  inboxSaveTimer: ReturnType<typeof setTimeout> | null
   probing: boolean
   /** The probe of the live socket (a ping asked, its pong not yet back): while set, a new trigger joins it instead of asking again. */
   wakeTimer: ReturnType<typeof setTimeout> | null
@@ -265,6 +267,8 @@ export type SocketCtx = {
     keepOutOfTimeline: boolean,
   ) => Promise<FrameOf<'history.page'>>
   flushMediaFetches: () => void
+  /** Forgets the media asks that wait for a connection (a sign-out: they belong to the session that ended). */
+  dropPendingMediaFetches: () => void
   fetchMediaSigned: (mediaId: string) => Promise<void>
   sendAndWait: (frame: Record<string, unknown>, timeoutMs?: number) => Promise<number | undefined>
   askRead: (
@@ -367,6 +371,7 @@ export function createSocketCtx(opts: SocketClientOptions): SocketCtx {
     flushAgain: false,
     connection: 0,
     saveTimer: null,
+    inboxSaveTimer: null,
     probing: false,
     wakeTimer: null,
     probeNonce: null,

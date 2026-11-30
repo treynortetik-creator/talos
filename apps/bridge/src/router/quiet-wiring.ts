@@ -7,6 +7,8 @@ import type { WorkerStore } from '../worker/store.ts'
 import { QuietWatch, quietKey } from './quiet-watch.ts'
 import { QUIET } from './quiet-words.ts'
 import { wireSessionErrors } from './session-error-wiring.ts'
+import type { StopWatch } from './stop-watch.ts'
+import { stopToldSince, wireStopWatch } from './stop-wiring.ts'
 
 export function wireQuiet(
   ctx: BridgeContext,
@@ -15,10 +17,15 @@ export function wireQuiet(
 ): {
   tick(file: WorkersFileT | null, dedicated: (thread: string) => boolean): void
   quiet: QuietWatch
+  /** Says why a thread's agent stopped (stop-watch.ts); its onWorkerStopped is the worker engine's port. */
+  stop: StopWatch
   /** From `ready.features`: the pane lines are sent only to a relay that lists them. */
   setRelayFeatures(features: readonly string[]): void
 } {
   const errors = wireSessionErrors(ctx, errorDeps)
+  const stop = wireStopWatch(ctx, errors, errorDeps.workers)
+  // LIFECYCLE-PLUG: when apps/bridge/src/worker-lifecycle/ lands, feed its observe() events here, one call each:
+  //   for await (const evt of lifecycle.events()) stop.onWorkerStopped(evt)
   let linesOk = false
   const quiet = new QuietWatch({
     now: () => ctx.clock.now(),
@@ -37,15 +44,18 @@ export function wireQuiet(
       if (linesOk && shown.length > 0)
         ctx.transport.sendEphemeral(quietLinesFrame(ctx.clock.now(), id, threadRef(ctx, where).id, shown))
     },
+    stopToldSince: (thread, at) => stopToldSince(ctx, thread, at),
     warn: (msg, f) => ctx.log.warn(msg, f),
   })
   return {
     quiet,
+    stop,
     setRelayFeatures: (features) => {
       linesOk = features.includes(QUIET_LINES_FEATURE)
     },
     tick: (file, dedicated) => {
       errors.tick(file, dedicated)
+      stop.tick(file, dedicated)
       quiet.tick(file, dedicated)
     },
   }

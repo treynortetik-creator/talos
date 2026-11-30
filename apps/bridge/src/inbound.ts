@@ -279,7 +279,13 @@ export class Inbound {
     if (frame.type === 'media.fetch') return this.onMediaFetchFrame({ raw, frame, receivedAt: ctx.clock.now() })
     if (frame.type === 'app.request') return this.onAppFrame({ raw, frame, receivedAt: ctx.clock.now() })
     // the terminal view: signed open/resume/close are checked like any owner frame; the credit and a viewer-gone are not signed
-    if (frame.type === 'term.open' || frame.type === 'term.resume' || frame.type === 'term.close')
+    if (
+      frame.type === 'term.open' ||
+      frame.type === 'term.resume' ||
+      frame.type === 'term.close' ||
+      frame.type === 'term.input' ||
+      frame.type === 'term.resize'
+    )
       return termFrames.onTermFrame.call(this, { raw, frame, receivedAt: ctx.clock.now() })
     if (frame.type === 'term.ack') return ctx.term?.ack(frame.term_id, frame.upto)
     if (frame.type === 'term.closed') return ctx.term?.viewerGone(frame.term_id, frame.why)

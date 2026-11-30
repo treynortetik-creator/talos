@@ -324,6 +324,8 @@ export function explainRequestOf(tool: string, input: string, description: strin
   return { tool, input, description }
 }
 
+/** Failures the call itself can cause: these stay a mismatch (explainToCard). Every other reason is the machine's, not the call's. */
+const CALL_SHAPED_FAILURES = new Set(['too long', 'answer too long', 'unreadable answer'])
 const UNREADABLE_CLAUSE = "Talos can't read all of this command."
 const withStop = (t: string) => (/[.!?]$/.test(t) ? t : `${t}.`)
 
@@ -334,7 +336,11 @@ const withStop = (t: string) => (/[.!?]$/.test(t) ? t : `${t}.`)
  * - A call the floor cannot read (a command word the shell builds, a program that runs commands of its own) is always a mismatch,
  *   at least "Changes files", and says "Talos can't read all of this command."
  * - The floor never depends on the model: when the run fails, times out, is not understood or the call is too long to send, a
- *   call with a floor still gets a ready, mismatched explanation made from the floor alone. Only a failure with no floor is `failed`.
+ *   call with a floor still gets a ready explanation made from the floor alone. Only a failure with no floor is `failed`.
+ *   A run that failed on its own (a timeout, an exit, a CLI that threw or could not run, a shutdown) said nothing about Claude's
+ *   description, so it is no mismatch, unless the floor cannot read the call, as above. A failure the call itself shapes (too
+ *   long to send, an answer that is too long or does not parse) stays a mismatch: an agent must not earn "for this session" by
+ *   making the explainer fail. (A mismatch takes away "for this session", relay.ts.)
  */
 export async function explainToCard(
   explainer: Explainer,
@@ -360,7 +366,7 @@ export async function explainToCard(
     return {
       status: 'ready',
       tag: floor.tag,
-      mismatch: true,
+      mismatch: floor.unreadable === true || CALL_SHAPED_FAILURES.has(r.reason),
       sentence: cap(floor.unreadable ? `${withStop(lead)} ${UNREADABLE_CLAUSE}` : lead),
     }
   }

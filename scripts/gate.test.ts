@@ -20,7 +20,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
-import { gateTestEnv } from './gate-test-env'
+import { gateTestEnv, groupLimited } from './gate-test-env'
 
 const here = dirname(fileURLToPath(import.meta.url))
 vi.setConfig({ testTimeout: scaled(30_000), hookTimeout: scaled(30_000) })
@@ -43,7 +43,11 @@ function repo() {
   const T = mkdtempSync(join(tmpdir(), 'gate-'))
   dirs.push(T)
   const git = (...a: string[]) => {
-    const r = spawnSync('git', a, { cwd: T, env, encoding: 'utf8' })
+    const r = spawnSync('/usr/bin/perl', groupLimited(scaled(60_000) / 1000, ['git', ...a]).slice(1), {
+      cwd: T,
+      env,
+      encoding: 'utf8',
+    })
     if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`)
     return r.stdout.trim()
   }
@@ -74,7 +78,13 @@ function repo() {
     git('add', '-A')
     git('commit', '-qm', 'change')
   }
-  const gate = (...a: string[]) => spawnSync('bash', ['scripts/gate.sh', ...a], { cwd: T, env, encoding: 'utf8' })
+  // a hang fails in minutes, naming itself (groupLimited, gate-test-env.ts)
+  const gate = (...a: string[]) =>
+    spawnSync('/usr/bin/perl', groupLimited(scaled(240_000) / 1000, ['bash', 'scripts/gate.sh', ...a]).slice(1), {
+      cwd: T,
+      env,
+      encoding: 'utf8',
+    })
   const plan = (...a: string[]) => {
     const r = gate('--plan', '--base', base, ...a)
     expect(r.status, r.stderr).toBe(0)

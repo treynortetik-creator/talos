@@ -33,6 +33,7 @@ import {
   runGroup,
   safePart,
   saveIndex,
+  signalable,
   trackGroup,
   Unreachable,
   Usage,
@@ -226,7 +227,7 @@ async function main() {
           '',
         )
         try {
-          process.kill(-relayPid, 'SIGKILL')
+          if (signalable(relayPid)) process.kill(-relayPid, 'SIGKILL')
         } catch {}
         untrackGroup(relayPid)
         relayPid = null
@@ -242,7 +243,7 @@ async function main() {
             lines.push('# no relay running: nothing to stop', '')
             continue
           }
-          process.kill(-relayPid, 'SIGTERM')
+          if (signalable(relayPid)) process.kill(-relayPid, 'SIGTERM')
           await new Promise((r) => setTimeout(r, 800))
           lines.push(`# relay stopped (pid ${relayPid})`, '')
           untrackGroup(relayPid)
@@ -299,9 +300,9 @@ async function main() {
   } finally {
     if (relayPid) {
       try {
-        process.kill(-relayPid, 'SIGTERM')
+        if (signalable(relayPid)) process.kill(-relayPid, 'SIGTERM')
         await new Promise((r) => setTimeout(r, 500))
-        process.kill(-relayPid, 'SIGKILL')
+        if (signalable(relayPid)) process.kill(-relayPid, 'SIGKILL')
       } catch {}
     }
     rmSync(T, { recursive: true, force: true })

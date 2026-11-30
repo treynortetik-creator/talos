@@ -559,6 +559,7 @@ export class FakeRelay {
       case 'term.opened':
       case 'term.key':
       case 'term.out':
+      case 'term.input_ack':
       case 'term.closed': {
         const sock = this.termViews.get(frame.term_id)
         if (!sock) return // an id nobody opened: dropped
@@ -754,6 +755,8 @@ export class FakeRelay {
       frame.type === 'term.open' ||
       frame.type === 'term.resume' ||
       frame.type === 'term.close' ||
+      frame.type === 'term.input' ||
+      frame.type === 'term.resize' ||
       frame.type === 'term.ack'
     ) {
       if (frame.type === 'term.open') {
@@ -766,6 +769,7 @@ export class FakeRelay {
         this.termViews.set(frame.term_id, ws)
         this.readRefs.set(frame.id, ws) // the Mac's error about this open goes back to the asker
       } else if (this.termViews.get(frame.term_id) !== ws) return // only the socket that opened the view
+      if (frame.type === 'term.input') this.readRefs.set(frame.id, ws) // the Mac's error about a key goes back to the asker
       if (frame.type === 'term.close') this.termViews.delete(frame.term_id)
       return void this.sendToBridge(raw, { durable: false })
     }

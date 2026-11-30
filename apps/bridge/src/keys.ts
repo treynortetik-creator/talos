@@ -13,12 +13,41 @@ export async function newStoredKey(): Promise<StoredKey> {
   return { v: 1, pkcs8: k.privateKeyPkcs8B64, public: k.publicKeyB64, key_id: k.keyId }
 }
 
+/**
+ * The key file's JSON. A file that does not parse is reported without the parser's own message: it quotes the offending text, and
+ * in this file that text can be the private key.
+ */
+function parseKeyFile(path: string): Partial<StoredKey> {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8')) as Partial<StoredKey>
+  } catch {
+    throw new Error(`${path} is not a bridge key file`)
+  }
+}
+
 export async function loadKeyFile(path: string): Promise<KeyMaterial | undefined> {
   if (!existsSync(path)) return undefined
-  const s = JSON.parse(readFileSync(path, 'utf8')) as StoredKey
+  const s = parseKeyFile(path) as StoredKey
   if (s.v !== 1 || !s.pkcs8 || !s.public) throw new Error(`${path} is not a bridge key file`)
   if (bridgeKeyId(b64urlDecode(s.public)) !== s.key_id) throw new Error(`${path}: key_id does not match the public key`)
   return { privateKey: await importBridgePrivateKey(s.pkcs8), publicKeyB64: s.public, keyId: s.key_id }
+}
+
+/** What a command that only names the key needs: the public key and its id. */
+export type PublicKeyInfo = { publicKeyB64: string; keyId: string }
+
+/**
+ * The public half of a key file (R0754): for status, doctor, the refused-key hint and enroll's fingerprint. It parses the
+ * file's `public` and `key_id` and checks they agree. It reads the whole file (the private value is in the same text), but it never
+ * imports or keeps it: no private key object is made, and the text is dropped when the function returns. Undefined when the file
+ * is missing; throws when it is not a bridge key file.
+ */
+export function readKeyPublic(path: string): PublicKeyInfo | undefined {
+  if (!existsSync(path)) return undefined
+  const s = parseKeyFile(path)
+  if (s.v !== 1 || !s.public || !s.key_id) throw new Error(`${path} is not a bridge key file`)
+  if (bridgeKeyId(b64urlDecode(s.public)) !== s.key_id) throw new Error(`${path}: key_id does not match the public key`)
+  return { publicKeyB64: s.public, keyId: s.key_id }
 }
 
 export async function loadBridgeKey(p: BridgePaths): Promise<KeyMaterial> {

@@ -410,6 +410,12 @@ export const VARIANTS = {
   /** Built but not turned on. */
   heartbeatOff: () =>
     snap({ health: health(), schedules: [hbJob({ enabled: false, today: 'not_due', last_run: null })] }),
+  /** Built, not on, and the Mac says it cannot be changed from here (an override, or several times a day). */
+  heartbeatOffLocked: () =>
+    snap({
+      health: health(),
+      schedules: [hbJob({ enabled: false, today: 'not_due', last_run: null, editable: false })],
+    }),
   /** A command source whose argv, cwd and env values hold bidi and zero-width characters. */
   heartbeatHostile: () =>
     snap({

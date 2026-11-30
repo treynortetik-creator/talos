@@ -99,6 +99,13 @@ struct OsSandboxParityTests {
     return here.appendingPathComponent("../../Fixtures/os-sandbox").standardized.path
   }()
 
+  /// `{ROOT}` is the case's root, `{REL}` the same without its leading "/" (a path read from "/"), `{TOP}` its first folder (a python -m module's top):
+  /// the recipe's tokens, as apps/bridge/test/os-sandbox-parity.test.ts fills them.
+  static func filled(_ text: String, _ root: String) -> String {
+    text.replacingOccurrences(of: "{ROOT}", with: root).replacingOccurrences(of: "{REL}", with: String(root.dropFirst()))
+      .replacingOccurrences(of: "{TOP}", with: root.split(separator: "/", omittingEmptySubsequences: true).first.map(String.init) ?? "")
+  }
+
   /// Builds `entries` under the tree's root; an `absolute` one is made at its own path (and its folder removed by the caller's cleanup list).
   static func build(_ entries: [[String: Any]], in t: SbxTree, absolutes: inout [String]) throws {
     for e in entries {
@@ -113,7 +120,8 @@ struct OsSandboxParityTests {
         if e["replace"] as? Bool == true { try? FileManager.default.removeItem(atPath: t.root + "/" + rel) }
         try t.link(rel, to: target)
       } else {
-        try t.file(rel, ((e["text"] as? String) ?? "").replacingOccurrences(of: "{ROOT}", with: t.root))
+        let made = try t.file(rel, Self.filled((e["text"] as? String) ?? "", t.root))
+        if e["executable"] as? Bool == true { chmod(made, 0o755) }
         if let twin = e["hardlinkTo"] as? String {
           let to = t.root + "/" + twin
           try FileManager.default.createDirectory(atPath: (to as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
@@ -172,12 +180,81 @@ struct OsSandboxParityTests {
     let names: [String: Any] = [
       "denyWrite": OsSandbox.denyWriteNames, "denyRead": OsSandbox.denyReadNames, "workerFiles": Array(OsSandbox.workerControlNames.prefix(12)),
       "cacheEnv": Dictionary(uniqueKeysWithValues: OsSandbox.cacheEnv),
+      // the names the locked MCP file is built from
+      "ownerCacheKeys": OsSandboxMcpHarden.ownerCacheKeys, "mcpJson": OsSandboxMcpHarden.jsonFormat, "mcpLauncher": OsSandboxMcpHarden.launcherText,
+      "mcpFiles": [
+        "main": String(OsSandboxMcp.mainPath(talosHome: "/H").dropFirst("/H/".count)),
+        "worker": String(OsSandboxMcp.workerPath(talosHome: "/H", threadId: "<id>").dropFirst("/H/".count)),
+        "launcher": String(OsSandboxMcp.launcherPath(talosHome: "/H").dropFirst("/H/".count)),
+        "tmp": String(OsSandboxMcp.tmpPath(talosHome: "/H").dropFirst("/H/".count)),
+      ],
+      "mcpCwd": OsSandboxMcpHarden.mcpCwd,
     ]
+    // the locked MCP file of each case of the recipe: its text (the root as a token) and the names left out, or the refusal
+    var mcp: [String: Any] = [:]
+    for c in try #require(recipe["mcpCases"] as? [[String: Any]]) {
+      let ct = try SbxTree()
+      defer { ct.cleanup() }
+      try Self.build(base + (try #require(c["entries"] as? [[String: Any]])), in: ct, absolutes: &absolutes)
+      let env = (c["env"] as? [String: String] ?? [:]).mapValues { Self.filled($0, ct.root) }
+      let bridge = trusted(recipe["trustedBridge"], ct)
+      let loads = c["loadsProject"] as? Bool ?? true
+      let folder = ct.root + "/" + (c["folder"] as? String ?? "Agent")
+      let input = OsSandboxMcp.ThreadInput(
+        context: .init(
+          talosHome: ct.root + "/TalosHome", userHome: ct.root + "/UserHome", folder: folder, env: env,
+          writableRoots: (c["writableRoots"] as? [String] ?? []).map { ct.root + "/" + $0 },
+          // the other folders a session can write: configured thread and lead folders (paths from the root)
+          folders: (c["folders"] as? [String] ?? []).map { ct.root + "/" + $0 }),
+        agentDir: ct.root + "/Agent", claudeDir: ct.root + "/UserHome/.claude", threadId: "T1", allow: c["allow"] as? [String], loadsProject: loads,
+        trusted: bridge, managedDir: ct.root + "/NoManaged")
+      let name = try #require(c["name"] as? String)
+      switch OsSandboxMcp.planThread(input, dry: true) {
+      case .refused(let why): mcp[name] = ["refusal": tokens(why, ct.root)]
+      case .plan(let p):
+        // what each one was left out for (words only, never a value): a twin that leaves a server out for another reason fails
+        var why: [String: String] = [:]
+        for l in p.leftOut { why[l.name] = tokens(l.why, ct.root) }
+        mcp[name] = ["configJSON": tokens(String(decoding: p.configJSON, as: UTF8.self), ct.root), "leftOut": p.leftOut.map { $0.name }.sorted(), "leftOutWhy": why]
+      }
+    }
+    // the --mcp-config files Main starts with: the servers folded in (and what is told), and the files no session may edit
+    func byCodeUnit(_ a: [String]) -> [String] { a.sorted { Array($0.utf16).lexicographicallyPrecedes(Array($1.utf16)) } }
+    var mcpFold: [String: Any] = [:]
+    for c in try #require(recipe["mcpFoldCases"] as? [[String: Any]]) {
+      let ct = try SbxTree()
+      defer { ct.cleanup() }
+      try Self.build(base + (try #require(c["entries"] as? [[String: Any]])), in: ct, absolutes: &absolutes)
+      let ctx = OsSandboxMcp.ContextInput(
+        talosHome: ct.root + "/TalosHome", userHome: ct.root + "/UserHome", folder: ct.root + "/Agent", env: [:],
+        writableRoots: (c["writableRoots"] as? [String] ?? []).map { ct.root + "/" + $0 })
+      let fold = OsSandboxMcp.foldFlags(
+        (c["args"] as? [String] ?? []).map { Self.filled($0, ct.root) }, cwd: ct.root + "/Agent", read: { try? String(contentsOfFile: $0, encoding: .utf8) },
+        writable: OsSandboxMcp.mcpWritableRoots(ctx))
+      mcpFold[try #require(c["name"] as? String)] = [
+        "servers": byCodeUnit(Array(fold.extra.keys)), "args": fold.args.map { tokens($0, ct.root) }, "warnings": fold.warnings.map { tokens($0, ct.root) },
+      ]
+    }
+    var mcpDeny: [String: Any] = [:]
+    for c in try #require(recipe["mcpDenyCases"] as? [[String: Any]]) {
+      let ct = try SbxTree()
+      defer { ct.cleanup() }
+      try Self.build(base + (try #require(c["entries"] as? [[String: Any]])), in: ct, absolutes: &absolutes)
+      let files = OsSandboxMcp.mcpConfigFiles((c["args"] as? [String] ?? []).map { Self.filled($0, ct.root) }, cwd: ct.root + "/Agent")
+      let rules = OsSandboxMcp.lockedMainDenyRules(
+        userHome: ct.root + "/UserHome", claudeDir: ct.root + "/UserHome/.claude", configHome: ct.root + "/UserHome", mcpFiles: files)
+      mcpDeny[try #require(c["name"] as? String)] = [
+        "files": byCodeUnit(files.map { tokens($0, ct.root) }),
+        "mainDeny": byCodeUnit(rules.filter { r in files.contains { r.contains($0) } }.map { tokens($0, ct.root) }),
+      ]
+    }
     let whole = OsSandbox.canonical([
-      "names": names, "cases": cases,
+      "names": names, "cases": cases, "mcp": mcp, "mcpFold": mcpFold, "mcpDeny": mcpDeny,
       "pieces": ["sandbox": pieces.sandbox, "env": pieces.env, "excludes": ["path": pieces.excludesPath, "lines": pieces.excludesLines]],
     ])
     let text = tokens(whole, t.root)
+    // OSBX_DUMP=<file> writes what was built beside the golden, to read a difference; the golden itself is never rewritten but by UPDATE_GOLDEN
+    if let dump = ProcessInfo.processInfo.environment["OSBX_DUMP"] { try? text.write(toFile: dump, atomically: true, encoding: .utf8) }
     let goldenURL = URL(fileURLWithPath: Self.fixtures + "/golden.json")
     // MADE FROM THE SWIFT OUTPUT (the TypeScript side was changing in parallel): UPDATE_GOLDEN=1 writes it; it must be checked against the
     // TypeScript builder when that lands, and a difference there is a bug on one side to settle, not a golden to refresh
@@ -207,6 +284,7 @@ struct OsSandboxSettingsTests {
     let read = try #require(fs["denyRead"] as? [String])
     for n in ["config.json", "launch", "sandbox", "workers.json", "bridge.env", "apps/catalog.json"] { #expect(write.contains(t.home + "/" + n), "\(n)") }
     #expect(read.contains(t.home + "/secrets") && read.contains(t.home + "/bridge.key"))
+    #expect(read.contains(t.home + "/run/hub.sock"), "the bridge socket, a nested name not made yet")
     #expect(!read.contains(t.home + "/config.json"), "a file the session may read stays readable")
     // the session's own folder: the settings and servers Claude Code runs outside the sandbox
     for n in [".claude", ".mcp.json"] { #expect(write.contains(t.agent + "/" + n), "\(n)") }
@@ -691,6 +769,20 @@ struct OsSandboxCommandTests {
     .refused("\(t.claudeDir)/settings.json runs \(command), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again")
   }
 
+  @Test func aUserHookThatIsALinkIntoTheSessionFolderIsRefusedAndOneToAFileOutsideIsAllowed() throws {
+    // the recipe cannot place this hook (its root is a temp folder, and a user hook there is refused whatever it is), so the check is called with no temp roots
+    let t = try tree()
+    defer { t.cleanup() }
+    try t.file("Agent/tools/hook.sh")
+    try t.file("Kit/outside.sh")
+    try t.link("Home/bin/in.sh", to: t.agent + "/tools/hook.sh")
+    try t.link("Home/bin/out.sh", to: t.kit + "/outside.sh")
+    #expect(!OsSandboxFolder.userCommandOK(t.home + "/bin/in.sh", t.agent, sessionWritable: []), "a link at the last name into the session folder")
+    #expect(!OsSandboxFolder.userCommandOK("/usr/bin/true; " + t.home + "/bin/in.sh", t.agent, sessionWritable: []))
+    #expect(OsSandboxFolder.userCommandOK(t.home + "/bin/out.sh", t.agent, sessionWritable: []), "a link to a file outside")
+    #expect(OsSandboxFolder.userCommandOK(t.kit + "/outside.sh", t.agent, sessionWritable: []))
+  }
+
   @Test func aCommandFromProjectOrLocalSettingsOrAStdioServerIsRefusedUnlessItIsTheKits() throws {
     let t = try tree()
     defer { t.cleanup() }
@@ -704,11 +796,9 @@ struct OsSandboxCommandTests {
     try t.file(".claude/settings.local.json", hooks("echo hi"), under: t.agent)
     #expect(t.prepare() == notKits(l, "the PreToolUse hook (number 1)"), "a command that names no file is nobody's")
     try FileManager.default.removeItem(atPath: l)
-    try t.file(".mcp.json", #"{"mcpServers":{"local":{"command":"node","args":["srv/server.js"]}}}"#, under: t.agent)
-    #expect(t.prepare() == notKits(t.agent + "/.mcp.json", "the local server"))
-    // a thread outside the agent folder does not load the folder's settings, but the folder's .mcp.json is still the folder's
+    // (a stdio server in .mcp.json is no longer judged here: Talos writes its own MCP file and checks each server there, OsSandboxMcpTests)
+    // a thread outside the agent folder does not load the folder's settings
     try t.file(".claude/settings.json", hooks("./tools/guard.sh"), under: t.agent)
-    try FileManager.default.removeItem(atPath: t.agent + "/.mcp.json")
     guard case .ready = t.prepare(loadsProject: false) else { Issue.record("project settings are not loaded there"); return }
   }
 
@@ -739,19 +829,7 @@ struct OsSandboxCommandTests {
     let t = try tree(spaced: true)
     defer { t.cleanup() }
     #expect(t.kit.contains(" "))
-    try t.file("Else Where/x.sh")
-    try t.file(".mcp.json", #"{"mcpServers":{"kit":{"command":"bash","args":["\#(t.kit)/scripts/x.sh"]}}}"#, under: t.agent)
-    guard case .ready = t.prepare() else { Issue.record("the kit's own server is refused: \(t.prepare())"); return }
-    try t.file(".mcp.json", #"{"mcpServers":{"kit":{"command":"bash","args":["\#(t.root)/Else Where/x.sh"]}}}"#, under: t.agent)
-    guard case .refused(let why) = t.prepare() else { Issue.record("a server outside the kit was allowed"); return }
-    #expect(why.contains("which is not the kit's own"), "\(why)")
-    // run as a command line the path is cut at its space, and in a hook line (a shell line) it is cut too: the program would be its first word
-    try t.file(".mcp.json", #"{"mcpServers":{"kit":{"command":"bash","args":["-c","\#(t.kit)/scripts/x.sh"]}}}"#, under: t.agent)
-    guard case .refused = t.prepare() else { Issue.record("a -c argument with a space was allowed"); return }
-    // env, xargs and the like cut an argument again: only the programs that take a file as one file keep a spaced path whole
-    try t.file(".mcp.json", #"{"mcpServers":{"kit":{"command":"env","args":["\#(t.kit)/scripts/x.sh"]}}}"#, under: t.agent)
-    guard case .refused = t.prepare() else { Issue.record("an env server with a spaced path was allowed"); return }
-    try FileManager.default.removeItem(atPath: t.agent + "/.mcp.json")
+    // (the servers of a .mcp.json are judged where Talos writes its own MCP file now, OsSandboxMcpTests)
     try t.file(".claude/settings.json", hooks("bash \(t.kit)/scripts/x.sh"), under: t.agent)
     guard case .refused = t.prepare() else { Issue.record("a hook line with a spaced kit path was allowed"); return }
   }
@@ -770,7 +848,6 @@ struct OsSandboxCommandTests {
     // the forms the kit writes: a hook line credited only whole (the folder variable in quotes, an optional plain interpreter), a server
     // by an absolute file (or an interpreter and one) through the folder's link
     try t.file(".claude/settings.json", #"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"\"$CLAUDE_PROJECT_DIR\"/hooks/stop.sh"},{"type":"command","command":"bash \"$CLAUDE_PROJECT_DIR\"/scripts/x.sh"}]}]}}"#, under: t.agent)
-    try t.file(".mcp.json", #"{"mcpServers":{"kit":{"command":"bash","args":["\#(t.agent)/scripts/x.sh"]}}}"#, under: t.agent)
     guard case .ready = t.prepare() else { Issue.record("the kit's own commands are refused: \(t.prepare())"); return }
     // a relative file is no whole-line form: it is read from the folder the shell runs in, which the session can write
     for (cmd, why) in [("bash scripts/x.sh", "bash scripts/x.sh"), ("hooks/stop.sh", "hooks/stop.sh"), ("bash evil", "bash evil"), ("bun \\\"$CLAUDE_PROJECT_DIR\\\"/hooks/stop.sh", "bun \"$CLAUDE_PROJECT_DIR\"/hooks/stop.sh")] {
@@ -778,9 +855,6 @@ struct OsSandboxCommandTests {
       #expect(t.prepare() == notKits(t.agent + "/.claude/settings.json", "the PreToolUse hook (number 1)"), "\(cmd)")
     }
     try t.file(".claude/settings.json", "{}", under: t.agent)
-    try t.file(".mcp.json", #"{"mcpServers":{"kit":{"command":"bash","args":["scripts/x.sh"]}}}"#, under: t.agent)
-    #expect(t.prepare() == notKits(t.agent + "/.mcp.json", "the kit server"))
-    try t.file(".mcp.json", "{}", under: t.agent)
     try t.file(".claude/settings.json", #"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"\"$CLAUDE_PROJECT_DIR\"/hooks/stop.sh"}]}]}}"#, under: t.agent)
     // a path that merely looks like the kit's: a real folder named hooks is the folder's own
     try FileManager.default.removeItem(atPath: t.agent + "/hooks")
@@ -1289,18 +1363,6 @@ struct OsSandboxLaunchTests {
     return (t, try OsSandbox.settings(t.input()))
   }
 
-  @Test func withoutGuardsMainsOneSettingsTextCarriesTheSandboxAndTheEnv() throws {
-    let (t, p) = try pieces()
-    defer { t.cleanup() }
-    let r = GuardsSettings.applyingToMain(
-      to: ["--x"], talosHome: home, sandbox: { .ready(p) }, read: { _ in nil }, write: { _, _ in Issue.record("no write") })
-    #expect(r.refusal == nil && r.warnings.isEmpty)
-    #expect(r.args[0] == "--settings" && Array(r.args.suffix(1)) == ["--x"])
-    let s = try #require(SettingsJSON.object(Data(r.args[1].utf8)))
-    #expect(OsSandbox.carries(s, p))
-    #expect((s["deniedMcpServers"] as? [[String: Any]])?.isEmpty == false, "the computer-use deny is in the same settings")
-  }
-
   @Test func withGuardsThePrivateLaunchFileCarriesItBesideThem() throws {
     let (t, p) = try pieces()
     defer { t.cleanup() }
@@ -1317,7 +1379,8 @@ struct OsSandboxLaunchTests {
 
   @Test func aRefusedPreflightIsTheLaunchsRefusalAndTheArgsAreUntouched() {
     let line = "config.json has another name on this disk (a hard link); remove the other link, then start again"
-    let r = GuardsSettings.applyingToMain(to: ["--x"], talosHome: home, sandbox: { .refused(line) }, read: { _ in nil })
+    // (the guards are installed: with the lock on and none, Main is refused before the sandbox is built)
+    let r = GuardsSettings.applyingToMain(to: ["--x"], talosHome: home, sandbox: { .refused(line) }, read: { _ in Data("{}".utf8) })
     #expect(r.refusal == line && r.args == ["--x"])
   }
 

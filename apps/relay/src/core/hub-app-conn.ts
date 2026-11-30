@@ -15,7 +15,7 @@ import {
 import { noteDeviceUse, type Session, sessionActive, sessionEndReason, sessionPinned } from '../auth/contract.ts'
 import type { AppRouter } from './apps.ts'
 import type { EphemeralRouter } from './ephemeral.ts'
-import { errName } from './hub-helpers.ts'
+import { errName, type HubTimers } from './hub-helpers.ts'
 import type { AppConn, Conn, FrameRejected, HubDeps } from './hub-types.ts'
 import {
   BURST,
@@ -37,7 +37,7 @@ export type AppConnCtx = {
   term: TermRouter
   appRouter: AppRouter
   isStopped(): boolean
-  track(h: unknown): void
+  timers: HubTimers
   sendApp(a: AppConn, frame: Record<string, unknown>): void
   appError(a: AppConn, code: string, message: string, ref?: unknown): void
   refreshPairing(a: AppConn): void
@@ -80,14 +80,13 @@ export const appConnFrames = {
       quietLines: false,
     }
     this.apps.set(a.id, a)
-    a.handshake = this.d.clock.setTimeout(() => {
+    a.handshake = this.timers.later(() => {
       if (!a.authed) conn.close(WS_CLOSE.HANDSHAKE_TIMEOUT)
     }, HANDSHAKE_MS)
-    this.track(a.handshake)
     return {
       onMessage: (text) => appConnFrames.onAppMessage.call(this, a, text),
       onClose: () => {
-        this.d.clock.clearTimeout(a.handshake)
+        this.timers.cancel(a.handshake)
         this.apps.delete(a.id)
         this.ephemeral.dropSocket(a.id)
         this.term.dropSocket(a.id)
@@ -133,7 +132,7 @@ export const appConnFrames = {
         a.tokens -= 1
         return
       }
-      await new Promise<void>((r) => this.track(this.d.clock.setTimeout(r, Math.ceil(1000 / RATE_PER_S))))
+      await new Promise<void>((r) => this.timers.later(r, Math.ceil(1000 / RATE_PER_S)))
       if (this.isStopped()) return
     }
   },
@@ -176,7 +175,7 @@ export const appConnFrames = {
     a.deviceId = frame.device_id
     a.visible = frame.visible
     a.activeAt = this.d.clock.now()
-    this.d.clock.clearTimeout(a.handshake)
+    this.timers.cancel(a.handshake)
     a.helloSeq = frame.last_seq
     a.limited = !sessionPinned(a.session)
     a.wideFeatures = frame.client.features?.includes(WIDE_FEATURES_FEATURE) === true

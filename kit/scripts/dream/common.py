@@ -12,6 +12,7 @@ import hmac
 import json
 import os
 import re
+import shutil
 import sys
 import unicodedata
 
@@ -190,9 +191,27 @@ def read(path):
 
 
 def write(path, text):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8", newline="") as fh:
-        fh.write(text)
+    """Atomic: the text goes to a temp file in the same folder, is flushed to disk, and only then replaces `path`. A full disk or a
+    crash part way leaves the old file whole (or no file), never a cut-short one."""
+    if os.path.islink(path):
+        path = os.path.realpath(path)
+    d = os.path.dirname(path)
+    os.makedirs(d, exist_ok=True)
+    tmp = os.path.join(d, ".%s.tmp-%d" % (os.path.basename(path), os.getpid()))
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if os.path.exists(path):
+            shutil.copymode(path, tmp)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def jload(path, default=None):
@@ -204,9 +223,7 @@ def jload(path, default=None):
 
 
 def jdump(obj, path):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(obj, fh, indent=1, ensure_ascii=False)
+    write(path, json.dumps(obj, indent=1, ensure_ascii=False))
 
 
 def wiki_slugs():

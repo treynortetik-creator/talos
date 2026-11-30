@@ -7,6 +7,7 @@ import { runCli } from '../src/cli.ts'
 import { keyRefusedHint, renderQr } from '../src/cli-main.ts'
 import { type BridgeEnv, loadEnv } from '../src/config.ts'
 import { RelayHttpError } from '../src/relay-http.ts'
+import { startCliHubStub } from './cli-hub-stub.ts'
 import { tempHome } from './helpers.ts'
 
 const SRC = resolve(import.meta.dir, '..', 'src')
@@ -118,10 +119,12 @@ describe('a 401 is not always the key', () => {
       const url = `http://127.0.0.1:${srv.port}`
       expect(await runCli(['init', '--relay-url', url], io, { TALOS_APP_HOME: home })).toBe(0)
       out.length = 0
+      const bridge = await startCliHubStub(home, url) // the live bridge's side: it signs, and the relay answers it 401
       const code = await runCli(['doctor', '--agent-dir', home], io, {
         TALOS_APP_HOME: home,
         TALOS_APP_RELAY_URL: url,
       })
+      await bridge.stop()
       const text = out.join('\n')
       expect(code).toBe(1)
       expect(text).toMatch(/relay accepts this Mac: .*clock is about 10 minutes ahead of the relay/)

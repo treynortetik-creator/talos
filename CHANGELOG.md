@@ -1,5 +1,75 @@
 # Changelog
 
+## A thread says why its agent stopped
+
+- When a thread's own session stops to ask you something, or gets stuck (the same step with the same result over and over, one step with no result for over 30 minutes while nothing was waiting on you, or a reply cut off partway), the thread now gets one plain line saying so within about 10 seconds, with an Open terminal button. A refusal or an error still gets its card, now as fast. Each stop is told once, and the "quiet for 5 minutes" notice no longer repeats a stop you were already told about.
+## The web app no longer skips messages after a reconnect
+
+- Opening one thread's latest messages right after the connection came back could move the app's place in your history past messages from your other threads, which were then never delivered. A device that has caught up before now keeps its place until the relay's catch-up has filled the gap; only a brand-new device still takes its place from the first page it loads.
+- Opening the web app in two tabs on a fresh install no longer creates two device identities that switch on reload: the first tab's key wins and the other tab uses it.
+- A file your phone asked the Mac to send again is no longer forgotten when the connection drops at that very moment: it is asked for again as soon as the connection is back, and never after you signed out.
+- A Done or Snooze made while offline is no longer lost on tab close when the browser refused to save it once: it is kept and saved again on your next change and every few seconds until it works.
+- After your relay was restored from a backup (so it holds fewer messages than this device), the web app now starts catching up from the relay's own position, not from its old, higher one, so messages that arrived in between are no longer skipped.
+- In a Heartbeat's test sheet, when the test has not passed (not run, failed, or run for other settings) you can now turn the job on anyway: **Turn on anyway** sits under the warning, which stays, and one tap turns it on. After a passing test it is still **Turn on**, and **Run test** stays the first button.
+## The phone no longer has a command palette
+
+- The command palette ("Type a thread, a command or a search") is gone from the phone and from any touch screen with no mouse or trackpad. The pull-down from the top of Home or the thread list is removed, and so are the chords there (an iPad or iPhone with a hardware keyboard too). Everything it listed is in the phone's menu and bottom bar: Needs you, All threads and every thread, Schedules, Nyx, Settings, Report a bug, and the + for a new thread.
+- On a computer the palette opens only from Cmd+K (Ctrl+K), and Cmd+J for the Needs-you list. Esc closes it (with text in the box the first Esc clears the text), a click outside closes it, and there is now a visible Close button.
+## Scheduled jobs, updates and heartbeats: fixes
+
+- When Main tries to rerun a failed scheduled job and the start breaks, the day's one rerun is no longer used up: Main is told it is still unused and can try again.
+- A scheduled job that Main fixed and that fails again the next day now wakes Main for a new repair, even within two hours of the fix. Before, the old repair still counted as open until its two hours were up, so the owner got the alert straight away. A second failure on the same day still goes to the owner: one repair a day, as before.
+- `talos-app update` and `talos-app rollback` now work in an ordinary git checkout: a worktree, a shallow clone, or one with settings such as `pull.rebase` or `commit.gpgsign`. They still refuse a checkout whose git config names a program to run, another config file to read, or another way onto the network, and git is only let use https, ssh or a local folder.
+- Turning on a heartbeat, or using Run now on one that is off, no longer fails when its settings have not been tested in the last 24 hours. It goes ahead, and you get a plain line saying it hasn't been tested yet and how to test it (Schedules, Heartbeat, Test). A tested heartbeat shows no such line.
+## Approval cards: an edit can only change the field you edited
+
+- A card that shows the same field twice, once read-only and once for you to edit, no longer lets your edit change the read-only copy too. Your edit now reaches only the field you can edit, so what the agent gets matches what you approved. New cards that name a field twice are refused, and the agent is told why.
+## Relay fixes
+
+- A setup code that is used up, burned or runs out while your passkey is being registered is now refused ("code_invalid"), and no passkey is saved. Before, a code checked just before the passkey check could still be taken after it had stopped being valid.
+- A setup code that is used up, burned or runs out while your passkey is being registered, or while a device is being paired with it, is now refused ("code_invalid"), and no passkey or device is saved. Before, a code checked just before those checks could still be taken after it had stopped being valid.
+- An app page whose saved security policy can no longer be read now opens with no script at all, and the relay logs it. Before, it fell back to the looser policy for ordinary agent pages, which lets inline script run.
+- ntfy alerts now reach your phone when your agent's name uses letters outside Western European ones or an emoji (say "Ζεύς 🛠"). Before, every ntfy alert for such a name failed; the name is now sent in the encoded form ntfy reads.
+- Your own "Report a problem" now reaches your Mac with the error lines and log you sent (and the messages you chose to attach), under the same size caps and secret scrubbing as any report. Before, only the words and the screenshot arrived. This needs Talos on your Mac to be up to date; an older one still gets the report without them.
+- Health no longer says nobody can be alerted when your iPhone gets native notifications (APNs) and there is no browser push or ntfy, and **Send test alert** now tries that iPhone instead of refusing.
+- An app page whose saved security policy can no longer be read now opens with no script at all, and the relay logs it. Before, it fell back to the looser policy for ordinary agent pages, which lets inline script run.
+- ntfy alerts now reach your phone when your agent's name uses letters outside Western European ones or an emoji (say "Ζεύς 🛠"). Before, every ntfy alert for such a name failed; the name is now sent in the encoded form ntfy reads.
+- Your own "Report a problem" now reaches your Mac with the error lines and log you sent (and the messages you chose to attach), under the same size caps and secret scrubbing as any report. Before, only the words and the screenshot arrived. This needs Talos on your Mac to be up to date; an older one still gets the report without them.
+- Health no longer says nobody can be alerted when your iPhone gets native notifications (APNs) and there is no browser push or ntfy, and **Send test alert** now tries that iPhone instead of refusing.
+
+## Files still in use are no longer removed by mistake
+
+- Attachment cleanup no longer removes an attachment that is still in use when Talos cannot read what is in use (a failed read of the outbox, the cards, the thread routes or a file's record). That hour's cleanup removes nothing, says so once in the log, and the next one tries again.
+- Talos no longer sets your message history aside as damaged when the computer is short of memory or another error says nothing about the file. Only a file SQLite reports as corrupt or not a database, or that fails its check, is set aside. A damaged search index is still rebuilt from your messages, which are all kept. For any other error the history is left as it is, Talos does not start, and the reason names the error. It checks again at the next start.
+- An app result that is still waiting to be shown is no longer removed when the saved results pass their 64 MB limit. Older results that are not in use go first; if only results in use are left, nothing more is removed and the log says so.
+## Permission cards and peer links: fixes
+
+- "Allow for this session" now keeps working when Talos could not get a plain explanation of a command because the explainer failed on its own (it took too long, stopped with an error or could not start). Before, such a card was marked "Doesn't match", and the next command of the same kind asked again. A command too long to explain, or one whose explanation came back in the wrong form, still reads "Doesn't match".
+- A one-paste link that cannot finish on the side that showed the code now says why. A full list of linked agents says so, with the limit of 8. A key store that refused the key says so and is tried again on the next polls while the code is watched; only if that keeps failing does the link close, with words that say the key store failed. Before, both read "Link to <name> was taken by another install", which only a real second use of the code now says.
+- When two linked agents have written to your agent since you last spoke to it, a message to either one is still held back (so one's words can't be passed to the other), and it now says so plainly: "Two linked agents have written since you last spoke, so I can't tell whose message this answers. Reply here first (anything), then send again."
+## The relay no longer loses messages it could not send yet
+
+- When more items arrive during the quiet window than one morning digest can hold (over 200, or too much text), the ones left out now come in the next digest instead of being counted as delivered and dropped when your Mac confirmed the first one. The "+N more" line now says they come in the next digest.
+- One damaged message waiting for your Mac no longer stops the relay from resending the others: it is set aside and logged once, and the rest still go out. The resend loop also keeps running after any other error in one pass, instead of stopping until the relay restarts.
+## The jar switch plays every time on a phone, and slower
+
+- On a phone the jar used to play once and then every later switch was the short fade. The first frames of a switch (while the phone is still getting the jar ready) no longer count as "slow", and only two slow switches in a row switch it off for the session. The jar is also now got ready once, quietly, after the page opens, and kept, so each switch only has to paint its two panels. It is let go when the app goes to the background and built again when you are back.
+- The switch takes about 1.6 seconds (it was 1.2), so you can follow it.
+- To see on your own device which way each switch went and why, open the app once with `?lookdebug=1` added to the address. A small line appears in the bottom-left corner after every switch, and "Report a problem" carries the last three. `?lookdebug=0` turns it off.
+
+## Switching threads turns a clay jar (Amphora look)
+
+- Tap a thread and the screen you were on shrinks into a dark panel on an Attic jar, the jar turns and tilts to the new thread's panel, and the new thread's screen grows out of it to fill the screen. About a second in all. Each thread always lives on the same one of 12 panels, and the panel shows the thread's name while the jar moves, never half-drawn text.
+- The jar's panels are the screens themselves: the one you leave and the one you arrive at are drawn from how the app really laid them out (same font, colours and line breaks), so the hand-off from the jar to the live screen does not jump. Every other panel shows only its thread's name. Nothing is saved. As the screen grows out of its panel, the thread's name appears large and centred for a moment.
+- **Settings, Appearance, Look** has **Amphora** (the default) and **Plain** (the screen just changes, as before). It is a choice for this device only.
+- It plays only for a tap that opens a thread, not for a notification, the back button or the first screen. With Reduce Motion on, or if this device cannot draw the jar quickly, it is a short fade instead. The jar is not kept in memory between switches, and the part that draws it is only fetched once the app has been quiet for a moment.
+
+## The iPhone app no longer cries wolf when your Mac is slow to answer
+
+- A single missed Mac check, a Wi-Fi to cellular handoff, coming back from the background, or a relay restart of up to a minute now show nothing, however long ago your Mac last answered. The app checks again quietly (after 2, 5, 10, 20 and 30 seconds) and sharing and the camera stay on while it does. The banner appears only once your Mac has been silent for 2 minutes, counted from the first missed check, and at least 3 checks in a row have missed; then the app tries once a minute. Going to the background does not restart that count. A wrong key, a bad signature or a changed key still stops everything at once, and the 24-hour block is unchanged.
+- After you come back to the app or the network changes, the check waits until the phone has a network again, then one second.
+- The banner now says "Can't reach your Mac right now. Sharing is paused until it answers." with **Retry** and **Details** (for a Mac that gave no answer; a key change you have not accepted, an old Mac and the like keep their own words). Details shows the reason, the server address and when your Mac last answered, and holds **Remove this Talos server**, which asks "Remove this Talos server?" first.
+
 ## The relay's Railway settings are set in the dashboard
 
 - The repository no longer has a `railway.json`: Railway was not reading it, and new services cannot use one at all. The relay's Railway settings (Dockerfile path, watch paths, healthcheck, restart policy, one replica, sleep off) are now a table in `docs/deploy-railway.md`, and the setup guides say to set them by hand in the service's Settings. A running relay is not affected.
@@ -8,6 +78,18 @@
 - A new **Terminal** screen in the web app and the iPhone app shows your agent's terminal live, read-only: Main's, or the terminal of a thread that has its own session. Tap **Watch** on the card ("Watch your agent's terminal", "Read-only. Nothing you do here types into it.") and pick which terminal. The header says whose terminal it is, "Watching · read-only", and the time left; **Close** ends it. Nothing you do on that screen types into the terminal, and no keyboard opens on a phone.
 - It needs your Mac and its Talos to be up to date, and works with only the Mac's Talos running (the Mac app is not needed). If your Mac is away or too old the card says so. A view closes after 10 minutes with nobody looking at it, after an hour in all, when you close it, when the connection drops, or when the agent's terminal ends; the screen says which. Watching again is a new tap.
 - Your Mac keeps a record of each view (which device, when it opened and closed, why, and how much was sent), and never what the terminal showed. There is no indicator on the Mac yet that a view is open.
+
+## Type into your agent's terminal from your phone or a browser
+
+- The Terminal screen has a second card, **Type into your agent's terminal** ("Your keys go to the agent's session."), with an **Open** button. It is its own tap: a view you are only watching is never turned into a typing one. In a browser you click the terminal and type. On a phone there is a keys bar (Esc, Tab, Ctrl, ^C, Enter and the arrows) above a text line with **Send** and "Press Enter after the text"; **Hide typing** makes the line a real password field (a browser may offer to save it: that was chosen over the phone keyboard learning a sudo password; decline the offer). The header says "Typing from this phone", has **Watch only** (which closes it and opens a read-only view) and **Close**, and an amber bar marks a typing view.
+- Your keys go to that pane only while the view is open, and never twice. A key that never left your phone or browser shows as **Not sent** (how many keys, never what they were) and is never sent later; type it again. If the connection drops or the view closes while one batch of keys was on its way, it says **May have reached the pane: check before typing it again**, because it may already have been typed (your Mac accepts a key for up to 2 minutes, and a slow connection can hold one that long). A paste loses its control characters, and one send over 4 KiB is refused. Nothing you type is stored on your Mac's disk, the relay, or in the page, apart from a count in the record of the view.
+- Your Mac's Talos needs to be up to date; with only its Talos running (the Mac app is not needed) it works. Typing counts as you being at the keyboard for the agent's automatic keys and restarts for the next two minutes.
+
+## Open a shell on your Mac from your phone or a browser
+
+- The Terminal screen has a third card, **Open a shell on your Mac** ("Runs as you; sudo asks for your password. Your Mac shows it is open; closes after 10 min idle."), with an **Open shell** button. It shows only when your Mac's Talos is up to date, and a shell opens only from a tap on that card: no link or notification opens one. The shell is a normal login shell run by the Talos Mac app (open the app first: otherwise the screen says "Open the Talos Mac app to use a shell."). A red bar marks it, and **Hide typing** starts on.
+- Your Mac shows that a shell is open, with a Close button; the other devices get a notice and Main gets one line, "A shell on your Mac was opened from {device}." (not the device that opened it, and quiet hours do not hold it). It closes after 10 minutes without typing, after an hour, when you close it, when the connection drops, when the device is removed, or when Talos restarts. Only one shell can be open at a time.
+- Nothing you type or the shell prints is stored: not on your Mac's disk, in a log, the relay, a notification or the page. Typing a sudo password in the page has the same limit chat has: a relay that turned hostile serves the page. A native entry for it on the iPhone is a later step.
 
 ## The Memory section is now Nyx, and it links out
 

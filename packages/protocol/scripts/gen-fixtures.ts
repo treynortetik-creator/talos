@@ -926,6 +926,9 @@ signedSrc['term.open'] = {
 }
 signedSrc['term.resume'] = { ...env('term.resume', 142), term_id: termId, from: 4096, ...owner }
 signedSrc['term.close'] = { ...env('term.close', 143), term_id: termId, ...owner }
+signedSrc['term.input'] = { ...env('term.input', 149), term_id: termId, n: 1, bytes_b64: 'bHMNCg', ...owner }
+signedSrc['term.resize'] = { ...env('term.resize', 151), term_id: termId, cols: 100, rows: 30, ...owner }
+unsigned['term.input_ack'] = { ...env('term.input_ack', 150), term_id: termId, n: 1 }
 unsigned['term.ack'] = { ...env('term.ack', 144), term_id: termId, upto: 4096 }
 unsigned['term.opened'] = {
   ...env('term.opened', 145),

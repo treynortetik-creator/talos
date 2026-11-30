@@ -4,7 +4,7 @@
 // thread's message restores nothing. A relay without undo/1 gets no card.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { bindingFrom, type CardT, editedHash, payloadHash, UNDO_FEATURE, UndoCardPayload } from '@talos-app/protocol'
@@ -388,6 +388,63 @@ describe('the undo card', () => {
     modBusy(hh)
     const res = await hh.bridge.ctx.undoCards?.propose(id)
     expect(res?.ok === false && res.why).toContain('Stop the session first')
+  })
+
+  test("a dedicated thread whose folder is main's agent folder: its busy worker means no card, though main is idle", async () => {
+    const { hh, r, id } = await setup({ dedicated: true, mainIsRepo: true })
+    modIdle(hh)
+    workers(hh, 'busy', r) // the worker runs in the same folder as main
+    const res = await hh.bridge.ctx.undoCards?.propose(id)
+    expect(res?.ok === false && res.why).toContain("the thread's session is busy")
+  })
+
+  test('untracked files Talos cannot prove new, and nothing else to put back: says so, never "nothing to undo"', async () => {
+    const { hh, r, id } = await setup()
+    writeFileSync(join(r, 'a.txt'), 'a\n') // the edit is undone by hand: only the new files are left
+    rmSync(join(r, 'mine.txt'))
+    const cards = hh.bridge.ctx.undoCards
+    if (cards) cards.seams = { probe: async () => true, fsTypeOf: async () => 'exfat', trustCache: new Map() }
+    const res = await cards?.propose(id)
+    expect(res?.ok).toBe(false)
+    const why = res?.ok === false ? res.why : ''
+    expect(why).not.toContain('Nothing to undo')
+    expect(why).toContain(
+      "Nothing to put back: the tracked files already match. 1 untracked file here may be new, but Talos can't be sure (",
+    )
+    expect(why).toContain('), so it leaves them.')
+    expect(why).not.toContain('listed as left in place')
+  })
+
+  test('two untracked files Talos cannot prove new: the line says "2 untracked files"', async () => {
+    const { hh, r, id } = await setup()
+    writeFileSync(join(r, 'a.txt'), 'a\n') // the edit is undone by hand: made.txt and mine.txt are left
+    const cards = hh.bridge.ctx.undoCards
+    if (cards) cards.seams = { probe: async () => true, fsTypeOf: async () => 'exfat', trustCache: new Map() }
+    const res = await cards?.propose(id)
+    expect(res?.ok === false && res.why).toContain('2 untracked files here may be new, but Talos')
+  })
+
+  test('a record past the ignored-file cap: the card warns, and still offers the new files to delete', async () => {
+    const { hh, id } = await setup()
+    hh.bridge.ctx.store.db
+      .query('UPDATE undo_points SET ignored_json = ? WHERE message_id = ?')
+      .run(JSON.stringify({ stats: {}, skipped: ['cache/'] }), id)
+    const card = await propose(hh, id)
+    expect(card.body).toContain('too many ignored files for Talos to track them all')
+    expect(card.body).not.toContain('nothing will be deleted')
+    expect(card.fields.find((f) => f.key === 'delete')?.value.split('\n')).toContain('made.txt')
+  })
+
+  test('the cap warning is not shown when there is nothing to delete', async () => {
+    const { hh, r, id } = await setup()
+    rmSync(join(r, 'made.txt'))
+    rmSync(join(r, 'mine.txt'))
+    hh.bridge.ctx.store.db
+      .query('UPDATE undo_points SET ignored_json = ? WHERE message_id = ?')
+      .run(JSON.stringify({ stats: {}, skipped: ['cache/'] }), id)
+    const card = await propose(hh, id)
+    expect(card.fields.find((f) => f.key === 'delete')).toBeUndefined()
+    expect(card.body).not.toContain('too many ignored files for Talos to track them all')
   })
 
   test('a message routed to the thread worker and not picked up yet: no card (its turn is about to start)', async () => {

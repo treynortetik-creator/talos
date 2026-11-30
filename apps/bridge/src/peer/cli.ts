@@ -12,6 +12,7 @@ import {
   PeerName,
   type SecretStore,
 } from '@talos-app/protocol'
+import type { RelayCalls } from '../cli-link.ts'
 import type { CliIO } from '../cli-main.ts'
 import { type BridgeEnv, paths } from '../config.ts'
 import { ConfigFile } from '../config-file.ts'
@@ -86,7 +87,7 @@ export async function cmdPeer(
   env: BridgeEnv,
   args: string[],
   io: CliIO,
-  http: () => Promise<RelayHttp>,
+  http: () => Promise<RelayCalls>,
   deps: PeerCliDeps = {},
 ): Promise<number> {
   return runPeer(env, args, io, http, deps)
@@ -96,7 +97,7 @@ async function runPeer(
   env: BridgeEnv,
   args: string[],
   io: CliIO,
-  http: () => Promise<RelayHttp>,
+  http: () => Promise<RelayCalls>,
   deps: PeerCliDeps = {},
 ): Promise<number> {
   const [sub, ...rest] = args
@@ -394,7 +395,7 @@ async function runPeer(
 const linkEnvOf = (
   env: BridgeEnv,
   io: CliIO,
-  http: () => Promise<RelayHttp>,
+  http: () => Promise<RelayCalls>,
   deps: PeerCliDeps,
   secrets: () => Promise<SecretStore>,
   config: () => ConfigFile,

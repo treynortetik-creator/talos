@@ -81,3 +81,14 @@ afterEach(() => {
       `this test changed realClock.${changed.join(', realClock.')}: pass a clock of its own (startHarness({ clock })) instead`,
     )
 })
+
+// One leak check per test FILE (test/preload-leak-guard.ts): a file that leaves cwd, env, the clock, timers, umask or the time zone
+// changed fails at that file and names what leaked. Installed last, so everything above is part of what each file starts from.
+// The Agent SDK sets process.env.NoDefaultCurrentDirectoryInExePath = '1' when it is first imported (a module-level line in its
+// bundle), and the bridge loads it in production too. Set it here so it is part of every file's starting env, not a "leak" of the
+// first file that imports the SDK (it is already set whenever the suite runs under Claude Code, which is why only the gate saw it).
+process.env.NoDefaultCurrentDirectoryInExePath = '1'
+
+import { installLeakGuardPlugin } from './preload-leak-guard.ts'
+
+installLeakGuardPlugin()

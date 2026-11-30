@@ -58,13 +58,13 @@ public enum WorkerMcp {
 
   // MARK: where the owner defined servers
 
-  private static func object(at path: String) -> [String: Any]? {
+  static func object(at path: String) -> [String: Any]? {
     guard let d = FileManager.default.contents(atPath: path) else { return nil }
     return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
   }
 
   /// A server table with the entries that are not objects, and the ones only an SDK host can register, left out.
-  private static func table(_ raw: Any?) -> [String: [String: Any]] {
+  static func table(_ raw: Any?) -> [String: [String: Any]] {
     var out: [String: [String: Any]] = [:]
     for (k, v) in (raw as? [String: Any]) ?? [:] {
       guard let def = v as? [String: Any], def["type"] as? String != "sdk" else { continue }
@@ -73,7 +73,15 @@ public enum WorkerMcp {
     return out
   }
 
-  private static func real(_ p: String) -> String {
+  /// The keys Claude Code files a folder's local settings under: the folder as given and as it is, and the canonical git roots (a worktree's is the main
+  /// checkout's). A `.git` that cannot be followed adds none here; a locked start refuses it (`OsSandboxMcp.projectKeys`).
+  static func folderKeys(_ cwd: String) -> [String] {
+    var out: [String] = []
+    for k in [cwd, real(cwd)] + OsSandboxMcp.gitRoots(cwd).roots where !out.contains(k) { out.append(k) }
+    return out
+  }
+
+  static func real(_ p: String) -> String {
     guard let r = realpath(p, nil) else { return p }
     defer { free(r) }
     return String(cString: r)
@@ -85,6 +93,9 @@ public enum WorkerMcp {
     var def: [String: Any]
     var scope: String
     var unfillable = false
+    /// A plugin server: the folders it comes from (its install folder, the source folder of a local marketplace, and the marketplace folder its entry is read
+    /// from), whatever kind of server it is.
+    var roots: [String]?
   }
 
   /// Every server a session started in `cwd` could use, by name. Precedence is Claude Code's: local over user over project, so a
@@ -101,7 +112,7 @@ public enum WorkerMcp {
       guard let j = object(at: file) else { continue }
       for (k, v) in table(j["mcpServers"]) { out[k] = Entry(def: v, scope: "user") }
       let projects = j["projects"] as? [String: Any]
-      for key in [cwd, real(cwd)] {
+      for key in folderKeys(cwd) {
         if let p = projects?[key] as? [String: Any] { for (k, v) in table(p["mcpServers"]) { local[k] = v } }
       }
     }
@@ -129,7 +140,7 @@ public enum WorkerMcp {
     var off = Set<String>()
     for file in globalConfigFiles(home: home, claudeDir: claudeDir, configDirSet: configDirSet) {
       let projects = object(at: file)?["projects"] as? [String: Any]
-      for key in [cwd, real(cwd)] {
+      for key in folderKeys(cwd) {
         let list = (projects?[key] as? [String: Any])?["disabledMcpServers"] as? [Any] ?? []
         off.formUnion(list.compactMap { $0 as? String })
       }
@@ -156,6 +167,10 @@ public enum WorkerMcp {
     }
     let h = trim(home)
     let c = trim(claudeDir)
+    // the older name Claude Code reads first when it is a non-empty file (`OsSandboxMcp.claudeConfigFile`)
+    let legacy = c + "/.config.json"
+    var st = stat()
+    if stat(legacy, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_size > 0 { return [legacy] }
     return [!configDirSet && c == h + "/.claude" ? h + "/.claude.json" : c + "/.claude.json"]
   }
 
@@ -177,34 +192,10 @@ public enum WorkerMcp {
     }
     for file in globalConfigFiles(home: home, claudeDir: claudeDir, configDirSet: configDirSet) {
       let projects = object(at: file)?["projects"] as? [String: Any]
-      for key in [cwd, real(cwd)] { take(projects?[key] as? [String: Any]) }
+      for key in folderKeys(cwd) { take(projects?[key] as? [String: Any]) }
     }
     take(object(at: claudeDir + "/settings.json"))
     return !disabled.contains(name) && (all || enabled.contains(name))
-  }
-
-  /// Servers of plugins that are installed and switched on, named `plugin:<plugin>:<server>`. Read from the plugin's install folder
-  /// (`.mcp.json`, or `mcpServers` in `.claude-plugin/plugin.json`). `${CLAUDE_PLUGIN_ROOT}` and `${CLAUDE_PROJECT_DIR}` are filled in
-  /// and `CLAUDE_PLUGIN_ROOT` is set in a stdio server's environment; `${CLAUDE_PLUGIN_DATA}` is not something this app can name, so a
-  /// server that uses it is marked unfillable.
-  static func pluginServers(claudeDir: String, projectDir: String) -> [String: Entry] {
-    var out: [String: Entry] = [:]
-    for plugin in installedPlugins(claudeDir: claudeDir) where plugin.enabled {
-      var defs: [String: [String: Any]] = [:]
-      if let mcp = object(at: plugin.root + "/.mcp.json") { defs = table(mcp["mcpServers"] ?? mcp) }
-      if defs.isEmpty, let manifest = object(at: plugin.root + "/.claude-plugin/plugin.json") { defs = table(manifest["mcpServers"]) }
-      for (server, def) in defs {
-        var filled = substitute(def, root: plugin.root, project: projectDir) as? [String: Any] ?? def
-        if def["command"] != nil {
-          var env = (filled["env"] as? [String: Any]) ?? [:]
-          env["CLAUDE_PLUGIN_ROOT"] = plugin.root
-          filled["env"] = env
-        }
-        let text = (try? JSONSerialization.data(withJSONObject: filled)).map { String(decoding: $0, as: UTF8.self) } ?? ""
-        out["plugin:\(plugin.name):\(server)"] = Entry(def: filled, scope: "plugin", unfillable: text.contains("${CLAUDE_PLUGIN_DATA}"))
-      }
-    }
-    return out
   }
 
   /// The installed plugins: `<name>@<marketplace>` key, name, install folder, and whether the owner has it switched on. Both layouts of
@@ -225,7 +216,7 @@ public enum WorkerMcp {
     return out
   }
 
-  private static func substitute(_ v: Any, root: String, project: String) -> Any {
+  static func substitute(_ v: Any, root: String, project: String) -> Any {
     if let s = v as? String {
       return s.replacingOccurrences(of: "${CLAUDE_PLUGIN_ROOT}", with: root).replacingOccurrences(of: "${CLAUDE_PROJECT_DIR}", with: project)
     }
@@ -261,25 +252,66 @@ public enum WorkerMcp {
     public var refusal: String?
     /// Every installed plugin that is not on the list (`<name>@<marketplace>`): switched off in the worker's settings.
     public var disabledPlugins: [String]
+    /// With the extra lock on (a `lock` was given): the file is Talos's own locked one, and these were left out of it, each with why (the name and a
+    /// kind of thing, never a value).
+    public var locked = false
+    public var leftOut: [OsSandboxMcp.LeftOut] = []
+    /// With the lock on and no list: every server the owner has for the folder is in the file, and no deny rule or plugin switch goes with it.
+    public var all = false
+    /// The start is refused with this (a `talos-app` entry that is not Talos's own).
+    public var fatal: String?
   }
 
-  /// The plan for a list. nil when the agent folder has no `talos-app` definition to copy: a session without it cannot read its messages.
+  /// What a locked plan needs from the caller: the hardened check's context, the owner's catalog, and the `talos-app` check.
+  public struct Lock {
+    public var ctx: OsSandboxMcpHarden.Context
+    public var catalog: OwnerCatalog
+    /// The path of the locked file (outside the folders a session can read).
+    public var configPath: String
+    /// Why the agent folder's `talos-app` entry is not Talos's own, or nil.
+    public var talosEntryProblem: ([String: Any]) -> String?
+    /// Main's: a folder with no `talos-app` entry is fine (a thread's plan is nil without one).
+    public var optionalTalos = false
+    public init(
+      ctx: OsSandboxMcpHarden.Context, catalog: OwnerCatalog, configPath: String, optionalTalos: Bool = false,
+      talosEntryProblem: @escaping ([String: Any]) -> String?
+    ) {
+      self.ctx = ctx
+      self.catalog = catalog
+      self.configPath = configPath
+      self.optionalTalos = optionalTalos
+      self.talosEntryProblem = talosEntryProblem
+    }
+  }
+
+  /// The plan for a list (`allow` nil: every server the owner has, with the lock on only). nil when the agent folder has no `talos-app` definition
+  /// to copy: a session without it cannot read its messages. With a `lock`, every server goes through `OsSandboxMcpHarden.harden` and the file is
+  /// Talos's own locked one.
   public static func plan(
-    allow: [String], agentDir: String, cwd: String, home: String, claudeDir: String, talosHome: String, threadId: String,
+    allow: [String]?, lock: Lock? = nil, agentDir: String, cwd: String, home: String, claudeDir: String, talosHome: String, threadId: String,
     configDirSet: Bool = false
   ) -> Plan? {
-    guard let agent = object(at: agentDir + "/.mcp.json"),
-      let talos = table(agent["mcpServers"])[appName]
-    else { return nil }
-    let cat = entries(cwd: cwd, home: home, claudeDir: claudeDir, configDirSet: configDirSet)
-    var servers: [String: Any] = [appName: WorkerSpec.cleanMcpEntry(talos)]
+    let agent = object(at: agentDir + "/.mcp.json")
+    let talos = agent.flatMap { table($0["mcpServers"])[appName] }
+    if talos == nil, lock?.optionalTalos != true { return nil }
+    let fatal = talos.flatMap { lock?.talosEntryProblem($0) }
+    let cat = lock?.catalog.entries ?? entries(cwd: cwd, home: home, claudeDir: claudeDir, configDirSet: configDirSet)
+    let everything = allow == nil
+    let names = allow ?? cat.keys.sorted { Array($0.utf16).lexicographicallyPrecedes(Array($1.utf16)) }
+    var leftOut: [OsSandboxMcp.LeftOut] = []
+    var servers: [String: Any] = talos.map { [appName: WorkerSpec.cleanMcpEntry($0)] } ?? [:]
     var allowed: [String] = []
     var missing: [String] = []
     var refused: [String] = []
     var unapproved: [String] = []
     var own: [String: String] = [:]
-    for name in allow where name != appName && !allowed.contains(name) && !missing.contains(name) && !refused.contains(name) {
+    for name in names where name != appName && !allowed.contains(name) && !missing.contains(name) && !refused.contains(name) && !unapproved.contains(name) {
       if isConnector(name) || neverOpen.contains(name) || isChannelPlugin(name) {
+        refused.append(name)
+        if lock != nil { leftOut.append(.init(name: name, why: "no session can have it")) }
+        continue
+      }
+      if cat[name] == nil, lock?.catalog.skipped[name] != nil {
         refused.append(name)
         continue
       }
@@ -289,33 +321,54 @@ public enum WorkerMcp {
       }
       if entry.unfillable {
         refused.append(name)
+        if lock != nil { leftOut.append(.init(name: name, why: "it names a plugin path Talos cannot fill in")) }
         continue
       }
       if entry.scope == "project" {
-        guard projectApproved(name, cwd: cwd, home: home, claudeDir: claudeDir, configDirSet: configDirSet) else {
-          unapproved.append(name)
+        let ok = lock.map { $0.catalog.approved(name) } ?? projectApproved(name, cwd: cwd, home: home, claudeDir: claudeDir, configDirSet: configDirSet)
+        guard ok else {
+          // a list names it, so the owner is told how to approve it; with no list it is simply not one of his servers
+          if !everything { unapproved.append(name) }
           continue
         }
       }
-      if entry.scope == "local" || entry.scope == "project" { own[name] = entry.scope }
       // whatever the definition says, nothing a worker must never get goes with it
-      servers[name] = WorkerSpec.cleanMcpEntry(entry.def)
+      var def = WorkerSpec.cleanMcpEntry(entry.def)
+      if let lock {
+        if let why = pluginProblem(name, entry, lock.ctx) {
+          refused.append(name)
+          leftOut.append(.init(name: name, why: why))
+          continue
+        }
+        switch OsSandboxMcpHarden.harden(def, lock.ctx) {
+        case .why(let why):
+          refused.append(name)
+          leftOut.append(.init(name: name, why: why))
+          continue
+        case .ok(let d): def = d
+        }
+      }
+      if entry.scope == "local" || entry.scope == "project" { own[name] = entry.scope }
+      servers[name] = def
       allowed.append(name)
     }
     // the servers that exist for main or for this folder, less the ones the list opens
     var known = Set(cat.keys).union(entries(cwd: agentDir, home: home, claudeDir: claudeDir, configDirSet: configDirSet).keys)
     known.subtract(allowed)
     known.remove(appName)
-    var rules = known.sorted().map { "mcp__\(prefix($0))__*" }
-    rules += neverOpen.map { "mcp__\(prefix($0))__*" } + ["mcp__claude_ai_*"]
-    var seen = Set<String>()
-    rules = rules.filter { seen.insert($0).inserted }
+    var rules: [String] = []
+    if !everything {
+      rules = known.sorted().map { "mcp__\(prefix($0))__*" }
+      rules += neverOpen.map { "mcp__\(prefix($0))__*" } + ["mcp__claude_ai_*"]
+      var seen = Set<String>()
+      rules = rules.filter { seen.insert($0).inserted }
+    }
     // every installed plugin whose servers are not on the list is off for this session
     let listed = Set(allowed.compactMap { n -> String? in
       let p = n.split(separator: ":", omittingEmptySubsequences: false)
       return p.count >= 3 && p[0] == "plugin" ? String(p[1]) : nil
     })
-    let disabledPlugins = installedPlugins(claudeDir: claudeDir).filter {
+    let disabledPlugins = everything ? [] : installedPlugins(claudeDir: claudeDir).filter {
       !listed.contains($0.name) && !InstructionFiles.isPlugin(key: $0.key)
     }.map { $0.key }
     let refusal: String? = unapproved.isEmpty
@@ -323,10 +376,38 @@ public enum WorkerMcp {
       : unapproved.map {
         "`\($0)` is defined only in \(cwd)/.mcp.json and has not been approved for that folder, so this thread's session would not get it. Add it as your own for the folder: run `claude mcp add -s local \($0) …` there (or name it in enabledMcpjsonServers in your own ~/.claude/settings.json), then save the thread again. Approving it inside a Claude Code session there does not count: that answer is kept in the folder's .claude/settings.local.json, which a thread session does not load."
       }.joined(separator: " ")
-    guard let data = try? JSONSerialization.data(withJSONObject: ["mcpServers": servers], options: [.sortedKeys]) else { return nil }
-    return Plan(
-      configPath: configPath(talosHome: talosHome, threadId: threadId), configJSON: data, allowed: allowed, missing: missing,
+    let data: Data
+    if lock != nil {
+      // locked: one canonical text, so the TypeScript twin writes the same bytes (keys sorted at every level, 2-space indent, trailing newline)
+      data = Data(OsSandboxMcp.canonicalText(["mcpServers": servers]).utf8)
+    } else {
+      guard let d = try? JSONSerialization.data(withJSONObject: ["mcpServers": servers], options: [.sortedKeys]) else { return nil }
+      data = d
+    }
+    var out = Plan(
+      configPath: lock?.configPath ?? configPath(talosHome: talosHome, threadId: threadId), configJSON: data, allowed: allowed, missing: missing,
       refused: refused, denyRules: rules, ownFolder: own, refusal: refusal, disabledPlugins: disabledPlugins)
+    if lock != nil {
+      out.locked = true
+      // a project server whose `.mcp.json` is where a session can write is named too (by name order, as the catalog gives them)
+      out.leftOut = leftOut + (lock?.catalog.skipped ?? [:]).sorted { Array($0.key.utf16).lexicographicallyPrecedes(Array($1.key.utf16)) }.map { .init(name: $0.key, why: $0.value) }
+      out.all = everything
+    }
+    out.fatal = fatal
+    return out
+  }
+
+  /// Why a plugin's server cannot go in a locked file besides what `harden` says: it never runs for a messaging channel, and its folder must be one a
+  /// session cannot write.
+  private static func pluginProblem(_ name: String, _ e: Entry, _ ctx: OsSandboxMcpHarden.Context) -> String? {
+    if isChannelPlugin(name) { return "it is a messaging channel" }
+    // the plugin's own folders, for every kind of server: an http or sse entry has no CLAUDE_PLUGIN_ROOT, and its headersHelper runs unsandboxed
+    var roots = e.roots ?? []
+    if let root = (e.def["env"] as? [String: Any])?["CLAUDE_PLUGIN_ROOT"] as? String { roots.append(root) }
+    if e.scope == "plugin", roots.contains(where: { r in OsSandboxFolder.inWritable(r, ctx.writable) }) {
+      return "its plugin folder is where a session can write"
+    }
+    return nil
   }
 
   // MARK: writing it

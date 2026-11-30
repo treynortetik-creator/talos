@@ -5,8 +5,17 @@
 # default anyway): what pnpm builds is better-sqlite3 (the relay's, not run on a Mac) and esbuild's postinstall (dev builds); the root
 # `prepare` only installs git hooks, which would run git. The app's updater (auto-update-apply.sh) makes the same choice.
 JS_BUN=0; [ "${TALOS_JS_RUNTIME:-}" = bun ] && JS_BUN=1
-if [ "$JS_BUN" = 1 ]; then JS_INSTALL_WORDS="bun install --frozen-lockfile"; js_install() { (cd "$REPO" && TALOS_NO_HOOKS=1 bun install --frozen-lockfile --ignore-scripts); }
-else JS_INSTALL_WORDS="pnpm install --frozen-lockfile"; js_install() { (cd "$REPO" && pnpm install --frozen-lockfile --config.confirm-modules-purge=false); }; fi
+# The packages are COPIED into node_modules, never hard-linked to pnpm's store: a linked file has other names outside this clone, and a
+# thread working in another project could change it there while the guard hook loads it from here. bun links only on Linux (on a Mac it
+# clones, which gives each file its own storage too), so only Linux names the copy backend.
+# The copy setting alone leaves files that are already linked as they are, so a clone that still has one (an install from before this, or
+# a later plain `pnpm install`) is installed with --force once, which rewrites every file as a copy. Symlinks are not followed.
+JS_BUN_COPY=""; [ "${TALOS_INSTALL_OS:-$(uname -s)}" = Darwin ] || JS_BUN_COPY="--backend=copyfile"
+js_linked() { [ -d "$REPO/node_modules" ] && [ -n "$(find "$REPO/node_modules" "$REPO/apps/bridge/node_modules" -type f -links +1 2>/dev/null | head -n 1)" ]; }
+js_force() { if js_linked; then printf '%s' --force; fi; }
+JS_FORCE_WORD=""; js_linked && JS_FORCE_WORD=" --force"   # the words name --force when the install will force (the plan, the failure line)
+if [ "$JS_BUN" = 1 ]; then JS_INSTALL_WORDS="bun install${JS_FORCE_WORD} --frozen-lockfile${JS_BUN_COPY:+ $JS_BUN_COPY}"; js_install() { local f; f="$(js_force)"; (cd "$REPO" && TALOS_NO_HOOKS=1 bun install ${f:+"$f"} --frozen-lockfile --ignore-scripts ${JS_BUN_COPY:+"$JS_BUN_COPY"}); }
+else JS_INSTALL_WORDS="pnpm install --frozen-lockfile${JS_FORCE_WORD} --config.package-import-method=copy"; js_install() { local f; f="$(js_force)"; (cd "$REPO" && pnpm install --frozen-lockfile ${f:+"$f"} --config.package-import-method=copy --config.confirm-modules-purge=false); }; fi
 # the node and pnpm prerequisites (called from step 1, where `check`, `problem` and the version numbers are defined)
 check_node_pnpm() {
   if [ "$JS_BUN" = 1 ]; then say "   node and pnpm not needed (TALOS_JS_RUNTIME=bun: packages come from bun install)"; return 0; fi

@@ -38,6 +38,8 @@ export type Snapshot =
       ignoredStats?: Record<string, [number, number]>
       /** More ignored files than a point keeps, or a larger record: it is incomplete, so a restore offers no deletions. */
       ignoredIncomplete?: true
+      /** Whole ignored folders the record left out to fit (no stats for their files): a restore warns, and never offers their files. */
+      ignoredSkipped?: string[]
     }
   | { state: 'ready'; kind: 'copy'; root: string; path: string }
   | { state: 'too_large'; kind: 'git' | 'copy'; root: string }
@@ -50,13 +52,24 @@ export type Snapshot =
  */
 export const IGNORED_MAX_BYTES = 256 * 1024
 export const IGNORED_MAX_PATHS = 5_000
+/** The one full listing a cap hit is grouped from: past this the record is incomplete (the old extreme case). */
+const IGNORED_LIST_MAX_PATHS = 200_000
+const IGNORED_LIST_MAX_BYTES = 64 * 1024 * 1024
 
 /**
  * The ignored record as history.sqlite stores it (points.ts). Past the size cap, counted in UTF-8 bytes as stored, it
  * keeps no file and says so: never stored whole.
  */
-export function ignoredJson(stats: Record<string, [number, number]>, incomplete: boolean): string {
-  const whole = JSON.stringify({ stats, ...(incomplete ? { incomplete: true } : {}) })
+export function ignoredJson(
+  stats: Record<string, [number, number]>,
+  incomplete: boolean,
+  skipped: string[] = [],
+): string {
+  const whole = JSON.stringify({
+    stats,
+    ...(incomplete ? { incomplete: true } : {}),
+    ...(skipped.length ? { skipped } : {}),
+  })
   return Buffer.byteLength(whole) > IGNORED_MAX_BYTES ? JSON.stringify({ stats: {}, incomplete: true }) : whole
 }
 
@@ -212,9 +225,9 @@ async function gitSnapshot(
       return { state: 'too_large', kind: 'git', root }
     // --sparse: in a sparse checkout, untracked files outside it are saved too, and the files it leaves out keep their
     // place in the index (git 2.34+; an older git has no sparse checkout to need it)
-    let add = await git('add', '-A', '--sparse', '--', '.', NO_PROBES)
+    let add = await git('add', '-A', '--sparse', '--', '.', NO_PROBES, NO_RESTORE_TMPS)
     if (add.code !== 0 && /unknown option|usage: git add/.test(add.stderr))
-      add = await git('add', '-A', '--', '.', NO_PROBES)
+      add = await git('add', '-A', '--', '.', NO_PROBES, NO_RESTORE_TMPS)
     if (add.code !== 0) return notSaved(add.stderr || 'git add failed')
     const tree = await git('write-tree')
     if (tree.code !== 0) return notSaved(tree.stderr || 'git write-tree failed')
@@ -232,7 +245,13 @@ async function gitSnapshot(
       root,
       ref,
       commit: commit.stdout,
-      ...(keepIgnored ? { ignored: keepIgnored.paths, ignoredStats: keepIgnored.stats } : {}),
+      ...(keepIgnored
+        ? {
+            ignored: keepIgnored.paths,
+            ignoredStats: keepIgnored.stats,
+            ...(keepIgnored.skipped?.length ? { ignoredSkipped: keepIgnored.skipped } : {}),
+          }
+        : {}),
       ...(rec?.incomplete ? { ignored: [], ignoredStats: {}, ignoredIncomplete: true as const } : {}),
     }
   } catch (e) {
@@ -252,15 +271,46 @@ const IGNORED_CACHE: IgnoredCache = new Map()
 /** A root marked incomplete from memory is listed again after this long, in case it shrank under the cap. */
 export const IGNORED_RELIST_MS = 60 * 60 * 1000
 
-type IgnoredRecord = { paths: string[]; stats: Record<string, [number, number]>; incomplete: boolean }
+type IgnoredRecord = {
+  paths: string[]
+  stats: Record<string, [number, number]>
+  incomplete: boolean
+  /** Whole ignored folders left out of the record because it would not fit (their files have no stats). */
+  skipped?: string[]
+}
+
+/** The names a listing is about: a restore's own probe and temp files are nobody's. */
+const ownNames = (p: string) => {
+  const name = p.split('/').pop() ?? ''
+  return !!p && !name.startsWith(PROBE_PREFIX) && !name.startsWith(RESTORE_TMP_PREFIX)
+}
+
+/** [mtimeMs, size] of each file now. `gone`: one was gone while listed, so its state then is not known. */
+async function statAll(root: string, paths: string[], signal: AbortSignal) {
+  const stats: Record<string, [number, number]> = Object.create(null) // a file named __proto__ is a key too
+  let gone = false
+  for (let i = 0; i < paths.length && !gone; i += 256)
+    await Promise.all(
+      paths.slice(i, i + 256).map(async (p) => {
+        const st = await lstat(join(root, p)).catch(() => undefined)
+        if (st) stats[p] = [st.mtimeMs, st.size]
+        else gone = true
+      }),
+    )
+  return { stats, gone: gone || signal.aborted }
+}
+
+const recordBytes = (stats: Record<string, [number, number]>, skipped: string[]) =>
+  Buffer.byteLength(JSON.stringify({ stats, skipped }))
 
 /**
  * Every file git ignores here now (.env, build/sub/secret), one by one, with its mtime and size: a later restore must
  * never take one of these for a new file, even when the turn un-ignored, renamed or copied it, at any depth, and an
  * ignored file changed since may have left its old content in a new one (cp .env .env.bak, then an edit). Past a cap
- * the record says so (incomplete), never silently cut. git lists an ignored repo inside the repo as one folder (`dir/`),
- * not its files: that is incomplete too. A root that was past either cap last time, whose top ignored folders have not
- * changed, is incomplete again without listing (at most an hour): the listing alone takes about a second there.
+ * the record drops whole ignored folders, the biggest first, until the rest fits (`skipped`): every other ignored file
+ * keeps its stats, so the same checks still run on them. Only when even that does not fit, or git lists an ignored repo
+ * inside the repo as one folder (`dir/`), is the record incomplete and no new file is offered. A root that was past the
+ * caps last time, whose top ignored folders have not changed, is incomplete again without listing (at most an hour).
  * Undefined when git could not list them.
  */
 async function listIgnored(
@@ -274,6 +324,10 @@ async function listIgnored(
   const incomplete: IgnoredRecord = { paths: [], stats: {}, incomplete: true }
   const known = cache.get(root)
   if (known && now - known.at < IGNORED_RELIST_MS && (await sameTimes(root, known.dirs))) return incomplete
+  const remember = async (names: string[]) => {
+    cache.set(root, { at: now, dirs: await topTimes(root, names) })
+    return incomplete
+  }
   const ign = await o.run(
     ['git', ...QUIET, 'ls-files', '-z', '--others', '-i', '--exclude-standard', '--no-directory'],
     root,
@@ -284,32 +338,88 @@ async function listIgnored(
     },
   )
   if (ign.code !== 0 || signal.aborted) return undefined
-  // a restore's probe file, caught while it exists, is no file of the owner's (it is gone again in ms)
-  const listed = ign.stdout.split('\0').filter((p) => p && !(p.split('/').pop() ?? '').startsWith(PROBE_PREFIX))
-  if (ign.stopped || listed.length > IGNORED_MAX_PATHS || ign.stdout.length > IGNORED_MAX_BYTES) {
-    cache.set(root, { at: now, dirs: await topTimes(root, listed) })
-    return incomplete
-  }
+  const listed = ign.stdout.split('\0').filter(ownNames)
+  if (ign.stopped || listed.length > IGNORED_MAX_PATHS || ign.stdout.length > IGNORED_MAX_BYTES)
+    return await pastCap(o, root, env, signal, remember, listed)
   cache.delete(root)
   if (listed.some((p) => p.endsWith('/'))) return incomplete
-  const stats: Record<string, [number, number]> = Object.create(null) // a file named __proto__ is a key too
-  let gone = false
-  for (let i = 0; i < listed.length && !gone; i += 256)
-    await Promise.all(
-      listed.slice(i, i + 256).map(async (p) => {
-        const st = await lstat(join(root, p)).catch(() => undefined)
-        if (st) stats[p] = [st.mtimeMs, st.size]
-        else gone = true // gone while listed: its state then is not known
-      }),
-    )
+  const { stats, gone } = await statAll(root, listed, signal)
   if (signal.aborted) return undefined
   if (gone) return incomplete
-  // the record as it is stored: past the size cap it is incomplete, remembered like a list past the count cap
-  if (Buffer.byteLength(JSON.stringify({ stats })) > IGNORED_MAX_BYTES) {
-    cache.set(root, { at: now, dirs: await topTimes(root, listed) })
-    return incomplete
-  }
+  // the record as it is stored: past the size cap, the biggest folders go
+  if (recordBytes(stats, []) > IGNORED_MAX_BYTES) return await pastCap(o, root, env, signal, remember, listed)
   return { paths: listed, stats, incomplete: false }
+}
+
+/**
+ * The record when there are more ignored files than it keeps: git's folder-level listing names the ignored folders
+ * whole and every other ignored file; the folders are counted, and the biggest are dropped (`skipped`) until what is
+ * left fits. Any trouble here, or still too big, is the incomplete record (remembered, as before).
+ */
+async function pastCap(
+  o: SnapshotOpts & { run: RunAsync },
+  root: string,
+  env: Record<string, string | undefined>,
+  signal: AbortSignal,
+  remember: (names: string[]) => Promise<IgnoredRecord>,
+  seen: string[],
+): Promise<IgnoredRecord | undefined> {
+  const stop = { nuls: IGNORED_MAX_PATHS, bytes: IGNORED_MAX_BYTES }
+  const base = ['git', ...QUIET, 'ls-files', '-z', '--others', '--ignored', '--exclude-standard']
+  const top = await o.run([...base, '--directory'], root, { env, signal, stopAt: stop })
+  if (signal.aborted) return undefined
+  if (top.code !== 0 || top.stopped) return await remember(seen)
+  const entries = top.stdout.split('\0').filter(ownNames)
+  const files = entries.filter((p) => !p.endsWith('/'))
+  const dirs = entries.filter((p) => p.endsWith('/'))
+  const budget = IGNORED_MAX_PATHS - files.length
+  if (budget < 0) return await remember(entries)
+  // ONE full listing, grouped under the folders in memory: the number of git calls does not grow with the folders. A
+  // folder with more files than the budget left, or one that holds a repo of its own, is too big to keep
+  const all = await o.run([...base, '--no-directory'], root, {
+    env,
+    signal,
+    stopAt: { nuls: IGNORED_LIST_MAX_PATHS, bytes: IGNORED_LIST_MAX_BYTES },
+  })
+  if (signal.aborted) return undefined
+  if (all.code !== 0 || all.stopped) return await remember(entries)
+  const dirSet = new Set(dirs)
+  const inside = new Map<string, string[] | undefined>(dirs.map((d) => [d, []]))
+  for (const p of all.stdout.split('\0').filter(ownNames)) {
+    // the topmost ancestor the folder-level listing named is the folder it belongs to
+    for (let i = p.indexOf('/'); i !== -1; i = p.indexOf('/', i + 1)) {
+      const d = p.slice(0, i + 1)
+      if (!dirSet.has(d)) continue
+      const list = inside.get(d)
+      if (list && !p.endsWith('/')) list.push(p)
+      else inside.set(d, undefined)
+      break
+    }
+  }
+  for (const [d, list] of inside) if (list && list.length > budget) inside.set(d, undefined)
+  const skipped: string[] = []
+  const kept: string[] = []
+  let used = 0
+  for (const d of [...dirs].sort((a, b) => (inside.get(a)?.length ?? Infinity) - (inside.get(b)?.length ?? Infinity))) {
+    const names = inside.get(d)
+    if (names && used + names.length <= budget) {
+      kept.push(d)
+      used += names.length
+    } else skipped.push(d)
+  }
+  const paths = [...files, ...kept.flatMap((d) => inside.get(d) ?? [])]
+  const { stats, gone } = await statAll(root, paths, signal)
+  if (signal.aborted) return undefined
+  if (gone) return await remember(entries)
+  // still past the size cap: the biggest kept folder goes too, until it fits
+  const bySize = [...kept].sort((a, b) => (inside.get(b)?.length ?? 0) - (inside.get(a)?.length ?? 0))
+  while (recordBytes(stats, skipped) > IGNORED_MAX_BYTES && bySize.length) {
+    const d = bySize.shift() as string
+    for (const p of inside.get(d) ?? []) delete stats[p]
+    skipped.push(d)
+  }
+  if (recordBytes(stats, skipped) > IGNORED_MAX_BYTES) return await remember(entries)
+  return { paths: Object.keys(stats), stats, incomplete: false, skipped }
 }
 
 /** The mtimes of the root and of the top folders the listed paths sit in (`node_modules` for node_modules/a/b.js). */
@@ -379,8 +489,11 @@ export async function copyIndex(from: string, to: string): Promise<void> {
  * ms), so a later undo never brings one back, and a restore never lists one as a file of the owner's.
  */
 export const PROBE_PREFIX = '.talos-undo-probe-'
-/** The pathspec that keeps probe files out of a git point, at any depth. */
+/** A restore's temp file, written next to the file it puts back: one a kill leaves behind is nobody's file. */
+export const RESTORE_TMP_PREFIX = '.talos-restore-'
+/** The pathspecs that keep probe files and a restore's temp files out of a git point, at any depth. */
 const NO_PROBES = `:(exclude,glob)**/${PROBE_PREFIX}*`
+const NO_RESTORE_TMPS = `:(exclude,glob)**/${RESTORE_TMP_PREFIX}*`
 
 /** True when `p` is `dir` or anywhere under it. */
 export const inside = (p: string, dir: string) => p === dir || p.startsWith(dir.endsWith(sep) ? dir : dir + sep)
@@ -422,7 +535,9 @@ async function namesOf(dir: string): Promise<Set<string>> {
     // (Bun hands back plain Uint8Arrays: made Buffers, so they decode and print as bytes)
     for (const raw of await readdir(at, { encoding: 'buffer' })) {
       const name = Buffer.from(raw)
-      if (!rel.length && name.toString('utf8').startsWith(PROBE_PREFIX)) continue
+      const text = name.toString('utf8')
+      // a restore's own temp file, left by a crash, is nobody's file at any depth (the copy drops it)
+      if ((!rel.length && text.startsWith(PROBE_PREFIX)) || text.startsWith(RESTORE_TMP_PREFIX)) continue
       const p = rel.length ? Buffer.concat([rel, Buffer.from('/'), name]) : name
       out.add(p.toString('hex'))
       // a name gone since its folder was read is still a name (the compare then fails on it), never a folder to walk
@@ -432,6 +547,15 @@ async function namesOf(dir: string): Promise<Set<string>> {
   }
   await walk(Buffer.alloc(0))
   return out
+}
+
+/** Removes a crash-left restore temp file from the copy, at any depth: real folders only, never a link followed. */
+async function dropRestoreTmps(dir: string): Promise<void> {
+  for (const e of await readdir(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name)
+    if (e.name.startsWith(RESTORE_TMP_PREFIX)) await rm(p, { recursive: !e.isSymbolicLink(), force: true })
+    else if (e.isDirectory()) await dropRestoreTmps(p)
+  }
 }
 
 async function sameNames(a: string, b: string): Promise<boolean> {
@@ -476,6 +600,7 @@ async function copySnapshot(
         // a probe file caught by the copy is dropped from it. The probe only writes at a git toplevel or in its git dir,
         // so only the copy's top level is looked at: no walk, so no link to a folder is ever followed
         for (const n of await readdir(part)) if (n.startsWith(PROBE_PREFIX)) await rm(join(part, n), { force: true })
+        await dropRestoreTmps(part)
         // the copy must hold exactly the folder's names, byte for byte: a case-insensitive undo store keeps one of A.txt
         // and a.txt, and a restore would then take the other for a new file. Not trusted, so not saved
         const same = await sameNames(root, part).catch(() => undefined)

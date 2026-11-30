@@ -16,6 +16,7 @@ import {
 import { buildCard, type FakeClock, fakeClock, waitScale } from '@talos-app/testkit'
 import type { Conn } from '../../src/core/hub.ts'
 import type { RunningRelay } from '../../src/index.ts'
+import type { Logger } from '../../src/services.ts'
 import { startTestRelay, type TestRelay } from '../core/harness.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -84,11 +85,11 @@ export const frame = (type: string, fields: Record<string, unknown> = {}) => ({
   ...fields,
 })
 
-export async function startReplay(): Promise<Replay> {
+export async function startReplay(opts: { log?: Logger } = {}): Promise<Replay> {
   counter = 0
   const clock = fakeClock(START_ISO)
   const bridgeKey = await generateBridgeKey()
-  const relay = await startTestRelay({ clock, bridgeKey })
+  const relay = await startTestRelay({ clock, bridgeKey, ...(opts.log ? { log: opts.log } : {}) })
   const device = await createDeviceKey()
   const log: LogEntry[] = []
   const hub = relay.runtime.hub

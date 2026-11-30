@@ -1,6 +1,6 @@
 // Settings sections owned by WP6: Account, Notifications, Appearance (8.5). Connection moved into Health.
 import { PUSH_TEXT_DEFAULT, type RouteRes } from '@talos-app/protocol'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { deleteDeviceKey } from '../../lib/deviceKey.ts'
@@ -25,6 +25,9 @@ import { DeviceRow } from './DeviceRow.tsx'
 import { SettingsLockSwitch } from './SettingsLockSwitch.tsx'
 import { ThemePicker } from './ThemePicker.tsx'
 import { TrustModeSwitch } from './TrustModeSwitch.tsx'
+
+// the Look row is its own small chunk: most people never open Appearance
+const LookRow = lazy(() => import('../look/LookRow.tsx').then((m) => ({ default: m.LookRow })))
 
 const http = createHttp()
 const FAKE = import.meta.env.VITE_FAKE === '1'
@@ -660,6 +663,9 @@ export function AppearanceSection(p: SectionProps) {
         ))}
       </div>
       <p className="m-0 text-sm text-text-2">Makes the whole app bigger or smaller on this device only.</p>
+      <Suspense fallback={null}>
+        <LookRow />
+      </Suspense>
     </section>
   )
 }

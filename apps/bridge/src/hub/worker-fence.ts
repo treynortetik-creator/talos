@@ -1,6 +1,5 @@
-// What a thread session (a worker) may send as the live bridge's own, decided in one place: by the hub when it is up, and by
-// the worker itself before its HTTP fallback when it is down (bridge-fence #22: the fence must not depend on the hub being
-// up). This covers the tool path, the frames the agent's tools send. It does not cover a `talos-app post` run with the
+// What a thread session (a worker) may send as the live bridge's own, decided in one place: by the hub. (A session with the hub
+// down sends nothing, so the fence needs no copy of itself in the session: bridge-fence #22.) This covers the tool path, the frames the agent's tools send. It does not cover a `talos-app post` run with the
 // worker's markers removed, or the bridge key read with a script in the light lead profile (docs/OPTION-C.md); media
 // uploads (PUT /bridge/media) store bytes only, and the message that would show them is fenced.
 import { type AgentConfigT, type Frame, leadPostThreads, PageRef, threadSessionMode } from '@talos-app/protocol'

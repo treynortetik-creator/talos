@@ -107,8 +107,8 @@ enum OsSandboxFolder {
   }
 
   /// JavaScript's `\s`: what a regular expression there counts as white space (not Foundation's set, which lacks U+FEFF and has U+0085).
-  private static let shellSpace = CharacterSet(charactersIn: "\t\n\u{0B}\u{0C}\r \u{A0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}")
-    .union(CharacterSet(charactersIn: "\"'`<>"))
+  private static let jsSpace = CharacterSet(charactersIn: "\t\n\u{0B}\u{0C}\r \u{A0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}")
+  private static let shellSpace = jsSpace.union(CharacterSet(charactersIn: "\"'`<>"))
   private static let segmentBreaks = CharacterSet(charactersIn: ";|&()\n")
 
   /// Programs that run the script named by their first non-flag argument (a bare word there is read from the working folder).
@@ -175,15 +175,6 @@ enum OsSandboxFolder {
     var i = 1
     if ["bash", "sh", "zsh"].contains(first) { while i < argv.count, argv[i] == "-x" || argv[i] == "-e" { i += 1 } }
     return i < argv.count && argv[i].hasPrefix("/")
-  }
-
-  /// What a server entry carries that the kit's own never does: a `cwd`, or an `env` that is anything but an empty object (null, a list and a
-  /// string count).
-  static func envOrCwd(_ entry: [String: Any]) -> String? {
-    if entry.keys.contains("cwd") { return "cwd" }
-    guard let env = entry["env"] else { return nil }
-    if let o = env as? [String: Any], !(env is NSNull), o.isEmpty { return nil }
-    return "env"
   }
 
   private static let scriptExt = try? NSRegularExpression(pattern: #"\.(?:py|sh|js|mjs|cjs|ts|rb|pl)$"#)
@@ -269,10 +260,18 @@ enum OsSandboxFolder {
     return target == root || target.hasPrefix(root + "/")
   }
 
-  private static func under(_ p: String, _ d: String) -> Bool { p == d || p.hasPrefix(d + "/") }
+  static func under(_ p: String, _ d: String) -> Bool { p == d || p.hasPrefix(d + "/") }
 
   /// A file's real path: links followed when it exists, else its folders resolved.
-  private static func realOf(_ p: String) -> String { (try? P.real(p)) ?? realName(p) }
+  static func realOf(_ p: String) -> String { (try? P.real(p)) ?? realName(p) }
+
+  /// Is `p` (by real path; a missing tail as typed) inside one of the folders a session can write? A name not on the disk yet is compared with case and
+  /// Unicode form ignored (`foldName`), as the Mac's disk will once a session makes it. It can only count more paths as writable than a plain `under`,
+  /// never fewer (TypeScript `inWritable`).
+  static func inWritable(_ p: String, _ writable: [String]) -> Bool {
+    let f = foldName(realOf(p))
+    return writable.contains { fenceUnder(f, foldName($0)) }
+  }
 
   /// A path with a link on it that leads nowhere (yet), at the end or anywhere above: whoever makes the target later (in a temp folder, say)
   /// decides what runs. A path whose only problem is that its last name is missing, in a folder that resolves, is not one.
@@ -354,44 +353,166 @@ enum OsSandboxFolder {
     return SHA256.hash(data: have) == SHA256.hash(data: want)
   }
 
-  /// May the owner's user settings run this command: an absolute path to a file outside the session folder and every temp root (the folders a
-  /// session can write), with nothing that depends on the working folder: no npx, uvx, bunx, `bun x`, `-m`, no relative script.
-  private static func userCommandOK(_ cmd: String, _ folder: String) -> Bool {
-    let w = tokens(cmd, folder)
-    guard let program = w.first else { return false }
-    let base = (program as NSString).lastPathComponent
-    if ["npx", "uvx", "bunx"].contains(base) { return false }
-    if base == "bun", w.count > 1, w[1] == "x" { return false }
-    // bun loads `bunfig.toml` (a preload that runs code) and `.env*` from its working folder unless told not to: both flags, the config an absolute path
-    if base == "bun" {
-      let given = cmd.range(of: #"(^|\s)--config=/\S"#, options: .regularExpression) != nil
-      if !(w.contains("--no-env-file") && given) { return false }
+  /// `env`'s own flags that run, cut again or move to another folder (`-S`, `-C`, `-P`, and the long forms): a command that has one is never credited
+  /// (TypeScript `ENV_RUNS_OR_MOVES`).
+  private static let envRunsOrMoves = try? NSRegularExpression(
+    pattern: #"^(?:-[A-Za-z]*[SCP][A-Za-z]*|--(?:split-string|chdir|default-signal|block-signal|ignore-signal)(?:=.*)?)\z"#)
+  /// The `env` flags that only change its environment (TypeScript's inline check in `unwrapped`).
+  private static let envPlainFlags = try? NSRegularExpression(pattern: #"^(?:-[iv0]+|--ignore-environment|--unset=.*|--null|--debug|-)\z"#)
+  private static let pythons = try? NSRegularExpression(pattern: #"^python[0-9.]*\z"#)
+  /// Interpreters that run a script named by their first path argument (TypeScript `INTERPRETERS`).
+  private static let interpreters = try? NSRegularExpression(pattern: #"^(?:python[0-9.]*|node|deno|bun|tsx|bash|sh|zsh|dash|ruby|perl|php)\z"#)
+
+  /// The words of one command with the wrappers that run the next word as the program taken off (`env` with its flags and NAME=value words, `exec`, `nohup`,
+  /// `time`, `command`, `sudo`, as the shell would), or nil when `env` carries a flag this check cannot follow. A wrapper with nothing after it is the
+  /// program itself (TypeScript `unwrapped`).
+  private static func unwrapped(_ words: [String]) -> [String]? {
+    var t = words
+    while true {
+      while let f = t.first, !f.isEmpty, matches(assignment, f) { t.removeFirst() }
+      guard let wrapper = t.first, !wrapper.isEmpty, matches(programPrefixes, (wrapper as NSString).lastPathComponent), t.count > 1 else { return t }
+      t.removeFirst()
+      if (wrapper as NSString).lastPathComponent != "env" { continue }
+      while let f = t.first, f.hasPrefix("-") || matches(assignment, f) {
+        t.removeFirst()
+        if matches(envRunsOrMoves, f) { return nil }
+        if f == "-u" || f == "--unset" { if !t.isEmpty { t.removeFirst() } } else if f.hasPrefix("-") && !matches(envPlainFlags, f) { return nil }
+      }
+      if t.isEmpty { return [wrapper] }
     }
-    if w.contains("-m") { return false }
-    let paths = pathWords(cmd, folder)
-    guard !paths.isEmpty else { return false }
-    let realFolder = (try? P.real(folder)) ?? folder
-    let roots = [realFolder] + tempRoots()
-    for p in paths {
-      guard p.hasPrefix("/"), !p.contains("$") else { return false }
-      let rp = realName(p)
-      if roots.contains(where: { rp == $0 || rp.hasPrefix($0 + "/") }) { return false }
-    }
-    return true
   }
 
-  /// The servers of the folder's `.mcp.json` that start a program, as `(name, entry, command line)`, by server name. A server with no
-  /// `command` (a remote http or sse one) runs nothing on this machine and is not listed.
-  private static func stdioServers(_ folder: String) -> [(name: String, entry: [String: Any], line: String, argv: [String])] {
-    let servers = readJSON(folder + "/.mcp.json")?["mcpServers"] as? [String: Any] ?? [:]
-    return servers.keys.sorted().compactMap { k -> (String, [String: Any], String, [String])? in
-      guard let s = servers[k] as? [String: Any] else { return (k, [:], "", []) }
-      let type = (s["type"] as? String)?.lowercased()
-      if type == "http" || type == "sse" { return nil }
-      guard let command = s["command"] as? String else { return s["url"] != nil ? nil : (k, s, "", []) }
-      let argv = [command] + ((s["args"] as? [Any]) ?? []).compactMap { $0 as? String }
-      return (k, s, argv.joined(separator: " "), argv)
+  /// Shell builtins (and `tee`) that run no file of their own: a command that is one of them, by its bare name, needs no absolute program. Its words
+  /// are still checked (TypeScript `NO_PROGRAM`).
+  private static let noProgram = try? NSRegularExpression(pattern: #"^(?:true|false|:|exit|echo|printf|test|\[|\]|tee)\z"#)
+  /// A redirect word: `>f`, `2>&1`, `&>f`, `>>f`, `<f`, `>&2`; with the target in the same word, or (just the operator) in the next one (TypeScript `REDIRECT`).
+  private static let redirect = try? NSRegularExpression(pattern: #"^(?:[0-9]*|&)(?:>>?|<<<?|>&|<&)(.*)\z"#)
+  /// `wordBreaks` with JavaScript's white space, as the TypeScript `WORD_BREAK` cuts a word.
+  private static let jsWordBreaks = CharacterSet(charactersIn: "\"'`;|&()<>=").union(jsSpace)
+
+  /// A command line as the shell reads it, cut into commands, each a list of words: quotes and escapes taken off, nothing cut inside quotes, a `#`
+  /// comment dropped, redirects (and their targets) left out. A command is cut at `;`, `|`, `&`, a new line, a parenthesis and a backtick, except a `&`
+  /// that belongs to a redirect (`2>&1`, `>&2`, `&>f`). nil when a double-quoted string runs a command (`$(` or a backtick in it)
+  /// (TypeScript `commandParts`).
+  private static func commandParts(_ cmd: String) -> [[String]]? {
+    let c = Array(cmd.unicodeScalars)
+    func at(_ i: Int) -> Unicode.Scalar? { i >= 0 && i < c.count ? c[i] : nil }
+    var parts: [[String]] = []
+    var cur: [String] = []
+    var word = String.UnicodeScalarView()
+    var has = false
+    var q: Unicode.Scalar?
+    func endWord() {
+      if has { cur.append(String(word)) }
+      word = String.UnicodeScalarView()
+      has = false
     }
+    func endPart() {
+      endWord()
+      if !cur.isEmpty { parts.append(cur) }
+      cur = []
+    }
+    var i = 0
+    while i < c.count {
+      let ch = c[i]
+      if q == "'" {
+        if ch == "'" { q = nil } else { word.append(ch) }
+      } else if q == "\"" {
+        if ch == "\"" { q = nil } else if ch == "`" || (ch == "$" && at(i + 1) == "(") { return nil }
+        else if ch == "\\", i + 1 < c.count { i += 1; word.append(c[i]) }
+        else { word.append(ch) }
+      } else if ch == "'" || ch == "\"" {
+        q = ch
+        has = true
+      } else if ch == "\\", i + 1 < c.count {
+        i += 1
+        word.append(c[i])
+        has = true
+      } else if ch == "\n" {
+        endPart()
+      } else if jsSpace.contains(ch) {
+        endWord()
+      } else if ch == "#" && !has {
+        while i + 1 < c.count, c[i + 1] != "\n" { i += 1 }
+      } else if ch == "&" && (at(i - 1) == ">" || at(i - 1) == "<" || at(i + 1) == ">") {
+        word.append(ch)
+        has = true
+      } else if ";|&()`".unicodeScalars.contains(ch) {
+        endPart()
+      } else {
+        word.append(ch)
+        has = true
+      }
+      i += 1
+    }
+    endPart()
+    return parts.map(withoutRedirects).filter { !$0.isEmpty }
+  }
+
+  private static func withoutRedirects(_ words: [String]) -> [String] {
+    var out: [String] = []
+    var i = 0
+    while i < words.count {
+      let w = words[i]
+      if let m = redirect?.firstMatch(in: w, range: NSRange(w.startIndex..., in: w)) {
+        if m.range(at: 1).length == 0 { i += 1 }
+      } else {
+        out.append(w)
+      }
+      i += 1
+    }
+    return out
+  }
+
+  /// May the owner's user settings run this command: an absolute path to a file outside the session folder and every temp root (the folders a
+  /// session can write), with nothing that depends on the working folder: no npx, uvx, bunx, `bun x`, python `-m`, no relative script. Each command of
+  /// the line (see `commandParts`) must pass on its own, with `env` and the other wrappers taken off to the real program, which is an absolute path
+  /// outside (or a shell builtin or `tee`, as long as one command is a file); and every word that names a file or a script must be an absolute path
+  /// outside. A word with a `$` and no slash (`"$HOME"`) names nothing (TypeScript `userCommandOk`).
+  /// `sessionWritable` replaces the temp roots (tests only: a tree made in a temp folder cannot place a hook outside them).
+  static func userCommandOK(_ cmd: String, _ folder: String, sessionWritable: [String]? = nil) -> Bool {
+    if cmd.unicodeScalars.contains("\u{0}") { return false }  // nothing real carries one: this side's own rule
+    let realFolder = (try? P.real(folder)) ?? folder
+    let roots = [realFolder] + (sessionWritable ?? tempRoots())
+    func outside(_ f: String) -> Bool {
+      guard f.hasPrefix("/"), !f.contains("$") else { return false }
+      return !inWritable(f, roots)  // a link at the last name is followed, as the kernel does
+    }
+    guard let parts = commandParts(cmd), !parts.isEmpty else { return false }
+    var file = false
+    for part in parts {
+      guard let t = unwrapped(part) else { return false }
+      let prog = t.first ?? ""
+      let base = (prog as NSString).lastPathComponent
+      if ["npx", "uvx", "bunx", "pnpx"].contains(base) || (base == "bun" && t.count > 1 && t[1] == "x")
+        || (matches(pythons, base) && t.contains("-m"))
+      { return false }
+      // bun loads `bunfig.toml` (a preload that runs code) and `.env*` from its working folder unless told not to: both flags, the config a file nobody can write
+      if base == "bun" {
+        guard let conf = t.first(where: { $0.hasPrefix("--config=") }).map({ String($0.dropFirst("--config=".count)) }), !conf.isEmpty,
+          t.contains("--no-env-file"), outside(conf)
+        else { return false }
+      }
+      // a script by a bare word (`bash evil`, `. evil`, `python3 -m evil`) is read from the folder the hook starts in
+      if bareScript(t) != nil { return false }
+      var target = prog
+      if matches(interpreters, base) { target = t.dropFirst().first { !$0.hasPrefix("-") && $0 != "run" } ?? "" }
+      if matches(noProgram, prog) {
+        // no file runs here; its words are checked below
+      } else if !outside(target) {
+        return false
+      } else {
+        file = true
+      }
+      for w in t {
+        let text = w.replacingOccurrences(
+          of: #"\$\{CLAUDE_PROJECT_DIR\}|\$CLAUDE_PROJECT_DIR(?![A-Za-z0-9_])"#, with: NSRegularExpression.escapedTemplate(for: folder), options: .regularExpression)
+        if text.contains("$") && !text.contains("/") { continue }
+        let named = namedFiles(text.components(separatedBy: jsWordBreaks).filter { $0.utf16.count > 1 }, folder)
+        if !named.allSatisfy(outside) { return false }
+      }
+    }
+    return file
   }
 
   /// The env keys Talos writes into its server's entry (mcpEntry in mcp-config.ts): nothing else may be set (NODE_OPTIONS, BUN_*, DYLD_*, PATH, ...).
@@ -430,6 +551,19 @@ enum OsSandboxFolder {
     return .why("it is not `--no-env-file --config=<bridge>/bunfig.toml <bridge>/src/server.ts`")
   }
 
+  /// The `talos-app` entry of `file`, judged as the file Talos itself wrote: one plain line naming the file and how to fix it, or nil when it is Talos's own.
+  static func talosEntryLine(file: String, entry: [String: Any], folder: String, talosHome: String, trusted: Trusted?) -> String? {
+    switch talosEntry(entry, folder: folder, talosHome: talosHome, trusted: trusted) {
+    case .ok: return nil
+    case .noRecord:
+      return "\(file) has a talos-app server, and Talos can't confirm which bridge this folder runs (the guards aren't installed); install them from Settings, then start again"
+    case .old:
+      return "\(file) has a talos-app server in the old form; run talos-app doctor to rewrite it, then start again"
+    case .why(let why):
+      return "\(file) has a talos-app server that is not Talos's own (\(why)); run talos-app adopt for this folder, then start again"
+    }
+  }
+
   /// Every command that runs outside the sandbox, and where it comes from, in a fixed order: the folder's project and local settings, then its
   /// git root's, then `.mcp.json`, then the owner's user settings. One plain line for the first one that may not run, or nil.
   static func commandProblem(
@@ -452,24 +586,14 @@ enum OsSandboxFolder {
             if !r.ok { return moved(file, name, blocked: r.blockedByWritable) }
           }
         }
-      }
-    }
-    for (name, entry, line, argv) in stdioServers(folder) {
-      if name == "talos-app" {
-        switch talosEntry(entry, folder: folder, talosHome: talosHome, trusted: trusted) {
-        case .ok: continue
-        case .noRecord:
-          return "\(folder)/.mcp.json has a talos-app server, and Talos can't confirm which bridge this folder runs (the guards aren't installed); install them from Settings, then start again"
-        case .old:
-          return "\(folder)/.mcp.json has a talos-app server in the old form; run talos-app doctor to rewrite it, then start again"
-        case .why(let why):
-          return "\(folder)/.mcp.json has a talos-app server that is not Talos's own (\(why)); run talos-app adopt for this folder, then start again"
+        // the servers of `.mcp.json` are not loaded by a locked session (it runs `--strict-mcp-config` with Talos's own file), so only the
+        // `talos-app` entry is still judged here, as the file Talos itself wrote (the others are checked, and left out, by OsSandboxMcpHarden)
+        let talos = ((readJSON(d + "/.mcp.json")?["mcpServers"] as? [String: Any])?["talos-app"] as? [String: Any]) ?? [:]
+        let type = (talos["type"] as? String)?.lowercased()
+        if talos["command"] is String, type != "http", type != "sse",
+          let bad = talosEntryLine(file: d + "/.mcp.json", entry: talos, folder: folder, talosHome: talosHome, trusted: trusted) {
+          return bad
         }
-      }
-      let r = kitOwn(line, folder, kitDir, templates: templates, argv: argv, writableRoots: writableRoots)
-      if !r.ok { return moved(folder + "/.mcp.json", "the \(name) server", blocked: r.blockedByWritable) }
-      if let what = envOrCwd(entry) {
-        return "\(folder)/.mcp.json runs the \(name) server with its own \(what), which the extra lock does not allow for a kit server; remove the \(what), then start again"
       }
     }
     for (name, c) in settingsCommands(readJSON(claudeDir + "/settings.json") ?? [:]) where !userCommandOK(c, folder) {

@@ -10,12 +10,16 @@ export type TermAuditRow = {
   term_id: string
   tier: string
   device_id: string
+  /** '' for a shell (it has no target). */
   target: string
   opened_at: number
   closed_at: number | null
   why: string | null
   bytes_out: number
   frames_out: number
+  /** Typed into the pane (the 'type' tier): counts only, never what was typed. */
+  bytes_in: number
+  frames_in: number
 }
 
 export class TermAudit {
@@ -29,8 +33,16 @@ export class TermAudit {
       closed_at INTEGER,
       why TEXT,
       bytes_out INTEGER NOT NULL DEFAULT 0,
-      frames_out INTEGER NOT NULL DEFAULT 0
+      frames_out INTEGER NOT NULL DEFAULT 0,
+      bytes_in INTEGER NOT NULL DEFAULT 0,
+      frames_in INTEGER NOT NULL DEFAULT 0
     )`)
+    // a table made by piece 1 lacks the input counts
+    const have = new Set(
+      (db.query('PRAGMA table_info(term_audit)').all() as Array<{ name: string }>).map((c) => c.name),
+    )
+    for (const col of ['bytes_in', 'frames_in'])
+      if (!have.has(col)) db.exec(`ALTER TABLE term_audit ADD COLUMN ${col} INTEGER NOT NULL DEFAULT 0`)
   }
 
   /** A view that was open when the last bridge stopped hard: closed now, as a restart. Returns how many. */
@@ -46,12 +58,12 @@ export class TermAudit {
       .run(row.term_id, row.tier, row.device_id, row.target, row.opened_at)
   }
 
-  close(termId: string, at: number, why: string, bytes: number, frames: number): void {
+  close(termId: string, at: number, why: string, bytes: number, frames: number, bytesIn = 0, framesIn = 0): void {
     this.db
       .query(
-        'UPDATE term_audit SET closed_at = ?, why = ?, bytes_out = ?, frames_out = ? WHERE term_id = ? AND closed_at IS NULL',
+        'UPDATE term_audit SET closed_at = ?, why = ?, bytes_out = ?, frames_out = ?, bytes_in = ?, frames_in = ? WHERE term_id = ? AND closed_at IS NULL',
       )
-      .run(at, why, bytes, frames, termId)
+      .run(at, why, bytes, frames, bytesIn, framesIn, termId)
   }
 
   /** Every row, oldest first (tests, and a person reading the audit). */

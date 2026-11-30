@@ -4,9 +4,20 @@
 // owner's, signed by a device key. The page runs in an opaque origin with no network, so everything must be inline.
 import { createHash } from 'node:crypto'
 import { type MessageT, newId, PAGE_LIMITS, PAGES_FULL, PageId, PagePublished, PageTitle } from '@talos-app/protocol'
+import { type PagePost, postPage } from '../pages-relay.ts'
+import { AnswerLostError } from '../transport.ts'
+import { hubPage } from '../worker/hub-files.ts'
 import { fail, needStr, ok, postThreadArg, str, ToolError, threadProps } from './common.ts'
 import { OWN_THREAD, type ToolRecord } from './define.ts'
 import { deliverAgentMessage } from './send.ts'
+
+/**
+ * Pages the relay holds whose thread row the agent has not seen posted: the answer to the publish was lost, or the row failed to
+ * post. The same bytes sent again come back `unchanged`, which alone posts no row; a page in here still gets its row.
+ * Kept per process, on purpose: a session that restarts before the retry forgets it, and the owed row is then never posted. A row whose
+ * ack was lost (the post threw, but the row went out) is posted a second time on the retry; the page itself is never made twice.
+ */
+const rowOwed = new Set<string>()
 
 export const publishPage: ToolRecord = {
   name: 'publish_page',
@@ -39,17 +50,16 @@ export const publishPage: ToolRecord = {
       const html = new TextEncoder().encode(needStr(args, 'html'))
       if (html.length === 0) throw new ToolError('html is empty')
       if (html.length > PAGE_LIMITS.versionBytes) throw new ToolError('html is over 10 MB')
-      const q = new URLSearchParams({ thread_id: threadId, title, ...(pageId ? { page_id: pageId } : {}) })
-      const res = await ctx.http.request(
-        'POST',
-        `/bridge/pages?${q}`,
-        html,
-        {
-          'content-type': 'text/html; charset=utf-8',
-          'x-talos-sha256': createHash('sha256').update(html).digest('hex'),
-        },
-        { timeoutMs: 15_000 + 2_000 * Math.ceil(html.length / (1024 * 1024)) },
-      )
+      const key = `${threadId}:${pageId ?? ''}:${createHash('sha256').update(html).digest('hex')}`
+      const args2 = { threadId, title, ...(pageId ? { pageId } : {}), html }
+      let res: PagePost
+      try {
+        res = ctx.worker?.hub ? await hubPage(ctx.worker.hub, args2) : await postPage(ctx.http, args2)
+      } catch (e) {
+        // the page may be at the relay with no row in the thread: the retry must still post it
+        if (e instanceof AnswerLostError && pageId) rowOwed.add(key)
+        throw e
+      }
       if (res.status === 404)
         throw new ToolError(
           `No page ${pageId} was published from this thread. Publish without page_id to make a new page.`,
@@ -60,11 +70,12 @@ export const publishPage: ToolRecord = {
         throw new ToolError('The relay refused the page: the title or the HTML is not valid UTF-8 text.')
       if (res.status !== 200 && res.status !== 201)
         throw new ToolError(`The relay did not take the page (HTTP ${res.status}). Try again.`)
-      const out = PagePublished.safeParse(await res.json().catch(() => null))
+      const out = PagePublished.safeParse(res.body)
       if (!out.success) throw new ToolError('The relay answered with something that is not a published page.')
       // the page in the chat: one agent message per new page or version (the same bytes again post nothing); an app that
       // knows pages shows it as a page card and reads the live state (versions, share) from the relay when it shows it
-      if (!out.data.unchanged) {
+      if (!out.data.unchanged || rowOwed.has(key)) {
+        rowOwed.add(key)
         const message: MessageT = {
           id: newId('m'),
           thread_id: threadId,
@@ -79,6 +90,7 @@ export const publishPage: ToolRecord = {
         }
         try {
           await deliverAgentMessage(ctx, message, {})
+          rowOwed.delete(key)
         } catch (e) {
           // the page is published either way: say so, so the agent does not publish it again
           return ok(

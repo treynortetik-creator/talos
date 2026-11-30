@@ -41,7 +41,7 @@ them share. The one-screen picture is [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE
 Deeper docs, read when the task needs them: [`docs/SECURITY.md`](docs/SECURITY.md) (what is protected and how),
 [`docs/PROTOCOL.md`](docs/PROTOCOL.md), [`docs/bridge.md`](docs/bridge.md), [`docs/THREADS.md`](docs/THREADS.md),
 [`docs/SCHEDULES.md`](docs/SCHEDULES.md), [`docs/desktop.md`](docs/desktop.md), [`docs/ios.md`](docs/ios.md),
-[`docs/SETUP.md`](docs/SETUP.md).
+[`docs/SETUP.md`](docs/SETUP.md). Words: [`GLOSSARY.md`](GLOSSARY.md).
 
 The original build spec is not part of this repository and is partly stale; where a doc cites it, the code and the docs listed
 above are the final word.
@@ -121,8 +121,8 @@ Every agent, every PR.
 
 Tests must fail when the code breaks. A test that answers a review finding must prove it: break the code on purpose, watch the
 test go red, then restore it. Do not set fixed millisecond limits or depend on wall-clock time: measure growth or use the fake
-clock in `packages/testkit`. Any screen change needs a browser check at phone width. A new screen also needs both themes and
-its empty, loading and failed states. Run one full suite at a time (CI timing in `docs/CI-LOCAL.md`).
+clock in `packages/testkit`. Failure classes: [`CODING_STANDARDS.md`](CODING_STANDARDS.md).
+Run one full suite at a time (CI timing in `docs/CI-LOCAL.md`).
 
 ## Landing a change
 
@@ -132,8 +132,9 @@ contributors open a pull request.
 1. Push with `bash scripts/gate.sh --push`, the only push path: it gates, then pushes under a short lease. Never
    `git push --no-verify`. A machine that cannot gate pushes a handoff branch, and a faster one lands it with
    `--push --from` (both in `scripts/gate-push.sh`). Full CI then runs on `main` (`docs/CI-LOCAL.md`).
-2. Security code, data recovery and other risky areas get a review before the push. Opus 5.5 builds and Fable 5.2 reviews:
-   one model never does both. Fix what the review finds once, have the fix checked once, and put smaller findings in an issue.
+2. Security code, data recovery and other risky areas get a review before the push. Sonnet builds, Opus reviews, never the
+   same model (`docs/decisions/0003-build-and-review-models.md`). Fix what the review finds once, have the fix checked once,
+   and put smaller findings in an issue.
 3. Do not push while `main` is red or while a push hold is on, and never force-push `main`.
 4. User-visible changes go in `CHANGELOG.md` in plain language.
 5. If a change breaks `main`, fix forward; if that needs more than one round, revert the commit that broke it.

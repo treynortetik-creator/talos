@@ -1,4 +1,5 @@
 import { expect, type Page, test } from '@playwright/test'
+import { t } from '@talos-app/testkit'
 
 // 0.18 in a real browser (fake mode, VITE_FAKE=1): a long agent reply is drawn in pieces, and it looks and behaves like one page.
 // The clipboard is a stub (never the real one).
@@ -85,6 +86,21 @@ test('the pieces take the same height as one flow, and the first and last blocks
         lastMargin: last ? getComputedStyle(last).marginBottom : null,
       }
     })
+  // Under load the box can still be settling (web fonts landing change every code block's line height): wait for the fonts, then
+  // for two reads 100 ms apart that agree, before taking the height the one-flow copy is compared with.
+  await page.evaluate(() => document.fonts.ready.then(() => undefined))
+  let last = -1
+  await expect
+    .poll(
+      async () => {
+        const h = (await measure()).height
+        const same = Math.abs(h - last) < 0.5
+        last = h
+        return same
+      },
+      { intervals: [100], timeout: t(10_000) },
+    )
+    .toBe(true)
   const pieces = await measure()
   expect(pieces.firstMargin).toBe('0px')
   expect(pieces.lastMargin).toBe('0px')

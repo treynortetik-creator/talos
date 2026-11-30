@@ -60,7 +60,7 @@ describe('relinkLine', () => {
 
 describe('peer list', () => {
   test('a configured peer with no secret gets the line under its row; with a secret, none', async () => {
-    h = await startHarness({ startBridge: false })
+    h = await startHarness({ startBridge: false, cliStub: true })
     const secrets = memorySecrets()
     setPeers(h.home, ['atlas'])
     const none = await cli(['peer', 'list'], secrets)
@@ -77,7 +77,7 @@ describe('peer list', () => {
   })
 
   test('an unreadable key store is not called a missing link', async () => {
-    h = await startHarness({ startBridge: false })
+    h = await startHarness({ startBridge: false, cliStub: true })
     setPeers(h.home, ['atlas'])
     const broken: SecretStore = {
       ...memorySecrets(),
@@ -94,7 +94,7 @@ describe('peer list', () => {
 describe('doctor: linked agents', () => {
   // a home with a real config.json: the harness makes one
   const home = async () => {
-    h = await startHarness({ startBridge: false })
+    h = await startHarness({ startBridge: false, cliStub: true })
     return h.home
   }
   const put = (s: ReturnType<typeof memorySecrets>, n: string) =>
@@ -160,7 +160,7 @@ describe('doctor: linked agents', () => {
   })
 
   test('doctor --json carries the row', async () => {
-    h = await startHarness({ startBridge: false })
+    h = await startHarness({ startBridge: false, cliStub: true })
     setPeers(h.home, ['atlas'])
     const r = await cli(['doctor', '--json', '--agent-dir', h.home], memorySecrets())
     const row = (JSON.parse(r.out) as { checks: { name: string; level: string; detail: string }[] }).checks.find(

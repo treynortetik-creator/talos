@@ -10,6 +10,7 @@ import {
   spokenText,
   wantVoiceReply,
 } from '@talos-app/protocol'
+import { BridgeRefusedError } from '../cli-link.ts'
 import type { BridgeContext } from '../context.ts'
 import { replyFrame } from '../frames-out.ts'
 import { inlineCommandNote } from '../inline-commands.ts'
@@ -17,8 +18,9 @@ import { kindFor } from '../media.ts'
 import { say } from '../owner-words.ts'
 import { RelayHttpError } from '../relay-http.ts'
 import { VOICE_ATTACH_WAIT_MS } from '../speak/service.ts'
-import { assertFrameFits, RelayRejectedError } from '../transport.ts'
+import { assertFrameFits, BridgeNotRunningError, RelayRejectedError } from '../transport.ts'
 import { synthesize, type TtsResult } from '../tts.ts'
+import { hubVoice } from '../worker/hub-files.ts'
 import { ALWAYS_LOAD, fail, needStr, ok, postThreadArg, str, ToolError, threadProps } from './common.ts'
 import { OWN_THREAD, type ToolRecord } from './define.ts'
 
@@ -26,14 +28,18 @@ const MAX_FILES = 10
 
 /** What `checkUploadable` needs to know about a thread session: it is one, and the folder its lead marker sits in. */
 function workerOpts(ctx: BridgeContext) {
-  if (!ctx.worker) return { worker: false }
+  return ctx.worker ? senderFor(ctx, ctx.worker.thread) : { worker: false }
+}
+
+/** The same, for the thread whose session the live bridge is sending for (hub/worker-files.ts): from the bridge's own config. */
+export function senderFor(ctx: Pick<BridgeContext, 'config'>, thread: string) {
   // the EFFECTIVE folder: a sub-thread with none (or sharing its parent's) works in its parent's, so a lead's marker there binds it
-  const cwd = effectiveSessionOpts(ctx.config.config, ctx.worker.thread).cwd
+  const cwd = effectiveSessionOpts(ctx.config.config, thread).cwd
   // a sub-thread is bound by its parent lead's markers as well as its own folder's (it may keep a folder outside the parent's)
-  const parentCwd = parentThread(ctx.config.config, ctx.worker.thread)?.session_opts?.cwd
+  const parentCwd = parentThread(ctx.config.config, thread)?.session_opts?.cwd
   return {
     worker: true,
-    thread: ctx.worker.thread,
+    thread,
     ...(cwd ? { leadCwd: cwd } : {}),
     ...(parentCwd ? { leadParentCwd: parentCwd } : {}),
   }
@@ -61,7 +67,8 @@ export async function uploadAll(ctx: BridgeContext, paths: string[]): Promise<At
  * else may have landed too.
  */
 function neverDelivered(e: unknown): boolean {
-  if (e instanceof RelayRejectedError) return true
+  if (e instanceof RelayRejectedError || e instanceof BridgeNotRunningError || e instanceof BridgeRefusedError)
+    return true
   return e instanceof RelayHttpError && (e.status === 400 || e.status === 413)
 }
 
@@ -203,7 +210,7 @@ export const reply: ToolRecord = {
   },
 }
 
-type VoiceResult = { ok: true; ref: AttachmentRefT } | { ok: false; reason: string }
+export type VoiceResult = { ok: true; ref: AttachmentRefT } | { ok: false; reason: string }
 const LATE = Symbol('voice audio not ready in time')
 
 /** A timer for how long the reply waits for its audio, on the bridge's clock; `cancel` frees it. */
@@ -216,7 +223,9 @@ function replyCutoff(ctx: BridgeContext): { promise: Promise<typeof LATE>; cance
 }
 
 /** The audio for `spoken`, made and uploaded. Never rejects: every failure is a reason. */
-async function voiceAttachment(ctx: BridgeContext, spoken: string): Promise<VoiceResult> {
+export async function voiceAttachment(ctx: BridgeContext, spoken: string): Promise<VoiceResult> {
+  // a thread session holds no key and makes no audio of its own: the main bridge does, and uploads it (hub/worker-files.ts)
+  if (ctx.worker?.hub) return hubVoice(ctx.worker.hub, spoken)
   const id = newId('m').slice(2)
   let tts: TtsResult
   try {

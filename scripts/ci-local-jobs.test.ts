@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
+import { killGroup } from '../packages/testkit/src/pid-guard.ts'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 import { cleanEnv, copyCiLocalParts } from './ci-test-env'
 import { fakeTool } from './fake-tool'
@@ -135,7 +136,7 @@ const noStatus = ['--ref', 'HEAD', '--no-status']
 
 // Titan's runner hung 4 h 23 m in `git fetch -q origin`: no credential, so git waited on a prompt for ever. A fake git that, for
 // a fetch, asks the way git does (a terminal prompt, or a helper reading stdin) or never answers; everything else is real git.
-const realGit = spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim()
+const realGit = spawnSync('bash', ['-c', 'unset -f git; command -v git'], { encoding: 'utf8' }).stdout.trim()
 const askingGit = `real=${realGit}
 sub="" i=1
 while [ $i -le $# ]; do a="\${!i}"; case "$a" in -C | -c) i=$((i + 2)) ;; -*) i=$((i + 1)) ;; *) sub="$a"; break ;; esac; done
@@ -1455,7 +1456,7 @@ ci_part_beat() { echo "beat [$CI_LOCKWAIT_FILE]" >> "$HOME/beats"; real_ci_part_
         .map((n) => join(runs, n, 'results', 'check.group'))
         .find((f) => existsSync(f))
       expect(group).toBeDefined()
-      process.kill(-Number(readFileSync(group as string, 'utf8').trim()), 'SIGKILL')
+      killGroup(Number(readFileSync(group as string, 'utf8').trim()), 'SIGKILL')
       expect(await run.done).toBe(1)
       release()
       const posts = ghLog(r)

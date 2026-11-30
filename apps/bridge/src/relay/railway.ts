@@ -112,17 +112,24 @@ async function readCapped(res: Response): Promise<string> {
 export class Railway {
   private readonly send: GuardedFetch
   private readonly url: string
+  private readonly realInTest: boolean
   constructor(
     private readonly auth: RailwayAuth,
     opts: RailwayOptions = {},
   ) {
     const loopback = railwayTestSeam.url !== undefined && isLoopbackUrl(railwayTestSeam.url)
     this.url = loopback ? (railwayTestSeam.url as string) : RAILWAY_ENDPOINT
+    // A test process (bun test sets NODE_ENV=test) never reaches the real Railway: with neither a fake's loopback address nor a
+    // fetch of its own, every call is refused here, loudly, instead of going out with a test token (and, on a busy run, timing
+    // out as "Railway isn't answering").
+    this.realInTest = !loopback && !opts.fetch && process.env.NODE_ENV === 'test'
     this.send =
       opts.fetch ?? createGuardedFetch({ timeoutMs: RAILWAY_TIMEOUT_MS, ...(loopback ? { allowLoopback: true } : {}) })
   }
 
   private async call(op: Operation, variables: Record<string, string> = {}): Promise<Record<string, unknown>> {
+    if (this.realInTest)
+      throw new RailwayError('A test reached for the real Railway: point railwayTestSeam at a fake first.', 'other')
     const { kind, token } = this.auth
     const headers: Record<string, string> = {
       'content-type': 'application/json',

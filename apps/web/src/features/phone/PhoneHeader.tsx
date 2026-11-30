@@ -174,7 +174,9 @@ export function PhoneHeader({
         )}
       </button>
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <h1 className="m-0 truncate font-display text-base font-semibold leading-tight">{thread.name}</h1>
+        <h1 data-look-title className="m-0 truncate font-display text-base font-semibold leading-tight">
+          {thread.name}
+        </h1>
         {session ? (
           <SessionPill words={session} cardHref={firstCard ? `/card/${firstCard.id}` : undefined} onChrome />
         ) : (
@@ -205,8 +207,8 @@ export function PhoneHeader({
         onClick={() => setLibraryOpen(true)}
       />
       <FilesSheet threadId={thread.id} open={libraryOpen} onOpenChange={setLibraryOpen} />
-      {/* Search in THIS thread (owner, 2026-11-22: it used to open the command palette). The palette is on the list screens'
-          pull-down and the keyboard's Cmd/Ctrl+K. */}
+      {/* Search in THIS thread (owner, 2026-11-22: it used to open the command palette). The palette is the keyboard's Cmd/Ctrl+K
+          on a computer only; the phone has none. */}
       <button
         ref={searchRef}
         type="button"

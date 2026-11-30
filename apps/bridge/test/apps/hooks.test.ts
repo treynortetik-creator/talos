@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'bun:test'
+import { describe, expect, it, spyOn } from 'bun:test'
+import * as fs from 'node:fs'
 import {
   chmodSync,
   existsSync,
@@ -15,6 +16,7 @@ import {
   CAPTURE_TOTAL_MAX,
   normaliseToolResponse,
   pruneCaptures,
+  pruneCapturesInUse,
   readCapture,
   writeCapture,
 } from '../../src/apps/captures.ts'
@@ -542,6 +544,87 @@ describe('captures on disk', () => {
     expect(existsSync(join(s.fx.P.captures, 'big0.json'))).toBe(false)
     expect(existsSync(join(s.fx.P.captures, 'big2.json'))).toBe(true)
     expect(CAPTURE_TOTAL_MAX).toBe(64 * 1024 * 1024)
+  })
+  // The size cap removed the oldest captures whatever `keep` said, so a result still in use was lost.
+  it('the size cap never removes a capture in use; only kept ones left over the cap: nothing more goes, and it is logged', async () => {
+    const s = await setup()
+    const big = (name: string, ageS: number, mib = 30) => {
+      const f = join(s.fx.P.captures, `${name}.json`)
+      writeFileSync(f, 'x'.repeat(mib * 1024 * 1024))
+      utimesSync(f, Date.now() / 1000 - ageS, Date.now() / 1000 - ageS)
+      return f
+    }
+    const inUse = big('used', 30) // the oldest, still in use
+    const spare = big('spare', 20)
+    const newest = big('newest', 10)
+    const warned: string[] = []
+    pruneCaptures(s.fx.P, Date.now(), new Set(['used']), (m) => warned.push(m))
+    expect([existsSync(inUse), existsSync(spare), existsSync(newest)]).toEqual([true, false, true])
+    expect(warned).toEqual([]) // under the cap again
+    // every one left is in use and the total is still over the cap: none goes, and that is said
+    big('more', 5)
+    pruneCaptures(s.fx.P, Date.now(), new Set(['used', 'newest', 'more']), (m) => warned.push(m))
+    expect([existsSync(inUse), existsSync(newest)]).toEqual([true, true])
+    expect(warned).toEqual(['captures over the size cap with only results in use left; none of those removed'])
+  })
+  it("the post hook's own prune keeps another call's result that a claimed request still needs", async () => {
+    const s = await setup()
+    // another tool call, claimed and linked, whose result the app has not taken yet: the oldest and largest capture
+    claim(s.fx.P, s.pend() as never, 'toolu_00', iso(NOW))
+    const at = (f: string, ageS: number) => utimesSync(f, Date.now() / 1000 - ageS, Date.now() / 1000 - ageS)
+    const other = join(s.fx.P.captures, 'toolu_00.json')
+    writeFileSync(other, 'x'.repeat(40 * 1024 * 1024))
+    at(other, 30)
+    const filler = join(s.fx.P.captures, 'filler.json')
+    writeFileSync(filler, 'x'.repeat(30 * 1024 * 1024))
+    at(filler, 20)
+    claim(s.fx.P, s.pend() as never, 'toolu_01', iso(NOW))
+    runHook('post-tool-use', s.input({ tool_response: '{"ok":true}' }), s.deps())
+    expect(existsSync(join(s.fx.P.captures, 'toolu_01.json'))).toBe(true)
+    expect(existsSync(other)).toBe(true)
+    expect(existsSync(filler)).toBe(false)
+  })
+  // When the claimed requests cannot be read, which captures are in use is not known: the prune keeps everything that pass.
+  it('claimed requests that cannot be read (a folder that cannot be listed, a file that is not a request): nothing is pruned', async () => {
+    for (const how of ['listing', 'garbage'] as const) {
+      const s = await setup()
+      claim(s.fx.P, s.pend() as never, 'toolu_00', iso(NOW))
+      claim(s.fx.P, s.pend() as never, 'toolu_02', iso(NOW)) // the call the post hook below finishes
+      const at = (f: string, ageS: number) => utimesSync(f, Date.now() / 1000 - ageS, Date.now() / 1000 - ageS)
+      const used = join(s.fx.P.captures, 'toolu_00.json') // over the cap, and past its 15 minutes
+      writeFileSync(used, 'x'.repeat(70 * 1024 * 1024))
+      at(used, 20 * 60)
+      const spare = join(s.fx.P.captures, 'spare.json')
+      writeFileSync(spare, 'x')
+      at(spare, 20 * 60)
+      const real = fs.readdirSync
+      const spy =
+        how === 'listing'
+          ? spyOn(fs, 'readdirSync').mockImplementation(((d: fs.PathLike, ...rest: unknown[]) => {
+              if (String(d) === s.fx.P.claimed)
+                throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })
+              return (real as (...a: unknown[]) => unknown)(d, ...rest)
+            }) as unknown as typeof fs.readdirSync)
+          : undefined
+      if (how === 'garbage') writeFileSync(join(s.fx.P.claimed, 'ar_broken.json'), '{not json')
+      const warned: string[] = []
+      try {
+        expect(
+          pruneCapturesInUse(s.fx.P, Date.now(), [], (m) => warned.push(m)),
+          how,
+        ).toBe(0)
+        runHook('post-tool-use', s.input({ tool_use_id: 'toolu_02', tool_response: '{"ok":true}' }), s.deps())
+      } finally {
+        spy?.mockRestore()
+      }
+      expect([existsSync(used), existsSync(spare)], how).toEqual([true, true])
+      expect(warned, how).toEqual(['captures not pruned: the claimed requests could not be read'])
+      // the other readers of the claimed requests skip what they cannot read, as before
+      if (how === 'garbage') {
+        expect(existsSync(join(s.fx.P.captures, 'toolu_02.json'))).toBe(true) // the post hook ran, and its prune kept all
+        expect(listClaimed(s.fx.P).map((c) => c.linked)).toEqual([true, true])
+      }
+    }
   })
   it('an id that is not a plain id never reaches the file system', async () => {
     const s = await setup()

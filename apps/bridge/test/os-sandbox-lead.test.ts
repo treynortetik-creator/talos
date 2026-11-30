@@ -1,7 +1,8 @@
 // A lead folder as the real `lead init --sandbox` makes it must start with the extra lock on, and a hook edited by one byte must not.
 // The lead's hook scripts pass only as regular files directly in <folder>/.claude/hooks that are byte for byte the kit's templates in the
 // recorded clone (<clone>/kit/templates/lead). The home, the user home and the folder are throwaway folders in the test temp tree.
-import { afterEach, describe, expect, test } from 'bun:test'
+
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import {
   appendFileSync,
   linkSync,
@@ -17,6 +18,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import defaultConfig from '../../../examples/config.default.json' with { type: 'json' }
 import { paths } from '../src/config.ts'
+import { launchDefaults } from '../src/guards/main-launch.ts'
 import { osSandboxPreflight, prepareOsSandbox, readOsSandboxSwitch } from '../src/guards/os-sandbox.ts'
 import { folderKitProblem } from '../src/guards/os-sandbox-folder.ts'
 import { cmdLead } from '../src/lead/cli.ts'
@@ -277,24 +279,11 @@ describe('a lead folder with a space in its path', () => {
     })
   })
 
-  test('a kit release whose own path has a space: a server that names its file runs; a hook line or a -c argument is cut as the shell cuts it', () => {
+  test('a kit release whose own path has a space: a server that names its file starts; a hook line is cut as the shell cuts it', () => {
     const w = spaced()
     withKit(w, (kit) => {
-      const other = join(tmp('tsl-else-'), 'Other Dir')
-      mkdirSync(other)
-      writeFileSync(join(other, 'server.js'), '1')
       serve(w.dir, join(kit, 'mcp', 'server.js'))
       expect(refusal(w.start())).toBeNull()
-      serve(w.dir, join(other, 'server.js'))
-      expect(refusal(w.start())).toContain("which is not the kit's own")
-      // run as a command line, the path is cut at its space: the program would be the first word
-      serve(w.dir, '-c', join(kit, 'mcp', 'server.js'))
-      expect(refusal(w.start())).toContain("which is not the kit's own")
-      // env, xargs and the like cut an argument again, so only the programs that take a file as one file keep a spaced path whole
-      serveWith(w.dir, 'env', '-S', join(kit, 'mcp', 'server.js'))
-      expect(refusal(w.start())).toContain("which is not the kit's own")
-      serveWith(w.dir, 'env', join(kit, 'mcp', 'server.js'))
-      expect(refusal(w.start())).toContain("which is not the kit's own")
       rmSync(join(w.dir, '.mcp.json'))
       setCommand(w.dir, `bash ${join(kit, 'hooks', 'stop.sh')}`)
       expect(refusal(w.start())).toContain("which is not the kit's own")
@@ -349,4 +338,12 @@ describe('the lead’s own hook lines against a bare word', () => {
         expect(run(`${lead}; ${line}`) ?? `ALLOWED ${lead}`, `${lead}; ${line}`).toContain("which is not the kit's own")
     }
   })
+})
+
+// the Talos homes of these tests sit in a temp folder: no folder besides the session's counts as one a session can write
+beforeAll(() => {
+  launchDefaults.writableRoots = []
+})
+afterAll(() => {
+  launchDefaults.writableRoots = undefined
 })

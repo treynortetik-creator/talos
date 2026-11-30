@@ -24,7 +24,9 @@ import {
   eventInfo,
   isBlockedAddress,
   PROBLEM_LIMITS,
+  PROBLEMS_OWN_ATTACHED_FEATURE,
   Problem,
+  type ProblemAttachedT,
   type ProblemT,
   problemFingerprint,
   redactReport,
@@ -152,13 +154,15 @@ export function loadBugReport(d: Deps, id: string): { post: StoredPost; image: B
  * The problem the owner's own report becomes on his Mac: `source: 'web'` (the reporter is the web page), `device` the app that
  * sent it (a browser when an older app did not say), no `install`, so it is not shown as another install's. Its id is `opts.id`
  * (the report's own key, see `queueToBridge`), so a retry or the reconcile merges
- * and never doubles. What he typed is the message (its start) and the steps (all of it, with what he expected).
+ * and never doubles. What he typed is the message (its start) and the steps (all of it, with what he expected). With
+ * `attach` (a bridge that lists PROBLEMS_OWN_ATTACHED_FEATURE) his error lines, log and chosen messages go in `attached`,
+ * under the caps and the redaction of a report from another install (`scrubProblem`), so none is dropped (R1-6).
  */
 export async function ownReportProblem(
   services: RelayServices,
   post: StoredPost,
   image: Buffer,
-  opts: { id?: string; screenshot?: AttachmentRefT } = {},
+  opts: { id?: string; screenshot?: AttachmentRefT; attach?: boolean } = {},
 ): Promise<ProblemT> {
   const r = post.report
   const v = r.versions
@@ -192,9 +196,24 @@ export async function ownReportProblem(
     steps: full.slice(0, PROBLEM_LIMITS.stepsChars),
     truncated: full.length > PROBLEM_LIMITS.stepsChars,
     screenshot,
+    ...(opts.attach ? { attached: ownAttached(r) } : {}),
   }
   const clean = scrubProblem(draft)
   return Problem.parse({ ...clean, fingerprint: problemFingerprint(clean) })
+}
+
+/** What the owner sent with his own report, as `attached` carries it (scrubbed and capped later, in `scrubProblem`). */
+function ownAttached(r: StoredPost['report']): ProblemAttachedT {
+  return {
+    what_went_wrong: r.what_went_wrong,
+    ...(r.expected ? { expected: r.expected } : {}),
+    errors: r.recent_errors,
+    ...(r.logs ? { logs: r.logs } : {}),
+    ...(r.messages?.length ? { messages: r.messages } : {}),
+    ...(r.thread_id ? { thread_id: r.thread_id } : {}),
+    ...(r.screen ? { screen: r.screen } : {}),
+    ...(r.versions.claude_code ? { claude_code: r.versions.claude_code } : {}),
+  }
 }
 
 /** Crockford base32, what a ULID is written in. */
@@ -282,7 +301,8 @@ async function queueOnce(
     mime: post.image_type,
     name: `bug-report.${post.image_type === 'image/png' ? 'png' : 'jpg'}`,
   })
-  let p = await ownReportProblem(services, post, image, { id: problemId, screenshot })
+  const attach = rt.hub.bridgeFeatures.has(PROBLEMS_OWN_ATTACHED_FEATURE)
+  let p = await ownReportProblem(services, post, image, { id: problemId, screenshot, attach })
   let frameId: string
   for (;;) {
     frameId = fresh ? deliveryId(services.clock.now()) : (known ?? problemId)
@@ -293,7 +313,7 @@ async function queueOnce(
     if (problemId !== post.id || known !== null) throw new Error('another problem holds its frame id')
     problemId = deliveryId(services.clock.now())
     known = null
-    p = await ownReportProblem(services, post, image, { id: problemId, screenshot })
+    p = await ownReportProblem(services, post, image, { id: problemId, screenshot, attach })
   }
   await rt.hub.toBridge(
     { type: 'problem.item', id: frameId, problem: p },

@@ -96,6 +96,8 @@ export type Repair = {
   state: 'waiting' | 'repaired' | 'alerted'
   /** When Main's one rerun was started (schedule_rerun): a second call for the same repair is refused. */
   rerun_at?: number
+  /** Why that rerun may not have run: its start broke after the job may already have been offered or started. Main is told. */
+  rerun_error?: string
 }
 
 export type SidecarData = {

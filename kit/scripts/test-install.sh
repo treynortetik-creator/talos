@@ -716,6 +716,26 @@ yes purge-app | bash "$A/unguarded-uninstall.sh" --purge-app --yes --agent-dir "
 rm -f "$A/unguarded-uninstall.sh"
 [ ! -e "$XDG_CONFIG_HOME/talos/app" ] && ok "[mutation] with the guard line removed the piped word purges the app, so the test above really proves the guard" || no "[mutation] the guard test cannot fail: piped input did not purge even without the guard"
 
+# ---- 7c. --remove-memory-search removes what memory search put there, and keeps what the voice setup shares
+fresh_home h7c; DT="$HOME/.local/share/talos"
+mkdir -p "$DT/venv/bin" "$DT/models/fastembed" "$DT/models/bge-reranker-v2-m3-int8" "$DT/models/kokoro" "$DT/models/diarization"
+: > "$DT/venv/.talos-memory-ok"; : > "$DT/models/ggml-base.en.bin"; : > "$DT/models/kokoro/kokoro-v1.0.onnx"; : > "$DT/models/fastembed/m.onnx"; : > "$DT/models/diarization/d.onnx"
+uout="$(bash "$KIT/uninstall.sh" --remove-memory-search --agent-dir "$HOME/none" 2>&1)"; rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$DT/models/fastembed" ] && [ ! -e "$DT/models/bge-reranker-v2-m3-int8" ]; } && ok "remove-memory-search removes the search model and the reranker" || no "search models left (rc=$rc)" "$uout"
+{ [ -f "$DT/models/kokoro/kokoro-v1.0.onnx" ] && [ -f "$DT/models/ggml-base.en.bin" ] && [ -f "$DT/models/diarization/d.onnx" ]; } && ok "...and keeps the voice models (Kokoro, whisper, diarization)" || no "voice models were deleted" "$(find "$DT" | sort)"
+{ [ -d "$DT/venv" ] && [ ! -e "$DT/venv/.talos-memory-ok" ]; } && ok "...and keeps the shared venv the Kokoro voice uses, with the search marker taken off" || no "the shared venv was deleted or still says search is installed" "$(find "$DT" -maxdepth 2 | sort)"
+<<<"$uout" grep -qi "voice" && ok "...and says why the venv stays" || no "no word about the venv that stayed" "$uout"
+fresh_home h7d; DT="$HOME/.local/share/talos"
+mkdir -p "$DT/venv/bin" "$DT/models/fastembed"; : > "$DT/venv/.talos-memory-ok"; : > "$DT/models/fastembed/m.onnx"
+uout="$(bash "$KIT/uninstall.sh" --remove-memory-search --agent-dir "$HOME/none" 2>&1)"; rc=$?
+{ [ "$rc" = 0 ] && [ ! -e "$DT/venv" ] && [ ! -e "$DT/models" ]; } && ok "with no voice setup, remove-memory-search removes the venv and the models folder as before" || no "search-only install not fully removed (rc=$rc)" "$(find "$DT" | sort)"
+
+fresh_home h7e; DT="$HOME/.local/share/talos"
+mkdir -p "$DT/venv/lib/python3.12/site-packages/youtube_transcript_api" "$DT/models/fastembed"; : > "$DT/venv/.talos-memory-ok"
+uout="$(bash "$KIT/uninstall.sh" --remove-memory-search --agent-dir "$HOME/none" 2>&1)"; rc=$?
+{ [ "$rc" = 0 ] && [ -d "$DT/venv/lib/python3.12/site-packages/youtube_transcript_api" ] && [ ! -e "$DT/venv/.talos-memory-ok" ]; } && ok "the shared venv also stays when yt-fetch's package is in it" || no "the venv yt-fetch uses was deleted (rc=$rc)" "$uout"
+<<<"$uout" grep -q "yt-fetch" && ok "...and the line says the voice or yt-fetch uses it" || no "no word about yt-fetch" "$uout"
+
 # ---- 8. the REAL Chronos, if you point at one (still a fake HOME; --no-load; launchctl tripwire)
 if [ -n "${TALOS_TEST_CHRONOS:-}" ] && [ -f "$TALOS_TEST_CHRONOS/install.sh" ]; then
   fresh_home h9; A="$HOME/agent"

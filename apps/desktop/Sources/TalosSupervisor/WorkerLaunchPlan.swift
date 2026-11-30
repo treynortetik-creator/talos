@@ -63,7 +63,8 @@ extension WorkerManager {
       // an unreadable config.json keeps the state of the last good reading, off when there was none (the TypeScript side's rule); a lock kept on is said once
       if !dry {
         audit("os_sandbox_config_unreadable thread=\(id) lock=\(keptOn ? "kept on" : "kept off") why=\(why)")
-        if keptOn, OsSandboxLaunch.firstUnreadable(talosHome: options.talosHome) { tell(id, slot: \.refusedNote, kind: "os sandbox config unreadable", OsSandboxLaunch.unreadableNotice) }
+        // no "the lock stays on" note here: with the lock kept on, the unreadable config.json refuses this start with its own line
+        // (the session check cannot tell which sessions run), and the TypeScript side attaches that note only to a start that goes ahead
       }
       if !keptOn { return nil }
     case .on: break
@@ -72,16 +73,79 @@ extension WorkerManager {
     let own = WorkerSpec.folderKey(cwd) != WorkerSpec.folderKey(options.agentDir)
     return OsSandboxLaunch.prepare(
       talosHome: options.talosHome, home: options.home, folder: cwd, claudeDir: WorkerMcp.claudeDir(home: options.home, env: base), env: base,
-      loadsProject: !own, dry: dry, agentDir: options.agentDir, audit: { audit("\($0) thread=\(id) why=\($1["why"] ?? "")") })
+      loadsProject: !own, dry: dry, agentDir: options.agentDir, writableRoots: options.sandboxWritableRoots, tmpRoots: options.sandboxTmpRoots ?? GuardsRefresh.tmpRoots, audit: { audit("\($0) thread=\(id) why=\($1["why"] ?? "")") })
   }
 
   /// The last step before a thread session's process starts: the sandbox's whole check again, nothing written (a second name made since the first
   /// check refuses it). True when it refused: the launch script is removed and the start has failed with the line.
-  func sandboxRefusedAtSpawn(_ id: String, cwd: String, base: [String: String], launch: String) -> Bool {
-    guard case .refused(let why)? = osSandboxForStart(id, cwd: cwd, base: base, dry: true) else { return false }
+  func sandboxRefusedAtSpawn(_ id: String, cwd: String, base: [String: String], launch: String, mcp: WorkerMcp.Plan?) -> Bool {
+    var refusal: String?
+    switch osSandboxForStart(id, cwd: cwd, base: base, dry: true) {
+    case .refused(let why)?: refusal = why
+    case .ready?:
+      // the lock is on: the locked MCP file must still be the one that was planned, with one name (and so must the launcher)
+      refusal = mcp.flatMap { $0.locked ? OsSandboxMcp.recheck(file: $0.configPath, bytes: $0.configJSON, talosHome: options.talosHome) : nil }
+    case nil: break
+    }
+    guard let why = refusal else { return false }
     unlink(launch)
     fail(id, "start_failed", why)
     return true
+  }
+
+  /// What the MCP part of one start decides.
+  enum McpStart {
+    case refused(String)
+    case plan(WorkerMcp.Plan?)
+  }
+
+  /// The thread's MCP plan for one start. With the extra lock on (`locked`) it is always Talos's own locked file, hardened, whether or not the thread has
+  /// a list (OsSandboxMcp.planThread). With it off, a list gets the generated file as before and no list gets none: the file an earlier start made
+  /// (it holds server credentials) is removed, and so is a locked one an earlier locked start left. A dry plan writes and removes nothing.
+  func mcpForStart(_ id: String, _ s: ThreadSessionSettings, cwd: String, base: [String: String], locked: Bool, dry: Bool) -> McpStart {
+    let claudeDir = WorkerMcp.claudeDir(home: options.home, env: base)
+    if locked {
+      // a thread outside the agent folder loads the owner's settings only (the worker spec's user-only setting sources)
+      let own = WorkerSpec.folderKey(cwd) != WorkerSpec.folderKey(options.agentDir)
+      let input = OsSandboxMcp.ThreadInput(
+        // `folders`: every thread's and session's folder, where another session can write (the agent folder is added by the plan)
+        context: .init(
+          talosHome: options.talosHome, userHome: options.home, folder: cwd, env: base, writableRoots: options.sandboxWritableRoots, folders: threadFolders ?? []),
+        agentDir: options.agentDir, claudeDir: claudeDir,
+        threadId: id, allow: s.mcpAllow, loadsProject: !own, trusted: OsSandboxLaunch.recordedBridge(talosHome: options.talosHome, home: options.home, tmpRoots: options.sandboxTmpRoots ?? GuardsRefresh.tmpRoots), managedDir: options.managedDir)
+      switch OsSandboxMcp.planThread(input, dry: dry) {
+      case .refused(let why): return .refused(why)
+      case .plan(let p): return .plan(p)
+      }
+    }
+    if !dry { unlink(OsSandboxMcp.workerPath(talosHome: options.talosHome, threadId: id)) }
+    guard let allow = s.mcpAllow else {
+      if !dry, let why = removeListConfig(id) { return .refused(why) }
+      return .plan(nil)
+    }
+    let plan = WorkerMcp.plan(
+      allow: allow, agentDir: options.agentDir, cwd: cwd, home: options.home, claudeDir: claudeDir, talosHome: options.talosHome, threadId: id,
+      configDirSet: WorkerMcp.configDirSet(env: base))
+    return plan == nil ? .refused("the MCP list needs a talos-app server in the agent folder's .mcp.json") : .plan(plan)
+  }
+
+  /// Servers the lock left out of a thread's file: audited, and told once per run per set of names (as Main's are, and shared with Main's), with a list or without.
+  func noteLockedLeftOut(_ id: String, _ plan: WorkerMcp.Plan?) {
+    guard let plan, plan.locked, !plan.leftOut.isEmpty else { return }
+    let names = plan.leftOut.map { $0.name }
+    audit("mcp_left_out thread=\(id) servers=\(names.joined(separator: ", "))")
+    if OsSandboxLaunch.firstLeftOut(talosHome: options.talosHome, names: names) {
+      tell(id, slot: \.lockNote, kind: "mcp left out", OsSandboxMcp.leftOutLine(names))
+    }
+  }
+
+  /// Writes the plan's file: a locked one 0600 in the Talos home's `guards` folder (no link on the way), and the readable copy an earlier start
+  /// without the lock may have left is removed; any other by `WorkerMcp.write`.
+  func writeMcpPlan(_ plan: WorkerMcp.Plan, _ id: String) throws {
+    guard plan.locked else { return try WorkerMcp.write(plan) }
+    try OsSandboxMcp.writeLockedFile(plan.configPath, plan.configJSON, top: options.talosHome)
+    OsSandboxLaunch.runAfterMcpWrite(home: options.talosHome)
+    if let why = removeListConfig(id) { throw OsSandboxMcp.Failure(message: why) }
   }
 
   /// The files of a launch's spec, each by the exact bytes the start writes for the session: its settings (the guards, the fence's
@@ -189,16 +253,14 @@ extension WorkerManager {
     }
     let claudeDir = WorkerMcp.claudeDir(home: options.home, env: base)
     let main = mainCeiling(own, claudeDir: claudeDir, quiet: true)
-    var plan: WorkerMcp.Plan?
-    if let allow = s.mcpAllow {
-      plan = WorkerMcp.plan(
-        allow: allow, agentDir: options.agentDir, cwd: cwd, home: options.home, claudeDir: claudeDir, talosHome: options.talosHome,
-        threadId: id, configDirSet: WorkerMcp.configDirSet(env: base))
-      if plan == nil { return .refused("the MCP list needs a talos-app server in the agent folder's .mcp.json") }
-    }
-    let talosOnly = plan == nil ? talosOnlyMcp(id, cwd: cwd) : nil
     let sandbox = osSandboxForStart(id, cwd: cwd, base: base, dry: true)
     if case .refused(let why)? = sandbox { return .refused(why) }
+    var plan: WorkerMcp.Plan?
+    switch mcpForStart(id, s, cwd: cwd, base: base, locked: sandbox != nil, dry: true) {
+    case .refused(let why): return .refused(why)
+    case .plan(let p): plan = p
+    }
+    let talosOnly = plan == nil ? talosOnlyMcp(id, cwd: cwd) : nil
     do {
       let spec = try WorkerSpec.build(
         specInputs(

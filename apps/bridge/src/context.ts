@@ -401,6 +401,8 @@ export async function postSystemNotice(
     settingsChanged?: boolean
     /** A send made without a card because its kind is always allowed: pushed through quiet hours (always-allow.ts). */
     sentAlwaysAllowed?: boolean
+    /** The fixed notice of an opened shell, from this device: pushed to every OTHER device through quiet hours (frames.ts `shell_opened`). */
+    shellOpened?: string
     /** Posted to the thread without a phone notification (always-allow passes, owner 2026-11-15). */
     silent?: boolean
   } = {},
@@ -427,6 +429,7 @@ export async function postSystemNotice(
         ...(opts.silent ? { silent: true } : {}),
         ...(opts.settingsChanged ? { settings_changed: true } : {}),
         ...(opts.sentAlwaysAllowed ? { sent_always_allowed: true } : {}),
+        ...(opts.shellOpened ? { shell_opened: opts.shellOpened } : {}),
       }) as Frame,
     )
   } catch (e) {

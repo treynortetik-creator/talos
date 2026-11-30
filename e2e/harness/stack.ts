@@ -20,6 +20,7 @@ import {
   t,
   waitForChildGone,
 } from '@talos-app/testkit'
+import { killPid } from '../../packages/testkit/src/pid-guard.ts'
 import { clockEnv, worldOffsetMs } from './clock.ts'
 import { BRIDGE_CLI, BRIDGE_DIR, BRIDGE_SERVER, RELAY_DIST, STUBS_DIR, WEB_DIST } from './paths.ts'
 import { reservePort } from './port.ts'
@@ -375,7 +376,7 @@ export async function startStack(opts: { tts?: boolean; env?: Record<string, str
       const pid = (JSON.parse(readFileSync(join(home, 'bridge.pid'), 'utf8')) as { pid: number }).pid
       const c = claude
       claude = null
-      process.kill(pid, 'SIGKILL')
+      killPid(pid, 'SIGKILL') // a pid file that reads 0 is refused, never this run's own group
       await waitUntil(() => !bridgeOnline(), 'the relay to notice the crash')
       try {
         await c?.stop()

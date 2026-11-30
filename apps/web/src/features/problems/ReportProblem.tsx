@@ -6,6 +6,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTalosClient } from '../../lib/client.ts'
 import { useStorage } from '../../lib/storageContext.tsx'
 import { Button, Textarea } from '../../ui/index.ts'
+import { withLookTrace } from '../look/debug.ts'
 import { withAudioTrace } from './audioTrace.ts'
 import { ownerReport } from './capture.ts'
 import { ProblemController as Controller, type ProblemController, problems } from './controller.ts'
@@ -99,7 +100,7 @@ export function ReportProblem({
   const sentAt = useRef<{ id: string; at: string } | null>(null)
 
   const report = useMemo(
-    () => ownerReport(withAudioTrace(steps), ctl.env(), error, reportId),
+    () => ownerReport(withLookTrace(withAudioTrace(steps)), ctl.env(), error, reportId),
     [steps, error, ctl, reportId],
   )
 

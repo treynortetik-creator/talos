@@ -30,7 +30,7 @@ import { dropBridgeFrames as dropFrames, storedFrameIds as storedIds } from './b
 import { markNeedsYouOwed, needsYouRefused } from './card-reminder.ts'
 import { DEFAULT_AGENT_CONFIG } from './default-config.ts'
 import { EphemeralRouter } from './ephemeral.ts'
-import { BridgeFeatures, bridgeMainPresence, isBridgeSuperseded, problemHeld, setBridgeSuperseded } from './features.ts'
+import { BridgeFeatures, bridgeMainPresence, forBridge, isBridgeSuperseded, setBridgeSuperseded } from './features.ts'
 import { fitDigest } from './fit.ts'
 import { type AppConnCtx, appConnFrames, appWidthOf } from './hub-app-conn.ts'
 import { type AppFramesCtx, appFrames } from './hub-app-frames.ts'
@@ -40,7 +40,7 @@ import type { CardsCtx } from './hub-cards.ts'
 import { cardsFrames } from './hub-cards.ts'
 import type { ChatCtx } from './hub-chat.ts'
 import type { ConfigCtx } from './hub-config.ts'
-import { countsUnread, errName, runHooks, threadOf } from './hub-helpers.ts'
+import { countsUnread, errName, HubTimers, resendPass, runHooks, threadOf } from './hub-helpers.ts'
 import type { HistoryCtx } from './hub-history.ts'
 import { historyFrames } from './hub-history.ts'
 import { type ReadyCtx, readyFrames } from './hub-ready.ts'
@@ -94,7 +94,7 @@ export class Hub implements Bus {
   private readLimits: RateLimiter
   private status: StatusTimers
   private cardTimers = new Map<string, unknown>()
-  private timers = new Set<unknown>()
+  readonly timers: HubTimers
   private alarms: BridgeAlarms
   private stoppedTimer: unknown = null
   private stoppedNotified = false
@@ -125,6 +125,7 @@ export class Hub implements Bus {
   /** When this hub started; a bridge cannot have been gone longer than this process has been up (see presence()). */
   private readonly upSince: number
   constructor(private d: HubDeps) {
+    this.timers = new HubTimers(d.clock)
     this.alarms = new BridgeAlarms({
       clock: d.clock,
       notify: (intent) => this.notify(intent),
@@ -218,7 +219,7 @@ export class Hub implements Bus {
         const cfg = this.cfg()
         return isQuiet(new Date(this.d.clock.now()), cfg.quiet_window, cfg.timezone)
       },
-      track: (h) => void this.timers.add(h),
+      timers: this.timers,
       requests: this.ephemeral,
     })
 
@@ -302,7 +303,7 @@ export class Hub implements Bus {
       term: this.term,
       appRouter: this.appRouter,
       isStopped: () => this.stopped,
-      track: (h) => void this.timers.add(h),
+      timers: this.timers,
       sendApp: (a, frame) => this.sendApp(a, frame),
       appError: (a, code, message, ref) => this.appError(a, code, message, ref),
       refreshPairing: (a) => this.refreshPairing(a),
@@ -334,7 +335,7 @@ export class Hub implements Bus {
       d,
       bridgeFeatures: this.bridgeFeatures,
       isStopped: () => this.stopped,
-      track: (h) => void this.timers.add(h),
+      timers: this.timers,
       getBridge: () => this.bridge,
       setBridge: (b) => {
         this.bridge = b
@@ -409,8 +410,7 @@ export class Hub implements Bus {
   stop(): void {
     this.stopped = true
     this.schedules.stop()
-    for (const h of this.timers) this.d.clock.clearTimeout(h)
-    this.timers.clear()
+    this.timers.clearAll()
     this.status.clearQueuedTimers()
     for (const [, h] of this.cardTimers) this.d.clock.clearTimeout(h)
     this.cardTimers.clear()
@@ -626,8 +626,8 @@ export class Hub implements Bus {
   /** Sends a stored frame to the bridge; a hook.event that waited more than 15 minutes goes out as `backlog`. */
   private deliverStored(stamped: StoredFrame): void {
     // An older Mac drops a frame type it does not know and would answer nothing: keep problem reports until it says it can file them.
-    if (problemHeld(stamped, (f) => this.bridgeFeatures.has(f))) return
-    let out = stamped
+    let out = forBridge(stamped, (f) => this.bridgeFeatures.has(f))
+    if (!out) return
     if (stamped.type === 'hook.event' && stamped.delivery !== 'backlog') {
       const age = this.d.clock.now() - Date.parse(stamped.relay.received_at)
       if (age > BACKLOG_AFTER_MS) {
@@ -644,8 +644,8 @@ export class Hub implements Bus {
     if (this.resendTimer) this.d.clock.clearTimeout(this.resendTimer)
     this.resendLong = delayMs > 1000
     this.resendTimer = this.d.clock.setTimeout(() => {
-      this.resendDue()
-      this.armResend(this.d.store.outboxDepth() > 0 ? 1000 : 30_000)
+      const depth = resendPass(this.d.log, () => this.resendDue(), this.d.store)
+      this.armResend(depth > 0 ? 1000 : 30_000)
     }, delayMs)
   }
 

@@ -1,10 +1,11 @@
 // Review round 1 of the OS sandbox: the sandbox keys a settings file may carry (an allow-list), what a hook's script loads and where it
 // may sit, and a config.json that cannot be read (the lock stays on). Temp folders only.
-import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { mainLaunchArgs } from '../src/guards/main-launch.ts'
+import { launchDefaults, mainLaunchArgs } from '../src/guards/main-launch.ts'
 import {
   OS_SANDBOX_DENY_WRITE,
   osSandboxSettings,
@@ -13,7 +14,6 @@ import {
   SWITCH_RECORD,
 } from '../src/guards/os-sandbox.ts'
 import { HOME_WRITE_DENIED } from '../src/guards/rules.ts'
-import { noticeFor } from '../src/supervisor/notices.ts'
 import { mainArgsWithGuards } from '../src/supervisor/worker-policy.ts'
 
 const dirs: string[] = []
@@ -117,6 +117,9 @@ describe('R1-5: a config.json that cannot be read keeps the last known state of 
   const home = (text: string | null) => {
     const h = tmp('tr1-cfg-')
     if (text !== null) writeFileSync(join(h, 'config.json'), text)
+    // the lock needs the guards for Main (they carry the deny on the lock's own files)
+    mkdirSync(join(h, 'guards'))
+    writeFileSync(join(h, 'guards', 'settings.json'), '{}')
     return h
   }
   const UNREADABLE = ['{ nope', '', 'null', '[]']
@@ -201,15 +204,16 @@ describe('R1-5: a config.json that cannot be read keeps the last known state of 
     expect(readOsSandboxSwitch(gone, () => '{"os_sandbox": true}')).toBe(true)
     expect(existsSync(gone)).toBe(false)
   })
-  test('Main’s launch with a corrupt config.json and the lock on before: carries the sandbox, and says so', () => {
+  test('Main’s launch with a corrupt config.json and the lock on before: the lock stays on and Main is not started (it cannot tell which folders other sessions write): only the refusal is sent, not the older note', () => {
     const h = home(lineOf(true))
     const folder = tmp('tr1-folder-')
     mainLaunchArgs(['--x'], h, { cwd: folder }) // the good launch
     writeFileSync(join(h, 'config.json'), '{ nope')
     const r = mainLaunchArgs(['--x'], h, { cwd: folder })
-    expect(r.refusal).toBeUndefined()
-    expect(JSON.parse(r.args[r.args.indexOf('--settings') + 1] as string).sandbox.enabled).toBe(true)
-    expect(r.note).toBe("Talos couldn't read its settings, so the extra lock stays on")
+    expect(r.refusal).toContain('config.json cannot be read')
+    expect(r.refusal).toContain('other sessions')
+    // one clear reason: the older note ("... so the extra lock stays on") is not also sent
+    expect(r.note).toBeUndefined()
   })
   test('Main’s launch with a corrupt config.json and no earlier state: no sandbox, and no word about the lock', () => {
     const r = mainLaunchArgs(['--x'], home('{ nope'), { cwd: tmp('tr1-folder-') })
@@ -229,13 +233,12 @@ describe('R1-5: a config.json that cannot be read keeps the last known state of 
     writeFileSync(join(h, 'config.json'), '{ nope')
     const audit: string[] = []
     const told: unknown[] = []
-    mainArgsWithGuards(['--x'], h, folder, { audit: (e) => audit.push(e), tell: (e) => told.push(e) })
+    expect(() =>
+      mainArgsWithGuards(['--x'], h, folder, { audit: (e) => audit.push(e), tell: (e) => told.push(e) }),
+    ).toThrow('config.json cannot be read')
     expect(audit).toContain('os_sandbox_config_unreadable')
-    expect(told).toEqual([{ kind: 'lock_note', text: "Talos couldn't read its settings, so the extra lock stays on" }])
-    expect(noticeFor(told[0] as never, null, '10:00', 'view')).toMatchObject({
-      body: "Talos couldn't read its settings, so the extra lock stays on",
-      phone: null,
-    })
+    // the refusal is the one reason the owner hears; the older note is not also sent
+    expect(told).toEqual([])
     // never on: the audit line is there for whoever looks, and the owner hears nothing about a lock he never asked for
     const off: string[] = []
     const offTold: unknown[] = []
@@ -249,4 +252,12 @@ describe('R1-5: a config.json that cannot be read keeps the last known state of 
     mainArgsWithGuards(['--x'], home('{}'), tmp('tr1-folder-'), { audit: () => {}, tell: (e) => quiet.push(e) })
     expect(quiet).toEqual([])
   })
+})
+
+// the Talos homes of these tests sit in a temp folder: no folder besides the session's counts as one a session can write
+beforeAll(() => {
+  launchDefaults.writableRoots = []
+})
+afterAll(() => {
+  launchDefaults.writableRoots = undefined
 })

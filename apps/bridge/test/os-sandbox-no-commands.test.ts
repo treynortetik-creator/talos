@@ -80,19 +80,15 @@ describe('a refusal line never prints a command, an argument or a helper value',
     expect(status).toContain('statusLine')
   })
 
-  test('an .mcp.json server (not the kit’s), with arguments and with an env', () => {
+  test('an .mcp.json server (not the kit’s) no longer refuses a locked start: it is never loaded, and Talos’s own file leaves it out by name (os-sandbox-session-mcp.test.ts: no command, argument or value in any line)', () => {
     const byArg = start({
       'Agent/.mcp.json': { mcpServers: { foo: { command: 'npx', args: ['srv', '--key', SECRET] } } },
     })
-    expect(byArg).not.toBeNull()
-    expect(byArg).not.toContain(SECRET)
-    expect(byArg).not.toContain('npx')
-    expect(byArg).toContain('the foo server')
+    expect(byArg).toBeNull()
     const withEnv = start({
       'Agent/.mcp.json': { mcpServers: { foo: { command: 'npx', args: ['srv'], env: { TOKEN: SECRET } } } },
     })
-    expect(withEnv).not.toContain(SECRET)
-    expect(withEnv).toContain('the foo server')
+    expect(withEnv).toBeNull()
   })
 
   test('a user-settings hook and helper', () => {
@@ -109,15 +105,13 @@ describe('a refusal line never prints a command, an argument or a helper value',
 })
 
 describe('a kit server with its own env or cwd', () => {
-  test('is refused by its name, with no argument or env value', () => {
+  test('is no longer refused at the folder check (a locked session never loads .mcp.json); the line that would name it holds no argument or env value', () => {
     const line = start({
       'Kit/scripts/srv.sh': '#!/bin/sh',
       'Agent/.mcp.json': {
         mcpServers: { foo: { command: '{ROOT}/Kit/scripts/srv.sh', args: ['--key', SECRET], env: { TOKEN: SECRET } } },
       },
     })
-    expect(line).toContain('the foo server with its own env')
-    expect(line).not.toContain(SECRET)
-    expect(line).not.toContain('srv.sh')
+    expect(line).toBeNull()
   })
 })

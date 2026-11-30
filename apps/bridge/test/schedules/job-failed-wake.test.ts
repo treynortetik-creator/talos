@@ -353,3 +353,173 @@ describe('the rest of the review', () => {
     expect(wakes(h)[0]?.content).toMatch(/on hold|held/)
   })
 })
+
+describe('a rerun start that throws (audit #7)', () => {
+  test("a throw right after the rerun is recorded leaves Main's one rerun unused, and the next call runs it", async () => {
+    h = await startSched({ now: BEFORE_0730, jobs: [draft()] })
+    await firstFailure(h)
+    await waitFor(() => wakes(h).length === 1, 10_000, 'the wake')
+    const svc = svcOf(h) as unknown as { startRunNow: (...a: unknown[]) => Promise<unknown> }
+    const real = svc.startRunNow
+    let threw = 0
+    svc.startRunNow = async () => {
+      threw++
+      throw new Error('scheduler went away')
+    }
+    const first = await rerun(h)
+    svc.startRunNow = real
+    expect(threw).toBe(1)
+    expect(first.isError).toBe(true)
+    expect(first.text).toMatch(/still unused/)
+    const side = readSidecar(h) as { repairs?: Record<string, { state?: string; rerun_at?: number }> }
+    const entry = Object.values(side?.repairs ?? {})[0]
+    expect(entry?.state).toBe('waiting')
+    expect(entry?.rerun_at).toBeUndefined()
+    await settle(h)
+    expect(h.notesOf('schedule_run')).toHaveLength(1) // nothing was offered by the call that threw
+    const second = await rerun(h)
+    expect(second.isError).toBe(false)
+    await secondRun(h)
+  })
+
+  test('a throw AFTER the offer was recorded (the job may have started) keeps the rerun used, and Main sees "tried, error"', async () => {
+    h = await startSched({ now: BEFORE_0730, jobs: [draft()] })
+    await firstFailure(h)
+    await waitFor(() => wakes(h).length === 1, 10_000, 'the wake')
+    const ctx = h.bridge.ctx as unknown as { emit: (n: unknown) => Promise<unknown> }
+    const real = ctx.emit
+    let threw = 0
+    ctx.emit = async (n: unknown) => {
+      if ((n as { meta?: { kind?: string } }).meta?.kind === 'schedule_run') {
+        threw++
+        throw new Error('relay went away mid-send')
+      }
+      return real.call(ctx, n)
+    }
+    const first = await rerun(h)
+    ctx.emit = real
+    expect(threw).toBe(1)
+    expect(first.isError).toBe(true)
+    expect(first.text).toContain('tried, error: relay went away mid-send')
+    expect(first.text).toMatch(/counts as used/)
+    const side = readSidecar(h) as {
+      repairs?: Record<string, { state?: string; rerun_at?: number; rerun_error?: string }>
+    }
+    const entry = Object.values(side?.repairs ?? {})[0]
+    expect(entry?.rerun_at).toBeDefined()
+    expect(entry?.rerun_error).toBe('relay went away mid-send')
+    const again = await rerun(h)
+    expect(again.isError).toBe(true)
+    expect(again.text).toContain('tried, error: relay went away mid-send')
+    await settle(h)
+    expect(h.notesOf('schedule_run')).toHaveLength(1) // never offered twice
+  })
+})
+
+// The two halves of audit #8, each on its own.
+describe('a good rerun closes the repair (audit #8, each half)', () => {
+  const goodRerunOnly = async (x: SchedHarness) => {
+    expect((await rerun(x)).isError).toBe(false)
+    const second = await secondRun(x)
+    expect(await x.agent.start(second)).toBe('GO')
+    await x.agent.done(second, true, 'Fixed.')
+    await x.bridge.ctx.schedules?.idle()
+  }
+  const repairStates = (x: SchedHarness) =>
+    Object.values((readSidecar(x) as { repairs?: Record<string, { state?: string }> })?.repairs ?? {}).map(
+      (r) => r.state,
+    )
+
+  test('the tick marks it repaired as soon as the good run is seen, well before the deadline, with no failure after', async () => {
+    h = await startSched({ now: BEFORE_0730, jobs: [draft()] })
+    await firstFailure(h)
+    await waitFor(() => wakes(h).length === 1, 10_000, 'the wake')
+    await goodRerunOnly(h)
+    expect(repairStates(h)).toEqual(['waiting']) // nothing has looked yet
+    await h.advance(5 * 60_000) // a few runner ticks; the deadline is two hours away
+    await settle(h)
+    expect(repairStates(h)).toEqual(['repaired'])
+  })
+
+  test('with no tick between the good rerun and the next failure, the failure still finds the repair done (next day: a new wake)', async () => {
+    h = await startSched({
+      now: '2026-10-05T23:45:00Z',
+      jobs: [draft({ when: { type: 'daily', time: '19:50' } })], // 23:50 UTC; Chronos runs in New York
+      config: ((c: Record<string, unknown>) => ({ ...c, timezone: 'UTC' })) as never,
+    })
+    await h.advance(4 * 60_000)
+    await firstFailure(h) // ~23:51 UTC, the 5th
+    await waitFor(() => wakes(h).length === 1, 10_000, 'the wake')
+    // from here no tick may look at repairs: only jobFailed can see the good run
+    const svc = svcOf(h) as unknown as { checkRepairs: () => Promise<number> }
+    const realCheck = svc.checkRepairs
+    svc.checkRepairs = async () => 0
+    try {
+      await goodRerunOnly(h)
+      await h.advance(25 * 60_000) // ~00:17 UTC, the 6th
+      expect(repairStates(h)).toEqual(['waiting']) // no tick closed it
+      const before = h.notesOf('schedule_run').length
+      await h.app.runScheduleNow('daily-digest', { again: true })
+      await waitFor(() => h.notesOf('schedule_run').length > before, 10_000, 'the Run now offer')
+      const id = h.notesOf('schedule_run').at(-1)?.meta.run_id as string
+      expect(await h.agent.start(id)).toBe('GO')
+      await h.agent.done(id, false, 'Broke again.', 'Traceback: no tick')
+      await settle(h)
+      await waitFor(() => wakes(h).length === 2, 10_000, "the next day's repair wake")
+      expect(alertCount(h)).toBe(0)
+    } finally {
+      svc.checkRepairs = realCheck
+    }
+  })
+})
+
+// audit #8: the two hours are Main's time to get a good run, not a quiet period after one. Once the rerun worked the repair is done;
+// a later failure is new. The same day it is the owner's (one repair a day, by design); the next day it wakes Main again.
+describe('a failure after the repair worked (audit #8)', () => {
+  const goodRerun = async (x: SchedHarness) => {
+    expect((await rerun(x)).isError).toBe(false)
+    const second = await secondRun(x)
+    expect(await x.agent.start(second)).toBe('GO')
+    await x.agent.done(second, true, 'Fixed.')
+    await settle(x)
+  }
+  const failRunNow = async (x: SchedHarness, report: string) => {
+    const before = x.notesOf('schedule_run').length
+    await x.app.runScheduleNow('daily-digest', { again: true })
+    await waitFor(() => x.notesOf('schedule_run').length > before, 10_000, 'the Run now offer')
+    const id = x.notesOf('schedule_run').at(-1)?.meta.run_id as string
+    expect(await x.agent.start(id)).toBe('GO')
+    await x.agent.done(id, false, 'Broke again.', report)
+    await settle(x)
+  }
+
+  test('the next day, inside the two hours, it still gets its repair wake', async () => {
+    h = await startSched({
+      now: '2026-10-05T23:45:00Z',
+      jobs: [draft({ when: { type: 'daily', time: '19:50' } })], // 23:50 UTC; Chronos runs in New York
+      config: ((c: Record<string, unknown>) => ({ ...c, timezone: 'UTC' })) as never,
+    })
+    await h.advance(4 * 60_000)
+    await firstFailure(h) // ~23:51 UTC, the 5th
+    await waitFor(() => wakes(h).length === 1, 10_000, 'the wake')
+    await goodRerun(h)
+    await h.advance(25 * 60_000) // ~00:17 UTC, the 6th: well inside the first repair's two hours
+    await failRunNow(h, 'Traceback: the next day')
+    await waitFor(() => wakes(h).length === 2, 10_000, "the next day's repair wake")
+    expect(wakes(h)[1]?.content).toContain('the next day')
+    expect(alertCount(h)).toBe(0)
+  })
+
+  test('the same day it is the owner alert, by design: one repair a day', async () => {
+    h = await startSched({ now: BEFORE_0730, jobs: [draft()] })
+    await firstFailure(h)
+    await waitFor(() => wakes(h).length === 1, 10_000, 'the wake')
+    await goodRerun(h)
+    await h.advance(30 * 60_000)
+    await failRunNow(h, 'Traceback: later that day')
+    await waitFor(() => alertCount(h) === 1, 10_000, 'the owner alert')
+    expect(wakes(h)).toHaveLength(1)
+    const side = readSidecar(h) as { repairs?: Record<string, { state?: string }> }
+    expect(Object.values(side?.repairs ?? {}).map((r) => r.state)).toEqual(['repaired'])
+  })
+})

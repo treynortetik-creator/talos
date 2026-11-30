@@ -1,0 +1,17 @@
+{
+  "note": "Signed by packages/protocol/src/owner-sig.ts signOwnerFrame with a throwaway key (generated once, 2026-11-28). open and input are the frames as the bridge sends them in `signed_b64url` (parsed by the strict schema and written again in its key order, relay field in, not the phone bytes); the Mac verifies the canonical text (JCS without osig, relay, stepup_token), never the bytes.",
+  "now_ms": 1795867201000,
+  "term_id": "tm_01KB00000000000000000000T3",
+  "device": {
+    "id": "d_vwtgh2wvq3k5lzisugez",
+    "name": "Test phone",
+    "pubkey_jwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "d5d_ZBMJPPehKbVft7Dgs9u39cMyGfPnvnZmRrFpocc",
+      "y": "VRtLdGgg5VXIeuD801IiP2KlmpRCb2pDrmY1xe_QbxM"
+    }
+  },
+  "open": "{\"v\":1,\"id\":\"01KB00000000000000000000F1\",\"ts\":\"2026-11-28T12:00:00.000Z\",\"relay\":{\"seq\":7,\"received_at\":\"2026-11-28T12:00:00.000Z\"},\"type\":\"term.open\",\"term_id\":\"tm_01KB00000000000000000000T3\",\"tier\":\"shell\",\"cols\":80,\"rows\":24,\"device_id\":\"d_vwtgh2wvq3k5lzisugez\",\"osig\":\"IsSe1aKpztocxro9Ty9qN2PFqizhcW5hi499_xRRMbxDGqi8JXHF3SEZZEXUujhj_e5FKXSMeRskjLQBu5__Gw\"}",
+  "input": "{\"v\":1,\"id\":\"01KB00000000000000000000F2\",\"ts\":\"2026-11-28T12:00:00.000Z\",\"relay\":{\"seq\":7,\"received_at\":\"2026-11-28T12:00:00.000Z\"},\"type\":\"term.input\",\"term_id\":\"tm_01KB00000000000000000000T3\",\"n\":1,\"bytes_b64\":\"ZWNobyDDqSDigJxx4oCdDQ\",\"device_id\":\"d_vwtgh2wvq3k5lzisugez\",\"osig\":\"zJqTfRa7zCOAi-eflD3rUSBo6hWv88MEfkb07PrcUH1qHRN5Kn0NxZG7YfwtvbWhftnK7xsU2M5EZh79t5RUAw\"}"
+}

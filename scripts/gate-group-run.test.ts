@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it, vi } from 'vitest'
+import { killPid } from '../packages/testkit/src/pid-guard.ts'
 import { timeFactor } from '../packages/testkit/src/time-factor.ts'
 import { waitForever } from './wait-loop.ts'
 
@@ -67,7 +68,7 @@ describe('gate/group-run.pl', () => {
     const c = spawn('perl', [PL, '600', 'sh', '-c', script(d, [])], { env: env(), stdio: 'ignore' })
     const done = new Promise<number | null>((r) => c.on('exit', (code) => r(code)))
     await vi.waitUntil(() => existsSync(join(d, 'up')), { timeout: 20_000 * F, interval: 25 })
-    process.kill(c.pid as number, 'SIGTERM')
+    killPid(c.pid, 'SIGTERM')
     expect(await done).toBe(143)
     expect(signals(d)).toEqual(['INT'])
   })
@@ -79,10 +80,10 @@ describe('gate/group-run.pl', () => {
     const c = spawn('perl', [PL, '600', 'sh', '-c', body], { env: env({ GATE_STOP_WAIT: '2' }), stdio: 'ignore' })
     const done = new Promise<number | null>((r) => c.on('exit', (code) => r(code)))
     await vi.waitUntil(() => existsSync(join(d, 'up')), { timeout: 20_000 * F, interval: 25 })
-    process.kill(c.pid as number, 'SIGTERM')
+    killPid(c.pid, 'SIGTERM')
     await vi.waitUntil(() => signals(d).length > 0, { timeout: 20_000 * F, interval: 25 })
-    process.kill(c.pid as number, 'SIGTERM')
-    process.kill(c.pid as number, 'SIGINT')
+    killPid(c.pid, 'SIGTERM')
+    killPid(c.pid, 'SIGINT')
     expect(await done).toBe(143)
     expect(signals(d)).toEqual(['INT', 'TERM']) // once each, in that order: no second INT
   })

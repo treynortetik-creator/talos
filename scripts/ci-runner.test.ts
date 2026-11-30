@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it, vi } from 'vitest'
+import { killPid } from '../packages/testkit/src/pid-guard.ts'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 import { cleanEnv, RUNNER_VARS } from './ci-test-env'
 import { gateOwned } from './gate-test-env'
@@ -345,6 +346,22 @@ describe('ci-runner.sh tools: use what the runner has where the version matches 
     expect(tools(fakeBun(pins.bun)).need_bun).toBe('false')
     expect(pinned(cache, fakeBun(pins.bun)).code).toBe(0)
     expect(tools(fakeBun('9.9.9')).need_bun).toBe('false')
+  })
+
+  it('tools --path-only (a workflow job that runs bun from PATH): only the PATH bun counts, never the cache’s copy', () => {
+    const cache = scratch()
+    const tools = (b: string, arg: string) =>
+      Object.fromEntries(
+        sh(`ci_tools "${root}" ${arg}`, { TALOS_CI_CACHE: cache, HOME: cache }, b)
+          .out.trim()
+          .split('\n')
+          .map((l) => l.split('=')),
+      )
+    expect(pinned(cache, fakeBun(pins.bun)).code).toBe(0) // the cache has the pin's copy
+    expect(tools(fakeBun('9.9.9'), '--path-only').need_bun).toBe('true') // PATH's is another: setup-bun puts the pin on PATH
+    expect(tools(fakeBun(pins.bun), '--path-only').need_bun).toBe('false')
+    expect(tools(fakeBun('9.9.9'), '').need_bun).toBe('false') // ci-runner.yml's jobs run the cache's copy, as before
+    expect(readFileSync(join(root, 'scripts/ci-runner.sh'), 'utf8')).toContain('tools) ci_tools "$ROOT" "${2:-}" ;;')
   })
 })
 
@@ -3082,12 +3099,11 @@ jq -r "$q" "$f"`,
   })
 
   itRunnerYml('tools are pinned as ci.yml pins them', () => {
-    // ci.yml names a major version (a tag); here each is the full commit sha of a release, with that major version as a comment.
+    // both pin each by the full commit sha of a release, with its major version as a comment: the same sha in both files
     for (const action of ['actions/checkout', 'pnpm/action-setup', 'actions/setup-node', 'oven-sh/setup-bun']) {
-      const major = (yml: string) => new RegExp(`${action}@(v\\d+)`).exec(yml)?.[1]
-      const sha = new RegExp(`${action}@([0-9a-f]{40}) # (v\\d+)`).exec(runnerYml)
-      expect(sha, action).not.toBeNull()
-      expect(sha?.[2], action).toBe(major(ciYml))
+      const pin = (yml: string) => new RegExp(`${action}@([0-9a-f]{40}) # (v\\d+)`).exec(yml)?.slice(1)
+      expect(pin(runnerYml), action).toBeDefined()
+      expect(pin(ciYml), action).toEqual(pin(runnerYml))
     }
     expect(runnerYml).toMatch(/node-version-file: \.nvmrc/)
   })
@@ -3169,7 +3185,7 @@ jq -r "$q" "$f"`,
       const child = spawn('/bin/bash', ['-e', '-c', cmd], { cwd: d })
       try {
         await vi.waitUntil(() => existsSync(up), { timeout: 10_000, interval: 20 })
-        process.kill(child.pid as number, 'SIGINT')
+        killPid(child.pid, 'SIGINT')
         await vi.waitUntil(() => existsSync(got), { timeout: 10_000, interval: 20 })
       } finally {
         child.kill('SIGKILL')

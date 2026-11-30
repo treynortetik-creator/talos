@@ -22,6 +22,7 @@ import { useSessionController } from '../session/store.ts'
 import { ThreadEditor } from '../threads/manage/ThreadEditor.tsx'
 import { useVisibleThreads } from '../threads/useThreads.ts'
 import { type ActionCtx, runAction } from './actions.ts'
+import { paletteAllowed } from './allowed.ts'
 import { buildItems, type PaletteItem } from './items.ts'
 import { usePalette } from './store.ts'
 import { swallowEnterUntilKeyUp } from './swallow.ts'
@@ -131,7 +132,10 @@ export function Palette({
       threads,
       currentThreadId: onThread,
       topCardId: cards[0]?.id ?? null,
-      togglePalette: (m) => usePalette.getState().open(m),
+      togglePalette: (m) => {
+        usePalette.getState().open(m)
+        return true
+      },
       toggleSession: ctx.toggleSession ?? (() => false),
       toggleSidebar: ctx.toggleSidebar ?? (() => {}),
       closeDetail: close,
@@ -155,6 +159,8 @@ export function Palette({
     }
   }
 
+  // a direct usePalette.open() cannot bypass the pointer rule
+  if (!paletteAllowed()) return null
   if (mode === 'new')
     return (
       <ThreadEditor
@@ -186,16 +192,15 @@ export function Palette({
         )}
       >
         <DialogTitle className="sr-only">{PALETTE_TEXT.title}</DialogTitle>
-        {phone && (
-          // a phone has no Esc key
-          <button
-            type="button"
-            onClick={close}
-            className="min-h-11 self-end px-3 text-sm font-medium text-text-2 underline focus-visible:outline-2 focus-visible:outline-focus"
-          >
-            {PALETTE_TEXT.close}
-          </button>
-        )}
+        {/* always there: Esc, a click outside and this button all close it */}
+        <button
+          type="button"
+          aria-label={PALETTE_TEXT.close}
+          onClick={close}
+          className="min-h-11 self-end px-3 text-sm font-medium text-text-2 underline focus-visible:outline-2 focus-visible:outline-focus"
+        >
+          {PALETTE_TEXT.close}
+        </button>
         <input
           autoFocus
           role="combobox"

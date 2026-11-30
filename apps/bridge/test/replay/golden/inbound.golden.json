@@ -184,8 +184,11 @@
               "plugin-add/1",
               "themes/2",
               "always-allow/2",
+              "problems-own/1",
               "attest/1",
-              "term-view/1"
+              "term-view/1",
+              "term-type/1",
+              "term-shell/1"
             ]
           },
           "agent_config_rev": 0
@@ -239,8 +242,11 @@
               "plugin-add/1",
               "themes/2",
               "always-allow/2",
+              "problems-own/1",
               "attest/1",
-              "term-view/1"
+              "term-view/1",
+              "term-type/1",
+              "term-shell/1"
             ]
           },
           "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
@@ -287,8 +293,11 @@
             "plugin-add/1",
             "themes/2",
             "always-allow/2",
+            "problems-own/1",
             "attest/1",
-            "term-view/1"
+            "term-view/1",
+            "term-type/1",
+            "term-shell/1"
           ]
         }
       },
@@ -759,8 +768,11 @@
               "plugin-add/1",
               "themes/2",
               "always-allow/2",
+              "problems-own/1",
               "attest/1",
-              "term-view/1"
+              "term-view/1",
+              "term-type/1",
+              "term-shell/1"
             ]
           },
           "agent_config_rev": 0
@@ -814,8 +826,11 @@
               "plugin-add/1",
               "themes/2",
               "always-allow/2",
+              "problems-own/1",
               "attest/1",
-              "term-view/1"
+              "term-view/1",
+              "term-type/1",
+              "term-shell/1"
             ]
           },
           "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
@@ -862,8 +877,11 @@
             "plugin-add/1",
             "themes/2",
             "always-allow/2",
+            "problems-own/1",
             "attest/1",
-            "term-view/1"
+            "term-view/1",
+            "term-type/1",
+            "term-shell/1"
           ]
         }
       },
@@ -1616,8 +1634,11 @@
               "plugin-add/1",
               "themes/2",
               "always-allow/2",
+              "problems-own/1",
               "attest/1",
-              "term-view/1"
+              "term-view/1",
+              "term-type/1",
+              "term-shell/1"
             ]
           },
           "agent_config_rev": 0
@@ -1671,8 +1692,11 @@
               "plugin-add/1",
               "themes/2",
               "always-allow/2",
+              "problems-own/1",
               "attest/1",
-              "term-view/1"
+              "term-view/1",
+              "term-type/1",
+              "term-shell/1"
             ]
           },
           "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
@@ -1719,8 +1743,11 @@
             "plugin-add/1",
             "themes/2",
             "always-allow/2",
+            "problems-own/1",
             "attest/1",
-            "term-view/1"
+            "term-view/1",
+            "term-type/1",
+            "term-shell/1"
           ]
         }
       },
@@ -2484,8 +2511,11 @@
               "plugin-add/1",
               "themes/2",
               "always-allow/2",
+              "problems-own/1",
               "attest/1",
-              "term-view/1"
+              "term-view/1",
+              "term-type/1",
+              "term-shell/1"
             ]
           },
           "agent_config_rev": 0
@@ -2539,8 +2569,11 @@
               "plugin-add/1",
               "themes/2",
               "always-allow/2",
+              "problems-own/1",
               "attest/1",
-              "term-view/1"
+              "term-view/1",
+              "term-type/1",
+              "term-shell/1"
             ]
           },
           "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
@@ -2587,8 +2620,11 @@
             "plugin-add/1",
             "themes/2",
             "always-allow/2",
+            "problems-own/1",
             "attest/1",
-            "term-view/1"
+            "term-view/1",
+            "term-type/1",
+            "term-shell/1"
           ]
         }
       },
@@ -3188,8 +3224,11 @@
               "plugin-add/1",
               "themes/2",
               "always-allow/2",
+              "problems-own/1",
               "attest/1",
-              "term-view/1"
+              "term-view/1",
+              "term-type/1",
+              "term-shell/1"
             ]
           },
           "agent_config_rev": 0
@@ -3243,8 +3282,11 @@
               "plugin-add/1",
               "themes/2",
               "always-allow/2",
+              "problems-own/1",
               "attest/1",
-              "term-view/1"
+              "term-view/1",
+              "term-type/1",
+              "term-shell/1"
             ]
           },
           "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
@@ -3291,8 +3333,11 @@
             "plugin-add/1",
             "themes/2",
             "always-allow/2",
+            "problems-own/1",
             "attest/1",
-            "term-view/1"
+            "term-view/1",
+            "term-type/1",
+            "term-shell/1"
           ]
         }
       },
@@ -3835,8 +3880,11 @@
               "plugin-add/1",
               "themes/2",
               "always-allow/2",
+              "problems-own/1",
               "attest/1",
-              "term-view/1"
+              "term-view/1",
+              "term-type/1",
+              "term-shell/1"
             ]
           },
           "agent_config_rev": 0
@@ -3890,8 +3938,11 @@
               "plugin-add/1",
               "themes/2",
               "always-allow/2",
+              "problems-own/1",
               "attest/1",
-              "term-view/1"
+              "term-view/1",
+              "term-type/1",
+              "term-shell/1"
             ]
           },
           "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
@@ -3938,8 +3989,11 @@
             "plugin-add/1",
             "themes/2",
             "always-allow/2",
+            "problems-own/1",
             "attest/1",
-            "term-view/1"
+            "term-view/1",
+            "term-type/1",
+            "term-shell/1"
           ]
         }
       },
@@ -4443,8 +4497,11 @@
               "plugin-add/1",
               "themes/2",
               "always-allow/2",
+              "problems-own/1",
               "attest/1",
-              "term-view/1"
+              "term-view/1",
+              "term-type/1",
+              "term-shell/1"
             ]
           },
           "agent_config_rev": 0
@@ -4498,8 +4555,11 @@
               "plugin-add/1",
               "themes/2",
               "always-allow/2",
+              "problems-own/1",
               "attest/1",
-              "term-view/1"
+              "term-view/1",
+              "term-type/1",
+              "term-shell/1"
             ]
           },
           "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
@@ -4546,8 +4606,11 @@
             "plugin-add/1",
             "themes/2",
             "always-allow/2",
+            "problems-own/1",
             "attest/1",
-            "term-view/1"
+            "term-view/1",
+            "term-type/1",
+            "term-shell/1"
           ]
         }
       },
@@ -5038,8 +5101,11 @@
               "plugin-add/1",
               "themes/2",
               "always-allow/2",
+              "problems-own/1",
               "attest/1",
-              "term-view/1"
+              "term-view/1",
+              "term-type/1",
+              "term-shell/1"
             ]
           },
           "agent_config_rev": 0
@@ -5093,8 +5159,11 @@
               "plugin-add/1",
               "themes/2",
               "always-allow/2",
+              "problems-own/1",
               "attest/1",
-              "term-view/1"
+              "term-view/1",
+              "term-type/1",
+              "term-shell/1"
             ]
           },
           "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
@@ -5141,8 +5210,11 @@
             "plugin-add/1",
             "themes/2",
             "always-allow/2",
+            "problems-own/1",
             "attest/1",
-            "term-view/1"
+            "term-view/1",
+            "term-type/1",
+            "term-shell/1"
           ]
         }
       },
@@ -5883,8 +5955,11 @@
               "plugin-add/1",
               "themes/2",
               "always-allow/2",
+              "problems-own/1",
               "attest/1",
-              "term-view/1"
+              "term-view/1",
+              "term-type/1",
+              "term-shell/1"
             ]
           },
           "agent_config_rev": 0
@@ -5938,8 +6013,11 @@
               "plugin-add/1",
               "themes/2",
               "always-allow/2",
+              "problems-own/1",
               "attest/1",
-              "term-view/1"
+              "term-view/1",
+              "term-type/1",
+              "term-shell/1"
             ]
           },
           "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
@@ -5986,8 +6064,11 @@
             "plugin-add/1",
             "themes/2",
             "always-allow/2",
+            "problems-own/1",
             "attest/1",
-            "term-view/1"
+            "term-view/1",
+            "term-type/1",
+            "term-shell/1"
           ]
         }
       },
@@ -6503,8 +6584,11 @@
               "plugin-add/1",
               "themes/2",
               "always-allow/2",
+              "problems-own/1",
               "attest/1",
-              "term-view/1"
+              "term-view/1",
+              "term-type/1",
+              "term-shell/1"
             ]
           },
           "agent_config_rev": 0
@@ -6558,8 +6642,11 @@
               "plugin-add/1",
               "themes/2",
               "always-allow/2",
+              "problems-own/1",
               "attest/1",
-              "term-view/1"
+              "term-view/1",
+              "term-type/1",
+              "term-shell/1"
             ]
           },
           "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
@@ -6606,8 +6693,11 @@
             "plugin-add/1",
             "themes/2",
             "always-allow/2",
+            "problems-own/1",
             "attest/1",
-            "term-view/1"
+            "term-view/1",
+            "term-type/1",
+            "term-shell/1"
           ]
         }
       },
@@ -7195,8 +7285,11 @@
               "plugin-add/1",
               "themes/2",
               "always-allow/2",
+              "problems-own/1",
               "attest/1",
-              "term-view/1"
+              "term-view/1",
+              "term-type/1",
+              "term-shell/1"
             ]
           },
           "agent_config_rev": 0
@@ -7250,8 +7343,11 @@
               "plugin-add/1",
               "themes/2",
               "always-allow/2",
+              "problems-own/1",
               "attest/1",
-              "term-view/1"
+              "term-view/1",
+              "term-type/1",
+              "term-shell/1"
             ]
           },
           "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
@@ -7298,8 +7394,11 @@
             "plugin-add/1",
             "themes/2",
             "always-allow/2",
+            "problems-own/1",
             "attest/1",
-            "term-view/1"
+            "term-view/1",
+            "term-type/1",
+            "term-shell/1"
           ]
         }
       },

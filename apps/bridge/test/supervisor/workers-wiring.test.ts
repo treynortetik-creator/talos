@@ -1,5 +1,6 @@
 // What the supervisor hands the thread-session manager (P3d2, part 4): the dedicated threads from config.json, and each start's
 // plan from worker-spec.ts. Temp folders; nothing is launched.
+
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import {
@@ -20,7 +21,9 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AUTO_CONTINUE_AT_LIMIT_DEFAULT, SPEC_HASH_PATTERN } from '@talos-app/protocol'
+import { trustedBridge } from '../../src/guards/os-sandbox-folder.ts'
 import { leadSettings } from '../../src/lead/settings.ts'
+import { mcpEntry } from '../../src/mcp-config.ts'
 import { osSandboxForStart } from '../../src/supervisor/plan-wiring.ts'
 import { KIT_MARKETPLACE, MANAGED_SETTINGS, ROOTED_KIT } from '../../src/supervisor/rooted-kit.ts'
 import { classifyUpdate } from '../../src/supervisor/update-check.ts'
@@ -2014,7 +2017,12 @@ describe('the extra lock’s check runs again right before the session starts', 
     const talosHome = join(userHome, '.talos')
     const trip = join(userHome, 'trip')
     for (const d of [agentDir, talosHome, trip, join(userHome, '.claude')]) mkdirSync(d, { recursive: true })
-    writeFileSync(join(agentDir, '.mcp.json'), JSON.stringify({ mcpServers: { 'talos-app': {} } }))
+    // the entry Talos writes (a locked start checks it, as the sandbox's folder check always has)
+    const trusted = trustedBridge() as { bun: string; bridgeDir: string }
+    writeFileSync(
+      join(agentDir, '.mcp.json'),
+      JSON.stringify({ mcpServers: { 'talos-app': mcpEntry(trusted.bridgeDir, talosHome, agentDir, trusted.bun) } }),
+    )
     writeFileSync(join(talosHome, 'devices.json'), '{}', { mode: 0o600 })
     const p = workerPlanner({
       threadFolders: () => [],
@@ -2027,6 +2035,7 @@ describe('the extra lock’s check runs again right before the session starts', 
       mainArgs: () => ['--permission-mode=default'],
       managedDir: NO_MANAGED,
       osSandbox: () => osSandbox,
+      writableRoots: [],
     })({
       thread: { id: 'trip', cwd: trip, model: 'inherit', effort: null, parentCwd: null },
       sessionId: '11111111-2222-3333-4444-555555555555',

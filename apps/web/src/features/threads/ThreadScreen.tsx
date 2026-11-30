@@ -131,7 +131,9 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
               </button>
               <div className="flex min-w-0 flex-1 items-center gap-3 py-2.5 md:pl-2">
                 <ThreadIcon id={thread.id} icon={thread.icon} color={thread.color} size={40} />
-                <h1 className="m-0 min-w-0 truncate font-display text-xl font-semibold leading-tight">{thread.name}</h1>
+                <h1 data-look-title className="m-0 min-w-0 truncate font-display text-xl font-semibold leading-tight">
+                  {thread.name}
+                </h1>
                 <div aria-live="polite" className="flex min-w-0 items-center gap-2">
                   {session ? (
                     // the thread's own session says what it is doing; it wins over the agent's own status line

@@ -27,6 +27,7 @@ afterEach(() => {
   sessionStorage.clear()
   vi.useRealTimers()
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
   usePhonePanel.setState({ open: null, path: '', thread: null })
   usePushState.setState({ permission: 'default', busy: false, message: null })
   useNativePush.setState({ view: { kind: 'hidden' }, busy: false, note: null })

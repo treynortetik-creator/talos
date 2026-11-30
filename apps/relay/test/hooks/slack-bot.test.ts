@@ -199,4 +199,108 @@ describe('Slack bot connection (relay)', () => {
     expect(list.map((c) => c.identity).sort()).toEqual(['bot', 'owner'])
     expect(JSON.stringify(list)).not.toMatch(/bot_user_id|bot_app_id|U0BOT00001|A0EXAMPLE|extra/)
   })
+  // P5-B3: bots' messages to the owner used to be refused (lost) for up to a day while a bot connection had not learned its
+  // bot. They are now held and replayed once the bot is known.
+  describe('held bot messages', () => {
+    const asOwner = { user_id: 'U0OWNER', is_bot: false }
+    const ELSE = { user: 'U0ELSEBOT1', bot_id: 'B0ELSE0001', app_id: 'A0ELSEAPP1' }
+    const own = { user: BOT, bot_id: 'B0BOT00001' }
+
+    it("holds a bot message until the bot is known, then replays it (the bot's own is dropped, another bot's comes through)", async () => {
+      const { s, deliver, kinds, reasons } = slackRelay()
+      const owner = await s.create('slack', { fields: { signing_secret: SIGNING } })
+      const bot = await s.create('slack', { fields: { signing_secret: SIGNING, identity: 'bot' } })
+      await deliver(owner.id, asOwner, { ...ELSE, text: 'build passed' })
+      await deliver(owner.id, asOwner, { ...own, text: 'agent echo' })
+      await deliver(owner.id, asOwner, { user: 'U0PERSON1', text: 'a person' })
+      expect(await kinds()).toEqual(['slack.dm']) // only the person's, so far
+      expect(reasons(owner.id).slice(0, 2)).toEqual(['held_bot_unknown', 'held_bot_unknown'])
+      await deliver(bot.id, { user_id: BOT, is_bot: true }, { user: 'U0PERSON1' }) // the bot learns its ids
+      await s.tick()
+      expect(await kinds()).toEqual(['slack.dm', 'slack.dm', 'slack.bot_dm']) // the person, the replayed CI message, the bot's DM
+    })
+
+    it('a learning window that closes with the bot still unknown wipes what was held; nothing replays', async () => {
+      const { s, deliver, kinds, reasons } = slackRelay()
+      const owner = await s.create('slack', { fields: { signing_secret: SIGNING } })
+      await s.create('slack', { fields: { signing_secret: SIGNING, identity: 'bot' } }) // never hears from Slack
+      s.f.clock.jump(2 * 3_600_000)
+      await deliver(owner.id, asOwner, { ...own, text: 'agent echo' })
+      await deliver(owner.id, asOwner, { ...ELSE, text: 'build passed' })
+      s.f.clock.jump(22 * 3_600_000) // the bot connection is now a day old: its window is over, held rows are 22 h old
+      await s.tick()
+      expect(await kinds()).toEqual([])
+      const states = s.f.db.prepare('select state from hooks_inbound where conn_id = ?').all(owner.id) as Array<{
+        state: string
+      }>
+      expect(states.map((r) => r.state)).toEqual(['wiped', 'wiped'])
+      expect(reasons(owner.id).slice(0, 2)).toEqual(['held_bot_unknown', 'held_bot_unknown'])
+      // the owner is told, once, in Recent deliveries, in plain words
+      expect(reasons(owner.id).slice(2)).toEqual([
+        expect.stringMatching(/^2 Slack messages from a bot were dropped: .*never connected/),
+      ])
+    })
+
+    it('a bot added long ago and never installed does not stop the replay for a newer bot that learns', async () => {
+      const { s, deliver, kinds } = slackRelay()
+      const owner = await s.create('slack', { fields: { signing_secret: SIGNING } })
+      await s.create('slack', { fields: { signing_secret: SIGNING, identity: 'bot' } }) // A: never installed
+      s.f.clock.jump(3 * 24 * 3_600_000)
+      const b = await s.create('slack', { fields: { signing_secret: SIGNING, identity: 'bot' } })
+      await deliver(owner.id, asOwner, { ...ELSE, text: 'build passed' })
+      await deliver(owner.id, asOwner, { ...own, text: 'agent echo' })
+      s.f.clock.jump(3_600_000)
+      await deliver(b.id, { user_id: BOT, is_bot: true }, { user: 'U0PERSON1' })
+      await s.tick()
+      expect(await kinds()).toEqual(['slack.dm', 'slack.bot_dm']) // the CI message replays, the echo is dropped
+    })
+
+    it('rows are judged by the window they arrived in: an old closed unlearned bot wipes only its own era', async () => {
+      const { s, deliver, kinds, reasons } = slackRelay()
+      const owner = await s.create('slack', { fields: { signing_secret: SIGNING } })
+      await s.create('slack', { fields: { signing_secret: SIGNING, identity: 'bot' } }) // X: never installed
+      s.f.clock.jump(2 * 3_600_000)
+      await deliver(owner.id, asOwner, { ...ELSE, text: 'in the X era' })
+      s.f.clock.jump(22 * 3_600_000) // X's window has just closed, unlearned
+      await s.tick()
+      expect(reasons(owner.id).at(-1)).toMatch(/^1 Slack message from a bot was dropped: .*never connected/)
+      s.f.clock.jump(22 * 3_600_000) // X's window closed 23 h before Y learns
+      const y = await s.create('slack', { fields: { signing_secret: SIGNING, identity: 'bot' } })
+      await deliver(owner.id, asOwner, { ...ELSE, text: 'in the Y era' })
+      await deliver(owner.id, asOwner, { ...own, text: 'agent echo' })
+      s.f.clock.jump(3_600_000)
+      await deliver(y.id, { user_id: BOT, is_bot: true }, { user: 'U0PERSON1' }) // Y learns
+      await s.tick()
+      expect(await kinds()).toEqual(['slack.dm', 'slack.bot_dm']) // the Y-era CI message replays, the echo is dropped
+      expect(reasons(owner.id).filter((r) => r.includes('dropped'))).toHaveLength(1) // only the X-era row was dropped
+    })
+
+    it('holds at most 50 per connection; the 51st is refused as before', async () => {
+      const { s, deliver, reasons } = slackRelay()
+      const owner = await s.create('slack', { fields: { signing_secret: SIGNING } })
+      await s.create('slack', { fields: { signing_secret: SIGNING, identity: 'bot' } })
+      for (let i = 0; i < 51; i++) await deliver(owner.id, asOwner, { ...ELSE, text: `m${i}` })
+      const held = s.f.db.prepare("select count(*) as n from hooks_inbound where state = 'held'").get() as { n: number }
+      expect(held.n).toBe(50)
+      expect(reasons(owner.id).filter((r) => r === 'held_bot_unknown')).toHaveLength(50)
+      expect(reasons(owner.id).at(-1)).toBe('held_bot_unknown_full')
+    })
+
+    it('a message held more than a day is dropped, not replayed', async () => {
+      const { s, deliver, kinds } = slackRelay()
+      const owner = await s.create('slack', { fields: { signing_secret: SIGNING } })
+      const bot = await s.create('slack', { fields: { signing_secret: SIGNING, identity: 'bot' } })
+      await deliver(owner.id, asOwner, { ...ELSE, text: 'old' })
+      s.f.clock.jump(23 * 3_600_000)
+      // a new Signing Secret restarts the bot's learning, so the hold goes on past the first day
+      await s.api('POST', `/api/connections/${bot.id}/credentials`, {
+        fields: { signing_secret: 'fedcba9876543210fedcba9876543210' },
+      })
+      s.f.clock.jump(2 * 3_600_000)
+      await s.tick()
+      expect(await kinds()).toEqual([])
+      const row = s.f.db.prepare('select state from hooks_inbound where conn_id = ?').get(owner.id) as { state: string }
+      expect(row.state).toBe('wiped')
+    })
+  })
 })

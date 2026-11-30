@@ -28,7 +28,7 @@ function service(ctx: Ctx) {
 }
 
 const WHEN_HELP =
-  '{"type":"daily","time":"07:30"} | {"type":"weekdays","time":"07:30"} | {"type":"days","days":["mon","thu"],"time":"07:30"} | {"type":"monthdays","days":[1,15],"time":"07:30"} | {"type":"once","at":"2026-12-24T09:00"} | {"type":"times","days":"weekdays","times":["09:45","12:15","14:45","17:15"]} (several fire times a day: "days" is "daily", "weekdays" or day names like ["mon","wed"]; 1 to 12 times, in order, at least 60 minutes apart; needs a Chronos that supports it)'
+  '{"type":"daily","time":"07:30"} | {"type":"weekdays","time":"07:30"} | {"type":"days","days":["mon","thu"],"time":"07:30"} | {"type":"monthdays","days":[1,15],"time":"07:30"} | {"type":"once","at":"2026-12-24T09:00"} | {"type":"times","days":"weekdays","times":["09:45","12:15","14:45","17:15"]} (several fire times a day: "days" is "daily", "weekdays" or day names like ["mon","wed"]; 1 to 24 times, in order, at least 15 minutes apart; needs a Chronos that supports it)'
 
 export const schedulesList: ToolRecord = {
   name: 'schedules_list',

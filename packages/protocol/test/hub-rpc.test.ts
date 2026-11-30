@@ -29,3 +29,21 @@ describe('hub rpc lines', () => {
     expect(HUB_RPC_MAX_TEXT).toBeLessThan(HUB_MAX_LINE_BYTES)
   })
 })
+
+describe('the ops that send a thread session’s files and pages', () => {
+  it('are rpc tools, and one piece of a page fits the hub line', () => {
+    for (const tool of ['media_put', 'voice_put', 'page_begin', 'page_chunk', 'page_end']) {
+      expect(HUB_RPC_TOOLS as readonly string[]).toContain(tool)
+      expect(tool.length).toBeLessThanOrEqual(40)
+    }
+    // 160 KiB of bytes as base64, plus the line's own words
+    const line = JSON.stringify({
+      t: 'rpc',
+      id: `rpc_${'0'.repeat(26)}`,
+      tool: 'page_chunk',
+      args: { n: 63, b64: 'A'.repeat(Math.ceil((160 * 1024 * 4) / 3)) },
+    })
+    expect(line.length).toBeLessThan(HUB_MAX_LINE_BYTES)
+    expect(HubWorkerLine.safeParse(JSON.parse(line)).success).toBe(true)
+  })
+})

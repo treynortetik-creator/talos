@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import {
   cpSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -196,6 +197,16 @@ describe('recording a healthy start', () => {
   })
 })
 
+/** Puts a pnpm-style node_modules in `repo` with one file that also has a name in a store outside it (git ignores it). */
+function linkNodeModules(repo: string) {
+  const real = join(repo, 'node_modules', '.pnpm', 'zod@1.0.0', 'node_modules', 'zod')
+  mkdirSync(real, { recursive: true })
+  writeFileSync(join(real, 'index.cjs'), 'module.exports = 1\n')
+  const store = mkdtempSync(join(tmpdir(), 'talos-store-'))
+  linkSync(join(real, 'index.cjs'), join(store, 'index.cjs'))
+  writeFileSync(join(repo, '.git', 'info', 'exclude'), 'node_modules\n')
+}
+
 describe('talos-app rollback', () => {
   test('goes to the newest healthy version that is not the current one, installs, and leaves the branch where it was', async () => {
     const w = world()
@@ -209,7 +220,9 @@ describe('talos-app rollback', () => {
     expect(w.head()).toBe(good2)
     expect(sh(w.dir, 'rev-parse', 'main')).toBe(broken) // nothing was thrown away
     const checkout = h.calls.findIndex((c) => c[0] === 'git' && c.includes('checkout'))
-    const install = h.calls.findIndex((c) => c.join(' ') === 'pnpm install --frozen-lockfile')
+    const install = h.calls.findIndex(
+      (c) => c.join(' ') === 'pnpm install --frozen-lockfile --config.package-import-method=copy',
+    )
     expect(checkout).toBeGreaterThan(-1)
     expect(install).toBeGreaterThan(checkout)
     const text = h.text()
@@ -224,6 +237,20 @@ describe('talos-app rollback', () => {
     // git and pnpm only: no kill, no push, no reset
     expect(h.calls.every((c) => c[0] === 'git' || c[0] === 'pnpm')).toBe(true)
     expect(h.calls.some((c) => c.includes('reset') || c.includes('push') || c.includes('clean'))).toBe(false)
+  })
+
+  test('a clone whose node_modules still has linked files is reinstalled with --force, so the copy setting takes effect', async () => {
+    const w = world()
+    const good1 = w.head()
+    w.commit('two')
+    linkNodeModules(w.dir)
+    const home = tempHome()
+    writeRecord(home, [entry(w.dir, good1)])
+    const h = harness(w.dir, home)
+    expect(await h.run()).toBe(0)
+    expect(
+      h.calls.some((c) => c.join(' ') === 'pnpm install --force --frozen-lockfile --config.package-import-method=copy'),
+    ).toBe(true)
   })
 
   test('a version that started cleanly but misbehaves is skipped too: the newest record that differs from HEAD wins', async () => {
@@ -336,7 +363,7 @@ describe('talos-app rollback', () => {
     const h = harness(w.dir, home, 1)
     expect(await h.run()).toBe(1)
     expect(w.head()).toBe(good)
-    expect(h.err.join('\n')).toContain(`pnpm install --frozen-lockfile`)
+    expect(h.err.join('\n')).toContain('pnpm install --frozen-lockfile --config.package-import-method=copy')
     expect(h.err.join('\n')).toContain(w.short(good))
     expect(h.err.join('\n')).toContain('do not run rollback again')
   })

@@ -34,6 +34,7 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import { claudeConfigFile } from '../claude-dir.ts'
 
 export type FolderTrustResult = { ok: true; wrote: boolean } | { ok: false; why: string }
 
@@ -224,4 +225,4 @@ function writeTrust(i: FolderTrustInput, file: string, beforeRename?: () => void
 }
 
 /** Claude Code's global config file for a config home (CLAUDE_CONFIG_DIR when set, else the home folder): see worker-mcp.ts. */
-export const trustConfigFile = (configHome: string) => join(configHome.replace(/\/+$/, '') || '/', '.claude.json')
+export const trustConfigFile = (configHome: string, legacyDir?: string) => claudeConfigFile(configHome, legacyDir)

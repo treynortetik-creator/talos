@@ -63,7 +63,7 @@ struct GuardsSettingsTests {
     let scripts = WorkerFence.scripts(
       files: WorkerSpec.hookSettingsFiles(agentDir: "/home/alex/agent", home: home, env: ["PATH": "/usr/bin"]), projectDir: "/home/alex/agent", home: home)
     let settingsDeny = WorkerFence.settingsDeny(
-      projectFolders: ["/home/alex/agent"], configDirs: [home + "/.claude"], files: [home + "/.claude.json"] + scripts,
+      projectFolders: ["/home/alex/agent"], configDirs: [home + "/.claude"], files: [home + "/.claude.json", home + "/.claude/.config.json"] + scripts,  // the older config name is denied always
       trees: ["/home/alex/agent/hooks", "/home/alex/agent/kit/hooks"], nested: ["/home/alex/agent"])
     #expect(((plainObj["permissions"] as? [String: Any])?["deny"] as? [String]) == WorkerFence.denyRules(talosHome: plainHome) + WorkerFence.workerFilesDeny(talosHome: plainHome) + WorkerFence.extraDeny
       + settingsDeny + WorkerFence.deniedTools)

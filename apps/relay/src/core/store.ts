@@ -16,9 +16,10 @@ import {
   type UndoPointStateT,
 } from '@talos-app/protocol'
 import type Database from 'better-sqlite3'
-import type { Clock, CryptoService } from '../services.ts'
+import type { Clock, CryptoService, Logger } from '../services.ts'
 import { openJson, sealJson } from './crypto.ts'
 import { heldProblemsToKeep, outboxTtl, waitingProblems } from './held-problems.ts'
+import { type OpenedOutboxRow, outboxAllRows, outboxDepthOf, outboxDueRows } from './outbox-rows.ts'
 
 export type Audience = 'app' | 'bridge' | 'both'
 export type StoredFrame = Record<string, unknown> & {
@@ -36,6 +37,8 @@ export type OutboxRow = {
   next_try_at: number
   created_at: number
   expires_at: number
+  /** Set when the stored frame would not open: the resend queries skip the row (migration 0024). */
+  quarantined_at: number | null
 }
 export type MediaRow = {
   media_id: string
@@ -50,6 +53,7 @@ export type MediaRow = {
   created_at: number
   /** The approved CSP of an MCP app page (AP2); null for every other file, and for a stored value that no longer parses. */
   app_csp: AppCspT | null
+  app_csp_bad?: true // a policy is stored but will not open or parse: still an app page, never served under PAGE_CSP
 }
 export type PushDevice = { deviceId: string; token: string; env: ApnsEnvT }
 export type NativeGrantRow = { deviceId: string; encPub: string; actPub: string; grantJson: string; exp: number }
@@ -71,6 +75,7 @@ export class Store {
     readonly db: Database.Database,
     private crypto: CryptoService,
     private clock: Clock,
+    private log?: Pick<Logger, 'error'>,
   ) {}
 
   // ---- events (the replay buffer) ------------------------------------------------------------------------------
@@ -286,26 +291,13 @@ export class Store {
     return this.db.prepare('select * from core_outbox where frame_id = ?').get(frameId) as OutboxRow | undefined
   }
 
-  /** Frames to (re)send on a bridge hello: everything not consumed, in seq order. */
-  outboxAll(): Array<OutboxRow & { frame: StoredFrame }> {
-    const rows = this.db
-      .prepare(
-        `select o.*, e.body, e.frame_id fid from core_outbox o join core_events e on e.seq = o.seq
-         where o.expires_at > ? order by o.seq`,
-      )
-      .all(this.clock.now()) as Array<OutboxRow & { body: Buffer; fid: string }>
-    return rows.map((r) => ({ ...r, frame: this.openEvent({ frame_id: r.fid, body: r.body }) }))
+  /** Frames to (re)send on a bridge hello (outbox-rows.ts: an unreadable row is quarantined, not thrown). */
+  outboxAll(): OpenedOutboxRow[] {
+    return outboxAllRows(this.db, this.clock.now(), (r) => this.openEvent(r), this.log)
   }
-
-  /** Frames whose retry time has come: not yet delivered, or a bug report the Mac took but has not filed (held-problems.ts). */
-  outboxDue(now: number): Array<OutboxRow & { frame: StoredFrame }> {
-    const rows = this.db
-      .prepare(
-        `select o.*, e.body, e.frame_id fid from core_outbox o join core_events e on e.seq = o.seq
-         where (o.delivered = 0 or o.type = 'problem.item') and o.next_try_at <= ? and o.expires_at > ? order by o.seq`,
-      )
-      .all(now, now) as Array<OutboxRow & { body: Buffer; fid: string }>
-    return rows.map((r) => ({ ...r, frame: this.openEvent({ frame_id: r.fid, body: r.body }) }))
+  /** Frames whose retry time has come (outbox-rows.ts). */
+  outboxDue(now: number): OpenedOutboxRow[] {
+    return outboxDueRows(this.db, now, (r) => this.openEvent(r), this.log)
   }
 
   /**
@@ -406,11 +398,7 @@ export class Store {
     this.db.prepare(`delete from core_events where frame_id = ? and type in (${WORK_FRAME_SQL})`).run(frameId)
   }
   outboxDepth(): number {
-    return (
-      this.db
-        .prepare("select count(*) n from core_outbox where expires_at > ? and type != 'problem.item'")
-        .get(this.clock.now()) as { n: number }
-    ).n
+    return outboxDepthOf(this.db, this.clock.now())
   }
   /** Replaces a stored frame's body (used when a hook.event is re-marked `backlog`). */
   rewriteEvent(frame: StoredFrame): void {
@@ -690,18 +678,17 @@ export class Store {
     return {
       ...row,
       name: openJson<string>(this.crypto, row.name, `core_media:${id}`),
-      app_csp: this.openAppCsp(id, row.app_csp),
+      ...this.openAppCsp(id, row.app_csp),
     }
   }
-  /** Fails closed: a value that will not open or no longer passes the strict schema reads as "not an app page". */
-  private openAppCsp(id: string, blob: Buffer | null): AppCspT | null {
-    if (!blob) return null
+  /** Fails closed: a value that will not open or no longer passes the strict schema has no policy and is marked bad. */
+  private openAppCsp(id: string, blob: Buffer | null): Pick<MediaRow, 'app_csp' | 'app_csp_bad'> {
+    if (!blob) return { app_csp: null }
     try {
       const parsed = AppCsp.safeParse(openJson<unknown>(this.crypto, blob, `core_media_csp:${id}`))
-      return parsed.success ? parsed.data : null
-    } catch {
-      return null
-    }
+      if (parsed.success) return { app_csp: parsed.data }
+    } catch {}
+    return { app_csp: null, app_csp_bad: true }
   }
   uploadedBytesSince(since: number): number {
     return (
@@ -748,13 +735,14 @@ export class Store {
    * endpoint) so one bad row cannot stop the rest; without a callback it throws, as before. A row that belongs to a
    * device is listed only while that device is pinned and not revoked, so a declined browser gets no pushes.
    */
-  listSubs(onUnreadable?: (endpoint: string) => void): PushSub[] {
+  listSubs(onUnreadable?: (endpoint: string) => void, exceptDevice?: string): PushSub[] {
     const rows = this.db
       .prepare(
         `select s.endpoint, s.sub from core_push_subs s left join auth_devices d on d.id = s.device_id
-         where s.device_id is null or (d.pinned = 1 and d.revoked = 0) order by s.created_at`,
+         where (s.device_id is null or (d.pinned = 1 and d.revoked = 0)) and (? is null or s.device_id is null or s.device_id != ?)
+         order by s.created_at`,
       )
-      .all() as Array<{
+      .all(exceptDevice ?? null, exceptDevice ?? null) as Array<{
       endpoint: string
       sub: Buffer
     }>

@@ -120,7 +120,7 @@ export class UndoPoints {
         p.at,
         // kept only when every ignored path has its own stats: one without them would read as never ignored
         ready && s.kind === 'git' && s.ignored?.every((f) => s.ignoredStats && Object.hasOwn(s.ignoredStats, f))
-          ? ignoredJson(s.ignoredStats ?? {}, s.ignoredIncomplete === true) // the paths are its keys: each kept once
+          ? ignoredJson(s.ignoredStats ?? {}, s.ignoredIncomplete === true, s.ignoredSkipped ?? []) // the paths are its keys: each kept once
           : null,
         s.state === 'not_saved' && s.why === NAMES_DIFFER ? NAMES_DIFFER : null, // only a reason the card names
         opts.replace ? 1 : 0,
@@ -148,14 +148,23 @@ export class UndoPoints {
     if (later.some((r) => r.kind !== 'git' || r.state !== 'ready')) return { ...row, ignored_json: null }
     const stats: Record<string, [number, number]> = Object.create(null)
     let incomplete = false
+    const skipped = new Set<string>()
     for (const r of [{ ignored_json: row.ignored_json }, ...later]) {
       const rec = readIgnored(r.ignored_json)
       if (!rec) return { ...row, ignored_json: null }
       if (rec.incomplete) incomplete = true
+      for (const d of rec.skipped ?? []) skipped.add(d)
       // this point's own stats first: a file only a later point recorded keeps that point's stats
       for (const [p, st] of Object.entries(rec.stats)) if (!Object.hasOwn(stats, p)) stats[p] = st
     }
-    return { ...row, ignored_json: JSON.stringify({ stats, ...(incomplete ? { incomplete: true } : {}) }) }
+    return {
+      ...row,
+      ignored_json: JSON.stringify({
+        stats,
+        ...(incomplete ? { incomplete: true } : {}),
+        ...(skipped.size ? { skipped: [...skipped] } : {}),
+      }),
+    }
   }
 
   get(messageId: string): UndoPointRow | undefined {
@@ -224,11 +233,16 @@ export class UndoPoints {
  */
 export function readIgnored(
   json: string | null,
-): { paths: string[]; stats: Record<string, [number, number]>; incomplete?: true } | null {
+): { paths: string[]; stats: Record<string, [number, number]>; incomplete?: true; skipped?: string[] } | null {
   if (json === null) return null
   try {
     const v = JSON.parse(json) as unknown
-    const o = (Array.isArray(v) ? { paths: v } : v) as { paths?: unknown; stats?: unknown; incomplete?: unknown } | null
+    const o = (Array.isArray(v) ? { paths: v } : v) as {
+      paths?: unknown
+      stats?: unknown
+      incomplete?: unknown
+      skipped?: unknown
+    } | null
     if (!o || typeof o !== 'object') return null
     const stats: Record<string, [number, number]> = Object.create(null)
     if (o.stats && typeof o.stats === 'object')
@@ -241,9 +255,14 @@ export function readIgnored(
       ? o.paths.filter((p): p is string => typeof p === 'string')
       : Object.keys(stats)
     if (!Array.isArray(o.paths) && o.stats === undefined) return null
-    if (o.incomplete === true || paths.some((p) => p.endsWith('/'))) return { paths, stats, incomplete: true }
+    if (paths.some((p) => p.endsWith('/'))) return { paths, stats, incomplete: true }
+    if (o.incomplete === true) return { paths, stats, incomplete: true }
     if (paths.some((p) => !Object.hasOwn(stats, p))) return null
-    return { paths, stats }
+    // whole ignored folders the record left out to fit: a name ending in a slash, nothing else
+    const skipped = Array.isArray(o.skipped)
+      ? o.skipped.filter((d): d is string => typeof d === 'string' && d.endsWith('/'))
+      : []
+    return { paths, stats, ...(skipped.length ? { skipped } : {}) }
   } catch {
     return null
   }

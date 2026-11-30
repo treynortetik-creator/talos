@@ -13,7 +13,7 @@
 // Along the way it asserts, for every `card.create` the bridge sent, that it equals composeScheduleCard() of the same inputs
 // (S9 N4), with the inputs read straight from the Chronos CLI rather than from the bridge.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   bindingFrom,
@@ -1001,11 +1001,34 @@ export function diffAgainstDisk(
   return diff
 }
 
+/**
+ * The scenario files an earlier capture wrote to `dir`, as its own index.json names (plain names only); none without an index.
+ * Throws when `dir` holds an index.json this capture did not write: the folder is someone else's, and nothing may be written.
+ */
+function writtenBefore(dir: string): string[] {
+  const at = join(dir, 'index.json')
+  if (!existsSync(at)) return []
+  let index: { about?: unknown; scenarios?: unknown } | undefined
+  try {
+    index = JSON.parse(readFileSync(at, 'utf8'))
+  } catch {}
+  const scenarios = index?.scenarios
+  if (index?.about !== JSON.parse(indexOf({}, '')).about || !Array.isArray(scenarios))
+    throw new Error(
+      `capture:schedules: ${dir} has an index.json that capture:schedules did not write, so nothing was written there. Use an empty folder, or one an earlier capture wrote.`,
+    )
+  return scenarios
+    .map((s) => (s as { file?: unknown }).file)
+    .filter((f): f is string => typeof f === 'string' && f === basename(f) && f.endsWith('.json'))
+}
+
 export function writeCapture(files: Record<string, string>, dir = CAPTURE_DIR, o: { part?: boolean } = {}) {
+  const before = writtenBefore(dir) // first: a folder that is someone else's gets nothing
   mkdirSync(dir, { recursive: true })
-  // a whole capture replaces every file; a part (--only) replaces only its own
-  if (!o.part && existsSync(dir))
-    for (const name of readdirSync(dir)) if (name.endsWith('.json')) rmSync(join(dir, name))
+  // A whole capture replaces its own files: those an earlier capture's index.json names (a scenario since renamed or dropped
+  // goes). Any other file is left alone, so `--out` at a folder that holds something else never deletes it. A part (--only)
+  // replaces only its own.
+  if (!o.part) for (const name of before) if (!(name in files)) rmSync(join(dir, name), { force: true })
   for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text)
 }
 
@@ -1017,6 +1040,13 @@ if (import.meta.main) {
   const check = process.argv.includes('--check')
   const outDir = arg('--out') // for debugging a difference: write somewhere else
   const only = arg('--only')
+  if (outDir && !check)
+    try {
+      writtenBefore(outDir) // refused before the capture runs, not after it
+    } catch (e) {
+      console.error((e as Error).message)
+      process.exit(1)
+    }
   const { files, counts } = await capture(only)
   if (check) {
     const diff = diffAgainstDisk(files, CAPTURE_DIR, { part: only !== undefined })

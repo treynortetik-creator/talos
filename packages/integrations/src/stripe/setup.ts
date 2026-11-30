@@ -15,7 +15,7 @@ export const stripeSetup: SetupSpecT = {
   connect: [
     {
       type: 'text',
-      md: '**1.** In the Stripe dashboard add a webhook endpoint with the address below and these events: checkout.session.completed, invoice.paid, charge.dispute.created, customer.subscription.deleted. **2.** Paste its signing secret (starts with `whsec_`).',
+      md: '**1.** In the Stripe dashboard add a webhook endpoint with the address below and these events: checkout.session.completed, checkout.session.async_payment_succeeded, checkout.session.async_payment_failed, invoice.paid, charge.dispute.created, customer.subscription.deleted. **2.** Paste its signing secret (starts with `whsec_`).',
     },
     { type: 'copy', label: 'Endpoint URL', value_template: '{{HOOK_URL}}', secret: false },
     {

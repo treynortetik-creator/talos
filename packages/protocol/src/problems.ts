@@ -13,6 +13,11 @@ import { sanitizeExternal } from './untrusted.ts'
 export const PROBLEMS_FEATURE = 'problems/1'
 /** A bridge hello lists this when it files a report from another install (`source: 'install'`); the relay holds those until then. */
 export const PROBLEMS_INSTALL_FEATURE = 'problems-install/1'
+/**
+ * A bridge hello lists this when it files `attached` on the owner's own report too (his log and error lines, R1-6). The relay
+ * attaches them only to a bridge that lists it: an older one refuses a non-install problem that carries `attached`.
+ */
+export const PROBLEMS_OWN_ATTACHED_FEATURE = 'problems-own/1'
 
 const KIB = 1024
 const MIB = KIB * KIB
@@ -137,15 +142,15 @@ export const Problem = z
     truncated: z.boolean(),
     /** Which other install sent it: only with `source: 'install'`. */
     install: InstallName.optional(),
-    /** Only with `source: 'install'`. */
+    /** A report from another install, or the owner's own report (his log and error lines). Never an automatic one. */
     attached: ProblemAttached.optional(),
   })
   .strict()
   .refine((p) => (p.source === 'install') === (p.install !== undefined), {
     message: 'install names the install of a source install report, and only that',
   })
-  .refine((p) => p.attached === undefined || p.source === 'install', {
-    message: 'attached belongs to a report from another install',
+  .refine((p) => p.attached === undefined || p.source === 'install' || p.kind === 'owner', {
+    message: 'attached belongs to an owner report or one from another install',
   })
   .refine((p) => p.kind === 'owner' || (p.steps === undefined && p.screenshot === undefined), {
     message: 'steps and a screenshot belong to an owner report',

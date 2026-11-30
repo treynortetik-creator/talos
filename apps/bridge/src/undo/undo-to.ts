@@ -54,7 +54,7 @@ export async function undoTo(
   }
   // nothing moved (it already matched): no line, the files are as the point saw them
   if (!done.rewritten.length && !done.recreated.length && !done.deleted.length) return done
-  const left = done.blocked.length + done.failed.length
+  const left = done.blocked.length + done.failed.length + done.notDeleted.length
   const tail = left
     ? ` ${left} ${left === 1 ? 'file was' : 'files were'} left as ${left === 1 ? 'it is' : 'they are'}.`
     : ''

@@ -1263,6 +1263,34 @@ session's transcript (`<Claude config>/projects/<folder>/<session>.jsonl`), neve
 - Tests: `apps/bridge/test/session-error-watch.test.ts`, `session-error-cards.test.ts`; fixtures `test/fixtures/transcripts/` (real records with every string
   replaced; the refusal pair is Claude Code 2.1.332's).
 
+## Why a thread session stopped: one line
+
+When a dedicated thread session's agent stops to ask the owner something or gets stuck, its thread gets ONE plain system row saying so, with an
+`open_terminal` action (`router/stop-watch.ts`; the words are `router/stop-reason-words.ts`). A refusal or an API error keeps its card above: the
+same look only makes that watch run sooner.
+
+- **Why** (`router/stop-reason.ts` `classifyStop`, plain code over the transcript's last records). `refused` and `error:<kind>` as above (a usage
+  limit stays on its own path). `question`: the last record is an AskUserQuestion with no result yet, or a reply that ended the turn (`end_turn` or
+  `stop_sequence`) whose text ends in `?` (after closing brackets and emphasis; a `?` in code, fenced or inline, or just inside a closing quote is
+  not one). `stuck`: the same tool call with the same result (name, input and result content hashed) 12 times in a row in the current turn, 24
+  while the session reads busy (on 327 real transcripts an honest wait-poll repeated a call and its result at most 11 times); a tool_use with no
+  result for 30 minutes of time the step was free to run (an honest Bash step ran up to 14 minutes; a subagent's Agent/Task call and
+  AskUserQuestion are never stuck); or a reply whose `stop_reason` is null or `max_tokens` with nothing after it (no real record has shown
+  either yet: unproven, kept as harmless).
+- **When.** The router's poll (every 10 s) and a re-check timer at the end of the quiet wait (3 s for these lines, 8 s for the error watch, which
+  guards a turn that goes on after an error record), so a line lands within about 10 s of the last write. A stuck step's 30 minutes start again
+  whenever a permission card (`permission/relay.ts` `pendingFor`), a prompt or a dialog holds it, and after a gap in the polls over 30 s (the bridge
+  or the machine asleep). The worker engine's events (`turn_ended`, `exited`) check at once through `onWorkerStopped` (`router.sessionErrors.stop`);
+  an exit someone asked for (the owner, a cap, the idle clock) posts no stuck or error line. A cut reply waits until the session no longer reads busy.
+- **Once.** kv `stop_reason:<session>:<uuid>` (the last record; for a repeat, the run's first call), set before the post. Not posted (remembered as
+  told): an open question the phone shows as cards, a prompt or dialog in workers.json (`needs_you`, `dialog`), a needs-you notice posted since the
+  stop's record was written, or a stop older than the watch by more than an hour. The needs-you notice skips a thread whose stop line is about the
+  session's current last record (kv `stop_last:<thread>`). The quiet notice skips a message whose thread got a stop line or an error card after it
+  was read (kv `stop_told:<thread>`).
+- Tests: `apps/bridge/test/stop-reason.test.ts`, `stop-watch.test.ts` (fake clock), `stop-line.test.ts` (the bridge); samples
+  `open-ask-question`, `trailing-question`, `tool-no-result`, `repeated-tool-call`, `turn-cut`, `normal-end` (Claude Code 2.1.332 record shapes, made-up
+  content).
+
 ## A quiet thread session: "Open its terminal"
 
 When a dedicated thread session read the owner's message, has posted nothing since, and its pane has been idle for five minutes, the bridge
@@ -1341,3 +1369,27 @@ supervisors write it as soon as a hold starts; the exact rules are the doc comme
 goes on; written only while a pointer is owed and the session has a pane). The supervisor no longer posts its own "your message has
 probably gone to the main session" lines for these holds: the hub's line and row above replace them. A card tap held for a session
 that never claims it goes to Main at the deadline like any other message (the routing table above).
+
+## A thread session holds no key (R0754 step 1b)
+
+A thread session never loads `bridge.key` (`server.ts` makes its Bridge `keyless`). What it used to sign for itself, the live bridge
+now sends for it over the session's own hub connection, as the thread that connection proved at `hello` (`rpc` tools, handled in
+`apps/bridge/src/hub/worker-files.ts`; the session's side is `src/worker/hub-files.ts`):
+
+- `media_put {path, ...}`: no bytes cross the hub. The bridge reads the file itself by the same worker rules the session's own
+  tool applies (absolute real path, own inbox only, nothing in the Talos folder, protected files, lead markers; 50 MB), through one
+  no-follow handle.
+- `voice_put {text}`: the bridge makes the audio of a spoken reply (the TTS command and `ffmpeg` are the bridge's) and uploads it.
+- `page_begin`, `page_chunk`, `page_end`: a page of up to 10 MiB goes in pieces of at most 160 KiB (about 214 KB as base64), each
+  under the hub's 300 KiB line, then the bridge makes the one signed `POST /bridge/pages`. The bridge holds one open page per
+  connection (10 MiB at most), drops it after 30 s of quiet, on a new `page_begin` or when the connection closes, and refuses a
+  page whose size or sha-256 does not match what `page_begin` said.
+- **The proof.** `media_put`, `voice_put`, `page_begin` and `page_end` prove the session again (`proveAsker`, no settings recheck):
+  the supervisor's nonce and a pid in the recorded pane's process group. A pane that was restarted, or a pid that left it, loses
+  these ops at once. The refusal is "Talos couldn't confirm which thread this came from, so nothing was sent."
+- **No download op.** `getMedia` and `getRaw` are not reachable from a thread session (owner attachments are fetched by the main
+  bridge and copied into the thread's inbox).
+- **Old and new together.** An older main bridge answers these tools "unknown tool" (a longer line would have made it drop the
+  connection): the session says Talos is older than this session and asks for a restart. An older, key-holding session works
+  against a newer bridge as before. With no hub, files and pages answer "Talos isn't running on this computer, so nothing was sent.
+  Start Talos and try again."

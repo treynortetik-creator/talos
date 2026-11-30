@@ -12,7 +12,7 @@ enum RepinChoice: Equatable {
 /// deep link or a plugin argument: the only thing a page can do here is ask for another check, through `recheckFromPage()`.
 @MainActor
 final class AttestCoordinator {
-    enum Trigger: Equatable { case launch, foreground, network, timer, page, retry }
+    enum Trigger: Equatable { case launch, foreground, network, timer, page, retry, backoff }
 
     private let trust: RelayTrust
     private let runner: AttestRunning
@@ -23,6 +23,15 @@ final class AttestCoordinator {
     private let changed: () -> Void
     private let remove: () -> Void
     private var schedule = AttestSchedule()
+    private var grace = AttestGrace()
+    private let path: NetworkPathWaiting
+    private let pause: (TimeInterval) async -> Void
+    private let scheduleRetry: (TimeInterval, @escaping @MainActor () async -> Void) -> () -> Void
+    private var cancelRetry: (() -> Void)?
+    private var retriesPaused = false
+    /// A foreground or network trigger is already waiting for the path: another one adds nothing.
+    private var settling = false
+    private var settleStamp = 0
     private var stopped = false
     /// The new key the owner already said no to: a timer or a foreground does not ask again; only Retry does.
     private var declinedFP: String?
@@ -37,7 +46,9 @@ final class AttestCoordinator {
         profile: RelayProfile, trust: RelayTrust, runner: AttestRunning,
         cookie: @escaping () async -> String?, store: @escaping () -> RelayStore?,
         confirmRepin: @escaping (_ host: String, _ newFP: String) async -> RepinChoice,
-        now: @escaping () -> Date = Date.init, changed: @escaping () -> Void = {}, remove: @escaping () -> Void = {}
+        now: @escaping () -> Date = Date.init, changed: @escaping () -> Void = {}, remove: @escaping () -> Void = {},
+        path: NetworkPathWaiting = PathAlwaysSatisfied(), pause: @escaping (TimeInterval) async -> Void = AttestCoordinator.sleep,
+        scheduleRetry: @escaping (TimeInterval, @escaping @MainActor () async -> Void) -> () -> Void = AttestCoordinator.scheduleAfterSleep
     ) {
         self.profile = profile
         self.trust = trust
@@ -48,12 +59,52 @@ final class AttestCoordinator {
         self.now = now
         self.changed = changed
         self.remove = remove
+        self.path = path
+        self.pause = pause
+        self.scheduleRetry = scheduleRetry
+    }
+
+    /// How long after the path is back a resume or handoff check starts: the socket needs a moment before it is usable.
+    static let settleSeconds: TimeInterval = 1
+
+    nonisolated static func sleep(_ seconds: TimeInterval) async {
+        try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
+    }
+
+    /// The real retry timer: runs `fire` after `delay` unless the returned closure cancels it first. `fire` runs in a task of its own, so
+    /// cancelling later (the app resigns active while the check runs) stops only the timer, never the check it started.
+    nonisolated static func scheduleAfterSleep(_ delay: TimeInterval, _ fire: @escaping @MainActor () async -> Void) -> () -> Void {
+        let task = Task { @MainActor in
+            await sleep(delay)
+            guard !Task.isCancelled else { return }
+            Task { @MainActor in await fire() }
+        }
+        return { task.cancel() }
     }
 
     var isRunning: Bool { schedule.isRunning }
 
     /// The controller is going away: nothing more is written into the trust object.
-    func stop() { stopped = true }
+    func stop() {
+        stopped = true
+        cancelPendingRetry()
+        path.releaseWaiters()
+    }
+
+    /// The app left the front (or went inactive): the pending quiet retry is cancelled and none is scheduled until `resumeRetries()`, even
+    /// by a check that was already running. The count of misses is kept: going to the background is not an answer.
+    func pauseRetries() {
+        retriesPaused = true
+        cancelPendingRetry()
+    }
+
+    /// The app is in front again: misses schedule quiet retries again (the foreground check follows).
+    func resumeRetries() { retriesPaused = false }
+
+    private func cancelPendingRetry() {
+        cancelRetry?()
+        cancelRetry = nil
+    }
 
     /// The page asked (`TalosRelay.recheck()`). It adds a check, never skips one and never sets a result: one at a time, 30 s apart,
     /// and only while the relay is `.pass`. A call that is not allowed does no network call.
@@ -66,6 +117,7 @@ final class AttestCoordinator {
         guard !stopped else { return }
         if case .failed = trust.state { return }
         if trigger == .page, trust.state != .pass { return }
+        if trigger == .foreground || trigger == .network, !(await settleNetwork()) { return }
         guard schedule.begin(at: now(), fromPage: trigger == .page) else { return }
         // A check that begins now reads the pin as it is now: it is the fresh one, if one was waiting.
         freshCheckPending = false
@@ -86,17 +138,20 @@ final class AttestCoordinator {
         guard !stopped else { return }
         switch outcome {
         case .verdict(.pass):
+            answered()
             declinedFP = nil
             trust.markPass()
             let verifiedAt = trust.lastVerifiedAt
             save { $0.lastVerifiedAt = verifiedAt; $0.attestFailed = false }
         case let .verdict(.repin(newFP)):
+            answered()
             await handleRepin(newFP, explicit: trigger == .retry, release: release)
         case let .verdict(.fail(reason)):
+            answered()
             trust.markFailed(reason.rawValue)
             save { $0.attestFailed = true }
         case let .unreachable(why):
-            trust.markUnverified(UnverifiedReason(rawValue: why.rawValue) ?? .badAnswer)
+            noAnswer(why)
         }
         guard !stopped else { return }
         trust.settle()
@@ -104,6 +159,48 @@ final class AttestCoordinator {
         if freshCheckPending, !stopped {
             release()
             await run(.retry)
+        }
+    }
+
+    /// A real answer came (a pass or a verdict): the run of misses is over and no quiet retry is pending.
+    private func answered() {
+        grace.answered()
+        cancelPendingRetry()
+    }
+
+    /// The first check after a resume or a handoff: wait until the network path is usable, then a second, then check. False when
+    /// another such wait is already running, or the coordinator stopped or the relay failed meanwhile.
+    private func settleNetwork() async -> Bool {
+        // Every trigger counts. One that arrives during the second adds no check of its own: it restarts the second, so the check starts a
+        // second after the LATEST path, not the first.
+        settleStamp += 1
+        guard !settling else { return false }
+        settling = true
+        defer { settling = false }
+        var seen: Int
+        repeat {
+            await path.waitUntilSatisfied()
+            seen = settleStamp
+            await pause(Self.settleSeconds)
+        } while seen != settleStamp && !stopped
+        guard !stopped else { return false }
+        if case .failed = trust.state { return false }
+        return true
+    }
+
+    /// No answer at all (no verdict, nothing signed). From `.pass` it is quiet: the state stays `.pass` and a retry is scheduled, until
+    /// the grace (`AttestGrace`) says to show the banner. Anywhere else (the first check of a launch, a relay already unverified, an old
+    /// Mac) it shows at once, as before, and the retry comes every minute.
+    private func noAnswer(_ why: AttestUnreachable) {
+        let quiet = trust.state == .pass && why != .unsupported
+        let plan = grace.missed(lastVerified: trust.lastVerifiedAt, now: now(), inGrace: quiet)
+        if plan.showUnverified { trust.markUnverified(UnverifiedReason(rawValue: why.rawValue) ?? .badAnswer) }
+        cancelPendingRetry()
+        // Not while the app is away from the front: the foreground check follows and schedules again.
+        guard !retriesPaused, !stopped else { return }
+        cancelRetry = scheduleRetry(plan.retryIn) { [weak self] in
+            self?.cancelRetry = nil   // it has fired: nothing is left to cancel, and the check it starts must not be cancelled by an answer
+            await self?.run(.backoff)
         }
     }
 

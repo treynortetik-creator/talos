@@ -421,7 +421,7 @@ Order matters: fork first (the relay builds from it), then the Mac, then the age
 
    (Or use GitHub's **Sync fork** button, then `git pull --ff-only` here.) If the merge cannot fast-forward, you have commits of your
    own on `main`: rebase or merge them by hand.
-2. [YOU] (the agent asks you first) Update this clone and its packages: `talos-app update`. It runs `git pull --ff-only` and `pnpm install --frozen-lockfile`,
+2. [YOU] (the agent asks you first) Update this clone and its packages: `talos-app update`. It runs `git pull --ff-only` and `pnpm install --frozen-lockfile --config.package-import-method=copy`,
    prints the old and new versions, and lists what is left. It changes nothing when you have uncommitted changes.
 3. Update the agent folder from the new kit. First read the plan, then run it:
 

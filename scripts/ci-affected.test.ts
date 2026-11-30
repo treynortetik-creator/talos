@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it, vi } from 'vitest'
+import { killPid } from '../packages/testkit/src/pid-guard.ts'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 import { cleanEnv, copyCiLocalParts } from './ci-test-env'
 
@@ -1234,7 +1235,7 @@ describe('ci-local.sh: it runs the jobs the change can affect and answers honest
       } catch {}
       for (const pid of hung.split('\n').filter(Boolean)) {
         try {
-          process.kill(Number(pid))
+          killPid(Number(pid))
         } catch {}
       }
     }

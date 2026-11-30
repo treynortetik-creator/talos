@@ -7,6 +7,8 @@ run-name: "Web bundle: production deploy seen"
 # gets the cache read-only, so that does not work either (4bfe3054: 'Unable to reserve cache'). So this run notices a
 # successful production deploy and starts web-bundle.yml by workflow_dispatch on main (a dispatch made with this run's token
 # does start a run, and gets a writable cache). Its only token right is actions: write; no checkout, no code of the repo.
+# On the self-hosted talos-ci-linux-b (docs/CI-MACHINES.md, "Hosted jobs on our runners"): a light job, no heavy lock slot. It
+# writes nothing; it needs only gh, which it checks for first.
 on:
   deployment_status:
 
@@ -15,8 +17,8 @@ permissions: {}
 jobs:
   seen:
     if: github.event.deployment_status.state == 'success' && github.event.deployment.environment == 'talos-app / production'
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
+    runs-on: [self-hosted, Linux, talos-ci-linux-b]
+    timeout-minutes: 5
     permissions:
       actions: write # start web-bundle.yml (workflow_dispatch); nothing else
     env:
@@ -28,6 +30,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          command -v gh > /dev/null 2>&1 || { echo "refusing: gh is not on this runner; web-bundle.yml was not started"; exit 1; }
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "not a commit sha"; exit 1; }
           gh workflow run web-bundle.yml --ref main -f sha="$SHA" </dev/null
           echo "production deploy of ${SHA:0:8}: web-bundle.yml started to save its bundle"

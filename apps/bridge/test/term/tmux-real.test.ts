@@ -8,22 +8,38 @@
 import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { spawn, spawnSync } from 'node:child_process'
-import { closeSync, mkdtempSync, openSync, rmSync, write } from 'node:fs'
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, write } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { b64urlDecode, type Frame, TERM_KEY_MAX_BYTES, TERM_RING_BYTES } from '@talos-app/protocol'
 import { fakeClock, t, tmuxTestPrefix, waitFor } from '@talos-app/testkit'
-import { parseClientActivity, TmuxCommands, versionIsSupported } from '../../src/supervisor/tmux-commands.ts'
+import {
+  parseClientActivity,
+  REMOTE_TYPED_OPTION,
+  TmuxCommands,
+  versionIsSupported,
+} from '../../src/supervisor/tmux-commands.ts'
 import { TermAudit } from '../../src/term/audit.ts'
 import { attachArgs, type PaneSource, tmuxSourceOpener } from '../../src/term/control.ts'
 import { KEY_MIN_GAP_MS, TermService } from '../../src/term/service.ts'
+import { tmuxKeys } from '../../src/term/wiring.ts'
 
 setDefaultTimeout(t(300_000)) // the waits below scale with the machine; so does the limit on the whole test
 
 const CONF = resolve(import.meta.dir, '../../../desktop/Resources/tmux.conf')
 const TMUX = spawnSync('sh', ['-c', 'command -v tmux']).stdout?.toString().trim() ?? ''
 const haveTmux = TMUX !== '' && versionIsSupported(spawnSync(TMUX, ['-V']).stdout?.toString() ?? '')
+/** This tmux has the `bracket_paste_flag` format (tmux 3.4, as on Ubuntu 24.04, has not: it reads empty there, so a keyframe cannot carry it). */
+const knowsBracketPaste = ((): boolean => {
+  if (!haveTmux) return false
+  const s = `talos-bp-probe-${process.pid}`
+  const tm = (...a: string[]) => spawnSync(TMUX, ['-L', s, '-f', '/dev/null', ...a], { env: process.env })
+  tm('new-session', '-d', '-s', 'p', 'sleep 5')
+  const v = tm('display-message', '-p', '-t', 'p', '#{bracket_paste_flag}').stdout?.toString().trim() ?? ''
+  tm('kill-server')
+  return v !== ''
+})()
 const writeAsync = promisify(write) as unknown as (fd: number, data: string | Uint8Array) => Promise<unknown>
 const DEV = 'd_aaaaaaaaaaaaaaaaaaaa'
 const dec = new TextDecoder()
@@ -52,7 +68,8 @@ afterEach(() => {
 })
 
 /** A tmux server of its own with a session `agent` whose pane prints whatever is written to `write()`. */
-function pane(opts: { cols?: number; rows?: number; session?: string } = {}) {
+/** `raw`: the pty does not translate output (`stty -opost`), so every byte written to the pane comes out as one byte, whatever the load. */
+function pane(opts: { cols?: number; rows?: number; session?: string; raw?: boolean } = {}) {
   const socket = `${tmuxTestPrefix()}-${process.pid}-${n++}`
   sockets.push(socket)
   const dir = mkdtempSync(join(tmpdir(), 'talos-term-'))
@@ -75,7 +92,7 @@ function pane(opts: { cols?: number; rows?: number; session?: string } = {}) {
       String(opts.cols ?? 80),
       '-y',
       String(opts.rows ?? 10),
-      `exec cat ${fifo}`,
+      `${opts.raw ? 'stty -opost; ' : ''}exec cat ${fifo}`,
     ],
     { env: tmuxEnv() },
   )
@@ -91,6 +108,47 @@ function pane(opts: { cols?: number; rows?: number; session?: string } = {}) {
     write: async (s: string | Uint8Array) => void (await writeAsync(fd, s)),
     tm,
   }
+}
+
+/**
+ * A tmux server of its own whose pane has the terminal in RAW mode with no echo and copies every byte it receives to a file: what
+ * the test types is what the file holds, byte for byte, and nothing else is in it.
+ */
+function rawPane() {
+  const socket = `${tmuxTestPrefix()}-${process.pid}-${n++}`
+  sockets.push(socket)
+  const dir = mkdtempSync(join(tmpdir(), 'talos-term-'))
+  dirs.push(dir)
+  const out = join(dir, 'typed')
+  const r = spawnSync(
+    TMUX,
+    [
+      '-L',
+      socket,
+      '-f',
+      CONF,
+      'new-session',
+      '-d',
+      '-s',
+      'agent',
+      '-x',
+      '80',
+      '-y',
+      '10',
+      `stty raw -echo; exec cat > ${out}`,
+    ],
+    { env: tmuxEnv() },
+  )
+  if (r.status !== 0) throw new Error(`tmux new-session failed: ${r.stderr}`)
+  const tm = (...args: string[]) => spawnSync(TMUX, ['-L', socket, '-f', CONF, ...args], { env: tmuxEnv() })
+  const typed = (): Buffer => {
+    try {
+      return readFileSync(out)
+    } catch {
+      return Buffer.alloc(0)
+    }
+  }
+  return { socket, tm, typed, out }
 }
 
 const opener = (socket: string) => tmuxSourceOpener({ tmux: TMUX, configPath: CONF, socket, env: tmuxEnv() })
@@ -254,6 +312,44 @@ describe.skipIf(!haveTmux)('the control-mode reader (real tmux, private socket)'
     }
   })
 
+  test("a late joiner is told the pane's cursor-key, keypad and bracketed-paste modes, which the reset would otherwise clear", async () => {
+    const p = pane()
+    const plain = await source(p.socket)
+    await p.write('nothing special\n')
+    await waitFor(() => plain.offset() > 0, t(5000), 'first output')
+    const before = dec.decode((await plain.snapshot())?.bytes)
+    for (const seq of ['\x1b[?1h', '\x1b=', '\x1b[?2004h']) expect(before).not.toContain(seq)
+    // an app that sets the three modes (DECCKM, DECKPAM, bracketed paste), as Claude Code's input box does
+    const o1 = plain.offset()
+    await p.write('\x1b[?1h\x1b=\x1b[?2004hready\n')
+    await waitFor(() => plain.offset() > o1, t(5000), 'the modes printed')
+    const late = await source(p.socket) // a viewer that joins after the app set them: it never saw the sequences
+    const snap = dec.decode((await late.snapshot())?.bytes)
+    const told = knowsBracketPaste ? ['\x1b[?1h', '\x1b=', '\x1b[?2004h'] : ['\x1b[?1h', '\x1b=']
+    for (const seq of told) expect(snap, JSON.stringify(seq)).toContain(seq)
+    expect(snap.indexOf('\x1b[?1h')).toBeGreaterThan(snap.indexOf('\x1bc'))
+    // origin mode and insert mode too (a scroll region first, so origin mode means something)
+    const o2 = late.offset()
+    await p.write('\x1b[2;8r\x1b[?6h\x1b[4hinsert\n')
+    await waitFor(() => late.offset() > o2, t(5000), 'origin and insert printed')
+    const more = dec.decode((await (await source(p.socket)).snapshot())?.bytes)
+    expect(more).toContain('\x1b[?6h')
+    expect(more).toContain('\x1b[4h')
+    await p.write('\x1b[?6l\x1b[4l')
+    // and the app turning them off again is the picture again without them
+    await p.write('\x1b[?1l\x1b>\x1b[?2004loff\n')
+    // wait for the picture to show the "off" line: the offset was already past 0, so it could not say the writes had landed
+    let off = ''
+    const until = Date.now() + t(5000)
+    for (;;) {
+      off = dec.decode((await late.snapshot())?.bytes)
+      if (off.includes('off') || Date.now() > until) break
+      await Bun.sleep(20)
+    }
+    expect(off, 'the modes off').toContain('off')
+    for (const seq of ['\x1b[?1h', '\x1b=', '\x1b[?2004h']) expect(off).not.toContain(seq)
+  })
+
   test('one 300 KB line in the pane: the keyframe still fits one frame and is valid text', async () => {
     const p = pane({ cols: 80, rows: 10 })
     const s = await source(p.socket)
@@ -345,6 +441,20 @@ describe.skipIf(!haveTmux)('a viewer is not the owner being there', () => {
     await source(p.socket) // the viewer's control client
     expect(p.tm('list-clients', '-F', '#{client_pid}').stdout.toString().trim()).not.toBe('') // it is attached
     expect(activities(p)).toEqual([]) // and the startup, restart and idle checks do not see it
+    // an iTerm2-like client: control mode too (`tmux -CC` is `-C` with a terminal behind it), but not the view's own marker, so
+    // someone is at that keyboard and it counts
+    const iterm = spawn(TMUX, ['-L', p.socket, '-C', 'attach', '-t', '=agent'], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...tmuxEnv(), TERM: 'xterm-256color' },
+    })
+    stops.push(() => iterm.kill('SIGTERM'))
+    await waitFor(() => (activities(p) ?? []).length === 1, t(5000), 'the iTerm2-like control client counted')
+    expect(p.tm('list-clients', '-F', '#{client_control_mode}').stdout.toString().trim().split('\n')).toEqual([
+      '1',
+      '1',
+    ])
+    iterm.kill('SIGTERM')
+    await waitFor(() => (activities(p) ?? []).length === 0, t(5000), 'the iTerm2-like client gone')
     // control: a client with a terminal (what the Mac app's view is) is someone who could type, and is counted
     // a client with a terminal of its own: the pane of a SECOND private tmux server is a pty, and the attach runs in it (no python or
     // script(1): neither gets a pty from a pipe, and python may be a stub). Closing that server ends the client.
@@ -429,7 +539,7 @@ describe.skipIf(!haveTmux)('the terminal view service over real tmux', () => {
   })
 
   test('a viewer that never acks does not stall the pane; after the ring is overrun the next frame is a skip-ahead keyframe', async () => {
-    const p = pane()
+    const p = pane({ raw: true })
     const { clock, sent, svc } = service(p.socket)
     const id = 'tm_01HXTEST000000000000002'
     await svc.open({ term_id: id, target: 'main' }, DEV)
@@ -440,12 +550,12 @@ describe.skipIf(!haveTmux)('the terminal view service over real tmux', () => {
     let written = 0
     while (written < total) {
       await p.write(line.repeat(64))
-      written += (line.length + 1) * 64 // each \n comes out as \r\n
+      written += line.length * 64 // -opost: each \n is one byte, not \r\n (under a flood the pty added a stray \r, 614401 vs 614400)
     }
     await waitFor(() => (svc.head('agent') ?? 0) >= written, t(20_000), 'the whole output read')
     expect(svc.head('agent')).toBe(written) // the pane was read to the end: never stalled
     await p.write('THE-END\n')
-    await waitFor(() => (svc.head('agent') ?? 0) >= written + 9, t(8000), 'the last line')
+    await waitFor(() => (svc.head('agent') ?? 0) >= written + 8, t(8000), 'the last line')
     const keysBefore = of(sent, 'term.key').length
     clock.advance(KEY_MIN_GAP_MS) // a second picture is allowed this long after the first
     // the flush finds the viewer's next bytes gone from the ring: a fresh picture, not the bytes
@@ -453,18 +563,18 @@ describe.skipIf(!haveTmux)('the terminal view service over real tmux', () => {
     const keys = of(sent, 'term.key')
     const last = keys[keys.length - 1] as Record<string, unknown>
     expect(dec.decode(bytes(last))).toContain('THE-END')
-    expect(last.at as number).toBe(written + 9)
+    expect(last.at as number).toBe(written + 8)
     // the viewer was never sent more than its window, and nothing of the 600 KiB that was skipped
     const outBytes = of(sent, 'term.out').reduce((s, f) => s + bytes(f).length, 0)
     expect(outBytes).toBeLessThanOrEqual(64 * 1024)
     expect(written).toBeGreaterThan(TERM_RING_BYTES + outBytes)
     // the stream then goes on from the picture's offset
     await p.write('AFTER\n')
-    await waitFor(() => (svc.head('agent') ?? 0) >= written + 9 + 7, t(8000), 'output after the picture')
+    await waitFor(() => (svc.head('agent') ?? 0) >= written + 8 + 6, t(8000), 'output after the picture')
     svc.ack(id, last.at as number)
     clock.advance(16)
     const tail = of(sent, 'term.out').filter((f) => (f.at as number) >= (last.at as number))
-    expect(dec.decode(Uint8Array.from(tail.flatMap((f) => [...bytes(f)])))).toBe('AFTER\r\n')
+    expect(dec.decode(Uint8Array.from(tail.flatMap((f) => [...bytes(f)])))).toBe('AFTER\n')
   })
 
   test('the control client lives while someone watches: one for two viewers, gone with the last, and its process ends', async () => {
@@ -518,5 +628,147 @@ describe.skipIf(!haveTmux)('the terminal view service over real tmux', () => {
     expect(of(sent, 'term.opened')[1]).toMatchObject({ cols: 50, rows: 12 })
     clock.advance(16)
     await waitFor(() => of(sent, 'term.key').length === 2, t(8000), 'the new picture')
+  })
+})
+
+// skip: tmux 3.2 or newer is not installed on this machine
+describe.skipIf(!haveTmux)('typing into the pane over real tmux (send-keys -H, out of copy mode)', () => {
+  const keys = (socket: string) => tmuxKeys({ tmux: TMUX, configPath: CONF, socket, env: tmuxEnv() })
+  const bytes = (...b: number[]) => Uint8Array.from(b)
+  const text = (s: string) => new TextEncoder().encode(s)
+  const paneId = (p: ReturnType<typeof rawPane>) =>
+    p.tm('display-message', '-p', '-t', '=agent:', '#{pane_id}').stdout.toString().trim()
+  const inMode = (p: ReturnType<typeof rawPane>) =>
+    p.tm('display-message', '-p', '-t', '%0', '#{pane_in_mode}').stdout.toString().trim()
+  // the pane's shell sets raw mode and then becomes `cat`: once tmux says the pane runs cat, one probe byte must arrive
+  async function ready(p: ReturnType<typeof rawPane>) {
+    await waitFor(
+      () => p.tm('display-message', '-p', '-t', '%0', '#{pane_current_command}').stdout.toString().trim() === 'cat',
+      t(8000),
+      'the pane to run cat',
+    )
+    await keys(p.socket).writeKeys('agent', paneId(p), text('\x00'))
+    await waitFor(() => p.typed().length === 1, t(8000), 'the probe byte')
+    return 1
+  }
+  const typedAfter = (p: ReturnType<typeof rawPane>, base: number) => p.typed().subarray(base)
+
+  test('bytes arrive in the pane exactly: control bytes, escapes, UTF-8, a trailing semicolon and tmux format text', async () => {
+    const p = rawPane()
+    const base = await ready(p)
+    const k = keys(p.socket)
+    const sample = Uint8Array.from([
+      ...bytes(0x1b, 0x5b, 0x41, 0x03, 0x09, 0x0d, 0x7f), // Up, ^C, Tab, Enter, DEL (raw mode: no signal, no echo)
+      ...text('café € ; ls; #{pane_id} \\ "q" \'s\' $HOME ~ {x}; '),
+      ...bytes(0xe2, 0x82), // half of a euro sign: tmux must not "repair" it
+    ])
+    expect(await k.writeKeys('agent', paneId(p), sample)).toBe(true)
+    await waitFor(() => typedAfter(p, base).length >= sample.length, t(8000), 'the bytes')
+    expect([...typedAfter(p, base)]).toEqual([...sample])
+  })
+
+  test('a pane left in copy mode (the owner scrolled) is left first, and the bytes still arrive as typing', async () => {
+    const p = rawPane()
+    const base = await ready(p)
+    p.tm('copy-mode', '-t', '%0')
+    expect(inMode(p)).toBe('1')
+    expect(await keys(p.socket).writeKeys('agent', paneId(p), text('after-scroll'))).toBe(true)
+    await waitFor(() => typedAfter(p, base).length >= 'after-scroll'.length, t(8000), 'the bytes')
+    expect(typedAfter(p, base).toString()).toBe('after-scroll')
+    expect(inMode(p)).toBe('0')
+    // control: the same bytes sent WITHOUT leaving the mode are swallowed by it (copy mode reads them as its own commands)
+    p.tm('copy-mode', '-t', '%0')
+    const before = p.typed().length
+    p.tm('send-keys', '-t', '%0', '-H', ...[...text('swallowed')].map((b) => b.toString(16)))
+    p.tm('send-keys', '-t', '%0', '-X', 'cancel')
+    expect(p.typed().length).toBe(before)
+  })
+
+  test("with a view attached the owner's keys arrive by the plain send-keys path, and with two views as well", async () => {
+    const p = rawPane()
+    const base = await ready(p)
+    const id = paneId(p)
+    await source(p.socket) // a viewer: a control client on the same session
+    // the plain command (no -c, nothing special) works beside a view, as the supervisor's own keys do
+    const argv = new TmuxCommands(TMUX, CONF, 'agent', p.socket, id).sendBytesLeavingMode(text('P'))
+    const plain = spawnSync(argv[0] as string, argv.slice(1), { env: tmuxEnv() })
+    expect(plain.status).toBe(0)
+    await waitFor(() => typedAfter(p, base).toString() === 'P', t(8000), 'the plain key')
+    expect(await keys(p.socket).writeKeys('agent', id, text('typed while watched'))).toBe(true)
+    await waitFor(() => typedAfter(p, base).toString() === 'Ptyped while watched', t(8000), 'the bytes')
+    // a second viewer of the same pane (a T1 view beside the one that types)
+    await source(p.socket)
+    expect(await keys(p.socket).writeKeys('agent', id, text('+two'))).toBe(true)
+    await waitFor(
+      () => typedAfter(p, base).toString() === 'Ptyped while watched+two',
+      t(8000),
+      'the bytes with two viewers',
+    )
+    // and out of copy mode, with both attached
+    p.tm('copy-mode', '-t', id)
+    expect(await keys(p.socket).writeKeys('agent', id, text('!'))).toBe(true)
+    await waitFor(() => typedAfter(p, base).toString().endsWith('!'), t(8000), 'the key after copy mode')
+    expect(inMode(p)).toBe('0')
+  })
+
+  test('a pane that is gone cannot be typed into: false, nothing thrown', async () => {
+    const p = rawPane()
+    const id = paneId(p)
+    p.tm('kill-session', '-t', '=agent:')
+    expect(await keys(p.socket).writeKeys('agent', id, text('x'))).toBe(false)
+    expect(await keys(p.socket).writeKeys('not a session name!', id, text('x'))).toBe(false)
+    expect(await keys(p.socket).writeKeys('agent', id, new Uint8Array(0))).toBe(false)
+  })
+
+  test('the whole path: a type view takes keys into the real pane, a view-only one does not, and the owner mark is set', async () => {
+    const p = rawPane()
+    const base = await ready(p)
+    const k = keys(p.socket)
+    const clock = fakeClock()
+    const sent: Array<Record<string, unknown> & { type: string }> = []
+    const svc = new TermService({
+      clock,
+      log: { debug() {}, info() {}, warn() {}, error() {}, security() {} },
+      send: (f: Frame) => (sent.push(f as never), true),
+      openSource: opener(p.socket),
+      audit: new TermAudit(new Database(':memory:')),
+      sessionOf: (t) => (t === 'main' ? 'agent' : null),
+      writeKeys: k.writeKeys,
+      noteTyping: k.noteTyping,
+      clearTyping: k.clearTyping,
+    })
+    stops.push(() => svc.stopAll('restart'))
+    const view = 'tm_01HXTEST000000000000000001'
+    const watch = 'tm_01HXTEST000000000000000002'
+    await svc.open({ term_id: view, target: 'main', tier: 'view' }, DEV)
+    await svc.open({ term_id: watch, target: 'main', tier: 'type' }, DEV)
+    const b64 = (s: string) => Buffer.from(s).toString('base64url')
+    await svc.input({ term_id: view, n: 1, bytes_b64: b64('NOT-FROM-T1') }, DEV)
+    await svc.input({ term_id: watch, n: 1, bytes_b64: b64('from-t2 ') }, DEV)
+    await svc.input({ term_id: watch, n: 1, bytes_b64: b64('REPLAY') }, DEV) // a duplicate n
+    await svc.input({ term_id: watch, n: 3, bytes_b64: b64('GAP') }, DEV)
+    await svc.input({ term_id: watch, n: 2, bytes_b64: b64('next') }, DEV)
+    await waitFor(() => typedAfter(p, base).toString() === 'from-t2 next', t(8000), 'the keys')
+    expect(sent.filter((f) => f.type === 'term.input_ack' && f.term_id === watch).map((f) => f.n)).toEqual([1, 1, 1, 2])
+    // the control client is a control client, so watching and typing are not "a client at the keyboard"...
+    expect(
+      parseClientActivity(
+        p.tm(...new TmuxCommands(TMUX, CONF, 'agent', p.socket).listClientsActivity().slice(5)).stdout.toString(),
+      ),
+    ).toEqual([])
+    // ...and the owner mark is what the supervisor reads
+    await waitFor(
+      () =>
+        /^\d+$/.test(p.tm('show-options', '-qv', '-t', '=agent:', `@${REMOTE_TYPED_OPTION}`).stdout.toString().trim()),
+      t(8000),
+      'the owner mark',
+    )
+    // the last type view closing removes the mark: the supervisor must not read it afterwards
+    svc.close(watch, DEV)
+    await waitFor(
+      () => p.tm('show-options', '-qv', '-t', '=agent:', `@${REMOTE_TYPED_OPTION}`).stdout.toString().trim() === '',
+      t(8000),
+      'the mark to be cleared',
+    )
   })
 })

@@ -131,9 +131,50 @@ nl_names() {
 # A fleet status line (scripts/fleet-state-push.sh): refs/fleet/<name> or refs/fleet/_roster, a commit with no parent and ONE regular
 # file (headline, or roster), every line 1-160 printable ASCII (a headline: exactly one), personal-data clean. It must be the only
 # ref in the push (a delete too). It gets no gate: nothing here is code.
+# One more prefix, and only this one, is let through under refs/fleet/ (scripts/land-broker.sh and gate-push.sh --stop-refs read it;
+# scripts/fleet-stop.sh writes it; the name rule is scripts/fleet-names.sh, shared). Approve refs are NOT let through: a client-side
+# hook cannot make an approval trustworthy (--no-verify), so approval does not live on origin.
+#   refs/fleet/stop/<name|all>   a parentless commit with ONE regular file, reason: one line of 1-160 printable ASCII, and the commit
+#                                subject (1-100 printable ASCII, and nothing after it) EQUAL to that line; personal-data clean, the
+#                                message included (scan_commit reads it first). A delete alone clears a stop.
+# It must be the only ref in the push.
 fleet_refuse() { echo "pre-push: REFUSED: a fleet ref push: $1" >&2; exit 1; }
+fleet_stop_check() { # fleet_stop_check <local sha> <remote ref> <name>
+  local lsha="$1" rref="$2" reason lines=0 line tree_line
+  [ "$lsha" != "$ZERO" ] || return 0 # a delete, alone (the caller has checked that): this is how a stop is cleared
+  [ "$(git cat-file -t "$lsha" 2>/dev/null)" = commit ] || fleet_refuse "$rref must point at a commit"
+  [ "$(git rev-list --parents -n 1 "$lsha" | wc -w | tr -d ' ')" = 1 ] || fleet_refuse "the commit must have no parent"
+  tree_line="$(git ls-tree "$lsha")" || fleet_refuse "cannot read the tree"
+  [ "$(printf '%s\n' "$tree_line" | wc -l | tr -d ' ')" = 1 ] && [ "$(printf '%s\n' "$tree_line" | cut -f2)" = reason ] &&
+    [ "$(printf '%s\n' "$tree_line" | cut -d' ' -f1-2)" = "100644 blob" ] || fleet_refuse "the tree must be exactly one regular file named reason"
+  [ "$(git cat-file -s "$lsha:reason")" -le 400 ] || fleet_refuse "the reason is too big"
+  if git cat-file blob "$lsha:reason" | LC_ALL=C grep -aq '[^ -~]'; then fleet_refuse "the reason holds a character that is not printable ASCII"; fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    lines=$((lines + 1))
+    [ "${#line}" -ge 1 ] && [ "${#line}" -le 160 ] || fleet_refuse "the reason is one line of 1 to 160 characters"
+    reason="$line"
+  done < <(git cat-file blob "$lsha:reason")
+  [ "$lines" = 1 ] || fleet_refuse "the reason is exactly one line"
+  [ "${#reason}" -le 100 ] || fleet_refuse "the reason is longer than the 100 characters a commit subject may have here"
+  # the subject is the reason, whole, and the message is nothing but that subject: the broker reads the subject
+  [ "$(git log -1 --format=%B "$lsha")" = "$reason" ] || fleet_refuse "the commit subject must equal the reason, and be the whole message"
+  private_lists
+  scan_commit "$(git rev-parse "$lsha^{commit}")" 1 || fleet_refuse "the personal-data check failed (above)"
+  return 0
+}
 fleet_check() { # fleet_check <local sha> <remote ref>
   local lsha="$1" rref="$2" name file lines line tree_line
+  case "$rref" in
+    refs/fleet/stop/*)
+      [ -f scripts/fleet-names.sh ] || fleet_refuse "scripts/fleet-names.sh is missing: this checkout is incomplete"
+      # shellcheck source=scripts/fleet-names.sh
+      . scripts/fleet-names.sh
+      name="${rref#refs/fleet/stop/}"
+      fleet_name_ok "$name" || fleet_refuse "$rref is not a name (letters, digits . _ -; 64 at most; no .., no .lock; see scripts/fleet-names.sh)"
+      fleet_stop_check "$lsha" "$rref"
+      return 0
+      ;;
+  esac
   name="${rref#refs/fleet/}"
   if [ "$name" = _roster ]; then file=roster; else
     printf '%s\n' "$name" | grep -Eqx '[a-z][a-z0-9-]{0,31}' || fleet_refuse "$rref is not refs/fleet/<name> (lowercase, digits, -) or refs/fleet/_roster"

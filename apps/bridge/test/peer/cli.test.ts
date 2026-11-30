@@ -45,7 +45,7 @@ async function cli(argv: string[], o: { secret?: string; terminal?: boolean } = 
 }
 
 async function start() {
-  h = Object.assign(await startHarness({ startBridge: false }), { secrets: memorySecrets() })
+  h = Object.assign(await startHarness({ startBridge: false, cliStub: true }), { secrets: memorySecrets() })
   return h
 }
 const config = () => new ConfigFile(join((h as Harness).home, 'config.json')).load()

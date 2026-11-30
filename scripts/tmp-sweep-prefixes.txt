@@ -20,6 +20,8 @@ talos-ul-end-
 
 # tmux-unknown tests (a scratch folder for a scripted tmux host)
 talos-hostgone-
+# RemoteShellHardeningTests.swift: the child-process marker file of the remote shell tests.
+talos-trs-child-
 talos-unit-
 
 # Update-window and draft-copy tests (a scratch home; a saved copy of Main's unsent text)

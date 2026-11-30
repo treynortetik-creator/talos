@@ -41,6 +41,9 @@ const lastOut = (h: Install) =>
     peer: string
   }
 
+const TWO_WROTE =
+  "Two linked agents have written since you last spoke, so I can't tell whose message this answers. Reply here first (anything), then send again."
+
 describe('the peer taint', () => {
   test('after a TASK from work, a fresh send to another peer is refused; after the owner speaks it passes', async () => {
     const a = await three()
@@ -57,8 +60,12 @@ describe('the peer taint', () => {
     const a = await three()
     await deliver(a, 'work')
     await deliver(a, 'play')
-    expect((await send(a, { peer: 'work' })).isError).toBe(true)
-    expect((await send(a, { peer: 'play' })).isError).toBe(true)
+    // kept on purpose: both messages are in main's context, so a send to either could carry the other's words to it
+    for (const peer of ['work', 'play']) {
+      const r = await send(a, { peer })
+      expect(r.isError).toBe(true)
+      expect(text(r)).toBe(TWO_WROTE)
+    }
     await ownerSays(a)
     expect((await send(a, { peer: 'work' })).isError).toBeFalsy()
   })

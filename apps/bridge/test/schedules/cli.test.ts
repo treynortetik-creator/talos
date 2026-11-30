@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { HEARTBEAT_META_KEY, heartbeatConfigHashOf } from '@talos-app/protocol'
 import { runCli } from '../../src/cli.ts'
-import { recordPass } from '../../src/heartbeat/tested.ts'
+import { recordPass, untestedLine } from '../../src/heartbeat/tested.ts'
 import { startHarness } from '../helpers.ts'
 import { ChronosBox, draft, MON_0700_EDT } from './chronos-box.ts'
 import { longTimeouts, sleep } from './harness.ts'
@@ -153,41 +153,42 @@ describe('talos-app schedules adopt (S3.7)', () => {
     expect(s.schedules[0]?.today).not.toBe('held') // a job adopt converts is never held (N2)
   })
 
-  test('an enabled heartbeat edited outside the app is approved only with a passing test of its settings; without one it stays on hold and the words say why', async () => {
-    const beat = {
-      schema: 'talos.heartbeat/1',
-      mode: 'shadow',
-      sources: [{ id: 'gh-main', kind: 'github', enabled: true, args: { repos: ['acme/widgets'] }, timeout_s: 30 }],
-      mutes: [],
-      wake_cap_per_day: 3,
-      run_timeout_s: 120,
-    }
-    const box = new ChronosBox(MON_0700_EDT)
-    cleanup.push(() => box.dispose())
-    box.configure({ sessionRunner: 'talos', approvalRequired: true })
-    box.create(
-      draft({
-        id: 'beat',
-        name: 'Beat',
-        when: { type: 'times', days: 'weekdays', times: ['09:45', '12:15', '14:45', '17:15'] },
-        meta: { [HEARTBEAT_META_KEY]: beat },
-      }),
-      MON_0700_EDT,
-    )
-    box.editPromptOutside('beat', 'Something else.\n') // now it is "changed outside": adopt is asked about it
-    expect(snapshot(box).schedules.find((j) => j.id === 'beat')?.changed_outside).toBe(true)
-    const home = join(box.dir, 'talos-home')
-    mkdirSync(home, { recursive: true })
-    const no = cliIO(['y'])
-    await runCli(['schedules', 'adopt'], no.io, env(box, home))
-    expect(no.err.join('\n')).toContain('Run a heartbeat test for these settings first')
-    expect(snapshot(box).schedules.find((j) => j.id === 'beat')?.changed_outside).toBe(true) // not approved
-    // a passing test of exactly these settings (what the bridge writes after a real test) lets it through
-    recordPass(home, heartbeatConfigHashOf(beat), Date.now())
-    const yes = cliIO(['y'])
-    await runCli(['schedules', 'adopt'], yes.io, env(box, home))
-    expect(snapshot(box).schedules.find((j) => j.id === 'beat')?.changed_outside).toBe(false)
-  })
+  // audit #10: the test is a warning, not a gate. Untested, the job is approved and the owner is told how to test it; tested, no line.
+  for (const tested of [false, true]) {
+    test(`an enabled heartbeat edited outside the app is approved ${tested ? 'with no warning when its settings passed a test' : 'with a plain warning when its settings were never tested'}`, async () => {
+      const beat = {
+        schema: 'talos.heartbeat/1',
+        mode: 'shadow',
+        sources: [{ id: 'gh-main', kind: 'github', enabled: true, args: { repos: ['acme/widgets'] }, timeout_s: 30 }],
+        mutes: [],
+        wake_cap_per_day: 3,
+        run_timeout_s: 120,
+      }
+      const box = new ChronosBox(MON_0700_EDT)
+      cleanup.push(() => box.dispose())
+      box.configure({ sessionRunner: 'talos', approvalRequired: true })
+      box.create(
+        draft({
+          id: 'beat',
+          name: 'Beat',
+          when: { type: 'times', days: 'weekdays', times: ['09:45', '12:15', '14:45', '17:15'] },
+          meta: { [HEARTBEAT_META_KEY]: beat },
+        }),
+        MON_0700_EDT,
+      )
+      box.editPromptOutside('beat', 'Something else.\n') // now it is "changed outside": adopt is asked about it
+      expect(snapshot(box).schedules.find((j) => j.id === 'beat')?.changed_outside).toBe(true)
+      const home = join(box.dir, 'talos-home')
+      mkdirSync(home, { recursive: true })
+      if (tested) recordPass(home, heartbeatConfigHashOf(beat), Date.now())
+      const c = cliIO(['y'])
+      await runCli(['schedules', 'adopt'], c.io, env(box, home))
+      expect(snapshot(box).schedules.find((j) => j.id === 'beat')?.changed_outside).toBe(false) // approved either way
+      const said = [...c.out, ...c.err].join('\n')
+      if (tested) expect(said).not.toContain("hasn't been tested")
+      else expect(said).toContain(untestedLine('Beat'))
+    })
+  }
 
   test('adopt writes nothing in $TALOS_APP_HOME', async () => {
     const box = legacyBox()

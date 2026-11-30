@@ -54,6 +54,21 @@ export function normalizeGmail(
       }),
     )
   }
+  const gone = isRecord(json.skipped) ? json.skipped : undefined
+  const day = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : '')
+  if (gone && day(gone.from) && day(gone.to)) {
+    // the script let go of a stretch of old, unread mail (older than the relay's dedup memory): said once, in plain words
+    out.push(
+      makeEvent(conn, source, {
+        kind: 'generic.event',
+        title: 'Some mail was skipped',
+        summary: `Some older mail from ${day(gone.from)} to ${day(gone.to)} could not be read. Check Gmail for it.`,
+        ts: new Date(raw.receivedAt).toISOString(),
+        priority: 'low',
+        dedup_key: `gmail:skipped:${day(gone.from)}:${day(gone.to)}`,
+      }),
+    )
+  }
   if (json.truncated === true) {
     const hour = Math.floor(raw.receivedAt / 3_600_000)
     out.push(

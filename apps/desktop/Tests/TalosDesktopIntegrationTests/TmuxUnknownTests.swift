@@ -243,7 +243,11 @@ struct TmuxUnknownTests {
     t.agentsPoll = 0.5
     t.backoff = Backoff(steps: [0.3, 0.5, 0.5, 0.5, 0.5], jitter: 0)
     let r = try Rig(.tmux, scenario: "slow-notice.sh", env: ["FAKE_CRASH_ON_FILE": "1", "FAKE_NOTICE_DELAY": "0"], timings: t)
-    r.boundedReadDeadline = 0.4
+    // Not the 0.4 of the refusing cases: nothing here refuses a read, only the respawn-pane call is slow. One read can wait up to
+    // `boundedReadTimeout` (1 s) on a loaded Mac, and a deadline shorter than that gives up after the first stalled read of the
+    // session or pane look (paneUnreadable launched=false, before anything was launched). 4 s lets such a read be asked again; the
+    // unknown this test is about comes from the timed-out respawn-pane (launched=yes), and a read that answers ends the wait at once.
+    r.boundedReadDeadline = 4
     defer { r.teardown() }
     let shim = try Shim(r, armOn: "never", refusal: .refused, slowOn: "respawn-pane")
     r.tmuxBin = shim.path

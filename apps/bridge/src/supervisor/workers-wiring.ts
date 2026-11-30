@@ -3,7 +3,7 @@
 // knows (Trusted): the Talos home, Main's ceiling read now, the claude it resolved, and the folder it checked on its own. A thread
 // with an MCP allow list (session_opts.mcp_allow) gets its plan from worker-mcp.ts, written before the launch (P3d3, part 7).
 import { randomBytes } from 'node:crypto'
-import { accessSync, constants, lstatSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { accessSync, constants, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import {
   AUTO_CONTINUE_AT_LIMIT_DEFAULT,
@@ -11,29 +11,27 @@ import {
   SPEC_HASH_PATTERN,
   ThreadSessionOpts,
   threadSessionMode,
-  workerMcpConfigPath,
 } from '@talos-app/protocol'
 import { ensureDir, writeFileAtomic } from '../fsutil.ts'
-import { planOsSandbox } from '../guards/os-sandbox.ts'
+import { planOsSandbox, SWITCH_UNREADABLE_NOTE } from '../guards/os-sandbox.ts'
+import { mcpConfigFiles } from '../guards/os-sandbox-mcp.ts'
 import { workerDir } from '../worker/files.ts'
-import { claudeMdExcludes, instructionsText } from '../worker/instruction-files.ts'
 import {
   FIX,
   folderNarrowingRules,
   PROJECT_CHECK_FILE,
   projectCheckText,
-  projectSettingsFiles,
   sessionSettingsFolders,
   sessionSettingsProblem,
   writeProjectCheck,
 } from '../worker/project-settings.ts'
 import { folderChain, sessionFilesProblem } from '../worker/session-files.ts'
-import { preAcceptFolderTrust, trustConfigFile } from './folder-trust.ts'
+import { claimLeftOut, mcpLeftOutLine } from './launch-notes.ts'
 import { INSTRUCTIONS_ENTRY, instructionsDigest, type LaunchSpecInputs, launchSpecHash } from './launch-spec.ts'
-import { ownerChose } from './owner-folders.ts'
+import { writeLockedMcp } from './locked-mcp.ts'
 import { rootedHookDir } from './rooted-kit.ts'
 import { strictlyInside } from './sub-thread-folder.ts'
-import { seedThreadState } from './thread-state-seed.ts'
+import { prepareWorkerFolder } from './worker-folder-prep.ts'
 import {
   type HookPlace,
   installWorkerHook,
@@ -46,7 +44,6 @@ import {
 import { unreadOpts, workerLaunch } from './worker-launch.ts'
 import {
   claudeJsonHome,
-  planWorkerMcp,
   visibleMcpNames,
   type WorkerMcpPlan,
   WorkerMcpWriteError,
@@ -60,7 +57,6 @@ import {
   existingSubThreadFolder,
   FOLDER_NOT_NAMEABLE,
   fenceSafe,
-  INSTRUCTION_FILES_MODE,
   knownMode,
   lastFlagValue,
   type MainCeiling,
@@ -88,9 +84,9 @@ import {
   WorkerSpecRefused,
   workerHookFixed,
   workerStatusLineCommand,
-  workerSystemPromptPath,
 } from './worker-spec.ts'
 import { effectiveOpts, ownOpts, subLaunch } from './worker-subthreads.ts'
+import { threadMcp, threadSystemPrompt } from './worker-thread-plan.ts'
 import type { WorkerDeps } from './worker-types.ts'
 import type { WorkerPlan, WorkerThread } from './workers.ts'
 
@@ -242,6 +238,8 @@ export type PlannerInputs = {
   mainEnv?: () => Record<string, string> | null
   /** Claude Code's managed settings folder: managedSettingsDir() in production, a folder of the test's own in tests. */
   managedDir: string
+  /** The folders besides the session's that a session can write (default: the shared temp folders); a test whose files sit in a temp folder names none. */
+  writableRoots?: readonly string[]
   /** The kit's vendor folder whose sealed release supplies the hook (default: kitVendor of the supervisor's own environment). */
   kitVendor?: string
   /**
@@ -444,7 +442,7 @@ function parentFolderRules(
  * it off; said in the audit log) and the opt-in OS sandbox (guards/os-sandbox.ts: off changes nothing; on, the start is refused unless
  * the protected files are fine, else the pieces the settings carry).
  */
-function startSwitches(i: PlannerInputs, thread: string, folder: string, dry: boolean, loadsProject: boolean) {
+function startSwitches(i: PlannerInputs, thread: string, folder: string, dry: boolean, _loadsProject: boolean) {
   const threadFence = i.threadFence?.() !== false
   if (!threadFence && !dry) i.audit?.('worker_thread_fence_off', { thread })
   const on = i.osSandbox?.() // 'kept_on': config.json could not be read and the lock was on at the last good reading (the owner is told)
@@ -601,27 +599,13 @@ export function workerPlanner(given: PlannerInputs) {
       audit?.('worker_hook_missing', { thread: p.thread.id, why: hook.problem })
       return { refused: { code: 'start_failed', detail: hook.problem, hookMissing: hook.problem } }
     }
-    // the list's plan, made from the thread folder as it really is (no list: none, and the launch is as before)
-    let mcp: WorkerMcpPlan | null = null
-    // no list: an mcp.json an earlier launch wrote (it holds server credentials) is not left on disk
-    if (p.thread.mcpAllow === undefined && !p.dry)
-      rmSync(workerMcpConfigPath(i.talosHome, p.thread.id), { force: true })
-    if (p.thread.mcpAllow !== undefined) {
-      mcp = planWorkerMcp({
-        allow: p.thread.mcpAllow,
-        agentDir: i.agentDir,
-        cwd: folder,
-        home: i.configHome ?? i.userHome,
-        claudeDir: i.claudeDir,
-        talosHome: i.talosHome,
-        threadId: p.thread.id,
-      })
-      if (!mcp) return refuse("the MCP list needs a talos-app server in the agent folder's .mcp.json")
-    }
-    const main = mainCeiling(i, read)
-    const permissionFlag = main.permissionArgs.find((a) => PERMISSION_FLAGS.test(a)) ?? null
     const sw = startSwitches(i, p.thread.id, folder, p.dry === true, isAgentFolder)
     if ('refusal' in sw) return refuse(sw.refusal)
+    const planned = threadMcp(i, p, !!sw.osSandbox, folder, isAgentFolder, others)
+    if ('refusal' in planned) return refuse(planned.refusal)
+    const mcp = planned.mcp
+    const main = mainCeiling(i, read)
+    const permissionFlag = main.permissionArgs.find((a) => PERMISSION_FLAGS.test(a)) ?? null
     try {
       const sessionRules = sessionSettingsRules(i, read, [...fences, ...chain], !sw.threadFence)
       const inputs: WorkerInputs = {
@@ -666,6 +650,7 @@ export function workerPlanner(given: PlannerInputs) {
         parentDeny: parentRules.deny,
         threadFence: inputs.threadFence !== false,
         autoContinueAtLimit: sw.autoContinueAtLimit,
+        osSandbox: sw.osSandbox,
         main,
         claudePath: claude,
         cwd: folder,
@@ -684,7 +669,8 @@ export function workerPlanner(given: PlannerInputs) {
       })
       if (!p.dry) {
         prepareWorkerFolder(i, p.thread, audit, isAgentFolder ? null : folder)
-        if (mcp) writeWorkerMcp(mcp)
+        if (mcp?.locked) writeLockedMcp(mcp, i.talosHome, p.thread.id)
+        else if (mcp) writeWorkerMcp(mcp)
         writeFileAtomic(join(workerDir(i.talosHome, p.thread.id), 'settings.json'), spec.settingsJSON, 0o600)
       }
       // the folder the bridge checks again at every permission request (in the fenced Talos home, out of the session's reach)
@@ -695,34 +681,32 @@ export function workerPlanner(given: PlannerInputs) {
       // replaced by a fixed word, so the same files are the same spec at every start (Fable R1-1)
       const promptToken = randomBytes(9).toString('hex')
       // outside the agent folder: the preamble and the thread's instruction files (Claude Code loads none of them there)
-      if (!isAgentFolder) {
-        const instructions = instructionsText(
-          folder,
-          realOrNull(i.userHome) ?? i.userHome,
-          INSTRUCTION_FILES_MODE,
-          promptToken,
-          // what Claude Code loads itself as user memory, from Main's config folder and the owner's ~/.claude
-          [
-            ...new Set(
-              [join(i.userHome, '.claude'), i.claudeDir].map((d) => realOrNull(d)).filter((d): d is string => !!d),
-            ),
-          ],
-          // the owner's claudeMdExcludes, from the user settings and the folder's own (as Claude Code would honour them)
-          claudeMdExcludes([
-            ...[join(i.userHome, '.claude'), i.claudeDir].flatMap((d) => [
-              join(d, 'settings.json'),
-              join(d, 'settings.local.json'),
-            ]),
-            ...loaded.flatMap((l) => projectSettingsFiles(l.folder)),
-          ]),
-        )
-        const preamble = workerPreamble(i.agentDir, p.thread.id) ?? ''
-        systemPrompt = [preamble, instructions.text].filter((x) => x !== '').join('\n\n')
-        if (!p.dry) writeFileAtomic(workerSystemPromptPath(i.talosHome, p.thread.id), systemPrompt, 0o600)
-      }
+      if (!isAgentFolder) systemPrompt = threadSystemPrompt(i, p, folder, loaded, promptToken)
       const argv = [spec.program, ...spec.args]
+      // servers the lock left out of the file: audited, and told once per run per set (as Main's are), with a list or without
+      const leftNames = mcp?.locked ? (mcp.leftOut ?? []).map((l) => l.name) : []
+      let leftNote: string | undefined
+      if (leftNames.length > 0 && !p.dry) {
+        audit?.('mcp_left_out', { thread: p.thread.id, servers: leftNames.join(', ') })
+        if (claimLeftOut(leftNames)) leftNote = mcpLeftOutLine(leftNames)
+      }
       return {
-        ...workerLaunch(p.thread.id, argv, spec, sw.osSandbox ? { home: i.talosHome, folder } : null, sw.unreadable),
+        ...workerLaunch(
+          p.thread.id,
+          argv,
+          spec,
+          sw.osSandbox
+            ? {
+                home: i.talosHome,
+                folder,
+                ...(mcp ? { mcp: { file: mcp.configPath, bytes: mcp.configJSON } } : {}),
+              }
+            : null,
+          sw.unreadable,
+        ),
+        ...(leftNote
+          ? { lockNote: [sw.unreadable ? SWITCH_UNREADABLE_NOTE : null, leftNote].filter(Boolean).join('. ') }
+          : {}),
         settingsJSON: spec.settingsJSON,
         cwd: spec.cwd,
         ...specHashOf(
@@ -743,7 +727,7 @@ export function workerPlanner(given: PlannerInputs) {
           }),
           p.dry,
         ),
-        ...(mcp && (mcp.missing.length > 0 || mcp.refused.length > 0)
+        ...(mcp && !mcp.all && (mcp.missing.length > 0 || mcp.refused.length > 0)
           ? { mcpLeftOut: { missing: [...mcp.missing], refused: [...mcp.refused] } }
           : {}),
         ...(settingsWarning ? { settingsIgnored: settingsWarning } : {}),
@@ -757,55 +741,6 @@ export function workerPlanner(given: PlannerInputs) {
       return refuse((e as Error).message)
     }
   }
-}
-
-/**
- * The worker's own folder in the Talos home, and its live state file in the agent folder (made if missing; a problem is audited
- * and never stops the start).
- */
-function prepareWorkerFolder(
-  i: PlannerInputs,
-  thread: { id: string; name?: string | null; cwd: string; sub?: { parentId?: string } },
-  audit: PlannerInputs['audit'],
-  trustFolder: string | null,
-): void {
-  ensureDir(workerDir(i.talosHome, thread.id))
-  const seeded = seedThreadState(i.agentDir, thread.id, thread.name)
-  if ('problem' in seeded) audit?.('worker_state_seed_failed', { thread: thread.id, why: seeded.problem })
-  if (trustFolder !== null) acceptFolderTrust(i, thread, trustFolder, audit)
-}
-
-/**
- * The owner chose this folder for the thread: Claude Code's trust question for it is answered now (folder-trust.ts), before the
- * session starts. Never the agent folder (Main's trust is first-start's). A refusal or a failure never stops the start: it is
- * audited, and the question on the pane then reaches the phone as a card (worker-dialogs.ts).
- */
-function acceptFolderTrust(
-  i: PlannerInputs,
-  thread: { id: string; cwd: string; sub?: { parentId?: string } },
-  folder: string,
-  audit: PlannerInputs['audit'],
-): void {
-  // only a folder the owner chose (a signed config.patch: owner-folders.ts), never one `lead init` or a hand edit wrote: for those
-  // the trust card shows the folder and the owner decides
-  const ids = [thread.id, ...(thread.sub?.parentId ? [thread.sub.parentId] : [])]
-  if (!ownerChose(i.talosHome, ids, thread.cwd, folder)) {
-    audit?.('worker_folder_trust_refused', {
-      thread: thread.id,
-      why: 'the folder is not recorded as the owner’s choice',
-    })
-    return
-  }
-  const r = preAcceptFolderTrust({
-    configFile: trustConfigFile(i.configHome ?? i.userHome),
-    folder,
-    chosen: [thread.cwd],
-    home: i.userHome,
-    talosHome: i.talosHome,
-    agentDir: i.agentDir,
-  })
-  if (!r.ok) audit?.('worker_folder_trust_refused', { thread: thread.id, why: r.why })
-  else if (r.wrote) audit?.('worker_folder_trust_accepted', { thread: thread.id })
 }
 
 /** The files of a launch's spec (launch-spec.ts): each file the start writes, by the bytes it computed, and its other inputs. */
@@ -973,6 +908,12 @@ function sessionSettingsRules(
         join(i.userHome, '.claude.json'),
         join(i.configHome ?? i.userHome, '.claude.json'),
         join(mainJsonHome(i, read), '.claude.json'),
+        // the files Main starts with --mcp-config: the lock reads its servers from them
+        ...mcpConfigFiles(read.args, i.agentDir),
+        // the older name Claude Code reads when it is a non-empty file (claudeConfigFile): followed always, so denied always
+        ...[join(i.userHome, '.claude'), i.claudeDir, i.claudeDirOf?.(read.env) ?? i.claudeDir].map((d) =>
+          join(d, '.config.json'),
+        ),
       ]),
     ],
     { fenceOff, home: i.userHome },

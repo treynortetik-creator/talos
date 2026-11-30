@@ -66,6 +66,20 @@ enum OsSandboxLaunch {
     hook?()
   }
 
+  /// TESTS ONLY: like `setAfterFirstCheck`, run right after the locked MCP file is written: where a test swaps it before the spawn.
+  nonisolated(unsafe) private static var afterMcpWriteHooks: [String: () -> Void] = [:]
+  static func setAfterMcpWrite(home: String, _ hook: (() -> Void)?) {
+    hookLock.lock()
+    defer { hookLock.unlock() }
+    afterMcpWriteHooks[home] = hook
+  }
+  static func runAfterMcpWrite(home: String) {
+    hookLock.lock()
+    let hook = afterMcpWriteHooks[home]
+    hookLock.unlock()
+    hook?()
+  }
+
   /// The sandbox for one start: the preflight, the folder checks, the pieces and the excludes file (nothing written when `dry`). `env` is the
   /// environment the session starts in (the login environment): its own `GIT_CONFIG_COUNT` is kept, ours added after, and the kit release is
   /// found from it, never from this app's own environment. `agentDir` is the agent folder Main runs in; it no longer decides the recorded bridge
@@ -103,12 +117,23 @@ extension OsSandboxLaunch {
   }
 }
 
+extension OsSandboxLaunch {
+  private static let toldMcpLock = NSLock()
+  nonisolated(unsafe) private static var toldMcp: Set<String> = []
+  /// True once per run of the app for one set of left-out server names (of one Talos home): the owner is told a set once, however many starts leave it out.
+  static func firstLeftOut(talosHome: String, names: [String]) -> Bool {
+    toldMcpLock.lock()
+    defer { toldMcpLock.unlock() }
+    return toldMcp.insert(talosHome + "\n" + names.sorted().joined(separator: ",")).inserted
+  }
+}
+
 extension Supervisor {
   /// Main's one `--settings` (GuardsSettings.applyingToMain): the optional guards, Claude Code's own computer use turned off, and, with the OS
   /// sandbox switch ("Extra lock on protected files", config.json os_sandbox, read again at every start) on, the sandbox block and its
   /// environment. With the switch on, a start that cannot carry the lock is refused: the one line is returned and nothing is started. A
   /// config.json that cannot be read keeps the state of the last good reading, off when there was none (an audit line; one notice when it stays on), as on the TypeScript side.
-  func mainGuards(_ args: inout [String], env: [String: String], cwd: String) -> String? {
+  func mainGuards(_ args: inout [String], env: [String: String], cwd: String, mcp mcpPlanned: inout (file: String, bytes: Data)?) -> String? {
     for n in OsSandbox.clearLegacyFlags(talosHome: talosAppHome) { audit("os_sandbox_old_lock", ["why": n]) }
     var on = false
     var keptOnNotice = false
@@ -121,6 +146,10 @@ extension Supervisor {
       keptOnNotice = keptOn
     }
     let given = args
+    // with the lock off, the locked file an earlier start left (it holds the owner's server credentials) is not kept
+    if !on { unlink(OsSandboxMcp.mainPath(talosHome: talosAppHome)) }
+    var told: (names: [String], notes: [String])?
+    var written: (file: String, bytes: Data)?
     let guarded = GuardsSettings.applyingToMain(
       to: args, talosHome: talosAppHome, cwd: cwd,
       sandbox: on
@@ -128,9 +157,23 @@ extension Supervisor {
           OsSandboxLaunch.prepare(
             talosHome: self.talosAppHome, home: self.options.home, folder: cwd, claudeDir: WorkerMcp.claudeDir(home: self.options.home, env: env),
             env: env, loadsProject: true, dry: false, launchArgs: given, agentDir: cwd, audit: { self.audit($0, $1) })
+        } : nil,
+      mcp: on
+        ? { owner in
+          switch self.planMainMcp(owner, env: env, cwd: cwd) {
+          case .refused(let why):
+            self.audit("os_sandbox_refused", ["why": why])
+            return .refused(why)
+          case .ready(let flags, let rest, let file, let bytes, let names, let notes, let deny):
+            written = (file, bytes)
+            told = (names, notes)
+            return .ready(flags: flags, args: rest, deny: deny)
+          }
         } : nil)
     if let why = guarded.refusal { return why }
     args = guarded.args
+    mcpPlanned = written
+    if let told { tellMcp(told.names, notes: told.notes) }
     // the owner hears of a kept-on lock only when this start really carries it (no refusal, no "not active" warning), and once per run; a lock
     // never switched on is not announced
     if keptOnNotice, !guarded.warnings.contains(where: { $0.hasSuffix(GuardsSettings.sandboxNotOn) }), OsSandboxLaunch.firstUnreadable(talosHome: talosAppHome) {
@@ -144,15 +187,61 @@ extension Supervisor {
     return nil
   }
 
+  private enum MainMcp {
+    case refused(String)
+    case ready(flags: [String], args: [String], file: String, bytes: Data, names: [String], notes: [String], deny: [String])
+  }
+
+  /// Main's locked MCP file: planned from the owner's own files (his `--mcp-config` folded in), written 0600 into the Talos home's `guards` folder, and
+  /// the flags that make Claude Code read only it. A line is a refusal.
+  private func planMainMcp(_ given: [String], env: [String: String], cwd: String) -> MainMcp {
+    let context = OsSandboxMcp.ContextInput(talosHome: talosAppHome, userHome: options.home, folder: cwd, env: env)
+    // an --mcp-config file in a folder a session can write is not read (a session could have written it), and none of its files can be edited by one
+    let folded = OsSandboxMcp.foldFlags(
+      given, cwd: cwd, read: { try? String(contentsOfFile: $0, encoding: .utf8) }, writable: OsSandboxMcp.mcpWritableRoots(context))
+    let claudeDir = WorkerMcp.claudeDir(home: options.home, env: env)
+    let input = OsSandboxMcp.MainInput(
+      context: context,
+      claudeDir: claudeDir,
+      trusted: OsSandboxLaunch.recordedBridge(talosHome: talosAppHome, home: options.home), managedDir: options.managedDir, extra: folded.extra)
+    switch OsSandboxMcp.planMain(input, dry: false) {
+    case .refused(let why): return .refused(why)
+    case .plan(let p):
+      do { try OsSandboxMcp.writeLockedFile(p.configPath, p.configJSON, top: talosAppHome) } catch { return .refused("\(error)") }
+      OsSandboxLaunch.runAfterMcpWrite(home: talosAppHome)
+      return .ready(
+        flags: ["--strict-mcp-config", "--mcp-config=" + p.configPath], args: folded.args, file: p.configPath, bytes: p.configJSON,
+        names: p.leftOut.map { $0.name }, notes: folded.warnings,
+        deny: OsSandboxMcp.lockedMainDenyRules(
+          userHome: options.home, claudeDir: claudeDir, configHome: (env["CLAUDE_CONFIG_DIR"] ?? "").isEmpty ? options.home : claudeDir,
+          mcpFiles: OsSandboxMcp.mcpConfigFiles(given, cwd: cwd)))
+    }
+  }
+
+  /// What the owner and the audit log hear of Main's MCP file: the servers left out (names only, once per run for one set of names) and the folded flags.
+  private func tellMcp(_ names: [String], notes: [String]) {
+    if !names.isEmpty {
+      audit("mcp_left_out", ["servers": names.joined(separator: ", ")])
+      if OsSandboxLaunch.firstLeftOut(talosHome: talosAppHome, names: names) { _ = postToPhone { _ in OsSandboxMcp.leftOutLine(names) } }
+    }
+    for n in notes { audit("mcp_flags_folded", ["why": n]) }
+  }
+
   /// The last step before Main's process starts (the TypeScript twin is PtyLaunch.beforeStart): with the switch on, the whole check runs again
   /// (nothing written), so a second name made for a protected file between the first check and the spawn refuses the start. The line, or nil.
-  func sandboxRecheck(env: [String: String], cwd: String, args: [String]) -> String? {
+  func sandboxRecheck(env: [String: String], cwd: String, args: [String], mcp: (file: String, bytes: Data)?) -> String? {
     if !OsSandbox.switchState(talosHome: talosAppHome).isOn { return nil }
     let r = OsSandboxLaunch.prepare(
       talosHome: talosAppHome, home: options.home, folder: cwd, claudeDir: WorkerMcp.claudeDir(home: options.home, env: env), env: env,
       loadsProject: true, dry: true, launchArgs: args, agentDir: cwd, audit: { _, _ in })
-    guard case .refused(let why) = r else { return nil }
-    audit("os_sandbox_refused", ["why": why, "at": "spawn"])
+    if case .refused(let why) = r {
+      audit("os_sandbox_refused", ["why": why, "at": "spawn"])
+      return why
+    }
+    // the lock is on and the file Main reads must still be the one that was planned: no other name, no other bytes
+    // (no plan: this start does not carry the lock, e.g. the owner's own `--settings`, which is said at the start; nothing to compare)
+    let why = mcp.flatMap { OsSandboxMcp.recheck(file: $0.file, bytes: $0.bytes, talosHome: talosAppHome) }
+    if let why { audit("os_sandbox_refused", ["why": why, "at": "spawn"]) }
     return why
   }
 }

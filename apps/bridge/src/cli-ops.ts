@@ -1,0 +1,259 @@
+// The named operations a `talos-app` command can ask the live bridge to do over hub.sock (R0754 step 1). The bridge's one Ed25519
+// key signs every call to the relay; a CLI command no longer loads that key, it asks the bridge, which signs. There is NO op that
+// signs bytes it is handed, none that rotates a key, and none that returns private key material: each op below is one fixed call
+// to the relay with arguments checked here.
+//
+// Who may ask is decided by the hub (hub/server.ts `onCli`): the same socket as a main-session hook (0600 in a 0700 folder, the
+// bridge must be live), and a line that names a thread, a pid or a nonce is refused, so no op runs "as" a thread session. Nothing
+// in an op's arguments can name another identity than the CLI command could already use: the reply frame is the agent's, never
+// `system`; a share link binds only to a device pinned in devices.json; a device is revoked at the relay only after the owner's
+// command has marked it revoked here.
+import {
+  type AttachmentRefT,
+  DeviceId,
+  type Frame,
+  MAX_FRAME_BYTES,
+  newUlid,
+  PeerName,
+  parseFrame,
+  ShareTokenId,
+  ThreadId,
+} from '@talos-app/protocol'
+import { z } from 'zod'
+import type { DeviceStore } from './devices.ts'
+import { workerReplyProblem } from './hub/worker-fence.ts'
+import type { PublicKeyInfo } from './keys.ts'
+import { MediaError } from './media.ts'
+import { type RelayHttp, RelayHttpError } from './relay-http.ts'
+import { RelayRejectedError } from './transport.ts'
+
+export { NOT_RUNNING } from './transport.ts'
+
+/**
+ * The line on hub.sock. A thread session proves itself with `thread_id`, `pid` and `nonce` together, as its hooks do; with them it
+ * may only post into its own thread. Without them the caller is Main, as a main-session hook is.
+ */
+export const CliLine = z.looseObject({
+  t: z.literal('cli'),
+  id: z.string().min(1).max(64),
+  op: z.string().min(1).max(40),
+  args: z.record(z.string(), z.unknown()).default({}),
+  thread_id: ThreadId.optional(),
+  pid: z.number().int().positive().optional(),
+  nonce: z.string().min(16).max(64).optional(),
+})
+
+export type CliResult =
+  | { t: 'cli_result'; id: string; ok: true; data?: unknown }
+  | {
+      t: 'cli_result'
+      id: string
+      ok: false
+      code: string
+      message: string
+      /** The relay's own refusal, so the command can say why (a 401 gets the clock and key hints). */
+      relay?: { status: number; message: string; detail?: string; server_date?: number }
+    }
+
+/** What the ops need from the live bridge. */
+export type CliOpDeps = {
+  http: Pick<
+    RelayHttp,
+    | 'getDigest'
+    | 'revokeDevice'
+    | 'requeueBugReport'
+    | 'createShareToken'
+    | 'revokeShareToken'
+    | 'createPeer'
+    | 'listPeers'
+    | 'deletePeer'
+    | 'mintPeerLink'
+    | 'getPeerLink'
+    | 'rotatePeer'
+  >
+  devices: Pick<DeviceStore, 'list'>
+  /** The bridge's own key, public half; undefined when the bridge has none. */
+  keyInfo(): PublicKeyInfo | undefined
+  /** "Lock Talos settings" is on (read live). */
+  settingsLocked(): boolean
+  /** Set when the line carried a thread session's proof: its thread, and what the hub's fence says about a frame it sends. */
+  caller?: { thread: string; frameProblem(f: Frame): { code: string; message: string } | undefined }
+  now(): number
+  /**
+   * The rest of the CLI's agent rules for this op (the settings lock for a device, the outside-text rule, the device his latest message
+   * came from), judged by the bridge from its own records; a refusal is the CLI's own line. Undefined for an op they do not cover.
+   */
+  parity?(op: string, args: Record<string, unknown>): { code: string; message: string } | undefined
+  /** A reply's thread problem (unknown or archived), in the words the reply tool uses; undefined when fine. */
+  threadProblem(thread: string): string | undefined
+  /** Reads a local file and uploads it as the bridge does for its own agent (a command-line `codex` attaching what Codex made). */
+  uploadFile(
+    path: string,
+    o: { role?: 'attachment' | 'voice_reply'; name?: string; mime?: string; kind?: AttachmentRefT['kind'] },
+  ): Promise<AttachmentRefT>
+  /** Sends a durable frame the way the bridge sends its own (socket and outbox, or HTTP). */
+  sendDurable(frame: Frame): Promise<{ state: 'acked' | 'queued'; seq?: number }>
+}
+
+export const LAST_DEVICE = "That's the last approved device, so removing it would lock the owner out of Talos."
+export const PEERS_LOCKED =
+  "The settings lock is on, so this can't change peers. Turn the lock off in Settings, or use the app."
+const NOT_IN_THREAD_SESSION = "This isn't available in a thread session."
+
+class OpRefusal extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+const Str = (max: number) => z.string().min(1).max(max)
+const none = z.strictObject({})
+
+type Op = { args: z.ZodType; run(d: CliOpDeps, a: never): Promise<unknown> | unknown; peers?: true }
+/** `peers`: it changes the linked agents, so "Lock Talos settings" refuses it (the CLI's rule for an agent, kept inside the bridge). */
+const op = <S extends z.ZodType>(
+  args: S,
+  run: (d: CliOpDeps, a: z.infer<S>) => Promise<unknown> | unknown,
+  flags: { peers?: true } = {},
+): Op => ({ args, run: run as Op['run'], ...flags })
+
+/** The names, and nothing else, a `cli` line can ask for. A test pins this list: a new op is a decision, not an accident. */
+export const CLI_OPS: Record<string, Op> = {
+  digest: op(z.strictObject({ since: Str(40).optional() }), (d, a) => d.http.getDigest(a.since)),
+  devices_revoke: op(z.strictObject({ id: DeviceId }), (d, a) => {
+    // the owner's command marks the device revoked in devices.json first; the relay is told only about a device that is
+    const dev = d.devices.list().find((x) => x.id === a.id)
+    if (!dev?.revoked_at)
+      throw new OpRefusal(
+        'not_revoked_here',
+        `${a.id} is not marked revoked on this computer, so the relay was not told.`,
+      )
+    // never the last approved device, whoever asks, lock or not: it would lock the owner out
+    if (!d.devices.list().some((x) => x.id !== a.id && x.pinned_at && !x.revoked_at))
+      throw new OpRefusal('last_device', LAST_DEVICE)
+    return d.http.revokeDevice(a.id)
+  }),
+  bug_requeue: op(z.strictObject({ id: Str(80) }), (d, a) => d.http.requeueBugReport(a.id)),
+  share_mint: op(z.strictObject({ label: Str(120), device_id: DeviceId, files: z.boolean() }), async (d, a) => {
+    const dev = d.devices.list().find((x) => x.id === a.device_id)
+    if (!dev?.pinned_at || dev.revoked_at)
+      throw new OpRefusal('device_not_pinned', `${a.device_id} is not a pinned device on this computer.`)
+    return d.http.createShareToken({
+      label: a.label,
+      device_id: a.device_id,
+      scopes: a.files ? ['text', 'files'] : ['text'],
+    })
+  }),
+  share_revoke: op(z.strictObject({ id: ShareTokenId }), async (d, a) => ({
+    revoked: await d.http.revokeShareToken(a.id),
+  })),
+  peer_create: op(
+    z.strictObject({ name: PeerName, daily_cap: z.number().int().min(1).max(1_000_000).optional() }),
+    (d, a) => d.http.createPeer({ name: a.name, ...(a.daily_cap ? { daily_cap: a.daily_cap } : {}) }),
+    { peers: true },
+  ),
+  peer_list: op(none, (d) => d.http.listPeers()),
+  peer_delete: op(
+    z.strictObject({ name: PeerName }),
+    async (d, a) => {
+      await d.http.deletePeer(a.name)
+      return {}
+    },
+    { peers: true },
+  ),
+  peer_link_mint: op(z.strictObject({ name: PeerName }), (d, a) => d.http.mintPeerLink(a.name), { peers: true }),
+  peer_link_get: op(z.strictObject({ name: PeerName }), (d, a) => d.http.getPeerLink(a.name), { peers: true }),
+  peer_rotate: op(z.strictObject({ name: PeerName }), (d, a) => d.http.rotatePeer(a.name), { peers: true }),
+  // A file for a CLI `codex` or `post` message: the bridge reads and uploads it. The path is judged by the same rules as for a
+  // message the bridge's own agent sends (absolute, a regular file, under 50 MB, never a protected file such as a key or .env).
+  media_put: op(
+    z.strictObject({
+      path: Str(4096),
+      role: z.enum(['attachment', 'voice_reply']).optional(),
+      name: Str(200).optional(),
+      mime: Str(100).optional(),
+      kind: z.enum(['image', 'audio', 'voice_note', 'video', 'file', 'html']).optional(),
+    }),
+    async (d, a) => {
+      const { path, ...o } = a
+      try {
+        return await d.uploadFile(path, o)
+      } catch (e) {
+        if (e instanceof MediaError) throw new OpRefusal('bad_file', e.message)
+        throw e
+      }
+    },
+  ),
+  // A CLI `post` or `codex`: the agent's own message, built by the reply tool in the CLI process and sent here. The same checks a
+  // thread session's post gets, minus its thread proof: an agent message, text or file, `via: headless`, in a thread that
+  // exists and is not archived. It can never be a system row (the app's own voice) or carry a field the reply tool does not set.
+  reply: op(z.strictObject({ frame: z.record(z.string(), z.unknown()) }), async (d, a) => {
+    if (JSON.stringify(a.frame).length > MAX_FRAME_BYTES) throw new OpRefusal('too_large', 'frame too large')
+    const p = parseFrame(a.frame, { direction: 'bridge_to_relay' })
+    if (!p.ok) throw new OpRefusal('bad_frame', p.message)
+    if (p.frame.type !== 'reply') throw new OpRefusal('bad_frame', 'only a reply can be sent this way')
+    // the caller never picks the time: the bridge stamps it, as the command's own tool did
+    const f = { ...p.frame, message: { ...p.frame.message, created_at: new Date(d.now()).toISOString() } }
+    const fenced = d.caller?.frameProblem(f)
+    if (fenced) throw new OpRefusal(fenced.code, fenced.message)
+    if (f.message.author !== 'agent') throw new OpRefusal('bad_frame', 'only agent messages')
+    if (f.message.via !== 'headless') throw new OpRefusal('bad_frame', 'a command-line message is via "headless"')
+    const why = workerReplyProblem(f.message)
+    if (why) throw new OpRefusal('bad_frame', why)
+    if (!ThreadId.safeParse(f.message.thread_id).success) throw new OpRefusal('bad_frame', 'not a thread id')
+    const tp = d.threadProblem(f.message.thread_id)
+    if (tp) throw new OpRefusal('bad_thread', tp)
+    try {
+      return await d.sendDurable(f)
+    } catch (e) {
+      if (e instanceof RelayRejectedError) throw new OpRefusal(e.code, e.message)
+      throw e
+    }
+  }),
+}
+
+/** Runs one op. Never throws: every failure is an answer the command can print. */
+export async function runCliOp(d: CliOpDeps, id: string, opName: string, rawArgs: unknown): Promise<CliResult> {
+  const fail = (code: string, message: string): CliResult => ({
+    t: 'cli_result',
+    id,
+    ok: false,
+    code,
+    message: message.slice(0, 300),
+  })
+  if (!Object.hasOwn(CLI_OPS, opName)) return fail('unknown_op', `the bridge has no operation "${opName.slice(0, 40)}"`)
+  const o = CLI_OPS[opName] as Op
+  const a = o.args.safeParse(rawArgs)
+  if (!a.success) return fail('bad_args', `${opName}: ${a.error.issues[0]?.message ?? 'the arguments are not right'}`)
+  if (d.caller && opName !== 'reply') return fail('not_available', NOT_IN_THREAD_SESSION)
+  if (o.peers && d.settingsLocked()) return fail('settings_locked', PEERS_LOCKED)
+  const par = d.parity?.(opName, a.data as Record<string, unknown>)
+  if (par) return fail(par.code, par.message)
+  if (!d.keyInfo()) return fail('no_key', 'The bridge has no key. Run: talos-app init --relay-url <url>.')
+  try {
+    const data = await o.run(d, a.data as never)
+    return { t: 'cli_result', id, ok: true, ...(data !== undefined ? { data } : {}) }
+  } catch (e) {
+    if (e instanceof OpRefusal) return fail(e.code, e.message)
+    if (e instanceof RelayHttpError)
+      return {
+        t: 'cli_result',
+        id,
+        ok: false,
+        code: 'relay',
+        message: e.message.slice(0, 300),
+        relay: {
+          status: e.status,
+          message: e.message.slice(0, 300),
+          ...(e.detail ? { detail: e.detail.slice(0, 300) } : {}),
+          ...(e.serverDate !== undefined ? { server_date: e.serverDate } : {}),
+        },
+      }
+    return fail('failed', (e as Error).message)
+  }
+}
+
+export const newCliId = () => `c_${newUlid()}`

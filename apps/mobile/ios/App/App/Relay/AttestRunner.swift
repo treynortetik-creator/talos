@@ -53,7 +53,7 @@ struct URLSessionAttestTransport: AttestTransport {
             }
             return .response(status: http.statusCode, retryAfter: http.value(forHTTPHeaderField: "Retry-After"), body: data)
         } catch {
-            return .failed
+            return AttestTransportResult.failure(for: error)
         }
     }
 }

@@ -1,7 +1,8 @@
 // The extra lock's last-good record (guards/os-sandbox-record.ts): it is trusted only as a plain file in a real folder (a pipe, a link or a
 // folder in its place is no record and is never opened), it is never written through a link, and the bridge's own good readings and writes of
 // config.json keep it. Temp folders only.
-import { afterEach, describe, expect, test } from 'bun:test'
+
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import {
   existsSync,
@@ -20,7 +21,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ConfigFile } from '../src/config-file.ts'
-import { mainLaunchArgs } from '../src/guards/main-launch.ts'
+import { launchDefaults, mainLaunchArgs } from '../src/guards/main-launch.ts'
 import { readOsSandboxSwitch, SWITCH_RECORD } from '../src/guards/os-sandbox.ts'
 import { lastKnownSwitch, rememberSwitch } from '../src/guards/os-sandbox-record.ts'
 import { osSandboxForStart } from '../src/supervisor/plan-wiring.ts'
@@ -190,6 +191,8 @@ describe('an on that could not be kept is audited, on every path that reads the 
   const broken = () => {
     const h = tmp()
     writeFileSync(join(h, 'config.json'), '{"os_sandbox": true}')
+    mkdirSync(join(h, 'guards'))
+    writeFileSync(join(h, 'guards', 'settings.json'), '{}')
     writeFileSync(folder(h), 'in the way')
     return h
   }
@@ -207,4 +210,12 @@ describe('an on that could not be kept is audited, on every path that reads the 
     expect(osSandboxForStart(broken(), (e) => said.push(e))).toBe(true)
     expect(said).toEqual(['os_sandbox_record_failed'])
   })
+})
+
+// the Talos homes of these tests sit in a temp folder: no folder besides the session's counts as one a session can write
+beforeAll(() => {
+  launchDefaults.writableRoots = []
+})
+afterAll(() => {
+  launchDefaults.writableRoots = undefined
 })

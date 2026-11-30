@@ -259,6 +259,35 @@ TALOS_INSTALL_TEST_FAULT=kill:mid-rotate run --app "$C" --dest "$D" --no-open --
 run --rollback --dest "$D" --no-open --no-quit >/dev/null 2>&1; rc=$?
 [ "$rc" = 0 ] && [ "$(state)" = "$VB/$VC" ] && no_temp "$D" && ok "an install killed while keeping the old copy: the next rollback still finds B and puts it back" || bad "rollback after SIGKILL mid-keep: exit $rc, $(state)"
 
+# The lock is never taken over while its creator may still be writing its pid: a lock with no pid yet is busy until it is old.
+echo "the lock"
+reset
+mkdir "$D/.Talos.app.lock"   # just made by another run, which has not written its pid yet
+before="$(snap "$D")"
+OUT="$(run --app "$C" --dest "$D" --no-open --no-quit 2>&1)"; rc=$?
+[ "$rc" = 7 ] && [ -d "$D/.Talos.app.lock" ] && [ "$(snap "$D")" = "$before" ] && [ "$(state)" = "$VB/$VA" ] && ok "a lock with no pid yet (a run just starting) is busy: exit 7, nothing changed, the lock is left alone" || bad "fresh lock without a pid: exit $rc, state $(state), $(ls -A "$D" | tr '\n' ' ')"
+case "$OUT" in *"nothing was changed"*) ok "and it says nothing was changed" ;; *) bad "no plain line for a lock being made: $OUT" ;; esac
+touch -t 200001010000 "$D/.Talos.app.lock"   # the same lock, left long ago by a run that died before writing its pid
+run --app "$C" --dest "$D" --no-open --no-quit >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && [ "$(state)" = "$VC/$VB" ] && no_temp "$D" && ok "an old lock with no pid is taken over" || bad "old lock without a pid: exit $rc, state $(state)"
+mkdir "$D/.Talos.app.lock"; ( exit 0 ) & gone=$!; wait "$gone"; echo "$gone" > "$D/.Talos.app.lock/pid"   # fresh, but its owner is gone
+run --app "$B" --dest "$D" --no-open --no-quit >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && [ "$(state)" = "$VB/$VC" ] && no_temp "$D" && ok "a fresh lock whose pid is dead is still taken over" || bad "dead-pid lock: exit $rc, state $(state)"
+
+# The copy set aside is the only way back: when it cannot be put back, it is kept, never deleted, and the run fails.
+echo "a set-aside copy that cannot be put back"
+reset
+TALOS_INSTALL_TEST_FAULT=kill:after-move-aside run --app "$C" --dest "$D" --no-open --no-quit >/dev/null 2>&1
+[ ! -e "$CUR" ] && [ "$(build_of "$D/.Talos.app.old")" = "$VB" ] || bad "could not set up an interrupted swap: $(ls -A "$D" | tr '\n' ' ')"
+FAKEMV="$T/fakemv"; mkdir -p "$FAKEMV"
+printf '#!/bin/bash\nfor a in "$@"; do case "$a" in */.Talos.app.old) exit 1 ;; esac; done\nexec /bin/mv "$@"\n' > "$FAKEMV/mv"; chmod +x "$FAKEMV/mv"
+OUT="$(PATH="$FAKEMV:$PATH" run --app "$C" --dest "$D" --no-open --no-quit 2>&1)"; rc=$?
+[ "$rc" != 0 ] && [ ! -e "$CUR" ] && [ "$(build_of "$D/.Talos.app.old")" = "$VB" ] && verifies "$D/.Talos.app.old" && ok "a set-aside copy that cannot be put back is kept (not deleted) and the run fails (exit $rc)" || bad "failed put-back: exit $rc, $(ls -A "$D" | tr '\n' ' ')"
+case "$OUT" in *"$D/.Talos.app.old"*"kept"*|*"kept"*"$D/.Talos.app.old"*) ok "and it says where the kept copy is" ;; *) bad "no line naming the kept copy: $OUT" ;; esac
+[ ! -e "$D/.Talos.app.lock" ] && ok "the lock is released" || bad "the lock was left behind"
+run --app "$C" --dest "$D" --no-open --no-quit >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && [ "$(state)" = "$VC/$VB" ] && no_temp "$D" && ok "the next run (mv working again) puts the kept copy back and installs: C over B, nothing lost" || bad "run after the failed put-back: exit $rc, state $(state)"
+
 # Two rollbacks at once: one wins, one is refused (or both run in turn); never a missing or mixed-up bundle.
 reset
 run --rollback --dest "$D" --no-open --no-quit >"$T/r1.out" 2>&1 & p1=$!

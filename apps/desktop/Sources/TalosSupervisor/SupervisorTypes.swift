@@ -68,6 +68,8 @@ extension Supervisor {
     /// `$TALOS_APP_HOME`; nil = from the launch env, else `~/.config/talos/app`.
     public var talosAppHome: String?
     public var auditLogPath: String?
+    /// The system's managed-settings folder (the app sets it): Main's locked MCP file drops the servers it denies. nil reads none.
+    public var managedDir: String?
     /// The key store that seals `confirmed_launch`. The in-memory store unless the app hands over the Keychain one (the app's own start, `App.init`):
     /// nothing under test ever touches the Keychain.
     public var launchTrust: LaunchTrust = MemoryLaunchTrust()

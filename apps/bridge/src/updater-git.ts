@@ -4,7 +4,9 @@
 // Every git call in the update, rollback, good-start and version paths goes through here: no fsmonitor, no hooks, no commit graph,
 // the git folder and work tree given outright, and an environment of only what git needs (no GIT_DIR, GIT_WORK_TREE, GIT_CONFIG_*,
 // GIT_EXEC_PATH or other GIT_* from the caller; no system or user git config; no prompt; no replace objects). And before the first
-// call `checkoutProblem` refuses a checkout that is not a plain clone. The same rules as auto-update-apply.sh's g() and preflight().
+// call `checkoutProblem` refuses a checkout whose own config names a program, another config file or another way onto the network
+// (a denylist: worktrees, shallow clones and ordinary settings pass). auto-update-apply.sh's g() and preflight() (the Mac app's
+// signed updater) still keep their older, stricter allowlist.
 // This is a TRIPWIRE for the git path: the main protection is the write guard on the checkout's folder (kit/hooks/pre-tool-guard.py,
 // apps/bridge/src/guards/rules.ts); the real fix is the sha256-pinned release tarball (the archive checkout, which has no .git).
 // Node builtins and run-command.ts only: rollback.ts must load when the rest of the CLI cannot.
@@ -12,7 +14,11 @@ import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from '
 import { join, resolve } from 'node:path'
 import type { Run, RunResult } from './run-command.ts'
 
-/** The `-c` options in front of every updater git command. An empty core.fsmonitor is "off" (proved by updater-trust.test.ts). */
+/**
+ * The `-c` options in front of every updater git command. An empty core.fsmonitor is "off" (proved by updater-trust.test.ts). The
+ * protocol limits leave https, ssh and a local path (file) as the only ways git may reach a remote: `ext::` and every other transport
+ * (which would run a program, or talk plain text) is off whatever the checkout's remote says.
+ */
 export const UPDATER_GIT_OPTS: readonly string[] = [
   '-c',
   'core.fsmonitor=',
@@ -20,9 +26,28 @@ export const UPDATER_GIT_OPTS: readonly string[] = [
   'core.hooksPath=/dev/null',
   '-c',
   'core.commitGraph=false',
+  '-c',
+  'core.alternateRefsCommand=',
+  '-c',
+  'maintenance.auto=false',
+  '-c',
+  'gc.auto=0',
+  '-c',
+  'protocol.allow=never',
+  '-c',
+  'protocol.https.allow=always',
+  '-c',
+  'protocol.ssh.allow=always',
+  '-c',
+  'protocol.file.allow=always',
+  // a submodule has a config of its own (.git/modules/<name>/config) that checkoutProblem never reads: never touch one
+  '-c',
+  'submodule.recurse=false',
+  '-c',
+  'fetch.recurseSubmodules=false',
 ]
 /** How many arguments follow `git` before the git subcommand: the options, safe.directory, --git-dir and --work-tree. */
-export const UPDATER_GIT_OPTS_LEN = 10
+export const UPDATER_GIT_OPTS_LEN = UPDATER_GIT_OPTS.length + 4
 
 /** What git is given from the caller's environment; everything else, GIT_* included, is dropped. The agent socket is for an ssh remote. */
 const KEEP = [
@@ -47,6 +72,8 @@ export function updaterGitEnv(src: Record<string, string | undefined> = process.
     GIT_TERMINAL_PROMPT: '0',
     GIT_OPTIONAL_LOCKS: '0',
     GIT_NO_REPLACE_OBJECTS: '1',
+    // a transport git counts as "user" only (none are left on by the -c limits, but no caller can turn one back on)
+    GIT_PROTOCOL_FROM_USER: '0',
   }
   for (const k of KEEP) {
     const v = src[k]
@@ -81,73 +108,198 @@ export function updaterGitArgv(repo: string, ...args: string[]): string[] {
   ]
 }
 
-/** What a plain clone (and a developer's) has in its own config; anything else, a program or an include, refuses the checkout. */
-function configAllowed(key: string, value: string | undefined): boolean {
-  // scripts/install-hooks.sh (run by the checkout's own install) sets core.hooksPath to the checkout's own .githooks: that value only
-  if (key === 'core.hookspath' && value === '.githooks') return true
-  return (
-    /^core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode)$/.test(key) ||
-    /^remote\..+\.(url|fetch)$/.test(key) ||
-    /^branch\..+\.(remote|merge|rebase)$/.test(key) ||
-    key === 'user.name' ||
-    key === 'user.email' ||
-    key === 'talos.nohooks'
-  )
+/**
+ * A config key split the way git reads it: the section and the last part are not case sensitive, the subsection (between them) is.
+ * `Remote.Origin.URL` and `remote.origin.url` are one key; `remote.Origin.url` is another remote.
+ */
+export function splitConfigKey(raw: string): { section: string; sub: string | undefined; name: string } {
+  const first = raw.indexOf('.')
+  const last = raw.lastIndexOf('.')
+  if (first < 0) return { section: raw.toLowerCase(), sub: undefined, name: '' }
+  return {
+    section: raw.slice(0, first).toLowerCase(),
+    sub: first === last ? undefined : raw.slice(first + 1, last),
+    name: raw.slice(last + 1).toLowerCase(),
+  }
 }
 
+const CORE_PROGRAMS = new Set([
+  'fsmonitor',
+  'sshcommand',
+  'pager',
+  'editor',
+  'askpass',
+  'gitproxy',
+  'alternaterefscommand',
+])
+const BOOLEAN = /^(true|false|yes|no|on|off|1|0)?$/i
+
 /**
- * Why `repo` is not a plain git clone, or undefined when it is: `.git` a real folder (not a gitdir file or a link), none of the
- * control files that forge history (info/attributes, info/grafts, shallow, objects/info/alternates, config.worktree, refs/replace),
- * and every key of its own config on the short list. `localConfig` returns `git config --local --no-includes --list -z` output
- * (undefined when git could not be run).
+ * Why one key of the checkout's own config (its .git/config, a worktree's config.worktree) makes it more than a plain clone, or
+ * undefined. A DENYLIST: an ordinary repository (pull.rebase, commit.gpgsign, a worktree, a shallow clone, any other setting) is
+ * fine; refused are the keys that name a program git would run, a file git would read as more config, or a way to reach the network
+ * other than the remote's own https or ssh, on the fetch, pull, checkout, merge, status and rev-parse the updater runs. `gitDir` and
+ * `repo` place a relative core.worktree.
  */
+export function configProblem(
+  key: string,
+  value: string | undefined,
+  where: { repo: string; gitDir: string },
+): string | undefined {
+  const { section, sub, name } = splitConfigKey(key)
+  const v = value ?? ''
+  switch (section) {
+    case 'core':
+      if (sub !== undefined) return undefined
+      if (CORE_PROGRAMS.has(name)) return 'it names a program git runs'
+      // scripts/install-hooks.sh (run by the checkout's own install) sets core.hooksPath to the checkout's own .githooks: that value
+      // only. The updater's own -c core.hooksPath=/dev/null wins over it anyway; any other folder is refused.
+      if (name === 'hookspath') return v === '.githooks' ? undefined : 'it names a hooks folder'
+      if (name === 'worktree') {
+        const top = realOr(where.repo)
+        const at = realOr(resolve(where.gitDir, v))
+        return at === top || at.startsWith(`${top}/`) ? undefined : 'it moves the work tree outside the checkout'
+      }
+      return undefined
+    case 'filter': // clean, smudge, process: programs run on checkout and status
+      return 'a filter runs a program'
+    case 'diff':
+      if (sub === undefined && name === 'external') return 'it names a program git runs'
+      if (sub !== undefined && (name === 'textconv' || name === 'command')) return 'it names a program git runs'
+      return undefined
+    case 'merge':
+      return sub !== undefined && name === 'driver' ? 'a merge driver runs a program' : undefined
+    case 'difftool':
+    case 'mergetool':
+      return sub !== undefined && name === 'cmd' ? 'it names a program git runs' : undefined
+    case 'pager': // pager.<command>: a command line unless it is a plain on/off
+      return BOOLEAN.test(v.trim()) ? undefined : 'it names a program git runs'
+    case 'trailer':
+      return sub !== undefined && (name === 'command' || name === 'cmd') ? 'it names a program git runs' : undefined
+    case 'include':
+    case 'includeif':
+      return 'it reads more config from another file'
+    case 'credential':
+      return name === 'helper' ? 'a credential helper is a program' : undefined
+    case 'gpg':
+      if (name === 'program') return 'it names a program git runs'
+      if (sub?.toLowerCase() === 'ssh' && name === 'defaultkeycommand') return 'it names a program git runs'
+      return undefined
+    case 'sequence':
+      return sub === undefined && name === 'editor' ? 'it names a program git runs' : undefined
+    case 'alias':
+      return v.trimStart().startsWith('!') ? 'a shell alias runs a program' : undefined
+    case 'uploadpack':
+    case 'receivepack':
+      return 'it changes what runs on the other end of a fetch or push'
+    case 'remote':
+      if (sub === undefined) return undefined
+      if (name === 'uploadpack' || name === 'receivepack') return 'it names the program run for a fetch or push'
+      if (name === 'vcs') return 'it names a remote helper program'
+      if (name === 'proxy') return 'it sends the fetch through a proxy'
+      return undefined
+    case 'url':
+      if ((name === 'insteadof' || name === 'pushinsteadof') && !/^https:\/\//i.test(sub ?? ''))
+        return 'it rewrites a remote to something that is not https'
+      return undefined
+    case 'protocol':
+      return name === 'allow' ? 'it changes which transports git may use' : undefined
+    case 'http':
+      if (name === 'proxy') return 'it sends the fetch through a proxy'
+      // a cookie file is read into, or written from, every request to the remote
+      if (name === 'cookiefile' || name === 'savecookies') return 'it reads or writes a cookie file on fetch'
+      return undefined
+    case 'submodule':
+      return sub !== undefined && name === 'update' && v.trimStart().startsWith('!')
+        ? 'it names a program git runs'
+        : undefined
+    default:
+      return undefined
+  }
+}
+
 /** The problem `checkoutProblem` names when there is no .git at all: callers keep their own "not a git checkout" answer for it. */
 export const NO_GIT = 'it has no .git folder'
 
-export function checkoutProblem(repo: string, localConfig: () => string | undefined): string | undefined {
+/** What `checkoutProblem` asks git: the checkout's config, and the two folders git really reads it from. */
+export type CheckoutReads = {
+  /** `git config --list --show-scope --no-includes -z` output, or undefined when git could not be run. */
+  config: () => string | undefined
+  /**
+   * The git folder and the common folder, exactly as git resolves them (`rev-parse --path-format=absolute --git-dir
+   * --git-common-dir`): a worktree's `.git` file and its commondir are read by git, never parsed here, so a padded or odd
+   * file cannot point the checks at one folder and git at another. Undefined when git could not say.
+   */
+  dirs: () => { gitDir: string; common: string } | undefined
+}
+
+/**
+ * Why `repo` is not a plain git checkout, or undefined when it is: `.git` a real folder or a plain file (a worktree, a separate git
+ * dir), and in the folders git really reads (`dirs`): none of the control files that forge history (info/grafts,
+ * objects/info/alternates, refs/replace), no submodules (`modules/`: each has a config of its own that is never judged here), and
+ * no key of the checkout's own config on the denylist (`configProblem`). A shallow clone and a worktree are plain.
+ *
+ * Attributes (info/attributes, core.attributesFile) are allowed: an attribute only names a driver, and every driver that runs a
+ * program (filter.*, diff.*.textconv / command, merge.*.driver) is denied as config, so an attribute alone runs nothing.
+ *
+ * Only the checkout's own scopes are judged (local, worktree): the updater's own -c options are 'command', and system and global
+ * config are the user's own files, not the checkout's (and off in the updater's environment). include.* and includeIf.* are
+ * refused as keys rather than followed.
+ */
+export function checkoutProblem(repo: string, reads: CheckoutReads): string | undefined {
   const gd = join(repo, '.git')
   const st = lstatSync(gd, { throwIfNoEntry: false })
   if (!st) return NO_GIT
-  if (!st.isDirectory()) return '.git is a link or a file, not a folder'
-  // (commondir and gitdir make git read its config, refs, grafts, shallow and alternates from ANOTHER folder)
-  for (const f of [
-    'info/attributes',
-    'info/grafts',
-    'shallow',
-    'objects/info/alternates',
-    'config.worktree',
-    'commondir',
-    'gitdir',
-  ]) {
-    if (lstatSync(join(gd, f), { throwIfNoEntry: false })) return `.git/${f} exists`
+  if (st.isSymbolicLink() || !(st.isDirectory() || st.isFile())) return '.git is a link, not a folder or a file'
+  const dirs = reads.dirs()
+  if (!dirs) return 'git could not say where its git folder is'
+  const { gitDir, common } = dirs
+  for (const dir of new Set([gitDir, common])) {
+    if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return 'its git folder is not a folder'
+    const label = dir === common && dir !== gitDir ? 'its common git folder' : 'its git folder'
+    for (const f of ['info/grafts', 'objects/info/alternates']) {
+      if (lstatSync(join(dir, f), { throwIfNoEntry: false })) return `${label} has ${f}`
+    }
+    if (lstatSync(join(dir, 'modules'), { throwIfNoEntry: false })) return `${label} has submodules (modules/)`
+    try {
+      if (existsSync(join(dir, 'refs', 'replace')) && readdirSync(join(dir, 'refs', 'replace')).length > 0)
+        return 'it has a refs/replace entry'
+      if (/ refs\/replace\//.test(readFileSync(join(dir, 'packed-refs'), 'utf8')))
+        return 'packed-refs has a refs/replace entry'
+    } catch {
+      // no packed-refs: nothing there
+    }
   }
-  try {
-    if (existsSync(join(gd, 'refs', 'replace')) && readdirSync(join(gd, 'refs', 'replace')).length > 0)
-      return 'it has a refs/replace entry'
-    if (/ refs\/replace\//.test(readFileSync(join(gd, 'packed-refs'), 'utf8')))
-      return 'packed-refs has a refs/replace entry'
-  } catch {
-    // no packed-refs: nothing there
-  }
-  const cfg = localConfig()
+  const cfg = reads.config()
   if (cfg === undefined) return 'its config could not be read'
-  for (const entry of cfg.split('\0')) {
-    if (!entry) continue
+  const parts = cfg.split('\0')
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const scope = parts[i] as string
+    const entry = parts[i + 1] as string
+    if (scope !== 'local' && scope !== 'worktree') continue
     const nl = entry.indexOf('\n')
     const key = nl < 0 ? entry : entry.slice(0, nl)
     const value = nl < 0 ? undefined : entry.slice(nl + 1)
-    if (!configAllowed(key, value)) return `its config sets ${key}`
+    const why = configProblem(key, value, { repo, gitDir })
+    if (why) return `its config sets ${key} (${why})`
   }
   return undefined
 }
 
-/** The same check through a runner of git commands: the plain `checkoutProblem` with the config read by the hardened git. */
+/** The same check through a runner of git commands: `checkoutProblem` with every read made by the hardened git. */
 export function checkoutProblemVia(run: Run, repo: string): string | undefined {
-  return checkoutProblem(repo, () => {
-    const r = run(updaterGitArgv(repo, 'config', '--local', '--no-includes', '--list', '-z'), repo, {
-      env: updaterGitEnv(),
-    })
-    return r.code === 0 ? r.out : undefined
+  const git = (...a: string[]) => run(updaterGitArgv(repo, ...a), repo, { env: updaterGitEnv() })
+  return checkoutProblem(repo, {
+    config: () => {
+      const r = git('config', '--list', '--show-scope', '--no-includes', '-z')
+      return r.code === 0 ? r.out : undefined
+    },
+    dirs: () => {
+      const r = git('rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir')
+      if (r.code !== 0) return undefined
+      const [gitDir, common, ...rest] = r.out.split('\n').filter((l) => l !== '')
+      return gitDir && common && rest.length === 0 ? { gitDir, common } : undefined
+    },
   })
 }
 

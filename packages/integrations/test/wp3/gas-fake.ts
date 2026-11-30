@@ -37,14 +37,24 @@ export function makeGas(args: {
     getId: () => t.id,
     getLabels: () => (t.labels ?? []).map((name) => ({ getName: () => name })),
     getMessages: () => t.messages.map(message),
+    getLastMessageDate: () => new Date(Math.max(...t.messages.map((m) => m.date.getTime()))),
   })
   const ctx: Record<string, unknown> = {
     console: { log() {}, warn() {}, error() {} },
     GmailApp: {
       search(query: string, start: number, max: number) {
         searches.push({ query, start, max })
-        const src = query.startsWith('label:') ? (args.forwarded ?? []) : (args.main ?? [])
-        return src.slice(start, start + max).map(thread)
+        if (query.startsWith('label:')) return (args.forwarded ?? []).slice(start, start + max).map(thread)
+        // like Gmail: a thread matches when one of its messages is dated after:/before: (epoch seconds, both exclusive), and
+        // threads come newest first by their latest message
+        const after = Number(/ after:(\d+)/.exec(query)?.[1] ?? 0)
+        const before = Number(/ before:(\d+)/.exec(query)?.[1] ?? Number.POSITIVE_INFINITY)
+        const sec = (m: FakeMessage) => Math.floor(m.date.getTime() / 1000)
+        const last = (t: FakeThread) => Math.max(...t.messages.map((m) => m.date.getTime()))
+        const hits = (args.main ?? [])
+          .filter((t) => t.messages.some((m) => sec(m) > after && sec(m) < before))
+          .sort((a, b) => last(b) - last(a))
+        return hits.slice(start, start + max).map(thread)
       },
     },
     PropertiesService: {

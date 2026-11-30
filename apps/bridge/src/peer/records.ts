@@ -17,6 +17,8 @@ export type SecretFileMark = { kind: 'create' | 'rotate'; at: number }
  * One-paste link state of this record. `by`: `link` (this install showed the code) or `accept` (it pasted one). `state`: `open` (the code
  * is out), `done` (linked: the other side's url and secret are stored), `closed` (ended without a link). `until` (epoch ms): the bridge
  * keeps asking the relay about the code until then, so a second use of it is noticed. `taken`: the owner was told someone else may hold it.
+ * `key_failed`: the key store refused the secret the relay handed over (a mark only, never the secret), so a link that ends after a
+ * restart says the key store failed.
  */
 export type LinkMark = {
   by: 'link' | 'accept'
@@ -25,6 +27,7 @@ export type LinkMark = {
   cap?: number
   taken?: true
   expired?: true
+  key_failed?: true
 }
 export type InboundPeer = { name: string; conn_id: string; secret_file?: SecretFileMark; link?: LinkMark }
 
@@ -57,6 +60,7 @@ export function readInboundPeers(home: string): InboundPeer[] {
               ...(Number.isInteger(l.cap) ? { cap: l.cap as number } : {}),
               ...(l.taken === true ? { taken: true as const } : {}),
               ...(l.expired === true ? { expired: true as const } : {}),
+              ...(l.key_failed === true ? { key_failed: true as const } : {}),
             }
           : undefined
       return { name: p.name, conn_id: p.conn_id, ...(mark ? { secret_file: mark } : {}), ...(link ? { link } : {}) }

@@ -9,6 +9,7 @@ import {
   PROBLEM_LIMITS,
   PROBLEMS_FEATURE,
   PROBLEMS_INSTALL_FEATURE,
+  PROBLEMS_OWN_ATTACHED_FEATURE,
   type ProblemT,
   problemFingerprint,
   sanitizeExternal,
@@ -287,6 +288,8 @@ describe('problem.item on a live bridge', () => {
     expect(bridgeFeatures(h.bridge.ctx)).toContain(PROBLEMS_INSTALL_FEATURE)
     expect(bridgeFeatures({})).not.toContain(PROBLEMS_FEATURE)
     expect(bridgeFeatures({})).not.toContain(PROBLEMS_INSTALL_FEATURE)
+    expect(bridgeFeatures(h.bridge.ctx)).toContain(PROBLEMS_OWN_ATTACHED_FEATURE)
+    expect(bridgeFeatures({})).not.toContain(PROBLEMS_OWN_ATTACHED_FEATURE)
   })
 })
 

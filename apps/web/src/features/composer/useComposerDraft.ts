@@ -18,6 +18,10 @@ export function useComposerDraft(o: {
   // Draft: restore per thread, save on change; prefill from other features.
   const unsaved = useRef<string | null>(null)
   const loaded = useRef(false)
+  // The thread the box's text belongs to. When threadId changes without an unmount, the text is still the old thread's:
+  // it is cleared before the new draft is read, and the save that this same commit would make (old text, new id) is skipped.
+  const owner = useRef(threadId)
+  const skipSave = useRef(false)
   // The thread whose stored draft has been read. A prefill waits for it, so it lands after the draft and cannot be
   // overwritten by it (or overwrite it by being saved first).
   const [draftFor, setDraftFor] = useState<string | null>(null)
@@ -27,6 +31,14 @@ export function useComposerDraft(o: {
   // biome-ignore lint/correctness/useExhaustiveDependencies: setText is a state setter; the list is kept as it was
   useEffect(() => {
     let live = true
+    if (owner.current !== threadId) {
+      owner.current = threadId
+      loaded.current = false
+      unsaved.current = null // the old thread's leave-flush already ran, under its own id
+      skipSave.current = true
+      setDraftFor(null) // no draft is read for this thread yet: a prefill (or a failed send's words) waits for it
+      setText('')
+    }
     void loadDraft(storage, threadId)
       .catch(() => '') // an unreadable draft must not hold a prefill back forever
       .then((d) => {
@@ -66,6 +78,10 @@ export function useComposerDraft(o: {
   // Saved 300 ms after the last keystroke; leaving the thread inside that window flushes it, so a draft typed just
   // before switching threads is not lost.
   useEffect(() => {
+    if (skipSave.current) {
+      skipSave.current = false
+      return
+    }
     if (loaded.current) unsaved.current = text
     const t = setTimeout(() => {
       unsaved.current = null

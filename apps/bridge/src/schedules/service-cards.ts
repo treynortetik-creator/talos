@@ -2,6 +2,7 @@
 // Moved out of service.ts unchanged; each function runs with `this` set to the ScheduleService.
 import {
   type ApplyResult,
+  bindingFrom,
   type CardBinding,
   type CardT,
   type ChronosChangeT,
@@ -10,6 +11,7 @@ import {
   fromChronosChange,
   isWakeJobId,
   newUlid,
+  payloadHash,
   runsInSession,
   type ScheduleApproved,
   type ScheduleCardBase,
@@ -26,7 +28,7 @@ import type { LedgerRow } from '../cards-ledger.ts'
 import { localClock } from '../clock-meta.ts'
 import { defaultThreadRef, threadRef } from '../context.ts'
 import { cardCreateFrame, cardUpdateFrame } from '../frames-out.ts'
-import { TEST_REQUIRED_FIELD, testRequiredProblem } from '../heartbeat/tested.ts'
+import { TEST_REQUIRED_FIELD, testRequiredProblem, untestedWarning } from '../heartbeat/tested.ts'
 import { cardActionNotification, systemNotification } from '../notify.ts'
 import { say } from '../owner-words.ts'
 import { assertFrameFits, RelayRejectedError } from '../transport.ts'
@@ -130,8 +132,10 @@ export async function prepareCard(
       code: 'schedule_invalid',
       fields: [{ path: 'memory', message: memProblem }],
     }
-  // test_required (docs/HEARTBEAT.md): a heartbeat that ends up ON needs a passing test of these exact settings, whichever door it came by.
+  // test_required (docs/HEARTBEAT.md): a heartbeat that ends up ON with no passing test of these exact settings goes ahead with a
+  // warning on its card, whichever door it came by. Only settings that cannot be judged at all are refused.
   const needTest = testRequiredProblem(this.ctx.paths.home, this.now(), change, base)
+  const untested = untestedWarning(this.ctx.paths.home, this.now(), change, base)
   if (needTest)
     return {
       ok: false,
@@ -192,6 +196,11 @@ export async function prepareCard(
   } catch (e) {
     if (e instanceof ScheduleCardBindingError) return { ok: false, error: e.message, code: 'schedule_conflict' }
     throw e
+  }
+  if (untested) {
+    // the warning is part of what the owner approves: bound into the hash like the rest of the card
+    card = { ...card, warning: withWarning(card.warning, untested) }
+    card.payload_hash = payloadHash(bindingFrom(card))
   }
   try {
     assertFrameFits(cardCreateFrame(this.now(), card))
@@ -352,6 +361,8 @@ export async function applyCardInner(
   const needTest = testRequiredProblem(ctx.paths.home, this.now(), change, baseNow)
   if (needTest)
     return finish(false, needTest.replace('Nothing was saved.', 'Nothing was saved. Test again, then ask again.'))
+  // untested (or a pass that aged out since the card was drawn): saved all the same, and the result says so
+  const untested = untestedWarning(ctx.paths.home, this.now(), change, baseNow)
   let r: ApplyResult
   if (isTalosOnly(split) && change.op === 'update') {
     // nothing for Chronos to write: confirm the job is still the revision the card showed, then only the sidecar changes
@@ -403,6 +414,7 @@ export async function applyCardInner(
   }
   if (sideErr) text = `${text.replace(/\.$/, '')}. Result thread not set (${sideErr}).`
   if (memErr) text = `${text.replace(/\.$/, '')}. Memory setting not saved (${memErr}).`
+  if (untested) text = `${text} ${untested}`
   return finish(true, text)
 }
 
@@ -434,4 +446,11 @@ export async function failStuckCards(this: ScheduleService) {
       )
       .catch(() => {})
   }
+}
+
+/** A card's warning with the untested line added; a card holds 160 characters, and the one it had already (full permissions) wins. */
+function withWarning(had: string | undefined, add: string): string {
+  if (!had) return add
+  const both = `${had} ${add}`
+  return both.length <= 160 ? both : had
 }

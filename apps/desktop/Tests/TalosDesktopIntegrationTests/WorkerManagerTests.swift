@@ -18,6 +18,9 @@ final class WorkerRig: @unchecked Sendable {
   var mgr: WorkerManager!
   /// A wrapper to use instead of the real tmux binary. Takes effect at the next `makeManager()`.
   var tmuxBin: String?
+  /// The extra lock's writable folders and temp roots for the next `makeManager()` (nil: the real ones). The rig's folders sit under the real temp folder.
+  var sandboxWritableRoots: [String]?
+  var sandboxTmpRoots: [String]?
   /// The thread sessions' permission hook source (a stand-in app bundle holding the repo's kit hook). Takes effect at the next
   /// `makeManager()`; nil = none given.
   var hookSource: WorkerHook.BundleSource? = Rig.hookSource
@@ -75,6 +78,8 @@ final class WorkerRig: @unchecked Sendable {
       talosHome: talosHome, agentDir: agentDir, claudePath: Rig.fixtures + "/claude",
       permissionFlag: "--dangerously-skip-permissions", tmux: tmuxBin ?? Rig.tmuxPath!, tmuxConf: Rig.tmuxConf)
     o.socket = socket
+    o.sandboxWritableRoots = sandboxWritableRoots
+    o.sandboxTmpRoots = sandboxTmpRoots
     o.permissionHook = hookSource
     o.home = root + "/home"
     o.tick = 0.2

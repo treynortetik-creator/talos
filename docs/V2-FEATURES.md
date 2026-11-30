@@ -111,7 +111,7 @@ export const PageCursor = z.string().regex(/^[A-Za-z0-9_-]{1,200}$/) // opaque t
 
 ```ts
 // health.ts
-export const RelayProblem = z.enum(['storage_full', 'no_alert_path']) // no_alert_path = 0 push subscriptions AND ntfy off
+export const RelayProblem = z.enum(['storage_full', 'no_alert_path']) // no_alert_path = 0 push subscriptions AND ntfy off AND no iPhone reachable by APNs
 export const MacProblem = z.enum(['bridge_offline', 'mod_quiet']) // after 5 min / MOD_QUIET_MIN
 export const ModHealth = z.object({
   state: z.enum(['alive', 'quiet', 'absent']), // alive = a sync within MOD_LIVE_WINDOW_MS (30 s, session.ts:22)
@@ -398,8 +398,8 @@ New auth modes for the route-table enum: `health-token` and `share-token`. New r
 6. **ntfy** (if set): the same fixed template text, `Title: {agent}`, `Tags: warning`. Health templates only. Timeout
    5 s, one retry, failures logged without the URL.
 7. **Problems:**
-   - `relay_problems` = `storage_full` (existing soft cap), and `no_alert_path` (0 push subscriptions **and** ntfy off;
-     ntfy-only owners stay green).
+   - `relay_problems` = `storage_full` (existing soft cap), and `no_alert_path` (0 push subscriptions **and** ntfy off
+     **and** no iPhone reachable by APNs; ntfy-only and APNs-only owners stay green).
    - `mac_problems` = `bridge_offline` (> 5 min) and `mod_quiet` (> `MOD_QUIET_MIN`).
    - `external_check.stale` is shown in the app and is not a workflow failure.
 
@@ -462,7 +462,7 @@ New auth modes for the route-table enum: `health-token` and `share-token`. New r
   no `beat`.
 - **Health status:**
   - With the bridge offline 6 h → `relay_ok:true`.
-  - 0 subscriptions, ntfy on → `relay_ok:true`; ntfy off → `no_alert_path`.
+  - 0 subscriptions, ntfy on → `relay_ok:true`; an iPhone reachable by APNs → `relay_ok:true`; neither → `no_alert_path`.
   - After a 4 h gap, the next check's own response has `external_check.stale:false`.
   - After a simulated redeploy (new hub, same store), the stale rule still fires.
 - **ntfy:** the sink gets only fixed strings.

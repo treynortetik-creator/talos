@@ -667,7 +667,19 @@ describe('what is kept', () => {
     expect(rows[0]?.frames_out).toBe(2) // the keyframe and one out
     expect(rows[0]?.bytes_out).toBe('SCREEN'.length + 'CANARY-secret-text-123'.length)
     expect(Object.keys(rows[0] as object).sort()).toEqual(
-      ['bytes_out', 'closed_at', 'device_id', 'frames_out', 'opened_at', 'target', 'term_id', 'tier', 'why'].sort(),
+      [
+        'bytes_in',
+        'bytes_out',
+        'closed_at',
+        'device_id',
+        'frames_in',
+        'frames_out',
+        'opened_at',
+        'target',
+        'term_id',
+        'tier',
+        'why',
+      ].sort(),
     )
     // nothing in the whole database holds the canary
     for (const t of ['term_audit']) {
@@ -709,5 +721,26 @@ describe('no typing path in this piece', () => {
         expect(code.includes(bad), `${f} mentions ${bad}`).toBe(false)
       }
     }
+  })
+})
+
+describe('an opener that fails leaks nothing', () => {
+  test('a source that cannot even start releases the reserved view; the next open starts afresh', async () => {
+    let tries = 0
+    const good = fakeOpener()
+    svc = make({
+      openSource: (session) => {
+        if (++tries === 1) return Promise.reject(new Error('stdin closed'))
+        return good.open(session)
+      },
+    })
+    const first = termId()
+    await svc.open({ term_id: first, target: 'main' }, DEV)
+    expect(svc.viewCount()).toBe(0) // the reservation is gone
+    expect(of('term.closed').map((f) => [f.term_id, f.why])).toEqual([[first, 'unsupported']])
+    // and four more opens still fit: nothing is held, and the failed attempt is not remembered as the session's opener
+    for (let i = 0; i < TERM_MAX_OPEN; i++) await svc.open({ term_id: termId(), target: 'main' }, DEV)
+    expect(svc.viewCount()).toBe(TERM_MAX_OPEN)
+    expect(tries).toBe(2)
   })
 })

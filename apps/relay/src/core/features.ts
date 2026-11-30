@@ -15,6 +15,7 @@ import {
   PEER_FEATURE,
   PROBLEMS_FEATURE,
   PROBLEMS_INSTALL_FEATURE,
+  PROBLEMS_OWN_ATTACHED_FEATURE,
 } from '@talos-app/protocol'
 import type { Store } from './store.ts'
 
@@ -30,6 +31,21 @@ export function problemHeld(frame: { type: string }, bridgeHas: (feature: string
   return (
     (frame as { problem?: { source?: unknown } }).problem?.source === 'install' && !bridgeHas(PROBLEMS_INSTALL_FEATURE)
   )
+}
+
+/**
+ * A stored frame as THIS Mac can take it, decided at every send and resend: null while it is held (problemHeld), and
+ * `attached` off a problem that is not from another install while the Mac's hello lacks `problems-own/1`. An older Mac
+ * refuses such a problem as a bad frame (and consumes it), so a report queued while a newer Mac was here still reaches one
+ * that was downgraded since, without its log and errors (R1-6).
+ */
+export function forBridge<F extends { type: string }>(frame: F, bridgeHas: (feature: string) => boolean): F | null {
+  if (problemHeld(frame, bridgeHas)) return null
+  if (frame.type !== 'problem.item' || bridgeHas(PROBLEMS_OWN_ATTACHED_FEATURE)) return frame
+  const p = (frame as { problem?: { source?: unknown; attached?: unknown } }).problem
+  if (!p || p.source === 'install' || p.attached === undefined) return frame
+  const { attached: _dropped, ...rest } = p
+  return { ...frame, problem: rest }
 }
 
 const relayFeatures = new Set<string>()

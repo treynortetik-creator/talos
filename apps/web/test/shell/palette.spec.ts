@@ -1,10 +1,12 @@
 // The palette in the real app (fake mode, production build): desktop by keyboard alone, axe clean in both themes, focus back where it
-// was on Esc, and the phone's search button and pull-down (a normal scroll never opens it). Screenshots go to $SHOT_DIR when it is set.
+// was on Esc, and on a phone, where nothing opens it. Screenshots go to $SHOT_DIR when it is set.
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
+import { t } from '@talos-app/testkit'
 import { expectAxeClean } from '../cards/e2e.ts'
 import { openPalette, pressWhenListening } from '../helpers/keys.ts'
+import { openPhoneMenu } from '../helpers/phone.ts'
 
 const wide = (page: Page) => (page.viewportSize()?.width ?? 0) >= 768
 const SHOTS = process.env.SHOT_DIR
@@ -35,6 +37,36 @@ test.describe('desktop', () => {
     await page.keyboard.press('Enter')
     await expect(page).toHaveURL(/\/settings/)
     await expect(palette(page)).toBeHidden()
+  })
+
+  test('it always closes: Esc (text first, then the box), a click outside, and the Close button', async ({ page }) => {
+    await page.goto('/threads')
+    await openPalette(page)
+    await box(page).fill('sett')
+    await page.keyboard.press('Escape')
+    await expect(palette(page)).toBeVisible()
+    await expect(box(page)).toHaveValue('')
+    await page.keyboard.press('Escape')
+    await expect(palette(page)).toBeHidden()
+
+    await openPalette(page)
+    // Radix arms its outside-click listener one task after the dialog mounts; on a busy page (a loaded machine)
+    // a click in that first moment is too early for it. A person never clicks that fast: retry the click until it closes.
+    await expect(async () => {
+      await page.mouse.click(4, 4)
+      await expect(palette(page)).toBeHidden({ timeout: t(500) })
+    }).toPass({ timeout: t(5000) })
+
+    await openPalette(page)
+    await palette(page).getByRole('button', { name: 'Close' }).click()
+    await expect(palette(page)).toBeHidden()
+  })
+
+  test('only the chord opens it: focus, a click and the toolbar never do', async ({ page }) => {
+    await page.goto('/threads')
+    await page.getByTestId('sidebar-toggle').focus()
+    await page.locator('#main').click({ position: { x: 20, y: 20 } })
+    await expect(palette(page)).toHaveCount(0)
   })
 
   test('Ctrl+K from the message box opens it, and Esc returns to the message box with the text kept', async ({
@@ -112,51 +144,44 @@ test.describe('desktop', () => {
 test.describe('phone', () => {
   test.skip(({ viewport }) => (viewport?.width ?? 0) >= 768, 'phone only')
 
-  test('on a phone the palette opens from the keyboard chord (the header search is the thread search now), with no shortcuts shown', async ({
-    page,
-  }) => {
-    await page.goto('/t/general')
-    await openPalette(page)
-    await expect(palette(page)).toBeVisible()
-    await expect(page.getByRole('option').first()).toBeVisible()
-    await expect(palette(page).locator('kbd')).toHaveCount(0)
-    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
-    await shot(page, 'palette-phone-light')
-    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
-    await shot(page, 'palette-phone-dark')
-    await expectAxeClean(page)
-    await page.keyboard.press('Escape')
-    await expect(palette(page)).toBeHidden()
-  })
+  for (const path of ['/', '/threads']) {
+    test(`on ${path} nothing opens the palette: no chord, no pull-down from the top`, async ({ page }) => {
+      await page.goto(path)
+      // the touches go to #main: wait until the app has drawn it (a loaded machine is still rendering after goto returns)
+      await expect(page.locator('#main')).toBeAttached()
+      const touch = (type: string, y: number) =>
+        page.evaluate(
+          ([t, yy]) => {
+            const el = document.getElementById('main') as HTMLElement
+            const e = new Event(t as string, { bubbles: true, cancelable: true }) as Event & Record<string, unknown>
+            const pt = [{ clientX: 120, clientY: yy as number }]
+            e.touches = t === 'touchend' ? [] : pt
+            e.changedTouches = pt
+            el.dispatchEvent(e)
+          },
+          [type, y] as const,
+        )
+      // a pull of 200 px from the very top, with the keyboard up or not
+      await touch('touchstart', 100)
+      await touch('touchmove', 200)
+      await touch('touchmove', 300)
+      await touch('touchend', 300)
+      for (const chord of ['Meta+k', 'Control+k', 'Meta+j', 'Control+j']) await page.keyboard.press(chord)
+      await expect(palette(page)).toHaveCount(0)
+      await expect(box(page)).toHaveCount(0)
+      // and the page is still the page (nothing else swallowed the keys)
+      await expect(page.locator('#main')).toBeVisible()
+    })
+  }
 
-  test('a pull down from the top of the thread list opens it; a normal scroll never does', async ({ page }) => {
-    await page.goto('/threads')
-    // the touches go to #main: wait until the app has drawn it (a loaded machine is still rendering after goto returns)
-    await expect(page.locator('#main')).toBeAttached()
-    const touch = (type: string, y: number) =>
-      page.evaluate(
-        ([t, yy]) => {
-          const el = document.getElementById('main') as HTMLElement
-          const e = new Event(t as string, { bubbles: true, cancelable: true }) as Event & Record<string, unknown>
-          const pt = [{ clientX: 120, clientY: yy as number }]
-          e.touches = t === 'touchend' ? [] : pt
-          e.changedTouches = pt
-          el.dispatchEvent(e)
-        },
-        [type, y] as const,
-      )
-    // a scroll: the finger moves up
-    await touch('touchstart', 500)
-    await touch('touchmove', 400)
-    await touch('touchmove', 250)
-    await touch('touchend', 250)
-    await expect(palette(page)).toBeHidden()
-    // a pull
-    await touch('touchstart', 120)
-    await touch('touchmove', 200)
-    await touch('touchmove', 300)
-    await touch('touchend', 300)
-    await expect(palette(page)).toBeVisible()
+  test('what the palette listed is still on the phone: the menu has every destination', async ({ page }) => {
+    await page.goto('/t/general')
+    await openPhoneMenu(page)
+    const menu = page.getByTestId('phone-menu')
+    for (const name of ['Needs you', 'All threads', 'Schedules', 'Nyx', 'Settings', 'Report a bug'])
+      await expect(menu.getByRole(name === 'Report a bug' ? 'button' : 'link', { name })).toBeVisible()
+    await expect(menu.getByRole('link', { name: 'General' })).toBeVisible()
+    await expect(menu.getByTestId('new-thread')).toBeVisible() // the + that opens the New thread sheet
   })
 
   test('Settings does not list the shortcuts on a phone', async ({ page }) => {

@@ -32,11 +32,10 @@ public enum FolderTrust {
   public static let lockDelays: [Double] = [0.02, 0.04, 0.08, 0.16, 0.32, 0.64]
   static let maxBytes = 32 * 1024 * 1024
 
-  /// Claude Code's global config for a config home (`CLAUDE_CONFIG_DIR` when set, else the home folder).
-  public static func configFile(configHome: String) -> String {
-    var h = configHome
-    while h.count > 1, h.hasSuffix("/") { h.removeLast() }
-    return (h == "/" ? "" : h) + "/.claude.json"
+  /// Claude Code's global config for a config home (`CLAUDE_CONFIG_DIR` when set, else the home folder): the older `<legacyDir>/.config.json` when that
+  /// is a non-empty file, else `<config home>/.claude.json` (`OsSandboxMcp.claudeConfigFile`).
+  public static func configFile(configHome: String, legacyDir: String? = nil) -> String {
+    OsSandboxMcp.claudeConfigFile(configHome: configHome, legacyDir: legacyDir)
   }
 
   private static func real(_ p: String) -> String? {

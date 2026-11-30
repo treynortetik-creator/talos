@@ -296,7 +296,7 @@ describe('forward and gmail_work', () => {
       claimCode: 'cc_abcdefghijklmnopqrstuv',
     })
     expect(s).not.toContain('whsec_')
-    expect(s).not.toContain('add(TALOS.QUERY')
+    expect(s).not.toContain('addInbox()')
     const g = makeGas({
       script: s,
       main: [thread(1)],

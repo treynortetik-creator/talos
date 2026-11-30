@@ -26,12 +26,14 @@ public enum OsSandbox {
     "bridge.env", "mod.key", "apps/catalog.json", "auto-update", "enroll-pending", "bridge.key", "bridge.key.next", "bridge.key.prev", "guards",
     "tripwire.json", "tripwire.writing", "devices.json", "screen", "config.json", "owner-folders.json", "agent-request.json",
     "permission-mode-request.json", "main-restart-check.json", "last-good", "config-history", "relay-connect.json", "relay-auto.json",
-    "relay-redeploy-request.json", "relay-redeploy-result.json", "secret-backend", "secrets", "supervisor-control", "supervisor-stopped",
-    "restart-proofs-used.json", "restart-proof-mark.json", "restart-actor.json", "supervisor.json", "launch", dirName, "workers", "workers.json",
+    "relay-redeploy-request.json", "relay-redeploy-result.json", "run/shell.sock", "run/shell-seen.json", "secret-backend", "secrets",
+    "supervisor-control", "supervisor-stopped", "restart-proofs-used.json", "restart-proof-mark.json", "restart-actor.json", "supervisor.json",
+    "launch", dirName, "workers", "workers.json",
   ]
   /// Names under the Talos home no command may read (HOME_NEVER): the signing keys, the secret store, the supervisor's control files.
   public static let denyReadNames = [
-    "mod.key", "bridge.key", "bridge.key.next", "bridge.key.prev", "enroll-pending", "guards", "guards.json", "tripwire.json", "tripwire.writing",
+    "mod.key", "bridge.key", "bridge.key.next", "bridge.key.prev", "run/hub.sock", "run/shell.sock", "run/shell-seen.json", "enroll-pending",
+    "guards", "guards.json", "tripwire.json", "tripwire.writing",
     "agent-request.json", "permission-mode-request.json", "main-restart-check.json", "relay-redeploy-request.json", "relay-redeploy-result.json",
     "secrets", "supervisor-control", "supervisor-stopped", "restart-proofs-used.json", "restart-proof-mark.json", "restart-actor.json",
   ]
@@ -49,7 +51,8 @@ public enum OsSandbox {
   ]
   /// Names checked by the preflight: the denied-write ones (the excludes folder is the app's own and written fresh each launch).
   static var preflightNames: [String] {
-    denyWriteNames.filter { $0 != dirName && $0 != "workers" } + ["workers/_hook"]
+    // the shell socket is a socket whenever the app is open, and the app alone makes it (guards/os-sandbox.ts PREFLIGHT_NAMES)
+    denyWriteNames.filter { $0 != dirName && $0 != "workers" && $0 != "run/shell.sock" } + ["workers/_hook"]
   }
 
   /// The launch is refused: a path cannot be resolved, so nothing is emitted for it.

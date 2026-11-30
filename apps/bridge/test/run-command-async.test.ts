@@ -4,6 +4,7 @@ import { describe, expect, test } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { isSignalablePid } from '../../../packages/testkit/src/pid-guard.ts'
 import { runCommandAsync } from '../src/run-command.ts'
 
 describe('runCommandAsync', () => {
@@ -42,7 +43,7 @@ describe('runCommandAsync', () => {
       const r = await p
       expect(r.code).toBe(0) // the shell itself had finished; only its child held the pipe
     } finally {
-      if (grandchild) process.kill(grandchild)
+      if (isSignalablePid(grandchild)) process.kill(grandchild)
       rmSync(dir, { recursive: true, force: true })
     }
   }, 5000)

@@ -4,7 +4,7 @@
 // `shortcuts` is replaced on PATH by a script that copies input to output at 0600. That mirrors what the real
 // `shortcuts sign --mode anyone` did on this Mac (macOS 26, measured 2026-10-29: output always 0600, any input mode),
 // minus the AEA wrapper, so the recipe stays readable for the asserts.
-import { spawn } from 'node:child_process'
+import { type ChildProcess, spawn } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -19,9 +19,16 @@ const CLI = join(REPO, 'apps/bridge/src/cli.ts')
 const DEV = 'd_abcdefghijklmnopqrst'
 const SECRET_RE = /talos_share_[A-Za-z0-9_-]{43}/
 
+// The CLI no longer signs (R0754): it asks the live bridge over hub.sock. A stand-in bridge (the bridge tests' cli-hub-stub.ts,
+// run by bun since it is bridge code) answers for each Mac home, signed with that home's key, against the test's relay.
+const STUB = join(REPO, 'apps/bridge/test/cli-hub-stub.ts')
+const stubs = new Map<string, ChildProcess>()
+
 let relay: TestRelay | null = null
 const roots: string[] = []
 afterEach(async () => {
+  for (const s of stubs.values()) s.kill()
+  stubs.clear()
   await relay?.stop()
   relay = null
   for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true })
@@ -73,12 +80,40 @@ function macHome(r: TestRelay) {
   return { root, home, bin }
 }
 
+/** The stand-in bridge for this Mac home, started once and ready when its hub.sock listens. */
+function stubBridge(m: ReturnType<typeof macHome>, r: TestRelay): Promise<void> {
+  if (stubs.has(m.home)) return Promise.resolve()
+  const script = `const { startCliHubStub } = await import(${JSON.stringify(STUB)}); await startCliHubStub(process.env.STUB_HOME, process.env.STUB_RELAY); console.log('ready')`
+  const argv = ['bun', '-e', script]
+  const child = spawn(argv[0] as string, argv.slice(1), {
+    cwd: join(REPO, 'apps/bridge'),
+    env: bridgeChildEnv(argv, {
+      TALOS_APP_HOME: m.home,
+      TALOS_TEST_ROOT: m.root,
+      STUB_HOME: m.home,
+      STUB_RELAY: r.httpBase,
+    }).env,
+  })
+  stubs.set(m.home, child)
+  return new Promise((ready, fail) => {
+    let err = ''
+    child.stderr?.on('data', (d) => {
+      err += d.toString()
+    })
+    child.stdout?.on('data', (d) => {
+      if (d.toString().includes('ready')) ready()
+    })
+    child.on('close', (code) => fail(new Error(`the stand-in bridge stopped (${code}): ${err}`)))
+  })
+}
+
 /** Async on purpose: the relay runs in THIS process, so a spawnSync would block it from answering the CLI. */
-function cli(
+async function cli(
   m: ReturnType<typeof macHome>,
   r: TestRelay,
   args: string[],
 ): Promise<{ code: number | null; out: string; err: string }> {
+  await stubBridge(m, r)
   return new Promise((done) => {
     const argv = ['bun', 'run', CLI, ...args]
     const child = spawn(argv[0] as string, argv.slice(1), {
@@ -103,8 +138,11 @@ function cli(
   })
 }
 
+// regular files only: the hub stub's socket (app/run/hub.sock) lives under the root too, and reading a socket throws on macOS
 const walk = (d: string): string[] =>
-  readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]))
+  readdirSync(d, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? walk(join(d, e.name)) : e.isFile() ? [join(d, e.name)] : [],
+  )
 
 const share = (r: TestRelay, secret: string) =>
   fetch(`${r.httpBase}/api/share`, {

@@ -20,10 +20,11 @@ routes.get('/api/status', requireSession, (c) => c.json(runtimeOf(c.get('service
 routes.post('/api/health/test', requireSession, requireCsrf, async (c) => {
   const rt = runtimeOf(c.get('services'))
   // nobody to alert: say so instead of reporting success (the button is the owner's one proof that the path works). A
-  // subscription row that no longer opens still counts as somebody: the test must try it and report it as failed.
+  // subscription row that no longer opens still counts as somebody: the test must try it and report it as failed. An iPhone
+  // with native push (APNs) is somebody too (R1-8).
   let unreadable = 0
   const readable = rt.store.listSubs(() => void unreadable++).length
-  if (readable + unreadable === 0 && !rt.push.hasNtfy)
+  if (readable + unreadable === 0 && !rt.push.hasNtfy && !rt.push.hasApnsPath)
     return c.json({ error: 'no_alert_path', message: 'Nobody to alert: no subscribed device and ntfy off.' }, 409)
   return c.json(await rt.push.sendTest())
 })

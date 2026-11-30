@@ -7,6 +7,8 @@
 //   told in the default thread what it will remove (a dry run: files, bytes, the oldest).
 // - A removed file's sidecar stays, marked `removed`, so the app is told "removed after N days" instead of an error.
 // - Every sweep that removes something writes one log line: count, bytes, oldest date.
+// - When what is in use cannot be told (a query that fails, a sidecar that cannot be read), that pass removes nothing: one
+//   log line says so, and the next pass tries again. An error never reads as "nothing in use".
 import { readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { MEDIA_KEEP_CHOICES } from '@talos-app/protocol'
@@ -39,7 +41,13 @@ const FILE = /^(md_[0-9A-HJKMNP-TV-Z]{26})(\.data\.json|\.[A-Za-z0-9]{1,10})?$/
 export type SweepResult = { files: number; bytes: number; oldest: number | null }
 type Seen = { days: number | null; changed_at: number; swept?: boolean }
 
-/** The media ids something still needs (see the header). Read fresh each time; never trusted from a cache. */
+/** What is in use could not be told this pass: nothing may be removed (an error is never "nothing in use"). */
+export class InUseUnknown extends Error {}
+
+/**
+ * The media ids something still needs (see the header). Read fresh each time; never trusted from a cache. Throws InUseUnknown
+ * when any of it cannot be read; only a table this store does not have yet counts as empty.
+ */
 export function liveMediaIds(ctx: BridgeContext): Set<string> {
   const ids = new Set<string>()
   const scan = (text: unknown) => {
@@ -49,31 +57,51 @@ export function liveMediaIds(ctx: BridgeContext): Set<string> {
   const rows = (sql: string): Array<Record<string, unknown>> => {
     try {
       return db.query(sql).all() as Array<Record<string, unknown>>
-    } catch {
-      return [] // a table this build's history does not have (a worker store not yet made)
+    } catch (e) {
+      // a table this build's history does not have (a worker store not yet made) holds nothing; any other error is unknown
+      if (/^no such table: \w+$/.test((e as Error).message)) return []
+      throw new InUseUnknown(`in use not known: ${(e as Error).message}`)
     }
   }
   for (const r of rows('SELECT json FROM outbox')) scan(r.json)
   for (const r of rows("SELECT binding_json FROM cards WHERE state = 'pending'")) scan(r.binding_json)
   for (const r of rows('SELECT notification_json FROM worker_routes')) scan(r.notification_json)
-  for (const prefix of ['attachment_retry:', 'app_page:'])
-    for (const k of ctx.store.kvKeys(prefix)) {
-      scan(k)
-      scan(ctx.store.kvGet(k))
-    }
+  try {
+    for (const prefix of ['attachment_retry:', 'app_page:'])
+      for (const k of ctx.store.kvKeys(prefix)) {
+        scan(k)
+        scan(ctx.store.kvGet(k))
+      }
+  } catch (e) {
+    throw new InUseUnknown(`in use not known: ${(e as Error).message}`)
+  }
   return ids
 }
 
-type Sidecar = { id: string; file: string; path?: string; removed?: { at: number; after_days: number } }
+type Sidecar = {
+  id: string
+  file: string
+  path?: string
+  removed?: { at: number; after_days: number }
+  /** It could not be read: the file it names is not known. */
+  unreadable?: true
+}
 
-function sidecars(mediaDir: string): Sidecar[] {
-  const out: Sidecar[] = []
-  let names: string[]
+/**
+ * The media folder's names: one listing feeds the sidecars, the files and what is in use, so they cannot disagree. A folder
+ * that is not there holds nothing; any other error means what is in use cannot be told.
+ */
+function listing(mediaDir: string): string[] {
   try {
-    names = readdirSync(mediaDir)
-  } catch {
-    return out
+    return readdirSync(mediaDir)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw new InUseUnknown(`in use not known: the media folder cannot be listed: ${(e as Error).message}`)
   }
+}
+
+function sidecars(mediaDir: string, names: readonly string[]): Sidecar[] {
+  const out: Sidecar[] = []
   for (const n of names) {
     const m = /^(md_[0-9A-HJKMNP-TV-Z]{26})\.json$/.exec(n)
     if (!m) continue
@@ -85,49 +113,54 @@ function sidecars(mediaDir: string): Sidecar[] {
         ...(typeof j.path === 'string' ? { path: j.path } : {}),
         ...(j.removed ? { removed: j.removed } : {}),
       })
-    } catch {}
+    } catch {
+      out.push({ id: m[1] as string, file: join(mediaDir, n), unreadable: true })
+    }
   }
   return out
 }
 
 type Candidate = { full: string; mtime: number; size: number }
 
-// a file's real path, walked: its name decides which files are kept, so never another hard link's (real-file.ts)
+// a file's real path, walked: its name decides which files are kept, so never another hard link's (real-file.ts). A path that
+// is not there leads nowhere and stays as it is; any other error (a folder that cannot be searched) is unknown.
 const realOr = (p: string): string => {
   try {
     return realFileSync(p)
-  } catch {
-    return p
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return p
+    throw new InUseUnknown(`in use not known: ${(e as Error).message}`)
   }
 }
 
 /** How many downloads the folder holds, in use or not (the base of the surge check). */
 function downloadCount(mediaDir: string): number {
-  try {
-    return readdirSync(mediaDir).filter((n) => FILE.test(n) && !isSidecar(n)).length
-  } catch {
-    return 0
-  }
+  return listing(mediaDir).filter((n) => FILE.test(n) && !isSidecar(n)).length
 }
 
-/** The downloaded files nothing needs, with their age and size, in one pass over the folder. */
-function candidates(ctx: BridgeContext, mediaDir: string, cars: Sidecar[]): Candidate[] {
-  let names: string[]
-  try {
-    names = readdirSync(mediaDir)
-  } catch {
-    return []
-  }
-  const live = liveMediaIds(ctx)
+type InUse = { ids: Set<string>; files: Set<string> }
+const used = (u: InUse, name: string, id: string) => u.ids.has(id) || u.files.has(name)
+
+/** What is in use now: the live ids, and the file names their sidecars name. Throws InUseUnknown when it cannot be told. */
+function inUse(ctx: BridgeContext, cars: Sidecar[]): InUse {
+  const ids = liveMediaIds(ctx)
+  // a live sidecar that cannot be read may name a file under another name: what it keeps is not known
+  const blind = cars.find((c) => c.unreadable && ids.has(c.id))
+  if (blind) throw new InUseUnknown(`in use not known: sidecar ${basename(blind.file)} cannot be read`)
   // a file a live sidecar names (a re-sent download, an upload copy) is in use too
-  const protectedFiles = new Set(
-    cars.filter((c) => live.has(c.id) && c.path).map((c) => basename(realOr(c.path as string))),
-  )
+  const files = new Set(cars.filter((c) => ids.has(c.id) && c.path).map((c) => basename(realOr(c.path as string))))
+  return { ids, files }
+}
+
+/** The downloaded files nothing needs, with their age and size, from one listing of the folder. */
+function candidates(ctx: BridgeContext, mediaDir: string, names: readonly string[], cars: Sidecar[]): Candidate[] {
+  const live = inUse(ctx, cars)
   const out: Candidate[] = []
   for (const n of names) {
     const m = FILE.exec(n)
     if (!m || isSidecar(n)) continue
-    if (live.has(m[1] as string) || protectedFiles.has(n)) continue
+    if (used(live, n, m[1] as string)) continue
     const full = join(mediaDir, n)
     try {
       const st = statSync(full)
@@ -145,7 +178,8 @@ const tally = (list: Candidate[]): SweepResult => ({
 
 /**
  * The downloaded files older than `days` that nothing needs: what a sweep with that setting removes. With `apply`, they are
- * removed and every sidecar that names one is marked `removed`.
+ * removed and every sidecar that names one is marked `removed`. Throws InUseUnknown, having removed nothing, when what is in
+ * use cannot be told.
  */
 export function sweepMedia(
   ctx: BridgeContext,
@@ -154,11 +188,17 @@ export function sweepMedia(
   now: number,
   apply: boolean,
 ): SweepResult {
-  const cars = sidecars(mediaDir)
-  const old = candidates(ctx, mediaDir, cars).filter((c) => c.mtime < now - days * DAY_MS)
+  const names = listing(mediaDir)
+  const cars = sidecars(mediaDir, names)
+  const old = candidates(ctx, mediaDir, names, cars).filter((c) => c.mtime < now - days * DAY_MS)
   if (!apply) return tally(old)
+  // What is in use is read again right before the removal, from a new listing: a send queued, a card opened or a file re-sent
+  // since the first read keeps its file. Only a file absent from both reads goes. An error in this read too removes nothing.
+  const again = inUse(ctx, sidecars(mediaDir, listing(mediaDir)))
   const done: Candidate[] = []
   for (const c of old) {
+    const n = basename(c.full)
+    if (used(again, n, FILE.exec(n)?.[1] as string)) continue
     try {
       unlinkSync(c.full)
       done.push(c)
@@ -167,7 +207,14 @@ export function sweepMedia(
   // matched by the real path: a sidecar may name the file through a link to the media folder (upload() stores realpath)
   const gone = new Set(done.map((c) => realOr(c.full)))
   for (const car of cars) {
-    if (!car.path || !gone.has(realOr(car.path)) || car.removed) continue
+    if (!car.path || car.removed) continue
+    let named: string
+    try {
+      named = realOr(car.path)
+    } catch {
+      continue // the files are gone already; a sidecar whose path cannot be walked keeps its old record
+    }
+    if (!gone.has(named)) continue
     try {
       const j = JSON.parse(readFileSync(car.file, 'utf8')) as Record<string, unknown>
       writeFileAtomic(car.file, JSON.stringify({ ...j, removed: { at: now, after_days: days } }), 0o600)
@@ -178,7 +225,8 @@ export function sweepMedia(
 
 /** What each retention choice would remove now, in one pass (the health beat's media_by_age). */
 export function mediaAgeStats(ctx: BridgeContext, mediaDir: string, now: number, choices: readonly number[]) {
-  const list = candidates(ctx, mediaDir, sidecars(mediaDir))
+  const names = listing(mediaDir)
+  const list = candidates(ctx, mediaDir, names, sidecars(mediaDir, names))
   return choices.map((d) => {
     const t = tally(list.filter((c) => c.mtime < now - d * DAY_MS))
     return { days: d, files: t.files, bytes: t.bytes }
@@ -200,7 +248,13 @@ const day = (ms: number) => new Date(ms).toISOString().slice(0, 10)
  * nothing is old enough. `until` is the end of the hold, as the owner reads the time.
  */
 export function shorteningNote(ctx: BridgeContext, days: number, now: number, until: string): string | null {
-  const r = sweepMedia(ctx, ctx.paths.media, days, now, false)
+  let r: SweepResult
+  try {
+    r = sweepMedia(ctx, ctx.paths.media, days, now, false)
+  } catch (e) {
+    if (e instanceof InUseUnknown) return null // what would go cannot be told; nothing goes while that lasts (tick)
+    throw e
+  }
   if (r.files === 0) return null
   return `In an hour (${until}), about ${r.files} file${r.files === 1 ? '' : 's'} (${gb(r.bytes)}, the oldest from ${day(r.oldest as number)}) will be removed and can't be downloaded again; undo before then and nothing is removed.`
 }
@@ -208,6 +262,8 @@ export function shorteningNote(ctx: BridgeContext, days: number, now: number, un
 export class MediaRetention {
   private statsAt = 0
   private sweptAt = 0
+  /** A pass was skipped because what is in use could not be told, and it was logged; cleared by the next pass that could. */
+  private unknownLogged = false
 
   constructor(
     private readonly ctx: BridgeContext,
@@ -224,6 +280,21 @@ export class MediaRetention {
   }
 
   tick(): void {
+    try {
+      this.pass()
+      this.unknownLogged = false
+    } catch (e) {
+      if (!(e instanceof InUseUnknown)) throw e
+      // nothing was removed; the next pass tries again. Logged once until a pass can tell again.
+      if (!this.unknownLogged)
+        this.ctx.log.warn('media retention skipped: what is in use could not be told, nothing removed', {
+          error: e.message,
+        })
+      this.unknownLogged = true
+    }
+  }
+
+  private pass(): void {
     const now = this.ctx.clock.now()
     const days = this.ctx.config.config.media_keep_days ?? null
     const seen = this.seen()
@@ -231,9 +302,9 @@ export class MediaRetention {
       // first look, or a change: start the hour's hold, and say what it would remove (only when it would remove something)
       this.ctx.store.kvSet(SEEN_KEY, JSON.stringify({ days, changed_at: now } satisfies Seen))
       // a value already set on the first look (set while the bridge was down, or before this build) is told too
-      if (days !== null) this.announce(days, now)
       this.statsAt = 0
       this.sweptAt = 0
+      if (days !== null) this.announce(days, now)
       return
     }
     if (now - this.statsAt > STATS_EVERY_MS) this.refreshStats(now)
@@ -254,11 +325,13 @@ export class MediaRetention {
         }
         return
       }
-    } else {
+    }
+    const r = sweepMedia(this.ctx, this.mediaDir, days, now, true)
+    if (!seen.swept) {
+      // marked only once it ran: a first sweep that could not tell what is in use is still the first one
       this.ctx.store.kvSet(SEEN_KEY, JSON.stringify({ ...seen, swept: true } satisfies Seen))
       this.ctx.store.kvDelete('media_keep_surge_told')
     }
-    const r = sweepMedia(this.ctx, this.mediaDir, days, now, true)
     if (r.files > 0) {
       this.ctx.log.info('media retention removed', {
         files: r.files,
@@ -271,7 +344,20 @@ export class MediaRetention {
   }
 
   private announce(days: number, now: number): void {
-    const r = sweepMedia(this.ctx, this.mediaDir, days, now, false)
+    let r: SweepResult
+    try {
+      r = sweepMedia(this.ctx, this.mediaDir, days, now, false)
+    } catch (e) {
+      if (!(e instanceof InUseUnknown)) throw e
+      // the counts cannot be had: the change is still told, without them; tick logs the error
+      this.post(
+        say({
+          mac: `Attachments are now kept on this Mac for ${days} days: in an hour, older ones nothing needs will be removed from this Mac. They can't be downloaded again. Change the setting back within the hour to keep them.`,
+          linux: `Attachments are now kept on this computer for ${days} days: in an hour, older ones nothing needs will be removed from this computer. They can't be downloaded again. Change the setting back within the hour to keep them.`,
+        }),
+      )
+      throw e
+    }
     const text =
       r.files === 0
         ? say({
@@ -282,6 +368,10 @@ export class MediaRetention {
             mac: `Attachments are now kept on this Mac for ${days} days: in an hour, about ${r.files} file${r.files === 1 ? '' : 's'} (${gb(r.bytes)}, the oldest from ${day(r.oldest as number)}) will be removed from this Mac. They can't be downloaded again. Change the setting back within the hour to keep them.`,
             linux: `Attachments are now kept on this computer for ${days} days: in an hour, about ${r.files} file${r.files === 1 ? '' : 's'} (${gb(r.bytes)}, the oldest from ${day(r.oldest as number)}) will be removed from this computer. They can't be downloaded again. Change the setting back within the hour to keep them.`,
           })
+    this.post(text)
+  }
+
+  private post(text: string): void {
     void postSystemNotice(this.ctx, text).catch((e) =>
       this.ctx.log.warn('media retention notice not posted', { error: (e as Error).message }),
     )

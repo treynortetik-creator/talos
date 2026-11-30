@@ -57,6 +57,15 @@ export function heartbeatView(s: Pick<ScheduleT, 'meta'>): HeartbeatView | null 
     hash: strict.success && r.skipped === 0 ? heartbeatConfigHashOf(raw) : null,
   }
 }
+/**
+ * Whether a heartbeat can be turned on from here, for the page's own "Turn on" and the test sheet's "Turn on" / "Turn on
+ * anyway": one rule in one place, so they cannot drift. `editable` is the Mac's (false for an overridden or several-times
+ * job, schedules-chronos.ts), `canWrite` is this device's. A job that is already on has nothing to turn on.
+ */
+export const heartbeatTurnOnOffered = (s: Pick<ScheduleT, 'enabled' | 'editable'>) => !s.enabled && s.editable
+export const heartbeatTurnOnAllowed = (s: Pick<ScheduleT, 'enabled' | 'editable'>, canWrite: boolean) =>
+  heartbeatTurnOnOffered(s) && canWrite
+
 export const isHeartbeat = (s: Pick<ScheduleT, 'meta'>) => heartbeatView(s) !== null
 
 // ---- the outcome word

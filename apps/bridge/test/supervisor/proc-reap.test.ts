@@ -147,7 +147,56 @@ describe('ending them: one pass, TERM then KILL', () => {
     ])
     expect(r.killed).toEqual([300])
   })
+  it('a group where one member left on TERM and another ignored it still gets its KILL (every member alive is ended)', async () => {
+    const w = world(
+      [
+        { pid: 200, pgid: 200, env: env(NONCE), start: 'a' }, // the leader exits on TERM
+        { pid: 201, pgid: 200, env: env(NONCE), start: 'b' }, // its child ignores it
+      ],
+      { immune: [201] },
+    )
+    let clock = 0
+    w.d.now = () => (clock += 500)
+    const r = await reapLaunch(NONCE, w.d)
+    expect(w.kills).toEqual([
+      [-200, 'SIGTERM'],
+      [-200, 'SIGKILL'],
+    ])
+    expect(r.killed).toEqual([201])
+    expect(w.table.size).toBe(0)
+  })
+  it('a member gone on TERM whose pid is now another process is not what the KILL waits for', async () => {
+    const w = world(
+      [
+        { pid: 200, pgid: 200, env: env(NONCE), start: 'a' },
+        { pid: 201, pgid: 200, env: env(NONCE), start: 'b' },
+      ],
+      { immune: [201], reuse: [200] },
+    )
+    // 200's pid is another process by the time of the signal: neither signal may go to the group
+    await reapLaunch(NONCE, w.d)
+    expect(w.kills).toEqual([])
+  })
   it('the grace is 2 seconds', () => expect(REAP_GRACE_MS).toBe(2000))
+  it('the killed list names only what was signalled: a member that left on TERM and whose pid is now another process is not in it', async () => {
+    const w = world(
+      [
+        { pid: 200, pgid: 200, env: env(NONCE), start: 'a' }, // leaves on TERM, its pid is taken by a stranger at once
+        { pid: 201, pgid: 200, env: env(NONCE), start: 'b' }, // ignores TERM
+      ],
+      { immune: [201] },
+    )
+    const kill = w.d.kill
+    w.d.kill = (target, sig) => {
+      const r = kill(target, sig)
+      if (sig === 'SIGTERM') w.table.set(200, { pid: 200, pgid: 999, env: null, start: 'stranger' })
+      return r
+    }
+    let clock = 0
+    w.d.now = () => (clock += 500)
+    const r = await reapLaunch(NONCE, w.d)
+    expect(r.killed).toEqual([201])
+  })
   it('a pid that was reused between the look and the signal is not signalled', async () => {
     const w = world([{ pid: 200, pgid: 200, env: env(NONCE), start: 'a' }], { reuse: [200] })
     await reapLaunch(NONCE, w.d)

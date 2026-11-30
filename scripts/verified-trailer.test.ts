@@ -147,7 +147,7 @@ describe('verified-trailer.sh', () => {
     // a git that fails for every command the check runs
     const bin = join(r.T, 'bin')
     mkdirSync(bin)
-    const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim()
+    const real = spawnSync('sh', ['-c', 'unset -f git; command -v git'], { encoding: 'utf8' }).stdout.trim()
     fakeTool(
       bin,
       'git',

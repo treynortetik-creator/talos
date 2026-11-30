@@ -421,7 +421,10 @@ describe('PR65 review: delivery', () => {
         return r
       }
       const r = await w.callTool('reply', { thread_id: 'trip', text: 'Booked the train.' })
-      expect(r.isError, r.content[0]?.text).toBeFalsy()
+      // the worker no longer re-posts over HTTP (R0754): it says the answer was lost, and does not say "not sent"
+      expect(r.isError).toBe(true)
+      expect(r.content[0]?.text).toContain('may or may not have gone')
+      expect(r.content[0]?.text).not.toContain('was not sent')
       tr.sendDurable = orig
       const booked = () =>
         hh.relay.frames.filter(
@@ -431,8 +434,8 @@ describe('PR65 review: delivery', () => {
             (x.frame as { message: { text?: string } }).message.text === 'Booked the train.',
         )
       await waitFor(() => booked().length >= 1, t(4000), 'the reply to reach the relay') // the start of the window: one id
-      await sleep(t(300)) // timing-ok: negative window: the worker's re-post after the lost ack adds no second id
-      // the worker re-posts after the lost ack; the relay dedupes by frame id, so one id is what counts
+      await sleep(t(300)) // timing-ok: negative window: the worker no longer re-posts after the lost ack, so no second id
+      // the hub's send reached the relay once; nothing re-posts it
       expect(new Set(booked().map((x) => x.frame.id)).size).toBe(1)
     },
     HARNESS_START_MS + t(30_000),

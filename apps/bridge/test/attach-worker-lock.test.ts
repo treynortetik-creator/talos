@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { paths } from '../src/config.ts'
 import { MediaStore } from '../src/media.ts'
+import { foldsCase } from '../src/supervisor/worker-policy.ts'
 import { attach, uploadAll } from '../src/tools/send.ts'
 
 const made: string[] = []
@@ -322,5 +323,116 @@ describe('attach from a lead: the thread inbox', () => {
     writeFileSync(secret, '{}')
     expect(() => s.media.checkUploadable(secret, { worker: true, thread: 'trip' })).toThrow()
     expect(() => s.media.checkUploadable(s.other)).not.toThrow()
+  })
+})
+
+// On a Mac the disk compares names without regard to letter case or Unicode form, so a differently spelled path to the Talos home
+// or to an inbox is the same place. The check folds both sides there (platform 'darwin') and only ever refuses more. The test
+// folders are spelled two ways side by side, which needs a case-exact temp folder.
+const onCaseExactTmp = test.skipIf(foldsCase(realpathSync(tmpdir()))) // skip: a Mac's temp folder folds case
+describe('checkUploadable: a differently spelled Talos home or inbox (platform)', () => {
+  const NFC = 'café'
+  const NFD = 'café'
+  function spelled(homeName: string, otherName: string, inboxName = '.talos-inbox', otherInbox = '.TALOS-INBOX') {
+    const base = mkdtempSync(join(realpathSync(tmpdir()), 'aw-fold-'))
+    made.push(base)
+    const p = paths(join(base, homeName), join(base, inboxName))
+    mkdirSync(p.media, { recursive: true })
+    mkdirSync(join(base, otherName, 'media'), { recursive: true })
+    writeFileSync(join(base, otherName, 'config.json'), '{}')
+    writeFileSync(join(base, otherName, 'media', 'md_x.png'), 'x')
+    for (const t of ['trip', 'garden']) {
+      mkdirSync(join(base, inboxName, t), { recursive: true })
+      mkdirSync(join(base, otherInbox, t), { recursive: true })
+      writeFileSync(join(base, inboxName, t, 'md_a.png'), t)
+      writeFileSync(join(base, otherInbox, t, 'md_a.png'), t)
+    }
+    const media = new MediaStore(p, {} as never)
+    return { base, media, elsewhere: join(base, otherName), inbox: join(base, otherInbox) }
+  }
+  const thread = { worker: true, thread: 'trip' }
+
+  onCaseExactTmp('a Talos-home file spelled in another case is refused on darwin, and left alone on linux', () => {
+    const s = spelled('.talos-app', '.TALOS-APP')
+    const f = join(s.elsewhere, 'config.json')
+    expect(() => s.media.checkUploadable(f, { platform: 'darwin' })).toThrow(/protected/)
+    expect(() => s.media.checkUploadable(f, { ...thread, platform: 'darwin' })).toThrow()
+    expect(() => s.media.checkUploadable(f, { platform: 'linux' })).not.toThrow()
+    expect(() => s.media.checkUploadable(f, { ...thread, platform: 'linux' })).not.toThrow()
+  })
+  onCaseExactTmp('folding does not widen media/: a media file in another case is refused', () => {
+    const s = spelled('.talos-app', '.TALOS-APP')
+    const f = join(s.elsewhere, 'media', 'md_x.png')
+    expect(() => s.media.checkUploadable(f, { platform: 'darwin' })).toThrow(/protected/)
+    expect(() => s.media.checkUploadable(f, { ...thread, platform: 'darwin' })).toThrow()
+    expect(() => s.media.checkUploadable(f, { platform: 'linux' })).not.toThrow()
+  })
+  onCaseExactTmp('a Talos home spelled in another Unicode form is the same place on darwin only', () => {
+    const s = spelled(`${NFC}-home`, `${NFD}-home`)
+    const f = join(s.elsewhere, 'config.json')
+    expect(() => s.media.checkUploadable(f, { platform: 'darwin' })).toThrow(/protected/)
+    expect(() => s.media.checkUploadable(f, { ...thread, platform: 'darwin' })).toThrow()
+    expect(() => s.media.checkUploadable(f, { platform: 'linux' })).not.toThrow()
+  })
+  onCaseExactTmp("an inbox spelled in another case is no way into another thread's files on darwin", () => {
+    const s = spelled('.talos-app', '.TALOS-APP')
+    const other = join(s.inbox, 'garden', 'md_a.png')
+    expect(() => s.media.checkUploadable(other, { ...thread, platform: 'darwin' })).toThrow(/another thread|inbox/i)
+    expect(() => s.media.checkUploadable(other, { ...thread, platform: 'linux' })).not.toThrow()
+    // the allowance for the thread's own files stays exact: the other spelling of its own inbox is refused too (fails closed)
+    const own = join(s.inbox, 'trip', 'md_a.png')
+    expect(() => s.media.checkUploadable(own, { ...thread, platform: 'darwin' })).toThrow(/inbox/i)
+  })
+  onCaseExactTmp('an inbox spelled in another Unicode form is judged as the inbox on darwin', () => {
+    const s = spelled('.talos-app', '.TALOS-APP', `${NFC}-inbox`, `${NFD}-inbox`)
+    const other = join(s.inbox, 'garden', 'md_a.png')
+    expect(() => s.media.checkUploadable(other, { ...thread, platform: 'darwin' })).toThrow(/another thread|inbox/i)
+    expect(() => s.media.checkUploadable(other, { ...thread, platform: 'linux' })).not.toThrow()
+  })
+  onCaseExactTmp("the exact spelling still sends the thread's own inbox file on both", () => {
+    for (const platform of ['darwin', 'linux'] as const) {
+      const s = spelled('.talos-app', '.TALOS-APP')
+      const own = join(s.base, '.talos-inbox', 'trip', 'md_a.png')
+      expect(() => s.media.checkUploadable(own, { ...thread, platform })).not.toThrow()
+    }
+  })
+  test('the machine folders /proc, /sys and /dev are found in any case on darwin only', () => {
+    const s = new MediaStore(paths(join(tmpdir(), 'aw-fold-none')), {} as never)
+    for (const f of ['/PROC/self/environ', '/Sys/kernel', '/DEV/null']) {
+      expect(s.isSensitive(f, 'darwin')).toBe(true)
+      expect(s.isSensitive(f, 'linux')).toBe(false)
+    }
+    expect(s.isSensitive('/proc/self/environ', 'linux')).toBe(true)
+  })
+  // The reverse of onCaseExactTmp: only where the temp folder folds case (a Mac), with the running system's own rules.
+  const onCaseFoldingTmp = test.skipIf(!foldsCase(realpathSync(tmpdir()))) // skip: needs a case-folding temp folder (a Mac's)
+  onCaseFoldingTmp(
+    'on a Mac, another case or Unicode form of the home is refused; the exact inbox spelling passes',
+    () => {
+      const base = mkdtempSync(join(realpathSync(tmpdir()), 'aw-macfold-'))
+      made.push(base)
+      for (const [homeName, typed] of [
+        ['.talos-app', '.TALOS-APP'],
+        [`${NFC}-home`, `${NFD}-home`],
+      ] as const) {
+        const p = paths(join(base, homeName), join(base, '.talos-inbox'))
+        mkdirSync(join(p.home, 'media'), { recursive: true })
+        mkdirSync(join(base, '.talos-inbox', 'trip'), { recursive: true })
+        writeFileSync(join(p.home, 'config.json'), '{}')
+        writeFileSync(join(base, '.talos-inbox', 'trip', 'md_a.png'), 'own')
+        const media = new MediaStore(p, {} as never)
+        const f = join(base, typed, 'config.json')
+        expect(() => media.checkUploadable(f)).toThrow(/protected/)
+        expect(() => media.checkUploadable(f, thread)).toThrow()
+        expect(media.isSensitive(f)).toBe(true)
+        expect(() => media.checkUploadable(join(base, '.talos-inbox', 'trip', 'md_a.png'), thread)).not.toThrow()
+      }
+    },
+  )
+  onCaseExactTmp('isSensitive takes the platform too', () => {
+    const s = spelled('.talos-app', '.TALOS-APP')
+    const f = join(s.elsewhere, 'config.json')
+    expect(s.media.isSensitive(f, 'darwin')).toBe(true)
+    expect(s.media.isSensitive(f, 'linux')).toBe(false)
   })
 })

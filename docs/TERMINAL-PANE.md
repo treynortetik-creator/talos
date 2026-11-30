@@ -194,3 +194,10 @@ What this does not claim:
   owner's own prompt tooling (a git prompt, direnv, mise) may read files in it.
 - The agent runs as the same macOS user as the owner and writes files in the thread's folder, so this feature is not a
   wall between the agent and the owner's processes. It only guarantees that Talos itself adds no path to the shell.
+
+### The remote shell is a separate class, `RemoteShellHost`
+
+The claim above is about THIS pane (`OwnerShellPane`) and is unchanged: it keeps no remote path. A shell opened from the phone or the web ("Open a shell on your Mac",
+`docs/SECURITY.md`, "The remote shell") is another class in the Mac app, `RemoteShellHost`, with its own rules: its own pty and login shell (not this pane's, not tmux, no `send-keys` socket),
+reached only over `run/shell.sock` by a signed `term.open` the app verifies itself, always with an indicator on the Mac and a Close that only a real click can press. Nothing in it can put a byte into
+this pane, and nothing about this pane changes: `ShellPaneReachTests` must show that only `RemoteShellHost` may hold a remote path and that `OwnerShellPane` still holds none.

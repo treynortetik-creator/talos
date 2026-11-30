@@ -290,7 +290,7 @@ describe('ci-runner.sh plan: one commit, and which machine runs what', () => {
 
 // Titan's runner hung 4 h 23 m in a fetch that waited on a credential prompt. A fake git that, for a fetch or ls-remote, asks
 // (a terminal prompt or stdin) or never answers; everything else is the real git.
-const realGit = spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim()
+const realGit = spawnSync('bash', ['-c', 'unset -f git; command -v git'], { encoding: 'utf8' }).stdout.trim()
 const askingGit = `real=${realGit}
 sub="" i=1
 while [ $i -le $# ]; do a="\${!i}"; case "$a" in -C | -c) i=$((i + 2)) ;; -*) i=$((i + 1)) ;; *) sub="$a"; break ;; esac; done

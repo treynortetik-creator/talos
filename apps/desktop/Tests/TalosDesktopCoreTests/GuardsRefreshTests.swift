@@ -68,6 +68,29 @@ struct GuardsRefreshTests {
     #expect(GuardsRefresh.pins(settings: Data("{}".utf8)) == nil)
   }
 
+  @Test func thePinsAreReadFromTheHookShapeWithTheBunFlagsAndTheOneBeforeIt() {
+    // apps/bridge/src/guards/install.ts `hookCommand`: bun starts with --no-env-file and the checkout's own bunfig, which the hook also checks for.
+    // The new shape has seven quoted strings before ` guard-hook --config ` and the reader stops at eight: a change to that cap is caught here.
+    let sha = String(repeating: "c", count: 64)
+    let bun = "/opt/homebrew/Cellar/bun/1.4.4/bin/bun", cli = "/home/alex/talos-app/apps/bridge/src/cli.ts", conf = "/home/alex/talos-app/apps/bridge/bunfig.toml"
+    let deny = #" || printf '%s\n' '{"hookSpecificOutput":{}}'"#
+    let rules = #" guard-hook --config "/home/alex/.config/talos/guards/guards-x.json" --sha "# + sha
+    let flags = #"[ -f "\#(bun)" ] && [ -x "\#(bun)" ] && [ -f "\#(cli)" ] && [ -f "\#(conf)" ] && BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 exec "\#(bun)" --no-env-file --config="\#(conf)" "\#(cli)""#
+      + rules + deny
+    let unset = #"[ -f "\#(bun)" ] && [ -x "\#(bun)" ] && [ -f "\#(cli)" ] && [ -f "\#(conf)" ] && unset BUN_OPTIONS && BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 exec "\#(bun)" --no-env-file --config="\#(conf)" "\#(cli)""#
+      + rules + deny
+    let before = #"[ -f "\#(bun)" ] && [ -x "\#(bun)" ] && [ -f "\#(cli)" ] && exec "\#(bun)" "\#(cli)""# + rules + deny
+    for (name, command) in [("with BUN_OPTIONS unset", unset), ("with the bun flags", flags), ("before the bun flags", before)] {
+      #expect(GuardsRefresh.pins(command: command)?.bun == bun, "\(name)")
+      #expect(GuardsRefresh.pins(command: command)?.cli == cli, "\(name)")
+    }
+    // the settings file the Mac reads carries the new command as it is
+    let o: [String: Any] = ["hooks": ["PreToolUse": [["matcher": "Bash", "hooks": [["type": "command", "command": unset]]]]]]
+    let settings = try? JSONSerialization.data(withJSONObject: o)
+    #expect(GuardsRefresh.pins(settings: settings)?.bun == bun)
+    #expect(GuardsRefresh.pins(settings: settings)?.cli == cli)
+  }
+
   @Test func sessionFoldersAndTempFoldersAreRefusedByWhatIsUnderThem() {
     let roots = ["/home/alex/agent", "/private/tmp"]
     #expect(GuardsRefresh.isUnder("/home/alex/agent/talos-app/apps/bridge/src/cli.ts", roots))

@@ -350,12 +350,12 @@ describe('items 8 and 9: a plain job with a slot-shaped last run; missed on a sl
   })
 })
 
-describe('the 60-minute floor at its three doors', () => {
-  const draft45 = {
-    id: 'beat-45',
-    name: 'Beat 45',
+describe("Chronos's 15-minute floor at its three doors", () => {
+  const draft14 = {
+    id: 'beat-14',
+    name: 'Beat 14',
     description: '',
-    when: { type: 'times', days: 'weekdays', times: ['09:00', '09:45'] },
+    when: { type: 'times', days: 'weekdays', times: ['09:00', '09:14'] },
     catchup_min: 60,
     enabled: true,
     runner: 'headless',
@@ -366,28 +366,28 @@ describe('the 60-minute floor at its three doors', () => {
     thread_id: 'general',
     prompt: 'Check.\n',
   }
-  test('1. the owner form: schedule.patch with a 45-minute gap is refused with the field path; Chronos is never asked', async () => {
+  test('1. the owner form: schedule.patch with a 14-minute gap is refused with the field path; Chronos is never asked', async () => {
     const box = ReplayBox.times()
     h = await start(box)
     // the relay checks frames with the same schema and turns a bad one away first: the app is told bad_frame
-    const viaRelay = await h.app.patchSchedule({ op: 'create', draft: draft45 }, 'general')
+    const viaRelay = await h.app.patchSchedule({ op: 'create', draft: draft14 }, 'general')
     expect((await h.app.expectFrame('error', (r) => r.ref === viaRelay.id, { direction: 'in' })).code).toBe('bad_frame')
     // a frame that reaches the bridge anyway (signed, so it is the owner's) is answered schedule_invalid with the field path
     const f = await h.app.sign({
       ...mkFrame('schedule.patch'),
-      change: { op: 'create', draft: draft45 },
+      change: { op: 'create', draft: draft14 },
       thread_id: 'general',
     })
     h.relay.sendToBridge(f)
     const e = await h.relay.expectFrame('error', (r) => r.ref === f.id, { direction: 'from_bridge' })
     expect(e.code).toBe('schedule_invalid')
-    expect(JSON.stringify(e.fields)).toContain('60 minutes')
+    expect(JSON.stringify(e.fields)).toContain('15 minutes')
     expect(box.callsOf('validate')).toEqual([])
   })
   test('2. the agent tool: the same change comes back as an error the agent can read', async () => {
     const box = ReplayBox.times()
     h = await start(box)
-    const { id, ...rest } = draft45
+    const { id, ...rest } = draft14
     const r = await h.bridge.callTool('schedule_propose', {
       ...rest,
       op: 'create',
@@ -396,28 +396,30 @@ describe('the 60-minute floor at its three doors', () => {
       id,
     })
     expect(r.isError).toBe(true)
-    expect(r.content[0]?.text).toContain('60 minutes')
+    expect(r.content[0]?.text).toContain('15 minutes')
     expect(box.callsOf('validate')).toEqual([])
   })
   test('3. the adapter: a change built any other way is refused in words, before Chronos is called, and after (what Chronos normalized)', async () => {
     const box = ReplayBox.times()
     const calls: string[] = []
     const a = new ChronosAdapter({ bin: box.bin, timeoutMs: 15_000, onProblem: (e) => calls.push(e.message) })
-    const bad = { op: 'create', draft: draft45 } as never
+    const bad = { op: 'create', draft: draft14 } as never
     const v = await a.validate(bad)
     expect(v.ok).toBe(false)
     expect(!v.ok && v.code).toBe('schedule_invalid')
-    expect(!v.ok && v.errors[0]?.message).toContain('60 minutes')
+    expect(!v.ok && v.errors[0]?.message).toContain('15 minutes')
     expect(box.callsOf('validate')).toEqual([])
-    // Chronos itself accepts 45 minutes (its floor is 15). If it normalizes one back, the answer is a refusal, not an unreadable answer.
-    box.answer('validate', fixture('chronos-0.4', 'validate-times-45-minutes'))
+    // If Chronos ever normalizes a too-close change back (its own floor is the same 15), the answer is a refusal, not an unreadable answer.
+    const tight = fixture('chronos-0.4', 'validate-times-45-minutes')
+    tight.normalized.draft.when.times = ['09:00', '09:14']
+    box.answer('validate', tight)
     const ok = {
       op: 'create',
-      draft: { ...draft45, when: { type: 'times', days: 'weekdays', times: ['09:00', '11:00'] } },
+      draft: { ...draft14, when: { type: 'times', days: 'weekdays', times: ['09:00', '11:00'] } },
     } as never
     const v2 = await a.validate(ok)
     expect(v2.ok).toBe(false)
-    expect(!v2.ok && v2.errors[0]?.message).toContain('60 minutes')
+    expect(!v2.ok && v2.errors[0]?.message).toContain('15 minutes')
     expect(calls).toEqual([]) // no parse problem was raised
   })
 })
@@ -463,7 +465,7 @@ describe('R1-2: the agent tool can write a times job and meta', () => {
     expect(props.when?.description).toContain(
       '{"type":"times","days":"weekdays","times":["09:45","12:15","14:45","17:15"]}',
     )
-    expect(props.when?.description).toContain('60 minutes')
+    expect(props.when?.description).toContain('15 minutes')
     expect(props.meta?.type).toEqual(['object', 'null']) // null clears it on an update
     expect(props.meta?.description).toContain('4 KiB')
   })

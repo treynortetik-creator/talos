@@ -53,15 +53,27 @@ case "$EHASH" in *[!0123456789abcdef]*) echo "bad event hash"; exit 1 ;; esac
 case "$ETYPE" in *[!abcdefghijklmnopqrstuvwxyz]*) echo "bad event type"; exit 1 ;; esac
 case "$D" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]|[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9][0-9][0-9]) ;; *) echo "bad date"; exit 1 ;; esac
 mkdir -p "$CH_STATE/reports" "$CH_LOGS"
-LOG="$CH_LOGS/$id-$D-$(date +%H%M).log"
+# One log per attempt. The name stays <id>-<date>-<HHMM>[-<hash>].log (the Control Room reads that shape), so an attempt that finds the
+# current minute's name taken (a retry within the same minute) uses the next minute whose name is free, and never writes over the first one.
+# At 23:59 there is no next minute on the same day (a trailing hash would read as an event run), so the attempt appends to the 2359 log.
+free_log() {  # free_log <suffix>
+  local t h m
+  t="$(date +%H%M)"; h=$((10#${t:0:2})); m=$((10#${t:2:2}))
+  while [ -e "$CH_LOGS/$id-$D-$(printf '%02d%02d' "$h" "$m")$1.log" ] && [ $((h * 60 + m)) -lt 1439 ]; do      # never past 23:59: no wrap onto the same day
+    m=$((m + 1)); [ "$m" -lt 60 ] || { m=0; h=$((h + 1)); }
+  done
+  printf '%s/%s-%s-%02d%02d%s.log' "$CH_LOGS" "$id" "$D" "$h" "$m" "$1"
+}
+LOG="$(free_log "")"
 REPORT="$CH_STATE/reports/$id-$D.md"
 RAN="$CH_STATE/ran-$id-$D"; CLAIM="$CH_STATE/claim-$id-$D"; FAILED="$CH_STATE/failed-$id-$D"
 if [ -n "$EVENT" ]; then
   # an event run has its own claim, done-marker, log and report, and never touches the clock run's markers
-  LOG="$CH_LOGS/$id-$D-$(date +%H%M)-$EHASH.log"
+  LOG="$(free_log "-$EHASH")"
   REPORT="$CH_STATE/reports/$id-$D-$EHASH.md"
   RAN="$RAN-$EHASH"; CLAIM="$CLAIM-$EHASH"
 fi
+LOG_PRIOR=""; [ -e "$LOG" ] && { LOG_PRIOR="$CH_LOGS/.$(basename "$LOG").prior"; cp "$LOG" "$LOG_PRIOR" 2>/dev/null || LOG_PRIOR=""; }
 POLL="${CHRONOS_POLL_S:-10}"   # watchdog poll interval (tests shorten it)
 export CHRONOS_JOB="$id" CHRONOS_LOG="$LOG" CHRONOS_REPORT="$REPORT"
 
@@ -162,15 +174,26 @@ if [ "$KIND" != command ]; then
   args+=(--output-format=stream-json --verbose)
 fi
 
+# A retry for the same day finds the earlier attempt's report at the per-day path. It stays with that attempt (its own per-run copy), and this
+# attempt starts with none: a report that is there at the end is one this attempt wrote.
+if [ -n "$RUN_ID" ]; then
+  # when that file is the only copy of the earlier attempt's report (it never made its own), the earlier attempt keeps it
+  chx runlog stash-report --id "$id" --ds "$D" --report "$REPORT" ${EVENT:+--hash "$EHASH"} >/dev/null 2>&1 || true
+  rm -f "$REPORT"
+fi
 RAW="$CH_LOGS/.$(basename "$LOG").raw"; ERRF="$CH_LOGS/.$(basename "$LOG").err"; T0=$(date +%s)
 cd "$CH_WORKSPACE" || exit 1
 echo "$(date '+%F %T') START $id${EVENT:+ event $ETYPE $EHASH} log=$LOG"
+# set -m: the child leads its own process group, so a timeout can signal the whole group (every descendant, re-parented or not), not just
+# the children that are still listed under it.
+set -m
 if [ "$KIND" = command ]; then
   /bin/bash -c "$CMD" > "$RAW" 2> "$ERRF" < /dev/null &
 else
   "$CH_CLAUDE" "${args[@]}" "$PROMPT" > "$RAW" 2> "$ERRF" < /dev/null &
 fi
 pid=$!; waited=0; timed_out=""; stalled=""
+set +m
 # THE LAUNCH WATCHDOG (v0.3.0). This loop lives in the parent, outside the child that may be stuck in the kernel. Until the child has
 # written its first byte, no output AND no CPU progress for CH_LAUNCH_TIMEOUT_S means it never launched (a privacy prompt nobody sees):
 # kill it by PID, and the run is `stalled`, not `failed`. A command job is exempt (it may be quiet by design).
@@ -193,10 +216,12 @@ while kill -0 "$pid" 2>/dev/null; do
     kill -TERM $kids "$pid" 2>/dev/null; sleep 1; kill -KILL $kids "$pid" 2>/dev/null; break
   fi
   if [ "$waited" -ge "$CH_TIMEOUT_S" ]; then
-    timed_out=1; pkill -TERM -P "$pid" 2>/dev/null; kill -TERM "$pid" 2>/dev/null
-    # a child that ignores TERM would make the `wait` below block and hold the claim: after 10 s, kill -9 its whole tree
-    g=0; while kill -0 "$pid" 2>/dev/null && [ "$g" -lt 10 ]; do sleep 1; g=$((g + 1)); done
-    if kill -0 "$pid" 2>/dev/null; then kids="$(ch_tree "$pid" | tr '\n' ' ')"; kill -KILL $kids "$pid" 2>/dev/null; fi
+    timed_out=1; kids="$(ch_tree "$pid" | tr '\n' ' ')"     # the tree is listed first: a parent that dies re-parents its children out of reach
+    kill -TERM -- "-$pid" 2>/dev/null; pkill -TERM -P "$pid" 2>/dev/null; kill -TERM "$pid" 2>/dev/null
+    # anything that ignores TERM, the runner or a grandchild left behind when the runner exits, would outlive the run (and the `wait` below
+    # would block and hold the claim): after 10 s, kill -9 the whole process group and every process listed above, even if the runner is gone
+    g=0; while { kill -0 "$pid" 2>/dev/null || kill -0 -- "-$pid" 2>/dev/null; } && [ "$g" -lt 10 ]; do sleep 1; g=$((g + 1)); done
+    kill -KILL -- "-$pid" 2>/dev/null; kill -KILL $kids "$pid" 2>/dev/null
     break
   fi
 done
@@ -204,10 +229,17 @@ if [ -n "$stalled" ]; then rc=137; else wait "$pid" 2>/dev/null; rc=$?; fi     #
 
 record() {  # $1 = schedule|event. Builds $LOG from the stream and logs usage; any failure leaves the raw stream as the log.
   cp "$RAW" "$LOG" 2>/dev/null
-  chx record --run-id "$RUN_ID" --ds "$D" --trigger-kind "$TRIGGER" --claude-bin "$CH_CLAUDE" --launch-stalled "${stalled:-0}" \
+  local recout recrc          # (not `rc`: that is the child's exit status, read below)
+  recout="$(chx record --run-id "$RUN_ID" --ds "$D" --trigger-kind "$TRIGGER" --claude-bin "$CH_CLAUDE" --launch-stalled "${stalled:-0}" \
     --raw "$RAW" --log "$LOG" --err "$ERRF" --id "$id" --kind "$1" --start "$T0" --end "$(date +%s)" \
     --rc "$rc" --timed-out "$([ -n "$timed_out" ] && echo 1 || echo 0)" --model-flag "$CH_JOB_MODEL" --ttype "$ETYPE" --thash "$EHASH" \
-    --marker-path "$RAN" --command "$([ "$KIND" = command ] && echo 1 || echo 0)" --restricted "$([ -n "$RESTRICTED" ] && echo 1 || echo 0)" 2>>"$CH_LOGS/chronos.log"
+    --marker-path "$RAN" --command "$([ "$KIND" = command ] && echo 1 || echo 0)" --restricted "$([ -n "$RESTRICTED" ] && echo 1 || echo 0)" 2>>"$CH_LOGS/chronos.log")"; recrc=$?
+  if [ -n "$LOG_PRIOR" ] && [ -f "$LOG_PRIOR" ]; then          # a 23:59 attempt that found its log taken: what was there first, then this attempt
+    { cat "$LOG_PRIOR"; printf '\n----- next attempt -----\n'; cat "$LOG"; } > "$LOG.tmp.$$" 2>/dev/null && mv "$LOG.tmp.$$" "$LOG"
+    rm -f "$LOG_PRIOR"
+  fi
+  [ -z "$recout" ] || printf '%s\n' "$recout"
+  return $recrc
 }
 
 if [ -n "$stalled" ]; then

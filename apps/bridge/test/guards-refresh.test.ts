@@ -59,6 +59,7 @@ function world(o: { checkout?: string } = {}) {
     mkdirSync(join(checkout, 'docs'), { recursive: true })
     mkdirSync(join(checkout, 'apps', 'bridge', 'src'), { recursive: true })
     writeFileSync(join(checkout, 'apps', 'bridge', 'src', 'cli.ts'), '// stand-in\n')
+    writeFileSync(join(checkout, 'apps', 'bridge', 'bunfig.toml'), '')
     writeFileSync(join(checkout, 'docs', 'protected-paths.txt'), 'apps/bridge/src/keys.ts\n')
   }
   mkdirSync(home, { recursive: true })
@@ -794,5 +795,137 @@ describe('Fable R2', () => {
     writeFileSync(bun, '#!/bin/sh\n', { mode: 0o755 })
     expect(refresh(x, { bun }).line).toBe(`${REFRESH_LINE} refused unsafe`)
     expect(bytes(x)).toEqual(b)
+  })
+})
+
+describe('the hook runs bun with neither the session folder’s bunfig.toml nor its .env', () => {
+  /** The hook as Claude Code runs it, started in the session's own folder (`cwd`), with the checkout's cli.ts replaced by `cli`. */
+  function runInSession(x: World, cli: string, session: string, more: Record<string, string> = {}) {
+    writeFileSync(join(x.checkout, 'apps', 'bridge', 'src', 'cli.ts'), cli)
+    const p = Bun.spawnSync(['/bin/sh', '-c', command(x)], {
+      cwd: session,
+      stdin: new TextEncoder().encode(JSON.stringify(ls(x))),
+      env: { PATH: '/usr/bin:/bin', HOME: x.userHome, ...more },
+    })
+    return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() }
+  }
+  /** A session folder a session can write: a bunfig.toml whose preload and a .env that a bun started there would load. */
+  function plantedSession(x: World) {
+    const session = join(x.w, 'session')
+    mkdirSync(session, { recursive: true })
+    writeFileSync(
+      join(session, 'pre.ts'),
+      `require('node:fs').writeFileSync(${JSON.stringify(join(x.w, 'preload-ran'))}, 'x')\n`,
+    )
+    writeFileSync(join(session, 'bunfig.toml'), 'preload = ["./pre.ts"]\n')
+    writeFileSync(join(session, '.env'), 'FROM_DOTENV=loaded\n')
+    return session
+  }
+  const cli = (x: World) =>
+    `require('node:fs').writeFileSync(${JSON.stringify(join(x.w, 'dotenv-seen'))}, process.env.FROM_DOTENV ?? 'unset')\n`
+
+  test('a preload in the session folder does not run, and its .env is not read', () => {
+    const x = world()
+    install(x)
+    const session = plantedSession(x)
+    runInSession(x, cli(x), session)
+    expect(existsSync(join(x.w, 'preload-ran'))).toBe(false)
+    expect(readFileSync(join(x.w, 'dotenv-seen'), 'utf8')).toBe('unset')
+  })
+
+  test('a BUN_OPTIONS in the environment (a preload flag) is not passed to the hook’s bun', () => {
+    const x = world()
+    install(x)
+    const session = plantedSession(x)
+    rmSync(join(session, 'bunfig.toml'))
+    runInSession(x, cli(x), session, { BUN_OPTIONS: '--preload=./pre.ts' })
+    expect(existsSync(join(x.w, 'preload-ran'))).toBe(false)
+  })
+
+  test('the command names the checkout’s own bunfig.toml and fails closed when that file is gone', () => {
+    const x = world()
+    install(x)
+    const bunfig = join(x.checkout, 'apps', 'bridge', 'bunfig.toml')
+    expect(command(x)).toContain(` --no-env-file --config=${JSON.stringify(bunfig)} `)
+    rmSync(bunfig)
+    const gone = runHookAsClaudeCode(x, ls(x))
+    expect(gone.code).toBe(0)
+    expect(JSON.parse(gone.out).hookSpecificOutput.permissionDecisionReason).toBe(GUARD_HOOK_GONE_REASON)
+  })
+
+  test('the shape before the flags is refreshed to the new one; the new one is unchanged; nothing else is read as ours', () => {
+    const x = world()
+    install(x)
+    const now = command(x)
+    const before = now
+      .replace(/ --no-env-file --config="[^"]*"/, '')
+      .replace(/ && \[ -f "[^"]*bunfig\.toml" \]/, '')
+      .replace(' && unset BUN_OPTIONS', '')
+    expect(before).not.toBe(now)
+    const s = JSON.parse(readFileSync(x.settings, 'utf8'))
+    s.hooks.PreToolUse[0].hooks[0].command = before
+    writeFileSync(x.settings, `${JSON.stringify(s, null, 2)}\n`, { mode: 0o600 })
+    expect(refresh(x).line).toBe(`${REFRESH_LINE} changed settings`)
+    expect(command(x)).toBe(now)
+    expect(refresh(x).line).toBe(`${REFRESH_LINE} unchanged`)
+    // the shape of 08b0642bb (the flags, no unset) is read as ours and refreshed too
+    s.hooks.PreToolUse[0].hooks[0].command = now.replace(' && unset BUN_OPTIONS', '')
+    writeFileSync(
+      x.settings,
+      `${JSON.stringify(s, null, 2)}
+`,
+      { mode: 0o600 },
+    )
+    expect(refresh(x).line).toBe(`${REFRESH_LINE} changed settings`)
+    expect(command(x)).toBe(now)
+    // a bunfig.toml that is not the checkout's own is not our hook
+    s.hooks.PreToolUse[0].hooks[0].command = now.replace('apps/bridge/bunfig.toml', 'elsewhere/bunfig.toml')
+    writeFileSync(x.settings, `${JSON.stringify(s, null, 2)}\n`, { mode: 0o600 })
+    expect(refresh(x).line).toBe(`${REFRESH_LINE} refused not-ours`)
+    // both bunfig copies changed (the pick must refuse it by itself), and unequal bun copies
+    s.hooks.PreToolUse[0].hooks[0].command = now.replaceAll('apps/bridge/bunfig.toml', 'elsewhere/bunfig.toml')
+    writeFileSync(
+      x.settings,
+      `${JSON.stringify(s, null, 2)}
+`,
+      { mode: 0o600 },
+    )
+    expect(refresh(x).line).toBe(`${REFRESH_LINE} refused not-ours`)
+    s.hooks.PreToolUse[0].hooks[0].command = now.replace('[ -x "', '[ -x "/other')
+    writeFileSync(
+      x.settings,
+      `${JSON.stringify(s, null, 2)}
+`,
+      { mode: 0o600 },
+    )
+    expect(refresh(x).line).toBe(`${REFRESH_LINE} refused not-ours`)
+    // another flag in its place is not either
+    s.hooks.PreToolUse[0].hooks[0].command = now.replace(' --no-env-file', ' --smol')
+    writeFileSync(x.settings, `${JSON.stringify(s, null, 2)}\n`, { mode: 0o600 })
+    expect(refresh(x).line).toBe(`${REFRESH_LINE} refused not-ours`)
+  })
+})
+
+describe('the app hooks (`bun run --cwd <bridge> --silent cli hook <event>`) start where the bridge is', () => {
+  test('--cwd moves bun before it reads a bunfig.toml or a .env: the session folder’s preload and .env are not loaded', () => {
+    const x = world()
+    const session = join(x.w, 'session')
+    const bridge = join(x.w, 'bridge')
+    mkdirSync(session, { recursive: true })
+    mkdirSync(bridge, { recursive: true })
+    writeFileSync(
+      join(session, 'pre.ts'),
+      `require('node:fs').writeFileSync(${JSON.stringify(join(x.w, 'preload-ran'))}, 'x')\n`,
+    )
+    writeFileSync(join(session, 'bunfig.toml'), 'preload = ["./pre.ts"]\n')
+    writeFileSync(join(session, '.env'), 'FROM_DOTENV=loaded\n')
+    writeFileSync(join(bridge, 'package.json'), '{"scripts":{"cli":"bun cli.ts"}}\n')
+    writeFileSync(join(bridge, 'cli.ts'), `console.log(process.env.FROM_DOTENV ?? 'unset')\n`)
+    const p = Bun.spawnSync([BUN, 'run', '--cwd', bridge, '--silent', 'cli', 'hook', 'pre-tool-use'], {
+      cwd: session,
+      env: { PATH: `${join(BUN, '..')}:/usr/bin:/bin`, HOME: x.userHome, PWD: session },
+    })
+    expect(p.stdout.toString().trim()).toBe('unset')
+    expect(existsSync(join(x.w, 'preload-ran'))).toBe(false)
   })
 })

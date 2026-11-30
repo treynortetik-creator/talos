@@ -28,7 +28,14 @@ A peer is named by what THIS Mac calls the other one (`work`, `home`). Linking i
 The code is a bearer credential for 15 minutes: whoever pastes it first links to whoever made it. If a code is stolen and used first,
 the owner's own `peer accept` fails with "this link code can't be used: it expired, was already used, or is wrong", leaves nothing behind on
 B, and A's thread gets the row "Link to <name> was taken by another install; run talos-app peer remove <name>" (A notices a second
-use of the code). Ask for a new code with `peer link` again once the old one has expired (15 minutes), or cancel it first with `talos-app peer remove <name>`: while a code is waiting, a second `peer link` is refused ("a link code is already waiting for <name>; use it or cancel it with talos-app peer remove <name>."). A relay that is not on public https cannot make a code:
+use of the code). Only that says "taken". When A cannot keep the link itself, the row says why: "Link with <name> didn't finish: this
+Talos already has 8 linked agents, the most it can keep; ..." for a full list, and "Link with <name>: Talos couldn't save its key in the
+key store; it will try again in a moment." for a key store that refused it. A tries again on its next polls while the code is watched
+(the key is held in the bridge's memory only, never on disk; the link record keeps only a mark that the key store failed); if it
+still cannot store it by then, or the bridge restarts, the row is "Link with <name> didn't finish: Talos couldn't save its key in the
+key store; run talos-app peer remove <name> and link again." A second use of the code is always told as "taken", whatever else
+went wrong. When the config (or the ledger's revoke mark) cannot be written after the key was stored, the key is taken back (an older peer of the same name keeps
+its own key and entry) and the row says the link didn't finish. Ask for a new code with `peer link` again once the old one has expired (15 minutes), or cancel it first with `talos-app peer remove <name>`: while a code is waiting, a second `peer link` is refused ("a link code is already waiting for <name>; use it or cancel it with talos-app peer remove <name>."). A relay that is not on public https cannot make a code:
 use the manual way below. `--cap N` works as below.
 
 ### Manual, two steps (the fallback)
@@ -78,8 +85,10 @@ go through a fetch that follows no redirects and refuses private addresses.
 
 A message from a linked agent can ask main to pass something on to a third install. To stop that, once a peer message has
 reached main the bridge remembers which peers have spoken (kept across restarts) and `peer_send` then goes only to that one peer:
-- A send to any other peer is refused, and with messages from two peers waiting, a send to either is refused. Main answers, or asks
-  the owner.
+- A send to any other peer is refused, and with messages from two peers waiting, a send to either is refused with "Two linked agents
+  have written since you last spoke, so I can't tell whose message this answers. Reply here first (anything), then send again." This
+  is kept on purpose: both messages are in main's context, so a send to either could carry the other's words to it, and peers are
+  other people's installs. Main answers, or asks the owner.
 - A send to the speaking peer without `in_reply_to` counts as the reply to its latest message: one step further along the chain,
   the RESULT rule and the cap of 6 apply. An explicit `in_reply_to` keeps the plain rules.
 - The taint ends when the owner speaks to main: a typed message, a file. A card decision, a Run tap (an

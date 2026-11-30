@@ -19,6 +19,11 @@ export const test = base.extend<{ harness: Harness }>({
     await shiftBrowserClock(context)
     await context.addInitScript(() => {
       ;(window as unknown as { __talosLinkGraceMs: number }).__talosLinkGraceMs = 0
+      // These specs are not about the Amphora look: switches are instant, so nothing measures a screen while it animates.
+      // (The look's own specs, test/look/, don't use this fixture and keep the default.)
+      try {
+        if (localStorage.getItem('talos-look') === null) localStorage.setItem('talos-look', 'plain')
+      } catch {}
     })
     await use(context)
   },

@@ -3,7 +3,18 @@
 // on pixel. The plan prints the projects on stderr ("web projects: <spec> -> <projects>"); stdout stays the plan the other
 // tests pin. Every --plan here goes through both counts (bash and node), which must agree or the gate refuses.
 import { spawnSync } from 'node:child_process'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -244,7 +255,18 @@ describe('gate.sh run: the browser step, its checks and the heavy lock', () => {
     r.git('add', '-A')
     r.git('commit', '-qm', 'tools')
     const base = r.git('rev-parse', 'HEAD')
-    const path = [bin, ...(process.env.PATH ?? '').split(':').filter((d) => !existsSync(join(d, 'bun')))].join(':')
+    // PATH without any real bun. A folder that holds a real bun is not dropped (on Arch that is /usr/bin, with bash and git in it):
+    // it is replaced by a folder of links to everything in it but bun, as gate.test.ts does
+    const path = [
+      bin,
+      ...(process.env.PATH ?? '').split(':').map((d, i) => {
+        if (!d || !existsSync(join(d, 'bun'))) return d
+        const mirror = join(bin, `path-${i}`) // inside bin: ignored, so the gate sees no new files
+        mkdirSync(mirror)
+        for (const name of readdirSync(d)) if (name !== 'bun') symlinkSync(join(d, name), join(mirror, name))
+        return mirror
+      }),
+    ].join(':')
     const gate = (...a: string[]) =>
       spawnSync('bash', ['scripts/gate.sh', '--fast', '--base', base, ...a], {
         cwd: r.T,

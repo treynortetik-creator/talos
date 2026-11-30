@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
+import { killGroup } from '../packages/testkit/src/pid-guard.ts'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 import { cleanEnv, copyCiLocalParts } from './ci-test-env'
 import { fakeTool } from './fake-tool'
@@ -122,7 +123,7 @@ job_probe() { node "$HOME/probe.cjs"; }`)
 const code = "require('http').createServer((q,s)=>s.end('ok')).listen(" + process.env.PW_PORT + ", '127.0.0.1', () => require('fs').writeFileSync(process.env.HOME + '/listening', ''))"
 const s = spawn(process.execPath, ['-e', code], { detached: true, stdio: 'ignore' })
 writeFileSync(process.env.HOME + '/server-pid', String(s.pid))
-process.on('SIGINT', () => { try { process.kill(-s.pid, 'SIGKILL') } catch {} process.exit(130) })
+process.on('SIGINT', () => { if (Number.isSafeInteger(s.pid) && s.pid > 1) try { process.kill(-s.pid, 'SIGKILL') } catch {} process.exit(130) })
 setInterval(() => {}, 1000)
 `,
     )
@@ -134,7 +135,7 @@ setInterval(() => {}, 1000)
     )
     tidy.push(() => {
       try {
-        process.kill(-Number(readFileSync(r.at('server-pid'), 'utf8')), 'SIGKILL')
+        killGroup(Number(readFileSync(r.at('server-pid'), 'utf8').trim()), 'SIGKILL')
       } catch {}
     })
     const port = String(await freePort())

@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { isSignalablePid } from '../../../packages/testkit/src/pid-guard.ts'
 import { timeFactor } from '../../../packages/testkit/src/time-factor.ts'
 import { tempHome } from './helpers.ts'
 import { RUN_PREFIX, runTmp } from './run-tmp.ts'
@@ -129,7 +130,7 @@ describe('a run that leaves a process of its own running', () => {
         expect(running(similar)).toBe(true)
         expect(readdirSync(outer).filter((f) => f.startsWith(RUN_PREFIX))).toEqual([])
       } finally {
-        for (const pid of [own, similar]) if (pid && running(pid)) process.kill(pid, 'SIGKILL')
+        for (const pid of [own, similar]) if (isSignalablePid(pid) && running(pid)) process.kill(pid, 'SIGKILL')
         rmSync(outer, { recursive: true, force: true })
       }
     },

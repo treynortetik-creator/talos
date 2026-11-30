@@ -47,6 +47,8 @@ import {
   signOwnerFrame,
   stripDeviceHidden,
   subThreadPatchIssue,
+  TERM_SHELL_FEATURE,
+  TERM_TYPE_FEATURE,
   TERM_VIEW_FEATURE,
   textTypeOfFile,
   threadPatchIssue,
@@ -162,10 +164,21 @@ export function seedState(): ClientState {
         'run/1',
         'themes/2',
         TERM_VIEW_FEATURE, // the fake Mac shows its pane (lib/fakeTerm.ts)
+        TERM_TYPE_FEATURE, // and takes keys into it
+        TERM_SHELL_FEATURE, // and opens a shell on the Mac app
       ],
       features_at: '2026-10-28T15:00:00.000Z',
     },
-    relayFeatures: ['schedules/1', 'schedules/2', 'heartbeat/1', 'health/1', 'share/1', TERM_VIEW_FEATURE],
+    relayFeatures: [
+      'schedules/1',
+      'schedules/2',
+      'heartbeat/1',
+      'health/1',
+      'share/1',
+      TERM_VIEW_FEATURE,
+      TERM_TYPE_FEATURE,
+      TERM_SHELL_FEATURE,
+    ],
     config,
     threads: config.threads,
     messages: { general: [hello] },

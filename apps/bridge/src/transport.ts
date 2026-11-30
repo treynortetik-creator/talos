@@ -63,6 +63,23 @@ export class FrameTooLargeError extends Error {
   }
 }
 
+/** The bridge a command-line message goes through is not running: nothing was sent (R0754). The message is exactly what the owner reads. */
+export const NOT_RUNNING = "Talos isn't running on this computer, so nothing was sent. Start Talos and try again."
+/** The bridge took the line, or may have, and its answer never came: what it was asked may or may not have happened. */
+export const ANSWER_LOST =
+  'Talos stopped answering before it said this was sent. It may or may not have gone, so check the thread before you send it again.'
+export class AnswerLostError extends Error {
+  constructor() {
+    super(ANSWER_LOST)
+  }
+}
+
+export class BridgeNotRunningError extends Error {
+  constructor() {
+    super(NOT_RUNNING)
+  }
+}
+
 /** The relay answered a durable frame with error{ref}: it will never accept it, so it is not retried. */
 export class RelayRejectedError extends Error {
   constructor(

@@ -154,6 +154,139 @@ describe('gcal Apps Script (run_ port, spec 7.6)', () => {
     const items = g.posted.flatMap((p) => JSON.parse(p.body).items as Array<{ change: string }>)
     expect(items.map((i) => i.change)).toEqual(['cancelled'])
   })
+  // P5-B1: install records state silently, and it also marked the "starting" reminder as sent, so an event starting soon
+  // after install never got one.
+  it('an event starting within 15 minutes of install still gets its starting reminder on the next sync', () => {
+    const evs = [{ ...mk(0), start: Date.now() + 10 * 60_000, end: Date.now() + 40 * 60_000 }]
+    const { g } = setup(() => evs) // install: run_(true), nothing is posted
+    expect(g.posted).toHaveLength(0)
+    g.run('sync()')
+    const items = g.posted.flatMap((p) => JSON.parse(p.body).items as Array<{ change: string }>)
+    expect(items.map((i) => i.change)).toEqual(['starting'])
+    g.run('sync()')
+    expect(g.posted).toHaveLength(1) // still sent once
+  })
+  // P5-B2: a moved event that left the 14-day look-ahead read as cancelled.
+  it('an event moved beyond the look-ahead window is not reported cancelled', () => {
+    const D = 24 * H
+    const evs = [mk(0), { ...mk(1), start: Date.now() + 5 * D, end: Date.now() + 5 * D + H }]
+    const { g } = setup(() => evs)
+    const moved = evs[1] as FakeEvent
+    evs[1] = { ...moved, start: Date.now() + 20 * D, end: Date.now() + 20 * D + H }
+    g.run('sync()')
+    const items = g.posted.flatMap((p) => JSON.parse(p.body).items as Array<{ change: string; event_id?: string }>)
+    expect(items.map((i) => i.change)).not.toContain('cancelled')
+    expect(items).toEqual([expect.objectContaining({ change: 'changed', event_id: moved.id })])
+  })
+  it('an event deleted from a calendar that also holds a far event of another id is still cancelled', () => {
+    const D = 24 * H
+    const evs = [mk(0), { ...mk(1), start: Date.now() + 5 * D, end: Date.now() + 5 * D + H }]
+    const { g } = setup(() => evs)
+    evs[1] = mk(7, { start: Date.now() + 20 * D, end: Date.now() + 20 * D + H }) // different id, far away
+    g.run('sync()')
+    const items = g.posted.flatMap((p) => JSON.parse(p.body).items as Array<{ change: string }>)
+    expect(items.map((i) => i.change)).toEqual(['cancelled'])
+  })
+  // P5-B review fixes
+  const D = 24 * H
+  const changes = (g: { posted: Array<{ body: string }> }) =>
+    g.posted.flatMap(
+      (p) => JSON.parse(p.body).items as Array<{ change: string; event_key?: string; event_id?: string }>,
+    )
+  it('cancelling one occurrence of a weekly series says cancelled, even with later instances beyond the window', () => {
+    const t0 = Date.now()
+    const series = (days: number[]) =>
+      days.map((d) => ({
+        ...mk(0),
+        id: 'weekly@example.com',
+        title: 'Weekly',
+        recurring: true,
+        start: t0 + d * D,
+        end: t0 + d * D + H,
+      }))
+    for (const days of [
+      [1, 8, 15],
+      [1, 15, 22],
+    ]) {
+      let evs = series(days)
+      const { g } = setup(() => evs)
+      evs = series(days).slice(1) // the first occurrence is cancelled
+      g.run('sync()')
+      expect(changes(g).map((i) => i.change)).toEqual(['cancelled'])
+    }
+  })
+  it('a move past the 80th far event is still a move, not a cancellation', () => {
+    const others = Array.from({ length: 100 }, (_, i) =>
+      mk(100 + i, { start: Date.now() + (15 + i) * D, end: Date.now() + (15 + i) * D + H }),
+    )
+    const evs = [mk(0), { ...mk(1), start: Date.now() + 5 * D, end: Date.now() + 5 * D + H }, ...others]
+    const { g } = setup(() => evs)
+    const moved = evs[1] as FakeEvent
+    evs[1] = { ...moved, start: Date.now() + 200 * D, end: Date.now() + 200 * D + H }
+    g.run('sync()')
+    expect(changes(g)).toEqual([expect.objectContaining({ change: 'changed', event_id: moved.id })])
+  })
+  it('an event moved into the stretch the 80-event cap cut off is a move, not a cancellation', () => {
+    const evs = Array.from({ length: 100 }, (_, i) => mk(i))
+    const { g } = setup(() => evs)
+    const moved = evs[0] as FakeEvent // inside the first 80, so it is in the saved state
+    evs[0] = { ...moved, start: Date.now() + 10 * D, end: Date.now() + 10 * D + H } // after the 80th, still inside 14 days
+    g.run('sync()')
+    expect(changes(g).map((i) => i.change)).not.toContain('cancelled')
+    expect(changes(g)).toEqual([expect.objectContaining({ change: 'changed', event_id: moved.id })])
+  })
+  it('a calendar full of daily series: a cancelled one-off is still reported cancelled, a moved one still moved', () => {
+    const series = Array.from({ length: 10 }, (_, n) =>
+      Array.from({ length: 400 }, (_, d) => ({
+        ...mk(0),
+        id: `daily${n}@example.com`,
+        title: `Daily ${n}`,
+        start: Date.now() + d * D + (30 + n) * 60_000,
+        end: Date.now() + d * D + (31 + n) * 60_000,
+        recurring: true,
+      })),
+    ).flat()
+    const oneOff = mk(900, { start: Date.now() + 3 * H + 7, end: Date.now() + 4 * H })
+    const moveMe = mk(901, { start: Date.now() + 5 * H + 7, end: Date.now() + 6 * H })
+    let evs: FakeEvent[] = [...series, oneOff, moveMe]
+    const { g } = setup(() => evs, renderGcalScript(VARS).replace('MAX_EVENTS: 80', 'MAX_EVENTS: 400'))
+    evs = [...series, { ...moveMe, start: Date.now() + 100 * D, end: Date.now() + 100 * D + H }] // one-off cancelled, other moved far
+    g.run('sync()')
+    const got = changes(g)
+    expect(got.map((i) => i.change).sort()).toEqual(['cancelled', 'changed'])
+    expect(got.find((i) => i.change === 'changed')?.event_id).toBe(moveMe.id)
+  })
+  it('a deleted one-off that getEventById still returns is reported cancelled, not lost', () => {
+    const gone = mk(0)
+    const evs = [gone, mk(1)]
+    let deleted: FakeEvent[] = []
+    const g = makeCalendarGas({
+      script: renderGcalScript(VARS),
+      events: () => evs,
+      deleted: () => deleted,
+      props: { TALOS_SECRET: newWebhookSecret() },
+    })
+    g.run('run_(true)')
+    evs.shift()
+    deleted = [gone] // gone from getEvents, but getEventById still hands it back at its old start
+    g.run('sync()')
+    expect(changes(g).map((i) => i.change)).toEqual(['cancelled'])
+    // the same for one moved far away and then deleted (found at another start)
+    const evs2 = [mk(0), mk(1)]
+    const moved = { ...(evs2[0] as FakeEvent), start: Date.now() + 100 * D, end: Date.now() + 100 * D + H }
+    let del2: FakeEvent[] = []
+    const g2 = makeCalendarGas({
+      script: renderGcalScript(VARS),
+      events: () => evs2,
+      deleted: () => del2,
+      props: { TALOS_SECRET: newWebhookSecret() },
+    })
+    g2.run('run_(true)')
+    evs2.shift()
+    del2 = [moved]
+    g2.run('sync()')
+    expect(changes(g2).map((i) => i.change)).toEqual(['cancelled'])
+  })
   it('the 80-event cap does not cause false cancellations', () => {
     const evs = Array.from({ length: 100 }, (_, i) => mk(i))
     const { g } = setup(() => evs)

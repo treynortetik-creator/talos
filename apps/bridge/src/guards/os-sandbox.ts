@@ -60,9 +60,12 @@ export const OS_SANDBOX_DENY_WRITE = [
 ]
 /** Names under the Talos home that no command may read: the signing keys, the secret store, the supervisor's control files (HOME_NEVER). */
 export const OS_SANDBOX_DENY_READ = [...new Set<string>(HOME_NEVER)]
-/** Names checked by the preflight: the denied-write ones (the excludes folder is the bridge's own and written fresh each launch). */
+/**
+ * Names checked by the preflight: the denied-write ones (the excludes folder is the bridge's own and written fresh each launch; the
+ * Mac app's shell socket is a socket, not a regular file, whenever the app is open, and the app alone makes it).
+ */
 const PREFLIGHT_NAMES = [
-  ...OS_SANDBOX_DENY_WRITE.filter((n) => n !== SANDBOX_DIR && n !== 'workers'),
+  ...OS_SANDBOX_DENY_WRITE.filter((n) => n !== SANDBOX_DIR && n !== 'workers' && n !== 'run/shell.sock'),
   // workers/ holds the thread folders (their files may have several names legitimately): only the permission-hook copy every
   // thread runs outside the sandbox is walked, and each thread's control files by name
   'workers/_hook',
@@ -375,6 +378,7 @@ export function prepareOsSandbox(
       talosHome: i.talosHome,
       trusted: i.trusted,
       writableRoots: i.writableRoots,
+      ...(i.platform ? { platform: i.platform } : {}),
     })
     if (problem) return { refusal: problem }
     const pieces = osSandboxSettings({

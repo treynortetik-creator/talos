@@ -123,5 +123,39 @@ n=$("$REALGIT" -C "$TMPDIR/go-public-demo" rev-list --count HEAD 2>/dev/null); [
 out=$(FAKE_GH_LOGIN=acme-bot bash "$GP" publish acme-bot/demo --yes-i-reviewed 2>&1); rc=$?
 grep -q 'private repo I can see' <<<"$out" && [ $rc -ne 0 ] && ok "publish refuses unless gh reports the repo as private" || no "publish gate" "rc=$rc $out"
 
+# ---- a git that fails is not a clean scan
+BROKEN="$SB/broken"; cp -R "$DIRTY" "$BROKEN"; echo "garbage" > "$BROKEN/.git/HEAD"
+out=$(bash "$GP" scan "$BROKEN" 2>&1); rc=$?
+{ [ $rc -ne 0 ] && ! <<<"$out" grep -q "no automated findings" && <<<"$out" grep -qi "git"; } && ok "scan of a repo git cannot read fails (it does not report 0 files as clean)" || no "a git failure passed the scan (rc=$rc)" "$out"
+out=$(FAKE_GH_LOGIN=acme-bot bash "$GP" check "$BROKEN" 2>&1); rc=$?
+{ [ $rc -ne 0 ] && <<<"$out" grep -q "CHECK FAILED"; } && ok "check says FAILED for it" || no "check passed a repo git cannot read (rc=$rc)" "$out"
+
+# ---- symlinks stay links in the fresh copy, and the link text is scanned
+LINKY="$SB/linky"; mkrepo "$LINKY"; ( cd "$LINKY" && ln -s README.md link.md && "$REALGIT" add -A && "$REALGIT" commit -q -m link )
+out=$(FAKE_GH_LOGIN=acme-bot bash "$GP" recreate "$LINKY" demo-link --tag v0.1.1 --yes-i-reviewed 2>&1); rc=$?
+{ [ $rc -eq 0 ] && [ -L "$TMPDIR/go-public-demo-link/link.md" ] && [ "$(readlink "$TMPDIR/go-public-demo-link/link.md")" = README.md ]; } && ok "a symlink in the repo is a symlink in the fresh copy (not a copy of what it points at)" || no "symlink copied as content (rc=$rc)" "$out"
+LINK2="$SB/link2"; mkrepo "$LINK2"; ( cd "$LINK2" && ln -s "$HP" ref.txt && "$REALGIT" add -A && "$REALGIT" commit -q -m link )
+out=$(bash "$GP" scan "$LINK2" 2>&1); rc=$?
+{ [ $rc -ne 0 ] && <<<"$out" grep -q "ref.txt:1  an absolute home-folder path"; } && ok "the text of a symlink is scanned (a link to a home folder is a finding)" || no "symlink target not scanned (rc=$rc)" "$out"
+OUTSIDE="$SB/outside-secret.txt"; printf 'key = "%s"
+' "$KEY" > "$OUTSIDE"
+LINK3="$SB/link3"; mkrepo "$LINK3"; ( cd "$LINK3" && ln -s ../outside-secret.txt up.txt && "$REALGIT" add -A && "$REALGIT" commit -q -m link )
+out=$(bash "$GP" scan "$LINK3" 2>&1)
+<<<"$out" grep -q "an sk- API key" && no "the scan read through a link to a file outside the repo" "$out" || ok "the scan does not follow a link out of the repo"
+
+# ---- findings only in old history warn; they do not stop a fresh recreate
+OLDH="$SB/oldhist"; mkrepo "$OLDH"
+( cd "$OLDH" && printf 'api = "%s"
+' "$KEY" > old.py && "$REALGIT" add -A && "$REALGIT" commit -q -m old && "$REALGIT" rm -q old.py && "$REALGIT" commit -q -m "drop old" )
+out=$(bash "$GP" scan "$OLDH" 2>&1); rc=$?
+{ [ $rc -ne 0 ] && <<<"$out" grep -q "\[history\]"; } && ok "scan alone still fails on a finding in old history" || no "history finding not reported by scan" "rc=$rc $out"
+out=$(FAKE_GH_LOGIN=acme-bot bash "$GP" recreate "$OLDH" demo-hist --tag v0.1.2 --yes-i-reviewed 2>&1); rc=$?
+{ [ $rc -eq 0 ] && grep -q 'repo create acme-bot/demo-hist --private' "$SB/gh.calls"; } && ok "recreate goes ahead when only old history has findings" || no "old history blocked a fresh recreate (rc=$rc)" "$out"
+<<<"$out" grep -q "\[history\]" && <<<"$out" grep -qi "old history" && ok "...and the old-history findings are shown as a warning" || no "no warning about old history" "$out"
+n=$("$REALGIT" -C "$TMPDIR/go-public-demo-hist" log --all -p 2>/dev/null | grep -c "sk-")
+[ "$n" = 0 ] && ok "...and the fresh repo carries none of it" || no "the fresh repo carries the old finding"
+out=$(FAKE_GH_LOGIN=acme-bot bash "$GP" recreate "$DIRTY" demo-dirty --yes-i-reviewed 2>&1); rc=$?
+{ [ $rc -ne 0 ] && ! grep -q 'repo create acme-bot/demo-dirty' "$SB/gh.calls"; } && ok "a finding in the files themselves still stops recreate" || no "tree finding no longer stops recreate" "$out"
+
 echo "gopublic: PASS $PASS FAIL $FAIL"
 [ "$FAIL" -eq 0 ]

@@ -40,6 +40,14 @@ const chromiumArgs = [
 // media playback): every run here includes it; a Linux runner (Titan's WSL gate) passes --grep-invert @mac-only, so the
 // macOS runs keep covering it.
 
+/** The flows that also run with the Amphora look on (project desktop-amphora). */
+const AMPHORA_SMOKE = [
+  '**/threads/threads.spec.ts',
+  '**/threads/follow-new-text.spec.ts',
+  '**/threads/stop-line.spec.ts',
+  '**/composer/composer-row.spec.ts',
+]
+
 export default defineConfig({
   testDir: 'test',
   testMatch: '**/*.spec.ts',
@@ -49,7 +57,16 @@ export default defineConfig({
   // No retries, in CI or by hand: a failed test fails (the owner's rule; scripts/ci-no-retries.test.ts).
   retries: 0,
   reporter: [['list'], ...(process.env.CI_FLAKE_FILE ? [['../../scripts/ci-flake-playwright.ts'] as const] : [])],
-  use: { baseURL: ORIGIN },
+  use: {
+    baseURL: ORIGIN,
+    // Every spec starts on the Plain look: the Amphora look builds its 3D stage in idle time, which no spec but its own is
+    // about (it competed with screenshots and scroll checks on a loaded gate). test/look/look.spec.ts clears this and keeps
+    // the app's own default. The relay-backed specs' harness has an origin of its own and pins Plain in helpers/fixtures.ts.
+    storageState: {
+      cookies: [],
+      origins: [{ origin: ORIGIN, localStorage: [{ name: 'talos-look', value: 'plain' }] }],
+    },
+  },
   // The fake-mode app is a production build served by `vite preview` (no dev-server dependency optimisation, no dev
   // service worker), so specs are deterministic on a cold CI runner.
   webServer: [
@@ -76,6 +93,18 @@ export default defineConfig({
         ...devices['Desktop Chrome'],
         viewport: { width: 1440, height: 900 },
         launchOptions: { args: chromiumArgs },
+      },
+    },
+    // A smoke set on the app's own default look (Amphora), which the owner runs: the 3D stage warms beside these flows, as
+    // it does for him, so a bug that shows only with the look on (a duplicate composer, a stalled scroll) is caught here too.
+    {
+      name: 'desktop-amphora',
+      testMatch: AMPHORA_SMOKE,
+      use: {
+        ...devices['Desktop Chrome'],
+        viewport: { width: 1440, height: 900 },
+        launchOptions: { args: chromiumArgs },
+        storageState: { cookies: [], origins: [] },
       },
     },
   ],

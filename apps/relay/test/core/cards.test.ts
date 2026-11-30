@@ -6,11 +6,13 @@ import {
   CUSTOM_THEMES_FEATURE,
   configCardCandidate,
   editedHash,
+  type FrameOf,
   payloadHash,
   signBridgeHttp,
 } from '@talos-app/protocol'
-import { buildCard, fakeClock, sleep } from '@talos-app/testkit'
+import { buildCard, fakeClock, mkFrame, sleep, t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { checkResolve } from '../../src/core/cards.ts'
 import { startTestRelay, type TestRelay } from './harness.ts'
 import { kit } from './helpers.ts'
 
@@ -175,6 +177,54 @@ describe('card checks', () => {
     await app.expectFrame('card.update', (f) => f.card_id === done.id && f.state === 'done')
     const late = await k.connectedApp()
     expect(late.rec.of('ready', 'in')[0]?.open_cards?.map((c) => c.id)).toEqual([open.id])
+  })
+
+  it("a stored card that repeats a key: an older app's tap (both copies changed) is card_hash_mismatch; the new one passes", async () => {
+    const { c } = await setup({ fake: true })
+    const store = (relay as TestRelay).runtime.store
+    const card = Card.parse({
+      ...buildCard({ thread_id: 'general', title: 'Older card', kind: 'email' }),
+      fields: [
+        { key: 'cc', label: 'Cc', value: 'nobody@example.com', editable: false },
+        { key: 'cc', label: 'Cc', value: 'nobody@example.com', editable: true },
+      ],
+    })
+    card.payload_hash = payloadHash(bindingFrom(card))
+    store.putCard(card) // as a relay holding it from before the fix, past the create check
+    const binding = bindingFrom(card)
+    const edited = { fields: [{ key: 'cc', value: 'other@example.net' }] }
+    const oldStyle = payloadHash({
+      ...binding,
+      fields: binding.fields.map((f) => (f.key === 'cc' ? { ...f, value: 'other@example.net' } : { ...f })),
+    })
+    const tap = (edited_hash: string) =>
+      checkResolve(store, c, {
+        ...mkFrame('card.resolve'),
+        card_id: card.id,
+        action: 'primary',
+        payload_hash: card.payload_hash,
+        edited,
+        edited_hash,
+      } as FrameOf<'card.resolve'>)
+    expect(tap(oldStyle)).toMatchObject({ ok: false, code: 'card_hash_mismatch' })
+    expect(tap(editedHash(binding, edited))).toMatchObject({ ok: true })
+  })
+
+  it('refuses a card that repeats a field key, and the apps never see it', async () => {
+    const { app, bridge } = await setup()
+    const card = Card.parse({
+      ...buildCard({ thread_id: 'general', title: 'Repeats a key' }),
+      fields: [
+        { key: 'to', label: 'To', value: 'someone@example.com' },
+        { key: 'to', label: 'To', value: 'someone@example.com', editable: true },
+      ],
+    })
+    card.payload_hash = payloadHash(bindingFrom(card))
+    const sent = bridge.send({ type: 'card.create', card })
+    const err = await bridge.expectFrame('error', (f) => f.ref === sent.id, { direction: 'in' })
+    expect(err.code).toBe('bad_frame')
+    await sleep(t(60)) // timing-ok: negative window, nothing reaches the app after the refusal
+    expect(app.rec.of('card.create', 'in')).toHaveLength(0)
   })
 
   it('refuses a card whose payload_hash does not match, over the socket and over POST /bridge/post', async () => {

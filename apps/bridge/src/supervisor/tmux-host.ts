@@ -39,6 +39,7 @@ import {
   parseCapture,
   parseClientActivity,
   parsePaneState,
+  REMOTE_TYPED_OPTION,
   SENT_MARKER,
   saysGone,
   saysServerWentAway,
@@ -109,6 +110,9 @@ const clean = (env: Record<string, string | undefined>): Record<string, string> 
     if (v !== undefined && k !== 'TMUX' && k !== 'TMUX_PANE' && k !== 'TMUX_TMPDIR') out[k] = v
   return out
 }
+
+/** Remote typing counts as the owner being there for this long after the last key. */
+export const REMOTE_TYPING_FRESH_MS = 2 * 60_000
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -619,10 +623,27 @@ export class TmuxPtyHost implements PtyHost {
     return a == null ? null : a * 1000
   }
 
+  /**
+   * When each client that can type was last active (ms), plus, while it is fresh, the last time the owner typed into this pane
+   * from the remote terminal (a phone or the web): that typist is at the keyboard in effect, so startup keys, restarts and idle
+   * parking wait for them as they wait for someone attached. The remote typing is a tmux session option the bridge sets
+   * (term/wiring.ts), read here so the supervisor needs no link to the bridge's memory. Old, future or unreadable: not counted.
+   */
   async clientActivities(): Promise<number[] | null> {
     const r = await this.tmux(this.base.listClientsActivity())
     if (!r.ok) return null
-    return parseClientActivity(r.out)?.map((t) => t * 1000) ?? null
+    const times = parseClientActivity(r.out)?.map((t) => t * 1000)
+    if (!times) return null
+    const o = await this.tmux(this.base.showOptionQuiet(REMOTE_TYPED_OPTION))
+    const typed = o.ok && /^\d{1,12}$/.test(o.out.trim()) ? Number(o.out.trim()) * 1000 : null
+    const now = Date.now()
+    if (typed !== null && now - typed <= REMOTE_TYPING_FRESH_MS && typed - now <= 5000) {
+      // The option is a session option, so the agent (which runs tmux in its own pane) could set it. It counts only while a control
+      // client, a remote view, is attached to this session: the agent can forge it, but only to hold off its own parking and restarts.
+      const clients = await this.tmux(this.base.listClientsControl())
+      if (clients.ok && clients.out.split('\n').some((r) => r.trim() === '1')) times.push(typed)
+    }
+    return times
   }
 
   /**

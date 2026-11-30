@@ -21,7 +21,8 @@
 (^|/)tsconfig[^/]*$
 (^|/)biome\.jsonc?$
 (^|/)vitest\.[^/]*(config|workspace)\.[^/]+$
-^vitest\.run-tmp\.ts$
+^vitest\.(run-tmp|leak-guard)\.ts$
+^packages/testkit/src/leak-guard\.ts$
 (^|/)vite\.[^/]+\.[cm]?ts$
 (^|/)playwright\.config\.[^/]+$
 ^\.nvmrc$
@@ -36,7 +37,7 @@
 (^|/)(global-setup|setup-clock)\.ts$
 # the bridge suite's preload (bunfig.toml) and the two test-only files it loads: they keep every bridge test off the owner's live
 # Chronos and real claude, and run before each test file
-^apps/bridge/test/(preload|run-tmp|fake-claude)\.ts$
+^apps/bridge/test/(preload|preload-leak-guard|run-tmp|fake-claude)\.ts$
 # biome lints with the .gitignore files (biome.json vcs.useIgnoreFile): a line there takes files out of the lint step
 (^|/)\.gitignore$
 # Swift packages: a Swift suite run on a landed tree evaluates the manifest and runs its build plugins before any test

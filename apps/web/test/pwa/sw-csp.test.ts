@@ -3,7 +3,7 @@
 // This loads the real src/sw.ts with the REAL workbox precaching (install, activate, route, plugins) against a fake worker
 // scope with an in-memory cache, and checks the header on what the worker actually answers, against the relay's appCsp.
 import { appCsp } from '@talos-app/protocol'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const ORIGIN = 'https://talos.example.com'
 type Listener = (e: unknown) => void
@@ -63,6 +63,12 @@ async function navigate(path: string): Promise<Response> {
   if (!answer) throw new Error('the worker did not answer the navigation')
   return answer
 }
+
+// the stubbed env and globals go back with the file: a later file in this worker reads the real NODE_ENV
+afterAll(() => {
+  vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
+})
 
 beforeAll(async () => {
   vi.stubEnv('NODE_ENV', 'production')

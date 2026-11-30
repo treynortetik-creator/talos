@@ -78,7 +78,10 @@ export function onCatchupReset(ctx: FrameContext, frame: FrameOf<'catchup.reset'
         list.filter((m) => m.seq === undefined || m.seq >= frame.min_seq || m.receipt === 'not_delivered'),
       ]),
     ),
-    lastSeq: Math.max(s.lastSeq, frame.min_seq - 1),
+    // Exactly the relay's floor, also when that is BELOW what this device holds (a restored relay: the device is ahead). A
+    // higher lastSeq would make the next hello ask from there once the relay passes it, skipping the rows in between.
+    // A device behind the floor gets the same value as before.
+    lastSeq: frame.min_seq - 1,
   }))
   return
 }
@@ -110,8 +113,12 @@ export function onHistoryPage(ctx: FrameContext, frame: FrameOf<'history.page'>)
   if (!contextRequests.has(frame.request_id) && !stale) {
     for (const m of frame.messages) if (m.thread_id === asked) upsertMessage(m)
     // A page with no `before_seq` is the thread's newest. On a device that has never caught up (`lastSeq` 0) the
-    // relay sends no catch-up on the next hello, so what this page holds is where the device now stands.
-    if (latestRequests.delete(frame.request_id)) {
+    // relay sends no catch-up on the next hello (relay hub-app-conn appHello: only when last_seq > 0), so what this page
+    // holds is where the device now stands. Only a request made at lastSeq 0 is in `latestRequests`, and it counts only
+    // while lastSeq is still 0: one that moved meanwhile (a live frame, a catch-up page, a reset) means this device has a
+    // place of its own, and the top of ONE thread's page would jump over the other threads' rows below it. That also
+    // covers a catch-up that is pending or open (its first batch moves lastSeq off 0 or the hold is open).
+    if (latestRequests.delete(frame.request_id) && ctx.store.getState().lastSeq === 0) {
       const top = frame.messages.reduce((n, m) => Math.max(n, m.seq ?? 0), 0)
       ctx.advanceSeq(top)
     }

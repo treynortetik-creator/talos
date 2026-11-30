@@ -13,6 +13,8 @@ import {
   argvWords,
   classWords,
   envWords,
+  heartbeatTurnOnAllowed,
+  heartbeatTurnOnOffered,
   heartbeatView,
   KIND_WORDS,
   MUTE_LENGTHS,
@@ -275,9 +277,9 @@ export function HeartbeatDetailBody({
           <Button variant="outline" disabled={!canWrite || !hash} onClick={() => setTestOpen(true)}>
             Test run
           </Button>
-          {!s.enabled && s.editable ? (
+          {heartbeatTurnOnOffered(s) ? (
             <Button
-              disabled={!canWrite || !gateOpen}
+              disabled={!heartbeatTurnOnAllowed(s, canWrite) || !gateOpen}
               onClick={() =>
                 setPropose({
                   title: `Turn on ${s.name}`,
@@ -302,6 +304,7 @@ export function HeartbeatDetailBody({
           hash={hash}
           onClose={() => setTestOpen(false)}
           turnOnLabel={s.enabled ? 'Already on' : 'Turn on'}
+          turnOnAllowed={s.enabled || heartbeatTurnOnAllowed(s, canWrite)}
           onTurnOn={() => {
             setTestOpen(false)
             if (!s.enabled)

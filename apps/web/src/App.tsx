@@ -264,7 +264,7 @@ function CardScreen({ id }: { id: string }) {
         <BugCornerButton />
       </div>
     )
-  return <ThreadView threadId={card.thread_id} highlightCard={id} />
+  return <ThreadView key={card.thread_id} threadId={card.thread_id} highlightCard={id} />
 }
 
 /** `/open/<ref>`: where an iPhone notification for a named thread lands. Apple only ever saw the opaque reference; the

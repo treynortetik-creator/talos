@@ -9,7 +9,8 @@ export type ActionCtx = {
   threads: ReadonlyArray<{ id: string }>
   currentThreadId: string | null
   topCardId: string | null
-  togglePalette: (mode: PaletteMode) => void
+  /** False when the palette is not allowed here: the chord then goes back to the browser. */
+  togglePalette: (mode: PaletteMode) => boolean
   /** Returns false when there is no Session panel to toggle here. */
   toggleSession: () => boolean
   toggleSidebar: () => void
@@ -39,14 +40,11 @@ export function runAction(act: ActionSpec, ctx: ActionCtx): boolean {
     case 'ui':
       switch (act.name) {
         case 'palette':
-          ctx.togglePalette('palette')
-          return true
+          return ctx.togglePalette('palette')
         case 'needs':
-          ctx.togglePalette('needs')
-          return true
+          return ctx.togglePalette('needs')
         case 'newThread':
-          ctx.togglePalette('new')
-          return true
+          return ctx.togglePalette('new')
         case 'topCard':
           if (!ctx.topCardId) return false
           ctx.nav(`/card/${ctx.topCardId}`)

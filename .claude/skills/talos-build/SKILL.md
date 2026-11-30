@@ -2,7 +2,7 @@
 
 name: talos-build
 description: The shared rules for building, reviewing and landing changes to this repository (Talos), on any machine. Use for every Talos build, fix, test run, review or landing - before writing code, before running a suite or a time-limited command, and before any push, handoff or worktree removal. A builder brief can say "load talos-build" instead of pasting these rules.
-version: 1.3.0
+version: 1.3.2
 ---
 
 # talos-build: how every builder works in this repo
@@ -47,32 +47,22 @@ Words used below: **the lead** is the machine (or session) that lands other mach
   code, watch it pass. Say in the report that you did.
 - **Fixtures for terminal pane parsing are byte copies of real captures**, never hand-typed approximations.
 - No fixed millisecond limits and no wall-clock waits in tests: use the fake clock in `packages/testkit` or measure growth.
+- **A test file puts back what it changes.** The leak guard fails a test FILE that ends with a different `process.cwd()`, a
+  different `process.env` (key names only are reported; HOME and TZ are named), a moved wall clock, `Date`, `Date.now` or a timer
+  function replaced (fake timers left on), a different `umask` or time zone, and the message names the file and the leak. Restore in
+  `afterEach`/`afterAll` or use the testkit's helpers; never loosen the guard. It is one module,
+  `packages/testkit/src/leak-guard.ts`, run per file by `vitest.leak-guard.ts` (last setup file of every project in
+  `vitest.config.ts`) and, for the bridge's `bun test`, by `apps/bridge/test/preload-leak-guard.ts` (a preload runs once, so a
+  Bun.plugin adds a snapshot import and a check call to each bridge test file; line numbers do not move). Files the guard
+  tests leak on purpose are the `*.fixture.ts` ones, run in child processes.
 - Tests never read the real Talos home, the real clipboard or any live service. Fixture paths use `/home/alex`, never a
   real home folder (the desktop app's guard and the personal check both look for one).
 
-### The failure classes (test only the ones your change touches)
+### The failure classes
 
-1. **Claimed but not there.** Every doc, UI or report claim is true and reachable in the real app. Drive new features from
-   their real entry point; cite the test behind each claim.
-2. **Two sides disagree.** Accept what real, older and newer peers send; one unknown value degrades one item, never the
-   whole frame. Run real captured output, an old frame and an unknown value through the real parser.
-3. **Wrong identity.** Trust proven identity only, never a name, a client-sent id, a reusable number or a null match.
-   Approvals bind what was shown. Test that a second caller reusing the first one's id or name is refused.
-4. **Tests that prove the mock.** Run against the real component where you can.
-5. **Silent failure.** An error never reads as empty, skipped, OK or sent. Force each failure; assert the owner sees it.
-6. **Unhappy UI states.** Any screen change works at phone width. A new screen also works by keyboard, in both themes, and
-   when loading, empty or failed: render those in a real browser (Playwright), including where focus lands.
-7. **One path skips the guard.** Put each rule where UI, API, socket, CLI and agent tools all pass through it. Drive one
-   refused case through every entry point.
-8. **Off does not reach live things.** Revoke, sign-out, switch-off and restart reach open sockets, running work, child
-   processes and cached state. Start work, turn it off midway, assert it stops and nothing stale shows.
-9. **Time assumptions.** Timeouts outlast the work they wrap; clocks jump, days end, machines sleep. Fake the clock across
-   midnight, a DST change and a sleep; test a peer slower than the timeout.
-10. **Races.** A second process or a retry can come at any time. Check and act atomically; side effects run once. Run one
-    action twice at once and kill one midway: one winner, nothing lost.
-
-Also, where the change touches them: hostile text, size limits, checks that run after the write, and a fresh home folder
-(no dev-machine paths, ports, env vars or installed tools assumed).
+Test only the classes your change touches. The classes (ten, plus Trust and Environment), what to test for each and what
+enforces each are in [`CODING_STANDARDS.md`](../../../CODING_STANDARDS.md), the one home of that text. Read it once per
+session.
 
 ## 3. Running things on a shared machine
 
@@ -205,6 +195,8 @@ newest copy.
 
 ## Changelog
 
+- 1.3.2: the failure classes moved to `CODING_STANDARDS.md`; section 2 points there.
+- 1.3.1: the test leak guard (a test file that leaves cwd, env, the clock or timers changed fails, naming it).
 - 1.3.0: a pointer to the verify skill (drive the real app, evidence, the `Verified:` trailer) in landing and reporting.
 - 1.2.0: the owner's own review limit restored (tier 1 is one review and one fix check, a third round only for a
   serious finding; the guards leave tier 1); a lead may skip the pre-push hook for test- or doc-only changes and urgent red-main

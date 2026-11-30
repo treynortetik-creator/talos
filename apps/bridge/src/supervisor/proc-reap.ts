@@ -173,9 +173,11 @@ export async function reapLaunch(
     else for (const m of members) targets.push({ target: m.pid, members: [m] })
   }
   const same = (f: Found) => d.start(f.pid) === f.start
+  // TERM goes only if every member is still the process found. KILL goes if any member is still alive and still that process: one
+  // that left on TERM (its pid reads as another, or none) must not spare the ones that did not.
   const send = (t: { target: number; members: Found[] }, sig: 'SIGTERM' | 'SIGKILL') => {
-    if (!t.members.every(same)) return false
-    return d.kill(t.target, sig)
+    const ok = sig === 'SIGKILL' ? t.members.some((m) => d.alive(m.pid) && same(m)) : t.members.every(same)
+    return ok && d.kill(t.target, sig)
   }
   const termed = targets.filter((t) => send(t, 'SIGTERM'))
   const now = d.now ?? Date.now
@@ -184,7 +186,7 @@ export async function reapLaunch(
   while (left().length > 0 && now() < until) await d.sleep(POLL_MS)
   const killed: number[] = []
   for (const t of left()) {
-    const still = t.members.filter((m) => d.alive(m.pid)).map((m) => m.pid)
+    const still = t.members.filter((m) => d.alive(m.pid) && same(m)).map((m) => m.pid)
     if (send(t, 'SIGKILL')) killed.push(...still)
   }
   return { found: found.length, killed }

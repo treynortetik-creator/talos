@@ -15,7 +15,7 @@
 // copy point is copied back file by file, its mode included. Nothing is ever written or deleted through a link to a
 // folder. applyRestore plans again itself, so what it does is judged on the folder as it is now, not as the card saw it.
 import { randomBytes } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { existsSync, constants as fsConstants } from 'node:fs'
 import {
   chmod,
   copyFile,
@@ -38,7 +38,7 @@ import { IN_PROGRESS } from '../git-in-progress.ts'
 import { type AsyncRunResult, type RunAsync, runCommandAsync } from '../run-command.ts'
 import { fsTypeOf, PROVEN_FS } from './fs-type.ts'
 import { readIgnored, type UndoPointRow } from './points.ts'
-import { cleanEnv, copyIndex, PROBE_PREFIX, QUIET, realpathOrAncestor } from './snapshot.ts'
+import { cleanEnv, copyIndex, PROBE_PREFIX, QUIET, RESTORE_TMP_PREFIX, realpathOrAncestor } from './snapshot.ts'
 
 export type RestoreOpts = {
   undoDir: string
@@ -82,6 +82,12 @@ export type RestorePlan =
         | { why: 'ignored_gone'; example: string }
         | { why: 'unprovable' }
         | { why: 'fs_unproven'; fs: string }
+      /**
+       * Set when the point's record of ignored files was past its cap (more files or bytes than a point keeps): the new files
+       * offered are still those whose birth time proves them new, but Talos could not rule out that one is an ignored file's
+       * copy, so the owner is warned. Any other incomplete record (a repo inside the repo, an older form) still offers none.
+       */
+      warning?: { why: 'incomplete' }
     }
   | { ok: false; why: string }
 
@@ -93,8 +99,10 @@ export type RestoreDone =
       deleted: string[]
       kept: string[]
       blocked: string[]
-      /** Files a copy could not put back (each one's error is in the log line of the caller). */
+      /** Files a copy could not put back: each is untouched, as it was. */
       failed: string[]
+      /** Approved new files that could not be deleted: they stay. */
+      notDeleted: string[]
     }
   /** `partial`: some files may already have been written (the owner checks the folder): `mayHaveChanged` lists them. */
   | { ok: false; why: string; partial?: true; mayHaveChanged?: string[] }
@@ -157,6 +165,7 @@ export async function applyRestore(row: Point, o: RestoreOpts & { deletes: reado
           recreated: plan.recreate,
           blocked: plan.blocked,
           ...removed,
+          failed: [], // a git checkout writes all its files or fails as a whole
         }
       })
     const plan = await copyPlan(row, o)
@@ -182,7 +191,7 @@ export async function applyRestore(row: Point, o: RestoreOpts & { deletes: reado
       recreated: plan.recreate.filter((p) => put.includes(p)),
       blocked: plan.blocked,
       ...removed,
-      failed: [...failed, ...removed.failed],
+      failed,
     }
   } catch (e) {
     return { ok: false, why: (e as Error).message }
@@ -274,10 +283,15 @@ async function withGit<T extends { ok: boolean }>(
 function ignoredThen(row: Point): Then | null {
   const rec = readIgnored(row.ignored_json)
   if (!rec) return null
-  return { paths: new Set(rec.paths), stats: rec.stats, ...(rec.incomplete ? { incomplete: true as const } : {}) }
+  return {
+    paths: new Set(rec.paths),
+    stats: rec.stats,
+    ...(rec.incomplete ? { incomplete: true as const } : {}),
+    ...(rec.skipped?.length ? { skipped: rec.skipped } : {}),
+  }
 }
 
-type Then = { paths: Set<string>; stats: Record<string, [number, number]>; incomplete?: true }
+type Then = { paths: Set<string>; stats: Record<string, [number, number]>; incomplete?: true; skipped?: string[] }
 
 async function gitPlan(g: Git, then: Then | null, takenAt: number, o: RestoreOpts): Promise<RestorePlan> {
   // stat info for the temporary index, so unchanged files read as unchanged (only that index is written). It exits 1
@@ -314,7 +328,15 @@ async function gitPlan(g: Git, then: Then | null, takenAt: number, o: RestoreOpt
     ...(await newSince(
       g.root,
       // a folder ending in / is a repo of its own inside this one: never offered for deletion
-      extra.stdout.split('\0').filter((p) => p && !p.endsWith('/') && !basename(p).startsWith(PROBE_PREFIX)),
+      extra.stdout
+        .split('\0')
+        .filter(
+          (p) =>
+            p &&
+            !p.endsWith('/') &&
+            !basename(p).startsWith(PROBE_PREFIX) &&
+            !basename(p).startsWith(RESTORE_TMP_PREFIX),
+        ),
       // a repo inside the repo was kept as its commit only: its own untracked and ignored files are in no record
       (await holdsNestedRepo(g)) ? null : then,
       takenAt,
@@ -339,11 +361,18 @@ async function newSince(
   takenAt: number,
   o: RestoreOpts,
   gitDir: string,
-): Promise<{ extra: string[]; leftInPlace: string[]; noDeletes?: NonNullable<Plan['noDeletes']> }> {
+): Promise<{
+  extra: string[]
+  leftInPlace: string[]
+  noDeletes?: NonNullable<Plan['noDeletes']>
+  warning?: NonNullable<Plan['warning']>
+}> {
   const none = (noDeletes: NonNullable<Plan['noDeletes']>) => ({ extra: [], leftInPlace: now, noDeletes })
   if (!then) return none({ why: 'no_record' })
-  // more ignored files than the point kept: any of the rest may be gone or copied, so nothing can be proved new
+  // more ignored files than the point kept: any of the rest may be gone or copied. That is a warning, not a refusal: the
+  // new files are still those the birth times prove new, and the card says the record was not whole
   if (then.incomplete) return none({ why: 'incomplete' })
+  const warning = then.skipped?.length ? { why: 'incomplete' as const } : undefined
   // an ignored file from then that is gone or changed now: its old content may be in one of the new files (cp .env x;
   // rm .env, a move out of the folder, or cp .env .env.bak then an edit), and undo never restores ignored files, so no
   // new file is offered at all
@@ -370,7 +399,8 @@ async function newSince(
   const leftInPlace: string[] = []
   let unprovable = false
   for (const p of now) {
-    if (then.paths.has(p)) {
+    // inside a folder the record left out: its files were never recorded, so none is proved new
+    if (then.paths.has(p) || then.skipped?.some((dir) => p.startsWith(dir))) {
       leftInPlace.push(p)
       continue
     }
@@ -385,7 +415,7 @@ async function newSince(
   // all or nothing: one file that cannot be proved new means none is offered, so the card never says "none" while
   // its Delete box holds names
   if (unprovable) return none({ why: 'unprovable' })
-  return { extra, leftInPlace }
+  return { extra, leftInPlace, ...(warning ? { warning } : {}) }
 }
 
 /** Devices (st_dev) whose file system failed the probe, and when: they are asked again a day on. */
@@ -533,7 +563,7 @@ async function copyPlan(row: Point, o: RestoreOpts): Promise<RestorePlan> {
     if (!cur) recreate.push(p)
     else if (!(await same(join(real, p), join(root, p), e, cur))) rewrite.push(p)
   }
-  const added = [...now.keys()].filter((p) => !saved.has(p))
+  const added = [...now.keys()].filter((p) => !saved.has(p) && !basename(p).startsWith(RESTORE_TMP_PREFIX))
   const rw = await splitBlocked(root, rewrite)
   const rc = await splitBlocked(root, recreate)
   // a copy holds every file the folder had, so what it lacks is new; still, nothing is deleted on a file system not
@@ -576,11 +606,18 @@ async function copyBack(from: string, root: string, rel: string): Promise<void> 
   const to = join(root, rel)
   await mkdir(dirname(to), { recursive: true })
   const st = await lstat(from)
-  await rm(to, { force: true })
-  if (st.isSymbolicLink()) await symlink(await readlink(from), to)
-  else {
-    await copyFile(from, to)
-    await chmod(to, st.mode & 0o777)
+  // written next to the target, then renamed over it: a copy that fails leaves the file as it is, never lost or half written
+  const tmp = join(dirname(to), `${RESTORE_TMP_PREFIX}${randomBytes(6).toString('hex')}`)
+  try {
+    if (st.isSymbolicLink()) await symlink(await readlink(from), tmp)
+    else {
+      await copyFile(from, tmp, fsConstants.COPYFILE_EXCL) // never over a file that is already there
+      await chmod(tmp, st.mode & 0o777)
+    }
+    await rename(tmp, to)
+  } catch (e) {
+    await rm(tmp, { force: true }).catch(() => undefined)
+    throw e
   }
 }
 
@@ -594,7 +631,7 @@ async function removeApproved(
   plan: Plan,
   approved: readonly string[],
   restored: readonly string[],
-): Promise<{ deleted: string[]; kept: string[]; failed: string[] }> {
+): Promise<{ deleted: string[]; kept: string[]; notDeleted: string[] }> {
   const extra = new Set(plan.extra)
   const keep = new Set<string>()
   for (const p of restored) {
@@ -602,7 +639,7 @@ async function removeApproved(
     if (st) keep.add(`${st.dev}:${st.ino}`)
   }
   const deleted: string[] = []
-  const failed: string[] = []
+  const notDeleted: string[] = []
   for (const p of new Set(approved)) {
     if (!extra.has(p) || isAbsolute(p) || normalize(p) !== p || p.split('/').includes('..')) continue
     const abs = join(plan.root, p)
@@ -612,7 +649,7 @@ async function removeApproved(
     try {
       await unlink(abs)
     } catch {
-      failed.push(p) // the restore already ran: say which new file stayed, never "nothing was changed"
+      notDeleted.push(p) // the restore already ran: say which new file stayed, never "nothing was changed"
       continue
     }
     deleted.push(p)
@@ -624,5 +661,5 @@ async function removeApproved(
       }
     }
   }
-  return { deleted, kept: plan.extra.filter((p) => !deleted.includes(p)), failed }
+  return { deleted, kept: plan.extra.filter((p) => !deleted.includes(p)), notDeleted }
 }

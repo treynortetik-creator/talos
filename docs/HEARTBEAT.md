@@ -286,38 +286,49 @@ The Schedules tab draws a heartbeat job (a job whose `meta` has `talos.heartbeat
 | Turn on                    | Disabled until a test passes for the exact config (its `configHash`), fresh within 24 hours, with every enabled source ok and nothing unreadable. Zero items is a pass. It opens the ordinary approval card. The Mac checks the same thing again (below). |
 | Detail                     | Today's checks, each source as configured (kind, class, and a command's argv word by word), its last result with unreadable counts, the mute list with Remove, and Add a mute. All changes go through a card.                                             |
 
-### A test before turning on (the Mac enforces it too)
+### A test before turning on (a warning from the Mac)
 
-**Turn on is gated twice: by the app, and by the Mac.** The bridge remembers the last passing test of each config hash in
+**The Mac warns; it does not refuse.** The bridge remembers the last passing test of each config hash in
 `$TALOS_APP_HOME/heartbeat/tests.json` (hash and time, mode 0600, the newest 50 under 24 hours old). A change that leaves a
-heartbeat job **enabled** is refused with `schedule_invalid` (field `test_required`) and "Run a heartbeat test for these settings
-first" unless that exact hash has a pass under 24 hours old. The check is in the one place every change passes through, so it
-holds for the agent's `schedule_propose`, the app's `schedule.patch` and an adopt alike, and it is asked again when the card is
-approved (a pass can age out between drawing the card and tapping it; then the card fails and nothing is saved).
+heartbeat job **enabled** with no pass under 24 hours old for that exact hash goes ahead, and the owner is told, in plain words,
+that it has not been tested and how to test it: the card carries the warning "Not tested yet with these settings. To test it:
+Schedules, Heartbeat, Test." (after any full-permissions warning, when both fit in a card's 160 characters), and the result of an
+applied card or a Save says the same. The check is in the one place every change passes through, so it holds for the agent's
+`schedule_propose`, the app's `schedule.patch` and an adopt alike, and it is asked again when the card is approved (a pass can age
+out between drawing the card and tapping it; then the change is saved and its result carries the warning). The app's own Turn on
+button may still ask for a test first (the table above); the bridge does not.
 
-- A heartbeat saved **disabled** needs no test. That is how setup works.
-- Turning an enabled heartbeat **off** never needs one.
-- An update to a heartbeat that is **already on** needs none when the settings stay the same (a rename, a thread move) or only
+- A heartbeat saved **disabled** gets no warning. That is how setup works.
+- Turning an enabled heartbeat **off** never gets one.
+- An update to a heartbeat that is **already on** gets none when the settings stay the same (a rename, a thread move) or only
   the mute list changes (a mute only hides items). Any other change (a source, the mode, a time limit, the wake cap) is new
-  settings and needs a pass for them.
-- An **adopt** of an enabled heartbeat always needs one, and so does `talos-app schedules adopt` at the Mac, which leaves such a
-  job on hold and says why.
-- **Run now is held to the same rule.** Run now on a heartbeat that is **off** and in **live** mode is refused with
-  `schedule_invalid` (field `test_required`) unless its exact settings have a fresh pass; with one, it runs as a normal check.
-  Run now on a heartbeat that is on, or in shadow mode (which only records), runs as before.
-- **Existing heartbeats keep running.** A heartbeat that was already on before this rule is not switched off and is not asked
-  for a test; only a changed setting needs one.
+  settings and gets the warning until they have a pass.
+- An **adopt** of an enabled heartbeat is always asked, and so is `talos-app schedules adopt` at the Mac, which approves such a
+  job and prints `Heartbeat "<name>" hasn't been tested with these settings yet. To test it: Schedules, Heartbeat, Test.`
+- **Run now is held to the same reminder.** Run now on a heartbeat that is **off** and in **live** mode with no fresh pass of
+  its exact settings runs, and the same line is posted in the job's thread. It is judged on the job as Chronos reads it at that
+  moment, not on a snapshot that may be stale. Run now on a heartbeat that is on, or in shadow mode (which only records), or
+  with a fresh pass runs with no line. An off heartbeat whose settings do not parse strictly is still refused on Run now, as Turn on
+  refuses them (`schedule_invalid`, field `test_required`, "Run a heartbeat test for these settings first (Schedules, Heartbeat,
+  Test) before Run now on a heartbeat that is off."): it is never run on a looser reading of its settings, and no test can match
+  them.
+- **Existing heartbeats keep running.** A heartbeat that was already on before this rule is not switched off and gets no warning;
+  only a changed setting does.
 - **If the current job cannot be read** (Chronos did not answer), a change to an existing job is refused with "Couldn't read the
-  current schedule; try again" instead of being judged without it. Turning one off is still allowed.
-- If the settings on disk no longer parse strictly, the no-test shortcut does not apply: the new settings need their own pass.
+  current schedule; try again" instead of being judged without it. Turning one off is still allowed. Settings that cannot be read
+  at all are refused too ("Run a heartbeat test for these settings first. These settings could not be read..."): no test can
+  match them.
+- If the settings on disk no longer parse strictly, the no-test shortcut does not apply: the new settings get the warning until
+  they have their own pass.
 - A pass is for one hash. The hash covers every setting (mode, sources, mutes, caps, limits), so a pass for shadow mode is no
   pass for live, and one pass cannot be reused for a different config. A pass dated in the future (the clock was set back) is no
-  pass. A ledger that is missing, damaged or of another version means "no pass": every enable is refused until the owner tests.
-- **What it does not stop.** The ledger is a plain file, not signed. It guards against mistakes (turning on settings nobody has
+  pass. A ledger that is missing, damaged or of another version means "no pass": every enable carries the warning until the owner
+  tests.
+- **What it does not stop.** The ledger is a plain file, not signed. It reminds against mistakes (turning on settings nobody has
   looked at), not against code running as you on this Mac: a command source, or the agent's shell if you let it, can write
   a pass into it by hand. That is the same limit as the work gate above. Treat a heartbeat source like any program you run.
 - Only the bridge writes a pass, only from a result it computed itself, read the way the app reads it. If the pass cannot be
-  saved, the answer says so as a failed test instead of reading as a pass the next Turn on would refuse.
+  saved, the answer says so as a failed test instead of reading as a pass.
 
 The app and the bridge hash the same way: `heartbeatConfigHashOf(raw)` in `packages/protocol` is `configHash` of the strict parse
 of the raw `talos.heartbeat` object, and the bridge calls that one function on the config exactly as the frame carried it.

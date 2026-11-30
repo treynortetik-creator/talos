@@ -17,6 +17,8 @@ export const DEDUPE_WINDOW_MS = 7 * 24 * 3600_000
 export const SNAPSHOT = 'snapshot'
 export const APP_REQUEST_SETTLE_MS = 5_000
 export const INBOX_QUEUE = 'inbox-queue'
+/** How long after a refused save of the inbox queue the save is tried again (a later change retries at once). */
+export const INBOX_SAVE_RETRY_MS = 3000
 /** How long a socket that was let go of may still deliver the answer to an inbox change sent on it. */
 export const INBOX_ANSWER_GRACE_MS = 2000
 export const HISTORY_PAGE = 50

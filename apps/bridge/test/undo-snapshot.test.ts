@@ -566,6 +566,8 @@ describe('snapshotFolder: a folder past the ignored cap', () => {
   const pastCap = () => {
     const c = { lists: 0, full: true }
     const run = (cmd: string[], cwd: string, opts?: AsyncRunOpts) => {
+      // the folder-level listing a point past the cap falls back to is past it too, and is not a listing of its own
+      if (cmd.includes('--ignored')) return Promise.resolve({ code: 0, stdout: '', stderr: '', stopped: true as const })
       if (!cmd.includes('-i')) return runCommandAsync(cmd, cwd, opts)
       c.lists++
       return c.full
@@ -613,7 +615,7 @@ describe('snapshotFolder: a folder past the ignored cap', () => {
     expect(c.lists).toBe(4)
   })
 
-  test('a folder past the size cap is remembered too: the next point is incomplete without listing', async () => {
+  test('a record past the size cap drops the big folder and keeps the rest, never incomplete', async () => {
     const r = repo()
     // ~160 bytes a name: the listing (~240 KB) is under the cap, the record with its stats (~290 KB) past it
     for (let i = 0; i < 1500; i++) writeFileSync(join(r, 'cache', `${'n'.repeat(150)}${i}`), '')
@@ -623,9 +625,12 @@ describe('snapshotFolder: a folder past the ignored cap', () => {
       return runCommandAsync(cmd, cwd, opts)
     }
     const o = { folder: r, thread: 'main', undoDir: fresh('store'), run, ignoredCache: new Map() as IgnoredCache }
-    expect(incomplete(await snap({ ...o, turn: 'm_1' }))).toBe(true)
-    expect(incomplete(await snap({ ...o, turn: 'm_2' }))).toBe(true)
-    expect(lists).toBe(1)
+    for (const turn of ['m_1', 'm_2']) {
+      const s = await snap({ ...o, turn })
+      expect(incomplete(s)).toBeUndefined()
+      if (s.state === 'ready' && s.kind === 'git') expect(s.ignoredSkipped).toEqual(['cache/'])
+    }
+    expect(lists).toBe(2) // listed each time: a record that fits is not remembered as past the cap
   }, 60_000)
 
   test('once it lists under the cap, the record is whole again', async () => {

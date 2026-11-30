@@ -346,6 +346,27 @@ export class WorkerSlots {
     }
   }
 
+  /** A park wake: only a tap's park gives up on a turn, at its stop limit; the governor's is held at a usage limit (the owner's tap is not). */
+  parkWake(w: WorkerRuntime | undefined, reason: 'message' | 'card_action' | 'control' | 'governor'): void {
+    const s = w?.entry.state ?? 'off'
+    if (!w) return
+    if (reason === 'governor' && WORKER_LIVE_STATES.includes(s) && this.limitWaitActive(w))
+      this.parkSkipped(w, 'governor')
+    else if (WORKER_LIVE_STATES.includes(s) && !w.turnWait)
+      this.requestPark(w, reason === 'governor' ? 'governor' : 'control', reason === 'control')
+    else if (s === 'stopping' && reason === 'control') this.armStopLimit(w) // a tap rescues a governor's park
+  }
+
+  /** The owner's stop: a turn cut or a restart asked for before it is never run, and the time is kept (see staleWake). */
+  ownerStopped(w: WorkerRuntime): void {
+    ;[w.cut, w.afterPark, w.stoppedAtMs] = [null, null, this.m.wallMs()]
+  }
+
+  /** A resume or restart written before the owner's stop (the later word) is not carried out. No time on the wake: it is not stale. */
+  staleWake(w: WorkerRuntime | undefined, wakeAtMs: number): boolean {
+    return w?.stoppedAtMs != null && wakeAtMs < w.stoppedAtMs
+  }
+
   /** A restart or resume asked for while the session is on its way out: run once it is parked. A tap arms the stop limit. */
   queueAfterPark(w: WorkerRuntime, fresh: boolean): void {
     // a fresh start already queued stays fresh (a folder change cannot resume: the transcript is the old folder's)

@@ -841,6 +841,9 @@ class WebhookQueue(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         self.assertEqual(lines[0][1], h)
         self.assertIn('"a": 1', open(lines[0][2]).read())
+        self.assertEqual(TR.queue_len(self.e.cfg, "hooked"), 1)               # still queued until the event is claimed (a held job's webhook is not lost)
+        r = self.e.run([sys.executable, CLI, "claim-event", "hooked", h])
+        self.assertEqual(r.stdout.strip(), "CLAIMED")
         self.assertEqual(TR.queue_len(self.e.cfg, "hooked"), 0)
 
     def test_queue_is_capped_and_old_entries_are_dropped(self):

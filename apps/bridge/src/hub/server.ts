@@ -22,8 +22,10 @@ import {
   threadSessionMode,
 } from '@talos-app/protocol'
 import { inspectRuleFile, ruleFileNotice, ruleKillSwitchPath } from '../action-rule-asks.ts'
+import { CliLine, runCliOp } from '../cli-ops.ts'
 import { settingsReadText } from '../config-propose/settings-read.ts'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
+import type { PublicKeyInfo } from '../keys.ts'
 import { NeedsYouNotices } from '../permission/needs-you-notice.ts'
 import { workerScheduleTool } from '../schedules/worker-scope.ts'
 import { setInstructionsAs } from '../tools/thread-setup.ts'
@@ -41,7 +43,9 @@ import {
 } from '../worker/project-settings.ts'
 import type { WorkerStore } from '../worker/store.ts'
 import { noteStatusSent } from '../worker/working-row.ts'
+import { cliParityRefusal } from './cli-parity.ts'
 import { type FenceDeps, workerFrameProblem } from './worker-fence.ts'
+import { dropPage, FILE_TOOLS, type PageUp, runFileTool } from './worker-files.ts'
 
 /** Frames a worker may hand the hub. */
 export const HUB_OUT_TYPES = new Set(['reply', 'card.create', 'card.update', 'status', 'receipt'])
@@ -68,6 +72,8 @@ export { workerReplyProblem } from './worker-fence.ts'
 export type HubServerOptions = {
   store: WorkerStore
   workers?: WorkersReader
+  /** The live bridge's own key, public half (for `talos-app` commands that ask the bridge to sign: cli-ops.ts). */
+  keyInfo?: () => PublicKeyInfo | undefined
   /** Test seam: process-group lookup. */
   pgidOf?: (pid: number) => number | undefined
 }
@@ -84,6 +90,12 @@ type Conn = {
   permOver?: boolean
   /** A Notification hook's connection: one `notify` line per connection (a second is ignored). */
   notified?: boolean
+  /** A `talos-app` command's connection: one `cli` line per connection. The relay call may outlast the hello wait. */
+  cli?: boolean
+  /** What the session's hello showed, kept to prove it again before a thread-session op that signs for it (hub/worker-files.ts). */
+  proof?: { pid: number; nonce: string }
+  /** A page this session is sending in pieces (hub/worker-files.ts). */
+  page?: PageUp
 }
 
 /** Constant-time compare (the nonce is the real gate on `hello`; the pid is self-reported). */
@@ -172,7 +184,7 @@ export class HubServer {
     this.conns.add(c)
     sock.setEncoding('utf8')
     const t = setTimeout(() => {
-      if (!c.thread && !c.perm) sock.destroy()
+      if (!c.thread && !c.perm && !c.cli) sock.destroy()
     }, HELLO_WAIT_MS)
     sock.on('data', (chunk: string) => {
       c.buf += chunk
@@ -201,6 +213,7 @@ export class HubServer {
       // the hook died or was stopped (the owner answered at the Mac): its card closes. With `perm_over` the hook said it KNEW the prompt
       // had ended, which the relay takes as "answered elsewhere, nothing to raise again"; a plain close is a crash or a wait that ran out.
       c.perm?.abort(c.permOver ? 'prompt_over' : undefined)
+      dropPage({ ctx: this.ctx }, c)
     })
   }
 
@@ -223,6 +236,8 @@ export class HubServer {
     }
     // the Notification hook's one line (a kind and who asks, never the notification's text), before the worker lines
     if (typeof raw === 'object' && raw !== null && (raw as { t?: unknown }).t === 'notify') return this.onNotify(c, raw)
+    // a `talos-app` command asks for one named operation (cli-ops.ts), before the worker lines
+    if (typeof raw === 'object' && raw !== null && (raw as { t?: unknown }).t === 'cli') return this.onCli(c, raw)
     const m = HubWorkerLine.safeParse(raw)
     if (!m.success) return c.thread ? undefined : this.refuse(c, 'bad_frame', 'not a hub line')
     const msg = m.data
@@ -235,6 +250,7 @@ export class HubServer {
       const why = this.checkHello(msg)
       if (why) return this.refuse(c, why.code, why.message)
       c.thread = msg.thread_id
+      c.proof = { pid: msg.pid, nonce: msg.nonce }
       c.features = msg.features ?? []
       try {
         writeReady(this.ctx.paths.home, {
@@ -273,6 +289,22 @@ export class HubServer {
     const { ctx } = this
     const answer = (ok: boolean, text: string) =>
       this.write(c, { t: 'rpc_result', id: msg.id, ok, text: text.slice(0, HUB_RPC_MAX_TEXT) })
+    // Its files and pages (R0754 step 1b): the session holds no key, so the bridge sends them as the thread this connection proved.
+    if (FILE_TOOLS.has(msg.tool)) {
+      const r = await runFileTool(
+        {
+          ctx,
+          hasKey: () => Boolean(this.o.keyInfo?.()),
+          prove: (_conn, what) =>
+            c.proof ? this.proveAsker({ thread_id: thread, ...c.proof }, what, { settings: false }) : 'not_owner',
+        },
+        c,
+        thread,
+        msg.tool,
+        msg.args,
+      )
+      return answer(r.ok, r.text)
+    }
     // Screen consent: the session hands over only the Mac's opaque id for an app it measured; the main bridge asks the Mac
     // what that app is, so nothing the session sends can name the app on the owner's card.
     if (msg.tool === 'screen_ask') {
@@ -429,6 +461,75 @@ export class HubServer {
   }
 
   /**
+   * A `talos-app` command asks the bridge to do ONE named operation and sign it (cli-ops.ts). It proves nothing beyond the
+   * socket itself (0600 in a 0700 folder, as a main-session hook does) and the bridge being live. A line that names a thread, a
+   * pid, a nonce or a session is a thread session's shape and is refused: no operation runs as a thread session. One line per
+   * connection; always answered, so the command never waits on silence.
+   */
+  private async onCli(c: Conn, raw: unknown) {
+    if (c.perm || c.thread || c.cli) return
+    c.cli = true
+    const id = typeof (raw as { id?: unknown }).id === 'string' ? String((raw as { id: string }).id).slice(0, 64) : ''
+    const answer = (ok: boolean, code: string, message: string) => {
+      this.write(c, { t: 'cli_result', id, ok, code, message })
+      c.sock.end()
+    }
+    const m = CliLine.safeParse(raw)
+    if (!m.success) return answer(false, 'bad_frame', 'not a command line')
+    const r0 = m.data as Record<string, unknown>
+    // a thread session proves itself with all three, as for `perm`; a piece of the proof, a session or a folder is no shape we ship
+    const named = [m.data.thread_id, m.data.pid, m.data.nonce]
+    if (
+      ['session_id', 'cwd'].some((k) => k in r0) ||
+      (named.some((x) => x !== undefined) && named.some((x) => x === undefined))
+    ) {
+      this.ctx.log.security('hub: command line refused', { code: 'bad_frame' })
+      return answer(false, 'bad_frame', 'a command line names a thread only with its pid and nonce')
+    }
+    if (this.ctx.mode !== 'live') return answer(false, 'not_live', 'this bridge is not live')
+    const { ctx } = this
+    let caller: { thread: string; frameProblem(f: Frame): { code: string; message: string } | undefined } | undefined
+    if (m.data.thread_id !== undefined) {
+      const thread = m.data.thread_id
+      // the proof of a thread session (nonce and pid in its pane), as its hello needs; a command asks for no settings folder check
+      const why = this.checkWorkerProof(
+        { thread_id: thread, pid: m.data.pid as number, nonce: m.data.nonce as string },
+        true,
+      )
+      if (why) {
+        this.ctx.log.security('hub: command line refused', { code: why.code, thread })
+        return answer(false, 'not_owner', 'this session could not be shown to be that thread')
+      }
+      caller = { thread, frameProblem: (f) => workerFrameProblem(f, thread, this.fenceDeps()) }
+    }
+    const result = await runCliOp(
+      {
+        http: ctx.http,
+        devices: ctx.devices,
+        keyInfo: () => this.o.keyInfo?.(),
+        settingsLocked: () => ctx.config.config.settings_lock === true,
+        parity: (op, args) => cliParityRefusal(ctx, op, args),
+        now: () => ctx.clock.now(),
+        ...(caller ? { caller } : {}),
+        threadProblem: (thread) => {
+          const t = ctx.config.thread(thread)
+          if (!t) return `Unknown thread "${thread}". Nothing was posted.`
+          if (t.archived)
+            return `Thread "${thread}" is archived, so the owner would not see this there. Nothing was posted.`
+          return undefined
+        },
+        sendDurable: (f) => ctx.transport.sendDurable(f),
+        uploadFile: (path, o) => ctx.media.upload(path, { ...o, sender: { worker: false } }),
+      },
+      m.data.id,
+      m.data.op,
+      m.data.args,
+    )
+    this.write(c, result)
+    c.sock.end()
+  }
+
+  /**
    * The kit's Notification hook (docs/CLAUDE-CODE.md C3.10): a session waits on the owner with no card. Proof as for `perm`; the bridge says ONE
    * fixed sentence per kind per thread per ten minutes (needs-you-notice.ts). Always answered, and the answer decides nothing.
    */
@@ -464,7 +565,11 @@ export class HubServer {
    * thread's session exactly as `hello` does, and that session's project settings are checked again; without one it is the main
    * session's, which shows no nonce. Returns the refusal code, or null.
    */
-  private proveAsker(msg: { thread_id?: string; pid?: number; nonce?: string }, what: string): string | null {
+  private proveAsker(
+    msg: { thread_id?: string; pid?: number; nonce?: string },
+    what: string,
+    o: { settings?: boolean } = {},
+  ): string | null {
     if (msg.thread_id !== undefined) {
       const why =
         msg.pid === undefined || msg.nonce === undefined
@@ -474,6 +579,8 @@ export class HubServer {
         this.ctx.log.security(`hub: ${what} refused`, { code: why.code, thread: msg.thread_id })
         return why.code
       }
+      // a thread session's files and pages ask for no settings check: that is the permission cards' safe side, not a limit on sending
+      if (o.settings === false) return null
       // the project settings the session loads, again at every request, from the folders its start recorded: a file changed
       // mid-session gets no card (the prompt stays at the session's terminal, the safe side) and the owner a line. This stops only
       // an honest hook (a hijacked one never asks): the start's check and the hook's clean environment are the controls. On

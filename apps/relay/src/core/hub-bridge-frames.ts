@@ -5,6 +5,7 @@ import {
   type CardT,
   type Frame,
   type FrameOf,
+  isShellOpenedText,
   type MessageT,
   markdownToPlain,
   NATIVE_ACT_TYPE,
@@ -85,6 +86,7 @@ export const bridgeFrames = {
       case 'term.opened':
       case 'term.key':
       case 'term.out':
+      case 'term.input_ack':
       case 'term.closed':
         return this.term.onBridge(frame, raw)
       case 'schedules.snapshot':
@@ -337,14 +339,26 @@ export const bridgeFrames = {
         this.clearThreadQueued(frame.message.thread_id)
         this.clearDerivedQueued(frame.message.thread_id)
         if (!frame.silent) {
+          // `shell_opened` counts only for the bridge's own fixed notice: a system reply with exactly that text. A flag on anything else
+          // (an agent's words, a plain system line) is ignored, so it can neither skip the quiet window nor hide a push from a device.
+          const shell =
+            frame.shell_opened &&
+            frame.message.author === 'system' &&
+            frame.message.format === 'plain' &&
+            isShellOpenedText(frame.message.text ?? '')
+              ? frame.shell_opened
+              : null
           this.notify(
             {
-              template: frame.sent_always_allowed
-                ? 'sent_always_allowed'
-                : frame.settings_changed
-                  ? 'settings_changed'
-                  : 'reply',
+              template: shell
+                ? 'shell_opened'
+                : frame.sent_always_allowed
+                  ? 'sent_always_allowed'
+                  : frame.settings_changed
+                    ? 'settings_changed'
+                    : 'reply',
               thread_id: frame.message.thread_id,
+              ...(shell ? { except_device: shell.device_id } : {}),
             },
             frame.message.text
               ? {

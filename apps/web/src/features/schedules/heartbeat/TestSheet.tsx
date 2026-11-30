@@ -120,14 +120,23 @@ export function TestSheet({
   onClose,
   onTurnOn,
   turnOnLabel = 'Turn on',
+  turnOnAllowed = true,
 }: {
   config: HeartbeatConfigT
   /** configHash of `config`; the test and the pass are bound to it. */
   hash: string
   onClose: () => void
-  /** Called only when the gate is open. */
+  /**
+   * Turns the job on. Called after a pass by "Turn on", and after anything else by "Turn on anyway" (warn, don't refuse):
+   * the sheet no longer holds the gate, the page's own rule (`turnOnAllowed`) does.
+   */
   onTurnOn: () => void
   turnOnLabel?: string
+  /**
+   * False when the page itself would not turn this job on (it cannot be edited from here, or this device cannot write):
+   * the sheet then shows neither "Turn on" nor "Turn on anyway". Default true (a new job being set up).
+   */
+  turnOnAllowed?: boolean
 }) {
   const macOnline = useTalos((s) => s.presence.bridge_online)
   const now = useNow(30_000)
@@ -137,6 +146,8 @@ export function TestSheet({
   const running = t.entry?.running === true
   const passed = t.passed(config, now)
   const result = t.entry?.result ?? null
+  // "Turn on anyway" only where the button says plain "Turn on": an already-running job has nothing to turn on.
+  const anyway = turnOnLabel === 'Turn on' && turnOnAllowed ? 'Turn on anyway' : null
   const failedSources = result ? result.sources.filter((s) => !s.ok || s.unreadable > 0) : []
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>
@@ -178,7 +189,7 @@ export function TestSheet({
             <Result r={result} config={config} />
           ) : !running && !t.entry?.failure ? (
             <p className="m-0 text-sm text-text-2" data-testid="test-none">
-              Not tested yet. Turn on needs a passing test of exactly these settings.
+              Not tested yet. Run a test first{anyway ? ', or turn it on anyway' : ''}.
             </p>
           ) : null}
           {result && !passed ? (
@@ -193,15 +204,23 @@ export function TestSheet({
         </div>
         <div className="mt-4 flex flex-wrap gap-2">
           <Button
-            variant="outline"
+            variant={passed ? 'outline' : 'primary'}
             disabled={!macOnline || running}
             onClick={() => void t.run(config, { windowH, withAgent: false })}
           >
             {result || t.entry?.failure ? 'Test again' : 'Run test'}
           </Button>
-          <Button disabled={!passed || !macOnline || running} onClick={onTurnOn}>
-            {turnOnLabel}
-          </Button>
+          {!turnOnAllowed ? null : passed || !anyway ? (
+            <Button disabled={!passed || !macOnline || running} onClick={onTurnOn}>
+              {turnOnLabel}
+            </Button>
+          ) : (
+            // Warn, don't refuse: the warning above (not tested yet, the failure, or the settings that changed) stays, and
+            // one tap turns it on. The test is still the first choice: Run test is the primary button until a pass.
+            <Button variant="outline" disabled={!macOnline || running} onClick={onTurnOn} data-testid="turn-on-anyway">
+              {anyway}
+            </Button>
+          )}
         </div>
         {!macOnline ? <p className="mt-2 text-sm text-text-2">Your Mac is offline. A test needs it.</p> : null}
         <SheetClose className="mt-3 min-h-11 text-sm text-text-2 underline">Close</SheetClose>

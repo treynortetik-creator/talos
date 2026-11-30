@@ -14,6 +14,8 @@
 # port 4173 + 10 * (k - 1); with one slot that is 4173, the port a plain run uses.
 #
 #   scripts/heavy-lock.sh run <name> -- <cmd...>   run cmd holding a slot; waits its turn
+#   scripts/heavy-lock.sh ci <name> -- <cmd...>    a workflow step's heavy work on a CI runner, as CI: one of CI's slots 1..K (never a
+#                                                  gate's, never a new one), CI's ports, and a CI run for the turns (a gate waits for it)
 #   scripts/heavy-lock.sh status                   who holds each slot (pid, what, since when) and who waits, in the order they go
 #   scripts/heavy-lock.sh held [desktop]           exit 0 if this process already runs inside a holder (or desktop's)
 #   scripts/heavy-lock.sh desktop <name> -- <cmd...>  run cmd holding the desktop mutex (locks/mutex-desktop), the one CI's desktop
@@ -44,10 +46,14 @@ else CI_LOCK_TIMEOUT=3600; fi
 CI_POLL="${HEAVY_LOCK_POLL:-2}" CI_LOCK_GRACE=30
 # shellcheck source=ci-local/locks.sh
 . "$CI_LOCAL_LIB/locks.sh"
+# CI_MUTEX_AS_CI=1 (locks.sh, ci_mutex): a named hold of kind ci. Only the `ci` word below sets it, never the environment, so an
+# exported copy can't move a gate into CI's slots
+unset CI_MUTEX_AS_CI
+CI_MUTEX_AS_CI=""
 LOCK="$LOCKS/mutex-suites"
 
 usage() {
-  sed -n '16,22p' "$0" | sed 's/^# *//' >&2
+  sed -n '16,24p' "$0" | sed 's/^# *//' >&2
   exit 64
 }
 
@@ -169,7 +175,7 @@ hl_hold() { # under the lock: the command in a process group of its own, in a ru
   unset HEAVY_LOCK_JUMP HEAVY_LOCK_PUSH # this one ticket's; nothing the command starts (a CI run in its tests) inherits them
   HL_REC="$CI_RUNS/$CI_NONCE"
   mkdir -p "$HL_REC" && ci_me > "$HL_REC/owner"
-  if [ "$HL_MUTEX" = suites ]; then
+  if [ "$HL_MUTEX" = suites ] && [ -z "$CI_MUTEX_AS_CI" ]; then # a CI hold's ports come from ci_mutex (ci_hold_env_push)
     hl_slot_env "${CI_HEAVY_SLOT:-1}" "$(ci_heavy_slots "$CACHE")"
     hl_reap_preview
     hl_port_taken
@@ -204,6 +210,8 @@ hl_run() { # hl_run <mutex: suites|desktop> <name> -- <cmd...>
   trap 'hl_stop; ci_release_all; exit 143' TERM INT HUP
   trap 'ci_release_all' EXIT
   CI_MUTEX_WHAT="$name: $*" CI_MUTEX_JOB="$name"
+  # a ci step's name starts "ci-step ": written with the owner as it takes its slot, under the turn lock, so turn.sh sees it at once
+  [ -z "$CI_MUTEX_AS_CI" ] || CI_MUTEX_WHAT="ci-step $CI_MUTEX_WHAT"
   ci_mutex "$LOCKS" "$mutex" hl_hold "$@"
   local rc=$?
   # the command never started: the lock was not had in time (ci_mutex said so), which is 75, never the command's own code
@@ -258,6 +266,7 @@ ORDER
 
 case "${1:-}" in
   run) shift && hl_run suites "$@" ;;
+  ci) shift && CI_MUTEX_AS_CI=1 && hl_run suites "$@" ;;
   desktop) shift && hl_run desktop "$@" ;;
   status) hl_status ;;
   held) case "${2:-}" in '') ci_suites_nested "$LOCKS" ;; desktop) ci_mutex_nested "$LOCKS/mutex-desktop" ;; *) usage ;; esac ;;

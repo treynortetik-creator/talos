@@ -29,7 +29,7 @@ extension WorkerManager {
     }
     let configHome = WorkerMcp.configDirSet(env: base) ? WorkerMcp.claudeDir(home: options.home, env: base) : options.home
     switch FolderTrust.preAccept(
-      configFile: FolderTrust.configFile(configHome: configHome), folder: cwd, chosen: s.cwd.map { [$0] } ?? [], home: options.home,
+      configFile: FolderTrust.configFile(configHome: configHome, legacyDir: WorkerMcp.claudeDir(home: options.home, env: base)), folder: cwd, chosen: s.cwd.map { [$0] } ?? [], home: options.home,
       talosHome: options.talosHome, agentDir: options.agentDir)
     {
     case .wrote: audit("worker_folder_trust_accepted thread=\(id)")

@@ -650,18 +650,18 @@ stop_new_app() {
 }
 # After the swap: the new app stopped, the kept previous app back (install.sh --rollback), the checkout back, the result, then the
 # previous app opened (it posts the line). A rollback that fails leaves the checkout with the installed app and the kept copy.
-roll_back() {
-  local rb
+roll_back() {  # roll_back <reason> [why for the result, default unhealthy] [the line to say instead of the health line]
+  local rb why="${2:-unhealthy}"
   DONE=1
-  say "the new app did not report healthy ($1); putting the previous one back" >&2
+  say "${3:-the new app did not report healthy ($1); putting the previous one back}" >&2
   stop_new_app
   "$BASH_BIN" "$CHECKOUT/apps/desktop/scripts/install.sh" --rollback --dest "$DEST" --no-open </dev/null
   rb=$?
   if [ "$rb" != 0 ]; then
     result false rollback_failed false
     say "install.sh --rollback failed (exit $rb); the previous app is still kept beside it" >&2
-  elif put_back; then result false unhealthy true
-  else result false unhealthy false; fi
+  elif put_back; then result false "$why" true
+  else result false "$why" false; fi
   "$OPEN" "$DEST/Talos.app" || true
 }
 # Stopped at any point: a report already written means the new app came up (never rolled back then); a new app in place without
@@ -691,6 +691,12 @@ if [ "$rc" = 0 ]; then
   exit 0
 fi
 case "$rc" in 2) why=location ;; 3|6) why=not_quit ;; 8) why=relay ;; 9) why=app_check ;; 10) why=identity ;; *) why=install ;; esac
+# install.sh can stop AFTER it put the new app in place (its last step, opening the new app, failing is one way): then the app and the
+# checkout go back together, the same rollback as any later failed step, never a new app left on the old checkout.
+if installed_new; then
+  roll_back "install.sh stopped (exit $rc)" "$why" "install.sh stopped (exit $rc) after the new app was in place; putting the previous app and the checkout back" >&2
+  exit 21
+fi
 say "install.sh stopped (exit $rc); putting the checkout back" >&2
 fail_back "$why"
 # install.sh may have quit Talos before it failed: the old copy is in place, so open it again (the result is already written).

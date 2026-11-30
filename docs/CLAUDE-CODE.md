@@ -791,9 +791,10 @@ non-technical owner can decide without reading the command. **It is advice besid
 - **Never blocks.** The card goes out at once with `explain: {status:'pending'}`; the explanation follows as a `card.update` 1 to 3
   seconds later. Allow and Deny work before it arrives; an explanation that arrives after the card was answered or closed is dropped.
   If the explainer fails, times out (8 s) or answers anything but the exact format, the card says "Couldn't explain this one" and
-  opens the command, unless the floor (below) has something to say about the command: then the card shows the floor's tag, as a
-  mismatch, with a sentence made from the floor alone ("Talos could not get a plain explanation, but it sees that this deletes
-  files."). A pending explanation older than 15 s on the phone reads the same way (a lost update).
+  opens the command, unless the floor (below) has something to say about the command: then the card shows the floor's tag with a sentence made from the floor alone ("Talos could not get a plain explanation, but it
+  sees that this deletes files."). A run that failed on its own (a timeout, an exit, a CLI that threw or could not run) is not a
+  mismatch (it said nothing about Claude's description), so "for this session" still counts. A failure the call itself shapes (a
+  call too long to send, an answer that is too long or does not parse) stays a mismatch, and so does a command the floor cannot read. A pending explanation older than 15 s on the phone reads the same way (a lost update).
 - **Runs on your own Claude CLI** (your plan; no API key, no bill; an `ANTHROPIC_API_KEY` in the environment is removed for this run).
   Found the way the live launch finds it: `claude` on the bridge's PATH. None found: no explainer, cards exactly as before.
   **Switch it off** with `TALOS_EXPLAINER=off` (also `0`, `false`, `no`) in the bridge's environment or `bridge.env`; restart the bridge.

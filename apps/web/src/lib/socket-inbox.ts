@@ -3,7 +3,7 @@
 // relay refuses one. And the read marks: a thread read while the socket could not carry it, sent at the next `ready`.
 
 import { type Frame, type FrameOf, type InboxItemT, newUlid, ownValue } from '@talos-app/protocol'
-import { INBOX_QUEUE } from './socket-constants.ts'
+import { INBOX_QUEUE, INBOX_SAVE_RETRY_MS } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 import type { InboxOutcome, InboxPatch } from './socket-types.ts'
 
@@ -24,8 +24,23 @@ export function createSocketInbox(c: SocketCtx) {
       ),
     }))
   }
+  /**
+   * Saves the queue so a change made offline survives a closed tab. A save the storage refuses is not forgotten: the queue
+   * stays in memory (it is what is sent), and the save is tried again on the next change and on a timer until it lands.
+   */
   function saveInboxQueue() {
-    void storage.put('cache', INBOX_QUEUE, [...c.inboxQueue]).catch(() => {})
+    if (c.inboxSaveTimer) {
+      clearTimeout(c.inboxSaveTimer)
+      c.inboxSaveTimer = null
+    }
+    const writing = [...c.inboxQueue] // what is saved is what the queue holds now, not what it held at an earlier failure
+    void storage.put('cache', INBOX_QUEUE, writing).catch(() => {
+      if (c.closed || c.inboxSaveTimer) return
+      c.inboxSaveTimer = setTimeout(() => {
+        c.inboxSaveTimer = null
+        if (!c.closed) saveInboxQueue()
+      }, INBOX_SAVE_RETRY_MS)
+    })
   }
   /**
    * Sends every queued inbox change that is not on the wire; an entry leaves the queue when the relay acks it or answers

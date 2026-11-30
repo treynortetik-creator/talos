@@ -548,8 +548,10 @@ export function CardView({ card, threadName, highlighted, armPrimary, inline = t
 
       {card.fields.length > 0 ? (
         <dl className="mt-2 space-y-1 text-sm">
-          {card.fields.map((f) => (
-            <div key={f.key} className="flex flex-col gap-1 sm:flex-row sm:gap-3">
+          {card.fields.map((f, i) => (
+            // by position: an older card may repeat a key, and two rows sharing a React key can swap what they show
+            // biome-ignore lint/suspicious/noArrayIndexKey: the field list of a card never reorders
+            <div key={`${i}:${f.key}`} className="flex flex-col gap-1 sm:flex-row sm:gap-3">
               <dt className="w-24 shrink-0 pt-0.5 text-xs font-semibold uppercase tracking-[var(--tracking-caps)] text-text-2">
                 {f.label}
               </dt>

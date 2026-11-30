@@ -16,6 +16,10 @@ final class RelayTrustControllerTests: XCTestCase {
     private var savedRuntime: (@MainActor () -> RelayRuntime)!
     private var savedAttester: (@MainActor () -> AttestRunning)!
     private var savedAppState: (@MainActor () -> UIApplication.State)!
+    private var savedPause: ((TimeInterval) async -> Void)!
+    private var savedScheduler: ((TimeInterval, @escaping @MainActor () async -> Void) -> () -> Void)!
+    /// The quiet retries of the coordinators these tests make: they run only when a test fires them.
+    private var retryTimer: FakeRetryTimer!
     private var stub: StubAttester!
     private var window: UIWindow?
     private var store: RelayStore!
@@ -31,6 +35,13 @@ final class RelayTrustControllerTests: XCTestCase {
         savedRuntime = TalosBridgeViewController.runtime
         savedAttester = TalosBridgeViewController.attester
         savedAppState = TalosBridgeViewController.applicationState
+        savedPause = TalosBridgeViewController.resumePause
+        savedScheduler = TalosBridgeViewController.retryScheduler
+        // No second to wait after a resume and no real timer for a retry: nothing in these tests depends on the wall clock.
+        TalosBridgeViewController.resumePause = { _ in }
+        let timer = FakeRetryTimer()
+        retryTimer = timer
+        TalosBridgeViewController.retryScheduler = { timer.schedule($0, $1) }
         // In front, whatever the simulator host is doing: the watchdog tests below do not depend on the machine.
         TalosBridgeViewController.applicationState = { .active }
         stub = StubAttester(.verdict(.pass))
@@ -44,6 +55,8 @@ final class RelayTrustControllerTests: XCTestCase {
         TalosBridgeViewController.runtime = savedRuntime
         TalosBridgeViewController.attester = savedAttester
         TalosBridgeViewController.applicationState = savedAppState
+        TalosBridgeViewController.resumePause = savedPause
+        TalosBridgeViewController.retryScheduler = savedScheduler
         super.tearDown()
     }
 
@@ -86,6 +99,18 @@ final class RelayTrustControllerTests: XCTestCase {
     private func buttons(in root: UIView) -> [String] {
         var out: [String] = []
         func walk(_ v: UIView) {
+            if v is UIButton, let id = v.accessibilityIdentifier { out.append(id) }
+            v.subviews.forEach(walk)
+        }
+        walk(root)
+        return out.sorted()
+    }
+
+    /// The buttons a person can see: a hidden button (the banner's Remove, until Details is open) is not in the list.
+    private func visibleButtons(in root: UIView) -> [String] {
+        var out: [String] = []
+        func walk(_ v: UIView) {
+            guard !v.isHidden else { return }
             if v is UIButton, let id = v.accessibilityIdentifier { out.append(id) }
             v.subviews.forEach(walk)
         }
@@ -210,21 +235,62 @@ final class RelayTrustControllerTests: XCTestCase {
 
     // MARK: unverified: a banner, a read-only page, native features off
 
-    func testUnverifiedShowsTheBannerWithRetryAndRemoveAndLoadsThePageReadOnly() throws {
+    func testUnverifiedShowsTheBannerWithRetryAndDetailsAndLoadsThePageReadOnly() throws {
         try pair(verified: Date().addingTimeInterval(-3 * 3600))
         stub.fallback = .unreachable(.macOffline)
         let c = try show()
         settled(c)
         XCTAssertTrue(c.isShowingTrustBanner)
-        let text = try XCTUnwrap(c.trustBannerText)
-        XCTAssertTrue(text.hasPrefix("Can't confirm this is your Mac. Sharing and some phone features are off until it answers."), text)
-        XCTAssertTrue(text.contains("Last confirmed 3 hours ago."), text)
-        XCTAssertEqual(buttons(in: c.view).filter { $0.hasPrefix("trust.") }, ["trust.remove", "trust.retry"])
+        XCTAssertEqual(c.trustBannerText, TrustWords.banner)
+        XCTAssertEqual(visibleButtons(in: c.view).filter { $0.hasPrefix("trust.") }, ["trust.details", "trust.retry"], "Remove is inside Details")
+        let details = try XCTUnwrap(c.trustBannerForTests?.detailsLabel.text)
+        XCTAssertTrue(details.contains("mine.example.com"), details)
+        XCTAssertTrue(details.hasSuffix("Last confirmed 3 hours ago."), details)
         XCTAssertFalse(c.isShowingTrustBlock)
         XCTAssertNotNil(c.lastRelayLoad, "unverified inside the 24 hours still loads the page")
         relayPage(c)
         XCTAssertFalse(TalosPluginGate.allows(c.bridge), "native features are off on the relay's own page")
         XCTAssertFalse(c.relayContext!.trust.state.allowsNativeFeatures)
+    }
+
+    func testRemoveInDetailsAsksFirstAndCancelRemovesNothing() throws {
+        let s = try pair()
+        stub.fallback = .unreachable(.macOffline)
+        let c = try show()
+        settled(c)
+        let banner = try XCTUnwrap(c.trustBannerForTests)
+        XCTAssertTrue(banner.remove.isHidden)
+        banner.details.sendActions(for: .primaryActionTriggered)
+        XCTAssertFalse(banner.remove.isHidden)
+        XCTAssertNil(c.presentedViewController)
+        banner.remove.sendActions(for: .primaryActionTriggered)
+        let alert = try XCTUnwrap(c.presentedViewController as? UIAlertController, "Remove asks first")
+        XCTAssertEqual(alert.title, "Remove this Talos server?")
+        XCTAssertEqual(alert.message, "You'll need to pair this phone again.")
+        XCTAssertEqual(alert.actions.map(\.title), ["Remove", "Cancel"])
+        XCTAssertNotNil(try s.active(), "nothing is removed by asking")
+        alert.dismiss(animated: false)
+        spin(0.1)
+        XCTAssertNotNil(try s.active(), "Cancel removes nothing")
+        XCTAssertTrue(c.isShowingTrustBanner)
+    }
+
+    // MARK: the grace: a miss from pass shows nothing
+
+    func testAMissAfterAPassShowsNoBannerAndANetworkWaitIsFeltByNothing() throws {
+        try pair()
+        let c = try show()
+        settled(c)
+        XCTAssertEqual(c.relayContext?.trust.state, .pass)
+        stub.fallback = .unreachable(.network)
+        c.pathGateForTests.update(satisfied: true)
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        waitFor("the check after the resume") { self.stub.calls.count >= 2 }
+        waitFor("its quiet retry is scheduled") { self.retryTimer.hasPending }
+        XCTAssertEqual(retryTimer.delays, [2])
+        XCTAssertEqual(c.relayContext?.trust.state, .pass)
+        XCTAssertFalse(c.isShowingTrustBanner, "one miss shows nothing")
+        XCTAssertTrue(c.relayContext!.trust.state.allowsNativeFeatures)
     }
 
     func testTheBlockScreenShowsOnTimeAtLastVerifiedPlus24Hours() throws {
@@ -370,6 +436,7 @@ final class RelayTrustControllerTests: XCTestCase {
         guard case .unverified(_, .keyChanged) = c.relayContext!.trust.state else { return XCTFail("\(c.relayContext!.trust.state)") }
         XCTAssertEqual(try s.active()?.bridgeFp, fp, "the old key is still pinned")
         XCTAssertTrue(c.isShowingTrustBanner)
+        XCTAssertEqual(c.trustBannerText, "Your Mac's key changed and you have not accepted the new one.", "not \"can't reach your Mac\": it answered")
     }
 
     func testAcceptingAKeyChangeMovesThePinAndPasses() throws {

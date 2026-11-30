@@ -6,7 +6,7 @@
 // an assistant record, and the file has been quiet a few seconds. Nothing of the record's own text is ever used or shown: the kind
 // comes from its fields and the words from session-error-words.ts. One episode per record uuid, remembered across restarts.
 import { closeSync, constants, fstatSync, openSync, readSync, statSync } from 'node:fs'
-import { WORKER_LIVE_STATES, type WorkersFileT } from '@talos-app/protocol'
+import { WORKER_LIVE_STATES, type WorkerEntryT, type WorkersFileT } from '@talos-app/protocol'
 import type { ErrorKind, OtherWhat, RefusalReason } from './session-error-words.ts'
 import { findTranscript, transcriptPath } from './worker-context.ts'
 
@@ -169,6 +169,9 @@ export function lastRecordUuid(claudeDir: string, cwd: string, sessionId: string
 }
 
 type Look = { key: string; found: Found | undefined }
+/** The fields of a workers.json entry a look needs. */
+export type CheckEntry = Pick<WorkerEntryT, 'state' | 'session_id' | 'cwd' | 'started_at' | 'limit_wait'>
+export type CheckOpts = { quietMs?: number; anyState?: boolean; refusalOnly?: boolean; path?: string }
 type Located = { session: string; path: string | undefined; at: number }
 
 export type WatchDeps = {
@@ -204,35 +207,61 @@ export class SessionErrorWatch {
     for (const [thread, e] of Object.entries(file.threads)) {
       if (!dedicated(thread) || !e.session_id) continue
       live.add(thread)
-      // up, and not in a turn (a busy session has not ended it); Claude Code's own wait at a usage limit is not an error to report
-      if (!WORKER_LIVE_STATES.includes(e.state) || e.state === 'busy' || e.state === 'starting' || e.limit_wait)
-        continue
-      const path = this.pathOf(thread, claudeDir, e.cwd, e.session_id)
-      if (!path) continue
-      let st: { mtimeMs: number; size: number }
-      try {
-        st = statSync(path)
-      } catch {
-        continue
-      }
-      if (this.d.now() - st.mtimeMs < (this.d.quietMs ?? QUIET_MS)) continue
-      const found = this.look(thread, path, `${st.mtimeMs}:${st.size}`)
-      if (!found) continue
-      const key = episodeKey(thread, found.uuid)
-      if (this.d.seen(key)) continue
-      // older than this bridge's watch, a limit another path owns, or an error the owner already moved past: remembered, never announced
-      const at = found.at ?? this.d.now()
-      if (found.skip || at < this.d.sinceMs || this.d.ownerEndedSince(thread, at)) {
-        this.d.mark(key)
-        continue
-      }
-      this.d.mark(key) // BEFORE the offer: a crash or a slow send never offers it twice
-      const started = e.started_at ? Date.parse(e.started_at) : Number.NaN
-      void this.d
-        .raise({ thread, session: e.session_id, found, ...(Number.isFinite(started) ? { startedAt: started } : {}) })
-        .catch((err) => this.d.warn?.('session error not offered', { thread, error: (err as Error).message }))
+      this.checkOne(thread, e, claudeDir, {})
     }
     for (const m of [this.looks, this.located]) for (const t of [...m.keys()]) if (!live.has(t)) m.delete(t)
+  }
+
+  /**
+   * One look at one thread now (stop-watch.ts: the moment a turn ends or the session exits, and its re-check timer). `quietMs`
+   * overrides the quiet wait, `anyState` skips the state check (the event itself says the turn ended), `refusalOnly` remembers an
+   * error without offering it (the owner, a cap or the idle clock stopped the session: only a refusal is still news), `path` is
+   * the transcript when the caller knows it. Never throws.
+   */
+  checkThread(thread: string, e: CheckEntry, opts: CheckOpts = {}): void {
+    const claudeDir = this.d.claudeDir()
+    if (!claudeDir || !e.session_id) return
+    this.checkOne(thread, e, claudeDir, opts)
+  }
+
+  private checkOne(thread: string, e: CheckEntry, claudeDir: string, opts: CheckOpts): void {
+    const session = e.session_id
+    if (!session) return
+    // up, and not in a turn (a busy session has not ended it); Claude Code's own wait at a usage limit is not an error to report
+    if (
+      !opts.anyState &&
+      (!WORKER_LIVE_STATES.includes(e.state) || e.state === 'busy' || e.state === 'starting' || e.limit_wait)
+    )
+      return
+    const path = opts.path ?? this.pathOf(thread, claudeDir, e.cwd, session)
+    if (!path) return
+    let st: { mtimeMs: number; size: number }
+    try {
+      st = statSync(path)
+    } catch {
+      return
+    }
+    if (this.d.now() - st.mtimeMs < (opts.quietMs ?? this.d.quietMs ?? QUIET_MS)) return
+    const found = this.look(thread, path, `${st.mtimeMs}:${st.size}`)
+    if (!found) return
+    const key = episodeKey(thread, found.uuid)
+    if (this.d.seen(key)) return
+    // older than this bridge's watch, a limit another path owns, or an error the owner already moved past: remembered, never announced
+    const at = found.at ?? this.d.now()
+    if (
+      found.skip ||
+      at < this.d.sinceMs ||
+      this.d.ownerEndedSince(thread, at) ||
+      (opts.refusalOnly && found.kind !== 'refusal')
+    ) {
+      this.d.mark(key)
+      return
+    }
+    this.d.mark(key) // BEFORE the offer: a crash or a slow send never offers it twice
+    const started = e.started_at ? Date.parse(e.started_at) : Number.NaN
+    void this.d
+      .raise({ thread, session, found, ...(Number.isFinite(started) ? { startedAt: started } : {}) })
+      .catch((err) => this.d.warn?.('session error not offered', { thread, error: (err as Error).message }))
   }
 
   /** The turn-ending error at the end of this transcript, read once per change of the file. */

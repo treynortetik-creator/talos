@@ -12,7 +12,7 @@ import {
 } from '@talos-app/protocol'
 import { bridgeKeyActive, verifyBridgeHello } from '../auth/contract.ts'
 import { type BridgeFeatures, noteBridgeMain } from './features.ts'
-import { errName } from './hub-helpers.ts'
+import { errName, type HubTimers } from './hub-helpers.ts'
 import type { BridgeConn, Conn, HubDeps } from './hub-types.ts'
 import { HANDSHAKE_MS } from './hub-types.ts'
 import { mkFrame } from './util.ts'
@@ -22,7 +22,7 @@ export type BridgeConnCtx = {
   d: HubDeps
   bridgeFeatures: BridgeFeatures
   isStopped(): boolean
-  track(h: unknown): void
+  timers: HubTimers
   getBridge(): BridgeConn | null
   setBridge(b: BridgeConn | null): void
   /** A bridge is back: the session-stopped timer and its "already told" mark are cleared. */
@@ -72,11 +72,10 @@ export const KEY_ROTATED_CLOSE_DELAY_MS = 1500
 export function closeBridgeNotOnKey(d: HubDeps, activeKeyId: string): void {
   const ctx = ctxByDeps.get(d)
   if (!ctx) return // no bridge socket has ever attached
-  const h = d.clock.setTimeout(() => {
+  ctx.timers.later(() => {
     const b = ctx.getBridge()
     if (b?.authed && !b.closed && b.keyId !== activeKeyId) b.conn.close(WS_CLOSE.RESTARTING, 'key rotated')
   }, KEY_ROTATED_CLOSE_DELAY_MS)
-  ctx.track(h)
 }
 
 export const bridgeConnFrames = {
@@ -105,10 +104,9 @@ export const bridgeConnFrames = {
         mkFrame(this.d.clock, 'challenge', { nonce, server_time: serverTime, relay_host: args.relayHost, protocol: 1 }),
       ),
     )
-    b.handshake = this.d.clock.setTimeout(() => {
+    b.handshake = this.timers.later(() => {
       if (!b.authed) refuseBridge(b, WS_CLOSE.HANDSHAKE_TIMEOUT)
     }, HANDSHAKE_MS)
-    this.track(b.handshake)
     let chain: Promise<void> = Promise.resolve()
     return {
       onMessage: (text) => {
@@ -128,7 +126,7 @@ export const bridgeConnFrames = {
       onClose: () => {
         b.closed = true
         if (this.isStopped()) return
-        this.d.clock.clearTimeout(b.handshake)
+        this.timers.cancel(b.handshake)
         if (this.getBridge() === b) {
           this.setBridge(null)
           this.d.store.setState('bridge_last_seen', String(this.d.clock.now()))
@@ -222,7 +220,7 @@ export const bridgeConnFrames = {
     b.authed = true
     b.keyId = keyId
     b.features = features
-    this.d.clock.clearTimeout(b.handshake)
+    this.timers.cancel(b.handshake)
     const old = this.getBridge()
     if (old && old !== b) {
       this.setBridge(null) // so the old socket's close does not arm the session-stopped timer

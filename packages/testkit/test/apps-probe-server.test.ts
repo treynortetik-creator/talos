@@ -20,6 +20,7 @@ import {
   Message,
 } from '@talos-app/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
+import { killPid } from '../src/pid-guard.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const DIR = join(here, '..', 'fixtures', 'apps-probe-server')
@@ -303,7 +304,7 @@ describe('apps-probe-server over stdio (real SDK client)', () => {
     const { client, transport } = await connectStdio()
     const pid = (transport as unknown as { pid: number | null }).pid
     expect(pid).toBeTruthy()
-    process.kill(pid as number, 'SIGKILL')
+    killPid(pid, 'SIGKILL')
     await expect(client.callTool({ name: 'read_note', arguments: {} })).rejects.toThrow()
   })
 })

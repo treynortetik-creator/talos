@@ -111,6 +111,35 @@ describe('opening and the answer', () => {
   })
 })
 
+describe('a shell: no target, and a signed resize', () => {
+  beforeEach(() => start())
+
+  it('the open carries tier shell and NO target field, signed; a resize is signed and carries the size', async () => {
+    const key = await client.deviceKey()
+    const id = tid()
+    const opened = client.term?.open({ termId: id, cols: 80, rows: 24, tier: 'shell' })
+    const req = await bridge?.expectFrame('term.open', () => true, { direction: 'in' })
+    expect(req).toMatchObject({ term_id: id, tier: 'shell', cols: 80, rows: 24 })
+    expect(req).not.toHaveProperty('target')
+    expect(await verifyOwnerFrame(req as never, key?.publicJwk as never)).toBe(true)
+    bridge?.send(
+      mkFrame('term.opened', { term_id: id, tier: 'shell', cols: 80, rows: 24, idle_s: 600, max_s: 3600 }) as never,
+    )
+    await opened
+    void client.term?.resize(id, 100, 30).catch(() => {})
+    const rs = await bridge?.expectFrame('term.resize', () => true, { direction: 'in' })
+    expect(rs).toMatchObject({ term_id: id, cols: 100, rows: 30, device_id: key?.deviceId })
+    expect(await verifyOwnerFrame(rs as never, key?.publicJwk as never)).toBe(true)
+  })
+
+  it('a view open still carries its target', async () => {
+    const id = tid()
+    void client.term?.open({ termId: id, target: 'main', cols: 80, rows: 24 }).catch(() => {})
+    const req = await bridge?.expectFrame('term.open', () => true, { direction: 'in' })
+    expect(req).toMatchObject({ tier: 'view', target: 'main' })
+  })
+})
+
 describe('with the Mac away', () => {
   beforeEach(() => start(false))
 
@@ -118,5 +147,59 @@ describe('with the Mac away', () => {
     const r = await client.term?.open({ termId: tid(), target: 'main', cols: 80, rows: 24 }).catch((e: Error) => e)
     expect(r).toBeInstanceOf(TalosClientError)
     expect((r as TalosClientError).code).toBe('mac_offline')
+  })
+})
+
+describe('typing frames and the real pending map', () => {
+  beforeEach(() => start())
+
+  /** Sends one input and returns what the Mac got, the codes `refused` was called with, and the handle. */
+  async function sendOne(existing?: string) {
+    const id = existing ?? tid()
+    if (!existing) {
+      const opened = client.term?.open({ termId: id, target: 'main', cols: 80, rows: 24, tier: 'type' })
+      await bridge?.expectFrame('term.open', (f) => (f as { term_id: string }).term_id === id, { direction: 'in' })
+      bridge?.send(
+        mkFrame('term.opened', { term_id: id, tier: 'type', cols: 80, rows: 24, idle_s: 600, max_s: 3600 }) as never,
+      )
+      await opened
+    }
+    const codes: string[] = []
+    const handle = await client.term?.input(id, 1, new TextEncoder().encode('ls'), {
+      refused: (code) => void codes.push(code),
+    })
+    const frame = await bridge?.expectFrame('term.input', (f) => (f as { term_id: string }).term_id === id, {
+      direction: 'in',
+    })
+    return { id, codes, handle, frame: frame as { id: string } }
+  }
+
+  it('an error naming the frame calls refused with its code (a real error{ref}, whatever the code)', async () => {
+    for (const code of ['rate_limited', 'bad_frame']) {
+      const { codes, frame } = await sendOne()
+      bridge?.send(mkFrame('error', { ref: frame.id, code, message: 'no' }) as never)
+      await waitFor(() => codes.length === 1, 3000, `refused for ${code}`)
+      expect(codes).toEqual([code])
+    }
+  })
+
+  it('the socket closing is NOT a refusal: refused is never called (the page learns of a drop from the connection, not from here)', async () => {
+    const { codes } = await sendOne()
+    relay.dropApps()
+    await waitFor(() => client.store.getState().connection !== 'online', 4000, 'the drop')
+    await waitFor(() => client.store.getState().connection === 'online', 4000, 'the reconnect')
+    expect(codes).toEqual([])
+  })
+
+  it("an ack's done() forgets the frame: a later error naming it (or the 5 s timer) calls nothing", async () => {
+    const first = await sendOne()
+    const { codes, handle, frame } = first
+    handle?.done()
+    bridge?.send(mkFrame('error', { ref: frame.id, code: 'bad_frame', message: 'late' }) as never)
+    // a barrier: a second, unrelated frame's error is delivered after the first one, so the first has been handled
+    const second = await sendOne()
+    bridge?.send(mkFrame('error', { ref: second.frame.id, code: 'bad_frame', message: 'x' }) as never)
+    await waitFor(() => second.codes.length === 1, 3000, 'the barrier error')
+    expect(codes).toEqual([])
   })
 })

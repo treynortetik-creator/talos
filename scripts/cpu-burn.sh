@@ -8,7 +8,8 @@
 # value is cut to 600): past it, <cmd> and the burners are stopped and the exit is 142. Otherwise the exit is <cmd>'s own.
 # Not inside the heavy lock's holder: re-runs itself through `heavy-lock.sh run cpu-burn -- ...`; when the lock can't be had
 # it says so on one line, exits 75 and never burns. The burners run in a process group of their own, stopped (TERM, then
-# KILL after 5 s) on every way out: <cmd> done or failed, the time limit, or a TERM, INT or HUP to this script.
+# KILL after 5 s) on every way out: <cmd> done or failed, the time limit, or a TERM, INT or HUP to this script; each burner also
+# stops itself 3 s after the limit, so a KILL of this script (no trap runs) leaves none spinning.
 # CPU_BURN_LOCK names another heavy-lock.sh, and CPU_BURN_IDLE=1 makes the burners sleep instead of spin (the tests use both).
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -86,10 +87,12 @@ trap 'stop_all; exit 129' HUP
 trap 'stop_all' EXIT
 
 set -m
+# Each burner stops itself a moment after the limit, so one left behind by a KILL of this script (no trap runs) cannot spin for ever.
+until_s=$((SECONDS + secs + 3))
 if [ "${CPU_BURN_IDLE:-}" = 1 ]; then
-  (for _ in $(seq "$cores"); do (while :; do sleep 1; done) & done; wait) &
+  (for _ in $(seq "$cores"); do (while [ "$SECONDS" -lt "$until_s" ]; do sleep 1; done) & done; wait) &
 else
-  (for _ in $(seq "$cores"); do (while :; do :; done) & done; wait) &
+  (for _ in $(seq "$cores"); do (while [ "$SECONDS" -lt "$until_s" ]; do :; done) & done; wait) &
 fi
 BURN_PG=$!
 "$@" &

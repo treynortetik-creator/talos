@@ -20,10 +20,13 @@ import {
   TermAckFrame,
   TermClosedFrame,
   TermCloseFrame,
+  TermInputAckFrame,
+  TermInputFrame,
   TermKeyFrame,
   TermOpenedFrame,
   TermOpenFrame,
   TermOutFrame,
+  TermResizeFrame,
   TermResumeFrame,
 } from './frames-term.ts'
 import { MAX_QUERY_CHARS, MAX_QUERY_TERMS } from './fts-query.ts'
@@ -306,6 +309,12 @@ export const ReplyFrame = frame('reply', {
    * `sent_always_allowed`, through the quiet window, the master switch and thread alerts, so such a send is never unseen.
    */
   sent_always_allowed: z.literal(true).optional(),
+  /**
+   * The bridge's fixed notice that a shell was opened on the Mac, from `device_id` (term/wiring.ts). The relay pushes it as `shell_opened`:
+   * through the quiet window and the master switch, to every device EXCEPT the one that opened it. Honoured only for a `system` reply whose
+   * text is the fixed notice (`isShellOpenedText`); anything else is an ordinary reply. An older relay ignores the field.
+   */
+  shell_opened: z.strictObject({ device_id: DeviceId }).optional(),
 })
 
 /**
@@ -1241,6 +1250,9 @@ export const frameSchemas = {
   'term.open': TermOpenFrame,
   'term.resume': TermResumeFrame,
   'term.close': TermCloseFrame,
+  'term.input': TermInputFrame,
+  'term.resize': TermResizeFrame,
+  'term.input_ack': TermInputAckFrame,
   'term.ack': TermAckFrame,
   'term.opened': TermOpenedFrame,
   'term.key': TermKeyFrame,

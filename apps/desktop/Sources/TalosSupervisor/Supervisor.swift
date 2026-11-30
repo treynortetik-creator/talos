@@ -515,9 +515,10 @@ public final class Supervisor: @unchecked Sendable {
     // optional guards (talos-app install-guards): added when installed; a --settings of the owner's own wins and is warned about
     // and Claude Code's own computer use off (Talos's screen tools replace it), in the same one --settings
     // (the OS sandbox switch rides in the same settings, and a start that cannot carry it does not happen: OsSandboxLaunch.swift)
-    if let why = mainGuards(&args, env: env, cwd: cwd) { return fail(.startFailed(why)) }
+    var mcpPlanned: (file: String, bytes: Data)?
+    if let why = mainGuards(&args, env: env, cwd: cwd, mcp: &mcpPlanned) { return fail(.startFailed(why)) }
     let version = probe.cliVersion(claude: claude, env: env)
-    if let why = sandboxRecheck(env: env, cwd: cwd, args: args) { return fail(.startFailed(why)) }
+    if let why = sandboxRecheck(env: env, cwd: cwd, args: args, mcp: mcpPlanned) { return fail(.startFailed(why)) }
 
     let afterCleanExit = launchingAfterCleanExit
     func finish(_ pid: Int32) {

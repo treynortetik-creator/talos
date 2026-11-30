@@ -1,0 +1,16 @@
+{
+  "id": "evt_0EXAMPLE_paid",
+  "object": "event",
+  "type": "checkout.session.completed",
+  "created": 1793199600,
+  "data": {
+    "object": {
+      "id": "cs_example_1",
+      "object": "checkout.session",
+      "payment_status": "paid",
+      "amount_total": 2500,
+      "currency": "usd",
+      "customer_details": { "email": "a@example.com" }
+    }
+  }
+}

@@ -74,6 +74,8 @@ async function main() {
     bridge = await Bridge.create({
       env,
       logger: log,
+      // a thread session holds no key: its files and pages go through the live bridge on its hub connection (R0754 step 1b)
+      keyless: worker,
       // test builds only: a spawned bridge in a test polls fast instead of every 10 s
       ...(env.nodeEnv === 'test' && Number(process.env.TALOS_APP_POLL_MS) >= 50
         ? { pollMs: Number(process.env.TALOS_APP_POLL_MS) }

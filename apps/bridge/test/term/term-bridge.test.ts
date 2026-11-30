@@ -125,6 +125,36 @@ describe('a term frame that does not parse never becomes a stored message', () =
   })
 })
 
+describe('an open the Mac drops is answered', () => {
+  test('an open whose handling throws gets an error{ref} (so the relay frees the place), and nothing opens', async () => {
+    const { x } = await start()
+    const term = x.bridge.ctx.term as NonNullable<typeof x.bridge.ctx.term>
+    term.open = async () => {
+      throw new Error('boom with /home/alex/secret')
+    }
+    const gone: string[] = []
+    const realGone = term.viewerGone.bind(term)
+    term.viewerGone = (id: string, why: string) => {
+      gone.push(`${id}:${why}`)
+      realGone(id, why)
+    }
+    const f = await openFrame(x)
+    x.app.send(f)
+    await waitFor(
+      () => x.relay.frames.some((r) => r.direction === 'from_bridge' && (r.raw as Raw).ref === f.id),
+      t(5000),
+      'the answer',
+    )
+    const answers = x.relay.frames.filter((r) => r.direction === 'from_bridge' && (r.raw as Raw).ref === f.id)
+    expect(answers).toHaveLength(1)
+    expect(answers[0]?.raw).toMatchObject({ type: 'error', code: 'internal' })
+    expect(JSON.stringify(answers[0]?.raw)).not.toContain('/home/alex') // the error text is fixed, never the exception's
+    expect(ofType(x, 'term.opened')).toEqual([])
+    // whatever it had started is ended at the Mac too: the relay drops its side on this error without telling the Mac
+    expect(gone).toEqual([`${(f as Raw).term_id}:socket_closed`])
+  })
+})
+
 describe('an open is refused like every owner frame, and nothing opens', () => {
   const none = (x: Harness) => {
     expect(x.bridge.ctx.term?.viewCount()).toBe(0)

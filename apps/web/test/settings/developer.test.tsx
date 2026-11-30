@@ -1,7 +1,14 @@
 // Settings > Developer: the rows are drawn from DEV_ROWS, each switch is one owner-signed config patch, and Developer mode moves
 // only the rows whose open setting differs from the default. Uses the fake client's own patchConfig (it changes the store).
 // Neutral fixtures only.
-import { DEV_ROWS, OS_SANDBOX_LIMITS, OS_SANDBOX_TITLE } from '@talos-app/protocol'
+import {
+  DEV_ROWS,
+  OS_SANDBOX_CONNECTORS,
+  OS_SANDBOX_LIMITS,
+  OS_SANDBOX_MCP_LEAD,
+  OS_SANDBOX_MCP_LIMITS,
+  OS_SANDBOX_TITLE,
+} from '@talos-app/protocol'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -193,6 +200,12 @@ describe('Developer page: the experimental extra lock', () => {
     expect(checked(sw())).toBe('false')
     expect(row.textContent).toContain("Experimental. It doesn't stop everything:")
     for (const l of OS_SANDBOX_LIMITS) expect(row.textContent).toContain(l)
+    expect(row.textContent).toContain(
+      "With the lock on, Claude's web connectors (like Google Drive) aren't available to agents.",
+    )
+    expect(row.textContent).toContain(OS_SANDBOX_CONNECTORS)
+    expect(row.textContent).toContain(OS_SANDBOX_MCP_LEAD)
+    for (const l of OS_SANDBOX_MCP_LIMITS) expect(row.textContent).toContain(l)
     // it is not one of the dev.* rows, so Developer mode and the row list leave it alone
     expect(DEV_ROWS.map((r) => r.key as string)).not.toContain('os_sandbox')
   })

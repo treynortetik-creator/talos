@@ -30,6 +30,7 @@ import type { HomeScreenProps } from '../contracts.ts'
 import { HealthBanner } from '../health/HealthBanner.tsx'
 import { snoozeUntil } from '../inbox/logic.ts'
 import { offerUndo, UndoStrip } from '../inbox/undo.tsx'
+import { readUpTo } from '../threads/readSeq.ts'
 import { buildHome, type HomeRow } from './groups.ts'
 import { SetupCard } from './SetupCard.tsx'
 
@@ -204,8 +205,13 @@ function HomeScreenInner({ navigate }: { navigate: NavigateFunction }) {
     setMenuFor(null)
   }
   const markDone = (row: HomeRow) => {
-    if (row.kind === 'thread')
-      client.markThreadRead(row.thread.id, ownValue(client.store.getState().messages, row.thread.id)?.at(-1)?.seq ?? 0)
+    if (row.kind === 'thread') {
+      // Home holds the thread list, not its messages: the seq the relay reported stands in when none are loaded. A mark of
+      // 0 would clear the badge here and let the next `ready` put it back, so with nothing known nothing is sent.
+      const st = client.store.getState()
+      const upTo = Math.max(ownValue(st.messages, row.thread.id)?.at(-1)?.seq ?? 0, readUpTo(st))
+      if (upTo > 0) client.markThreadRead(row.thread.id, upTo)
+    }
     if (row.kind === 'snoozed') {
       void client.updateInbox(row.item.id, { state: 'done' })
       offerUndo(row.item, 'done')

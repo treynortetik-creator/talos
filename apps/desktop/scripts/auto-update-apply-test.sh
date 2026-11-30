@@ -67,7 +67,7 @@ mkdir -p "$SRC/apps/desktop/scripts"
 # the stub install.sh: --rollback exits ROLLBACK_RC, an install INSTALL_RC; an install that succeeds writes the health report after
 # HEALTH_AFTER seconds when HEALTH_AFTER is set (the new app coming up healthy), in the background as a real app would
 stub_install() {
-  printf '#!/bin/bash\necho "install %s $*" >> "$STUBLOG"\n[ "$1" = --rollback ] && exit ${ROLLBACK_RC:-0}\nrc=${INSTALL_RC:-0}\nif [ -n "${STUB_PLIST:-}" ]; then /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string 9.9.9" "$STUB_PLIST" >/dev/null; sleep "${INSTALL_SLEEP:-0}"; fi\nif [ "$rc" = 0 ] && [ -n "${HEALTH_AFTER:-}" ]; then ( sleep "$HEALTH_AFTER"; echo "{\\"v\\":1}" > "$HEALTH_OUT" ) & fi\nexit $rc\n' "$1" > "$SRC/apps/desktop/scripts/install.sh"
+  printf '#!/bin/bash\necho "install %s $*" >> "$STUBLOG"\n[ "$1" = --rollback ] && { [ -n "${STUB_PLIST:-}" ] && [ -n "${ROLLBACK_UNDO:-}" ] && /usr/libexec/PlistBuddy -c "Delete :CFBundleShortVersionString" "$STUB_PLIST" >/dev/null; exit ${ROLLBACK_RC:-0}; }\nrc=${INSTALL_RC:-0}\nif [ -n "${STUB_PLIST:-}" ]; then /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string 9.9.9" "$STUB_PLIST" >/dev/null; sleep "${INSTALL_SLEEP:-0}"; fi\nif [ "$rc" = 0 ] && [ -n "${HEALTH_AFTER:-}" ]; then ( sleep "$HEALTH_AFTER"; echo "{\\"v\\":1}" > "$HEALTH_OUT" ) & fi\nexit $rc\n' "$1" > "$SRC/apps/desktop/scripts/install.sh"
 }
 stub_install A; echo '{}' > "$SRC/package.json"; echo 'node_modules/' > "$SRC/.gitignore"
 git -C "$SRC" add -A; git -C "$SRC" commit -qm A; A="$(git -C "$SRC" rev-parse HEAD)"
@@ -900,6 +900,20 @@ sleep 0.5; kill -TERM "$SW" 2>/dev/null; wait "$SW"; rc=$?
 if grep -q -- "^install B --rollback" "$STUBLOG" && [ "$(res)" = '{"v":1,"ok":false,"step":"swap","why":"unhealthy","restored":true}' ] && head_is "$A"; then
   ok "stopped inside install.sh after the new app went in: rolled back, never a new app on old code"
 else bad "TERM mid-install: exit $rc, result $(res), log: $(cat "$STUBLOG")"; fi
+rm -rf "$DEST/Talos.app"; mkdir -p "$DEST/Talos.app"
+
+# install.sh swapped the new app in and then exited non-zero (its final `open` of the new app failing): the app AND the checkout
+# both go back, never the new app left on the old checkout. The stub install writes the new version into the bundle, then exits 1.
+mkdir -p "$DEST/Talos.app/Contents"; rm -f "$DEST/Talos.app/Contents/Info.plist"
+fresh; prepare; : > "$STUBLOG"
+STUB_PLIST="$DEST/Talos.app/Contents/Info.plist" INSTALL_RC=1 ROLLBACK_UNDO=1 bash "$APPLY" --swap --checkout "$T/co" --commit "$B" --to main --zip "$ZIP" \
+  --sha256 "$PIN" --team ABCDE12345 --dest "$DEST" --result "$T/result.json" --health-file "$HEALTH_OUT" --health-wait 20 --version 9.9.9 \
+  >"$T/out.log" 2>&1; rc=$?
+if [ "$rc" = 21 ] && grep -q -- "^install B --rollback" "$STUBLOG" && [ "$(res)" = '{"v":1,"ok":false,"step":"swap","why":"install","restored":true}' ] \
+  && head_is "$A" && on_main && [ -z "$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$DEST/Talos.app/Contents/Info.plist" 2>/dev/null)" ] \
+  && grep -q "^open $DEST/Talos.app$" "$STUBLOG" && grep -q "after the new app was in place; putting the previous app and the checkout back" "$T/out.log"; then
+  ok "install.sh failing after the new app went in (its open failed): the previous app AND the checkout both go back, with one line saying so"
+else bad "install.sh failed after the swap: exit $rc, result $(res), head $(git -C "$T/co" rev-parse --short HEAD), version $(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$DEST/Talos.app/Contents/Info.plist" 2>&1), log: $(cat "$STUBLOG"), out: $(tail -3 "$T/out.log")"; fi
 rm -rf "$DEST/Talos.app"; mkdir -p "$DEST/Talos.app"
 
 echo "the health gate's rollback through the REAL install.sh --rollback, with a hung new app"

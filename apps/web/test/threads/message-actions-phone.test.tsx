@@ -1,11 +1,13 @@
-// A message's `actions` on the phone or in a browser (no Mac app shell): the text is shown, and there is NO Open terminal button (there is
-// no terminal screen to open). When the remote terminal viewer lands, features/terminal/openTerminal.ts is the one place that changes.
+// A message's `actions` on the phone or in a browser (no Mac app shell): Open terminal is there when the Mac lists the remote terminal
+// (term-view/1) and goes to the Terminal screen's cards, picking nothing; with a Mac that does not list it, the row is its text alone.
 // (Its own file: the Mac shell, once installed, stays installed for the rest of a test file.)
 import type { MessageT } from '@talos-app/protocol'
 import { cleanup, render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, describe, expect, it } from 'vitest'
 import { canOpenTerminal } from '../../src/features/terminal/openTerminal.ts'
+import { useTerminalSessions } from '../../src/features/terminal/sessions.ts'
 import { MessageView } from '../../src/features/threads/MessageView.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createMetaStore, MetaProvider } from '../../src/lib/connectionMeta.ts'
@@ -31,27 +33,58 @@ const row = (over: Partial<MessageT> = {}): MessageT =>
     ...over,
   }) as MessageT
 
-const mount = (m: MessageT) =>
-  render(
-    <MemoryRouter>
+function Where() {
+  return <div data-testid="where">{useLocation().pathname}</div>
+}
+
+const mount = (m: MessageT, listsView = true) => {
+  const client = setup({})
+  client.store.setState((s) => ({
+    ...s,
+    presence: {
+      ...s.presence,
+      features: listsView
+        ? [...new Set([...(s.presence.features ?? []), 'term-view/1'])]
+        : (s.presence.features ?? []).filter((f) => f !== 'term-view/1'),
+    },
+  }))
+  return render(
+    <MemoryRouter initialEntries={['/t/general']}>
       <StorageProvider storage={createMemoryStorage()}>
-        <ClientProvider client={setup({})}>
+        <ClientProvider client={client}>
           <MetaProvider store={createMetaStore()}>
-            <MessageView message={m} cards={[]} inbox={[]} onOpenImage={() => {}} onOpenItem={() => {}} />
+            <Routes>
+              <Route
+                path="/t/general"
+                element={<MessageView message={m} cards={[]} inbox={[]} onOpenImage={() => {}} onOpenItem={() => {}} />}
+              />
+              <Route path="*" element={<Where />} />
+            </Routes>
           </MetaProvider>
         </ClientProvider>
       </StorageProvider>
     </MemoryRouter>,
   )
+}
 
-describe('a message with an Open terminal action, where there is no terminal screen', () => {
-  it('there is no Mac shell here, so canOpenTerminal is false', () => {
+describe('a message with an Open terminal action, on the phone or in a browser', () => {
+  it('with no Mac shell, canOpenTerminal follows what the Mac lists: the remote terminal (term-view/1) or nothing', () => {
     expect(getShell()).toBeNull()
     expect(canOpenTerminal()).toBe(false)
+    expect(canOpenTerminal(['term-type/1'])).toBe(false)
+    expect(canOpenTerminal(['term-view/1'])).toBe(true)
   })
 
-  it('shows the text and no button', () => {
+  it('a Mac that lists the remote terminal: Open terminal is there and goes to the Terminal screen, picking no thread', async () => {
     mount(row())
+    expect(screen.getByText(/has been quiet for 5 minutes/)).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: /open terminal/i }))
+    expect(screen.getByTestId('where').textContent).toBe('/terminal')
+    expect(useTerminalSessions.getState().wanted).toBeNull() // the cards are picked by a tap there, never by the action
+  })
+
+  it('a Mac that does not list it: the text and no button', () => {
+    mount(row(), false)
     expect(screen.getByText(/has been quiet for 5 minutes/)).toBeTruthy()
     expect(screen.queryByTestId('msg-action-open-terminal')).toBeNull()
     expect(screen.queryByRole('button', { name: /open terminal/i })).toBeNull()

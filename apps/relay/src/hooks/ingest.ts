@@ -218,9 +218,18 @@ export async function handleHookRequest(rt: HooksRuntime, req: HookRequest): Pro
     addDelivery(rt, conn.id, 200, learned.refuse, { received: 1, kept: 0 })
     return ack(rt, conn, mod)
   }
-  if (learned) {
+  let hold: string | null = null
+  if (learned && 'hold' in learned) {
+    // Held, not refused: stored unprocessed and replayed once the module stops asking to hold it. Bounded by count.
+    if (heldCount(rt, conn.id) >= HELD_MAX_PER_CONN) {
+      addDelivery(rt, conn.id, 200, `${learned.hold}_full`, { received: 1, kept: 0 })
+      return ack(rt, conn, mod)
+    }
+    hold = learned.hold
+  } else if (learned) {
     updateConn(rt, conn.id, { extra: { ...fresh.extra, ...learned.extra } })
     nconn = { ...nconn, extra: { ...nconn.extra, ...learned.extra } }
+    releaseHeld(rt) // a bot just learned may be the one that was holding the owner's messages
   }
   if (mod.prefilter && !mod.prefilter(raw, nconn)) {
     addDelivery(rt, conn.id, 200, 'prefiltered', { received: 1, kept: 0 })
@@ -239,7 +248,14 @@ export async function handleHookRequest(rt: HooksRuntime, req: HookRequest): Pro
   // replay under a fresh id forever. The hash of the signed body is the key they cannot change without the secret.
   if (BODY_HASH_DEDUP.has(conn.integration))
     keys.push(`b:${conn.id}:${createHash('sha256').update(body).digest('hex')}`)
-  const stored = persistRaw(rt, conn, raw, 'ok', keys.length ? { keys, ttl } : undefined)
+  const stored = persistRaw(
+    rt,
+    conn,
+    raw,
+    hold ?? 'ok',
+    keys.length ? { keys, ttl } : undefined,
+    hold ? 'held' : 'pending',
+  )
   if (stored && rt.opts.autoProcess !== false) void kick(rt)
   return ack(rt, conn, mod)
 }
@@ -313,6 +329,7 @@ export function persistRaw(
   raw: RawDelivery,
   reason: string,
   dedup?: { keys: string[]; ttl: number },
+  state: 'pending' | 'held' = 'pending',
 ): string | null {
   const { db, crypto } = rt.services
   const id = randomId('hi')
@@ -330,8 +347,8 @@ export function persistRaw(
     }
     const deliveryId = addDelivery(rt, conn.id, 200, reason)
     db.prepare(
-      'insert into hooks_inbound (id, conn_id, delivery_id, received_at, headers, raw_enc) values (?, ?, ?, ?, ?, ?)',
-    ).run(id, conn.id, deliveryId, raw.receivedAt, headers, enc)
+      'insert into hooks_inbound (id, conn_id, delivery_id, received_at, headers, raw_enc, state) values (?, ?, ?, ?, ?, ?, ?)',
+    ).run(id, conn.id, deliveryId, raw.receivedAt, headers, enc, state)
     return id
   })()
 }
@@ -374,8 +391,82 @@ type InboundRow = {
   attempts: number
 }
 
+/**
+ * Held deliveries (`learn` said `hold`: Slack bots' messages to the owner while a bot connection has not learned its bot).
+ * At most this many per connection and at most this old; a new one over the count is refused (recorded `<reason>_full`).
+ */
+export const HELD_MAX_PER_CONN = 50
+export const HELD_MAX_AGE_MS = 24 * 3_600_000
+
+function heldCount(rt: HooksRuntime, connId: string): number {
+  return (
+    rt.services.db
+      .prepare("select count(*) as n from hooks_inbound where conn_id = ? and state = 'held'")
+      .get(connId) as {
+      n: number
+    }
+  ).n
+}
+
+/**
+ * Held rows older than `HELD_MAX_AGE_MS` are dropped (wiped, as a refusal would have); the rest of a connection's held rows
+ * are replayed (made pending) once the module no longer asks to hold that connection's deliveries. Runs before every drain
+ * (so on every tick) and when a connection learns something.
+ */
+export function releaseHeld(rt: HooksRuntime): void {
+  const { db } = rt.services
+  const ids = (
+    db.prepare("select distinct conn_id from hooks_inbound where state = 'held'").all() as Array<{ conn_id: string }>
+  ).map((r) => r.conn_id)
+  // A wipe is never silent: one Recent-deliveries row per wipe says how many and why.
+  const wiped = (id: string, n: number, why: string) => {
+    if (n > 0)
+      addDelivery(
+        rt,
+        id,
+        200,
+        `${n} Slack message${n === 1 ? '' : 's'} from a bot ${n === 1 ? 'was' : 'were'} dropped: ${why}`,
+        { received: n, kept: 0 },
+      )
+  }
+  const wipe = db.prepare("update hooks_inbound set raw_enc = x'', state = 'wiped' where id = ? and state = 'held'")
+  for (const id of ids) {
+    const old = db
+      .prepare(
+        "update hooks_inbound set raw_enc = x'', state = 'wiped' where conn_id = ? and state = 'held' and received_at <= ?",
+      )
+      .run(id, rt.now() - HELD_MAX_AGE_MS)
+    wiped(id, old.changes, 'it was held for more than a day')
+    const c = getConn(rt, id)
+    if (!c) continue
+    const extra = connWithSiblings(rt, c, rt.module(c.integration).setup.category === 'work').extra
+    // Each held message is judged by the learning windows of the bots that have not learned their ids (`start-end` ms pairs).
+    // In a window still open: keep holding. In a window that closed unlearned: its echoes can never be told apart, so it is
+    // wiped, never replayed. In none (every bot whose window covered it has learned): replay.
+    const windows = (extra.sibling_bot_windows ?? '')
+      .split(',')
+      .map((w) => w.split('-').map(Number) as [number, number])
+      .filter(([s, e]) => Number.isFinite(s) && Number.isFinite(e))
+    const rows = db
+      .prepare("select id, received_at from hooks_inbound where conn_id = ? and state = 'held'")
+      .all(id) as Array<{
+      id: string
+      received_at: number
+    }>
+    let dropped = 0
+    for (const r of rows) {
+      const covering = windows.filter(([s, e]) => s <= r.received_at && r.received_at < e)
+      if (covering.some(([, e]) => e > rt.now())) continue
+      if (covering.length > 0) dropped += wipe.run(r.id).changes
+      else db.prepare("update hooks_inbound set state = 'pending' where id = ?").run(r.id)
+    }
+    wiped(id, dropped, 'the bot was never connected')
+  }
+}
+
 async function drainPending(rt: HooksRuntime): Promise<void> {
   const { db } = rt.services
+  releaseHeld(rt)
   try {
     await drainLoop(rt, db)
   } finally {

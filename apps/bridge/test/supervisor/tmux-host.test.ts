@@ -3,7 +3,7 @@
 // The tmux PtyHost against a REAL tmux on a private socket (talos-test-<pid>-<n>): the owner's `talos` server and their own
 // tmux are never touched. Skipped where tmux (>= 3.2) is missing.
 import { afterEach, describe, expect, it } from 'bun:test'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { PtyExit, PtyLaunch } from '@talos-app/protocol'
 import { tmuxTestPrefix } from '@talos-app/testkit'
+import { killPid } from '../../../../packages/testkit/src/pid-guard.ts'
 import { groupAlive, type ProcIdentity, runTool, signalOwnGroup, systemIdentity } from '../../src/supervisor/proc.ts'
 import {
   isEmptyPaneRow,
@@ -31,8 +32,11 @@ import {
   parsePaneState,
   parseSignal,
   parseVersion,
+  REMOTE_TYPED_OPTION,
   saysGone,
   TmuxCommands,
+  VIEW_ROW,
+  VIEW_TERM,
   versionIsSupported,
 } from '../../src/supervisor/tmux-commands.ts'
 import { PtyHostError, TmuxPtyHost } from '../../src/supervisor/tmux-host.ts'
@@ -75,9 +79,13 @@ describe('tmux commands', () => {
     expect(parseClientActivity('')).toEqual([])
     expect(parseClientActivity('1700000000\n1700000001\n')).toEqual([1700000000, 1700000001])
     expect(parseClientActivity('17x\n')).toBeNull()
-    // a control-mode client (the terminal view's) prints an empty row: it is not someone at the keyboard, so it is not a client
-    expect(parseClientActivity('\n')).toEqual([])
-    expect(parseClientActivity('\n1700000000\n\n')).toEqual([1700000000])
+    // the view's own client prints the marker row: it is not someone at the keyboard, so it is not a client
+    expect(parseClientActivity(`${VIEW_ROW}\n`)).toEqual([])
+    expect(parseClientActivity(`${VIEW_ROW}\n1700000000\n${VIEW_ROW}\n`)).toEqual([1700000000])
+    // an empty or garbled row is "can't tell", never "a client we may skip"
+    expect(parseClientActivity('\n')).toBeNull()
+    expect(parseClientActivity('\n1700000000\n')).toBeNull()
+    expect(parseClientActivity('1700000000\nviewer\n')).toBeNull()
     expect(saysGone(1, "can't find session: =agent", false)).toBe(true)
     expect(saysGone(1, "can't find session: =agent", true)).toBe(false)
     expect(saysGone(1, 'some other error', false)).toBe(false)
@@ -87,7 +95,9 @@ describe('tmux commands', () => {
     expect(c.capturePane()).toEqual(['tmux', '-L', 'talos', '-f', '/c.conf', 'capture-pane', '-p', '-J', '-t', '%7'])
     expect(c.killSession()).toContain('=t-trip')
     // only a client that can type counts as the owner being there: a control-mode one (the terminal view's) prints nothing
-    expect(c.listClientsActivity().at(-1)).toBe('#{?client_control_mode,,#{client_activity}}')
+    expect(c.listClientsActivity().at(-1)).toBe(
+      `#{?#{==:#{client_termname},${VIEW_TERM}},${VIEW_ROW},#{client_activity}}`,
+    )
     expect(c.withPane('not-a-pane').paneTarget).toBe('=t-trip:')
   })
 })
@@ -178,6 +188,51 @@ describe.skipIf(!haveTmux)('the tmux host (real tmux, private socket)', () => {
     expect(await h.clientActivities()).toEqual([])
     expect(await h.lastOutputAt()).toBeGreaterThan(Date.now() - 60_000)
   })
+  it('typing from the remote terminal counts as the owner at the keyboard for two minutes, and then does not', async () => {
+    const { h, socket } = host()
+    await h.start(launch(['sh', '-c', 'sleep 30']))
+    expect(await h.clientActivities()).toEqual([])
+    const mark = (at: number) =>
+      spawnSync(
+        TMUX,
+        ['-L', socket, '-f', CONF, 'set-option', '-t', '=agent:', `@${REMOTE_TYPED_OPTION}`, String(at)],
+        {
+          env: { PATH: process.env.PATH ?? '' },
+        },
+      )
+    const now = Math.floor(Date.now() / 1000)
+    // the agent can set a session option itself (it runs tmux in its own pane): with no remote view attached, a mark is nobody
+    mark(now - 5)
+    expect(await h.clientActivities()).toEqual([])
+    // a view's control client is attached: now the mark counts
+    const viewer = spawn(TMUX, ['-L', socket, '-f', CONF, '-C', 'attach', '-t', '=agent'], {
+      env: { PATH: process.env.PATH ?? '', TERM: VIEW_TERM },
+      stdio: ['pipe', 'ignore', 'ignore'],
+    })
+    try {
+      await until(async () =>
+        spawnSync(TMUX, ['-L', socket, 'list-clients', '-F', '#{client_control_mode}']).stdout.toString().includes('1'),
+      )
+      expect(await h.clientActivities()).toEqual([(now - 5) * 1000])
+      // the bridge clears it when the last type view closes (term/wiring.ts): nothing counts then, viewer or not
+      spawnSync(TMUX, ['-L', socket, '-f', CONF, 'set-option', '-u', '-t', '=agent:', `@${REMOTE_TYPED_OPTION}`], {
+        env: { PATH: process.env.PATH ?? '' },
+      })
+      expect(await h.clientActivities()).toEqual([])
+      mark(now - 5)
+      // an old mark (typed long ago) is not "at the keyboard"; and a mark that is not a number is no one either
+      mark(now - 3600)
+      expect(await h.clientActivities()).toEqual([])
+      mark(now + 3600) // a clock that ran ahead is not "just now" either
+      expect(await h.clientActivities()).toEqual([])
+      spawnSync(TMUX, ['-L', socket, '-f', CONF, 'set-option', '-t', '=agent:', `@${REMOTE_TYPED_OPTION}`, 'soon'], {
+        env: { PATH: process.env.PATH ?? '' },
+      })
+      expect(await h.clientActivities()).toEqual([])
+    } finally {
+      viewer.kill('SIGTERM')
+    }
+  })
   it('passes the environment it is given and nothing else, and refuses a second start', async () => {
     const { h } = host()
     const l = launch(['sh', '-c', 'echo "v=$TALOS_X t=$TMUX c=$CLAUDECODE"; sleep 30'], {
@@ -262,7 +317,7 @@ describe.skipIf(!haveTmux)('the tmux host (real tmux, private socket)', () => {
     const again = exited(h)
     const pid2 = await h.restart(launch(['sh', '-c', 'sleep 30']))
     expect(pid2).not.toBe(pid)
-    process.kill(pid2, 'SIGTERM')
+    killPid(pid2, 'SIGTERM')
     expect(await again).toMatchObject({ pid: pid2, code: null, signal: 15, hostLost: false })
   })
   it('a restart clears the old screen and history: nothing from the last run is read as this run', async () => {
@@ -490,7 +545,7 @@ describe.skipIf(!haveTmux)('the tmux host (real tmux, private socket)', () => {
     const polling = h.poll()
     await until(() => gate !== undefined)
     h.detach()
-    process.kill(pid, 'SIGKILL')
+    killPid(pid, 'SIGKILL')
     await until(() => spawnSync('kill', ['-0', String(pid)]).status !== 0)
     gate?.()
     await polling
@@ -674,7 +729,7 @@ describe.skipIf(!haveTmux)('the tmux host (real tmux, private socket)', () => {
     slow = true
     expect(await blind.probe()).toEqual({ kind: 'unknown' })
     const ex = exited(h)
-    process.kill(pid, 'SIGKILL')
+    killPid(pid, 'SIGKILL')
     await ex
     expect(await host('t-trip', 100, { socket }).h.probe()).toEqual({ kind: 'dead' })
   })

@@ -11,12 +11,10 @@ import {
   AUTO_CONTINUE_AT_LIMIT_DEFAULT,
   jcs,
   MCP_ALWAYS_DENIED,
-  MCP_CONNECTOR_DENY,
   MCP_NEVER_OPEN,
   ThreadId,
   usageRecorderCommand,
   WORKER_FORBIDDEN_ARGS,
-  workerMcpConfigPath,
   workerUsagePath,
 } from '@talos-app/protocol'
 import {
@@ -42,6 +40,7 @@ import {
 import { preToolInto } from './pretool-hook.ts'
 import { STATE_HOOK, workerHookDir } from './worker-hook.ts'
 import type { WorkerMcpPlan } from './worker-mcp.ts'
+import { checkMcpArgs, checkMcpSettings, connectorsOff, mcpArgs } from './worker-mcp-spec.ts'
 
 /**
  * A best-effort layer: a thread session's shell is not to run `talos-app post`, since a post from there speaks in any thread
@@ -665,7 +664,7 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
   env.IMESSAGE_STATE_DIR = noChannel
   Object.assign(env, compactWindowEnv(i.compactWindow))
   // with a list, claude.ai connectors are not fetched (the setting below says the same; some versions read only one of them)
-  if (mcp) env[CONNECTORS_ENV] = 'false'
+  if (connectorsOff(mcp)) env[CONNECTORS_ENV] = 'false'
 
   const args: string[] = []
   if (i.permissionFlag) args.push(i.permissionFlag)
@@ -684,7 +683,7 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
   if (i.systemPromptFile) args.push(`--append-system-prompt-file=${workerSystemPromptPath(i.talosHome, i.threadId)}`)
   else if (i.preamble) args.push(`--append-system-prompt=${i.preamble}`)
   // with a list: only the servers in the generated file, Chrome off
-  if (mcp) args.push('--strict-mcp-config', `--mcp-config=${mcp.configPath}`, '--no-chrome')
+  if (mcp) args.push(...mcpArgs(mcp))
   else if (i.mcpConfigPath) args.push(`--mcp-config=${i.mcpConfigPath}`)
   const sid = i.sessionId.toLowerCase()
   args.push(...(i.resume ? ['--resume', sid] : ['--session-id', sid]))
@@ -703,8 +702,10 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
   // goes on with the task. Always written, true or false: a missing key is read as on.
   settings.autoContinueAtUsageLimit = i.autoContinueAtLimit ?? AUTO_CONTINUE_AT_LIMIT_DEFAULT
   // Claude Code's own computer use is off for every session; a list also turns off the browser server
-  settings.deniedMcpServers = (mcp ? MCP_NEVER_OPEN : MCP_ALWAYS_DENIED).map((serverName) => ({ serverName }))
-  if (mcp) settings.disableClaudeAiConnectors = true
+  settings.deniedMcpServers = (connectorsOff(mcp) ? MCP_NEVER_OPEN : MCP_ALWAYS_DENIED).map((serverName) => ({
+    serverName,
+  }))
+  if (connectorsOff(mcp)) settings.disableClaudeAiConnectors = true
   // on a Talos distro the guards' file is the talos user's, whatever it holds: a hook (its PreToolUse one can answer "allow"), an
   // allow rule, or a defaultMode, which also sets Main's ceiling (so "held by the ceiling" would be circular). Present at all:
   // refused, naming the file, never dropped unseen and never read (Fable R3-1, R4-1).
@@ -857,14 +858,7 @@ export function validateSpec(spec: WorkerSpec, trusted: Trusted): void {
       k++
     }
   }
-  if (mcp) {
-    // the path is the worker's own, from the home and thread the supervisor knows, never the plan's word alone
-    const own = workerMcpConfigPath(home, spec.threadId)
-    if (mcp.configPath !== own) no('forbidden_arg', '--mcp-config must be the worker’s own MCP file')
-    if (at() !== '--strict-mcp-config' || args[k + 1] !== `--mcp-config=${own}` || args[k + 2] !== '--no-chrome')
-      no('forbidden_arg', 'the MCP list: --strict-mcp-config --mcp-config=<its file> --no-chrome, once, in its place')
-    k += 3
-  }
+  if (mcp) k = checkMcpArgs(mcp, args, k, { home, threadId: spec.threadId, locked: !!trusted.osSandbox }, no)
   if ((at() !== '--resume' && at() !== '--session-id') || !isUUID(args[k + 1] ?? ''))
     no('forbidden_arg', 'the session flag')
   k += 2
@@ -890,7 +884,7 @@ export function validateSpec(spec: WorkerSpec, trusted: Trusted): void {
     if (!args.includes('--resume')) no('forbidden_env', 'the resume-turn variables on a start that is not a resume')
   }
   if (spec.env.TALOS_APP_HOME !== home) no('forbidden_env', 'TALOS_APP_HOME')
-  if (mcp && spec.env[CONNECTORS_ENV] !== 'false') no('forbidden_env', CONNECTORS_ENV)
+  if (connectorsOff(mcp) && spec.env[CONNECTORS_ENV] !== 'false') no('forbidden_env', CONNECTORS_ENV)
   // the state dirs may only ever be the empty folder: the plugins read a token from there
   const empty = noChannelDir(home)
   for (const k of ['TELEGRAM_STATE_DIR', 'IMESSAGE_STATE_DIR']) if (spec.env[k] !== empty) no('forbidden_env', k)
@@ -940,17 +934,7 @@ export function validateSpec(spec: WorkerSpec, trusted: Trusted): void {
   const deniedServers = Array.isArray(settings.deniedMcpServers) ? (settings.deniedMcpServers as unknown[]) : []
   for (const n of MCP_ALWAYS_DENIED)
     if (!deniedServers.some((d) => (d as Json | null)?.serverName === n)) no('forbidden_env', 'deniedMcpServers')
-  if (mcp) {
-    for (const key of mcp.disabledPlugins)
-      if (!isInstructionPlugin(key) && plugins[key] !== false) no('forbidden_env', 'enabledPlugins')
-    if (settings.disableClaudeAiConnectors !== true) no('forbidden_env', 'disableClaudeAiConnectors')
-    const denied = Array.isArray(settings.deniedMcpServers) ? (settings.deniedMcpServers as unknown[]) : []
-    for (const n of MCP_NEVER_OPEN)
-      if (!denied.some((d) => (d as Json | null)?.serverName === n)) no('forbidden_env', 'deniedMcpServers')
-    const deny = (settings.permissions as Json | undefined)?.deny
-    for (const r of [...mcp.denyRules, MCP_CONNECTOR_DENY])
-      if (!Array.isArray(deny) || !deny.includes(r)) no('forbidden_env', 'the MCP deny rules')
-  }
+  if (mcp) checkMcpSettings(mcp, settings, plugins, isInstructionPlugin, no)
   const senv = (settings.env ?? {}) as Json
   if (typeof senv !== 'object' || senv === null || Array.isArray(senv)) no('forbidden_env', 'settings.env')
   for (const k of Object.keys(senv)) {

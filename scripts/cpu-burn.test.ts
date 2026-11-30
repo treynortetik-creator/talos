@@ -156,6 +156,22 @@ describe('cpu-burn.sh: burners never outlive it', () => {
     expect(await until(() => inGroup(g) === 0)).toBe(true)
   })
 
+  it('a KILL to the run itself, which can stop nothing, still ends every burner at --seconds', async () => {
+    const m = machine({ FAKE_HELD: '1' })
+    const p = m.start(['--cores', '2', '--seconds', '2', '--', 'sleep', '5'])
+    expect(await until(() => !!group(p.err()))).toBe(true)
+    const g = group(p.err()) as string
+    try {
+      expect(inGroup(g)).toBeGreaterThan(0)
+      p.k.kill('SIGKILL') // ci_reap_run, the lock's last KILL, kill -9: no trap runs
+      await p.done
+      // each burner stops itself a moment after its own limit
+      expect(await until(() => inGroup(g) === 0, scaled(12_000))).toBe(true)
+    } finally {
+      spawnSync('kill', ['-KILL', `-${g}`]) // our own group, only if the test failed
+    }
+  })
+
   it('--seconds is capped at 600, and the limit stops the command and burners (exit 142)', () => {
     const m = machine({ FAKE_HELD: '1' })
     const capped = m.run(['--cores', '1', '--seconds', '9999', '--', 'true'])

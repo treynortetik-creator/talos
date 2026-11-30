@@ -82,7 +82,14 @@ export async function jobFailed(this: ScheduleService, a: JobFailure): Promise<'
   const key = `repair|${a.id}|${day}`
   const used = this.sidecar.repairOf(key)
   // a repair still waiting counts as used whatever day it began on: a failed rerun after midnight is not a new failure
-  const open = this.sidecar.waitingRepairOf(a.id)
+  let open = this.sidecar.waitingRepairOf(a.id)
+  // ...but one that already had its good run is done, whatever its deadline says (the two hours are Main's time to fix the job, not a
+  // quiet period after the fix): this failure is a new one. The same day the day's repair is spent anyway (the owner's alert); the
+  // next day it is a new repair.
+  if (open && this.repairedSince(open[1])) {
+    this.sidecar.setRepair(open[0], { ...open[1], state: 'repaired' })
+    open = undefined
+  }
   if (!eligible || used || open) {
     // the repair is spent: a failure that follows it is the owner's now (one alert), and the deadline has nothing left to say
     if (open) this.sidecar.setRepair(open[0], { ...open[1], state: 'alerted' })
@@ -145,11 +152,12 @@ export async function checkRepairs(this: ScheduleService): Promise<number> {
       this.sidecar.setRepair(key, { ...r, state: 'repaired' })
       continue
     }
-    if (now < r.deadline_at) continue
+    // a good run ends the repair as soon as it is seen, not only at the deadline: a failure after it is a new one
     if (this.repairedSince(r)) {
       this.sidecar.setRepair(key, { ...r, state: 'repaired' })
       continue
     }
+    if (now < r.deadline_at) continue
     // marked first: a write that is refused is tried again on the next tick, and the owner is never told twice
     if (!this.sidecar.setRepair(key, { ...r, state: 'alerted' })) continue
     try {
@@ -177,34 +185,76 @@ export function repairedSince(this: ScheduleService, r: Repair): boolean {
   return last?.status === 'ok' && Date.parse(last.ended_at ?? last.started_at ?? '') >= r.woke_at
 }
 
-/** Main's tool: run the job again, after it has fixed the cause. Same rules as the owner's Run now. */
-export async function toolRerun(this: ScheduleService, jobId: string): Promise<ToolOut> {
-  const d = await this.ensure()
-  const snap = await this.safeSnapshot()
-  const ro = this.readOnly(d, snap)
-  if (ro) return fail(ro)
-  const job = snap.schedules.find((s) => s.id === jobId)
-  if (!job) return fail(`No scheduled job "${jobId}". Use schedules_list to see the ids.`)
-  // Only a repair that is waiting can be rerun, and only once: `again: true` would otherwise let Main rerun any job every two minutes.
-  const open = this.sidecar.waitingRepairOf(jobId)
-  if (!open)
-    return fail(
-      `${job.name} is not waiting for a repair, so it can't be rerun. A rerun is only for a job you were woken about (kind=job_failed) and have fixed, once per repair.`,
+/**
+ * Main's tool: run the job again, after it has fixed the cause. Same rules as the owner's Run now.
+ * One step on the schedule queue, like every other schedule tool: the claim (rerun_at) and the start happen together, so no runner
+ * tick or failure lands between them, and a start that throws gives the rerun back instead of spending it unrun.
+ */
+export function toolRerun(this: ScheduleService, jobId: string): Promise<ToolOut> {
+  return this.enqueue(async () => {
+    const d = await this.ensure()
+    const snap = await this.safeSnapshot()
+    const ro = this.readOnly(d, snap)
+    if (ro) return fail(ro)
+    const job = snap.schedules.find((s) => s.id === jobId)
+    if (!job) return fail(`No scheduled job "${jobId}". Use schedules_list to see the ids.`)
+    // Only a repair that is waiting can be rerun, and only once: `again: true` would otherwise let Main rerun any job every two minutes.
+    const open = this.sidecar.waitingRepairOf(jobId)
+    if (!open)
+      return fail(
+        `${job.name} is not waiting for a repair, so it can't be rerun. A rerun is only for a job you were woken about (kind=job_failed) and have fixed, once per repair.`,
+      )
+    if (open[1].rerun_at !== undefined)
+      return fail(
+        open[1].rerun_error
+          ? `${job.name} was already rerun for this repair: it was tried, error: ${open[1].rerun_error}. It may still have started, so it counts as used. If it fails, or no good run follows within two hours, the owner is told.`
+          : `${job.name} was already rerun for this repair. If it failed again the owner has been told; if it is still running, wait for it.`,
+      )
+    // written before it starts: a crash between the two must not give Main a second rerun
+    if (!this.sidecar.setRepair(open[0], { ...open[1], rerun_at: this.now() }))
+      return fail('The rerun could not be recorded, so it was not started. Try again in a moment.')
+    // give the rerun back: only `rerun_at`, and only while the repair is still waiting (a failure or the deadline may have spent it)
+    const giveBack = () => {
+      const cur = this.sidecar.repairOf(open[0])
+      if (cur?.state !== 'waiting') return
+      const { rerun_at: _, ...rest } = cur
+      this.sidecar.setRepair(open[0], rest)
+    }
+    const progress = { started: false }
+    let r: Awaited<ReturnType<ScheduleService['startRunNow']>>
+    try {
+      r = await this.startRunNow(job, d, { where: 'default', again: true, progress })
+    } catch (e) {
+      const msg = (e as Error).message
+      this.log('repair rerun start broke', { job: jobId, started: progress.started, error: msg })
+      if (!progress.started) {
+        // it threw before anything that could start the job: the repair's one rerun is still unused
+        giveBack()
+        return fail(
+          `${job.name} could not be started. Your one rerun for this repair is still unused: try again in a moment.`,
+        )
+      }
+      // it broke after the offer was recorded or the scheduler was asked to start it: the job may be running, so the rerun stays used
+      // (a second one could run it twice), and the error is kept for Main to see
+      const why = redact(safeLine(msg), { userHome: homedir(), appHome: this.ctx.paths.home }).slice(0, 200)
+      const cur = this.sidecar.repairOf(open[0])
+      if (cur) this.sidecar.setRepair(open[0], { ...cur, rerun_error: why })
+      return fail(
+        `${job.name} was tried, error: ${why}. It may still have started, so this repair's rerun counts as used. Watch for its kind=schedule_run notification; if it fails, or no good run follows within two hours, the owner is told.`,
+      )
+    }
+    if (!r.ok) {
+      giveBack() // refused: the repair's one rerun is still unused
+      return fail(r.message)
+    }
+    try {
+      await this.refresh()
+    } catch (e) {
+      // the job was offered; a refresh that fails only delays the app's view of it
+      this.log('refresh after repair rerun failed', { job: jobId, error: (e as Error).message })
+    }
+    return yes(
+      `${job.name} was offered to run again. Watch for its kind=schedule_run notification, then run it as usual. If it fails again, or no good run follows within two hours, the owner is told.`,
     )
-  if (open[1].rerun_at !== undefined)
-    return fail(
-      `${job.name} was already rerun for this repair. If it failed again the owner has been told; if it is still running, wait for it.`,
-    )
-  // written before it starts: a crash between the two must not give Main a second rerun
-  if (!this.sidecar.setRepair(open[0], { ...open[1], rerun_at: this.now() }))
-    return fail('The rerun could not be recorded, so it was not started. Try again in a moment.')
-  const r = await this.startRunNow(job, d, { where: 'default', again: true })
-  if (!r.ok) {
-    this.sidecar.setRepair(open[0], open[1]) // refused: the repair's one rerun is still unused
-    return fail(r.message)
-  }
-  await this.refresh()
-  return yes(
-    `${job.name} was offered to run again. Watch for its kind=schedule_run notification, then run it as usual. If it fails again, or no good run follows within two hours, the owner is told.`,
-  )
+  })
 }

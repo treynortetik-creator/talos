@@ -74,15 +74,33 @@ const TimesDaysRead = z.union([
     .max(31),
 ])
 const TimesDaysEditable = z.union([z.literal('daily'), z.literal('weekdays'), z.array(Weekday).min(1).max(7)])
-/** Chronos's own floor is 15 minutes (tick safety). Heartbeat's is 60 (docs/HEARTBEAT.md), enforced for what the owner writes. */
-export const TIMES_MIN_GAP_MIN = 60
-export const TIMES_MAX_EDITABLE = 12
+/**
+ * The limits on a job's fire times are Chronos's own, no stricter and no looser (chronoslib.py `TIMES_MIN_GAP_MIN` and
+ * `TIMES_MAX`; packages/protocol/test/chronos-times.test.ts reads that file and fails if either number moves).
+ */
+export const TIMES_MIN_GAP_MIN = 15
+export const TIMES_MAX_EDITABLE = 24
 const minutesOf = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5))
+/** At most TIMES_MAX_EDITABLE, earliest first (the gaps are checked with the days, on the whole `when`). */
+const TimesEditable = z.array(HHMM).min(1).max(TIMES_MAX_EDITABLE)
+const WEEKDAY_INDEX: Record<string, number> = { mon: 0, tue: 1, wed: 2, thu: 3, fri: 4, sat: 5, sun: 6 }
+/**
+ * Whether a job on these days can run on two days in a row, so that the last time of one day and the first of the next
+ * must also be TIMES_MIN_GAP_MIN apart (Chronos `check_times_wrap`): daily and weekdays can; named days only when two
+ * of them are neighbours (Sunday and Monday are).
+ */
+function runsOnConsecutiveDays(days: unknown): boolean {
+  if (!Array.isArray(days)) return true
+  const index = (d: unknown) => (typeof d === 'number' ? d : WEEKDAY_INDEX[String(d)]) // Chronos may print 0 = Monday
+  const set = new Set(days.map(index).filter((n): n is number => n !== undefined))
+  return [...set].some((d) => set.has((d + 1) % 7))
+}
 /**
  * The one rule for a list of fire times the owner or the agent writes: earliest first, no two closer than
- * TIMES_MIN_GAP_MIN, the wrap past midnight included (23:30 and 00:15 are 45 apart). Null when fine, else words.
+ * TIMES_MIN_GAP_MIN, and the wrap past midnight included when `days` can run two days in a row (the default, as
+ * `daily`: 23:55 and 00:05 are 10 apart). Null when fine, else words.
  */
-export function timesGapProblem(times: readonly string[]): string | null {
+export function timesGapProblem(times: readonly string[], days: unknown = 'daily'): string | null {
   for (let i = 1; i < times.length; i++) {
     const a = times[i - 1] as string
     const b = times[i] as string
@@ -95,7 +113,7 @@ export function timesGapProblem(times: readonly string[]): string | null {
       times[i] as string,
       minutesOf(times[i] as string) - minutesOf(times[i - 1] as string),
     ])
-  if (times.length > 1) {
+  if (times.length > 1 && runsOnConsecutiveDays(days)) {
     const first = times[0] as string
     const last = times[times.length - 1] as string
     gaps.push([last, first, minutesOf(first) + 1440 - minutesOf(last)])
@@ -105,14 +123,6 @@ export function timesGapProblem(times: readonly string[]): string | null {
     return `${worst[0]} and ${worst[1]} are ${worst[2]} minutes apart; keep fire times at least ${TIMES_MIN_GAP_MIN} minutes apart`
   return null
 }
-const TimesEditable = z
-  .array(HHMM)
-  .min(1)
-  .max(TIMES_MAX_EDITABLE)
-  .superRefine((t, ctx) => {
-    const why = timesGapProblem(t)
-    if (why) ctx.addIssue({ code: 'custom', message: why })
-  })
 
 const When = {
   daily: z.strictObject({ type: z.literal('daily'), time: HHMM }),
@@ -126,9 +136,14 @@ const When = {
   once: z.strictObject({ type: z.literal('once'), at: LocalDateTime }),
   events: z.strictObject({ type: z.literal('events') }),
 }
-/** What a job on the Mac may hold. Only `ScheduleWhenEditable` carries the 60-minute floor: a job already there is shown as it is. */
+/** What a job on the Mac may hold. Only `ScheduleWhenEditable` carries the fire-time limits: a job already there is shown as it is. */
 const TimesRead = z.strictObject({ type: z.literal('times'), days: TimesDaysRead, times: z.array(HHMM).min(1).max(24) })
-const TimesWrite = z.strictObject({ type: z.literal('times'), days: TimesDaysEditable, times: TimesEditable })
+const TimesWrite = z
+  .strictObject({ type: z.literal('times'), days: TimesDaysEditable, times: TimesEditable })
+  .superRefine((w, ctx) => {
+    const why = timesGapProblem(w.times, w.days)
+    if (why) ctx.addIssue({ code: 'custom', path: ['times'], message: why })
+  })
 export const ScheduleWhen = z.discriminatedUnion('type', [
   When.daily,
   When.weekdays,
@@ -538,7 +553,7 @@ export function changeTimesProblem(c: unknown): string | null {
   const t = when.times
   if (!Array.isArray(t) || !t.every((e) => typeof e === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(e)))
     return 'times must be a list of HH:MM'
-  return timesGapProblem(t as string[])
+  return timesGapProblem(t as string[], (when as { days?: unknown }).days)
 }
 
 /** Whether a job (as the app would receive it) or a change needs `schedules/2` to travel: times, meta, or job memory. */

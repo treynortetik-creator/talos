@@ -5,8 +5,10 @@ import { join } from 'node:path'
 import type { JwkP256T, MainLaunchConfig, PtyHost } from '@talos-app/protocol'
 import { postSystemRow } from '../system-post.ts'
 import { launchIsApproved } from './launch-approval.ts'
+import { buildLaunchEnv, processEnv } from './launch-env.ts'
+import type { LoginEnvCache } from './login-env.ts'
 import type { MainSupervisor } from './main.ts'
-import { RestartActor } from './main-request.ts'
+import { RestartActor, type RestartActorDeps } from './main-request.ts'
 import type { MainStateExtras } from './main-state.ts'
 import { phoneThread, readAppConfig } from './notices.ts'
 
@@ -39,6 +41,49 @@ export function knownThreadIds(home: string): Set<string> {
   return ids
 }
 
+type RestartInputsDeps = {
+  readCfg: () => MainLaunchConfig | { error: string }
+  main: Pick<MainSupervisor, 'status' | 'launchEnv'>
+  host: Pick<PtyHost, 'clientActivities'>
+  configPath: string
+  resolveClaude: (claudePath: string, env: Record<string, string>) => string | null
+  env: () => Record<string, string>
+  /** The environment Main's own start looks for claude in (the login shell's PATH), or null while none is known. */
+  claudeEnv?: (c: MainLaunchConfig) => Record<string, string> | null
+}
+
+/** The reasons' inputs this supervisor reads itself (config, approval, claude, the pane's clients). */
+export async function restartInputs(o: RestartInputsDeps): ReturnType<RestartActorDeps['inputs']> {
+  const c = o.readCfg()
+  const clients = await o.host.clientActivities()
+  const attached = clients === null ? null : clients.length > 0
+  const sessionId = o.main.status().sessionId
+  if ('error' in c)
+    return {
+      configOk: false,
+      agentDirExists: false,
+      devChannels: false,
+      approved: false,
+      launchChannels: [],
+      claudeFound: false,
+      autoConfirmRestart: false,
+      attached,
+      sessionId,
+    }
+  return {
+    configOk: true,
+    agentDirExists: existsSync(c.agentDir),
+    devChannels: c.args.includes(DEV_FLAG),
+    approved: launchIsApproved(o.configPath, o.readCfg, c).ok,
+    launchChannels: launchChannels(c.args),
+    // the PATH Main starts with, not the service's own (systemd's is bare: a claude under ~/.local/bin reads as gone)
+    claudeFound: o.resolveClaude(c.claudePath, o.claudeEnv?.(c) ?? o.env()) !== null,
+    autoConfirmRestart: c.autoConfirmRestart,
+    attached,
+    sessionId,
+  }
+}
+
 export function restartActorWiring(o: {
   home: string
   userHome: string
@@ -49,7 +94,7 @@ export function restartActorWiring(o: {
   configPath: string
   readConfig: (home: string, userHome: string) => MainLaunchConfig | { error: string }
   resolveClaude: (claudePath: string, env: Record<string, string>) => string | null
-  env: () => Record<string, string>
+  loginEnv: Pick<LoginEnvCache, 'current'> // the login shell's environment, as Main's start reads it (null until read)
   extras: () => MainStateExtras | undefined
   pinnedKey: (deviceId: string) => JwkP256T | undefined
 }): RestartActor {
@@ -62,35 +107,23 @@ export function restartActorWiring(o: {
     launchedAtMs: Math.trunc(Date.now()),
     status: () => o.main.status(),
     extras: o.extras,
-    inputs: async () => {
-      const c = readCfg()
-      const clients = await o.host.clientActivities()
-      const attached = clients === null ? null : clients.length > 0
-      const sessionId = o.main.status().sessionId
-      if ('error' in c)
-        return {
-          configOk: false,
-          agentDirExists: false,
-          devChannels: false,
-          approved: false,
-          launchChannels: [],
-          claudeFound: false,
-          autoConfirmRestart: false,
-          attached,
-          sessionId,
-        }
-      return {
-        configOk: true,
-        agentDirExists: existsSync(c.agentDir),
-        devChannels: c.args.includes(DEV_FLAG),
-        approved: launchIsApproved(o.configPath, readCfg, c).ok,
-        launchChannels: launchChannels(c.args),
-        claudeFound: o.resolveClaude(c.claudePath, o.env()) !== null,
-        autoConfirmRestart: c.autoConfirmRestart,
-        attached,
-        sessionId,
-      }
-    },
+    inputs: () =>
+      restartInputs({
+        readCfg,
+        main: o.main,
+        host: o.host,
+        configPath: o.configPath,
+        resolveClaude: o.resolveClaude,
+        env: processEnv,
+        // claude is looked for on the PATH Main starts with (the login shell's), not this service's bare one
+        claudeEnv: (c) => {
+          // Main's own start first, then the login cache; null leaves the service's own PATH
+          const started = o.main.launchEnv()
+          if (started?.known) return started.env
+          const e = o.loginEnv.current()
+          return e ? buildLaunchEnv(e, c.env) : null
+        },
+      }),
     ownerStopped: () => existsSync(o.stoppedFlag),
     stop: () => o.main.stop({ quiet: true }),
     start: () => o.main.start(),
@@ -104,7 +137,7 @@ export function restartActorWiring(o: {
         // no config.json yet: the defaults
       }
       // a system row, signed with the bridge key in this process: never through a command an agent could run too
-      await postSystemRow({ ...o.env(), TALOS_APP_HOME: o.home }, phoneThread(app), text)
+      await postSystemRow({ ...processEnv(), TALOS_APP_HOME: o.home }, phoneThread(app), text)
     },
   })
 }

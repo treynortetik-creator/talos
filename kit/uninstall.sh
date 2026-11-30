@@ -12,8 +12,9 @@
 #   --remove-chronos   also run Chronos's own uninstaller (unloads and removes its two launchd agents; keeps data)
 #   --purge-chronos    same, plus delete ~/.chronos and ~/.config/chronos. Takes ANY jobs you added yourself with it.
 #   --keep-clone       leave the pinned Chronos clone in ~/.local/share/talos
-#   --remove-memory-search  also delete the shared semantic-search venv and model cache
-#                      (~/.local/share/talos/venv and /models). A per-agent .index/ lives in the agent folder.
+#   --remove-memory-search  also delete what semantic search put in ~/.local/share/talos: its search model, its reranker, and
+#                      the shared venv unless the voice or yt-fetch uses it too (then the venv stays). Voice models are kept.
+#                      A per-agent .index/ lives in the agent folder.
 #   --purge-app        also delete the Talos app's data (app/, action-rules.yaml, brand.json). Asked first, before
 #                      anything changes: type 'purge-app' on a real terminal; refused when stdin is not one, even with
 #                      --yes. Unknown entries in ~/.config/talos are still kept and listed for you to delete by hand.
@@ -156,10 +157,20 @@ fi
 if [ "$RM_MEM" = 1 ]; then
   echo "== Semantic memory search"
   _data="${XDG_DATA_HOME:-$HOME/.local/share}/talos"
-  for d in venv models; do
+  # what memory search added: its search model and its reranker. models/ also holds the voice models (Kokoro, whisper,
+  # diarization), which stay.
+  for d in models/fastembed models/bge-reranker-v2-m3-int8; do
     if [ ! -d "$_data/$d" ]; then echo "  no $_data/$d"
     elif rm -rf "$_data/$d"; then echo "  removed $_data/$d"; else failed "deleting $_data/$d"; fi
   done
+  rmdir "$_data/models" 2>/dev/null || true
+  # the venv is shared: the Kokoro voice and yt-fetch (youtube-transcript-api) run in it too
+  _shared_pkg() { local p; for p in "$1"/lib/python*/site-packages/kokoro_onnx* "$1"/lib/python*/site-packages/youtube_transcript_api*; do [ -e "$p" ] && return 0; done; return 1; }
+  if [ ! -d "$_data/venv" ]; then echo "  no $_data/venv"
+  elif [ -d "$_data/models/kokoro" ] || _shared_pkg "$_data/venv"; then
+    rm -f "$_data/venv/.talos-memory-ok"
+    echo "  kept $_data/venv: the voice or yt-fetch uses it too (search is switched off in it; delete the venv by hand if you drop the voice as well)"
+  elif rm -rf "$_data/venv"; then echo "  removed $_data/venv"; else failed "deleting $_data/venv"; fi
   echo "  (the per-agent index, <agent folder>/.index/, stays with the agent folder and can be deleted by hand)"
 fi
 

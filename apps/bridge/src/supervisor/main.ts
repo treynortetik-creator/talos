@@ -300,8 +300,7 @@ export class MainSupervisor {
     try {
       await this.launchMainOnce(kind, afterCrash, skipTakeover)
     } catch (e) {
-      // a throw on the way (the settings could not be written, the login shell could not run) is a launch that did not
-      // happen: said and backed off, never a supervisor that dies with Main half started
+      // a throw on the way (settings not written, login shell not run) is a launch that did not happen: said and backed off
       this.cannotLaunch(afterCrash, String((e as Error)?.message ?? e))
     }
   }
@@ -320,8 +319,7 @@ export class MainSupervisor {
     if (!claude) return this.cannotLaunch(afterCrash, `claude was not found (claude_path ${cfg.claudePath})`)
     if (!this.d.isDir(cfg.agentDir))
       return this.cannotLaunch(afterCrash, `the agent folder ${cfg.agentDir} does not exist`)
-    // another session holding Telegram, the bridge or the channel would be silently deafened by this start: refuse it
-    // (before a session id is chosen or saved)
+    // another session holding Telegram, the bridge or the channel would be silently deafened by this start: refuse it first
     if (this.d.takeover && !skipTakeover) {
       const blockers = await this.d.takeover(this.ourPgids(), env)
       if (blockers.length > 0) {
@@ -334,13 +332,11 @@ export class MainSupervisor {
     this.blockers = []
     let mode: SessionMode
     let sessionId: string
-    // a session Claude Code refused as "already in use" is resumed, whatever the transcript check said
     const forceResume = this.forceResume !== null && this.forceResume === cfg.session.id
     this.forceResume = null
     const saved = cfg.session.id !== null && this.d.sessionSaved(cfg.agentDir, cfg.session.id, env)
     if (saved && cfg.session.id && !cfg.session.conversationSeen) this.d.markConversationSeen?.(cfg.session.id)
-    // a session that had a turn is resumed even when its transcript is gone (a changed config folder, a retention delete):
-    // the resume error then tells the owner, who decides; starting it anew would be an empty conversation, said nowhere
+    // a session that had a turn is resumed even when its transcript is gone: the resume error tells the owner, who decides
     if (cfg.session.id && (forceResume || saved || cfg.session.conversationSeen)) {
       sessionId = cfg.session.id
       mode = { resume: sessionId }
@@ -355,9 +351,15 @@ export class MainSupervisor {
       mode = { newSession: sessionId }
     }
     this.lastSessionId = sessionId
-    // the optional guards (talos-app install-guards) ride as Main's --settings, unless the owner's args carry their own
+    // the optional guards ride as Main's --settings, unless the owner's args carry their own
     const guarded = env.TALOS_APP_HOME
-      ? mainArgsWithGuards(withSession(cfg.args, mode), resolve(cfg.agentDir, env.TALOS_APP_HOME), cfg.agentDir, this.d)
+      ? mainArgsWithGuards(
+          withSession(cfg.args, mode),
+          resolve(cfg.agentDir, env.TALOS_APP_HOME),
+          cfg.agentDir,
+          this.d,
+          env,
+        )
       : { args: withSession(cfg.args, mode), warning: null, start: {} }
     const args = guarded.args
     const ptyLaunch = { session: this.d.session, argv: [claude, ...args], cwd: cfg.agentDir, env, ...guarded.start }
@@ -765,8 +767,7 @@ export class MainSupervisor {
     const since = st?.unseen_oldest_at ? Date.parse(st.unseen_oldest_at) : Number.NaN
     const wall = this.d.wallMs()
     const quiet = lastOutMs === null || wall - lastOutMs >= MAIN_RESTART.unseen_quiet_s * 1000
-    // and nothing printed since the message came: a healthy Main shows it and its turn, even one that calls no bridge tool
-    // (tmux keeps whole seconds, so output in the message's own second counts as after it)
+    // and nothing printed since the message came: a healthy Main shows it and its turn (tmux keeps whole seconds: the same second counts as after)
     const silentSince = lastOutMs === null || lastOutMs < Math.floor(since / 1000) * 1000
     const hung = Number.isFinite(since) && wall - since >= MAIN_RESTART.unseen_s * 1000 && quiet && silentSince
     if (hung) {

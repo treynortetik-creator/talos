@@ -641,8 +641,8 @@ write to the protected files from a shell command, however the command is spelle
 
 - **A thread folder that contains the Talos code folder** (or sits inside it). The check cannot tell which copy of the code is the trusted one,
   so the code the guard hook runs outside the sandbox may be editable from that session.
-- **MCP servers added with `claude mcp add`**, which Claude Code keeps in `~/.claude.json`. Their commands are not checked, and Main and a
-  thread with no server list load them outside the sandbox.
+- **MCP servers added with `claude mcp add`**, which Claude Code keeps in `~/.claude.json`. With the lock on Talos reads them itself and checks
+  each one when it writes a session's MCP file (see "Talos writes each session's MCP file" below); one added while an agent runs waits for that agent's next restart.
 - **Some newer Claude Code command settings and plugins** (a command a setting names, such as a file-suggestion or auth-refresh helper; enabled
   plugins and folder marketplaces; a settings `env` that changes how a hook's `#!/usr/bin/env` line is resolved). Talos reads the settings it knows about, so a setting Claude Code adds later is not covered until it is added here.
 - **A hook written in a project's own settings** can get around it.
@@ -691,6 +691,41 @@ Until these are closed, treat the lock as one more layer, not a wall: keep threa
   `enableWeakerNetworkIsolation: false`. A `permissions.allow` rule (what "Yes, don't ask again" writes into `settings.local.json`) is no
   way out of the sandbox and does not refuse a start. A real run also showed `<folder>/.git/config` and `.git/hooks` read-only in the
   sandbox (Claude Code mounts them so), so `core.fsmonitor` cannot be planted there.
+- **Talos writes each session's MCP file.** With the lock on, Main and every thread start with `--strict-mcp-config` and an MCP file Talos writes
+  into the Talos home's `guards` folder (`guards/main-mcp.json`, `guards/worker-mcp/<id>.json`), which a session can neither read nor write. It holds the
+  owner's user, local (filed under the folder, its real path and its canonical git root, a worktree's main checkout included), approved `.mcp.json`
+  (the folder's and every parent's; approval comes from the owner's own files and the folder's `settings.local.json`, never the repo's `settings.json`),
+  enabled plugin servers and `talos-app`. `${VAR}` and `${VAR:-default}` are filled in by Talos from the login environment. Each stdio server runs
+  through a launcher Talos writes (`mcp-launch.sh` in the Talos home's `guards` folder) that moves to `/` and starts the program with no shell (Claude Code
+  ignores a server's `cwd`); the program is an absolute path outside every folder a session can write, its env carries the owner's package caches and a clean PATH, and
+  it must not be a wrapper (`env`, `sh -c`, `nohup`, `xargs`, `timeout`, ...), load code (`-r`, `--require`, `--import`, `--loader`, `--env-file`, `--preload`), name a
+  path a session can write, or set a loader-family variable (`NODE_*`, `PATH`, `LD_*`, ...). A server that fails is left out and named (names only, never a command or a
+  value) and the start goes on; the start is refused only for a `talos-app` entry that is not Talos's own, a file or link that cannot be written, a `.git` pointer that cannot be followed, or an unsafe
+  working folder. The file's text is canonical (sorted keys, 2-space indent, trailing newline), is part of a thread's launch-spec hash, and is checked again right before the start.
+  Accepted limits: Claude's web connectors (like Google Drive) are not available to agents; a plugin switched on only in a project's own settings
+  does not load its servers; a repo's own `enableAllProjectMcpServers` is ignored; a server added while an agent runs waits for a restart.
+- **What counts as a folder a session can write, for the MCP file.** The session's own folder, the agent folder, every configured thread and lead folder
+  (`threads[].session_opts.cwd` in config.json), and the shared temp folders. A server whose program, script or path argument is inside one is left out. A
+  parent or project `.mcp.json` inside one is not read either (its servers are left out and named; the session's own top-level `.mcp.json`, which the sandbox
+  keeps unwritable, is read unless another session's folder holds it), and so is a git root inside one: a `.git` pointer a session writes cannot lend it
+  another folder's local servers or approvals. Arguments that run code written into them (`python -c`, `node -e`/`-p`/`--eval`, `perl -e`, `ruby -e`,
+  `deno eval`, `awk`) are refused, and so is an argument that is a URL with a `.` or `..` part. A `headersHelper` runs in the session's folder, so it may have no
+  relative argument, no runner (`npx`, `uvx`, ...) and no `-m`. A managed `deniedMcpServers` entry that names a command line (`serverCommand`) or an address
+  (`serverUrl`) is matched against the entry as the owner wrote it, before it is rewritten to run through the launcher.
+- **Every copied stdio server starts in `/`.** Claude Code ignores a server's `cwd`, and a folder shared by servers would let one plant code (a `python -m`
+  import) for another; `/` is root-owned and nobody here can write it. The launcher (`mcp-launch.sh` in the Talos home's `guards` folder) moves there and starts the program with no shell. A
+  bare relative script argument (`node srv.js`, `python3 srv.py`) and a `.` or `..` argument (alone, or as a flag's value) are refused. A relative path resolves from `/` and is judged as `/` plus the path, and a
+  `python -m` module whose first part is a top-level folder holding a folder a session can write (`python3 -m tmp.x`) is refused. The launcher always gets the
+  command's real path, as checked: a path through links could be re-pointed by a session. The limit: a venv's python runs as its base interpreter, so a server
+  that needs the venv's packages should be written as the venv's own entry script, which must itself sit outside the session folders.
+- **A config.json that cannot be read** stops a locked start of Main with a plain line (it cannot tell which folders other sessions write); a missing one is no folders.
+- **A thread folder added after other sessions started.** At each thread start Talos reads Main's planned file and the files of the configured threads; a server
+  among them that lies inside a folder this thread can write refuses that thread's start, naming the server and the session (never a command).
+- **Main's file tools under the lock** may not edit Claude Code's global config (`.claude.json`, the older `.config.json`) or the user settings (`settings.json`);
+  threads never could, and now the older `.config.json` is denied to every session, lock on or off. A locked start of Main needs the guards installed (they carry
+  the deny on the lock's own files): without them Main is not started.
+- **With the lock off, one thing changes for a thread with a server list in a repository subfolder or a worktree:** its list now finds local servers, approvals
+  and disabled servers filed under the repository's root (as Claude Code files them), so its launch-spec hash changes once and the session restarts after its turn.
 - **What a hook, the status line or an MCP server runs.** Those run outside the sandbox (MCP servers are not sandboxed either), with
   everything they load, so with the switch on they must not be something the session can change. From the folder's (or its git root's)
   project or local settings or `.mcp.json`, a command hook, the status line, a helper command or a stdio MCP server is allowed only when
@@ -1312,14 +1347,14 @@ folder and no file.
   cookie and CSP. An old file the relay no longer holds is asked back from the Mac (`media.fetch`), as the timeline does; a file the Mac
   removed (Settings, Storage) is listed greyed and never asked for.
 
-## The terminal view (a read-only look at the agent's pane)
+## The terminal view and typing (a look at the agent's pane, and keys into it)
 
 The web app and the iPhone app can show the agent's tmux pane, Main's or a thread's own, read-only and live
 (`packages/protocol/src/frames-term.ts`, `apps/relay/src/core/term.ts`, `apps/bridge/src/term/`,
 `apps/web/src/features/terminal/remote/`). It works with only the bridge running; it needs no Mac app. The stream is in
 [PROTOCOL.md](PROTOCOL.md) ("The terminal stream").
 
-- **It is read-only, and there is no typing path in it.** No frame writes to the pane. The Mac reads the pane through one tmux
+- **The view tier is read-only, and there is no typing path in it** (typing is its own tier, below). No view-tier frame writes to the pane. The Mac reads the pane through one tmux
   control-mode client per watched session (`attach -f ignore-size`: it asks not to size the window). That flag does not keep the size by itself: a lone client
   that sends `refresh-client -C` resizes the window (probed on tmux 3.8), so the size is protected by the allowlist below, which refuses it. It is NOT attached
   read-only (`-r`): a read-only client made every plain `send-keys` on that session fail ("client is read-only"), which silently broke the agent's
@@ -1340,17 +1375,85 @@ The web app and the iPhone app can show the agent's tmux pane, Main's or a threa
   no outbox row, no push, no sequence number, and nothing is re-sent when the Mac says hello again (`apps/relay/test/core/term-relay.test.ts`
   spies on `appendEvent`). The Mac's ring and keyframes are in memory only and freed when the last viewer leaves; the control client goes with
   it.
-- **Caps.** 4 views open on the relay; 10 minutes without a word from the page, 60 minutes in all; at most 64 KiB or 8 frames ahead of what the page
+- **Caps.** 4 views open on the relay (an open the Mac leaves unanswered gives its place back after 30 s, so unanswered opens cannot lock the account out); 10 minutes without a word from the page, 60 minutes in all; at most 64 KiB or 8 frames ahead of what the page
   acked; a socket with more than 512 KiB queued is dropped to a resume. The pane is never stalled by a slow viewer.
 - **What is recorded.** One audit row per view in the Mac's history store: tier, device, target, open and close times, why, byte and frame counts.
   Never content: not in the audit, a log, the history, drafts, a problem report or a push (`apps/bridge/test/term/service.test.ts` searches the
   audit for a canary the pane printed).
-- **Not in this piece.** There is no indicator on the Mac that a view is open yet, so the card says "Read-only. Nothing you do here types into it."
-  and does not claim one. Typing into the pane and a shell on the Mac are later pieces, each with its own card, and `tier` accepts only `view`
-  here. `docs/TERMINAL-PANE.md` ("No remote path to the shell") is about the owner's own shell pane and is unchanged by this view.
+- **Not yet.** There is no indicator on the Mac that a view is open yet, so the cards claim none. A shell on the Mac is a later piece with its
+  own card; the shell tier is in the next section. `docs/TERMINAL-PANE.md` ("No remote path to the shell") is about the owner's own shell pane and is unchanged by this view.
+- **T2, typing: who can type.** Only the pinned device whose signed tap opened a `type` view, on that view only. The card ("Type into your
+  agent's terminal") is fixed app UI like the other: no agent card, no deep link, no notification button; one tap is one session, and a watching
+  view is never upgraded in place. `term.input` is owner-signed over the raw JSON. The relay accepts it only from the bound socket and device
+  and only for a type view, and the Mac again checks the signature, the pinned device, two minutes of age, an unseen frame id, that the signer
+  opened the view, and that the view is a type view. The agent holds no device key, so it cannot open a view or type into one.
+- **T2, replay safety.** Input is at most once: `n` counts 1, 2, 3... per `term_id` and the Mac writes a frame only when `n` is exactly the last
+  `n` taken + 1 and its id is unseen (the persistent seen-id store), so a duplicate, a gap, a replay by a hostile relay (on any socket, after a
+  reconnect) or a late frame writes nothing (`apps/bridge/test/term/term-input-bridge.test.ts`; `apps/relay/test/core/term-input-relay.test.ts`
+  shows the relay keeps and replays nothing). A Mac or bridge restart closes every view and `term_id`s are random per open, so an old frame finds
+  no session. The page never re-sends: with the connection gone, keys that never left the page show as Not sent, and
+  the one frame in flight shows as "May have reached the pane", because a relay can delay input up to 2 minutes (the Mac takes a frame that
+  old) and a write can time out after the keys went (`apps/web/test/terminal/remote-session-type.test.ts`). An ack or error out of step ends the
+  view and no `n` is reused. The Mac never acks while a write is pending, so a duplicate cannot make a key that lands read as refused.
+  Accepted residual (a hostile relay): a relay that forwards a frame and ALSO answers the page `rate_limited` for it makes the page free that `n`,
+  show keys that were written as Not sent, and take the Mac's duplicate ack of the reused `n` as proof of the next batch. Nothing is written twice
+  at the Mac, but an owner who retypes "Not sent" keys could run a command twice. An honest relay checks the rate before it forwards. Closing it
+  would need a page-side rate cap below the relay's 50 frames per second.
+- **T2, what is typed is stored nowhere.** Not in the relay (no table, outbox, log or state: a canary test searches its database files and log
+  lines), not in the Mac's history, seen ids, audit (counts only) or logs (a canary test searches the bridge's home), and not in the page's
+  storage, IndexedDB, caches or console (a browser test searches them). Hide typing makes the line a real password input (`type="password"`, `autocomplete="new-password"`, no autocorrect, no autocapitalise, no spellcheck, no `<form>`, uncontrolled, emptied on Send), on the web and in the iPhone app's web view. **The owner's choice, stated plainly:** a browser may therefore offer to save what is typed there, and that save-password offer was chosen over the phone keyboard learning a sudo password (the keyboard's text prediction keeps what a plain text field receives; a password field is kept out of it). Decline the offer; saved, it sits in the browser's or the phone's own password store, not in Talos. tmux receives the keys as hex arguments of one short-lived `send-keys` process, so they are visible to another process of the same
+  macOS user for that instant; this is not claimed to be hidden from it (an agent running as the same user is not walled off from the owner's
+  processes: `TERMINAL-PANE.md`).
+- **T2, a hostile relay.** It cannot forge or replay input (signature, pinned device, seen ids, `n`). It serves the page, so hostile page code
+  could read what is typed, as for chat; this is the known limit, and a native entry outside the page would close it (later).
+- **T2, the terminal's own replies are never typed.** xterm answers the agent's queries (device attributes, cursor position, colour reports) through
+  the same output as a key. The page sends only keys (xterm's key event), its own control-stripped paste and plain text, and drops everything else
+  (a browser test makes the pane ask each kind of question and watches nothing arrive).
+- **T2, writing.** `send-keys -H` after leaving copy mode, never through the control client and never through `key-guard.ts` (they are the
+  owner's keys, as at the keyboard). A plain send-keys works beside a view, because the view's client is not read-only (`attach -f ignore-size`).
+- **T2, the owner at the keyboard.** Typing sets a tmux session option that the supervisor reads as client activity for two minutes, so automatic
+  startup keys, restarts and idle parking wait for a remote typist as they wait for someone attached. The option counts only while a
+  control client of a remote view (started with TERM=talos-view) is attached to that session, and is removed when the last type view closes. The agent can set a session
+  option itself, so it can forge it, but only to hold off its own parking and restarts.
 - **CSP.** The xterm renderer needs two style rules that `style-src 'self'` would block as `<style>` elements, so they are applied as constructed
   stylesheets (`adoptedStyleSheets`, which `style-src` does not govern). The policy is unchanged: no `'unsafe-inline'`, no hashes. A browser test
   runs the screen under the relay's real policy and fails on any violation.
+
+
+## The remote shell (a login shell on the Mac, from a phone or a browser)
+
+The third tier of the remote terminal (`term-shell/1`; the stream is in [PROTOCOL.md](PROTOCOL.md), "The shell"). A pinned device's signed
+tap on a fixed card, "Open a shell on your Mac", opens a plain login shell that the **Mac app** runs (`RemoteShellHost`), as the owner, with
+sudo asking for the owner's password. The pty is the Mac app's, never tmux's and never the bridge's: the bridge is a pipe (`apps/bridge/src/term/shell-link.ts`) to the app's
+`$TALOS_APP_HOME/run/shell.sock` (mode 0600), one connection per shell, and the shell ends when that connection closes. No Mac app, no shell: the answer is `no_mac_app`.
+
+- **What the app checks itself (it never trusts the bridge for these).** On `open`: it is a `term.open` with tier `shell` and no target; its `osig` verifies
+  over the canonical form, exactly as `packages/protocol/src/owner-sig.ts` does (signing input `"talos-owner/v1\n" + device_id + "\n" + sha256Hex(JCS(frame without osig, relay, stepup_token))`; the bridge forwards
+  the owner's frame as it arrived, but the check never depends on its byte layout), with the key of a pinned, unrevoked device in `devices.json`;
+  `ts` is within two minutes of the Mac's clock; the frame id was never seen (the app's own persistent store). Any failure is `closed{why:'refused'}`
+  and nothing starts. On every `input`: the same signature check, the signer is the device that opened it, the frame's `term_id` is the session's, `n` is the
+  last + 1, the id is unseen and `ts` is fresh; any failure writes nothing and is answered with the last `n` written. So a process that impersonates the
+  bridge on `shell.sock` can neither open nor type, and a hostile relay cannot forge, replay or reorder keys (the relay itself checks only that a frame comes from the socket and device the shell is bound to; the signature, device, age, `n` and replay checks are the bridge's, then the app's).
+  Renderer replies (the page's answers to the shell's queries) are never sent; the app's own headless terminal answers them.
+- **The bridge's own checks come first and are tested.** Before anything reaches the app the bridge verifies like every owner frame (`apps/bridge/test/term/term-shell-bridge.test.ts` sends a wrong
+  signature, an unpinned device, a replayed id, a stale `ts`, a gap, a duplicate and another device's frame, and the app sees none). A bad line from the app (anything outside the contract's
+  ops and fields, an offset that does not follow, a key nobody asked for, an ack nobody waits for, a line over 256 KiB) closes the connection and with it the shell
+  (`shell-link.test.ts`). The agent holds no device key and has no path to `shell.sock` with an open the app would accept; the `card` tool, the CLI and the screen tools cannot make, prefill or point at the card.
+- **Who is told.** The Mac app shows an indicator (a window on every Space, out of screen capture, and a red menu bar badge, with **Close**). When a shell opens the bridge writes one fixed-text
+  system row in Main, "A shell on your Mac was opened from {device}.", with the device's name cleaned like every other device name (no control, bidi or quote characters, capped), never the agent's or the owner's
+  words and never sent to the agent. The relay pushes it to the owner's other devices (next bullet).
+- **Limits.** One shell per account (the relay answers a second `too_many`; it counts among the four views). 10 minutes without typing and 60 minutes in all (the app's times; the bridge keeps its own as a second limit). A device revoke, the owner's Close, the page's
+  socket closing, the Mac going away and a bridge restart each close the connection, so each ends the shell; the audit row (tier `shell`, device, times, why, byte and frame counts) says which.
+- **Never stored or logged.** What is typed and what the shell prints is never written to a log, the history, the audit, a bug or problem report, a push, a notification to the agent, or the page's storage (drafts, IndexedDB, cookies, the URL). The bridge holds the output only in
+  its 512 KiB ring in memory, freed when the shell ends. Tests: `term-shell-bridge.test.ts` types a canary password through the whole shell path and searches every file under the bridge's home, the bug-report answer, the notifications and every frame the bridge sent;
+  `apps/web/test/terminal/remote-shell.spec.ts` does the same for the page's storage and fields.
+- **The notice passes quiet hours and skips the opener.** The bridge's reply carries `shell_opened{device_id}` (the opener). The relay pushes it as the template `shell_opened`: fixed words ("A shell on your Mac was opened", no device name, so Apple never sees one), through the quiet window, the master switch and a thread's alerts exactly like `sent_always_allowed`, to every device except
+  the opener (its browser subscriptions and its phone; a subscription no device owns cannot be told apart and is pushed). The row in Main is on every device, the opener's too; only the push skips it. The relay gives a reply this treatment only when it is the bridge's own fixed notice: author `system`, plain, and exactly the text "A shell on your Mac was opened from {name}." on one line. The same field on anything else (an agent's words, another system line, a markdown reply)
+  is ignored: that reply is held by quiet hours like any other, and no device is left out of its push (`apps/relay/test/push/shell-opened-push.test.ts`). An ordinary system reply is still held by quiet hours.
+- **Not claimed.** A process of the same macOS user that is outside the agent's sandbox could remove `shell.sock` and listen there before the Mac app does, and so read what is typed (a sudo password included) and print what it likes. The bridge checks that the `run/` folder and the socket are the user's own and
+  not writable by others, but it cannot prove the other end is the Mac app: the app proves nothing to the bridge. The owner's check is the Mac's "Remote shell open" indicator: no indicator means it is not the app. Proving the app to the bridge is future work. A hostile relay serves the page, so hostile page code could read what is typed, a sudo password included (the same limit chat has). Closing that needs a native password entry outside the page: a later slice (3b). An agent running as the same macOS
+  user is not walled off from the owner's processes (`docs/TERMINAL-PANE.md`), so the owner's shell, like the owner's other processes, is not a boundary against it. The keys bar's Hide typing starts on for a shell, but it is a masking field, not a protection from the page.
+  Everything about the shell itself, the indicator and its Close, and `shell.sock` on the Mac's side is the Mac app's (Swift) and is tested there; the bridge's tests use a made-up app on a real socket.
 
 ## A thread's instructions (AGENTS.md, an owner edit)
 

@@ -54,9 +54,27 @@ export const OS_SANDBOX_TITLE = 'Extra lock on protected files (experimental)'
 export const OS_SANDBOX_LEAD = "Experimental. It doesn't stop everything:"
 export const OS_SANDBOX_LIMITS = [
   'a thread folder that contains the Talos code folder',
-  'MCP servers added with "claude mcp add" (they are kept in ~/.claude.json)',
+  'MCP servers added with "claude mcp add" (they are kept in ~/.claude.json, and are checked only when a session next starts)',
   'some newer Claude Code command settings and plugins',
   "a hook written in a project's own settings",
 ] as const
 /** The help as plain lines: the lead, then one bullet each. */
 export const osSandboxHelpLines = (): string[] => [OS_SANDBOX_LEAD, ...OS_SANDBOX_LIMITS.map((l) => `- ${l}`)]
+
+/** What the lock does to Claude Code's web connectors: with it on, Main and every thread start with only the MCP servers Talos writes down. */
+export const OS_SANDBOX_CONNECTORS =
+  "With the lock on, Claude's web connectors (like Google Drive) aren't available to agents."
+/** The three limits on MCP servers that the owner accepted for the lock. */
+export const OS_SANDBOX_MCP_LEAD = 'With the lock on, MCP servers have three limits:'
+export const OS_SANDBOX_MCP_LIMITS = [
+  "a plugin you switched on only in one project's own settings doesn't load its servers",
+  "a project's own setting that approves all its servers is ignored (approve them in your own settings)",
+  "a server you add while an agent is running waits for that agent's next restart",
+] as const
+/** What the Settings page shows and `talos-app sandbox on` says: the help lines, the connector note, then the MCP limits. */
+export const osSandboxFullHelpLines = (): string[] => [
+  ...osSandboxHelpLines(),
+  OS_SANDBOX_CONNECTORS,
+  OS_SANDBOX_MCP_LEAD,
+  ...OS_SANDBOX_MCP_LIMITS.map((l) => `- ${l}`),
+]

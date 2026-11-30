@@ -251,6 +251,62 @@ final class AttestClientTests: XCTestCase {
         XCTAssertEqual(s.calls[1].timeout, 6, accuracy: 0.001, "the second attempt gets what is left of the 10 s")
     }
 
+    // MARK: a connection that was not usable yet (-1005, -1009)
+
+    func testALostConnectionIsRetriedOnceAtOnceInsideTheSameCheckWithAFreshNonce() async throws {
+        let f = try fixture()
+        let s = Script([.connectionLost, .response(status: 200, retryAfter: nil, body: f.good)])
+        let time = Time()
+        let out = await run(f, client(f, s, time, nonces: [(f.v.nonce.hasPrefix("Z") ? "Y" : "Z") + String(f.v.nonce.dropFirst()), f.v.nonce]))
+        XCTAssertEqual(out, .verdict(.pass), "the check passes: the first try never counts as a miss")
+        XCTAssertEqual(s.calls.count, 2)
+        XCTAssertTrue(time.slept.isEmpty, "at once: no wait between the two tries")
+        XCTAssertNotEqual(s.calls[0].body, s.calls[1].body, "a fresh nonce for the second try")
+        XCTAssertEqual(s.calls[1].timeout, 10, accuracy: 0.001, "the same 10 s budget, none of it spent")
+    }
+
+    func testASecondLostConnectionIsNotRetriedAgainAndIsTheNetworkMiss() async throws {
+        let f = try fixture()
+        let s = Script([.connectionLost, .connectionLost, .response(status: 200, retryAfter: nil, body: f.good)])
+        let out = await run(f, client(f, s, Time()))
+        XCTAssertEqual(out, .unreachable(.network))
+        XCTAssertEqual(s.calls.count, 2)
+    }
+
+    func testALostConnectionIsNotRetriedWhenTheTenSecondsAreSpent() async throws {
+        let f = try fixture()
+        let time = Time()
+        let s = Script([.connectionLost, .response(status: 200, retryAfter: nil, body: f.good)])
+        // The first try took the whole budget (the transport moves the clock): there is nothing left for a second.
+        let slow = AttestClient(
+            transport: SpendingScript(s, time, seconds: 10), nonce: { f.v.nonce }, monotonic: { time.uptime }, sleep: { await time.sleep($0) })
+        let out = await run(f, slow)
+        XCTAssertEqual(out, .unreachable(.network))
+        XCTAssertEqual(s.calls.count, 1)
+    }
+
+    /// A transport that makes the clock move while it works, as a real request does.
+    final class SpendingScript: AttestTransport, @unchecked Sendable {
+        let inner: Script, time: Time, seconds: TimeInterval
+        init(_ inner: Script, _ time: Time, seconds: TimeInterval) { self.inner = inner; self.time = time; self.seconds = seconds }
+        func post(url: URL, body: Data, cookie: String?, timeout: TimeInterval) async -> AttestTransportResult {
+            time.uptime += seconds
+            return await inner.post(url: url, body: body, cookie: cookie, timeout: timeout)
+        }
+    }
+
+    func testOnlyAConnectionLostOrNotConnectedErrorIsAConnectionLost() {
+        XCTAssertEqual(AttestTransportResult.failure(for: URLError(.networkConnectionLost)), .connectionLost)
+        XCTAssertEqual(AttestTransportResult.failure(for: URLError(.notConnectedToInternet)), .connectionLost)
+        XCTAssertEqual(AttestTransportResult.failure(for: NSError(domain: NSURLErrorDomain, code: -1005)), .connectionLost, "-1005")
+        XCTAssertEqual(AttestTransportResult.failure(for: NSError(domain: NSURLErrorDomain, code: -1009)), .connectionLost, "-1009")
+        for other in [URLError.timedOut, .cannotConnectToHost, .cannotFindHost, .serverCertificateUntrusted, .badServerResponse, .cancelled] {
+            XCTAssertEqual(AttestTransportResult.failure(for: URLError(other)), .failed, "\(other)")
+        }
+        XCTAssertEqual(AttestTransportResult.failure(for: NSError(domain: "other", code: -1005)), .failed, "the code alone is not enough")
+        XCTAssertEqual(AttestTransportResult.failure(for: CancellationError()), .failed)
+    }
+
     func testOtherFailuresAreNeverRetried() async throws {
         let f = try fixture()
         for r in [response(503, "{\"error\":\"mac_offline\"}"), response(504), .failed, response(500)] {

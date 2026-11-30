@@ -123,9 +123,26 @@ export function render(
       const r = rectOf(m.from, m.to)
       ctx.strokeRect(r.x * scale, r.y * scale, r.w * scale, r.h * scale)
     } else {
-      ctx.font = `600 ${22 * scale}px system-ui, sans-serif`
+      // One line of up to 120 characters: kept inside the picture. A spot near the right or bottom edge moves the word in
+      // (the field it was typed in sits inside the picture too), and a word wider than the picture shrinks to fit.
+      let size = 22 * scale
+      ctx.font = `600 ${size}px system-ui, sans-serif`
       ctx.textBaseline = 'top'
-      ctx.fillText(m.text, m.at.x * scale, m.at.y * scale)
+      const wide = ctx.measureText(m.text).width
+      if (wide > width) {
+        size = Math.max(1, (size * width) / wide)
+        ctx.font = `600 ${size}px system-ui, sans-serif`
+      }
+      let room = ctx.measureText(m.text).width
+      if (room > width) {
+        // Text width is not exactly linear in the font size (hinting, rounding): once more, by what is left over.
+        size = Math.max(1, (size * width) / room)
+        ctx.font = `600 ${size}px system-ui, sans-serif`
+        room = ctx.measureText(m.text).width
+      }
+      const x = Math.max(0, Math.min(m.at.x * scale, width - room))
+      const y = Math.max(0, Math.min(m.at.y * scale, height - size * 1.2))
+      ctx.fillText(m.text, x, y)
     }
   }
 }

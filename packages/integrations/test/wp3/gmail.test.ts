@@ -46,6 +46,15 @@ describe('gmail normalizer', () => {
     expect(a?.title).toBe('Some mail was skipped')
     expect(a?.dedup_key).toBe(b?.dedup_key)
   })
+  it('says once, in plain words, when the script let go of a stretch of old mail', async () => {
+    const body = JSON.stringify({ v: 1, skipped: { from: '2026-10-01', to: '2026-10-03' }, items: [] })
+    const [a] = await gmail.normalize(raw(body, {}, Date.parse('2026-10-28T15:01:00Z')), conn())
+    const [b] = await gmail.normalize(raw(body, {}, Date.parse('2026-10-28T19:01:00Z')), conn())
+    expect(a?.summary).toBe('Some older mail from 2026-10-01 to 2026-10-03 could not be read. Check Gmail for it.')
+    expect(a?.dedup_key).toBe(b?.dedup_key)
+    const bad = JSON.stringify({ v: 1, skipped: { from: '<b>x</b>', to: 'y' }, items: [] })
+    expect(await gmail.normalize(raw(bad), conn())).toEqual([])
+  })
   it('ignores junk', async () => {
     expect(await gmail.normalize(raw('nope'), conn())).toEqual([])
     expect(await gmail.normalize(raw('{"items":[1,null,{"message_id":5}]}'), conn())).toEqual([])
@@ -125,13 +134,195 @@ describe('gmail tick (the rendered script, run in a vm)', () => {
     expect(g.props.get('TALOS_CURSOR')).not.toBe(before)
   })
 
-  it('250 threads: stops at 200 and says truncated', () => {
+  it('250 threads: one run reads the newest 200 and never says mail was skipped', () => {
     const g = makeGas({ script, props: props(), main: Array.from({ length: 250 }, (_v, i) => thread(i)) })
     g.tick()
     expect(mainSearches(g)).toHaveLength(5)
     const sent = post(g).map((p) => JSON.parse(p.body) as { items: unknown[]; truncated: boolean })
     expect(sent.reduce((n, s) => n + s.items.length, 0)).toBe(200)
-    expect(sent.every((s) => s.truncated === true)).toBe(true)
+    expect(sent.every((s) => s.truncated === false)).toBe(true)
+  })
+
+  // an outage: threads 7 s apart over the last hour, the owner's mail script ran last an hour ago
+  const spaced = (n: number, extra: Parameters<typeof thread>[1] = {}) =>
+    Array.from({ length: n }, (_v, i) => thread(i, { date: new Date(Date.now() - 5_000 - i * 7_000), ...extra }))
+  const ids = (g: ReturnType<typeof makeGas>) =>
+    post(g).flatMap((p) =>
+      (JSON.parse(p.body) as { items: Array<{ message_id: string }> }).items.map((i) => i.message_id),
+    )
+
+  it("450 threads after an outage: the next runs read the rest, each run within one run's cap, nothing skipped", () => {
+    const main = spaced(450)
+    const g = makeGas({ script, props: props(), main })
+    const perRun: number[] = []
+    const searchesPerRun: number[] = []
+    for (let run = 0; run < 6; run++) {
+      const before = ids(g).length
+      const searchesBefore = mainSearches(g).length
+      g.tick()
+      perRun.push(ids(g).length - before)
+      searchesPerRun.push(mainSearches(g).length - searchesBefore)
+    }
+    expect(new Set(ids(g))).toEqual(new Set(main.map((t) => `m${t.id.slice(1)}`)))
+    expect(Math.max(...perRun)).toBeLessThanOrEqual(200 + 40) // the cap, plus the 2-minute overlap re-read
+    expect(Math.max(...searchesPerRun)).toBeLessThanOrEqual(5)
+    expect(post(g).every((p) => JSON.parse(p.body).truncated === false)).toBe(true)
+    expect(g.props.get('TALOS_GAPS')).toBe('[]')
+  })
+
+  it('mail that arrives while a backlog is being read is delivered too', () => {
+    const main = spaced(450)
+    const g = makeGas({ script, props: props(), main })
+    g.tick()
+    const fresh = thread(900, { date: new Date(Date.now() + 1_000) })
+    main.unshift(fresh)
+    for (let run = 0; run < 6; run++) g.tick()
+    expect(ids(g)).toContain('m900')
+    expect(new Set(ids(g)).size).toBe(451)
+  })
+
+  it('threads bumped by a recent reply still get their older message read, and the runs end', () => {
+    const main = spaced(450).map((t, i) =>
+      i >= 100
+        ? t
+        : {
+            ...t,
+            messages: [
+              ...t.messages,
+              {
+                id: `r${i}`,
+                date: new Date(Date.now() - 1_000 - i),
+                from: 'x@example.com',
+                subject: 're',
+                body: 'reply',
+              },
+            ],
+          },
+    )
+    const g = makeGas({ script, props: props(), main })
+    for (let run = 0; run < 12; run++) g.tick()
+    const got = new Set(ids(g))
+    for (let i = 0; i < 450; i++) expect(got.has(`m${i}`) && (i >= 100 || got.has(`r${i}`))).toBe(true)
+    expect(g.props.get('TALOS_GAPS')).toBe('[]')
+  })
+
+  const bumped = (n: number) =>
+    spaced(450).map((t, i) =>
+      i >= n
+        ? t
+        : {
+            ...t,
+            messages: [
+              ...t.messages,
+              {
+                id: `r${i}`,
+                date: new Date(Date.now() - 1_000 - i),
+                from: 'x@example.com',
+                subject: 're',
+                body: 'reply',
+              },
+            ],
+          },
+    )
+
+  it('a thread of the unread rest that gets a reply while a gap is resumed at an offset still has its older mail read', () => {
+    const main = bumped(250)
+    const g = makeGas({ script, props: props(), main })
+    g.tick()
+    g.tick()
+    const gaps = JSON.parse(g.props.get('TALOS_GAPS') ?? '[]') as number[][]
+    expect(gaps.some((x) => (x[2] ?? 0) > 0)).toBe(true) // resumed at an offset: the bumped threads keep the range from shrinking
+    expect(ids(g)).not.toContain('m400')
+    // thread 400 (unread) gets a reply: it jumps to the top of the list, above the offset
+    main[400]?.messages.push({
+      id: 'r400',
+      date: new Date(Date.now()),
+      from: 'x@example.com',
+      subject: 're',
+      body: 'reply',
+    })
+    for (let run = 0; run < 12; run++) g.tick()
+    expect(ids(g)).toContain('m400')
+    for (let i = 0; i < 450; i++) expect(ids(g)).toContain(`m${i}`)
+  })
+
+  it('over 20 gaps, the two nearest neighbours are joined, never a far pair', () => {
+    const now = Math.floor(Date.now() / 1000)
+    // 24 stretches a day back, 1,000 s apart, except the 10th and 11th, 50 s apart; the mail itself is not there to read
+    const gaps = Array.from({ length: 24 }, (_v, k) => {
+      const lo = now - 86_400 + k * 1_000 + (k > 10 ? -950 : 0)
+      return [lo, lo + 100, 0]
+    })
+    const g = makeGas({ script, props: { ...props(), TALOS_GAPS: JSON.stringify(gaps) }, main: spaced(450) })
+    g.tick()
+    const left = JSON.parse(g.props.get('TALOS_GAPS') ?? '[]') as number[][]
+    expect(left.length).toBeLessThanOrEqual(20)
+    const joined = left.filter((x) => (x[1] ?? 0) - (x[0] ?? 0) > 100)
+    expect(joined.length).toBeGreaterThan(0)
+    for (const x of left) if ((x[0] ?? 0) < now - 3_600) expect((x[1] ?? 0) - (x[0] ?? 0)).toBeLessThan(5_000)
+    // the newest mail's own gap is not joined to a gap a day back
+    expect(left.some((x) => (x[0] ?? 0) > now - 4_000)).toBe(true)
+  })
+
+  it("a gap older than the relay's 7 day dedup memory is not read again, and the owner is told once, by date", () => {
+    const now = Math.floor(Date.now() / 1000)
+    const old = [now - 9 * 86_400, now - 8 * 86_400, 0]
+    const day = (t: number | undefined) => new Date((t ?? 0) * 1000).toISOString().slice(0, 10)
+    const g = makeGas({ script, props: { ...props(), TALOS_GAPS: JSON.stringify([old]) }, main: spaced(5) })
+    g.tick()
+    expect(g.searches.some((s) => s.query.includes(`after:${old[0]}`))).toBe(false)
+    expect(g.props.get('TALOS_GAPS')).toBe('[]')
+    const sent = post(g).map((p) => JSON.parse(p.body) as { skipped?: { from: string; to: string }; items: unknown[] })
+    expect(sent[0]?.skipped).toEqual({ from: day(old[0]), to: day(old[1]) })
+    g.tick()
+    expect(post(g).filter((p) => p.body.includes('"skipped"'))).toHaveLength(1)
+  })
+
+  it('the notice goes out even when there is no mail to send, and a failed post keeps it for the next run', () => {
+    const now = Math.floor(Date.now() / 1000)
+    const old = [now - 9 * 86_400, now - 8 * 86_400, 0]
+    const g = makeGas({
+      script,
+      props: { ...props(), TALOS_GAPS: JSON.stringify([old]) },
+      main: [],
+      status: (n) => (n === 0 ? 500 : 200),
+    })
+    g.tick()
+    expect(g.props.get('TALOS_GAPS')).toBe(JSON.stringify([old])) // not saved: the post failed
+    g.tick()
+    expect(post(g)).toHaveLength(2)
+    expect(post(g)[1]?.body).toContain('"skipped"')
+    expect(g.props.get('TALOS_GAPS')).toBe('[]')
+  })
+
+  it('a new gap inside a gap that is being resumed at an offset is kept (that gap re-reads only its top page)', () => {
+    // 200 threads got a reply, all in one second; the gap being resumed ends in that second, so it cannot shrink
+    const sec = Math.floor(Date.now() / 1000) - 2
+    const main = spaced(450).map((t, i) =>
+      i >= 200
+        ? t
+        : {
+            ...t,
+            messages: [
+              ...t.messages,
+              {
+                id: `r${i}`,
+                date: new Date(sec * 1000 + 500 - i),
+                from: 'x@example.com',
+                subject: 're',
+                body: 'reply',
+              },
+            ],
+          },
+    )
+    const cursor = Number(props().TALOS_CURSOR)
+    const resumed = [cursor - 120 - 1_000, sec, 40]
+    const g = makeGas({ script, props: { ...props(), TALOS_GAPS: JSON.stringify([resumed]) }, main })
+    g.tick()
+    const left = JSON.parse(g.props.get('TALOS_GAPS') ?? '[]') as number[][]
+    expect(left.some((x) => x[0] === resumed[0] && (x[2] ?? 0) > 0)).toBe(true) // still resumed at an offset
+    // the run's own newest-mail gap starts at cursor - 120: kept, not dropped as "inside" the other
+    expect(left.some((x) => x[0] === cursor - 120)).toBe(true)
   })
 
   it('a failed chunk leaves the cursor where it was and stops sending', () => {

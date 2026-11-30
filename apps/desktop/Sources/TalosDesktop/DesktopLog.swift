@@ -31,6 +31,12 @@ enum DesktopLog {
     }
   }
 
+  /// Logs one line of the remote shell's own: that one opened or closed, and why, or that an open was refused and at which check. Fixed words
+  /// only; never a byte of what was typed or printed (`RemoteShellHost` never hands one over).
+  static func remoteShell(_ line: String) {
+    lock.withLock { append("\(ISO8601DateFormatter().string(from: Date())) \(line)\n") }
+  }
+
   static func resetForTest() {
     lock.withLock {
       lastTabs = nil

@@ -3,7 +3,7 @@
 // typed in a terminal it is the owner's own. `on` and `off` write config.json; both take effect at the next start of Main and of each
 // thread session. `on` prints the experimental limits (protocol dev.ts, OS_SANDBOX_LIMITS) every time. `status` also says whether the
 // preflight would refuse a launch now.
-import { osSandboxHelpLines } from '@talos-app/protocol'
+import { osSandboxFullHelpLines } from '@talos-app/protocol'
 import { type BridgeEnv, paths } from './config.ts'
 import { ConfigFile } from './config-file.ts'
 import { osSandboxPreflight } from './guards/os-sandbox.ts'
@@ -38,7 +38,7 @@ export function cmdSandbox(env: BridgeEnv, args: string[], io: Out): number {
   const want = sub === 'on'
   if (on === want) {
     io.out(`the extra lock on protected files is already ${sub}`)
-    if (want) for (const l of osSandboxHelpLines()) io.out(l)
+    if (want) for (const l of osSandboxFullHelpLines()) io.out(l)
     return 0
   }
   file.update((c) => {
@@ -51,6 +51,6 @@ export function cmdSandbox(env: BridgeEnv, args: string[], io: Out): number {
       : 'the extra lock on protected files is off. It ends when Main and each thread session next start.',
   )
   // EXPERIMENTAL: what it does not stop is said every time `on` runs (no marker file to keep: it is rare, and the words are short)
-  if (want) for (const l of osSandboxHelpLines()) io.out(l)
+  if (want) for (const l of osSandboxFullHelpLines()) io.out(l)
   return 0
 }

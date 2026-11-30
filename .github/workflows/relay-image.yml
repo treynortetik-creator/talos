@@ -11,8 +11,9 @@ run-name: "Relay image for ${{ github.event.release.tag_name || github.event.inp
 #
 # It builds apps/relay/Dockerfile from the tag's clean checkout with --build-arg TALOS_RELEASE=<X.Y.Z>, exports the image's
 # filesystem and scans its /app folder (scripts/relay-image-scan.sh: secret files, keys, tokens, .git, the personal-data rules) BEFORE it logs in
-# or pushes anything, then pushes ghcr.io/<owner>/talos-relay:<X.Y.Z> (never overwritten: an existing tag fails the job) and moves
-# :stable to the same digest unless a newer release exists. There is no :latest. The only token is the job's own, with packages:
+# or pushes anything, then pushes ghcr.io/<owner>/talos-relay:<X.Y.Z> (never overwritten: an existing tag fails the job, unless it
+# is this release's own image from an earlier run, which is then left as it is) and moves :stable to that tag's digest unless a newer
+# release exists. There is no :latest. The only token is the job's own, with packages:
 # write on this one job. Event values go through env, never into a run block; the tag is checked against a regex in bash first.
 # linux/amd64 only (Railway). The package must be made public once, by hand, after the first push (docs/deploy-railway.md).
 on:
@@ -151,25 +152,46 @@ jobs:
           ACTOR: ${{ github.actor }}
         run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
 
-      - name: Refuse a version tag that already exists
+      - name: Is the version tag free
+        id: tag
         if: steps.version.outputs.publish == 'true'
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
+          # A version tag is never overwritten. A tag that is already there may still be this release's own image, from an earlier
+          # run that pushed it and then died before :stable moved: built from the same commit for the same version, or the very
+          # image built here. Then nothing is pushed under it, and :stable may still move, to the digest the tag already has.
+          # Any other image under the tag is refused.
           if out="$(docker manifest inspect "$IMAGE:$VERSION" 2>&1)"; then
-            echo "$IMAGE:$VERSION already exists; a version tag is never overwritten"
-            exit 1
+            :
           elif printf '%s' "$out" | grep -qiE 'no such manifest|manifest unknown|name unknown|not found'; then
             echo "$IMAGE:$VERSION is free"
+            echo "push=true" >> "$GITHUB_OUTPUT"
+            exit 0
           else
             echo "could not tell whether $IMAGE:$VERSION exists; refusing to push"
             exit 1
           fi
+          docker pull --quiet "$IMAGE:$VERSION" >/dev/null || { echo "$IMAGE:$VERSION exists but could not be pulled to compare; refusing"; exit 1; }
+          facts='{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "org.opencontainers.image.version"}}'
+          read -r built_id built_rev built_ver <<< "$(docker image inspect --format "$facts" talos-relay:build)"
+          read -r have_id have_rev have_ver <<< "$(docker image inspect --format "$facts" "$IMAGE:$VERSION")"
+          if [ -n "$built_id" ] && [ "$have_id" = "$built_id" ]; then
+            echo "$IMAGE:$VERSION is already the image built here"
+          elif [[ "$built_rev" =~ ^[0-9a-f]{40}$ ]] && [ "$have_rev" = "$built_rev" ] && [ "$have_ver" = "$VERSION" ] && [ "$built_ver" = "$VERSION" ]; then
+            echo "$IMAGE:$VERSION is already this release's image (commit $built_rev), from an earlier run"
+          else
+            echo "$IMAGE:$VERSION already exists and holds another image; a version tag is never overwritten"
+            exit 1
+          fi
+          digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE:$VERSION" | sed -n "s|^$IMAGE@\(sha256:[0-9a-f]\{64\}\)\$|\1|p" | head -n 1)"
+          [ -n "$digest" ] || { echo "no digest for the existing $IMAGE:$VERSION"; exit 1; }
+          { echo "push=false"; echo "digest=$digest"; } >> "$GITHUB_OUTPUT"
 
       - name: Push the version tag
         id: push
-        if: steps.version.outputs.publish == 'true'
+        if: steps.version.outputs.publish == 'true' && steps.tag.outputs.push == 'true'
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
@@ -183,10 +205,14 @@ jobs:
       - name: Move :stable to the same digest
         if: steps.version.outputs.publish == 'true' && steps.newest.outputs.stable == 'true'
         env:
-          DIGEST: ${{ steps.push.outputs.digest }}
+          DIGEST: ${{ steps.push.outputs.digest || steps.tag.outputs.digest }}
+          PUSHED: ${{ steps.tag.outputs.push }}
         run: |
           set -euo pipefail
-          docker tag talos-relay:build "$IMAGE:stable"
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest for the version tag, so :stable stays where it is"; exit 1; }
+          # The version tag pushed here: the image built here. Already there: that image, by its digest (pulled above).
+          if [ "$PUSHED" = true ]; then src=talos-relay:build; else src="$IMAGE@$DIGEST"; fi
+          docker tag "$src" "$IMAGE:stable"
           docker push "$IMAGE:stable" | tee push-stable.log
           grep -q "digest: $DIGEST" push-stable.log || { echo ":stable did not land on the version's digest"; exit 1; }
 
@@ -194,10 +220,11 @@ jobs:
         if: steps.version.outputs.publish == 'true'
         env:
           VERSION: ${{ steps.version.outputs.version }}
-          DIGEST: ${{ steps.push.outputs.digest }}
+          DIGEST: ${{ steps.push.outputs.digest || steps.tag.outputs.digest }}
+          PUSHED: ${{ steps.tag.outputs.push }}
           STABLE: ${{ steps.newest.outputs.stable }}
         run: |
           set -euo pipefail
-          line="relay image $IMAGE:$VERSION $DIGEST; :stable moved: $STABLE"
+          line="relay image $IMAGE:$VERSION $DIGEST; version tag pushed by this run: $PUSHED; :stable moved: $STABLE"
           echo "$line"
           echo "$line" >> "$GITHUB_STEP_SUMMARY"

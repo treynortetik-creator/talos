@@ -85,6 +85,9 @@ struct ThreadSessionsPaneGuiTests {
     let pane = ThreadSessionsPane()
     let rows = [row("trip", state: "failed", code: "needs_mac", label: "trust", cwd: folder)]
     pane.source = .init(rows: { rows }, attachArgv: { _ in nil }, claudePath: { fake })
+    // a hand-opened claude needs a Talos home to fence (ThreadSessions.claudeInvocation, since 2026-11-07): with none it is not offered
+    let home = scratch()
+    pane.source?.talosHome = { home }
     pane.refresh()
     pane.openClaude()
     await waitFor { (try? String(contentsOfFile: out, encoding: .utf8))?.contains("typed=") == true }

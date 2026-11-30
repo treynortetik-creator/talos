@@ -49,6 +49,8 @@ function run_(silent) {
     const secret = p.getProperty('TALOS_SECRET')
     if (!secret) throw new Error('Talos: not installed. Run install.')
     const prev = JSON.parse(p.getProperty('TALOS_STATE') || '{}') // key -> [hash, startEpochMin, startingSent, idHash]
+    const prevIds = JSON.parse(p.getProperty('TALOS_IDS') || '{}') // idHash -> the event id, to look a vanished event up
+    const idOf = {}
     const now = Date.now(),
       end = now + TALOS.DAYS_AHEAD * 864e5
     const events = CalendarApp.getDefaultCalendar().getEvents(new Date(now), new Date(end)).slice(0, TALOS.MAX_EVENTS)
@@ -61,6 +63,7 @@ function run_(silent) {
       const start = e.getStartTime().getTime()
       const key = md5(e.getId() + '|' + start).slice(0, 12) // getId() is the iCalUID, shared by every instance of a recurring event
       const idh = md5(e.getId()).slice(0, 6)
+      idOf[idh] = e.getId()
       const h = md5([e.getTitle(), start, e.getEndTime().getTime(), e.getLocation(), e.getMyStatus()].join('|')).slice(
         0,
         10,
@@ -83,7 +86,7 @@ function run_(silent) {
       else if (old[0] !== h) items.push(Object.assign({ change: 'changed' }, info))
       if (!startingSent && start > now && start - now <= TALOS.STARTING_MIN * 6e4) {
         items.push(Object.assign({ change: 'starting' }, info))
-        startingSent = 1
+        if (!silent) startingSent = 1 // the silent first run posts nothing: the reminder is still owed
       }
       next[key] = [h, Math.floor(start / 6e4), startingSent, idh]
     })
@@ -105,17 +108,58 @@ function run_(silent) {
         gone.splice(best, 1)
       } else if (f.invited) items.push(Object.assign({ change: 'invite' }, f.info))
     })
-    gone.forEach((k) => items.push({ change: 'cancelled', event_key: k }))
+    // A vanished key is a deletion, or an event that left the window (moved later than the window or into the stretch the cap
+    // cut off). Ask the calendar for it by id, one lookup per vanished event: gone is cancelled; a one-off found elsewhere
+    // is moved; an occurrence of a series is cancelled (the series goes on). No id kept for it: cancelled, as before.
+    const cal = CalendarApp.getDefaultCalendar()
+    gone.forEach((k) => {
+      const id = prevIds[prev[k][3]]
+      if (!id || Object.keys(next).some((n) => next[n][3] === prev[k][3]))
+        return items.push({ change: 'cancelled', event_key: k }) // the series lives in the window: this occurrence is gone
+      let e = cal.getEventById(id) // a failure throws: nothing is saved or posted, and the next run tries again
+      // getEventById may still hand back a deleted event; getEvents never lists one. Found only when the calendar lists it.
+      if (e && !e.isRecurringEvent()) {
+        const from = e.getStartTime()
+        const to = new Date(Math.max(e.getEndTime().getTime(), from.getTime() + 1))
+        if (!cal.getEvents(from, to).some((x) => x.getId() === id)) e = null
+      }
+      if (!e || e.isRecurringEvent()) return items.push({ change: 'cancelled', event_key: k })
+      const start = e.getStartTime().getTime()
+      if (Math.floor(start / 6e4) === prev[k][1]) return // still where it was: just not fetched (the cap)
+      items.push({
+        change: 'changed',
+        previous_key: k,
+        event_key: md5(e.getId() + '|' + start).slice(0, 12),
+        event_id: e.getId(),
+        version: md5([e.getTitle(), start, e.getEndTime().getTime(), e.getLocation(), e.getMyStatus()].join('|')).slice(0, 10),
+        title: e.getTitle(),
+        start: e.getStartTime().toISOString(),
+        end: e.getEndTime().toISOString(),
+        location: e.getLocation(),
+        status: String(e.getMyStatus()),
+        organizer: (e.getCreators() || [])[0] || '',
+      })
+    })
     let json = JSON.stringify(next)
     const keys = Object.keys(next).sort((a, b) => next[b][1] - next[a][1]) // farthest first
     while (json.length >= 8500 && keys.length) {
       delete next[keys.shift()]
       json = JSON.stringify(next)
     } // 9 KB property cap
+    const ids = {}
+    Object.keys(next).forEach((k) => (ids[next[k][3]] = idOf[next[k][3]]))
+    let idsJson = JSON.stringify(ids)
+    Object.keys(ids).forEach((i) => {
+      if (idsJson.length >= 8500) {
+        delete ids[i]
+        idsJson = JSON.stringify(ids)
+      }
+    }) // an event without its id is read as cancelled if it vanishes
     if (!silent && items.length) {
       const code = post_(JSON.stringify({ v: 1, account: Session.getActiveUser().getEmail(), items: items }), secret)
       if (code < 200 || code >= 300) return // keep the old state: the next run sends these changes again
     }
+    p.setProperty('TALOS_IDS', idsJson)
     p.setProperty('TALOS_STATE', json) // only after a 2xx (or when there was nothing to send)
   } finally {
     lock.releaseLock()

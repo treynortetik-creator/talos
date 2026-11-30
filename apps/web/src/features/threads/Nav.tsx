@@ -1,6 +1,6 @@
 // Navigation chrome: bottom bar on phones (Threads · Needs you · Settings), sidebar on tablet/desktop.
 
-import { ownValue, TERM_VIEW_FEATURE, type ThreadT } from '@talos-app/protocol'
+import { ownValue, type ThreadT } from '@talos-app/protocol'
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
@@ -28,6 +28,7 @@ import { openBugReport } from '../bugreport/store.ts'
 import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
 import { THREAD_FILES_TITLE, useThreadFilesOn } from '../files/threadFilesLink.ts'
 import { useSchedulesDot, useSchedulesSync } from '../schedules/sync.ts'
+import { useTermViewListed } from '../terminal/openTerminal.ts'
 import { ThreadManageList } from './manage/ThreadManageList.tsx'
 import { SUB_TOGGLE_PAD, SubThreadToggle } from './SubThreadToggle.tsx'
 import { onBeforeSidebarChange, setSidebarCollapsed, toggleSidebar, useSidebarCollapsed } from './sidebarPref.ts'
@@ -179,7 +180,7 @@ export function Sidebar() {
     </span>
   )
   const filesOn = useThreadFilesOn()
-  const termViewListed = useTalos((s) => s.presence.features?.includes(TERM_VIEW_FEATURE) === true)
+  const termViewListed = useTermViewListed()
   /** The row's words: shown beside the icon, read aloud but not drawn on the rail. */
   const text = (label: string) => (collapsed ? <span className="sr-only">{label}</span> : label)
   const tip = (label: string) => (collapsed ? { title: label } : {})

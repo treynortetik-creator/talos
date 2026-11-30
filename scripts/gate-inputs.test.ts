@@ -72,12 +72,15 @@ describe('scripts/gate-inputs.txt: what the gate itself runs on', () => {
       // what the runners read beside their configs (Fable round 2)
       'apps/bridge/vitest.contract.config.ts',
       'vitest.run-tmp.ts',
+      'vitest.leak-guard.ts',
+      'packages/testkit/src/leak-guard.ts', // both runners' guards load it
       'apps/web/test/setup-clock.ts',
       'apps/web/vite.config.ts',
       'apps/web/vite.brand.ts',
       'e2e/harness/global-setup.ts',
       '.pnpmfile.cjs', // pnpm runs it on install
       'apps/bridge/test/preload.ts', // bunfig.toml's preload, and what it loads
+      'apps/bridge/test/preload-leak-guard.ts',
       'apps/bridge/test/run-tmp.ts',
       'apps/bridge/test/fake-claude.ts',
       '.gitignore', // biome.json lints with it (vcs.useIgnoreFile)
@@ -287,6 +290,9 @@ describe('scripts/gate-wide-inputs.txt: the gate itself and the build and test c
       'apps/web/test/setup-clock.ts',
       'e2e/harness/global-setup.ts',
       'apps/bridge/test/preload.ts',
+      'apps/bridge/test/preload-leak-guard.ts',
+      'vitest.leak-guard.ts',
+      'packages/testkit/src/leak-guard.ts',
       'apps/bridge/test/run-tmp.ts',
       'apps/bridge/test/fake-claude.ts',
       'apps/web/test/helpers/pw-port.ts',

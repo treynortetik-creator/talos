@@ -21,6 +21,7 @@ import hashlib
 import os
 import re
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as C  # noqa: E402
@@ -37,6 +38,11 @@ ACTIONS = {
 
 def sha(s):
     return hashlib.sha256(s.encode("utf-8")).hexdigest()[:16]
+
+
+def preimage_name(rel):
+    """The undo copy's file name for a note path: reversible, and two different paths never give the same name."""
+    return rel.replace("%", "%25").replace("/", "%2F")
 
 
 def insert_related(s, bullet):
@@ -78,8 +84,11 @@ def frozen(s):
 
 
 def judged_map(path):
-    d = C.jload(path, [])
-    items = d.get("judgements", []) if isinstance(d, dict) else d
+    """id -> judgement; None when the judge's file is missing or unreadable (an empty list is a real answer)."""
+    d = C.jload(path, None)
+    items = d.get("judgements") if isinstance(d, dict) else d
+    if not isinstance(items, list):
+        return None
     return {str(j.get("id")): j for j in items if isinstance(j, dict)}
 
 
@@ -117,10 +126,25 @@ def main(argv=None):
     queue_only = os.path.exists(C.QUEUE_ONLY)
     ver = C.jload(os.path.join(run, "verified.json"), [])
     jm = judged_map(os.path.join(run, "judged.json"))
+    if jm is None:
+        print("The judge step did not finish, so nothing was changed. (No usable judged.json for %s.)" % date)
+        return 1
     slugs = C.wiki_slugs()
     nf = C.NameFilter()
     applied, skipped, queued, rejected = [], [], [], []
-    touched = {}
+    prior = []                      # undo entries of an earlier run of this night (only with --force): kept, never dropped
+    if os.path.exists(ledger_p) and not a.dry_run:
+        old = C.jload(ledger_p)
+        if isinstance(old, dict) and isinstance(old.get("applied"), list):
+            prior = old["applied"]
+        else:
+            os.replace(ledger_p, os.path.join(run, "applied.unreadable-%d.json" % int(time.time())))
+    pdir = os.path.join(run, "preimage")
+
+    def ledger():
+        return {"date": date, "max": a.max, "queue_only": queue_only, "applied": prior + applied, "skipped": skipped,
+                "rejected": rejected, "queued": [{"id": v["id"], "type": v["type"]} for v, _, _ in queued]}
+
     wiki_real = os.path.realpath(C.WIKI)
     for v in ver:
         j = jm.get(v["id"])
@@ -162,19 +186,20 @@ def main(argv=None):
         if a.dry_run:
             applied.append({"id": v["id"], "from": v["from"], "to": v["to"], "bullet": bullet})
             continue
-        touched.setdefault(path, s)
-        C.write(path, s2)
+        # the undo copy and the ledger entry go down first; only then is the note itself written
+        pname = preimage_name(C.rel(path))
+        pp = os.path.join(pdir, pname)
+        if not os.path.exists(pp) or not any(e.get("file") == C.rel(path) for e in prior + applied):
+            C.write(pp, s)                  # (an older half-written copy with no ledger entry behind it is replaced)
         applied.append({"id": v["id"], "from": v["from"], "to": v["to"], "file": C.rel(path), "bullet": bullet,
-                        "created_section": created, "before_sha": sha(s), "after_sha": sha(s2)})
+                        "created_section": created, "before_sha": sha(s), "after_sha": sha(s2), "preimage": pname})
+        C.jdump(ledger(), ledger_p)
+        C.write(path, s2)
     if a.dry_run:
         print("DRY RUN: would apply %d links, queue %d, skip %d, rejected %d%s" %
               (len(applied), len(queued), len(skipped), len(rejected), " (queue-only mode)" if queue_only else ""))
         return 0
-    pdir = os.path.join(run, "preimage")
-    for path, txt in touched.items():
-        C.write(os.path.join(pdir, C.rel(path).replace("/", "__")), txt)
-    C.jdump({"date": date, "max": a.max, "queue_only": queue_only, "applied": applied, "skipped": skipped,
-             "rejected": rejected, "queued": [{"id": v["id"], "type": v["type"]} for v, _, _ in queued]}, ledger_p)
+    C.jdump(ledger(), ledger_p)
     existing = C.read(C.QUEUE)
     new = []
     for v, j, why in queued:

@@ -5,16 +5,15 @@ import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { ShareTokenId } from '@talos-app/protocol'
+import { BridgeRelay, type RelayCalls } from './cli-link.ts'
 import type { CliDeps } from './cli-main.ts'
 import type { BridgeEnv } from './config.ts'
 import { assertSecureRelayUrl, paths as pathsOf } from './config.ts'
 import { DeviceStore } from './devices.ts'
 import { ensureDir, writeFileAtomic } from './fsutil.ts'
 import { openHistory } from './history-store.ts'
-import { loadBridgeKey } from './keys.ts'
 import { cmdMemory } from './memory/cli.ts'
 import { say } from './owner-words.ts'
-import { RelayHttp } from './relay-http.ts'
 import { indexerFor } from './search/install.ts'
 import {
   buildShortcutPlist,
@@ -99,11 +98,11 @@ async function searchReindex(env: BridgeEnv, io: IO): Promise<number> {
 
 const SHARE_USAGE = 'usage: talos-app share revoke <id> | share shortcut [--label <label>] [--files] [--device <id>]'
 
-async function relayFor(env: BridgeEnv): Promise<{ http: RelayHttp; relayUrl: string }> {
+/** The relay calls go through the live bridge, which signs them (cli-link.ts): this command holds no key. */
+async function relayFor(env: BridgeEnv): Promise<{ http: RelayCalls; relayUrl: string }> {
   if (!env.relayUrl) throw new Error('TALOS_APP_RELAY_URL is not set (run: talos-app init --relay-url <url>)')
   assertSecureRelayUrl(env.relayUrl)
-  const key = await loadBridgeKey(pathsOf(env.home))
-  return { http: new RelayHttp(env.relayUrl, () => key), relayUrl: env.relayUrl }
+  return { http: new BridgeRelay(pathsOf(env.home).hubSock), relayUrl: env.relayUrl }
 }
 
 /** `talos-app share revoke <id>`: the next post with that link's secret gets 401. Revoking twice is fine. */

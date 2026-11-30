@@ -17,11 +17,19 @@ export function shellPaneHere(): boolean {
   return getShell()?.kind === 'desktop' && shellFeatures().includes(SHELL_FEATURE_SHELL_PANE)
 }
 
-/** Something drawn over the page that the native view (opaque, on top) would hide: a dialog, a sheet, a menu or popover. */
-const covered = () =>
-  document.querySelector(
-    '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"], [data-radix-popper-content-wrapper]',
-  ) !== null
+/** Something drawn over the page that the native view (opaque, on top) would hide: a dialog, a sheet, a menu or popover.
+ *  Radix dialogs say `data-state` (a closed one stays mounted for its exit, and does not count); our own overlays say
+ *  `aria-modal` or only a role, with no `data-state`, and count unless they are hidden. */
+const COVERS = [
+  '[role="dialog"][data-state="open"]',
+  '[role="alertdialog"][data-state="open"]',
+  '[role="dialog"]:not([data-state]):not([hidden]):not([aria-hidden="true"])',
+  '[role="alertdialog"]:not([data-state]):not([hidden]):not([aria-hidden="true"])',
+  '[aria-modal="true"]:not([data-state="closed"]):not([hidden]):not([aria-hidden="true"])',
+  '[role="menu"]',
+  '[data-radix-popper-content-wrapper]',
+].join(', ')
+const covered = () => document.querySelector(COVERS) !== null
 
 const clamp = (n: number) => Math.min(TERMINAL_RECT_MAX, Math.max(0, Math.round(n)))
 
@@ -72,7 +80,12 @@ export function TerminalSlot({ threadId, showing }: { threadId: string; showing:
     window.addEventListener('scroll', soon, true)
     // a dialog, sheet or menu opening anywhere covers the slot; its closing uncovers it
     const mo = new MutationObserver(soon)
-    mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-state'] })
+    mo.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-state', 'aria-modal', 'aria-hidden', 'hidden', 'role'],
+    })
     const offReady = onShellReady(() => send.current(true))
     return () => {
       cancelAnimationFrame(frame)

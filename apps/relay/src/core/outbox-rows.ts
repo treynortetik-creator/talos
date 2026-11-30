@@ -1,0 +1,64 @@
+// The bridge outbox's resend queries, as plain functions over the core database (the Store's methods call them). A row whose
+// stored frame does not open (it fails authentication) is quarantined, not deleted: `quarantined_at` (migration 0024) is
+// set, every query here skips it from then on, and it is logged once with its frame id and the error's class, never its
+// body or key material. The rows around it still go out, so one bad row cannot stop the resend loop.
+import type Database from 'better-sqlite3'
+import type { Logger } from '../services.ts'
+import type { OutboxRow, StoredFrame } from './store.ts'
+
+type Open = (row: { frame_id: string; body: Buffer }) => StoredFrame
+type Joined = OutboxRow & { body: Buffer; fid: string }
+export type OpenedOutboxRow = OutboxRow & { frame: StoredFrame }
+
+function openRows(db: Database.Database, rows: Joined[], open: Open, now: number, log?: Pick<Logger, 'error'>) {
+  const out: OpenedOutboxRow[] = []
+  for (const r of rows) {
+    try {
+      out.push({ ...r, frame: open({ frame_id: r.fid, body: r.body }) })
+    } catch (e) {
+      db.prepare('update core_outbox set quarantined_at = ? where frame_id = ? and quarantined_at is null').run(
+        now,
+        r.frame_id,
+      )
+      log?.error(
+        { frame: r.frame_id, err: e instanceof Error ? e.name : 'error' },
+        'outbox frame unreadable; quarantined',
+      )
+    }
+  }
+  return out
+}
+
+/** Frames to (re)send on a bridge hello: everything not consumed, in seq order. */
+export function outboxAllRows(db: Database.Database, now: number, open: Open, log?: Pick<Logger, 'error'>) {
+  const rows = db
+    .prepare(
+      `select o.*, e.body, e.frame_id fid from core_outbox o join core_events e on e.seq = o.seq
+       where o.expires_at > ? and o.quarantined_at is null order by o.seq`,
+    )
+    .all(now) as Joined[]
+  return openRows(db, rows, open, now, log)
+}
+
+/** Frames whose retry time has come: not yet delivered, or a bug report the Mac took but has not filed (held-problems.ts). */
+export function outboxDueRows(db: Database.Database, now: number, open: Open, log?: Pick<Logger, 'error'>) {
+  const rows = db
+    .prepare(
+      `select o.*, e.body, e.frame_id fid from core_outbox o join core_events e on e.seq = o.seq
+       where (o.delivered = 0 or o.type = 'problem.item') and o.next_try_at <= ? and o.expires_at > ?
+         and o.quarantined_at is null order by o.seq`,
+    )
+    .all(now, now) as Joined[]
+  return openRows(db, rows, open, now, log)
+}
+
+/** Frames still waiting to go (not bug reports, not quarantined): the resend loop ticks fast while there are any. */
+export function outboxDepthOf(db: Database.Database, now: number): number {
+  return (
+    db
+      .prepare(
+        "select count(*) n from core_outbox where expires_at > ? and type != 'problem.item' and quarantined_at is null",
+      )
+      .get(now) as { n: number }
+  ).n
+}

@@ -33,3 +33,11 @@ export function mcpToolPrefix(name: string): string {
 /** Where the supervisor writes a thread session's generated MCP config (0600 in a 0700 folder). */
 export const workerMcpConfigPath = (talosHome: string, threadId: string): string =>
   `${talosHome}/workers/${threadId}/mcp/mcp.json`
+
+/**
+ * Where a thread session's MCP file lives with the extra lock on (the OS sandbox): in the Talos home's `guards` folder, which a
+ * session can neither read nor write, because the file holds the server credentials (`workers/<id>/mcp/mcp.json` is readable from
+ * a sandboxed session). Main's is `guards/main-mcp.json`.
+ */
+export const lockedWorkerMcpConfigPath = (talosHome: string, threadId: string): string =>
+  `${talosHome}/guards/worker-mcp/${threadId}.json`

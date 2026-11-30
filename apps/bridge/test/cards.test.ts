@@ -199,6 +199,83 @@ describe('cards', () => {
     expect(payloadHash(approved)).toBe(eh)
   })
 
+  test('a card that repeats a field key is refused at creation: the agent is told, nothing is stored or sent', async () => {
+    h = await startHarness()
+    const before = h.bridge.ctx.ledger.list('pending').length
+    const res = await h.bridge.callTool(
+      'card',
+      cardArgs({
+        fields: [
+          { key: 'to', label: 'To', value: 'someone@example.com' },
+          { key: 'to', label: 'To', value: 'someone@example.com', editable: true },
+        ],
+      }),
+    )
+    expect(res.isError).toBe(true)
+    expect(res.content[0]?.text).toContain('duplicate_field_key')
+    expect(h.bridge.ctx.ledger.list('pending')).toHaveLength(before)
+  })
+
+  test('an older stored card that repeats a key: editing the editable copy leaves the read-only copy as shown', async () => {
+    h = await startHarness()
+    const a = await makeCard()
+    // inserted straight into the ledger, as a card made before duplicate keys were refused
+    const old = {
+      ...a,
+      id: 'c_01JBF3V7Q8K2M4N6P8R0S2T4D1',
+      fields: [
+        { key: 'cc', label: 'Cc', value: 'nobody@example.com', editable: false, multiline: false },
+        { key: 'cc', label: 'Cc', value: 'nobody@example.com', editable: true, multiline: false },
+      ],
+    } as CardT
+    old.payload_hash = payloadHash(bindingFrom(old))
+    h.bridge.ctx.ledger.create(old)
+    const binding = bindingFrom(old)
+    const edited = { fields: [{ key: 'cc', value: 'other@example.net' }] }
+    const eh = editedHash(binding, edited)
+    await pushCardResolvePastRelay(h, old, old.payload_hash, 'primary', { edited, edited_hash: eh })
+    await h.waitNotes(1)
+    const meta = ChannelMeta.parse(h.notes[0]?.meta)
+    const approved = JSON.parse(readFileSync(meta.payload_path as string, 'utf8'))
+    expect(approved.fields).toEqual([
+      { key: 'cc', label: 'Cc', value: 'nobody@example.com', editable: false, multiline: false },
+      { key: 'cc', label: 'Cc', value: 'other@example.net', editable: true, multiline: false },
+    ])
+    // what the agent gets is exactly what the owner saw, with only the editable copy changed
+    expect(payloadHash(approved)).toBe(eh)
+    expect({ ...approved, fields: approved.fields.slice(0, 1) }).toEqual({
+      ...binding,
+      fields: binding.fields.slice(0, 1),
+    })
+  })
+
+  test('an older app that changes both copies of a repeated key is refused as edited_hash_mismatch; the card stays pending', async () => {
+    h = await startHarness()
+    const a = await makeCard()
+    const old = {
+      ...a,
+      id: 'c_01JBF3V7Q8K2M4N6P8R0S2T4D2',
+      fields: [
+        { key: 'cc', label: 'Cc', value: 'nobody@example.com', editable: false, multiline: false },
+        { key: 'cc', label: 'Cc', value: 'nobody@example.com', editable: true, multiline: false },
+      ],
+    } as CardT
+    old.payload_hash = payloadHash(bindingFrom(old))
+    h.bridge.ctx.ledger.create(old)
+    const binding = bindingFrom(old)
+    const edited = { fields: [{ key: 'cc', value: 'other@example.net' }] }
+    // the hash an app built before this fix sends: its edit applied by key, to every field with it
+    const oldStyle = payloadHash({
+      ...binding,
+      fields: binding.fields.map((f) => (f.key === 'cc' ? { ...f, value: 'other@example.net' } : { ...f })),
+    })
+    expect(oldStyle).not.toBe(editedHash(binding, edited))
+    await pushCardResolvePastRelay(h, old, old.payload_hash, 'primary', { edited, edited_hash: oldStyle })
+    await h.relay.expectFrame('card.update', (f) => f.reason === 'edited_hash_mismatch', { direction: 'from_bridge' })
+    expect(h.bridge.ctx.ledger.get(old.id)?.state).toBe('pending')
+    expect(h.notes).toHaveLength(0)
+  })
+
   test('kill and revise tell the agent not to run it; revise carries the note', async () => {
     h = await startHarness()
     const a = await makeCard()

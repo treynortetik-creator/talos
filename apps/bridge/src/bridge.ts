@@ -14,6 +14,7 @@ import type { BridgeOptions } from './bridge-options.ts'
 import { BugContextService } from './bug-context/service.ts'
 import { CardExpiry } from './card-expiry.ts'
 import { CardLedger } from './cards-ledger.ts'
+import { BridgeTransport, type CallOptions, proofFromEnv } from './cli-link.ts'
 import { type Clock, realClock } from './clock.ts'
 import { assertSecureRelayUrl, type BridgePaths, paths as pathsOf } from './config.ts'
 import { ConfigFile, supervisorFlagOpts } from './config-file.ts'
@@ -40,6 +41,7 @@ import { HubClient } from './hub/client.ts'
 import { HubServer } from './hub/server.ts'
 import { Inbound } from './inbound.ts'
 import { INSTRUCTIONS as INSTRUCTIONS_TEXT } from './instructions.ts'
+import { keylessMedia } from './keyless-media.ts'
 import { commitRotation, type KeyMaterial, loadBridgeKey, loadKeyFile } from './keys.ts'
 import { agentDirFromEnv } from './last-good.ts'
 import { createLogger, type Logger } from './log.ts'
@@ -137,6 +139,12 @@ function queueSignals(ctx: BridgeContext): {
   return { governor: governorState(ctx), last_owner_at: ctx.store.kvGet('last_owner_ts') ?? null }
 }
 
+/** A thread session's proof for the bridge, when this process runs inside one. */
+const proofOpts = (env: { workerThread?: string; workerNonce?: string }): CallOptions => {
+  const proof = proofFromEnv(env)
+  return proof ? { proof } : {}
+}
+
 export class Bridge {
   readonly ctx: BridgeContext
   readonly paths: BridgePaths
@@ -179,7 +187,7 @@ export class Bridge {
   private relayRestartTold = false
   private healthyStartNoted = false
   /** The two test seams and hooks the bridge reads after its constructor: the first healthy start, and a slow stop. */
-  private readonly after: Pick<BridgeOptions, 'onHealthyStart' | 'stopDelay' | 'peers'>
+  private readonly after: Pick<BridgeOptions, 'onHealthyStart' | 'stopDelay' | 'peers' | 'keyless'>
   private readonly results = new PendingResults()
   private historyKeptAsideTold = false
   private readonly clock: Clock
@@ -211,6 +219,8 @@ export class Bridge {
     const worker = env.workerThread
     if (worker && live) throw new Error('a thread session (TALOS_APP_WORKER_THREAD) never runs as the live bridge')
     const getKey = () => {
+      if (opts.keyless)
+        throw new Error('Sending files and reading attachments go through Talos. Ask the agent in a thread to do it.')
       if (!this.keyRef) throw new Error(`no bridge key at ${p.bridgeKey}; run: talos-app init --relay-url <url>`)
       return this.keyRef
     }
@@ -229,7 +239,7 @@ export class Bridge {
     const store =
       live && !worker ? openHistoryOrKeepAside(p.historyDb, this.log, this.clock.now()).store : openHistory(p.historyDb)
     const devices = new DeviceStore(p.devicesJson)
-    let transport: LiveTransport | HttpTransport | WorkerTransport
+    let transport: LiveTransport | HttpTransport | WorkerTransport | BridgeTransport
     let client: RelayClient | undefined
     let hubClient: HubClient | undefined
     if (worker) {
@@ -241,30 +251,7 @@ export class Bridge {
         log: this.log,
       })
       const ws = new WorkerStore(store.db)
-      transport = new WorkerTransport(
-        worker,
-        hubClient,
-        new HttpTransport(http),
-        ws,
-        this.log,
-        () => this.clock.now(),
-        // the hub's own checks, run here before the HTTP fallback (the context exists once the bridge is built)
-        () => {
-          if (!this.ctx) return undefined
-          this.ctx.config.refresh() // one stat: a thread switched off since the tool call began is seen
-          return {
-            config: this.ctx.config.config,
-            cardRaiser: (id) => ws.cardRaiser(id),
-            ledgerThread: (id) => this.ctx.ledger.get(id)?.thread_id,
-            messageThread: (id) =>
-              (
-                store.db.query('SELECT thread_id FROM messages WHERE id = ?').get(id) as {
-                  thread_id: string
-                } | null
-              )?.thread_id,
-          }
-        },
-      )
+      transport = new WorkerTransport(worker, hubClient, ws, this.log, () => this.clock.now())
     } else if (live) {
       // the socket's events call back into this object, which does not exist yet: they only run after start()
       const wire = {
@@ -275,7 +262,7 @@ export class Bridge {
       }
       transport = new LiveTransport(wire, store, http, this.clock, this.log, (row) => tellAgentOfDrop(this.ctx, row))
     } else {
-      transport = new HttpTransport(http)
+      transport = opts.keyless ? new BridgeTransport(p.hubSock, proofOpts(env)) : new HttpTransport(http)
     }
 
     // every session's plan-usage reading; main's state goes to the app with the newest per kind (router/usage-pool.ts)
@@ -314,7 +301,13 @@ export class Bridge {
       devices,
       store,
       ledger: new CardLedger(store),
-      media: new MediaStore(p, http, this.log),
+      media: keylessMedia(
+        new MediaStore(p, http, this.log),
+        opts.keyless === true,
+        p.hubSock,
+        proofOpts(env),
+        hubClient,
+      ),
       http,
       transport,
       seen: new SeenTracker(live && !worker ? { store, clock: this.clock } : undefined),
@@ -340,7 +333,10 @@ export class Bridge {
       }
       this.ctx.emit = toAgent({ store, clock: this.clock }, config, (n) => router.route(n))
       wireUndo(this.ctx, opts.undo)
-      this.hub = new HubServer(this.ctx, { store: router.store })
+      this.hub = new HubServer(this.ctx, {
+        store: router.store,
+        keyInfo: () => (this.keyRef ? { publicKeyB64: this.keyRef.publicKeyB64, keyId: this.keyRef.keyId } : undefined),
+      })
     }
     // search (docs/V2-FEATURES.md V3): the FTS5 probe decides whether `search/1` is advertised; only the live bridge reconciles
     this.ctx.search = createSearchService(store, { live, log: this.log, mediaDir: p.media })
@@ -493,12 +489,13 @@ export class Bridge {
   static async create(opts: BridgeOptions): Promise<Bridge> {
     const p = pathsOf(opts.env.home)
     let key: KeyMaterial | undefined
-    try {
-      key = await loadBridgeKey(p)
-    } catch (e) {
-      if (!opts.headless && opts.env.live) throw e
-      // headless processes can still list threads and read history without a key
-    }
+    if (!opts.keyless)
+      try {
+        key = await loadBridgeKey(p)
+      } catch (e) {
+        if (!opts.headless && opts.env.live) throw e
+        // headless processes can still list threads and read history without a key
+      }
     return new Bridge(opts, key)
   }
 
@@ -625,6 +622,7 @@ export class Bridge {
   }
 
   private async loadKeyCandidates(): Promise<KeyMaterial[]> {
+    if (this.after.keyless) return [] // a key-less process (a thread session, a command) never reads a key
     const out: KeyMaterial[] = []
     this.keyLabels = []
     if (this.keyRef) {
@@ -857,6 +855,7 @@ export class Bridge {
 
   /** `talos-app rotate` swapped bridge.key: reconnect with the new key (closing the old socket first, so no 4409). */
   private async checkKeyFile() {
+    if (this.after.keyless) return // a key-less process (a thread session, a command) never reads a key
     const m = mtimeMs(this.paths.bridgeKey)
     if (m === this.keyMtime) return
     this.keyMtime = m
@@ -969,6 +968,7 @@ export class Bridge {
     this.ctx.mod.close()
     this.ctx.session.close()
     this.router?.close()
+    this.router?.sessionErrors.stop.close() // the stop watch's re-check timers (router/stop-watch.ts)
     this.hubClient?.close()
     await this.hub?.close().catch(() => {})
     ;(this.ctx.search as Partial<SearchServiceHandle> | undefined)?.stop?.()

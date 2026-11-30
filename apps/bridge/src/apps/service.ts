@@ -27,7 +27,7 @@ import { appResponseFrame, appUpdateFrame, cardUpdateFrame, replyFrame } from '.
 import { quietWatch } from '../fs-watch.ts'
 import { appCardActionLine, appMessageNotification, appToolCallNotification } from '../notify.ts'
 import { appsFix, say } from '../owner-words.ts'
-import { type CaptureT, deleteCapture, pruneCaptures, readCapture } from './captures.ts'
+import { type CaptureT, deleteCapture, pruneCapturesInUse, readCapture } from './captures.ts'
 import { type AppCardPayloadT, cardPayloadOf, prettyArgs, sendAppCard } from './cards.ts'
 import {
   type AppCatalogT,
@@ -217,19 +217,13 @@ export class AppService {
       await this.sweepPending(now)
       if (now - this.lastPrune > 5 * 60_000 || now < this.lastPrune) {
         this.lastPrune = now
-        pruneCaptures(this.paths, now, this.keepCaptureIds())
+        pruneCapturesInUse(this.paths, now, [], (m, f) => this.ctx.log.warn(m, f))
         this.store.prune(now)
       }
     } finally {
       this.ticking = false
       this.arm()
     }
-  }
-
-  private keepCaptureIds(): Set<string> {
-    const keep = new Set<string>()
-    for (const c of listClaimed(this.paths)) if (c.linked) keep.add((c.req as ClaimedRequestT).tool_use_id)
-    return keep
   }
 
   // ---- catalog ---------------------------------------------------------------------------------------------------

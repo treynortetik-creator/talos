@@ -204,6 +204,9 @@ problemRoutes.post('/api/problems', requireSession, requireCsrf, rateLimit('prob
   // Only the bug inbox, which checked another install's signature, makes a report from another install.
   if (parsed.data.source === 'install')
     return c.json({ error: 'bad_request', message: 'not a problem report from this install' }, 400)
+  // `attached` is built only by the relay (the owner's own bug report, the bug inbox); an app never sends it (R1-6).
+  if (parsed.data.attached !== undefined)
+    return c.json({ error: 'bad_request', message: 'attached is not part of a problem report from the app' }, 400)
   // The relay knows its own version and the app does not; set it here so every report from the app carries it.
   const p = scrubProblem({ ...parsed.data, versions: { ...parsed.data.versions, relay: VERSION.slice(0, 40) } })
   if (p.screenshot) {

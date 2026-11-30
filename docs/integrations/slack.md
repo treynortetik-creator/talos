@@ -44,10 +44,12 @@ Loop guards, both ways:
 - Your own connection drops messages from your bot connections' bots: their bot user ids and their app ids (a bot
   posting under a custom name carries only the app id). The relay passes these in. Once a bot is known, only that bot
   is dropped; other apps' bots reach you as before. With no bot connection nothing changes.
-- For the first day after a bot connection is made, until it has learned which bot it is, your connection refuses every
-  bot's message (people still come through), so the agent's bot cannot reach you and trigger a reply before it is
-  known. These show in Recent deliveries as `held_bot_unknown`. A bot connection that never hears from Slack (set up but
-  never installed) holds nothing back after that day.
+- For the first day after a bot connection is made, until it has learned which bot it is, your connection holds every
+  bot's message back (people still come through), so the agent's bot cannot reach you and trigger a reply before it is
+  known. Held messages show in Recent deliveries as `held_bot_unknown` and are replayed once the bot is known (the bot's
+  own are then dropped, other apps' bots come through). At most 50 are held per connection (a 51st is refused and shows
+  as `held_bot_unknown_full`), and one held for more than 24 hours is dropped. A bot connection that never hears from
+  Slack (set up but never installed) holds nothing back after that day, and what was held is replayed then.
 
 Which bot it is: Talos reads the bot's user id and app id from the first signed event Slack sends (the `authorizations`
 entry with `is_bot: true`, and `api_app_id`) and saves them. A user id given at setup (`bot_user_id`) wins and is never
@@ -56,7 +58,7 @@ is not learned. An event Slack delivered for a person rather than the bot (an ap
 as `not_bot`, so your own messages never land on an agent's connection. So give an agent's Slack app bot scopes only:
 an app with user scopes too may have events delivered for the person, which a bot connection refuses. Saving a new bot
 user id or Signing Secret later makes the connection learn its bot again from the next event (and your connection
-holds bots back again for a day meanwhile). If the new secret belongs to a different app, the old secret still verifies
+holds bots' messages back again for a day meanwhile). If the new secret belongs to a different app, the old secret still verifies
 for 24 hours; should an event from the old app arrive first, its bot is learned and the new app's events show as
 `other_bot`. Save the new app's bot user id to fix that.
 

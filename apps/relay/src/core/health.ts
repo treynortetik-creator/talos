@@ -297,7 +297,7 @@ export class HealthWatch {
     const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString())
     const relayProblems: RelayProblemT[] = []
     if (this.d.storageBytes() > this.d.env.VOLUME_SOFT_CAP_MB * 1024 * 1024) relayProblems.push('storage_full')
-    if (subs === 0 && !ntfy) relayProblems.push('no_alert_path')
+    if (subs === 0 && !ntfy && !this.d.push.hasApnsPath) relayProblems.push('no_alert_path')
     const beat = this.lastBeat()
     // clamped to this process' start, as the watchdog reads it: right after a redeploy the bridge is only waiting out its
     // backoff, not offline since its last hello before the deploy (bug hunt R7)

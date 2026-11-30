@@ -85,14 +85,32 @@ export function listPending(p: AppPaths, nowMs: number): PendingListing {
   return out
 }
 
+/**
+ * The captures still in use: each claimed request linked to a tool call takes its result from one. Every pruner keeps them.
+ * Throws when the claimed requests cannot all be read (the folder cannot be listed, or a file cannot be read or is not a
+ * request): then which captures are in use is not known.
+ */
+export function linkedCaptureIds(p: AppPaths): Set<string> {
+  const keep = new Set<string>()
+  for (const c of listClaimed(p, { strict: true })) if (c.linked) keep.add((c.req as ClaimedRequestT).tool_use_id)
+  return keep
+}
+
+/**
+ * The claimed requests. A file that is half-written, gone or not a request is skipped, and a folder that cannot be listed holds
+ * none; with `strict`, only a folder or file that is not there is skipped, and anything else throws.
+ */
 export function listClaimed(
   p: AppPaths,
+  o: { strict?: boolean } = {},
 ): Array<{ req: ClaimedRequestT | AppPendingRequestT; linked: boolean; mtimeMs: number }> {
   const out: Array<{ req: ClaimedRequestT | AppPendingRequestT; linked: boolean; mtimeMs: number }> = []
+  const gone = (e: unknown) => (e as NodeJS.ErrnoException).code === 'ENOENT'
   let names: string[]
   try {
     names = readdirSync(p.claimed)
-  } catch {
+  } catch (e) {
+    if (o.strict && !gone(e)) throw e
     return out
   }
   for (const n of names) {
@@ -108,8 +126,10 @@ export function listClaimed(
       }
       const bare = AppPendingRequest.safeParse(raw)
       if (bare.success) out.push({ req: bare.data, linked: false, mtimeMs })
-    } catch {
+      else if (o.strict) throw new Error(`claimed request ${n} is not a request`)
+    } catch (e) {
       // half-written or gone
+      if (o.strict && !gone(e)) throw e
     }
   }
   return out

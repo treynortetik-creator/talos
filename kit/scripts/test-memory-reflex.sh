@@ -19,7 +19,7 @@ talos_test_sandbox "$SB"
 unset CHRONOS_RUN TALOS_UNATTENDED CHRONOS_CONFIG
 export KIT SB
 python3 - <<'PY'
-import json, os, subprocess, sys, time, shutil
+import json, math, os, subprocess, sys, time, shutil
 
 KIT, SB = os.environ["KIT"], os.environ["SB"]
 A = os.path.join(SB, "agent")
@@ -458,13 +458,35 @@ check("a note deleted since the last build is never pointed at (no ghosts)", got
 logp = os.path.join(sd, "reflex-log.jsonl")
 logtxt = open(logp).read() if os.path.exists(logp) else ""
 check("the log records pointers, never the prompt text", logtxt and "said so" not in logtxt and "Quarterly Budget" not in logtxt)
-srt = sorted(timings)
-# The budget is slack for this machine, so it scales as every test budget does (TALOS_TEST_TIME_FACTOR: the gate sets 3 on a
-# small Mac, where this ran 64 ms alone and 164-234 ms beside the rest of the gate's tests); 1 elsewhere.
-try:
-    tf = max(1.0, float(os.environ.get("TALOS_TEST_TIME_FACTOR") or 1))
-except ValueError:
-    tf = 1.0
+# test seam: TALOS_REFLEX_SAMPLES_MS ("199,199,...") stands in for the measured runs, so a test can feed the bound a slow reading
+srt = sorted(float(x) for x in os.environ["TALOS_REFLEX_SAMPLES_MS"].split(",")) if os.environ.get("TALOS_REFLEX_SAMPLES_MS") else sorted(timings)
+# The budget is slack for this machine, so it scales as every test budget does: TALOS_TEST_TIME_FACTOR (the gate and CI set it: 3 on a
+# small Mac, where this ran 64 ms alone and 164-234 ms beside the rest of the gate's tests). Run on its own with none set, it takes the
+# same rule as the repo's (scripts/talos-machine.sh, talos_time_factor): the kit is shipped and cannot source that file, so this is a
+# small copy: factor = max(core floor, clamp(ceil(load / cores), 1, 4)); the floor is 3 on 4 cores or fewer, else 1; load is the larger
+# of the 1- and 5-minute load averages (GATE_LOAD, "1.5" or "1.5 2.5", is the repo's own test reading of it). It read 199 ms at load 14 on 4 cores.
+def time_factor():
+    given = os.environ.get("TALOS_TEST_TIME_FACTOR")
+    if not given:
+        return load_factor()
+    try:
+        return max(1.0, float(given))
+    except ValueError:
+        return 1.0
+
+
+def load_factor():
+    cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+    floor = 1 if cores > 4 else 3
+    try:
+        raw = os.environ.get("GATE_LOAD")
+        load = max(float(x) for x in raw.split()[:2]) if raw else max(os.getloadavg()[:2])
+    except (ValueError, OSError):
+        return float(floor)
+    return float(max(floor, min(4, max(1, math.ceil(load / cores)))))
+
+
+tf = time_factor()
 med_cap, p90_cap = 150 * tf, 500 * tf
 
 

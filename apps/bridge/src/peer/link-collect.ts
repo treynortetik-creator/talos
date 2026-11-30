@@ -3,6 +3,11 @@
 // the code (signed): when the other side has redeemed it, the relay hands over its inbox url and secret ONCE; we check both again, keep
 // the secret in the key store, add the peer to config.json, and the owner gets "Linked with <name>" (changes.ts). A second use of the
 // same valid code, noticed by the relay, is told as "Link to <name> was taken by another install; run talos-app peer remove <name>".
+// Only that says "taken". A full list of linked agents, or a key store that cannot be written, each has its own words. The relay hands
+// the url and secret over ONCE, so a key store failure keeps them in this bridge's memory (never on disk) and the next poll tries
+// again while the code is watched. The link record gets only a `key_failed` mark (no secret), so a restart, which forgets what was
+// held, or the watch running out closes the link with the key store words. A second use the relay noticed says "taken" first,
+// whatever else happens on this side.
 // Nothing here is ever logged but the peer's name; the secret and the url never leave this function except into the key store and config.
 import { checkPeerInboxUrl, isPeerSecret, PEER_DAILY_CAP_DEFAULT, PEER_MAX, PeerName } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice } from '../context.ts'
@@ -25,7 +30,30 @@ const unfinishedText = (name: string): string =>
   `Link with ${name} didn't finish on this side; run talos-app peer remove ${name} and link again.`
 const takenText = (name: string): string =>
   `Link to ${name} was taken by another install; run talos-app peer remove ${name}`
+const keyRetryText = (name: string): string =>
+  `Link with ${name}: Talos couldn't save its key in the key store; it will try again in a moment.`
+const keyGaveUpText = (name: string): string =>
+  `Link with ${name} didn't finish: Talos couldn't save its key in the key store; run talos-app peer remove ${name} and link again.`
+const fullText = (name: string): string =>
+  `Link with ${name} didn't finish: this Talos already has ${PEER_MAX} linked agents, the most it can keep; run talos-app peer remove ${name} and another one you no longer use, then link again.`
 let running: Promise<void> = Promise.resolve()
+
+/**
+ * What the relay handed over for a link whose key could not be stored yet: memory only, for the next poll's try, one map per
+ * running bridge (a restart starts empty). Keyed by the inbox; used only while that link is open and the relay says the code was
+ * collected (a fresh hand-over wins), dropped whenever the link closes, and swept when its record is gone.
+ */
+type Held = Map<string, { url: string | undefined; secret: string | undefined }>
+const heldBy = new WeakMap<BridgeContext, Held>()
+const heldOf = (ctx: BridgeContext): Held => {
+  let m = heldBy.get(ctx)
+  if (!m) {
+    m = new Map()
+    heldBy.set(ctx, m)
+  }
+  return m
+}
+const heldKey = (rec: InboundPeer): string => `${rec.name}\u0000${rec.conn_id}`
 
 export function collectPeerLinks(ctx: BridgeContext, now: number = Date.now()): Promise<void> {
   running = running.then(() => look(ctx, now)).catch(() => undefined)
@@ -37,7 +65,11 @@ const watched = (p: InboundPeer, now: number): boolean =>
 
 async function look(ctx: BridgeContext, now: number): Promise<void> {
   if (ctx.mode !== 'live' || ctx.worker) return
-  for (const rec of readInboundPeers(ctx.env.home)) {
+  const recs = readInboundPeers(ctx.env.home)
+  const held = heldOf(ctx)
+  const live = new Set(recs.filter((r) => r.link?.state === 'open').map(heldKey))
+  for (const k of held.keys()) if (!live.has(k)) held.delete(k) // a removed or closed record keeps nothing in memory
+  for (const rec of recs) {
     if (!watched(rec, now) || !PeerName.safeParse(rec.name).success) continue
     try {
       await one(ctx, rec, now)
@@ -72,21 +104,43 @@ async function one(ctx: BridgeContext, rec: InboundPeer, now: number): Promise<v
     throw e
   }
   let state = link.state
-  // handed over (and wiped) by a read whose answer never got here: nothing is left to collect
-  if (st.state === 'collected' && link.state === 'open') return unfinished(ctx, rec)
-  if (st.state === 'redeemed' && link.state === 'open') {
-    const ok = await accept(ctx, rec, st.back_url, st.back_secret)
-    if (ok === 'invalid') return unfinished(ctx, rec)
-    if (ok === 'store') {
-      setLink(ctx, rec, { state: 'closed', taken: true })
-      await postSystemNotice(ctx, takenText(rec.name), { silent: true })
-      return
-    }
-    state = 'done'
-  }
+  // a second use the relay noticed is told first: no other outcome on this side may hide it
   if (st.replayed && !link.taken) {
     setLink(ctx, rec, { taken: true })
     await postSystemNotice(ctx, takenText(rec.name), { silent: true })
+  }
+  const held = heldOf(ctx)
+  const key = heldKey(rec)
+  const kept = link.state === 'open' ? held.get(key) : undefined
+  // handed over (and wiped) by a read whose answer never got here, and not kept from a failed store: nothing is left to collect
+  if (st.state === 'collected' && link.state === 'open' && !kept) return unfinished(ctx, rec)
+  if ((st.state === 'redeemed' || (st.state === 'collected' && kept)) && link.state === 'open') {
+    const got =
+      st.state === 'redeemed' ? { url: st.back_url, secret: st.back_secret } : (kept as NonNullable<typeof kept>)
+    const ok = await accept(ctx, rec, got.url, got.secret)
+    if (ok !== 'keychain') held.delete(key)
+    if (ok === 'invalid') return unfinished(ctx, rec)
+    if (ok === 'full') {
+      setLink(ctx, rec, { state: 'closed', until: 0 })
+      await postSystemNotice(ctx, fullText(rec.name), { silent: true })
+      return
+    }
+    if (ok === 'keychain') {
+      if (now > link.until + WATCH_SLACK_MS) {
+        // the watch ran out with the key still not stored: closed, with the key store words
+        held.delete(key)
+        setLink(ctx, rec, { state: 'closed', until: 0 })
+        await postSystemNotice(ctx, keyGaveUpText(rec.name), { silent: true })
+        return
+      }
+      held.set(key, got)
+      if (!link.key_failed) {
+        setLink(ctx, rec, { key_failed: true })
+        await postSystemNotice(ctx, keyRetryText(rec.name), { silent: true }) // told once, then tried quietly
+      }
+      return
+    }
+    state = 'done'
   }
   // an open code that ran out, or a link watched past its slack, stops being asked about
   const l = readInboundPeers(ctx.env.home).find((p) => p.name === rec.name)?.link
@@ -106,19 +160,28 @@ async function one(ctx: BridgeContext, rec: InboundPeer, now: number): Promise<v
     )
 }
 
-/** The link ended without a stored peer on this side: closed (never silently), and the owner gets one fixed row. */
+/**
+ * The link ended without a stored peer on this side: closed (never silently), and the owner gets one fixed row, with the key store
+ * words when the key store is why (`key_failed`, which outlives a restart).
+ */
 async function unfinished(ctx: BridgeContext, rec: InboundPeer): Promise<void> {
+  heldOf(ctx).delete(heldKey(rec))
+  const keyFailed = readInboundPeers(ctx.env.home).find((p) => p.name === rec.name)?.link?.key_failed === true
   setLink(ctx, rec, { state: 'closed', until: 0 })
-  await postSystemNotice(ctx, unfinishedText(rec.name), { silent: true })
+  await postSystemNotice(ctx, (keyFailed ? keyGaveUpText : unfinishedText)(rec.name), { silent: true })
 }
 
-/** Checks what the relay handed over again, then stores it. False when anything is wrong or cannot be written (nothing is left half done). */
+/**
+ * Checks what the relay handed over again, then stores it; nothing is left half done when it fails. `invalid`: what was handed
+ * over is wrong, or the config could not be written. `full`: this install already has PEER_MAX linked agents. `keychain`: the
+ * key store refused the secret (the link stays open, so the caller can try again).
+ */
 async function accept(
   ctx: BridgeContext,
   rec: InboundPeer,
   url: string | undefined,
   secret: string | undefined,
-): Promise<'ok' | 'invalid' | 'store'> {
+): Promise<'ok' | 'invalid' | 'full' | 'keychain'> {
   const checked = checkPeerInboxUrl(url)
   if (checked === null || typeof secret !== 'string' || !isPeerSecret(secret)) return 'invalid'
   const name = rec.name
@@ -130,20 +193,33 @@ async function accept(
   const file = ctx.config
   file.refresh()
   const had = file.config.peers.find((p) => p.name === name)
-  if (!had && file.config.peers.length >= PEER_MAX) return 'store'
+  if (!had && file.config.peers.length >= PEER_MAX) return 'full'
   const cap = rec.link?.cap ?? had?.daily_cap ?? PEER_DAILY_CAP_DEFAULT
+  const account = peerSecretAccount(name)
+  // the key an older peer of the same name already sends with: a failure here must leave it exactly as it was
+  let before: string | undefined
   try {
-    await store.set(PEER_SECRET_SERVICE, peerSecretAccount(name), secret)
+    before = await store.get(PEER_SECRET_SERVICE, account)
+    await store.set(PEER_SECRET_SERVICE, account, secret)
+  } catch {
+    return 'keychain' // nothing was written (the store never replaces an item it cannot write), so nothing is undone
+  }
+  try {
+    // linked again: sending is allowed once more. Cleared before the config entry, so a ledger that fails leaves no peer in the
+    // config that this link half made.
+    new PeerLedger(ctx.store.db).clearRevoked(name)
     setLink(ctx, rec, { state: 'done' }) // before the config entry, so its row reads "Linked with", not "Linked peer added"
     file.update((c) => ({
       ...c,
       peers: [...c.peers.filter((p) => p.name !== name), { name, url: checked, daily_cap: cap }],
     }))
-    new PeerLedger(ctx.store.db).clearRevoked(name) // linked again: sending is allowed once more
     return 'ok'
   } catch {
-    setLink(ctx, rec, { state: 'closed' })
-    await store.delete(PEER_SECRET_SERVICE, peerSecretAccount(name)).catch(() => undefined)
-    return 'store'
+    // nothing reached the config (update writes whole or throws): undo only what this call did. The key it wrote goes; an
+    // older peer of the same name gets its own key back.
+    setLink(ctx, rec, { state: 'open' }) // the caller closes it with the "didn't finish" row
+    if (before === undefined) await store.delete(PEER_SECRET_SERVICE, account).catch(() => undefined)
+    else await store.set(PEER_SECRET_SERVICE, account, before).catch(() => undefined)
+    return 'invalid'
   }
 }

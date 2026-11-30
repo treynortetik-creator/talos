@@ -217,6 +217,36 @@ describe('HomeScreen', () => {
     expect(client.store.getState().unread.general).toBe(0)
   })
 
+  it('Mark done on a thread whose messages are not loaded marks read up to its known seq, never 0', async () => {
+    const client = setup()
+    client.store.setState((s) => ({ ...s, unread: { general: 2 }, messages: {}, lastSeq: 0, serverSeq: 7 }))
+    const marks: number[] = []
+    const real = client.markThreadRead.bind(client)
+    client.markThreadRead = (id, upTo, o) => {
+      marks.push(upTo)
+      return real(id, upTo, o)
+    }
+    renderWith(<HomeScreen />, client)
+    await userEvent.click(screen.getByRole('button', { name: /More actions for General/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Mark done' }))
+    expect(marks).toEqual([7])
+    expect(client.store.getState().unread.general).toBe(0)
+  })
+
+  it('Mark done with no seq known anywhere sends nothing (a mark of 0 would leave the unread in place)', async () => {
+    const client = setup()
+    client.store.setState((s) => ({ ...s, unread: { general: 2 }, messages: {}, lastSeq: 0, serverSeq: undefined }))
+    const marks: number[] = []
+    client.markThreadRead = (_id, upTo) => {
+      marks.push(upTo)
+      return true
+    }
+    renderWith(<HomeScreen />, client)
+    await userEvent.click(screen.getByRole('button', { name: /More actions for General/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Mark done' }))
+    expect(marks).toEqual([])
+  })
+
   it('Mark done on a snoozed inbox item offers Undo, and Undo brings the snooze back (audit D35)', async () => {
     const until = new Date(Date.now() + 3 * 3600_000).toISOString()
     const item = makeItem({ title: 'Snoozed mail', state: 'snoozed', snooze_until: until })

@@ -13,6 +13,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { type AgentConfigT, DeviceId, PeerName, readWorkersFile, threadSessionMode } from '@talos-app/protocol'
 import { LAST_OWNER_DEVICE_KEY, outsideRefusalForCli } from './agent-quiet.ts'
+import { LAST_DEVICE } from './cli-ops.ts'
 import { type BridgeEnv, paths } from './config.ts'
 import { ConfigFile } from './config-file.ts'
 import { DeviceStore } from './devices.ts'
@@ -110,15 +111,16 @@ export function revokeRefusal(
   devicesJson: string,
   id: string | undefined,
   store: HistoryStore | undefined,
+  /** `marked`: the device is already marked revoked here (the command marks it before it asks the bridge): judge it as if it were not. */
+  opts: { marked?: boolean } = {},
 ): string | undefined {
   if (!id || !DeviceId.safeParse(id).success) return undefined // the command's own usage error
   const devices = new DeviceStore(devicesJson)
   if (devices.isCorrupt())
     return 'talos-app devices revoke: devices.json is unreadable, so it is not run for the agent.'
   const target = devices.get(id)
-  if (!target || target.revoked_at) return undefined // never approved, or already revoked: nothing to lock out
-  if (!devices.list().some((d) => d.id !== id && !d.revoked_at))
-    return 'talos-app devices revoke: that is the last approved device; revoking it would lock the owner out. He can do it in a terminal.'
+  if (!target || (target.revoked_at && !opts.marked)) return undefined // never approved, or already revoked: nothing to lock out
+  if (!devices.list().some((d) => d.id !== id && !d.revoked_at)) return LAST_DEVICE
   let latest: string | undefined
   try {
     latest = (JSON.parse(store?.kvGet(LAST_OWNER_DEVICE_KEY) ?? 'null') as { device_id?: unknown } | null)?.device_id as
@@ -128,9 +130,9 @@ export function revokeRefusal(
     latest = undefined
   }
   if (typeof latest !== 'string')
-    return "talos-app devices revoke: I can't tell which device the owner's latest message came from, so no approved device is revoked for the agent. He can do it in a terminal."
+    return "talos-app devices revoke: I can't tell which device the owner's latest message came from, so no approved device is revoked for the agent. He can do it in a terminal. Use the app, or revoke it from another device."
   if (latest === id)
-    return "talos-app devices revoke: that is the device the owner's latest message came from; revoking it would lock him out. He can do it in a terminal."
+    return "talos-app devices revoke: that is the device the owner's latest message came from; revoking it would lock him out. He can do it in a terminal. Use the app, or revoke it from another device."
   return undefined
 }
 

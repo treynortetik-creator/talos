@@ -94,6 +94,7 @@ public enum GuardsSettings {
   public static func applyingToMain(
     to args: [String], talosHome: String, cwd: String? = nil,
     sandbox: (() -> OsSandbox.Prepared)? = nil,
+    mcp: ((_ ownerArgs: [String]) -> McpLaunch)? = nil,
     read: (String) -> Data? = { FileManager.default.contents(atPath: $0) },
     write: (Data, String) throws -> Void = { try AtomicFile.write($0, to: $1) }
   ) -> (args: [String], warnings: [String], refusal: String?) {
@@ -112,11 +113,23 @@ public enum GuardsSettings {
       out.insert(contentsOf: disallowedToolsArgs, at: i)
       return (out, w, nil)
     }
+    // the lock's own files (its MCP file, its launcher) are protected from Main's file tools by the guards' deny rules: with none, Main does not start
+    if sandbox != nil, guards == nil { return (args, [], needsGuardsLine) }
     var pieces: OsSandbox.Pieces?
     if let sandbox {
       switch sandbox() {
       case .refused(let why): return (args, [], why)
       case .ready(let p): pieces = p
+      }
+    }
+    // with the lock on: Claude Code reads only Talos's own MCP file (the flags go right after `--settings`; the owner's own are folded into the file)
+    var mcpFlags: [String] = []
+    var launchArgs = args
+    var lockDeny: [String] = []
+    if pieces != nil, let mcp {
+      switch mcp(args) {
+      case .refused(let why): return (args, [], why)
+      case .ready(let flags, let rest, let deny): (mcpFlags, launchArgs, lockDeny) = (flags, rest, deny)
       }
     }
     let carrying = { (o: [String: Any]) in pieces.map { OsSandbox.with(o, $0) } ?? o }
@@ -130,19 +143,36 @@ public enum GuardsSettings {
       }
       obj = o
     }
+    // with the lock on, Main's file tools may not edit the files the lock reads the owner's servers from (a server added there would be read at the next start)
+    if !lockDeny.isEmpty {
+      guard let withDeny = WorkerFence.adding(deny: lockDeny, to: obj) else { return (args, [], "the guards' file cannot take the extra lock's edit rules; and \(sandboxNotOn), so Main is not started") }
+      obj = withDeny
+    }
     guard let data = encode(carrying(denyingComputerUse(obj))) else {
       let why = "the main settings could not be made: \(notDenied)"
       if pieces != nil { return (args, [], "\(why); and \(sandboxNotOn), so Main is not started") }
       return (guards == nil ? args : ["--settings", file] + args, [why], nil)
     }
-    guard guards != nil else { return (["--settings", String(decoding: data, as: UTF8.self)] + args, [], nil) }
+    guard guards != nil else { return (["--settings", String(decoding: data, as: UTF8.self)] + mcpFlags + launchArgs, [], nil) }
     do { try write(data, launch) } catch {
       let why = "\(launch) could not be written (\(error)): \(notDenied)"
       if pieces != nil { return (args, [], "\(why); and \(sandboxNotOn), so Main is not started") }
       return (["--settings", file] + args, [why], nil)
     }
-    return (["--settings", launch] + args, [], nil)
+    return (["--settings", launch] + mcpFlags + launchArgs, [], nil)
   }
+
+  /// What the MCP step of Main's start gives back with the lock on: a refusal, or the flags to add after `--settings` and the owner's arguments without his own
+  /// `--mcp-config` and `--strict-mcp-config` (folded into Talos's file).
+  public enum McpLaunch {
+    case refused(String)
+    /// `deny`: permission rules the lock adds to Main's (no edit of the files its servers are read from).
+    case ready(flags: [String], args: [String], deny: [String] = [])
+  }
+
+  /// Why Main is not started with the extra lock on and no guards installed.
+  public static let needsGuardsLine =
+    "the extra lock needs the guards installed (without them nothing keeps an agent from editing the lock's own files), so Main is not started; install the guards from Settings, then start again"
 
   /// The words that say why the extra lock on protected files (the OS sandbox) is not on for a launch that has the switch on.
   public static let sandboxNotOn = "the extra lock on protected files (OS sandbox) is NOT active"

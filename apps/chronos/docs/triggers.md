@@ -31,6 +31,9 @@ keep the clock schedule as well. A one-shot job cannot have triggers.
 4. At most `event_rate_per_hour` (default **6**) events fire per job per hour. The rest wait and fire when
    the budget returns. (A queued webhook delivery is dropped after 24 hours; a Gmail search only looks at the
    last day, `newer_than:1d`.)
+   Events for a job on hold wait until you approve it: webhooks up to 24 hours, at most 20; files at most 20 (newest first); Gmail and GitHub at most 10.
+   When more than 20 files arrived during the hold, the rest are skipped and Chronos says so through `notify`: "N files arrived while this
+   job was on hold; the newest 20 will run. The rest were skipped."
 5. Success is a clean exit with no error result. Chronos then writes the done-marker, saves the final
    message as `reports/<id>-<date>-<hash>.md`, and sends the `notify` message if the job says `always`.
    A failed event run is reported through `notify` (unless `never`) and **not retried**. It never marks the

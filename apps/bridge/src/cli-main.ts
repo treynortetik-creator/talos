@@ -1,4 +1,5 @@
-// `talos-app` CLI (spec 4.8). Never opens the bridge socket (4.10): everything goes over the signed HTTP API or files.
+// `talos-app` CLI (spec 4.8). It never opens the bridge's relay socket (4.10): it reads files, or asks the live bridge on hub.sock
+// for a named operation that the bridge signs (cli-link.ts, cli-ops.ts). Only `enroll` and `rotate` load bridge.key.
 
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -8,6 +9,9 @@ import { DeviceId, type Frame, HookDigestFrame, isIanaZone, signRotation } from 
 import { certifyRotation, rotationsProblem } from './attest.ts'
 import { Bridge } from './bridge.ts'
 import { CHANNEL_OFF_TEXT, launchEnv } from './claude-env.ts'
+import { BridgeRelay, proofFromEnv, type RelayCalls } from './cli-link.ts'
+import { LAST_DEVICE } from './cli-ops.ts'
+import { cloneInstallArgv } from './clone-install.ts'
 import { checkCodex, runCodex } from './codex.ts'
 import { assertSecureRelayUrl, type BridgeEnv, defaultHome, loadEnv, paths } from './config.ts'
 import { parseConfig } from './config-file.ts'
@@ -23,7 +27,9 @@ import {
   type KeyMaterial,
   loadBridgeKey,
   loadKeyFile,
+  type PublicKeyInfo,
   prepareRotation,
+  readKeyPublic,
 } from './keys.ts'
 import { hasTalosKit, isPlainFolder, noKitMessage, recordPlainFolder } from './kit-marker.ts'
 import { formatLogLine, tailLines } from './log-tail.ts'
@@ -58,6 +64,7 @@ import {
 } from './subagent-tee-install.ts'
 import { agentUnlessLocked, terminalOnly, unknownSubcommand, usageText } from './talos.ts'
 import { cmdTheme } from './theme-cli.ts'
+import { AnswerLostError, BridgeNotRunningError } from './transport.ts'
 import { cmdTrust } from './trust-cli.ts'
 import { checkoutProblemVia, NO_GIT, updaterGit } from './updater-git.ts'
 import { cmdV2 } from './v2-cli.ts'
@@ -103,7 +110,32 @@ function needRelay(env: BridgeEnv): string {
   return env.relayUrl
 }
 
-async function httpFor(env: BridgeEnv) {
+/** The public half of a key file, or undefined when it is missing or damaged (the callers only name the key). */
+function readPublicOrUndefined(path: string): PublicKeyInfo | undefined {
+  try {
+    return readKeyPublic(path)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The relay calls of every command that runs while an agent exists: the live bridge makes them, signed with its own key
+ * (cli-link.ts, cli-ops.ts), so these commands never load bridge.key. With no live bridge they say so and send nothing.
+ */
+async function httpFor(env: BridgeEnv, answerMs?: number): Promise<RelayCalls> {
+  const proof = proofFromEnv(env)
+  return new BridgeRelay(paths(env.home).hubSock, {
+    ...(proof ? { proof } : {}),
+    ...(answerMs !== undefined ? { timeoutMs: answerMs } : {}),
+  })
+}
+
+/**
+ * The two commands that run with no agent to ask keep the key: `enroll` (it runs before any agent exists) and `rotate` (the
+ * owner runs it in a terminal; it swaps the key itself). Nothing else may call this (key-less-cli.test.ts audits it).
+ */
+async function httpWithKey(env: BridgeEnv) {
   const key = await loadBridgeKey(paths(env.home))
   return new RelayHttp(needRelay(env), () => key)
 }
@@ -169,26 +201,52 @@ export async function keyRefusedHint(env: BridgeEnv, e?: RelayHttpError, localNo
       })
     }
   }
-  const key = await loadKeyFile(paths(env.home).bridgeKey).catch(() => undefined)
+  const key = readPublicOrUndefined(paths(env.home).bridgeKey)
   const line = key ? `BRIDGE_PUBKEY=${key.publicKeyB64}` : 'BRIDGE_PUBKEY=<run: talos-app init>'
   return `The relay turned away ${say({ mac: "this Mac's", linux: "this computer's" })} key. Most likely fix: in Railway open your relay service, set the variable ${line} and press Deploy (if you have run \`talos-app rotate\`, also set BRIDGE_PUBKEY_FORCE=1 for that one deploy, then remove it). Phones paired before going back to an older key have to pair again. If that line is already there, check ${say({ mac: "this Mac's", linux: "this computer's" })} date and time is set to automatic: the relay also answers 401 when the clock is more than 2 minutes off.`
 }
 
-export type RelayAuth = { ok: true } | { ok: false; refused: boolean; message: string }
+export type RelayAuth =
+  | { ok: true }
+  | { ok: false; refused: boolean; message: string; notRunning?: true; noAnswer?: true; threadSession?: true }
+
+/** How long status and doctor wait for the bridge to answer a relay check: longer than a healthy relay call, far shorter than a stuck bridge. */
+export const RELAY_CHECK_WAIT_MS = 20_000
 
 /** Proves the relay accepts THIS Mac: one signed, read-only call (GET /bridge/digest?since=<now>, 401 on a refused key). */
-export async function probeRelayAuth(env: BridgeEnv, nowMs: number): Promise<RelayAuth> {
+export async function probeRelayAuth(
+  env: BridgeEnv,
+  nowMs: number,
+  answerMs = RELAY_CHECK_WAIT_MS,
+): Promise<RelayAuth> {
   if (!env.relayUrl) return { ok: false, refused: false, message: 'TALOS_APP_RELAY_URL is not set' }
-  let http: RelayHttp
-  try {
-    http = await httpFor(env)
-  } catch (e) {
-    return { ok: false, refused: false, message: (e as Error).message }
-  }
+  // a thread session may only post into its own thread on the bridge's socket, so this check is Main's to make (it changes nothing)
+  if (proofFromEnv(env))
+    return {
+      ok: false,
+      refused: false,
+      threadSession: true,
+      message: 'a thread session does not make this check; Main does',
+    }
+  const http = await httpFor(env, answerMs)
   try {
     await http.getDigest(new Date(nowMs).toISOString())
     return { ok: true }
   } catch (e) {
+    if (e instanceof BridgeNotRunningError)
+      return {
+        ok: false,
+        refused: false,
+        notRunning: true,
+        message: "Talos isn't running on this computer, so the relay was not asked",
+      }
+    if (e instanceof AnswerLostError)
+      return {
+        ok: false,
+        refused: false,
+        noAnswer: true,
+        message: 'Talos did not answer in time, so the relay was not checked',
+      }
     if (e instanceof RelayHttpError && e.status === 401)
       return { ok: false, refused: true, message: await keyRefusedHint(env, e) }
     if (e instanceof RelayHttpError)
@@ -273,9 +331,13 @@ const yes = (a: string) => /^\s*y(es)?\s*$/i.test(a)
 function enrollCli(env: BridgeEnv, io: CliIO, deps: CliDeps): EnrollCli {
   const p = paths(env.home)
   return {
-    http: () => httpFor(env),
+    http: () => httpWithKey(env), // enroll runs before any agent exists, so no bridge can sign for it
     relayUrl: () => needRelay(env),
-    bridgeKeyB64: async () => (await loadBridgeKey(paths(env.home))).publicKeyB64,
+    bridgeKeyB64: async () => {
+      const k = readKeyPublic(paths(env.home).bridgeKey)
+      if (!k) throw new Error(`no bridge key at ${paths(env.home).bridgeKey}; run: talos-app init --relay-url <url>`)
+      return k.publicKeyB64
+    },
     bridge: () => describeBridge(bridgeLiveness(p.status, io.now(), deps.alive)),
     renderQr: (t) => renderQr(t),
     keyRefusedHint: (e) => keyRefusedHint(env, e),
@@ -290,6 +352,10 @@ async function cmdDevices(env: BridgeEnv, args: string[], io: CliIO) {
   if (args[0] === 'revoke') {
     const id = args[1]
     if (!id || !DeviceId.safeParse(id).success) throw new CliError('usage: talos-app devices revoke <device id>')
+    // never the last approved device, before anything is marked: the bridge holds the same rule for a line that skips this command
+    const target = store.get(id)
+    if (target && !target.revoked_at && !store.list().some((d) => d.id !== id && d.pinned_at && !d.revoked_at))
+      throw new CliError(LAST_DEVICE)
     try {
       store.revoke(id, new Date(io.now()).toISOString())
     } catch (e) {
@@ -305,6 +371,10 @@ async function cmdDevices(env: BridgeEnv, args: string[], io: CliIO) {
           'Warning: that device shares its passkey with another device of yours. The passkey is NOT revoked: it still signs in for the other device, and for anyone who can unlock it (a synced keychain). To remove the passkey, revoke every device that uses it, then set them up again.',
         )
     } catch (e) {
+      if (e instanceof BridgeNotRunningError)
+        throw new CliError(
+          "This device is marked removed here, but Talos isn't running, so the server hasn't been told yet. Start Talos and run this again to finish.",
+        )
       throw new CliError(
         `revoked locally, but the relay call failed: ${(e as Error).message}. Run it again when the relay is reachable.`,
       )
@@ -335,7 +405,7 @@ async function cmdRotate(env: BridgeEnv, args: string[], io: CliIO) {
     throw new CliError('usage: talos-app rotate (it takes no arguments)')
   }
   const p = paths(env.home)
-  const http = await httpFor(env)
+  const http = await httpWithKey(env) // the owner's own terminal, no bridge: rotate swaps the key itself
   const nowS = Math.floor(io.now() / 1000)
   // Before anything changes: a rotation certificate names the relay (BYOR phase 4). A 404 is an older relay, which has no BYOR
   // phone to tell; a descriptor that cannot be read is NOT that, so the rotation does not start.
@@ -471,7 +541,7 @@ async function cmdStatus(env: BridgeEnv, args: string[], io: CliIO, deps: CliDep
     }
   }
   // D55: reachable is not the same as accepted. Ask once with a signed, read-only call (only when the relay answered).
-  const auth = reachableBool ? await probeRelayAuth(env, io.now()) : undefined
+  const auth = reachableBool ? await probeRelayAuth(env, io.now(), deps.bridgeAnswerMs) : undefined
   const live = bridgeLiveness(p.status, io.now(), deps.alive)
   const cr = commitReport(runningBridge(live), BRIDGE_COMMIT)
   // only a relay that answered is asked about: an unreachable one costs no request
@@ -506,7 +576,7 @@ async function cmdStatus(env: BridgeEnv, args: string[], io: CliIO, deps: CliDep
     )
     return
   }
-  const key = await loadKeyFile(p.bridgeKey).catch(() => undefined)
+  const key = readPublicOrUndefined(p.bridgeKey)
   let lastConnect = 'never'
   let queue = 0
   if (existsSync(p.historyDb)) {
@@ -519,8 +589,8 @@ async function cmdStatus(env: BridgeEnv, args: string[], io: CliIO, deps: CliDep
   if (rr) io.out(`relay release: ${rr.text}`)
   io.out(
     say({
-      mac: `relay accepts this Mac: ${auth ? (auth.ok ? 'yes' : `NO. ${auth.message}`) : reachableBool === false ? 'unknown (relay not reachable)' : 'unknown'}`,
-      linux: `relay accepts this computer: ${auth ? (auth.ok ? 'yes' : `NO. ${auth.message}`) : reachableBool === false ? 'unknown (relay not reachable)' : 'unknown'}`,
+      mac: `relay accepts this Mac: ${auth ? (auth.ok ? 'yes' : auth.notRunning ? "unknown (Talos isn't running on this computer)" : auth.noAnswer ? 'unknown (Talos did not answer in time)' : auth.threadSession ? 'unknown (a thread session does not make this check)' : `NO. ${auth.message}`) : reachableBool === false ? 'unknown (relay not reachable)' : 'unknown'}`,
+      linux: `relay accepts this computer: ${auth ? (auth.ok ? 'yes' : auth.notRunning ? "unknown (Talos isn't running on this computer)" : auth.noAnswer ? 'unknown (Talos did not answer in time)' : auth.threadSession ? 'unknown (a thread session does not make this check)' : `NO. ${auth.message}`) : reachableBool === false ? 'unknown (relay not reachable)' : 'unknown'}`,
     }),
   )
   io.out(`bridge: ${describeBridge(live).text}`)
@@ -548,6 +618,8 @@ export type CliDeps = {
   /** `doctor` on WSL: what the WSL rows read (default: this machine); tests that print the whole doctor turn them off. */
   wsl?: import('./doctor-wsl.ts').WslProbe
   codexTimeoutMs?: number
+  /** status and doctor: how long to wait for the bridge's answer to the relay check (default 20 s); tests shorten it. */
+  bridgeAnswerMs?: number
   /** `share shortcut`: the OS (default `process.platform`) and the signer (default `shortcuts sign`); tests inject both. */
   platform?: NodeJS.Platform
   sign?: (input: string, output: string) => Promise<{ ok: true } | { ok: false; error: string }>
@@ -812,7 +884,7 @@ async function cmdPost(env: BridgeEnv, args: string[], io: CliIO) {
   const [thread, ...rest] = args
   const text = rest.join(' ')
   if (!thread || !text) throw new CliError('usage: talos-app post <thread> <text>')
-  const bridge = await Bridge.create({ env, headless: true })
+  const bridge = await Bridge.create({ env, headless: true, keyless: true }) // the live bridge sends and signs
   try {
     const res = await bridge.callTool('reply', { thread_id: thread, text })
     io.out(res.content[0]?.text ?? '')
@@ -995,7 +1067,7 @@ async function cmdCodex(env: BridgeEnv, args: string[], io: CliIO, deps: CliDeps
     throw new CliError('--sandbox must be read-only or workspace-write')
   for (const p of [values.dir, ...(values.image ?? [])])
     if (p !== undefined && !p.startsWith('/')) throw new CliError('--dir and --image need absolute paths')
-  const bridge = await Bridge.create({ env, headless: true })
+  const bridge = await Bridge.create({ env, headless: true, keyless: true }) // the live bridge sends and signs
   try {
     const summary = await runCodex(
       {
@@ -1164,10 +1236,11 @@ async function cmdUpdate(
   const moved = before.commit !== after.commit
   // Always install: a first run can pull and then fail at pnpm, and the commit has not moved on the second run (or after a hand
   // `git pull`). pnpm with a frozen lockfile and nothing to do is quick, and it is the only thing that proves node_modules matches.
-  const install = run(['pnpm', 'install', '--frozen-lockfile'], repo)
+  const installArgv = cloneInstallArgv(join(repo, 'apps', 'bridge'))
+  const install = run(installArgv, repo)
   if (install.code !== 0) {
     throw new CliError(
-      `the code is now at ${after.version}, but pnpm install --frozen-lockfile failed (${install.code === 127 ? 'pnpm is not installed: run corepack enable' : install.out.split('\n').slice(-3).join(' ')}). Fix that and run it in ${repo} before restarting the agent.`,
+      `the code is now at ${after.version}, but ${installArgv.join(' ')} failed (${install.code === 127 ? 'pnpm is not installed: run corepack enable' : install.out.split('\n').slice(-3).join(' ')}). Fix that and run it in ${repo} before restarting the agent.`,
     )
   }
   // The pulled code's own Bun check, run by this Bun (the one the agent's bridge runs on): a newer floor arrives with the code.
@@ -1336,7 +1409,7 @@ export async function runCli(
       case 'trust':
         return cmdTrust(env, rest, io)
       case 'peer':
-        return (await import('./peer/cli.ts')).cmdPeer(env, rest, io, () => httpFor(env), {
+        return await (await import('./peer/cli.ts')).cmdPeer(env, rest, io, () => httpFor(env), {
           ...deps.peer,
           agent: io.isTerminal === false || deps.peerAgentProfile === true,
         })
@@ -1384,7 +1457,7 @@ export async function runCli(
         }
         // the one subcommand that talks to the relay (a thread's own session was refused above)
         if (rest[0] === 'requeue-bug-report')
-          return (await import('./problems/cli.ts')).cmdRequeueBugReport(rest.slice(1), io, await httpFor(env))
+          return await (await import('./problems/cli.ts')).cmdRequeueBugReport(rest.slice(1), io, await httpFor(env))
         return (await import('./problems/cli.ts')).cmdErrors(env, rest, io, threadCaller && !fenceOffFor(raw))
       }
       case 'search':

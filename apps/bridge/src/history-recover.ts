@@ -11,10 +11,18 @@
 //      already do it, and only on an index small enough to check in about 2.4 s (FTS_CHECK_MAX_INDEX_BYTES).
 //   3. If it is not ok, try dropping the search tables (inside a transaction). If the check is then ok, the problems were only in
 //      search: the usual pass rebuilds them and the history stays.
-//   4. Anything else about the content (a drop that fails, a problem outside search, a bad free list, a thrown "corrupt", out of
-//      memory every time) moves the file. An error that says nothing about the content (busy, locked, a WAL lock, I/O, no
-//      permission, read-only, cannot open, a full disk, or one that is not from SQLite) never moves it: after a short retry the
-//      start is refused instead. Retries are judged by SQLite's numeric code, which Bun always sets.
+//   4. Garbled search data can make the check run out of memory instead of answering. So when quick_check throws
+//      SQLITE_NOMEM, every table outside search is checked on its own first; their own out of memory (or any error that is not
+//      damage) refuses the start, the file as it was. Then the search drop runs (step 3), as it does for the index's own check
+//      (step 2) answering corrupt or out of memory. The drop keeps every message. A drop whose own check is then not ok, or that
+//      SQLite answers corrupt or not a database, is damage (step 5); its out of memory or a passing error refuses the start.
+//   5. Only damage moves the file: a check that answers not ok (a problem outside search, a bad free list), or SQLite saying the
+//      file is corrupt (SQLITE_CORRUPT, any of its extended codes) or not a database (SQLITE_NOTADB), when the search drop does
+//      not fix it. Every other error never moves it: out of memory (in the open, the check of the tables outside search, or
+//      the drop), a full disk, I/O (IOERR_NOMEM included), busy, locked, a WAL lock, cannot open (too many open files), no
+//      permission, read-only, a plain SQL error, or one not from SQLite. Those say nothing certain about the content, and moving
+//      a healthy file shows the owner an empty history. After a short retry the start is refused instead, with a line that names
+//      the code, and the next start checks again. Codes are judged by SQLite's numeric code, which Bun always sets.
 // The new history starts without the old seen ids, so a recent message the relay sends again can reach the agent twice. That is
 // accepted (a card decision cannot run twice) and the owner's note says so.
 import { Database } from 'bun:sqlite'
@@ -125,6 +133,7 @@ const NOT_THE_CONTENT: ReadonlySet<number> = new Set([
   RC.PROTOCOL,
   RC.NOLFS,
   RC.AUTH,
+  RC.NOMEM, // memory pressure, or garbled data: not certain enough to move a file (DAMAGE)
   RC.INTERRUPT, // the caller stopped it
   RC.SCHEMA, // the schema changed under the statement: run it again next start
   RC.MISUSE, // our own bug, which would move the file again on every start
@@ -135,10 +144,18 @@ const notTheFile = (e: unknown) => {
   return rc === undefined || NOT_THE_CONTENT.has(rc)
 }
 /**
+ * The only errors that say the file itself is damaged (SQLite's result codes page: SQLITE_CORRUPT "the database file has been
+ * corrupted", SQLITE_NOTADB "not a database file"). Out of memory is not one: garbled data can make SQLite ask for absurd sizes,
+ * but so can real memory pressure on a healthy file, and moving that file shows the owner an empty history.
+ */
+const DAMAGE: ReadonlySet<number> = new Set([NAMED.CORRUPT as number, NAMED.NOTADB as number])
+const isDamage = (e: unknown) => {
+  const rc = primaryCode(e)
+  return rc !== undefined && DAMAGE.has(rc)
+}
+/**
  * Kinds that pass on their own (another connection, a scanner, a brief lock, a moment of memory pressure): tried again after a
- * short wait. Out of memory every time is the file (garbled data makes SQLite ask for absurd sizes), so it then counts as content.
- * The trade: a healthy file under lasting real memory pressure would be moved aside too. macOS and Linux overcommit memory, so an
- * allocation that keeps failing is in practice garbled data, and moving aside never deletes.
+ * short wait, then the start is refused. None of them is ever read as damage.
  */
 const PASSING: ReadonlySet<number> = new Set([RC.BUSY, RC.LOCKED, RC.IOERR, RC.PROTOCOL, RC.NOMEM])
 /** Another connection owns the -wal: whatever was held is not ours to put back. */
@@ -152,8 +169,12 @@ export type RecoverHooks = {
   openFresh?: (path: string) => HistoryStore
   /** Test seam: the platform whose path is taken (the side files are held on Linux only). */
   platform?: NodeJS.Platform
+  /** Test seam: opens a connection a start check runs on (a test makes it throw what a lack of memory or files would). */
+  openCheck?: (path: string, readonly: boolean) => Database
   /** Test seam: the start check's `quick_check` query (a test makes it throw what a lock, the OS or garbled data would). */
   quickCheck?: (db: Database) => Array<{ quick_check?: unknown }>
+  /** Test seam: `quick_check` of one table outside search, after the whole-file one ran out of memory. */
+  tableCheck?: (db: Database, table: string) => Array<{ quick_check?: unknown }>
   /** Test seam: the statement that runs the search index's own check (a test makes it throw what SQLite would). */
   ftsCheck?: (db: Database) => void
   /** Test seam: the wait between retries of a passing error. */
@@ -182,14 +203,18 @@ function readThrough(path: string, readAt: typeof readSync) {
 
 /**
  * Linux only: the same `quick_check` on a READ-ONLY connection, which never folds or deletes the -wal and -shm when it closes.
- * True only for a clear `ok`; anything else (not ok, an error, a -wal it cannot open read-only) is null: not judged healthy.
+ * 'ok' only for a clear `ok`, and 'whole' when that `quick_check` also ran FTS5's own check (SQLite 3.44.0 on): then it is the
+ * whole start check. Anything else (not ok, an error, a -wal it cannot open read-only) is null: not judged healthy.
  */
-function healthyReadOnly(path: string): boolean | null {
+function healthyReadOnly(path: string, hooks: RecoverHooks): 'whole' | 'ok' | null {
   let db: Database | undefined
   try {
-    db = new Database(path, { readonly: true })
-    const rows = db.query('PRAGMA quick_check').all() as Array<{ quick_check?: unknown }>
-    return rows.length === 1 && rows[0]?.quick_check === 'ok' ? true : null
+    db = hooks.openCheck ? hooks.openCheck(path, true) : new Database(path, { readonly: true })
+    const rows = hooks.quickCheck
+      ? hooks.quickCheck(db)
+      : (db.query('PRAGMA quick_check').all() as Array<{ quick_check?: unknown }>)
+    if (rows.length !== 1 || rows[0]?.quick_check !== 'ok') return null
+    return quickCheckCoversFts5(db) ? 'whole' : 'ok'
   } catch {
     return null
   } finally {
@@ -198,11 +223,11 @@ function healthyReadOnly(path: string): boolean | null {
 }
 
 /** The check, tried again after a short wait while the error is one that passes on its own; the last error is thrown as it is. */
-function checkWithRetry(
+function checkWithRetry<T>(
   path: string,
-  check: (path: string) => boolean,
+  check: (path: string) => T,
   o: { sleep: (ms: number) => void; retry: boolean; seen: Set<number> },
-): boolean {
+): T {
   for (let attempt = 0; ; attempt++) {
     try {
       return check(path)
@@ -214,14 +239,13 @@ function checkWithRetry(
         o.sleep(wait)
         continue
       }
-      if (rc === RC.NOMEM) return false // out of memory every time: the content, so the repair runs (and, failing that, it moves)
       throw e
     }
   }
 }
 
 /** `quick_check` runs FTS5's own check from SQLite 3.44.0 on. */
-function quickCheckCoversFts5(db: Database): boolean {
+export function quickCheckCoversFts5(db: Database): boolean {
   const v = (db.query('SELECT sqlite_version() AS v').get() as { v: string }).v.split('.').map(Number)
   return (v[0] ?? 0) > 3 || ((v[0] ?? 0) === 3 && (v[1] ?? 0) >= 44)
 }
@@ -238,9 +262,30 @@ const FTS_CHECK_BUSY_MS = 2000
 /** The statement that runs FTS5's own check. It writes nothing, but SQLite runs it as an INSERT, so it takes the write lock. */
 const runFtsIntegrityCheck = (db: Database) => db.run("INSERT INTO msg_fts(msg_fts) VALUES('integrity-check')")
 
+/** The search tables (step 3 drops them): the FTS5 index and its shadow tables, and the list of indexed files. */
+const SEARCH_TABLE = /^(msg_fts(_\w+)?|fts_files)$/
+
 /**
- * FTS5's own check of the search index, where quick_check did not already run it: false only when SQLite answers that the index is
- * damaged (SQLITE_CORRUPT, which a damaged FTS5 index gives as SQLITE_CORRUPT_VTAB). It reads only the index's own shadow tables
+ * quick_check of each table outside search, one at a time: true when all are ok, false when one is not. Throws what SQLite
+ * throws (the caller judges it as from the whole-file check, so an out of memory here refuses the start).
+ */
+function outsideSearchSound(db: Database, hooks: RecoverHooks): boolean {
+  const names = (db.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>)
+    .map((r) => r.name)
+    .filter((n) => !SEARCH_TABLE.test(n))
+  for (const n of names) {
+    const rows = hooks.tableCheck
+      ? hooks.tableCheck(db, n)
+      : (db.query(`PRAGMA quick_check("${n.replaceAll('"', '""')}")`).all() as Array<{ quick_check?: unknown }>)
+    if (rows.length !== 1 || rows[0]?.quick_check !== 'ok') return false
+  }
+  return true
+}
+
+/**
+ * FTS5's own check of the search index, where quick_check did not already run it: false (the search drop decides) when SQLite
+ * answers that the index is damaged (SQLITE_CORRUPT, which a damaged FTS5 index gives as SQLITE_CORRUPT_VTAB) or runs out of
+ * memory reading it. It reads only the index's own shadow tables
  * (msg_fts is not an external-content table), never `messages`, and runs in a transaction that is always rolled back. A passing
  * error, or one that is not about the file, is thrown as from quick_check. Any other error (this SQLite has no FTS5, say) says
  * nothing about the file: the step is skipped and the file is judged by quick_check alone, as before this check existed.
@@ -268,7 +313,8 @@ function searchIndexSound(db: Database, log: Logger, run: (db: Database) => void
     return true
   } catch (e) {
     const rc = primaryCode(e)
-    if (rc === NAMED.CORRUPT) return false
+    // quick_check, which read every page, said ok: a corrupt index, or one garbled so that the check runs out of memory, is search
+    if (rc === NAMED.CORRUPT || rc === RC.NOMEM) return false // the search drop decides
     // any other answer, not-a-database included, is not this step's to judge: quick_check, which reads every page, said ok
     if (notTheFile(e) || (rc !== undefined && PASSING.has(rc))) throw e
     return true
@@ -276,30 +322,36 @@ function searchIndexSound(db: Database, log: Logger, run: (db: Database) => void
 }
 
 /**
- * One whole-file `quick_check` on a fresh connection, then the search index's own check: true when both say ok. Throws when the
- * trouble is not the file's content.
+ * One whole-file `quick_check` on a fresh connection, then the search index's own check: true when both say ok, false when the
+ * search drop must decide (damage, or out of memory with the tables outside search readable: step 4). Throws for every other
+ * error.
  */
-function healthy(
-  path: string,
-  quickCheck: ((db: Database) => Array<{ quick_check?: unknown }>) | undefined,
-  ftsCheck: ((db: Database) => void) | undefined,
-  log: Logger,
-): boolean {
-  const db = new Database(path, { readwrite: true })
+function healthy(path: string, hooks: RecoverHooks, log: Logger): boolean {
+  const { quickCheck, ftsCheck } = hooks
+  let db: Database
+  if (hooks.openCheck) db = hooks.openCheck(path, false)
+  else db = new Database(path, { readwrite: true })
   try {
     applyDurableSync(db) // closing the last connection can fold the -wal into the file: that write syncs as every other does
     db.exec('PRAGMA query_only = ON') // quick_check runs no write; closing the last connection can still fold the -wal into the file
-    const rows = quickCheck
-      ? quickCheck(db)
-      : (db.query('PRAGMA quick_check').all() as Array<{ quick_check?: unknown }>)
+    let rows: Array<{ quick_check?: unknown }>
+    try {
+      rows = quickCheck ? quickCheck(db) : (db.query('PRAGMA quick_check').all() as Array<{ quick_check?: unknown }>)
+    } catch (e) {
+      if (primaryCode(e) !== RC.NOMEM) throw e
+      // out of memory, maybe from garbled search data: the tables outside search must be readable, each on its own (step 4).
+      // Their own out of memory, or any other error, is judged as from the whole-file check. Sound or not, the search drop
+      // then decides: it fixes garbled search, and a table outside search that is not ok fails the drop's own check.
+      outsideSearchSound(db, hooks)
+      return false
+    }
     if (rows.length !== 1 || rows[0]?.quick_check !== 'ok') return false
     // quick_check covers FTS5 only from SQLite 3.44.0: the index's own check sees what an older one does not
     return searchIndexSound(db, log, ftsCheck)
   } catch (e) {
-    const rc = primaryCode(e)
-    // not about the content, or worth another try: the caller decides. Anything else is the content answering: not ok.
-    if (notTheFile(e) || (rc !== undefined && PASSING.has(rc))) throw e
-    return false
+    // only SQLite saying the file is damaged is not ok; anything else (worth another try or not) the caller decides
+    if (isDamage(e)) return false
+    throw e
   } finally {
     db.close()
   }
@@ -417,7 +469,13 @@ export function openHistoryOrKeepAside(
   // find healthy. A healthy, live database is never linked (on macOS a link to a live -wal makes SQLite fail with
   // SQLITE_IOERR_VNODE), and macOS keeps the plain path.
   const platform = hooks.platform ?? process.platform
-  const hold = platform === 'linux' && healthyReadOnly(path) !== true
+  const readOnly = platform === 'linux' ? healthyReadOnly(path, hooks) : null
+  // A clean read-only check that covered the search index too is the whole verdict: the read-write check below would run the same
+  // quick_check again (the D note). It still runs where it adds something: after a read-only check that was not clean or could
+  // not run (it judges, retries a passing error, and tells damage from an error), on macOS (no read-only check), and where
+  // quick_check misses FTS5 (before SQLite 3.44.0: the index's own check needs the read-write connection).
+  if (readOnly === 'whole') return { store: (hooks.openExisting ?? openHistory)(path) }
+  const hold = platform === 'linux' && readOnly === null
   if (hold) hooks.onHold?.()
   const side = hold ? holdSideFiles(path) : NO_HOLD
   const seen = new Set<number>()
@@ -426,20 +484,19 @@ export function openHistoryOrKeepAside(
     // Runs once, at start, before anything else is served: a blocking wait here holds up nothing. Not while side files are held
     // (Linux, a file the read-only check did not find healthy): a retry could check the file without a -wal the last close took,
     // or hold links to a -wal another connection has since folded in.
-    const ok = checkWithRetry(path, (p) => healthy(p, hooks.quickCheck, hooks.ftsCheck, log), {
+    const ok = checkWithRetry(path, (p) => healthy(p, hooks, log), {
       sleep: hooks.sleep ?? Bun.sleepSync,
       retry: !hold,
       seen,
     })
+    // a drop that does not fix it (its own check not ok, or corrupt) is damage; its passing or resource errors throw: refused
     verdict = ok ? 'healthy' : (hooks.dropSearch ?? dropSearchTables)(path) ? 'repaired' : 'damaged'
   } catch (e) {
-    if (notTheFile(e)) {
-      // another connection owns the -wal (busy, locked, a WAL lock, seen on any try): not ours. Otherwise the file stays, so keep
-      // what a close took.
-      if ([...seen].some((rc) => OTHER_OWNER.has(rc)) || OTHER_OWNER.has(primaryCode(e) ?? -1)) side.release()
-      else side.putBackMissing()
-      throw refusal(e)
-    }
+    // Not damage (the check returns false for that): the file stays, and the start is refused. Another connection owns the -wal
+    // (busy, locked, a WAL lock, seen on any try): not ours. Otherwise keep what a close took.
+    if ([...seen].some((rc) => OTHER_OWNER.has(rc)) || OTHER_OWNER.has(primaryCode(e) ?? -1)) side.release()
+    else side.putBackMissing()
+    throw refusal(e)
   }
   // Only the check and the repair are judged above. Letting go of the held side files and opening the store come after, so their
   // errors (a link that cannot be removed, a migration that fails on an older file) refuse the start instead of moving a file that

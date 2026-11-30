@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
+import { killGroup } from '../packages/testkit/src/pid-guard.ts'
 import { comments, fakeGh } from './lead-inbox-fixture.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -170,7 +171,7 @@ function setup() {
     const exited = new Promise((done) => p.on('exit', done))
     const stop = () => {
       try {
-        if (p.pid) process.kill(-p.pid, 'SIGKILL')
+        killGroup(p.pid, 'SIGKILL')
       } catch {} // already gone
     }
     kills.push(stop)
@@ -1410,7 +1411,7 @@ describe('ci-alerts.sh watch runs lead-inbox.sh flush in the background, at most
     })
     kills.push(() => {
       try {
-        if (p.pid) process.kill(-p.pid, 'SIGKILL')
+        killGroup(p.pid, 'SIGKILL')
       } catch {} // already gone
     })
     const flushes = () => (existsSync(join(T, 'flushes')) ? readFileSync(join(T, 'flushes'), 'utf8') : '')

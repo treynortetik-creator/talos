@@ -17,6 +17,7 @@ import {
   IconFile,
   IconMic,
   IconSettings,
+  IconTerminal,
   IconThreads,
 } from '../../ui/icons.tsx'
 import { keepEscapeInBox, Sheet, SheetClose, SheetContent, SheetTitle } from '../../ui/index.ts'
@@ -26,6 +27,7 @@ import { openBugReport } from '../bugreport/store.ts'
 import { THREAD_FILES_TITLE, useThreadFilesOn } from '../files/threadFilesLink.ts'
 import { useSchedulesDot } from '../schedules/sync.ts'
 import { useMediaQuery } from '../settings/useMedia.ts'
+import { useTermViewListed } from '../terminal/openTerminal.ts'
 import { ThreadEditor } from '../threads/manage/ThreadEditor.tsx'
 import { ThreadManageList } from '../threads/manage/ThreadManageList.tsx'
 import { useNeedsYouCount } from '../threads/Nav.tsx'
@@ -189,6 +191,7 @@ function SessionStatus({ threadId }: { threadId: string }) {
 
 function MenuBody({ onClose, onEditThread }: { onClose: () => void; onEditThread: (t: ThreadT) => void }) {
   const filesOn = useThreadFilesOn()
+  const termViewListed = useTermViewListed()
   const agent = useAgentName()
   const threads = useVisibleThreads()
   const unread = useTalos((s) => s.unread)
@@ -342,6 +345,13 @@ function MenuBody({ onClose, onEditThread }: { onClose: () => void; onEditThread
           <NavLink to="/files" className={link} onClick={onClose}>
             <IconFile width={20} height={20} />
             {THREAD_FILES_TITLE}
+          </NavLink>
+        )}
+        {/* the remote terminal (watch, type, or a shell on the Mac), once the Mac lists it: as in the computer's sidebar */}
+        {termViewListed && (
+          <NavLink to="/terminal" className={link} onClick={onClose} data-testid="menu-terminal">
+            <IconTerminal width={20} height={20} />
+            Terminal
           </NavLink>
         )}
         <NavLink to="/settings" className={link} onClick={onClose}>

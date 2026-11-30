@@ -516,7 +516,7 @@ export class ChronosAdapter implements SchedulerAdapter {
     // background would never run, so it is refused in words before Chronos is asked (Pantheon, Chronos on Linux)
     const background = headlessOffMac(change, this.o.ownerHost ?? ownerHost(), await this.tickAlive())
     if (background) return { ok: false, code: 'schedule_invalid', errors: [{ path: 'runner', message: background }] }
-    // Chronos's own floor between fire times is 15 minutes; Talos's is 60 (docs/HEARTBEAT.md). The owner form and the agent
+    // Talos's limits on fire times (15 minutes apart, 24 a day) are Chronos's own. The owner form and the agent
     // are held to it by the ScheduleChange schema; this is the same rule at the last door, so a change built any other way
     // is refused in words instead of being sent, or read back as an unreadable answer.
     const tooClose = changeTimesProblem(change)

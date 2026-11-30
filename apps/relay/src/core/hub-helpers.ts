@@ -1,10 +1,37 @@
 // Small pure helpers of the hub files: which thread a frame belongs to, whether it counts as unread, what a card push
 // may show.
 import { type CardT, cardNotice } from '@talos-app/protocol'
-import type { RichPushInput } from '../services.ts'
+import type { Clock, Logger, RichPushInput } from '../services.ts'
 
 export function errName(e: unknown): string {
   return e instanceof Error ? e.name : 'error'
+}
+
+/** Per logger (one per relay): the error class of the last failed resend pass, so a failure that repeats logs once. */
+const resendFailing = new WeakMap<object, string>()
+
+/**
+ * One pass of the outbox resend loop, returning the outbox depth that picks the next delay. A pass that throws (a store
+ * error, a send that fails) is reported as "frames waiting", so the caller re-arms whatever happens: the outbox is never
+ * left without a resend until the next restart. The loop runs every second, so a failure is logged once per error class
+ * until a pass succeeds, and that recovery is logged once.
+ */
+export function resendPass(
+  log: Pick<Logger, 'error' | 'info'>,
+  pass: () => void,
+  store: { outboxDepth(): number },
+): number {
+  try {
+    pass()
+    const depth = store.outboxDepth()
+    if (resendFailing.delete(log)) log.info({}, 'outbox resend recovered')
+    return depth
+  } catch (e) {
+    const err = errName(e)
+    if (resendFailing.get(log) !== err) log.error({ err }, 'outbox resend pass failed')
+    resendFailing.set(log, err)
+    return 1
+  }
 }
 
 /** The thread a frame belongs to, for history, unread counts and error routing. */
@@ -58,5 +85,40 @@ export function runHooks(
     } catch (e) {
       log.error({ err: errName(e) }, msg)
     }
+  }
+}
+
+/**
+ * The hub's own timers (handshake deadlines, the read limiter's waits, the schedule hold poll, a key-rotation close), so
+ * stop() can clear every one still pending. Each leaves the set when it fires or is cancelled: the set holds only live
+ * timers and does not grow with every socket the relay has ever seen.
+ */
+export class HubTimers {
+  private live = new Set<unknown>()
+  constructor(private clock: Pick<Clock, 'setTimeout' | 'clearTimeout'>) {}
+
+  later(fn: () => void, ms: number): unknown {
+    const h = this.clock.setTimeout(() => {
+      this.live.delete(h)
+      fn()
+    }, ms)
+    this.live.add(h)
+    return h
+  }
+
+  cancel(h: unknown): void {
+    if (h === null || h === undefined) return
+    this.live.delete(h)
+    this.clock.clearTimeout(h)
+  }
+
+  clearAll(): void {
+    for (const h of this.live) this.clock.clearTimeout(h)
+    this.live.clear()
+  }
+
+  /** How many are pending (a test seam). */
+  get size(): number {
+    return this.live.size
   }
 }

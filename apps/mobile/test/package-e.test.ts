@@ -46,7 +46,7 @@ describe('D3: offline page retry is native', () => {
       /willResignActiveNotification, UIApplication\.didEnterBackgroundNotification[\s\S]*?revival\?\.cancel\(\)/,
     )
     expect(triggers).toMatch(
-      /guard path\.status == \.satisfied else \{ return \}\s*DispatchQueue\.main\.async \{\s*self\?\.retryIfNeeded\(\)\s*self\?\.runAttest\(\.network\)\s*\}/,
+      /let satisfied = path\.status == \.satisfied\s*DispatchQueue\.main\.async \{\s*self\?\.pathGate\.update\(satisfied: satisfied\)\s*guard satisfied else \{ return \}\s*self\?\.retryIfNeeded\(\)\s*self\?\.runAttest\(\.network\)\s*\}/,
     )
     expect(triggers).toMatch(/monitor\.start\(queue:/)
     // Capacitor's reload for a terminated web process still runs: the shell forwards the callback after resetting audio

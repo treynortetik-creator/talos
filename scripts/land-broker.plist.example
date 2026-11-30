@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Template for the land broker's launchd agent (docs/CI-MACHINES.md, "The land broker"). NOT installed by anything: copy it
+     to ~/Library/LaunchAgents/com.talos.land-broker.plist, replace each REPLACE_ME, then
+     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.talos.land-broker.plist
+     The script is run from the pinned checkout (make it once: git worktree add --detach REPLACE_ME/Documents/talos-wt/broker-pin origin/main),
+     which every pass resets to origin/main; approvals are files in ~/.talos-land/approve (docs/CI-MACHINES.md).
+     Stop it: touch ~/.config/talos/land-broker.off (next tick does nothing), or launchctl bootout gui/$(id -u)/com.talos.land-broker -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.talos.land-broker</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>REPLACE_ME/Documents/talos-wt/broker-pin/scripts/land-broker.sh</string>
+    <string>run</string>
+    <string>--once</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>TALOS_MACHINE</key>
+    <string>delphi</string>
+    <!-- optional: where posts go, e.g. "bash REPLACE_ME/deliver.sh delphi" (the text is the last argument; LANDED sets LAND_BROKER_SILENT=1) -->
+    <key>LAND_BROKER_POST</key>
+    <string>REPLACE_ME</string>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>StartInterval</key>
+  <integer>300</integer>
+  <key>RunAtLoad</key>
+  <false/>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>REPLACE_ME/Library/Logs/talos-land-broker.launchd.log</string>
+  <key>StandardErrorPath</key>
+  <string>REPLACE_ME/Library/Logs/talos-land-broker.launchd.log</string>
+</dict>
+</plist>

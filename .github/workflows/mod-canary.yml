@@ -2,6 +2,8 @@ name: Talos mod canary
 
 # Weekly: does the Talos mod still validate and pass its tests on the newest Claude Code? The mods API is early access
 # and changes between releases, so a red run here is the early warning, not a blocker for anyone's PR.
+# On the self-hosted Linux runner talos-ci-linux-b (docs/CI-MACHINES.md, "Hosted jobs on our runners"): a light job, so no heavy
+# lock slot. The CLI goes into this run's own folder under $RUNNER_TEMP (never `npm install --global`), removed at the end.
 on:
   schedule:
     - cron: "17 6 * * 1"
@@ -12,14 +14,36 @@ permissions:
 
 jobs:
   canary:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: [self-hosted, Linux, talos-ci-linux-b]
+    timeout-minutes: 15
+    env:
+      INPUT_REF: ${{ github.ref_name }} # ci-runner.sh guard: a dispatch of a plain ref (a schedule is main's)
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          clean: true
+          persist-credentials: false
+      - name: Guard (same repo, plain ref)
+        run: bash scripts/ci-runner.sh guard
+      - name: This run's own scratch folder
+        run: |
+          d="$RUNNER_TEMP/talos-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          rm -rf "$d" && mkdir -p "$d"
+          echo "RUN_TMP=$d" >> "$GITHUB_ENV"
+      - id: tools
+        name: Which pinned tools does the runner have?
+        run: bash scripts/ci-runner.sh tools --path-only | tee -a "$GITHUB_OUTPUT"
+      - if: steps.tools.outputs.need_node == 'true'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: .nvmrc
-      - run: npm install --global @anthropic-ai/claude-code@latest
+      - name: Install the newest Claude Code into this run's folder
+        run: |
+          npm install --prefix "$RUN_TMP/cli" --no-save --no-audit --no-fund --cache "$RUN_TMP/npm-cache" @anthropic-ai/claude-code@latest
+          echo "$RUN_TMP/cli/node_modules/.bin" >> "$GITHUB_PATH"
       - run: claude --version
-      - run: HOME="$(mktemp -d)" claude plugin validate plugins/talos-app-mod
-      - run: HOME="$(mktemp -d)" claude plugin test plugins/talos-app-mod
+      - run: HOME="$(mktemp -d "$RUN_TMP/home.XXXXXX")" claude plugin validate plugins/talos-app-mod
+      - run: HOME="$(mktemp -d "$RUN_TMP/home.XXXXXX")" claude plugin test plugins/talos-app-mod
+      - name: Leave nothing behind (this run's scratch folder)
+        if: always()
+        run: '[ -z "${RUN_TMP:-}" ] || rm -rf "$RUN_TMP"'

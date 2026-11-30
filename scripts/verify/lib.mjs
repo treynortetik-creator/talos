@@ -216,7 +216,7 @@ export function runGroup(cmd, args, { cwd, env, timeoutMs, onStart, input } = {}
     child.stdin.end(input ?? '')
     const kill = (sig) => {
       try {
-        process.kill(-child.pid, sig)
+        if (signalable(child.pid)) process.kill(-child.pid, sig)
       } catch {}
     }
     const timer = setTimeout(() => {
@@ -244,10 +244,13 @@ export function runGroup(cmd, args, { cwd, env, timeoutMs, onStart, input } = {}
 // and exits 128+signal: 130 for Ctrl-C, 143 for a time limit or a closing session.
 
 const groups = new Set()
+
+/** Whether `pid` may be signalled: a whole number above 1 (0 or -0 would be this process's own group, -1 everyone). */
+export const signalable = (pid) => Number.isSafeInteger(pid) && pid > 1
 const cleanups = new Set()
 
 export function trackGroup(pid) {
-  if (pid) groups.add(pid)
+  if (signalable(pid)) groups.add(pid)
 }
 export function untrackGroup(pid) {
   groups.delete(pid)
@@ -262,7 +265,7 @@ export function onInterrupt(fn) {
 export function killTrackedGroups() {
   for (const pid of groups) {
     try {
-      process.kill(-pid, 'SIGKILL')
+      if (signalable(pid)) process.kill(-pid, 'SIGKILL')
     } catch {}
   }
   groups.clear()

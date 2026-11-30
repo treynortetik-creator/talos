@@ -1,8 +1,10 @@
 // The opt-in OS sandbox (guards/os-sandbox.ts): the settings it builds, the hard-link preflight, Main's launch with the switch on and
 // off, a worker's spec, and the `talos-app sandbox` command. Temp folders only; Claude Code is never run here (the real run is the
 // verify step in the change's report). Paths are real paths: a temp folder may sit behind a link (a Mac's /tmp).
-import { afterEach, describe, expect, test } from 'bun:test'
+
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import {
+  existsSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
@@ -16,13 +18,13 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
-import { osSandboxHelpLines } from '@talos-app/protocol'
+import { OS_SANDBOX_MCP_LEAD, osSandboxFullHelpLines } from '@talos-app/protocol'
 import { loadExampleConfig } from '@talos-app/testkit'
 import { agentCliRefusal } from '../src/agent-cli.ts'
 import { loadEnv } from '../src/config.ts'
 import { osSandboxCheck } from '../src/doctor-sandbox.ts'
 import { withGuardsSettings } from '../src/guards/install.ts'
-import { mainLaunchArgs, mainLaunchPath } from '../src/guards/main-launch.ts'
+import { launchDefaults, mainLaunchArgs, mainLaunchPath } from '../src/guards/main-launch.ts'
 import {
   OS_SANDBOX_DENY_READ,
   OS_SANDBOX_DENY_WRITE,
@@ -71,6 +73,11 @@ function makeHome(over: { on?: boolean } = {}) {
   mkdirSync(join(home, 'launch'))
   writeFileSync(join(home, 'launch', 'run.sh'), '#!/bin/sh\n')
   writeFileSync(join(home, 'supervisor.json'), '{}')
+  // the lock needs the guards for Main (they carry the deny on the lock's own files)
+  if (over.on) {
+    mkdirSync(join(home, 'guards'))
+    writeFileSync(join(home, 'guards', 'settings.json'), '{}')
+  }
   return home
 }
 const folderOf = () => tmp('tsbx-folder-')
@@ -383,32 +390,33 @@ describe('Main’s launch', () => {
     }
   })
 
-  test('switch on, no guards: the one settings text carries the sandbox block and env, and the excludes file is written', () => {
+  test('switch on, no guards installed: Main is not started (the guards carry the deny on the lock’s own files), and nothing is written', () => {
     const home = makeHome({ on: true })
-    const folder = folderOf()
-    const r = run(home, ['--x'], folder)
-    expect(r.refusal).toBeUndefined()
-    expect(r.args[0]).toBe('--settings')
-    const s = JSON.parse(r.args[1] as string)
-    expect(s.sandbox.enabled).toBe(true)
-    expect(s.sandbox.failIfUnavailable).toBe(true)
-    expect(s.sandbox.allowUnsandboxedCommands).toBe(false)
-    expect(s.sandbox.filesystem.denyWrite).toContain(join(home, 'config.json'))
-    expect(s.env.GIT_CONFIG_VALUE_0).toBe(join(home, 'sandbox', 'gitignore'))
-    expect(s.env.XDG_CACHE_HOME).toBe(`${folder}/.cache/xdg`)
-    expect(readFileSync(join(home, 'sandbox', 'gitignore'), 'utf8')).toContain('.zshrc\n')
-    expect(r.args.slice(2)).toEqual(['--x'])
+    rmSync(join(home, 'guards'), { recursive: true })
+    const r = run(home, ['--x'], folderOf())
+    expect(r.refusal).toContain('needs the guards installed')
+    expect(r.args).toEqual(['--x'])
+    expect(existsSync(join(home, 'guards'))).toBe(false)
+    expect(existsSync(join(home, 'sandbox'))).toBe(false)
+    // talos-app start says the same
+    expect(withGuardsSettings(['--x'], home, folderOf()).refusal).toContain('needs the guards installed')
   })
 
   test('switch on, guards installed: the private launch file carries it beside the guards', () => {
     const home = makeHome({ on: true })
-    mkdirSync(join(home, 'guards'))
     writeFileSync(join(home, 'guards', 'settings.json'), '{"permissions":{"deny":["Bash(rm:*)"]}}')
     const r = run(home, [], folderOf())
     expect(r.refusal).toBeUndefined()
-    expect(r.args).toEqual(['--settings', mainLaunchPath(home)])
+    expect(r.args).toEqual([
+      '--settings',
+      mainLaunchPath(home),
+      '--strict-mcp-config',
+      `--mcp-config=${join(home, 'guards', 'main-mcp.json')}`,
+    ])
     const o = JSON.parse(readFileSync(mainLaunchPath(home), 'utf8'))
     expect(o.sandbox.enabled).toBe(true)
+    expect(o.sandbox.failIfUnavailable).toBe(true)
+    expect(o.sandbox.allowUnsandboxedCommands).toBe(false)
     expect(o.permissions.deny).toContain('Bash(rm:*)')
   })
 
@@ -442,7 +450,6 @@ describe('Main’s launch', () => {
 
   test('switch on and the guards’ file cannot be read: Main is not started (never a launch without the lock that was asked for)', () => {
     const home = makeHome({ on: true })
-    mkdirSync(join(home, 'guards'))
     writeFileSync(join(home, 'guards', 'settings.json'), 'not json')
     expect(run(home, [], folderOf()).refusal).toContain('is NOT active')
   })
@@ -592,9 +599,11 @@ describe('talos-app sandbox on|off|status', () => {
     const o = lines()
     expect(cmdSandbox(envOf(home), ['on'], o.io)).toBe(0)
     expect(o.err).toEqual([])
-    expect(o.out).toEqual(expect.arrayContaining(osSandboxHelpLines()))
+    expect(o.out).toEqual(expect.arrayContaining(osSandboxFullHelpLines()))
     expect(o.out).toContain("Experimental. It doesn't stop everything:")
     expect(o.out.join('\n')).toContain('claude mcp add')
+    expect(o.out).toContain("With the lock on, Claude's web connectors (like Google Drive) aren't available to agents.")
+    expect(o.out).toContain(OS_SANDBOX_MCP_LEAD)
     expect(o.out.join('\n')).toContain('contains the Talos code folder')
     expect(o.out).toContain("- a hook written in a project's own settings")
     const q = lines()
@@ -639,4 +648,12 @@ describe('talos-app sandbox on|off|status', () => {
       expect(gate(['sandbox', a], true)).toBeUndefined()
     }
   })
+})
+
+// the Talos homes of these tests sit in a temp folder: no folder besides the session's counts as one a session can write
+beforeAll(() => {
+  launchDefaults.writableRoots = []
+})
+afterAll(() => {
+  launchDefaults.writableRoots = undefined
 })

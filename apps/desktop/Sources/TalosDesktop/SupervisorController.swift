@@ -136,6 +136,7 @@ final class SupervisorController: ObservableObject {
     opts.siblingGroups = { box.groups }
     opts.launchTrust = Self.launchTrust
     opts.addsChannelsFlag = true  // a saved or imported command without the channels flag still starts Main with it
+    opts.managedDir = MainManagedSettings.systemDir
     opts.checksBridge = true  // Main's Talos bridge must show a live status after the warning is answered, or the owner is told
     opts.configKnownUnreadable = start.unreadable
     let sup = Supervisor(options: opts, host: host, probe: probe)
@@ -184,7 +185,9 @@ final class SupervisorController: ObservableObject {
     }
     refreshThreadNotice()
     followTalosHome()
-    ScreenHelperHost.shared.follow(home: Self.talosHome(cfg: supervisor.currentConfig(), env: launchEnv))
+    let appHome = Self.talosHome(cfg: supervisor.currentConfig(), env: launchEnv)
+    ScreenHelperHost.shared.follow(home: appHome)
+    RemoteShellController.shared.follow(home: appHome)
   }
 
   /// Everything the controller hangs on a worker manager, for the one built at launch and for one built for a new Talos home.

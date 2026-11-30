@@ -722,6 +722,12 @@ export const HUB_RPC_TOOLS = [
   'schedule_run_done',
   'config_propose',
   'wake_me',
+  // files and pages a key-less thread session has the main bridge send (R0754 step 1b; hub/worker-files.ts)
+  'media_put',
+  'voice_put',
+  'page_begin',
+  'page_chunk',
+  'page_end',
 ] as const
 export const HUB_RPC_MAX_TEXT = 100_000
 /** worker → hub: run one of HUB_RPC_TOOLS. `tool` is a plain string so a newer worker's tool is refused as one answer, not dropped. */

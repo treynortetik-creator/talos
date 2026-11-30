@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { join } from 'node:path'
 import { runCli } from '../src/cli.ts'
 import { paths } from '../src/config.ts'
+import { startCliHubStub } from './cli-hub-stub.ts'
 import { tempHome } from './helpers.ts'
 
 const SECRET = `talos_share_${'A'.repeat(43)}`
@@ -50,7 +51,11 @@ beforeEach(() => {
     },
   })
 })
-afterEach(() => server.stop(true))
+const stubs: Array<{ stop(): Promise<void> }> = []
+afterEach(async () => {
+  server.stop(true)
+  for (const b of stubs.splice(0)) await b.stop()
+})
 
 function cliIO() {
   const out: string[] = []
@@ -81,6 +86,8 @@ async function setup(devices: Array<{ id: string; pinned_at?: string; revoked_at
       devices: devices.map((d) => ({ name: 'phone', pubkey_jwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' }, ...d })),
     }),
   )
+  // the live bridge's side of hub.sock: it signs, the command does not (R0754)
+  stubs.push(await startCliHubStub(home, relay))
   return { home, env, relay }
 }
 

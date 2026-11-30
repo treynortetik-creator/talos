@@ -241,16 +241,19 @@ one `term_id` is bound to one app socket and the one device behind it, from the 
 `term-view/1` (`ready.features` and the bridge's hello); the frames are in `packages/protocol/src/frames-term.ts`. Every schema is strict,
 with no `.default()`, so a frame that parses is exactly what was sent.
 
-| Frame         | Direction                       | Signed         | Body                                                                              |
-| ------------- | ------------------------------- | -------------- | --------------------------------------------------------------------------------- |
-| `term.open`   | app to Mac                      | owner (`osig`) | `term_id`, `tier` (only `view`), `target` (`main` or a thread id), `cols`, `rows` |
-| `term.resume` | app to Mac                      | owner          | `term_id`, `from` (a byte offset)                                                 |
-| `term.close`  | app to Mac                      | owner          | `term_id`                                                                         |
-| `term.ack`    | app to Mac                      | no             | `term_id`, `upto` (a byte offset): the credit, and the page's sign of life        |
-| `term.opened` | Mac to app                      | no             | `term_id`, `tier`, the pane's `cols` and `rows`, `idle_s`, `max_s`                |
-| `term.key`    | Mac to app                      | no             | `term_id`, `at`, `bytes_b64`: a picture, at most 128 KiB raw                      |
-| `term.out`    | Mac to app                      | no             | `term_id`, `at`, `bytes_b64`: pane output, at most 16 KiB raw                     |
-| `term.closed` | Mac to app, and the relay's own | no             | `term_id`, `why`                                                                  |
+| Frame            | Direction                       | Signed         | Body                                                                                                                                                |
+| ---------------- | ------------------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `term.open`      | app to Mac                      | owner (`osig`) | `term_id`, `tier` (`view`, `type` or `shell`), `target` (`main` or a thread id; REQUIRED for `view` and `type`, ABSENT for `shell`), `cols`, `rows` |
+| `term.resume`    | app to Mac                      | owner          | `term_id`, `from` (a byte offset)                                                                                                                   |
+| `term.close`     | app to Mac                      | owner          | `term_id`                                                                                                                                           |
+| `term.input`     | app to Mac                      | owner          | `term_id`, `n` (an integer, 1, 2, 3...), `bytes_b64`: keys, at most 1 KiB raw                                                                       |
+| `term.resize`    | app to Mac                      | owner          | `term_id`, `cols`, `rows`: the window changed size (a `shell` only; the agent's pane keeps its size)                                                |
+| `term.ack`       | app to Mac                      | no             | `term_id`, `upto` (a byte offset): the credit, and the page's sign of life                                                                          |
+| `term.opened`    | Mac to app                      | no             | `term_id`, `tier`, the pane's `cols` and `rows`, `idle_s`, `max_s`                                                                                  |
+| `term.key`       | Mac to app                      | no             | `term_id`, `at`, `bytes_b64`: a picture, at most 128 KiB raw                                                                                        |
+| `term.out`       | Mac to app                      | no             | `term_id`, `at`, `bytes_b64`: pane output, at most 16 KiB raw                                                                                       |
+| `term.input_ack` | Mac to app                      | no             | `term_id`, `n`: the last `term.input` the Mac WROTE (0 when none yet)                                                                               |
+| `term.closed`    | Mac to app, and the relay's own | no             | `term_id`, `why`                                                                                                                                    |
 - **Bytes.** The pane's own bytes, base64url without padding in a JSON string. The page decodes them as UTF-8 in streaming mode, so a
   code point split across two frames is held, never mangled. `at` is the absolute byte offset in the pane's output stream: a `term.out`
   carries the bytes from `at`; a `term.key` is a picture that is exact for `at` (clear the screen, draw it, and the stream goes on from
@@ -268,11 +271,11 @@ with no `.default()`, so a frame that parses is exactly what was sent.
   credit to its own offset. The page sends `term.ack` every few frames, and every 30 s while it is on screen (the Mac closes a view
   after 10 minutes without a word from the page, and after 60 minutes in all).
 - **Limits.** 4 views open at once on the relay. One `term_id` per open, never reused. The relay answers an open at once with
-  `error{mac_offline}` when the Mac is away, and with `term.closed{why:'unsupported'}` when the Mac does not list `term-view/1`.
+  `error{mac_offline}` when the Mac is away, and with `term.closed{why:'unsupported'}` when the Mac does not list `term-view/1`. An open the Mac does not answer within 30 s (`TERM_OPEN_ANSWER_MS`) frees its place: the page gets `error{mac_offline}` ("Your Mac did not answer.") and the Mac `term.closed{why:'socket_closed'}`. An open whose handling fails at the Mac is answered `error{internal}` with fixed words, and anything it had started is ended.
 - **Why a view ends** (`term.closed{why}`, a word and not a closed list): `closed`, `idle`, `max`, `lag` (resumable, see above),
-  `no_pane`, `pane_gone`, `resized`, `socket_closed`, `restart`, `mac_offline`, `unsupported`, `too_many`, `refused`, `revoked` (the
+  `no_pane`, `pane_gone`, `resized`, `socket_closed`, `restart`, `mac_offline`, `unsupported`, `too_many`, `refused`, `no_mac_app`, `open_timeout`, `closed_at_mac`, `revoked` (the
   device that opened it was revoked: the Mac ends its views at once, or within a second of output when the revoke was made in the
-  devices file), `keyframe` (a picture could not be made small enough, or the page needed new ones again and again). When the viewing
+  devices file), `keyframe` (a picture could not be made small enough, or the page needed new ones again and again), `input_failed` (typing into the pane failed: see "Typing"). When the viewing
   socket closes, the relay sends the Mac `term.closed{why:'socket_closed'}` (it cannot sign a `term.close` for the owner), and the view
   ends there; watching again is a new tap and a new `term_id`. When the Mac goes away the relay ends every view and says
   `term.closed{why:'mac_offline'}` to each socket; a bridge restart closes everything.
@@ -286,15 +289,61 @@ with no `.default()`, so a frame that parses is exactly what was sent.
   resumed: watching again is a new tap and a new `term_id`; `term.resume` serves the lag case on a live socket. (4) Any `term.ack`
   moves the idle time on, and the page sends one every 30 s while it is visible. (5) There is no line in Main yet, only the audit row.
 
-- **No typing path.** This tier has no frame that writes to the pane, and the Mac's client is a control-mode client that ignores size
+- **The view tier has no typing path.** A view opened with `tier: 'view'` takes no `term.input` (the relay and the Mac both refuse it), and the Mac's client is a control-mode client that ignores size
   (`tmux -C attach -f ignore-size`: it asks not to size the window; the flag alone does not keep the size when the view is the only client, so the
   size is protected by the allowlist below, which refuses `refresh-client`). It is not attached `-r`: a read-only client makes every plain
   `send-keys` on the session fail, which silently broke the agent's own automatic keys while someone watched. Read-only rests on the
   bridge instead: the client's stdin has one writer, which throws before writing anything but `capture-pane` and `display-message` with
   the exact formats the view uses (no key, paste, buffer, resize or chained command can pass). A tmux that refuses `-f` fails the view
   (`unsupported`); there is no fallback to an attach that could resize. The renderer's replies (cursor reports and the like) are dropped on the page.
-- **Audit.** One row per view in the bridge's history store: tier, device, target, open and close times, why, and byte and frame counts.
-  Never content.
+- **Audit.** One row per view in the bridge's history store: tier, device, target, open and close times, why, and byte and frame counts
+  (out, and in for typing). Never content.
+
+### Typing (the `type` tier, `term-type/1`)
+
+A view opened with `tier: 'type'` also takes keys. The Mac lists `term-type/1` only when it can write them (tmux, as for the view), and
+the relay lists it too; a type open to a Mac without it is answered `term.closed{why:'unsupported'}`. The Mac answers a type open with
+`term.opened{tier:'type'}`. Nothing else about a view changes: the same stream, caps, flow control and ways to end.
+
+- **`term.input{term_id, n, bytes_b64}`** is owner-signed (`osig` over the raw JSON, like `term.open`), at most 1 KiB raw, and `n` is an
+  integer from 1. `term.input_ack{term_id, n}` is the Mac's answer to every input frame, handled or refused, and carries the last `n` it
+  WROTE.
+- **Input is at most once.** The page numbers its frames 1, 2, 3... per `term_id`, each with a fresh frame id. The Mac writes a frame only
+  when ALL of these hold: the view is open and of tier `type`; the signer is the device that opened it; `n` is exactly the last `n` taken + 1 (an `n` is taken the moment its frame passes the checks, before its write, so the same `n` arriving twice at once writes once);
+  the frame id was never seen (the persistent seen-id store); and `ts` is within two minutes on the Mac's clock. A duplicate, a gap, a
+  replay or a late frame writes NOTHING and is answered with `term.input_ack{n: last}`; a wrong device, a view-tier view and an id with no
+  session write nothing and are not answered. Frames of one view are written one at a time in `n` order. A Mac or bridge restart closes
+  every view, and `term_id`s are random per open, so an old input frame finds no session, on any socket.
+- **The page never re-sends input.** It keeps ONE frame in flight (stop and wait), so an `n` equal to the frame in flight is its ack. An ack
+  below it, or an error naming it, is impossible on an honest path: the view ends (`out of step`) and no `n` is ever reused. The Mac never
+  acks while a write is pending: a duplicate or a gap that arrives during a write is answered after it, and not at all when the write's own
+  ack already went. What the owner is told when a view ends with keys unacked: keys that never left the page (waiting behind the frame in
+  flight, or refused by a socket that could not carry them) are **Not sent** and dropped; the frame that WAS sent and not acked (a stall of
+  15 s, a disconnect, Close) is shown as **"May have reached the pane: check before typing it again"**, because the Mac takes a frame up to
+  two minutes old, a relay can delay input that long, and a write may time out after the keys went. Counts are keys (the characters of typed
+  text; one for Esc, an arrow or ^C), never the text. Keys typed while the view is still opening are Not sent. Nothing typed is ever kept in
+  storage, a draft, a log or a problem report.
+- **The relay** accepts `term.input` only from the socket and device the view is bound to, only for a view opened as `type` and already
+  answered by the Mac, at most 50 frames a second per socket (`rate_limited` above that), and passes it on exactly as signed. It stores,
+  queues, sequences and pushes nothing, remembers only the frame id for 30 s so an error about it reaches the asker (and is never stored as
+  a message), and keeps no bytes. `term.input_ack` goes to the bound socket only.
+- **Writing.** The Mac leaves copy mode and sends the bytes with `send-keys -H` (hex) in one tmux invocation aimed at the pane by its id,
+  on the normal send-keys path (it works beside a view, whose client is not read-only), never through the control client, and it does
+  not pass `key-guard.ts`: the keys are the owner's, as at the keyboard. If tmux refuses the write, nothing is retried: the view closes with `input_failed`.
+- **Renderer replies are never written.** On the page xterm's replies to the agent's queries (device attributes, cursor position, mode and
+  colour reports, version, focus and mouse reports) are dropped; only a key, the page's own paste (control bytes stripped) and plain text
+  are sent.
+- **The owner at the keyboard.** Typing from a view sets a tmux session option the supervisor reads as client activity for two minutes
+  (`clientActivities`), so a remote typist is not interrupted by automatic keys, restarts or idle parking. A view alone still is not. The
+  option counts only while the control client of a remote view (started with TERM=talos-view) is attached to the session, and the bridge removes it when the last type
+  view of the session closes. The agent can set a session option itself, so it can forge the mark, but only to hold off its own parking and
+  restarts.
+- **Keyframes carry the pane's input modes.** A keyframe also sets application cursor keys (`ESC [ ? 1 h`), the application keypad (`ESC =`)
+  and bracketed paste (`ESC [ ? 2004 h`) after its reset when the pane has them (`keypad_cursor_flag`, `keypad_flag`, `bracket_paste_flag`),
+  so a late joiner's arrows and pastes match what the app expects.
+- **A tmux menu.** Keys cannot be written into a pane that is showing a tmux menu (tree mode): the write fails and the view closes
+  `input_failed`; the words tell the owner to close the menu on the Mac and open the view again.
+- **Audit.** The row also counts bytes and frames typed, never what was typed.
 
 ## Errors and close codes
 
@@ -350,3 +399,24 @@ The relay acks a `config.patch` when it stores it. The bridge's answer is what c
 `applied: <patch id>` means applied, `error{ref: <patch id>}` means refused (`config_conflict` also re-sends the current
 `config.sync`). A `threads` array is patched per thread: inside an existing thread an omitted key keeps its value and
 `null` clears it (`resolveThreadsPatch`). Details: docs/THREADS.md.
+
+### The shell (the `shell` tier, `term-shell/1`)
+
+A third tier: a plain login shell on the Mac, run by the Mac app (`RemoteShellHost`), not tmux. The Mac lists `term-shell/1` (after the
+other features, so an older page that reads the first 20 goes without it) and the relay lists it too; a shell open to a Mac without it
+is answered `term.closed{why:'unsupported'}`. The frames are the same stream: `term.open{tier:'shell'}` has NO `target` (a shell open
+with one, or a view or type open without one, does not parse), `term.opened{tier:'shell'}` answers it, and `term.out`, `term.key`,
+`term.input`, `term.input_ack`, `term.resume`, `term.ack` and `term.close` work as above. Differences:
+
+- **`term.resize{term_id, cols, rows}`** is owner-signed and only a shell takes it (the shell is the owner's own pty; the agent's pane
+  keeps its size and a resize for a view or type is ignored). The bridge clamps it to 20..500 columns and 5..200 rows.
+- **One shell at a time.** The relay allows `TERM_SHELL_MAX` = 1 shell per account (it also counts among the 4 open views); a second open
+  is answered `term.closed{why:'too_many'}` by the relay. The ring is `TERM_SHELL_RING_BYTES` = 512 KiB, in the bridge's memory.
+- **New close words:** `open_timeout` (the app did not answer an `open` within 15 s), `no_mac_app` (the Mac app's `shell.sock` is absent or refused the connection), `closed_at_mac` (Close on the
+  Mac's indicator), and the existing `refused` (the app's own check of the open failed).
+- **Bridge to app.** Over `$TALOS_APP_HOME/run/shell.sock` (newline-delimited JSON, one connection = one shell; the contract is kept in
+  the project's shared specs, `rterm-shell-contract.md`): the bridge sends the owner's signed `term.open` and each verified
+  `term.input` as the exact raw bytes the relay delivered (the app checks the signature again itself), `resize`, `keyframe` and `close`; the
+  app answers `opened`, `out`, `key`, `input_ack` and `closed`. A closed connection ends the shell.
+- **Never stored.** What is typed or printed is never kept: not in a log, history, the audit row (tier `shell`, device, times, why and
+  counts only), a problem report, a push or the page's storage. On open the bridge writes one fixed-text system line in Main (the `reply` frame carries `shell_opened{device_id}`) and the relay pushes it, in fixed words and through quiet hours, to every pinned device except the one that opened the shell.

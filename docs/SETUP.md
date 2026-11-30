@@ -411,7 +411,7 @@ button; a reply the agent also gives a spoken version (`voice_text`) still comes
 ## Upgrading
 
 One command does the Mac's part: `talos-app update`. It finds the repository the command runs from, then runs
-`git pull --ff-only` and `pnpm install --frozen-lockfile` (the install runs every time, so a run that failed at the install
+`git pull --ff-only` and `pnpm install --frozen-lockfile --config.package-import-method=copy` (the install runs every time, so a run that failed at the install
 can be repeated), and prints the old and new versions. It stops with a plain
 message, changing nothing, when the folder has changes you have not committed, when it is on a detached HEAD (checked out
 on a commit rather than a branch, which is common in a worktree), when the branch follows no remote branch, or when your
@@ -447,7 +447,7 @@ Six things are still yours to do. The command lists them when it finishes; the f
 5. **The iPhone app.** The web app on the Home Screen updates itself. A native app you built yourself is rebuilt and installed again
    after a native change ([`ios.md`](ios.md)); if you use your own TestFlight, upload a new build.
 
-If you update by hand instead, the same two commands apply: `git pull --ff-only`, then `pnpm install --frozen-lockfile`, then
+If you update by hand instead, the same two commands apply: `git pull --ff-only`, then `pnpm install --frozen-lockfile --config.package-import-method=copy`, then
 restart the agent. Skipping the install can leave a command that needs a new library unable to start. The relay's database
 only ever gains columns, so going back to the previous Railway deploy is always safe.
 
@@ -462,7 +462,7 @@ not that it then ran well for a day.
 
 - **Each run goes one step further back.** It takes the newest recorded version that is older than the one you are on, so
   running it again walks back, and it never returns to the version it just left. It moves HEAD to that commit without
-  touching any branch or commit, then runs `pnpm install --frozen-lockfile`. If the install fails, fix the install; do not
+  touching any branch or commit, then runs `pnpm install --frozen-lockfile --config.package-import-method=copy`. If the install fails, fix the install; do not
   run rollback again for that, it would go back one more version. `--dry-run` shows where it would go.
 - **It refuses to overwrite your own files.** If a file or folder of yours (listed in .gitignore or never added to git) sits
   where the older version has a tracked file, git stops the switch before changing anything and the command names the
@@ -479,7 +479,7 @@ not that it then ran well for a day.
 - **It never writes to the data folder** (history, keys, devices, media).
 
 Then restart the agent (stop it, `talos-app start --agent-dir <your agent folder>`; or menu bar, **Restart your agent**). To go
-forward again: `git switch <your branch>`, `pnpm install --frozen-lockfile`, then `talos-app update`. The folder is on a
+forward again: `git switch <your branch>`, `pnpm install --frozen-lockfile --config.package-import-method=copy`, then `talos-app update`. The folder is on a
 detached HEAD in between, so a commit made there belongs to no branch: `git switch -c <name>` first if you want to keep it.
 The relay, the Mac app and the iPhone app are not rolled back.
 

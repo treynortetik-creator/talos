@@ -5469,3 +5469,89 @@ describe('the park skip: while Claude Code’s own wait at a usage limit shows, 
     expect(['parking', 'parked']).toContain(y.m.state('trip'))
   })
 })
+
+describe('a restart or resume that arrives while a stop is on its way to off lands after the stop', () => {
+  it('restart-thread after the owner’s stop: the session ends off, then starts again (it is the later word)', async () => {
+    const x = setup({ saved: () => true })
+    await live(x)
+    await x.m.stop('trip')
+    expect(x.m.state('trip')).toBe('stopping')
+    await x.m.restart('trip')
+    x.host().exit(0)
+    await x.tick()
+    await x.tick()
+    expect(x.m.state('trip')).toBe('starting')
+  })
+  it('a resume wake after the owner’s stop starts it once the stop is done', async () => {
+    const x = setup({ saved: () => true })
+    await live(x)
+    await x.m.stop('trip')
+    expect(x.m.state('trip')).toBe('stopping')
+    writeControl(x.home, {
+      v: 1,
+      thread_id: 'trip',
+      message_ids: [],
+      at: new Date(x.wall()).toISOString(),
+      reason: 'control',
+      action: 'resume',
+    })
+    await x.tick()
+    x.host().exit(0)
+    await x.tick()
+    await x.tick()
+    expect(x.m.state('trip')).toBe('starting')
+  })
+  it('a restart asked for BEFORE the owner’s stop does not outlive it: the stop is the later word', async () => {
+    const x = setup({ saved: () => true })
+    await live(x)
+    await x.m.restart('trip')
+    expect(x.m.state('trip')).toBe('parking')
+    await x.m.stop('trip')
+    x.host().exit(0)
+    await x.tick()
+    await x.tick()
+    expect(x.m.state('trip')).toBe('off')
+  })
+  it('a resume or restart wake written BEFORE the owner’s stop is dropped, one written after it starts the session', async () => {
+    for (const action of ['resume', 'restart'] as const) {
+      const wake = (x: ReturnType<typeof setup>, at: number) =>
+        writeControl(x.home, {
+          v: 1,
+          thread_id: 'trip',
+          message_ids: [],
+          at: new Date(at).toISOString(),
+          reason: 'control',
+          action,
+        })
+      // before the stop, read while it is still going down, and again once it is off
+      for (const late of [false, true]) {
+        const x = setup({ saved: () => true })
+        await live(x)
+        const before = x.wall() - 3000
+        await x.m.stop('trip')
+        if (late) {
+          x.host().exit(0)
+          await x.tick()
+          await x.tick()
+          expect(x.m.state('trip')).toBe('off')
+        }
+        wake(x, before)
+        await x.tick()
+        x.host().exit(0)
+        await x.tick()
+        await x.tick()
+        expect([action, late, x.m.state('trip')]).toEqual([action, late, 'off'])
+      }
+      // after the stop
+      const y = setup({ saved: () => true })
+      await live(y)
+      await y.m.stop('trip')
+      wake(y, y.wall())
+      await y.tick()
+      y.host().exit(0)
+      await y.tick()
+      await y.tick()
+      expect([action, y.m.state('trip')]).toEqual([action, 'starting'])
+    }
+  })
+})

@@ -5,13 +5,14 @@ import { useEffect, useLayoutEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router'
 import { useStore } from 'zustand'
+import { announce } from '../../lib/announce.ts'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { getPlatform } from '../../lib/platform.ts'
 import type { DriveScreenProps } from '../contracts.ts'
 import { audioPlayer } from '../threads/audioPlayer.ts'
 import { loadSpeed, nextSpeed, type Speed } from '../threads/speed.ts'
 import { IDLE_END_MS } from './controller.ts'
-import { DRIVING_FAILED, setDriving, useDrivingState } from './driving.ts'
+import { setDriving, useDrivingState } from './driving.ts'
 import { getDrive } from './instance.ts'
 
 const mmss = (s: number) => {
@@ -133,8 +134,14 @@ export function DriveScreen(_props: DriveScreenProps) {
   const exit = async () => {
     queue.clear()
     const r = await setDriving(client, false)
-    if (!r.ok) setError(DRIVING_FAILED)
-    else nav('/')
+    // Always leave: on the Home Screen app there is no back button, so a failed patch must not keep the owner here. The
+    // failure is said aloud as the screen goes (the error line below would be gone with it).
+    if (!r.ok) {
+      // This device stops reading aloud now; driving is turned off for real once the link is back.
+      controller.release()
+      announce(r.message, 'drive-exit', 'assertive')
+    }
+    nav('/')
   }
   const cycleSpeed = () => {
     const next = nextSpeed(speed)

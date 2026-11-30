@@ -10,6 +10,8 @@ export type FakeEvent = {
   location?: string
   status?: string
   creator?: string
+  /** An occurrence of a repeating series (also true when other events share the id). */
+  recurring?: boolean
 }
 export type Posted = { url: string; body: string; headers: Record<string, string> }
 
@@ -24,6 +26,8 @@ export function makeCalendarGas(args: {
   maxProp?: number
   /** The status the hook endpoint answers with (default 200). */
   hookStatus?: () => number
+  /** Deleted events that getEventById still returns, as some reports say the real one does (getEvents never lists them). */
+  deleted?: () => FakeEvent[]
 }) {
   const props = new Map(Object.entries(args.props ?? {}))
   const posted: Posted[] = []
@@ -35,10 +39,27 @@ export function makeCalendarGas(args: {
     getLocation: () => e.location ?? '',
     getMyStatus: () => e.status ?? 'YES',
     getCreators: () => (e.creator ? [e.creator] : []),
+    isRecurringEvent: () => e.recurring === true || args.events().filter((x) => x.id === e.id).length > 1,
   })
   const ctx: Record<string, unknown> = {
     console: { log() {}, warn() {}, error() {} },
-    CalendarApp: { getDefaultCalendar: () => ({ getEvents: () => args.events().map(ev) }) },
+    CalendarApp: {
+      getDefaultCalendar: () => ({
+        // the real one returns null for a deleted event, and the first instance for a series
+        getEventById: (id: string) => {
+          const e = [...args.events(), ...(args.deleted?.() ?? [])]
+            .filter((x) => x.id === id)
+            .sort((a, b) => a.start - b.start)[0]
+          return e ? ev(e) : null
+        },
+        getEvents: (from: Date, to: Date) =>
+          args
+            .events()
+            .filter((e) => e.end > from.getTime() && e.start < to.getTime())
+            .sort((a, b) => a.start - b.start)
+            .map(ev),
+      }),
+    },
     PropertiesService: {
       getScriptProperties: () => ({
         getProperty: (k: string) => props.get(k) ?? null,

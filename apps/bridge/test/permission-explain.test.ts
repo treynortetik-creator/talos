@@ -309,13 +309,13 @@ describe('the floor under the model', () => {
     )
   })
 
-  test('a run that fails still gets the floor: a call the floor finds worrying shows a ready, mismatched explanation from the floor alone', async () => {
+  test('a run that fails still gets the floor: a call the floor finds worrying shows a ready explanation from the floor alone, no mismatch', async () => {
     setMode('exit1')
     const e = await explainToCard(make(), REQ)
     expect(e).toEqual({
       status: 'ready',
       tag: 'Deletes',
-      mismatch: true,
+      mismatch: false, // a failed run said nothing about the description: no mismatch, so "for this session" still counts
       sentence: 'Talos could not get a plain explanation, but it sees that this deletes files.',
     })
   })
@@ -325,8 +325,10 @@ describe('the floor under the model', () => {
     expect(await explainToCard(make({ timeoutMs: 300 }), REQ)).toMatchObject({
       status: 'ready',
       tag: 'Deletes',
-      mismatch: true,
+      mismatch: false,
     })
+    // what the agent shapes (a call too long to send, an answer the call talked into the wrong form) stays a mismatch: an agent
+    // must not earn "for this session" by making the explainer fail. A timeout, an exit or a CLI that cannot run is not its doing.
     setMode('ok')
     sayRaw('I think this is fine')
     expect(await explainToCard(make(), REQ)).toMatchObject({ status: 'ready', tag: 'Deletes', mismatch: true })

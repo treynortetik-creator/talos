@@ -16,7 +16,7 @@ import { fakeClock, t } from '@talos-app/testkit'
 import { runCli } from '../src/cli.ts'
 import { paths } from '../src/config.ts'
 import { EnrollFiles } from '../src/enroll-files.ts'
-import { advanceSteps, type Harness, sleep, startHarness, tempHome, waitFor } from './helpers.ts'
+import { addPinnedDevice, advanceSteps, type Harness, sleep, startHarness, tempHome, waitFor } from './helpers.ts'
 
 let h: Harness
 afterEach(async () => h?.stop())
@@ -374,7 +374,8 @@ describe('enrollment (Mac side)', () => {
   })
 
   test('devices lists pinned devices and `devices revoke` marks devices.json and calls POST /bridge/devices/<id>/revoke', async () => {
-    h = await startHarness({ startBridge: false })
+    h = await startHarness({ startBridge: false, cliStub: true })
+    addPinnedDevice(h.home)
     const c = cli()
     expect(await runCli(['devices'], c.io, env(h))).toBe(0)
     expect(c.out.join('\n')).toContain(h.app.device.deviceId)
@@ -390,7 +391,8 @@ describe('enrollment (Mac side)', () => {
   })
 
   test('`devices revoke` warns when the relay says the passkey stays valid', async () => {
-    h = await startHarness({ startBridge: false, relay: { revokeSharedPasskey: true } })
+    h = await startHarness({ startBridge: false, cliStub: true, relay: { revokeSharedPasskey: true } })
+    addPinnedDevice(h.home)
     const c = cli()
     expect(await runCli(['devices', 'revoke', h.app.device.deviceId], c.io, env(h))).toBe(0)
     const text = c.out.join('\n')
@@ -401,7 +403,8 @@ describe('enrollment (Mac side)', () => {
 
   test('`devices revoke` stays quiet about the passkey when it is not shared, and when the relay is older and says nothing', async () => {
     for (const relay of [{ revokeSharedPasskey: false }, {}]) {
-      h = await startHarness({ startBridge: false, relay })
+      h = await startHarness({ startBridge: false, cliStub: true, relay })
+      addPinnedDevice(h.home)
       const c = cli()
       expect(await runCli(['devices', 'revoke', h.app.device.deviceId], c.io, env(h))).toBe(0)
       expect(c.out.join('\n')).not.toContain('passkey')

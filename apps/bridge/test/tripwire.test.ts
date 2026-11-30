@@ -42,6 +42,9 @@ describe('tripwire', () => {
 
   test('talos-app devices revoke through the CLI raises a notice naming the device, not the key', async () => {
     const s = await setup()
+    // the last approved device is never revoked (R0754), so another stands beside the one revoked here
+    const other = await createDeviceKey()
+    s.store.pin({ id: other.deviceId, name: 'Second', pubkey_jwk: other.publicJwk }, '2026-01-02T00:00:00Z')
     await s.wire.check()
     const io = {
       isTerminal: true,
@@ -53,7 +56,9 @@ describe('tripwire', () => {
     }
     // the relay is unreachable, so the command ends 1 after the local write; the local write is what is under test
     await runCli(['devices', 'revoke', s.id], io, { TALOS_APP_HOME: home, TALOS_APP_RELAY_URL: 'http://127.0.0.1:9' })
-    expect(JSON.parse(readFileSync(s.p.devicesJson, 'utf8')).devices[0].revoked_at).toBeDefined()
+    expect(
+      JSON.parse(readFileSync(s.p.devicesJson, 'utf8')).devices.find((d: { id: string }) => d.id === s.id).revoked_at,
+    ).toBeDefined()
     await s.wire.check()
     expect(s.alerts).toHaveLength(1)
     expect(s.alerts[0]).toContain("'Phone'")

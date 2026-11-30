@@ -109,7 +109,7 @@ export class ThreadRouter {
   private parkSentAt = new Map<string, number>()
   private relayListsFeature = false
   private readonly contextFeed: WorkerContextFeed
-  private readonly sessionErrors: ReturnType<typeof wireQuiet>
+  readonly sessionErrors: ReturnType<typeof wireQuiet>
   /** Each thread's session as last seen (id, start time, pane), so a session that started since is noticed once. */
   private readonly sessionsSeen = new Map<string, string>()
   private readonly workerFeatures: (thread: string) => readonly string[] | undefined

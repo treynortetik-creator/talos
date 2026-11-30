@@ -19,6 +19,7 @@ import {
   chmodSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -35,8 +36,12 @@ import {
   WORKER_MCP_APP,
   workerMcpConfigPath,
 } from '@talos-app/protocol'
+import { claudeConfigFile } from '../claude-dir.ts'
+import { inWritable } from '../guards/os-sandbox-folder.ts'
+import { canonicalJson, type HardenCtx, hardenMcpEntry } from '../guards/os-sandbox-mcp-harden.ts'
+import { gitRoots } from '../worker/project-settings.ts'
 import { pluginDeclaresServers, pluginServerDefs, pluginSource } from './plugin-hooks.ts'
-import { INSTRUCTION_PLUGINS } from './worker-policy.ts'
+import { INSTRUCTION_PLUGINS, managedSettingsDir } from './worker-policy.ts'
 import { cleanMcpEntry, IMESSAGE_PLUGIN, TELEGRAM_PLUGIN } from './worker-spec.ts'
 
 type Json = Record<string, unknown>
@@ -71,7 +76,14 @@ function real(p: string): string {
   }
 }
 
-const folderKeys = (cwd: string) => [...new Set([cwd, real(cwd)])]
+/**
+ * The keys Claude Code files a folder's local settings under: the folder as given and as it is, and the canonical git root (a worktree's is
+ * the main checkout's: gitRoots). A `.git` that cannot be followed adds none here; a locked start refuses it (projectKeys).
+ */
+const folderKeys = (cwd: string) => {
+  const g = gitRoots(cwd)
+  return [...new Set([cwd, real(cwd), ...('roots' in g ? g.roots : [])])]
+}
 
 const childOf = (o: Json | undefined | null, k: string): Json | undefined => {
   if (!o || !Object.hasOwn(o, k)) return undefined
@@ -90,15 +102,22 @@ export function projectMcpNames(cwd: string): string[] {
 
 export type McpScope = 'user' | 'local' | 'project' | 'plugin'
 /** A server and where it was defined. `unfillable`: a plugin server that names a path this supervisor cannot fill in. */
-export type McpEntry = { def: Json; scope: McpScope; unfillable: boolean }
+export type McpEntry = {
+  def: Json
+  scope: McpScope
+  unfillable: boolean
+  /** A plugin server: the folders it comes from (its install folder, the source folder of a local marketplace, and the marketplace folder its entry is read from), whatever kind of server it is. */
+  roots?: string[]
+}
 
 /**
- * The global config Claude Code itself reads (2.1.322): `join(CLAUDE_CONFIG_DIR || homedir(), ".claude.json")`. `configHome` is
- * that folder: CLAUDE_CONFIG_DIR when it is set (even to ~/.claude itself, where the file is ~/.claude/.claude.json), else the
- * home folder. Nothing else (a stale file elsewhere is not Claude Code's, and must not define or approve a server).
+ * The global config Claude Code itself reads (2.1.322): the older `<claudeDir>/.config.json` when that is a non-empty file, else
+ * `join(CLAUDE_CONFIG_DIR || homedir(), ".claude.json")` (claudeConfigFile). `configHome` is that folder: CLAUDE_CONFIG_DIR when it is
+ * set (even to ~/.claude itself, where the file is ~/.claude/.claude.json), else the home folder. Nothing else (a stale file
+ * elsewhere is not Claude Code's, and must not define or approve a server).
  */
-export function globalConfigFiles(configHome: string, _claudeDir?: string): string[] {
-  return [join(configHome.replace(/\/+$/, ''), '.claude.json')]
+export function globalConfigFiles(configHome: string, claudeDir?: string): string[] {
+  return [claudeConfigFile(configHome, claudeDir)]
 }
 
 /** The folder Claude Code reads `.claude.json` from, for an environment: its CLAUDE_CONFIG_DIR when set, else the home folder. */
@@ -124,6 +143,149 @@ export function mcpEntries(cwd: string, home: string, claudeDir: string): Map<st
   for (const [k, v] of local) out.set(k, { def: v, scope: 'local', unfillable: false })
   for (const [k, v] of pluginServers(claudeDir, cwd)) out.set(k, v)
   return out
+}
+
+// ---- the locked catalog (the OS sandbox: guards/os-sandbox-mcp.ts) ------------------------------------------------------------
+// With the lock on a session is started with `--strict-mcp-config`, so Claude Code reads none of the places above itself: Talos reads them
+// as Claude Code would and writes the result, hardened, into one file the session cannot read or write.
+
+/**
+ * The keys Claude Code files a folder's local settings under: the folder as given and as it is, and the canonical git roots (a worktree's
+ * main checkout too). With `writable` (a locked start), only a root OUTSIDE every folder a session can write counts: a session that
+ * writes a `.git` pointer into its own folder could otherwise claim another session's folder as its root and take its servers and approvals.
+ */
+export function projectKeys(folder: string, writable?: readonly string[]): { keys: string[] } | { problem: string } {
+  const g = gitRoots(folder)
+  if ('problem' in g) return g
+  const own = [folder, real(folder)]
+  const roots = writable ? g.roots.filter((r) => !inWritable(r, writable)) : g.roots
+  return { keys: [...new Set([...own, ...roots])] }
+}
+
+/** What the managed settings and the owner's settings.json deny (`deniedMcpServers`): by name, by command line, by address (`*` matches any run of characters). */
+export type DeniedMcp = { names: Set<string>; commands: string[][]; urls: RegExp[] }
+
+export function deniedMcp(claudeDir: string, managedDir: string = managedSettingsDir()): DeniedMcp {
+  const files = [join(claudeDir, 'settings.json'), join(managedDir, 'managed-settings.json')]
+  try {
+    const d = join(managedDir, 'managed-settings.d')
+    for (const n of readdirSync(d).sort()) if (n.endsWith('.json') && !n.startsWith('.')) files.push(join(d, n))
+  } catch {}
+  const out: DeniedMcp = { names: new Set(), commands: [], urls: [] }
+  for (const f of files) {
+    const list = object(f)?.deniedMcpServers
+    for (const e of Array.isArray(list) ? list : []) {
+      if (!isObject(e)) continue
+      if (typeof e.serverName === 'string') out.names.add(e.serverName)
+      if (Array.isArray(e.serverCommand) && e.serverCommand.every((x) => typeof x === 'string'))
+        out.commands.push(e.serverCommand as string[])
+      if (typeof e.serverUrl === 'string')
+        out.urls.push(
+          new RegExp(
+            `^${e.serverUrl
+              .split('*')
+              .map((x) => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
+              .join('.*')}$`,
+          ),
+        )
+    }
+  }
+  return out
+}
+
+/** The server names the managed settings and the owner's settings.json deny by name. */
+export const deniedMcpNames = (claudeDir: string, managedDir?: string): Set<string> =>
+  deniedMcp(claudeDir, managedDir).names
+
+/** Is this definition (as the owner wrote it, before any rewriting) one a deny entry names by its command line or address? */
+function deniedByShape(def: Json, d: DeniedMcp): boolean {
+  if (typeof def.command === 'string') {
+    const line = [def.command, ...strings(def.args)]
+    return d.commands.some((c) => c.length === line.length && c.every((x, n) => x === line[n]))
+  }
+  return typeof def.url === 'string' && d.urls.some((u) => u.test(def.url as string))
+}
+
+export type OwnerCatalog = {
+  /** Every server the owner defined for the folder (user, local, approved-or-not project, plugin, and the extra ones), less what he switched off or denied. Holds credentials. */
+  entries: Map<string, McpEntry>
+  /** Whether the owner approved this project-scope server (enabledMcpjsonServers, enableAllProjectMcpServers; disabledMcpjsonServers beats both). */
+  approved: (name: string) => boolean
+  /** Project servers left out because their `.mcp.json` sits where a session can write: name to why. */
+  skipped: Map<string, string>
+}
+
+/**
+ * What Claude Code would run in `cwd`, read the way it reads it: the user's and the folder's local servers (by every key of the folder),
+ * the `.mcp.json` of the folder and of EVERY parent (the nearest wins), and the enabled plugins' servers; `extra` (servers named by an
+ * owner's `--mcp-config`) last. Approvals come from the owner's own files only: the global config's entry for the folder, his
+ * settings.json and, when the session loads project settings, the folder's and its roots' settings.local.json (which a session
+ * cannot write). The repository's own settings.json is never read, so a cloned repository cannot approve its own servers.
+ * `writable` (a locked start): a `.mcp.json` in a folder a session can write (another session's folder, a temp folder) is not read, its
+ * servers are named in `skipped`; only the session's own top-level file, which the sandbox keeps unwritable, is.
+ */
+export function ownerMcpCatalog(o: {
+  cwd: string
+  home: string
+  claudeDir: string
+  loadsProject: boolean
+  managedDir?: string
+  extra?: ReadonlyMap<string, Json>
+  writable?: readonly string[]
+}): OwnerCatalog | { problem: string } {
+  const k = projectKeys(o.cwd, o.writable)
+  if ('problem' in k) return k
+  const out = new Map<string, McpEntry>()
+  const skipped = new Map<string, string>()
+  const top = real(o.cwd)
+  // project scope: every .mcp.json from the folder up; a nearer one is not replaced by a farther one
+  for (let d = top; ; d = dirname(d)) {
+    const f = object(join(d, '.mcp.json'))
+    if (f) {
+      // the session's own top-level file is the one exception, and only while no other session's folder holds it
+      const unsafe = o.writable?.some((w) => inWritable(d, [w]) && !(d === top && w === top))
+      for (const [n, v] of tableOrSelf(f))
+        if (unsafe) skipped.set(n, 'its .mcp.json is in a folder a session can write')
+        else if (!out.has(n)) out.set(n, { def: v, scope: 'project', unfillable: false })
+    }
+    if (dirname(d) === d) break
+  }
+  const local = new Map<string, Json>()
+  const off = new Set<string>()
+  const enabled = new Set<string>()
+  const disabled = new Set<string>()
+  let all = false
+  const take = (s: Json | undefined | null) => {
+    if (!s) return
+    for (const n of strings(s.enabledMcpjsonServers)) enabled.add(n)
+    for (const n of strings(s.disabledMcpjsonServers)) disabled.add(n)
+    if (s.enableAllProjectMcpServers === true) all = true
+  }
+  for (const file of globalConfigFiles(o.home, o.claudeDir)) {
+    const j = object(file)
+    if (!j) continue
+    for (const [n, v] of table(j.mcpServers)) out.set(n, { def: v, scope: 'user', unfillable: false })
+    const projects = childOf(j, 'projects')
+    for (const key of k.keys) {
+      const p = childOf(projects, key)
+      for (const [n, v] of table(p?.mcpServers)) local.set(n, v)
+      for (const n of strings(p?.disabledMcpServers)) off.add(n)
+      take(p)
+    }
+  }
+  for (const [n, v] of local) out.set(n, { def: v, scope: 'local', unfillable: false })
+  for (const [n, v] of pluginServers(o.claudeDir, o.cwd)) out.set(n, v)
+  for (const [n, v] of o.extra ?? []) out.set(n, { def: v, scope: 'user', unfillable: false })
+  take(object(join(o.claudeDir, 'settings.json')))
+  if (o.loadsProject) for (const root of k.keys) take(object(join(root, '.claude', 'settings.local.json')))
+  const denied = deniedMcp(o.claudeDir, o.managedDir)
+  for (const n of [...off, ...denied.names]) out.delete(n)
+  // a deny that names a command line or an address is matched against the definition as the owner wrote it, before it is rewritten
+  for (const [n, e] of [...out]) if (deniedByShape(e.def, denied)) out.delete(n)
+  out.delete(WORKER_MCP_APP)
+  skipped.delete(WORKER_MCP_APP) // talos-app is read from the agent folder on its own, and checked whole
+  for (const n of out.keys()) skipped.delete(n)
+  return { entries: out, approved: (n) => !disabled.has(n) && (all || enabled.has(n)), skipped }
 }
 
 /** Every server a session started in `cwd` could use, by name, with its definition. */
@@ -261,7 +423,13 @@ export function pluginServers(claudeDir: string, projectDir: string): Map<string
         const env = isObject(filled.env) ? filled.env : {}
         filled = { ...filled, env: { ...env, CLAUDE_PLUGIN_ROOT: src.root } }
       }
-      out.set(`plugin:${plugin.name}:${server}`, { def: filled, scope: 'plugin', unfillable: hasPlaceholder(filled) })
+      out.set(`plugin:${plugin.name}:${server}`, {
+        def: filled,
+        scope: 'plugin',
+        unfillable: hasPlaceholder(filled),
+        // the entry's marketplace folder too: its marketplace.json supplies servers (strict: false) whatever folder the plugin itself loads from
+        roots: [...new Set([src.root, plugin.root, ...(src.entryFrom ? [src.entryFrom] : [])])],
+      })
     }
   }
   return out
@@ -309,6 +477,36 @@ export type WorkerMcpPlan = {
   refusal: string | null
   /** Every installed plugin that is not on the list (`<name>@<marketplace>`): switched off in the worker's settings. */
   disabledPlugins: string[]
+  /** With the lock on (a `lock` was given): the file is Talos's own locked one, and these were left out of it, each with why (the name only, never a value). */
+  locked?: true
+  leftOut?: Array<{ name: string; why: string }>
+  /** With the lock on and no list: every server the owner has for the folder is in the file, and no deny rule or plugin switch goes with it. */
+  all?: true
+  /** The start is refused with this (a talos-app entry that is not Talos's own). */
+  fatal?: string
+}
+
+/** What a locked plan needs from the caller: the hardened check's context, the owner's catalog, and the talos-app check. */
+export type McpLock = {
+  ctx: HardenCtx
+  catalog: OwnerCatalog
+  /** The path of the locked file (outside the folders a session can read). */
+  configPath: string
+  /** Why the agent folder's talos-app entry is not Talos's own, or null. */
+  talosEntryProblem: (entry: Json) => string | null
+  /** Main's: a folder with no talos-app entry is fine (a thread's plan is null without one). */
+  optionalTalos?: true
+}
+
+/** Why a plugin's server cannot go in a locked file besides what hardenMcpEntry says: it never runs for a messaging channel, and its folder must be one a session cannot write. */
+function pluginProblem(name: string, e: McpEntry, ctx: HardenCtx): string | null {
+  if (isChannelPlugin(name)) return 'it is a messaging channel'
+  // the plugin's own folders, for every kind of server: an http or sse entry has no CLAUDE_PLUGIN_ROOT, and its headersHelper runs unsandboxed
+  const env = isObject(e.def.env) ? e.def.env.CLAUDE_PLUGIN_ROOT : undefined
+  const roots = [...(e.roots ?? []), ...(typeof env === 'string' ? [env] : [])]
+  if (e.scope === 'plugin' && roots.some((r) => inWritable(r, ctx.writable)))
+    return 'its plugin folder is where a session can write'
+  return null
 }
 
 function sortKeys(v: unknown): unknown {
@@ -324,7 +522,9 @@ function sortKeys(v: unknown): unknown {
 
 /** The plan for a list. null when the agent folder has no talos-app definition to copy: a session without it cannot read its messages. */
 export function planWorkerMcp(o: {
-  allow: readonly string[]
+  allow: readonly string[] | 'all'
+  /** The lock is on (the OS sandbox): a locked file, every server hardened. */
+  lock?: McpLock
   agentDir: string
   cwd: string
   home: string
@@ -334,48 +534,77 @@ export function planWorkerMcp(o: {
 }): WorkerMcpPlan | null {
   const agent = object(join(o.agentDir, '.mcp.json'))
   const talos = agent ? table(agent.mcpServers).get(WORKER_MCP_APP) : undefined
-  if (!talos) return null
-  const cat = mcpEntries(o.cwd, o.home, o.claudeDir)
-  const servers = new Map<string, Json>([[WORKER_MCP_APP, cleanMcpEntry(talos)]])
+  const lock = o.lock
+  if (!talos && !lock?.optionalTalos) return null
+  const fatal = (talos && lock?.talosEntryProblem(talos)) || undefined
+  const cat = lock ? lock.catalog.entries : mcpEntries(o.cwd, o.home, o.claudeDir)
+  const names = o.allow === 'all' ? [...cat.keys()].sort() : o.allow
+  const leftOut: Array<{ name: string; why: string }> = []
+  const servers = new Map<string, Json>(talos ? [[WORKER_MCP_APP, cleanMcpEntry(talos)]] : [])
   const allowed: string[] = []
   const missing: string[] = []
   const refused: string[] = []
   const unapproved: string[] = []
   const own: Record<string, 'local' | 'project'> = Object.create(null)
-  for (const name of o.allow) {
+  for (const name of names) {
     if (name === WORKER_MCP_APP || allowed.includes(name) || missing.includes(name) || refused.includes(name)) continue
     if (unapproved.includes(name)) continue
     if (isMcpConnector(name) || isNeverOpen(name) || isChannelPlugin(name)) {
       refused.push(name)
+      if (lock) leftOut.push({ name, why: 'no session can have it' })
       continue
     }
     const entry = cat.get(name)
+    if (!entry && lock?.catalog.skipped.has(name)) {
+      refused.push(name)
+      continue
+    }
     if (!entry) {
       missing.push(name)
       continue
     }
     if (entry.unfillable) {
       refused.push(name)
+      if (lock) leftOut.push({ name, why: 'it names a plugin path Talos cannot fill in' })
       continue
     }
-    if (entry.scope === 'project' && !projectApproved(name, o.cwd, o.home, o.claudeDir)) {
-      unapproved.push(name)
+    if (
+      entry.scope === 'project' &&
+      !(lock ? lock.catalog.approved(name) : projectApproved(name, o.cwd, o.home, o.claudeDir))
+    ) {
+      // a list names it, so the owner is told how to approve it; with no list it is simply not one of his servers
+      if (o.allow !== 'all') unapproved.push(name)
       continue
+    }
+    // whatever the definition says, nothing a worker must never get goes with it
+    let def = cleanMcpEntry(entry.def)
+    if (lock) {
+      const hardened = pluginProblem(name, entry, lock.ctx)
+        ? { why: pluginProblem(name, entry, lock.ctx) as string }
+        : hardenMcpEntry(def, lock.ctx)
+      if ('why' in hardened) {
+        refused.push(name)
+        leftOut.push({ name, why: hardened.why })
+        continue
+      }
+      def = hardened.def
     }
     if (entry.scope === 'local' || entry.scope === 'project') own[name] = entry.scope
-    // whatever the definition says, nothing a worker must never get goes with it
-    servers.set(name, cleanMcpEntry(entry.def))
+    servers.set(name, def)
     allowed.push(name)
   }
   // the servers that exist for Main or for this folder, less the ones the list opens
+  const everything = o.allow === 'all'
   const known = new Set([...cat.keys(), ...mcpEntries(o.agentDir, o.home, o.claudeDir).keys()])
   for (const a of allowed) known.delete(a)
   known.delete(WORKER_MCP_APP)
-  const rules = [
-    ...[...known].sort().map((n) => `mcp__${mcpToolPrefix(n)}__*`),
-    ...MCP_NEVER_OPEN.map((n) => `mcp__${mcpToolPrefix(n)}__*`),
-    MCP_CONNECTOR_DENY,
-  ]
+  const rules = everything
+    ? []
+    : [
+        ...[...known].sort().map((n) => `mcp__${mcpToolPrefix(n)}__*`),
+        ...MCP_NEVER_OPEN.map((n) => `mcp__${mcpToolPrefix(n)}__*`),
+        MCP_CONNECTOR_DENY,
+      ]
   // every installed plugin whose servers are not on the list is off for this session
   const listed = new Set(
     allowed.flatMap((n) => {
@@ -397,7 +626,7 @@ export function planWorkerMcp(o: {
       })
       .map((p) => p.name),
   ])
-  const disabledPlugins = installed
+  const disabledPlugins = (everything ? [] : installed)
     .filter(
       (p) =>
         !listed.has(p.name) &&
@@ -415,8 +644,11 @@ export function planWorkerMcp(o: {
           )
           .join(' ')
   return {
-    configPath: workerMcpConfigPath(o.talosHome, o.threadId),
-    configJSON: JSON.stringify(sortKeys({ mcpServers: Object.fromEntries(servers) })),
+    configPath: lock ? lock.configPath : workerMcpConfigPath(o.talosHome, o.threadId),
+    // locked: one canonical text, so the Swift twin writes the same bytes (keys sorted at every level, 2-space indent, trailing newline)
+    configJSON: lock
+      ? canonicalJson({ mcpServers: Object.fromEntries(servers) })
+      : JSON.stringify(sortKeys({ mcpServers: Object.fromEntries(servers) })),
     allowed,
     missing,
     refused,
@@ -424,6 +656,14 @@ export function planWorkerMcp(o: {
     ownFolder: { ...own },
     refusal,
     disabledPlugins,
+    ...(lock
+      ? {
+          locked: true as const,
+          leftOut: [...leftOut, ...[...lock.catalog.skipped].map(([name, why]) => ({ name, why }))],
+        }
+      : {}),
+    ...(lock && everything ? { all: true as const } : {}),
+    ...(fatal ? { fatal } : {}),
   }
 }
 

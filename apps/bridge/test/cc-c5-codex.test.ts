@@ -354,7 +354,7 @@ describe('talos-app codex run over the CLI', () => {
   }
 
   test('posts a headless reply with the image attached and prints the summary', async () => {
-    h = await startHarness({ startBridge: false })
+    h = await startHarness({ startBridge: false, cliStub: true })
     set('FAKE_GENIMG', '1')
     const c = mkio()
     expect(await runCli(['codex', 'run', '--thread', 'general', '--', 'draw', 'a', 'cat'], c.io, env(h))).toBe(0)
@@ -371,7 +371,7 @@ describe('talos-app codex run over the CLI', () => {
   })
 
   test('usage errors exit non-zero', async () => {
-    h = await startHarness({ startBridge: false })
+    h = await startHarness({ startBridge: false, cliStub: true })
     for (const a of [
       ['codex'],
       ['codex', 'run'],
@@ -385,7 +385,7 @@ describe('talos-app codex run over the CLI', () => {
   })
 
   test('not installed: exit 1 with the message, nothing posted', async () => {
-    h = await startHarness({ startBridge: false })
+    h = await startHarness({ startBridge: false, cliStub: true })
     set('FAKE_NO_VERSION', '1')
     const c = mkio()
     expect(await runCli(['codex', 'run', '--thread', 'general', '--', 'x'], c.io, env(h))).toBe(1)

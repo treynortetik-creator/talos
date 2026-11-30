@@ -1,13 +1,15 @@
 // The worker side of the hub socket (docs/OPTION-C.md "The hub socket"). A worker-mode bridge connects to main's live
 // bridge over `$TALOS_APP_HOME/run/hub.sock`, says `hello` (thread, pid, the supervisor's nonce), and from then on hands it
-// every frame it would have sent the relay. The hub validates, sends and acks. When the socket is down the
-// worker falls back to the signed HTTP path (worker/transport.ts); it never opens the relay socket itself.
+// every frame it would have sent the relay. The hub validates, sends and acks. When the socket is down nothing is sent and the
+// session says so (worker/transport.ts); it never opens the relay socket itself.
 import { existsSync } from 'node:fs'
 import { createConnection, type Socket } from 'node:net'
 import { HUB_FEATURE_SCHEDULES, HUB_MAX_LINE_BYTES, HubHubLine, type HubHubLineT, newUlid } from '@talos-app/protocol'
 import type { Logger } from '../log.ts'
 
 export type HubAckT = Extract<HubHubLineT, { t: 'ack' }>
+/** An rpc answer; `lost` when none came (the hub closed, or did not answer in time): what was asked may or may not have happened. */
+export type RpcAnswer = { ok: boolean; text: string; lost?: true }
 
 const HELLO_TIMEOUT_MS = 5_000
 export const OUT_TIMEOUT_MS = 15_000
@@ -80,7 +82,7 @@ export class HubClient {
   private welcomed = false
   private buf = ''
   private waiters = new Map<string, (a: HubAckT) => void>()
-  private rpcWaiters = new Map<string, { tool: string; done: (r: { ok: boolean; text: string }) => void }>()
+  private rpcWaiters = new Map<string, { tool: string; done: (r: RpcAnswer) => void }>()
   private helloWait: ((ok: boolean) => void) | undefined
   private closed = false
   /** The hub refused a hello that carried `features` (an older hub's strict schema): say hello the old way from now on. */
@@ -170,10 +172,14 @@ export class HubClient {
           w({ t: 'ack', frame_id: '', state: 'refused', code: 'hub_closed', message: 'the hub closed' })
         this.waiters.clear()
         for (const w of this.rpcWaiters.values())
-          w.done({ ok: false, text: unansweredText(w.tool, 'The hub closed before the main bridge answered.') })
+          w.done({
+            ok: false,
+            lost: true,
+            text: unansweredText(w.tool, 'The hub closed before the main bridge answered.'),
+          })
         this.rpcWaiters.clear()
         finish(false)
-        if (wasUp) this.o.log.warn('hub socket closed; replies fall back to HTTP until it is back')
+        if (wasUp) this.o.log.warn('hub socket closed; replies are refused until it is back')
         this.scheduleReconnect()
       })
     })
@@ -273,7 +279,7 @@ export class HubClient {
    * Asks main's bridge to run a Schedules tool for this thread (the hub decides the thread, not the request). Never rejects:
    * no hub, a hub too old to know `rpc`, or a slow one reads as `ok:false` in words the agent can act on, never as an empty answer.
    */
-  rpc(tool: string, args: Record<string, unknown>, timeoutMs?: number): Promise<{ ok: boolean; text: string }> {
+  rpc(tool: string, args: Record<string, unknown>, timeoutMs?: number): Promise<RpcAnswer> {
     const sock = this.sock
     if (!this.connected || !sock) return Promise.resolve({ ok: false, text: this.downText() })
     const id = `rpc_${newUlid()}`
@@ -283,6 +289,7 @@ export class HubClient {
         this.rpcWaiters.delete(id)
         resolve({
           ok: false,
+          lost: true,
           text: unansweredText(
             tool,
             'The main bridge did not answer in time (an older main bridge ignores this request).',

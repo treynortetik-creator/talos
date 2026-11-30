@@ -77,7 +77,7 @@ cmd_scan() {
   local p="${1:-.}"
   [ -d "$p" ] || die "scan needs a directory"
   p=$(cd "$p" && pwd)
-  SCAN_ROOT="$p" python3 - <<'PY'
+  SCAN_ROOT="$p" SCAN_HISTORY="${2:-}" python3 - <<'PY'
 import os, re, subprocess, sys
 root = os.environ["SCAN_ROOT"]
 SECRETS = [  # same patterns as scripts/test-privacy.sh
@@ -128,9 +128,19 @@ def kinds(line):
 def git(*a):
     return subprocess.run(["git", "-C", root] + list(a), capture_output=True, text=True, errors="replace")
 
+def git_failed(what, why=""):
+    print("  FAIL git could not %s%s; nothing was scanned, so this is not a clean result" % (what, (" (" + why.strip().splitlines()[0][:120] + ")") if why.strip() else ""))
+    sys.exit(3)
+
 is_git = os.path.isdir(os.path.join(root, ".git"))
 if is_git:
-    files = [f for f in git("ls-files", "-co", "--exclude-standard", "-z").stdout.split("\0") if f]
+    try:
+        ls = git("ls-files", "-co", "--exclude-standard", "-z")
+    except OSError as e:
+        git_failed("run", type(e).__name__)
+    if ls.returncode != 0:
+        git_failed("list the files of %s" % root, ls.stderr)
+    files = [f for f in ls.stdout.split("\0") if f]
 else:
     files = []
     for d, ds, fs in os.walk(root):
@@ -142,8 +152,10 @@ print("-- working tree (%d files)" % len(files))
 for rel in files:
     if RISKY.search(rel) and not SAFE_ENV.search(rel):
         hits.append("  [risky file] %s  (data or credential file type: confirm it is meant to ship)" % rel)
+    full = os.path.join(root, rel)
     try:
-        data = open(os.path.join(root, rel), "rb").read()
+        # a symlink is scanned by its own text (what it points at), never by what is behind it: that may be outside the repo
+        data = os.readlink(full).encode("utf-8", "replace") if os.path.islink(full) else open(full, "rb").read()
     except OSError:
         continue
     if b"\0" in data[:4096]:
@@ -154,7 +166,7 @@ for rel in files:
 print("-- every commit, added lines" if is_git else "-- (not a git repo: history scan skipped; git init it first so the recreate has something to copy)")
 if is_git:
     p = subprocess.Popen(["git", "-C", root, "log", "--all", "-p", "-U0", "--no-color", "--format=%x00%H"],
-                         stdout=subprocess.PIPE, text=True, errors="replace")
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
     commit = fname = ""; seen = set()
     for line in p.stdout:
         if line.startswith("\0"):
@@ -166,7 +178,9 @@ if is_git:
                 key = (commit, fname, k)
                 if key not in seen:
                     seen.add(key); hits.append("  [history] %s:%s  %s" % (commit, fname, k))
-    p.wait()
+    lerr = p.stderr.read()
+    if p.wait() != 0:
+        git_failed("read the history", lerr)
     refs = git("for-each-ref", "--format=%(refname)").stdout.split()
     extra = [r for r in refs if r.startswith(("refs/pull/", "refs/remotes/"))]
     if extra:
@@ -178,8 +192,13 @@ for h in uniq[:200]:
     print(h)
 if len(uniq) > 200: print("  ... %d more" % (len(uniq) - 200))
 print("== Hits are leads, not verdicts. No values are printed. Employer, customer, personal and family content must still be READ by a person.")
+warn_hist = os.environ.get("SCAN_HISTORY") == "warn"      # a fresh recreate leaves the old history behind
+blocking = [h for h in uniq if not (warn_hist and h.startswith("  [history]"))]
+if blocking:
+    print("RESULT: FINDINGS (%d). Do not go public until each is fixed or waived by you in words." % len(blocking)); sys.exit(1)
 if uniq:
-    print("RESULT: FINDINGS (%d). Do not go public until each is fixed or waived by you in words." % len(uniq)); sys.exit(1)
+    print("RESULT: no findings in the files. %d finding(s) only in old history: shown above as a warning, not stopping the recreate, "
+          "because the fresh repo starts with one new commit and leaves that history behind." % len(uniq)); sys.exit(0)
 print("RESULT: no automated findings in the tree and history (still do the content read)"); sys.exit(0)
 PY
 }
@@ -204,7 +223,7 @@ cmd_plan_or_recreate() {
   cat <<PLAN
 == recreate plan (never rewrite or flip the old repo in place: its refs/pull/* and commit URLs stay reachable)
  1. account check:   must equal the configured account ($owner)
- 2. scan source:     $src  (must be clean, or each finding waived by you in words)
+ 2. scan source:     $src  (the files must be clean, or each finding waived by you in words; findings only in old history are a warning: the fresh repo leaves that history behind)
  3. fresh dir:       $work  (must not exist yet)
  4. copy:            $n tracked or untracked-not-ignored files; no .git, no ignored files
  5. README.md and a LICENSE file must already be in the tree (write them first; the script will not invent them)
@@ -219,14 +238,14 @@ PLAN
     return 0
   fi
   account_check || return 1
-  cmd_scan "$src" || { echo "go-public: refusing, the scan has findings." >&2; return 1; }
+  cmd_scan "$src" warn || { echo "go-public: refusing, the scan has findings." >&2; return 1; }
   if [ ! -f "$src/README.md" ] || ! ls "$src" | grep -qi '^licen[sc]e'; then
     echo "go-public: refusing, README.md and a LICENSE file must exist in $src first." >&2; return 1
   fi
   [ -e "$work" ] && die "$work already exists"
   mkdir -p "$work" || die "cannot create $work"
   git -C "$src" ls-files -co --exclude-standard -z \
-    | (cd "$src" && xargs -0 -I{} sh -c 'mkdir -p "$1/$(dirname "$2")" && cp -p "$2" "$1/$2"' _ "$work" {}) || die "copy failed"
+    | (cd "$src" && xargs -0 -I{} sh -c 'mkdir -p "$1/$(dirname "$2")" && cp -pP "$2" "$1/$2"' _ "$work" {}) || die "copy failed"
   git -C "$work" init -q -b main && git -C "$work" add -A && git -C "$work" commit -q -m "Initial release" || die "commit failed"
   cmd_scan "$work" >/dev/null || { echo "go-public: refusing, the fresh copy fails the scan (see: go-public.sh scan $work)." >&2; return 1; }
   gh repo create "$WANT/$name" --private --source "$work" --push || die "gh repo create failed"

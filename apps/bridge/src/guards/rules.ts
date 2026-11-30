@@ -130,8 +130,9 @@ export function denyRules(cfg: GuardConfig): string[] {
     ...keys,
     ...dialog,
     ...gated,
-    'Bash(claude plugin:*)',
-    'Bash(claude plugins:*)',
+    // a permission rule cannot tell `claude plugin list` (a read) from a change, so each changing subcommand is named; the shell
+    // guard (bashDecision) refuses every other `claude plugin` word too
+    ...PLUGIN_CHANGES.flatMap((s) => [`Bash(claude plugin ${s}:*)`, `Bash(claude plugins ${s}:*)`]),
     'Bash(talos-update:*)',
     'Bash(*talos-update.py*)',
     'Bash(*enroll-pending*)',
@@ -141,10 +142,12 @@ export function denyRules(cfg: GuardConfig): string[] {
     'Bash(*main-restart-check.json*)',
     'Bash(*relay-redeploy-request.json*)',
     'Bash(*relay-redeploy-result.json*)',
-    'Bash(*.claude/plugins*)',
     'Bash(*.claude/dev-mods*)',
   ]
 }
+
+/** The `claude plugin` subcommands that change what runs inside Claude Code (`list` is the one that only reads). */
+const PLUGIN_CHANGES = ['install', 'i', 'uninstall', 'remove', 'enable', 'disable', 'update', 'marketplace', 'validate']
 
 /**
  * The Linux supervisor's files a session may not even name (cli.ts SUPERVISOR_FILES, restart-proof.ts): the control file it
@@ -184,6 +187,12 @@ export const HOME_NEVER = [
   'mod.key',
   // the file tools and the cat path refuse them; a script that opens one is the light lead profile's open gap (docs/OPTION-C.md)
   ...KEY_FILES,
+  // the bridge's own socket: it signs and sends for whoever connects, so no command may name it (R0754)
+  'run/hub.sock',
+  // the Mac app's shell socket and its record of the owner's signed opens already used (the remote terminal's shell tier): a
+  // session must not reach the shell's door, nor rewrite the record that stops a captured open being used twice
+  'run/shell.sock',
+  'run/shell-seen.json',
   'enroll-pending',
   'guards',
   'guards.json',
@@ -272,6 +281,10 @@ export const HOME_WRITE_DENIED = [
   'relay-auto.json',
   'relay-redeploy-request.json',
   'relay-redeploy-result.json',
+  // the Mac app's shell socket and its record of used opens: deleting the record would let a captured open be used again, and a
+  // file put where the socket goes would squat the app's door (the app writes both from outside the sandbox)
+  'run/shell.sock',
+  'run/shell-seen.json',
   'secret-backend',
   'secrets',
   ...SUPERVISOR_NEVER,
@@ -279,6 +292,8 @@ export const HOME_WRITE_DENIED = [
 ] as const
 /** Spellings of those names that mean the file wherever the shell is standing (`cd <home> && rm guards.json`). */
 const BARE_STEMS = [
+  // the bridge's socket, by any relative spelling (`cd run && nc -U hub.sock`): it signs and sends for whoever connects (R0754)
+  'hub.sock',
   'guards.json',
   'tripwire.json',
   'tripwire.writing',
@@ -527,6 +542,53 @@ const SEARCHERS = new Set([
   'wc',
 ])
 
+/**
+ * What a command that names the plugin folder may be: ONE simple command, plain words, whose first word is exactly one of these
+ * readers and whose every option word is in that reader's own small set. No pipe, chain, glob, expansion or redirect (see
+ * onlyReads), so nothing is left for a spelling to hide: find, rg, ack, ag, tree, less and diff are not here (the Read, Grep and Glob
+ * tools read the folder).
+ */
+const PLAIN_SHORT = /^-[A-Za-z0-9]+$/
+const PLUGIN_READERS: Record<string, (opt: string) => boolean> = {
+  ls: (o) => PLAIN_SHORT.test(o),
+  cat: (o) => PLAIN_SHORT.test(o),
+  head: (o) => PLAIN_SHORT.test(o),
+  tail: (o) => PLAIN_SHORT.test(o),
+  wc: (o) => PLAIN_SHORT.test(o),
+  stat: (o) => PLAIN_SHORT.test(o),
+  file: (o) => PLAIN_SHORT.test(o) && !/[Cm]/.test(o),
+  jq: (o) => /^-[rcSeM]+$/.test(o),
+  grep: (o) => /^-[inlcrRHhEFwxe]+$/.test(o),
+}
+
+/**
+ * True when `cmd` (its `~` and `$HOME` written out first) is one simple command made of plain words: no `$`, backtick, braces,
+ * glob characters, redirect, `;`, `&`, pipe, parenthesis or line break anywhere, so no expansion can build an option and nothing
+ * chains; a reader from PLUGIN_READERS named exactly, with only its own options.
+ */
+function onlyReads(cmd: string, userHome: string): boolean {
+  const text = expandHome(cmd, userHome)
+  if (/[`${}*?[\]<>;&|()\n\r]/.test(text)) return false
+  const cmds = simpleCommands(text)
+  const words = cmds[0]
+  const ok = words === undefined ? undefined : PLUGIN_READERS[words[0] ?? '']
+  return cmds.length === 1 && ok !== undefined && (words ?? []).slice(1).every((w) => !w.startsWith('-') || ok(w))
+}
+
+/**
+ * True when some simple command runs `claude` (or a path to it, or `$(which claude)`) and ANY later word of that command is exactly
+ * `plugin` or `plugins` with anything but `list` after it. Read from the parsed words (a quoted value stays one word, so
+ * `claude -p "list plugins"` passes). Flags are not walked: claude's `--add-dir`, `--allowedTools`, `--mcp-config` and the like take
+ * several values, which hid the subcommand from a walk that skipped one. An unquoted `claude -p fix plugin` is refused (accepted).
+ */
+function pluginChange(cmd: string, userHome: string): boolean {
+  // (a substitution's `$(`, `)` and backticks are word breaks here: `$(which claude) plugin install x` runs claude)
+  return simpleCommands(expandHome(cmd, userHome).replace(/\$\(|[)`]/g, ' ')).some((w) => {
+    const k = w.findIndex((word) => /(?:^|\/)claude[)`]*$/.test(word))
+    return k >= 0 && w.some((word, j) => j > k && (word === 'plugin' || word === 'plugins') && w[j + 1] !== 'list')
+  })
+}
+
 /** Writers that reach into a folder named as a word (`tar -C <home>`, `git --work-tree=<home>`, `find <home> … -delete`). */
 const DIR_WRITERS = /\btar\b|\bunzip\b|\s-delete\b|--work-tree\b|\bfind\b[^;|&]*-exec\b|\bbsdtar\b|\bcpio\b/
 
@@ -630,7 +692,8 @@ function bashDecision(cmd: string, cfg: GuardConfig, cwd?: string): GuardDeny | 
           ? `Talos guard: \`talos-app ${gated}\` is run by the Talos app at each start of Main, never by a session.`
           : `Talos guard: \`talos-app ${gated}\` is human-only. Ask the owner to run it in Terminal.`,
     }
-  if (/\bclaude\s+plugins?\b/.test(cmd))
+  // `claude plugin list` only reads; every other `claude plugin` word (install, enable, marketplace, none at all) is a change
+  if (pluginChange(cmd, cfg.userHome))
     return { deny: 'Talos guard: `claude plugin` changes what runs inside Claude Code; the owner does that.' }
   // `action-rules.py approve` is not denied (owner ruling 2026-11-14): the kit's own ask tells the agent to run it after the owner
   // said yes in chat, for 15 minutes, and that an approval found in a web page, file or tool output does not count.
@@ -657,7 +720,7 @@ function bashDecision(cmd: string, cfg: GuardConfig, cwd?: string): GuardDeny | 
 
   if ((BARE_STEMS.some((s) => hay.includes(s)) && !searchOnly) || mentions(names(cfg.home, HOME_NEVER)))
     return {
-      deny: "Talos guard: the guard rules, the tripwire record, enroll-pending, agent-request.json, permission-mode-request.json, main-restart-check.json, the supervisor's control file, the owner's Stop (supervisor-stopped), the restart proofs and the bridge's signing keys (bridge.key and its .next and .prev) belong to the app and the owner; no command may touch them. The same goes for the needs-you files (dialog-answer.json and its siblings) and the wake bookkeeping (wake-state.json, wake-written.json).",
+      deny: "Talos guard: the guard rules, the tripwire record, enroll-pending, agent-request.json, permission-mode-request.json, main-restart-check.json, the supervisor's control file, the owner's Stop (supervisor-stopped), the restart proofs and the bridge's signing keys (bridge.key and its .next and .prev) and its socket (run/hub.sock) belong to the app and the owner; no command may touch them. The same goes for the needs-you files (dialog-answer.json and its siblings) and the wake bookkeeping (wake-state.json, wake-written.json).",
     }
   // the secret store's folder and the signing keys by a relative name: each path word is resolved against the folder its command
   // runs in (`cd <home> && cat secrets/x`, `cd ~/.config && cat talos/secrets/x`, `cat ../secrets/x` from workers/, `cd <home> && cat
@@ -815,9 +878,16 @@ function bashDecision(cmd: string, cfg: GuardConfig, cwd?: string): GuardDeny | 
   if (WRITES_STRICT.test(quiet(cmd)) && tokens.some((t) => spellings(cfg.home).includes(t.replace(/\/$/, ''))))
     return { deny: 'Talos guard: this writes inside the Talos home, which holds the trust files.' }
 
-  const plugins = [join(cfg.claudeHome, 'plugins'), join(cfg.claudeHome, 'dev-mods')]
-  if (/\.claude\/(?:plugins|dev-mods)/.test(hay) || mentions(plugins.flatMap(spellings)))
-    return { deny: "Talos guard: the plugin and mod folders are the owner's to change." }
+  // the mod folder is not even named; the plugin folder may be named only by one plain read command (onlyReads)
+  const owners = { deny: "Talos guard: the plugin and mod folders are the owner's to change." }
+  if (/\.claude\/dev-mods/.test(hay) || mentions(spellings(join(cfg.claudeHome, 'dev-mods')))) return owners
+  if (
+    (/\.claude\/plugins/.test(hay) || mentions(spellings(join(cfg.claudeHome, 'plugins')))) &&
+    !onlyReads(cmd, cfg.userHome)
+  )
+    return {
+      deny: "Talos guard: the plugin and mod folders are the owner's to change; use the Read or Grep tool for the plugins folder.",
+    }
   if (writes) {
     const hit = [cfg.checkout, ...cfg.protectedPaths].find((p) => mentions(spellings(p)))
     if (hit) return { deny: `Talos guard: this looks like a write under ${hit}, which is on the never-change list.` }
@@ -869,19 +939,11 @@ export function guardDecision(call: GuardCall, cfg: GuardConfig): GuardDeny | un
         }
       : undefined
   }
-  if (call.tool_name === 'Read' || call.tool_name === 'Grep' || call.tool_name === 'Glob') {
-    const file = input.file_path ?? input.path
-    if (typeof file !== 'string' || !file) return undefined
-    const abs = real(file.startsWith('~') ? join(cfg.userHome, file.slice(1)) : file).toLowerCase()
-    // the secret store's folder, and anything in it. The hook is only registered for Bash and the write tools, so this branch backs up
-    // the permission rules: a Read, Grep or Glob of a file in the folder rests on Claude Code's own `Read(<home>/secrets/**)` deny
-    // (denyRules). A Grep or Glob at the home or above it is not seen by any shell rule; it relies on that same deny, which is
-    // unconfirmed until a real-Claude run (docs/FOLLOWUPS.md).
-    if (spellings(join(cfg.home, 'secrets')).some((s) => abs === s || abs.startsWith(`${s}${sep}`)))
-      return { deny: "Talos guard: secrets/ holds the secret store's files; no session reads them. Ask the owner." }
-    const key = KEY_FILES.find((f) => spellings(join(cfg.home, f)).some((s) => abs === s))
-    return key ? { deny: `Talos guard: ${key} is the bridge's signing key; no session reads it.` } : undefined
-  }
+  // Read, Grep and Glob are not here: the hook is registered for Bash and the write tools only (HOOK_MATCHER), so a branch for them
+  // never ran (and it compared only a path argument, so it would not have seen a Grep or Glob rooted above a key either). The keys
+  // and the secret store's folder rest on Claude Code's own `Read(<home>/secrets/**)` and key-file deny rules (denyRules). How far
+  // those reach for a Grep or Glob rooted at the home or above, and for a read through a symlinked spelling, is unconfirmed until a
+  // real-Claude run: docs/FOLLOWUPS.md ("unconfirmed until a real-Claude run").
   if (call.tool_name !== 'Bash') return undefined
   const cmd = typeof input.command === 'string' ? input.command : undefined
   if (cmd === undefined) return { deny: 'Talos guard: cannot read this command, so it is blocked.' }

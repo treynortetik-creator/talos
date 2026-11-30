@@ -16,7 +16,8 @@ Railway side.
   published releases newer than it ("2 releases behind"), see [`bridge.md`](bridge.md).
 - **Release images.** Each published release (`mac-v<X.Y.Z>`) of the public repository builds this Dockerfile with
   `TALOS_RELEASE=<X.Y.Z>` (`.github/workflows/relay-image.yml`) and pushes `ghcr.io/<owner>/talos-relay:<X.Y.Z>`, a tag that is never
-  overwritten, and then `:stable` to the same image. `:stable` moves only on a release, never on a push to `main`, and a rebuild of an
+  overwritten, and then `:stable` to the same image. A rerun of a release whose tag an earlier run already pushed (same commit, same
+  version) pushes nothing under it and moves `:stable` to the image already there; any other image under the tag fails the run. `:stable` moves only on a release, never on a push to `main`, and a rebuild of an
   older release, a prerelease or a draft leaves it where it is (a rebuild by hand, with the `version` input, must name a published release). There is no `:latest`. Before anything is pushed, the built image's `/app` folder (what the Dockerfile adds, not the base image) is exported and
   scanned (`scripts/relay-image-scan.sh`): secret-looking files (`.env*`, `*.pem`, `*.key`, `id_*`, `*.p12`), a token in an `.npmrc`, a
   `.git` folder, an absolute link, a private key or a GitHub, Anthropic, AWS or Slack token, and the personal-data rules fail the build, as does a checkout that is not exactly the tag's tracked files. A relay

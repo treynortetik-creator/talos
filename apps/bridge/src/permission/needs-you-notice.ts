@@ -3,6 +3,7 @@
 // (the kv key is set before the post, so a slow send or a second hook at the same moment never repeats it). Nothing the session sent is shown.
 import type { NeedsYouKindT } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
+import { stopLineStillCurrent } from '../router/stop-wiring.ts'
 import { NEEDS_YOU_NOTICE } from './needs-you-words.ts'
 
 export const NEEDS_YOU_REPEAT_MS = 10 * 60_000
@@ -21,6 +22,8 @@ export class NeedsYouNotices {
     const now = ctx.clock.now()
     const last = Number(ctx.store.kvGet(key) ?? Number.NaN)
     if (Number.isFinite(last) && now - last < NEEDS_YOU_REPEAT_MS) return 'dup'
+    // the stop line already told the owner this session waits (router/stop-watch.ts), about the stop it is at now
+    if (thread !== undefined && stopLineStillCurrent(ctx, thread)) return 'dup'
     ctx.store.kvSet(key, String(now)) // BEFORE the post
     try {
       await postSystemNotice(

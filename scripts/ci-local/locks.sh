@@ -842,9 +842,9 @@ ci_mutex() { # ci_mutex <locks dir> <name> <cmd...>: run cmd holding a machine-w
   what="${CI_MUTEX_WHAT:-slot ${CI_SLOT:-?}}"
   # a gate's one jump ahead of queued CI (ci_queue_order): never for a CI slot, never for another mutex; the wait log shows it
   what="${what//$'\n'/ }" what="${what//$'\r'/ }" # one ticket line: a script's own "jump" or "ci" line never reads as the ticket's
-  if [ "$name" = suites ] && [ -n "${HEAVY_LOCK_JUMP:-}" ] && [ -n "${CI_MUTEX_WHAT:-}" ]; then jump=jump what="$what [jump]"; fi
-  # the kind (ci_queue_order): ci for a ci-local slot, push for gate-push.sh's gate, run for anything else on the heavy lock
-  if [ -n "${CI_MUTEX_WHAT:-}" ]; then
+  if [ "$name" = suites ] && [ -n "${HEAVY_LOCK_JUMP:-}" ] && [ -n "${CI_MUTEX_WHAT:-}" ] && [ -z "${CI_MUTEX_AS_CI:-}" ]; then jump=jump what="$what [jump]"; fi
+  # the kind (ci_queue_order): ci for a ci-local slot (or CI_MUTEX_AS_CI), push for gate-push.sh's gate, run for anything else on the heavy lock
+  if [ -n "${CI_MUTEX_WHAT:-}" ] && [ -z "${CI_MUTEX_AS_CI:-}" ]; then
     kind=run
     [ "$name" = suites ] && [ -n "${HEAVY_LOCK_PUSH:-}" ] && kind=push
   fi
@@ -915,7 +915,7 @@ ci_mutex() { # ci_mutex <locks dir> <name> <cmd...>: run cmd holding a machine-w
         line="waiting for $label: CI's quiet group (the contract and schedules suites) holds CI's slots, and no new gate starts until it ends"
       elif [ "$CI_QCLASS" = gate ] && busy="$(ci_slots_busy "${slotlocks[@]}")" && [ "$busy" -ge 2 ] && ci_active "$locks" "$nci" "$q"; then
         line="waiting for $label: CI runs, and at most two gates run beside it"
-      elif [ "$CI_QCLASS" = gate ] && ci_turn_on "$locks" && ! ci_turn_gate_enter "$locks" "$t" "$jump"; then
+      elif [ -n "$CI_QCLASS" ] && ci_turn_on "$locks" && ci_turn_class_waits "$locks" "$t" "$jump" "$what"; then # turn.sh: a gate, or a heavy-lock.sh ci step
         line="waiting for $label: $CI_TURN_SAYS" # a CI run is on, or was queued before this gate (turn.sh); nothing is stopped
       else
         for l in "${slotlocks[@]}"; do # the first free slot, in order; an exclusive hold takes every one it finds free
@@ -924,7 +924,7 @@ ci_mutex() { # ci_mutex <locks dir> <name> <cmd...>: run cmd holding a machine-w
           mine+=("$l")
           [ -n "$excl" ] || break
         done
-        [ -z "${CI_TURN_HELD:-}" ] || [ ${#mine[@]} -eq 0 ] || ci_turn_pass "$locks" # a gate that took its slot (turn lock held) is a pass for the CI runs queued
+        [ "$CI_QCLASS" != gate ] || [ -z "${CI_TURN_HELD:-}" ] || [ ${#mine[@]} -eq 0 ] || ci_turn_pass "$locks" # a gate that took its slot (turn lock held) is a pass for the CI runs queued
         ci_turn_leave # the turn lock was kept through the take, if this gate asked for it
         all=1
         for l in "${slotlocks[@]}"; do ci_in_list "$l" ${mine[@]+"${mine[@]}"} || all=""; done
@@ -989,7 +989,7 @@ if [ -r "$(dirname "${BASH_SOURCE[0]}")/turn.sh" ]; then
   . "$(dirname "${BASH_SOURCE[0]}")/turn.sh"
 else
   echo "ci-local: no turn.sh beside locks.sh: a gate and a CI run will not take turns" >&2
-  ci_turn_on() { return 1; }
+  ci_turn_on() { return 1; }; ci_turn_class_waits() { return 1; }
   ci_turn_leave() { return 0; }
   ci_turn_done() { return 0; }
   ci_turn_status() { return 0; }; ci_turn_pass() { return 0; }

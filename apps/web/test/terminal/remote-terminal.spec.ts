@@ -6,6 +6,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, type Page, test } from '@playwright/test'
 import { appCsp } from '@talos-app/protocol'
+import { statusOf } from '../health/status.ts'
 import { proxyFailures, proxyWithCsp } from '../helpers/csp-route.ts'
 
 type FakeTermCall = 'say' | 'lag' | 'end' | 'resizePane' | 'refuseNext'
@@ -45,6 +46,9 @@ test.beforeEach(async ({ page, baseURL }) => {
   problems.length = 0
   // the relay's production policy on every HTML page, and a listener for each violation the browser reports
   await page.route('**/*', (route) => proxyWithCsp(route, appCsp(new URL(baseURL as string).origin)))
+  // the app polls Settings' health every 30 s on every page (useHealthStatus); the preview server has no relay to answer it, so a test
+  // that runs past a poll logged a 404 console error. Answered here as a healthy relay would (registered last, so it wins over the proxy).
+  await page.route('**/api/status', (route) => route.fulfill({ json: statusOf() }))
   await page.addInitScript(() => {
     ;(window as unknown as { __csp: string[] }).__csp = []
     document.addEventListener('securitypolicyviolation', (e) =>
@@ -59,12 +63,15 @@ test.beforeEach(async ({ page, baseURL }) => {
 test.afterEach(async ({ page }) => {
   const csp = await page.evaluate(() => (window as unknown as { __csp?: string[] }).__csp ?? []).catch(() => [])
   // React's own bundle probes eval at load and the policy refuses it, on every page of the app (it falls back and works); that is not
-  // this screen's, so it is not counted. Any other violation, a blocked <style> above all, fails.
+  // this screen's, so it is not counted, from whichever app chunk holds React (lazy imports move it between chunks). Any other violation, a blocked <style> above all, fails.
   expect(
-    csp.filter((v) => !/^script-src eval .*\/assets\/jsx-runtime-/.test(v)),
+    csp.filter((v) => !/^script-src eval .*\/assets\/[\w.-]+\.js\b/.test(v)),
     'CSP violations',
   ).toEqual([])
   expect(problems, 'console errors and page errors').toEqual([])
+  // 'ignoreErrors', not 'wait': a request the fake Mac holds open never ends, and waiting for it ran the hook into the test's 30 s
+  // limit (main went red on remote-terminal.spec.ts:240). A response disposed under a running handler is already no failure (csp-route.ts).
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
   expect(proxyFailures.splice(0)).toEqual([])
 })
 
@@ -99,7 +106,10 @@ test('a tap shows the live pane: real xterm, colours applied under the real CSP,
   await expect(page.getByRole('heading', { name: "Main's terminal" })).toBeVisible()
   await expect(page.getByTestId('terminal-status')).toHaveText('Watching · read-only · 60 min')
   await expect(page.getByTestId('terminal-box')).toHaveAttribute('aria-label', 'Terminal output, read-only')
-  await expect(page.getByText("You're watching. Nothing you do here types into the terminal.")).toBeVisible()
+  // the Mac lists typing, so the footer points at the type card (docs: "Switch to typing" opens that card, never upgrades in place)
+  await expect(
+    page.getByText('You\'re watching. To type, close this and open "Type into your agent\'s terminal".'),
+  ).toBeVisible()
   const frames = await sent(page)
   expect(frames.filter((f) => f.type === 'term.open')).toHaveLength(1)
   expect(frames.find((f) => f.type === 'term.open')).toMatchObject({ tier: 'view', target: 'main' })

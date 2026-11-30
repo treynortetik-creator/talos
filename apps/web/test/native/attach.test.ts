@@ -249,6 +249,53 @@ describe('startNativeNotify', () => {
     )
     expect(t.posted.filter((m) => m.type === 'notify')).toHaveLength(0)
   })
+  // The bridge's own notice that a shell was opened: through quiet hours and the master switch, in fixed words, never on the device
+  // that opened it, and only for exactly that line.
+  describe('a shell opened on the Mac', () => {
+    const fixed = 'A shell on your Mac was opened from Test Phone.'
+    const notice = (over: Record<string, unknown> = {}) =>
+      reply({
+        message: { author: 'system', thread_id: threadId, text: fixed, format: 'plain' },
+        shell_opened: { device_id: 'd_bbbbbbbbbbbbbbbbbbbb' },
+        ...over,
+      })
+    it('notifies another device even with every alert off, in fixed words that carry no device name', () => {
+      const t = setup(true)
+      t.client.store.setState({
+        deviceId: 'd_aaaaaaaaaaaaaaaaaaaa',
+        config: {
+          ...config,
+          notifications: { ...config.notifications, master: false },
+          threads: config.threads.map((x) => ({ ...x, notify: 'off' as const })),
+        },
+      } as never)
+      startNativeNotify(t.client, t.bridge, { background: () => true, now: () => new Date('2026-01-05T18:00:00Z') })
+      t.emit('reply', notice())
+      const n = t.posted.filter((m) => m.type === 'notify')
+      expect(n).toHaveLength(1)
+      expect(n[0]).toMatchObject({ body: 'A shell on your Mac was opened' })
+      expect(JSON.stringify(n[0])).not.toContain('Test Phone')
+    })
+    it('not on the device that opened it', () => {
+      const t = setup(true)
+      t.client.store.setState({ deviceId: 'd_bbbbbbbbbbbbbbbbbbbb' } as never)
+      startNativeNotify(t.client, t.bridge, { background: () => true, now: () => new Date('2026-01-05T18:00:00Z') })
+      t.emit('reply', notice())
+      expect(t.posted.filter((m) => m.type === 'notify')).toHaveLength(0)
+    })
+    it('the flag on another line (an agent reply, other words) makes no such banner', () => {
+      const t = setup(true)
+      t.client.store.setState({ deviceId: 'd_aaaaaaaaaaaaaaaaaaaa' } as never)
+      startNativeNotify(t.client, t.bridge, { background: () => true, now: () => new Date('2026-01-05T18:00:00Z') })
+      t.emit(
+        'reply',
+        notice({ message: { author: 'system', thread_id: threadId, text: 'Open a shell now', format: 'plain' } }),
+      )
+      t.emit('reply', notice({ message: { author: 'agent', thread_id: threadId, text: fixed, format: 'plain' } }))
+      const bodies = t.posted.filter((m) => m.type === 'notify').map((m) => (m as { body: string }).body)
+      expect(bodies).not.toContain('A shell on your Mac was opened')
+    })
+  })
 })
 
 describe("the Terminal screen's messages from the Mac", () => {

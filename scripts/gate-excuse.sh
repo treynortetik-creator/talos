@@ -39,17 +39,17 @@ excuse_touches() {
 # why not, one line, and returns 1
 excuse_check() {
   local log="$1" out why names alert main n f how sha t ok=""
-  [ -f scripts/gate-excuse.pl ] && [ -f scripts/ci-alert-tests.pl ] || { echo "the log readers (scripts/gate-excuse.pl, ci-alert-tests.pl) are missing"; return 1; }
+  [ -f "${GS:-scripts}/gate-excuse.pl" ] && [ -f "${GS:-scripts}/ci-alert-tests.pl" ] || { echo "the log readers (scripts/gate-excuse.pl, ci-alert-tests.pl) are missing"; return 1; }
   sha="$(sed -n '1s/^sha=//p' "$GATE_EXCUSE_MAIN" 2>/dev/null)"
   main="$(tail -n +2 "$GATE_EXCUSE_MAIN" 2>/dev/null)"
   [ -n "$sha" ] && [ -n "$main" ] || { echo "main's failing tests could not be read ($GATE_EXCUSE_MAIN)"; return 1; }
   # shellcheck disable=SC2086 # the roots, one argument each
-  out="$(perl scripts/gate-excuse.pl "$log" $VITEST_ROOTS)" || { echo "the step's log could not be read"; return 1; }
+  out="$(perl "${GS:-scripts}/gate-excuse.pl" "$log" $VITEST_ROOTS)" || { echo "the step's log could not be read"; return 1; }
   why="$(printf '%s\n' "$out" | awk -F'\t' '$1 == "unaccounted" { print $2; exit }')"
   [ -z "$why" ] || { echo "not only named tests failed: $why"; return 1; }
   names="$(printf '%s\n' "$out" | awk -F'\t' '$1 == "test" { print $2 }' | LC_ALL=C sort -u)"
   # shellcheck disable=SC2086
-  alert="$(perl scripts/ci-alert-tests.pl "$log" | perl scripts/gate-excuse.pl --canon $VITEST_ROOTS | LC_ALL=C sort -u)"
+  alert="$(perl "${GS:-scripts}/ci-alert-tests.pl" "$log" | perl "${GS:-scripts}/gate-excuse.pl" --canon $VITEST_ROOTS | LC_ALL=C sort -u)"
   [ -n "$names" ] && [ "$names" = "$alert" ] || { echo "the step's failing tests read differently by the alert's parser: no excuse"; return 1; }
   while IFS=$'\t' read -r _ n f; do
     [ -n "$n" ] || continue
@@ -72,14 +72,15 @@ tstep() {
   local name="$1" t log rc why="" excusing=1
   { [ -n "${GATE_EXCUSE_MAIN:-}" ] && [ -n "${GATE_EXCUSE_OUT:-}" ]; } || excusing=0
   if [ "$excusing" = 0 ]; then
-    step "$@"
+    shift
+    step "$name" twrap "$@"
     return
   fi
   shift
   t=$SECONDS
   say "$name ..."
   log="$(mktemp "${TMPDIR:-/tmp}/gate-step-XXXXXX")" || refuse "no temp file for the step's log"
-  "$@" 2>&1 | tee "$log"
+  twrap "$@" 2>&1 | tee "$log"
   rc="${PIPESTATUS[0]}"
   if [ "$rc" = 0 ]; then
     rm -f "$log"

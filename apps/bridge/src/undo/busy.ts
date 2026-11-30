@@ -49,7 +49,8 @@ export function sessionsInFolder(ctx: BridgeContext, root: string, thread: strin
   for (const t of cfg.threads) {
     if (threadSessionMode(cfg, t.id) !== 'dedicated') continue
     const f = workerFolder(ctx, file, t.id)
-    if (f && !(mainFolder && realFolder(f) === realFolder(mainFolder)) && overlaps(f, root)) leads.push(t.id)
+    // a dedicated thread working in main's own folder is its own session: main idle says nothing about it
+    if (f && overlaps(f, root)) leads.push(t.id)
   }
   if (main || leads.length) return { main, leads }
   // no folder known to match: the session that answers the point's thread
@@ -59,7 +60,17 @@ export function sessionsInFolder(ctx: BridgeContext, root: string, thread: strin
 
 export function sessionActivity(ctx: BridgeContext, root: string, thread: string): SessionActivity {
   const { main, leads } = sessionsInFolder(ctx, root, thread)
-  const all = [...(main ? [mainActivity(ctx), backgroundJobs(ctx)] : []), ...leads.map((l) => workerActivity(ctx, l))]
+  // a hand-over into main's own folder is main's to judge (it may have gone to main, as a fallback), so a worker running
+  // in that folder is checked for its own state and queue only
+  const mainFolder = ctx.undo?.mainFolder()
+  const sharesMain = (l: string) => {
+    const f = workerFolder(ctx, new WorkersReader(ctx.paths.home).read(), l)
+    return !!f && !!mainFolder && realFolder(f) === realFolder(mainFolder)
+  }
+  const all = [
+    ...(main ? [mainActivity(ctx), backgroundJobs(ctx)] : []),
+    ...leads.map((l) => workerActivity(ctx, l, sharesMain(l))),
+  ]
   return all.find((a) => a.state === 'busy') ?? all.find((a) => a.state === 'unknown') ?? { state: 'idle' }
 }
 
@@ -93,9 +104,9 @@ function backgroundJobs(ctx: BridgeContext): SessionActivity {
   return { state: 'idle' }
 }
 
-export function workerActivity(ctx: BridgeContext, lead: string): SessionActivity {
+export function workerActivity(ctx: BridgeContext, lead: string, handOverIsMains = false): SessionActivity {
   const file = new WorkersReader(ctx.paths.home).read()
-  if (ctx.undo?.handOvers.recent(workerFolder(ctx, file, lead), ctx.clock.now()))
+  if (!handOverIsMains && ctx.undo?.handOvers.recent(workerFolder(ctx, file, lead), ctx.clock.now()))
     return { state: 'busy', why: `${STOP_FIRST}: a message was just handed to the thread's session.` }
   // a supervisor that stopped writing, or an entry this build cannot read: its last state may be long gone
   if (!file || !supervisorFresh(file, ctx.clock.now()) || !file.supervisor.workers_supported)

@@ -87,6 +87,68 @@ describe('history on a device that has never caught up', () => {
     await waitFor(() => client.store.getState().lastSeq === 450, 2000, 'last page')
   })
 
+  describe('on a device that has caught up before (lastSeq above 0)', () => {
+    const other = (seq: number) => ({
+      ...mkFrame('reply', { message: { ...msg(seq), thread_id: 'other', seq: undefined } }),
+      relay: { seq, received_at: new Date().toISOString() },
+    })
+    const readyFrame = () =>
+      mkFrame('ready', {
+        session_id: 'sess_again',
+        policy: { max_frame_bytes: 262144, ping_ms: 25000 },
+        server_seq: 500,
+        presence: { bridge_online: true, last_seen: null, queue_depth: 0 },
+      })
+
+    it("one thread's newest page does not move lastSeq over other threads' messages: the next hello still says 100", async () => {
+      relay.sendToApps(other(100))
+      await waitFor(() => client.store.getState().lastSeq === 100, 2000, 'seq 100')
+      for (let seq = 101; seq <= 499; seq++) relay.stored.push(other(seq))
+      relay.seq = 499
+      const p = client.loadHistory('general')
+      await answer([msg(498), msg(499), msg(500)])
+      await p
+      expect(client.store.getState().lastSeq).toBe(100)
+      const before = hellos().length
+      client.reconnect()
+      await waitFor(() => hellos().length > before, 4000, 'second hello')
+      expect(hellos().at(-1)?.raw.last_seq).toBe(100)
+      await waitFor(() => client.store.getState().lastSeq === 499, 4000, 'whole gap fetched')
+      expect(client.store.getState().messages.other?.length).toBe(400)
+    })
+
+    it('the order ready, newest page, catch-up batch: the page leaves lastSeq alone, the batch moves it to its own end', async () => {
+      relay.sendToApps(other(100))
+      await waitFor(() => client.store.getState().lastSeq === 100, 2000, 'seq 100')
+      relay.sendToApps(readyFrame())
+      await waitFor(() => client.store.getState().serverSeq === 500, 2000, 'ready')
+      const p = client.loadHistory('general')
+      await answer([msg(500)])
+      await p
+      expect(client.store.getState().lastSeq).toBe(100)
+      relay.sendToApps(mkFrame('catchup.batch', { from_seq: 101, to_seq: 499, frames: [other(499)], more: false }))
+      await waitFor(() => client.store.getState().lastSeq === 499, 2000, 'batch')
+    })
+
+    it('a request made at lastSeq 0 does not count once lastSeq has moved before its page lands', async () => {
+      expect(client.store.getState().lastSeq).toBe(0)
+      const p = client.loadHistory('general')
+      const req = await bridge.expectFrame('history.request', () => true, { direction: 'in' })
+      relay.sendToApps(other(100))
+      await waitFor(() => client.store.getState().lastSeq === 100, 2000, 'seq 100')
+      bridge.send(
+        mkFrame('history.page', {
+          request_id: req.request_id,
+          thread_id: 'general',
+          messages: [msg(500)],
+          has_more: false,
+        }) as never,
+      )
+      await p
+      expect(client.store.getState().lastSeq).toBe(100)
+    })
+  })
+
   it('an older page (before_seq) does not move it', async () => {
     const p = client.loadHistory('general', 500)
     await answer([msg(498), msg(499)])

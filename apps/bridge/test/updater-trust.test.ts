@@ -24,7 +24,15 @@ import { dirname, join } from 'node:path'
 import { runCli } from '../src/cli.ts'
 import { recordHealthyStart } from '../src/good-starts.ts'
 import { runCommand } from '../src/run-command.ts'
-import { UPDATER_GIT_OPTS_LEN, updaterGitArgv, updaterGitEnv } from '../src/updater-git.ts'
+import {
+  checkoutProblem,
+  checkoutProblemVia,
+  configProblem,
+  splitConfigKey,
+  UPDATER_GIT_OPTS_LEN,
+  updaterGitArgv,
+  updaterGitEnv,
+} from '../src/updater-git.ts'
 import { resolveVersion } from '../src/version.ts'
 import { tempHome } from './helpers.ts'
 
@@ -373,10 +381,21 @@ describe('a checkout whose own files steer git is refused by update, rollback an
   /** Each makes the checkout something other than a plain clone. */
   const spoils: Array<[string, (w: ReturnType<typeof world>) => void]> = [
     [
-      'a .git that is a gitdir file',
+      'a .git file whose git folder holds a forged graft (the checks follow the file)',
+      (w) => {
+        const first = w.head()
+        const second = w.localCommit('forged')
+        renameSync(join(w.install, '.git'), join(w.root, 'gd'))
+        mkdirSync(join(w.root, 'gd', 'info'), { recursive: true })
+        writeFileSync(join(w.root, 'gd', 'info', 'grafts'), `${first} ${second}\n`)
+        writeFileSync(join(w.install, '.git'), `gitdir: ${join(w.root, 'gd')}\n`)
+      },
+    ],
+    [
+      'a .git file that names no git folder',
       (w) => {
         renameSync(join(w.install, '.git'), join(w.root, 'gd'))
-        writeFileSync(join(w.install, '.git'), `gitdir: ${join(w.root, 'gd')}\n`)
+        writeFileSync(join(w.install, '.git'), `gitdir: ${join(w.root, 'nowhere')}\n`)
       },
     ],
     [
@@ -387,11 +406,25 @@ describe('a checkout whose own files steer git is refused by update, rollback an
       },
     ],
     ['core.sshCommand', (w) => void sh(w.install, 'config', 'core.sshCommand', '/tmp/x')],
+    // git stores the section and the key in lower case whatever was typed: the check still sees them
+    ['Core.FSMonitor in mixed case', (w) => void sh(w.install, 'config', 'Core.FSMonitor', '/tmp/x')],
+    ['Diff.X.TextConv in mixed case', (w) => void sh(w.install, 'config', 'Diff.X.TextConv', '/tmp/x')],
+    [
+      'an includeIf in a worktree config',
+      (w) => {
+        sh(w.install, 'config', 'extensions.worktreeConfig', 'true')
+        writeFileSync(join(w.install, '.git', 'config.worktree'), '[includeIf "gitdir:/"]\n\tpath = /tmp/x\n')
+      },
+    ],
+    [
+      'url.insteadOf to a plain-text scheme',
+      (w) => void sh(w.install, 'config', 'url.git://elsewhere/.insteadOf', w.origin),
+    ],
     ['filter.x.smudge', (w) => void sh(w.install, 'config', 'filter.x.smudge', '/tmp/x')],
     ['alias.status', (w) => void sh(w.install, 'config', 'alias.status', '!/tmp/x')],
     ['include.path', (w) => void sh(w.install, 'config', 'include.path', '/tmp/x')],
     ['core.hooksPath elsewhere', (w) => void sh(w.install, 'config', 'core.hooksPath', '/tmp/hooks')],
-    ...['info/attributes', 'info/grafts', 'shallow', 'objects/info/alternates', 'config.worktree', 'gitdir'].map(
+    ...['info/grafts', 'objects/info/alternates'].map(
       (f) =>
         [
           `.git/${f}`,
@@ -463,6 +496,293 @@ describe('a checkout whose own files steer git is refused by update, rollback an
     const u = updateHarness(w.install)
     expect(await u.run()).toBe(0)
     expect(resolveVersion(w.install, { env: {} }).commit).toBe(w.head().slice(0, 7))
+  })
+
+  // audit #9: the list of what a checkout may say was so short that ordinary repositories were refused
+  test('ordinary settings are not refused: pull.rebase, commit.gpgsign with no gpg.program, an https insteadOf', async () => {
+    const w = world()
+    sh(w.install, 'config', 'pull.rebase', 'true')
+    sh(w.install, 'config', 'commit.gpgsign', 'true')
+    sh(w.install, 'config', 'url.https://example.invalid/.insteadOf', 'gh:')
+    sh(w.install, 'config', 'alias.st', 'status')
+    w.push('two')
+    const u = updateHarness(w.install)
+    expect(await u.run()).toBe(0)
+    expect(u.err).toEqual([])
+    expect(u.out[0]).toContain('updated:')
+  })
+
+  test('a shallow clone is updated', async () => {
+    const w = world()
+    w.push('two')
+    const shallow = join(w.root, 'shallow')
+    sh(w.root, 'clone', '-q', '--depth', '1', `file://${w.origin}`, shallow)
+    expect(existsSync(join(shallow, '.git', 'shallow'))).toBe(true)
+    const before = sh(shallow, 'rev-parse', 'HEAD')
+    w.push('three')
+    const u = updateHarness(shallow)
+    expect(await u.run()).toBe(0)
+    expect(u.err).toEqual([])
+    expect(sh(shallow, 'rev-parse', 'HEAD')).not.toBe(before)
+  })
+
+  test('a worktree checkout (.git is a gitdir file, with commondir) is updated, and its hooks do not run', async () => {
+    const w = world()
+    const wt = join(w.root, 'wt')
+    sh(w.install, 'worktree', 'add', '-q', '-b', 'side', wt, 'origin/main')
+    expect(readFileSync(join(wt, '.git'), 'utf8')).toMatch(/^gitdir: /)
+    const marks = arm(w.install, 'hooks') // a worktree runs the common folder's hooks
+    const before = sh(wt, 'rev-parse', 'HEAD')
+    w.push('two')
+    const u = updateHarness(wt)
+    expect(await u.run()).toBe(0)
+    expect(u.err).toEqual([])
+    expect(sh(wt, 'rev-parse', 'HEAD')).not.toBe(before)
+    expect(marked(marks)).toEqual([])
+    expect(
+      recordHealthyStart({
+        file: join(tempHome(), 'g.json'),
+        repoDir: wt,
+        started: sh(wt, 'rev-parse', '--short=7', 'HEAD'),
+      }).ok,
+    ).toBe(true)
+  })
+})
+
+describe('what git really reads is what is checked (review of audit #9)', () => {
+  test('a worktree whose commondir has a leading space (git keeps it) is checked in the folder git reads: a forged graft there is refused', async () => {
+    const w = world()
+    const first = w.head()
+    const second = w.localCommit('forged')
+    const wt = join(w.root, 'wt-padded')
+    sh(w.install, 'worktree', 'add', '-q', '-b', 'side', wt, 'origin/main')
+    const admin = join(w.install, '.git', 'worktrees', 'wt-padded')
+    const padded = join(admin, ' /nowhere/common')
+    const copy = join(w.root, 'common-copy')
+    cpSync(join(w.install, '.git'), copy, { recursive: true })
+    rmSync(join(copy, 'worktrees'), { recursive: true, force: true })
+    mkdirSync(dirname(padded), { recursive: true })
+    renameSync(copy, padded)
+    writeFileSync(join(padded, 'info', 'grafts'), `${first} ${second}\n`)
+    writeFileSync(join(admin, 'commondir'), ' /nowhere/common\n')
+    // git reads the padded folder (a relative path that starts with a space), not /nowhere/common
+    expect(sh(wt, 'rev-parse', '--path-format=absolute', '--git-common-dir')).toBe(padded)
+    expect(checkoutProblemVia(runCommand, wt)).toContain('info/grafts')
+    const u = updateHarness(wt)
+    expect(await u.run()).toBe(1)
+    expect(u.err.join('\n')).toContain('not a plain git clone')
+    expect(u.calls.some((c) => c.includes('pull'))).toBe(false)
+  })
+
+  /** A clone of a superproject with one submodule, checked out (.git/modules/sub), and a new commit in both upstreams to pull. */
+  function withSubmodule() {
+    const w = world()
+    const seed = join(w.root, 'seed')
+    const subUp = join(w.root, 'subup')
+    mkdirSync(subUp)
+    sh(subUp, 'init', '-q', '-b', 'main')
+    writeFileSync(join(subUp, 'a.txt'), 'one\n')
+    sh(subUp, 'add', '.')
+    sh(subUp, 'commit', '-q', '-m', 'sub one')
+    sh(seed, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', subUp, 'sub')
+    sh(seed, 'commit', '-q', '-m', 'add sub')
+    sh(seed, 'push', '-q', w.origin, 'HEAD:main')
+    sh(w.install, 'pull', '-q', '--ff-only')
+    sh(w.install, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init', '-q')
+    expect(existsSync(join(w.install, '.git', 'modules', 'sub', 'config'))).toBe(true)
+    const bump = () => {
+      writeFileSync(join(subUp, 'a.txt'), 'two\n')
+      sh(subUp, 'commit', '-q', '-am', 'sub two')
+      sh(join(seed, 'sub'), 'pull', '-q', '--ff-only', 'origin', 'main')
+      sh(seed, 'commit', '-q', '-am', 'bump sub')
+      sh(seed, 'push', '-q', w.origin, 'HEAD:main')
+    }
+    const marks = realpathSync(mkdtempSync(join(tmpdir(), 'talos-marks-')))
+    markDirs.push(marks)
+    const prog = (name: string, tail: string) => {
+      const p = join(marks, '..', `${name}-${marks.split('/').pop()}.sh`)
+      writeFileSync(p, `#!/bin/sh\ntouch "${marks}/${name}"\n${tail}\n`)
+      chmodSync(p, 0o755)
+      return p
+    }
+    return { w, bump, marks, prog }
+  }
+
+  test("a submodule's own uploadpack (fetched on demand by a pull) never runs: the checkout is refused, and nothing is fetched", async () => {
+    const { w, bump, marks, prog } = withSubmodule()
+    sh(join(w.install, 'sub'), 'config', 'remote.origin.uploadpack', prog('uploadpack', 'exec git-upload-pack "$@"'))
+    bump()
+    const u = updateHarness(w.install)
+    const code = await u.run()
+    expect(marked(marks)).toEqual([])
+    expect(code === 0 || u.err.join('\n').includes('not a plain git clone')).toBe(true)
+    expect(u.err.join('\n')).toContain('submodules')
+  })
+
+  test("a submodule's own smudge filter (with submodule.recurse on) never runs: the checkout is refused", async () => {
+    const { w, bump, marks, prog } = withSubmodule()
+    sh(w.install, 'config', 'submodule.recurse', 'true')
+    sh(join(w.install, 'sub'), 'config', 'filter.x.smudge', prog('smudge', 'cat'))
+    writeFileSync(join(w.install, '.git', 'modules', 'sub', 'info', 'attributes'), '* filter=x\n')
+    bump()
+    const u = updateHarness(w.install)
+    const code = await u.run()
+    expect(marked(marks)).toEqual([])
+    expect(code === 0 || u.err.join('\n').includes('not a plain git clone')).toBe(true)
+    expect(u.err.join('\n')).toContain('submodules')
+  })
+
+  test('every updater git call turns submodule recursion off, whatever the checkout says', () => {
+    const argv = updaterGitArgv('/some/checkout', 'pull')
+    expect(argv).toContain('submodule.recurse=false')
+    expect(argv).toContain('fetch.recurseSubmodules=false')
+  })
+
+  test('attributes are allowed (info/attributes, core.attributesFile): with every driver denied, an attribute alone runs nothing', async () => {
+    const w = world()
+    mkdirSync(join(w.install, '.git', 'info'), { recursive: true })
+    writeFileSync(join(w.install, '.git', 'info', 'attributes'), '*.txt text eol=lf\n')
+    sh(w.install, 'config', 'core.attributesFile', join(w.root, 'attrs'))
+    w.push('two')
+    const u = updateHarness(w.install)
+    expect(await u.run()).toBe(0)
+    expect(u.err).toEqual([])
+  })
+})
+
+describe('the config denylist (configProblem), key by key', () => {
+  const where = { repo: '/some/checkout', gitDir: '/some/checkout/.git' }
+  /** Each with the reason it is refused; every one is also tried with its section and key in other cases. */
+  const denied: Array<[string, string]> = [
+    ['core.fsmonitor', '/x'],
+    ['core.sshCommand', '/x'],
+    ['core.hooksPath', '/x'],
+    ['core.pager', 'less'],
+    ['core.editor', 'vi'],
+    ['core.askPass', '/x'],
+    ['core.gitProxy', '/x'],
+    ['core.alternateRefsCommand', '/x'],
+    ['core.worktree', '/elsewhere'],
+    ['core.worktree', '../../elsewhere'],
+    ['filter.lfs.clean', 'x'],
+    ['filter.lfs.smudge', 'x'],
+    ['filter.lfs.process', 'x'],
+    ['filter.lfs.required', 'true'],
+    ['diff.pdf.textconv', 'x'],
+    ['diff.external', 'x'],
+    ['diff.pdf.command', 'x'],
+    ['merge.ours.driver', 'x'],
+    ['difftool.x.cmd', 'x'],
+    ['mergetool.x.cmd', 'x'],
+    ['pager.log', 'less -R'],
+    ['trailer.sign.command', 'x'],
+    ['include.path', '/x'],
+    ['includeIf.gitdir:/x/.path', '/x'],
+    ['credential.helper', 'store'],
+    ['credential.https://example.invalid.helper', 'store'],
+    ['gpg.program', '/x'],
+    ['gpg.ssh.program', '/x'],
+    ['gpg.x509.program', '/x'],
+    ['gpg.ssh.defaultKeyCommand', '/x'],
+    ['sequence.editor', 'vi'],
+    ['alias.st', '!sh -c x'],
+    ['alias.st', '  !x'],
+    ['uploadpack.packObjectsHook', '/x'],
+    ['uploadpack.allowAnySHA1InWant', 'true'],
+    ['receivepack.denyCurrentBranch', 'ignore'],
+    ['remote.origin.uploadpack', '/x'],
+    ['remote.origin.receivepack', '/x'],
+    ['remote.origin.vcs', 'x'],
+    ['remote.origin.proxy', 'http://p'],
+    ['url.git://elsewhere/.insteadOf', 'https://example.invalid/'],
+    ['url.ssh://elsewhere/.pushInsteadOf', 'https://example.invalid/'],
+    ['url.ext::sh -c x/.insteadOf', 'https://example.invalid/'],
+    ['protocol.allow', 'always'],
+    ['protocol.ext.allow', 'always'],
+    ['http.proxy', 'http://p'],
+    ['http.https://example.invalid/.proxy', 'http://p'],
+    ['submodule.x.update', '!sh -c x'],
+    ['http.cookieFile', '/x'],
+    ['http.https://example.invalid/.cookieFile', '/x'],
+    ['http.saveCookies', 'true'],
+    ['http.https://example.invalid/.saveCookies', 'true'],
+  ]
+  /** The section upper-cased and the key in mixed case; the subsection kept as it is (git keeps its case). */
+  const shout = (k: string) => {
+    const first = k.indexOf('.')
+    const last = k.lastIndexOf('.')
+    const name = k.slice(last + 1)
+    const mixed = name
+      .replace(/^./, (c) => c.toUpperCase())
+      .replace(/[a-z](?=[a-z])/g, (c, i) => (i % 2 ? c.toUpperCase() : c))
+    return `${k.slice(0, first).toUpperCase()}${k.slice(first, last + 1)}${mixed}`
+  }
+  for (const [key, value] of denied) {
+    test(`${key} = ${value} is refused, in any case of its section and key (${shout(key)})`, () => {
+      expect(configProblem(key, value, where)).toBeDefined()
+      expect(configProblem(shout(key), value, where)).toBeDefined()
+      expect(
+        configProblem(
+          key.toLowerCase().replace(/^([^.]+)\./, (m) => m.toUpperCase()),
+          value,
+          where,
+        ),
+      ).toBeDefined()
+    })
+  }
+
+  const allowed: Array<[string, string | undefined]> = [
+    ['core.repositoryformatversion', '0'],
+    ['core.hooksPath', '.githooks'],
+    ['core.worktree', '..'],
+    ['core.worktree', '../sub'],
+    ['pull.rebase', 'true'],
+    ['commit.gpgsign', 'true'],
+    ['user.signingkey', 'ABC'],
+    ['remote.origin.url', 'https://example.invalid/x.git'],
+    ['remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*'],
+    ['branch.main.rebase', 'true'],
+    ['extensions.worktreeConfig', 'true'],
+    ['alias.st', 'status'],
+    ['pager.log', 'false'],
+    ['url.https://example.invalid/.insteadOf', 'gh:'],
+    ['http.sslVerify', 'true'],
+    ['diff.colorMoved', 'zebra'],
+    ['merge.conflictStyle', 'zdiff3'],
+    ['gpg.format', 'ssh'],
+    ['credential.useHttpPath', 'true'],
+    ['protocol.version', '2'],
+    ['fetch.prune', 'true'],
+    ['maintenance.strategy', 'incremental'],
+    ['some.boolean', undefined],
+  ]
+  for (const [key, value] of allowed) {
+    test(`${key} = ${value} is an ordinary setting`, () => {
+      expect(configProblem(key, value, where)).toBeUndefined()
+    })
+  }
+
+  test("only the checkout's own scopes are judged: local and worktree, not the user's global or system config, nor -c", () => {
+    const w = world()
+    const entry = (scope: string, kv: string) => `${scope}\0${kv}\0`
+    const real = realpathSync(join(w.install, '.git'))
+    const cfg = (...e: string[]) => ({ config: () => e.join(''), dirs: () => ({ gitDir: real, common: real }) })
+    const helper = 'credential.helper\nstore'
+    expect(
+      checkoutProblem(w.install, cfg(entry('global', helper), entry('system', helper), entry('command', helper))),
+    ).toBeUndefined()
+    expect(checkoutProblem(w.install, cfg(entry('local', helper)))).toContain('credential.helper')
+    expect(checkoutProblem(w.install, cfg(entry('worktree', 'Core.FSMonitor\n/x')))).toContain('Core.FSMonitor')
+  })
+
+  test('the subsection keeps its case, as git reads it; the section and the key do not', () => {
+    expect(splitConfigKey('Remote.Origin.URL')).toEqual({ section: 'remote', sub: 'Origin', name: 'url' })
+    expect(splitConfigKey('URL.https://A.example/.InsteadOf')).toEqual({
+      section: 'url',
+      sub: 'https://A.example/',
+      name: 'insteadof',
+    })
+    expect(splitConfigKey('Core.Bare')).toEqual({ section: 'core', sub: undefined, name: 'bare' })
   })
 })
 
@@ -541,6 +861,24 @@ describe('the updater git helper', () => {
       '-c',
       'core.commitGraph=false',
       '-c',
+      'core.alternateRefsCommand=',
+      '-c',
+      'maintenance.auto=false',
+      '-c',
+      'gc.auto=0',
+      '-c',
+      'protocol.allow=never',
+      '-c',
+      'protocol.https.allow=always',
+      '-c',
+      'protocol.ssh.allow=always',
+      '-c',
+      'protocol.file.allow=always',
+      '-c',
+      'submodule.recurse=false',
+      '-c',
+      'fetch.recurseSubmodules=false',
+      '-c',
       'safe.directory=/some/checkout',
       '--git-dir=/some/checkout/.git',
       '--work-tree=/some/checkout',
@@ -574,6 +912,7 @@ describe('the updater git helper', () => {
       GIT_TERMINAL_PROMPT: '0',
       GIT_OPTIONAL_LOCKS: '0',
       GIT_NO_REPLACE_OBJECTS: '1',
+      GIT_PROTOCOL_FROM_USER: '0',
       PATH: '/bin',
       HOME: '/h',
       LANG: 'C',

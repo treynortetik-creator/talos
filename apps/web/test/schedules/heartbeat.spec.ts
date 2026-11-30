@@ -123,17 +123,18 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(sheet).toBeVisible()
       await sheet.getByRole('button', { name: 'Run test' }).click()
       await expect(sheet.getByTestId('test-running')).toBeVisible()
-      await expect(sheet.getByRole('button', { name: 'Turn on' })).toBeDisabled()
+      await expect(sheet.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0)
+      await expect(sheet.getByRole('button', { name: 'Turn on anyway' })).toBeDisabled()
       await shot(page, 'test-loading', info, scheme)
       await page.evaluate(() => window.__hb.release?.())
       await expect(sheet.getByTestId('test-result')).toBeVisible()
       await expect(sheet.getByTestId('test-empty')).toBeVisible()
-      await expect(sheet.getByRole('button', { name: 'Turn on' })).toBeEnabled()
+      await expect(sheet.getByRole('button', { name: 'Turn on', exact: true })).toBeEnabled()
       await shot(page, 'test-pass-empty', info, scheme)
       await expectAxeClean(page)
     })
 
-    test('test sheet: a failed source keeps Turn on disabled and names what to fix; hostile text is escaped', async ({
+    test('test sheet: a failed source names what to fix and offers Turn on anyway; hostile text is escaped', async ({
       page,
     }, info) => {
       await open(page, '/schedules/heartbeat', 'heartbeatOff')
@@ -143,7 +144,8 @@ for (const scheme of ['light', 'dark'] as const) {
       await sheet.getByRole('button', { name: 'Run test' }).click()
       await expect(sheet.getByTestId('test-source-github')).toContainText('gh is not signed in ⟦U+202E⟧')
       await expect(sheet.getByTestId('test-not-passed')).toContainText('Fix github')
-      await expect(sheet.getByRole('button', { name: 'Turn on' })).toBeDisabled()
+      await expect(sheet.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0)
+      await expect(sheet.getByRole('button', { name: 'Turn on anyway' })).toBeEnabled()
       await shot(page, 'test-failed-source', info, scheme)
       await expectAxeClean(page)
     })
@@ -155,7 +157,8 @@ for (const scheme of ['light', 'dark'] as const) {
       const sheet = page.getByTestId('heartbeat-test-sheet')
       await sheet.getByRole('button', { name: 'Run test' }).click()
       await expect(sheet.getByTestId('test-source-github')).toContainText("2 couldn't be read")
-      await expect(sheet.getByRole('button', { name: 'Turn on' })).toBeDisabled()
+      await expect(sheet.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0)
+      await expect(sheet.getByRole('button', { name: 'Turn on anyway' })).toBeEnabled()
       await shot(page, 'test-partial', info, scheme)
     })
 
@@ -166,7 +169,8 @@ for (const scheme of ['light', 'dark'] as const) {
       const sheet = page.getByTestId('heartbeat-test-sheet')
       await sheet.getByRole('button', { name: 'Run test' }).click()
       await expect(sheet.getByTestId('test-failed')).toContainText("Your Mac didn't answer")
-      await expect(sheet.getByRole('button', { name: 'Turn on' })).toBeDisabled()
+      await expect(sheet.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0)
+      await expect(sheet.getByRole('button', { name: 'Turn on anyway' })).toBeEnabled()
       await expect(sheet.getByRole('button', { name: 'Test again' })).toBeEnabled()
       await shot(page, 'test-no-answer', info, scheme)
     })
@@ -202,7 +206,7 @@ test.describe('the gate on Turn on', () => {
     await page.getByRole('button', { name: 'Test run' }).click()
     const sheet = page.getByTestId('heartbeat-test-sheet')
     await sheet.getByRole('button', { name: 'Run test' }).click()
-    await sheet.getByRole('button', { name: 'Turn on' }).click()
+    await sheet.getByRole('button', { name: 'Turn on', exact: true }).click()
     const proposal = page.getByTestId('proposal-sheet')
     await expect(proposal).toBeVisible()
     await expect(proposal).toContainText('Nothing is saved until you approve the card.')
@@ -214,6 +218,71 @@ test.describe('the gate on Turn on', () => {
     expect(tests[0]).toMatchObject({ window_h: 24, with_agent: false })
   })
 
+  test('not tested yet: Run test is first and primary, the warning is above "Turn on anyway", and one tap turns it on', async ({
+    page,
+  }) => {
+    await open(page, '/schedules/heartbeat', 'heartbeatOff')
+    await page.getByRole('button', { name: 'Test run' }).click()
+    const sheet = page.getByTestId('heartbeat-test-sheet')
+    const buttons = sheet.getByRole('button').filter({ hasText: /^(Run test|Turn on anyway)$/ })
+    await expect(buttons).toHaveText(['Run test', 'Turn on anyway'])
+    await expect(sheet.getByTestId('test-none')).toHaveText('Not tested yet. Run a test first, or turn it on anyway.')
+    await expect(sheet.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0)
+    // the warning sits directly above the button row
+    const warn = await sheet.getByTestId('test-none').boundingBox()
+    const anyway = await sheet.getByRole('button', { name: 'Turn on anyway' }).boundingBox()
+    expect((warn?.y ?? 0) + (warn?.height ?? 0)).toBeLessThanOrEqual(anyway?.y ?? 0)
+    await sheet.getByRole('button', { name: 'Turn on anyway' }).click()
+    await expect(page.getByTestId('proposal-sheet')).toBeVisible()
+    const patches = (await sent(page)).filter((f) => f.type === 'schedule.patch')
+    expect(patches).toHaveLength(1)
+    expect(patches[0]?.change).toMatchObject({ op: 'update', id: 'heartbeat', set: { enabled: true } })
+    expect((await sent(page)).filter((f) => f.type === 'heartbeat.test')).toHaveLength(0)
+  })
+
+  test('a heartbeat the Mac says is not editable: the page and the sheet both offer neither Turn on nor Turn on anyway', async ({
+    page,
+  }) => {
+    await open(page, '/schedules/heartbeat', 'heartbeatOffLocked')
+    await expect(page.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Test run' }).click()
+    const sheet = page.getByTestId('heartbeat-test-sheet')
+    await expect(sheet.getByTestId('test-none')).toHaveText('Not tested yet. Run a test first.')
+    await expect(sheet.getByRole('button', { name: /^Turn on/ })).toHaveCount(0)
+    await sheet.getByRole('button', { name: 'Run test' }).click()
+    await expect(sheet.getByTestId('test-result')).toBeVisible()
+    await expect(sheet.getByRole('button', { name: /^Turn on/ })).toHaveCount(0)
+    expect((await sent(page)).filter((f) => f.type === 'schedule.patch')).toHaveLength(0)
+  })
+
+  test('a failed test: the warning names the failure above "Turn on anyway", and Run test is still first', async ({
+    page,
+  }) => {
+    await open(page, '/schedules/heartbeat', 'heartbeatOff')
+    await hbMode(page, 'fail')
+    await page.getByRole('button', { name: 'Test run' }).click()
+    const sheet = page.getByTestId('heartbeat-test-sheet')
+    await sheet.getByRole('button', { name: 'Run test' }).click()
+    await expect(sheet.getByTestId('test-not-passed')).toContainText('Fix github')
+    await expect(sheet.getByTestId('test-source-github')).toContainText('gh is not signed in')
+    const buttons = sheet.getByRole('button').filter({ hasText: /^(Test again|Turn on anyway)$/ })
+    await expect(buttons).toHaveText(['Test again', 'Turn on anyway'])
+    await expect(sheet.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0)
+    await sheet.getByRole('button', { name: 'Turn on anyway' }).click()
+    await expect(page.getByTestId('proposal-sheet')).toBeVisible()
+  })
+
+  test('a passed test: "Turn on" and no "anyway", with Run test (Test again) still first', async ({ page }) => {
+    await open(page, '/schedules/heartbeat', 'heartbeatOff')
+    await page.getByRole('button', { name: 'Test run' }).click()
+    const sheet = page.getByTestId('heartbeat-test-sheet')
+    await sheet.getByRole('button', { name: 'Run test' }).click()
+    await expect(sheet.getByRole('button', { name: 'Turn on', exact: true })).toBeEnabled()
+    await expect(sheet.getByRole('button', { name: 'Turn on anyway' })).toHaveCount(0)
+    const buttons = sheet.getByRole('button').filter({ hasText: /^(Test again|Turn on)$/ })
+    await expect(buttons).toHaveText(['Test again', 'Turn on'])
+  })
+
   test('a result for other settings does not open it', async ({ page }) => {
     await open(page, '/schedules/heartbeat', 'heartbeatOff')
     await hbMode(page, 'other_config')
@@ -221,7 +290,8 @@ test.describe('the gate on Turn on', () => {
     const sheet = page.getByTestId('heartbeat-test-sheet')
     await sheet.getByRole('button', { name: 'Run test' }).click()
     await expect(sheet.getByTestId('test-not-passed')).toContainText('different settings')
-    await expect(sheet.getByRole('button', { name: 'Turn on' })).toBeDisabled()
+    await expect(sheet.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0)
+    await expect(sheet.getByRole('button', { name: 'Turn on anyway' })).toBeEnabled()
   })
 
   test('a result that cannot be read is a failed test, in words', async ({ page }) => {
@@ -231,7 +301,8 @@ test.describe('the gate on Turn on', () => {
     const sheet = page.getByTestId('heartbeat-test-sheet')
     await sheet.getByRole('button', { name: 'Run test' }).click()
     await expect(sheet.getByTestId('test-failed')).toContainText('not readable')
-    await expect(sheet.getByRole('button', { name: 'Turn on' })).toBeDisabled()
+    await expect(sheet.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0)
+    await expect(sheet.getByRole('button', { name: 'Turn on anyway' })).toBeEnabled()
   })
 
   test('a second tap while a test runs sends one frame', async ({ page }) => {
@@ -348,11 +419,12 @@ test.describe('[+ New] and setup', () => {
     await expect(sheet).toBeVisible()
     // focus is inside the dialog
     expect(await page.evaluate(() => Boolean(document.activeElement?.closest('[role="dialog"]')))).toBe(true)
-    await expect(sheet.getByRole('button', { name: 'Turn on' })).toBeDisabled()
+    await expect(sheet.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0)
+    await expect(sheet.getByRole('button', { name: 'Turn on anyway' })).toBeEnabled()
     await sheet.getByRole('button', { name: 'Run test' }).focus()
     await page.keyboard.press('Enter')
-    await expect(sheet.getByRole('button', { name: 'Turn on' })).toBeEnabled()
-    await sheet.getByRole('button', { name: 'Turn on' }).focus()
+    await expect(sheet.getByRole('button', { name: 'Turn on', exact: true })).toBeEnabled()
+    await sheet.getByRole('button', { name: 'Turn on', exact: true }).focus()
     await page.keyboard.press('Enter')
     await expect(page.getByTestId('proposal-sheet')).toBeVisible()
     const patches = (await sent(page)).filter((f) => f.type === 'schedule.patch')
@@ -479,18 +551,19 @@ test.describe('review round 1', () => {
     await page.getByRole('button', { name: 'Test run' }).click()
     const sheet = page.getByTestId('heartbeat-test-sheet')
     await sheet.getByRole('button', { name: 'Run test' }).click()
-    await expect(sheet.getByRole('button', { name: 'Turn on' })).toBeEnabled()
+    await expect(sheet.getByRole('button', { name: 'Turn on', exact: true })).toBeEnabled()
     for (const mode of ['no_answer', 'junk'] as const) {
       await hbMode(page, mode)
       await sheet.getByRole('button', { name: 'Test again' }).click()
       await expect(sheet.getByTestId('test-retest-failed')).toBeVisible()
       await expect(sheet.getByTestId('test-result')).toBeVisible()
-      await expect(sheet.getByRole('button', { name: 'Turn on' })).toBeEnabled()
+      await expect(sheet.getByRole('button', { name: 'Turn on', exact: true })).toBeEnabled()
     }
     await hbMode(page, 'fail')
     await sheet.getByRole('button', { name: 'Test again' }).click()
     await expect(sheet.getByTestId('test-not-passed')).toBeVisible()
-    await expect(sheet.getByRole('button', { name: 'Turn on' })).toBeDisabled()
+    await expect(sheet.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0)
+    await expect(sheet.getByRole('button', { name: 'Turn on anyway' })).toBeEnabled()
   })
 
   test('R1-13: a failed submit puts focus on the first field with an error, and it is in view', async ({ page }) => {

@@ -56,14 +56,24 @@ struct WorkerCrashCountTests {
     #expect(r.entry("trip")?.restarts.isEmpty == true, "counted as a crash: \(String(describing: r.entry("trip")?.restarts))")
   }
 
-  /// Control: a live session that ends by itself is a crash, and is counted.
+  /// Control: a live session that ends by itself is a crash, and is counted: once for this one end.
+  /// The session ends when the test says so (`FAKE_RV_EXIT_ON`, the way FINDING_theCrashLoopCountSurvivesARelaunch does it), and only after
+  /// the pointer the wake owed has been typed into it. A time after ready (the fake's `FAKE_RV_EXIT_AFTER` alone) raced the manager: on a
+  /// loaded Mac the session ended before its pointer was typed, the manager read the exit as a crash and started the session again for the
+  /// pointer still owed (`runQueued`), and the new session ended 1 s later as well: two crashes counted, for two real ends. Nothing owed
+  /// at the end means no start after it, so the one crash is the whole count.
   @Test func aLiveSessionThatEndsByItselfIsCounted() throws {
     let r = try WorkerRig(scenario: "review-worker.sh", extraEnv: ["FAKE_RV_EXIT_AFTER": "1"])
     defer { r.teardown() }
+    let exitNow = r.root + "/exit-now"
+    r.env["FAKE_RV_EXIT_ON"] = exitNow
     r.manager()
     try r.wake("trip")
     #expect(ticks(r, 10) { r.up("trip") }, "\(r.why("trip"))")
+    #expect(ticks(r, 10) { r.typedLines.count == 1 }, "the pointer was never typed: \(r.why("trip")) typed \(r.typedLines)")
+    FileManager.default.createFile(atPath: exitNow, contents: Data())  // the session ends now, with nothing owed to it
     #expect(ticks(r, 10) { r.state("trip") == "parked" }, "\(r.why("trip"))")
-    #expect(r.entry("trip")?.restarts.count == 1)
+    #expect(r.entry("trip")?.restarts.count == 1, "\(String(describing: r.entry("trip")?.restarts)) \(r.why("trip"))")
+    #expect(r.starts.count == 1, "started again: \(r.why("trip"))")  // a restart would be in the tick that saw the end, so "parked" above already says none
   }
 }

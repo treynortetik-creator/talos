@@ -295,6 +295,8 @@ routes.post('/api/auth/device/verify', rate('auth'), csrf, sessionAny, async (c)
     // "Sign out everywhere" may have run while the awaits above were pending: it ends this session and burns this code, so a
     // pairing it cancelled must not write a device now (nothing awaits between here and the end of the writes).
     if (!core.sessionExists(sess.sessionId)) return c.json({ error: 'code_invalid' }, 410)
+    // The code may also have been burned or run out during them (as R1-3 on the passkey route).
+    if (!core.codeStillClaimed(code.codeId)) return c.json({ error: 'code_invalid' }, 410)
     core.upsertDevice({
       id: b.device.id,
       name: b.device.name,

@@ -38,6 +38,8 @@ export async function startReplay(opts: { pinApp?: boolean; permissionRelay?: bo
   const clock = fakeClock(START_ISO)
   const h = await startHarness({
     clock,
+    // the shell tier is a Mac's: the golden's feature list must not depend on the machine it was recorded on
+    bridge: { term: { platform: 'darwin' } },
     ...(opts.pinApp === false ? { pinApp: false } : {}),
     ...(opts.permissionRelay ? { config: (c) => ({ ...c, permission_relay: true }) } : {}),
   })

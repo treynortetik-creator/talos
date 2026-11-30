@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it } from 'vitest'
 import { exitWithin, requires, shard, treeEnded } from '../apps/bridge/scripts/test-parallel.ts'
+import { killPid } from '../packages/testkit/src/pid-guard.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const bridge = join(here, '..', 'apps', 'bridge')
@@ -78,7 +79,7 @@ test('leaves a child with our stdout', () => {
       expect(() => process.kill(pid, 0)).not.toThrow() // still running: the run did not wait for it
     } finally {
       try {
-        process.kill(Number(readFileSync(pidFile, 'utf8')), 'SIGKILL') // by its id, so nothing is left behind
+        killPid(Number(readFileSync(pidFile, 'utf8').trim()), 'SIGKILL') // by its id, so nothing is left behind
       } catch {}
     }
   }, 90_000)
@@ -133,7 +134,7 @@ test('blocks the process', () => {
     } finally {
       for (const f of [selfPid, kidPid])
         try {
-          process.kill(Number(readFileSync(f, 'utf8')), 'SIGKILL') // by its id, so nothing is left behind
+          killPid(Number(readFileSync(f, 'utf8').trim()), 'SIGKILL') // by its id, so nothing is left behind
         } catch {}
     }
   }, 60_000)
@@ -525,7 +526,7 @@ describe('treeEnded', () => {
     const parent = spawn('sh', ['-c', 'sleep 30 & echo $!; exec sleep 30'], { stdio: ['ignore', 'pipe', 'ignore'] })
     try {
       const kid = Number(await new Promise<string>((r) => parent.stdout?.once('data', (b) => r(String(b).trim()))))
-      process.kill(kid, 'SIGKILL')
+      killPid(kid, 'SIGKILL')
       const start = Date.now()
       expect(await treeEnded([kid], 5000)).toEqual([])
       expect(Date.now() - start).toBeLessThan(2000) // ended at once, not after the grace

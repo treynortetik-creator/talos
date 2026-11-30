@@ -42,7 +42,10 @@ export function createSocketRequests(c: SocketCtx) {
     if (keepOutOfTimeline) contextRequests.add(rid)
     else {
       historyGen.set(rid, c.resetGen)
-      if (fields.before_seq === undefined) latestRequests.add(rid)
+      // Only a device that has never caught up (lastSeq 0 now, when it asks) may take this page's top as its place: the
+      // relay sends it no catch-up on the next hello. Any other device has a gap behind its lastSeq that the catch-up
+      // fills, and the newest page of ONE thread says nothing about the other threads' rows below its top.
+      if (fields.before_seq === undefined && store.getState().lastSeq === 0) latestRequests.add(rid)
     }
     historyAsked.set(rid, String(fields.thread_id))
     return await new Promise<FrameOf<'history.page'>>((resolve, reject) => {
@@ -94,6 +97,10 @@ export function createSocketRequests(c: SocketCtx) {
    * `pendingMediaFetch` for this connection only (never the outbox, never across a reload).
    */
   async function fetchMediaSigned(mediaId: string): Promise<void> {
+    // The session this ask belongs to: close() bumps the epoch, and start() reuses this ctx, so `closed` alone cannot tell
+    // a sign that began before a sign-out from one of the session after it.
+    const began = c.epoch
+    if (c.closed) return
     if (!c.canSend() || !store.getState().devicePinned) {
       // A chip that mounted from the cached snapshot asks before the socket is up (or the device pin is known). Remember
       // the ask, once per file, and send it when both are true; the chip's own 20 s clock just starts early.
@@ -107,9 +114,17 @@ export function createSocketRequests(c: SocketCtx) {
         { v: 1, id, ts: signedTs(), type: 'media.fetch', media_id: mediaId, device_id: k.deviceId },
         k.privateKey,
       )
+      if (c.epoch !== began) return // signed out while signing: this ask is not the next session's to send or to queue
       mediaFetchIds.set(id, mediaId)
       if (mediaFetchIds.size > 500) mediaFetchIds.delete(mediaFetchIds.keys().next().value as string)
       if (c.canSend()) c.ws?.send(JSON.stringify(signed))
+      else {
+        // The socket went while this was being signed: the frame was never written. Ask again on the next connection,
+        // the way an ask made while offline is (the set holds one entry per file, so it goes out once).
+        mediaFetchIds.delete(id)
+        // not after a sign-out: the next session must not send the old one's ask (close() empties the set as well)
+        if (pendingMediaFetch.size < 100) pendingMediaFetch.add(mediaId)
+      }
     } catch {
       /* no key or a closed socket: the next load error asks again */
     }
@@ -202,6 +217,7 @@ export function createSocketRequests(c: SocketCtx) {
   c.askRead = askRead
   c.fetchMediaSigned = fetchMediaSigned
   c.flushMediaFetches = flushMediaFetches
+  c.dropPendingMediaFetches = () => pendingMediaFetch.clear()
   c.requestHistory = requestHistory
   c.sendAndWait = sendAndWait
 }

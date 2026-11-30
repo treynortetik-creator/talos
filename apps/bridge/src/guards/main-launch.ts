@@ -8,6 +8,8 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { MCP_ALWAYS_DENIED } from '@talos-app/protocol'
 import { writeFileAtomic } from '../fsutil.ts'
+import { claudeJsonHome } from '../supervisor/worker-mcp.ts'
+import { settingsFileRules } from '../supervisor/worker-policy.ts'
 import {
   type OsSandboxPieces,
   osSandboxRecheck,
@@ -16,6 +18,15 @@ import {
   SWITCH_UNREADABLE_NOTE,
   withOsSandbox,
 } from './os-sandbox.ts'
+import {
+  foldMcpFlags,
+  mcpConfigFiles,
+  mcpLauncherPath,
+  mcpRecheck,
+  mcpWritableRoots,
+  planSessionMcp,
+  writeLockedFile,
+} from './os-sandbox-mcp.ts'
 import { supervisorDenyRules } from './rules.ts'
 
 type Json = Record<string, unknown>
@@ -27,6 +38,12 @@ export const mainLaunchPath = (talosHome: string) => join(talosHome, 'guards', '
  * tool of that server and takes them out of the agent's context. */
 export const DISALLOWED_TOOLS_ARGS = ['--disallowedTools', ...MCP_ALWAYS_DENIED.map((n) => `mcp__${n}`)]
 
+/**
+ * A test seam: the folders besides the session's that a session can write, for a launch whose caller gives none (the supervisor's and
+ * `talos-app start`'s). Unset (production): the shared temp folders. A test whose Talos home sits in a temp folder sets `[]`.
+ */
+export const launchDefaults: { writableRoots?: readonly string[] } = {}
+
 export type LaunchIo = {
   cwd?: string
   /** Claude Code's config folder (default CLAUDE_CONFIG_DIR, else `~/.claude`), whose user settings are checked for sandbox keys. */
@@ -35,6 +52,8 @@ export type LaunchIo = {
   userHome?: string
   /** The owner's own git excludes entries (default: read from his global git excludes file). */
   ownerExcludes?: (userHome: string) => string[]
+  /** The login environment Main runs in (default: this process's): `${VAR}` in the owner's MCP servers is filled in from it. */
+  env?: Readonly<Record<string, string | undefined>>
   /** The folders besides the session's that a session can write (default: the shared temp folders); tests whose kit sits in a temp folder pass []. */
   writableRoots?: readonly string[]
   read?: (path: string) => string | null
@@ -70,6 +89,29 @@ const sorted = (v: unknown): unknown =>
         )
       : v
 
+/**
+ * With the lock on, Main's file tools may not edit the files the lock reads the owner's servers from: Claude Code's global config
+ * (`.claude.json`, or the older `.config.json`) and the user settings. A server added there would be read at the next start (and checked,
+ * but the owner did not add it).
+ */
+export function lockedMainDenyRules(
+  userHome: string,
+  claudeDir: string,
+  configHome: string,
+  mcpFiles: readonly string[] = [],
+): string[] {
+  const files = new Set([
+    ...mcpFiles,
+    join(configHome, '.claude.json'),
+    join(userHome, '.claude.json'),
+    join(claudeDir, '.config.json'),
+    join(userHome, '.claude', '.config.json'),
+    join(claudeDir, 'settings.json'),
+    join(userHome, '.claude', 'settings.json'),
+  ])
+  return settingsFileRules([], [], [...files]).deny
+}
+
 /** `recheck`: set when the OS sandbox is applied to this launch; run it right before the process starts (a line refuses the start). */
 export type MainLaunch = {
   args: string[]
@@ -80,6 +122,8 @@ export type MainLaunch = {
   note?: string
   /** config.json could not be read: why, and which way the lock was kept (audited either way; only a lock kept on has a `note`). */
   unreadable?: { why: string; keptOn: boolean }
+  /** With the lock on: what Talos's own MCP file for Main holds. `leftOut`: names of servers that did not pass the check (never a command or a value). */
+  mcp?: { leftOut: string[]; notes: string[] }
   /** The lock is on, but that could not be written down as the last good reading: a later damaged config.json would read as off (audit it). */
   notRecorded?: true
 }
@@ -87,7 +131,11 @@ export type MainLaunch = {
 /** The words that say why the extra lock is not on for a launch that has the switch on. */
 const SANDBOX_NOT_ON = 'the extra lock on protected files (OS sandbox) is NOT active'
 
-export function mainLaunchArgs(args: string[], talosHome: string, io: LaunchIo = {}): MainLaunch {
+export function mainLaunchArgs(args: string[], talosHome: string, given: LaunchIo = {}): MainLaunch {
+  const io: LaunchIo =
+    launchDefaults.writableRoots && !given.writableRoots
+      ? { ...given, writableRoots: launchDefaults.writableRoots }
+      : given
   const read =
     io.read ??
     ((p: string) => {
@@ -135,31 +183,105 @@ export function mainLaunchArgs(args: string[], talosHome: string, io: LaunchIo =
     }
   }
   let pieces: OsSandboxPieces | undefined
+  let lockDeny: string[] = []
+  let mcp:
+    | { flags: string[]; args: string[]; leftOut: string[]; notes: string[]; recheck: () => string | null }
+    | undefined
   if (sandboxOn) {
+    // the lock's own files (its MCP file, its launcher) are protected from Main's file tools by the guards' deny rules: with none, Main does not start
+    if (guards === null)
+      return {
+        args,
+        warnings: [],
+        refusal: `the extra lock needs the guards installed (without them nothing keeps an agent from editing the lock's own files), so Main is not started; install the guards from Settings, then start again`,
+      }
+    // Claude Code's config folder is Main's own (its login environment), never this process's
+    const userHome = io.userHome ?? homedir()
+    const loginEnv = io.env ?? process.env
+    const claudeDirOf = io.claudeDir ?? loginEnv.CLAUDE_CONFIG_DIR ?? join(userHome, '.claude')
     const r = prepareOsSandbox(
       {
         talosHome,
-        userHome: io.userHome ?? homedir(),
+        userHome,
         folder: io.cwd ?? process.cwd(),
         launchArgs: args,
         ...(io.writableRoots ? { writableRoots: io.writableRoots } : {}),
-        ...(io.claudeDir ? { claudeDir: io.claudeDir } : {}),
+        claudeDir: claudeDirOf,
       },
       { ...(io.ownerExcludes ? { ownerExcludes: io.ownerExcludes } : {}), write },
     )
     if ('refusal' in r) return { args, warnings: [], refusal: r.refusal }
     pieces = r.pieces
+    // strict MCP: Claude Code reads only the file Talos writes (os-sandbox-mcp.ts), in a place a session can neither read nor write
+    const folder = io.cwd ?? process.cwd()
+    lockDeny = lockedMainDenyRules(
+      userHome,
+      claudeDirOf,
+      claudeJsonHome(loginEnv as Record<string, string | undefined>, userHome, claudeDirOf),
+      mcpConfigFiles(args, folder),
+    )
+    const fold = foldMcpFlags(
+      args,
+      folder,
+      read,
+      mcpWritableRoots({
+        talosHome,
+        userHome,
+        folder,
+        env: loginEnv,
+        ...(io.writableRoots ? { writableRoots: io.writableRoots } : {}),
+      }),
+    )
+    const planned = planSessionMcp({
+      talosHome,
+      userHome,
+      folder,
+      env: loginEnv,
+      claudeDir: claudeDirOf,
+      extra: fold.extra,
+      ...(io.writableRoots ? { writableRoots: io.writableRoots } : {}),
+    })
+    if ('refusal' in planned)
+      return {
+        args,
+        warnings: [],
+        refusal: planned.refusal,
+        // the refusal is the one reason the owner hears: the older note ("... so the extra lock stays on") is not also sent
+        ...(unreadable ? { unreadable } : {}),
+      }
+    try {
+      writeLockedFile(planned.plan.configPath, planned.plan.configJSON, talosHome)
+    } catch (e) {
+      return { args, warnings: [], refusal: (e as Error).message }
+    }
+    mcp = {
+      flags: ['--strict-mcp-config', `--mcp-config=${planned.plan.configPath}`],
+      args: fold.args,
+      leftOut: planned.plan.leftOut.map((l) => l.name),
+      notes: fold.warnings,
+      recheck: mcpRecheck(planned.plan.configPath, planned.plan.configJSON, mcpLauncherPath(talosHome)),
+    }
   }
   const sandboxed = (s: Json): Json => (pieces ? withOsSandbox(s, pieces) : s)
   const recheck = {
-    ...(pieces ? { recheck: osSandboxRecheck(talosHome, io.cwd ?? process.cwd()) } : {}),
+    ...(pieces
+      ? {
+          recheck: () => osSandboxRecheck(talosHome, io.cwd ?? process.cwd())() ?? mcp?.recheck() ?? null,
+        }
+      : {}),
+    ...(mcp ? { mcp: { leftOut: mcp.leftOut, notes: mcp.notes } } : {}),
     ...(note ? { note } : {}),
     ...(unreadable ? { unreadable } : {}),
     ...(notRecorded ? { notRecorded: true as const } : {}),
   }
   if (guards === null)
     return {
-      args: ['--settings', JSON.stringify(sandboxed(denyingComputerUse({}))), ...args],
+      args: [
+        '--settings',
+        JSON.stringify(sandboxed(denyingComputerUse({}))),
+        ...(mcp?.flags ?? []),
+        ...(mcp?.args ?? args),
+      ],
       warnings: [],
       ...recheck,
     }
@@ -173,7 +295,7 @@ export function mainLaunchArgs(args: string[], talosHome: string, io: LaunchIo =
   // the installed rules, with any this version adds that they lack (guards installed by an older Talos)
   const perms = (typeof g.permissions === 'object' && g.permissions !== null ? g.permissions : {}) as Json
   const had = Array.isArray(perms.deny) ? (perms.deny as unknown[]) : []
-  const deny = [...had, ...supervisorDenyRules(talosHome).filter((r) => !had.includes(r))]
+  const deny = [...had, ...[...supervisorDenyRules(talosHome), ...lockDeny].filter((r) => !had.includes(r))]
   const current = { ...g, permissions: { ...perms, deny } }
   try {
     write(launch, JSON.stringify(sorted(sandboxed(denyingComputerUse(current)))))
@@ -182,5 +304,5 @@ export function mainLaunchArgs(args: string[], talosHome: string, io: LaunchIo =
     if (pieces) return { args, warnings: [], refusal: `${why}; and ${SANDBOX_NOT_ON}, so Main is not started` }
     return { args: ['--settings', file, ...args], warnings: [why] }
   }
-  return { args: ['--settings', launch, ...args], warnings: [], ...recheck }
+  return { args: ['--settings', launch, ...(mcp?.flags ?? []), ...(mcp?.args ?? args)], warnings: [], ...recheck }
 }

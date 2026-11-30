@@ -47,6 +47,7 @@ import chronoslib as C
 
 MAX_PAYLOAD = 4000
 SETTLE_S = 30
+FILE_BACKLOG_CAP = 20              # most file events that run after a job was on hold (newest first), like a webhook queue; the rest are skipped
 MAX_FILES = 5000                   # most files one file trigger remembers; a folder with more is refused, never half-remembered
 QUEUE_CAP = 20
 QUEUE_MAX_AGE_S = 24 * 3600
@@ -341,6 +342,7 @@ def eval_file(cfg, t, ts, now):
                 base[p] = old[p]
         else:
             base[p] = v
+    events.sort(key=lambda e: (-e["_mark"][2][0], e["_mark"][1]))       # the newest file first
     ts2 = dict(ts)
     ts2["files"] = dict(list(base.items())[:MAX_FILES])
     return events, ts2, {"baseline": False, "count": len(cur), "settling": settling}
@@ -495,6 +497,32 @@ def evaluate(cfg, jid, t, ts, now):
     return eval_webhook(cfg, t, ts, now, jid)
 
 
+def consume_webhook(cfg, jid, ehash):
+    """Delete the queue file of the webhook delivery with this event hash. Called after its claim succeeded (or the event had already
+    run), never before: a delivery that could not be claimed stays queued."""
+    d = os.path.join(cfg["trigger_queue_dir"], jid)
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return
+    for n in names:
+        if n.endswith(".json") and event_hash("webhook", n[:-5]) == ehash:
+            try:
+                os.remove(os.path.join(d, n))
+            except OSError:
+                pass
+
+
+def cap_file_backlog(events, ts2):
+    """The first check of a file trigger after its job was on hold: the newest FILE_BACKLOG_CAP events run, the rest are marked as seen and
+    skipped. -> (events to offer, the total when some were skipped else 0). `events` is newest first."""
+    if len(events) <= FILE_BACKLOG_CAP:
+        return events, 0
+    for ev in events[FILE_BACKLOG_CAP:]:
+        apply_mark(ts2, ev["_mark"], commit=False)
+    return events[:FILE_BACKLOG_CAP], len(events)
+
+
 def apply_mark(ts, mark, commit=True):
     kind = mark[0]
     if kind == "files":
@@ -585,12 +613,25 @@ def tick(cfg, dry=False):
                 continue
             if j.get("headless") is False:
                 continue            # a session-only job is never started by the tick, not by a clock and not by an event
+            if C.is_held(cfg, j):
+                # a held job cannot be claimed: nothing is marked seen and no webhook is taken off the queue, so it all runs after the release.
+                # Remember that it was held: the first pass after the release caps a file backlog (cap_file_backlog) and says so.
+                if not dry:
+                    with JobLock(cfg, jid) as got:
+                        if got:
+                            st = load_state(cfg, jid)
+                            if not st.get("held_at"):
+                                st["held_at"] = now
+                                save_state(cfg, jid, st)
+                continue
             with JobLock(cfg, jid) as got:
                 if not got:
                     continue
                 st = load_state(cfg, jid)
                 fires = fires_last_hour(st, now)
+                emitted = {h: ts for h, ts in (st.get("emitted") or {}).items() if isinstance(ts, (int, float)) and now - ts < 3600}
                 dirty = False
+                was_held, notices = bool(st.get("held_at")), []
                 for raw in j["triggers"]:
                     try:
                         t = validate_trigger(raw)
@@ -609,6 +650,10 @@ def tick(cfg, dry=False):
                         _log("TRIGGERS %s %s: error: %s" % (jid, t["type"], e))
                         dirty = True
                         continue
+                    if was_held and t["type"] == "file":
+                        events, total = cap_file_backlog(events, ts2)
+                        if total:
+                            notices.append("%d files arrived while this job was on hold; the newest %d will run. The rest were skipped." % (total, FILE_BACKLOG_CAP))
                     ts2.update(last_poll=now, last_ok=now, last_error=None)
                     ts2["last_count"] = info.get("count", 0)
                     if info.get("baseline"):
@@ -616,25 +661,37 @@ def tick(cfg, dry=False):
                     st["triggers"][key] = ts2
                     dirty = True
                     for ev in events:
-                        if len(fires) >= cap:
+                        repeat = ev["hash"] in emitted          # offered already this hour and not claimed yet: offered again, counted once
+                        if not repeat and len(fires) >= cap:
                             _log("TRIGGERS %s RATE-LIMITED (%d fires in the last hour); %s waits" % (jid, len(fires), ev["summary"]))
                             break
                         if dry:
                             print("DRYRUN would fire %s on %s event %s: %s" % (jid, ev["type"], ev["hash"], ev["summary"]))
-                            fires.append(now)
+                            if not repeat:
+                                fires.append(now)
                             continue
                         os.makedirs(cfg["trigger_events_dir"], exist_ok=True)
                         ef = os.path.join(cfg["trigger_events_dir"], "%s-%s-%s.txt" % (jid, time.strftime("%Y%m%d"), ev["hash"]))
                         with open(ef, "w", encoding="utf-8") as fh:
                             fh.write(event_file_text(jid, ev))
                         os.chmod(ef, 0o600)
-                        apply_mark(ts2, ev["_mark"])
-                        fires.append(now)
+                        apply_mark(ts2, ev["_mark"], commit=False)     # a webhook's queue file goes only once the event is claimed (consume_webhook)
+                        if not repeat:
+                            fires.append(now)
+                            emitted[ev["hash"]] = now
                         print("%s|%s|%s|%s" % (jid, ev["hash"], ef, ev["type"]))
                         sys.stdout.flush()
                 st["fires"] = fires
+                st["emitted"] = emitted
+                if was_held:
+                    st.pop("held_at", None)
+                    dirty = True
                 if dirty and not dry:
                     save_state(cfg, jid, st)
+                if not dry:
+                    for n in notices:                       # NOTICE|<job id>|<text>: the tick sends it through the notify command
+                        print("NOTICE|%s|%s" % (jid, n))
+                        sys.stdout.flush()
         except Exception as e:  # one bad job never stops the others
             _log("TRIGGERS error on job %r: %r" % (j.get("id") if isinstance(j, dict) else j, e))
     return 0

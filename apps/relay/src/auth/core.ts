@@ -209,14 +209,19 @@ export class AuthCore {
     return r ? { codeId: r.code_id, expiresAt: r.expires_at, registeredCredentialId: r.registered_credential_id } : null
   }
 
-  /** One passkey per code: true only for the first registration that claims it. */
+  /**
+   * One passkey per code: true only for the first registration that claims it. The code is checked again in the same
+   * statement (unused, unburned, unexpired), because the caller found it before awaiting the passkey verification and it
+   * may have been burned or run out since (R1-3).
+   */
   claimCodeForRegistration(codeId: string, credentialId: string): boolean {
+    const now = this.now()
     return (
       this.db
         .prepare(
-          'update auth_enroll_codes set registered_at = ?, registered_credential_id = ? where code_id = ? and registered_at is null',
+          'update auth_enroll_codes set registered_at = ?, registered_credential_id = ? where code_id = ? and registered_at is null and used_at is null and burned_at is null and expires_at > ?',
         )
-        .run(this.now(), credentialId, codeId).changes === 1
+        .run(now, credentialId, codeId, now).changes === 1
     )
   }
 
@@ -283,6 +288,22 @@ export class AuthCore {
       this.db
         .prepare('update auth_enroll_codes set used_at = ? where code_id = ? and used_at is null and burned_at is null')
         .run(this.now(), codeId).changes === 1
+    )
+  }
+
+  /**
+   * True only while the code this call claimed (`claimCode`) is still claimed, unburned and unexpired, checked in one statement
+   * after the device route's awaits: a burn (sign out everywhere, the 5th wrong proof) or the expiry during them must not
+   * let a device be written under it (the R1-3 race, on the device route).
+   */
+  codeStillClaimed(codeId: string): boolean {
+    const now = this.now()
+    return (
+      this.db
+        .prepare(
+          'update auth_enroll_codes set used_at = ? where code_id = ? and used_at is not null and burned_at is null and expires_at > ?',
+        )
+        .run(now, codeId, now).changes === 1
     )
   }
 

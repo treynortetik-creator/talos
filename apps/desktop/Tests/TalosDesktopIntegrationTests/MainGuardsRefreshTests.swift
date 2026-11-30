@@ -442,7 +442,10 @@ struct MainGuardsRefreshExistingInstallTests {
 
     startMain(r)
     let after = try Self.hookCommand(r.talosHome)
-    #expect(after.contains("exec \"\(new)\" \"\(Self.repo)/apps/bridge/src/cli.ts\" guard-hook"), "\(after)")
+    // the bridge's own shape: bun with --no-env-file and the checkout's bunfig (install.ts `hookCommand`), so a session folder's bunfig.toml and .env are never read
+    #expect(
+      after.contains("exec \"\(new)\" --no-env-file --config=\"\(Self.repo)/apps/bridge/bunfig.toml\" \"\(Self.repo)/apps/bridge/src/cli.ts\" guard-hook"),
+      "\(after)")
     #expect(rows(r).count == 1 && rows(r).first?.hasSuffix("guards_refreshed changed=bun,settings") == true, "\(rows(r))")
     #expect(r.wait(10) { r.phonePosts.contains { $0.contains("Talos moved the guard hook to the bun at \(new)") } }, "\(r.posts)")
     // the rules in their own file, named by their hash, and the hook names it
@@ -451,6 +454,14 @@ struct MainGuardsRefreshExistingInstallTests {
     #expect(rulesPath.hasSuffix("/guards-\(SpecHash.hex(rules)).json"))
     #expect(after.contains("--sha \(SpecHash.hex(rules))"))
     #expect((try #require(SettingsJSON.object(rules)))["checkout"] as? String == Self.repo)
+    // the whole line, byte for byte as install.ts `hookCommand` writes it (BUN_OPTIONS unset, the cache switch, the bun flags, the fail-closed fallback)
+    let cli = Self.repo + "/apps/bridge/src/cli.ts", conf = Self.repo + "/apps/bridge/bunfig.toml"
+    let tail = " || printf '%s\\n' '"
+    let deny = try #require(after.range(of: tail, options: .backwards).map { String(after[$0.upperBound...].dropLast()) })
+    #expect(deny.hasPrefix(#"{"hookSpecificOutput":{"#) && !deny.contains("'") && after.hasSuffix("'"), "\(after)")
+    let line = "[ -f \"\(new)\" ] && [ -x \"\(new)\" ] && [ -f \"\(cli)\" ] && [ -f \"\(conf)\" ] && unset BUN_OPTIONS && BUN_RUNTIME_TRANSPILER_CACHE_PATH=0"
+      + " exec \"\(new)\" --no-env-file --config=\"\(conf)\" \"\(cli)\" guard-hook --config \"\(rulesPath)\" --sha \(SpecHash.hex(rules))" + tail + deny + "'"
+    #expect(after == line, "\(after)")
     // the re-pinned hook runs as Claude Code runs it, and denies a write to the guards
     let call = #"{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"\#(r.talosHome)/guards/x.json","content":"{}"}}"#
     let input = scratch + "/call.json"

@@ -19,6 +19,7 @@ The same module reads the file back for the UI (read_rows / summarize).
 """
 import argparse
 import datetime
+import fcntl
 import json
 import os
 import re
@@ -554,7 +555,19 @@ def late_note(cfg, jid, ds, rid):
 
 # --------------------------------------------------------------------------- finish
 def finish_run(cfg, jid, req, at=None):
-    """-> {"ok": true} | {"ok": false, "reason": "not_owner" | "late"}. Owner check against the claim's sibling file, keyed on that claim's ds."""
+    """-> {"ok": true} | {"ok": false, "reason": "not_owner" | "late"}. Owner check against the claim's sibling file, keyed on that claim's ds.
+    Runs under the run-log lock: the bridge's timeout close and the agent's own finish can arrive together, and the first one wins (the
+    second finds the run closed and becomes a late note), so one run never gets two result rows or both a done and a failed marker."""
+    os.makedirs(cfg["home_dir"], mode=0o700, exist_ok=True)
+    fd = os.open(os.path.join(cfg["home_dir"], "runlog.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        return _finish_run(cfg, jid, req, at)
+    finally:
+        os.close(fd)                                          # closing releases the lock
+
+
+def _finish_run(cfg, jid, req, at=None):
     at = at or C.now()
     if not isinstance(req, dict):
         raise RunError("bad_request", "finish takes a JSON object")
@@ -597,6 +610,47 @@ def finish_run(cfg, jid, req, at=None):
         if job is not None:
             C.settle_run_now(cfg, job, ds, at, own)                # a Run now that worked settles the job's stalled slots
     return {"ok": True}
+
+
+def stash_report(cfg, jid, ds, report_path, ehash=""):
+    """A retry clears the per-day report so the new attempt starts with none. When that file is the only copy of the earlier attempt's report
+    (its own per-run copy was never made), move it there instead, if it was written during that attempt. -> True when moved. Called before the
+    new attempt's row exists."""
+    if not (C.ID_RE.match(jid or "") and C.SLOT_RE.match(ds or "")) or not os.path.isfile(report_path):
+        return False
+    if os.path.dirname(os.path.realpath(report_path)) != os.path.realpath(cfg["reports_dir"]):
+        return False
+    rows = []
+    for r in run_rows(cfg, jid):
+        t = r.get("trigger")
+        if r.get("ds") == ds and RUN_ID_RE.match(str(r.get("run_id") or "")) and (t.get("hash") if isinstance(t, dict) else None) == (ehash or None):
+            rows.append(r)
+
+    def started(r):
+        try:
+            return float(r.get("start_ts") or 0)
+        except (TypeError, ValueError):
+            return 0.0
+    if not rows:
+        return False
+    last = max(rows, key=started)
+    dest = run_report_path(cfg, jid, ds, last["run_id"])
+    if os.path.exists(dest):
+        return False
+    # The file must be from that attempt's own time: a later attempt that was killed before it was recorded (it has no row) may have written
+    # it, and filing it under the earlier attempt would show one attempt's words as another's. Anything outside the window is just removed.
+    try:
+        mtime = os.path.getmtime(report_path)
+        dur = float(last.get("duration_s") or 0)
+    except (OSError, TypeError, ValueError):
+        return False
+    if not (started(last) - 5 <= mtime <= started(last) + dur + 60):
+        return False
+    try:
+        os.replace(report_path, dest)
+    except OSError:
+        return False
+    return True
 
 
 def orphans(cfg, instance):
@@ -1047,6 +1101,11 @@ def main(argv, cfg=None):
     st.add_argument("--ds", required=True)
     st.add_argument("--run-id", dest="run_id", default="")
     st.add_argument("--hash", default="")
+    sr = sub.add_parser("stash-report")
+    sr.add_argument("--id", required=True)
+    sr.add_argument("--ds", required=True)
+    sr.add_argument("--report", required=True)
+    sr.add_argument("--hash", default="")
     wn = sub.add_parser("wait-notify")
     wn.add_argument("--prev-beat", dest="prev_beat", default="")
     a = ap.parse_args(argv)
@@ -1062,6 +1121,9 @@ def main(argv, cfg=None):
         except RunError as e:
             sys.stderr.write("%s\n" % e.message)
             return 1
+        return 0
+    if a.cmd == "stash-report":
+        stash_report(cfg, a.id, a.ds, a.report, a.hash)
         return 0
     if a.cmd == "wait-notify":
         for line in wait_notices(cfg, prev_beat=a.prev_beat):

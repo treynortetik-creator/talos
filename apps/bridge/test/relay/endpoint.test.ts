@@ -1,6 +1,6 @@
 // The addresses a token or a lookup goes to are fixed in code. An environment variable (which any agent shell can set) never
 // changes them: the only way to move them is a test seam, set from test code.
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { loadEnv } from '../../src/config.ts'
 import { RAILWAY_ENDPOINT, Railway, railwayTestSeam } from '../../src/relay/railway.ts'
 import { feedDeps, RELEASE_FEED_URL, releaseFeedTestSeam } from '../../src/release-feed.ts'
@@ -40,6 +40,31 @@ describe('no address from the environment', () => {
       evil.stop()
     }
   })
+  test('in a test, a client with no fake (no seam, no fetch of its own) is refused before anything goes out', async () => {
+    const out: string[] = []
+    const spy = spyOn(globalThis, 'fetch').mockImplementation((async (u: string) => {
+      out.push(String(u))
+      return new Response('{}')
+    }) as unknown as typeof fetch)
+    try {
+      railwayTestSeam.url = undefined
+      const r = new Railway({ kind: 'project', token: 'rw_FAKE_x_0123456789' })
+      await expect(r.projectToken()).rejects.toThrow('A test reached for the real Railway')
+      expect(out).toEqual([]) // nothing went out
+      // a fetch of its own (a stub) is still the test's to give
+      const stub = new Railway(
+        { kind: 'project', token: 'rw_FAKE_x_0123456789' },
+        {
+          fetch: (async () =>
+            Response.json({ data: { projectToken: { projectId: 'p', environmentId: 'e' } } })) as never,
+        },
+      )
+      await expect(stub.projectToken()).resolves.toEqual({ projectId: 'p', environmentId: 'e' })
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   test('relay update, doctor, status and the bridge look never reach a listener named in the environment; the token stays home', async () => {
     const w = world({ relayRelease: '0.1.6' })
     await connectProject(w)

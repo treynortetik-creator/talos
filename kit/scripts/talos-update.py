@@ -555,13 +555,14 @@ def cmd_update(a):
             say("Dry run: nothing was changed.")
             return OK
         die_point("journal")
+        existing = rel_dir(vendor, version)
+        # every check that can stop the update comes before the app checkout moves, so "Nothing was changed" is true
+        if os.path.exists(os.path.dirname(existing)) and PR.content_sha(existing) != PR.content_sha(new_rel):
+            raise Stop("release %s already exists under releases/ with different content. A release is immutable; remove it yourself if "
+                       "you are sure, then run this again. Nothing was changed." % version)
         if merge_line:
             say("App: " + app_merge(a.app_repo, a.app_ref, apply=True))
-        existing = rel_dir(vendor, version)
         if os.path.exists(os.path.dirname(existing)):
-            if PR.content_sha(existing) != PR.content_sha(new_rel):
-                raise Stop("release %s already exists under releases/ with different content. A release is immutable; remove it yourself if "
-                           "you are sure, then run this again. Nothing was changed." % version)
             # sealed again: a run killed between its rename and its seal left this release writable
             PR.make_read_only(os.path.dirname(existing))
             rm_tree(stage)

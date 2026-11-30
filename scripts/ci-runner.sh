@@ -352,13 +352,14 @@ ci_have_pnpm() { pnpm --version 2>/dev/null | tr -d ' \r\n'; }
 ci_node_matches() { # ci_node_matches <pin> <have>: a pin of "24" means any 24.x, as setup-node reads .nvmrc
   [ -n "$1" ] && [ -n "$2" ] && { [ "$1" = "$2" ] || case "$2" in "$1".*) true ;; *) false ;; esac; }
 }
-ci_tools() { # prints need_<tool>=true|false; a tool that is missing, or at another version, is "needed" (the workflow sets it up)
-  local pn pb pp c
+ci_tools() { # ci_tools <root> [--path-only]: prints need_<tool>=true|false; a tool that is missing, or at another version, is "needed" (the
+  # workflow sets it up). --path-only: a job that runs bun from PATH (not through ci-local.sh), so the cache's copy of the pin does not count
+  local pn pb pp c path_only="${2:-}"
   pn="$(ci_pin_node "$1")" pb="$(ci_pin_bun "$1")" pp="$(ci_pin_pnpm "$1")"
   [ -n "$pn" ] && [ -n "$pb" ] && [ -n "$pp" ] || { echo "ci-runner: cannot read the tool pins (.nvmrc, ci.yml, package.json)" >&2; return 1; }
   if ci_node_matches "$pn" "$(ci_have_node)"; then echo "need_node=false"; else echo "need_node=true"; fi
   # the cache's own copy of the pinned bun (ci_bun_pinned) counts as having it: the run uses that copy, whatever is on PATH
-  if [ "$pb" = "$(ci_have_bun)" ] || { c="$(ci_cache_dir 2>/dev/null)" && [ "$pb" = "$(ci_bun_at "$c/bun-bin/$pb/bun")" ]; }; then
+  if [ "$pb" = "$(ci_have_bun)" ] || { [ "$path_only" != --path-only ] && c="$(ci_cache_dir 2>/dev/null)" && [ "$pb" = "$(ci_bun_at "$c/bun-bin/$pb/bun")" ]; }; then
     echo "need_bun=false"
   else echo "need_bun=true"; fi
   if [ "$pp" = "$(ci_have_pnpm)" ]; then echo "need_pnpm=false"; else echo "need_pnpm=true"; fi
@@ -961,7 +962,7 @@ if (return 0 2>/dev/null); then return 0; fi
 
 case "${1:-}" in
   guard) ci_guard ;;
-  tools) ci_tools "$ROOT" ;;
+  tools) ci_tools "$ROOT" "${2:-}" ;;
   size) ci_size_env ;;
   run) . "$HERE/ci-runner/main-queue.sh" && ci_run ;;
   plan) ci_plan ;;

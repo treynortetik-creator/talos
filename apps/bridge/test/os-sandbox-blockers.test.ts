@@ -1,14 +1,25 @@
 // The OS sandbox review's four blockers (guards/os-sandbox.ts, guards/os-sandbox-folder.ts): ways a sandboxed session could run
 // code OUTSIDE the sandbox. 1 Main's hook and script files in its own (writable) folder; 2 workers/** and the permission-hook copy;
 // 3 bridge.env, mod.key and apps/catalog.json; 4 a project or local settings file that weakens the sandbox. Temp folders only.
-import { afterEach, describe, expect, test } from 'bun:test'
-import { chmodSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
+import {
+  chmodSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadExampleConfig } from '@talos-app/testkit'
 import { runCli } from '../src/cli.ts'
 import { osSandboxCheck } from '../src/doctor-sandbox.ts'
-import { mainLaunchArgs } from '../src/guards/main-launch.ts'
+import { launchDefaults, mainLaunchArgs } from '../src/guards/main-launch.ts'
 import {
   OS_SANDBOX_DENY_READ,
   OS_SANDBOX_DENY_WRITE,
@@ -44,6 +55,8 @@ const w = (p: string, s = '') => {
 function makeHome(on = false) {
   const home = tmp('tsbx2-home-')
   w(join(home, 'config.json'), JSON.stringify({ ...loadExampleConfig('default'), ...(on ? { os_sandbox: true } : {}) }))
+  // the lock needs the guards for Main (they carry the deny on the lock's own files)
+  if (on) w(join(home, 'guards', 'settings.json'), '{}')
   return home
 }
 /** A Main folder as the kit installer makes it: hooks and scripts are links into a kit release, settings run the hooks. */
@@ -126,7 +139,8 @@ describe('1. Main’s hook and script files in its own folder cannot be replaced
       writableRoots: [],
     })
     expect(r.refusal).toBeUndefined()
-    const s = JSON.parse(r.args[1] as string)
+    // the guards are installed (the lock needs them): the settings are the private launch file
+    const s = JSON.parse(readFileSync(r.args[1] as string, 'utf8'))
     expect(s.sandbox.filesystem.denyWrite).toContain(join(agent, 'hooks'))
   })
   test('a deleted kit link is a refused start: the hooks would silently not run', () => {
@@ -384,4 +398,12 @@ describe('talos-app from sandboxed Bash, with the home read-only', () => {
     expect(o.out.join('\n')).toContain('extra lock on protected files')
     expect(o.err).toEqual([])
   })
+})
+
+// the Talos homes of these tests sit in a temp folder: no folder besides the session's counts as one a session can write
+beforeAll(() => {
+  launchDefaults.writableRoots = []
+})
+afterAll(() => {
+  launchDefaults.writableRoots = undefined
 })

@@ -70,11 +70,18 @@ const row = (over: Partial<MessageT> = {}): MessageT =>
     ...over,
   }) as MessageT
 
-const mount = (m: MessageT) =>
-  render(
+const mount = (m: MessageT, macListsView = true) => {
+  const client = setup({})
+  // an older Mac that does not list the remote terminal: the Mac app's own Terminal screen does not need it
+  if (!macListsView)
+    client.store.setState((s) => ({
+      ...s,
+      presence: { ...s.presence, features: (s.presence.features ?? []).filter((f) => f !== 'term-view/1') },
+    }))
+  return render(
     <MemoryRouter initialEntries={['/']}>
       <StorageProvider storage={createMemoryStorage()}>
-        <ClientProvider client={setup({})}>
+        <ClientProvider client={client}>
           <MetaProvider store={createMetaStore()}>
             <Routes>
               <Route
@@ -88,8 +95,16 @@ const mount = (m: MessageT) =>
       </StorageProvider>
     </MemoryRouter>,
   )
+}
 
 describe('Open terminal in the Mac app', () => {
+  it('a Mac that does not list the remote terminal: the button is still there and still picks the thread’s tab', () => {
+    act(() => useTerminalSessions.getState().setItems(LIST as never))
+    mount(row(), false)
+    fireEvent.click(screen.getByTestId('msg-action-open-terminal'))
+    expect(screen.getByRole('tab', { name: /Trip/ }).getAttribute('aria-selected')).toBe('true')
+  })
+
   it('canOpenTerminal is true with the shell', () => {
     expect(canOpenTerminal()).toBe(true)
   })

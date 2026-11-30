@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { spawn } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
+import { killGroup, startedPid } from '../../../../packages/testkit/src/pid-guard.ts'
 import { reapOrphans, sameProcess } from '../../src/heartbeat/orphans.ts'
 import { baseEnv, processInfo, runSource } from '../../src/heartbeat/spawn.ts'
 import { emptyStore, storeFile } from '../../src/heartbeat/store.ts'
@@ -17,7 +18,7 @@ let h = undefined as unknown as SchedHarness
 afterEach(async () => {
   for (const c of started.splice(0))
     try {
-      if (!c.isGone()) process.kill(-c.pid, 'SIGKILL')
+      if (!c.isGone()) killGroup(c.pid, 'SIGKILL')
     } catch {
       // already gone
     }
@@ -35,7 +36,7 @@ function leader(secs: number): Child {
       resolve()
     }),
   )
-  const c = { pid: child.pid as number, exited, isGone: () => gone }
+  const c = { pid: startedPid(child.pid, 'a sleep stand-in'), exited, isGone: () => gone }
   started.push(c)
   return c
 }
@@ -86,7 +87,7 @@ describe('leftover source processes', () => {
     const home = tempHome()
     const gone = leader(300)
     const rec = await record(gone)
-    process.kill(-gone.pid, 'SIGKILL')
+    killGroup(gone.pid, 'SIGKILL')
     await gone.exited
     writeStore(home, { src: rec })
     const out = await reapOrphans(home, log)
@@ -126,11 +127,12 @@ describe('leftover source processes', () => {
     expect(readStore(home).running).toEqual({})
   })
 
+  // timing-ok: the file's timeout is longTimeouts() from the harness (t(60 s)), which the lint does not follow
   test('a group whose leader is gone but which still has members is killed: its pgid cannot have been reused', async () => {
     const home = tempHome()
     // the leader (a shell) exits after a moment and leaves a `sleep` in its group
     const child = spawn('/bin/sh', ['-c', 'sleep 300 & sleep 1'], { detached: true, stdio: 'ignore' })
-    const pgid = child.pid as number
+    const pgid = startedPid(child.pid, 'a group stand-in')
     const exited = new Promise<void>((resolve) => child.on('exit', () => resolve()))
     started.push({ pid: pgid, exited, isGone: () => false })
     const rec = { pgid, ...(await infoOf(pgid)), at: '2026-10-05T10:00:00.000Z' }
@@ -183,7 +185,7 @@ describe('leftover source processes', () => {
     const gone = leader(300)
     const oldBridge = leader(300)
     const rec = await record(gone, { bridge_pid: oldBridge.pid })
-    process.kill(-gone.pid, 'SIGKILL')
+    killGroup(gone.pid, 'SIGKILL')
     await gone.exited
     writeStore(home, { src: rec })
     expect((await reapOrphans(home, log)).killed).toEqual([])
@@ -196,7 +198,7 @@ describe('leftover source processes', () => {
     const orphan = leader(300)
     const dead = leader(300)
     const rec = await record(orphan, { bridge_pid: dead.pid })
-    process.kill(-dead.pid, 'SIGKILL')
+    killGroup(dead.pid, 'SIGKILL')
     await dead.exited
     writeStore(home, { src: rec })
     expect((await reapOrphans(home, log)).killed).toEqual([orphan.pid])

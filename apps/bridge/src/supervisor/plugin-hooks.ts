@@ -226,6 +226,8 @@ export type MarketplaceInfo = {
   root: string | null
   /** The plugin's marketplace entry, or null. */
   entry: Json | null
+  /** The marketplace folder its entry was read from (marketplace.json is under it), when there is an entry. */
+  loc?: string
 }
 
 /** The plugin's entry in a marketplace that is on this computer (read only). `memo`: parsed files by path, kept by the caller for one plan. */
@@ -269,7 +271,7 @@ export function marketplaceInfo(
       const rel = relative(loc, r)
       root = rel === '' || rel.startsWith('..') ? (rel === '' ? loc : null) : r
     }
-    return { known, local, root, entry }
+    return { known, local, root, entry, loc }
   } catch {
     return { known, local, root: null, entry: null }
   }
@@ -296,7 +298,11 @@ export function pluginSource(
   name: string,
   installRoot: string,
   memo?: Map<string, unknown>,
-): { root: string; entry: Json | null } {
+): { root: string; entry: Json | null; entryFrom?: string } {
   const m = marketplaceInfo(claudeDir, key.split('@')[1] ?? '', name, memo)
-  return { root: m.local && m.root && existsSync(m.root) ? m.root : installRoot, entry: m.entry }
+  return {
+    root: m.local && m.root && existsSync(m.root) ? m.root : installRoot,
+    entry: m.entry,
+    ...(m.entry && m.loc ? { entryFrom: m.loc } : {}),
+  }
 }

@@ -221,6 +221,64 @@ describe('the bridge: a hook request with a rule offer raises a card with the th
     })
   })
 
+  // An explainer that fails says nothing about Claude's description, so it is no mismatch: the floor's sentence and tag still
+  // show, and "for this session" counts. Before the fix the floor-only card was marked a mismatch, so every later call of the
+  // same kind asked again.
+  test.each([
+    [
+      'throws',
+      async () => {
+        throw new Error('boom')
+      },
+    ],
+    ['times out', async () => ({ ok: false as const, reason: 'timeout' })],
+    ['exits with an error', async () => ({ ok: false as const, reason: 'exit 1' })],
+    ['cannot run', async () => ({ ok: false as const, reason: 'could not run' })],
+  ])('an explainer that %s is no mismatch: the session tap counts, call after call', async (_why, explain) => {
+    const x = await start({ explain } as Explainer)
+    for (const [n, id] of ['p1', 'p2'].entries()) {
+      const call = rawCall(x.home, perm(id, { suggest: SUGGEST }))
+      await eventually(() => expect(permissionCards(x)).toHaveLength(n + 1))
+      const c = (permissionCards(x)[n]?.frame as { card: CardT } | undefined)?.card as CardT
+      await eventually(() =>
+        expect(
+          x.relay.frames.some(
+            (f) =>
+              f.direction === 'from_bridge' &&
+              f.frame.type === 'card.update' &&
+              (f.frame as { card_id?: string }).card_id === c.id &&
+              (f.frame as { explain?: { status?: string } }).explain?.status === 'ready',
+          ),
+        ).toBe(true),
+      )
+      const update = x.relay.frames.find(
+        (f) => f.frame.type === 'card.update' && (f.frame as { card_id?: string }).card_id === c.id,
+      )?.frame as { explain?: Record<string, unknown> }
+      await x.app.resolveCard(c, 'primary', c.payload_hash, { session: true, session_hash: HASH })
+      expect(await call.result).toEqual({
+        t: 'perm_result',
+        id,
+        decision: 'allow',
+        reason: 'owner',
+        session: true,
+        session_hash: HASH,
+      })
+      expect(update.explain).toMatchObject({ status: 'ready', tag: 'Changes files', mismatch: false })
+    }
+  })
+
+  test.each(['too long', 'unreadable answer', 'answer too long'])(
+    'a failure the call itself shapes (%s) stays a mismatch: a session tap is a plain allow',
+    async (reason) => {
+      const x = await start({ explain: async () => ({ ok: false as const, reason }) } as Explainer)
+      const call = rawCall(x.home, perm('p1', { suggest: SUGGEST }))
+      const card = await hookCard(x)
+      await explained(x)
+      await x.app.resolveCard(card, 'primary', card.payload_hash, { session: true, session_hash: HASH })
+      expect(await call.result).toEqual({ t: 'perm_result', id: 'p1', decision: 'allow', reason: 'owner' })
+    },
+  )
+
   test('a plain Allow on the same card: the answer is exactly what it was before (no session key)', async () => {
     const x = await start()
     const call = rawCall(x.home, perm('p1', { suggest: SUGGEST }))

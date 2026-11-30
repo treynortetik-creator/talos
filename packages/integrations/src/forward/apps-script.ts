@@ -2,7 +2,7 @@
 import { GMAIL_SCRIPT_TEMPLATE, jsLiteral } from '../gmail/apps-script.ts'
 
 const FORWARD_LABEL = 'Talos/Inbound'
-const INBOX_STEP = '    add(TALOS.QUERY, false)\n'
+const INBOX_STEP = '    addInbox()\n'
 
 /** The Gmail template with the primary-inbox search removed. Throws if the Gmail template ever changes shape. */
 export function forwardScriptTemplate(): string {

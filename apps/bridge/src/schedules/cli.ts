@@ -4,7 +4,7 @@ import { safeLine } from '@talos-app/protocol'
 import { Bridge } from '../bridge.ts'
 import type { CliIO } from '../cli.ts'
 import type { BridgeEnv } from '../config.ts'
-import { testRequiredProblem } from '../heartbeat/tested.ts'
+import { testGate, untestedLine } from '../heartbeat/tested.ts'
 import { ClosedAdapter } from './closed-adapter.ts'
 import { discover } from './discovery.ts'
 import { listText } from './format.ts'
@@ -100,18 +100,21 @@ async function adopt(env: BridgeEnv, rawIo: CliIO, all = false) {
       left++
       continue
     }
-    // An enabled heartbeat is approved only with a passing test of these exact settings (the same rule as the app's adopt card).
+    // An enabled heartbeat with no passing test of these exact settings is approved all the same, with the same warning as the app's
+    // adopt card; only settings that cannot be judged keep it on hold.
     const x = await chronos.detail(j.id, null)
-    const needTest = x
-      ? testRequiredProblem(
+    const gate = x
+      ? testGate(
           env.home,
           Date.now(),
           { op: 'adopt', id: j.id, content_hash: j.content_hash },
           { schedule: x.detail.schedule, prompt: x.detail.prompt, guard: x.detail.guard },
         )
       : null
-    if (needTest) {
-      io.err(`not approving ${j.id}: ${needTest} It stays on hold until you test it in the app, then approve it there.`)
+    if (gate && 'refuse' in gate) {
+      io.err(
+        `not approving ${j.id}: ${gate.refuse} It stays on hold until you test it in the app, then approve it there.`,
+      )
       left++
       continue
     }
@@ -125,7 +128,10 @@ async function adopt(env: BridgeEnv, rawIo: CliIO, all = false) {
     if (!r.ok) {
       io.err(`could not approve ${j.id}: ${r.message}`)
       left++
-    } else approved++
+    } else {
+      approved++
+      if (gate && 'warn' in gate) io.out(untestedLine(j.name))
+    }
   }
 
   // 3. `both` jobs: session first, then a background run after a grace. Talos won't race itself.
@@ -175,6 +181,9 @@ async function adopt(env: BridgeEnv, rawIo: CliIO, all = false) {
 async function notify(env: BridgeEnv, args: string[], io: CliIO) {
   const text = args.join(' ').trim()
   if (!text) throw new SchedulesCliError('usage: talos-app schedules notify <message>')
+  // The one headless command that still signs with the bridge key itself (R0754): Chronos runs it when a job ends, usually with the
+  // bridge not up, and an agent does not. It never prints or writes the key, and it posts only `text`: the agent's own text row in
+  // the job's thread (or the default thread), nothing else it could be steered to.
   const bridge = await Bridge.create({ env, headless: true })
   try {
     const thread = bridge.ctx.schedules?.headlessJobThread() ?? bridge.ctx.config.config.default_thread

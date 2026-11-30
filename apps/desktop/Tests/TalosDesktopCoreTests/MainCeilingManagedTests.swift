@@ -265,6 +265,9 @@ struct MainCeilingManagedTests {
     for case let f as String in FileManager.default.enumerator(atPath: sources.path)! where f.hasSuffix(".swift") {
       named += try String(contentsOf: sources.appendingPathComponent(f), encoding: .utf8).components(separatedBy: "MainManagedSettings.systemDir").count - 1
     }
-    #expect(named == 1)
+    // the worker manager's options (above) and Main's own supervisor options, which hand it to the locked MCP file's denied-server check
+    let main = try String(contentsOf: sources.appendingPathComponent("TalosDesktop/SupervisorController.swift"), encoding: .utf8)
+      .split(separator: "\n").filter { $0.trimmingCharacters(in: .whitespaces) == "opts.managedDir = MainManagedSettings.systemDir" }
+    #expect(main.count == 1 && named == 2, "the two places the app hands the folder over: \(named)")
   }
 }

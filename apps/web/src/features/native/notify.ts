@@ -1,7 +1,7 @@
 // Native notifications for the Mac app. The web view has no push, so while the window is not in front the page turns the
 // frames it receives into a `notify` message. The text comes from `buildPushPayload` (fixed phrases only), the same
 // builder the relay's push uses, so a reply's words can never reach the notification (docs/SECURITY.md, push privacy).
-import { type AgentConfigT, buildPushPayload, isQuiet, type PushIntent } from '@talos-app/protocol'
+import { type AgentConfigT, buildPushPayload, isQuiet, isShellOpenedText, type PushIntent } from '@talos-app/protocol'
 import type { TalosClient } from '../../lib/client.ts'
 import type { ShellBridge } from '../../lib/native/bridge.ts'
 
@@ -60,6 +60,27 @@ export function startNativeNotify(
           { template: 'sent_always_allowed', thread_id: f.message.thread_id },
           cfg,
         )
+        bridge.send({
+          type: 'notify',
+          title: notification.title,
+          body: notification.body,
+          navigate: notification.navigate,
+        })
+        return
+      }
+      // The notice that a shell was opened on the Mac: like the relay's push, through quiet hours and the master switch, in fixed words,
+      // and never on the device that opened it (that one knows). Only the bridge's own fixed line counts.
+      if (
+        f.shell_opened &&
+        !f.silent &&
+        f.message.author === 'system' &&
+        f.message.format === 'plain' &&
+        isShellOpenedText(f.message.text ?? '')
+      ) {
+        if (f.shell_opened.device_id === client.store.getState().deviceId) return
+        const cfg = client.store.getState().config
+        if (!cfg) return
+        const { notification } = buildPushPayload({ template: 'shell_opened', thread_id: f.message.thread_id }, cfg)
         bridge.send({
           type: 'notify',
           title: notification.title,

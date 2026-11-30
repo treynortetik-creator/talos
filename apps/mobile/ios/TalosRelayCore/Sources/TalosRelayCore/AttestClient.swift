@@ -7,8 +7,17 @@ public enum AttestTransportResult: Equatable, Sendable {
     case response(status: Int, retryAfter: String?, body: Data)
     /// The answer was longer than the cap (the status it came with is kept: a 200 that is too big is a bad answer, not a silent relay).
     case tooLarge(status: Int)
-    /// A timeout, a refused or dropped connection, a bad certificate, a redirect: nothing usable came back.
+    /// "The network connection was lost" (-1005) or "not connected to the Internet" (-1009): the socket was not usable yet, as on a
+    /// resume or a Wi-Fi to cellular handoff. The client tries once more at once before it counts as no answer.
+    case connectionLost
+    /// A timeout, a refused connection, a bad certificate, a redirect: nothing usable came back.
     case failed
+
+    /// What a thrown transport error means: only the two codes above are a lost connection, whatever else went wrong is `.failed`.
+    public static func failure(for error: Error) -> AttestTransportResult {
+        guard let e = error as? URLError, e.code == .networkConnectionLost || e.code == .notConnectedToInternet else { return .failed }
+        return .connectionLost
+    }
 }
 
 /// Posts one request. The real one (App/Relay) is a native ephemeral URLSession: https only, no cookie jar, no redirects, a capped
@@ -33,7 +42,7 @@ public enum AttestOutcome: Sendable, Equatable {
 }
 
 /// The phone's side of `POST /api/bridge/attest` (docs/specs/BYOR-phase4-frame.md sections 3 and 4): a fresh 32-byte nonce for each
-/// attempt, a 10 s total timeout, one retry of a 429 inside it, an 8 KB cap, and the answer handed to `BridgeAttest.check`.
+/// attempt, a 10 s total timeout, one retry of a 429 inside it, one at once of a lost connection, an 8 KB cap, and the answer handed to `BridgeAttest.check`.
 /// Native only, never page JavaScript.
 public struct AttestClient: Sendable {
     public static let totalSeconds: TimeInterval = 10
@@ -87,6 +96,7 @@ public struct AttestClient: Sendable {
         let sendCookie = context == .reconnect ? cookie : nil
         let started = monotonic()
         var retried = false
+        var retriedLostConnection = false
         while true {
             let left = Self.totalSeconds - (monotonic() - started)
             if left <= 0 { return .unreachable(.network) }
@@ -95,6 +105,10 @@ public struct AttestClient: Sendable {
             let result = await transport.post(url: url, body: body, cookie: sendCookie, timeout: left)
             switch result {
             case .failed: return .unreachable(.network)
+            case .connectionLost:
+                // The socket was not usable yet (a resume, a handoff): one more try at once, inside the same 10 s, before it is a miss.
+                guard !retriedLostConnection else { return .unreachable(.network) }
+                retriedLostConnection = true
             case let .tooLarge(status): return status == 200 ? .verdict(.fail(.badShape)) : .unreachable(.badAnswer)
             case let .response(status, retryAfter, data):
                 // A 200 goes to the check whatever its size (the check's first step refuses more than 8 KB: a fail). Another status is

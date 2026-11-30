@@ -36,7 +36,13 @@ class Audio extends EventTarget {
 
 type Timer = { fn: () => void; at: number; h: number }
 function setup(
-  opts: { fallback?: boolean; cards?: boolean; heard?: { seq: number; until: number }; remote?: boolean } = {},
+  opts: {
+    fallback?: boolean
+    cards?: boolean
+    heard?: { seq: number; until: number }
+    remote?: boolean
+    offFails?: number
+  } = {},
 ) {
   const client: FakeClient = createFakeClient({ now: () => NOW })
   if (!opts.cards) client.store.setState((s) => ({ ...s, cards: [] }))
@@ -44,6 +50,7 @@ function setup(
   let clock = 0
   let h = 0
   const spoken: string[] = []
+  const offCalls: number[] = []
   let cancelCount = 0
   const audio = new Audio()
   let drive!: DriveController
@@ -75,6 +82,10 @@ function setup(
     clearTimeout: (x) => {
       const i = timers.findIndex((t) => t.h === x)
       if (i >= 0) timers.splice(i, 1)
+    },
+    turnOff: async () => {
+      offCalls.push(1)
+      return { ok: offCalls.length > (opts.offFails ?? 0) }
     },
     fallbackEnabled: () => opts.fallback ?? true,
     loadThread: () => 'general',
@@ -117,6 +128,7 @@ function setup(
     drive,
     queue,
     spoken,
+    offCalls,
     cancels: () => cancelCount,
     advance,
     drivingOn,
@@ -346,5 +358,103 @@ describe('DriveController', () => {
     t.drive.onClipFail(cur, { started: true })
     t.advance(2_000)
     expect(t.spoken).toEqual(['Broke mid-clip.'])
+  })
+
+  describe('Exit that could not turn driving off', () => {
+    const offline = (t: ReturnType<typeof setup>) =>
+      t.client.store.setState((s) => ({ ...s, connection: 'offline' as const }))
+    const online = (t: ReturnType<typeof setup>) =>
+      t.client.store.setState((s) => ({ ...s, connection: 'online' as const }))
+
+    it('this device stops reading new replies aloud, and driving stays as the relay says', () => {
+      const t = setup()
+      t.drive.watch()
+      t.drivingOn()
+      offline(t)
+      t.drive.release()
+      expect(t.drive.isLocal()).toBe(false)
+      t.push({ seq: 99, text: 'a new reply' })
+      t.advance(25_000)
+      expect(t.spoken).toEqual([])
+      expect(t.client.store.getState().config?.voice_notes.driving_until).not.toBeNull()
+    })
+
+    it('when the link comes back, driving is turned off once, not in a loop', async () => {
+      const t = setup()
+      t.drive.watch()
+      t.drivingOn()
+      offline(t)
+      t.drive.release()
+      expect(t.offCalls).toHaveLength(0)
+      online(t)
+      t.advance(0)
+      await Promise.resolve()
+      expect(t.offCalls).toHaveLength(1)
+      t.push({ seq: 99, text: 'x' }) // more state changes while online
+      t.push({ seq: 100, text: 'y' })
+      expect(t.offCalls).toHaveLength(1)
+    })
+
+    it('a turn-on tap before the link is back cancels it', () => {
+      const t = setup()
+      t.drive.watch()
+      t.drivingOn()
+      offline(t)
+      t.drive.release()
+      t.drive.claim()
+      online(t)
+      t.advance(0)
+      expect(t.offCalls).toHaveLength(0)
+    })
+
+    it('a failed try is made again the next time the link comes up', async () => {
+      const t = setup({ offFails: 1 })
+      t.drive.watch()
+      t.drivingOn()
+      offline(t)
+      t.drive.release()
+      online(t)
+      t.advance(0)
+      await Promise.resolve()
+      offline(t)
+      online(t)
+      t.advance(0)
+      await Promise.resolve()
+      expect(t.offCalls).toHaveLength(2)
+    })
+    const newWindow = (t: ReturnType<typeof setup>) =>
+      t.client.store.setState((s) => ({
+        ...s,
+        config: AgentConfig.parse({
+          ...s.config,
+          voice_notes: { ...s.config?.voice_notes, driving_until: new Date(NOW + 7200_000).toISOString() },
+        }),
+      }))
+
+    it('a drive started on another device while this one was offline is left on', async () => {
+      const t = setup()
+      t.drive.watch()
+      t.drivingOn()
+      offline(t)
+      t.drive.release()
+      newWindow(t) // another device turned driving on again: a new window
+      online(t)
+      t.advance(0)
+      await Promise.resolve()
+      expect(t.offCalls).toHaveLength(0)
+    })
+
+    it('the reconnect that brings the new window in its ready frame does not turn it off either', async () => {
+      const t = setup()
+      t.drive.watch()
+      t.drivingOn()
+      offline(t)
+      t.drive.release()
+      online(t) // the client says online first, then applies the ready frame's config in the same task
+      newWindow(t)
+      t.advance(0)
+      await Promise.resolve()
+      expect(t.offCalls).toHaveLength(0)
+    })
   })
 })

@@ -10,6 +10,15 @@ export interface NtfySink {
 
 export const NTFY_TIMEOUT_MS = 5_000
 
+/**
+ * A header value fetch will send: printable ASCII as it is, anything else (a name like "Ζεύς 🛠", a line break) as one
+ * RFC 2047 encoded word, which ntfy documents for every header (R1-5). Unencoded, a character past Latin-1 makes fetch
+ * throw a TypeError and the alert never leaves.
+ */
+export function headerValue(v: string): string {
+  return /^[\x20-\x7e]*$/.test(v) && !v.includes('=?') ? v : `=?UTF-8?B?${Buffer.from(v, 'utf8').toString('base64')}?=`
+}
+
 export function createNtfySink(o: {
   url: string
   token?: string | undefined
@@ -22,7 +31,7 @@ export function createNtfySink(o: {
       method: 'POST',
       body: text,
       headers: {
-        Title: title,
+        Title: headerValue(title),
         Tags: 'warning',
         ...(o.token ? { Authorization: `Bearer ${o.token}` } : {}),
       },

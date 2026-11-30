@@ -18,6 +18,7 @@ import {
   type SecretStore,
 } from '@talos-app/protocol'
 import { BlockedAddressError, createGuardedFetch } from '@talos-app/protocol/guarded-fetch'
+import type { RelayCalls } from '../cli-link.ts'
 import type { CliIO } from '../cli-main.ts'
 import type { BridgeEnv } from '../config.ts'
 import type { ConfigFile } from '../config-file.ts'
@@ -38,7 +39,7 @@ export type LinkEnv = {
   env: BridgeEnv
   io: Pick<CliIO, 'out' | 'err'>
   agent: boolean
-  http: () => Promise<RelayHttp>
+  http: () => Promise<RelayCalls>
   secrets: () => Promise<SecretStore>
   config: () => ConfigFile
   clearRevoked: (name: string) => void

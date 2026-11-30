@@ -1,0 +1,486 @@
+// When a thread session's agent stops, its thread gets ONE line saying why (router/stop-watch.ts), within about 10 s of the last
+// write: the poll every 10 s, a re-check timer at the end of the quiet wait, and the worker engine's events at once. Fake clock
+// throughout (the file's mtime is set from it); the error watch is the real one, so a refusal or an error is its card, never a line here.
+import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import type { WorkersFileT } from '@talos-app/protocol'
+import { fakeClock } from '@talos-app/testkit'
+import { type Episode, SessionErrorWatch } from '../src/router/session-error-watch.ts'
+import { REPEAT_BUSY_N, REPEAT_N, STUCK_MS } from '../src/router/stop-reason.ts'
+import { type StopLine, StopWatch, stopKey, stopToldKey, type WorkerEvent } from '../src/router/stop-watch.ts'
+import { stopLineText } from '../src/router/stop-wiring.ts'
+import { transcriptPath } from '../src/router/worker-context.ts'
+
+const FIX = join(import.meta.dir, 'fixtures', 'transcripts')
+const fixture = (name: string): string[] =>
+  readFileSync(join(FIX, `${name}.jsonl`), 'utf8')
+    .split('\n')
+    .filter((l) => l !== '')
+const SESSION = '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41'
+const CWD = '/home/alex/project'
+const POLL = 10_000
+
+const tmps: string[] = []
+afterEach(() => {
+  for (const d of tmps.splice(0)) rmSync(d, { recursive: true, force: true })
+})
+const tmp = () => {
+  const d = realpathSync(mkdtempSync(join(tmpdir(), 'stopw-')))
+  tmps.push(d)
+  return d
+}
+
+type Entry = Record<string, unknown>
+function setup(
+  opts: {
+    entry?: Entry
+    told?: boolean
+    /** When the needs-you notice last told this thread (ms on the fake clock). */
+    needsYouAt?: () => number | undefined
+    permission?: () => boolean
+    seen?: Set<string>
+    dedicated?: boolean
+  } = {},
+) {
+  const clock = fakeClock('2031-03-10T12:00:00.000Z')
+  const claude = tmp()
+  const path = transcriptPath(claude, CWD, SESSION)
+  const seen = opts.seen ?? new Set<string>()
+  let entry: Entry = { state: 'live', session_id: SESSION, cwd: CWD, tmux: 't-trip', ...opts.entry }
+  const file = (): WorkersFileT =>
+    ({
+      v: 1,
+      supervisor: { pid: 1, heartbeat_at: clock.iso(), workers_supported: true },
+      threads: { trip: entry },
+    }) as unknown as WorkersFileT
+  const posts: { at: number; line: StopLine }[] = []
+  const raised: { at: number; e: Episode }[] = []
+  const dedicated = () => opts.dedicated !== false
+  const common = {
+    claudeDir: () => claude,
+    sinceMs: 0,
+    seen: (k: string) => seen.has(k),
+    mark: (k: string) => void seen.add(k),
+    ownerEndedSince: () => false,
+  }
+  const errors = new SessionErrorWatch({
+    ...common,
+    now: () => clock.now(),
+    raise: async (e) => void raised.push({ at: clock.now(), e }),
+  })
+  const watch = new StopWatch({
+    ...common,
+    clock,
+    file,
+    dedicated,
+    toldElsewhere: (_thread, since) => {
+      const at = opts.needsYouAt?.()
+      return opts.told === true || (at !== undefined && at >= since)
+    },
+    permissionPending: () => opts.permission?.() === true,
+    errors,
+    post: async (_thread, line) => void posts.push({ at: clock.now(), line }),
+  })
+  /** The transcript, last written at `at` (ms on the fake clock). */
+  const put = (lines: string[], at = clock.now(), where = path) => {
+    mkdirSync(dirname(where), { recursive: true })
+    writeFileSync(where, `${lines.join('\n')}\n`)
+    utimesSync(where, new Date(at), new Date(at))
+  }
+  /** The bridge's poll, as router.ts runs it: the error watch, then the stop watch. */
+  const poll = () => {
+    errors.tick(file(), dedicated)
+    watch.tick(file())
+  }
+  /** Polls every 10 s from now (the first at once) for `ms`, letting timers fire in between. */
+  const run = (ms: number) => {
+    const end = clock.now() + ms
+    while (clock.now() <= end) {
+      poll()
+      clock.advance(Math.min(POLL, end - clock.now() + 1))
+    }
+  }
+  return {
+    clock,
+    claude,
+    path,
+    seen,
+    posts,
+    raised,
+    watch,
+    errors,
+    put,
+    poll,
+    run,
+    setEntry: (e: Entry) => {
+      entry = { ...entry, ...e }
+    },
+  }
+}
+
+const CASES: { name: string; fixture: string; want: Partial<StopLine> }[] = [
+  { name: 'an open AskUserQuestion', fixture: 'open-ask-question', want: { kind: 'question', how: 'ask' } },
+  { name: 'a trailing question', fixture: 'trailing-question', want: { kind: 'question', how: 'text' } },
+  { name: 'a repeated tool call', fixture: 'repeated-tool-call', want: { kind: 'stuck', how: 'repeat' } },
+  { name: 'a turn cut mid-way', fixture: 'turn-cut', want: { kind: 'stuck', how: 'cut' } },
+]
+/** The first poll lands this long after the last write: before the quiet wait ends, right at it, after it, and just before the next. */
+const PHASES = [0, 200, 2_900, 3_100, 7_900, 9_900]
+
+describe('within about 10 s of the last write, once', () => {
+  for (const c of CASES)
+    for (const phase of PHASES)
+      test(`${c.name}, first poll ${phase} ms after the write`, () => {
+        const s = setup()
+        const wrote = s.clock.now()
+        s.put(fixture(c.fixture), wrote)
+        s.clock.advance(phase)
+        s.run(120_000)
+        expect(s.posts).toHaveLength(1)
+        expect(s.posts[0]?.line).toMatchObject(c.want)
+        expect((s.posts[0]?.at ?? Number.POSITIVE_INFINITY) - wrote).toBeLessThanOrEqual(POLL)
+        expect(s.raised).toHaveLength(0)
+      })
+
+  test('a step with no result: told within 10 s of the stuck window ending, once', () => {
+    const s = setup({ entry: { state: 'busy' } })
+    const wrote = s.clock.now()
+    s.put(fixture('tool-no-result'), wrote)
+    s.run(STUCK_MS - 1_000)
+    expect(s.posts).toHaveLength(0)
+    s.run(60_000)
+    expect(s.posts).toHaveLength(1)
+    expect(s.posts[0]?.line).toMatchObject({ kind: 'stuck', how: 'tool' })
+    expect((s.posts[0]?.at ?? 0) - (wrote + STUCK_MS)).toBeLessThanOrEqual(POLL)
+  })
+
+  test('a normal end: nothing, ever', () => {
+    const s = setup()
+    s.put(fixture('normal-end'))
+    s.run(STUCK_MS * 2)
+    expect(s.posts).toHaveLength(0)
+    expect(s.raised).toHaveLength(0)
+  })
+
+  test('a refusal and an error: the error watch card, within 10 s, and no line from this watch', () => {
+    for (const name of ['refusal', 'real-run-overloaded']) {
+      const s = setup()
+      const wrote = s.clock.now()
+      s.put(fixture(name), wrote)
+      s.clock.advance(500) // a poll just after the write: the error watch's 8 s wait has not passed
+      s.run(60_000)
+      expect(s.raised).toHaveLength(1)
+      expect((s.raised[0]?.at ?? Number.POSITIVE_INFINITY) - wrote).toBeLessThanOrEqual(POLL)
+      expect(s.posts).toHaveLength(0)
+    }
+  })
+
+  test('red proof of the timer: without it, a poll just after the write leaves the line to the next poll (more than the quiet wait later)', () => {
+    const s = setup()
+    const wrote = s.clock.now()
+    s.put(fixture('trailing-question'), wrote)
+    s.clock.advance(200)
+    s.poll()
+    expect(s.posts).toHaveLength(0)
+    expect(s.clock.pending).toBe(1) // the re-check timer
+    s.clock.advance(3_000)
+    expect(s.posts).toHaveLength(1)
+    expect((s.posts[0]?.at ?? 0) - wrote).toBeLessThan(3_500)
+  })
+})
+
+describe('once per stop', () => {
+  test('a restart (a new watch, the same store) does not tell it again; the key is the session and the last record', () => {
+    const seen = new Set<string>()
+    const a = setup({ seen })
+    a.put(fixture('trailing-question'), a.clock.now() - 60_000)
+    a.poll()
+    expect(a.posts).toHaveLength(1)
+    const last = fixture('trailing-question')
+      .map((l) => JSON.parse(l) as { type: string; uuid?: string })
+      .findLast((r) => r.type === 'assistant')
+    expect(seen.has(stopKey(SESSION, last?.uuid as string))).toBe(true)
+    const b = setup({ seen })
+    b.put(fixture('trailing-question'), b.clock.now() - 60_000)
+    b.run(60_000)
+    expect(b.posts).toHaveLength(0)
+  })
+
+  test('red proof: a forgotten key tells it again', () => {
+    const s = setup()
+    s.put(fixture('trailing-question'), s.clock.now() - 60_000)
+    s.poll()
+    s.seen.clear()
+    s.put(fixture('trailing-question'), s.clock.now() - 30_000) // the same stop, the file touched (a cache miss)
+    s.poll()
+    expect(s.posts).toHaveLength(2)
+  })
+
+  /** The repeat sample grown to `n` identical call-and-result pairs (each with its own uuids and ids). */
+  const grown = (n: number) => {
+    const lines = fixture('repeated-tool-call')
+    const [call, result] = lines.slice(-2).map((l) => JSON.parse(l) as Record<string, unknown>)
+    const extra: string[] = []
+    for (let i = REPEAT_N; i < n; i++) {
+      const c = structuredClone(call) as Record<string, unknown>
+      const r = structuredClone(result) as Record<string, unknown>
+      c.uuid = `00000000-0000-4000-8000-9000000000${String(i).padStart(2, '0')}`
+      r.uuid = `00000000-0000-4000-8000-9100000000${String(i).padStart(2, '0')}`
+      const id = `toolu_more_${i}`
+      ;((c.message as { content: Record<string, unknown>[] }).content[0] as Record<string, unknown>).id = id
+      ;((r.message as { content: Record<string, unknown>[] }).content[0] as Record<string, unknown>).tool_use_id = id
+      extra.push(JSON.stringify(c), JSON.stringify(r))
+    }
+    return [...lines, ...extra]
+  }
+  test(`while busy a repeat waits for ${REPEAT_BUSY_N}, then is told once however long it keeps going (keyed by its first call)`, () => {
+    const s = setup({ entry: { state: 'busy' } })
+    s.put(grown(REPEAT_N), s.clock.now() - 10_000)
+    s.run(30_000)
+    expect(s.posts).toHaveLength(0) // REPEAT_N is enough only when the session does not read busy
+    s.put(grown(REPEAT_BUSY_N), s.clock.now() - 5_000)
+    s.run(30_000)
+    expect(s.posts).toHaveLength(1)
+    s.put(grown(REPEAT_BUSY_N + 4), s.clock.now() - 5_000)
+    s.run(30_000)
+    expect(s.posts).toHaveLength(1)
+  })
+
+  test('the stop line records that this thread was told (the quiet notice reads it)', () => {
+    const s = setup()
+    s.put(fixture('turn-cut'), s.clock.now() - 60_000)
+    s.poll()
+    expect(s.seen.has(stopToldKey('trip'))).toBe(true)
+  })
+})
+
+describe('no doubles with the other paths', () => {
+  test('an open question the phone already shows (or the needs-you notice told): remembered, never posted', () => {
+    const s = setup({ told: true })
+    s.put(fixture('open-ask-question'), s.clock.now() - 60_000)
+    s.run(60_000)
+    expect(s.posts).toHaveLength(0)
+    expect([...s.seen].some((k) => k.startsWith('stop_reason:'))).toBe(true)
+  })
+  test('a prompt or a dialog the supervisor reports: not posted', () => {
+    for (const over of [
+      { needs_you: { kind: 'permission', since: '2031-03-10T12:00:00.000Z' } },
+      { dialog: { kind: 'trust' } },
+    ]) {
+      const s = setup({ entry: over })
+      s.put(fixture('tool-no-result'), s.clock.now() - STUCK_MS * 2)
+      s.run(60_000)
+      expect(s.posts).toHaveLength(0)
+    }
+  })
+  test('a cut reply while the session still reads busy waits for the turn to end', () => {
+    const s = setup({ entry: { state: 'busy' } })
+    s.put(fixture('turn-cut'), s.clock.now() - 60_000)
+    s.run(30_000)
+    expect(s.posts).toHaveLength(0)
+    s.setEntry({ state: 'live' })
+    s.run(10_000)
+    expect(s.posts).toHaveLength(1)
+  })
+  test('a session that is starting, parked or not dedicated: nothing', () => {
+    for (const opts of [{ entry: { state: 'starting' } }, { entry: { state: 'parked' } }, { dedicated: false }]) {
+      const s = setup(opts)
+      s.put(fixture('trailing-question'), s.clock.now() - 60_000)
+      s.run(30_000)
+      expect(s.posts).toHaveLength(0)
+    }
+  })
+})
+
+describe('a step held by a prompt, or a bridge asleep, is not stuck', () => {
+  const MIN = 60_000
+  test('a permission card pending: nothing while it waits; the window starts again when it is answered', () => {
+    let pending = true
+    const s = setup({ entry: { state: 'busy' }, permission: () => pending })
+    s.put(fixture('tool-no-result'))
+    s.run(45 * MIN) // longer than the stuck window, all of it held
+    expect(s.posts).toHaveLength(0)
+    pending = false
+    const freed = s.clock.now()
+    s.run(STUCK_MS - MIN)
+    expect(s.posts).toHaveLength(0)
+    s.run(2 * MIN)
+    expect(s.posts).toHaveLength(1)
+    expect((s.posts[0]?.at ?? 0) - freed).toBeGreaterThanOrEqual(STUCK_MS)
+  })
+  test('red proof: without the hold, the same step is told inside the 45 minutes', () => {
+    const s = setup({ entry: { state: 'busy' } })
+    s.put(fixture('tool-no-result'))
+    s.run(45 * MIN)
+    expect(s.posts).toHaveLength(1)
+  })
+  test('a prompt on the pane (needs_you) holds it the same way, and is not remembered as told', () => {
+    const s = setup({ entry: { state: 'busy', needs_you: { kind: 'permission', since: '2031-03-10T12:00:00.000Z' } } })
+    s.put(fixture('tool-no-result'))
+    s.run(45 * MIN)
+    expect(s.posts).toHaveLength(0)
+    expect([...s.seen].some((k) => k.startsWith('stop_reason:'))).toBe(false)
+  })
+  test('a gap in the polls (asleep) starts the window again: a long sleep is not a stuck step', () => {
+    const s = setup({ entry: { state: 'busy' } })
+    s.put(fixture('tool-no-result'))
+    s.run(MIN)
+    s.clock.set(s.clock.now() + 3 * 60 * MIN) // the machine slept three hours: no poll, no timer
+    s.run(STUCK_MS - 2 * MIN)
+    expect(s.posts).toHaveLength(0)
+    s.run(3 * MIN)
+    expect(s.posts).toHaveLength(1)
+  })
+  test('red proof: polls with no gap over the same wall time do tell it', () => {
+    const s = setup({ entry: { state: 'busy' } })
+    s.put(fixture('tool-no-result'))
+    s.run(STUCK_MS + MIN)
+    expect(s.posts).toHaveLength(1)
+  })
+  test('a needs-you notice since the step began suppresses its stuck line for good (no expiry); one from before does not', () => {
+    const wrote = Date.parse('2031-03-10T12:00:00.000Z')
+    const after = setup({ entry: { state: 'busy' }, needsYouAt: () => wrote + 15 * MIN })
+    after.put(fixture('tool-no-result'), wrote)
+    after.run(3 * STUCK_MS)
+    expect(after.posts).toHaveLength(0)
+    // the record's own time is the step's start (2026-01-01 in the sample): a notice before it says nothing about this step
+    const before = setup({ entry: { state: 'busy' }, needsYouAt: () => Date.parse('2025-12-31T23:00:00.000Z') })
+    before.put(fixture('tool-no-result'), wrote)
+    before.run(STUCK_MS + MIN)
+    expect(before.posts).toHaveLength(1)
+  })
+})
+
+describe('the worker engine port: onWorkerStopped', () => {
+  const ended = (over: Partial<Extract<WorkerEvent, { kind: 'turn_ended' }>> = {}): WorkerEvent => ({
+    kind: 'turn_ended',
+    at: '2031-03-10T12:00:00.000Z',
+    thread: 'trip',
+    sessionId: SESSION,
+    transcriptPath: null,
+    ...over,
+  })
+  const exited = (over: Partial<Extract<WorkerEvent, { kind: 'exited' }>> = {}): WorkerEvent => ({
+    kind: 'exited',
+    at: '2031-03-10T12:00:00.000Z',
+    thread: 'trip',
+    sessionId: SESSION,
+    pid: 4242,
+    code: 1,
+    signal: null,
+    hostLost: false,
+    asked: null,
+    transcriptPath: null,
+    ...over,
+  })
+
+  test('turn_ended: the question is told at once, no quiet wait, even while workers.json still reads busy', () => {
+    const s = setup({ entry: { state: 'busy' } })
+    s.put(fixture('trailing-question'))
+    s.watch.onWorkerStopped(ended())
+    expect(s.posts).toHaveLength(1)
+    expect(s.posts[0]?.at).toBe(s.clock.now())
+    s.run(60_000) // the poll after it: the key stops a double
+    expect(s.posts).toHaveLength(1)
+  })
+  test('turn_ended: a refusal is the error watch card, at once', () => {
+    const s = setup({ entry: { state: 'busy' } })
+    s.put(fixture('refusal'))
+    s.watch.onWorkerStopped(ended())
+    expect(s.raised).toHaveLength(1)
+    s.run(60_000)
+    expect(s.raised).toHaveLength(1)
+    expect(s.posts).toHaveLength(0)
+  })
+  test('exited, nobody asked, mid-step: the "ended in the middle of a step" line at once', () => {
+    const s = setup({ entry: { state: 'failed' } })
+    s.put(fixture('tool-no-result'))
+    s.watch.onWorkerStopped(exited())
+    expect(s.posts).toHaveLength(1)
+    expect(s.posts[0]?.line).toMatchObject({ kind: 'stuck', how: 'tool', exited: true })
+    expect(stopLineText('Trip', s.posts[0]?.line as StopLine)).toContain('ended in the middle of a step')
+  })
+  test('exited because the owner, a cap or the idle clock asked: no stuck or error line, remembered so the poll is silent too', () => {
+    for (const asked of ['owner', 'cap', 'idle'] as const) {
+      const s = setup()
+      s.put(fixture('tool-no-result'))
+      s.watch.onWorkerStopped(exited({ asked }))
+      s.put(fixture('tool-no-result'), s.clock.now() - STUCK_MS * 2)
+      s.run(60_000)
+      expect(s.posts).toHaveLength(0)
+      const e = setup()
+      e.put(fixture('real-run-overloaded'))
+      e.watch.onWorkerStopped(exited({ asked }))
+      e.run(60_000)
+      expect(e.raised).toHaveLength(0)
+    }
+  })
+  test('exited because a cap asked, after a refusal: the refusal is still told', () => {
+    const s = setup()
+    s.put(fixture('refusal'))
+    s.watch.onWorkerStopped(exited({ asked: 'cap' }))
+    expect(s.raised).toHaveLength(1)
+    expect(s.raised[0]?.e.found.kind).toBe('refusal')
+  })
+  test('exited because a cap asked, with a question pending: the question is still told', () => {
+    const s = setup()
+    s.put(fixture('open-ask-question'))
+    s.watch.onWorkerStopped(exited({ asked: 'cap' }))
+    expect(s.posts.map((p) => p.line.kind)).toEqual(['question'])
+  })
+  test('the transcript path from the event is used; null is resolved from the session id', () => {
+    const s = setup()
+    const elsewhere = join(s.claude, 'projects', 'moved-folder', `${SESSION}.jsonl`)
+    s.put(fixture('trailing-question'), s.clock.now(), elsewhere)
+    s.watch.onWorkerStopped(ended({ transcriptPath: elsewhere }))
+    expect(s.posts).toHaveLength(1)
+    const t = setup()
+    t.put(fixture('trailing-question'), t.clock.now(), join(t.claude, 'projects', 'other-folder', `${SESSION}.jsonl`))
+    t.watch.onWorkerStopped(ended({ transcriptPath: null }))
+    expect(t.posts).toHaveLength(1)
+  })
+  test('a normal end, an unknown thread or no session: nothing, and never a throw', () => {
+    const s = setup()
+    s.put(fixture('normal-end'))
+    s.watch.onWorkerStopped(ended())
+    s.watch.onWorkerStopped(ended({ thread: 'nope' }))
+    s.watch.onWorkerStopped(exited({ thread: 'nope' }))
+    const n = setup({ entry: { session_id: null } })
+    n.watch.onWorkerStopped(ended({ sessionId: null }))
+    expect([...s.posts, ...n.posts]).toHaveLength(0)
+  })
+})
+
+describe('off', () => {
+  test('close() stops the re-check timer: nothing is posted after it', () => {
+    const s = setup()
+    s.put(fixture('trailing-question'))
+    s.poll()
+    expect(s.clock.pending).toBeGreaterThan(0)
+    s.watch.close()
+    expect(s.clock.pending).toBe(0)
+    s.clock.advance(30_000)
+    expect(s.posts).toHaveLength(0)
+  })
+})
+
+describe('the words', () => {
+  test('one plain line each, naming the thread, nothing from the transcript', () => {
+    const lines: StopLine[] = [
+      { kind: 'question', how: 'ask', uuid: 'u', at: 0 },
+      { kind: 'question', how: 'text', uuid: 'u', at: 0 },
+      { kind: 'stuck', how: 'repeat', uuid: 'u', at: 0, count: 12 },
+      { kind: 'stuck', how: 'tool', uuid: 'u', at: 0 },
+      { kind: 'stuck', how: 'tool', uuid: 'u', at: 0, exited: true },
+      { kind: 'stuck', how: 'cut', uuid: 'u', at: 0 },
+    ]
+    const texts = lines.map((l) => stopLineText('Trip', l))
+    for (const t of texts) {
+      expect(t.startsWith('Trip')).toBe(true)
+      expect(t).not.toContain('\n')
+    }
+    expect(new Set(texts).size).toBe(texts.length)
+  })
+})

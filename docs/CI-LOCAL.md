@@ -610,7 +610,7 @@ waiting CI run, and only a run that holds the machine, or one that has waited be
 push that waited behind a long queue and then timed out at an hour threw away its gate and its rebase. An explicit `HEAVY_LOCK_TIMEOUT`
 still applies to it, and an explicit `0` means no limit for anyone. During a changeover a waiter on the old lock code may still let a late push gate go first. (A
 plain 30-minute cap that let a waiting push gate go before CI was removed once: four late gates in a row left `main` with no verdict
-for 2 h. The turn's cap counts gates as well as minutes, so that cannot happen again: see the starvation cap below.) A ticket is CI only by its kind line, which only ci-local writes; a `heavy-lock.sh run` named `slot 1` is not CI.
+for 2 h. The turn's cap counts gates as well as minutes, so that cannot happen again: see the starvation cap below.) A ticket is CI only by its kind line, which ci-local writes; a `heavy-lock.sh run` named `slot 1` is not CI. The one other writer is `heavy-lock.sh ci <name> -- <cmd>`, for a heavy step of a workflow job on a CI runner (`ci.yml`, `web-bundle.yml`'s specs): it holds one of CI's slots 1..K as a CI job does, never a gate's slot and never a new one, and its name starts `ci-step `. For the turns it is a CI run: while it holds, `ci_turn_holders` lists it and a gate waits; before it takes its slot it asks as a new CI run does (`ci_turn_ci_enter`: it waits while a gate holds and behind the gates queued before it, unless starved). Only that word sets it (`CI_MUTEX_AS_CI`, cleared when `heavy-lock.sh` starts, so an exported copy changes nothing).
 
 **Heavy slots.** The number of slots is `TALOS_HEAVY_SLOTS` in the environment, else the first line of
 `~/.cache/talos-ci/heavy-slots` (or `$TALOS_CI_CACHE/heavy-slots`), else **4**; `1` is the one-lock behaviour exactly, and 8 is
@@ -769,7 +769,7 @@ test leaves behind never keeps it; a holder's descendants (`TALOS_SHARED_LOCK_HE
 
 Load testing (N runs under a CPU burner, for flake hunting) goes through `scripts/cpu-burn.sh [--cores N] [--seconds S] --
 <cmd>` and nothing else: it takes the heavy lock itself (or refuses with exit 75 and never burns), caps the run at 600 s,
-and stops every burner on its way out. A burner started by hand outside the lock saturates a CI run beside it.
+and stops every burner on its way out; each burner also stops itself 3 s after the limit, so a KILL of the script leaves none spinning. A burner started by hand outside the lock saturates a CI run beside it.
 
 Before a heavy job takes the lock, `scripts/heavy-guard.sh` may hold it back for memory, load or a booked window. **It is
 off until a machine turns it on**: with no `~/.cache/talos-ci/guard/guard.env` (or `TALOS_CI_CACHE/guard/guard.env`) it
@@ -928,6 +928,30 @@ does not have `--retry-failed` any more, `scripts/ci-swift-retry.sh` just runs t
 command once, the gate has no rerun of known flaky tests (`gate-flakes.sh` is gone), and every Playwright config has `retries: 0`. `scripts/ci-no-retries.test.ts` reads these places, so none can come
 back. The flake reporters (`ci-flake-vitest.ts`, `ci-flake-playwright.ts`) and the "passed on retry" status stay, and have
 nothing to report: a `CI_FLAKE_FILE` is still made for each job.
+
+## When a job goes red: `scripts/red-triage.ts`
+
+`node scripts/red-triage.ts <sha> <job>` (or `--log <path>`; `--dry-run` only prints, `--parse-only` reruns nothing) reads
+`~/.cache/talos-ci/logs/<sha7>-<job>.log`, names the failing Playwright, bun and Vitest tests (Swift ones are named, never rerun), reruns
+each failing file `--runs` times (5) alone and `--runs` times under load, and labels each failure. It never flips anything: no status,
+stamp, `origin/green`, flake row or job verdict file, and no GitHub call. The reruns hold the heavy lock (`scripts/heavy-lock.sh run`:
+the gate's lock, so never beside a CI job or a gate), run in a throwaway `git worktree` of the sha after `pnpm install` and `pnpm build`,
+and each has a process-group limit (`--timeout`, 300 s, at most 570 so the 600 s burner never ends it first; `--budget`, 1800 s from the start of the hold with the setup counted, then no new rerun; the longest hold is the setup, 600 s install and 900 s build, or the budget, whichever is more, plus one `--timeout`). A stop (INT, TERM, HUP) ends the reruns at once, stops the one running, removes the checkout and posts nothing; a checkout is renamed to `triage-wt/.trash-<pid>` before it is deleted, so a kill in the middle of the delete leaves a folder the next run's sweep removes at any age; the sweep also removes a checkout left older than 2 hours, but never a symlink, nothing that resolves outside `triage-wt`, nothing whose git record does not point back at it (a copied worktree), and nothing whose owner is still running. The owner is `triage-wt/<name>.pid` beside the checkout (pid, process start time as `ci_proc_start` has it, host): a pid that runs but started at another time is not the owner, and one from another host is never judged. Inside a heavy-lock holder it refuses to rerun (exit 65, as does `--locked` given by hand when something is to be rerun: it is only for the lock's own child). The load is `scripts/cpu-burn.sh`, run beside the rerun as a process of its own and stopped when the rerun ends (never wrapped around it, so the rerun keeps its own stop wait; a burner that ended on its own makes that rerun no result, with a note), every
+core, or two fewer while a runner's `.env` sets `CI_WORKERS` (the owner's weekday window). If the lock is not had in 30 minutes the
+report is made from the log alone. The report goes to stdout and, unless `--dry-run`, as `alerts/<time>-<sha7>-triage.txt`, which is how
+every CI alert reaches the lead (`ci-alerts.sh watch`, `lead-inbox.sh flush`).
+
+A gate's log reads the same way: `--gate-log <path> [<sha>]` (the output of `scripts/gate.sh`, saved under any name; `--log` finds one by its own `gate: ...` lines too). The job is called `gate`, the commit is the one the log names (its `recorded for CI: ... at <sha7>` line, which only a gate that got past the whole bridge suite prints) or the one given after the path, and the report says which step the gate refused at. A Playwright step's package comes from the gate's step name (`e2e specs` is `e2e`, `web browser specs` is `apps/web`). A gate log has no `.notrun` file.
+
+Labels (`scripts/red-triage-label.ts`; the error patterns are one table, `PATTERNS`, and read error lines only, not quoted code): the
+reruns decide, a pattern only counts where they do not. **APP-likely** when it fails in every alone run, whatever its error says (a
+matching pattern is added as something to read). When it fails some alone runs: **RUNNER** or **TEST** by a pattern in the log or in an
+alone failure (environment: port in use, browser install, disk, memory, proxy, web server start, simulator, open files or processes,
+browser crash; teardown: a response used after its test ended), else **TEST** (flaky alone). When it passes alone: a pattern in the CI
+run's error says **RUNNER** or **TEST**; else **TEST** if it failed under load (an error seen only under load is the load's); else
+**NO-REPRO** (it says so when some reruns hung at the time limit). When no alone rerun gave a result: **RUNNER** if the output is an environment error (no test ran), else **UNKNOWN**
+(hung alone, or no result). **UNKNOWN** also when nothing was rerun. Not covered: Swift reruns, Python (kit) tests, the mod, image and
+mobile jobs, and the Linux machines' own logs.
 
 ## git never waits for a person
 

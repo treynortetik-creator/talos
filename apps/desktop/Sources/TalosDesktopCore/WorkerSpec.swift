@@ -281,7 +281,9 @@ public struct WorkerSpec: Equatable, Sendable {
     env["IMESSAGE_STATE_DIR"] = noChannel
     for (k, v) in compactWindowEnv(i.compactWindow) { env[k] = v }
     // with a list, claude.ai connectors are not fetched (the setting below says the same; some versions read only one of them)
-    if i.mcp != nil { env["ENABLE_CLAUDEAI_MCP_SERVERS"] = "false" }
+    // (a locked plan with no list holds every server the owner has: its strict file already drops the connectors, so there is no switch to set)
+    let connectorsOff = i.mcp.map { !$0.all } ?? false
+    if connectorsOff { env["ENABLE_CLAUDEAI_MCP_SERVERS"] = "false" }
 
     let home = i.baseEnv["HOME"].flatMap { $0.hasPrefix("/") ? $0 : nil } ?? NSHomeDirectory()
     var args: [String] = []
@@ -319,8 +321,8 @@ public struct WorkerSpec: Equatable, Sendable {
     let appended = [i.preamble, projectText].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
     if !appended.isEmpty { args += ["--append-system-prompt", promptValue(appended)] }
     if let plan = i.mcp {
-      // only the servers in the generated file; Chrome off
-      args += ["--strict-mcp-config", "--mcp-config", plan.configPath, "--no-chrome"]
+      // only the servers in the generated file; with a list, Chrome off too (the locked, list-less plan is the file alone)
+      args += ["--strict-mcp-config", "--mcp-config", plan.configPath] + (plan.all ? [] : ["--no-chrome"])
     } else if let m = i.mcpConfigPath {
       args += ["--mcp-config", m]
     }
@@ -340,8 +342,8 @@ public struct WorkerSpec: Equatable, Sendable {
     settings["disableAutoMode"] = "disable"
     settings["disableSkillShellExecution"] = true
     // Claude Code's own computer use is off for every session; a list also turns off the browser server
-    settings["deniedMcpServers"] = (i.mcp != nil ? WorkerMcp.neverOpen : WorkerMcp.alwaysDenied).map { ["serverName": $0] }
-    if i.mcp != nil { settings["disableClaudeAiConnectors"] = true }
+    settings["deniedMcpServers"] = (connectorsOff ? WorkerMcp.neverOpen : WorkerMcp.alwaysDenied).map { ["serverName": $0] }
+    if connectorsOff { settings["disableClaudeAiConnectors"] = true }
     // the optional guards ride in the same file, since Claude Code takes one --settings
     guard let withGuards = GuardsSettings.merged(settings, talosHome: i.talosHome) else { throw BuildError.guardsUnreadable }
     // the fence goes in AFTER the guards, as a union: the guards' file replaces `permissions` and `hooks` wholesale. Main's own deny rules
@@ -353,6 +355,10 @@ public struct WorkerSpec: Equatable, Sendable {
       // the global config, which holds the owner's user-scope MCP servers (and CLAUDE_CONFIG_DIR's own)
       files: WorkerMcp.globalConfigFiles(home: home, claudeDir: WorkerMcp.claudeDir(home: home, env: i.baseEnv), configDirSet: WorkerMcp.configDirSet(env: i.baseEnv))
         + [home + "/.claude.json"]
+        // the older name Claude Code reads first when it is a non-empty file (`WorkerMcp.globalConfigFiles`): followed always, so denied always
+        + Set([home + "/.claude", WorkerMcp.claudeDir(home: home, env: i.baseEnv)]).sorted().map { $0 + "/.config.json" }
+        // the files Main starts with --mcp-config (by name and by real path): the lock reads its servers from them, lock or not
+        + OsSandboxMcp.mcpConfigFiles(i.mainArgs ?? [], cwd: i.agentDir)
         // the programs the agent folder's settings and the owner's run: a PreToolUse hook can answer "allow"
         + WorkerFence.scripts(files: Self.hookSettingsFiles(agentDir: i.agentDir, home: home, env: i.baseEnv), projectDir: i.agentDir, home: home),
       trees: [i.agentDir + "/hooks", [i.agentDir, "kit", "hooks"].joined(separator: "/")],

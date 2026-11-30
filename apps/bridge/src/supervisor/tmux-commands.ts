@@ -14,6 +14,8 @@ import {
 } from '@talos-app/protocol'
 
 export const TMUX_PANE_OPTION = 'talos_pane'
+/** A session option the remote terminal sets (seconds since 1970) each time the owner types into the pane from a phone or the web. */
+export const REMOTE_TYPED_OPTION = 'talos_remote_typed'
 
 /** ASCII letters, digits, `_` and `-`, starting with a letter, at most 40: a name tmux can always target exactly. */
 export const isValidSessionName = (s: string): boolean => /^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(s)
@@ -240,14 +242,41 @@ export class TmuxCommands {
     return [...this.base, 'kill-session', '-t', this.sessionTarget]
   }
   /**
-   * The activity time of each client at a keyboard; a control-mode client (the remote terminal view's) prints an empty
-   * row, so watching the pane is never read as the owner being at the keyboard (startup keys, restarts, idle parking).
+   * The activity time of each client at a keyboard. The remote terminal view's own client (its TERM is VIEW_TERM) prints VIEW_ROW
+   * instead, so watching the pane is never read as the owner being at the keyboard (startup keys, restarts, idle parking). Any
+   * other client counts, a control-mode one too: iTerm2's `tmux -CC` has a person behind it.
    */
   listClientsActivity(): string[] {
-    return [...this.base, 'list-clients', '-t', this.sessionTarget, '-F', '#{?client_control_mode,,#{client_activity}}']
+    return [
+      ...this.base,
+      'list-clients',
+      '-t',
+      this.sessionTarget,
+      '-F',
+      `#{?#{==:#{client_termname},${VIEW_TERM}},${VIEW_ROW},#{client_activity}}`,
+    ]
+  }
+  /** One row per client attached to the session: 1 for the remote terminal view's own client (its TERM is VIEW_TERM), 0 for any other. */
+  listClientsControl(): string[] {
+    return [
+      ...this.base,
+      'list-clients',
+      '-t',
+      this.sessionTarget,
+      '-F',
+      `#{?#{==:#{client_termname},${VIEW_TERM}},1,0}`,
+    ]
+  }
+  /** Removes a session option (`-u`). */
+  unsetOption(key: string): string[] {
+    return [...this.base, 'set-option', '-u', '-t', `${this.sessionTarget}:`, `@${key}`]
   }
   setOption(key: string, value: string): string[] {
     return [...this.base, 'set-option', '-t', `${this.sessionTarget}:`, `@${key}`, literalArg(value)]
+  }
+  /** Like showOption, but an option that is not set prints nothing and is not an error (`-q`). */
+  showOptionQuiet(key: string): string[] {
+    return [...this.base, 'show-options', '-qv', '-t', `${this.sessionTarget}:`, `@${key}`]
   }
   showOption(key: string): string[] {
     return [...this.base, 'show-options', '-v', '-t', `${this.sessionTarget}:`, `@${key}`]
@@ -311,13 +340,22 @@ export function parseCapture(out: string): string[] {
   return rows
 }
 
-/** One time (seconds since 1970) per attached client that can type; empty when nobody is. Null when any row cannot be read. */
+/** The remote terminal view starts its control client with this TERM: that is how its own client is told from a person's (iTerm2's `tmux -CC`). */
+export const VIEW_TERM = 'talos-view'
+/** What `listClientsActivity` prints for the view's own client. */
+export const VIEW_ROW = 'V'
+
+/**
+ * One time (seconds since 1970) per attached client that can type; empty when nobody is. A row is the view's own (skipped) or a
+ * number; an empty or garbled row means "can't tell", so null (the caller treats null as unknown). The trailing newline is no row.
+ */
 export function parseClientActivity(out: string): number[] | null {
   const rows = out.split('\n').map((r) => r.trim())
+  if (rows.at(-1) === '') rows.pop()
   const times: number[] = []
   for (const r of rows) {
-    if (r === '') continue // a control-mode client (the terminal view's): not someone at the keyboard
-    if (!Number.isFinite(Number(r))) return null
+    if (r === VIEW_ROW) continue
+    if (!/^\d+$/.test(r)) return null
     times.push(Number(r))
   }
   return times

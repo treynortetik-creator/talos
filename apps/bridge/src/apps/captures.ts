@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { ensureDir, writeJsonAtomic } from '../fsutil.ts'
 import { openResolvedNoFollow } from '../safe-open.ts'
 import type { AppPaths } from './paths.ts'
+import { linkedCaptureIds } from './pending.ts'
 
 export const CAPTURE_TTL_MS = 15 * 60_000
 export const CAPTURE_TOTAL_MAX = 64 * 1024 * 1024
@@ -56,8 +57,16 @@ export function deleteCapture(p: AppPaths, id: string): void {
   }
 }
 
-/** Expired captures go first, then the oldest until the total is under the cap. */
-export function pruneCaptures(p: AppPaths, nowMs: number, keep: ReadonlySet<string> = new Set()): number {
+/**
+ * Expired captures go first, then the oldest until the total is under the cap. A capture in `keep` (still in use) is never
+ * removed, by either: when only kept ones are left and the total is still over the cap, nothing more goes and `warn` says so.
+ */
+export function pruneCaptures(
+  p: AppPaths,
+  nowMs: number,
+  keep: ReadonlySet<string> = new Set(),
+  warn?: (msg: string, fields: Record<string, unknown>) => void,
+): number {
   let names: string[]
   try {
     names = readdirSync(p.captures)
@@ -82,6 +91,7 @@ export function pruneCaptures(p: AppPaths, nowMs: number, keep: ReadonlySet<stri
   let total = rows.reduce((s, r) => s + r.size, 0)
   for (const r of rows.sort((a, b) => a.mtime - b.mtime)) {
     if (total <= CAPTURE_TOTAL_MAX) break
+    if (keep.has(r.id)) continue
     try {
       unlinkSync(r.f)
       total -= r.size
@@ -90,7 +100,32 @@ export function pruneCaptures(p: AppPaths, nowMs: number, keep: ReadonlySet<stri
       // gone
     }
   }
+  if (total > CAPTURE_TOTAL_MAX)
+    warn?.('captures over the size cap with only results in use left; none of those removed', {
+      bytes: total,
+      cap: CAPTURE_TOTAL_MAX,
+    })
   return removed
+}
+
+/**
+ * pruneCaptures keeping `also` and every capture a claimed request still needs. When the claimed requests cannot be read, which
+ * captures are in use is not known: nothing is removed this pass, and `warn` says so.
+ */
+export function pruneCapturesInUse(
+  p: AppPaths,
+  nowMs: number,
+  also: Iterable<string>,
+  warn?: (msg: string, fields: Record<string, unknown>) => void,
+): number {
+  let keep: Set<string>
+  try {
+    keep = new Set([...also, ...linkedCaptureIds(p)])
+  } catch (e) {
+    warn?.('captures not pruned: the claimed requests could not be read', { error: (e as Error).message })
+    return 0
+  }
+  return pruneCaptures(p, nowMs, keep, warn)
 }
 
 // ---- normalising tool_response (M5.2) ---------------------------------------------------------------------------------

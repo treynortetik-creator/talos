@@ -5,9 +5,10 @@ import TalosSupervisor
 import TalosTestSupport
 
 /// The remote terminal view (docs/PROTOCOL.md, "The terminal stream") attaches one control-mode client to the agent's session:
-/// `tmux -C attach -f ignore-size -t =<session>`. While it is attached, the supervisor's own keys must still reach the pane: a
+/// `TERM=talos-view tmux -C attach -f ignore-size -t =<session>`. While it is attached, the supervisor's own keys must still reach the pane: a
 /// read-only client (`attach -r`) became the session's client and made every plain `send-keys` fail with "client is read-only",
-/// silently, the whole time someone watched. And the view is never the owner at the keyboard: `listClientsActivity` skips it.
+/// silently, the whole time someone watched. And the view is never the owner at the keyboard: `listClientsActivity` marks it `V` (its TERM) and the parser skips it, while a
+/// control-mode client with any other TERM (an iTerm2 `-CC` one) is a person and counts.
 /// Real tmux, private socket only (never `-L talos`).
 @Suite("Keys reach the pane while the remote view is attached", .serialized, .enabled(if: Rig.hasTmux))
 struct TmuxViewerAttachedSendTests {
@@ -29,10 +30,10 @@ struct TmuxViewerAttachedSendTests {
 
     /// The view's client, exactly as the bridge attaches it (apps/bridge/src/term/control.ts `attachArgs`). Its stdin stays open,
     /// and nothing is ever written to it here.
-    func attachViewer() throws {
+    func attachViewer(term: String = "talos-view") throws {
       viewer.executableURL = URL(fileURLWithPath: Rig.tmuxPath!)
       viewer.arguments = ["-L", socket, "-f", Rig.tmuxConf, "-C", "attach", "-f", "ignore-size", "-t", "=t-view"]
-      viewer.environment = ["PATH": "/usr/bin:/bin"]
+      viewer.environment = ["PATH": "/usr/bin:/bin", "TERM": term]
       viewer.standardInput = viewerInput
       viewer.standardOutput = FileHandle.nullDevice
       viewer.standardError = FileHandle.nullDevice
@@ -88,6 +89,16 @@ struct TmuxViewerAttachedSendTests {
     try p.attachViewer()
     let out = Pane.run(p.cmd.listClientsActivity())
     #expect(out.ok, "\(out.err)")
+    #expect(out.out.trimmingCharacters(in: .whitespacesAndNewlines) == "V", "the view is not marked by its TERM: \(out.out)")
     #expect(TmuxCommands.parseClientActivity(out.out) == [], "the view counted as a client that can type: \(out.out)")
+  }
+
+  @Test func aControlClientWithAnotherTermIsAPerson() throws {
+    let p = try Pane()
+    defer { p.kill() }
+    try p.attachViewer(term: "xterm-256color")  // what an iTerm2 -CC client is: control mode, not the view
+    let out = Pane.run(p.cmd.listClientsActivity())
+    #expect(out.ok, "\(out.err)")
+    #expect(TmuxCommands.parseClientActivity(out.out)?.count == 1, "an iTerm2 -CC client read as nobody at the keyboard: \(out.out)")
   }
 }

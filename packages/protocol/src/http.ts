@@ -399,7 +399,7 @@ export const routes = {
     path: '/media/:id/page',
     auth: 'session',
     owner: 'WP1',
-    note: 'sandboxed HTML attachment page (5.4)',
+    note: 'sandboxed HTML attachment page (5.4); an app page whose stored policy will not parse gets LOCKED_PAGE_CSP (no script)',
   },
   mediaApp: {
     id: 'mediaApp',

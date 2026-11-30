@@ -1,7 +1,16 @@
 // Settings > Developer: one switch per guard, drawn from DEV_ROWS (packages/protocol/src/dev.ts), plus "Developer mode", which sets
 // every row to its open value at once (the owner's ruling 2026-11-15). Each tap is one owner-signed config.patch with no card;
 // the switch follows the saved config, so a refused change leaves it where it was.
-import { DEV_ROWS, type DevRow, OS_SANDBOX_LEAD, OS_SANDBOX_LIMITS, OS_SANDBOX_TITLE } from '@talos-app/protocol'
+import {
+  DEV_ROWS,
+  type DevRow,
+  OS_SANDBOX_CONNECTORS,
+  OS_SANDBOX_LEAD,
+  OS_SANDBOX_LIMITS,
+  OS_SANDBOX_MCP_LEAD,
+  OS_SANDBOX_MCP_LIMITS,
+  OS_SANDBOX_TITLE,
+} from '@talos-app/protocol'
 import { useId, useRef, useState } from 'react'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
@@ -196,6 +205,13 @@ function SandboxRow(p: { on: boolean; busy: boolean; disabled: boolean; onSet: (
         <p className="m-0">{OS_SANDBOX_LEAD}</p>
         <ul className="m-0 list-disc pl-5">
           {OS_SANDBOX_LIMITS.map((l) => (
+            <li key={l}>{l}</li>
+          ))}
+        </ul>
+        <p className="m-0">{OS_SANDBOX_CONNECTORS}</p>
+        <p className="m-0">{OS_SANDBOX_MCP_LEAD}</p>
+        <ul className="m-0 list-disc pl-5">
+          {OS_SANDBOX_MCP_LIMITS.map((l) => (
             <li key={l}>{l}</li>
           ))}
         </ul>

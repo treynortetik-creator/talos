@@ -15,6 +15,7 @@ import { basename, extname, isAbsolute, join, sep } from 'node:path'
 import { type AttachmentRefT, newId, sha256Hex } from '@talos-app/protocol'
 import type { BridgePaths } from './config.ts'
 import { ensureDir, writeFileAtomic } from './fsutil.ts'
+import { foldName } from './guards/os-sandbox-folder.ts'
 import { leadAttachRefusal } from './lead/marker-roots.ts'
 import type { Logger } from './log.ts'
 import type { RelayHttp } from './relay-http.ts'
@@ -22,6 +23,13 @@ import { openResolvedNoFollow, readRegularFile } from './safe-open.ts'
 import { AUDIO_MIME, UPLOAD_COPY_PREFIX } from './tts.ts'
 
 export const MAX_FILE_BYTES = 50 * 1024 * 1024
+/** `p` is `root` or inside it. On a Mac both sides are folded (case and Unicode form, `foldName`) as its disk compares them, so
+ * a differently spelled path to the same folder is inside it; on other systems they are compared as they are. */
+const inside = (p: string, root: string, platform: NodeJS.Platform) => {
+  const f = foldName(p, platform)
+  const r = foldName(root, platform)
+  return f === r || f.startsWith(r + sep)
+}
 /** Old files going back up at once (each is read whole into memory). */
 const MAX_CONCURRENT_REHYDRATES = 2
 
@@ -141,25 +149,49 @@ export class MediaStore {
     return { path, ref }
   }
 
+  /** True when `st` (a stat of a name or of an open handle) is one of the key files: the same device and inode. */
+  private isKeyFile(st: { dev: number; ino: number }): boolean {
+    for (const k of [this.p.bridgeKey, this.p.bridgeKeyNext, this.p.bridgeKeyPrev, this.p.modKey]) {
+      try {
+        const ks = statSync(k)
+        if (ks.dev === st.dev && ks.ino === st.ino) return true
+      } catch {
+        // no such key file
+      }
+    }
+    return false
+  }
+
   /** Paths that must not leave the Mac through `reply`/`attach` (keys, ledger, config, tokens). This guards the NAME, to
-   * stop accidents; a copy or hard link of the same bytes under another name is not caught (see docs/SECURITY.md). */
-  isSensitive(realPath: string): boolean {
+   * stop accidents, and the key files also by their identity (a hard link to one is refused); a plain COPY of the bytes under
+   * another name is not caught (see docs/SECURITY.md). */
+  isSensitive(realPath: string, platform: NodeJS.Platform = process.platform): boolean {
     const home = existsSync(this.p.home) ? realpathSync(this.p.home) : this.p.home
-    const inHome = realPath === home || realPath.startsWith(home + sep)
+    // On a Mac the home is found however its name is spelled; the media and approved folders stay exact, so folding can only
+    // refuse more (a media file spelled in another case is refused, never let through).
+    const inHome = inside(realPath, home, platform)
     const inMedia = realPath.startsWith(join(home, 'media') + sep) || realPath.startsWith(join(home, 'approved') + sep)
     if (inHome && !inMedia) return true
+    // the machine's own files: /proc/self/environ would carry the bridge's environment, and a file there has no honest size
+    if (/^\/(proc|sys|dev)(\/|$)/.test(foldName(realPath, platform))) return true
+    // the key files by IDENTITY, not name: a hard link to one under another name (or a bind of it) is the same file (R0754)
+    try {
+      if (this.isKeyFile(statSync(realPath))) return true
+    } catch {
+      // not readable: the upload will say so
+    }
     // Fixed token files, kept off the wire after the Telegram mirror went: compared by real path, so a symlink is caught.
     for (const f of [
       join(userHome(), '.claude', 'channels', 'telegram', '.env'),
       join(userHome(), '.config', 'talos', 'notify.env'),
     ]) {
       try {
-        if (existsSync(f) && realpathSync(f) === realPath) return true
+        if (existsSync(f) && foldName(realpathSync(f), platform) === foldName(realPath, platform)) return true
       } catch {
         // an unreadable link is not this file
       }
     }
-    const b = basename(realPath)
+    const b = foldName(basename(realPath), platform)
     return b === '.env' || b.startsWith('.env.') || b === 'bridge.env'
   }
 
@@ -169,8 +201,16 @@ export class MediaStore {
    */
   checkUploadable(
     path: string,
-    opts: { worker?: boolean; leadCwd?: string; leadParentCwd?: string; thread?: string } = {},
-  ): { realPath: string; size: number } {
+    opts: {
+      worker?: boolean
+      leadCwd?: string
+      leadParentCwd?: string
+      thread?: string
+      /** Which system's disk rules to judge by (a test sets it); the running system's by default. */
+      platform?: NodeJS.Platform
+    } = {},
+  ): { realPath: string; size: number; dev: number; ino: number } {
+    const platform = opts.platform ?? process.platform
     if (!isAbsolute(path)) throw new MediaError(`not an absolute path: ${path}`)
     if (!existsSync(path)) throw new MediaError(`no such file: ${path}`)
     const realPath = realpathSync(path)
@@ -180,23 +220,35 @@ export class MediaStore {
     // the threads' inboxes (outside the Talos home): a thread session sends its own and no other
     if (opts.worker && this.p.inbox) {
       const root = existsSync(this.p.inbox) ? realpathSync(this.p.inbox) : this.p.inbox
-      if (realPath.startsWith(root + sep)) {
-        if (opts.thread && realPath.startsWith(join(root, opts.thread) + sep)) return { realPath, size: st.size }
+      // found by folded name, but the thread's own files are allowed by the exact one: another spelling of the inbox is refused
+      if (inside(realPath, root, platform) && foldName(realPath, platform) !== foldName(root, platform)) {
+        if (opts.thread && realPath.startsWith(join(root, opts.thread) + sep))
+          return { realPath, size: st.size, dev: st.dev, ino: st.ino }
         throw new MediaError(`a thread session can only send files from its own inbox: ${basename(path)}`)
       }
     }
-    if (this.isSensitive(realPath)) throw new MediaError(`refusing to upload a protected file: ${basename(path)}`)
+    if (this.isSensitive(realPath, platform))
+      throw new MediaError(`refusing to upload a protected file: ${basename(path)}`)
     // media/ holds every thread's files in one flat folder: a thread's own session sends its own files, never one from here
     if (opts.worker) {
       const home = existsSync(this.p.home) ? realpathSync(this.p.home) : this.p.home
-      if (realPath === home || realPath.startsWith(home + sep))
+      if (inside(realPath, home, platform))
         throw new MediaError(`a thread session cannot send a file from the Talos folder: ${basename(path)}`)
       // a lead: nothing inside the protected roots its marker lists
       const why = leadAttachRefusal(opts.leadCwd, realPath, opts.leadParentCwd)
       if (why) throw new MediaError(`${why}: ${basename(path)}`)
     }
-    return { realPath, size: st.size }
+    return { realPath, size: st.size, dev: st.dev, ino: st.ino }
   }
+
+  /**
+   * Set in a key-less command-line process (R0754): the file goes to the live bridge, which reads it, uploads it and answers the ref.
+   * This process still judges the path first; the bridge judges it again by the same rules.
+   */
+  remote?: (
+    path: string,
+    o: { role?: 'attachment' | 'voice_reply'; name?: string; mime?: string; kind?: AttachmentRefT['kind'] },
+  ) => Promise<AttachmentRefT>
 
   /** Uploads a local file and returns its AttachmentRef. */
   async upload(
@@ -211,7 +263,14 @@ export class MediaStore {
       sender?: { worker?: boolean; leadCwd?: string; leadParentCwd?: string; thread?: string }
     } = {},
   ): Promise<AttachmentRefT> {
-    const { realPath } = this.checkUploadable(path, opts.sender)
+    const { realPath, dev, ino } = this.checkUploadable(path, opts.sender)
+    if (this.remote)
+      return this.remote(path, {
+        ...(opts.role ? { role: opts.role } : {}),
+        ...(opts.name !== undefined ? { name: opts.name } : {}),
+        ...(opts.mime ? { mime: opts.mime } : {}),
+        ...(opts.kind ? { kind: opts.kind } : {}),
+      })
     // Read through ONE handle opened with no link followed, not by name: a folder swapped for a link to the bridge home
     // after the check above would otherwise send a protected file (keys, ledger) off the Mac. The handle is fstat'ed
     // again because the check above was on a name. O_NONBLOCK: a named pipe must not hang the bridge.
@@ -222,12 +281,18 @@ export class MediaStore {
       throw new MediaError(`cannot read ${basename(path)}`)
     }
     let bytes: Uint8Array
-    let size: number
     try {
       const st = fstatSync(fd)
       if (!st.isFile()) throw new MediaError(`not a regular file: ${path}`)
       if (st.size > MAX_FILE_BYTES) throw new MediaError(`file is over 50 MB: ${path}`)
-      size = st.size
+      // the HANDLE is what is read, so the handle is what is judged: not a key file whatever its name, and for a thread session
+      // the very file that was checked, with one name (a swap or a hard link made after the check on the name must not win)
+      if (this.isKeyFile(st)) throw new MediaError(`refusing to upload a protected file: ${basename(path)}`)
+      if (opts.sender?.worker) {
+        if (st.dev !== dev || st.ino !== ino)
+          throw new MediaError(`the file changed while it was being read: ${basename(path)}`)
+        if (st.nlink > 1) throw new MediaError(`refusing to upload a file with more than one name: ${basename(path)}`)
+      }
       bytes = new Uint8Array(readFileSync(fd))
     } catch (e) {
       if (e instanceof MediaError) throw e
@@ -246,7 +311,7 @@ export class MediaStore {
       role: opts.role ?? 'attachment',
       mime,
       name,
-      size,
+      size: bytes.length,
       sha256: sha,
     }
     // Keep our own copy: the agent's path is often a temp file that is gone long before the relay's 7-day buffer ends,

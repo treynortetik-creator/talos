@@ -278,7 +278,7 @@ struct ShellPaneReachTests {
     // 1. the web app never names a local socket or the op
     for f in Self.files(under: "apps/web/src", ext: ["ts", "tsx"]) {
       let s = try Self.read(f)
-      for w in ["screen.sock", "hub.sock", "pane_run", "pane_status"] { #expect(!s.contains(w), "\(f) names \(w)") }
+      for w in ["screen.sock", "hub.sock", "shell.sock", "pane_run", "pane_status"] { #expect(!s.contains(w), "\(f) names \(w)") }
     }
     // 2. the bridge opens no listener the page could dial: its Unix hub socket (workers) and the loopback OAuth catcher are all there is
     var listeners: Set<String> = []
@@ -292,7 +292,7 @@ struct ShellPaneReachTests {
     // 3. the app: the page's messages reach the channel's witness and nothing else of it; the socket module is not in the page's path
     for f in ["NativeBridge.swift", "WebWindow.swift", "WebWindowShellPane.swift"] {
       let s = try Self.code("apps/desktop/Sources/TalosDesktop/" + f)
-      for w in ["ScreenSocket", "screen.sock", "hub.sock", "PaneRunService", "PaneRunRequest", "RunWitnessBook"] { #expect(!s.contains(w), "\(f) names \(w)") }
+      for w in ["ScreenSocket", "screen.sock", "hub.sock", "shell.sock", "RemoteShell", "PaneRunService", "PaneRunRequest", "RunWitnessBook"] { #expect(!s.contains(w), "\(f) names \(w)") }
     }
     let wc = try Self.code("apps/desktop/Sources/TalosDesktop/WebWindow.swift")
     let calls = wc.components(separatedBy: "runChannel.").dropFirst().map { String($0.prefix { $0 != "(" }) }
@@ -300,6 +300,34 @@ struct ShellPaneReachTests {
     // 4. the page's one message into it carries no script, and the bridge is told nothing by it
     let ts = try Self.read("packages/protocol/src/native.ts")
     #expect(!ts.contains("run_witness") || !ts.contains("script:"), "run_witness has no script field")
+  }
+
+  /// The remote shell is its own host with its own pty (docs/SECURITY.md, remote terminal): the Terminal pane's shell holds no road to the
+  /// remote path, and nothing outside the `RemoteShell*` files names the socket, the host, the seen-list or the keyframe.
+  @Test func onlyTheRemoteShellFilesHoldARemotePathAndThePaneHoldsNone() throws {
+    let words = ["shell.sock", "shell-seen", "RemoteShellHost", "RemoteShellPty", "RemoteShellProof", "RemoteShellWire", "RemoteShellKeyframe", "RemoteShellController", "RemoteShellIndicator", "RemoteShellPanel"]
+    var holders: Set<String> = []
+    for f in Self.files(under: "apps/desktop/Sources", ext: ["swift"]) {
+      let src = try Self.code(f)
+      let name = (f as NSString).lastPathComponent
+      if name.hasPrefix("RemoteShell") { holders.insert(name); continue }
+      // the other names: the guard that drops a synthetic event aimed at the indicator's window, the app's controller that starts the host,
+      // and the OS sandbox, which lists the socket and the seen-list as files a session may not read or write
+      let sandboxFile = name == "OsSandbox.swift"
+      for w in words where !(w == "RemoteShellPanel" && name == "SyntheticInputGuard.swift") && !(w == "RemoteShellController" && name == "SupervisorController.swift")
+        && !(sandboxFile && (w == "shell.sock" || w == "shell-seen")) { #expect(!src.contains(w), "\(f) names \(w)") }
+    }
+    #expect(holders == ["RemoteShellController.swift", "RemoteShellHost.swift", "RemoteShellIndicator.swift", "RemoteShellKeyframe.swift", "RemoteShellProof.swift", "RemoteShellProcs.swift", "RemoteShellPty.swift", "RemoteShellWire.swift"], "the remote shell files: \(holders)")
+    for f in Self.paneFiles {
+      let src = try Self.code(f)
+      #expect(!src.contains("RemoteShell") && !src.contains("shell.sock"), "\(f) holds a remote path")
+    }
+    // the host is made in one place, the app's controller, and the controller is started from one place
+    for f in Self.files(under: "apps/desktop/Sources", ext: ["swift"]) where !f.hasSuffix("/RemoteShellController.swift") {
+      let src = try Self.code(f)
+      #expect(!src.contains("RemoteShellHost("), "\(f) makes a host")
+      if !f.hasSuffix("/SupervisorController.swift") { #expect(!src.contains("RemoteShellController"), "\(f) reaches the controller") }
+    }
   }
 
   @Test func onlyTheWindowHoldsThePaneAndItOnlyPlacesHidesAndClosesIt() throws {

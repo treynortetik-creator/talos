@@ -221,7 +221,7 @@ fast_personal() (
     fi
   done
   for f in files msg; do
-    CHECK_NO_GIT=1 CHECK_EXTRA_RULES="$rules" bash scripts/check-no-personal.sh "$d/$f" || rc=1
+    CHECK_NO_GIT=1 CHECK_EXTRA_RULES="$rules" bash "${GS:-scripts}/check-no-personal.sh" "$d/$f" || rc=1
   done
   return $rc
 )

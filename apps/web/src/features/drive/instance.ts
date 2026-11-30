@@ -79,6 +79,7 @@ export function getDrive(client: TalosClient): Drive {
       setTimeout: (fn, ms) => setTimeout(fn, ms),
       clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
       fallbackEnabled: loadPhoneVoiceFallback,
+      turnOff: () => import('./driving.ts').then((m) => m.setDriving(client, false)),
       loadThread: loadDriveThread,
       saveThread: saveDriveThread,
       persist: { loadHeard, saveHeard, loadTouch, saveTouch, loadLocal, saveLocal },

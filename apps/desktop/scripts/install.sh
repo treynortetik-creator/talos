@@ -318,13 +318,22 @@ fi
 
 # One install or rollback at a time per folder: mkdir is the atomic claim. A lock whose owner is gone is taken over.
 take_lock() {
-  local owner
+  local owner lock_mtime
   if ! mkdir "$LOCK" 2>/dev/null; then
     [ -e "$LOCK" ] || [ -L "$LOCK" ] || { echo "install: cannot write to $DEST; nothing was changed" >&2; exit 1; }
     owner="$(cat "$LOCK/pid" 2>/dev/null || true)"
     case "$owner" in ''|*[!0-9]*) owner="" ;; esac
     if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
       echo "install: another install or rollback (pid $owner) is running in $DEST; nothing was changed" >&2; exit 7
+    fi
+    # No pid is a run that made the lock a moment ago and has not written it yet (mkdir and the pid write are two steps): not a dead
+    # owner. Such a lock is taken over only once it is old (30 s); a young one, or one whose age cannot be read, is busy.
+    if [ -z "$owner" ]; then
+      lock_mtime="$(/usr/bin/stat -f %m "$LOCK" 2>/dev/null || true)"
+      case "$lock_mtime" in ''|*[!0-9]*) lock_mtime="" ;; esac
+      if [ -z "$lock_mtime" ] || [ $(( $(/bin/date +%s) - lock_mtime )) -lt 30 ]; then
+        echo "install: another install or rollback is starting in $DEST; nothing was changed" >&2; exit 7
+      fi
     fi
     rm -rf "$LOCK"
     mkdir "$LOCK" 2>/dev/null || { echo "install: another install or rollback is running in $DEST; nothing was changed" >&2; exit 7; }
@@ -335,7 +344,12 @@ take_lock() {
 # An interrupted swap left no Talos.app but the copy that was set aside: put it back.
 put_back() {
   if [ ! -e "$TARGET" ] && [ ! -L "$TARGET" ] && is_talos_dir "$OLD"; then
-    mv "$OLD" "$TARGET" && echo "install: an interrupted swap was undone; $TARGET is the copy that was there before" >&2
+    if mv "$OLD" "$TARGET"; then
+      echo "install: an interrupted swap was undone; $TARGET is the copy that was there before" >&2
+    else
+      echo "install: could not put the copy that was set aside back as $TARGET; it is kept at $OLD (nothing was deleted); move it back by hand or run this again" >&2
+      return 1
+    fi
   fi
   return 0
 }
@@ -372,8 +386,9 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 take_lock
-# Finish what an earlier, killed run left: first the missing Talos.app, then the copy it had set aside.
-put_back
+# Finish what an earlier, killed run left: first the missing Talos.app, then the copy it had set aside. If the copy cannot be put
+# back it is the only one there is: stop here, so nothing below can delete it.
+put_back || exit 1
 if [ -d "$TARGET" ]; then keep_old_as_previous; fi
 identity_check
 

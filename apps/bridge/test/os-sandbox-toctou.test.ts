@@ -1,7 +1,8 @@
 // The extra lock's check runs again right before the session starts, and Talos writes its protected files as a new file each time
 // (so a hard link made earlier goes stale at the next write). Temp folders only; a link made between the first check and the
 // start is made by the test itself (the launch hands back the re-check; nothing here races a clock).
-import { afterEach, describe, expect, test } from 'bun:test'
+
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import {
   chmodSync,
   linkSync,
@@ -19,7 +20,7 @@ import { join } from 'node:path'
 import { loadExampleConfig } from '@talos-app/testkit'
 import { writeFileAtomic } from '../src/fsutil.ts'
 import { withGuardsSettings } from '../src/guards/install.ts'
-import { mainLaunchArgs } from '../src/guards/main-launch.ts'
+import { launchDefaults, mainLaunchArgs } from '../src/guards/main-launch.ts'
 import { osSandboxPreflight, osSandboxRecheck, osSandboxSettings } from '../src/guards/os-sandbox.ts'
 import { mainArgsWithGuards } from '../src/supervisor/worker-policy.ts'
 import { recordedWrite } from '../src/tripwire.ts'
@@ -38,6 +39,11 @@ function makeHome(on: boolean) {
   const cfg = { ...loadExampleConfig('default'), ...(on ? { os_sandbox: true } : {}) }
   writeFileSync(join(home, 'config.json'), JSON.stringify(cfg), { mode: 0o600 })
   writeFileSync(join(home, 'devices.json'), '{}', { mode: 0o600 })
+  // the lock needs the guards for Main (they carry the deny on the lock's own files)
+  if (on) {
+    mkdirSync(join(home, 'guards'))
+    writeFileSync(join(home, 'guards', 'settings.json'), '{}')
+  }
   return home
 }
 /** The second name a later, unsandboxed process makes for a protected file. */
@@ -188,4 +194,12 @@ describe('every path the settings emit is a real path (a symlinked parent of the
     expect(all.length).toBeGreaterThan(30)
     for (const x of all) expect(x, x).toBe(real(x))
   })
+})
+
+// the Talos homes of these tests sit in a temp folder: no folder besides the session's counts as one a session can write
+beforeAll(() => {
+  launchDefaults.writableRoots = []
+})
+afterAll(() => {
+  launchDefaults.writableRoots = undefined
 })

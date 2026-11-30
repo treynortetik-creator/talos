@@ -1,6 +1,7 @@
-// One view of the agent's terminal, read-only: opens it (one tap, one `term.open`), draws what the Mac sends, credits it, resumes by
-// byte offset after a lag, keeps it alive while the page is looking, and ends it. It owns no screen: `TermSink` is where bytes
-// go (xterm in the page, a fake in tests). There is no way here to send a key: nothing reads what the terminal would emit.
+// One view of the agent's terminal: opens it (one tap, one `term.open`, tier 'view' or 'type'), draws what the Mac sends, credits it,
+// resumes by byte offset after a lag, keeps it alive while the page is looking, and ends it. It owns no screen: `TermSink` is where
+// bytes go (xterm in the page, a fake in tests). A view tier has no way to send a key; a type view sends them only through
+// `type()`, into input.ts (at most once, never re-sent, nothing kept).
 //
 // The stream: `term.key{at}` is a picture exact for offset `at` (clear the screen, draw it, and the stream goes on from `at`);
 // `term.out{at}` carries the bytes from offset `at`. A frame that is not the next one is never drawn out of order: bytes already
@@ -8,7 +9,8 @@
 // were drawn, a few frames at a time, and also every 30 s while the page is visible, which is how the Mac knows someone is looking.
 import { newUlid, TERM_IDLE_S, TERM_MAX_S, type TermCloseWhy, termBytes } from '@talos-app/protocol'
 import { type TalosClient, TalosClientError } from '../../../lib/client.ts'
-import { endedWords, TERM_WORDS } from './words.ts'
+import { type InputState, keysIn, TermInput } from './input.ts'
+import { endedWords, maybeWords, notSentWords, TERM_WORDS } from './words.ts'
 
 export interface TermSink {
   /** Draws bytes (the page decodes them as UTF-8 in streaming mode); calls `done` once they are on screen. */
@@ -24,6 +26,8 @@ export type TermView =
   | { phase: 'opening'; target: string }
   | {
       phase: 'watching'
+      /** 'type' or 'shell' when keys may be sent (the Mac answered a type or shell open). */
+      tier: 'view' | 'type' | 'shell'
       target: string
       cols: number
       rows: number
@@ -38,6 +42,8 @@ export type TermSessionDeps = {
   client: TalosClient
   sink: TermSink
   onView(v: TermView): void
+  /** What typing is doing: characters waiting, and how many were Not sent (counts only). */
+  onInput?(s: InputState): void
   now?: () => number
   /** The page is on screen (the heartbeat only goes while it is). */
   visible?: () => boolean
@@ -60,6 +66,11 @@ export class TermSession {
   private beat: ReturnType<typeof setInterval> | null = null
   private offs: Array<() => void> = []
   private gen = 0
+  private input: TermInput | null = null
+  private inputState: InputState = { waiting: 0, notSent: 0, maybe: 0, rateLimited: false }
+  private wantTier: 'view' | 'type' | 'shell' = 'view'
+  /** Keys typed while the view was opening: Not sent, and carried into the input so the next acked key clears them. */
+  private openingLost = 0
 
   constructor(private d: TermSessionDeps) {}
 
@@ -79,8 +90,8 @@ export class TermSession {
     return (this.d.now ?? Date.now)()
   }
 
-  /** The owner tapped Watch. */
-  async start(target: string): Promise<void> {
+  /** The owner tapped Watch (tier 'view'), Open (tier 'type') or Open shell (tier 'shell': `target` is only a label, the open carries none). */
+  async start(target: string, tier: 'view' | 'type' | 'shell' = 'view'): Promise<void> {
     if (this.view.phase === 'opening' || this.view.phase === 'watching') return
     const term = this.d.client.term
     const termId = `tm_${newUlid()}`
@@ -90,6 +101,10 @@ export class TermSession {
     this.drawn = 0
     this.written = 0
     this.unackedFrames = this.unackedBytes = 0
+    this.wantTier = tier
+    this.openingLost = 0
+    this.inputState = { waiting: 0, notSent: 0, maybe: 0, rateLimited: false }
+    this.input = null
     this.set({ phase: 'opening', target })
     if (!term) return this.fail(target, TERM_WORDS.needsUpdate)
     const on = this.d.client.onFrame.bind(this.d.client)
@@ -97,10 +112,11 @@ export class TermSession {
       on('term.opened', (f) => f.term_id === termId && this.onOpened(target, f)),
       on('term.key', (f) => f.term_id === termId && this.drawKeyframe(f)),
       on('term.out', (f) => f.term_id === termId && this.onOut(f)),
+      on('term.input_ack', (f) => f.term_id === termId && this.input?.ack(f.n)),
       on('term.closed', (f) => f.term_id === termId && this.onClosed(target, f.why)),
     ]
     try {
-      await term.open({ termId, target, cols: 80, rows: 24 })
+      await term.open({ termId, ...(tier === 'shell' ? {} : { target }), cols: 80, rows: 24, tier })
     } catch (e) {
       if (gen !== this.gen) return
       this.fail(target, openErrorWords(e))
@@ -111,6 +127,7 @@ export class TermSession {
   close(): void {
     const id = this.termId
     this.gen++
+    this.stopInput() // the owner closed it: what was not acked is gone, as with any end
     this.teardown()
     if (id) void this.d.client.term?.close(id).catch(() => {})
     this.termId = null
@@ -122,10 +139,11 @@ export class TermSession {
     const target = this.view.phase === 'idle' ? 'main' : this.view.target
     const id = this.termId
     this.gen++
+    const lost = this.stopInput()
     this.teardown()
     if (id) void this.d.client.term?.close(id).catch(() => {})
     this.termId = null
-    this.set({ phase: 'ended', target, words })
+    this.set({ phase: 'ended', target, words: [words, ...this.lostWords(lost)].filter(Boolean).join(' ') })
   }
 
   /** The page's connection went away: the relay closed the view with it, so this one is over. */
@@ -136,6 +154,7 @@ export class TermSession {
 
   dispose(): void {
     this.gen++
+    this.stopInput()
     this.teardown()
     const id = this.termId
     if (id && (this.view.phase === 'watching' || this.view.phase === 'opening'))
@@ -145,12 +164,64 @@ export class TermSession {
 
   // ---- frames --------------------------------------------------------------------------------------------------------
 
-  private onOpened(target: string, f: { cols: number; rows: number; max_s: number }) {
+  /** The owner's window changed size: a shell takes it (the Mac app's pty is resized), the agent's pane never does. */
+  resize(cols: number, rows: number): void {
+    const v = this.view
+    if (v.phase !== 'watching' || v.tier !== 'shell' || !this.termId) return
+    if (v.cols === cols && v.rows === rows) return
+    void this.d.client.term?.resize(this.termId, cols, rows).catch(() => {})
+    this.d.sink.resize(cols, rows)
+    this.set({ ...v, cols, rows })
+  }
+
+  /** The owner typed `bytes` (a key, a line). False when this view takes no typing: nothing is kept. */
+  type(bytes: Uint8Array): boolean {
+    if (this.view.phase === 'opening' && this.wantTier !== 'view') {
+      // typed before the Mac answered the open: not sent, and said so (never dropped silently)
+      this.openingLost += keysIn(bytes)
+      this.setInput({ ...this.inputState, notSent: this.openingLost })
+      return false
+    }
+    if (this.view.phase !== 'watching' || this.view.tier === 'view') return false
+    return this.input?.type(bytes) ?? false
+  }
+
+  /** Keys Not sent so far in this view (a count, never what they were). */
+  get notSent(): number {
+    return this.inputState.notSent
+  }
+
+  private setInput(s: InputState) {
+    this.inputState = s
+    this.d.onInput?.(s)
+  }
+
+  private startInput(termId: string) {
+    const term = this.d.client.term
+    if (!term) return
+    this.input = new TermInput(
+      {
+        send: (n, bytes, hooks) => term.input(termId, n, bytes, hooks),
+        onState: (s) => {
+          this.setInput(s)
+        },
+        onStalled: () => this.abort(TERM_WORDS.stalled),
+        onBroken: () => this.abort(TERM_WORDS.outOfStep),
+        setTimer: (f, ms) => setTimeout(f, ms),
+        clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+      },
+      this.openingLost,
+    )
+  }
+
+  private onOpened(target: string, f: { cols: number; rows: number; max_s: number; tier: 'view' | 'type' | 'shell' }) {
     if (this.view.phase === 'ended' || this.view.phase === 'idle') return
     const again = this.view.phase === 'watching'
     this.d.sink.resize(f.cols, f.rows)
+    if (!again && f.tier !== 'view' && f.tier === this.wantTier && this.termId) this.startInput(this.termId)
     this.set({
       phase: 'watching',
+      tier: this.input ? this.wantTier : 'view',
       target,
       cols: f.cols,
       rows: f.rows,
@@ -220,12 +291,23 @@ export class TermSession {
       void this.d.client.term?.resume(this.termId as string, this.drawn).catch(() => {})
       return
     }
+    const lost = this.stopInput()
     this.teardown()
     this.termId = null
-    this.set(why === 'closed' ? { phase: 'idle' } : { phase: 'ended', target, words: endedWords(why) })
+    this.set(
+      why === 'closed' && lost.notSent + lost.maybe === 0
+        ? { phase: 'idle' }
+        : {
+            phase: 'ended',
+            target,
+            words:
+              [endedWords(why, this.wantTier === 'shell'), ...this.lostWords(lost)].filter(Boolean).join(' ') || null,
+          },
+    )
   }
 
   private fail(target: string, words: string) {
+    this.stopInput()
     this.teardown()
     this.termId = null
     this.set({ phase: 'ended', target, words })
@@ -241,6 +323,18 @@ export class TermSession {
       const id = this.termId
       if (id && (this.d.visible?.() ?? true)) this.d.client.term?.ack(id, this.written)
     }, HEARTBEAT_MS)
+  }
+
+  /** Typing ends with the view: what never left the page is Not sent, what was sent and not acked may have reached the pane. */
+  private stopInput(): InputState {
+    this.input?.stop()
+    const lost = this.inputState
+    this.input = null
+    return lost
+  }
+
+  private lostWords(l: InputState): string[] {
+    return [notSentWords(l.notSent), maybeWords(l.maybe)].filter((w): w is string => w !== null)
   }
 
   private teardown() {

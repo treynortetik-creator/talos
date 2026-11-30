@@ -54,7 +54,8 @@ final class AttestCoordinatorTests: XCTestCase {
                 if prompts.hold { return await withCheckedContinuation { prompts.waiting = $0 } }
                 return prompts.answer
             },
-            now: { [unowned self] in clockNow }, changed: { changed.n += 1 }, remove: { removed.n += 1 })
+            now: { [unowned self] in clockNow }, changed: { changed.n += 1 }, remove: { removed.n += 1 },
+            pause: { _ in }, scheduleRetry: { _, _ in {} })   // no second to wait, no timer to run
         return World(store: store, profile: profile, trust: trust, stub: stub, coordinator: coordinator, prompts: prompts, removed: removed, changed: changed)
     }
 
@@ -392,11 +393,12 @@ final class PairedSessionCookieTests: XCTestCase {
 final class TrustWordsTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 3_000_000)
 
-    func testTheBannerSaysWhatIsOffAndWhyAndWhenItWasLastConfirmed() {
-        let text = TrustWords.banner(lastVerified: now.addingTimeInterval(-3 * 3600), reason: .macOffline, host: "mine.example.com", now: now)
-        XCTAssertTrue(text.hasPrefix("Can't confirm this is your Mac. Sharing and some phone features are off until it answers."), text)
-        XCTAssertFalse(text.contains("Camera, mic"), "no absolute claim: a file input that opens the system camera is not a WebKit check")
+    func testTheBannerSaysPlainlyThatTheMacCannotBeReachedAndTheDetailsSayWhyAndWhen() {
+        XCTAssertEqual(TrustWords.banner, "Can't reach your Mac right now. Sharing is paused until it answers.")
+        XCTAssertFalse(TrustWords.banner.contains("example"), "no host in the first line")
+        let text = TrustWords.details(lastVerified: now.addingTimeInterval(-3 * 3600), reason: .macOffline, host: "mine.example.com", now: now)
         XCTAssertTrue(text.contains("Your Mac is not connected to the Talos server."), text)
+        XCTAssertTrue(text.contains("mine.example.com"), text)
         XCTAssertTrue(text.hasSuffix("Last confirmed 3 hours ago."), text)
     }
 

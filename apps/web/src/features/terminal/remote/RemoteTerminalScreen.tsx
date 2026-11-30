@@ -1,21 +1,34 @@
 // The Terminal screen in a browser and in the iPhone app (the Mac app keeps its native terminal; TerminalScreen routes here when
 // it is not in that app). Piece 1 of the remote terminal: a read-only view of the agent's tmux pane, Main's or a thread's own.
 //
+// Piece 3 adds a third fixed card, "Open a shell on your Mac" (only when the Mac lists term-shell/1): a login shell the Mac app runs, with a
+// red bar and the typing controls (Hide typing starts on). Like the others it opens only from a tap on that card on this screen: no deep
+// link, query, notification action or agent card can open or prefill it, and nothing here reads the URL.
+//
+// Piece 2 adds the type tier: a second fixed card, "Type into your agent's terminal" (its own tap, never an upgrade in place), and in a
+// type view the keys go to the pane: on a computer by typing in the terminal, on a phone by the keys bar and text line (TypingBar).
 // The card is FIXED app UI. Nothing an agent writes can make, fill in or point at it: there is no agent card, no deep link and no
 // notification button that opens it, and one tap on Watch is one view. Before the tap nothing is asked of the Mac. After it the
 // terminal is xterm.js, read-only; closing it, leaving the screen, or losing the connection ends the view.
-import { TERM_VIEW_FEATURE } from '@talos-app/protocol'
+//
+// The ways IN to this screen are the menu's Terminal entry and a message's "Open terminal" action (features/terminal/openTerminal.ts).
+// Both only bring the owner to the cards: neither picks a card, a target or a tier, and nothing they carry is read here.
+import { TERM_SHELL_FEATURE, TERM_TYPE_FEATURE, TERM_VIEW_FEATURE } from '@talos-app/protocol'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTalos, useTalosClient } from '../../../lib/client.ts'
 import { Button } from '../../../ui/button.tsx'
 import { cn } from '../../../ui/cn.ts'
 import { useWorkersStatus } from '../../thread-sessions/store.ts'
 import { bufferedSink } from './buffered.ts'
+import type { InputState } from './input.ts'
 import { secondsLeft, TermSession, type TermView } from './session.ts'
-import { TERM_WORDS, terminalTitle, timeLeft } from './words.ts'
-import { type MountedTerminal, mountTerminal } from './xtermMount.ts'
+import { type Target, TermCards } from './TermCards.tsx'
+import { TypingBar } from './TypingBar.tsx'
+import { maybeWords, notSentWords, TERM_WORDS, terminalTitle, timeLeft, typingLine, withName } from './words.ts'
+import { FONT_MAX, type MountedTerminal, mountTerminal } from './xtermMount.ts'
 
-type Target = { id: string; name: string }
+/** A touch device (a phone or tablet): it types with the keys bar and text line, not with a keyboard on the terminal. */
+const isTouch = (): boolean => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
 
 /** Main, and every thread whose own session is running (a thread on the shared session has no pane of its own to show). */
 function useTargets(): Target[] {
@@ -33,11 +46,12 @@ function useTargets(): Target[] {
 }
 
 /** Why the card cannot be used now, in words; null when it can. */
-function useUnavailable(): string | null {
+function useUnavailable(kind: 'view' | 'type' | 'shell' = 'view'): string | null {
   const macOnline = useTalos((s) => s.presence.bridge_online)
-  const macHas = useTalos((s) => s.presence.features?.includes(TERM_VIEW_FEATURE) === true)
+  const feature = kind === 'shell' ? TERM_SHELL_FEATURE : kind === 'type' ? TERM_TYPE_FEATURE : TERM_VIEW_FEATURE
+  const macHas = useTalos((s) => s.presence.features?.includes(feature) === true)
   const known = useTalos((s) => s.presence.features !== undefined)
-  const relayHas = useTalos((s) => s.relayFeatures.includes(TERM_VIEW_FEATURE))
+  const relayHas = useTalos((s) => s.relayFeatures.includes(feature))
   const pinned = useTalos((s) => s.devicePinned)
   const readySeq = useTalos((s) => s.readySeq ?? 0)
   if (!pinned) return TERM_WORDS.unpinned
@@ -47,76 +61,30 @@ function useUnavailable(): string | null {
   return null
 }
 
-function Card({
-  targets,
-  words,
-  unavailable,
-  onWatch,
-  busy,
-}: {
-  targets: Target[]
-  words: string | null
-  unavailable: string | null
-  onWatch: (target: string) => void
-  busy: boolean
-}) {
-  const [target, setTarget] = useState('main')
-  const chosen = targets.some((t) => t.id === target) ? target : 'main'
-  return (
-    <section
-      data-testid="terminal-card"
-      aria-labelledby="remote-term-title"
-      className="mx-auto flex w-full max-w-md flex-col gap-4 p-6"
-    >
-      <h1 id="remote-term-title" className="text-lg font-semibold text-text">
-        {TERM_WORDS.cardTitle}
-      </h1>
-      <p className="text-md text-text-2">{TERM_WORDS.cardLine}</p>
-      {words && (
-        <p role="status" data-testid="terminal-ended" className="text-md text-text">
-          {words}
-        </p>
-      )}
-      {targets.length > 1 && (
-        <label className="flex flex-col gap-1 text-sm text-text-2">
-          {TERM_WORDS.pickerLabel}
-          <select
-            data-testid="terminal-target"
-            value={chosen}
-            onChange={(e) => setTarget(e.target.value)}
-            className="min-h-11 rounded-button border border-line bg-surface px-3 text-md text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-          >
-            {targets.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      {unavailable && (
-        <p data-testid="terminal-unavailable" className="text-sm text-text-2">
-          {unavailable}
-        </p>
-      )}
-      <Button
-        data-testid="terminal-watch"
-        onClick={() => onWatch(chosen)}
-        aria-disabled={busy || unavailable !== null}
-        className={cn((busy || unavailable !== null) && 'opacity-50')}
-      >
-        {busy ? TERM_WORDS.opening : words ? TERM_WORDS.watchAgain : TERM_WORDS.watch}
-      </Button>
-    </section>
-  )
+/** How many columns and rows of the biggest font fit a box (the shell's own size: the font stays readable instead of shrinking to fit 80 columns). */
+export function shellSizeFor(width: number, height: number): { cols: number; rows: number } | null {
+  if (!(width > 0) || !(height > 0)) return null
+  const cols = Math.floor((width - 16) / (FONT_MAX * 0.6))
+  const rows = Math.floor((height - 16) / (FONT_MAX * 1.25))
+  return { cols: Math.max(20, Math.min(500, cols)), rows: Math.max(5, Math.min(200, rows)) }
 }
 
 export default function RemoteTerminalScreen() {
   const client = useTalosClient()
   const targets = useTargets()
   const unavailable = useUnavailable()
+  const typeUnavailable = useUnavailable('type')
+  const shellUnavailable = useUnavailable('shell')
+  // the shell card exists only for a Mac that lists term-shell/1 (an older one has no shell to offer)
+  const shellListed = useTalos((s) => s.presence.features?.includes(TERM_SHELL_FEATURE) === true)
   const connection = useTalos((s) => s.connection)
   const [view, setView] = useState<TermView>({ phase: 'idle' })
+  const [input, setInput] = useState<InputState>({ waiting: 0, notSent: 0, maybe: 0, rateLimited: false })
+  const [tooLong, setTooLong] = useState(false)
+  // what the owner asked for on the last tap: the terminal is mounted for typing only when it was the type card
+  const [asked, setAsked] = useState<'view' | 'type' | 'shell'>('view')
+  const touch = useMemo(isTouch, [])
+  const typeButton = useRef<HTMLButtonElement>(null)
   const [now, setNow] = useState(() => Date.now())
   // what the Mac sends before xterm has loaded is held, up to 1 MiB: past that, or if xterm never loads, the view ends with words
   const sink = useMemo(() => bufferedSink(1024 * 1024, () => abortRef.current(TERM_WORDS.loadFailed)), [])
@@ -127,6 +95,7 @@ export default function RemoteTerminalScreen() {
         client,
         sink: sink.sink,
         onView: setView,
+        onInput: setInput,
         visible: () => document.visibilityState === 'visible',
       }),
     [client, sink],
@@ -146,6 +115,7 @@ export default function RemoteTerminalScreen() {
 
   // xterm is loaded when the screen opens, and put in the page when a view starts.
   const watching = view.phase === 'watching' || view.phase === 'opening'
+  const typing = asked !== 'view' && watching
   const size = view.phase === 'watching' ? { cols: view.cols, rows: view.rows } : { cols: 80, rows: 24 }
   const sizeRef = useRef(size)
   sizeRef.current = size
@@ -155,7 +125,17 @@ export default function RemoteTerminalScreen() {
     let gone = false
     let m: MountedTerminal | null = null
     setLoadError(false)
-    mountTerminal(host, sizeRef.current)
+    mountTerminal(
+      host,
+      sizeRef.current,
+      typing
+        ? {
+            send: (bytes) => void session.type(bytes),
+            tooLong: () => setTooLong(true),
+            coarse: touch,
+          }
+        : null,
+    )
       .then((t) => {
         if (gone) return t.dispose()
         m = t
@@ -163,6 +143,7 @@ export default function RemoteTerminalScreen() {
         sink.attach(t.sink)
         const width = boxRef.current?.clientWidth
         if (width) t.fitTo(width)
+        if (typing && !touch) t.focus()
       })
       .catch(() => {
         if (gone) return
@@ -175,7 +156,7 @@ export default function RemoteTerminalScreen() {
       mounted.current = null
       m?.dispose()
     }
-  }, [watching, sink, session])
+  }, [watching, typing, touch, sink, session])
 
   // fit the pane's columns to the box, whenever the box or the pane changes
   const cols = view.phase === 'watching' ? view.cols : 0
@@ -191,6 +172,34 @@ export default function RemoteTerminalScreen() {
     return () => ro.disconnect()
   }, [watching, cols])
 
+  // A shell is the owner's own pty: the window it is shown in decides its size (the agent's pane never does). The size is asked for
+  // once the shell is open and again, a moment after the box stops changing, whenever the box changes.
+  const shellOpen = view.phase === 'watching' && view.tier === 'shell'
+  useEffect(() => {
+    const box = boxRef.current
+    if (!shellOpen || !box) return
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const ask = () => {
+      const size = shellSizeFor(box.clientWidth, box.clientHeight)
+      if (size) session.resize(size.cols, size.rows)
+    }
+    const later = () => {
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(ask, 250)
+    }
+    ask()
+    if (typeof ResizeObserver !== 'function')
+      return () => {
+        if (timer) clearTimeout(timer)
+      }
+    const ro = new ResizeObserver(later)
+    ro.observe(box)
+    return () => {
+      ro.disconnect()
+      if (timer) clearTimeout(timer)
+    }
+  }, [shellOpen, session])
+
   // the header's time left follows the clock, a few times a minute
   useEffect(() => {
     if (view.phase !== 'watching') return
@@ -198,40 +207,86 @@ export default function RemoteTerminalScreen() {
     return () => clearInterval(t)
   }, [view.phase])
 
-  const onWatch = useCallback(
-    (target: string) => {
-      if (unavailable) return
+  const onStart = useCallback(
+    (target: string, tier: 'view' | 'type' | 'shell') => {
+      if (tier === 'shell' ? shellUnavailable : tier === 'type' ? typeUnavailable : unavailable) return
       setNow(Date.now())
-      void session.start(target)
+      setAsked(tier)
+      setInput({ waiting: 0, notSent: 0, maybe: 0, rateLimited: false })
+      setTooLong(false)
+      void session.start(target, tier)
     },
-    [session, unavailable],
+    [session, unavailable, typeUnavailable, shellUnavailable],
   )
+  /** Watch only: the type view is closed and a view-tier one is opened (a new open, not a change in place). */
+  const onWatchOnly = useCallback(() => {
+    const target = view.phase === 'idle' ? 'main' : view.target
+    session.close()
+    onStart(target, 'view')
+  }, [session, view, onStart])
+  /** Switch to typing: the view is closed and the type card is shown, to be tapped (never upgraded in place). */
+  const onSwitch = useCallback(() => {
+    session.close()
+    setTimeout(() => typeButton.current?.focus(), 0)
+  }, [session])
 
   if (view.phase !== 'watching' && view.phase !== 'opening') {
     return (
-      <Card
+      <TermCards
+        ref={typeButton}
         targets={targets}
         words={view.phase === 'ended' ? view.words : null}
         unavailable={unavailable}
-        onWatch={onWatch}
-        busy={false}
+        typeUnavailable={typeUnavailable}
+        shellListed={shellListed}
+        shellUnavailable={shellUnavailable}
+        onStart={onStart}
+        again={view.phase === 'ended'}
       />
     )
   }
 
+  const shell = view.phase === 'watching' ? view.tier === 'shell' : asked === 'shell'
   const name = targets.find((t) => t.id === view.target)?.name ?? TERM_WORDS.main
   const left = view.phase === 'watching' ? timeLeft(secondsLeft(view, now)) : ''
+  const typeView = view.phase === 'watching' ? view.tier !== 'view' : asked !== 'view'
+  const status =
+    view.phase === 'opening'
+      ? TERM_WORDS.opening
+      : typeView
+        ? `${view.lagging ? `${TERM_WORDS.catchingUp} · ` : ''}${shell ? `${TERM_WORDS.shellStatus} · ${left}` : typingLine(touch ? 'phone' : 'browser', left)}`
+        : `${view.lagging ? TERM_WORDS.catchingUp : TERM_WORDS.watching} · read-only · ${left}`
+  const lost =
+    [input.rateLimited ? TERM_WORDS.tooFast : null, notSentWords(input.notSent), maybeWords(input.maybe)]
+      .filter(Boolean)
+      .join(' ') || null
   return (
-    <div data-testid="remote-terminal" className="flex h-full min-h-0 min-w-0 flex-col">
-      <header className="flex shrink-0 items-center gap-2 border-b border-line bg-surface px-3 py-2">
+    <div
+      data-testid="remote-terminal"
+      data-tier={shell ? 'shell' : typeView ? 'type' : 'view'}
+      className="flex h-full min-h-0 min-w-0 flex-col"
+    >
+      <header
+        data-testid="terminal-bar"
+        className={cn(
+          'flex shrink-0 items-center gap-2 border-b border-line bg-surface px-3 py-2',
+          // amber for typing into the agent's pane, red for a shell on the Mac
+          typeView && (shell ? 'border-t-4 border-t-danger' : 'border-t-4 border-t-warn'),
+        )}
+      >
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-md font-semibold text-text">{terminalTitle(name)}</h1>
+          <h1 className="truncate text-md font-semibold text-text">
+            {shell ? TERM_WORDS.shellTitle : terminalTitle(name)}
+          </h1>
           <p data-testid="terminal-status" className="truncate text-xs text-text-2">
-            {view.phase === 'opening'
-              ? TERM_WORDS.opening
-              : `${view.lagging ? TERM_WORDS.catchingUp : TERM_WORDS.watching} · read-only · ${left}`}
+            {status}
           </p>
         </div>
+        {typeView && !shell && (
+          <Button variant="outline" data-testid="terminal-watch-only" onClick={onWatchOnly}>
+            {TERM_WORDS.watchOnly}
+          </Button>
+        )}
         <Button variant="outline" data-testid="terminal-close" onClick={() => session.close()}>
           {TERM_WORDS.close}
         </Button>
@@ -245,13 +300,48 @@ export default function RemoteTerminalScreen() {
         ref={boxRef}
         // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be reachable by keyboard
         tabIndex={0}
-        aria-label={TERM_WORDS.terminalLabel}
+        aria-label={
+          shell ? TERM_WORDS.terminalLabelShell : typeView ? TERM_WORDS.terminalLabelTyping : TERM_WORDS.terminalLabel
+        }
         data-testid="terminal-box"
         className="min-h-0 min-w-0 flex-1 overflow-auto bg-[#0a0e10] p-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
       >
         <div ref={hostRef} data-testid="terminal-host" className="w-fit" />
       </section>
-      <p className="shrink-0 border-t border-line bg-surface px-4 py-3 text-sm text-text-2">{TERM_WORDS.footer}</p>
+      {typeView && (lost || tooLong) && (
+        <p
+          role="status"
+          data-testid="terminal-not-sent"
+          className="shrink-0 border-t border-line bg-surface px-4 py-2 text-sm font-medium text-warn"
+        >
+          {tooLong ? TERM_WORDS.tooLong : lost}
+        </p>
+      )}
+      {typeView && touch && view.phase === 'watching' && view.tier !== 'view' && (
+        <TypingBar
+          startHidden={shell}
+          send={(b) => {
+            setTooLong(false)
+            return session.type(b)
+          }}
+          applicationCursorKeys={() => mounted.current?.applicationCursorKeys() ?? false}
+          onTooLong={() => setTooLong(true)}
+        />
+      )}
+      {typeView ? (
+        <p className="shrink-0 border-t border-line bg-surface px-4 py-3 text-sm text-text-2">
+          {shell ? TERM_WORDS.shellHint : withName(touch ? TERM_WORDS.phoneHint : TERM_WORDS.webHint, name)}
+        </p>
+      ) : (
+        <div className="flex shrink-0 flex-col gap-2 border-t border-line bg-surface px-4 py-3">
+          <p className="text-sm text-text-2">{typeUnavailable ? TERM_WORDS.footer : TERM_WORDS.typeFooterWatch}</p>
+          {!typeUnavailable && (
+            <Button data-testid="terminal-switch-typing" onClick={onSwitch}>
+              {TERM_WORDS.switchToTyping}
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   )
 }

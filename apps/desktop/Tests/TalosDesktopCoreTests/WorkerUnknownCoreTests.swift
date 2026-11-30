@@ -52,12 +52,34 @@ struct WorkerUnknownCoreTests {
     #expect(TmuxCommands.parseClientActivity("") == [])
     #expect(TmuxCommands.parseClientActivity("1793400000\n") == [1_793_400_000])
     #expect(TmuxCommands.parseClientActivity("1793400000\n1793400005\n") == [1_793_400_000, 1_793_400_005])
-    // an empty row is a control-mode client (the remote terminal view): skipped, never "can't be read"
-    #expect(TmuxCommands.parseClientActivity("\n") == [])
-    #expect(TmuxCommands.parseClientActivity("\n1793400005\n") == [1_793_400_005])
+    // a V row is the remote terminal view (TERM=talos-view): skipped, never someone at the keyboard
+    #expect(TmuxCommands.parseClientActivity("V\n") == [])
+    #expect(TmuxCommands.parseClientActivity("V\n1793400005\n") == [1_793_400_005])
+    #expect(TmuxCommands.parseClientActivity("1793400005\nV\n") == [1_793_400_005])
+    // a number is a person, whatever kind of tmux client it is: an iTerm2 -CC client is control mode too, and still counts
+    #expect(TmuxCommands.parseClientActivity("1793400007\nV\n") == [1_793_400_007])
+    // the newline that ends tmux's last row is not a row; a missing one changes nothing
+    #expect(TmuxCommands.parseClientActivity("1793400000") == [1_793_400_000])
+    #expect(TmuxCommands.parseClientActivity("V") == [])
+    // an empty row can't be told from a person: not "nobody is typing"
+    #expect(TmuxCommands.parseClientActivity("\n") == nil)
+    #expect(TmuxCommands.parseClientActivity("\n1793400005\n") == nil)
+    #expect(TmuxCommands.parseClientActivity("V\n\n") == nil)
+    #expect(TmuxCommands.parseClientActivity("1793400000\n\n") == nil)
     // a client we can't read is not "nobody is typing"
     #expect(TmuxCommands.parseClientActivity("soon\n") == nil)
     #expect(TmuxCommands.parseClientActivity("1793400000\nsoon\n") == nil)
+    #expect(TmuxCommands.parseClientActivity("v\n") == nil)
+    #expect(TmuxCommands.parseClientActivity("VV\n") == nil)
+    #expect(TmuxCommands.parseClientActivity("nan\n") == nil)
+    #expect(TmuxCommands.parseClientActivity("inf\n") == nil)
+  }
+
+  @Test func clientListFormatMarksTheViewByItsTermName() {
+    let c = TmuxCommands(tmux: "/usr/bin/tmux", socket: "s", configPath: "/c.conf", session: "agent")
+    #expect(
+      c.listClientsActivity()
+        == ["/usr/bin/tmux", "-L", "s", "-f", "/c.conf", "list-clients", "-t", "=agent", "-F", "#{?#{==:#{client_termname},talos-view},V,#{client_activity}}"])
   }
 
   @Test func aDedicatedBlockWeCantReadIsUnreadableNotOff() {

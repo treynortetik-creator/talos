@@ -126,6 +126,8 @@ export function createClientSession(
       // A snapshot still waiting to be written must not land after a sign-out has emptied the cache.
       if (c.saveTimer) clearTimeout(c.saveTimer)
       c.saveTimer = null
+      if (c.inboxSaveTimer) clearTimeout(c.inboxSaveTimer)
+      c.inboxSaveTimer = null
       c.stopPing()
       c.clearLinkTimers() // the probe and the stable timer
       if (c.flushRetryTimer) clearTimeout(c.flushRetryTimer)
@@ -137,6 +139,7 @@ export function createClientSession(
       c.unreadSeqs.clear()
       c.inboxBefore.clear()
       c.inboxForget()
+      c.dropPendingMediaFetches()
       c.rejectAllPending(new NoAnswerError('internal', 'Closed'))
       for (const id of [...configWaiters.keys()]) settleConfig(id, new TalosClientError('internal', 'Closed'))
       if (typeof window !== 'undefined') {

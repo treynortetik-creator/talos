@@ -277,7 +277,7 @@ describe('peer list on a custom home after a copy', () => {
   test('says secret yes and no re-linking line', async () => {
     const t = setup()
     ACCOUNT_HOME_TEST.home = t.account
-    h = await startHarness({ startBridge: false })
+    h = await startHarness({ startBridge: false, cliStub: true })
     const kc = keychain()
     kc.data.set(`${SVC}\u0000${ACC}`, FAKE_SECRET)
     setPeers(h.home, ['atlas'])

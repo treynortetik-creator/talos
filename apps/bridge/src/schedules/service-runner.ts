@@ -5,7 +5,7 @@ import { postSystemNotice } from '../context.ts'
 import { coldAfterMs } from '../heartbeat/cold.ts'
 import { BUSY_SUMMARY } from '../heartbeat/run-parts.ts'
 import type { RunOutput } from '../heartbeat/runner.ts'
-import { runNowProblem } from '../heartbeat/tested.ts'
+import { runNowCheck } from '../heartbeat/tested.ts'
 import { scheduleRunNotification } from '../notify.ts'
 import { WorkerStore } from '../worker/store.ts'
 import type { AdapterError } from './chronos-adapter.ts'
@@ -67,8 +67,10 @@ export async function offer(
   windowEnds: string | null,
   trigger: 'clock' | 'run_now',
   again: boolean,
+  /** Set to true just before the step that can start the job (the offer is recorded): a throw after it may have started it. */
+  progress?: { started: boolean },
 ): Promise<
-  | { ok: true; runId: string }
+  | { ok: true; runId: string; untested?: boolean }
   | { ok: false; code: 'held' | 'schedule_invalid' | 'schedule_not_found'; testRequired?: string }
 > {
   // A wake_me timer is never a schedule_run: the bridge delivers its note as the agent's own words (wake-me/service.ts).
@@ -93,11 +95,17 @@ export async function offer(
   if (!detail) return { ok: false, code: 'schedule_not_found' }
   const hb = heartbeatConfigFromMeta(detail.detail.schedule.meta)
   // Run now is judged on the job as it is NOW (this fresh read), never on a snapshot that may be stale: every route to a manual
-  // heartbeat run, the tool re-offer included, passes here (docs/HEARTBEAT.md "A test before turning on").
-  if (hb && trigger === 'run_now') {
-    const testRequired = runNowProblem(this.ctx.paths.home, this.now(), detail.detail.schedule)
-    if (testRequired) return { ok: false, code: 'schedule_invalid', testRequired }
+  // heartbeat run, the tool re-offer included, passes here (docs/HEARTBEAT.md "A test before turning on"). Untested, it runs and
+  // `untested` is the owner's warning; settings that do not parse strictly are refused.
+  const check =
+    hb && trigger === 'run_now' ? runNowCheck(this.ctx.paths.home, this.now(), detail.detail.schedule) : null
+  if (check && typeof check === 'object') return { ok: false, code: 'schedule_invalid', testRequired: check.refuse }
+  if (hb && check === 'untested') {
+    if (progress) progress.started = true
+    const r = this.startHeartbeat({ id, ds, fireAt, windowEnds, trigger, again, hb, contentHash: sp.contentHash })
+    return r.ok ? { ...r, untested: true } : r
   }
+  if (hb && progress) progress.started = true
   if (hb) return this.startHeartbeat({ id, ds, fireAt, windowEnds, trigger, again, hb, contentHash: sp.contentHash })
   const snap = this.lastGood ?? (await this.safeSnapshot())
   const job = snap.schedules.find((s) => s.id === id)
@@ -119,6 +127,7 @@ export async function offer(
     // a re-offer after a SKIP keeps the count of the offers before it
     ...(trigger === 'clock' && before?.skips ? { skips: before.skips } : {}),
   }
+  if (progress) progress.started = true
   if (!this.sidecar.recordOffer(o)) return { ok: false, code: 'schedule_invalid' }
   const ts = this.iso()
   await this.ctx.emit(

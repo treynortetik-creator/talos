@@ -14,8 +14,9 @@ import {
   type ScheduleT,
 } from '@talos-app/protocol'
 import { MAX_RESOLVE_AGE_MS } from '../cards-ledger.ts'
+import { postSystemNotice } from '../context.ts'
 import { errorFrame, scheduleAckFrame, scheduleDetailFrame, schedulesSnapshotFrame } from '../frames-out.ts'
-import { runNowProblem, TEST_REQUIRED_FIELD } from '../heartbeat/tested.ts'
+import { runNowCheck, TEST_REQUIRED_FIELD, untestedLine } from '../heartbeat/tested.ts'
 import { say } from '../owner-words.ts'
 import type { ClosedAdapter } from './closed-adapter.ts'
 import { type Discovered, localZone } from './discovery.ts'
@@ -239,18 +240,23 @@ export function runNowDay(this: ScheduleService, job: ScheduleT): string {
 
 /** Why a job could not be started now: the owner's Run now shows it as an error frame, Main's `schedule_rerun` as the tool's answer. */
 export type RunNowOutcome =
-  | { ok: true }
+  | { ok: true; untested?: boolean }
   | { ok: false; code: ErrorCodeT; message: string; fields?: Array<{ path: string; message: string }> }
 
 /**
  * The rules of "run this job now", shared by the owner's Run now and Main's `schedule_rerun`: bounded by the claim, never a card.
- * Held, already running, the heartbeat test gate, and where it may run.
+ * Held, already running, and where it may run. A heartbeat that is off and has no fresh test of its settings runs, `untested`.
  */
 export async function startRunNow(
   this: ScheduleService,
   job: ScheduleT,
   d: Discovered,
-  o: { where: Of<'schedule.run_now'>['where']; again: boolean },
+  o: {
+    where: Of<'schedule.run_now'>['where']
+    again: boolean
+    /** Becomes true just before the step that can start the job; a throw after it may have started it (schedule_rerun). */
+    progress?: { started: boolean }
+  },
 ): Promise<RunNowOutcome> {
   const refuse = (
     code: ErrorCodeT,
@@ -261,11 +267,11 @@ export async function startRunNow(
   if (job.today === 'running') return refuse('already_running', 'That job is already running.')
   // A heartbeat is never an agent run: Run now always means "check now", in this bridge, whatever the job's runner says.
   const isHeartbeat = heartbeatConfigFromMeta(job.meta) !== null
-  // ...and Run now is not a way round the test gate: a heartbeat that is OFF needs the same fresh pass that turning it on needs.
-  if (isHeartbeat) {
-    const needTest = runNowProblem(this.ctx.paths.home, this.now(), job)
-    if (needTest) return refuse('schedule_invalid', needTest, [{ path: TEST_REQUIRED_FIELD, message: needTest }])
-  }
+  // ...and a heartbeat that is OFF is held to the same reminder as turning it on: with no fresh pass it runs, and the owner is told
+  const check = isHeartbeat ? runNowCheck(this.ctx.paths.home, this.now(), job) : null
+  if (check && typeof check === 'object')
+    return refuse('schedule_invalid', check.refuse, [{ path: TEST_REQUIRED_FIELD, message: check.refuse }])
+  const untested = check === 'untested'
   const sessionable = isHeartbeat || (job.permissions !== 'restricted' && job.kind === 'claude')
   if (!isHeartbeat && o.where === 'session' && (!sessionable || job.runner === 'both'))
     return refuse('schedule_read_only', "That job can't run in the live session (read-only or restricted).")
@@ -273,7 +279,8 @@ export async function startRunNow(
   if (inSession) {
     if (!sessionable) return refuse('schedule_read_only', "That job can't run in the live session.")
     const ds = this.runNowDay(job)
-    const r = await this.offer(job.id, ds, null, null, 'run_now', o.again)
+    const r = await this.offer(job.id, ds, null, null, 'run_now', o.again, o.progress)
+    if (r.ok && r.untested) return { ok: true, untested: true }
     if (!r.ok) {
       if (r.testRequired)
         return refuse('schedule_invalid', r.testRequired, [{ path: TEST_REQUIRED_FIELD, message: r.testRequired }])
@@ -283,12 +290,13 @@ export async function startRunNow(
       )
     }
   } else {
+    if (o.progress) o.progress.started = true
     const r = await d.adapter.startHeadless(job.id, { again: o.again })
     if (!r.ok) {
       return refuse(r.code, r.message)
     }
   }
-  return { ok: true }
+  return untested ? { ok: true, untested: true } : { ok: true }
 }
 
 /** Run now (S3.3 "Run now in the session", S8.3): bounded by the claim, never a card. */
@@ -302,6 +310,13 @@ export async function onRunNow(this: ScheduleService, f: Of<'schedule.run_now'>,
   const r = await this.startRunNow(job, d, { where: f.where, again: f.again })
   if (!r.ok) return this.err(r.code, r.message, f.id, r.fields)
   this.ack(f.id)
+  if (r.untested) {
+    try {
+      await postSystemNotice(this.ctx, untestedLine(job.name), { thread: this.threadOfJob(job.id) })
+    } catch (e) {
+      this.log('untested heartbeat line not posted', { job: job.id, error: (e as Error).message })
+    }
+  }
   await this.refresh()
 }
 

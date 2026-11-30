@@ -84,8 +84,17 @@ export class UndoCards {
     if (activity.state === 'busy') return { ok: false, why: activity.why }
     const plan = await planRestore(this.points().withLaterIgnored(row), { ...this.seams, undoDir: ctx.paths.undo })
     if (!plan.ok) return { ok: false, why: plan.why }
-    if (!plan.rewrite.length && !plan.recreate.length && !plan.extra.length && !plan.blocked.length)
+    if (!plan.rewrite.length && !plan.recreate.length && !plan.extra.length && !plan.blocked.length) {
+      // new files that Talos may not remove here are not "nothing happened": say what the turn did, and why they stay
+      if (plan.noDeletes && plan.leftInPlace.length) {
+        const n = plan.leftInPlace.length
+        return {
+          ok: false,
+          why: `Nothing to put back: the tracked files already match. ${n} untracked ${n === 1 ? 'file' : 'files'} here may be new, but Talos can't be sure (${noDeletesReason(plan.noDeletes)}), so it leaves them.`,
+        }
+      }
       return { ok: false, why: 'Nothing to undo: the files already match.' }
+    }
     const now = ctx.clock.now()
     const words = firstWords(ctx.store.getMessage(messageId)?.text ?? '', 8) || 'this message'
     // a name with a line break in it cannot be one line of the box: it is kept, never offered
@@ -110,6 +119,9 @@ export class UndoCards {
         : `This undoes the folder ${plan.root}.`,
       // every explanation comes before the lists, so a long list can never push one past the body's limit
       noDeletesLine(plan.noDeletes),
+      plan.warning && plan.extra.length
+        ? "This folder has too many ignored files for Talos to track them all, so it can't be sure every new file below is really new. Look over the Delete list before you approve."
+        : '',
       plan.extra.length
         ? `New since then (${plan.extra.length}): the ones left in the Delete box are deleted; take a line out to keep that file.${
             deletable.length < plan.extra.length
@@ -263,11 +275,16 @@ export class UndoCards {
       return this.end(cardId, false, `${done.why}${listed}`)
     }
     const moved = done.rewritten.length + done.recreated.length
-    const left = done.blocked.length + done.failed.length
+    const left = done.blocked.length + done.failed.length + done.notDeleted.length
+    // a file that could not be copied back is untouched, and a new file that could not be deleted stays: say which of
+    // the two, so the card never reads as if either had been done
+    const names = (paths: string[]) =>
+      `${clipUnits(paths.slice(0, 5).join(', '), 200)}${paths.length > 5 ? ` and ${paths.length - 5} more` : ''}`
+    const notBack = `${done.failed.length ? ` Not put back: ${names(done.failed)}.` : ''}${done.notDeleted.length ? ` Not deleted: ${names(done.notDeleted)}.` : ''}`
     return this.end(
       cardId,
       true,
-      `${moved} ${moved === 1 ? 'file' : 'files'} back, ${done.deleted.length} deleted${left ? `, ${left} left as they are` : ''}.`,
+      `${moved} ${moved === 1 ? 'file' : 'files'} back, ${done.deleted.length} deleted${left ? `, ${left} left as they are` : ''}.${notBack}`,
     )
   }
 
@@ -335,6 +352,17 @@ function noDeletesLine(n: { why: string; example?: string; fs?: string } | undef
   if (n.why === 'unprovable')
     return "Talos can't prove which files here are new, so none will be deleted; they're listed as left in place."
   return 'Talos has no full record of what was here before this message, so nothing will be deleted; new files are listed as left in place.'
+}
+
+/** The same reasons as noDeletesLine, as a clause for a sentence of its own. */
+function noDeletesReason(n: { why: string; example?: string; fs?: string }): string {
+  if (n.why === 'ignored_gone')
+    return `some ignored files from before this message are gone or changed, for example ${n.example}`
+  if (n.why === 'incomplete') return 'this folder had too many ignored files for Talos to track'
+  if (n.why === 'fs_unproven' && n.fs === 'unknown') return "Talos can't tell which file system this folder is on"
+  if (n.why === 'fs_unproven') return `this folder is on a file system (${n.fs}) Talos can't prove new files on`
+  if (n.why === 'unprovable') return "Talos can't prove which files here are new"
+  return 'Talos has no full record of what was here before this message'
 }
 
 /** As many lines as fit in `max` characters, joined by newlines. */

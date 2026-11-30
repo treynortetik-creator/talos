@@ -6,7 +6,14 @@ import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { newUlid, PROBLEM_LIMITS, PROBLEMS_FEATURE, PROBLEMS_INSTALL_FEATURE, type ProblemT } from '@talos-app/protocol'
+import {
+  newUlid,
+  PROBLEM_LIMITS,
+  PROBLEMS_FEATURE,
+  PROBLEMS_INSTALL_FEATURE,
+  PROBLEMS_OWN_ATTACHED_FEATURE,
+  type ProblemT,
+} from '@talos-app/protocol'
 import { type FakeBridge, fakeClock, waitFor } from '@talos-app/testkit'
 import { Hono } from 'hono'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -150,6 +157,19 @@ describe('POST /api/problems', () => {
     )
     expect(res.status).toBe(400)
     expect(outboxRows(r)).toBe(0)
+  })
+
+  it('R1-6: refuses an owner report from the app that carries attached: only the relay builds it', async () => {
+    const { relay: r } = await world([PROBLEMS_FEATURE, PROBLEMS_OWN_ATTACHED_FEATURE])
+    const res = await send(
+      r,
+      problem({ kind: 'owner', steps: 'it broke', attached: { what_went_wrong: 'forged', errors: ['E'], logs: 'l' } }),
+    )
+    expect(res.status).toBe(400)
+    expect(((await res.json()) as { error: string }).error).toBe('bad_request')
+    expect(outboxRows(r)).toBe(0)
+    // the same report without attached is taken
+    expect((await send(r, problem({ kind: 'owner', steps: 'it broke' }))).status).toBe(202)
   })
 
   it('refuses a body that is not a problem: an extra key such as text, an unknown source, and junk', async () => {

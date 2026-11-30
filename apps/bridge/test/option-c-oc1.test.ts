@@ -294,26 +294,25 @@ describe('OC1: the hub socket', () => {
     ).toMatchObject({ ok: true })
   })
 
-  test('hub down: the reply goes over HTTP and reaches the relay', async () => {
+  test('hub down: the reply is refused in plain words and nothing is sent over HTTP (R0754)', async () => {
     const hh = await hub()
     await hh.bridge.hub?.close() // the hub socket is gone
     const w = await startWorker(hh.home, hh.relay.httpUrl, false)
     const r = await w.callTool('reply', { thread_id: 'trip', text: 'Sent while the hub was down.' })
-    expect(r.isError).toBeFalsy()
-    await hh.relay.expectFrame('reply', (f) => f.message.text === 'Sent while the hub was down.', {
-      direction: 'from_bridge',
-    })
+    expect(r.isError).toBe(true)
+    expect(r.content.map((c) => ('text' in c ? c.text : '')).join(' ')).toContain(
+      "Talos isn't running on this computer, so nothing was sent. Start Talos and try again.",
+    )
+    await sleep(150) // timing-ok: negative window: nothing may go over HTTP while the hub is down
+    expect(hh.relay.http.filter((x) => x.path === '/bridge/post')).toEqual([])
+    expect(JSON.stringify(hh.relay.frames)).not.toContain('Sent while the hub was down.')
   })
 
-  test("hub down: the HTTP fallback runs the hub's checks, so another thread or a bridge-only field is refused (#22)", async () => {
+  test('hub down: no frame at all goes over HTTP, whatever it says, and a card is refused too', async () => {
     const hh = await hub()
     await hh.bridge.hub?.close()
     const w = await startWorker(hh.home, hh.relay.httpUrl, false)
-    // the tool itself, posting where this session does not own
-    const other = await w.callTool('reply', { thread_id: 'general', text: 'not mine' })
-    expect(other.isError).toBe(true)
-    // a frame the tools never build, sent straight through the transport the tools use
-    const bad = {
+    const frame = {
       v: 1,
       type: 'reply',
       id: newUlid(),
@@ -323,32 +322,18 @@ describe('OC1: the hub socket', () => {
         thread_id: 'trip',
         author: 'agent',
         kind: 'text',
-        text: 'looks like a share',
+        text: 'fine one',
         format: 'plain',
         attachments: [],
         via: 'headless',
-        share_label: 'iPhone',
         created_at: new Date().toISOString(),
       },
     }
-    await expect(w.ctx.transport.sendDurable(bad as never)).rejects.toThrow(/cannot carry "share_label"/)
-    // and a well-formed reply for a thread this session does not own, past the tool lock
-    const plain = { ...bad.message, share_label: undefined }
-    const elsewhere = { ...bad, id: newUlid(), message: { ...plain, id: `m_${newUlid()}`, thread_id: 'general' } }
-    await expect(w.ctx.transport.sendDurable(elsewhere as never)).rejects.toThrow(/can only post to thread trip/)
-    // a legitimate reply still goes out over HTTP
-    const fine = { ...bad, id: newUlid(), message: { ...plain, id: `m_${newUlid()}`, text: 'fine one' } }
-    await w.ctx.transport.sendDurable(fine as never)
-    await hh.relay.expectFrame('reply', (f) => f.message.text === 'fine one', { direction: 'from_bridge' })
+    await expect(w.ctx.transport.sendDurable(frame as never)).rejects.toThrow(
+      "Talos isn't running on this computer, so nothing was sent. Start Talos and try again.",
+    )
     await sleep(100)
-    expect(
-      hh.relay.frames.some(
-        (f) =>
-          f.direction === 'from_bridge' &&
-          f.raw.type === 'reply' &&
-          /not mine|looks like a share/.test(JSON.stringify(f.raw)),
-      ),
-    ).toBe(false)
+    expect(hh.relay.http.filter((x) => x.path === '/bridge/post')).toEqual([])
   })
 })
 

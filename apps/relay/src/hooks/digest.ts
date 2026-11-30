@@ -14,11 +14,16 @@ const BAND: Record<string, number> = { high: 0, normal: 1, low: 2 }
 /**
  * Priority first, never dropping a high-priority item: high, then normal, then low, newest first within a band, up to
  * the frame's 200 cap (one slot is kept for the "+N more" line when anything is left out). Output is chronological.
+ * `rows` are the rows the events came from (the left-out ones are not among them).
  */
-function pickDigestEvents(rt: HooksRuntime, rows: EventRow[], max: number): NormalizedEventT[] {
+function pickDigestEvents(
+  rt: HooksRuntime,
+  rows: EventRow[],
+  max: number,
+): { events: NormalizedEventT[]; rows: EventRow[] } {
   const sizes = rows.map((r) => Buffer.byteLength(JSON.stringify(eventOf(rt, r))) + 1)
   if (rows.length <= max && sizes.reduce((a, b) => a + b, 0) <= DIGEST_EVENT_BYTES)
-    return rows.map((r) => eventOf(rt, r))
+    return { events: rows.map((r) => eventOf(rt, r)), rows }
   const ranked = rows
     .map((r, i) => ({ r, i }))
     .sort((a, b) => (BAND[a.r.priority] ?? 2) - (BAND[b.r.priority] ?? 2) || b.i - a.i)
@@ -32,9 +37,9 @@ function pickDigestEvents(rt: HooksRuntime, rows: EventRow[], max: number): Norm
     used += size
     n++
   }
-  const take = ranked.slice(0, n)
+  const take = ranked.slice(0, n).sort((a, b) => a.i - b.i)
   const left = ranked.slice(n)
-  const chosen = take.sort((a, b) => a.i - b.i).map((x) => eventOf(rt, x.r))
+  const chosen = take.map((x) => eventOf(rt, x.r))
   const first = eventOf(rt, left[0]?.r as EventRow)
   const count = left.length
   const more: NormalizedEventT = {
@@ -43,7 +48,7 @@ function pickDigestEvents(rt: HooksRuntime, rows: EventRow[], max: number): Norm
     connection: first.connection,
     kind: 'generic.event',
     title: `+${count} more low-priority items`,
-    summary: `${count} more items arrived during the quiet window and are not listed here. They are in the Inbox.`,
+    summary: `${count} more items arrived during the quiet window and are not listed here. They are in the Inbox and come in the next digest.`,
     actor: { name: 'Talos' },
     ts: rt.iso(rt.now()),
     thread: first.thread,
@@ -51,7 +56,7 @@ function pickDigestEvents(rt: HooksRuntime, rows: EventRow[], max: number): Norm
     priority: 'low',
     dedup_key: `system:digest_more:${rt.now()}`,
   }
-  return [...chosen, more]
+  return { events: [...chosen, more], rows: take.map((x) => x.r) }
 }
 
 function unreadableNote(rt: HooksRuntime, bad: EventRow, count: number): NormalizedEventT {
@@ -72,25 +77,44 @@ function unreadableNote(rt: HooksRuntime, bad: EventRow, count: number): Normali
   }
 }
 
+type DigestBody = {
+  window: { start: string; end: string }
+  threads: Array<{ thread_id: string; counts: Partial<Record<IntegrationIdT, number>> }>
+  events: NormalizedEventT[]
+}
+
+/** The digest body for a list of rows (`GET /bridge/digest`): thread counts cover every row, listed or not. */
 export function buildDigestBody(
   rt: HooksRuntime,
   rows: EventRow[],
   window: { start: number; end: number },
-): {
-  window: { start: string; end: string }
-  threads: Array<{ thread_id: string; counts: Partial<Record<IntegrationIdT, number>> }>
-  events: NormalizedEventT[]
-} {
+): DigestBody {
+  return planDigest(rt, rows, window, 'all').body
+}
+
+/**
+ * The body plus the rows it accounts for: those it lists and the unreadable ones its note reports. Rows left out for the
+ * count or byte cap are not covered: they stay pending and go in the next digest. With `counts: 'covered'` the thread
+ * counts cover only those rows, so the next digest does not count the left-out ones twice.
+ */
+function planDigest(
+  rt: HooksRuntime,
+  rows: EventRow[],
+  window: { start: number; end: number },
+  counts: 'all' | 'covered',
+): { body: DigestBody; covered: EventRow[] } {
   // A row that no longer opens is reported and left out; it must not stop the digest the other rows ride in. The digest
   // says how many were left out, in one more event (a slot is kept for it), so the Mac and the owner can tell.
   const total = rows.length
   let firstBad: EventRow | undefined
+  const bad: EventRow[] = []
   rows = rows.filter((r) => {
     try {
       eventOf(rt, r)
       return true
     } catch (err) {
       firstBad ??= r
+      bad.push(r)
       rt.services.log.error(
         { event: r.event_id, err: err instanceof Error ? err.name : 'error' },
         'hook event unreadable; left out of the digest',
@@ -98,19 +122,24 @@ export function buildDigestBody(
       return false
     }
   })
-  const byThread = new Map<string, Partial<Record<IntegrationIdT, number>>>()
-  for (const r of rows) {
-    const counts = byThread.get(r.thread) ?? {}
-    counts[r.integration] = (counts[r.integration] ?? 0) + 1
-    byThread.set(r.thread, counts)
-  }
   const unreadable = total - rows.length
-  const events = pickDigestEvents(rt, rows, unreadable > 0 ? MAX_DIGEST_EVENTS - 1 : MAX_DIGEST_EVENTS)
+  const picked = pickDigestEvents(rt, rows, unreadable > 0 ? MAX_DIGEST_EVENTS - 1 : MAX_DIGEST_EVENTS)
+  const events = picked.events
   if (firstBad) events.push(unreadableNote(rt, firstBad, unreadable))
+  const byThread = new Map<string, Partial<Record<IntegrationIdT, number>>>()
+  for (const r of counts === 'all' ? rows : picked.rows) {
+    const c = byThread.get(r.thread) ?? {}
+    c[r.integration] = (c[r.integration] ?? 0) + 1
+    byThread.set(r.thread, c)
+  }
   return {
-    window: { start: rt.iso(window.start), end: rt.iso(window.end) },
-    threads: [...byThread].map(([thread_id, counts]) => ({ thread_id, counts })),
-    events,
+    body: {
+      window: { start: rt.iso(window.start), end: rt.iso(window.end) },
+      threads: [...byThread].map(([thread_id, c]) => ({ thread_id, counts: c })),
+      events,
+    },
+    // An unreadable row is reported in the note; leaving it pending would send that note again on every tick.
+    covered: [...picked.rows, ...bad],
   }
 }
 
@@ -150,16 +179,29 @@ export async function flushDigest(rt: HooksRuntime): Promise<number> {
   return sent
 }
 
-async function sendDigest(rt: HooksRuntime, rows: EventRow[], tag: string | null): Promise<number> {
+async function sendDigest(rt: HooksRuntime, batch: EventRow[], tag: string | null): Promise<number> {
   const { db, bus, push, env } = rt.services
+  let rows = batch
   const now = rt.now()
   const start = rows[0]?.created_at ?? now
   // Frame id first (an ack may race us), digested_at only AFTER the send: a failed send leaves the rows for the next tick.
+  // Only the rows the frame accounts for are stamped: the Mac's ack marks every row with this frame id delivered (and
+  // deletes passthrough ones), so a row left out for the size caps must keep no frame id. It goes in the next digest.
+  // A tagged batch is a frame already planned and stamped, which carried all of its rows; it is sent again as it is.
   if (!rows.every((r) => r.delivered_at !== null)) {
     // (If the Mac already acked this frame and only the stamp below was lost, there is nothing to send again.)
-    const f = frame(rt, 'hook.digest', buildDigestBody(rt, rows, { start, end: now }))
-    if (tag) f.id = tag
-    else {
+    const plan = planDigest(rt, rows, { start, end: now }, 'covered')
+    const f = frame(rt, 'hook.digest', plan.body)
+    if (tag) {
+      f.id = tag
+      // Only a batch stamped by an older build (before this rule) can leave rows out here: one-off, on an upgrade.
+      if (plan.covered.length !== rows.length)
+        rt.services.log.warn(
+          { frame: tag, rows: rows.length, covered: plan.covered.length },
+          'resent digest leaves out rows it was stamped with',
+        )
+    } else {
+      rows = plan.covered
       const set = db.prepare('update hooks_events set bridge_frame_id = ? where event_id = ?')
       db.transaction(() => {
         for (const r of rows) set.run(f.id, r.event_id)

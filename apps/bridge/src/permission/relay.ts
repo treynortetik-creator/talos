@@ -622,6 +622,9 @@ export class PermissionRelay {
       .catch((e) => ctx.log.warn('card.update not sent', { error: (e as Error).message }))
   }
 
+  /** A tool prompt of this thread's session waits on a card now (router/stop-watch.ts: a step held there is not stuck). */
+  pendingFor = (thread: string): boolean => [...this.pending.values()].some((p) => p.card.thread_id === thread)
+
   /** This process stopped being the live bridge (superseded, stopping): no pending prompt can be answered from here. */
   closeAll(): void {
     this.explainer?.close?.() // a CLI still running for an explanation dies with this bridge

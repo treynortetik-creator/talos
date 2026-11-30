@@ -24,9 +24,10 @@ import { parseArgs } from 'node:util'
 import { claudeConfigDir } from '../claude-dir.ts'
 import type { BridgeEnv } from '../config.ts'
 import { ensureDir } from '../fsutil.ts'
-import { BUN_CACHE_OFF } from '../mcp-config.ts'
+import { BUN_CACHE_OFF, bridgeBunfig } from '../mcp-config.ts'
 import { say } from '../owner-words.ts'
 import { realFileSync } from '../real-file.ts'
+import { mcpLeftOutLine } from '../supervisor/launch-notes.ts'
 import { mainLaunchArgs } from './main-launch.ts'
 import { buildGuardConfig, denyRules, type GuardConfig, real, WRITE_TOOLS } from './rules.ts'
 
@@ -76,9 +77,12 @@ export function shellUnsafe(p: string): string | undefined {
 
 /**
  * The hook's command line, one spelling for install and refresh. It fails closed only when it cannot start: when the pinned bun is
- * not an executable file or the checkout's cli.ts is gone, the shell prints the fixed deny (`GUARD_HOOK_GONE_JSON`) and exits 0, so
+ * not an executable file or the checkout's cli.ts or bunfig.toml is gone, the shell prints the fixed deny (`GUARD_HOOK_GONE_JSON`) and exits 0, so
  * Claude Code blocks the call. When both are there the shell becomes the hook (`exec`), so its own answer, exit code and output are
- * exactly what they were: an allow, a deny, an exit 2, or a crash Claude Code treats as a non-blocking error.
+ * exactly what they were: an allow, a deny, an exit 2, or a crash Claude Code treats as a non-blocking error. The hook runs outside the
+ * sandbox, in the session's own folder, and bun reads that folder's `bunfig.toml` (a `preload` is code) and `.env` there: so it is
+ * started with `--no-env-file` and `--config=<the checkout's apps/bridge/bunfig.toml>`, a file no session folder holds, and with
+ * BUN_OPTIONS unset (it can carry `--preload=./file`).
  */
 export function hookCommand(bun: string, checkout: string, rulesFile: string, sha: string): string {
   for (const p of [bun, checkout, rulesFile]) {
@@ -87,7 +91,8 @@ export function hookCommand(bun: string, checkout: string, rulesFile: string, sh
   }
   const b = JSON.stringify(bun)
   const cli = JSON.stringify(join(checkout, 'apps', 'bridge', 'src', 'cli.ts'))
-  return `[ -f ${b} ] && [ -x ${b} ] && [ -f ${cli} ] && ${BUN_CACHE_OFF.name}=${BUN_CACHE_OFF.value} exec ${b} ${cli} guard-hook --config ${JSON.stringify(rulesFile)} --sha ${sha} || printf '%s\\n' '${GUARD_HOOK_GONE_JSON}'`
+  const conf = JSON.stringify(bridgeBunfig(join(checkout, 'apps', 'bridge')))
+  return `[ -f ${b} ] && [ -x ${b} ] && [ -f ${cli} ] && [ -f ${conf} ] && unset BUN_OPTIONS && ${BUN_CACHE_OFF.name}=${BUN_CACHE_OFF.value} exec ${b} --no-env-file --config=${conf} ${cli} guard-hook --config ${JSON.stringify(rulesFile)} --sha ${sha} || printf '%s\\n' '${GUARD_HOOK_GONE_JSON}'`
 }
 
 /** The tools the hook is registered for (the PreToolUse matcher). */
@@ -329,6 +334,9 @@ export function withGuardsSettings(
       ? `WARNING: the guards are installed (${guardsSettings(home)}) but your flags already include --settings, and Claude Code reads only one. The guards are NOT active for this session. Put the guard rules into your own settings file, or drop your --settings.`
       : `WARNING: ${w}.`,
   )
+  // the extra lock's MCP file: servers that did not pass its check (names only) and folded launch flags
+  if (r.mcp?.leftOut.length) lines.push(`WARNING: ${mcpLeftOutLine(r.mcp.leftOut)}.`)
+  for (const n of r.mcp?.notes ?? []) lines.push(`WARNING: ${n}.`)
   const recheck = r.recheck ? { recheck: r.recheck } : {}
   return lines.length ? { flags: r.args, warning: lines.join('\n'), ...recheck } : { flags: r.args, ...recheck }
 }

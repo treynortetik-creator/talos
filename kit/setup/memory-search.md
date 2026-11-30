@@ -33,7 +33,7 @@ pinned packages (`fastembed`, `sqlite-vec`, `apsw`), downloads the model into
 directory, which macOS purges), runs the first index into `<agent folder>/.index/memory.db`, and, if Chronos
 is installed, enables the `talos-memory-index` job.
 
-Remove it with `./uninstall.sh --remove-memory-search` (deletes the venv and the model; the per-agent
+Remove it with `./uninstall.sh --remove-memory-search` (deletes the search model, the reranker and the venv, but keeps the venv and the voice models if the voice or yt-fetch uses them; the per-agent
 `.index/` lives in the agent folder and can be deleted by hand).
 
 ## What is indexed

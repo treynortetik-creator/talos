@@ -189,14 +189,6 @@ const RUNS_ITS_ARGUMENT = /^(?:-[A-Za-z]*[cepm][A-Za-z]*|--eval|--print|--comman
 /** The programs that take a file argument as one file, with no flag that says otherwise: not env, xargs, ssh, su, watch, script (they cut an argument again). */
 const FILE_TAKERS = /^(?:node|bun|python[\d.]*|bash|sh|zsh)$/
 
-/** What a server entry carries that the kit's own never does: a `cwd`, or an `env` that is anything but an empty object (null, a list and a string count). */
-function envOrCwd(entry: Json): 'cwd' | 'env' | null {
-  if ('cwd' in entry) return 'cwd'
-  const env = entry.env
-  const emptyObject = env !== null && typeof env === 'object' && !Array.isArray(env) && Object.keys(env).length === 0
-  return env !== undefined && !emptyObject ? 'env' : null
-}
-
 /**
  * The words of a stdio MCP server's command and arguments. They are no shell line: the program gets each one as it is. For a program that
  * takes a file argument as one file (FILE_TAKERS), with no flag that makes it run an argument as code, an absolute path with a space in it
@@ -249,7 +241,7 @@ export function realName(p: string): string {
 }
 
 /** A file's real path: links followed when it exists, else its folders resolved. */
-const realOf = (p: string): string => {
+export const realOf = (p: string): string => {
   try {
     return realFileSync(p)
   } catch {
@@ -295,7 +287,7 @@ export function tempRoots(): string[] {
   ]
 }
 
-const under = (p: string, dir: string): boolean => dir === '/' || p === dir || p.startsWith(`${dir}/`)
+export const under = (p: string, dir: string): boolean => dir === '/' || p === dir || p.startsWith(`${dir}/`)
 
 /**
  * The files a command line names, by the path as written (made absolute against the folder, links not followed): a word that is an absolute or
@@ -328,17 +320,6 @@ function namedFiles(ws: readonly string[], folder: string): string[] {
     out.push(abs)
   }
   return out
-}
-
-/** The stdio MCP servers of a `.mcp.json` (an http or sse server runs nowhere here: it is not listed), by name, as command lines. */
-function mcpServers(dir: string): Array<{ name: string; cmd: string; argv: string[]; entry: Json }> {
-  const servers = objOf(readJson(join(dir, '.mcp.json'))?.mcpServers)
-  return Object.entries(servers).flatMap(([name, v]) => {
-    const s = objOf(v)
-    if (typeof s.command !== 'string' || s.type === 'http' || s.type === 'sse') return []
-    const argv = [s.command, ...(Array.isArray(s.args) ? s.args : [])].filter((x): x is string => typeof x === 'string')
-    return [{ name, cmd: argv.join(' '), argv, entry: s }]
-  })
 }
 
 /** What Talos recorded about its own bridge (the record): the bun it runs and the bridge folder of its clone (`<clone>/apps/bridge`). */
@@ -381,6 +362,8 @@ export type LaunchContext = {
   trusted?: TrustedBridge | null
   /** The folders besides the session folder that a session can write (default: the shared temp folders). A test whose kit sits in a temp folder names none. */
   writableRoots?: readonly string[]
+  /** The system whose disk the names are compared on (default: this one); a test passes 'darwin'. */
+  platform?: NodeJS.Platform
 }
 
 /** The env keys the talos-app entry may carry: the ones `mcpEntry` writes (the home, the agent folder, and the bun cache switch, which only "0" is). Anything else (BUN_OPTIONS, NODE_OPTIONS, PATH, ...) changes what runs. */
@@ -394,7 +377,7 @@ const TALOS_ENTRY_ENV = ['TALOS_APP_HOME', 'TALOS_AGENT_DIR', BUN_CACHE_OFF.name
  * TALOS_AGENT_DIR and BUN_RUNTIME_TRANSPILER_CACHE_PATH=0, a recorded bun that is not in a temp folder, and a recorded clone outside the session folder. The old form (`run --cwd ...`) is "in the old form"; any other
  * refuses with what is wrong. One plain line naming the file, or null.
  */
-function talosEntryProblem(
+export function talosEntryProblem(
   file: string,
   entry: Json,
   folder: string,
@@ -438,31 +421,152 @@ function talosEntryProblem(
 
 /** Interpreters that run a script named by their first path argument. */
 const INTERPRETERS = /^(?:python[\d.]*|node|deno|bun|tsx|bash|sh|zsh|dash|ruby|perl|php)$/
+/** `env`'s own flags that run, cut again or move to another folder (`-S`, `-C`, `-P`, and the long forms): a command that has one is never credited. */
+const ENV_RUNS_OR_MOVES =
+  /^(?:-[A-Za-z]*[SCP][A-Za-z]*|--(?:split-string|chdir|default-signal|block-signal|ignore-signal)(?:=.*)?)$/
 
-/** Is the owner's user-settings command fixed in place: an absolute file the session cannot write, in a form that does not depend on where it starts? */
-function userCommandOk(cmd: string, writable: readonly string[]): boolean {
-  const t = cmd
-    .trim()
-    .split(/\s+/)
-    .map((x) => x.replace(/^["']|["']$/g, ''))
-  while (t[0] && /^[A-Za-z_]\w*=/.test(t[0])) t.shift()
-  const prog = t[0] ?? ''
-  const base = basename(prog)
-  if (
-    /^(?:npx|uvx|bunx|pnpx)$/.test(base) ||
-    (base === 'bun' && t[1] === 'x') ||
-    (/^python[\d.]*$/.test(base) && t.includes('-m'))
-  )
-    return false
-  const outside = (f: string) => isAbsolute(f) && !writable.some((d) => under(realOf(f), d))
-  // bun reads the working folder's `bunfig.toml` and `.env` unless told not to: it needs both flags, the config being a file nobody can write
-  if (base === 'bun') {
-    const conf = t.find((x) => x.startsWith('--config='))?.slice('--config='.length)
-    if (!t.includes('--no-env-file') || !conf || !outside(conf)) return false
+/**
+ * The words of one command with the wrappers that run the next word as the program taken off (`env` with its flags and NAME=value words,
+ * `exec`, `nohup`, `time`, `command`, `sudo`, as the shell would), or null when `env` carries a flag this check cannot follow. A wrapper
+ * with nothing after it is the program itself.
+ */
+function unwrapped(words: readonly string[]): string[] | null {
+  const t = [...words]
+  for (;;) {
+    while (t[0] && ASSIGNMENT.test(t[0])) t.shift()
+    const wrapper = t[0]
+    if (!wrapper || !PROGRAM_PREFIXES.test(basename(wrapper)) || t.length === 1) return t
+    t.shift()
+    if (basename(wrapper) !== 'env') continue
+    while (t[0]?.startsWith('-') || (t[0] && ASSIGNMENT.test(t[0]))) {
+      const f = t.shift() as string
+      if (ENV_RUNS_OR_MOVES.test(f)) return null
+      if (f === '-u' || f === '--unset') t.shift()
+      else if (f.startsWith('-') && !/^(?:-[iv0]+|--ignore-environment|--unset=.*|--null|--debug|-)$/.test(f))
+        return null
+    }
+    if (t.length === 0) return [wrapper]
   }
-  let file = prog
-  if (INTERPRETERS.test(base)) file = t.slice(1).find((x) => !x.startsWith('-') && x !== 'run') ?? ''
-  return outside(file)
+}
+
+/** Shell builtins (and `tee`) that run no file of their own: a command that is one of them, by its bare name, needs no absolute program. Its words are still checked. */
+const NO_PROGRAM = /^(?:true|false|:|exit|echo|printf|test|\[|\]|tee)$/
+/** A redirect word: `>f`, `2>&1`, `&>f`, `>>f`, `<f`, `>&2`; with the target in the same word, or (just the operator) in the next one. */
+const REDIRECT = /^(?:[0-9]*|&)(?:>>?|<<<?|>&|<&)(.*)$/
+
+/**
+ * A command line as the shell reads it, cut into commands, each a list of words: quotes and escapes taken off, nothing cut inside quotes,
+ * a `#` comment dropped, redirects (and their targets) left out. A command is cut at `;`, `|`, `&`, a new line, a parenthesis and a backtick,
+ * except a `&` that belongs to a redirect (`2>&1`, `>&2`, `&>f`). null when a double-quoted string runs a command (`$(` or a backtick in it).
+ */
+function commandParts(cmd: string): string[][] | null {
+  const parts: string[][] = []
+  let cur: string[] = []
+  let word = ''
+  let has = false
+  let q: string | null = null
+  const endWord = () => {
+    if (has) cur.push(word)
+    word = ''
+    has = false
+  }
+  const endPart = () => {
+    endWord()
+    if (cur.length > 0) parts.push(cur)
+    cur = []
+  }
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i] as string
+    if (q === "'") {
+      if (c === "'") q = null
+      else word += c
+    } else if (q === '"') {
+      if (c === '"') q = null
+      else if (c === '`' || (c === '$' && cmd[i + 1] === '(')) return null
+      else if (c === '\\' && i + 1 < cmd.length) word += cmd[++i]
+      else word += c
+    } else if (c === "'" || c === '"') {
+      q = c
+      has = true
+    } else if (c === '\\' && i + 1 < cmd.length) {
+      word += cmd[++i]
+      has = true
+    } else if (c === '\n') endPart()
+    else if (/\s/.test(c)) endWord()
+    else if (c === '#' && !has) {
+      while (i + 1 < cmd.length && cmd[i + 1] !== '\n') i++
+    } else if (c === '&' && (cmd[i - 1] === '>' || cmd[i - 1] === '<' || cmd[i + 1] === '>')) {
+      word += c
+      has = true
+    } else if (';|&()`'.includes(c)) endPart()
+    else {
+      word += c
+      has = true
+    }
+  }
+  endPart()
+  return parts.map(withoutRedirects).filter((p) => p.length > 0)
+}
+
+function withoutRedirects(words: string[]): string[] {
+  const out: string[] = []
+  for (let i = 0; i < words.length; i++) {
+    const m = REDIRECT.exec(words[i] as string)
+    if (!m) out.push(words[i] as string)
+    else if (m[1] === '') i++
+  }
+  return out
+}
+
+/**
+ * Is the owner's user-settings command fixed in place: an absolute file the session cannot write, in a form that does not depend on where
+ * it starts? Each command of the line (see `commandParts`) must pass on its own, with `env` and the other wrappers taken off to the real
+ * program, which is an absolute path outside (or a shell builtin or `tee`, as long as one command is a file); and every word that names a
+ * file or a script must be an absolute path outside (the Swift twin's rule, OsSandboxFolder.userCommandOK). A word with a `$` and no slash
+ * (`"$HOME"`) names nothing. Limits (docs/FOLLOWUPS.md): a program that reads the working folder by design (make, awk -f), a shell's -c string, an
+ * absolute nice/timeout, the program's own environment and module flags, and globs or escapes in a path.
+ */
+function userCommandOk(cmd: string, writable: readonly string[], platform?: NodeJS.Platform): boolean {
+  const folder = writable[0] ?? ''
+  const outside = (f: string) => isAbsolute(f) && !f.includes('$') && !inWritable(f, writable, platform)
+  const parts = commandParts(cmd)
+  if (!parts || parts.length === 0) return false
+  let file = false
+  for (const part of parts) {
+    const t = unwrapped(part)
+    if (!t) return false
+    const prog = t[0] ?? ''
+    const base = basename(prog)
+    if (
+      /^(?:npx|uvx|bunx|pnpx)$/.test(base) ||
+      (base === 'bun' && t[1] === 'x') ||
+      (/^python[\d.]*$/.test(base) && t.includes('-m'))
+    )
+      return false
+    // bun reads the working folder's `bunfig.toml` and `.env` unless told not to: it needs both flags, the config being a file nobody can write
+    if (base === 'bun') {
+      const conf = t.find((x) => x.startsWith('--config='))?.slice('--config='.length)
+      if (!t.includes('--no-env-file') || !conf || !outside(conf)) return false
+    }
+    // a script by a bare word (`bash evil`, `. evil`, `python3 -m evil`) is read from the folder the hook starts in
+    if (bareScript(t)) return false
+    let target = prog
+    if (INTERPRETERS.test(base)) target = t.slice(1).find((x) => !x.startsWith('-') && x !== 'run') ?? ''
+    if (prog === t[0] && NO_PROGRAM.test(prog)) {
+      // no file runs here; its words are checked below
+    } else if (!outside(target)) return false
+    else file = true
+    for (const w of t) {
+      const text = w.replaceAll(/\$\{CLAUDE_PROJECT_DIR\}|\$CLAUDE_PROJECT_DIR(?![A-Za-z0-9_])/g, () => folder)
+      if (text.includes('$') && !text.includes('/')) continue
+      for (const n of namedFiles(
+        text.split(WORD_BREAK).filter((x) => x.length > 1),
+        folder,
+      ))
+        if (!outside(n)) return false
+    }
+  }
+  return file
 }
 
 /**
@@ -540,24 +644,18 @@ function commandsProblem(folder: string, claudeDir: string, loadsProject: boolea
     for (const dir of new Set([folder, gitRoot(folder)])) {
       for (const [, file] of projectSettings(dir))
         for (const { name, cmd } of settingsCommands(readJson(file) ?? {})) if (!kitOwn(cmd)) return notKits(file, name)
-      const mcp = join(dir, '.mcp.json')
-      for (const { name, cmd, argv, entry } of mcpServers(dir)) {
-        let bad: string | null
-        if (name === 'talos-app') bad = talosEntryProblem(mcp, entry, folder, ctx.talosHome, trusted)
-        else if (!kitOwn(cmd, argv)) bad = notKits(mcp, `the ${name} server`)
-        else {
-          const what = envOrCwd(entry)
-          bad = what
-            ? `${mcp} runs the ${name} server with its own ${what}, which the extra lock does not allow for a kit server; remove the ${what}, then start again`
-            : null
-        }
+      // the servers of `.mcp.json` are not loaded by a locked session (it runs `--strict-mcp-config` with Talos's own file), so only the
+      // `talos-app` entry is still judged here, as the file Talos itself wrote (the others are checked, and left out, by os-sandbox-mcp-harden.ts)
+      const talos = objOf(objOf(readJson(join(dir, '.mcp.json'))?.mcpServers)['talos-app'])
+      if (typeof talos.command === 'string' && talos.type !== 'http' && talos.type !== 'sse') {
+        const bad = talosEntryProblem(join(dir, '.mcp.json'), talos, folder, ctx.talosHome, trusted)
         if (bad) return bad
       }
     }
   const writable = [folder, ...tempRoots()]
   const userFile = join(claudeDir, 'settings.json')
   for (const { name, cmd } of settingsCommands(readJson(userFile) ?? {}))
-    if (!userCommandOk(cmd, writable))
+    if (!userCommandOk(cmd, writable, ctx.platform))
       return `${userFile} runs ${name}, which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again`
   return null
 }
@@ -700,6 +798,20 @@ export function recordedBridgePaths(trusted: TrustedBridge): {
 /** A name as the Mac's disk compares it: Unicode NFC, then lower case. Other systems keep the name as it is. */
 export const foldName = (p: string, platform: NodeJS.Platform = process.platform): string =>
   platform === 'darwin' ? p.normalize('NFC').toLowerCase() : p
+
+/**
+ * Is `p` (by real path; a missing tail as typed) inside one of the folders a session can write? On a Mac a name that is not on the disk
+ * yet is compared with case and Unicode form ignored (foldName), as its disk will once a session makes it. It can only count more paths
+ * as writable than a plain `under`, never fewer.
+ */
+export const inWritable = (
+  p: string,
+  writable: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+): boolean => {
+  const f = foldName(realOf(p), platform)
+  return writable.some((d) => under(f, foldName(d, platform)))
+}
 
 /**
  * A folder that holds the Talos code folder (the clone) or the pinned bun, or sits inside one, is refused: the record cannot be told

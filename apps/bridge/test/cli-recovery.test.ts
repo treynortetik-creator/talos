@@ -22,6 +22,7 @@ import { paths } from '../src/config.ts'
 import { mcpEntry } from '../src/mcp-config.ts'
 import { redact } from '../src/redact.ts'
 import { STATUS_KEYS } from '../src/status-file.ts'
+import { startCliHubStub } from './cli-hub-stub.ts'
 import { type Harness, startHarness, tempHome, waitFor, writeKit } from './helpers.ts'
 
 let h: Harness | undefined
@@ -104,6 +105,7 @@ describe('D55 doctor and status prove the relay accepts this Mac', () => {
   test('a relay that refuses the key: FAIL with the fix (the BRIDGE_PUBKEY line), exit 1, status says NO', async () => {
     h = await startHarness({ startBridge: false })
     const bad = await homeWithUnknownKey(h.relay.httpUrl)
+    const badBridge = await startCliHubStub(bad.home, h.relay.httpUrl) // the bridge that signs with that key
     const c = cliIO()
     const code = await runCli(['doctor', '--agent-dir', bad.home], c.io, envOf(bad.home, h.relay.httpUrl))
     const text = c.out.join('\n')
@@ -117,6 +119,7 @@ describe('D55 doctor and status prove the relay accepts this Mac', () => {
     expect(s.out.join('\n')).toMatch(/relay accepts this Mac: NO\. The relay turned away this Mac's key/)
     const j = cliIO()
     await runCli(['status', '--json'], j.io, envOf(bad.home, h.relay.httpUrl))
+    await badBridge.stop()
     expect((JSON.parse(j.out.join('\n')) as { relay_accepts_key: boolean }).relay_accepts_key).toBe(false)
   })
 
@@ -276,6 +279,9 @@ describe('D54 talos-app start', () => {
     )
     writeFileSync(join(home, 'config.json'), JSON.stringify({ os_sandbox: true }))
     writeFileSync(join(home, 'devices.json'), '{}')
+    // a locked Main starts only with the guards installed
+    mkdirSync(join(home, 'guards'), { recursive: true })
+    writeFileSync(join(home, 'guards', 'settings.json'), '{}')
     const run = async (between?: () => void) => {
       const c = cliIO()
       let spawned = false

@@ -2,11 +2,11 @@
 // produces against the real Chronos CLI today, and every captured card.create equals composeScheduleCard() of the same
 // inputs (the capture script asserts that for each card it records, reading the inputs from Chronos itself).
 import { describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { bindingFrom, parseFrame, payloadHash } from '@talos-app/protocol'
-import { CAPTURE_DIR, diffAgainstDisk, FLOW_NAMES, indexOf } from '../../scripts/capture-schedules.ts'
+import { CAPTURE_DIR, diffAgainstDisk, FLOW_NAMES, indexOf, writeCapture } from '../../scripts/capture-schedules.ts'
 import { ChronosBox, longTimeouts, MON_0700_EDT } from './harness.ts'
 
 longTimeouts()
@@ -92,6 +92,73 @@ describe('capture:schedules', () => {
     expect(diffAgainstDisk(files, dir).sort()).toEqual(['b.json (differs)', 'c.json (missing)', 'gone.json (stale)'])
     // a part of the capture (--only) says nothing about the files it did not make
     expect(diffAgainstDisk(files, dir, { part: true }).sort()).toEqual(['b.json (differs)', 'c.json (missing)'])
+  })
+
+  // `--out <dir>` deleted every .json at the top of that folder. A whole capture now removes only the files an
+  // earlier capture's own index.json names, so anything else in the folder stays.
+  test('a whole capture into a folder leaves files it did not write, and removes only a scenario file its last index named', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'talos-capture-out-'))
+    try {
+      writeFileSync(join(dir, 'notes.json'), '{"mine":true}\n') // the owner's own file, unrelated to the capture
+      const [a, b, c] = FLOW_NAMES.map((n) => `${n}.json`) as [string, string, string]
+      const scenario = '{"steps":[]}\n'
+      const first = { [a]: scenario, [b]: scenario }
+      writeCapture({ ...first, 'index.json': indexOf(first, 'chronos 0.5.0') }, dir)
+      const second = { [b]: scenario, [c]: scenario } // a's scenario was dropped since
+      writeCapture({ ...second, 'index.json': indexOf(second, 'chronos 0.5.0') }, dir)
+      expect(readdirSync(dir).sort()).toEqual([b, c, 'index.json', 'notes.json'].sort())
+      expect(readFileSync(join(dir, 'notes.json'), 'utf8')).toBe('{"mine":true}\n')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('a folder whose index.json the capture did not write is refused: nothing is written or removed there', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'talos-capture-foreign-'))
+    try {
+      const foreign = JSON.stringify({ scenarios: [{ file: 'notes.json' }] })
+      writeFileSync(join(dir, 'index.json'), foreign)
+      writeFileSync(join(dir, 'notes.json'), '{"mine":true}\n')
+      const before = readdirSync(dir).sort()
+      const scenario = '{"steps":[]}\n'
+      const files = { [`${FLOW_NAMES[0]}.json`]: scenario }
+      for (const part of [false, true])
+        expect(() => writeCapture({ ...files, 'index.json': indexOf(files, 'chronos 0.5.0') }, dir, { part })).toThrow(
+          /has an index\.json that capture:schedules did not write, so nothing was written there/,
+        )
+      // the command refuses before it captures anything, with that plain line
+      const r = Bun.spawnSync(['bun', join(import.meta.dir, '../../scripts/capture-schedules.ts'), '--out', dir], {
+        stdout: 'pipe',
+        stderr: 'pipe',
+      })
+      expect(r.exitCode).toBe(1)
+      expect(r.stderr.toString()).toContain('did not write, so nothing was written there')
+      expect(readdirSync(dir).sort()).toEqual(before)
+      expect(readFileSync(join(dir, 'index.json'), 'utf8')).toBe(foreign)
+      expect(readFileSync(join(dir, 'notes.json'), 'utf8')).toBe('{"mine":true}\n')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('an own-looking index that names a path outside the folder removes nothing outside it', () => {
+    const root = mkdtempSync(join(tmpdir(), 'talos-capture-forged-'))
+    try {
+      const dir = join(root, 'out')
+      const outside = join(root, 'x.json')
+      const elsewhere = join(root, 'elsewhere.json')
+      writeFileSync(outside, 'keep\n')
+      writeFileSync(elsewhere, 'keep\n')
+      const own = JSON.parse(indexOf({}, 'chronos 0.5.0')) as { scenarios: unknown[] }
+      own.scenarios = [{ file: '../x.json' }, { file: elsewhere }, { file: `${dir}/../x.json` }]
+      writeCapture({ 'index.json': `${JSON.stringify(own)}\n` }, dir) // plants the forged index the next run reads
+      const files = { [`${FLOW_NAMES[0]}.json`]: '{"steps":[]}\n' }
+      writeCapture({ ...files, 'index.json': indexOf(files, 'chronos 0.5.0') }, dir)
+      expect([readFileSync(outside, 'utf8'), readFileSync(elsewhere, 'utf8')]).toEqual(['keep\n', 'keep\n'])
+      expect(readdirSync(root).sort()).toEqual(['elsewhere.json', 'out', 'x.json'])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 
   test('capture:schedules --check --only <one scenario> exits 0 and says its file matches', () => {

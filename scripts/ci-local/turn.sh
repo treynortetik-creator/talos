@@ -65,6 +65,19 @@ ci_turn_holders() { # ci_turn_holders <locks dir> <ci|gate> [nosched]: "pid N (w
       ci_turn_run_idle "$cache" "$o" && continue # it waits only for a part on another machine: no heavy step of its own is going
       printf 'pid %s (%s, since %s)\n' "$(printf '%s\n' "$o" | sed -n 1p)" "$(head -1 "$l/what" 2>/dev/null | cut -c1-70)" "$(ci_since "$l/owner")"
     done
+    # a heavy-lock.sh ci step (a workflow job's heavy step, holding one of CI's slots of the suites mutex; its what starts "ci-step ")
+    # holds the machine as a CI run does, though it holds no run slot
+    n="$(ci_heavy_slots "$cache")"
+    nci="$(ci_ci_slots "$cache" "$n")"
+    for l in "$locks"/mutex-suites "$locks"/mutex-suites-[0-9]*; do
+      k="${l##*/mutex-suites}" k="${k#-}"
+      [ -n "$k" ] || k=1
+      case "$k" in *[!0-9]*) continue ;; esac
+      [ "$k" -le "$nci" ] && [ "$(head -c 8 "$l/what" 2>/dev/null)" = "ci-step " ] || continue
+      o="$(ci_owner "$l")"
+      { [ -n "$o" ] && ci_owner_alive "$o"; } || continue
+      printf 'pid %s (%s, since %s)\n' "$(printf '%s\n' "$o" | sed -n 1p)" "$(head -1 "$l/what" 2>/dev/null | cut -c1-70)" "$(ci_since "$l/owner")"
+    done
   else
     n="$(ci_heavy_slots "$cache")"
     nci="$(ci_ci_slots "$cache" "$n")"
@@ -221,6 +234,15 @@ ci_turn_gate_enter() { # ci_turn_gate_enter <locks dir> <my ticket> <my jump>: 0
   fi
   ci_turn_note "$1" "a gate ($(printf '%s' "${CI_MUTEX_WHAT:-?}" | cut -c1-60))"
   return 1
+}
+# ci_turn_class_waits <locks dir> <my ticket> <my jump> <what> (ci_mutex, for the suites mutex): 0 = wait, CI_TURN_SAYS says for whom.
+# A gate asks as a gate (ci_turn_gate_enter). A heavy-lock.sh ci step (CI_MUTEX_AS_CI: a workflow job's heavy step on a CI runner) asks
+# as a new CI run does (ci_turn_ci_enter): it waits while a gate holds the machine and behind the gates queued before it, unless it is
+# starved. Either way the turn lock is kept through the take when the answer is go. A ci-local job asks nothing here (its run was admitted).
+ci_turn_class_waits() {
+  if [ "$CI_QCLASS" = gate ]; then ! ci_turn_gate_enter "$1" "$2" "$3"
+  elif [ -n "${CI_MUTEX_AS_CI:-}" ]; then ! ci_turn_ci_enter "$1" "$2" "$4"
+  else return 1; fi
 }
 ci_turn_ci_enter() { # ci_turn_ci_enter <locks dir> <my ticket> <what>: the same for a new CI run
   if ci_turn_enter "$1"; then

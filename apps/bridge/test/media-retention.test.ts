@@ -1,12 +1,13 @@
 // Bug hunt core #19: downloaded attachments are kept only as long as the owner chose (media_keep_days; keep forever is the
 // default). A file still in use is never removed, nothing is removed in the hour after a change, the owner is told what a
 // change will remove, a removed file answers "removed after N days", and every sweep that removes something logs it.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import * as fs from 'node:fs'
 import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fakeClock } from '@talos-app/testkit'
 import { paths } from '../src/config.ts'
-import { MEDIA_HOLD_MS, MediaRetention, mediaByAge } from '../src/media-retention.ts'
+import { MEDIA_HOLD_MS, MediaRetention, mediaByAge, sweepMedia } from '../src/media-retention.ts'
 import { type Harness, startHarness } from './helpers.ts'
 
 let h: Harness | undefined
@@ -178,5 +179,153 @@ describe('media retention', () => {
     w.clock.advance(SWEEP_HOUR)
     w.retention.tick()
     expect(existsSync(late)).toBe(false)
+  })
+
+  // A failed query read as "nothing in use", so an attachment still in use was removed. Each input that decides
+  // what is in use, when it cannot be read, means the pass removes nothing, logs once, and the next pass tries again.
+  const broken: Array<[string, (sql: string) => boolean]> = [
+    ['the outbox', (sql) => sql.includes('FROM outbox')],
+    ['the cards', (sql) => sql.includes('FROM cards')],
+    ['the thread routes', (sql) => sql.includes('FROM worker_routes')],
+    ['the kept keys', (sql) => sql.includes('FROM kv WHERE substr')],
+  ]
+  for (const [what, hit] of broken)
+    test(`${what} cannot be read: that pass removes nothing and logs once, the next one tries again`, async () => {
+      const w = await world()
+      w.retention.tick()
+      w.keep(30)
+      w.retention.tick()
+      const db = w.ctx.store.db
+      const real = db.query.bind(db)
+      const query = spyOn(db, 'query').mockImplementation(((sql: string) => {
+        if (hit(sql)) throw new Error('SQLITE_IOERR: disk I/O error')
+        return real(sql)
+      }) as typeof db.query)
+      const warned: string[] = []
+      const warn = spyOn(w.ctx.log, 'warn').mockImplementation(((m: string) => {
+        warned.push(m)
+      }) as typeof w.ctx.log.warn)
+      try {
+        w.clock.advance(MEDIA_HOLD_MS + 60_000)
+        w.retention.tick()
+        w.clock.set(w.clock.now() + SWEEP_HOUR + 60_000) // no timer needs to run
+        w.retention.tick()
+        for (const kept of [w.old, w.queued, w.carded, w.fresh]) expect(existsSync(kept), kept).toBe(true)
+        expect(warned.filter((m) => m.startsWith('media retention skipped')).length).toBe(1)
+      } finally {
+        query.mockRestore()
+        warn.mockRestore()
+      }
+      w.clock.set(w.clock.now() + SWEEP_HOUR + 60_000) // no timer needs to run
+      w.retention.tick() // the store reads again: only what nothing needs goes
+      expect(existsSync(w.old)).toBe(false)
+      for (const kept of [w.queued, w.carded, w.fresh]) expect(existsSync(kept), kept).toBe(true)
+    })
+
+  test('a sidecar of a file in use that cannot be read: nothing is removed, the file it may name included', async () => {
+    const w = await world()
+    // B (queued) has its download under another name; its sidecar is garbage, so which file it keeps is not known
+    const copy = join(w.dir, `${id('G')}.jpg`)
+    writeFileSync(copy, 'x')
+    const t = (w.clock.now() - 100 * DAY) / 1000
+    utimesSync(copy, t, t)
+    writeFileSync(join(w.dir, `${id('B')}.json`), '{not json')
+    w.retention.tick()
+    w.keep(30)
+    w.retention.tick()
+    w.clock.advance(MEDIA_HOLD_MS + 60_000)
+    w.retention.tick()
+    expect(existsSync(copy)).toBe(true)
+    expect(existsSync(w.old)).toBe(true)
+  })
+
+  /** Makes the media folder's listing fail (EACCES) on the calls `when` picks; every other listing is the real one. */
+  const failListing = (dir: string, when: (n: number, stack: string) => boolean) => {
+    const real = fs.readdirSync
+    let n = 0
+    return spyOn(fs, 'readdirSync').mockImplementation(((p: fs.PathLike, ...rest: unknown[]) => {
+      if (String(p) === dir && when(++n, new Error().stack ?? ''))
+        throw Object.assign(new Error(`EACCES: permission denied, scandir '${dir}'`), { code: 'EACCES' })
+      return (real as (...a: unknown[]) => unknown)(p, ...rest)
+    }) as unknown as typeof fs.readdirSync)
+  }
+  const logWarns = (w: Awaited<ReturnType<typeof world>>) => {
+    const warned: string[] = []
+    const spy = spyOn(w.ctx.log, 'warn').mockImplementation(((m: string) => {
+      warned.push(m)
+    }) as typeof w.ctx.log.warn)
+    return { warned, spy }
+  }
+
+  test('a listing of the folder that fails once removes nothing, not even the copy a live sidecar names', async () => {
+    const w = await world()
+    // B (queued) has its download under another name, which only B's sidecar tells
+    const copy = join(w.dir, `${id('G')}.jpg`)
+    writeFileSync(copy, 'x')
+    const t = (w.clock.now() - 100 * DAY) / 1000
+    utimesSync(copy, t, t)
+    writeFileSync(join(w.dir, `${id('B')}.json`), JSON.stringify({ path: copy, ref: { media_id: id('B') } }))
+    w.retention.tick()
+    w.keep(30)
+    w.retention.tick()
+    w.clock.advance(MEDIA_HOLD_MS + 60_000)
+    const list = failListing(w.dir, (n) => n === 1) // the first listing of the sweep only: a passing error
+    const log = logWarns(w)
+    try {
+      w.retention.tick()
+    } finally {
+      list.mockRestore()
+      log.spy.mockRestore()
+    }
+    expect([existsSync(copy), existsSync(w.old)]).toEqual([true, true])
+    expect(log.warned.filter((m) => m.startsWith('media retention skipped'))).toHaveLength(1)
+    w.clock.set(w.clock.now() + SWEEP_HOUR + 60_000) // no timer needs to run
+    w.retention.tick() // the folder lists again: only what nothing needs goes
+    expect([existsSync(copy), existsSync(w.old)]).toEqual([true, false])
+  })
+
+  test('a listing that fails for the count of every download (the surge check) removes nothing', async () => {
+    const w = await world()
+    w.retention.tick()
+    w.keep(30)
+    w.retention.tick()
+    w.clock.advance(MEDIA_HOLD_MS + 60_000)
+    w.retention.tick() // the first sweep: A goes
+    const late = join(w.dir, `md_${'F'.repeat(26)}.jpg`)
+    writeFileSync(late, 'x')
+    const t = (w.clock.now() - 100 * DAY) / 1000
+    utimesSync(late, t, t)
+    w.clock.set(w.clock.now() + SWEEP_HOUR + 60_000) // no timer needs to run
+    const list = failListing(w.dir, (_n, stack) => stack.includes('downloadCount'))
+    const log = logWarns(w)
+    try {
+      w.retention.tick()
+    } finally {
+      list.mockRestore()
+      log.spy.mockRestore()
+    }
+    expect(existsSync(late)).toBe(true)
+    expect(log.warned.filter((m) => m.startsWith('media retention skipped'))).toHaveLength(1)
+  })
+
+  test('what is in use is read again right before the removal: a send queued in between keeps its file', async () => {
+    const w = await world()
+    const db = w.ctx.store.db
+    const real = db.query.bind(db)
+    let outboxReads = 0
+    // from the second read of the outbox on, a send naming A has been queued (as between the first read and the removal)
+    const query = spyOn(db, 'query').mockImplementation(((sql: string) => {
+      if (!sql.includes('FROM outbox') || ++outboxReads < 2) return real(sql)
+      return { all: () => [{ json: JSON.stringify({ message: { attachments: [{ media_id: id('A') }] } }) }] }
+    }) as unknown as typeof db.query)
+    let r: ReturnType<typeof sweepMedia>
+    try {
+      r = sweepMedia(w.ctx, w.dir, 30, w.clock.now(), true)
+    } finally {
+      query.mockRestore()
+    }
+    expect(outboxReads).toBe(2)
+    expect(existsSync(w.old)).toBe(true)
+    expect(r.files).toBe(0)
   })
 })

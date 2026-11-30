@@ -460,6 +460,254 @@ class TestApplyRevert(unittest.TestCase):
         self.assertIn("Beta states", now)
         self.assertNotIn("## Related", now)
 
+    def in_proc_apply(self, fail_on, *args):
+        """apply.main() in this process with common.write failing for one note (a disk error half way through the night)."""
+        C = load_common()
+        sys.path.insert(0, DREAM_SCRIPTS)
+        try:
+            ap = importlib.import_module("apply")
+        finally:
+            sys.path.remove(DREAM_SCRIPTS)
+        real = C.write
+
+        def flaky(path, text):
+            if path.endswith(fail_on) and "(dream" in text:
+                raise OSError("disk full")
+            return real(path, text)
+        C.write = flaky
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    return ap.main([self.run_dir] + list(args))
+                except OSError:
+                    return "crashed"
+        finally:
+            C.write = real
+
+    def test_backup_and_ledger_exist_before_a_note_is_written(self):
+        A, B = self.A, self.B
+        self.stage([self.prop(1, "link", "gamma", "beta", "wiki/concepts/gamma.md", B),
+                    self.prop(2, "link", "beta", "alpha", B, A)], (1, 2))
+        files = {f: rd(f) for f in (A, B, "wiki/concepts/gamma.md")}
+        self.in_proc_apply("beta.md")                                       # gamma is written, then beta's write fails
+        self.assertIn("[[beta]]", rd("wiki/concepts/gamma.md"))
+        led_p = os.path.join(self.run_dir, "applied.json")
+        self.assertTrue(os.path.exists(led_p), "a note was changed but no undo ledger exists")
+        self.assertIn("gamma", [e["from"] for e in jl(self.rel + "/applied.json")["applied"]])
+        r = run("revert.py", FIXED)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for f in files:
+            self.assertEqual(rd(f), files[f], f)
+
+    def test_backup_names_do_not_collide(self):
+        a = w("wiki/concepts/foo__bar.md", "---\ntitle: One\n---\n# One\nfirst note\n")
+        b = w("wiki/concepts/foo/bar.md", "---\ntitle: Two\n---\n# Two\nsecond note\n")
+        ver = [self.prop(1, "link", "foo__bar", "gamma", "wiki/concepts/foo__bar.md", self.A),
+               self.prop(2, "link", "bar", "gamma", "wiki/concepts/foo/bar.md", self.A)]
+        self.stage(ver, (1, 2))
+        before = (open(a).read(), open(b).read())
+        r = run("apply.py", self.run_dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(jl(self.rel + "/applied.json")["applied"]), 2)
+        self.assertNotEqual((open(a).read(), open(b).read()), before)
+        self.assertEqual(run("revert.py", FIXED).returncode, 0)
+        self.assertEqual((open(a).read(), open(b).read()), before)
+
+    def test_revert_still_reads_old_style_backup_names(self):
+        self.stage([self.prop(1, "link", "beta", "gamma", self.B, self.A)], (1,))
+        before = rd(self.B)
+        run("apply.py", self.run_dir)
+        pdir = os.path.join(self.run_dir, "preimage")
+        led = jl(self.rel + "/applied.json")
+        for e in led["applied"]:                                            # a ledger written by the old code: no name recorded
+            e.pop("preimage", None)
+        json.dump(led, open(os.path.join(self.run_dir, "applied.json"), "w"))
+        for n in os.listdir(pdir):
+            os.rename(os.path.join(pdir, n), os.path.join(pdir, self.B.replace("/", "__")))
+        self.assertEqual(run("revert.py", FIXED).returncode, 0)
+        self.assertEqual(rd(self.B), before)
+
+    def test_missing_or_broken_judged_json_is_not_a_success(self):
+        self.stage([self.prop(1, "link", "alpha", "beta", self.A, self.B)], (1,))
+        j = os.path.join(self.run_dir, "judged.json")
+        before = rd(self.A)
+        for how in ("missing", "broken"):
+            if how == "missing":
+                os.remove(j)
+            else:
+                open(j, "w").write("{not json")
+            r = run("apply.py", self.run_dir)
+            self.assertEqual(r.returncode, 1, how + ": " + r.stdout)
+            self.assertIn("judged.json", r.stdout)
+            self.assertNotIn("applied 0", r.stdout)
+            self.assertFalse(os.path.exists(os.path.join(self.run_dir, "applied.json")), how)
+            self.assertEqual(rd(self.A), before)
+        json.dump({"judgements": [{"id": "p-0001", "decision": "accept", "reason": "ok"}]}, open(j, "w"))
+        self.assertEqual(run("apply.py", self.run_dir).returncode, 0)        # once the judge's file is there the night can run
+        self.assertIn("[[beta]]", rd(self.A))
+
+    def test_the_judge_step_message_leads_with_what_happened(self):
+        self.stage([self.prop(1, "link", "alpha", "beta", self.A, self.B)], (1,))
+        os.remove(os.path.join(self.run_dir, "judged.json"))
+        r = run("apply.py", self.run_dir)
+        self.assertIn("The judge step did not finish, so nothing was changed. (No usable judged.json for %s.)" % FIXED, r.stdout)
+
+    def test_an_empty_judged_list_is_a_real_answer(self):
+        self.stage([self.prop(1, "link", "alpha", "beta", self.A, self.B)], ())
+        r = run("apply.py", self.run_dir)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertEqual(len(jl(self.rel + "/applied.json")["rejected"]), 1)
+
+    def test_force_keeps_the_undo_ledger(self):
+        A, E = self.A, self.E
+        self.stage([self.prop(1, "link", "alpha", "beta", A, self.B)], (1,))
+        orig = {f: rd(f) for f in (A, E)}
+        run("apply.py", self.run_dir)
+        self.stage([self.prop(1, "link", "alpha", "beta", A, self.B), self.prop(2, "link", "eps", "beta", E, self.B)], (1, 2))
+        r = run("apply.py", self.run_dir, "--force")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(sorted(e["from"] for e in jl(self.rel + "/applied.json")["applied"]), ["alpha", "eps"])
+        self.assertEqual(run("revert.py", FIXED).returncode, 0)
+        for f in orig:
+            self.assertEqual(rd(f), orig[f], f)
+
+    def test_revert_does_not_recreate_a_note_you_deleted(self):
+        self.stage([self.prop(1, "link", "alpha", "beta", self.A, self.B), self.prop(2, "link", "beta", "gamma", self.B, self.A)], (1, 2))
+        before = rd(self.B)
+        run("apply.py", self.run_dir)
+        os.remove(os.path.join(AGENT, self.A))
+        r = run("revert.py", FIXED)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(AGENT, self.A)), "revert brought back an empty note")
+        self.assertEqual(rd(self.B), before)
+        self.assertIn("already gone 1", r.stdout)
+
+    def apply_cut_short(self, hit, nth=1, keep=15):
+        """apply.main() in this process; the nth open-for-write of a file `hit` accepts writes `keep` characters and then fails
+        (a full disk: the file is cut short first). Returns what main returned, or "crashed"."""
+        C = load_common()
+        sys.path.insert(0, DREAM_SCRIPTS)
+        try:
+            ap = importlib.import_module("apply")
+        finally:
+            sys.path.remove(DREAM_SCRIPTS)
+        real_open, seen = open, {"n": 0}
+
+        def fake_open(path, mode="r", *a, **k):
+            f = real_open(path, mode, *a, **k)
+            if "w" in mode and hit(str(path)):
+                seen["n"] += 1
+                if seen["n"] == nth:
+                    class Full:
+                        def __enter__(s):
+                            return s
+
+                        def __exit__(s, *e):
+                            f.close()
+                            return False
+
+                        def write(s, t):
+                            f.write(t[:keep])
+                            f.flush()
+                            raise OSError(28, "No space left on device")
+
+                        def __getattr__(s, n):
+                            return getattr(f, n)
+                    return Full()
+            return f
+        C.open = fake_open
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    return ap.main([self.run_dir])
+                except OSError:
+                    return "crashed"
+        finally:
+            del C.open
+
+    def test_a_full_disk_while_a_note_is_written_leaves_the_note_whole(self):
+        self.stage([self.prop(1, "link", "alpha", "beta", self.A, self.B)], (1,))
+        orig = rd(self.A)
+        self.assertEqual(self.apply_cut_short(lambda p: "alpha.md" in os.path.basename(p) and "preimage" not in p), "crashed")
+        run("revert.py", FIXED)
+        self.assertEqual(rd(self.A), orig)
+
+    def test_a_crash_while_a_backup_is_written_leaves_no_half_copy(self):
+        self.stage([self.prop(1, "link", "alpha", "beta", self.A, self.B)], (1,))
+        orig = rd(self.A)
+        self.assertEqual(self.apply_cut_short(lambda p: "preimage" in p), "crashed")
+        self.assertEqual(rd(self.A), orig)
+        self.assertEqual(run("apply.py", self.run_dir).returncode, 0)          # the next night's run
+        self.assertEqual(run("revert.py", FIXED).returncode, 0)
+        self.assertEqual(rd(self.A), orig)
+
+    def test_a_half_written_backup_from_an_older_crash_is_replaced(self):
+        self.stage([self.prop(1, "link", "alpha", "beta", self.A, self.B)], (1,))
+        orig = rd(self.A)
+        w("%s/preimage/%s" % (self.rel, self.A.replace("%", "%25").replace("/", "%2F")), orig[:20])
+        run("apply.py", self.run_dir)
+        run("revert.py", FIXED)
+        self.assertEqual(rd(self.A), orig)
+
+    def test_revert_does_not_trust_a_backup_that_is_not_the_recorded_note(self):
+        self.stage([self.prop(1, "link", "alpha", "beta", self.A, self.B)], (1,))
+        orig = rd(self.A)
+        run("apply.py", self.run_dir)
+        pdir = os.path.join(self.run_dir, "preimage")
+        for n in os.listdir(pdir):
+            open(os.path.join(pdir, n), "w").write(orig[:20])
+        run("revert.py", FIXED)
+        self.assertEqual(rd(self.A), orig)                                      # the bullet came out; the fragment did not go in
+
+    def test_a_failed_ledger_write_keeps_the_earlier_entries(self):
+        self.stage([self.prop(1, "link", "alpha", "beta", self.A, self.B), self.prop(2, "link", "beta", "alpha", self.B, self.A)], (1, 2))
+        origs = {f: rd(f) for f in (self.A, self.B)}
+        self.assertEqual(self.apply_cut_short(lambda p: "applied.json" in os.path.basename(p), nth=2), "crashed")
+        self.assertNotEqual(rd(self.A), origs[self.A])
+        r = run("revert.py", FIXED)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for f in origs:
+            self.assertEqual(rd(f), origs[f], f)
+
+    def test_a_note_cut_short_by_the_old_code_is_reported_not_hidden(self):
+        self.stage([self.prop(1, "link", "alpha", "beta", self.A, self.B)], (1,))
+        run("apply.py", self.run_dir)
+        w(self.A, rd(self.A)[:15])
+        r = run("revert.py", FIXED)
+        self.assertIn("left as it is", r.stdout)
+        self.assertIn("alpha.md", r.stdout)
+
+    def test_revert_ignores_an_old_style_backup_of_a_different_note(self):
+        a = w("wiki/concepts/foo__bar.md", "---\ntitle: One\n---\n# One\nfirst note\n")
+        b = w("wiki/concepts/foo/bar.md", "---\ntitle: Two\n---\n# Two\nsecond note\n")
+        ver = [self.prop(1, "link", "foo__bar", "gamma", "wiki/concepts/foo__bar.md", self.A),
+               self.prop(2, "link", "bar", "gamma", "wiki/concepts/foo/bar.md", self.A)]
+        self.stage(ver, (1, 2))
+        before = (open(a).read(), open(b).read())
+        run("apply.py", self.run_dir)
+        pdir = os.path.join(self.run_dir, "preimage")
+        os.remove(os.path.join(pdir, "wiki%2Fconcepts%2Ffoo%2Fbar.md"))
+        open(os.path.join(pdir, "wiki__concepts__foo__bar.md"), "w").write(before[0])      # the old name both notes shared
+        run("revert.py", FIXED)
+        self.assertEqual(open(a).read(), before[0])
+        self.assertEqual(open(b).read().rstrip(), before[1].rstrip())          # the bullet came out; the other note's text did not go in
+
+    def test_force_on_a_night_the_old_code_applied(self):
+        self.stage([self.prop(1, "link", "alpha", "beta", self.A, self.B)], (1,))
+        orig = rd(self.A)
+        run("apply.py", self.run_dir)
+        pd = os.path.join(self.run_dir, "preimage")
+        led = jl(self.rel + "/applied.json")
+        for e in led["applied"]:
+            e.pop("preimage", None)
+        json.dump(led, open(os.path.join(self.run_dir, "applied.json"), "w"))
+        for n in os.listdir(pd):
+            os.rename(os.path.join(pd, n), os.path.join(pd, self.A.replace("/", "__")))
+        self.stage([self.prop(1, "link", "alpha", "beta", self.A, self.B), self.prop(2, "link", "alpha", "eps", self.A, self.E)], (1, 2))
+        run("apply.py", self.run_dir, "--force")
+        run("revert.py", FIXED)
+        self.assertEqual(rd(self.A), orig)
+
     def test_no_args_pipeline_for_today(self):
         """Every script works with NO arguments against today's run folder (what the restricted job's exact commands do)."""
         r = run("collect.py", cwd=HOME)

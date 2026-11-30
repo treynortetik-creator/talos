@@ -15,6 +15,12 @@ export type BridgeOptions = {
   inbound?: InboundOptions
   /** Pass `true` to force headless regardless of env.live (CLI uses it). */
   headless?: boolean
+  /**
+   * Headless, and this process never loads bridge.key (R0754): what it sends goes to the live bridge over hub.sock, which signs it
+   * (cli-link.ts `BridgeTransport`). `talos-app post` and `codex` use it; with no live bridge a send says so and sends nothing.
+   * Without it a headless process signs with the key itself: only `schedules notify` (Chronos runs it, not an agent) still does.
+   */
+  keyless?: boolean
   logger?: Logger
   /** This process's instance id (the pid file's); Chronos stores it in every session claim (N11). Default: random. */
   instance?: string

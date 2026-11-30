@@ -274,7 +274,7 @@ describe('keeping it alive, and ending it', () => {
   })
 })
 
-describe('no typing path in this piece', () => {
+describe('a view tier has no typing path', () => {
   it('everything the page sends about a view is an open, a resume, a close or a credit: no frame carries input', async () => {
     await watching()
     client.fakeTerm.say('x')
@@ -286,25 +286,31 @@ describe('no typing path in this piece', () => {
     for (const f of client.fakeTerm.sent) expect(Object.keys(f).sort().join()).not.toMatch(/bytes|data|input|key|text/)
   })
 
-  it('the session and the terminal mount never subscribe to what the terminal would emit (no onData, onKey, input or paste)', () => {
+  it('a view tier never reaches what the terminal would emit: only buffered.ts and the session are free of it, and the mount takes it only when asked for typing', () => {
     const dir = join(import.meta.dirname, '../../src/features/terminal/remote')
-    for (const f of ['session.ts', 'xtermMount.ts', 'RemoteTerminalScreen.tsx', 'buffered.ts']) {
-      const code = readFileSync(join(dir, f), 'utf8')
+    const code = (f: string) =>
+      readFileSync(join(dir, f), 'utf8')
         .split('\n')
         .filter((l) => !l.trim().startsWith('//') && !l.trim().startsWith('*') && !l.trim().startsWith('/*'))
         .join('\n')
+    for (const f of ['session.ts', 'buffered.ts']) {
       for (const bad of [
         'onData',
         'onKey',
         'onBinary',
-        '.input(',
         '.paste(',
         'attachCustomKeyEventHandler',
         'disableStdin: false',
-      ]) {
-        expect(code.includes(bad), `${f} has ${bad}`).toBe(false)
-      }
+      ])
+        expect(code(f).includes(bad), `${f} has ${bad}`).toBe(false)
     }
-    expect(readFileSync(join(dir, 'xtermMount.ts'), 'utf8')).toContain('disableStdin: true')
+    // the mount subscribes to the terminal's output only inside the typing branch (piece 2), and reads-only otherwise
+    const mount = code('xtermMount.ts')
+    expect(mount).toContain('disableStdin: !typing')
+    expect(mount).not.toContain('disableStdin: false')
+    for (const sub of ['onData', 'onKey', 'onBinary', '.paste(']) {
+      const at = mount.indexOf(sub)
+      if (at >= 0) expect(mount.slice(0, at), `${sub} outside the typing branch`).toContain('if (typing)')
+    }
   })
 })

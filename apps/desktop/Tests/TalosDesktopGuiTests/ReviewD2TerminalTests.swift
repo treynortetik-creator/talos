@@ -242,6 +242,9 @@ struct ReviewD2TerminalTests {
     _ = w.tmux("kill-session", "-t", "=agent")  // no session at all (a session with a dead pane is attached: audit D43)
     w.model.status.childPid = nil
     try? FileManager.default.removeItem(atPath: TmuxWorld.root + "/tmux-calls.log")
+    // the window caches its has-session answer for 3 s, and the test before this one left "exists": forget it, as the app's
+    // next probe would, so this test sees the world it just made
+    TerminalWindowController.shared.resetProbeForTest()
     TerminalWindowController.shared.show()
     await pump(1.8)
     let calls = (try? String(contentsOfFile: TmuxWorld.root + "/tmux-calls.log", encoding: .utf8)) ?? ""

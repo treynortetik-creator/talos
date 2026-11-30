@@ -27,12 +27,31 @@ enum TrustWords {
         }
     }
 
-    /// The banner over the read-only page.
-    static func banner(lastVerified: Date?, reason: UnverifiedReason, host: String, now: Date) -> String {
-        // Not "camera off": a file input that opens the system camera is not a WebKit permission the app is asked about.
-        "Can't confirm this is your Mac. Sharing and some phone features are off until it answers. "
-            + "\(why(reason, host: host)) Last confirmed \(lastConfirmed(lastVerified, now: now))."
+    /// The banner over the read-only page: what is true, with no host and nothing to be afraid of. The rest is under Details.
+    static let banner = "Can't reach your Mac right now. Sharing is paused until it answers."
+
+    /// The first line of the banner. Only a Mac that gave no answer is "can't reach"; a key the owner did not accept, a key that could
+    /// not be saved, an old Mac and a check in progress each keep their own words, because the relay did answer.
+    static func bannerLine(for reason: UnverifiedReason) -> String {
+        switch reason {
+        case .network, .macOffline, .macTimeout, .rateLimited, .badAnswer: return banner
+        case .keyChanged, .saveFailed, .unsupported, .checking: return why(reason, host: "")
+        }
     }
+
+    /// Under the banner's Details: why, the server address (once), and when the Mac last answered. A reason that is already the banner's
+    /// first line is not said twice.
+    static func details(lastVerified: Date?, reason: UnverifiedReason, host: String, now: Date) -> String {
+        let last = "Last confirmed \(lastConfirmed(lastVerified, now: now))."
+        switch reason {
+        case .network: return "\(why(reason, host: host))\n\(last)"   // "<host> did not answer." already names the server
+        case .macOffline, .macTimeout, .rateLimited, .badAnswer: return "\(why(reason, host: host))\n\(host)\n\(last)"
+        case .keyChanged, .saveFailed, .unsupported, .checking: return "\(host)\n\(last)"
+        }
+    }
+
+    static let removeTitle = "Remove this Talos server?"
+    static let removeMessage = "You'll need to pair this phone again."
 
     static let failTitle = "This is not your Mac"
     static func failBody(host: String) -> String {
@@ -65,13 +84,17 @@ private func makeButton(_ title: String, id: String, primary: Bool, _ action: @e
     return b
 }
 
-/// Over the top of the read-only page: what is off, why, and when the Mac was last confirmed, with Retry and Remove. Native, so the
-/// page cannot touch it.
+/// Over the top of the read-only page: what is off, with Retry and Details. Details shows the reason, the server address, when the Mac
+/// was last confirmed, and "Remove this Talos server", so Remove cannot be hit by accident. Native, so the page cannot touch it.
 final class TrustBannerView: UIView {
     let message = UILabel()
+    let detailsLabel = UILabel()
     private(set) var retry: UIButton!
+    private(set) var details: UIButton!
     private(set) var remove: UIButton!
+    private(set) var detailsShown = false
 
+    /// `onRemove` only reports the tap: the one who owns the banner asks the owner first.
     init(onRetry: @escaping () -> Void, onRemove: @escaping () -> Void) {
         super.init(frame: .zero)
         backgroundColor = UIColor(red: 0x4A / 255, green: 0x2A / 255, blue: 0x12 / 255, alpha: 1)
@@ -81,13 +104,31 @@ final class TrustBannerView: UIView {
         message.adjustsFontForContentSizeCategory = true
         message.font = .preferredFont(forTextStyle: .footnote)
         message.accessibilityIdentifier = "trust.banner.text"
+        detailsLabel.numberOfLines = 0
+        detailsLabel.textColor = ink
+        detailsLabel.adjustsFontForContentSizeCategory = true
+        detailsLabel.font = .preferredFont(forTextStyle: .footnote)
+        detailsLabel.accessibilityIdentifier = "trust.banner.details"
+        detailsLabel.isAccessibilityElement = true
+        detailsLabel.isHidden = true
         retry = makeButton("Retry", id: "trust.retry", primary: true, onRetry)
-        remove = makeButton("Remove", id: "trust.remove", primary: false, onRemove)
-        let buttons = UIStackView(arrangedSubviews: [retry, remove])
+        retry.accessibilityLabel = "Retry"
+        retry.accessibilityHint = "Checks again whether your Mac answers."
+        details = makeButton("Details", id: "trust.details", primary: false) { [weak self] in self?.toggleDetails() }
+        details.accessibilityLabel = "Details"
+        details.accessibilityHint = "Shows why and when your Mac last answered."
+        details.accessibilityValue = "Hidden"
+        remove = makeButton("Remove this Talos server", id: "trust.remove", primary: false, onRemove)
+        remove.role = .destructive
+        remove.configuration?.baseForegroundColor = .systemRed
+        remove.accessibilityLabel = "Remove this Talos server"
+        remove.accessibilityHint = "Asks first. You will need to pair this phone again."
+        remove.isHidden = true
+        let buttons = UIStackView(arrangedSubviews: [retry, details])
         buttons.axis = .horizontal
         buttons.spacing = 12
         buttons.distribution = .fillEqually
-        let stack = UIStackView(arrangedSubviews: [message, buttons])
+        let stack = UIStackView(arrangedSubviews: [message, buttons, detailsLabel, remove])
         stack.axis = .vertical
         stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -102,6 +143,29 @@ final class TrustBannerView: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not built from a storyboard") }
+
+    /// The words under Details (kept while Details is shown or hidden).
+    func setDetails(_ text: String) { detailsLabel.text = text }
+
+    private func toggleDetails() {
+        detailsShown.toggle()
+        detailsLabel.isHidden = !detailsShown
+        remove.isHidden = !detailsShown
+        details.accessibilityValue = detailsShown ? "Shown" : "Hidden"
+        setNeedsLayout()
+        superview?.setNeedsLayout()
+    }
+}
+
+/// The question before a Talos server is removed from the banner.
+enum RemoveConfirm {
+    static func alert(onRemove: @escaping () -> Void) -> UIAlertController {
+        let alert = UIAlertController(title: TrustWords.removeTitle, message: TrustWords.removeMessage, preferredStyle: .alert)
+        alert.view.accessibilityIdentifier = "trust.remove.confirm"
+        alert.addAction(UIAlertAction(title: "Remove", style: .destructive) { _ in onRemove() })
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        return alert
+    }
 }
 
 /// The full-screen native screen for `.failed` and `.hardBlock`: it loads no page. A fail offers only "Remove this Talos server and pair again";

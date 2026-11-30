@@ -219,7 +219,10 @@ export const card: ToolRecord = {
       }
       const c: CardT = parsed.data
       const issues = validateCard(c)
-      if (issues.length) throw new ToolError(`invalid card: ${issues.join(', ')}`)
+      if (issues.length)
+        throw new ToolError(
+          `invalid card: ${issues.join(', ')}${issues.includes('duplicate_field_key') ? ' (each field key may be used once)' : ''}`,
+        )
       c.payload_hash = payloadHash(bindingFrom(c))
       // "Always allow" (always-allow.ts): a send kind the owner always allows is approved now, with no card; read from config at
       // this moment, so a kind he removed a second ago is a card again

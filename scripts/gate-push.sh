@@ -20,9 +20,18 @@
 #      with the place it had. Then pushes the gated commit by its sha (a commit made while the gate ran
 #      refuses the push). A push still rejected because the branch moved goes round again: at most 3 tries; a rebase that
 #      fails stops at once. A file both sides changed is let through when it is words no test reads (rebase_clean).
+#   5. --stop-refs <ref,ref,...> (the land broker passes refs/fleet/stop/all and refs/fleet/stop/<name>): under the lease, just
+#      before the push, each of those refs is looked up on the remote. When any exists nothing is pushed: "stopped by <ref>
+#      (<its message>)", the lease is let go, exit 4 (STOP_RC; 1 stays "refused"). A stop ref that cannot be read is a refusal
+#      (exit 5, STOP_UNREAD_RC: a blip to wait out and try again, never "no stop" and never a refusal of the change). Any content counts: a commit's subject, a tag's, or a blob's first line is the message.
 #   A test the gate fails that is failing on main's tip already, by main's CI, and that this change does not touch is excused,
 #   said, stamped and logged (excuse_prepare here, scripts/gate-excuse.sh in the gate; docs/CI-MACHINES.md).
 set -uo pipefail
+# GS: where this script and the gate machinery live (the folder it was started from), read before the cd; the tree under test is the
+# folder it runs in. The same checkout normally; the land broker runs both from its pinned checkout of main (see scripts/gate.sh).
+GS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# GATE_GIT (set by the land broker): git is always this file, never whatever PATH finds first (a test may have planted one)
+if [ -n "${GATE_GIT:-}" ]; then git() { "$GATE_GIT" "$@"; }; export -f git; fi
 cd "$(git rev-parse --show-toplevel)" || exit 2
 
 # --from <remote>/handoff/<machine>/<name>: land another machine's handed-off work (pre-push.sh lets a handoff branch
@@ -33,6 +42,9 @@ FROM=""
 FROM_GIVEN=0
 ARGS=()
 RED_MAIN=0
+STOP_REFS="" # --stop-refs: a comma list of full ref names; any one on the remote stops the push (checked under the lease)
+STOP_RC=4
+STOP_UNREAD_RC=5 # a stop ref that could not be read at the last look: not a stop and not a refusal of the change (the broker waits and picks it again)
 # The gate it runs: the fast one (gate.sh --fast: it runs the full gate itself for a change on its keep-out list, and says why;
 # CI runs everything after the push), or with --full the full gate, as before.
 GATE_MODE=--fast
@@ -44,6 +56,10 @@ while [ $# -gt 0 ]; do # --from, --red-main and --full anywhere among the argume
     GATE_MODE=""
     export GATE_FULL=1 # the pre-push hook takes no flags: it reads this, if it runs the gate itself
     shift
+  elif [ "$1" = --stop-refs ]; then
+    [ $# -ge 2 ] && [ -n "$2" ] || { echo "gate-push: REFUSED: --stop-refs needs a comma list of ref names" >&2; exit 1; }
+    STOP_REFS="$2"
+    shift 2
   elif [ "$1" = --from ]; then
     FROM_GIVEN=1
     FROM="${2:-}"
@@ -54,26 +70,38 @@ while [ $# -gt 0 ]; do # --from, --red-main and --full anywhere among the argume
   fi
 done
 [ -z "$FROM" ] || export GATE_LANDING_HANDOFF=1 # gate.sh does not tell a landing machine to hand the work off again
+# the stop refs are checked as written (full names of plain characters), never as a pattern: a bad one refuses before any gate
+if [ -n "$STOP_REFS" ]; then
+  case "$STOP_REFS" in
+    *[!A-Za-z0-9._/,-]* | *..* | *//* | ,* | *, | *,,* | *.lock,* | *.lock)
+      echo "gate-push: REFUSED: --stop-refs holds a name that is not a plain ref (letters, digits, . _ - / and commas only)" >&2
+      exit 1
+      ;;
+  esac
+  for r in $(tr ',' ' ' <<<"$STOP_REFS"); do
+    case "$r" in refs/?*) ;; *) echo "gate-push: REFUSED: --stop-refs names must start with refs/" >&2; exit 1 ;; esac
+  done
+fi
 REMOTE="${ARGS[0]:-origin}"
 BRANCH="${ARGS[1]:-main}"
 LOCK=refs/locks/push
 # the machine's name in the lease and the wait queue.
 # It is the fleet name (scripts/talos-machine.sh), never the host name: the name goes onto origin (refs/locks/wait/<machine>,
 # the lease's machine= line), and a host name can carry a person's name. Unset or unknown: one line, and nothing is pushed.
-[ -f scripts/talos-machine.sh ] || {
+[ -f "$GS/talos-machine.sh" ] || {
   echo "gate-push: REFUSED: scripts/talos-machine.sh is missing: this checkout is incomplete" >&2
   exit 1
 }
 # shellcheck source=scripts/talos-machine.sh
-. scripts/talos-machine.sh
+. "$GS/talos-machine.sh"
 # File names compared as the Mac's disk compares them (case and Unicode folded): the landing check and the rebase-clean pass.
 # Read here, from this checkout, before anything else is checked out: a handoff's own copy never decides about itself.
-[ -f scripts/path-fold.sh ] || {
+[ -f "$GS/path-fold.sh" ] || {
   echo "gate-push: REFUSED: scripts/path-fold.sh is missing: this checkout is incomplete" >&2
   exit 1
 }
 # shellcheck source=scripts/path-fold.sh
-. scripts/path-fold.sh; . scripts/gate/swift-race.sh
+. "$GS/path-fold.sh"; . "$GS/gate/swift-race.sh"
 MACHINE="$(talos_machine)" || exit 1
 LEASE_S="${GATE_PUSH_LEASE_S:-600}"     # how long a lease holds (at least; see the last gate time below)
 RENEW_EVERY_S="${GATE_PUSH_RENEW_EVERY_S:-240}" # while the gate runs, the lease is renewed this often
@@ -108,8 +136,8 @@ sha256_of() { { shasum -a 256 2>/dev/null || sha256sum 2>/dev/null; } | cut -d' 
 # another gate); nothing printed when gate.sh is missing. The pre-push hook computes it the same way (scripts/pre-push.sh).
 gate_sha() {
   local f
-  [ -f scripts/gate.sh ] || return 0
-  { cat scripts/gate.sh; find scripts/gate -type f 2>/dev/null | LC_ALL=C sort | while IFS= read -r f; do cat "$f"; done; } | sha256_of
+  [ -f "$GS/gate.sh" ] || return 0
+  { cat "$GS/gate.sh"; find "$GS/gate" -type f 2>/dev/null | LC_ALL=C sort | while IFS= read -r f; do cat "$f"; done; } | sha256_of
 }
 rebasing() { [ -d "$GIT_DIR_ABS/rebase-merge" ] || [ -d "$GIT_DIR_ABS/rebase-apply" ]; }
 
@@ -221,7 +249,7 @@ red_verdict() {
 }
 
 # the queue for the lease, and the wait for it (lease_take): a Ctrl-C while it waits always ends the run there
-. scripts/gate/lease-wait.sh
+. "$GS/gate/lease-wait.sh"
 lease_renew() { # before it can run out: a new lease over the one held
   local got
   [ -n "$LEASE" ] || return 0
@@ -329,7 +357,7 @@ trap 'renewer_stop; lease_release; waiter_leave; handoff_back; rm -f "$STEP_OUT"
 trap 'STOPPED=1; [ -n "$WAITING" ] || exit 130' INT TERM
 
 # ---- one pass of the gate, stamped ----------------------------------------------------------------------------------------
-plan_of() { bash scripts/gate.sh --plan --base "$1" 2>/dev/null; }
+plan_of() { bash "$GS/gate.sh" --plan --base "$1" 2>/dev/null; }
 gate_and_stamp() { # gate_and_stamp <base> <full|cheap> <sha>: gates the tree of <sha>, which must still be HEAD and on disk after
   local base="$1" mode="$2" sha="$3" plan t0=$SECONDS jump=""
   # a checked red-main fix goes ahead of queued CI, the only gate that does: those CI runs judge the commits it turns green
@@ -337,7 +365,7 @@ gate_and_stamp() { # gate_and_stamp <base> <full|cheap> <sha>: gates the tree of
     jump=1
     say "red-main: this gate goes ahead of queued CI for the heavy lock (a running job is never stopped)"
   fi
-  if [ "$mode" = cheap ]; then bash scripts/gate.sh --base "$base" --checks-only || refuse "the gate failed (above)"
+  if [ "$mode" = cheap ]; then bash "$GS/gate.sh" --base "$base" --checks-only || refuse "the gate failed (above)"
   else
     if [ -n "$GATE_MODE" ]; then say "the fast gate where this change allows it (gate.sh --fast says which, and why); --full for the full gate"
     else say "the full gate (--full)"; fi
@@ -345,7 +373,7 @@ gate_and_stamp() { # gate_and_stamp <base> <full|cheap> <sha>: gates the tree of
     local ex=() why=""
     EXCUSED="" EXCUSED_MAIN=""
     if why="$(excuse_prepare)"; then ex=(GATE_EXCUSE_MAIN="$EXCUSE_MAIN" GATE_EXCUSE_OUT="$EXCUSE_OUT"); fi
-    env ${ex[@]+"${ex[@]}"} HEAVY_LOCK_PUSH=1 HEAVY_LOCK_JUMP="$jump" bash scripts/gate.sh --base "$base" ${GATE_MODE:+"$GATE_MODE"} ||
+    env ${ex[@]+"${ex[@]}"} HEAVY_LOCK_PUSH=1 HEAVY_LOCK_JUMP="$jump" bash "$GS/gate.sh" --base "$base" ${GATE_MODE:+"$GATE_MODE"} ||
       refuse "the gate failed (above)${why:+; no failure could be excused: $why}"
     if [ "${#ex[@]}" -gt 0 ] && [ -s "$EXCUSE_OUT" ]; then
       EXCUSED="$(cat "$EXCUSE_OUT")" EXCUSED_MAIN="$(sed -n '1s/^sha=//p' "$EXCUSE_MAIN")"
@@ -383,22 +411,22 @@ EXCUSE_MAIN="$GIT_DIR_ABS/talos-gate.main-red" EXCUSE_OUT="$GIT_DIR_ABS/talos-ga
 excuse_prepare() {
   local v sha ctx job log names pairs all="" cache="${TALOS_CI_CACHE:-$HOME/.cache/talos-ci}" roots
   rm -f "$EXCUSE_MAIN" "$EXCUSE_OUT"
-  [ -f scripts/ci-alert-tests.pl ] && [ -f scripts/gate-excuse.pl ] || { echo "the log readers are missing"; return 1; }
+  [ -f "$GS/ci-alert-tests.pl" ] && [ -f "$GS/gate-excuse.pl" ] || { echo "the log readers are missing"; return 1; }
   v="$(red_verdict)"
   [ -n "$v" ] || { echo "main has no red verdict (its newest finished CI run passed, or its statuses could not be read)"; return 1; }
   sha="${v%% *}"
-  roots="$(sed -n 's/^VITEST_ROOTS="\(.*\)"$/\1/p' scripts/gate.sh)" # the gate's Vitest roots: names in the gate's one form
+  roots="$(sed -n 's/^VITEST_ROOTS="\(.*\)"$/\1/p' "$GS/gate.sh")" # the gate's Vitest roots: names in the gate's one form
   for ctx in $(tr ',' ' ' <<<"${v#* }"); do
     case "$ctx" in local-ci/*) ;; *) continue ;; esac
     job="${ctx#local-ci/}"
     case "$job" in '' | *[!A-Za-z0-9._-]*) echo "main's red job $ctx is not a job name this can read"; return 1 ;; esac
     log="$cache/logs/${sha:0:7}-$job.log"
     # shellcheck disable=SC2086 # the roots, one argument each
-    names="$(perl scripts/ci-alert-tests.pl "$log" 2>/dev/null | perl scripts/gate-excuse.pl --canon $roots)"
+    names="$(perl "$GS/ci-alert-tests.pl" "$log" 2>/dev/null | perl "$GS/gate-excuse.pl" --canon $roots)"
     [ -f "$log" ] && [ -n "$names" ] || { echo "main's red job $job at ${sha:0:7} names no failing test here ($log)"; return 1; }
     # each test the alert names, with the file the same log says it is in
     # shellcheck disable=SC2086
-    pairs="$(perl scripts/gate-excuse.pl "$log" $roots | awk -F'\t' 'NR == FNR { a[$0]; next } $1 == "test" && $3 != "" && ($2 in a) { print $2 "\t" $3 }' \
+    pairs="$(perl "$GS/gate-excuse.pl" "$log" $roots | awk -F'\t' 'NR == FNR { a[$0]; next } $1 == "test" && $3 != "" && ($2 in a) { print $2 "\t" $3 }' \
       <(printf '%s\n' "$names") -)"
     [ -z "$pairs" ] || all="$all$pairs"$'\n'
   done
@@ -549,7 +577,7 @@ rebase_clean() { # rebase_clean <old> <new>, after the rebase onto <new>: 0 when
   if [ "${#words[@]}" -gt 0 ]; then
     # the gate's own rules say which tests read them (gate.sh --readers: by name, by a gate-reads pattern, the bridge suite's
     # docs); one that does, or an answer that cannot be had, is the refusal it was before
-    f="$(bash scripts/gate.sh --readers "${words[@]}" 2>/dev/null)" ||
+    f="$(bash "$GS/gate.sh" --readers "${words[@]}" 2>/dev/null)" ||
       { echo "$(first_touch "$old" "$new" "${words[0]}") changes ${words[0]}, a file of this change, and its readers could not be listed"; return 1; }
     if [ -n "$f" ]; then
       f="$(head -1 <<<"$f")"
@@ -597,7 +625,7 @@ spec_readers() {
 READERS_MAX="${GATE_PUSH_READERS_MAX:-150}"
 readers_of() { # readers_of <file>...: gate.sh --readers' answer, asked twice at most (a search killed under load answers the second time)
   local o
-  o="$(bash scripts/gate.sh --readers "$@" 2>/dev/null)" || { sleep 2; o="$(bash scripts/gate.sh --readers "$@" 2>/dev/null)"; } || return 1
+  o="$(bash "$GS/gate.sh" --readers "$@" 2>/dev/null)" || { sleep 2; o="$(bash "$GS/gate.sh" --readers "$@" 2>/dev/null)"; } || return 1
   printf '%s\n' "$o"
 }
 pass_readers() {
@@ -634,7 +662,8 @@ pass_readers() {
       ;;
     esac
   done
-  pnpm exec vitest run "${tests[@]}" >&2 </dev/null ||
+  # under GATE_TEST_WRAP like every other test step (scripts/gate.sh twrap): only the land broker sets it
+  { if [ -n "${GATE_TEST_WRAP:-}" ]; then read -r -a _w <<<"$GATE_TEST_WRAP"; "${_w[@]}" pnpm exec vitest run "${tests[@]}"; else pnpm exec vitest run "${tests[@]}"; fi; } >&2 </dev/null ||
     { echo "a test that reads files of this change or of the new main commits failed ($(printf '%s, ' "${tests[@]}" | sed 's/, $//'))"; return 1; }
   echo "${#tests[@]} test(s) that read them passed"
 }
@@ -738,6 +767,33 @@ handoff_done() { # the handoff landed: its branch goes, only if it still holds w
   else
     say "landed, but $FROM was not deleted (it moved since, or the remote refused): look at it"
   fi
+}
+
+# stop_check: 0 when none of the --stop-refs exists on the remote. One that does: "stopped by <ref> (<message>)" and exit $STOP_RC (the
+# EXIT trap lets the lease go). A remote that cannot be asked is a refusal: not being able to read a stop is not "no stop".
+stop_check() {
+  local list r found msg typ sref n=0
+  [ -n "$STOP_REFS" ] || return 0
+  list="$(git ls-remote "$REMOTE" 2>/dev/null)" || { say "the stop refs could not be read from $REMOTE (nothing is pushed; try again)"; exit "$STOP_UNREAD_RC"; }
+  for r in $(tr ',' ' ' <<<"$STOP_REFS"); do
+    n=$((n + 1))
+    found="$(awk -v r="$r" '$2 == r { print $1; exit }' <<<"$list")"
+    [ -n "$found" ] || continue
+    sref="refs/gate-stop/$n"
+    msg=""
+    if git fetch -q --no-tags "$REMOTE" "+$r:$sref" >/dev/null 2>&1; then
+      typ="$(git cat-file -t "$sref" 2>/dev/null)"
+      case "$typ" in
+        commit | tag) msg="$(git log -1 --format=%s "$sref" 2>/dev/null || git cat-file -p "$sref" 2>/dev/null | sed -n '/^$/{n;p;q;}')" ;;
+        blob) msg="$(git cat-file -p "$sref" 2>/dev/null | head -1)" ;;
+      esac
+      git update-ref -d "$sref" >/dev/null 2>&1
+    fi
+    # one line of printable ASCII, 100 characters at most: it goes into a log and a post
+    msg="$(printf '%s' "$msg" | LC_ALL=C tr -c ' -~' ' ' | cut -c1-100)"
+    say "stopped by $r (${msg:-no message})"
+    exit "$STOP_RC"
+  done
 }
 
 rebase_onto() { # rebase_onto <sha>: or stop, with the rebase taken back. No git hook runs in it (Fable R1-2).
@@ -891,6 +947,8 @@ while :; do
     renewer_stop
     lease_renew
   fi
+  # the last look at the stop refs: the lease is held, the gate has passed, and nothing is pushed past a stop
+  stop_check
   # the gated commit, by its sha: not whatever HEAD is by now
   git push "$REMOTE" "$sha:refs/heads/$BRANCH" >&2
   rc=$?

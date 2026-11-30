@@ -18,6 +18,7 @@ export function blankWorker(id: string, entry: WorkerEntryT): WorkerRuntime {
     parkAt: null,
     killed: false,
     afterPark: null,
+    stoppedAtMs: null,
     endAs: null,
     baseEnv: null,
     owed: NOTHING_OWED,

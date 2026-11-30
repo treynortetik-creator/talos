@@ -3,10 +3,11 @@
 // of the headers and on what is (not) stored after a refusal.
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { buildAppCsp, jcs, sha256Hex } from '@talos-app/protocol'
+import { buildAppCsp, jcs, LOCKED_PAGE_CSP, PAGE_CSP, sha256Hex } from '@talos-app/protocol'
 import Database from 'better-sqlite3'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { migrate } from '../../src/migrate.ts'
+import type { Logger } from '../../src/services.ts'
 import { startTestRelay, type TestRelay } from '../core/harness.ts'
 import { bridgeFetch, PNG } from '../core/helpers.ts'
 import { b64url, getApp, goodCsp, goodHeader, newMediaId, PAGE, putPage, SESSION, text } from './helpers.ts'
@@ -292,6 +293,32 @@ describe('an app page is only ever served under its approved policy', () => {
     await putPage(r, id, { csp: goodHeader() })
     expect((await getApp(r, id)).status).toBe(200)
     r.runtime.store.db.prepare('update core_media set app_csp = ? where media_id = ?').run(Buffer.from('garbage'), id)
+    expect((await getApp(r, id)).status).toBe(404)
+  })
+
+  it('R1-4: an app page whose stored policy will not parse never falls back to PAGE_CSP: /page gives the no-script policy and logs', async () => {
+    const warns: string[] = []
+    const log: Logger = {
+      debug() {},
+      info() {},
+      warn: (_o, msg) => void warns.push(msg ?? ''),
+      error() {},
+      child: () => log,
+    }
+    relay = await startTestRelay({ log })
+    const r = relay
+    const id = newMediaId()
+    await putPage(r, id, { csp: goodHeader() })
+    // A readable policy: /page refuses the app page outright.
+    expect((await fetch(`${r.httpBase}/media/${id}/page`, { headers: SESSION })).status).toBe(404)
+    r.runtime.store.db.prepare('update core_media set app_csp = ? where media_id = ?').run(Buffer.from('garbage'), id)
+    const res = await fetch(`${r.httpBase}/media/${id}/page`, { headers: SESSION })
+    const csp = res.headers.get('content-security-policy')
+    expect(csp).not.toBe(PAGE_CSP)
+    expect(csp).toBe(LOCKED_PAGE_CSP)
+    expect(csp).not.toContain('script-src')
+    expect(csp).not.toContain('allow-scripts')
+    expect(warns).toContain('app page policy unreadable: served with no script')
     expect((await getApp(r, id)).status).toBe(404)
   })
 

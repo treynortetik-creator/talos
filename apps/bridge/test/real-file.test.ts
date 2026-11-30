@@ -411,8 +411,10 @@ const FOLDER_ONLY: Record<string, string[]> = {
     'cwd = realpathSync(given)',
   ],
   'supervisor/workers-file.ts': ["import { readFileSync, realpathSync, renameSync, rmSync } from 'node:fs'"],
+  // the same thread and parent FOLDERS as workers-wiring.ts (its plan helpers moved here unchanged)
+  'supervisor/worker-thread-plan.ts': ["import { realpathSync, rmSync } from 'node:fs'", 'return realpathSync(p)'],
   'supervisor/workers-wiring.ts': [
-    "import { accessSync, constants, lstatSync, readFileSync, realpathSync, rmSync } from 'node:fs'",
+    "import { accessSync, constants, lstatSync, readFileSync, realpathSync } from 'node:fs'",
     'return realpathSync(p)',
   ],
   'undo/busy.ts': ["import { realpathSync } from 'node:fs'", 'return realpathSync(p)'],
@@ -456,7 +458,7 @@ const READ_SIDE_FILES: Record<string, string[]> = {
   'media.ts': [
     'realpathSync,',
     'const home = existsSync(this.p.home) ? realpathSync(this.p.home) : this.p.home',
-    'if (existsSync(f) && realpathSync(f) === realPath) return true',
+    'if (existsSync(f) && foldName(realpathSync(f), platform) === foldName(realPath, platform)) return true',
     'const realPath = realpathSync(path)',
     'const root = existsSync(this.p.inbox) ? realpathSync(this.p.inbox) : this.p.inbox',
     'const home = existsSync(this.p.home) ? realpathSync(this.p.home) : this.p.home',

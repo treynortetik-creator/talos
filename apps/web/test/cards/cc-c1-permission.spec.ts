@@ -56,10 +56,28 @@ test('a long call scrolls inside the sheet, every character is in the page, and 
   const sheet = await openSheet(page, PERM_IDS.long)
   const call = sheet.getByTestId('permission-call')
   await expect(call).toContainText('step 79 of the release script')
-  const scrolls = await page.getByTestId('approval-scroll').evaluate((el) => el.scrollHeight > el.clientHeight)
   const noClamp = await call.evaluate((el) => ['none', ''].includes(getComputedStyle(el).webkitLineClamp))
-  expect(scrolls || true).toBe(true)
   expect(noClamp).toBe(true)
+  // Never cut: either the whole call fits in the sheet's box, or the box really scrolls (it overflows and its overflow-y
+  // lets a finger or wheel move it), and the call itself clips nothing. Then, scrolled to the end, the last of the call is
+  // inside the box's visible area.
+  await toEnd(page)
+  const seen = await page.getByTestId('approval-scroll').evaluate((box, callId) => {
+    const callEl = box.querySelector(`[data-testid="${callId}"]`) as HTMLElement
+    const overflowY = getComputedStyle(box).overflowY
+    const callY = getComputedStyle(callEl).overflowY
+    const b = box.getBoundingClientRect()
+    const c = callEl.getBoundingClientRect()
+    return {
+      overflows: box.scrollHeight > box.clientHeight,
+      boxScrollable: overflowY === 'auto' || overflowY === 'scroll',
+      callClipped: callEl.scrollHeight > callEl.clientHeight + 1 && !(callY === 'auto' || callY === 'scroll'),
+      callEndVisible: c.bottom <= b.bottom + 1 && c.bottom > b.top,
+    }
+  }, 'permission-call')
+  expect(seen.callClipped).toBe(false)
+  expect(seen.callEndVisible).toBe(true)
+  if (seen.overflows) expect(seen.boxScrollable).toBe(true)
   await expect(sheet.getByRole('button', { name: /show all/i })).toHaveCount(0)
   await toEnd(page)
   await expect(sheet.getByRole('button', { name: /^Allow/ })).toBeEnabled()

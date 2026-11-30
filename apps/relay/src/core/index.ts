@@ -20,6 +20,7 @@ import {
   FILE_TYPE_HEADER,
   type Frame,
   fileTypeAllowed,
+  LOCKED_PAGE_CSP,
   MAX_FRAME_BYTES,
   MediaId,
   NativeActWire,
@@ -32,6 +33,8 @@ import {
   routes as protocolRoutes,
   RELAY_DESCRIPTOR_PATH,
   sha256Hex,
+  TERM_SHELL_FEATURE,
+  TERM_TYPE_FEATURE,
   TERM_VIEW_FEATURE,
   ThreadId,
   verifyOwnerFrame,
@@ -103,6 +106,8 @@ export function register(services: RelayServices): void {
   registerBugReports(services) // the Mac's `consumed` for a report marks it filed
   registerShare(services) // docs/V2-FEATURES.md V4: share/1 is a relay feature (works with the Mac offline)
   registerRelayFeature(TERM_VIEW_FEATURE) // the terminal view's stream (core/term.ts); the Mac lists the same name when it can show a pane
+  registerRelayFeature(TERM_TYPE_FEATURE) // typing into a pane (piece 2): the Mac lists it too, or a type open is `unsupported`
+  registerRelayFeature(TERM_SHELL_FEATURE) // a shell on the Mac app (piece 3): the Mac lists it too, or a shell open is `unsupported`
 }
 
 const rt = (c: Context<AppEnv>): CoreRuntime => runtimeOf(c.get('services'))
@@ -690,13 +695,16 @@ routes.get('/media/:id/page', requireSession, (c) => {
   // allows any inline script, so serving an app page here would void the approval.
   if (row?.mime !== 'text/html' || row.app_csp)
     return c.json({ error: 'not_found' }, 404, { 'Cache-Control': 'no-store' })
+  // An app page whose stored policy will not open or parse is still an app page: it fails closed to a policy with no
+  // script at all, never to PAGE_CSP's inline script (R1-4).
+  if (row.app_csp_bad) c.get('services').log.warn({ media_id: id }, 'app page policy unreadable: served with no script')
   const data = row.evicted ? null : r.media.read(id)
   if (!data) return c.json({ error: 'gone', rehydrate: true }, 410, mediaHeaders({}))
   return new Response(asBody(data.bytes), {
     status: 200,
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
-      'Content-Security-Policy': PAGE_CSP,
+      'Content-Security-Policy': row.app_csp_bad ? LOCKED_PAGE_CSP : PAGE_CSP,
       // As /media/:id/app: the web card's Open in new tab loads this page top-level, outside the app's frame policy.
       'Permissions-Policy': APP_PERMISSIONS_POLICY,
       'Referrer-Policy': 'no-referrer',

@@ -3,6 +3,8 @@
 export class Ring {
   private buf: Uint8Array
   private total = 0
+  /** Nothing before this offset is held: a skip moved the stream ahead past it. */
+  private floor = 0
 
   constructor(readonly capacity: number) {
     this.buf = new Uint8Array(capacity)
@@ -14,7 +16,17 @@ export class Ring {
   }
   /** The offset of the oldest byte still held. */
   get start(): number {
-    return Math.max(0, this.total - this.capacity)
+    return Math.max(this.floor, this.total - this.capacity)
+  }
+
+  /**
+   * The stream moves ahead to offset `at` with nothing in between (a shell's keyframe stands for bytes this ring was never sent):
+   * the ring is empty there, and the next push starts at `at`. A stream never moves back.
+   */
+  skipTo(at: number): void {
+    if (at < this.total) throw new RangeError('a ring cannot move back')
+    this.total = at
+    this.floor = at
   }
 
   push(data: Uint8Array): void {

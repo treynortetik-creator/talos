@@ -215,6 +215,29 @@ describe('fleet-rollcall.sh', () => {
   })
 })
 
+describe('fleet-state-push.sh --land', () => {
+  it('publishes refs/fleet/land/<machine>/<name> with the line as file and commit message, and refuses unsafe parts', () => {
+    const { origin, clone } = fixture()
+    const r = doPush(clone, ['--land', 'cyclops/my-ref', '--', 'LANDED abc1234 sha title'])
+    expect(r.code, r.out).toBe(0)
+    const ref = 'refs/fleet/land/cyclops/my-ref'
+    expect(git(origin, 'show', `${ref}:headline`)).toBe('LANDED abc1234 sha title\n')
+    expect(git(origin, 'log', '-1', '--format=%B', ref).trim()).toBe('LANDED abc1234 sha title')
+    for (const bad of [
+      'cyclops/..',
+      'cyclops/a..b',
+      'Cyclops/x',
+      'cyclops/x.lock',
+      'cyclops/-x',
+      'cyclops',
+      'cyclops/a/b',
+    ]) {
+      expect(doPush(clone, ['--land', bad, '--', 'LANDED x y']).code, bad).not.toBe(0)
+    }
+    expect(git(origin, 'for-each-ref', '--format=%(refname)', 'refs/fleet/')).toBe(`${ref}\n`)
+  })
+})
+
 describe('fleet-state-push.sh, more', () => {
   it('a headline that starts with a dash goes after "--"; without it the script refuses', () => {
     const { origin, clone } = fixture()

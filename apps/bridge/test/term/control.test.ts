@@ -2,6 +2,9 @@
 // and not to the attach, and the keyframe that redraws a pane. The `%output` lines below are byte copies of what tmux 3.8 printed
 // for the commands noted beside them (a real run, see tmux-real.test.ts for the live one).
 import { describe, expect, test } from 'bun:test'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { TERM_KEY_MAX_BYTES } from '@talos-app/protocol'
 import {
   askOn,
@@ -11,6 +14,8 @@ import {
   cutRow,
   isAllowedControlCommand,
   keyframeBytes,
+  parseCursorReply,
+  tmuxSourceOpener,
   unescapeOutput,
   writeControl,
 } from '../../src/term/control.ts'
@@ -121,7 +126,67 @@ describe('ControlParser', () => {
 
 describe('keyframeBytes', () => {
   const rows = (...l: string[]) => l.map((x) => enc.encode(x))
-  const flags = { alt: false, cursorHidden: false, region: null as [number, number] | null }
+
+  test('origin mode and insert mode are put back last, with the cursor placed for the origin when it is set', () => {
+    const k = dec.decode(keyframeBytes(rows('a', 'b'), 3, 7, { ...flags, region: [5, 20], origin: true, insert: true }))
+    const set = k.indexOf('\x1b[6;21r')
+    expect(set).toBeGreaterThan(k.indexOf('b')) // after the rows, like the region
+    expect(k.indexOf('\x1b[?6h')).toBeGreaterThan(set)
+    expect(k).toContain('\x1b[3;4H') // row 7 is the 3rd row of the region (top row 5, 0-based): relative to the origin
+    expect(k.endsWith('\x1b[4h')).toBe(true) // insert mode after everything was drawn
+    const plain = dec.decode(keyframeBytes(rows('a'), 3, 7, { ...flags, origin: false, insert: false }))
+    expect(plain).not.toContain('\x1b[?6h')
+    expect(plain).not.toContain('\x1b[4h')
+    expect(plain).toContain('\x1b[8;4H') // an absolute cursor when the origin is off
+  })
+
+  test('the modes query always yields numbers: an old tmux that does not know a variable answers 0, and the keyframe is still made', () => {
+    expect(controlCommands.cursor('%3')).toContain(
+      '#{?keypad_cursor_flag,1,0} #{?keypad_flag,1,0} #{?bracket_paste_flag,1,0}',
+    )
+    expect(controlCommands.cursor('%3')).toContain('#{?origin_flag,1,0} #{?insert_flag,1,0}')
+    expect(isAllowedControlCommand(controlCommands.cursor('%3'))).toBe(true)
+    // what tmux 3.2 prints: the three (and two) conditional flags are 0, never empty
+    const reply = enc.encode('3 4 0 1 0 29 0 0 0 0 0')
+    const parsed = parseCursorReply(reply)
+    expect(parsed).not.toBeNull()
+    const k = dec.decode(
+      keyframeBytes(
+        rows('x'),
+        parsed?.cx as number,
+        parsed?.cy as number,
+        { ...(parsed?.modes as object), region: null } as never,
+      ),
+    )
+    expect(k).toContain('x')
+    for (const seq of ['\x1b[?1h', '\x1b=', '\x1b[?2004h', '\x1b[?6h', '\x1b[4h']) expect(k).not.toContain(seq)
+    // and the OLD form (an unknown variable expands to nothing) is what would have been refused: it is not a reply the view accepts
+    expect(parseCursorReply(enc.encode('3 4 0 1 0 29    '))).toBeNull()
+  })
+
+  test("the pane's cursor-key, keypad and bracketed-paste modes are set again after the reset, and not set when the pane has none", () => {
+    const on = dec.decode(
+      keyframeBytes(rows('x'), 0, 0, { ...flags, appCursor: true, appKeypad: true, bracketedPaste: true }),
+    )
+    // after the full reset (which clears every mode), before the screen is drawn
+    expect(on.indexOf('\x1b[?1h')).toBeGreaterThan(on.indexOf('\x1bc'))
+    expect(on.indexOf('\x1b[?1h')).toBeLessThan(on.indexOf('x'))
+    expect(on).toContain('\x1b=')
+    expect(on).toContain('\x1b[?2004h')
+    const off = dec.decode(keyframeBytes(rows('x'), 0, 0, flags))
+    for (const seq of ['\x1b[?1h', '\x1b=', '\x1b[?2004h']) expect(off).not.toContain(seq)
+    const one = dec.decode(keyframeBytes(rows('x'), 0, 0, { ...flags, bracketedPaste: true }))
+    expect(one).toContain('\x1b[?2004h')
+    expect(one).not.toContain('\x1b[?1h')
+  })
+  const flags = {
+    alt: false,
+    cursorHidden: false,
+    appCursor: false,
+    appKeypad: false,
+    bracketedPaste: false,
+    region: null as [number, number] | null,
+  }
 
   test('resets the terminal, clears the screen and the scrollback, joins the rows by plain CR LF, and puts the cursor back', () => {
     const k = dec.decode(keyframeBytes(rows('one', 'two', ''), 4, 1, flags))
@@ -136,14 +201,12 @@ describe('keyframeBytes', () => {
   })
 
   test("the pane's own modes come back: alternate screen, a hidden cursor, a scroll region", () => {
-    const k = dec.decode(keyframeBytes(rows('x'), 2, 3, { alt: true, cursorHidden: true, region: [2, 19] }))
+    const k = dec.decode(keyframeBytes(rows('x'), 2, 3, { ...flags, alt: true, cursorHidden: true, region: [2, 19] }))
     expect(k.startsWith('\x1bc\x1b[?1049h')).toBe(true)
     expect(k).toContain('\x1b[?25l')
     // 1-based, AFTER the rows (set first, every row would be squeezed through it and the rows outside it left blank) and before the
     // cursor is placed (setting a region homes the cursor)
-    const withRows = dec.decode(
-      keyframeBytes(rows('first', 'last'), 2, 3, { alt: false, cursorHidden: false, region: [2, 19] }),
-    )
+    const withRows = dec.decode(keyframeBytes(rows('first', 'last'), 2, 3, { ...flags, region: [2, 19] }))
     expect(withRows.indexOf('\x1b[3;20r')).toBeGreaterThan(withRows.indexOf('last'))
     expect(withRows.indexOf('\x1b[3;20r')).toBeLessThan(withRows.indexOf('\x1b[4;3H'))
     expect(k).toContain('\x1b[3;20r')
@@ -303,5 +366,87 @@ describe("the control client's stdin: one writer, an allowlist", () => {
     expect(a).toEqual(['-L', 's', '-f', '/c.conf', '-C', 'attach', '-f', 'ignore-size', '-t', '=agent'])
     expect(attachArgs({ configPath: '/c.conf', socket: 's', extraArgs: ['-Z'] }, 'agent')).toContain('-Z') // a test seam: a flag tmux refuses
     expect(a).not.toContain('-r')
+  })
+})
+
+describe('askOn never throws, so the opener can always settle', () => {
+  const okCmd = controlCommands.size('%1')
+  test('a stdin that throws on write is a null answer, and no waiter is left to take the next reply', async () => {
+    const waiters: Array<(r: string) => void> = []
+    const stdin = {
+      write(): never {
+        throw new Error('write after end')
+      },
+    }
+    expect(await askOn(waiters, stdin, okCmd, () => false)).toBeNull()
+    expect(waiters).toHaveLength(0)
+  })
+  test('a command the view may not send is a null answer too: nothing written, no waiter queued', async () => {
+    const waiters: Array<(r: string) => void> = []
+    const written: string[] = []
+    const stdin = { write: (d: string) => written.push(d) }
+    expect(await askOn(waiters, stdin, 'send-keys -t %0 x', () => false)).toBeNull()
+    expect(written).toEqual([])
+    expect(waiters).toHaveLength(0)
+  })
+  test('a good command is written once and its waiter answers', async () => {
+    const waiters: Array<(r: string) => void> = []
+    const written: string[] = []
+    const p = askOn(waiters, { write: (d: string) => written.push(d) }, okCmd, () => false)
+    expect(written).toEqual([`${okCmd}\n`])
+    waiters.shift()?.('reply')
+    expect(await p).toBe('reply')
+  })
+})
+
+describe('a layout event cannot raise an unhandled rejection', () => {
+  test('a size answer whose listener throws is caught inside checkSize (a fixed line is logged), and the next layout event still checks', async () => {
+    // a stand-in for tmux: answers the first command with a pane, prints a layout event a moment later, and answers every size
+    // query with a new size followed by another layout event
+    const dir = mkdtempSync(join(tmpdir(), 'talos-fake-tmux-'))
+    const script = join(dir, 'tmux')
+    writeFileSync(
+      script,
+      [
+        '#!/bin/sh',
+        'n=0',
+        'while IFS= read -r line; do',
+        '  case "$line" in',
+        "    *pane_id*) printf '%%begin 1 1 1\\n%%0 80 24\\n%%end 1 1 1\\n'; (sleep 0.2; printf '%%layout-change @0 x\\n') & ;;",
+        '    *) n=$((n+1)); printf "%%begin 1 2 1\\n%s 30\\n%%end 1 2 1\\n" $((80+n)); (sleep 0.1; printf "%%layout-change @0 y\\n") & ;;',
+        '  esac',
+        'done',
+        '',
+      ].join('\n'),
+    )
+    chmodSync(script, 0o755)
+    const raised: unknown[] = []
+    const onRaise = (e: unknown) => raised.push(e)
+    process.on('unhandledRejection', onRaise)
+    const logged: string[] = []
+    try {
+      const s = await tmuxSourceOpener({
+        tmux: script,
+        configPath: '/nonexistent.conf',
+        socket: 'talos-test-fake',
+        log: (l) => logged.push(l),
+      })('agent')
+      if ('error' in s) throw new Error(`no source: ${s.error}`)
+      let calls = 0
+      s.onResize(() => {
+        calls++
+        throw new Error('listener failed, pane text /home/alex')
+      })
+      for (let i = 0; i < 200 && calls < 2; i++) await new Promise((r) => setTimeout(r, 10)) // timing-ok: waits on a child process's output
+      await new Promise((r) => setTimeout(r, 50)) // timing-ok: lets a rejection surface
+      s.close()
+      expect(calls).toBeGreaterThanOrEqual(2) // the failure did not stop later checks (`checking` was released)
+      expect(raised).toEqual([])
+      expect(logged.length).toBeGreaterThanOrEqual(1)
+      for (const l of logged) expect(l).toBe('terminal view size check failed')
+    } finally {
+      process.off('unhandledRejection', onRaise)
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

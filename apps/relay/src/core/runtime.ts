@@ -92,7 +92,7 @@ export function createRelayServices(opts: CreateOptions): RelayServices {
   const log = opts.log ?? createLogger(env.LOG_LEVEL, { hashKey: logHashKeyFor(env.DATA_KEY, env.RELAY_LOG_HASH_KEY) })
   const db = opts.db ?? openDatabase(env.DATA_DIR)
   const crypto = createCryptoService(env.DATA_KEY)
-  const store = new Store(db, crypto, clock)
+  const store = new Store(db, crypto, clock, log)
   try {
     checkDataKey(store, crypto)
   } catch (e) {

@@ -143,6 +143,8 @@ def main(argv):
         print(C.day_str(C.now().date()))
     elif cmd == "claim-event" and len(args) >= 2:
         res = C.claim_event(cfg, args[0], args[1])
+        if res in ("CLAIMED", "ALREADY_DONE"):
+            TR.consume_webhook(cfg, args[0], args[1])       # a webhook delivery leaves the queue only now, so a held or busy one is not lost
         print(res)
         return 0 if res == "CLAIMED" else 1
     elif cmd == "record":

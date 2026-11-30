@@ -154,17 +154,43 @@ const dirs: string[] = []
 afterAll(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
+/**
+ * A docker that answers from env and writes each call to a log: `manifest inspect` prints MANIFEST_OUT and exits MANIFEST_CODE,
+ * `pull` exits PULL_CODE, `image inspect` prints the facts (id, revision, version) of the image built here (talos-relay:build) or
+ * of the registry's one, or REPO_DIGESTS for a RepoDigests format; `push` prints a digest line with PUSH_DIGEST.
+ */
+const DOCKER = `#!/bin/sh
+echo "$*" >> "$DOCKER_LOG"
+for a; do last="$a"; done
+case "$1 $2" in
+  "manifest inspect") printf '%s\\n' "$MANIFEST_OUT"; exit "\${MANIFEST_CODE:-0}" ;;
+  "image inspect")
+    case "$*" in *RepoDigests*) printf '%s\\n' "$REPO_DIGESTS"; exit 0 ;; esac
+    if [ "$last" = talos-relay:build ]; then printf '%s\\n' "$BUILT_FACTS"; else printf '%s\\n' "$HAVE_FACTS"; fi
+    exit 0 ;;
+esac
+case "$1" in
+  pull) exit "\${PULL_CODE:-0}" ;;
+  push) echo "$last: digest: $PUSH_DIGEST size: 1234"; exit 0 ;;
+esac
+exit 0
+`
 function runStep(id: string, env: Record<string, string>, gh: { code: number; out?: string }) {
   const d = mkdtempSync(join(tmpdir(), 'relay-image-'))
   dirs.push(d)
   writeFileSync(join(d, 'gh'), `#!/bin/sh\nprintf '%s' "$GH_OUT"\nexit ${gh.code}\n`)
   chmodSync(join(d, 'gh'), 0o755)
+  writeFileSync(join(d, 'docker'), DOCKER)
+  chmodSync(join(d, 'docker'), 0o755)
   writeFileSync(join(d, 'out'), '')
+  writeFileSync(join(d, 'docker.log'), '')
   const r = spawnSync('bash', ['-c', step(id).run], {
+    cwd: d,
     env: {
       PATH: `${d}:/usr/bin:/bin`,
       GITHUB_OUTPUT: join(d, 'out'),
       GH_OUT: gh.out ?? '',
+      DOCKER_LOG: join(d, 'docker.log'),
       REPO: 'example/talos',
       ...env,
     },
@@ -176,7 +202,8 @@ function runStep(id: string, env: Record<string, string>, gh: { code: number; ou
       .filter(Boolean)
       .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]),
   )
-  return { status: r.status, out, text: r.stdout + r.stderr }
+  const docker = readFileSync(join(d, 'docker.log'), 'utf8').split('\n').filter(Boolean)
+  return { status: r.status, out, text: r.stdout + r.stderr, docker }
 }
 const rel = (tag: string, extra: Record<string, string> = {}) => ({
   EVENT_NAME: 'release',
@@ -271,6 +298,104 @@ describe('the newest-release step', () => {
   })
   it('an empty list fails too', () => {
     expect(stable('0.1.10', { code: 0, out: '' }).status).not.toBe(0)
+  })
+})
+
+describe('the version-tag step: free, this release again, or another image', () => {
+  const IMAGE = 'ghcr.io/example/talos-relay'
+  const sha = 'a'.repeat(40)
+  const digest = `sha256:${'d'.repeat(64)}`
+  const built = `sha256:${'1'.repeat(64)} ${sha} 0.1.8`
+  const tagStep = (extra: Record<string, string>) =>
+    runStep(
+      'tag',
+      { IMAGE, VERSION: '0.1.8', BUILT_FACTS: built, REPO_DIGESTS: `${IMAGE}@${digest}`, ...extra },
+      { code: 0 },
+    )
+  const pushedHere = (r: { docker: string[] }) => r.docker.filter((c) => /^(push|tag) /.test(c))
+
+  it('a free tag is pushed', () => {
+    const r = tagStep({ MANIFEST_CODE: '1', MANIFEST_OUT: 'manifest unknown' })
+    expect(r.status).toBe(0)
+    expect(r.out).toEqual({ push: 'true' })
+    expect(r.text).toMatch(/is free/)
+  })
+  it('an answer that is neither "there" nor "not there" refuses to push', () => {
+    const r = tagStep({ MANIFEST_CODE: '1', MANIFEST_OUT: 'unauthorized: authentication required' })
+    expect(r.status).not.toBe(0)
+    expect(r.out.push).toBeUndefined()
+  })
+  it('the tag already holds the very image built here (the same id): nothing is pushed, its digest goes on to :stable', () => {
+    const r = tagStep({ HAVE_FACTS: `sha256:${'1'.repeat(64)} <no value> <no value>` })
+    expect(r.status).toBe(0)
+    expect(r.out).toEqual({ push: 'false', digest })
+    expect(pushedHere(r)).toEqual([])
+  })
+  it("the tag holds this release's image from an earlier run (same commit, same version): nothing is pushed, :stable may move", () => {
+    const r = tagStep({ HAVE_FACTS: `sha256:${'2'.repeat(64)} ${sha} 0.1.8` })
+    expect(r.status).toBe(0)
+    expect(r.out).toEqual({ push: 'false', digest })
+    expect(r.text).toMatch(/earlier run/)
+    expect(pushedHere(r)).toEqual([])
+    expect(r.docker).toContain(`pull --quiet ${IMAGE}:0.1.8`)
+  })
+  it.each([
+    ['another commit', `sha256:${'2'.repeat(64)} ${'b'.repeat(40)} 0.1.8`],
+    ['another version', `sha256:${'2'.repeat(64)} ${sha} 0.1.9`],
+    ['no labels', `sha256:${'2'.repeat(64)} <no value> <no value>`],
+    ['nothing readable', ''],
+  ])('the tag holds another image (%s): refused, nothing pushed, no digest for :stable', (_n, have) => {
+    const r = tagStep({ HAVE_FACTS: have })
+    expect(r.status).not.toBe(0)
+    expect(r.text).toMatch(/never overwritten/)
+    expect(r.out).toEqual({})
+    expect(pushedHere(r)).toEqual([])
+  })
+  it('a built image with no commit label matches only by id, never by two empty labels', () => {
+    const r = tagStep({ BUILT_FACTS: `sha256:${'1'.repeat(64)}`, HAVE_FACTS: `sha256:${'2'.repeat(64)}` })
+    expect(r.status).not.toBe(0)
+    expect(r.out).toEqual({})
+  })
+  it('an existing tag that cannot be pulled, or has no digest, is refused', () => {
+    expect(tagStep({ PULL_CODE: '1', HAVE_FACTS: `x ${sha} 0.1.8` }).status).not.toBe(0)
+    const r = tagStep({ HAVE_FACTS: `x ${sha} 0.1.8`, REPO_DIGESTS: `ghcr.io/other/talos-relay@${digest}` })
+    expect(r.status).not.toBe(0)
+    expect(r.out.digest).toBeUndefined()
+  })
+  it('the push step runs only for a free tag; :stable and the summary take the existing digest when nothing was pushed', () => {
+    expect(step('push').ifExpr).toContain("steps.tag.outputs.push == 'true'")
+    const stable = steps.find((s) => /docker push "\$IMAGE:stable"/.test(s.run)) as Step
+    const either = /^ {10}DIGEST: \$\{\{ steps\.push\.outputs\.digest \|\| steps\.tag\.outputs\.digest \}\}$/m
+    expect(stable.text).toMatch(either)
+    expect(steps[steps.length - 1].text).toMatch(either)
+  })
+  /** The :stable step's own bash, against the stub docker. */
+  const runStable = (env: Record<string, string>) => {
+    const stable = steps.find((s) => /docker push "\$IMAGE:stable"/.test(s.run)) as Step
+    const d = mkdtempSync(join(tmpdir(), 'relay-image-'))
+    dirs.push(d)
+    writeFileSync(join(d, 'docker'), DOCKER)
+    chmodSync(join(d, 'docker'), 0o755)
+    writeFileSync(join(d, 'docker.log'), '')
+    const r = spawnSync('bash', ['-c', stable.run], {
+      cwd: d,
+      env: { PATH: `${d}:/usr/bin:/bin`, DOCKER_LOG: join(d, 'docker.log'), IMAGE, PUSH_DIGEST: digest, ...env },
+      encoding: 'utf8',
+    })
+    return { status: r.status, docker: readFileSync(join(d, 'docker.log'), 'utf8').split('\n').filter(Boolean) }
+  }
+  it(':stable is moved from the existing tag by its digest when nothing was pushed, and from the build when it was', () => {
+    const again = runStable({ DIGEST: digest, PUSHED: 'false' })
+    expect(again.status).toBe(0)
+    expect(again.docker).toEqual([`tag ${IMAGE}@${digest} ${IMAGE}:stable`, `push ${IMAGE}:stable`])
+    const fresh = runStable({ DIGEST: digest, PUSHED: 'true' })
+    expect(fresh.status).toBe(0)
+    expect(fresh.docker[0]).toBe(`tag talos-relay:build ${IMAGE}:stable`)
+  })
+  it(':stable never moves without a digest', () => {
+    const r = runStable({ DIGEST: '', PUSHED: 'false' })
+    expect(r.status).not.toBe(0)
+    expect(r.docker).toEqual([])
   })
 })
 

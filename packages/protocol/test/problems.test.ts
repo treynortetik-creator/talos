@@ -374,6 +374,11 @@ describe('a report from another install', () => {
     expect(Problem.safeParse(make({ attached: { what_went_wrong: 'x', errors: [] } })).success).toBe(false)
     expect(Problem.safeParse(theirs({ install: 'Beta One' })).success).toBe(false)
   })
+  it("R1-6: the owner's own report may carry attached too; an automatic one never does", () => {
+    const a = { what_went_wrong: 'x', errors: ['E'], logs: 'l' }
+    expect(Problem.safeParse(make({ kind: 'owner', attached: a })).success).toBe(true)
+    expect(Problem.safeParse(make({ kind: 'auto', attached: a })).success).toBe(false)
+  })
   it('attached is strict and bounded: no unknown key, no more messages or errors than the caps', () => {
     const a = { what_went_wrong: 'x', errors: [] }
     expect(Problem.safeParse(theirs({ attached: { ...a, screenshot_b64: 'x' } as never })).success).toBe(false)

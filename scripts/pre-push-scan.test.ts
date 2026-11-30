@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it, vi } from 'vitest'
+import { killGroup } from '../packages/testkit/src/pid-guard.ts'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 import { fakeTool } from './fake-tool'
 
@@ -254,7 +255,7 @@ describe('pre-push hook', () => {
       const done = new Promise<number | null>((res) => child.on('exit', (c) => res(c)))
       await vi.waitUntil(() => existsSync(started), { timeout: 30_000, interval: 25 })
       expect(readdirSync(tmp).some((n) => n.startsWith('talos-pre-push.'))).toBe(true) // the folder exists while it scans
-      process.kill(-(child.pid as number), 'SIGINT')
+      killGroup(child.pid, 'SIGINT')
       await done
       expect(readdirSync(tmp).filter((n) => n.startsWith('talos-pre-push.'))).toEqual([])
     })

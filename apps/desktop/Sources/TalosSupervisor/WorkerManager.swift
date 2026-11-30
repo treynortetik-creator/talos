@@ -37,6 +37,10 @@ public final class WorkerManager: @unchecked Sendable {
     /// Claude Code's managed settings folder, read for the privilege ceiling (`MainManagedSettings`). The app passes the system's;
     /// nil reads none, so a test never reads this Mac's.
     public var managedDir: String?
+    /// TESTS ONLY: the folders a session can write, for the extra lock's checks (nil: the shared temp folders), and the temp roots a recorded bridge may not sit in
+    /// (nil: the real ones). A test's own folders live under the real temp folder, where no bridge could be trusted.
+    public var sandboxWritableRoots: [String]?
+    public var sandboxTmpRoots: [String]?
     /// Where to write one line for every MCP server of a thread's own folder that a session is started with (nil = nowhere).
     public var auditLogPath: String?
     public var tmux: String
@@ -238,7 +242,7 @@ public final class WorkerManager: @unchecked Sendable {
     var folderNote = NoticeState()
     var missingNote = NoticeState()
     var refusedNote = NoticeState()
-    var ceilingNote = NoticeState(), mainSettingsNote = NoticeState(), hookNote = NoticeState(), ignoredSettingsNote = NoticeState()
+    var ceilingNote = NoticeState(), mainSettingsNote = NoticeState(), hookNote = NoticeState(), ignoredSettingsNote = NoticeState(), lockNote = NoticeState()
     /// When the thread was last told a new reason its permission hook refuses a start (awake clock): one new reason a minute at most.
     var hookToldAt: Double?
     var fenceKinds: [AnyHashable: String] = [:]
@@ -676,14 +680,11 @@ public final class WorkerManager: @unchecked Sendable {
     let sandbox = osSandboxForStart(id, cwd: cwd, base: base, dry: false)
     if case .refused(let why)? = sandbox { return fail(id, "start_failed", why) }
     var plan: WorkerMcp.Plan?
-    if let allow = s.mcpAllow {
-      plan = WorkerMcp.plan(
-        allow: allow, agentDir: options.agentDir, cwd: cwd, home: options.home, claudeDir: claudeDir, talosHome: options.talosHome,
-        threadId: id, configDirSet: WorkerMcp.configDirSet(env: base))
-      if plan == nil { return fail(id, "start_failed", "the MCP list needs a talos-app server in the agent folder's .mcp.json") }
-    } else if let why = removeListConfig(id) {
-      return fail(id, "start_failed", why)
+    switch mcpForStart(id, s, cwd: cwd, base: base, locked: sandbox != nil, dry: false) {
+    case .refused(let why): return fail(id, "start_failed", why)
+    case .plan(let p): plan = p
     }
+    noteLockedLeftOut(id, plan)
     let sessionId = (resume ? r.entry.session_id : nil) ?? UUID().uuidString.lowercased()
     // Main's rule (`Supervisor.launchLocked`): Claude Code saves a conversation only after its first message or an /exit, so a
     // session nobody typed in has no file and `--resume` of it is refused ("No conversation found"), which left the thread
@@ -718,7 +719,7 @@ public final class WorkerManager: @unchecked Sendable {
       let parts = launchSpecParts(spec: spec, plan: plan, talosOnly: written?.bytes, hook: hook, base: base)
       specHash = parts.hash
       instructionsHash = Self.instructionsHash(spec, parts)
-      if let plan { try WorkerMcp.write(plan) }
+      if let plan { try writeMcpPlan(plan, id) }
       try AtomicFile.write(Data(spec.settingsJSON.utf8), to: WorkerSpec.settingsPath(talosHome: options.talosHome, threadId: id))
       try AtomicFile.write(Data(nonce.utf8), to: d + "/nonce", mode: 0o600)
       unlink(launch)  // one an interrupted start left
@@ -744,7 +745,7 @@ public final class WorkerManager: @unchecked Sendable {
       instructions_hash: instructionsHash, compact_window: s.compactWindow)
     rt[id]?.entry.launched = launched  // a spec tried stays tried
     writeFile()
-    if sandboxRefusedAtSpawn(id, cwd: cwd, base: base, launch: launch) { return }  // the check again, as the last step (WorkerLaunchPlan.swift)
+    if sandboxRefusedAtSpawn(id, cwd: cwd, base: base, launch: launch, mcp: plan) { return }  // the check again, as the last step (WorkerLaunchPlan.swift)
     let create = tmux(id).withPane(nil).newSession(argv: LaunchFile.tmuxArgv(launch), cwd: cwd)
     var res = run(create)
     // The previous worker's session may have been the last one on this socket: a server on its way out answers "server
@@ -792,7 +793,8 @@ public final class WorkerManager: @unchecked Sendable {
     rt[id] = r
     dirty = true
     emit(.started(thread: id, resume: resumes))
-    noteLaunch(id, missing: plan?.missing ?? [], refused: plan?.refused ?? [], ownFolder: plan?.ownFolder ?? [:])
+    // a locked plan with no list left servers out of the whole set: the lock note says so (noteLockedLeftOut), not the list's "not found" line
+    noteLaunch(id, missing: plan?.all == true ? [] : plan?.missing ?? [], refused: plan?.all == true ? [] : plan?.refused ?? [], ownFolder: plan?.ownFolder ?? [:])
     _ = claimPane(id)
   }
 

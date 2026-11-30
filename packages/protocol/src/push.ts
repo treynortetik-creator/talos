@@ -57,6 +57,20 @@ export type PushTemplate =
   // A send the owner always allows went ahead without a card (always-allow.ts). Fixed text; it ignores the quiet window, the
   // master switch and thread alerts like settings_changed, so nothing is ever sent unseen.
   | 'sent_always_allowed' // {agent} sent something you always allow
+  // A shell was opened on the Mac from one device (the bridge's own fixed notice, `ReplyFrame.shell_opened`). Fixed text; it ignores the quiet
+  // window, the master switch and thread alerts like sent_always_allowed, and goes to every device but the one that opened the shell.
+  | 'shell_opened' // A shell on your Mac was opened
+
+/**
+ * The bridge's fixed notice that a shell was opened (apps/bridge/src/term/wiring.ts): one line, in Main, written by the bridge itself.
+ * The relay gives a reply the `shell_opened` treatment only when its text has exactly this shape (and its author is `system`).
+ */
+export const SHELL_OPENED_PREFIX = 'A shell on your Mac was opened from '
+export const isShellOpenedText = (text: string): boolean =>
+  text.startsWith(SHELL_OPENED_PREFIX) &&
+  text.endsWith('.') &&
+  !/[\r\n]/.test(text) &&
+  text.length <= SHELL_OPENED_PREFIX.length + 81
 
 const PUSH_TEMPLATE_FLAGS: Record<PushTemplate, true> = {
   reply: true,
@@ -81,6 +95,7 @@ const PUSH_TEMPLATE_FLAGS: Record<PushTemplate, true> = {
   session_waiting: true,
   settings_changed: true,
   sent_always_allowed: true,
+  shell_opened: true,
 }
 /** Every push template, in one list. The record above fails to compile when a template is added to the type and not here. */
 export const PUSH_TEMPLATES = Object.keys(PUSH_TEMPLATE_FLAGS) as PushTemplate[]
@@ -107,6 +122,8 @@ export type PushIntent = {
   app_badge?: number
   /** A card's own expiry. It never reaches the payload; it only caps how long the transport keeps the push (`pushTtlSeconds`). */
   expires_at?: string
+  /** `shell_opened` only: the device that opened the shell. Its pushes are left out. An id, never in a payload. */
+  except_device?: string
   /** `bridge_takeover` only: when it happened, `HH:MM` in the owner's time zone. Anything else is left out of the text. */
   time?: string
 }
@@ -214,6 +231,7 @@ export function buildPushPayload(intent: PushIntent, config: PushConfig): PushPa
     bridge_key: { body: 'Your bridge key may be in use somewhere else', kind: 'system' },
     settings_changed: { body: `${agent} changed a setting that affects your alerts`, kind: 'system' },
     sent_always_allowed: { body: `${agent} sent something you always allow`, kind: 'system' },
+    shell_opened: { body: 'A shell on your Mac was opened', kind: 'system' },
     bridge_takeover: {
       body:
         intent.time && /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(intent.time)

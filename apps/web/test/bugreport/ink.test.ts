@@ -87,3 +87,74 @@ describe('worthKeeping', () => {
     expect(worthKeeping({ kind: 'text', ink: 0, at: p, text: '  ' })).toBe(false)
   })
 })
+
+describe('text mark', () => {
+  /** A context that records fillText and measures a character as half the font size wide. */
+  function textCtx(w: number, h: number) {
+    const drawn: { text: string; x: number; y: number; size: number }[] = []
+    const ctx = {
+      canvas: { width: w, height: h },
+      font: '',
+      textBaseline: '',
+      clearRect: () => {},
+      measureText(t: string) {
+        return { width: t.length * (Number.parseFloat(/(\d+(?:\.\d+)?)px/.exec(this.font)?.[1] ?? '0') / 2) }
+      },
+      fillText(t: string, x: number, y: number) {
+        drawn.push({ text: t, x, y, size: Number.parseFloat(/(\d+(?:\.\d+)?)px/.exec(this.font)?.[1] ?? '0') })
+      },
+    }
+    return { ctx: ctx as unknown as CanvasRenderingContext2D, drawn }
+  }
+  const word = (text: string, x: number, y: number): Mark => ({ kind: 'text', ink: 0, at: { x, y }, text })
+
+  it('a word placed near the right edge is drawn inside the picture, not cut off', () => {
+    const { ctx, drawn } = textCtx(200, 100)
+    render(ctx, null, [word('hello world', 180, 10)]) // 11 chars x 11 px = 121 px wide
+    const d = drawn[0]
+    expect(d).toBeTruthy()
+    expect((d?.x ?? 0) + 11 * ((d?.size ?? 0) / 2)).toBeLessThanOrEqual(200)
+    expect(d?.x).toBeGreaterThanOrEqual(0)
+  })
+  it('a word near the bottom is drawn inside the picture', () => {
+    const { ctx, drawn } = textCtx(200, 100)
+    render(ctx, null, [word('low', 10, 99)])
+    expect((drawn[0]?.y ?? 0) + (drawn[0]?.size ?? 0) * 1.2).toBeLessThanOrEqual(100 + 1e-6)
+  })
+  it('a word wider than the whole picture is shrunk to fit, at the same place on every scale', () => {
+    for (const scale of [1, 2]) {
+      const { ctx, drawn } = textCtx(100 * scale, 100 * scale)
+      render(ctx, null, [word('a long word that cannot fit on one line', 0, 0)], scale)
+      const d = drawn[0]
+      expect(d?.x).toBe(0)
+      expect(d?.text.length).toBe(39)
+      expect(39 * ((d?.size ?? 0) / 2)).toBeLessThanOrEqual(100 * scale + 1e-6)
+    }
+  })
+  it('a word that fits is drawn where it was put, at 22 px a scale unit', () => {
+    const { ctx, drawn } = textCtx(400, 100)
+    render(ctx, null, [word('ok', 30, 20)], 2)
+    expect(drawn[0]).toMatchObject({ text: 'ok', x: 60, y: 40, size: 44 })
+  })
+  it('a font that measures wider than linear scaling says is shrunk once more to fit', () => {
+    const drawn: { size: number; x: number }[] = []
+    const ctx = {
+      canvas: { width: 100, height: 100 },
+      font: '',
+      textBaseline: '',
+      clearRect: () => {},
+      // wider than linear: a fixed 0.2 px per character on top of half the font size
+      measureText(t: string) {
+        const size = Number.parseFloat(/(\d+(?:\.\d+)?)px/.exec(this.font)?.[1] ?? '0')
+        return { width: t.length * (size / 2 + 0.2) }
+      },
+      fillText(_t: string, x: number) {
+        drawn.push({ size: Number.parseFloat(/(\d+(?:\.\d+)?)px/.exec(this.font)?.[1] ?? '0'), x })
+      },
+    }
+    render(ctx as unknown as CanvasRenderingContext2D, null, [word('a long word that cannot fit', 0, 0)])
+    const d = drawn[0]
+    expect(27 * ((d?.size ?? 0) / 2 + 0.2)).toBeLessThanOrEqual(100.5)
+    expect(d?.x).toBe(0)
+  })
+})

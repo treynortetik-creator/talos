@@ -2,6 +2,11 @@
 // It never reads config.json, because the line it carries may be that config.json is damaged (Main then crash-loops and its
 // bridge, the usual way to the phone, is down). Deliberately no CLI command: the app draws a system row as a Talos notice,
 // so an agent that could post one could pass its own text off as the app's.
+//
+// R0754: this is one of the few places outside the live bridge that still loads bridge.key, on purpose. It exists to speak when
+// Main and its bridge are DOWN, so it cannot ask a live bridge to sign. Only the supervisor (the app, never an agent) calls it:
+// supervisor/cli.ts, notices.ts, restart-wiring.ts and worker-config.ts (test/key-audit.test.ts names exactly those). Step 2
+// (the key in the Keychain on a Mac, a file only the app and the bridge can open under the sandbox on Linux) is what closes it.
 import { newId, ThreadId } from '@talos-app/protocol'
 import { assertSecureRelayUrl, loadEnv, paths } from './config.ts'
 import { replyFrame } from './frames-out.ts'

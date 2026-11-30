@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it } from 'vitest'
+import { killGroup } from '../packages/testkit/src/pid-guard.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const runnerYmlPath = join(here, '..', '.github/workflows/ci-runner.yml')
@@ -811,7 +812,7 @@ describe('ci-alerts.sh watch checks the relays between pushes', () => {
     })
     kills.push(() => {
       try {
-        if (p.pid) process.kill(-p.pid, 'SIGKILL')
+        killGroup(p.pid, 'SIGKILL')
       } catch {} // already gone
     })
     return { T, cache }

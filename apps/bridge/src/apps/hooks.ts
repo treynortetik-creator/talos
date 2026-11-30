@@ -6,7 +6,13 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'n
 import { basename, dirname, join } from 'node:path'
 import { CaptureId, jcs } from '@talos-app/protocol'
 import { z } from 'zod'
-import { type NormaliseCtx, type Normalised, normaliseToolResponse, pruneCaptures, writeCapture } from './captures.ts'
+import {
+  type NormaliseCtx,
+  type Normalised,
+  normaliseToolResponse,
+  pruneCapturesInUse,
+  writeCapture,
+} from './captures.ts'
 import { type CatalogServerT, matchTool, readCatalog } from './catalog.ts'
 import type { AppPaths } from './paths.ts'
 import { claim, effectiveState, listPending, readClaimedByToolUse, sameArguments } from './pending.ts'
@@ -175,7 +181,7 @@ function post(event: 'post-tool-use' | 'post-tool-use-failure', stdin: string, d
     ...('too_large' in norm ? { too_large: true } : {}),
     at: new Date(now).toISOString(),
   })
-  pruneCaptures(d.paths, now, new Set([id]))
+  pruneCapturesInUse(d.paths, now, [id]) // another call's result still in use is kept too; none goes when that is not known
   if (claimed) {
     const owner = cat.catalog.servers
       .find((s) => s === hit.server)

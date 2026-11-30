@@ -10,7 +10,6 @@ import { readFileSync } from 'node:fs'
 import type { PtyExit, WakeFileT } from '@talos-app/protocol'
 import {
   parseWorkersFile,
-  WORKER_LIVE_STATES,
   WORKER_TIMING,
   type WorkerEntryT,
   type WorkerFailureT,
@@ -576,7 +575,7 @@ export class WorkerManager {
     // the owner's stop always wins, whatever was asked before (Fable R1-2): Main is told to wake an off session
     if (endAs === 'off' && why === 'owner' && s !== 'off') {
       ;[w.entry, this.dirty] = [status.ownerStopped(w.entry), true]
-      w.cut = null // the owner stopped it: a turn cut earlier is never run again
+      this.slots.ownerStopped(w) // a turn cut or a restart asked for earlier is never run (a later one is)
     }
     if (s === 'parked' || s === 'off' || s === 'failed') {
       if (endAs === 'off' && s !== 'off') this.move(w, 'off')
@@ -633,7 +632,7 @@ export class WorkerManager {
       const after = w.afterPark
       w.afterPark = null
       w.endAs = null
-      if (after && w.entry.state === 'parked') await this.startNow(w.id, after)
+      if (after && (w.entry.state === 'parked' || w.entry.state === 'off')) await this.startNow(w.id, after)
       return
     }
     // an exit during its start is a failed start, not a crash (only unasked exits of a live session count to crash_loop)
@@ -657,19 +656,11 @@ export class WorkerManager {
   ): Promise<void> {
     this.d.audit('worker_wake', { thread: threadId, action, reason })
     const w0 = this.workers.get(threadId)
+    if (action !== 'park' && action !== 'pointer' && this.slots.staleWake(w0, wakeAtMs)) return
     const leaving = w0?.entry.state === 'parking' || w0?.entry.state === 'stopping'
     switch (action) {
-      case 'park': {
-        // after the current turn (the Mac's requestPark); only a tap's park gives up on a turn, at its stop limit
-        const s = w0?.entry.state ?? 'off'
-        // the governor's park would end Claude Code's own wait at a usage limit (its timer is in the process); an owner's tap is not held
-        if (w0 && reason === 'governor' && WORKER_LIVE_STATES.includes(s) && this.slots.limitWaitActive(w0))
-          return this.slots.parkSkipped(w0, 'governor')
-        if (w0 && WORKER_LIVE_STATES.includes(s) && !w0.turnWait)
-          return this.slots.requestPark(w0, reason === 'governor' ? 'governor' : 'control', reason === 'control')
-        if (w0 && s === 'stopping' && reason === 'control') this.slots.armStopLimit(w0) // a tap rescues a governor's park
-        return
-      }
+      case 'park':
+        return this.slots.parkWake(w0, reason) // the Mac's requestPark: after the current turn
       case 'resume':
         if (w0 && leaving) return this.slots.queueAfterPark(w0, false)
         return this.startNow(threadId, {})

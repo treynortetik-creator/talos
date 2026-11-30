@@ -68,6 +68,23 @@ public final class ScreenSocket: @unchecked Sendable {
 
   /// Binds and starts answering. A stale socket of this user's with nothing listening is replaced; a live one is not.
   public func start() throws(StartError) {
+    let (fd, ino) = try Self.bindListener(path: path)
+    lock.withLock {
+      listenFD = fd
+      boundInode = ino
+      stopped = false
+    }
+    // a server gone before this thread runs leaves nobody to stop the loop: the thread closes the descriptor itself then
+    let owner = WeakServer(self)
+    let t = Thread { Self.acceptLoop(fd, owner: owner) }
+    t.name = "talos.screen-socket"
+    t.start()
+  }
+
+  /// The one way Talos binds a socket of its own in the home's `run` folder (`screen.sock`, `shell.sock`): the folder is made 0700 and must be
+  /// this user's own real folder, a stale socket of this user's with nothing listening is replaced, a live one or any other kind of file is
+  /// left alone, and the socket itself is 0600. Returns the listening descriptor and the socket file's inode (to remove only its own file).
+  public static func bindListener(path: String) throws(StartError) -> (fd: Int32, inode: ino_t) {
     let dir = (path as NSString).deletingLastPathComponent
     guard path.utf8.count < 104 else { throw .pathTooLong(path) }
     mkdir(dir, 0o700)
@@ -76,14 +93,14 @@ public final class ScreenSocket: @unchecked Sendable {
     chmod(dir, 0o700)
     if lstat(path, &st) == 0 {
       guard (st.st_mode & S_IFMT) == S_IFSOCK else { throw .notASocket(path) }
-      if Self.answers(path) { throw .inUse(path) }
+      if answers(path) { throw .inUse(path) }
       unlink(path)
     }
     let fd = socket(AF_UNIX, SOCK_STREAM, 0)
     guard fd >= 0 else { throw .posix("socket", errno) }
     var on: Int32 = 1
     setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-    var addr = Self.address(path)
+    var addr = address(path)
     let bound = withUnsafePointer(to: &addr) {
       $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
     }
@@ -100,16 +117,7 @@ public final class ScreenSocket: @unchecked Sendable {
       throw .posix("listen", e)
     }
     lstat(path, &st)
-    lock.withLock {
-      listenFD = fd
-      boundInode = st.st_ino
-      stopped = false
-    }
-    // a server gone before this thread runs leaves nobody to stop the loop: the thread closes the descriptor itself then
-    let owner = WeakServer(self)
-    let t = Thread { Self.acceptLoop(fd, owner: owner) }
-    t.name = "talos.screen-socket"
-    t.start()
+    return (fd, st.st_ino)
   }
 
   /// Stops answering and removes the socket file, if it is still the one this server made. The listening descriptor is closed by the

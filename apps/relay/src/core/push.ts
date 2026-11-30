@@ -127,6 +127,7 @@ const SYSTEM_TEMPLATES = new Set<PushIntent['template']>([
   'action_failed',
   'settings_changed',
   'sent_always_allowed',
+  'shell_opened',
 ])
 
 /**
@@ -141,7 +142,7 @@ const SIGN_IN_ALERTS = new Set<PushIntent['template']>(['sign_in', 'sign_in_unpr
  * ignores the master switch, and like a system template the quiet window and thread alerts: a change that
  * silences him is never itself silenced.
  */
-const ALERTS_CHANGED = new Set<PushIntent['template']>(['settings_changed', 'sent_always_allowed'])
+const ALERTS_CHANGED = new Set<PushIntent['template']>(['settings_changed', 'sent_always_allowed', 'shell_opened'])
 
 /** Health templates ignore the master switch and go to ntfy. */
 const HEALTH_PUSH = new Set<PushIntent['template']>([
@@ -238,6 +239,21 @@ export class CorePush implements PushService {
 
   get hasNtfy(): boolean {
     return Boolean(this.d.ntfy)
+  }
+
+  /**
+   * True when native push can reach someone: a working APNs key and at least one trusted device with a token. A row that no
+   * longer opens still counts, as an unreadable Web Push row does: a send must try it and report the failure (R1-8). A list
+   * that cannot be read at all is not a path: Health says nobody can be alerted rather than claim one.
+   */
+  get hasApnsPath(): boolean {
+    if (!this.d.apns) return false
+    let unreadable = 0
+    try {
+      return this.d.store.listPushDevices(() => void unreadable++).length + unreadable > 0
+    } catch {
+      return false
+    }
   }
 
   /**
@@ -477,9 +493,10 @@ export class CorePush implements PushService {
     const late = () => void timedOut++
     let subs: PushSub[] = []
     try {
+      // the device that opened a shell is left out of its own notice (`shell_opened`): its browser subscriptions and its phone
       subs = this.d.store.listSubs(() => {
         unreadableSubs++
-      })
+      }, intent.except_device)
     } catch {
       unreadableSubs++
     }
@@ -501,6 +518,7 @@ export class CorePush implements PushService {
         devices = this.d.store.listPushDevices(() => {
           unreadable++
         })
+        if (intent.except_device) devices = devices.filter((d) => d.deviceId !== intent.except_device)
       } catch {
         unreadable++
       }

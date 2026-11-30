@@ -17,7 +17,9 @@ minutes, so the pasted text never holds a live secret. If the claim fails, make 
 Every 5 minutes: new messages matching the search (default `in:inbox category:primary`), with a 300 character preview.
 Messages carrying the forward label (default `Talos/Inbound`) arrive with up to 4,000 characters and become
 `email.forwarded` items with high priority. Each POST carries at most 50 messages. If more than 200 threads arrive in one
-run, the newest 200 are sent and the Inbox shows "Some mail was skipped".
+run (after an outage, say), the newest 200 are sent and the script remembers the rest and reads it over the next runs. Only
+a stretch that has waited longer than the relay's 7 day dedup memory is let go, and then the Inbox shows "Some mail was
+skipped" once, with the dates.
 
 Signing uses the Standard Webhooks scheme over the exact bytes sent, so non-ASCII subjects verify.
 

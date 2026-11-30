@@ -32,13 +32,19 @@
 #                 (*.test.ts, *.test.tsx, *.spec.ts, Swift Tests/) is fast too, wherever they are. Its personal step scans this change only (its files and commit messages, base..HEAD); the full gate, the whole tree
 # It checks the files on disk. Run from the pre-push hook, the hook first makes sure those are the ones being pushed.
 set -uo pipefail
+# GS: where this script and the gate's own machinery live (the folder it was started from), read before the cd below. The tree under
+# test is the folder the gate is run in. Normally the two are the same checkout (GS is its scripts/); the land broker runs the gate from
+# its pinned checkout of main against a ref's tree, so a ref cannot change the gate that gates it (docs/CI-MACHINES.md).
+GS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# GATE_GIT (set by the land broker): git is always this file, never whatever PATH finds first (a test may have planted one)
+if [ -n "${GATE_GIT:-}" ]; then git() { "$GATE_GIT" "$@"; }; export -f git; fi
 cd "$(git rev-parse --show-toplevel)" || exit 2
 # Run from a hook, git hands over where this repository is (GIT_DIR and the like; in a linked worktree, always). The tests make
 # git repos of their own, and with these set their git would read this one instead. The gate's own git finds the repository
 # from the folder it is in.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 
-[ "${1:-}" = --push ] && { shift; exec bash scripts/gate-push.sh "$@"; }
+[ "${1:-}" = --push ] && { shift; exec bash "$GS/gate-push.sh" "$@"; }
 FULL=0 PLAN=0 CHECKS_ONLY=0 BASE="" IN_LOCK=0 OLD=0 COREPACK=0 FAST=0 READERS=0 READ_FILES=()
 ARGS=("$@") # as given: the suites run again under the heavy lock with the same options (see the suites, below)
 while [ $# -gt 0 ]; do
@@ -72,31 +78,43 @@ done
 
 say() { printf 'gate: %s\n' "$*" >&2; }
 # (after the cd to the top: every script here is named from the top, so a gate run from a sub-folder finds it too)
-[ -f scripts/talos-machine.sh ] || {
+[ -f "$GS/talos-machine.sh" ] || {
   say "REFUSED: scripts/talos-machine.sh is missing: this checkout is incomplete"
   exit 1
 }
 # shellcheck source=scripts/talos-machine.sh
-. scripts/talos-machine.sh
+. "$GS/talos-machine.sh"
 # --fast's planning, both counts (fast_plan and FAST_CHECK_JS). A copy of the gate without it (its own tests) is never fast.
 FAST_CHECK_JS=""
-if [ -f scripts/gate-fast.sh ]; then
+if [ -f "$GS/gate-fast.sh" ]; then
   # shellcheck source=scripts/gate-fast.sh
-  . scripts/gate-fast.sh
+  . "$GS/gate-fast.sh"
 else
   fast_plan() {
     FAST=0
     FAST_WHY="scripts/gate-fast.sh is missing"
   }
 fi
+# GATE_TEST_WRAP: a command prefix (words split on spaces) the TEST steps run under; only the land broker sets it (scripts/land-broker.sh:
+# scripts/gate/broker-test-wrap.sh, the seatbelt of scripts/gate/broker-test.sb). Unset, twrap runs the command as it always did. A shell
+# function (web_specs_run) is run as it is: it wraps the commands it starts itself.
+twrap() {
+  if [ -n "${GATE_TEST_WRAP:-}" ] && [ "$(type -t "$1")" != function ]; then
+    local -a w
+    read -r -a w <<<"$GATE_TEST_WRAP"
+    "${w[@]}" "$@"
+  else
+    "$@"
+  fi
+}
 # A test step that fails only on tests failing on main's tip already, which this change does not touch: excused, when
 # gate.sh --push asks (tstep, scripts/gate-excuse.sh). Without the file a test step is a plain step.
-if [ -f scripts/gate-excuse.sh ]; then
+if [ -f "$GS/gate-excuse.sh" ]; then
   # shellcheck source=scripts/gate-excuse.sh
-  . scripts/gate-excuse.sh
+  . "$GS/gate-excuse.sh"
 else
-  tstep() { step "$@"; }
-  rstep() { step "$@"; }
+  tstep() { local n="$1"; shift; step "$n" twrap "$@"; }
+  rstep() { local n="$1"; shift; step "$n" twrap "$@"; }
 fi
 trap 'say "stopped"; exit 130' INT TERM
 
@@ -149,7 +167,7 @@ VITEST_ROOTS="packages/protocol packages/testkit packages/integrations apps/rela
 VIT=() BUN=() E2E=() E2E_MARKED=() VPROJ=() WEB=() WEBKIT=() SWIFT=() SWIFT_PARSE=() VIT_ALL=0 BUN_ALL=0 E2E_ALL=0 WEB_ALL=0
 FOLDER_HITS=() # for --plan: which folder-listing test was picked for which folder
 # shellcheck source=scripts/gate/plan.sh
-. scripts/gate/plan.sh
+. "$GS/gate/plan.sh"
 # The tests that list a folder's files (readdirSync, a glob, git ls-files / ls-tree / write-tree) and name that folder as a path
 # of its own ('kit', 'kit/scripts'). Found by grep, so a new folder-scanning test is picked up with no list to keep. Which
 # folders count, for a changed file: any folder of its, its own included, two or more levels deep (apps/windows/distro,
@@ -208,7 +226,7 @@ fi
 # these loops) must come out the same, every list and flag, or the gate refuses. A plan the shell got wrong for any reason (bash
 # 3.2 losing lists on a big change, 2026-11-13) refuses instead of running fewer tests. A change to plan_suites' rules is made
 # in both; the gate's own tests run every --plan case through both. No node, an empty answer, anything but "ok": refused.
-IFS= read -r -d '' PLAN_CHECK_JS < scripts/gate/plan-check.cjs || true
+IFS= read -r -d '' PLAN_CHECK_JS < "$GS/gate/plan-check.cjs" || true
 
 # --fast asks; with --full or --checks-only it is not a fast gate (each says what it runs)
 { [ "$FULL" = 1 ] || [ "$CHECKS_ONLY" = 1 ]; } && FAST=0 # (inside the lock, a fast gate stays fast: the suites it chose run there)
@@ -284,7 +302,7 @@ if [ "$IN_LOCK" = 0 ] && [ "$((${#SWIFT[@]} + ${#SWIFT_PARSE[@]}))" -gt 0 ]; the
   { command -v swift >/dev/null 2>&1 && command -v swiftc >/dev/null 2>&1; } || refuse "this change touches Swift ($SWIFT_WHAT) and swift is not installed on this machine: install the Xcode Command Line Tools (xcode-select --install), or land it from a Mac that has Swift"
 fi
 say "time factor $TALOS_TEST_TIME_FACTOR: every test budget x$TALOS_TEST_TIME_FACTOR on this machine ($TIME_FACTOR_WHY)"
-[ "$IN_LOCK" = 0 ] && [ -f scripts/tmp-sweep.sh ] && bash scripts/tmp-sweep.sh # day-old test folders in $TMPDIR, once per gate
+[ "$IN_LOCK" = 0 ] && [ -f "$GS/tmp-sweep.sh" ] && bash "$GS/tmp-sweep.sh" # day-old test folders in $TMPDIR, once per gate
 command -v node >/dev/null 2>&1 || refuse "no node on PATH: the gate cannot run, so the push cannot go"
 # The repo's Node major (.nvmrc). Another major on PATH fails tests that look wrong (Node 26 refuses
 # --experimental-transform-types: the sandbox tests exit 9). Where the right one is installed in a usual place (Homebrew's
@@ -330,7 +348,7 @@ version_at_least() {
 }
 if command -v bun >/dev/null 2>&1; then
   bun_v="$(bun --version 2>/dev/null | head -1)"
-  sqlite_v="$(bun -e 'import { Database } from "bun:sqlite"; const d = new Database(":memory:"); console.log(d.query("select sqlite_version() as v").get().v); d.close()' 2>/dev/null | head -1)"
+  sqlite_v="$(twrap bun -e 'import { Database } from "bun:sqlite"; const d = new Database(":memory:"); console.log(d.query("select sqlite_version() as v").get().v); d.close()' 2>/dev/null | head -1)"
   say "bun ${bun_v:-unreadable}, SQLite ${sqlite_v:-unreadable} (bun:sqlite)"
   if [ "$NEED_BUN" = 1 ] && ! version_at_least "$bun_v" "$BUN_FLOOR"; then
     refuse "bun ${bun_v:-unreadable} is older than $BUN_FLOOR, the repo's floor: upgrade it (bun upgrade) or put a newer one first on PATH"
@@ -340,17 +358,17 @@ else
 fi
 # the web app's Playwright and its Chromium, for its browser specs (Pixel, in the WebKit step below, is Chromium too)
 if [ "$WEB_ALL" = 1 ] || [ "${#WEB[@]}" -gt 0 ] || [ "${#WEBKIT[@]}" -gt 0 ]; then
-  (cd apps/web 2>/dev/null && node -e "const {chromium}=require('@playwright/test');process.exit(require('fs').existsSync(chromium.executablePath())?0:1)") >/dev/null 2>&1 ||
+  (cd apps/web 2>/dev/null && twrap node -e "const {chromium}=require('@playwright/test');process.exit(require('fs').existsSync(chromium.executablePath())?0:1)") >/dev/null 2>&1 ||
     refuse "the web app's Playwright or its Chromium is not installed, so its browser specs cannot run: pnpm install, then (in apps/web) pnpm exec playwright install chromium"
 fi
 # and its WebKit, for the change's own specs on the iphone project (the iphone-se project is WebKit as well)
 if [ "$WEB_ALL" = 0 ] && [ "${#WEBKIT[@]}" -gt 0 ]; then
-  (cd apps/web 2>/dev/null && node -e "const {webkit}=require('@playwright/test');process.exit(require('fs').existsSync(webkit.executablePath())?0:1)") >/dev/null 2>&1 ||
+  (cd apps/web 2>/dev/null && twrap node -e "const {webkit}=require('@playwright/test');process.exit(require('fs').existsSync(webkit.executablePath())?0:1)") >/dev/null 2>&1 ||
     refuse "the web app's WebKit is not installed, so this change's browser specs cannot run on it: (in apps/web) pnpm exec playwright install webkit"
 fi
 # Playwright and its Chromium, asked of the e2e package itself: an e2e spec that cannot run is not a pass
 if [ "$E2E_ALL" = 1 ] || [ "${#E2E[@]}" -gt 0 ] || [ "$OLD" = 1 ]; then
-  (cd e2e 2>/dev/null && node -e "const {chromium}=require('@playwright/test');process.exit(require('fs').existsSync(chromium.executablePath())?0:1)") >/dev/null 2>&1 ||
+  (cd e2e 2>/dev/null && twrap node -e "const {chromium}=require('@playwright/test');process.exit(require('fs').existsSync(chromium.executablePath())?0:1)") >/dev/null 2>&1 ||
     refuse "Playwright or its Chromium is not installed, so the e2e specs cannot run: pnpm install, then pnpm exec playwright install chromium"
 fi
 
@@ -373,7 +391,7 @@ web_specs_run() {
   fi
   # scripts/gate/group-run.pl: the specs in a group of their own, stopped with INT, then TERM, then KILL (Playwright's web server goes
   # down on INT only), at the limit or when the gate is stopped
-  bash -c 'cd apps/web && exec perl "$0" "$@"' "$PWD/scripts/gate/group-run.pl" "$lim" pnpm exec playwright test "${proj[@]}" --forbid-only --workers=2 "$@"
+  twrap bash -c 'cd apps/web && exec perl "$0" "$@"' "$GS/gate/group-run.pl" "$lim" pnpm exec playwright test "${proj[@]}" --forbid-only --workers=2 "$@"
 }
 step() { # step <name> <command...>: runs it, refuses on failure
   local name="$1" t
@@ -467,8 +485,8 @@ swift_build() {
   if ! xcodebuild -version >/dev/null 2>&1 && [ -d "$F" ]; then
     flags=(-Xswiftc -F -Xswiftc "$F" -Xlinker -F -Xlinker "$F" -Xlinker -rpath -Xlinker "$F")
   fi
-  if [ -f scripts/heavy-lock.sh ] && ! bash scripts/heavy-lock.sh held desktop; then
-    lock=(bash "$top/scripts/heavy-lock.sh" desktop "gate swift build ($p)" --)
+  if [ -f "$GS/heavy-lock.sh" ] && ! bash "$GS/heavy-lock.sh" held desktop; then
+    lock=(bash "$GS/heavy-lock.sh" desktop "gate swift build ($p)" --)
   fi
   (cd "$p" && "${lock[@]+"${lock[@]}"}" perl -e '$t=shift; $p=fork; if(!$p){setpgrp(0,0); exec @ARGV} $SIG{ALRM}=sub{kill "TERM",-$p; sleep 5; kill "KILL",-$p; exit 142}; alarm $t; waitpid($p,0); exit($? & 127 ? 128+($? & 127) : $? >> 8)' \
     "$lim" swift build --build-tests "${flags[@]+"${flags[@]}"}")
@@ -485,8 +503,8 @@ swift_parse() {
 }
 
 if [ "$IN_LOCK" = 0 ]; then
-  step typecheck pnpm -s typecheck
-  step lint node_modules/.bin/biome check .
+  step typecheck twrap pnpm -s typecheck
+  step lint twrap node_modules/.bin/biome check .
 
   # The private list lives in the main checkout (gitignored), so a worktree uses that one.
   EXTRA="${CHECK_EXTRA_RULES:-}"
@@ -499,14 +517,14 @@ if [ "$IN_LOCK" = 0 ]; then
   fi
   # the fast gate scans this change (its files and commit messages, base..HEAD: gate-fast.sh), the full gate the whole tree
   if [ "$FAST" = 1 ]; then step "personal (this change only: its files and commit messages)" fast_personal "$EXTRA"
-  else step personal env CHECK_EXTRA_RULES="$EXTRA" bash scripts/check-no-personal.sh; fi
-  step size pnpm exec vitest run --project scripts scripts/size-budget.test.ts
+  else step personal env CHECK_EXTRA_RULES="$EXTRA" bash "$GS/check-no-personal.sh"; fi
+  step size twrap pnpm exec vitest run --project scripts scripts/size-budget.test.ts
   # a literal wait, or waits that outrun the test's timeout, on the lines this change adds or changes (old code blocks nobody)
-  if [ -n "$BASE" ]; then step timing pnpm -s timing-lint --changed "$BASE"; else say "timing: no base to diff against, skipped"; fi
+  if [ -n "$BASE" ]; then step timing twrap pnpm -s timing-lint --changed "$BASE"; else say "timing: no base to diff against, skipped"; fi
   # how many tests this change adds or removes, one line (information only: never refuses, and a counter that breaks says nothing)
-  if [ -n "$BASE" ] && [ -f scripts/test-delta.ts ]; then td="$(node scripts/test-delta.ts --base "$BASE" 2>/dev/null | head -1)"; [ -z "$td" ] || say "$td"; fi
+  if [ -n "$BASE" ] && [ -f scripts/test-delta.ts ]; then td="$(twrap node scripts/test-delta.ts --base "$BASE" 2>/dev/null | head -1)"; [ -z "$td" ] || say "$td"; fi
   # a file that loses its executable bit without a commit saying so (edits over \\wsl$ did, twice: scripts/gate/exec-bits.sh)
-  if [ -n "$BASE" ]; then step "exec bits" bash scripts/gate/exec-bits.sh "$BASE"; fi
+  if [ -n "$BASE" ]; then step "exec bits" bash "$GS/gate/exec-bits.sh" "$BASE"; fi
   # every Swift package the change touches must build, its tests too (the fast gate as well: nothing else here compiles Swift)
   # the Xcode app is not a package: its changed files get a syntax check, no build (cheap, and a parse error is what a build would say first)
   [ "${#SWIFT_PARSE[@]}" = 0 ] || step "swift parse (apps/mobile/ios/App)" swift_parse
@@ -522,10 +540,10 @@ fi
 # and up to two browsers beside CI's suites flake each other's timing, and take the preview port.
 if [ "$FAST" = 1 ] && [ "${#WEB[@]}${#WEBKIT[@]}${#E2E[@]}" = 000 ]; then
   : # the suites run straight, below
-elif [ "$IN_LOCK" = 0 ] && [ "$VIT_ALL$BUN_ALL$E2E_ALL$OLD$WEB_ALL${#VIT[@]}${#BUN[@]}${#E2E[@]}${#VPROJ[@]}${#WEB[@]}${#WEBKIT[@]}" != 00000000000 ] && [ ! -f scripts/heavy-lock.sh ]; then
+elif [ "$IN_LOCK" = 0 ] && [ "$VIT_ALL$BUN_ALL$E2E_ALL$OLD$WEB_ALL${#VIT[@]}${#BUN[@]}${#E2E[@]}${#VPROJ[@]}${#WEB[@]}${#WEBKIT[@]}" != 00000000000 ] && [ ! -f "$GS/heavy-lock.sh" ]; then
   say "no heavy-lock.sh here, suites run unlocked" # a copy of the gate alone (its own tests); the checkout always has it
 elif [ "$IN_LOCK" = 0 ] && [ "$VIT_ALL$BUN_ALL$E2E_ALL$OLD$WEB_ALL${#VIT[@]}${#BUN[@]}${#E2E[@]}${#VPROJ[@]}${#WEB[@]}${#WEBKIT[@]}" != 00000000000 ]; then
-  bash scripts/heavy-lock.sh run "gate ($(basename "$PWD"))" -- bash scripts/gate.sh --in-heavy-lock "${ARGS[@]+"${ARGS[@]}"}"
+  bash "$GS/heavy-lock.sh" run "gate ($(basename "$PWD"))" -- bash "$GS/gate.sh" --in-heavy-lock "${ARGS[@]+"${ARGS[@]}"}"
   rc=$?
   [ "$rc" = 75 ] && refuse "the tests could not get the heavy lock (scripts/heavy-lock.sh status shows who has it)"
   [ "$rc" = 0 ] || exit "$rc" # the run inside said why
@@ -575,7 +593,7 @@ elif [ "${#E2E[@]}" -gt 0 ]; then
   tstep "tests (e2e specs)" bash -c 'cd e2e && E2E_WORKERS=1 exec pnpm exec playwright test --workers=1 "$@"' e2e "${E2E[@]}"
 fi
 # the saved web bundle that is live now, against this tree (a failing spec refuses: GATING=1 in scripts/old-client.sh)
-[ "$OLD" = 0 ] || step "tests (old client: the saved web bundle)" bash scripts/old-client.sh
+[ "$OLD" = 0 ] || step "tests (old client: the saved web bundle)" twrap bash scripts/old-client.sh
 # the web app's browser specs, on Chromium, in a process group of their own with a time limit (WEB_SPECS_LIMIT, 900 s)
 # every spec (--full: 882 tests, 7.5 min on Cyclops) gets an hour, its own limit; a planned set gets 15 minutes
 if [ "$WEB_ALL" = 1 ]; then WEB_LIMIT_NAME=WEB_SPECS_FULL_LIMIT WEB_LIMIT="${WEB_SPECS_FULL_LIMIT:-3600}" WEB_DEFAULT=3600

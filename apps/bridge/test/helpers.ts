@@ -1,5 +1,5 @@
 // Test harness: a real Bridge (live mode) wired to the testkit's FakeRelay, with notifications captured in memory.
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type CardT, CLAIM_DEADLINE_MS, CONFIG_PROPOSE_FEATURE, type JwkP256T } from '@talos-app/protocol'
 import {
@@ -17,6 +17,7 @@ import type { Clock } from '../src/clock.ts'
 import { loadEnv } from '../src/config.ts'
 import { createLogger } from '../src/log.ts'
 import type { Notification } from '../src/notify.ts'
+import { startCliHubStub } from './cli-hub-stub.ts'
 import { testTempDir } from './temp-dirs.ts'
 
 /** startHarness's own waits (ms before the testkit's x3): the relay's `ready`, the socket authed, the post-ready config.sync acked. */
@@ -65,6 +66,8 @@ export async function startHarness(
     bridge?: Partial<BridgeOptions>
     config?: (c: ReturnType<typeof loadExampleConfig>) => ReturnType<typeof loadExampleConfig>
     startBridge?: boolean
+    /** A stand-in for the live bridge's side of hub.sock (cli-hub-stub.ts), for a test of a `talos-app` command with the bridge not started (R0754: the command asks the bridge to sign). */
+    cliStub?: boolean
     /** Called as each start stage is reached (a test that dumps its timings when it fails): relay up, app connected, bridge made, ready seen, authed, synced. */
     stage?: (name: string) => void
   } = {},
@@ -88,6 +91,7 @@ export async function startHarness(
     }),
     { mode: 0o600 },
   )
+  const stub = opts.cliStub ? await startCliHubStub(home, relay.httpUrl) : undefined
   const app = new FakeApp({ relayWs: relay.wsBase })
   await app.connect()
   stage('app connected')
@@ -144,6 +148,7 @@ export async function startHarness(
     notes,
     pinned,
     async stop() {
+      await stub?.stop()
       await bridge.stop()
       await app.close()
       await stopRelay(relay)
@@ -295,4 +300,17 @@ export async function approveLatestConfigCard(h: Harness): Promise<void> {
   await h.relay.expectFrame('card.update', (f) => f.card_id === card.id && f.state === 'done', {
     direction: 'from_bridge',
   })
+}
+
+/** Pins a second device in devices.json: the last approved device is never revoked (R0754), so a test that revokes one needs another. */
+export function addPinnedDevice(home: string, id = 'd_bbbbbbbbbbbbbbbbbbbb') {
+  const p = join(home, 'devices.json')
+  const f = JSON.parse(readFileSync(p, 'utf8')) as { devices: unknown[] }
+  f.devices.push({
+    id,
+    name: 'Second device',
+    pubkey_jwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' },
+    pinned_at: new Date().toISOString(),
+  })
+  writeFileSync(p, JSON.stringify(f), { mode: 0o600 })
 }

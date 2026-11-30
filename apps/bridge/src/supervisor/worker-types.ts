@@ -215,6 +215,8 @@ export type WorkerRuntime = {
   killed: boolean
   /** What to do once parked: a restart (fresh: a new session id) goes through park. */
   afterPark: { fresh: boolean } | null
+  /** Wall ms of the owner's last stop: a resume or restart written before it is not carried out (worker-slots ownerStopped). */
+  stoppedAtMs: number | null
   /** Where the next state goes when the session ends: parked (a park) or off (a stop). */
   endAs: 'parked' | 'off' | null
   baseEnv: Record<string, string> | null

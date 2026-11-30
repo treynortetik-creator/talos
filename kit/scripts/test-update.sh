@@ -655,6 +655,16 @@ out="$(upd --app-repo "$APPT/mine" --app-ref origin/main 2>&1)"; rc=$?
 ( cd "$APPT/up" && git reset -q --hard HEAD~1 && echo "their other" > other.txt && git commit -qam theirs2 ); ( cd "$APPT/mine" && git fetch -q origin main )
 out="$(upd --app-repo "$APPT/mine" --app-ref origin/main 2>&1)"; rc=$?
 { [ "$rc" = 0 ] && [ "$(cat "$APPT/mine/other.txt")" = "their other" ] && [ "$(cat "$APPT/mine/file.txt")" = "my change" ] && [ "$(cur)" = "releases/$V2" ]; } && ok "a clean merge goes through: upstream's change is merged into the app branch and the kit updates" || no "clean app merge (rc=$rc)" "$out"
+# a release folder that already exists with other content stops the update BEFORE the app moves, so "Nothing was changed" is true
+AP2="$SB/app2"; rm -rf "$AP2"; mkdir -p "$AP2/up"
+( cd "$AP2/up" && git init -q -b main . && echo base > file.txt && git add -A && git commit -q -m base )
+git clone -q "$AP2/up" "$AP2/mine"; ( cd "$AP2/up" && echo "their change" > file.txt && git commit -qam theirs ); ( cd "$AP2/mine" && git fetch -q origin main )
+reset_world; mkdir -p "$V/releases/$V2/talos-kit"; echo "not the signed content" > "$V/releases/$V2/talos-kit/stray.txt"
+MH2="$(git -C "$AP2/mine" rev-parse HEAD)"
+out="$(upd --app-repo "$AP2/mine" --app-ref origin/main 2>&1)"; rc=$?
+{ [ "$rc" != 0 ] && <<<"$out" grep -q 'already exists under releases' && <<<"$out" grep -q 'Nothing was changed'; } && ok "an existing release folder with other content stops the update and says so" || no "existing release folder (rc=$rc)" "$out"
+{ [ "$(git -C "$AP2/mine" rev-parse HEAD)" = "$MH2" ] && [ "$(cat "$AP2/mine/file.txt")" = base ]; } && ok "...and the app checkout did not move (the words 'Nothing was changed' are true)" || no "the app moved before the update stopped" "$(git -C "$AP2/mine" log --oneline | head -3)"
+rm -rf "$V/releases/$V2"
 # relay skew prints the card text and never blocks
 reset_world; out="$(upd --relay-version oldrelay 2>&1)"; rc=$?
 { [ "$rc" = 0 ] && <<<"$out" grep -qi 'railway' && <<<"$out" grep -q 'newrelay'; } && ok "relay older than the release's min_relay: the run prints 'update the relay in Railway' and still succeeds" || no "relay skew (rc=$rc)" "$out"

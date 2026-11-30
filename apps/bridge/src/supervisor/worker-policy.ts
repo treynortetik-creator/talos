@@ -455,11 +455,11 @@ export function mainArgsWithGuards(
   talosHome: string,
   cwd?: string,
   d?: { audit: (e: string, f?: Record<string, string>) => void; tell?: (e: MainEvent) => void },
+  env?: Record<string, string>,
 ): { args: string[]; warning: string | null; start: { beforeStart?: () => string | null } } {
-  const r = mainLaunchArgs(args, talosHome, cwd ? { cwd } : {})
+  const r = mainLaunchArgs(args, talosHome, { ...(cwd ? { cwd } : {}), ...(env ? { env } : {}) })
   if (d) sayLaunch(r, d)
-  // the extra lock (os_sandbox) is on and this launch cannot carry it: a throw is a launch that did not happen (main.ts says why and
-  // backs off), never a Main that starts without the lock that was asked for
+  // the lock is on and this launch cannot carry it: a throw is a launch that did not happen (main.ts says why and backs off)
   if (r.refusal) throw new Error(r.refusal)
   return {
     args: r.args,

@@ -2,8 +2,8 @@
 // Review of PR #100 (v6 follow-ups), the socket client against FakeRelay + FakeBridge: signed media.fetch, the clamped
 // relay clock, and history pages nobody asked for.
 import { type MessageT, newId, newUlid, verifyOwnerFrame } from '@talos-app/protocol'
-import { FakeBridge, FakeRelay, mkFrame, sleep, waitFor } from '@talos-app/testkit'
-import { afterEach, describe, expect, it } from 'vitest'
+import { FakeBridge, FakeRelay, mkFrame, sleep, t, waitFor } from '@talos-app/testkit'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSocketClient, type SocketClient } from '../src/lib/socketClient.ts'
 import { createMemoryStorage } from '../src/lib/storage.ts'
 
@@ -128,6 +128,73 @@ describe('media.fetch asked before the socket is ready is sent when it is (not s
     expect(fromApp('media.fetch')).toHaveLength(0)
     c.setPinned(true)
     await waitFor(() => fromApp('media.fetch').length === 1, 4000, 'media.fetch after pin')
+  })
+})
+
+describe('media.fetch whose socket goes while it is being signed', () => {
+  it('is asked again once the connection is back, exactly once', async () => {
+    const c = await start()
+    const mediaId = newId('md')
+    c.fetchMedia(mediaId)
+    c.reconnect() // lets go of the socket at once: the signing below finishes with nowhere to send
+    await waitFor(() => c.store.getState().connection === 'online', 4000, 'online again')
+    await waitFor(() => fromApp('media.fetch').length >= 1, 4000, 'media.fetch after the reconnect')
+    await sleep(t(200))
+    expect(fromApp('media.fetch')).toHaveLength(1)
+    expect((fromApp('media.fetch')[0] as Record<string, unknown>).media_id).toBe(mediaId)
+  })
+})
+
+describe('media.fetch of a session that was signed out while it was being signed', () => {
+  it('is not sent by the next session', async () => {
+    const c = await start()
+    c.fetchMedia(newId('md'))
+    c.close() // sign-out: the signing below finishes with a closed client
+    await sleep(t(100))
+    await c.ensureDevice()
+    await c.start({ pinned: true })
+    await waitFor(() => c.store.getState().connection === 'online', 4000, 'online again')
+    await sleep(t(200))
+    expect(fromApp('media.fetch')).toHaveLength(0)
+  })
+
+  it('a sign that finishes after the NEXT session has started sends nothing and queues nothing', async () => {
+    const c = await start()
+    // hold the signature until the second session is up: the sign began in the first one
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    const real = crypto.subtle.sign.bind(crypto.subtle)
+    const spy = vi.spyOn(crypto.subtle, 'sign').mockImplementation(async (...a: Parameters<typeof real>) => {
+      await gate
+      return real(...a)
+    })
+    try {
+      c.fetchMedia(newId('md'))
+      c.close()
+      await c.ensureDevice()
+      await c.start({ pinned: true })
+      await waitFor(() => c.store.getState().connection === 'online', 4000, 'second session online')
+      release()
+      await sleep(t(300))
+      expect(fromApp('media.fetch')).toHaveLength(0)
+    } finally {
+      release()
+      spy.mockRestore()
+    }
+  })
+
+  it('what an earlier session left waiting before it closed is dropped too', async () => {
+    const c = await start()
+    c.reconnect()
+    c.fetchMedia(newId('md')) // asked while the socket is down: waits in the pending set
+    c.close()
+    await c.ensureDevice()
+    await c.start({ pinned: true })
+    await waitFor(() => c.store.getState().connection === 'online', 4000, 'online again')
+    await sleep(t(200))
+    expect(fromApp('media.fetch')).toHaveLength(0)
   })
 })
 
