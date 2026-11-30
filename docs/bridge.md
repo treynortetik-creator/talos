@@ -95,6 +95,7 @@ shows the same start time and a command containing `apps/bridge/src/server.ts`. 
 | `TALOS_APP_TTS_CMD`             | unset                       | JSON argv, `{out}` = output file, `{text}` = text (a leading `-` is prefixed with a space, so it never reads as a flag)                         |
 | `TALOS_APP_TTS_EXT`             | `mp3`                       | extension and mime of the TTS output                                                                                                            |
 | `TALOS_APP_TTS_TIMEOUT_S`       | 120                         |                                                                                                                                                 |
+| `TALOS_APP_TTS_SERVE`           | unset                       | `1` = the TTS command can stay running: read aloud starts it once as its argv without `{out}`/`{text}` plus `--serve` (see Read aloud below)    |
 | `TALOS_APP_FFMPEG`              | unset                       | if set, TTS output is transcoded to AAC `.m4a` (`-c:a aac -b:a 48k -ac 1`)                                                                      |
 | `TALOS_APP_LOG`                 | `info`                      | `debug`, `info`, `warn`, `error`; JSON lines in `$TALOS_APP_HOME/bridge.log`                                                                    |
 | `TALOS_APP_SCHEDULER`           | `auto`                      | `auto`, `chronos` or `off` (no Schedules tab, no schedule tools). See "Schedules" below                                                         |
@@ -263,11 +264,15 @@ from the relay and again from the bridge, and no file is written. The contract b
   dies with the restart): one line when it acts on a session's request (`Main is restarting, asked by a session in thread
   "<id>": <why>` when this Mac's config.json or workers.json knows that thread, `a session (thread not known)` when not, `a
   session (no thread named)` with none: never a bare name), and one for every outcome that is not "came back": a refusal
-  (`Main was not restarted: <reason>`, for the owner's requests too) and the first stall of a restart (a dialog, the takeover
+  (`Main was not restarted: <reason>`, for the owner's requests too; a request whose owner's proof did not verify has its own line) and the first stall of a restart (a dialog, the takeover
   check, a start that could not be made, a screen Talos does not know). The bridge posts nothing for `restart_main`.
-- Those three lines are spaced, because a process that writes the file can make a request every second: each kind at most
-  once per 120 s on the awake clock (30 an hour of each, 90 in all, worst case), and one `talos-app post` at a time for them
-  (a line due while one runs is dropped, not queued). Every request is still recorded in `last` and the audit log. `why` is
+- Those four lines are spaced, because a process that writes the file can make a request every second: each kind at most
+  once per 120 s on the awake clock (30 an hour of each, 120 in all, worst case), the forged-proof alert on its own clock, so a
+  routine refusal never uses up its 120 s, and one `talos-app post` at a time for them
+  (a line due while one runs is dropped, not queued, except a stall, which waits for the next tick, and a refusal, of which one per kind (routine, forged proof) is kept: the newest. Each is tried again when
+  that post has ended, the forged-proof alert first, and is dropped as spaced if its own kind's 120 s are not over. A kept routine refusal is
+  also dropped when a later request is acted on; the alert, and a refusal that carries the phone-clock line, are not. Each hold,
+  replacement and drop is an audit row). Every request is still recorded in `last` and the audit log. `why` is
   capped at 80 unicode scalars and 320 bytes on the Mac.
 - The writer writes the file first and only then records and sends the result. If the write fails, the phone gets `ok: false`
   and nothing else. A success result means "handed to the Mac app", not "done": the Mac app may ignore the request (the owner stopped the agent,
@@ -499,6 +504,7 @@ the dying session and acked it, and the restart skipped it.
   the valid ids.
 - Files: absolute paths, up to 10 per message, 50 MB each, uploaded with their sha256. The bridge refuses to upload
   anything inside `$TALOS_APP_HOME` (except `media/` and `approved/`), and `.env` files.
+- Read aloud (the Listen button, `speak.request`) reads a long message in pieces (`src/speak/chunks.ts`): a short first piece (up to 160 characters, at sentence ends), then pieces about twice the one before, up to 800. Each piece is one run of `TALOS_APP_TTS_CMD` (the same `{out}`/`{text}` contract, so any command works), uploaded as its own media as soon as it is made; `speak.result` answers `partial` with `parts` so far, then `ready` with every piece (`parts`, `done: true`) plus `media`, the pieces joined into one file for an app that predates pieces. Without `TALOS_APP_FFMPEG` only WAV and MP3 (MPEG layer III) output is read in pieces, and the format is read from the file's first bytes, not its name (WAV written under `.mp3` joins as WAV); any other output (AIFF, M4A, Ogg, or bytes that are no audio the bridge knows) makes one piece, as before. With `TALOS_APP_FFMPEG` every piece is AAC and any output works. The final `ready` always carries one playable file of the whole message: if the pieces cannot be joined (a piece of another format or rate), the whole text is made once more for it, and if that fails too the answer is `failed` and nothing is kept. Each piece's `duration_ms` comes from the file (M4A movie header, WAV header, MP3 frame count). A message holds at most one place in `SPEAK_MAX_PARALLEL` at a time, and between its pieces the first piece of another message goes first. The kept answer (`media/speak-<id>.json`) is written only once every piece is made, so after a crash the message is made again. With `TALOS_APP_TTS_SERVE=1` the command is kept running between pieces (`src/speak/tts-serve.ts`): it runs in a process group of its own, prints `ready`, takes one JSON line `{"id","out","text"}` per piece on stdin and answers `ok <id>` or `error <id> <why>`. An error answer, no answer within `TALOS_APP_TTS_TIMEOUT_S` (the process is stopped), a crash, a line that is not the answer for that id (the process is stopped), no ready line or a busy process each run that piece the plain way; after the bridge stops, a piece in flight starts nothing. The kit's `tts.sh file --serve` does this for Kokoro.
 - `reply` runs `TALOS_APP_TTS_CMD` and attaches the audio as a `voice_reply` whenever `voice_text` is given (the spoken version), whatever the owner's `voice_notes.reply_with_voice` setting says; that setting (`always`) only adds voice to a reply that has no `voice_text`, and `never` does not. A stored `when_voice` ("when I send a voice note", archived) reads as `never`. Driving mode speaks every reply (its follow-up is sent after the reply). Outside driving mode the audio is made while the files are read and waited for at most 20 seconds (`VOICE_ATTACH_WAIT_MS`); past that the text goes out alone and the audio follows as its own silent message when it is done (a failure then is only logged). Reply audio shares the read-aloud limit on parallel syntheses (`SPEAK_MAX_PARALLEL`). When `voice_text` was given and no audio was made (no TTS command, the command failed, or the upload failed), the result says `voice_text made no audio: <why>`, so the agent can send an audio file in `files` instead; the text reply still goes out. The `speak`, `voice` and `voice_delegation_id` arguments were removed with voice input.
 - `reply` adds a line to its result (never to the message, and only after a successful send) when the text has a shell command in
   inline code outside a fence, such as `` `git status` ``: the web app draws Run only on a fenced block with no language, `sh`, `bash`, `zsh` or
@@ -714,8 +720,8 @@ list `custom-themes/1`. Everything else is refused by name or by the closed list
   `ConfigFile.applyPatch` and syncs like an owner `config.patch`. If a touched value changed since the card was drawn, the
   card fails in words and nothing is written. Two cards for one setting have one winner.
 - **Limits.** Past 6 proposals an hour a proposal still goes ahead, with a warning to the agent to ask the owner and propose
-  once (Pantheon 2026-11-15; direct thread creation by `create_thread` does not count). 5 settings cards pending and 6 changes a
-  card still refuse. Not available to headless processes. An agent restart is needed to pick up the
+  once (Pantheon 2026-11-15; direct thread creation by `create_thread` does not count). 5 settings cards pending still refuse,
+  and so do more than 6 changes on a card (a thread archived with its sub-threads counts as one) or more than 80 lines in all. Not available to headless processes. An agent restart is needed to pick up the
   instruction text (a running session reads it at start).
 
 ### Cards

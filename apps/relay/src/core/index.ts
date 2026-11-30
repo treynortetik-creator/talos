@@ -6,6 +6,7 @@ import type { IncomingMessage } from 'node:http'
 import { extname, normalize, resolve, sep } from 'node:path'
 import { upgradeWebSocket } from '@hono/node-server'
 import {
+  ActDeviceCert,
   APNS_REGISTRATION_SKEW_MS,
   APP_CSP_HEADER,
   ApnsRegistration,
@@ -13,6 +14,7 @@ import {
   type AppCspT,
   appCsp,
   buildAppCsp,
+  checkActCert,
   checkGrant,
   checkNativeAct,
   declaredFileType,
@@ -23,6 +25,7 @@ import {
   LOCKED_PAGE_CSP,
   MAX_FRAME_BYTES,
   MediaId,
+  NATIVE_ACT_DEVICE_FEATURE,
   NativeActWire,
   NativeGrant,
   NativeGrantRevoke,
@@ -61,6 +64,7 @@ import {
 import type { AppEnv, RelayServices } from '../services.ts'
 import { RELEASE, VERSION } from '../version.ts'
 import { aasaDocument } from './aasa.ts'
+import { actDevice, putActDevice } from './act-device-store.ts'
 import { bodyTimeout, idleBodyTimeout, lateRequest, limitBody, readBodyWithDeadline } from './body-guard.ts'
 import { registerBugReports } from './bug-reports.ts'
 import { DEFAULT_AGENT_CONFIG } from './default-config.ts'
@@ -468,6 +472,52 @@ routes.post('/api/push/grant', requireSession, requireCsrf, rateLimit('push_apns
   return c.body(null, 204)
 })
 
+/** Does the relay hold this phone's act-device certificate (which one: its signature), and can the Mac check one? */
+routes.get('/api/push/act-device', requireSession, async (c) => {
+  const session = getSession(c)
+  const { store, hub } = rt(c)
+  const held = session?.deviceId ? actDevice(store, session.deviceId) : null
+  return c.json({
+    registered: held !== null,
+    ...(held ? { act_pub: held.actPub, cert_osig: ActDeviceCert.parse(JSON.parse(held.certJson)).osig } : {}),
+    bridge: hub.bridgeFeatures.has(NATIVE_ACT_DEVICE_FEATURE),
+  })
+})
+
+/**
+ * Takes a phone's act-device certificate: the session's own pinned device, signed by its device key, fresh and used once.
+ * It is kept as received and never expires; revoking the device is the off switch.
+ */
+routes.post('/api/push/act-device', requireSession, requireCsrf, rateLimit('push_apns'), async (c) => {
+  const raw: unknown = await c.req.json().catch(() => null)
+  const parsed = ActDeviceCert.safeParse(raw)
+  if (!parsed.success) return c.json({ error: 'bad_request' }, 400)
+  const cert = parsed.data
+  const services = c.get('services')
+  const session = getSession(c)
+  if (!session?.deviceId || session.deviceId !== cert.device_id) return c.json({ error: 'wrong_device' }, 403)
+  const row = services.db
+    .prepare('select pubkey_jwk from auth_devices where id = ? and pinned = 1 and revoked = 0')
+    .get(cert.device_id) as { pubkey_jwk: string } | undefined
+  let jwk: unknown = null
+  try {
+    jwk = row ? JSON.parse(row.pubkey_jwk) : null
+  } catch {
+    jwk = null
+  }
+  if (jwk === null || typeof jwk !== 'object' || !(await checkActCert(raw, jwk as never)).ok)
+    return c.json({ error: 'bad_signature' }, 401)
+  const now = services.clock.now()
+  if (Math.abs(Date.parse(cert.ts) - now) > APNS_REGISTRATION_SKEW_MS) return c.json({ error: 'stale' }, 400)
+  services.db.prepare('delete from core_push_nonces where expires_at <= ?').run(now)
+  const burned = services.db
+    .prepare('insert or ignore into core_push_nonces (nonce_key, expires_at) values (?, ?)')
+    .run(`${cert.device_id}:${cert.nonce}`, now + 2 * APNS_REGISTRATION_SKEW_MS)
+  if (burned.changes === 0) return c.json({ error: 'replay' }, 409)
+  putActDevice(rt(c).store, cert.device_id, cert.act_pub, JSON.stringify(raw), now)
+  return c.body(null, 204)
+})
+
 /**
  * Reply or Approve from a notification button. The phone's background process posts here with no cookie: the credential is
  * the signature chain itself (device key -> grant -> action key), checked here and again by the Mac. Order: size and
@@ -509,6 +559,9 @@ routes.post(
     // Same answer as a bad signature, so an unsigned caller cannot tell a trusted device id from any other. The phone treats
     // both codes alike ("open Talos to renew").
     if (!held || held.grantJson !== f.grant) return c.json({ error: 'bad_signature' }, 401)
+    // A tap signed by the act-device key carries its certificate, and it too must be the one held here.
+    if (f.cert !== undefined && actDevice(store, f.device_id)?.certJson !== f.cert)
+      return c.json({ error: 'bad_signature' }, 401)
     const check = await checkNativeAct(raw, jwk as never, services.clock.now())
     if (!check.ok) {
       const code = check.reason

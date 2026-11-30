@@ -12,6 +12,8 @@
 // Changed on purpose (2026-11-22, the owner asked for it): the agent may set work.thread (where work alerts land) when he asks; every other work row is as it was.
 // Changed on purpose (2026-11-26, Nyx): memory.nyx_url is a phone leaf the agent is refused by name (the address of the owner's Nyx is the
 // owner's); the config gained a `memory` section, with no default address.
+// Changed on purpose (2026-11-29, Always allow on tool rules): always_allow_tools is a phone leaf the agent is refused by name; the
+// config gained an optional list, absent by default.
 // Refresh the file only on purpose: WRITE_GOLDEN=1 vitest run packages/protocol/test/settings-parity.test.ts
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

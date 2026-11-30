@@ -343,6 +343,8 @@ describe('every way out reaches the app', () => {
     a.send({ op: 'out', at: 0, b64: b64('more') })
     await waitFor(() => a.ended === 1, t(5000), 'the connection to close')
     expect(a.received.find((l) => l.op === 'close')).toEqual({ op: 'close', why: 'revoked' })
+    // the page's frame goes over the relay socket, so it can land after the app's connection has ended: wait for it
+    await waitFor(() => ofType(x, 'term.closed').length === 1, t(5000), 'the page to be told')
     expect(ofType(x, 'term.closed').map((f) => f.why)).toEqual(['revoked'])
   })
 

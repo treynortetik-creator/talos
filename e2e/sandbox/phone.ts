@@ -60,7 +60,11 @@ export async function me(
 
 /** Enrols a new device and writes phone.json. The Mac side must be up: the four words only reach a live bridge. */
 export async function enrollPhone(rec: SandboxRecord, label = 'sandbox-phone'): Promise<PhoneRecord> {
-  const cli = new Cli(rec.home, ['enroll', '--label', label, '--no-qr'], cleanEnv())
+  // the bridge's CLI refuses to run as the owner's real HOME (a test bridge never does): the sandbox's own is all it needs
+  const cli = new Cli(rec.home, ['enroll', '--label', label, '--no-qr'], {
+    ...cleanEnv(),
+    HOME: files(rec.root).userHome,
+  })
   try {
     const [link] = await cli.waitFor(/https?:\/\/\S+\/enroll#\S+/, 30_000)
     const code = enrollCodeOf(link as string)

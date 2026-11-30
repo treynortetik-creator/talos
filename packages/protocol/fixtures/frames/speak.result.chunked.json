@@ -1,0 +1,44 @@
+{
+  "v": 1,
+  "type": "speak.result",
+  "id": "01JBF3V7Q8K2M4N6P8R0S2T450",
+  "ts": "2026-10-28T15:32:40.120Z",
+  "request_id": "01JBF3V7Q8K2M4N6P8R0S2T445",
+  "state": "ready",
+  "media": {
+    "media_id": "md_01JBF3V7Q8K2M4N6P8R0S2T451",
+    "kind": "audio",
+    "role": "voice_reply",
+    "mime": "audio/mp4",
+    "name": "read-aloud.m4a",
+    "size": 58213,
+    "sha256": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+    "duration_ms": 31400
+  },
+  "parts": [
+    {
+      "media_id": "md_01JBF3V7Q8K2M4N6P8R0S2T449",
+      "kind": "audio",
+      "role": "voice_reply",
+      "mime": "audio/mp4",
+      "name": "read-aloud-1.m4a",
+      "size": 9120,
+      "sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "duration_ms": 11200
+    },
+    {
+      "media_id": "md_01JBF3V7Q8K2M4N6P8R0S2T452",
+      "kind": "audio",
+      "role": "voice_reply",
+      "mime": "audio/mp4",
+      "name": "read-aloud-2.m4a",
+      "size": 49093,
+      "sha256": "abababababababababababababababababababababababababababababababab",
+      "duration_ms": 20200
+    }
+  ],
+  "done": true,
+  "chars": 1820,
+  "total_chars": 1820,
+  "truncated": false
+}

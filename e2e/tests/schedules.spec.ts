@@ -55,6 +55,9 @@ const test = base.extend<{ mac: ChronosMac }>({
     } finally {
       if (testInfo.status !== testInfo.expectedStatus)
         await testInfo.attach('chronos.log', { body: mac.logs(), contentType: 'text/plain' })
+      // The bridge runs Chronos (`due` writes its beat) into this box while it is up, and this fixture ends before the stack's: stop the
+      // bridge first, so nothing writes while the box goes (red 53e81e635: rmSync ENOTEMPTY). stack.stop() later finds it gone.
+      await stack.stopBridge().catch(() => {})
       if (!process.env.E2E_KEEP) mac.dispose()
     }
   },

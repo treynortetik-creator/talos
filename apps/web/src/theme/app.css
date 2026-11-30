@@ -455,7 +455,8 @@ html[data-kb] .composer-chips {
   max-height: min(5.5rem, 20dvh);
   overflow-y: auto;
 }
-html[data-kb] .kb-hide {
+html[data-kb] .kb-hide,
+html[data-term-full] .kb-hide {
   display: none;
 }
 /* The scroller ends at the keyboard and sticky bars (Settings Save) sit on it: a revealed field stops above them. */

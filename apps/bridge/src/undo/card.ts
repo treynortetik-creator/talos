@@ -1,4 +1,4 @@
-// The undo card: "Undo to here" on an owner message shows a card of kind 'undo', risk high (the passkey), made and acted
+// The undo card: "Undo to here" on an owner message shows a card of kind 'undo', risk high, made and acted
 // on by the bridge. It says what comes back, that ignored files (like .env) aren't restored, that a git point is the
 // whole repository, and lists in an editable box every new file that would be deleted: only what is still in that box
 // when the owner approves goes. The card binds the message and the exact point (UndoCardPayload); on approval the bridge

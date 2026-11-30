@@ -12,7 +12,8 @@ export type CardViewProps = {
   highlighted?: boolean
   /**
    * Opened from a push's Approve button (armed in memory by the native shell). Never approves by itself: a live card only gets focus on its
-   * primary button and waits for the owner's tap in the app. Expired, altered or already decided cards ignore it.
+   * primary button and waits for the owner's tap in the app. Expired, altered or already decided cards ignore it. (Only the shell's
+   * one-time token, carried in the arm store, can approve a plain high-risk card at once: pushApprove.ts.)
    */
   armPrimary?: boolean
   /** Inline in a timeline (true) or in the right-hand detail panel (false). */

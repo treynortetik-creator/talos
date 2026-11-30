@@ -681,10 +681,12 @@ struct SetupGuiTests {
     let before = try #require(disk())
     #expect(before.env["FOO"] == "secret-value" && before.session.id == "11111111-2222-4333-8444-555555555555")
 
-    #expect(m.editLaunchLine("claude --first --second") == .updated(claudePath: "auto", args: ["--first", "--second"]))
+    // the saved command always carries the Talos channel, whether or not the line in the box names it
+    let saved = ["--first", "--second", "--dangerously-load-development-channels", "server:talos-app"]
+    #expect(m.editLaunchLine("claude --first --second") == .updated(claudePath: "auto", args: saved))
     m.supervisor.drain()  // the save does not hold the main thread: the file has it once the supervisor's queue has run
     var d = try #require(disk())
-    #expect(d.args == ["--first", "--second"])
+    #expect(d.args == saved)
     #expect(d.env == before.env && d.session == before.session, "environment values and ids untouched")
     #expect(m.editLaunchLine("claude --first --second") == .unchanged)
 
@@ -693,7 +695,7 @@ struct SetupGuiTests {
     #expect(m.editLaunchLine("claude;") != .unchanged)
     #expect(try Data(contentsOf: URL(fileURLWithPath: SupervisorController.configPath)) == bytes, "a refusal changes nothing on disk")
     d = try #require(disk())
-    #expect(d.args == ["--first", "--second"])
+    #expect(d.args == saved)
     #expect(m.supervisor.currentConfig().launchFingerprint(resolvedClaude: "/x") != before.launchFingerprint(resolvedClaude: "/x"), "the next start is cold")
   }
 }

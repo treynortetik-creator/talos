@@ -7,9 +7,11 @@
 // Claude Code's native install runs as a file named for its version (`~/.local/share/claude/versions/2.1.325`, reached through the
 // `~/.local/bin/claude` link), so the process's own name is "2.1.325" and its argv[0] the link: that is claude too. A sub-agent runs
 // inside claude and is not seen by itself, only while a command it started runs.
-import { readdirSync, readFileSync } from 'node:fs'
 
-export type Proc = { pid: number; ppid: number; name: string; argv?: string[] | null }
+import { readdirSync, readFileSync } from 'node:fs'
+import type { WorkerProc } from '@talos-app/protocol'
+
+export type Proc = WorkerProc
 export type BgFound = { count: number; first: string | null }
 export const NO_BG: BgFound = { count: 0, first: null }
 

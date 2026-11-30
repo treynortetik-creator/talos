@@ -16,6 +16,7 @@ import { RelayHttp } from '../relay-http.ts'
 import { compareSemver, feedDeps, loadReleases, relayReleaseState } from '../release-feed.ts'
 import { openSecretStore } from '../secrets/store.ts'
 import { type Attempt, type AutoState, readConnection, readState, writeState } from './files.ts'
+import type { RailwayOptions } from './railway.ts'
 import { appDetail, appFailureText, appResult, requestRedeploy } from './redeploy.ts'
 
 const HOUR_MS = 3_600_000
@@ -24,7 +25,8 @@ export const AUTO_WINDOW_MS = 10 * 60_000
 const FOLLOW_EVERY_MS = 20_000
 const SEMVER = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/
 
-export type AutoDeps = { secrets?: SecretStore }
+/** `railway`: tests hand in their stand-in Railway here (relay/cli.ts RelayCliDeps), never the process-wide seam. */
+export type AutoDeps = { secrets?: SecretStore; railway?: RailwayOptions }
 type Post = (text: string) => Promise<unknown>
 
 const running = new WeakMap<object, Promise<unknown>>()
@@ -87,6 +89,7 @@ async function look(ctx: BridgeContext, post: Post, deps: AutoDeps): Promise<num
     home,
     now: ctx.clock.now,
     secrets,
+    ...(deps.railway ? { railway: deps.railway } : {}),
   })
   if (!out.ok) {
     writeState(home, { v: 1, checked_at: now, attempt: { ...attempt, state: 'failed', reason: out.short } })

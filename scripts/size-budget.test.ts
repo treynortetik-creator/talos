@@ -1,6 +1,7 @@
 // The size rules, run inside `pnpm test`: AGENTS.md past its limit fails. A new production file past 1,000 lines, a new function
 // past 300, or an addition to the closed list of those already over (scripts/size-budget.json) prints a warning and never fails.
-// scripts/size-report.ts is the one definition of a line and of which files count.
+// scripts/size-report.ts is the one definition of a line and of which files count. The gate also prints one `size: warning:` line
+// per production file over 1,000 lines (size-report.ts --warn), listed giants included.
 // Nothing here reads a clock or compares against a time: sizes are counted, never timed.
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -14,6 +15,7 @@ import {
   compareToList,
   countChars,
   countLines,
+  formatFileWarnings,
   formatListStatus,
   groupOf,
   loadBudget,
@@ -684,5 +686,71 @@ describe('the size report script', () => {
     const json = JSON.parse(out.stdout) as { totals: Record<string, number>; filesOver1000: unknown[] }
     expect(json.totals.core).toBe(realTree().totals.core)
     expect(json.filesOver1000).toHaveLength(Object.keys(loadBudget(ROOT).filesOverLimit).length)
+  })
+})
+
+describe('the over-limit warning lines the gate prints', () => {
+  it('one plain line per production file over the limit: path, lines, limit; none at exactly the limit', () => {
+    const dir = scratch({
+      'apps/web/src/small.ts': { lines: 1000 },
+      'apps/web/src/big.ts': { lines: 1043 },
+      'apps/web/src/bigger.ts': { lines: 1200 },
+      'apps/web/test/huge.test.ts': { lines: 5000 },
+      'docs/BIG.md': { lines: 5000 },
+    })
+    expect(formatFileWarnings(buildReport(dir), 1000)).toEqual([
+      'size: warning: apps/web/src/bigger.ts is 1200 lines (limit 1000)',
+      'size: warning: apps/web/src/big.ts is 1043 lines (limit 1000)',
+    ])
+    expect(formatFileWarnings(buildReport(scratch({ 'apps/web/src/a.ts': { lines: 1000 } })), 1000)).toEqual([])
+  })
+
+  it('names a file already on the closed list too: the line is about the size, not about newness', () => {
+    const dir = scratch({ 'apps/web/src/big.ts': { lines: 1200 } })
+    expect(formatFileWarnings(buildReport(dir), 1000)).toEqual([
+      'size: warning: apps/web/src/big.ts is 1200 lines (limit 1000)',
+    ])
+  })
+
+  it('tags a file that is not on the closed list with " (new)", and leaves a listed one plain', () => {
+    const dir = scratch({ 'apps/web/src/old.ts': { lines: 1200 }, 'apps/web/src/fresh.ts': { lines: 1100 } })
+    const listed = { 'apps/web/src/old.ts': 1200 }
+    expect(formatFileWarnings(buildReport(dir), 1000, listed)).toEqual([
+      'size: warning: apps/web/src/old.ts is 1200 lines (limit 1000)',
+      'size: warning: apps/web/src/fresh.ts is 1100 lines (limit 1000) (new)',
+    ])
+  })
+
+  const runWarn = (files: Record<string, string | { lines: number }>, listed: Record<string, number> = {}) => {
+    const dir = scratch(
+      { 'scripts/size-budget.json': JSON.stringify(budget({ filesOverLimit: listed })), ...files },
+      true,
+    )
+    writeFileSync(join(dir, 'scripts/size-report.ts'), readFileSync(join(ROOT, 'scripts/size-report.ts')))
+    symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'))
+    execFileSync('git', ['add', '-A'], { cwd: dir })
+    return spawnSync(process.execPath, [join(dir, 'scripts/size-report.ts'), '--warn'], { cwd: dir, encoding: 'utf8' })
+  }
+
+  it('--warn prints the line for an over-limit file and exits 0 (the gate step still passes)', () => {
+    const out = runWarn({ 'apps/web/src/big.ts': { lines: 1043 } })
+    expect(out.status).toBe(0)
+    expect(out.stdout).toBe('size: warning: apps/web/src/big.ts is 1043 lines (limit 1000) (new)\n')
+    const listed = runWarn({ 'apps/web/src/big.ts': { lines: 1043 } }, { 'apps/web/src/big.ts': 1043 })
+    expect(listed.stdout).toBe('size: warning: apps/web/src/big.ts is 1043 lines (limit 1000)\n')
+  })
+
+  it('--warn prints nothing and exits 0 when every file is at or under the limit', () => {
+    const out = runWarn({ 'apps/web/src/ok.ts': { lines: 1000 } })
+    expect(out.status).toBe(0)
+    expect(out.stdout).toBe('')
+  })
+
+  it("--warn on today's tree prints one line per file over the limit and exits 0", () => {
+    const out = runReal('--warn')
+    expect(out.status).toBe(0)
+    const lines = out.stdout.split('\n').filter(Boolean)
+    expect(lines).toHaveLength(realTree().filesOver(loadBudget(ROOT).fileLines).length)
+    for (const l of lines) expect(l).toMatch(/^size: warning: \S+ is \d+ lines \(limit 1000\)( \(new\))?$/)
   })
 })

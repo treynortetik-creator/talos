@@ -1,0 +1,84 @@
+// The shapes the permission relay passes around (relay.ts): the open cards, a hook's request and the answer it gets, the checks
+// before and after an owner's resolve.
+import type { CardT, composePermissionCard, ErrorCodeT } from '@talos-app/protocol'
+import type { ResultWatch } from './transcript-watch.ts'
+
+/** A channel request, as `onRequest` parsed it. */
+export type ChannelRequest = Parameters<typeof composePermissionCard>[0]['request']
+
+/**
+ * `paired`: for a hook card that took the place of a channel card, the channel request it stands in for. If the hook ends with no
+ * answer (it died, was ended, timed out, or its card could not be sent) the prompt is still open at Claude Code, so that channel card is
+ * raised again (`drop`).
+ */
+export type Pending = {
+  card: CardT
+  requestId: string
+  hook?: true
+  /** The scope an "Always allow" tap on this hook card would keep its rules in: the proven thread, or `main` (always-tools.ts). */
+  scope?: string
+  mismatch?: boolean
+  paired?: ChannelRequest
+  /** The exact-call watch of this card (`watchResult`); a channel card raised again takes it over from its hook card. */
+  armed?: ResultWatch
+  /** Set on a channel card a hook's id was attached to (route H2): tool + input. A second request with that key ends the watch (see `seen`). */
+  carriedKey?: string
+}
+
+/**
+ * A prompt a PermissionRequest hook reports. `thread` is a PROVEN worker thread (hub/server.ts), absent for the main session;
+ * `pid` and `cwd` are what a main-session hook says about itself (shown on its card, never trusted for anything else).
+ */
+export type HookRequest = {
+  thread?: string
+  tool_name: string
+  tool_input: unknown
+  pid?: number
+  /** The pid at the other end of the hub socket as the kernel reports it (hub/peer-pid.ts), when it could be read: the proof Main's scope rests on. */
+  peer_pid?: number
+  cwd?: string
+  /** The session's permission mode as the hook's input names it (`permission_mode`); used only for the "why it asked" line. */
+  mode?: string
+  /** The rule Claude Code offered for "Allow for this session", as the hook kept it (checked again by `cleanSessionRules` when the card is made). */
+  suggest?: { rules: unknown }
+  /**
+   * The call this prompt is for, when the hook tied it to exactly ONE PreToolUse record of its own session: the call's tool_use id, the
+   * session, the subagent (when the call is a subagent's) and the transcript path the hook was given. `watchResult` reads the transcript.
+   */
+  session_id?: string
+  tool_use_id?: string
+  agent_id?: string
+  transcript_path?: string
+}
+/** `allow` and `deny` are only ever the owner's signed answer to the card; everything else is `none` (leave the prompt alone). */
+export type HookDecision = {
+  decision: 'allow' | 'deny' | 'answer' | 'none'
+  reason: string
+  /** With `answer` only (an AskUserQuestion, permission/question.ts): the question text to its answer, which the hook hands back as `updatedInput.answers`. */
+  answers?: Record<string, string>
+  /** The owner's own words with a `deny` (cleaned, capped): signed in the card.resolve, so no program wrote them. Never logged. */
+  note?: string
+  /** With an `allow` only: the owner's signed tap chose "Allow for this session". The hook prints its own stored rule; nothing here names one. */
+  session?: true
+  /** With `session`: the hash the owner signed, which the hook compares with its own stored rules. */
+  session_hash?: string
+}
+
+export type PreCheck =
+  | { handled: false }
+  | { handled: true; ok: true }
+  | { handled: true; ok: false; code: ErrorCodeT; reason: string }
+
+export type ResolveOutcome = { ok: true } | { ok: false; code: ErrorCodeT; reason: string }
+
+/** A relay card that can stand in for a hook's. `sent` settles once the send is over: true when it went, false when it threw. */
+export type RelayNote = {
+  tool: string
+  json: string
+  at: number
+  sent: Promise<boolean>
+  cardId: string
+  params: ChannelRequest
+}
+/** A Main-session hook card with a session offer that no relay card has been paired with yet (a relay request for the same call is then not made). */
+export type HookOffer = { tool: string; json: string; at: number }

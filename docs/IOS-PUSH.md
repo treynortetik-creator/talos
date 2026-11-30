@@ -25,7 +25,7 @@ Everything below is inert until the four `APNS_*` variables exist on the relay: 
   (never the agent's name), and General and Inbox are the words "General" and "Inbox", never the names in the config, so a renamed
   General or a renamed agent never reaches Apple. **Show thread names (Settings > Notifications) governs browser notifications and, for a phone that turned message text on, the thread name inside the seal** (never the Apple-visible part),
   and the iPhone row says so.
-- Notification buttons: Open opens the card. Approve opens it armed. The arm is passed in memory by the app shell (`onNativePushAction`), never in a URL, so a link in agent text (`?arm=primary` or anything else) cannot start an approval prompt in a browser or the app. It is spent once, at one place, and lapses after two minutes. A high-risk card starts its normal Approve flow, so Face ID comes first and nothing is sent until it succeeds; any other card is shown with its button focused. The Approve button also needs the phone unlocked. Nothing approves by itself, and an expired, changed or already decided card ignores it. The app only redirects away from `/card/<id>` once a `ready` has landed (a cached snapshot never decides a card is gone), so a card that arrived while the app was closed still opens; this is shared with web push.
+- Notification buttons: Open opens the card. Approve opens it armed. The arm is passed in memory by the app shell (`onNativePushAction`), never in a URL, so a link in agent text (`?arm=primary` or anything else) cannot start an approval prompt in a browser or the app. It is spent once, at one place, and lapses after two minutes. On a phone with an act-device certificate, Approve on a card runs in the background and none of this is used ("Approve in the background" below). Without one, on a `TALOS_CARD` notification (a high-risk card) the Approve tap that iOS delivers also gets a one-time token, made by the app (`ApproveHandoff` in TalosPushCore): 32 random bytes kept only in the app's memory, with the card id and the hash of the words the notification displayed. The page must spend the token with the app (`claimApprove`) before it signs; it then signs and sends the owner's `card.resolve` with its own device key at once, with no second tap, and the card says "Approved" and its title (no card approval has an Undo, so none is offered). It does this only for a plain high-risk approval card (`decision` or `generic`) that the notification showed whole, that is still pending, unaltered and unexpired, and whose words hash to what the notification displayed. A tap that launched the app waits up to 10 seconds for the page to be ready to sign (its config, the connection, this device confirmed) before it decides; one run per token, which a second view of the card or the same tap delivered again joins. A token is good once, for its own card, for two minutes, and is forgotten on a relay switch or relaunch. A link, a typed URL, page content or a plain tap never carries one. Cards the bridge answers in the app only (a CLI card, permission-mode, update-resend, session-error, peer-address) and every other card are shown with their button focused, as before; so is a card the page cannot sign for right now (offline, not confirmed, the key unusable), with a line saying so. The Approve button also needs the phone unlocked. An expired, changed or already decided card ignores it. The app only redirects away from `/card/<id>` once a `ready` has landed (a cached snapshot never decides a card is gone), so a card that arrived while the app was closed still opens; this is shared with web push.
 
 ## Owner steps (needs the paid Apple Developer membership)
 
@@ -64,8 +64,9 @@ or Approve pressed on a real lock screen, APNs delivering `mutable-content`. Try
 push entitlement: Settings > Notifications > Turn on notifications (the row should say "Notifications show a fixed phrase"), then
 tap Show message text; the row should say "Replies and cards show their words";
 send a message from the Mac and expect its text on the lock screen and a Reply button; press Reply (it asks for Face ID or the
-passcode) and expect the text in the thread; send a small decision card and expect Approve; send an email card and expect only
-Open. If the lock screen shows the fixed phrase instead, the extension did not run or the Keychain group did not match.
+passcode) and expect the text in the thread; send a small decision card and expect Approve; send a high-risk email card and expect
+Approve too (open the app once first, so it can certify its Secure Enclave key), press it with Talos closed and expect the
+card resolved on the Mac; revoke the phone and expect the next press refused. If the lock screen shows the fixed phrase instead, the extension did not run or the Keychain group did not match.
 
 Keys belong to one pairing each. The encryption key, the action key and the grant are Keychain items named by a key id the PHONE
 minted when it scanned the relay's code (`enc.<key id>`, `act.<key id>`, `grant.<key id>`; the key id is the profile's data store
@@ -97,12 +98,21 @@ What the phone has to do, and what each side checks:
    key per push, bound to the device, kind, card and a random push id. The alert stays the fixed phrase (it is what shows if
    the extension cannot open the seal or the seal would push the body past 3900 bytes). The sealed words for a card come from
    `cardNotice`: title, summary, destination, body, fields, warning and the button label, with invisible and direction-changing
-   characters made visible. The card id, risk and hash ride in the seal only when that text is the whole card.
+   characters made visible. The card id and hash ride in the seal for every card a notification can
+   approve; the risk rides with them only when that text is the whole card.
 3. **Reply.** The extension only shows the words and picks the buttons. Pressing Reply (the phone must be unlocked) wakes the app in the background, which signs and posts `native.act` to `POST /api/native/act` with no cookie. The credential is the chain device key
    to grant to action key. The relay checks it, claims the action id (a retry of the same bytes is answered "done", the same id
    with other bytes is refused), stores the reply for the Mac and for the app, and queues it. The Mac checks the chain again
    against the key it pinned.
-4. **Approve.** Offered only for a low-risk card whose notification showed the whole card, and never for a card that leaves the
+4. **Approve in the background.** A phone that holds an act-device certificate gets the `TALOS_CARD_ACT` category (Open,
+   Approve) on every card that arrives with its id and hash: every kind and risk, cut or whole. Approve is signed by a key
+   made in the iPhone's Secure Enclave (the app makes it once, the page's device key signs its public half, the relay keeps
+   that certificate at `/api/push/act-device`), and the same `native.act` frame carries the certificate in `cert`. If the
+   phone and the relay ever hold different certificates, opening Talos makes a new one, and a tap the relay refuses as a bad
+   signature makes the phone delete its copy ("Approve from a notification" in `docs/PROTOCOL.md`). Nothing
+   expires; revoking the device turns it off ("Approve on a notification" in `docs/SECURITY.md` has what is checked and
+   which cards still need the app). Without a certificate the older rule holds, described in the rest of this step and
+   signed by the notification key. That Approve is offered only for a low-risk card whose notification showed the whole card, and never for a card that leaves the
    app (email, message, deploy, publish, purchase), a schedule or an app action, and never for any card that lists a destination
    (a "To:" line), whatever kind the agent gave it: those open in the app whatever risk the agent
    gave them. The phone signs `shown`, a hash of everything it displayed: the title (always "Talos", which the extension sets
@@ -116,7 +126,7 @@ What the phone has to do, and what each side checks:
    data carries no MAC that only the extension can make (see "A button press must come from button data the extension made"). The signed approval
    also carries `shown_v` (the hash version), which an older phone never sends: an older build signed whatever hash the
    notification data held, so the relay and the Mac refuse its approvals, and it is told to open Talos. A card
-   with an attachment or a hidden payload is never approvable here. High-risk cards need the passkey step-up in the app.
+   with an attachment or a hidden payload is never approvable here. The relay and the Mac also refuse a high-risk card on this path. In the iPhone app, the Approve on a high-risk card's notification is a different button: it opens the app, which for some cards signs the approval with no second tap and no passkey (see "Notification buttons" above, and "Approve on a notification" in `docs/SECURITY.md`).
 5. **Sleeping Mac.** (An Approve is also capped at 12 hours from the phone's signed time, on the Mac's own clock; the relay's stamp cannot extend that. Past it the card stays pending and you get the failed-tap push. A Reply keeps the 8-day rule.) A tap is good for 10 minutes by the phone's clock, judged at the moment the relay took it (the relay stamps
    `relay.received_at`). The Mac judges both a Reply and an Approve at that stamp, so a tap queued while the Mac slept still runs
    when it wakes (a Reply for as long as the frame is still held: the relay keeps a frame `BUFFER_DAYS` days, 7 by default, and the Mac's own outer limit is 8 days; an Approve up to 12 hours), **as long as the card itself is still alive**: a card's own expiry is
@@ -127,8 +137,8 @@ What the phone has to do, and what each side checks:
    card back to pending with a system row. A Mac that predates the feature (no `native_act/1` in its hello) gets
    `409 mac_update_needed` instead of a silent "done".
 
-A deny-only permission card (old Claude Code, no client version, a repeated prompt, or a hidden part) is sent with the Open
-category only: no Approve button on the notification, sealed or not, the same rule the app uses to show or hide Allow.
+A permission card whose notification cannot show the whole call is sent with the Open category. A phone with an act-device
+certificate adds Approve from the seal, except for a repeated request id, which has no Allow anywhere and no Approve here.
 
 Turning message text off: Settings > Notifications > iPhone notifications has "Use a fixed phrase only" (and "Show message
 text" to bring it back). Off takes the grant away on the phone first, then at the relay, and the choice is remembered on the phone
@@ -162,15 +172,13 @@ one. An older app without the call is fine. The codes live in `packages/protocol
 
 ## Passkeys in the app (WP-I6)
 
-Risky approvals (a high-risk card, a new schedule, switching on a work integration, revoking a device) ask for the same
-passkey step-up in every place. Nothing about that changes: same passkeys, same relay routes, same single-use, two-minute,
-purpose-bound token. No Face ID shortcut replaces it.
+No card approval asks for a passkey, high risk or not: the passkey step-up was removed on 2026-11-14 (see "No step-up, and
+Always allow" in `docs/SECURITY.md`). The iPhone app signs in with a setup code. A high-risk card is approved by the owner's
+signed tap, or from its notification as described in "Notification buttons" above.
 
-What was missing: a web view inside an app can only use WebAuthn for a site the app is _associated with_. Apple's engineer on the
+The app-association pieces are still in the repo, all inert until set, and no card approval uses them. Apple's engineer on the
 developer forums: "In iOS 16, passkeys can be used in a WKWebView if the client app is using Associated Domains for the relying
-party." (https://developer.apple.com/forums/thread/723273). So iOS 16 or later; this app's minimum is iOS 17.0, so every supported phone qualifies.
-
-Three pieces, all inert until set:
+party." (https://developer.apple.com/forums/thread/723273). This app's minimum is iOS 17.0.
 
 1. **Relay** serves `/.well-known/apple-app-site-association` with `{"webcredentials":{"apps":["<TEAM>.<BUNDLE>"]}}` when
    `APNS_TEAM_ID` and `APNS_BUNDLE_ID` are both set (the ones you already set for push; the `.p8` key is not needed for this). Unset
@@ -183,24 +191,8 @@ Three pieces, all inert until set:
    `App.entitlements`, so a free Personal Team build is unchanged. Tick **Associated Domains** on the App ID in the developer
    portal (same place as Push Notifications), then rebuild and reinstall. A debug build can add `?mode=developer` to the entry while
    you test to skip Apple's CDN.
-3. **The page** (nothing to set): in the iPhone app it checks the relay's own file once at launch (so the Approve tap does not
-   wait on it; WebKit can refuse a passkey prompt that comes too long after the tap), then asks for a passkey. The file is a 404
-   or names no app, or there is no WebAuthn in the web view: the card says "This app can't use your passkey yet. Approve in
-   Safari or the Home Screen app." and no challenge is issued. The relay not answering (offline, a redeploy) is never called "not
-   linked": the step-up just runs and shows its own error. The page cannot see the app's entitlements, only the relay's file. So a
-   free-tier build against a relay that serves the file asks for a passkey, the prompt is refused, and the card says: "The
-   passkey prompt didn't finish. If you didn't cancel it, this app isn't linked to your relay for passkeys yet." In a browser a
-   Cancel is still "cancelled", and any other failure (a rejected confirmation, a 5xx, no connection) says what it is. A push
-   Approve on a high-risk card in the iPhone app opens the card with the button focused and waits for your tap, because the prompt
-   needs a tap in the page. The Mac app has no passkeys and says "Approve on your phone or in a browser."
 
-Your existing passkey: it is bound to the relay's RP ID (the host), which the app uses too, so it is the same credential. The
-app signs in with a setup code, so its session is not tied to one passkey and any passkey registered on the relay is accepted
-for step-up. What you need: that passkey must be available to the iPhone. If it lives in iCloud Keychain (Safari or the Home Screen
-app on any of your devices) it syncs. If it lives in a third-party password manager, turn that manager on under Settings >
-Passwords > Password Options > AutoFill Passwords and Passkeys. If it exists only on the Mac with iCloud Keychain off, create a
-passkey from Safari on the phone first (open a setup link from `talos-app enroll`). Moving to a different relay host voids every
-passkey (decision 0001).
+A passkey is bound to the relay's RP ID (the host). Moving to a different relay host voids every passkey (decision 0001).
 
 ### Sandbox vs production
 

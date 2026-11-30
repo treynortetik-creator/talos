@@ -8,7 +8,10 @@ import TalosTestSupport
 @Suite("A test client attaching does not resize the window", .serialized, .enabled(if: Rig.hasTmux))
 struct TmuxPinWindowTests {
   private final class Server {
-    let socket = "talos-test-\(getpid())-pin\(UInt32.random(in: 0..<UInt32.max))"
+    let socket: String = {
+      TmuxReaper.watchThisRun()
+      return "talos-test-\(getpid())-pin\(UInt32.random(in: 0..<UInt32.max))"
+    }()
     var client: Process?
     func tmux(_ args: [String]) -> RunResult {
       ProcessRunner.run([Rig.tmuxPath!, "-L", socket, "-f", "/dev/null"] + args, env: ["PATH": "/usr/bin:/bin"])

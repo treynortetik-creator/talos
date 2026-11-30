@@ -23,5 +23,3 @@ export const PluginAddResultFrame = frame('plugin.add.result', {
   card_id: CardId.optional(),
   at: IsoTs,
 })
-export const PLUGIN_ADD_OWNER_FRAME_TYPES = ['plugin.add.request'] as const
-export const PLUGIN_ADD_BRIDGE_FRAME_TYPES = ['plugin.add.result'] as const

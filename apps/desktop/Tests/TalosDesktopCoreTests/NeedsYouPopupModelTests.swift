@@ -113,7 +113,7 @@ struct NeedsYouPopupWordsTests {
     #expect(NeedsYouPopupContent.devWaitingPhone == w.phone["devChannelsWaiting"])
   }
 
-  @Test(arguments: [DialogReader.Kind.trust, .mcpConsent, .login, .devChannels, .bypass])
+  @Test(arguments: [DialogReader.Kind.trust, .mcpConsent, .login, .devChannels, .bypass, .genericSelect])
   func thePopupSaysExactlyWhatTheSharedWordingTableSays(kind: DialogReader.Kind) throws {
     let w = try wording()
     // Main's development-channels warning is Main's own popup (its thread is the one `Supervisor.mainPopupThread` names)

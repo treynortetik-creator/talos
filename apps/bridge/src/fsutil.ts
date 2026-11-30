@@ -89,6 +89,13 @@ export function writeFileAtomic(
   }
 }
 
+/** Moves a file between folders and flushes both folders' entries, so a power cut leaves it in one place or the other. */
+export function renameDurable(from: string, to: string): void {
+  renameSync(from, to)
+  syncDir(dirname(to))
+  if (dirname(from) !== dirname(to)) syncDir(dirname(from))
+}
+
 export function readJsonFile<T = unknown>(path: string): T | undefined {
   try {
     return JSON.parse(readFileSync(path, 'utf8')) as T

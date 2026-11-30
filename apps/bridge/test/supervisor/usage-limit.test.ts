@@ -6,12 +6,12 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { USAGE_RECORDER_PY } from '@talos-app/protocol'
+import { USAGE_RECORDER_PY, WORKER_POINTER_TEXT } from '@talos-app/protocol'
 import { refusedShape } from '../../src/supervisor/box-frame.ts'
 import { detectPrompt, readDialog } from '../../src/supervisor/dialog-reader.ts'
 import { firstStartScreen, keyToward } from '../../src/supervisor/first-start.ts'
 import { auditRow, type KeyIntent, keyRefusal, keysAllowed, takeUnknownShapes } from '../../src/supervisor/key-guard.ts'
-import { classify, inputBox, liveDialog } from '../../src/supervisor/screen.ts'
+import { classify, draftPresent, inputBox, liveDialog, stripEscapes } from '../../src/supervisor/screen.ts'
 import { parseCapture } from '../../src/supervisor/tmux-commands.ts'
 import {
   isUsageLimit,
@@ -574,6 +574,36 @@ describe('the key guard: an allowlist, by what the sender means to press (key-gu
       '  ⏸ manual mode on · ⚠ low yes',
     ])
       expect(keysAllowed(['⏺ Done.', ...box, bad], empty), bad).toBe(false)
+  })
+  it('2.1.332 marks a Remote Control session with "/rc" drawn as a hyperlink (real-2.1.332-remote-control): the empty box takes keys', () => {
+    const dir = join(import.meta.dir, '../../../desktop/Tests/Fixtures/real-2.1.332-remote-control')
+    const ansi = parseCapture(readFileSync(join(dir, 'bottom.ansi.txt'), 'utf8'))
+    const plain = parseCapture(readFileSync(join(dir, 'bottom.txt'), 'utf8'))
+    expect(ansi.some((r) => r.includes('\u001b]8;'))).toBe(true) // control: the capture carries the hyperlink escapes
+    expect(plain.some((r) => r.endsWith('/rc'))).toBe(true) // control: the plain capture shows the marker
+    const empty = { type: 'box', holds: 'empty' } as const
+    for (const [name, rows] of [
+      ['with escapes', ansi],
+      ['plain', plain],
+    ] as const) {
+      expect(keyRefusal(rows, empty)?.why ?? null, name).toBe(null)
+      expect(draftPresent(rows), name).toBe(false)
+    }
+    const ours = ansi.map((r, i) => (i === 1 ? `❯\u00a0${WORKER_POINTER_TEXT}` : r))
+    expect(keyRefusal(ours, { type: 'box', holds: 'ours' })?.why ?? null).toBe(null)
+    expect(
+      keyRefusal(
+        ansi.map((r, i) => (i === 1 ? '❯\u00a0hello there' : r)),
+        empty,
+      )?.why,
+    ).toBe('box_not_empty')
+    // the hyperlink's invisible part is never text: whole sequences go, whichever way they end; one that never ends stays visible
+    const esc = '\u001b'
+    expect(stripEscapes(`a ${esc}]8;;https://x.example/p?q=1${esc}\\link${esc}]8;;${esc}\\ b`)).toBe('a link b')
+    expect(stripEscapes(`a ${esc}]8;;u\u0007link${esc}]8;;\u0007 b`)).toBe('a link b')
+    expect(stripEscapes(`a ${esc}]8;;https://x.example never ends`)).toContain('https://x.example')
+    const open = [...ansi.slice(0, 4), `  Talos: Opus 5.5 | 7d: 66%    ${esc}]8;;https://x.example never ends/rc`]
+    expect(keyRefusal(open, empty)?.why).toBe('row_under_box')
   })
   it('a cut known part is known only as the last part; elsewhere it is an unknown part, held to the positive shape', () => {
     const ok = (under: string) => keysAllowed(['⏺ Done.', ...box, under], { type: 'box', holds: 'empty' })

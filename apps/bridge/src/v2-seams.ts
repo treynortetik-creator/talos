@@ -67,6 +67,8 @@ export interface SpeakServiceSeam {
   synthesizeForReply(text: string, id: string): Promise<import('./tts.ts').TtsResult>
   /** How long a reply waits for that audio before its text goes out alone. */
   readonly replyWaitMs: number
+  /** Shutdown: stops a voice command kept running between pieces. */
+  stop?(): void
 }
 
 /** The folder picker (src/folders/**): folder names under the owner's home, for the signed device only. */

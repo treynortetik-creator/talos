@@ -328,8 +328,18 @@ swift_package_of() { # prints the package folder of changed file `f`, or nothing
     case "$d" in */*) d="${d%/*}" ;; *) return 0 ;; esac
   done
 }
+# The Mac app's Core tests also read files that are not Swift (protocol fixtures, kit files, ...): a changed path on
+# scripts/ci-desktop-gate.sh's list plans apps/desktop too. A copy of the gate alone (its own tests) has no list.
+desktop_listed() { # prints apps/desktop when a changed path is on the desktop list
+  local hit
+  [ -f "$GS/ci-desktop-gate.sh" ] && [ -f apps/desktop/Package.swift ] && [ "${#CHANGED[@]}" -gt 0 ] || return 0
+  hit="$(printf '%s\n' "${CHANGED[@]}" | bash "$GS/ci-desktop-gate.sh" --match)" || return 1
+  [ -z "$hit" ] || echo apps/desktop
+}
 plan_swift() { # SWIFT = the package folders to build for CHANGED, sorted, once each; SWIFT_PARSE = the Xcode app's changed *.swift files
   local f p all=() parse=()
+  p="$(desktop_listed)" || refuse "scripts/ci-desktop-gate.sh --match failed: whether this change needs the Mac app's tests is not known"
+  [ -z "$p" ] || all+=("$p")
   for f in "${CHANGED[@]+"${CHANGED[@]}"}"; do
     p="$(swift_package_of "$f")"
     [ -z "$p" ] || all+=("$p")

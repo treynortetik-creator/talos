@@ -2,8 +2,10 @@
 // for an altered or expired card, supports inline edit (edited_hash), revise, "Always allow" for a send kind, and
 // collapses to one line after a decision. The owner's signed tap is the whole approval (owner ruling 2026-11-14).
 import {
+  ALWAYS_ALLOW_TOOLS_FEATURE,
   type AlwaysKind,
   alwaysKindOffered,
+  alwaysToolHash,
   CARD_KIND_TABLE,
   CARD_KINDS,
   type CardIconKey,
@@ -11,11 +13,13 @@ import {
   type CardT,
   cardExpiryMs,
   cardOffersAlways,
+  type DialogTabAnswerT,
   type Host,
   isAlwaysKind,
   isBodyEditable,
   ScheduleCardPayload,
   type SessionRuleT,
+  SIGNIN_CODE_FIELD,
   sessionAllowWords,
   sessionRulesHash,
 } from '@talos-app/protocol'
@@ -25,6 +29,7 @@ import { ANNOUNCE, SOURCE } from '../../lib/announceText.ts'
 import { NoAnswerError, NotSentError, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { HttpError } from '../../lib/http.ts'
+import { claimNativeApprove } from '../../lib/nativePush.ts'
 import { cn } from '../../ui/cn.ts'
 import {
   IconAlert,
@@ -47,7 +52,7 @@ import { StatusDot } from '../../ui/StatusDot.tsx'
 import type { CardViewProps } from '../contracts.ts'
 import { dateTimeLabel } from '../schedules/logic.ts'
 import { answeredSaid, choiceSaid } from './announceAnswer.ts'
-import { spendArm, useArmedCard } from './arm.tsx'
+import { armToken, spendArm, takeArm, useArmedCard } from './arm.tsx'
 import { DialogCard } from './DialogCard.tsx'
 import {
   COUNTDOWN_WINDOW_MS,
@@ -61,7 +66,8 @@ import {
   KIND_LABEL,
   renderedHash,
 } from './logic.ts'
-import { PermissionCardLive, sessionRulesShown } from './PermissionCard.tsx'
+import { alwaysToolShown, PermissionCardLive, sessionRulesShown } from './PermissionCard.tsx'
+import { pushApproveFallbackLine, runPushApprove } from './pushApprove.ts'
 import { ThemePreview, themeOfCard } from './ThemePreview.tsx'
 import { copyText, formatExpiry, prefersReducedMotion, revealHidden, useRelayNow } from './util.ts'
 
@@ -174,10 +180,12 @@ function sizeLabel(bytes: number): string {
 /** The words of the primary button the owner pressed, for the spoken "Answered: ..." note. */
 function pressedWords(
   card: CardT,
-  opts: { always?: true; session?: true },
+  opts: { always?: true; session?: true; tool?: true },
   alwaysLabel: string | null,
   sessionShown: readonly SessionRuleT[] | null,
+  toolWords: string | null,
 ): string {
+  if (opts.tool && toolWords) return toolWords
   if (opts.session && sessionShown) return sessionAllowWords(sessionShown)
   return opts.always && alwaysLabel ? alwaysLabel : card.primary_label
 }
@@ -212,6 +220,14 @@ export function CardView({ card, threadName, highlighted, armPrimary, inline = t
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const [pulse, setPulse] = useState(false)
+  // Approved straight from a high-risk card's notification Approve (pushApprove.ts): once the Mac says yes, the card also says
+  // "Approved" and its title. Until then it reads "Sending…" like any other tap (the relay taking the frame is not the yes).
+  // No card approval has an Undo today, so none is offered here.
+  const [pushApproved, setPushApproved] = useState(false)
+  // Asks for focus on the primary button once it is enabled again (after a notification Approve that only arms the card).
+  const [focusAsk, setFocusAsk] = useState(0)
+  // A notification Approve is waiting for the page to be able to sign (a tap that launched the app).
+  const [pushWaiting, setPushWaiting] = useState(false)
   // Ask again on an expired card (owner call O2): one ordinary message to the card's thread, no new frame.
   const [ask, setAsk] = useState<
     { kind: 'idle' } | { kind: 'sending' } | { kind: 'sent' } | { kind: 'queued' } | { kind: 'failed'; text: string }
@@ -226,10 +242,11 @@ export function CardView({ card, threadName, highlighted, armPrimary, inline = t
   }, [highlighted])
 
   // An Approve tap from a push: once, and only for a card that is still live and as rendered (live = pending, unaltered,
-  // unexpired). It only puts focus on the card's button: nothing is sent until the owner taps it here. (With the
-  // confirmation step gone the primary flow has no second step, so starting it from a push would approve from the
-  // notification; the bridge refuses that for a high-risk card anyway, `open_in_app`.) The card is on screen for a moment
-  // first, and the check is made again when the moment is up, so a card that changed or expired in between is left alone.
+  // unexpired). Without the shell's one-time token it only puts focus on the card's button: nothing is sent until the owner
+  // taps it here. With one (an Approve iOS delivered for a TALOS_CARD notification), pushApprove.ts decides whether this page
+  // signs and sends the approval at once: a plain high-risk card that still matches what the notification showed. Anything
+  // else is only focused, as before. The card is on screen for a moment first, and the check is made again when the moment is
+  // up, so a card that changed or expired in between is left alone.
   const armedInMemory = useArmedCard() === card.id
   const armedOnce = useRef(false)
   const latest = useRef<{ live: boolean; busy: boolean } | null>(null)
@@ -238,13 +255,26 @@ export function CardView({ card, threadName, highlighted, armPrimary, inline = t
     if (!(armPrimary || armedInMemory) || armedOnce.current || !live) return
     const t = setTimeout(() => {
       armedOnce.current = true // spent when it fires, so a StrictMode double-mount still arms once
-      spendArm(card.id) // and spent at the store, so a second CardView for this card (a sheet) or a later visit does not re-arm
+      // A notification Approve's arm stays until its run has decided (pushApprove.ts spends it then), so a view mounted while
+      // it waits joins the same run. Any other arm is spent at the store now, so a second CardView for this card (a sheet)
+      // or a later visit does not re-arm.
+      const token = armToken(card.id)
+      if (!token) takeArm(card.id)
       const now = latest.current
-      if (!now?.live || now.busy) return
+      if (!now?.live || now.busy) {
+        // this visit cannot run it, so no later one may: a token arm belongs to the visit the tap opened
+        if (token) spendArm(card.id, token)
+        return
+      }
+      if (token) return void pushApproveRef.current(token)
       rootRef.current?.querySelector<HTMLElement>('[data-card-primary]')?.focus()
     }, ARM_DELAY_MS)
     return () => clearTimeout(t)
   }, [armPrimary, armedInMemory, live, card.id])
+
+  useEffect(() => {
+    if (focusAsk > 0 && !busy) rootRef.current?.querySelector<HTMLElement>('[data-card-primary]')?.focus()
+  }, [focusAsk, busy])
 
   const edits = useMemo(() => (editing ? editsFromDraft(card, draft) : null), [editing, card, draft])
   const editedHash = useMemo(() => (edits ? editedHashFor(card, edits) : null), [card, edits])
@@ -272,27 +302,79 @@ export function CardView({ card, threadName, highlighted, armPrimary, inline = t
     alwaysOffered && cardOffersAlways(card) && isAlwaysKind(card.kind) ? ALWAYS_ALLOW_LABEL[card.kind] : null
 
   const sessionShown = card.kind === 'permission' ? sessionRulesShown(card) : null
-  const primary = (opts: { always?: true; session?: true } = {}) =>
-    run(answeredSaid(revealHidden(pressedWords(card, opts, alwaysLabel, sessionShown))), async () => {
-      // the card may have run out while it sat on screen: an expired card is never sent
-      if (isExpiredNow(card, Date.now() + (client.store.getState().clockOffset ?? 0))) {
-        setError('This card expired, so this tap was not sent.')
-        return false
-      }
-      await client.resolveCard(card.id, {
-        action: 'primary',
-        payloadHash: hash,
-        ...(edits && editedHash ? { edited: edits, editedHash } : {}),
-        ...(opts.always && alwaysLabel ? { always: true as const } : {}),
-        // the owner signs the hash of the rules the button showed (never a hash of anything else), next to `session`
-        ...(opts.session && sessionShown
-          ? { session: true as const, sessionHash: sessionRulesHash(sessionShown) }
-          : {}),
-      })
-      setEditing(false)
-      setDecided(true)
-    })
+  // "Always allow" on a permission card's tool rule: only a bridge that says it keeps them, and a card whose offer and scope pass the checks
+  const toolsOffered = useTalos((s) => s.presence.features?.includes(ALWAYS_ALLOW_TOOLS_FEATURE) ?? false)
+  const tool = card.kind === 'permission' && toolsOffered ? alwaysToolShown(card, threadName) : null
+  const primary = (opts: { always?: true; session?: true; tool?: true } = {}) =>
+    run(
+      answeredSaid(revealHidden(pressedWords(card, opts, alwaysLabel, sessionShown, tool?.words ?? null))),
+      async () => {
+        // the card may have run out while it sat on screen: an expired card is never sent
+        if (isExpiredNow(card, Date.now() + (client.store.getState().clockOffset ?? 0))) {
+          setError('This card expired, so this tap was not sent.')
+          return false
+        }
+        await client.resolveCard(card.id, {
+          action: 'primary',
+          payloadHash: hash,
+          ...(edits && editedHash ? { edited: edits, editedHash } : {}),
+          ...(opts.always && alwaysLabel ? { always: true as const } : {}),
+          // the owner signs the hash of the rules the button showed (never a hash of anything else), next to `session`
+          ...(opts.session && sessionShown
+            ? { session: true as const, sessionHash: sessionRulesHash(sessionShown) }
+            : {}),
+          // the Always allow button: the same session tap, plus the hash of the rules and the scope its words named
+          ...(opts.tool && tool && sessionShown
+            ? {
+                session: true as const,
+                sessionHash: sessionRulesHash(sessionShown),
+                always: true as const,
+                alwaysHash: alwaysToolHash(tool.rules, tool.scope),
+              }
+            : {}),
+        })
+        setEditing(false)
+        setDecided(true)
+      },
+    )
   latest.current = { live: live && !decided, busy }
+  // A notification Approve with the shell's token. The card is read again from the store at each step (pushApprove.ts), and
+  // what is signed is the hash of that copy: the plain primary, no edit, no "Always allow", no session rule.
+  const approveFromPush = async (nonce: string) => {
+    const store = client.store
+    // the buttons wait while the run does (it may wait for the page to be able to sign), so a tap cannot race it
+    setBusy(true)
+    setPushWaiting(true)
+    setError(null)
+    const o = await runPushApprove(nonce, card.id, {
+      claim: (n, id) => claimNativeApprove(n, id),
+      card: () => store.getState().cards.find((c) => c.id === card.id),
+      config: () => store.getState().config,
+      nowMs: () => Date.now() + (store.getState().clockOffset ?? 0),
+      canSign: () => store.getState().connection === 'online' && store.getState().devicePinned,
+      subscribe: (cb) => store.subscribe(cb),
+      send: (payloadHash) => client.resolveCard(card.id, { action: 'primary', payloadHash }),
+      decided: () => spendArm(card.id, nonce),
+    })
+    setPushWaiting(false)
+    setBusy(false)
+    if (o.kind === 'sent') {
+      setDecided(true)
+      setPushApproved(true)
+      announce(answeredSaid(revealHidden(card.primary_label)), SOURCE.card(card.id))
+      return
+    }
+    // never left the phone (not ready in time, the shell could not be asked, offline, not confirmed, the key could not be
+    // read or used): armed for a manual tap, with a line saying so
+    const unsent =
+      o.kind === 'fallback' ||
+      (o.kind === 'failed' && (o.error instanceof NotSentError || !(o.error instanceof TalosClientError)))
+    if (o.kind === 'failed' && !unsent) return setError(errorCopy(o.error, agent, host))
+    if (unsent) setError(pushApproveFallbackLine(revealHidden(card.primary_label)))
+    setFocusAsk((n) => n + 1)
+  }
+  const pushApproveRef = useRef(approveFromPush)
+  pushApproveRef.current = approveFromPush
   const kill = () =>
     run(answeredSaid(revealHidden(card.kill_label)), async () => {
       await client.resolveCard(card.id, { action: 'kill', payloadHash: hash })
@@ -314,6 +396,24 @@ export function CardView({ card, threadName, highlighted, armPrimary, inline = t
         // a question's free-text option: the owner's words, signed with the rest of the frame
         ...(text === undefined ? {} : { text }),
       })
+      setDecided(true)
+    })
+  // a sign-in card's Send: the code is the card's one edit, so it is inside what the owner's key signs
+  const signIn = (code: string) =>
+    run(answeredSaid(revealHidden(card.primary_label)), async () => {
+      const edited = { fields: [{ key: SIGNIN_CODE_FIELD, value: code }] }
+      await client.resolveCard(card.id, {
+        action: 'primary',
+        payloadHash: hash,
+        edited,
+        editedHash: editedHashFor(card, edited),
+      })
+      setDecided(true)
+    })
+  // a card of several questions: every choice in one signed resolve
+  const answerAll = (answers: DialogTabAnswerT[]) =>
+    run(answeredSaid('your answers'), async () => {
+      await client.resolveCard(card.id, { action: 'primary', payloadHash: hash, answers })
       setDecided(true)
     })
   const revise = () =>
@@ -368,7 +468,17 @@ export function CardView({ card, threadName, highlighted, armPrimary, inline = t
 
   // ---- needs-you dialog card (docs/OPTION-C.md): draws every state itself, so it comes before the collapsed line --------
   const shared = { card, header, titleId, rootRef, pulse, hash, now, busy, error, timeZone }
-  if (card.kind === 'dialog') return <DialogCard {...shared} altered={altered} decided={decided} onChoose={choose} />
+  if (card.kind === 'dialog')
+    return (
+      <DialogCard
+        {...shared}
+        altered={altered}
+        decided={decided}
+        onChoose={choose}
+        onSignIn={signIn}
+        onAnswers={answerAll}
+      />
+    )
 
   // ---- collapsed (decided / failed / expired / superseded) ------------------------------------------------------
   if (line && !altered) {
@@ -397,6 +507,7 @@ export function CardView({ card, threadName, highlighted, armPrimary, inline = t
             {revealHidden(card.title)}
           </span>
         </button>
+        {pushApproved && macApproved(card) ? <PushApprovedLine title={card.title} /> : null}
         {expanded ? (
           <div className="mt-2 space-y-2 border-t border-line pt-2 text-sm text-text-2">
             {header}
@@ -478,6 +589,9 @@ export function CardView({ card, threadName, highlighted, armPrimary, inline = t
         highlighted={highlighted}
         onAllow={() => primary()}
         onAllowSession={() => primary({ session: true })}
+        onAlwaysAllow={() => primary({ tool: true })}
+        alwaysWords={tool?.words}
+        alwaysWarning={tool?.warning}
         onDeny={kill}
         onDenyWithNote={killWithNote}
       />
@@ -680,6 +794,11 @@ export function CardView({ card, threadName, highlighted, armPrimary, inline = t
           {error}
         </p>
       ) : null}
+      {pushWaiting ? (
+        <p role="status" data-testid="push-approving" className="mt-2 text-sm text-text-2">
+          Approving from the notification…
+        </p>
+      ) : null}
       {copied ? (
         <p role="status" className="mt-1 text-xs text-text-2">
           Copied
@@ -733,6 +852,21 @@ export function CardView({ card, threadName, highlighted, armPrimary, inline = t
             : null}
       </p>
     </article>
+  )
+}
+
+/** The Mac's own answer says the card was approved (only its card.update carries a resolution), and nothing since failed. */
+function macApproved(card: CardT): boolean {
+  if (card.state !== 'resolved' && card.state !== 'done') return false
+  return card.resolution?.action === 'primary' && card.result?.ok !== false
+}
+
+/** The one line after a notification Approve went: "Approved" and the card's title. No Undo: no card approval has one today. */
+function PushApprovedLine({ title }: { title: string }) {
+  return (
+    <p data-testid="push-approved" role="status" aria-live="polite" className="truncate text-sm font-medium text-text">
+      Approved · {revealHidden(title)}
+    </p>
   )
 }
 

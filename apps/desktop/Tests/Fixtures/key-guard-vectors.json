@@ -155,13 +155,31 @@
     "real-first-start-2.1.322/theme.txt": ["theme"],
     "real-first-start-2.1.322/token-refused-401.txt": ["box-empty"],
     "real-first-start-2.1.322/trust.txt": ["trust"],
+    "real-2.1.332-ask-tabs/after-submit.txt": ["box-empty"],
+    "real-2.1.332-ask-tabs/long-120.txt": [],
+    "real-2.1.332-ask-tabs/long-30.txt": [],
+    "real-2.1.332-ask-tabs/long-60.txt": [],
+    "real-2.1.332-ask-tabs/multiselect.txt": [],
+    "real-2.1.332-ask-tabs/review-answered.txt": [],
+    "real-2.1.332-ask-tabs/review-unanswered.txt": [],
+    "real-2.1.332-ask-tabs/tab1-answered.txt": [],
+    "real-2.1.332-ask-tabs/tab1-cursor2.txt": [],
+    "real-2.1.332-ask-tabs/tab1.txt": [],
+    "real-2.1.332-ask-tabs/tab2-after-pick1.txt": [],
+    "real-2.1.332-ask-tabs/tab2-answered-typed.txt": [],
+    "real-2.1.332-ask-tabs/tab2-field-focused.txt": [],
+    "real-2.1.332-ask-tabs/tab2-typed.txt": [],
+    "real-2.1.332-ask-tabs/tab2.txt": [],
+    "real-2.1.332-ask-tabs/tab3-after-typed.txt": [],
+    "real-2.1.332-ask-tabs/tab3.txt": [],
     "real-2.1.329/after-esc-working.txt": [],
     "real-2.1.329/after-question-answered.txt": [],
     "real-2.1.329/askuser-field-focused.txt": [],
     "real-2.1.329/askuser-select.txt": [],
     "real-2.1.329/bash-permission.txt": [],
     "real-2.1.329/bash-permission-2.txt": [],
-    "real-2.1.329/agents-panel-finished.txt": ["box-empty"]
+    "real-2.1.329/agents-panel-finished.txt": ["box-empty"],
+    "real-2.1.332-remote-control/bottom.txt": ["box-empty"]
   },
   "usage_limit": {
     "usage-limit": {
@@ -837,6 +855,69 @@
       {
         "name": "the main row after a row that is no status row",
         "rows": ["  some other row", "  ⏺ main", "  ◯ a  task"],
+        "box_empty": false
+      },
+      {
+        "name": "the Remote Control marker after Talos's row (real-2.1.332-remote-control)",
+        "rows": [
+          "  Talos: Opus 5.5 | 7d: 66%                    /rc",
+          "  ⏵⏵ bypass permissions on (shift+tab to cycle)"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "the marker after a plain Claude mode row, no Talos line",
+        "rows": ["  ⏵⏵ bypass permissions on (shift+tab to cycle)                    /rc"],
+        "box_empty": true
+      },
+      {
+        "name": "the marker after a known part that is no mode head",
+        "rows": ["  ? for shortcuts                    /rc"],
+        "box_empty": true
+      },
+      {
+        "name": "the marker not last on the row",
+        "rows": ["  Talos: Opus 5.5 | 7d: 66%                    /rc                    ⏵⏵ bypass permissions on"],
+        "box_empty": false
+      },
+      {
+        "name": "the marker twice",
+        "rows": ["  Talos: Opus 5.5 | 7d: 66%                    /rc                    /rc"],
+        "box_empty": false
+      },
+      {
+        "name": "the marker twice after a mode head",
+        "rows": ["  ⏵⏵ bypass permissions on                    /rc                    /rc"],
+        "box_empty": false
+      },
+      {
+        "name": "the marker with a letter after it",
+        "rows": ["  Talos: Opus 5.5 | 7d: 66%                    /rcx"],
+        "box_empty": false
+      },
+      {
+        "name": "the marker with a word after it",
+        "rows": ["  Talos: Opus 5.5 | 7d: 66%                    /rc y"],
+        "box_empty": false
+      },
+      {
+        "name": "the marker with a yes-no hint after it",
+        "rows": ["  Talos: Opus 5.5 | 7d: 66%                    /rc (y/n)"],
+        "box_empty": false
+      },
+      {
+        "name": "the marker with a word after it on a mode row",
+        "rows": ["  ⏵⏵ bypass permissions on                    /rc y"],
+        "box_empty": false
+      },
+      {
+        "name": "the marker on a row of its own",
+        "rows": ["  /rc"],
+        "box_empty": false
+      },
+      {
+        "name": "the marker after a row that is no status row",
+        "rows": ["  Approve this?                    /rc"],
         "box_empty": false
       }
     ]
@@ -2536,5 +2617,109 @@
         "why": "allowed by design: hint-shaped"
       }
     ]
-  }
+  },
+  "pane_intents": [
+    {
+      "name": "forged-prompt-after-scroll",
+      "hostile": "forged-prompt-after-scroll",
+      "kind": "tool_permission",
+      "bound": "tool_permission\u001fBash command\u001fecho hello\u001f1. Yes\u001f2. Yes, and always allow access to /tmp/example-project from this project\u001f3. No",
+      "number": 1,
+      "allow": false
+    },
+    {
+      "name": "forged-header-indented-after-scroll",
+      "hostile": "forged-header-indented-after-scroll",
+      "kind": "tool_permission",
+      "bound": "tool_permission\u001fBash command\u001fecho hello\u001f1. Yes\u001f2. Yes, and always allow access to /tmp/example-project from this project\u001f3. No",
+      "number": 1,
+      "allow": false
+    },
+    {
+      "name": "forged-prompt-inside-command",
+      "hostile": "forged-prompt-inside-command",
+      "kind": "tool_permission",
+      "bound": "tool_permission\u001fBash command\u001fecho hello\u001f1. Yes\u001f2. Yes, and always allow access to /tmp/example-project from this project\u001f3. No",
+      "number": 1,
+      "allow": false
+    },
+    {
+      "name": "withheld-command",
+      "hostile": "withheld-command",
+      "kind": "tool_permission",
+      "bound": "tool_permission\u001fBash command · from the talos-builder agent\u001f(value cannot be shown in full — approval withheld; one-time options only)\u001f1. Yes\u001f2. No",
+      "number": 1,
+      "allow": false
+    },
+    {
+      "name": "withheld-command-another-ask",
+      "hostile": "withheld-command-another-ask",
+      "kind": "tool_permission",
+      "bound": "tool_permission\u001fBash command · from the talos-builder agent\u001f(value cannot be shown in full — approval withheld; one-time options only)\u001f1. Yes\u001f2. No",
+      "number": 1,
+      "allow": false
+    },
+    {
+      "name": "command-with-elision-in-the-middle",
+      "hostile": "command-with-elision-in-the-middle",
+      "kind": "tool_permission",
+      "bound": "tool_permission\u001fBash command\u001fecho a ⋯\u001f1. Yes\u001f2. Yes, and always allow access to /tmp/example-project from this project\u001f3. No",
+      "number": 1,
+      "allow": false
+    },
+    {
+      "name": "own card: real-2.1.318/bash-permission.txt key 1",
+      "capture": "real-2.1.318/bash-permission.txt",
+      "kind": "tool_permission",
+      "bound": "tool_permission\u001fBash command\u001ftouch hello.txt && ls -l hello.txt\u001f1. Yes\u001f2. Yes, and always allow access to /private/tmp/tcap/proj from this project\u001f3. Yes, and switch to auto mode · auto mode handles these prompts for you\u001f4. No",
+      "number": 1,
+      "allow": true
+    },
+    {
+      "name": "own card: real-2.1.318/bash-permission.txt key 4",
+      "capture": "real-2.1.318/bash-permission.txt",
+      "kind": "tool_permission",
+      "bound": "tool_permission\u001fBash command\u001ftouch hello.txt && ls -l hello.txt\u001f1. Yes\u001f2. Yes, and always allow access to /private/tmp/tcap/proj from this project\u001f3. Yes, and switch to auto mode · auto mode handles these prompts for you\u001f4. No",
+      "number": 4,
+      "allow": true
+    },
+    {
+      "name": "own card: real-2.1.318/askuser-select.txt key 2",
+      "capture": "real-2.1.318/askuser-select.txt",
+      "kind": "agent_question",
+      "bound": "agent_question\u001f\u001fWhich color do you prefer?\u001f1. Red\u001f2. Blue\u001f3. Type something.\u001f4. Chat about this",
+      "number": 2,
+      "allow": true
+    },
+    {
+      "name": "own card: synthetic/usage-limit.txt",
+      "capture": "synthetic/usage-limit.txt",
+      "kind": "usage_limit",
+      "bound": "usage_limit\u001fFable\u001f4pm (Europe/Paris)\u001f1. Stop and wait for limit to reset\u001f2. Wait here, then continue automatically when the limit resets\u001f3. Switch to usage credits",
+      "allow": true
+    },
+    {
+      "name": "another command in the offered one’s place",
+      "capture": "synthetic/bash-permission-other.txt",
+      "kind": "tool_permission",
+      "bound": "tool_permission\u001fBash command\u001ftouch hello.txt && ls -l hello.txt\u001f1. Yes\u001f2. Yes, and always allow access to /private/tmp/tcap/proj from this project\u001f3. Yes, and switch to auto mode · auto mode handles these prompts for you\u001f4. No",
+      "number": 1,
+      "allow": false
+    },
+    {
+      "name": "another question in the offered one’s place",
+      "capture": "real-2.1.318/perm-askuserquestion.txt",
+      "kind": "agent_question",
+      "bound": "agent_question\u001f\u001fWhich color do you prefer?\u001f1. Red\u001f2. Blue\u001f3. Type something.\u001f4. Chat about this",
+      "number": 1,
+      "allow": false
+    },
+    {
+      "name": "another usage-limit menu in the offered one’s place",
+      "capture": "synthetic/usage-limit-session.txt",
+      "kind": "usage_limit",
+      "bound": "usage_limit\u001fFable\u001f4pm (Europe/Paris)\u001f1. Stop and wait for limit to reset\u001f2. Wait here, then continue automatically when the limit resets\u001f3. Switch to usage credits",
+      "allow": false
+    }
+  ]
 }

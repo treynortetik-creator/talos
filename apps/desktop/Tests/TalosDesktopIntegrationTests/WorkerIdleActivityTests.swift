@@ -96,6 +96,12 @@ extension WorkerRig {
     try JSONSerialization.data(withJSONObject: root).write(to: url)
   }
 
+  /// The idle limit a test is about, set only once the thing it tests is on the pane. A limit of a few seconds that runs while the
+  /// test is still setting up parks the worker first on a busy machine, so a worker is started with `noIdleLimit`.
+  func startIdleLimit(_ seconds: Double) { mgr.tune { $0.idleSecondsOverride = seconds } }
+
+  static let noIdleLimit: Double = 600
+
   /// Stays up for `seconds`, checked every 100 ms. The message names the state if it does not.
   func staysUp(for seconds: Double, _ why: String) -> Bool { staysUp(until: Date().addingTimeInterval(seconds), why) }
 
@@ -125,12 +131,13 @@ struct WorkerIdleActivity {
   @Test func aPaneThatOnlyRepaintsItsStatusLineStillParksAfterTheIdleLimit() throws {
     let r = try WorkerRig(scenario: scenario, extraEnv: ["FAKE_RV_STATUS": "1"])
     defer { r.teardown() }
-    r.makeManager(idle: 3)  // this one reports its events to the rig
+    r.makeManager(idle: WorkerRig.noIdleLimit)  // this one reports its events to the rig
     r.mgr.startTicking()
     try r.wake("trip")
     #expect(r.wait(8) { r.up("trip") }, "\(r.why("trip"))")
     #expect(r.wait(8) { r.typedLines.count == 1 }, "the pointer never went in: \(r.why("trip"))")
     #expect(r.paneKeepsRepainting(for: 2.5), "precondition: tmux sees the pane move every second, so the old clock would never run out")
+    r.startIdleLimit(3)
     #expect(r.wait(15) { r.state("trip") == "parked" }, "never parked with only the status row moving: \(r.why("trip"))")
     #expect(r.wait(5) { r.allEvents.contains(.parked(thread: "trip", reason: "idle")) }, "\(r.allEvents)")  // emitted just after the state
   }
@@ -144,12 +151,15 @@ struct WorkerIdleActivity {
     defer { r.teardown() }
     let turn = r.root + "/turn"
     r.env["FAKE_RV_TURN"] = turn
-    r.manager(idle: 4)
+    r.manager(idle: WorkerRig.noIdleLimit)
     r.mgr.startTicking()
     try r.wake("trip")
     #expect(r.wait(8) { r.up("trip") }, "\(r.why("trip"))")
     #expect(r.wait(8) { r.typedLines.count == 1 }, "the pointer never went in: \(r.why("trip"))")
     FileManager.default.createFile(atPath: turn, contents: nil)
+    #expect(r.wait(15) { r.screen().contains("thinking") }, "the turn never showed: \(r.screen())")
+    r.ticksPass(1)  // the manager has seen it
+    r.startIdleLimit(4)
     #expect(r.staysUp(for: 6.5, "parked in the middle of a turn"), "a turn longer than the idle limit")
     let ended = Date()
     try FileManager.default.removeItem(atPath: turn)
@@ -165,10 +175,11 @@ struct WorkerIdleActivity {
     let r = try WorkerRig(scenario: scenario, extraEnv: ["FAKE_RV_NOISE": "trip"])
     defer { r.teardown() }
     r.env["FAKE_RV_QUIET"] = r.root + "/quiet"
-    r.manager(idle: 1, busyWindow: 2.5)
+    r.manager(idle: WorkerRig.noIdleLimit, busyWindow: 2.5)
     r.mgr.startTicking()
     try r.wake("trip")
     #expect(r.wait(8) { r.state("trip") == "busy" }, "\(r.why("trip"))")
+    r.startIdleLimit(1)
     #expect(r.staysUp(for: 4, "parked while output was coming"))
     FileManager.default.createFile(atPath: r.root + "/quiet", contents: nil)
     #expect(r.wait(10) { r.state("trip") == "parked" }, "control: quiet, it parks: \(r.why("trip"))")
@@ -200,7 +211,7 @@ struct WorkerIdleActivity {
     // A status repaint changes the screen, and a dialog counts only once the screen has held still for `dialogSettle`, so the flag drops
     // for that long after each repaint. The busy window is what covers the gap (a repaint is output, so the worker is busy for it), as in
     // the app, where it is 15 s against a settle of 5: here the window is the longer of the two too, and shorter than the 4 s between repaints.
-    r.manager(idle: 3, busyWindow: 2.5)
+    r.manager(idle: WorkerRig.noIdleLimit, busyWindow: 2.5)
     r.mgr.tune { $0.dialogSettle = 0.5 }
     r.mgr.startTicking()
     try r.wake("trip")
@@ -208,6 +219,7 @@ struct WorkerIdleActivity {
     #expect(r.wait(8) { r.typedLines.count == 1 }, "the pointer never went in: \(r.why("trip"))")
     FileManager.default.createFile(atPath: flag, contents: nil)
     #expect(r.wait(10) { r.mgr.needsYou()["trip"] != nil }, "the dialog was never flagged: \(r.mgr.needsYou())")
+    r.startIdleLimit(3)
     #expect(r.staysUp(for: 5, "parked while waiting on the owner"), "more than the idle limit")
     FileManager.default.createFile(atPath: gone, contents: nil)
     #expect(r.wait(12) { r.state("trip") == "parked" }, "control: answered, it parks: \(r.why("trip"))")
@@ -223,7 +235,7 @@ struct WorkerIdleActivity {
     let flag = r.root + "/dialog", gone = r.root + "/gone"
     r.env["FAKE_RV_DIALOG"] = flag
     r.env["FAKE_RV_DIALOG_GONE"] = gone
-    r.manager(idle: 3, busyWindow: 0.5)
+    r.manager(idle: WorkerRig.noIdleLimit, busyWindow: 0.5)
     r.mgr.tune { $0.dialogSettle = 2.5 }
     r.mgr.startTicking()
     try r.wake("trip")
@@ -231,6 +243,7 @@ struct WorkerIdleActivity {
     #expect(r.wait(8) { r.typedLines.count == 1 }, "the pointer never went in: \(r.why("trip"))")
     FileManager.default.createFile(atPath: flag, contents: nil)
     #expect(r.wait(15) { r.mgr.needsYou()["trip"] != nil }, "the dialog was never flagged: \(r.mgr.needsYou())")
+    r.startIdleLimit(3)
     #expect(r.staysUp(for: 10, "parked while the dialog was on screen"), "more than twice the idle limit and two repaints")
     #expect(r.mgr.needsYou()["trip"] != nil, "the flag dropped with the dialog still on screen")
     guard goesAway else { return }
@@ -247,13 +260,16 @@ struct WorkerIdleActivity {
     defer { r.teardown() }
     let flag = r.root + "/dialog"
     r.env["FAKE_RV_DIALOG"] = flag
-    r.manager(idle: 3, busyWindow: 0.5)
+    r.manager(idle: WorkerRig.noIdleLimit, busyWindow: 0.5)
     r.mgr.tune { $0.dialogSettle = 6 }
     r.mgr.startTicking()
     try r.wake("trip")
     #expect(r.wait(8) { r.up("trip") }, "\(r.why("trip"))")
     #expect(r.wait(8) { r.typedLines.count == 1 }, "the pointer never went in: \(r.why("trip"))")
     FileManager.default.createFile(atPath: flag, contents: nil)
+    #expect(r.wait(15) { r.screen().contains("Yes, I trust this folder") }, "the dialog was never drawn: \(r.screen())")
+    r.ticksPass(1)
+    r.startIdleLimit(3)
     #expect(r.staysUp(for: 8, "parked with a dialog on screen that had not settled yet"), "past the idle limit and the settle")
     #expect(r.mgr.needsYou()["trip"] != nil, "the dialog was never flagged: \(r.mgr.needsYou())")
   }
@@ -266,7 +282,7 @@ struct WorkerIdleActivity {
     let ask = r.root + "/ask", gone = r.root + "/askgone"
     r.env["FAKE_RV_QUESTION"] = ask
     r.env["FAKE_RV_QUESTION_GONE"] = gone
-    r.manager(idle: 3, busyWindow: 0.5)
+    r.manager(idle: WorkerRig.noIdleLimit, busyWindow: 0.5)
     r.mgr.tune { $0.dialogSettle = 2.5 }
     r.mgr.startTicking()
     try r.wake("trip")
@@ -274,6 +290,7 @@ struct WorkerIdleActivity {
     #expect(r.wait(8) { r.typedLines.count == 1 }, "the pointer never went in: \(r.why("trip"))")
     FileManager.default.createFile(atPath: ask, contents: nil)
     #expect(r.wait(15) { r.mgr.needsYou()["trip"] != nil }, "the question was never flagged: \(r.mgr.needsYou())")
+    r.startIdleLimit(3)
     #expect(r.staysUp(for: 6, "parked while a question was on screen"), "more than the idle limit")
     FileManager.default.createFile(atPath: gone, contents: nil)
     // two steps, each waited on by itself (a loaded runner spent one shared 15 s window): the hold ends once no dialog shape has been
@@ -334,18 +351,22 @@ struct WorkerIdleActivity {
     try r.wake("trip")
     #expect(r.wait(8) { r.up("trip") }, "\(r.why("trip"))")
     #expect(r.wait(8) { r.typedLines.count == 1 }, "the pointer never went in: \(r.why("trip"))")
+    // The pointer's own redraw is the last real change: wait for it to be on the pane and read by the manager, and take what it saved.
+    #expect(r.wait(15) { !r.screen().contains(PointerTyper.text) }, "the box never redrew:\n\(r.screen())")
+    r.ticksPass()
+    let saidAt = { (r.rawEntry()?["last_active_at"] as? String).flatMap(ISOTime.parse) }
+    let first = waitUntil(timeout: 15, observe: saidAt) { $0 != nil }
+    #expect(first.ok, "no last_active_at in workers.json: \(String(describing: r.rawEntry()))")
     let typed = Date().timeIntervalSince1970
     // The status row repaints every second. Wait until tmux has seen it repaint 5 s past the moment the pointer was seen in, then for
     // the manager to have looked at the pane since: a status row that moved the saved activity would have put it 5 s on by then.
     let painted = waitUntil(timeout: 20, observe: { r.paneActivity() }) { ($0 ?? 0) >= (typed + 5).rounded(.up) }
     #expect(painted.ok, "precondition: the status row kept repainting after the pointer: \(painted)")
     r.ticksPass()
-    let saved = waitUntil(timeout: 15, observe: { (r.rawEntry()?["last_active_at"] as? String).flatMap(ISOTime.parse) }) { $0 != nil }
-    #expect(saved.ok, "no last_active_at in workers.json: \(String(describing: r.rawEntry()))")
-    let at = try #require(saved.last)
-    // The pointer's own activity lies after the wake, and at most a tick or two after the test saw the line (the screen it changed is
-    // read at the next tick); one the status row moved would be 5 s on. A busy machine only widens the gap between the wake and the line.
-    #expect(at >= woke - 1 && at < typed + 3, "saved \(at - typed) s from the pointer (\(at - woke) s after the wake); the status row must not move it")
+    let at = try #require(saidAt())
+    // The pointer's own activity lies after the wake, and no repaint of the status row since has moved it: it is what it was before
+    // the 5 s of repaints, however long the machine took over any of this.
+    #expect(at >= woke - 1 && at == (first.last ?? nil), "saved \(at - woke) s after the wake, \(String(describing: first.last)) before the repaints; the status row must not move it")
     try r.wakeFile("trip", action: "park", reason: "control")
     #expect(r.wait(10) { r.state("trip") == "parked" }, "\(r.why("trip"))")
     #expect(r.wait(3) { r.rawEntry()?["state"] as? String == "parked" })
@@ -379,7 +400,7 @@ struct WorkerIdleActivity {
     defer { r.teardown() }
     let deaf = r.root + "/deaf"
     r.env["FAKE_RV_DEAF"] = deaf
-    r.manager(idle: 3)
+    r.manager(idle: WorkerRig.noIdleLimit)
     r.mgr.startTicking()
     try r.wake("trip")
     #expect(r.wait(8) { r.up("trip") }, "\(r.why("trip"))")
@@ -400,6 +421,9 @@ struct WorkerIdleActivity {
     r.ticksPass(1)
     let after = r.screenWithoutStatusRow()
     #expect(!before.isEmpty && before == after, "the key was drawn:\n\(before)\n--\n\(after)")
+    client.type()
+    r.ticksPass(1)  // the manager has this key before the idle limit starts
+    r.startIdleLimit(3)
     // Keys every 0.2 s for well past one idle time since the pointer, on the monotonic clock. Each key is followed by a whole tick of
     // the manager, so every look at the state is one the manager made with that key already in tmux's activity time.
     let until = ProcessInfo.processInfo.systemUptime + 8
@@ -417,12 +441,14 @@ struct WorkerIdleActivity {
     let r = try WorkerRig(scenario: scenario)
     defer { r.teardown() }
     let shim = try r.faultShim()
-    r.manager(idle: 2, tmux: shim)
+    r.manager(idle: WorkerRig.noIdleLimit, tmux: shim)
     r.mgr.startTicking()
     try r.wake("trip")
     #expect(r.wait(8) { r.up("trip") }, "\(r.why("trip"))")
     #expect(r.wait(8) { r.typedLines.count == 1 }, "the pointer never went in: \(r.why("trip"))")
     try r.fault("list-clients", "hold")
+    r.ticksPass(1)
+    r.startIdleLimit(2)
     #expect(r.staysUp(for: 5, "parked with the client list unreadable"), "more than twice the idle limit")
     r.clearFault("list-clients")
     #expect(r.wait(10) { r.state("trip") == "parked" }, "control: readable again, it parks: \(r.why("trip"))")

@@ -5,16 +5,22 @@ import { describe, expect, it } from 'vitest'
 import {
   acceptTerminalData,
   arrowBytes,
+  ctrlAfterTap,
   ctrlByte,
-  encodeLine,
+  ctrlTyped,
   KEY_BYTES,
+  MORE_BYTES,
+  pasteBytes,
+  SENTINEL,
   stripControls,
+  type Typed,
+  typedBytes,
 } from '../../src/features/terminal/remote/keys.ts'
 
 const s = (b: Uint8Array) => [...b]
 const e = (t: string) => [...new TextEncoder().encode(t)]
 
-describe('the keys bar', () => {
+describe('the key strip', () => {
   it('Esc, Tab, ^C and Enter', () => {
     expect(s(KEY_BYTES.esc)).toEqual([0x1b])
     expect(s(KEY_BYTES.tab)).toEqual([0x09])
@@ -65,7 +71,107 @@ describe('sticky Ctrl', () => {
   })
 })
 
-describe('paste and the text line', () => {
+// jsdom's Uint8Array is not node's: bytes are compared as plain arrays
+const n = (r: Typed) => (r.ok ? { ok: true, bytes: [...r.bytes] } : r)
+const text = (t: string) => ({ ok: true, bytes: e(t) })
+const one = (b: number) => ({ ok: true, bytes: [b] })
+
+describe('the phone keyboard as bytes (typedBytes)', () => {
+  it('text is UTF-8, as typed', () => {
+    expect(n(typedBytes({ inputType: 'insertText', data: 'l' }))).toEqual(text('l'))
+    expect(n(typedBytes({ inputType: 'insertText', data: '€' }))).toEqual(text('€'))
+    expect(n(typedBytes({ inputType: 'insertText', data: '🙂' }))).toEqual(text('🙂'))
+  })
+  it('a replacement (insertReplacementText) sends nothing: the word it replaces is in the pane, so `hel` + `hello` would be `helhello`', () => {
+    expect(typedBytes({ inputType: 'insertReplacementText', data: 'hello' })).toEqual({ ok: false, why: 'ignored' })
+  })
+  it('a finished composition is its text; one still being composed sends nothing', () => {
+    expect(n(typedBytes({ inputType: 'compositionend', data: '日本語' }))).toEqual(text('日本語'))
+    expect(n(typedBytes({ inputType: 'insertCompositionText', data: 'に' }))).toEqual({ ok: false, why: 'ignored' })
+  })
+  it('Backspace is DEL', () => {
+    expect(n(typedBytes({ inputType: 'deleteContentBackward', data: null }))).toEqual(one(0x7f))
+  })
+  it('a line break or a paragraph (Return) is CR', () => {
+    expect(n(typedBytes({ inputType: 'insertLineBreak', data: null }))).toEqual(one(0x0d))
+    expect(n(typedBytes({ inputType: 'insertParagraph', data: null }))).toEqual(one(0x0d))
+  })
+  it('control bytes in typed text are stripped, so no key can carry an escape sequence', () => {
+    expect(n(typedBytes({ inputType: 'insertText', data: 'a\x1b[31m\x03b' }))).toEqual(text('a[31mb'))
+    expect(n(typedBytes({ inputType: 'insertText', data: '\x1b' }))).toEqual({ ok: false, why: 'ignored' })
+    expect(n(typedBytes({ inputType: 'insertText', data: 'x\ny' }))).toEqual(text('x y'))
+  })
+  it('anything else the keyboard reports sends nothing', () => {
+    for (const inputType of ['formatBold', 'historyUndo', 'insertFromPaste', 'insertFromDrop', 'deleteByCut'])
+      expect(typedBytes({ inputType, data: 'x' }), inputType).toEqual({ ok: false, why: 'ignored' })
+    expect(n(typedBytes({ inputType: 'insertText', data: null }))).toEqual({ ok: false, why: 'ignored' })
+  })
+  it('the sentinel is one invisible character the field always holds', () => {
+    expect(SENTINEL).toBe('​')
+  })
+})
+
+describe('paste (pasteBytes)', () => {
+  it('control bytes are stripped and line breaks become a space', () => {
+    expect(n(pasteBytes('echo hi\x1b[31m\x03\nnext'))).toEqual(text('echo hi[31m next'))
+  })
+  it('more than 4 KiB is refused; exactly 4 KiB is not; bytes count, not characters', () => {
+    expect(pasteBytes('a'.repeat(TERM_INPUT_SEND_MAX_BYTES)).ok).toBe(true)
+    expect(n(pasteBytes('a'.repeat(TERM_INPUT_SEND_MAX_BYTES + 1)))).toEqual({ ok: false, why: 'too_long' })
+    expect(n(pasteBytes('é'.repeat(2049)))).toEqual({ ok: false, why: 'too_long' })
+  })
+  it('nothing left after stripping sends nothing', () => {
+    expect(n(pasteBytes('\x1b\x03'))).toEqual({ ok: false, why: 'ignored' })
+    expect(n(pasteBytes(''))).toEqual({ ok: false, why: 'ignored' })
+  })
+})
+
+describe('Ctrl armed on the phone keyboard (ctrlTyped)', () => {
+  const t = (inputType: string, data: string | null) => {
+    const ev = { inputType, data }
+    return ctrlTyped(ev, typedBytes(ev))
+  }
+  it('one typed letter is its control byte', () => {
+    expect(n(t('insertText', 'c'))).toEqual(one(0x03))
+    expect(n(t('insertText', 'D'))).toEqual(one(0x04))
+    expect(n(t('compositionend', 'r'))).toEqual(one(0x12))
+  })
+  it('a character with no control byte sends nothing', () => {
+    expect(n(t('insertText', '5'))).toEqual({ ok: false, why: 'ignored' })
+    expect(n(t('insertText', 'é'))).toEqual({ ok: false, why: 'ignored' })
+  })
+  it('Return, Backspace and longer text go as they were', () => {
+    expect(n(t('insertLineBreak', null))).toEqual(one(0x0d))
+    expect(n(t('deleteContentBackward', null))).toEqual(one(0x7f))
+    expect(n(t('insertText', 'ls'))).toEqual(text('ls'))
+  })
+})
+
+describe('the Ctrl key tap (ctrlAfterTap)', () => {
+  it('a tap arms it for one key; a second tap within 350 ms locks it; a tap on a lit one lets go', () => {
+    expect(ctrlAfterTap('off', 10_000)).toBe('once')
+    expect(ctrlAfterTap('once', 350)).toBe('lock')
+    expect(ctrlAfterTap('once', 351)).toBe('off')
+    expect(ctrlAfterTap('lock', 10)).toBe('off')
+    expect(ctrlAfterTap('lock', 5000)).toBe('off')
+  })
+})
+
+describe('the more keys panel', () => {
+  it('the usual xterm sequences', () => {
+    const str = (b: Uint8Array) => String.fromCharCode(...b)
+    expect(str(MORE_BYTES.ctrlD)).toBe('\x04')
+    expect(str(MORE_BYTES.ctrlZ)).toBe('\x1a')
+    expect(str(MORE_BYTES.ctrlL)).toBe('\x0c')
+    expect(str(MORE_BYTES.ctrlR)).toBe('\x12')
+    expect(str(MORE_BYTES.home)).toBe('\x1b[H')
+    expect(str(MORE_BYTES.end)).toBe('\x1b[F')
+    expect(str(MORE_BYTES.pageUp)).toBe('\x1b[5~')
+    expect(str(MORE_BYTES.pageDown)).toBe('\x1b[6~')
+  })
+})
+
+describe('control bytes in pasted text', () => {
   it('control bytes are stripped, line breaks become a space, and tabs go too', () => {
     expect(stripControls('a\x1b[31mb\x03c\x00d\x7fe\x9bf')).toBe('a[31mbcdef')
     expect(stripControls('one\r\ntwo\nthree\rfour')).toBe('one two three four')
@@ -73,24 +179,6 @@ describe('paste and the text line', () => {
   })
   it('text and emoji pass whole', () => {
     expect(stripControls('café € 日本 🙂')).toBe('café € 日本 🙂')
-  })
-  it('a line is UTF-8, with Enter appended only when asked', () => {
-    expect(encodeLine('land it now', true)).toEqual({ ok: true, bytes: Uint8Array.from([...e('land it now'), 0x0d]) })
-    expect(encodeLine('€', false)).toEqual({ ok: true, bytes: Uint8Array.from(e('€')) })
-  })
-  it('a line is stripped before it is encoded: a pasted escape never reaches the pane', () => {
-    const r = encodeLine('rm\x1b[2J', false)
-    expect(r.ok && String.fromCharCode(...r.bytes)).toBe('rm[2J')
-  })
-  it('an empty line sends nothing unless Enter is on', () => {
-    expect(encodeLine('', false)).toEqual({ ok: false, why: 'empty' })
-    expect(encodeLine('', true)).toEqual({ ok: true, bytes: Uint8Array.from([0x0d]) })
-  })
-  it('more than 4 KiB is refused; exactly 4 KiB is not', () => {
-    expect(encodeLine('a'.repeat(TERM_INPUT_SEND_MAX_BYTES), false).ok).toBe(true)
-    expect(encodeLine('a'.repeat(TERM_INPUT_SEND_MAX_BYTES + 1), false)).toEqual({ ok: false, why: 'too_long' })
-    // bytes, not characters: 2,049 two-byte characters are over
-    expect(encodeLine('é'.repeat(2049), false)).toEqual({ ok: false, why: 'too_long' })
   })
 })
 

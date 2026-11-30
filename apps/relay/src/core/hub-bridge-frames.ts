@@ -2,6 +2,7 @@
 // sends (replies, cards, config, threads), status, receipts, and routing an error back to the socket that caused it.
 // Handlers of the Hub class (hub.ts), which forwards to them. The socket itself is in hub-bridge-conn.ts.
 import {
+  asReplyOutcome,
   type CardT,
   type Frame,
   type FrameOf,
@@ -23,6 +24,7 @@ import { cardRich, countsUnread, threadOf } from './hub-helpers.ts'
 import type { AppConn, BridgeConn, HubDeps, Ref } from './hub-types.ts'
 import { FrameRejected, REF_TTL_MS } from './hub-types.ts'
 import type { ScheduleRouter } from './schedules.ts'
+import { dropSignInCode } from './signin-code.ts'
 import type { Store, StoredFrame } from './store.ts'
 import type { TermRouter } from './term.ts'
 import { mkFrame } from './util.ts'
@@ -105,6 +107,21 @@ export const bridgeFrames = {
         return bridgeFrames.forwardError.call(this, frame, raw)
       case 'receipt':
         return bridgeFrames.onReceipt.call(this, frame, raw)
+      case 'turn.push': {
+        // a dedicated thread's one push at the end of its agent's turn (protocol turn-push.ts): its replies went out silent. Deduped
+        // by the frame id like any durable frame (the bridge resends it until acked); nothing is stored for the apps, the replies are
+        // already in the thread. It is a reply's push in every way, so quiet hours, thread alerts and the outcome words apply.
+        const key = `bf:${frame.id}`
+        if (store.seen(key) === undefined) {
+          store.rememberSeen(key)
+          const outcome = asReplyOutcome(frame.outcome)
+          this.notify(
+            { template: 'reply', thread_id: frame.thread_id, ...(outcome ? { outcome } : {}) },
+            frame.text ? { text: frame.text } : undefined,
+          )
+        }
+        return this.sendBridge(mkFrame(this.d.clock, 'ack', { ref: frame.id }))
+      }
       case 'quiet.lines': {
         // ephemeral: sent now to the apps that listed the feature, never stored, queued or counted
         const text = JSON.stringify(raw)
@@ -179,6 +196,7 @@ export const bridgeFrames = {
     if (frame.stage === 'consumed') {
       this.d.store.dropOutbox(frame.ref)
       this.d.store.dropWorkFrame(frame.ref)
+      if (row.type === 'card.resolve') dropSignInCode(this.d.store, frame.ref)
       this.startQueuedTimer(row.seq, row.type)
     } else {
       this.d.store.markDelivered(frame.ref)
@@ -338,7 +356,8 @@ export const bridgeFrames = {
       case 'reply':
         this.clearThreadQueued(frame.message.thread_id)
         this.clearDerivedQueued(frame.message.thread_id)
-        if (!frame.silent) {
+        // `push: false` (turn-push.ts): no push for this reply, its turn pushes once at its end; unread and the apps' banners are a reply's
+        if (!frame.silent && frame.push !== false) {
           // `shell_opened` counts only for the bridge's own fixed notice: a system reply with exactly that text. A flag on anything else
           // (an agent's words, a plain system line) is ignored, so it can neither skip the quiet window nor hide a push from a device.
           const shell =
@@ -348,17 +367,21 @@ export const bridgeFrames = {
             isShellOpenedText(frame.message.text ?? '')
               ? frame.shell_opened
               : null
+          const template = shell
+            ? 'shell_opened'
+            : frame.sent_always_allowed
+              ? 'sent_always_allowed'
+              : frame.settings_changed
+                ? 'settings_changed'
+                : 'reply'
+          const outcome = template === 'reply' ? asReplyOutcome(frame.outcome) : undefined
           this.notify(
             {
-              template: shell
-                ? 'shell_opened'
-                : frame.sent_always_allowed
-                  ? 'sent_always_allowed'
-                  : frame.settings_changed
-                    ? 'settings_changed'
-                    : 'reply',
+              template,
               thread_id: frame.message.thread_id,
               ...(shell ? { except_device: shell.device_id } : {}),
+              // how the turn ended changes only a plain reply's words (push.ts `replyOutcome`)
+              ...(outcome ? { outcome } : {}),
             },
             frame.message.text
               ? {

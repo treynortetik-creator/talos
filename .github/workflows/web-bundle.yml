@@ -41,6 +41,11 @@ concurrency:
   group: web-bundle
   cancel-in-progress: false
 
+# `bash` is `bash -eo pipefail`: a `tools` step piped into tee fails when `tools` does (the default shell has no pipefail)
+defaults:
+  run:
+    shell: bash
+
 jobs:
   # The sha and when it was deployed, from GitHub's own deployment record: the newest successful production deploy of it.
   resolve:
@@ -260,7 +265,7 @@ jobs:
       # under the runner's _work tree: a runner made under umask 0002 leaves it group-writable, and the hook, kit and folder-fence tests refuse that
       - name: A short temp folder of this run's own for the specs (TMPDIR)
         run: |
-          d="/tmp/tci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          d="/tmp/tci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
           rm -rf "$d" && mkdir -m 700 "$d"
           echo "SUITE_TMP=$d" >> "$GITHUB_ENV"
           echo "the suites' TMPDIR is $d"

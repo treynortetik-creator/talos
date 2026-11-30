@@ -39,7 +39,10 @@ public final class ClaudeLoginSession: @unchecked Sendable {
     if late { host.terminate(graceSeconds: 2) }  // stop() landed while the child was starting
   }
 
-  public func screen() -> ClaudeLoginScreen { ClaudeLoginScreen.parse(rows: host.visibleRows() ?? []) }
+  public func screen() -> ClaudeLoginScreen { ClaudeLoginScreen.parse(rows: rows()) }
+
+  /// The screen as text rows, for a caller with a look of its own (`PhoneSignIn`). Never logged.
+  func rows() -> [String] { host.visibleRows() ?? [] }
 
   /// How long after the code its Return goes, as a write of its own. Claude Code takes a burst of more than about 64 characters
   /// as a paste and drops an Enter inside it, and a real code is longer than that: in one write it is never submitted (OBSERVED on

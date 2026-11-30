@@ -12,15 +12,24 @@ import {
   DIALOG_NOTHING_PRESSED_TITLE,
   DIALOG_PRESSING_TEXT,
   DIALOG_TEXT_MAX,
+  type DialogTabAnswerT,
   dialogOf,
   dialogVisibleText,
+  SIGNIN_CLOSED_TEXT,
+  SIGNIN_FOOTNOTE,
+  SIGNIN_SENDING_TEXT,
 } from '@talos-app/protocol'
 import { type ReactNode, type Ref, useState } from 'react'
 import { hostSteps, useHost } from '../../lib/hostWords.ts'
 import { cn } from '../../ui/cn.ts'
 import { Button } from '../../ui/index.ts'
+import { DialogQuestions } from './DialogQuestions.tsx'
 import { isExpiredNow } from './logic.ts'
+import { SignInFields } from './SignInFields.tsx'
 import { formatClock, formatExpiry, revealHidden } from './util.ts'
+
+/** How the Mac joins a screen's rows of text into one line (`PaneSelect.rowBreak`). */
+const ROW_BREAK = ' \u23ce '
 
 export type DialogCardProps = {
   card: CardT
@@ -39,6 +48,10 @@ export type DialogCardProps = {
   decided: boolean
   /** The index of the pressed option, or null for the login card's one button. `text` is the owner's own words, for a question's free-text option only. */
   onChoose: (choice: number | null, text?: string) => void
+  /** A sign-in card's Send, with the code from its box. */
+  onSignIn: (code: string) => void
+  /** A card of several questions: one answer for each, sent together. */
+  onAnswers: (answers: DialogTabAnswerT[]) => void
 }
 
 type Phase = 'waiting' | 'pressing' | 'answered' | 'nothing' | 'failed' | 'closed' | 'expired'
@@ -66,6 +79,8 @@ export function DialogCard({
   altered,
   decided,
   onChoose,
+  onSignIn,
+  onAnswers,
 }: DialogCardProps) {
   const host = useHost()
   const [text, setText] = useState('')
@@ -108,13 +123,16 @@ export function DialogCard({
       </>,
     )
 
-  const title = phase === 'nothing' ? DIALOG_NOTHING_PRESSED_TITLE : card.title
+  // a sign-in presses no key on a pane: it keeps its title, and its own words below
+  const signInUrl = d.signin_url
+  const title = phase === 'nothing' && signInUrl === undefined ? DIALOG_NOTHING_PRESSED_TITLE : card.title
   const done = phase !== 'waiting' && phase !== 'pressing'
   const result = card.result?.text
   const by = card.resolution?.by
   const when = formatClock(card.result?.at ?? card.resolution?.at ?? '', timeZone)
   // what the card says under the title once it is no longer waiting
-  const resultText = phase === 'expired' ? hostSteps(host).dialogExpired : (result ?? '')
+  const expiredText = signInUrl === undefined ? hostSteps(host).dialogExpired : SIGNIN_CLOSED_TEXT
+  const resultText = phase === 'expired' ? expiredText : (result ?? '')
 
   return shell(
     <>
@@ -127,10 +145,20 @@ export function DialogCard({
           // a command or a path is monospace; the usage limit's subject is a sentence (which limit, when it resets), set as words
           className={cn(
             'mt-2 whitespace-pre-wrap rounded-button bg-surface-2 p-2 text-sm text-text [overflow-wrap:anywhere]',
-            d.dialog_kind === 'usage_limit' ? 'font-sans' : 'break-all font-mono',
+            d.dialog_kind === 'usage_limit' ? 'font-sans' : 'font-mono',
+            // a menu is mostly words: they wrap between words, and only a word wider than the card breaks
+            d.dialog_kind !== 'usage_limit' && d.dialog_kind !== 'generic_select' && 'break-all',
           )}
         >
-          {dialogVisibleText(d.subject)}
+          {d.dialog_kind === 'generic_select'
+            ? // a menu's rows of text come joined by the Mac's row mark: each is set on its own line, as the screen had them
+              d.subject.split(ROW_BREAK).map(dialogVisibleText).join('\n')
+            : dialogVisibleText(d.subject)}
+        </p>
+      ) : null}
+      {card.warning && (phase === 'waiting' || phase === 'pressing') ? (
+        <p data-testid="dialog-warning" className="mt-2 text-sm font-medium text-warn">
+          ⚠ {revealHidden(card.warning)}
         </p>
       ) : null}
       {phase === 'waiting' || phase === 'pressing' ? (
@@ -148,8 +176,8 @@ export function DialogCard({
           {[
             by ? `Answered on ${dialogVisibleText(by)}` : 'Answered',
             when,
-            // a sign-in and a usage-limit answer say nothing about the agent starting: neither starts it
-            d.dialog_kind === 'login' || d.dialog_kind === 'usage_limit' ? '' : 'your agent is starting',
+            // a sign-in, a usage-limit answer and a pick on a menu say nothing about the agent starting: none of them starts it
+            ['login', 'usage_limit', 'generic_select'].includes(d.dialog_kind) ? '' : 'your agent is starting',
           ]
             .filter(Boolean)
             .join(' · ')}
@@ -157,82 +185,88 @@ export function DialogCard({
       ) : null}
       {phase === 'pressing' ? (
         <p role="status" aria-live="polite" className="mt-3 text-sm text-text-2">
-          {DIALOG_PRESSING_TEXT}
+          {signInUrl === undefined ? DIALOG_PRESSING_TEXT : SIGNIN_SENDING_TEXT}
         </p>
       ) : null}
       {phase === 'waiting' ? (
         <>
-          <fieldset
-            data-testid="dialog-buttons"
-            className="m-0 mt-3 flex min-w-0 flex-wrap items-stretch gap-2 border-0 p-0"
-          >
-            <legend className="sr-only">Choose an answer</legend>
-            {d.dialog_kind === 'login' ? (
-              <Button disabled={busy} onClick={() => onChoose(null)}>
-                {dialogVisibleText(card.primary_label)}
-              </Button>
-            ) : (
-              d.options.map((label, i) =>
-                i === d.free_text ? (
-                  // the question's free-text option: the owner's own words, typed here and sent in the signed answer
-                  <form
-                    // biome-ignore lint/suspicious/noArrayIndexKey: options are fixed for the life of the card
-                    key={i}
-                    data-testid="dialog-free-text"
-                    className="flex w-full min-w-0 flex-col gap-2"
-                    onSubmit={(e) => {
-                      e.preventDefault()
-                      const words = cleanDialogText(text)
-                      if (words !== null && !busy) onChoose(i, words)
-                    }}
-                  >
-                    <label htmlFor={`${titleId}-text`} className="text-sm text-text-2">
-                      {dialogVisibleText(label)}
-                    </label>
-                    <input
-                      id={`${titleId}-text`}
-                      type="text"
-                      value={text}
-                      maxLength={DIALOG_TEXT_MAX}
-                      autoComplete="off"
+          {signInUrl !== undefined ? (
+            <SignInFields url={signInUrl} titleId={titleId} busy={busy} onSend={onSignIn} />
+          ) : d.questions !== undefined ? (
+            <DialogQuestions questions={d.questions} titleId={titleId} busy={busy} onSend={onAnswers} />
+          ) : (
+            <fieldset
+              data-testid="dialog-buttons"
+              className="m-0 mt-3 flex min-w-0 flex-wrap items-stretch gap-2 border-0 p-0"
+            >
+              <legend className="sr-only">Choose an answer</legend>
+              {d.dialog_kind === 'login' ? (
+                <Button disabled={busy} onClick={() => onChoose(null)}>
+                  {dialogVisibleText(card.primary_label)}
+                </Button>
+              ) : (
+                d.options.map((label, i) =>
+                  i === d.free_text ? (
+                    // the question's free-text option: the owner's own words, typed here and sent in the signed answer
+                    <form
+                      // biome-ignore lint/suspicious/noArrayIndexKey: options are fixed for the life of the card
+                      key={i}
+                      data-testid="dialog-free-text"
+                      className="flex w-full min-w-0 flex-col gap-2"
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        const words = cleanDialogText(text)
+                        if (words !== null && !busy) onChoose(i, words)
+                      }}
+                    >
+                      <label htmlFor={`${titleId}-text`} className="text-sm text-text-2">
+                        {dialogVisibleText(label)}
+                      </label>
+                      <input
+                        id={`${titleId}-text`}
+                        type="text"
+                        value={text}
+                        maxLength={DIALOG_TEXT_MAX}
+                        autoComplete="off"
+                        disabled={busy}
+                        aria-invalid={text !== '' && cleanDialogText(text) === null}
+                        aria-describedby={`${titleId}-text-hint`}
+                        className="min-h-11 min-w-0 rounded-button border border-line bg-surface-2 px-3 py-2 text-base text-text"
+                        onChange={(e) => setText(e.target.value)}
+                      />
+                      <p id={`${titleId}-text-hint`} className="text-xs text-text-2">
+                        {text !== '' && cleanDialogText(text) === null
+                          ? 'Use plain text on one line.'
+                          : 'Typed to your agent exactly as you write it.'}
+                      </p>
+                      <Button type="submit" variant="outline" disabled={busy || cleanDialogText(text) === null}>
+                        Send your answer
+                      </Button>
+                    </form>
+                  ) : (
+                    <Button
+                      // the screen order is the identity: two options may read the same
+                      // biome-ignore lint/suspicious/noArrayIndexKey: options are fixed for the life of the card
+                      key={i}
+                      variant="outline"
                       disabled={busy}
-                      aria-invalid={text !== '' && cleanDialogText(text) === null}
-                      aria-describedby={`${titleId}-text-hint`}
-                      className="min-h-11 min-w-0 rounded-button border border-line bg-surface-2 px-3 py-2 text-base text-text"
-                      onChange={(e) => setText(e.target.value)}
-                    />
-                    <p id={`${titleId}-text-hint`} className="text-xs text-text-2">
-                      {text !== '' && cleanDialogText(text) === null
-                        ? 'Use plain text on one line.'
-                        : 'Typed to your agent exactly as you write it.'}
-                    </p>
-                    <Button type="submit" variant="outline" disabled={busy || cleanDialogText(text) === null}>
-                      Send your answer
+                      className="h-auto whitespace-normal py-2 text-left [overflow-wrap:anywhere]"
+                      onClick={() => onChoose(i)}
+                    >
+                      {dialogVisibleText(label)}
                     </Button>
-                  </form>
-                ) : (
-                  <Button
-                    // the screen order is the identity: two options may read the same
-                    // biome-ignore lint/suspicious/noArrayIndexKey: options are fixed for the life of the card
-                    key={i}
-                    variant="outline"
-                    disabled={busy}
-                    className="h-auto whitespace-normal py-2 text-left [overflow-wrap:anywhere]"
-                    onClick={() => onChoose(i)}
-                  >
-                    {dialogVisibleText(label)}
-                  </Button>
-                ),
-              )
-            )}
-          </fieldset>
+                  ),
+                )
+              )}
+            </fieldset>
+          )}
           {error ? (
             <p role="alert" className="mt-2 text-sm text-danger">
               {error}
             </p>
           ) : null}
           <p data-testid="dialog-footnote" className="mt-3 text-xs text-text-2">
-            {DIALOG_FOOTNOTE}
+            {signInUrl === undefined ? DIALOG_FOOTNOTE : SIGNIN_FOOTNOTE}
           </p>
           <p className="mt-1 font-mono text-xs text-text-2" data-testid="card-expiry">
             Expires {formatExpiry(new Date(cardExpiryMs(card)).toISOString(), timeZone, now)} if nobody answers

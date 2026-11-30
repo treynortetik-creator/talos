@@ -19,8 +19,8 @@ import {
   type MainStatus,
 } from '@talos-app/protocol'
 import { writeFileAtomic } from '../fsutil.ts'
+import { readSmallFile } from '../small-file.ts'
 import type { MainStateExtras } from './main-state.ts'
-import { readSmallFile } from './worker-dialogs.ts'
 
 /** The labels `needs_you.kind` and `last.detail` use: the Mac's DialogMatcher labels, byte for byte. */
 export const LABEL = {

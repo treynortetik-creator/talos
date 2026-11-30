@@ -56,6 +56,7 @@
 		964C752F52C50D0DA03BAA47 /* TalosShareCore in Frameworks */ = {isa = PBXBuildFile; productRef = 44F0627F1A0034ECF154A285 /* TalosShareCore */; };
 		9850C61F20A4F9892AB42CB8 /* SharedRelayOriginTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F5B176E8E0DC0F796492AB8 /* SharedRelayOriginTests.swift */; };
 		9AE8D0124CFCDC2BA6C0C90C /* AttestCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0ED11D168C3C74686F12B7AF /* AttestCoordinatorTests.swift */; };
+		9E124F6B77161A57F37FDB11 /* TalosAudioInterruptionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB4AAD560D7DB2B16B3E939E /* TalosAudioInterruptionTests.swift */; };
 		A17935AD1E5773660D35E339 /* DebugAddRelay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A3C16B7596A68AD0E89973C /* DebugAddRelay.swift */; };
 		A31EF66B6DF698C31B87CE63 /* ShareModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B3288FBC9BE0BA38026B618 /* ShareModel.swift */; };
 		A9B0B4B2A529B7950FE5CDB3 /* TalosPush.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA566E4C10699729F30E7729 /* TalosPush.swift */; };
@@ -175,6 +176,7 @@
 		9E244550EE6C5966F3E211ED /* TalosQuickAct.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TalosQuickAct.swift; sourceTree = "<group>"; };
 		A022A1A0AA40866F5D24D878 /* PickerUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PickerUITests.swift; sourceTree = "<group>"; };
 		A9CDDDC47163CCD1A6F601C4 /* TalosCrashCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = TalosCrashCore; path = ../TalosCrashCore; sourceTree = SOURCE_ROOT; };
+		AB4AAD560D7DB2B16B3E939E /* TalosAudioInterruptionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TalosAudioInterruptionTests.swift; sourceTree = "<group>"; };
 		AE6E4C88747F36CBCB6433BC /* TalosRelay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TalosRelay.swift; sourceTree = "<group>"; };
 		B1F8675814FAF64984E33686 /* CompiledRelay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompiledRelay.swift; sourceTree = "<group>"; };
 		B679F7EF6DB2986EF65E9B8A /* TrustBannerViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrustBannerViewTests.swift; sourceTree = "<group>"; };
@@ -312,6 +314,7 @@
 				1C7AD04D0C8DF00061FCD1C8 /* RelayRuntimeTests.swift */,
 				C4E8619E91AE014B6009AD34 /* RelayTrustControllerTests.swift */,
 				1F5B176E8E0DC0F796492AB8 /* SharedRelayOriginTests.swift */,
+				AB4AAD560D7DB2B16B3E939E /* TalosAudioInterruptionTests.swift */,
 				51B5FD5EAB393CAD9BE1446C /* TalosQuickActTests.swift */,
 				B679F7EF6DB2986EF65E9B8A /* TrustBannerViewTests.swift */,
 				0287AD5FBA2FF6B3F8D3DB49 /* WebViewLivenessTests.swift */,
@@ -661,6 +664,7 @@
 				22EA259C746448CE46436139 /* RelayRuntimeTests.swift in Sources */,
 				936FB91EAD36E8A254329DBA /* RelayTrustControllerTests.swift in Sources */,
 				9850C61F20A4F9892AB42CB8 /* SharedRelayOriginTests.swift in Sources */,
+				9E124F6B77161A57F37FDB11 /* TalosAudioInterruptionTests.swift in Sources */,
 				1B762FB1BC9F1F36075053F1 /* TalosQuickActTests.swift in Sources */,
 				38107350201BB709A22CD038 /* TrustBannerViewTests.swift in Sources */,
 				E393FD467E02DDB600817ABC /* WebViewLivenessTests.swift in Sources */,

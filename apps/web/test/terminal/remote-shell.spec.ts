@@ -1,7 +1,7 @@
 // The shell tier in a real browser (iphone, pixel and desktop projects), the real xterm.js under the relay's REAL Content-Security-Policy.
 // The Mac is the fake client's made-up shell (src/lib/fakeTerm.ts); the real Mac app is another build. What is proved: the third card
 // (its exact words, shown only for a Mac that lists term-shell/1), that nothing but a tap on it opens a shell (no URL, query or hash does),
-// the red bar, Hide typing on by default, typing, resize, the words for each ending, and that what is typed is kept nowhere in the page.
+// the red bar, Hide typing off by default, typing, resize, the words for each ending, and that what is typed is kept nowhere in the page.
 import AxeBuilder from '@axe-core/playwright'
 import { expect, type Page, test } from '@playwright/test'
 import { appCsp } from '@talos-app/protocol'
@@ -172,22 +172,33 @@ test('Open shell sends one open with tier shell and no target; the bar is red, t
   await expectAxeClean(page)
 })
 
-test('a phone: Hide typing starts ON (a password field), the keys bar works, and the shell is resized to the screen', async ({
+test('a phone: a tap on the shell raises the keyboard, which types with no Send; Hide typing starts OFF and makes the input a password field; the strip works; the shell is resized to the screen', async ({
   page,
   hasTouch,
 }) => {
   test.skip(!hasTouch, 'a computer types in the terminal')
   await openPage(page)
   await startShell(page)
-  const line = page.getByTestId('term-line')
-  await expect(page.getByTestId('key-hide')).toHaveAttribute('aria-pressed', 'true')
-  expect(await line.getAttribute('type')).toBe('password')
-  expect(await line.getAttribute('autocomplete')).toBe('new-password')
-  expect(await line.getAttribute('autocorrect')).toBe('off')
-  await page.getByTestId('key-ctrl-c').click()
+  // reading: nothing but the terminal and the round Type button
+  await expect(page.getByTestId('key-strip')).toHaveCount(0)
+  await expect(page.getByTestId('term-send')).toHaveCount(0)
+  await page.getByTestId('terminal-box').tap()
+  await expect(page.getByTestId('key-strip')).toBeVisible()
+  const input = page.getByTestId('term-type-input')
+  await expect(input).toBeFocused()
+  expect(await input.getAttribute('type')).toBe('text')
+  expect(await input.getAttribute('autocorrect')).toBe('off')
+  await page.getByTestId('key-more').tap()
+  await expect(page.getByTestId('key-hide')).toHaveAttribute('aria-checked', 'false')
+  await page.getByTestId('key-hide').tap() // for a password: a real password field
+  await expect(page.getByTestId('key-hide')).toHaveAttribute('aria-checked', 'true')
+  expect(await input.getAttribute('type')).toBe('password')
+  expect(await input.getAttribute('autocomplete')).toBe('new-password')
+  await expect(input).toBeFocused()
+  await page.getByTestId('key-ctrl-c').tap()
   await expect.poll(() => fake<string>(page, 'typed')).toBe('\x03')
-  await line.fill('whoami')
-  await page.getByTestId('term-send').click()
+  await page.keyboard.type('whoami')
+  await page.keyboard.press('Enter')
   await expect.poll(() => fake<string>(page, 'typed')).toBe('\x03whoami\r')
   // the window decides the shell's size: one resize, within the Mac's limits, and the owner can still see all of it
   await expect.poll(async () => (await sentOf(page, 'term.resize')).length).toBeGreaterThan(0)
@@ -330,13 +341,9 @@ test('what was typed is kept nowhere in the page: not in storage, IndexedDB, coo
     })
   })
   // now type the canary, through whichever path this device has
-  if (hasTouch) {
-    await page.getByTestId('term-line').fill(CANARY)
-    await page.getByTestId('term-send').click()
-  } else {
-    await page.locator('.xterm-screen').click()
-    await page.keyboard.type(CANARY)
-  }
+  if (hasTouch) await page.getByTestId('terminal-box').tap()
+  else await page.locator('.xterm-screen').click()
+  await page.keyboard.type(CANARY)
   await expect.poll(() => fake<string>(page, 'typed')).toContain(CANARY)
   // the made-up Mac's own record of what it received is the one place it may be (the real Mac keeps nothing); everything else is searched
   expect(await scanPage(page, [CANARY, b64url(CANARY)])).toEqual([])

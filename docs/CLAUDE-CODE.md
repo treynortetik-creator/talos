@@ -347,7 +347,7 @@ may depend on a mod hook running**. What each of the mod's hooks does, and what 
   the bridge refused every change to it and no verifier shipped. iPhone Approve already asks for device authentication.
   An old `config.json` that still has the key loads fine (unknown keys are stripped); a `config.patch` that names it is
   refused with `config_field_forbidden`.
-- `permission_relay` keeps its step-up: changing it needs the relay's `config:session` token (`checkConfigPatch().stepupPurpose`).
+- `permission_relay` needs no step-up (owner, 2026-11-14): the app changes it with a signed `config.patch`; the agent cannot.
 - `StepupAssertion` stays on the wire for `card.resolve.stepup` and `session.control.stepup` (the shape and
   `stepupChallenge(payload_hash, frame id)` are unchanged), but nothing on the config side uses it:
   `CONFIG_MAC_STEPUP_FIELDS`, `macStepup`, the bridge's fail-closed branch and `configStepupChallenge` are deleted.
@@ -657,7 +657,7 @@ again by the hook (one line, no control, bidi or zero-width characters), and it 
   (`allow`, `deny` or `none`). Before it sends anything the hook checks that the socket's peer is the live bridge (peer pid from
   `LOCAL_PEERPID`/`SO_PEERCRED` equals the pid in `bridge.pid`), so a stand-in listener never sees the call and cannot hand back an
   `allow`. Only the bridge mints the card, through the same `composePermissionCard` and ledger as the relay: title `Allow <tool>?`,
-  risk `high` for Bash and every tool but a short read-only list (so the app asks for Face ID before Allow), deny-only when any
+  risk `low` for every tool (C3.6; no Face ID before Allow), deny-only when any
   part of it cannot be shown at all.
 - **What the card shows: the owner's rule is "if he can see what the approval is for, he can approve it from his phone".** A Bash
   call with only `command` (and `description`) shows the command as text; anything else shows the whole input as JSON. A run of
@@ -675,8 +675,8 @@ again by the hook (one line, no control, bidi or zero-width characters), and it 
   (owner, 2026-11-21: "If I click Approve, it's approved"). The preview and the "Ends with:" line are ALWAYS on the card's face,
   outside any disclosure, whether or not an explanation exists or is still coming: the explanation is an extra sentence, never a
   stand-in for the call, and Allow does not wait for it. Only the whole body is behind Details. Allow is one tap on the card's face and sends the same signed
-  `card.resolve` with the same hash the sheet's Allow sends; nothing is gated on scrolling, zoom or opening anything. There is no
-  Always allow on it (a rule for a permission needs Claude Code's own suggestion first: phase 2). "Details" opens a full-screen sheet:
+  `card.resolve` with the same hash the sheet's Allow sends; nothing is gated on scrolling, zoom or opening anything. There is
+  Always allow on it only when Claude Code offered a rule (the fourth button, `always_scope`; docs/SECURITY.md "A tool rule on a permission card"). "Details" opens a full-screen sheet:
   `position: fixed`, sized from the visual viewport (a keyboard cannot pan it), above every layer, and while it is open one flag
   (`lib/approvalOpen.ts`) makes the new-reply banner and its toast viewport, and the undo strip stand down (they
   come back when it closes). It shows the whole call in its own scroll area and the pinned "Ends with:" line under it; Deny and Allow

@@ -63,8 +63,22 @@ const OPTION_FORMS = [
 
 const isHighlighted = (cleaned: string) => cleaned.startsWith(STRINGS.pointer)
 
+/** The menu as its card needs it (the Mac's `UsageLimitScreen.Menu`): what it says, its numbered rows, the cursor, the footer. */
+export type UsageLimitMenu = {
+  info: UsageLimitInfo
+  /** Each option as drawn (`1. Stop and wait for limit to reset`), the cursor mark dropped, a wrapped option's rows joined. */
+  rows: string[]
+  cursor: number
+  /** The menu's own footer says Esc cancels it: the one key a card may press on it. */
+  escCancels: boolean
+}
+
 /** The screen on these rows, or null. `region`: the bottom rows looked at (a narrow pane wraps the menu over more rows). */
 export function readUsageLimit(rows: readonly string[], region = 40): UsageLimitInfo | null {
+  return readUsageMenu(rows, region)?.info ?? null
+}
+
+export function readUsageMenu(rows: readonly string[], region = 40): UsageLimitMenu | null {
   const raw = [...rows]
   while (raw.length > 0 && (raw[raw.length - 1] as string).trim() === '') raw.pop()
   const tail = raw.slice(-region)
@@ -97,12 +111,13 @@ export function readUsageLimit(rows: readonly string[], region = 40): UsageLimit
   for (let i = title; i <= last; i++) if (isHighlighted(bottom[i] as string)) cursors.push(i)
   if (cursors.length !== 1 || !options.includes(cursors[0] as number)) return null
   // each option's text with its wrapped rows (the rows up to the next option, or a blank row)
-  const texts = options.map((r, k) => {
+  const drawn = options.map((r, k) => {
     const end = options[k + 1] ?? bottom.length
     const parts: string[] = []
     for (let i = r; i < end && (i === r || (bottom[i] as string) !== ''); i++) parts.push(bottom[i] as string)
-    return parts.join(' ').toLowerCase()
+    return parts.join(' ')
   })
+  const texts = drawn.map((t) => t.toLowerCase())
   if (!texts.some((t) => OPTION_FORMS.some((f) => t.includes(f)))) return null
   // the headline: the text rows above the title (or the headline row itself when there is no title), back to a blank row or a
   // rule (a line quoted above is not part of it)
@@ -127,8 +142,23 @@ export function readUsageLimit(rows: readonly string[], region = 40): UsageLimit
   const headline = lines.join(' ')
   const parts = resetParts(headline)
   const model = modelIn(headline)
-  return { model, kind: limitKind(headline, model), resets: parts ? resetWords(parts) : null, parts }
+  const footer = bottom
+    .slice(last + 1)
+    .join(' ')
+    .toLowerCase()
+  return {
+    info: { model, kind: limitKind(headline, model), resets: parts ? resetWords(parts) : null, parts },
+    rows: drawn.map((t) => t.replace(/^[❯ ]+/u, '')),
+    cursor: options.indexOf(cursors[0] as number),
+    escCancels: footer.includes('esc to cancel'),
+  }
 }
+
+/** What a usage-limit card says the limit is, from the rebuilt model and reset alone: never screen text (the Mac's `subject`). */
+export const usageLimitSubject = (i: Pick<UsageLimitInfo, 'model' | 'resets'>): string =>
+  `${i.model ? `${i.model} limit reached.` : 'Usage limit reached.'} ${
+    i.resets ? `It resets ${i.resets}.` : "The screen doesn't say when it resets."
+  }`
 
 /** A headline the menu may be drawn under: "hit your" or "reached your", and a limit or a budget. */
 const isHeadline = (l: string) =>

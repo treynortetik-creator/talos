@@ -40,7 +40,7 @@ export type BridgeConnCtx = {
    */
   setSuperseded(on: boolean): boolean
   sendBridge(frame: Record<string, unknown>): void
-  ready(forApp: boolean): Record<string, unknown>
+  ready(forApp: boolean, bridgeFeatures?: readonly string[]): Record<string, unknown>
   broadcastPresence(): void
   resendAllUnconsumed(): void
   resetStaleStatuses(): void
@@ -235,7 +235,7 @@ export const bridgeConnFrames = {
     this.resetStaleStatuses()
     // nor Main's state from the last one: a new bridge says its own in its first beat (no stale sign-in banner meanwhile)
     noteBridgeMain(this.d.store, undefined)
-    b.conn.send(JSON.stringify(this.ready(false)))
+    b.conn.send(JSON.stringify(this.ready(false, features)))
     this.broadcastPresence()
     this.resendAllUnconsumed()
   },

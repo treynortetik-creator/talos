@@ -377,7 +377,7 @@ def _pause(cfg, req):
     if scope == "all":
         os.makedirs(cfg["home_dir"], exist_ok=True)
         if paused:
-            open(cfg["pause_all"], "a").close()
+            C.pause_all_by_owner(cfg)
         else:
             try:
                 os.remove(cfg["pause_all"])

@@ -93,7 +93,8 @@ final class SystemNowPlaying: NowPlayingDriving {
 /// `TalosAudio.setMode({mode})`: the web adapter's `audioSession.set(...)` (IOS-SPEC 6.2). The session is parked at launch
 /// (category only, mixing, inactive) and activated only while a voice reply plays.
 /// `setNowPlaying` / `updateNowPlaying` / `clearNowPlaying` drive the lock screen and Control Center (audit D37); the system's
-/// play, pause, skip and scrub commands come back to the page as `remoteCommand` events.
+/// play, pause, skip and scrub commands come back to the page as `remoteCommand` events, and AVAudioSession interruptions as
+/// `interruption` events (`{phase: "began"}`, `{phase: "ended", shouldResume}`).
 @objc(TalosAudioPlugin)
 public class TalosAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "TalosAudioPlugin"
@@ -112,7 +113,7 @@ public class TalosAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         p.onWarning = { NSLog("Talos: \($0)") }
         return p
     }()
-    private static let queue = DispatchQueue(label: "app.talos.audio-session")
+    static let queue = DispatchQueue(label: "app.talos.audio-session")
     private static let systemNowPlaying = SystemNowPlaying()
     /// One controller for the process, like `policy`: the page that set the info and the reset that clears it share it.
     static let nowPlaying: NowPlayingController = {
@@ -135,24 +136,39 @@ public class TalosAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             if let position { data["position"] = position }
             self?.notifyListeners("remoteCommand", data: data)
         }
-        observer = NotificationCenter.default.addObserver(
-            forName: AVAudioSession.interruptionNotification, object: nil, queue: nil
-        ) { note in
-            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
-            let options = (note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt)
+        // Every interruption reaches the page (item 6b): it restarts the clip iOS paused when the call is over.
+        TalosAudioPlugin.policy.onInterruption = { [weak self] event in
+            self?.notifyListeners(AudioInterruption.eventName, data: event.payload)
+        }
+        observer = TalosAudioPlugin.observeInterruptions()
+    }
+
+    /// iOS's interruption notice as the policy's type. Nil for anything it cannot read: never guessed as a resume.
+    static func interruption(from userInfo: [AnyHashable: Any]?) -> AudioInterruption? {
+        guard let raw = userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: raw) else { return nil }
+        switch type {
+        case .began:
+            return .began
+        case .ended:
+            let options = (userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt)
                 .map(AVAudioSession.InterruptionOptions.init(rawValue:)) ?? []
-            TalosAudioPlugin.queue.async {
-                switch type {
-                case .began:
-                    TalosAudioPlugin.policy.interruptionBegan()
-                case .ended:
-                    // Take the route back only when the system says to; otherwise his music resumes on its own.
-                    try? TalosAudioPlugin.policy.interruptionEnded(shouldResume: options.contains(.shouldResume))
-                @unknown default:
-                    break
-                }
-            }
+            return .ended(shouldResume: options.contains(.shouldResume))
+        @unknown default:
+            return nil
+        }
+    }
+
+    /// Watches for interruptions and hands each to the policy on its queue: the route step, then the page is told. On `ended`
+    /// the route is taken back only when the system says to; otherwise his music resumes on its own.
+    static func observeInterruptions(
+        center: NotificationCenter = .default,
+        policy: AudioSessionPolicy = TalosAudioPlugin.policy,
+        queue: DispatchQueue = TalosAudioPlugin.queue
+    ) -> NSObjectProtocol {
+        center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { note in
+            guard let event = interruption(from: note.userInfo) else { return }
+            queue.async { policy.handle(event) }
         }
     }
 

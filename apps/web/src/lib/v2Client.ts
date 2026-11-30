@@ -85,7 +85,24 @@ export type MemoryGraph = {
 
 /** What the Mac answered to one `speak.request`. `working` means ask again; an unknown state from a newer Mac reads as `working`. */
 export type SpeakAnswer =
-  | { state: 'ready'; media: AttachmentRefT; chars?: number; totalChars?: number; truncated?: boolean }
+  | {
+      state: 'ready'
+      /** The whole message as one file. A Mac that read it in pieces also lists them (`parts`) and the app plays those. */
+      media: AttachmentRefT
+      parts?: AttachmentRefT[]
+      chars?: number
+      totalChars?: number
+      truncated?: boolean
+    }
+  | {
+      /** A long message read in pieces: every piece so far, in order (never empty); more are coming. */
+      state: 'partial'
+      parts: AttachmentRefT[]
+      waitS?: number
+      chars?: number
+      totalChars?: number
+      truncated?: boolean
+    }
   | { state: 'working'; waitS?: number; chars?: number; totalChars?: number; truncated?: boolean }
   | { state: 'failed'; reason: string; message: string }
 

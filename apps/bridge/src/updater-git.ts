@@ -210,9 +210,14 @@ export function configProblem(
       if (name === 'cookiefile' || name === 'savecookies') return 'it reads or writes a cookie file on fetch'
       return undefined
     case 'submodule':
-      return sub !== undefined && name === 'update' && v.trimStart().startsWith('!')
-        ? 'it names a program git runs'
-        : undefined
+      if (sub === undefined) return undefined
+      if (name === 'update' && v.trimStart().startsWith('!')) return 'it names a program git runs'
+      // a submodule's own git folder, named here, is one whose config is never judged (modules/ is refused for the same reason)
+      if (name === 'gitdir') return "it names a submodule's own git folder"
+      return undefined
+    case 'extensions':
+      // the submodule paths are then read from this config (submodule.<name>.gitdir), not from the work tree
+      return name === 'submodulepathconfig' ? "it names where a submodule's git folder is" : undefined
     default:
       return undefined
   }

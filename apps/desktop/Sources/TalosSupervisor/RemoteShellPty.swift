@@ -32,7 +32,9 @@ final class RemoteShellPty: LocalProcessDelegate, TerminalDelegate, @unchecked S
   private var replyRetryScheduled = false
   static let replyCap = 4096
   static let replyRetrySeconds = 0.05
-  /// When the shell started (its pid is only its own while it is the process that started then).
+  /// The shell's pid and when it started (the pid is only its own while it is the process that started then). Kept here: SwiftTerm sets its
+  /// `shellPid` to 0 once the shell has exited, before it says so, and what the shell left running still has to be ended.
+  private var leader: pid_t = 0
   private var leaderStarted: UInt64 = 0
   private var ended = false
   private var hungUp = false
@@ -84,6 +86,7 @@ final class RemoteShellPty: LocalProcessDelegate, TerminalDelegate, @unchecked S
       kill(process.shellPid, SIGKILL)
       return false
     }
+    leader = process.shellPid
     leaderStarted = t
     keysFd = fcntl(process.childfd, F_DUPFD_CLOEXEC, 0)
     return keysFd >= 0
@@ -156,7 +159,7 @@ final class RemoteShellPty: LocalProcessDelegate, TerminalDelegate, @unchecked S
     hungUp = true
     ended = true
     replies = []
-    let leader = process.shellPid
+    let leader = self.leader
     let started = leaderStarted
     if leader > 1 {
       let family = RemoteShellProcs.family(leader: leader, leaderStarted: started, snapshot: RemoteShellProcs.snapshot())

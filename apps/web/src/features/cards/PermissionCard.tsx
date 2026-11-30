@@ -6,11 +6,16 @@
 // call (permissionCardAllowsPrimary, the same function the bridge re-checks). Hidden and direction-changing characters are shown
 // as visible markers. Deny is always there. What Claude wants to run is ALWAYS on the card's face (the start of the call and its
 // "Ends with:" line), never inside a disclosure: the explanation is an extra sentence, never a stand-in for the call, and Allow
-// does not wait for it. Only the whole body is behind Details. No Always allow here. A third button, "Allow ... for the rest of this session", shows only on a card the hook raised
+// does not wait for it. Only the whole body is behind Details. A third button, "Allow ... for the rest of this session", shows only on a card the hook raised
 // when Claude Code offered a plain rule that has content (`session_allow`, checked again here); it signs the same Allow with `session`.
+// A fourth, "Always allow: ...", shows when the bridge also says it can keep those rules (`session_allow.always_scope`, ALWAYS_ALLOW_TOOLS_FEATURE).
 // Everything is plain text. There is no Edit and no revise.
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 import {
+  AlwaysToolScope,
+  alwaysToolButtonWords,
+  alwaysToolScopeWords,
+  alwaysToolWarning,
   type CardT,
   cardExpiryMs,
   cleanDenyNote,
@@ -57,6 +62,12 @@ type Props = {
   onAllow: () => void
   /** Allow, and the same kind of call for the rest of this session (signed `session`). Offered only on a card with a clean `session_allow`. */
   onAllowSession?: (() => void) | undefined
+  /** Allow, and keep the rules as an Always allow in the scope named (signed `always` + `always_hash`). Offered only with the words below. */
+  onAlwaysAllow?: (() => void) | undefined
+  /** The Always allow button's words (alwaysToolShown), or undefined: no such button. */
+  alwaysWords?: string | undefined
+  /** The plain warning on the button when a rule is far broader than it looks (alwaysToolShown), or undefined. */
+  alwaysWarning?: string | undefined
   onDeny: () => void
   /** Deny with the owner's cleaned words (undefined: nothing left to say, a plain Deny). Offered only on a card with `deny_note`. */
   onDenyWithNote?: ((note: string | undefined) => void) | undefined
@@ -162,6 +173,15 @@ export function PermissionCardLive(props: Props) {
       </div>
       {sessionWords && props.onAllowSession ? (
         <SessionButton words={sessionWords} busy={busy} onClick={props.onAllowSession} />
+      ) : null}
+      {sessionWords && props.alwaysWords && props.onAlwaysAllow ? (
+        <SessionButton
+          words={props.alwaysWords}
+          busy={busy}
+          onClick={props.onAlwaysAllow}
+          always
+          warning={props.alwaysWarning}
+        />
       ) : null}
       {card.deny_note && props.onDenyWithNote ? <DenyNote busy={busy} onSend={props.onDenyWithNote} /> : null}
       <p className="mt-2 font-mono text-xs text-text-2" data-testid="card-expiry">
@@ -284,16 +304,57 @@ export function sessionRulesShown(card: CardT): SessionRuleT[] | null {
   return rules && typeof tool === 'string' && rules.every((r) => r.tool === tool) ? rules : null
 }
 
-function SessionButton({ words, busy, onClick }: { words: string; busy: boolean; onClick: () => void }) {
+/**
+ * What the Always allow button shows and signs, or null when there is none: the rules the third button shows (checked again here), the
+ * scope the bridge named (`main` or a thread id, checked again), and the words with the scope by its name. The owner signs the hash of
+ * exactly these rules and this scope (`alwaysToolHash`), so a relay that rewrites either gets a plain allow and nothing is kept.
+ */
+export function alwaysToolShown(
+  card: CardT,
+  threadName: string,
+): { rules: SessionRuleT[]; scope: string; words: string; warning: string | undefined } | null {
+  const rules = sessionRulesShown(card)
+  const scope = AlwaysToolScope.safeParse(card.session_allow?.always_scope)
+  if (!rules || !scope.success) return null
+  const name = alwaysToolScopeWords(scope.data, scope.data === card.thread_id ? threadName : undefined)
+  // computed here from the rules the owner signs (never carried on the card): a relay cannot take a warning away
+  return { rules, scope: scope.data, words: alwaysToolButtonWords(rules, name), warning: alwaysToolWarning(rules) }
+}
+
+function SessionButton({
+  words,
+  busy,
+  onClick,
+  always,
+  warning,
+}: {
+  words: string
+  busy: boolean
+  onClick: () => void
+  always?: boolean
+  warning?: string | undefined
+}) {
+  // "Always allow" is a lasting grant, so it never looks like the session button: a heavier accent border and a tint, and the warning colour
+  // with the plain warning inside the button when a rule is far broader than it looks
+  const look = !always ? '' : warning ? ' border-2 border-warn bg-surface-2' : ' border-2 border-accent bg-tint'
   return (
     <Button
       variant="outline"
-      className="mt-2 h-auto w-full whitespace-normal py-2 text-left [overflow-wrap:anywhere]"
+      className={`mt-2 h-auto w-full whitespace-normal py-2 text-left [overflow-wrap:anywhere]${look}`}
       disabled={busy}
       onClick={onClick}
-      data-card-session=""
+      data-card-session={always ? undefined : ''}
+      data-card-always={always ? '' : undefined}
+      data-card-always-broad={always && warning ? '' : undefined}
     >
-      {revealHidden(words)}
+      <span className="flex flex-col gap-1">
+        <span>{revealHidden(words)}</span>
+        {always && warning ? (
+          <span className="font-semibold text-warn" data-testid="always-warning">
+            {revealHidden(warning)}
+          </span>
+        ) : null}
+      </span>
     </Button>
   )
 }
@@ -333,6 +394,9 @@ function ApprovalSheet({
   error,
   onAllow,
   onAllowSession,
+  onAlwaysAllow,
+  alwaysWords,
+  alwaysWarning,
   onDeny,
   onDenyWithNote,
   onClose,
@@ -418,6 +482,9 @@ function ApprovalSheet({
             </div>
             {sessionWords && onAllowSession ? (
               <SessionButton words={sessionWords} busy={busy} onClick={onAllowSession} />
+            ) : null}
+            {sessionWords && alwaysWords && onAlwaysAllow ? (
+              <SessionButton words={alwaysWords} busy={busy} onClick={onAlwaysAllow} always warning={alwaysWarning} />
             ) : null}
           </div>
         </DialogPrimitive.Content>

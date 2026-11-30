@@ -547,7 +547,7 @@ async function cmdStatus(env: BridgeEnv, args: string[], io: CliIO, deps: CliDep
   // only a relay that answered is asked about: an unreachable one costs no request
   const rr = reachableBool
     ? await relayReleaseReport(
-        feedDeps(env, io.now),
+        feedDeps(env, io.now, deps.relay?.feedUrl),
         { release: relayRelease, version: relayVersion },
         { connected: (await import('./relay/doctor.ts')).isConnected(env.home) },
       )

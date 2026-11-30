@@ -5,7 +5,7 @@ import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { WorkersReader } from '../worker/files.ts'
 import { lastRecordUuid, type SessionErrorWatch, SINCE_SLACK_MS } from './session-error-watch.ts'
 import { STOP_LINE } from './stop-reason-words.ts'
-import { type StopLine, StopWatch, stopToldKey } from './stop-watch.ts'
+import { type StopAt, type StopLine, StopWatch, stopToldKey } from './stop-watch.ts'
 import { turnEndedSince } from './update-resend.ts'
 
 /** The words for a line (stop-reason-words.ts). */
@@ -48,13 +48,43 @@ export function stopLineStillCurrent(ctx: BridgeContext, thread: string): boolea
   return lastRecordUuid(dir, e.cwd, told.session) === told.last
 }
 
-/** A stop line was posted in this thread at or after `at` (the quiet notice then says nothing more about that message). */
-export function stopToldSince(ctx: BridgeContext, thread: string, at: number): boolean {
-  const told = Number(ctx.store.kvGet(stopToldKey(thread)) ?? Number.NaN)
-  return Number.isFinite(told) && told >= at
+const stopToldAtKey = (thread: string) => `stop_told_at:${thread}`
+
+/** Where the session was when the owner was last told why it stopped (a stop line or an error card): its transcript's last record. */
+export function noteStopRecord(ctx: BridgeContext, thread: string, session: string, last: string | undefined): void {
+  ctx.store.kvSet(stopToldAtKey(thread), JSON.stringify({ session, last }))
 }
 
-export function wireStopWatch(ctx: BridgeContext, errors: SessionErrorWatch, workers: () => WorkersReader): StopWatch {
+/**
+ * Was the owner told why this thread's session stopped at or after `at`, and is it still at that stop (the quiet notice then says
+ * nothing more about that message)? Once the session has gone on (another session, or a newer last record) the telling is spent.
+ * Where that cannot be read, it still counts.
+ */
+export function stopToldSince(ctx: BridgeContext, thread: string, at: number): boolean {
+  const told = Number(ctx.store.kvGet(stopToldKey(thread)) ?? Number.NaN)
+  if (!Number.isFinite(told) || told < at) return false
+  let was: { session?: unknown; last?: unknown }
+  try {
+    was = JSON.parse(ctx.store.kvGet(stopToldAtKey(thread)) ?? 'null') ?? {}
+  } catch {
+    return true
+  }
+  if (typeof was.session !== 'string' || typeof was.last !== 'string') return true
+  const e = new WorkersReader(ctx.paths.home).read()?.threads[thread]
+  const dir = claudeDirOf(ctx)
+  if (!e || !dir) return true
+  if (e.session_id !== was.session) return false
+  const now = lastRecordUuid(dir, e.cwd, was.session)
+  return now === undefined || now === was.last
+}
+
+export function wireStopWatch(
+  ctx: BridgeContext,
+  errors: SessionErrorWatch,
+  workers: () => WorkersReader,
+  /** Is this line's push the turn push's (turn-push.ts)? The line is then posted silent. */
+  quietLine: (thread: string, at: StopAt & { reasonAt?: number }) => boolean = () => false,
+): StopWatch {
   return new StopWatch({
     claudeDir: () => claudeDirOf(ctx),
     clock: ctx.clock,
@@ -63,19 +93,23 @@ export function wireStopWatch(ctx: BridgeContext, errors: SessionErrorWatch, wor
     sinceMs: ctx.clock.now() - SINCE_SLACK_MS,
     seen: (key) => ctx.store.kvGet(key) !== undefined,
     mark: (key) => ctx.store.kvSet(key, String(ctx.clock.now())),
+    unmark: (key) => ctx.store.kvDelete(key),
     ownerEndedSince: (thread, at) => turnEndedSince(ctx, thread, at),
     toldElsewhere: (thread, since) =>
       ctx.questions?.pendingFor(thread) === true || needsYouToldSince(ctx, thread, since),
     permissionPending: (thread) => ctx.permission.pendingFor(thread),
     told: (thread, session, last) => {
+      noteStopRecord(ctx, thread, session, last)
       if (last) ctx.store.kvSet(stopLastKey(thread), JSON.stringify({ session, last }))
     },
     errors,
-    post: async (thread, line) => {
+    post: async (thread, line, at) => {
       const ref = threadRef(ctx, thread)
+      const silent = quietLine(thread, { ...at, ...(line.at !== undefined ? { reasonAt: line.at } : {}) }) // decided now, before the await: the turn push may be paid right after
       await postSystemNotice(ctx, stopLineText(ref.name, line), {
         thread: ref,
         actions: [{ kind: 'open_terminal', thread }],
+        ...(silent ? { silent: true } : {}),
       })
     },
     warn: (msg, f) => ctx.log.warn(msg, f),

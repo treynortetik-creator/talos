@@ -23,7 +23,9 @@ extension WorkerManager {
     var out: [NeedsYouPopupItem] = []
     for id in rt.keys.sorted() {
       guard let r = rt[id], let d = r.entry.dialog, r.offer.sinceAwake != nil, Self.offerStates.contains(r.entry.state), d.isValid,
-        !r.offer.pressed(d.id), !r.offer.disturbed  // the screen changed under it: a click could only say so; a new sighting follows
+        !r.offer.pressed(d.id), !r.offer.disturbed,  // the screen changed under it: a click could only say so; a new sighting follows
+        d.questions == nil,  // several questions have no popup: it has no way to answer them, and the pane is right there at the Mac
+        d.kind.hasPopup
       else { continue }
       out.append(NeedsYouPopupItem(thread: id, threadName: threadName(id), dialog: d))
     }
@@ -43,7 +45,7 @@ extension WorkerManager {
   }
 
   private func popupClick(_ id: String, _ dialogId: String, _ action: NeedsYouPopupAction) -> PopupAnswerResult {
-    guard WorkerSpec.isThreadId(id), let r = rt[id], let offer = r.entry.dialog, r.offer.sinceAwake != nil, folderIsReal(id),
+    guard WorkerSpec.isThreadId(id), let r = rt[id], let offer = r.entry.dialog, offer.kind.hasPopup, r.offer.sinceAwake != nil, folderIsReal(id),
       ExactText.equal(offer.id, dialogId), let expires = ISOTime.parse(offer.expires_at), now() < expires
     else { return .nothing(.notOffered) }
     // one press per dialog id, whoever comes first: a verified card answer pressed (or opened) already

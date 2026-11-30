@@ -19,6 +19,7 @@ struct TmuxViewerAttachedSendTests {
     private let viewerInput = Pipe()
 
     init() throws {
+      TmuxReaper.watchThisRun()
       let c = TmuxCommands(tmux: Rig.tmuxPath!, socket: socket, configPath: Rig.tmuxConf, session: "t-view")
       // `cat -v` with the tty's echo off: what arrives is printed once. READY once the echo is off.
       let made = Self.run(c.newSession(argv: ["/bin/sh", "-c", "stty -echo; echo READY; exec /bin/cat -v"], cwd: "/"))

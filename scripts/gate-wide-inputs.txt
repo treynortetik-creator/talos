@@ -25,6 +25,8 @@
 ^scripts/tmp-sweep-prefixes\.txt$
 ^scripts/ci-local/locks\.sh$
 ^scripts/gate-fast-keepout\.txt$
+# the list of paths that need the Mac app's tests: gate.sh and gate-push.sh's race check ask it
+^scripts/ci-desktop-gate\.sh$
 ^scripts/denylist\.generic\.txt$
 # the size step (gate.sh runs scripts/size-budget.test.ts) and the bridge suite's runner (gate.sh runs it from apps/bridge)
 ^scripts/size-(budget\.test\.ts|budget\.json|report\.ts)$

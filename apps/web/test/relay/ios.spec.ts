@@ -49,5 +49,8 @@ test('iOS Home Screen app with no session and no link shows [Paste setup link]',
   await page.getByLabel('Or type the link or code').fill('not a link')
   await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page.getByRole('alert')).toContainText("doesn't look like a setup link")
-  expect(harness.authCalls).toEqual([])
+  // The pairing screen may ask GET /api/me whether this device is paired after all (stillPaired.ts); that read
+  // changes nothing. No enroll, device or other auth call went out.
+  expect(harness.authCalls.filter((c) => c !== 'GET /api/me')).toEqual([])
+  expect(harness.failedAuthCalls).toBe(0)
 })

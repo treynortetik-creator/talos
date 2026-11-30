@@ -4,9 +4,24 @@ import type { Storage } from './storage.ts'
 
 const KEY = 'device'
 
+/** A key is saved here and this read could not give it back. Not the same as having none: read again, never replace it. */
+export class DeviceKeyUnreadableError extends Error {
+  constructor() {
+    super("This device's saved key could not be read.")
+    this.name = 'DeviceKeyUnreadableError'
+  }
+}
+
+/**
+ * The stored key, or null when none was ever saved (the browser answers `undefined`). Any other answer without a whole key
+ * is a failed read and throws: WebKit gives `null`, with no error, for a saved row whose CryptoKey it cannot unwrap (that
+ * needs an item from the system Keychain, which is not always readable).
+ */
 export async function loadDeviceKey(storage: Storage): Promise<DeviceKey | null> {
-  const k = await storage.get<DeviceKey>('keys', KEY)
-  return k?.privateKey && k.publicJwk && k.deviceId ? k : null
+  const k = await storage.get<DeviceKey | null>('keys', KEY)
+  if (k === undefined) return null
+  if (k?.privateKey && k.publicJwk && k.deviceId) return k
+  throw new DeviceKeyUnreadableError()
 }
 
 /**

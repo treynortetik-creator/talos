@@ -132,7 +132,8 @@ session.
   `apps/desktop` for `/Users/` instead.
 - **Fast checks.** `bash scripts/gate.sh --checks-only` runs typecheck, lint, the personal check, the size budget and the timing lint
   (a literal wait or a test whose waits outrun its timeout, on the lines you changed: `// timing-ok: <reason>` allows one; a
-  skipped test needs `// skip: <why>`) in seconds. Run it after your LAST commit and after any rebase, and report its result: a formatter or size error on the
+  skipped test needs `// skip: <why>`) in seconds. Run it after your LAST commit and after any rebase, and report its result, including its `size: warning:` lines (a production file over 1,000 lines is a warning, never a refusal; list
+  them, do not shuffle code just to get under the cap). A formatter or type error on the
   final head is the most common refused push. `bash scripts/gate.sh --plan` prints what the full gate would run.
 
 ## 6. Pushing and handing off

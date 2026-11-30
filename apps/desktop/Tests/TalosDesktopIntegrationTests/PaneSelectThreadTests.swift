@@ -66,6 +66,27 @@ struct PaneSelectThreadTests {
     #expect(r.offer?.id == o.id, "the same prompt, still there: the same card")
   }
 
+  /// The notice's wait and the card's wait are timed apart, and a slow tmux between them let the notice's end first: the thread was told Talos
+  /// could not card a prompt it carded one look later. The settle time sits between the second look's start (one slow call, about 4 s, after the
+  /// first) and its end (a second slow call, the check of who is typing, about 8 s), so the card is not due when that look starts and the line is
+  /// when it ends.
+  @Test(arguments: ["tool", "question"])
+  func aSlowLookDoesNotSayThereIsNoCardForAPromptWhoseCardIsStillComing(pane: String) throws {
+    let (r, keys, log, _) = try make(pane)
+    defer { r.teardown(); keys.remove() }
+    r.tmuxBin = try r.faultShim()
+    _ = r.makeManager()
+    r.trackNotices(log)
+    r.mgr.tune { $0.cardAckWait = 600; $0.dialogSettle = 6; $0.callTimeout = 20 }
+    try r.fault("list-clients", "lagLater")
+    r.mgr.startTicking()
+    try r.wake("trip")
+    #expect(r.wait(60) { r.offer != nil }, "no offer: \(r.why("trip")) \(r.mgr.needsYou())")
+    // timing-ok: a negative window: a line posted just before the card is on its own thread and lands within this
+    usleep(1_000_000)
+    #expect(log.all.isEmpty && keys.keys.isEmpty, "\(keys.keys) \(log.all)")
+  }
+
   @Test func aQuestionIsACardWithItsRowsAndOtherForItsFreeTextRow() throws {
     let (r, keys, _, _) = try make("question")
     defer { r.teardown(); keys.remove() }
@@ -157,6 +178,26 @@ struct PaneSelectThreadTests {
     #expect(r.wait(20) { !log.all.isEmpty }, "no line: \(r.mgr.needsYou())")
     #expect(r.offer == nil)
     #expect(log.all.first?.text == "This thread's session is asking several questions at once, which Talos cannot put on a card. Answer them at the Mac.")
+    #expect(keys.keys.isEmpty)
+  }
+
+  /// The prompt gone for a moment (less than the settle that ends an offer) and back with the same text may be another ask that reads alike (the
+  /// agent asking again after a No at the pane): a new card, and the earlier tap presses nothing.
+  @Test func aPromptThatWentAwayForAMomentAndCameBackIsANewCard() throws {
+    let blink = NSTemporaryDirectory() + "talos-pane-swap-blink-\(UUID().uuidString)"
+    defer { try? FileManager.default.removeItem(atPath: blink) }
+    let (r, keys, _, owner) = try make("tool", ["FAKE_PANE_BLINK": blink])
+    defer { r.teardown(); keys.remove() }
+    let o = try offered(r)
+    r.mgr.tune { $0.dialogSettle = 8 }
+    #expect(FileManager.default.createFile(atPath: blink, contents: Data()))
+    // timing-ok: the pane draws the blank within 1 s and stays blank under the 8 s settle; the popup stops listing the offer once seen
+    #expect(r.wait(6) { r.mgr.popupOffers().isEmpty }, "the blank was not noticed")
+    #expect(r.offer?.id == o.id, "a moment away does not end the offer")
+    try FileManager.default.removeItem(atPath: blink)
+    try r.writeAnswer(o, owner: owner, choice: 0, control: "ctl_1")
+    nothing(r, keys, control: "ctl_1")
+    #expect(r.wait(30) { r.offer.map { $0.id != o.id } ?? false }, "no new card: \(String(describing: r.offer))")
     #expect(keys.keys.isEmpty)
   }
 

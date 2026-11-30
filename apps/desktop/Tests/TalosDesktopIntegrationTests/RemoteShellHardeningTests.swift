@@ -38,6 +38,28 @@ struct RemoteShellHardeningTests {
     #expect(waitUntil { !r.host.isOpen })
   }
 
+  /// The shell ends by itself (`exit`; Ctrl+D is the same end). It has been reaped by the time the app is told, and what it left running must
+  /// still be ended: one job is `nohup`, one ignores SIGHUP (so only the SIGKILL pass ends it).
+  @Test func backgroundJobsEndWhenTheShellExitsByItself() throws {
+    let r = try RemoteShellRig(killAfter: 0.4)
+    defer { r.end() }
+    let c = try r.connect()
+    #expect(r.opened(c))
+    c.send("input", r.input(n: 1, "echo SH=$$\r"))
+    #expect(waitUntil { rigPid("SH", in: c.text) != nil })
+    c.send("input", r.input(n: 2, "nohup sleep 9981 > /dev/null 2>&1 & echo BGA=$!\r"))
+    c.send("input", r.input(n: 3, "(trap '' HUP; exec sleep 9982 > /dev/null 2>&1) & echo BGB=$!\r"))
+    #expect(waitUntil { ["SH", "BGA", "BGB"].allSatisfy { rigPid($0, in: c.text) != nil } })
+    let shell = try #require(rigPid("SH", in: c.text))
+    let jobs = try ["BGA", "BGB"].map { try #require(rigPid($0, in: c.text)) }
+    defer { for p in jobs + [shell] where rigAlive(p) { kill(p, SIGKILL) } }  // only if the test failed: these are this test's own
+    #expect(waitUntil { jobs.allSatisfy(rigAlive) }, "the jobs are running")
+    c.send("input", r.input(n: 4, "exit\r"))
+    #expect(c.waitOp("closed") && c.ops("closed").last?["why"] as? String == "pane_gone")
+    #expect(waitUntil(timeout: 8) { !rigAlive(shell) && jobs.allSatisfy { !rigAlive($0) } }, "the family is gone: shell \(rigAlive(shell)), jobs \(jobs.map(rigAlive))")  // timing-ok: HUP, then SIGKILL after the rig's 0.4 s
+    #expect(waitUntil { !r.host.isOpen })
+  }
+
   /// A shell whose start time cannot be read could never be told from another process with its pid, so it must not run: it is killed where it
   /// was started and the open is refused.
   @Test func aShellWhoseStartTimeCannotBeReadIsKilledAndTheOpenIsRefused() throws {

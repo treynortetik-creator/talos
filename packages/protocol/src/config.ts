@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { AlwaysAllowList } from './always-allow.ts'
+import { AlwaysToolList } from './always-allow-tools.ts'
 import { HttpsUrl, IntegrationId, IsoTs, ThreadId } from './ids.ts'
 import { cardKindFacts, Thread } from './models.ts'
 import { NyxUrl } from './nyx.ts'
@@ -130,6 +131,12 @@ export const AgentConfig = z.object({
   os_sandbox: z.boolean().optional().catch(undefined),
   /** "Always allow": the send kinds sent without a card (always-allow.ts). An unreadable list is no list. */
   always_allow: AlwaysAllowList.default([]).catch([]),
+  /**
+   * "Always allow" for Claude Code tool rules (always-allow-tools.ts): the rules Claude Code itself offered, kept per scope (a proven
+   * thread, or `main`). Written only by the owner's signed tap on a permission card or his signed change in Settings; the agent never
+   * writes it. Absent = none. An entry that is not valid is dropped when the file is read (asking again is the safe side).
+   */
+  always_allow_tools: AlwaysToolList,
   /** Option C (docs/OPTION-C.md): the master switch and limits for per-thread sessions. Absent = off. */
   dedicated: DedicatedConfig.optional().catch(undefined),
   /**

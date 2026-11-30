@@ -122,6 +122,8 @@ export type CardResolveInput = {
   choice?: number
   /** The owner's own words for a dialog card's free-text option (signed in the frame). */
   text?: string
+  /** A dialog card of several questions: one answer for each, in order (signed in the frame). */
+  answers?: Array<{ choice: number; text?: string | undefined }>
   /**
    * "Always allow <kind>" (always-allow.ts): only with action 'primary' on a card that offers it (cardOffersAlways), and only when the
    * bridge says ALWAYS_ALLOW_FEATURE. Goes inside the signed frame.
@@ -134,6 +136,12 @@ export type CardResolveInput = {
   session?: true
   /** With `session`: the hash of the rules the button showed (protocol `sessionRulesHash`), signed in the frame so the bridge and the hook can tell a rewritten button. */
   sessionHash?: string
+  /**
+   * "Always allow" on a permission card's tool rule (always-allow-tools.ts): only with `session`, on a card whose `session_allow` names an
+   * `always_scope`, and only when the bridge says ALWAYS_ALLOW_TOOLS_FEATURE. The hash of the rules AND the scope the button showed
+   * (`alwaysToolHash`); goes inside the signed frame next to `always`.
+   */
+  alwaysHash?: string
 }
 
 /** Typed HTTP API (spec 3.8). Every shape comes from the route table in `@talos-app/protocol`. */

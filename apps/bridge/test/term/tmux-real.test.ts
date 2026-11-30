@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { b64urlDecode, type Frame, TERM_KEY_MAX_BYTES, TERM_RING_BYTES } from '@talos-app/protocol'
-import { fakeClock, t, tmuxTestPrefix, waitFor } from '@talos-app/testkit'
+import { fakeClock, t, testTmuxSocket, waitFor } from '@talos-app/testkit'
 import {
   parseClientActivity,
   REMOTE_TYPED_OPTION,
@@ -33,7 +33,7 @@ const haveTmux = TMUX !== '' && versionIsSupported(spawnSync(TMUX, ['-V']).stdou
 /** This tmux has the `bracket_paste_flag` format (tmux 3.4, as on Ubuntu 24.04, has not: it reads empty there, so a keyframe cannot carry it). */
 const knowsBracketPaste = ((): boolean => {
   if (!haveTmux) return false
-  const s = `talos-bp-probe-${process.pid}`
+  const s = testTmuxSocket(`bp-probe-${process.pid}`)
   const tm = (...a: string[]) => spawnSync(TMUX, ['-L', s, '-f', '/dev/null', ...a], { env: process.env })
   tm('new-session', '-d', '-s', 'p', 'sleep 5')
   const v = tm('display-message', '-p', '-t', 'p', '#{bracket_paste_flag}').stdout?.toString().trim() ?? ''
@@ -70,7 +70,7 @@ afterEach(() => {
 /** A tmux server of its own with a session `agent` whose pane prints whatever is written to `write()`. */
 /** `raw`: the pty does not translate output (`stty -opost`), so every byte written to the pane comes out as one byte, whatever the load. */
 function pane(opts: { cols?: number; rows?: number; session?: string; raw?: boolean } = {}) {
-  const socket = `${tmuxTestPrefix()}-${process.pid}-${n++}`
+  const socket = testTmuxSocket(`${process.pid}-${n++}`)
   sockets.push(socket)
   const dir = mkdtempSync(join(tmpdir(), 'talos-term-'))
   dirs.push(dir)
@@ -115,7 +115,7 @@ function pane(opts: { cols?: number; rows?: number; session?: string; raw?: bool
  * the test types is what the file holds, byte for byte, and nothing else is in it.
  */
 function rawPane() {
-  const socket = `${tmuxTestPrefix()}-${process.pid}-${n++}`
+  const socket = testTmuxSocket(`${process.pid}-${n++}`)
   sockets.push(socket)
   const dir = mkdtempSync(join(tmpdir(), 'talos-term-'))
   dirs.push(dir)
@@ -392,7 +392,7 @@ describe.skipIf(!haveTmux)('the control-mode reader (real tmux, private socket)'
 
 /** A pane whose program is `cat` on its own tty: what is typed into it comes back on the screen. */
 function typingPane() {
-  const socket = `${tmuxTestPrefix()}-${process.pid}-${n++}`
+  const socket = testTmuxSocket(`${process.pid}-${n++}`)
   sockets.push(socket)
   const r = spawnSync(
     TMUX,

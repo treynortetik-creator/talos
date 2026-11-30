@@ -1,11 +1,13 @@
 // The `ready` frame: what a socket is told on connecting (policy, presence, features and, for an app, the owner's state).
 // Handler of the Hub class (hub.ts), which forwards to it.
 import {
+  ASK_TABS_FEATURE,
   BRIDGE_STANDBY_FEATURE,
   CONFIG_PROPOSE_FEATURE,
   CUSTOM_THEMES_FEATURE,
   FEATURES_IMPLIED_FEATURE,
   FEATURES_MAX_V1,
+  GENERIC_SELECT_FEATURE,
   HEARTBEAT_FEATURE,
   MAX_FRAME_BYTES,
   NEEDS_YOU_FEATURE,
@@ -14,8 +16,10 @@ import {
   QUIET_LINES_FEATURE,
   SCHEDULES_FEATURE,
   SCHEDULES_FEATURE_V2,
+  SIGNIN_CARD_FEATURE,
   stripDeviceHidden,
   type ThreadT,
+  TURN_PUSH_FEATURE,
   WIDE_FEATURES_FEATURE,
   withLegacyMirror,
 } from '@talos-app/protocol'
@@ -34,7 +38,8 @@ export type ReadyCtx = {
 }
 
 export const readyFrames = {
-  ready(this: ReadyCtx, forApp: boolean): Record<string, unknown> {
+  /** `bridgeFeatures`: the bridge hello's list, for the bridge's own `ready` (an app's leaves it out). */
+  ready(this: ReadyCtx, forApp: boolean, bridgeFeatures: readonly string[] = []): Record<string, unknown> {
     const base = mkFrame(this.d.clock, 'ready', {
       session_id: `sess_${newUlid().slice(-12)}`,
       policy: { max_frame_bytes: MAX_FRAME_BYTES, ping_ms: PING_MS },
@@ -54,7 +59,16 @@ export const readyFrames = {
           FEATURES_IMPLIED_FEATURE, // reads a bridge's features-implied/1 as its retired features
           ...relayFeatureList(),
         ]),
-      ].slice(0, FEATURES_MAX_V1), // an older bridge refuses a longer `ready`
+      ]
+        .slice(0, FEATURES_MAX_V1) // an older bridge refuses a longer `ready`
+        // past the cap, only to a bridge whose hello listed it: that bridge sends turn.push and reads a longer list (FEATURES_MAX)
+        // SIGNIN_CARD_FEATURE goes the same way (a bridge that lists turn-push/1 reads a longer `ready`): the web build this relay
+        // ships has the sign-in card's code box, so that bridge's supervisor may start a login
+        .concat(!forApp && bridgeFeatures.includes(TURN_PUSH_FEATURE) ? [TURN_PUSH_FEATURE, SIGNIN_CARD_FEATURE] : [])
+        // the same for a card of several questions: this relay passes its signed answers and ships a page that draws it
+        .concat(!forApp && bridgeFeatures.includes(ASK_TABS_FEATURE) ? [ASK_TABS_FEATURE] : [])
+        // and for the generic menu card: this relay takes the kind and ships a page that draws it
+        .concat(!forApp && bridgeFeatures.includes(GENERIC_SELECT_FEATURE) ? [GENERIC_SELECT_FEATURE] : []),
     })
     if (!forApp) return base
     const cfg = this.cfg()

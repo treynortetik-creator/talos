@@ -112,6 +112,33 @@ final class NativeKeyStoreTests: XCTestCase {
         XCTAssertNotNil(NativeKeyStore.encKey(keyId: keyB))
     }
 
+    func testAnActDeviceKeyLeftAloneIsFoundAndRemovedFromTheAppsOwnGroup() throws {
+        let app = try XCTUnwrap(NativeKeyStore.appGroup(), "TalosAppKeychainGroup is in the app's Info.plist")
+        XCTAssertNotEqual(app, NativeKeyStore.group(), "no extension lists this group")
+        let item: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: "app.talos.push",
+                                     kSecAttrAccount: "acthi.\(keyC)", kSecAttrAccessGroup: app]
+        var add = item
+        add[kSecValueData] = Data("handle".utf8)
+        XCTAssertEqual(SecItemAdd(add as CFDictionary, nil), errSecSuccess)
+        XCTAssertTrue(NativeKeyStore.keyIdsWithKeys().contains(keyC))
+        NativeKeyStore.removeKeys(exceptKeyIds: [])
+        XCTAssertEqual(SecItemCopyMatching(item as CFDictionary, nil), errSecItemNotFound)
+    }
+
+    func testARefusedCertificateIsDroppedOnlyWhileItIsStillTheStoredOne() throws {
+        _ = try NativeKeyStore.ensureKeys(keyId: keyA)
+        _ = try NativeKeyStore.ensureKeys(keyId: keyB)
+        try plantLegacy(["acert.\(keyA)": Data("newer".utf8), "acert.\(keyB)": Data("refused".utf8)])
+        // a newer certificate landed while the old one's tap was on the wire: it stays
+        NativeKeyStore.dropActCert("refused", keyId: keyA)
+        XCTAssertEqual(NativeKeyStore.actCert(keyId: keyA), "newer")
+        XCTAssertEqual(NativeKeyStore.actCert(keyId: keyB), "refused", "another pairing's is never touched")
+        NativeKeyStore.dropActCert("newer", keyId: keyA)
+        XCTAssertNil(NativeKeyStore.actCert(keyId: keyA))
+        XCTAssertEqual(NativeKeyStore.actCert(keyId: keyB), "refused")
+        XCTAssertNotNil(NativeKeyStore.actKey(keyId: keyA), "only the certificate goes")
+    }
+
     // MARK: Keys made before relays had their own
 
     private func plantLegacy(_ accounts: [String: Data]) throws {

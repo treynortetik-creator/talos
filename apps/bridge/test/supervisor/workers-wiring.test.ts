@@ -39,7 +39,6 @@ import {
 import { fenceDenyRules, foldsCase, mainNarrowedMode } from '../../src/supervisor/worker-policy.ts'
 import { defaultPreamble } from '../../src/supervisor/worker-preamble.ts'
 import { WORKER_EXTRA_DENY } from '../../src/supervisor/worker-spec.ts'
-import type { WorkerThread } from '../../src/supervisor/worker-types.ts'
 import {
   dedicatedMaxLive,
   dedicatedThreads,
@@ -51,6 +50,7 @@ import {
   mainSettingsRefusal,
   workerPlanner,
 } from '../../src/supervisor/workers-wiring.ts'
+import type { WorkerThread } from '../../src/worker-lifecycle/worker-types.ts'
 import { cleanupReleases, sealedRelease } from './kit-release-fixture.ts'
 
 // The stand-in python3 files these tests build in temp folders are this user's own: the two trust rules (the system's folder

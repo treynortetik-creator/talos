@@ -301,7 +301,9 @@ describe('a settings change under a config grant', () => {
   )
 
   test('every key in CONFIG_TRUST_KEYS is covered by the table above', () => {
-    for (const k of CONFIG_TRUST_KEYS) expect(TRUST.some(([p]) => p === k || p.startsWith(`${k}.`))).toBe(true)
+    // `always_allow_tools` is no agent row at all (a proposal for it is refused by name, never a card): config-propose.test.ts holds that
+    for (const k of CONFIG_TRUST_KEYS.filter((k) => k !== 'always_allow_tools'))
+      expect(TRUST.some(([p]) => p === k || p.startsWith(`${k}.`))).toBe(true)
   })
 
   test(

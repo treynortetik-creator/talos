@@ -35,6 +35,36 @@ struct KeyGuardTests {
       var probes: [Probe]
     }
     var status_row_probes: Probes
+    struct PaneIntent: Decodable {
+      var name: String
+      var capture: String?
+      var hostile: String?
+      var kind: String
+      var bound: String
+      var allow: Bool
+    }
+    var pane_intents: [PaneIntent]
+  }
+
+  /// The pane-card rows both guards are checked against (apps/bridge/test/supervisor/pane-key-guard.test.ts walks them too). A row's `number` is
+  /// Linux's: the Mac's intent carries the screen only. At the usage limit the Mac's key is its own card's Escape.
+  @Test func theSharedPaneIntentRowsAllowExactlyWhatTheTableSays() throws {
+    struct Hostile: Decodable { var hostile: [String: [String]] }
+    let hostile = try JSONDecoder().decode(Hostile.self, from: Data(contentsOf: Self.fixtures.appendingPathComponent("pane-select-vectors.json"))).hostile
+    let rows = try Self.vectors().pane_intents
+    #expect(rows.filter(\.allow).count >= 4)
+    for v in rows {
+      let screen = try v.hostile.map { try #require(hostile[$0], "\(v.name)") } ?? Self.capture(try #require(v.capture, "\(v.name)"))
+      let kind = try #require(PaneSelect.Kind(rawValue: v.kind), "\(v.name)")
+      let intent: KeyGuard.Intent
+      if kind == .usageLimit {
+        let limit = UsageLimitScreen.limitKey(PaneSelect.read(rows: screen.map(InputBoxAttributes.stripEscapes))?.limit ?? .init())
+        intent = .usageLimit(KeyGuard.UsageBinding(bound: v.bound, limit: limit, step: .escape))
+      } else {
+        intent = .pane(KeyGuard.PaneBinding(kind: kind, bound: v.bound))
+      }
+      #expect(KeyGuard.allows(screen, intent: intent) == v.allow, "\(v.name)")
+    }
   }
 
   static func vectors() throws -> Vectors {
@@ -335,6 +365,35 @@ struct KeyGuardTests {
     #expect(BoxFrame.refusedShapes(base + ["  ⏸ manual mode on · ⚠ yes"], bottomRule: 3) == ["5:asu"])
   }
 
+  /// Claude Code 2.1.332 marks a session connected through Remote Control with `/rc` at the right edge of the status row, drawn as a terminal
+  /// hyperlink (OSC 8: `ESC ] 8 ; id=..; <url> ESC \\`, the text `/rc`, `ESC ] 8 ; ; ESC \\`). The box and the rows under it, as captured from a live
+  /// pane (real-2.1.332-remote-control; the session link in it is a same-width placeholder). Before this the hyperlink's invisible part was read as
+  /// text on the row, so the row refused (`row_under_box`) every second and every pointer for the thread was held.
+  @Test func theRemoteControlMarkerOf2_1_332TakesTheEmptyBox() throws {
+    let ansi = try Self.capture("real-2.1.332-remote-control/bottom.txt")
+    #expect(ansi.contains { $0.contains("\u{1B}]8;") }, "control: the capture carries the hyperlink escapes")
+    let plain = TmuxCommands.parseCapture(
+      try String(contentsOf: Self.fixtures.appendingPathComponent("real-2.1.332-remote-control/bottom.txt"), encoding: .utf8))
+    #expect(plain.contains { $0.hasSuffix("/rc") }, "control: the plain capture shows the marker")
+    for (name, rows) in [("with escapes", ansi), ("plain", plain)] {
+      #expect(KeyGuard.refusal(rows, intent: .box(.empty))?.why == nil, "\(name)")
+      #expect(InputBoxAttributes.draftPresent(escapedRows: rows) == false, "\(name): the box reads as empty")
+    }
+    // what the box holds is still read: Talos's line in this box takes the Enter, an owner's draft in it holds the key
+    var ours = ansi
+    ours[1] = "❯\u{00A0}" + PointerTyper.text
+    #expect(KeyGuard.refusal(ours, intent: .box(.ours))?.why == nil)
+    var draft = ansi
+    draft[1] = "❯\u{00A0}hello there"
+    #expect(KeyGuard.refusal(draft, intent: .box(.empty))?.why == "box_not_empty")
+    // the hyperlink's invisible part is never text: whole sequences go, whichever way they end; one that never ends stays visible
+    let esc = "\u{1B}"
+    #expect(InputBoxAttributes.stripEscapes("a \(esc)]8;;https://x.example/p?q=1\(esc)\\link\(esc)]8;;\(esc)\\ b") == "a link b")
+    #expect(InputBoxAttributes.stripEscapes("a \(esc)]8;;u\u{07}link\(esc)]8;;\u{07} b") == "a link b")
+    #expect(InputBoxAttributes.stripEscapes("a \(esc)]8;;https://x.example never ends").contains("https://x.example"))
+    #expect(KeyGuard.refusal(Array(ansi.prefix(4)) + ["  Talos: Opus 5.5 | 7d: 66%    \(esc)]8;;https://x.example never ends/rc"], intent: .box(.empty))?.why == "row_under_box")
+  }
+
   /// The agents panel is read by its BLOCK (real-2.1.329/agents-panel-finished): an exact `⏺ main`, then up to five agent rows of any text, then
   /// "↓ N more" last. The same rows alone, out of order, with a pointer on one (a focused panel), as a viewed agent's `◯ main`, a sixth agent,
   /// or a row inside the block that is no agent row all refuse. Before this the real rows refused the key every second for 11 hours.
@@ -367,7 +426,7 @@ struct KeyGuardTests {
   /// or format character refused whole. Every vector both ways, and each refused one also refused for the Enter (`box-ours`).
   @Test func unknownStatusPartsAreAllowedOnlyAsTheSharedTableSays() throws {
     let v = try Self.vectors().status_row_vectors.vectors
-    #expect(v.count == 110)
+    #expect(v.count == 122)
     for t in v {
       let rows = ["⏺ Done.", Self.rule, "❯ ", Self.rule] + t.rows
       #expect(KeyGuard.allows(rows, intent: .box(.empty)) == t.box_empty, "\(t.name)")

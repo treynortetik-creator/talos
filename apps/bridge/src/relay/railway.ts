@@ -80,6 +80,8 @@ function refusal(kind: TokenKind): RailwayError {
     'not_signed_in',
   )
 }
+/** The words a test process's client with no stand-in Railway is refused with (it never goes out). */
+const REAL_IN_TEST = 'A test reached for the real Railway'
 const DOWN = () => new RailwayError("Railway isn't answering. Try again in a few minutes.", 'railway_down')
 
 function fromMessage(message: string, kind: TokenKind, token: string): RailwayError {
@@ -128,8 +130,7 @@ export class Railway {
   }
 
   private async call(op: Operation, variables: Record<string, string> = {}): Promise<Record<string, unknown>> {
-    if (this.realInTest)
-      throw new RailwayError('A test reached for the real Railway: point railwayTestSeam at a fake first.', 'other')
+    if (this.realInTest) throw new RailwayError(`${REAL_IN_TEST}: point railwayTestSeam at a fake first.`, 'other')
     const { kind, token } = this.auth
     const headers: Record<string, string> = {
       'content-type': 'application/json',
@@ -248,21 +249,35 @@ export class Railway {
 
 export type Identified = { kind: 'project'; projectId: string; environmentId: string } | { kind: 'account' }
 
+/** Railway said no to this token as this kind (refused, or nothing of the kind found). */
+const saidNo = (e: unknown): boolean =>
+  e instanceof RailwayError && (e.code === 'not_signed_in' || e.code === 'not_found')
+/** No use trying the other kind: Railway is down, or a test has no stand-in Railway (railwayTestSeam). */
+const stopsHere = (e: unknown): boolean =>
+  e instanceof RailwayError && (e.code === 'railway_down' || e.message.startsWith(REAL_IN_TEST))
+
 /**
  * Which kind of token this is: tried as a project token first (the project header and the read-only token query), else as an
- * account or workspace token (the bearer header and the identity query). A token neither accepts says so naming both headers.
+ * account or workspace token (the bearer header and the identity query). The other kind is tried whatever the first answer was
+ * (Railway's answer to the wrong header is not pinned anywhere), except when Railway is down. The token is "refused" only when
+ * both answers were Railway's no; otherwise the first other trouble (an answer that cannot be read, any other error) is passed
+ * on in its own words, never reported as a refused token.
  */
 export async function identifyToken(token: string, opts: RailwayOptions = {}): Promise<Identified> {
+  let first: unknown
   try {
     return { kind: 'project', ...(await new Railway({ kind: 'project', token }, opts).projectToken()) }
   } catch (e) {
-    if (e instanceof RailwayError && e.code === 'railway_down') throw e
+    if (stopsHere(e)) throw e
+    first = e
   }
   try {
     await new Railway({ kind: 'account', token }, opts).me()
     return { kind: 'account' }
   } catch (e) {
-    if (e instanceof RailwayError && e.code === 'railway_down') throw e
+    if (stopsHere(e)) throw e
+    if (!saidNo(first)) throw first
+    if (!saidNo(e)) throw e
   }
   throw new RailwayError(
     "Railway refused the token. I tried it as a project token (the Project-Access-Token header) and as an account or workspace token (the Authorization: Bearer header), and neither was accepted. Check it was copied whole, then make a new project token in Railway (Project, Settings, Tokens, for the relay's environment) and run talos-app relay connect again.",

@@ -17,24 +17,23 @@ import {
   type CardT,
   CONSUMABLE_FRAME_TYPES,
   composeScheduleCard,
+  FRAME_SETS,
   type Frame,
   type FrameType,
   fromChronosChange,
   generateBridgeKey,
   HEARTBEAT_FEATURE,
-  HEARTBEAT_OWNER_FRAME_TYPES,
   type JwkP256T,
   newId,
   parseFrameText,
   payloadHash,
-  SCHEDULE_OWNER_FRAME_TYPES,
   SCHEDULES_FEATURE,
   ScheduleCardBindingError,
   type ScheduleCardPayloadT,
   type SchedulerAdapter,
   signChallenge,
   toChronosChange,
-  V2_READ_OWNER_FRAME_TYPES,
+  type V2_READ_OWNER_FRAME_TYPES,
   V2_READ_RESPONSE_FOR,
   verifyOwnerFrame,
 } from '@talos-app/protocol'
@@ -164,11 +163,11 @@ const EMPTY_READ: Record<FakeReadType, (f: Record<string, unknown>) => Record<st
   }),
 }
 
-const OWNER_TYPES = new Set(['message', 'card.resolve'])
+const OWNER_TYPES = FRAME_SETS.owner
 const MAX_AGE_MS = 8 * 24 * 3600_000
 const MAX_FUTURE_MS = 2 * 60_000
-const SCHEDULE_OWNER = new Set<string>([...SCHEDULE_OWNER_FRAME_TYPES, ...HEARTBEAT_OWNER_FRAME_TYPES])
-const V2_READ = new Set<string>(V2_READ_OWNER_FRAME_TYPES)
+const SCHEDULE_OWNER = FRAME_SETS.scheduleOwner
+const V2_READ = FRAME_SETS.v2Read
 const SCHEDULE_FRESH_MS = 2 * 60_000 // run_now / control (S2.2)
 
 export class FakeBridge {
@@ -631,8 +630,7 @@ export class FakeBridge {
     if (V2_READ.has(frame.type)) return this.onReadFrame(frame, raw)
 
     if (!(CONSUMABLE_FRAME_TYPES as readonly string[]).includes(frame.type)) {
-      if (['config.patch', 'device.enrolled', 'device.revoked'].includes(frame.type))
-        this.send({ type: 'ack', ref: frame.id })
+      if (FRAME_SETS.deliveredOnly.has(frame.type)) this.send({ type: 'ack', ref: frame.id })
       return
     }
 

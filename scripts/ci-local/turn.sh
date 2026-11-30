@@ -239,9 +239,14 @@ ci_turn_gate_enter() { # ci_turn_gate_enter <locks dir> <my ticket> <my jump>: 0
 # A gate asks as a gate (ci_turn_gate_enter). A heavy-lock.sh ci step (CI_MUTEX_AS_CI: a workflow job's heavy step on a CI runner) asks
 # as a new CI run does (ci_turn_ci_enter): it waits while a gate holds the machine and behind the gates queued before it, unless it is
 # starved. Either way the turn lock is kept through the take when the answer is go. A ci-local job asks nothing here (its run was admitted).
+# A ci step that must wait steps out of line, as a job that yields does (ci_yield_try): its CI ticket would hold up a run's quiet group,
+# and the gate it waits for waits for that run. The ticket's name, so its place, stays; ci_yield puts it back at the next look.
 ci_turn_class_waits() {
   if [ "$CI_QCLASS" = gate ]; then ! ci_turn_gate_enter "$1" "$2" "$3"
-  elif [ -n "${CI_MUTEX_AS_CI:-}" ]; then ! ci_turn_ci_enter "$1" "$2" "$4"
+  elif [ -n "${CI_MUTEX_AS_CI:-}" ]; then
+    ! ci_turn_ci_enter "$1" "$2" "$4" || return 1
+    mv -f "$2" "$2.part" 2>/dev/null
+    return 0
   else return 1; fi
 }
 ci_turn_ci_enter() { # ci_turn_ci_enter <locks dir> <my ticket> <what>: the same for a new CI run

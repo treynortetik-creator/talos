@@ -79,8 +79,20 @@ struct StartStallPhoneLineTests {
     let r = try Rig(.direct, scenario: "idle-then-silent.sh", timings: Self.timings())
     defer { r.teardown() }
     try coldStartConfirmed(r)
+    // A post that ended after the request's own line was started (`post ok=` after `restart_line_post kind=restarting` in the audit).
+    let requestLineEnded = { () -> Bool in
+      guard let at = r.audit.range(of: "restart_line_post kind=restarting") else { return false }
+      return r.audit[at.upperBound...].contains(" post ok=")
+    }
     try r.writeAgentRequest("c1")
     r.sup.tickNow()
+    // This stall is `.startStalled`, two minutes after the start: the one stall a post child cannot still be running for (it ends within
+    // 60 s), until the fake clock below makes the two minutes pass in a tick. On a loaded Mac the stall then came while the request's
+    // own line was still being posted, and the stall line is held while a post runs. The stall that comes seconds after a request is
+    // `aStallWhileTheRequestsOwnLineIsStillPostingIsToldWhenThatPostEnds` (MainRestartCheckTests). So the clock waits for the first post.
+    #expect(
+      r.wait(20) { r.sup.drain(); return requestLineEnded() },
+      "the request's own line did not finish: posts: \(r.posts), audit: \(r.audit)")
     #expect(
       r.wait(60) { r.clock.advance(60); r.sup.tickNow(); return r.starts.count == 2 && r.sup.status.needsYou == .startStalled },
       "\(r.phase()), \(String(describing: r.sup.status.needsYou)), audit: \(r.audit)")

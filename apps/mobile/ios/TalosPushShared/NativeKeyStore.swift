@@ -8,11 +8,14 @@ import TalosRelayCore
 /// sharing needs no paid capability; the group is `$(AppIdentifierPrefix)app.talos.shared`, resolved at build time into
 /// Info.plist, so no Team ID is committed). Three items PER PAIRING: the account name ends in the profile's `keyId`, the id the
 /// phone minted when it scanned the relay's code, NOT the relay's own id (a relay can claim another relay's id). So two relays never
-/// share a key or a grant, and scanning a relay again always starts with new keys (BYOR.md 3.1, "device keys never mix"). All items
-/// are `ThisDeviceOnly` and readable after the first unlock (the extension runs while the phone is locked): the encryption key
+/// share a key or a grant, and scanning a relay again always starts with new keys (BYOR.md 3.1, "device keys never mix"). Those
+/// three are `ThisDeviceOnly` and readable after the first unlock (the extension runs while the phone is locked): the encryption key
 /// (the notification extension, the app and the share extension, which lists the same Keychain
 /// group in its entitlements, can read it; the relay seals to its public half), the action key (signs Reply and Approve) and the grant the page got the device key to sign.
-/// A private key never leaves the Keychain except as bytes in this process, and nothing here is ever logged.
+/// None of those private keys leaves the Keychain except as bytes in this process, and nothing here is ever logged.
+///
+/// Two more items per pairing approve a card from its notification: the act-device certificate (public, shared group) and the
+/// handle of the signing key inside the Secure Enclave (the app's own group, which no extension lists; only with a passcode).
 enum NativeKeyStore {
     enum Failure: Error { case noGroup, badKeyId, keychain(OSStatus) }
     private static let service = "app.talos.push"
@@ -29,8 +32,14 @@ enum NativeKeyStore {
         [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account, kSecAttrAccessGroup: group]
     }
 
-    private static func readAccount(_ account: String) -> Data? {
-        guard let group = group() else { return nil }
+    /// The app's own Keychain group, which no extension lists: where the act-device key's blob lives. nil in an extension.
+    static func appGroup(in bundle: Bundle = .main) -> String? {
+        let g = bundle.object(forInfoDictionaryKey: "TalosAppKeychainGroup") as? String
+        return (g?.isEmpty == false) ? g : nil
+    }
+
+    private static func readAccount(_ account: String, in explicit: String? = nil) -> Data? {
+        guard let group = explicit ?? group() else { return nil }
         var q = query(account, group)
         q[kSecReturnData] = true
         q[kSecMatchLimit] = kSecMatchLimitOne
@@ -102,27 +111,94 @@ enum NativeKeyStore {
         guard isValid(keyId: keyId) else { return false }
         var ok = true
         PushCore.deleteNotificationSecrets(keyId: keyId) { if !deleteAccount($0) { ok = false } }
+        if let app = appGroup() {
+            let status = SecItemDelete(query(PushCore.keychainAccount("acthi", keyId: keyId), app) as CFDictionary)
+            if status != errSecSuccess && status != errSecItemNotFound { ok = false }
+        }
         return ok
+    }
+
+    // MARK: the act-device key (approve any card from its notification)
+
+    /// This pairing's signing key inside the Secure Enclave, or nil when none was made yet or it cannot be used.
+    static func enclaveKey(keyId: String) -> SecureEnclave.P256.Signing.PrivateKey? {
+        guard isValid(keyId: keyId), let app = appGroup(),
+              let blob = readAccount(PushCore.keychainAccount("acthi", keyId: keyId), in: app) else { return nil }
+        return try? SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob)
+    }
+
+    /// The key, made the first time. nil where there is no Secure Enclave: there is no software fallback. The key never leaves
+    /// the Enclave; what is stored is its handle, in the app's own group, only on a phone with a passcode, never synced or
+    /// restored elsewhere. No biometry flag: the button already needs the unlocked phone.
+    static func ensureEnclaveKey(keyId: String) throws -> SecureEnclave.P256.Signing.PrivateKey? {
+        guard isValid(keyId: keyId) else { throw Failure.badKeyId }
+        guard SecureEnclave.isAvailable else { return nil }
+        if let key = enclaveKey(keyId: keyId) { return key }
+        guard let app = appGroup() else { throw Failure.noGroup }
+        var error: Unmanaged<CFError>?
+        guard let access = SecAccessControlCreateWithFlags(
+            nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .privateKeyUsage, &error) else { return nil }
+        let key = try SecureEnclave.P256.Signing.PrivateKey(accessControl: access)
+        let account = PushCore.keychainAccount("acthi", keyId: keyId)
+        SecItemDelete(query(account, app) as CFDictionary)
+        var item = query(account, app)
+        item[kSecValueData] = key.dataRepresentation
+        item[kSecAttrAccessible] = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
+        let status = SecItemAdd(item as CFDictionary, nil)
+        guard status == errSecSuccess else { throw Failure.keychain(status) }
+        return key
+    }
+
+    /// The certificate the device key signed (public bytes only: the notification extension reads it to pick the buttons).
+    static func actCert(keyId: String) -> String? {
+        read("acert", keyId).flatMap { String(data: $0, encoding: .utf8) }
+    }
+
+    /// Keeps the certificate only if it names this pairing's Enclave key and the stored grant's device.
+    static func saveActCert(_ json: String, keyId: String) throws -> Bool {
+        guard let key = enclaveKey(keyId: keyId), let info = grant(keyId: keyId).flatMap(RichPush.grantInfo),
+              RichPush.certNames(json, actPub: Base64URL.encode(key.publicKey.x963Representation), deviceId: info.deviceId)
+        else { return false }
+        try write("acert", keyId, Data(json.utf8))
+        return true
+    }
+
+    /// Forgets the certificate the relay refused. One stored since that tap was signed is a different certificate, and stays.
+    static func dropActCert(_ refused: String, keyId: String) {
+        guard actCert(keyId: keyId) == refused else { return }
+        _ = deleteAccount(PushCore.keychainAccount("acert", keyId: keyId))
+    }
+
+    /// True when this pairing holds a certificate for the device its grant names.
+    static func holdsActCert(keyId: String) -> Bool {
+        guard let cert = actCert(keyId: keyId).flatMap(RichPush.actCertInfo),
+              let info = grant(keyId: keyId).flatMap(RichPush.grantInfo) else { return false }
+        return cert.deviceId == info.deviceId
     }
 
     // MARK: which pairings hold keys
 
     /// The key ids that have an item here (read from the account names), so the keys of a relay that is gone can be found.
+    /// The act-device key's handle is looked for in the app's own group, so one left on its own is swept too.
     static func keyIdsWithKeys() -> [String] {
-        guard let group = group() else { return [] }
+        var ids = Set<String>()
+        if let group = group() { ids.formUnion(keyIds(in: group, kinds: PushCore.keychainAccounts)) }
+        if let app = appGroup() { ids.formUnion(keyIds(in: app, kinds: ["acthi"])) }
+        return ids.sorted()
+    }
+
+    private static func keyIds(in group: String, kinds: [String]) -> [String] {
         var q = query("", group)
         q.removeValue(forKey: kSecAttrAccount)
         q[kSecReturnAttributes] = true
         q[kSecMatchLimit] = kSecMatchLimitAll
         var out: CFTypeRef?
         guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let rows = out as? [[String: Any]] else { return [] }
-        var ids = Set<String>()
-        for row in rows {
-            guard let account = row[kSecAttrAccount as String] as? String, let dot = account.firstIndex(of: ".") else { continue }
+        return rows.compactMap { row in
+            guard let account = row[kSecAttrAccount as String] as? String, let dot = account.firstIndex(of: ".") else { return nil }
             let id = String(account[account.index(after: dot)...])
-            if PushCore.keychainAccounts.contains(String(account[..<dot])), isValid(keyId: id) { ids.insert(id) }
+            return kinds.contains(String(account[..<dot])) && isValid(keyId: id) ? id : nil
         }
-        return ids.sorted()
     }
 
     /// Deletes the keys of every pairing that is not in `kept` (a removed or replaced relay). A deletion that fails leaves the

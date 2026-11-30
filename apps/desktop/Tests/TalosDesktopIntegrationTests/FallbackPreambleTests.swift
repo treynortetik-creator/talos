@@ -31,12 +31,22 @@ struct FallbackPreambleTests {
     #expect(!(try fallback()).localizedCaseInsensitiveContains("telegram"))
   }
 
-  @Test func explainsHandoffsInTheBridgesWords() throws {
+  @Test func pointsAtTheToolInstructionsAndRepeatsNoneOfThem() throws {
+    let p = try fallback()
+    #expect(p.contains("How to use the Talos tools is in the Talos tool instructions the server gave you at start."))
+    // the tool rules have one home, the bridge's WORKER_INSTRUCTIONS: none of them is repeated here
     let bridge = try Self.bridgeWorkerText()
-    let start = try #require(bridge.range(of: "An item with kind=handoff"), "the bridge fixture no longer has the sentence")
-    let end = try #require(bridge.range(of: "RESULT or BLOCK.", range: start.lowerBound..<bridge.endIndex))
-    let sentence = String(bridge[start.lowerBound..<end.upperBound])
-    #expect(try fallback().contains(sentence), "the fallback preamble must say exactly what the bridge says about hand-offs")
+    #expect(bridge.contains("read_inbound"), "the bridge fixture no longer names read_inbound")
+    for word in ["read_inbound", "handoff", "schedule_propose", "schedules_list", "schedule_run_start", "schedule_run_done", "card first"] {
+      #expect(!p.contains(word), "the fallback preamble repeats a tool rule: \(word)")
+    }
+  }
+
+  @Test func isTheBridgesDefaultWordForWord() throws {
+    #expect(
+      try fallback("trip")
+        == "You are the dedicated session for the Talos thread \"trip\". How to use the Talos tools is in the Talos tool instructions the server gave you at start. Keep threads/trip.state.md current the same turn an owner ask, a decision, a landing or a hold changes (under 8,000 characters; history goes elsewhere), and read it first after a restart or compaction. In the agent folder: no git commands."
+    )
   }
 
   @Test func staysOneLine() throws {
@@ -47,7 +57,6 @@ struct FallbackPreambleTests {
   @Test func keepsTheRulesItAlreadyHad() throws {
     let p = try fallback("trip")
     #expect(p.contains("You are the dedicated session for the Talos thread \"trip\""))
-    #expect(p.contains("call read_inbound"))
     #expect(p.contains("Keep threads/trip.state.md current"))  // the live state file (07ab2a06d), not the old threads/<id>.md log
     #expect(p.contains("read it first after a restart or compaction"))
     #expect(p.contains("no git commands"))

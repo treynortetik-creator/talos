@@ -639,6 +639,33 @@ describe('archiving a thread that has sub-threads', () => {
   )
 
   test(
+    'a parent with ten sub-threads archives in one proposal (one card), and approval archives all eleven',
+    async () => {
+      const subs = Array.from({ length: 10 }, (_, i) => thread(`bed${i}`, `Bed ${i}`, { parent_id: 'garden' }))
+      await start({ trust: true, threads: subs })
+      const x = h as Harness
+      macSupportsSubThreads(x)
+      await ownerAsks(x)
+      const r = await x.bridge.callTool('archive_thread', { thread_id: 'garden' })
+      expect(r.isError, text(r)).toBeFalsy()
+      const configCards = cards(x).filter((c) => c.kind === 'config')
+      expect(configCards).toHaveLength(1)
+      const card = configCards[0] as CardT
+      for (let i = 0; i < 10; i++) expect(card.body).toContain(`bed${i}`)
+      await approve(x, card)
+      await eventually(() =>
+        expect(
+          cfg(x)
+            .threads.filter((t) => t.archived)
+            .map((t) => t.id)
+            .sort(),
+        ).toEqual(['garden', ...subs.map((s) => s.id)].sort()),
+      )
+    },
+    t(105_000),
+  )
+
+  test(
     'a sub-thread the owner made stops the agent before any card is drawn',
     async () => {
       await start({ threads: [thread('beds', 'Beds', { kind: 'fixed', parent_id: 'garden' })] })

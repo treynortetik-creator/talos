@@ -5,6 +5,40 @@ import Security
 /// (docs/OPTION-C.md "Needs-you prompts"; the contract is packages/protocol/src/dialog-files.ts, part A2). Small, fixed shapes; everything
 /// the bridge writes is read with the hardening of `agent-request.json`, and none of it is believed: an answer proves itself (DialogProof.swift).
 
+/// One of the agent's several questions at once (a tab of `PaneTabs`), as a card shows it: its options as offered (`Other…` last when it has the
+/// free-text row) and which of them that is.
+public struct AskedTab: Codable, Equatable, Sendable {
+  public var header: String
+  public var question: String
+  public var options: [String]
+  public var free_text: Int?
+  /// With `free_text`: the widest answer the pane can show back (`PaneTabs.textMax`); the card takes no longer one.
+  public var text_max: Int?
+  public init(header: String, question: String, options: [String], free_text: Int?, text_max: Int? = nil) {
+    self.text_max = text_max
+    self.header = header
+    self.question = question
+    self.options = options
+    self.free_text = free_text
+  }
+
+  var isValid: Bool {
+    (1...60).contains(header.count) && (1...500).contains(question.count) && (2...5).contains(options.count)
+      && options.allSatisfy { (1...120).contains($0.count) } && (free_text.map(options.indices.contains) ?? true)
+      && (text_max.map((1...120).contains) ?? true)
+  }
+}
+
+/// One tab's answer in the owner's signed frame: the option's index, and the words when it is the free-text one.
+public struct TabAnswer: Equatable, Sendable {
+  public var choice: Int
+  public var text: String?
+  public init(choice: Int, text: String? = nil) {
+    self.choice = choice
+    self.text = text
+  }
+}
+
 /// A known dialog on a worker's pane that a tap can answer: the entry's `dialog` in `workers.json`, present while it is on screen. A new `id`
 /// per sighting; the card the bridge makes from it lives until `expires_at`.
 public struct DialogOffer: Codable, Equatable, Sendable {
@@ -19,15 +53,22 @@ public struct DialogOffer: Codable, Equatable, Sendable {
   /// A question's free-text option (the index in `options` of `Other…`), when the screen offers one; a card draws a text field for it and the
   /// owner's signed text is typed through the key gate. nil for everything else.
   public var free_text: Int?
+  /// Several questions at once (an `agentQuestion` offer with no `options` and no `subject` of its own): every tab, left to right. A bridge from
+  /// before tabs refuses the empty `options`, so it makes no card (and never one for the first tab alone).
+  public var questions: [AskedTab]?
   public var seen_at: String
   public var expires_at: String
+
+  /// The one button of an answered several-questions card, as the result names it.
+  public static let submitLabel = "Submit answers"
 
   public static let launchPieces: Set<String> = ["folder", "program", "flags", "env"]
 
   public init(
     id: String, kind: DialogReader.Kind, subject: String?, options: [String], cursor: Int?, launch_changed: [String]? = nil, free_text: Int? = nil,
-    seen_at: String, expires_at: String
+    questions: [AskedTab]? = nil, seen_at: String, expires_at: String
   ) {
+    self.questions = questions
     self.free_text = free_text
     self.id = id
     self.kind = kind
@@ -49,6 +90,7 @@ public struct DialogOffer: Codable, Equatable, Sendable {
     try c.encode(cursor, forKey: .cursor)
     try c.encodeIfPresent(launch_changed, forKey: .launch_changed)
     try c.encodeIfPresent(free_text, forKey: .free_text)
+    try c.encodeIfPresent(questions, forKey: .questions)
     try c.encode(seen_at, forKey: .seen_at)
     try c.encode(expires_at, forKey: .expires_at)
   }
@@ -60,7 +102,8 @@ public struct DialogOffer: Codable, Equatable, Sendable {
   public var isValid: Bool {
     let u = id.utf8
     guard (22...64).contains(u.count), u.allSatisfy({ ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x5a) || ($0 >= 0x61 && $0 <= 0x7a) || $0 == 0x5f || $0 == 0x2d }),
-      options.count <= 6, kind == .login ? options.isEmpty : !options.isEmpty,
+      options.count <= 6, kind == .login || questions != nil ? options.isEmpty : !options.isEmpty,
+      questions.map({ kind == .agentQuestion && subject == nil && free_text == nil && (2...PaneTabs.maxTabs).contains($0.count) && $0.allSatisfy(\.isValid) }) ?? true,
       options.allSatisfy({ (1...120).contains($0.count) }), subject.map({ (1...500).contains($0.count) }) ?? true,
       cursor.map({ options.indices.contains($0) }) ?? true, ISOTime.parse(seen_at) != nil, ISOTime.parse(expires_at) != nil,
       launch_changed.map({ $0.count <= 4 && $0.allSatisfy(Self.launchPieces.contains) }) ?? true,
@@ -130,6 +173,8 @@ public struct DialogAnswerRequest: Equatable, Sendable {
   public enum Action: Equatable, Sendable {
     case choose(Int)
     case open
+    /// Several questions at once: the answers are in the signed frame (`DialogProofCheck.signedAnswers`).
+    case answers
   }
 
   public static let fileName = "dialog-answer.json"
@@ -164,8 +209,11 @@ public struct DialogAnswerRequest: Equatable, Sendable {
       guard let i = JSONValue.int(c), (0...5).contains(i) else { return nil }
       action = .choose(i)
     case (nil, let a?):
-      guard a as? String == "open" else { return nil }
-      action = .open
+      switch a as? String {
+      case "open": action = .open
+      case "answers": action = .answers
+      default: return nil
+      }
     default:
       return nil
     }
@@ -220,6 +268,8 @@ public enum DialogResult {
     case unconfirmed
     /// With `.partial`: `UsageLimitScreen.Stop`.
     case closed, typed, cleared
+    /// With `.partial`: an answer to several questions that stopped part way; nothing was submitted.
+    case tabs
   }
 
   public static func encode(
@@ -246,6 +296,23 @@ public enum DialogResult {
   public static func controlId(path: String) -> String? {
     guard case .data(let d) = SmallFile.read(path: path, maxBytes: 4096), let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return nil }
     return o["control_id"] as? String
+  }
+}
+
+/// `workers/<id>/tabs-wanted.json`: the bridge would make a card of several questions for this thread now (its relay takes one, and no question of
+/// the permission hook's waits). Without it the Mac presses no arrow to read the other tabs. It vouches for no answer.
+public enum TabsWanted {
+  public static let fileName = "tabs-wanted.json"
+  /// The bridge writes it every 10 s while it stands; one older than this was left behind (`TABS_WANTED_MAX_AGE_MS` in the protocol).
+  public static let maxAge: Double = 45
+  public static let maxFuture: Double = 60
+
+  /// `now`: Unix seconds.
+  public static func read(path: String, thread: String, now: Double) -> Bool {
+    guard case .data(let d) = SmallFile.read(path: path, maxBytes: 4096), let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+      JSONValue.int(o["v"]) == 1, o["thread_id"] as? String == thread, let at = (o["at"] as? String).flatMap(ISOTime.parse)
+    else { return false }
+    return now - at <= maxAge && at - now <= maxFuture
   }
 }
 

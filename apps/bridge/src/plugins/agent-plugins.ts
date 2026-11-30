@@ -2,7 +2,7 @@
 // `claude plugin install <name>@<marketplace> --scope user` against MAIN's Claude config folder (the folder every session and the launch signature read
 // plugins from: plugins/main-config-dir.ts), then makes sure it is switched on at user scope. User scope is what a thread session loads (it reads user
 // settings only), so Main and every thread get it; a running thread session restarts after its turn because the enabled-plugin set is part of its launch
-// (supervisor/worker-launch.ts), and Main loads it at its next restart or reload. For each thread that has an MCP list, the plugin's servers are offered
+// (worker-lifecycle/worker-launch.ts), and Main loads it at its next restart or reload. For each thread that has an MCP list, the plugin's servers are offered
 // as `plugin:<name>:<server>` through the ordinary settings proposal (a card or a direct change by its own rules). Nothing from a plugin's files is shown
 // as text but the plain event names of its hooks and, when the plugin runs one at install, the command (cleaned, one line).
 //

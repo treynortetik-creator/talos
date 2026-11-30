@@ -51,7 +51,7 @@ function setup() {
   })
   // limited like gatePush: a fake git on PATH that loops must fail the test, not hang it (groupLimited)
   const git = (cwd: string, ...a: string[]) =>
-    spawnSync('/usr/bin/perl', groupLimited(scaled(60_000) / 1000, ['git', ...a]).slice(1), {
+    spawnSync(...groupLimited(scaled(60_000) / 1000, ['git', ...a]), {
       cwd,
       env,
       encoding: 'utf8',
@@ -144,15 +144,11 @@ exit 0`,
     rmSync(`${log}.once`, { force: true })
     rmSync(`${log}.first`, { force: true })
     // a run that hangs fails here in minutes, naming itself (groupLimited, gate-test-env.ts)
-    const r = spawnSync(
-      '/usr/bin/perl',
-      groupLimited(scaled(240_000) / 1000, ['bash', 'scripts/gate.sh', '--push', ...args]).slice(1),
-      {
-        cwd: clone,
-        env: { ...env, ...e },
-        encoding: 'utf8',
-      },
-    )
+    const r = spawnSync(...groupLimited(scaled(240_000) / 1000, ['bash', 'scripts/gate.sh', '--push', ...args]), {
+      cwd: clone,
+      env: { ...env, ...e },
+      encoding: 'utf8',
+    })
     return { code: r.status, err: r.stderr }
   }
   const calls = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : [])

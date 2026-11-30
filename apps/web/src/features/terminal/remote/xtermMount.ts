@@ -13,13 +13,14 @@
 import { TERM_INPUT_SEND_MAX_BYTES } from '@talos-app/protocol'
 import { acceptTerminalData, stripControls } from './keys.ts'
 import type { TermSink } from './session.ts'
+import { cursorScrollTop } from './viewport.ts'
 
 export type TypingHooks = {
   /** The owner typed these bytes. */
   send(bytes: Uint8Array): void
   /** A paste was over 4 KiB and was refused (nothing was sent). */
   tooLong(): void
-  /** A touch device: the keys bar and the text line type, and the terminal itself never raises a keyboard. */
+  /** A touch device: the phone's own keyboard types through our hidden input and key strip, and the terminal itself never raises a keyboard. */
   coarse: boolean
 }
 
@@ -60,6 +61,8 @@ export interface MountedTerminal {
   applicationCursorKeys(): boolean
   /** Puts the keyboard focus in the terminal (a type view on a pointer device). */
   focus(): void
+  /** Scrolls `box` (the terminal's scrolling box) so the cursor's line is the last one in view; the bottom when there is no cursor yet. */
+  revealCursor(box: HTMLElement): void
   /** Makes the pane's columns fit `width` px by choosing the font size (9 to 14 px); narrower still, the box scrolls sideways. */
   fitTo(width: number): void
   dispose(): void
@@ -129,14 +132,14 @@ export async function mountTerminal(
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, faint]
   const area = host.querySelector('textarea')
   if (typing) {
-    // the keys bar and the text line type on a touch device: the terminal's own helper never raises a keyboard there
+    // the hidden input and the key strip type on a touch device: the terminal's own helper never raises a keyboard there
     if (area && typing.coarse) {
       area.setAttribute('inputmode', 'none')
       area.setAttribute('aria-hidden', 'true')
       area.tabIndex = -1
       area.addEventListener('focus', () => area.blur())
     }
-    // On a touch device nothing the terminal emits is sent at all (the keys bar and the text line type, and the terminal's own
+    // On a touch device nothing the terminal emits is sent at all (the hidden input and the key strip type, and the terminal's own
     // answers to the agent never leave this page): no listener is registered.
     if (!typing.coarse) {
       let keyData: string | null = null
@@ -188,6 +191,18 @@ export async function mountTerminal(
     },
     applicationCursorKeys: () => term.modes.applicationCursorKeysMode,
     focus: () => term.focus(),
+    revealCursor(box) {
+      const rowsEl = host.querySelector('.xterm-rows') as HTMLElement | null
+      const top = rowsEl ? rowsEl.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop : 0
+      const at = cursorScrollTop({
+        rowsTop: top,
+        rowsHeight: rowsEl?.offsetHeight ?? 0,
+        rows: term.rows,
+        cursorY: term.buffer.active.cursorY,
+        boxHeight: box.clientHeight,
+      })
+      box.scrollTop = at ?? box.scrollHeight
+    },
     fitTo(width) {
       host.style.width = `${Math.max(0, Math.floor(width))}px`
       let fs = FONT_MAX

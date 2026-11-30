@@ -2,20 +2,14 @@
 // JSON first; anything that fails any check is dropped (an error to the relay, a `system` notice to the agent, never the
 // content). Trust is decided here, by frame type and signature result.
 import {
-  CONSUMABLE_FRAME_TYPES,
   classifyUnparsed,
   DeviceId,
   ErrorCode,
   type ErrorCodeT,
+  FRAME_SETS,
   type Frame,
-  HEARTBEAT_OWNER_FRAME_TYPES,
   looksSigned,
   newerInParsed,
-  OWNER_FRAME_TYPES,
-  SCHEDULE_OWNER_FRAME_TYPES,
-  SESSION_CONSUMABLE_FRAME_TYPES,
-  TERM_OWNER_FRAME_TYPES,
-  V2_READ_OWNER_FRAME_TYPES,
   verifyOwnerFrame,
 } from '@talos-app/protocol'
 import { onAgentRecover, resendAgentRecover } from './agent-recover.ts'
@@ -45,35 +39,25 @@ import { LiveTransport } from './transport.ts'
 import { onUndoRequest, resendUndoRequest } from './undo/request.ts'
 
 const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/
-// session.control is consumable here ("consumed" = its result was recorded, C2.5); session.spawn is WP-C7's, not yet.
-// thread.session.control (docs/OPTION-C.md) follows session.control: consumed once its result is recorded
-const CONSUMABLE = new Set<string>([
-  ...CONSUMABLE_FRAME_TYPES,
-  ...SESSION_CONSUMABLE_FRAME_TYPES.filter((t) => t === 'session.control'),
-  'thread.session.control',
-  'agent.recover',
-  'undo.request',
-  'plugin.add.request',
-])
-const SCHEDULE_OWNER = new Set<string>([...SCHEDULE_OWNER_FRAME_TYPES, ...HEARTBEAT_OWNER_FRAME_TYPES])
-const V2_READ = new Set<string>(V2_READ_OWNER_FRAME_TYPES)
+// Which frame types are consumable, owner-signed, read-only and so on is the protocol's FRAME_TABLE (frame-table.ts).
+// "Consumed" for a session or thread control, an agent recover, an undo and a plugin add is "its result was recorded"
+// (docs/CLAUDE-CODE.md C2.5, docs/OPTION-C.md); session.spawn is not handled yet and is not in the set.
+const CONSUMABLE = FRAME_SETS.consumable
+const SCHEDULE_OWNER = FRAME_SETS.scheduleOwner
+const V2_READ = FRAME_SETS.v2Read
 /**
  * Signed owner READS that are ephemeral: never queued, never acked, answered on the read queue. A failed one is refused
  * with the fixed error and its id is NOT remembered (docs/PROTOCOL.md "Signed history reads"): marking it would let
  * unsigned junk grow seen_ids for 8 days, and checking seen_ids before the signature would be a key-less seen-id oracle.
+ * history.request and media.fetch are in it, and not in the owner set: their handlers differ.
  */
-const EPHEMERAL_READ = new Set<string>([
-  ...V2_READ_OWNER_FRAME_TYPES,
-  'history.request',
-  'media.fetch',
-  ...TERM_OWNER_FRAME_TYPES,
-])
-const OTHER_DURABLE = new Set(['config.patch', 'device.enrolled', 'device.revoked'])
+const EPHEMERAL_READ = FRAME_SETS.ephemeralRead
+const OTHER_DURABLE = FRAME_SETS.deliveredOnly
 /**
  * Frames the owner already believes went through when the Mac refuses them: the relay acked the message (the app shows
  * "sent") or answered the notification tap with "done". Their refusal is only final once the relay has it.
  */
-const REFUSAL_MUST_ARRIVE = new Set<string>(['native.act', 'message'])
+const REFUSAL_MUST_ARRIVE = FRAME_SETS.mustHearNo
 const MAX_AGE_MS = 8 * 24 * 3600_000
 /** "Undo to here" is asked for and answered at once (the relay holds it 5 minutes): a request held longer is refused. */
 const UNDO_REQUEST_MAX_AGE_MS = 10 * 60_000
@@ -201,7 +185,7 @@ export class Inbound {
     const id = typeof raw?.id === 'string' && ULID.test(raw.id) ? raw.id : undefined
     const type = typeof raw?.type === 'string' ? raw.type : ''
     // history.request and media.fetch are signed owner reads too (they are not in OWNER_FRAME_TYPES: their handlers differ)
-    const ownerFrame = (OWNER_FRAME_TYPES as readonly string[]).includes(type) || EPHEMERAL_READ.has(type)
+    const ownerFrame = FRAME_SETS.owner.has(type) || EPHEMERAL_READ.has(type)
     // Every refused frame is logged, newer or not, whatever the notice below decides.
     ctx.log.warn('relay frame did not parse', { id, type, message })
     // The credit and a viewer-gone are unsigned and ephemeral. An error naming one would be stored by the relay as a system message
@@ -251,7 +235,7 @@ export class Inbound {
    */
   private noteNewer(raw: Record<string, unknown> | undefined, why = classifyUnparsed(raw, 'relay_to_bridge')) {
     const { ctx } = this
-    if (looksSigned(raw) || (OWNER_FRAME_TYPES as readonly string[]).includes(String(raw?.type))) return
+    if (looksSigned(raw) || FRAME_SETS.owner.has(String(raw?.type))) return
     if (why.kind === 'broken' || this.newerTold.has(why.type) || this.newerTold.size >= MAX_NEWER_NOTICES) return
     this.newerTold.add(why.type)
     void postSystemNotice(ctx, NEWER_NOTICE(), {

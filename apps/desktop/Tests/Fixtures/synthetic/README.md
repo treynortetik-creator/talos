@@ -53,3 +53,7 @@ SYNTHETIC screens, not captures: each is a real capture from `../real-2.1.318` w
   when one is made.
 - `bash-permission-garbled.txt`: `bash-permission.txt` with its footer row (`Esc to cancel · Tab to amend`) removed, as a frame caught half drawn: the prompt shape without
   its footer. No card is made for it and no key is sent (`PaneSelect` reads nothing).
+- `generic-select.txt`: written by hand, not a capture: the title and choices of Claude Code 2.1.332's export menu (read from the binary's strings), drawn as
+  a plain numbered menu (a frame rule, the title, two numbered rows with nothing under them, the select footer), for the generic menu card
+  (`PaneGeneric`). 2.1.332 itself draws that menu without numbers and with a line under each choice, so its real screen gets no card. The refused forms
+  are made from it in the tests.

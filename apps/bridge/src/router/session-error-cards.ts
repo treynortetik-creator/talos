@@ -101,10 +101,8 @@ export class SessionErrorCards {
   async raise(e: Episode): Promise<void> {
     const { ctx } = this
     const ref = threadRef(ctx, e.thread)
-    const plain = (text: string) =>
-      postSystemNotice(ctx, text, { thread: ref }).catch((err) =>
-        ctx.log.warn('session error line not posted', { error: (err as Error).message }),
-      )
+    // a line that cannot be posted throws: the caller then does not count the owner as told
+    const plain = (text: string) => postSystemNotice(ctx, text, { thread: ref })
     if (e.found.kind === 'auth') return void (await plain(W.AUTH_LINE()))
     const kind = e.found.kind
     const ok = await this.offer({

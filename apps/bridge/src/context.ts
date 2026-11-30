@@ -353,6 +353,8 @@ export type BridgeContext = {
   agentPlugins?: import('./plugins/agent-plugins.ts').AgentPlugins
   /** The offer to send a turn an update cut off again (router/update-resend.ts): the live main bridge only. */
   updateResend?: import('./router/update-resend.ts').UpdateResendCards
+  /** The live main bridge: one push per turn end on a dedicated thread (router/turn-push.ts); the hub silences the turn's replies through it. */
+  turnPush?: import('./router/turn-push.ts').TurnPush
   /** The card for a thread session that stopped on an API error or a refusal (router/session-error-cards.ts): the live main bridge only. */
   sessionErrors?: import('./router/session-error-cards.ts').SessionErrorCards
   /** Linked agents (peer/address-ask.ts): the ask that holds waiting messages when an agent's address changes. Live main bridge only. */

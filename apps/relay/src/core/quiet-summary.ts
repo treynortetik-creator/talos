@@ -8,7 +8,7 @@
 //
 // State lives in `core_state.quiet_held`, so a relay restart neither loses the counts nor sends the summary twice (the
 // counts are taken off the books after the send).
-import { type AgentConfigT, isNeedsYouTemplate, isQuiet, ownValue, type PushIntent } from '@talos-app/protocol'
+import { type AgentConfigT, isNeedsYouPush, isQuiet, ownValue, type PushIntent } from '@talos-app/protocol'
 import type { Clock, Logger } from '../services.ts'
 import { DEFAULT_AGENT_CONFIG } from './default-config.ts'
 import type { PushCounts } from './push.ts'
@@ -61,7 +61,7 @@ function writeQuietHeld(store: Store, h: QuietHeld): void {
  * a switched-off owner never gets here.) Only chat replies and cards count; every other template has its own path.
  */
 export function holdForSummary(store: Store, intent: PushIntent, cfg: AgentConfigT): void {
-  const needsYou = isNeedsYouTemplate(intent.template)
+  const needsYou = isNeedsYouPush(intent)
   const reply = intent.template === 'reply'
   if (!needsYou && !reply) return
   const thread = intent.thread_id ? cfg.threads.find((t) => t.id === intent.thread_id) : undefined

@@ -1,0 +1,819 @@
+{
+  "claude_code": "2.1.332",
+  "how": "Read from the strings of the installed Claude Code binary, not captured from live screens. It holds the select menus that were found, which may not be all of them. A numbered menu not in this file still becomes a card, marked high risk. Text in angle brackets stands for words filled in while it runs.",
+  "drawn": "'numbered' is the only drawing the generic card's reader accepts, and only under one frame rule with a select footer; that too was not confirmed on a live screen.",
+  "menus": [
+    {
+      "id": "export",
+      "class": "harmless",
+      "drawn": "unnumbered-with-descriptions",
+      "title": "Export conversation",
+      "options": [
+        "Copy to clipboard",
+        "Save to file"
+      ],
+      "reason": "Copies the conversation or goes on to ask for a file name, on this Mac only."
+    },
+    {
+      "id": "release-notes",
+      "class": "harmless",
+      "drawn": "unnumbered",
+      "title": "Release notes",
+      "options": [
+        "All versions"
+      ],
+      "reason": "Only shows release notes.",
+      "more": "version [0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4}"
+    },
+    {
+      "id": "feature-tour",
+      "class": "harmless",
+      "drawn": "no-frame",
+      "title": null,
+      "options": [
+        "Take the tour",
+        "Skip for now"
+      ],
+      "reason": "Shows or skips an in-app tour. Its title was not recovered, so no menu matches it word for word and such a card is marked high risk."
+    },
+    {
+      "id": "theme",
+      "class": "harmless",
+      "drawn": "with-preview",
+      "title": null,
+      "options": [
+        "Auto (match terminal)",
+        "Dark mode",
+        "Light mode",
+        "Dark mode (colorblind-friendly)",
+        "Light mode (colorblind-friendly)",
+        "Dark mode (ANSI colors only)",
+        "Light mode (ANSI colors only)"
+      ],
+      "reason": "Colours only. It gets no card as drawn: more than 6 choices and a drawn preview."
+    },
+    {
+      "id": "use-case",
+      "class": "grant",
+      "drawn": "numbered",
+      "title": "Choose a use case",
+      "options": [
+        "<use case>",
+        "<use case> (current)",
+        "Forget saved use case"
+      ],
+      "reason": "Reduces safety restrictions on the account's requests."
+    },
+    {
+      "id": "life-sciences-use-case",
+      "class": "grant",
+      "drawn": "unnumbered",
+      "title": "Choose your Life Sciences use case",
+      "options": [
+        "<use case>"
+      ],
+      "reason": "Reduces safety restrictions for this and later sessions."
+    },
+    {
+      "id": "teach-auto-mode",
+      "class": "grant",
+      "drawn": "numbered",
+      "title": "Teach auto mode about your environment?",
+      "options": [
+        "Yes",
+        "Not now",
+        "Don't show again"
+      ],
+      "reason": "Reads sessions and changes what auto mode lets through."
+    },
+    {
+      "id": "auto-mode-rule-kind",
+      "class": "grant",
+      "drawn": "numbered",
+      "title": "Add auto mode rule",
+      "options": [
+        "<rule kind>"
+      ],
+      "reason": "Adds a standing permission rule."
+    },
+    {
+      "id": "auto-mode-entries",
+      "class": "grant",
+      "drawn": "numbered",
+      "title": "You already have auto-mode entries \u2014 add to them, or start fresh?",
+      "options": [
+        "Add to them (keeps your existing entries)",
+        "Start fresh (replaces the environment section)",
+        "Cancel"
+      ],
+      "reason": "Changes what auto mode allows."
+    },
+    {
+      "id": "auto-mode-review",
+      "class": "grant",
+      "drawn": "numbered",
+      "title": "Review proposed auto-mode setup",
+      "options": [
+        "Environment",
+        "Allow carve-outs",
+        "Extra soft blocks",
+        "Extra hard blocks",
+        "Notes",
+        "Looks good \u2014 save it",
+        "Discard and exit"
+      ],
+      "reason": "Saves permission rules."
+    },
+    {
+      "id": "auto-mode-default",
+      "class": "grant",
+      "drawn": "unnumbered",
+      "title": "Make auto mode your default permission mode?",
+      "options": [
+        "Yes, set auto mode as my default permission mode"
+      ],
+      "reason": "Changes the standing permission mode."
+    },
+    {
+      "id": "bypass-permissions",
+      "class": "grant",
+      "drawn": "unnumbered",
+      "title": "WARNING: Claude Code running in Bypass Permissions mode",
+      "options": [
+        "No, exit",
+        "Yes, I accept"
+      ],
+      "reason": "Turns off permission checks."
+    },
+    {
+      "id": "dev-channels",
+      "class": "grant",
+      "drawn": "numbered",
+      "title": "WARNING: Loading development channels",
+      "options": [
+        "I am using this for local development",
+        "Exit"
+      ],
+      "reason": "Lets unreviewed channels send messages to the agent. Owned by another reader."
+    },
+    {
+      "id": "folder-trust",
+      "class": "grant",
+      "drawn": "unnumbered",
+      "title": "Accessing workspace:",
+      "options": [
+        "Yes, I trust this folder",
+        "No, exit"
+      ],
+      "reason": "Folder trust."
+    },
+    {
+      "id": "network-connection",
+      "class": "grant",
+      "drawn": "numbered",
+      "title": "Do you want to allow this connection?",
+      "options": [
+        "Yes",
+        "No, and tell Claude what to do differently (esc)"
+      ],
+      "reason": "Allows a network connection."
+    },
+    {
+      "id": "fetch",
+      "class": "grant",
+      "drawn": "numbered",
+      "title": "Fetch",
+      "options": [
+        "Yes",
+        "No, and tell Claude what to do differently (esc)"
+      ],
+      "reason": "A tool permission."
+    },
+    {
+      "id": "plan-approval",
+      "class": "grant",
+      "drawn": "numbered",
+      "title": "Ready to code?",
+      "options": [
+        "<ways to proceed>",
+        "No"
+      ],
+      "reason": "Approves a plan and can switch the permission mode."
+    },
+    {
+      "id": "plugin-recommendation",
+      "class": "grant",
+      "drawn": "numbered",
+      "title": "Plugin recommendation",
+      "options": [
+        "Yes, install",
+        "No",
+        "No, and don't show plugin installation hints again"
+      ],
+      "reason": "Installs code that runs on this Mac."
+    },
+    {
+      "id": "lsp-recommendation",
+      "class": "grant",
+      "drawn": "numbered",
+      "title": "LSP plugin recommendation",
+      "options": [
+        "Yes, install",
+        "Not now",
+        "Never for this plugin",
+        "Disable all LSP recommendations"
+      ],
+      "reason": "Installs a plugin."
+    },
+    {
+      "id": "plugin-install-scope",
+      "class": "grant",
+      "drawn": "unnumbered",
+      "title": null,
+      "options": [
+        "Install for you (user scope)",
+        "Install for all collaborators on this repository (project scope)",
+        "Install for you, in this repo only (local scope)"
+      ],
+      "reason": "Installs a plugin."
+    },
+    {
+      "id": "plugin-switch-marketplace",
+      "class": "grant",
+      "drawn": "numbered",
+      "title": null,
+      "options": [
+        "Yes, switch",
+        "No, cancel"
+      ],
+      "reason": "Installs a plugin from another source and removes the old one."
+    },
+    {
+      "id": "add-marketplace",
+      "class": "grant",
+      "drawn": "numbered",
+      "title": "Add marketplace?",
+      "options": [
+        "Yes, add",
+        "No, cancel"
+      ],
+      "reason": "Trusts a new source of plugins."
+    },
+    {
+      "id": "cloud-mcp-servers",
+      "class": "grant",
+      "drawn": "unnumbered",
+      "title": "Let cloud sessions use this machine's MCP servers?",
+      "options": [
+        "Yes, offer this machine's MCP servers",
+        "No, keep them to this machine",
+        "Not now"
+      ],
+      "reason": "Opens local tool servers to cloud sessions."
+    },
+    {
+      "id": "cloud-plugins",
+      "class": "grant",
+      "drawn": "numbered",
+      "title": "Use your enabled plugins in cloud sessions you run from this machine?",
+      "options": [
+        "Yes, use my enabled plugins in cloud sessions",
+        "No, keep them on this machine only",
+        "Not now"
+      ],
+      "reason": "Sends plugin use to cloud sessions."
+    },
+    {
+      "id": "browser-tools",
+      "class": "grant",
+      "drawn": "numbered-with-descriptions",
+      "title": "Claude wants to use your browser",
+      "options": [
+        "Continue with browser tools",
+        "Continue without browser tools"
+      ],
+      "reason": "Gives the agent the browser."
+    },
+    {
+      "id": "computer-use-permissions",
+      "class": "grant",
+      "drawn": "numbered",
+      "title": "Computer use needs macOS permissions",
+      "options": [
+        "Open System Settings \u2192 Accessibility",
+        "Open System Settings \u2192 Screen Recording",
+        "Try again",
+        "Restart and resume this chat"
+      ],
+      "reason": "Leads to granting control of the Mac."
+    },
+    {
+      "id": "terminal-setup",
+      "class": "grant",
+      "drawn": "numbered",
+      "title": "Use Claude Code's terminal setup?",
+      "options": [
+        "Yes, use recommended settings",
+        "No, maybe later with /terminal-setup"
+      ],
+      "reason": "Changes terminal settings outside Claude Code."
+    },
+    {
+      "id": "copy-picker",
+      "class": "grant",
+      "drawn": "unnumbered",
+      "title": "<content to copy>",
+      "options": [
+        "Full response",
+        "Always copy full response"
+      ],
+      "reason": "One choice is a standing preference."
+    },
+    {
+      "id": "goal-proposal",
+      "class": "grant",
+      "drawn": "unnumbered",
+      "title": "Claude proposes a goal",
+      "options": [
+        "<approve the goal>",
+        "Not now"
+      ],
+      "reason": "Keeps the agent working on its own until the goal is met."
+    },
+    {
+      "id": "remote-control",
+      "class": "grant",
+      "drawn": "numbered",
+      "title": "Remote Control",
+      "options": [
+        "Enable Remote Control",
+        "Never mind"
+      ],
+      "reason": "Lets other devices control the session."
+    },
+    {
+      "id": "model-switch",
+      "class": "money",
+      "drawn": "numbered",
+      "title": "Switch model?",
+      "options": [
+        "Yes, switch to <model>",
+        "No, go back"
+      ],
+      "reason": "Uses more tokens, and a model can be billed differently."
+    },
+    {
+      "id": "effort-change",
+      "class": "money",
+      "drawn": "numbered",
+      "title": "Change effort level?",
+      "options": [
+        "Yes, switch to <level>",
+        "No, go back"
+      ],
+      "reason": "Changes how fast usage goes."
+    },
+    {
+      "id": "thinking-mode",
+      "class": "money",
+      "drawn": "numbered-with-descriptions",
+      "title": "Thinking mode",
+      "options": [
+        "On",
+        "Off"
+      ],
+      "reason": "Changes token use and quality."
+    },
+    {
+      "id": "model-picker",
+      "class": "money",
+      "drawn": "numbered-with-descriptions",
+      "title": "Select model",
+      "options": [
+        "<model>"
+      ],
+      "reason": "Changes what is used and billed."
+    },
+    {
+      "id": "advisor",
+      "class": "money",
+      "drawn": "numbered",
+      "title": "Advisor",
+      "options": [
+        "<model>",
+        "No advisor"
+      ],
+      "reason": "Adds a second model's usage."
+    },
+    {
+      "id": "buy-usage-credits",
+      "class": "money",
+      "drawn": "numbered",
+      "title": "Buy usage credits",
+      "options": [
+        "Pay <amount> \u00b7 Get <credit>",
+        "Custom amount\u2026"
+      ],
+      "reason": "Buys credit."
+    },
+    {
+      "id": "spend-limit",
+      "class": "money",
+      "drawn": "numbered",
+      "title": "Set monthly spend limit",
+      "options": [
+        "Set limit",
+        "Set to unlimited",
+        "Cancel"
+      ],
+      "reason": "Changes a spending limit."
+    },
+    {
+      "id": "remove-spend-limit",
+      "class": "money",
+      "drawn": "unnumbered",
+      "title": "Remove the monthly spend limit?",
+      "options": [
+        "Yes, remove the limit",
+        "No, keep the limit"
+      ],
+      "reason": "Removes a spending limit."
+    },
+    {
+      "id": "spend-notice",
+      "class": "money",
+      "drawn": "numbered",
+      "title": "You've spent an estimated $5 on the Anthropic API this session.",
+      "options": [
+        "Got it, thanks!"
+      ],
+      "reason": "A billing notice."
+    },
+    {
+      "id": "trial-ended",
+      "class": "money",
+      "drawn": "numbered",
+      "title": "What do you want to do?",
+      "options": [
+        "Upgrade to Max or Ultra",
+        "Add funds to continue with usage credits"
+      ],
+      "reason": "Buys a plan or credit."
+    },
+    {
+      "id": "resume-large-session",
+      "class": "money",
+      "drawn": "numbered",
+      "title": null,
+      "options": [
+        "Resume from summary (instant, recommended)",
+        "Resume full session as-is",
+        "Don't ask again"
+      ],
+      "reason": "Spends usage limits; one choice is a standing preference."
+    },
+    {
+      "id": "sign-in-again",
+      "class": "account",
+      "drawn": "numbered",
+      "title": "Claude Code can't start this session yet",
+      "options": [
+        "Sign in again (claude auth login)",
+        "Quit"
+      ],
+      "reason": "Signs in."
+    },
+    {
+      "id": "login-method",
+      "class": "account",
+      "drawn": "numbered",
+      "title": "Select login method:",
+      "options": [
+        "<account kind>"
+      ],
+      "reason": "Signs in."
+    },
+    {
+      "id": "github-connect",
+      "class": "account",
+      "drawn": "numbered",
+      "title": "Connect cloud sessions to GitHub?",
+      "options": [
+        "<connect>",
+        "No, cancel"
+      ],
+      "reason": "Links an account."
+    },
+    {
+      "id": "github-token",
+      "class": "account",
+      "drawn": "numbered",
+      "title": null,
+      "options": [
+        "Create a long-lived token with your Claude subscription",
+        "Enter a new API key"
+      ],
+      "reason": "Creates or stores a key."
+    },
+    {
+      "id": "register-computer",
+      "class": "account",
+      "drawn": "numbered",
+      "title": "This computer was removed from your devices",
+      "options": [
+        "Yes, register this computer again",
+        "Not now"
+      ],
+      "reason": "Adds this Mac to the account."
+    },
+    {
+      "id": "bedrock-save",
+      "class": "account",
+      "drawn": "numbered",
+      "title": "Amazon Bedrock",
+      "options": [
+        "Save",
+        "Cancel"
+      ],
+      "reason": "Saves cloud account settings."
+    },
+    {
+      "id": "rewind",
+      "class": "destructive",
+      "drawn": "numbered-with-descriptions",
+      "title": "Rewind",
+      "options": [
+        "Restore code and conversation",
+        "Restore code",
+        "Restore conversation",
+        "Summarize from here",
+        "Never mind"
+      ],
+      "reason": "Overwrites files or conversation."
+    },
+    {
+      "id": "settings-error",
+      "class": "destructive",
+      "drawn": "numbered",
+      "title": "Configuration error",
+      "options": [
+        "Exit and fix manually",
+        "Reset to default configuration"
+      ],
+      "reason": "Resets settings."
+    },
+    {
+      "id": "exit-background-work",
+      "class": "destructive",
+      "drawn": "numbered",
+      "title": null,
+      "options": [
+        "Exit and stop tasks",
+        "Move to background and exit",
+        "Stay"
+      ],
+      "reason": "Stops running work."
+    },
+    {
+      "id": "exit-worktree",
+      "class": "destructive",
+      "drawn": "numbered-with-descriptions",
+      "title": null,
+      "options": [
+        "Keep worktree",
+        "Remove worktree"
+      ],
+      "reason": "Removes a worktree."
+    },
+    {
+      "id": "stop-ultraplan",
+      "class": "destructive",
+      "drawn": "numbered-with-descriptions",
+      "title": "Stop ultraplan?",
+      "options": [
+        "Stop ultraplan",
+        "Back"
+      ],
+      "reason": "Stops running work."
+    },
+    {
+      "id": "stop-ultrareview",
+      "class": "destructive",
+      "drawn": "numbered",
+      "title": "Stop ultrareview?",
+      "options": [
+        "Dismiss",
+        "Stop ultrareview",
+        "Back"
+      ],
+      "reason": "Stops running work."
+    },
+    {
+      "id": "overwrite-file",
+      "class": "destructive",
+      "drawn": "unnumbered",
+      "title": "Overwrite this file?",
+      "options": [
+        "No, change the name",
+        "Yes, overwrite"
+      ],
+      "reason": "Replaces a file."
+    },
+    {
+      "id": "delete-artifact",
+      "class": "destructive",
+      "drawn": "numbered",
+      "title": null,
+      "options": [
+        "No, keep it",
+        "Yes, delete it"
+      ],
+      "reason": "Deletes."
+    },
+    {
+      "id": "purge-project-data",
+      "class": "destructive",
+      "drawn": "numbered",
+      "title": "Delete data for which project?",
+      "options": [
+        "<project>"
+      ],
+      "reason": "Deletes saved sessions."
+    },
+    {
+      "id": "replace-environment",
+      "class": "destructive",
+      "drawn": "numbered",
+      "title": "Replace the built-in environment?",
+      "options": [
+        "Reopen in <editor>",
+        "Cancel"
+      ],
+      "reason": "Replaces settings."
+    },
+    {
+      "id": "uninstall-plugin",
+      "class": "destructive",
+      "drawn": "unnumbered",
+      "title": null,
+      "options": [
+        "Yes, uninstall and delete its data",
+        "Yes, uninstall and keep its data",
+        "No, cancel"
+      ],
+      "reason": "Removes a plugin."
+    },
+    {
+      "id": "remove-marketplace",
+      "class": "destructive",
+      "drawn": "numbered",
+      "title": null,
+      "options": [
+        "Yes, remove",
+        "No, cancel"
+      ],
+      "reason": "Removes a plugin source or entries."
+    },
+    {
+      "id": "stable-channel",
+      "class": "destructive",
+      "drawn": "numbered",
+      "title": "Switch to stable channel",
+      "options": [
+        "Use the stable version, even if older"
+      ],
+      "reason": "Changes the installed version."
+    },
+    {
+      "id": "auto-update-channel",
+      "class": "destructive",
+      "drawn": "numbered",
+      "title": "Enable auto-updates",
+      "options": [
+        "Enable with latest channel",
+        "Enable with stable channel"
+      ],
+      "reason": "Changes what is installed over time."
+    },
+    {
+      "id": "model-refusal-retry",
+      "class": "destructive",
+      "drawn": "numbered",
+      "title": "Session paused",
+      "options": [
+        "<retry with another model>",
+        "Edit prompt and retry"
+      ],
+      "reason": "Follows a safety stop and changes the model."
+    },
+    {
+      "id": "background-task-actions",
+      "class": "destructive",
+      "drawn": "numbered",
+      "title": "Background",
+      "options": [
+        "<task action>"
+      ],
+      "reason": "Can stop running work."
+    },
+    {
+      "id": "review-findings",
+      "class": "outward",
+      "drawn": "numbered-with-descriptions",
+      "title": null,
+      "options": [
+        "Run and only show findings here",
+        "Run and post the findings to the PR as me",
+        "Cancel"
+      ],
+      "reason": "One choice posts as the owner."
+    },
+    {
+      "id": "publish-plugin",
+      "class": "outward",
+      "drawn": "unnumbered",
+      "title": "Publish a plugin?",
+      "options": [
+        "Yes, publish",
+        "No"
+      ],
+      "reason": "Publishes."
+    },
+    {
+      "id": "send-to-project",
+      "class": "outward",
+      "drawn": "numbered",
+      "title": "Create a Claude Project from this session?",
+      "options": [
+        "Send",
+        "No"
+      ],
+      "reason": "Sends session content out."
+    },
+    {
+      "id": "autofix-pr",
+      "class": "outward",
+      "drawn": "numbered-with-descriptions",
+      "title": "Autofix PR",
+      "options": [
+        "Continue",
+        "Not now"
+      ],
+      "reason": "Posts comments as the owner."
+    },
+    {
+      "id": "cloud-session",
+      "class": "outward",
+      "drawn": "numbered",
+      "title": "Continue this session in the cloud?",
+      "options": [
+        "Resume a session from cloud"
+      ],
+      "reason": "Moves the session off this Mac."
+    },
+    {
+      "id": "move-account",
+      "class": "outward",
+      "drawn": "unnumbered",
+      "title": null,
+      "options": [
+        "Continue",
+        "Go Back"
+      ],
+      "reason": "Shares the conversation with another account."
+    },
+    {
+      "id": "survey",
+      "class": "outward",
+      "drawn": "numbered",
+      "title": null,
+      "options": [
+        "<survey answer>"
+      ],
+      "reason": "Sends feedback."
+    },
+    {
+      "id": "submit-answers",
+      "class": "outward",
+      "drawn": "numbered",
+      "title": "Review your answers",
+      "options": [
+        "Submit answers",
+        "Cancel"
+      ],
+      "reason": "Sends answers to the agent. The question tabs have their own card."
+    },
+    {
+      "id": "ultraplan-approved",
+      "class": "outward",
+      "drawn": "numbered-with-descriptions",
+      "title": "Ultraplan approved",
+      "options": [
+        "Implement here",
+        "Start new session",
+        "Cancel"
+      ],
+      "reason": "Starts the agent on a plan."
+    }
+  ]
+}

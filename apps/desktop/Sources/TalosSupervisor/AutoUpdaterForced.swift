@@ -39,7 +39,7 @@ extension AutoUpdater {
     let raw = hooks.look()
     let split = forcedSplit(raw, now: now)
     let why = split.hold
-    let plan = raw.contains(AutoUpdate.mainDraftReason) ? hooks.draftPlan() : .none
+    let plan = raw.contains(UpdateWaitReason.mainDraft.logToken) ? hooks.draftPlan() : .none
     let ownerNow = hooks.ownerActivity()
     var quiet = why.isEmpty
     if let ownerNow, ownerNow != forcedOwner {
@@ -53,17 +53,19 @@ extension AutoUpdater {
       let said = why.joined(separator: "; ") + "|" + (ownerNow != forcedOwner ? "owner" : "") + "|\(plan)"
       if said != forcedWhySaid {
         forcedWhySaid = said
-        audit("update_now_waiting", ["version": ready.manifest.version, "why": why.isEmpty ? "quiet looks" : why.joined(separator: "; "), "draft": "\(plan)"])
+        let logged = why.isEmpty ? UpdateWaitReason.quietLooks.logToken : why.joined(separator: "; ")
+        audit("update_now_waiting", ["version": ready.manifest.version, "why": logged, "draft": "\(plan)"])
       }
       // only thread agents left (Main is quiet): the wait is said as theirs, with the button that skips it; Main's own turn has none
       var threads: UpdateStatus.ThreadWait?
-      if !split.threads.isEmpty, !why.contains(where: { !AutoUpdate.isThreadReason($0) }) {
-        let names = split.threads.compactMap(AutoUpdate.threadId).map(hooks.threadName)
-        threads = UpdateStatus.ThreadWait(names: names, background: names.isEmpty && split.threads.contains { $0.hasPrefix(AutoUpdate.threadBackgroundReason) })
+      if !split.threads.isEmpty, why.allSatisfy({ UpdateWaitReason(logToken: $0).isThread }) {
+        let theirs = split.threads.map(UpdateWaitReason.init(logToken:))
+        let names = theirs.compactMap(\.threadId).map(hooks.threadName)
+        threads = UpdateStatus.ThreadWait(names: names, background: names.isEmpty && theirs.contains(where: \.isThreadBackground))
       }
       setStatus(.waitingForTurn(version: ready.manifest.version, why: threads == nil ? why : [], draft: plan, threads: threads))
     case .gaveUp:
-      audit("gave_up_waiting", ["version": ready.manifest.version, "why": "Update now: " + (why.isEmpty ? "not quiet" : why.joined(separator: "; "))])
+      audit("gave_up_waiting", ["version": ready.manifest.version, "why": "Update now: " + (why.isEmpty ? UpdateWaitReason.notQuiet.logToken : why.joined(separator: "; "))])
       forced = false
       fail(AutoUpdate.busyLine(ready.manifest.version, old: options.appVersion ?? "this version"))
       phase = .waiting(ready, QuietWait(since: ready.readyAt), notBefore: now + options.postponeFor)
@@ -73,10 +75,10 @@ extension AutoUpdater {
   /// A look's reasons, split for an Update now: `hold` is what still holds it (Main's reasons, and the thread agents' until the owner
   /// pressed Update now anyway; the 2-hour limit of the whole wait applies to both), `threads` the thread agents' reasons that hold it now. Main's draft never holds it.
   func forcedSplit(_ raw: [String], now: Double) -> (hold: [String], threads: [String]) {
-    let all = raw.filter { $0 != AutoUpdate.mainDraftReason }
-    let theirs = all.filter(AutoUpdate.isThreadReason)
-    let main = all.filter { !AutoUpdate.isThreadReason($0) }
-    forcedThreads.busy = theirs.compactMap(AutoUpdate.threadId)
+    let all = raw.filter { $0 != UpdateWaitReason.mainDraft.logToken }
+    let theirs = all.filter { UpdateWaitReason(logToken: $0).isThread }
+    let main = all.filter { !UpdateWaitReason(logToken: $0).isThread }
+    forcedThreads.busy = theirs.compactMap { UpdateWaitReason(logToken: $0).threadId }
     return forcedThreads.skip ? (main, []) : (main + theirs, theirs)
   }
 
@@ -85,7 +87,7 @@ extension AutoUpdater {
   /// before the swap (`draftWatch.overridden`). Any other reason still holds it.
   func autoDraftFilter(_ why: [String], now: Double) -> [String] {
     draftWatch.overridden = false
-    guard why.contains(AutoUpdate.mainDraftReason) else {
+    guard why.contains(UpdateWaitReason.mainDraft.logToken) else {
       draftWatch.track = nil
       draftWatch.said = false
       return why
@@ -105,16 +107,16 @@ extension AutoUpdater {
     if hooks.draftPartial() {
       if !draftWatch.said {
         draftWatch.said = true
-        audit("draft_not_kept", ["why": "partial_or_unreadable"])
+        audit("draft_not_kept", ["why": UpdateWaitReason.draftPartialOrUnreadable.logToken])
       }
       return why
     }
     if !draftWatch.said {
       draftWatch.said = true
-      audit("draft_unchanged", ["why": "draft unchanged for 2 hours; keeping a copy"])
+      audit("draft_unchanged", ["why": UpdateWaitReason.draftUnchanged.logToken])
     }
     draftWatch.overridden = true
-    return why.filter { $0 != AutoUpdate.mainDraftReason }
+    return why.filter { $0 != UpdateWaitReason.mainDraft.logToken }
   }
 
   /// How long the automatic path waits for quiet. While only a draft in Main's box blocks it, the cap is stretched so the draft's own
@@ -127,7 +129,7 @@ extension AutoUpdater {
     let looks = Double(AutoUpdate.quietLooks + 1) * options.quietPoll
     var cap = options.quietCap
     if let since { cap = max(cap, notBefore - since + looks) }
-    guard !raw.isEmpty, raw.allSatisfy({ $0 == AutoUpdate.mainDraftReason }), let t = draftWatch.track, let since else { return cap }
+    guard !raw.isEmpty, raw.allSatisfy({ $0 == UpdateWaitReason.mainDraft.logToken }), let t = draftWatch.track, let since else { return cap }
     return max(cap, t.at - since + options.draftStaleAfter + looks)
   }
 
@@ -137,7 +139,7 @@ extension AutoUpdater {
   func keepBeforeSwap(_ ready: Ready) -> Bool {
     guard forced || draftWatch.overridden else { return true }
     if !forced, draftWatch.overridden, hooks.draftPartial() {
-      audit("draft_not_kept", ["why": "partial", "version": ready.manifest.version])
+      audit("draft_not_kept", ["why": UpdateWaitReason.draftPartial.logToken, "version": ready.manifest.version])
       return false
     }
     // the list of the threads this cuts off comes first: if it cannot be saved nothing else has been done, and the update stops
@@ -150,7 +152,7 @@ extension AutoUpdater {
     audit("draft", ["result": "\(kept)"])
     if kept == .cannotKeep {
       if !forced {
-        audit("draft_not_kept", ["why": "cannot_keep", "version": ready.manifest.version])
+        audit("draft_not_kept", ["why": UpdateWaitReason.draftCannotKeep.logToken, "version": ready.manifest.version])
         return false
       }
       hooks.post(AutoUpdate.draftLostLine)
@@ -162,13 +164,13 @@ extension AutoUpdater {
   func postponeForDraftCopy(_ ready: Ready) {
     if forcedThreads.listFailed {  // not a draft: the list of interrupted threads could not be saved, so nothing went ahead
       forcedThreads.listFailed = false
-      audit("postponed", ["version": ready.manifest.version, "why": "the list of interrupted threads could not be saved"])
+      audit("postponed", ["version": ready.manifest.version, "why": UpdateWaitReason.interruptedListNotSaved.logToken])
       forced = false
       fail(AutoUpdate.interruptedListLine(ready.manifest.version, old: options.appVersion ?? "this version"))
       phase = .waiting(ready, QuietWait(since: hooks.awake()), notBefore: hooks.awake() + options.postponeFor)
       return
     }
-    audit("postponed", ["version": ready.manifest.version, "why": "a copy of the unsent text could not be kept whole"])
+    audit("postponed", ["version": ready.manifest.version, "why": UpdateWaitReason.draftCopyNotKept.logToken])
     phase = .waiting(ready, QuietWait(since: hooks.awake()), notBefore: hooks.awake() + options.postponeFor)
   }
 

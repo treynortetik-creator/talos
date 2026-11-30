@@ -10,15 +10,17 @@ import {
   grantScopes,
   isBlockedHost,
   isBlockedHostname,
-  isNeedsYouTemplate,
+  isNeedsYouPush,
   isQuiet,
   NativeGrant,
   noticeSubtitle,
+  outcomeBody,
   type PushIntent,
   type PushPayloadT,
   pushTtlSeconds,
   pushUrgency,
   type RichContentT,
+  replyOutcome,
   richContentFor,
   type SealEnvelopeT,
   sealPush,
@@ -310,7 +312,7 @@ export class CorePush implements PushService {
           this.skip(intent, 'thread_off')
           return null
         }
-        if (thread?.notify === 'needs_you' && !isNeedsYouTemplate(intent.template)) {
+        if (thread?.notify === 'needs_you' && !isNeedsYouPush(intent)) {
           this.skip(intent, 'thread_needs_you')
           return null
         }
@@ -342,7 +344,10 @@ export class CorePush implements PushService {
   private withWords(intent: PushIntent, cfg: AgentConfigT, payload: PushPayloadT, rich?: RichPushInput): PushPayloadT {
     if (intent.template !== 'reply' || !rich || cfg.notifications.web_message_text === false) return payload
     const thread = noticeSubtitle(intent.thread_id, cfg)
-    return withPushWords(payload, { text: rich.text, ...(thread ? { thread } : {}) })
+    // a turn-end reply leads with how the turn ended, as the sealed copy does ("Done: {first line}")
+    const outcome = replyOutcome(intent)
+    const text = outcome ? outcomeBody(outcome, rich.text) : rich.text
+    return withPushWords(payload, { text, ...(thread ? { thread } : {}) })
   }
 
   /**
@@ -359,10 +364,12 @@ export class CorePush implements PushService {
     const kind = payload.talos.kind
     if (kind !== 'reply' && kind !== 'card') return null
     const subtitle = noticeSubtitle(intent.thread_id, cfg)
+    // a turn-end reply leads with how the turn ended and shows only its first line ("Done: ..."), redacted like the browser preview
+    const outcome = kind === 'reply' ? replyOutcome(intent) : undefined
     try {
       return richContentFor({
         kind,
-        text: rich.text,
+        text: outcome ? outcomeBody(outcome, rich.text) : rich.text,
         ...(subtitle ? { subtitle } : {}),
         ...(intent.thread_id ? { threadId: intent.thread_id } : {}),
         ...(rich.card ? { card: rich.card } : {}),

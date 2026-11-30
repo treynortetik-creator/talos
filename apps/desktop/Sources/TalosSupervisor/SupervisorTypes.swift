@@ -316,10 +316,15 @@ extension Supervisor {
     /// what the pane showed at the last look, since when and since when it has shown none (the supervisor's clock), the dialog id a key was sent for,
     /// the screen whose answer key was confirmed (not offered again while it stands) and the one whose key's delivery is unknown (the short memory).
     var paneOffer: DialogOffer?
+    /// The pane showed no prompt while the offer stood: no tap or click for it, and the next settled look makes a new one.
+    var paneDisturbed = false
     /// When (supervisor clock) the standing offer was made, and the offer the phone line was posted for.
     var paneOfferedAt: Double = 0
     var paneLineFor: String?
     var paneBound: String?
+    /// The agent's several questions on Main's pane (SupervisorPaneTabs.swift), and since when no tab header has been on it.
+    var paneTabs = PaneTabsWatch()
+    var paneTabsGone: Double?
     var paneSeen: String?
     var paneSince: Double = 0
     var paneGone: Double?

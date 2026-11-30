@@ -2,9 +2,10 @@ import Foundation
 import UserNotifications
 
 /// A button on a notification. Both open the app, and neither approves anything from the lock screen. Approve opens the card
-/// armed (the page keeps that in memory; no URL carries it): the card is shown with its button focused and nothing is sent until the
-/// owner taps it (no card asks for Face ID any more). A card that changed since the push is simply shown.
-/// Approve also needs the phone unlocked (`authenticationRequired`), so a lock-screen tap cannot even open that flow.
+/// armed (the page keeps that in memory; no URL carries it). On a TALOS_CARD notification the tap also carries a one-time token
+/// (ApproveHandoff): a plain high-risk card whose words still match what the notification displayed is then approved by the page,
+/// signed with its own device key, with no second tap. Any other card, or one that changed since the push, is simply shown with
+/// its button focused. Approve also needs the phone unlocked (`authenticationRequired`), so a lock-screen tap cannot even open that flow.
 public struct PushButton: Equatable, Sendable {
     public let identifier: String
     public let title: String
@@ -35,6 +36,8 @@ public enum PushCore {
         // anything as the owner.
         PushCategory(identifier: RichPush.replyCategory, buttons: [openButton, replyButton]),
         PushCategory(identifier: RichPush.cardLowCategory, buttons: [openButton, approveLowButton]),
+        // every card, on a phone that holds an act-device certificate: picked by the extension only, like the two above
+        PushCategory(identifier: RichPush.cardActCategory, buttons: [openButton, approveCardButton]),
     ]
 
     /// The iOS option set for one button. Turning `requiresAuthentication` into `.authenticationRequired` happens here, in code
@@ -69,12 +72,17 @@ public enum PushCore {
     public static let approveLowButton = PushButton(
         identifier: RichPush.approveLowActionId, title: "Approve", name: "approve_low", requiresAuthentication: true, opensApp: false)
 
-    /// The two buttons the app handles itself, with no web page involved: a Reply, or an Approve for a low-risk card.
-    public enum QuickAction: Equatable, Sendable { case reply, approveLow }
+    public static let approveCardButton = PushButton(
+        identifier: RichPush.approveCardActionId, title: "Approve", name: "approve_card", requiresAuthentication: true, opensApp: false)
+
+    /// The buttons the app handles itself, with no web page involved: a Reply, an Approve for a low-risk card signed by the
+    /// notification key, or an Approve for any card signed by the act-device key.
+    public enum QuickAction: Equatable, Sendable { case reply, approveLow, approveCard }
     public static func quickAction(identifier: String) -> QuickAction? {
         switch identifier {
         case RichPush.replyActionId: return .reply
         case RichPush.approveLowActionId: return .approveLow
+        case RichPush.approveCardActionId: return .approveCard
         default: return nil
         }
     }
@@ -161,14 +169,14 @@ public enum PushCore {
 
     /// The Keychain accounts the single-relay builds used for the notification keys and the grant. Kept only so they can be
     /// found and deleted: they may be known to a relay the owner has left, so they are never read.
-    public static let keychainAccounts = ["enc", "act", "grant"]
+    public static let keychainAccounts = ["enc", "act", "grant", "acert"]
 
-    /// One pairing's account for `kind` ("enc", "act" or "grant"). `keyId` is the id the PHONE minted for that pairing (the
+    /// One pairing's account for `kind` ("enc", "act", "grant" or "acert", the act-device certificate). `keyId` is the id the PHONE minted for that pairing (the
     /// profile's data store id), never a name the relay chose: a relay can claim any relay id, so a pairing made later with the
     /// same relay id must still get new keys.
     public static func keychainAccount(_ kind: String, keyId: String) -> String { "\(kind).\(keyId)" }
 
-    /// The three accounts one pairing owns. Turn off, sign out and removing the relay delete every one of them.
+    /// The accounts one pairing owns in the shared group. Turn off, sign out and removing the relay delete every one of them.
     public static func keychainAccounts(keyId: String) -> [String] {
         keychainAccounts.map { keychainAccount($0, keyId: keyId) }
     }

@@ -48,7 +48,7 @@ const until = async (what: string, f: () => boolean, ms = scaled(60_000), gone?:
     const why = gone?.()
     if (why) throw new Error(`${what} never happened: ${why}`)
     if (Date.now() > end) throw new Error(`timed out waiting for ${what}`)
-    await new Promise((r) => setTimeout(r, 100))
+    await new Promise((r) => setTimeout(r, 100)) // timing-ok: the gap between polls; the wait is bounded by `ms`
   }
 }
 
@@ -288,17 +288,41 @@ describe('bridge-run keeps its relay port', () => {
         '',
       ].join('\n'),
     )
-    // a relay stand-in that answers the first /healthz with 200 and exits 100 ms later (in 'flash-inuse' mode with a port error first)
+    // A relay stand-in that dies on the first /healthz (in 'flash-inuse' mode with a port error first), and whose 200 arrives
+    // only after the script has reaped it: the script then always holds a 200 from a relay that is gone. (A relay on a timer
+    // raced the script's settle: on a loaded machine it was still alive at the second look, and the run passed.) It hands the
+    // connection to a helper and exits; the helper answers once the relay's pid no longer exists.
     const flash = join(w.T, 'flash.mjs')
     writeFileSync(
       flash,
       [
-        "import { createServer } from 'node:http'",
-        'createServer((_q, s) => {',
-        "  s.end('ok')",
-        "  if (process.env.FAKE_RELAY === 'flash-inuse') console.error('Error: listen EADDRINUSE: address already in use')",
-        '  setTimeout(() => process.exit(9), 100)',
-        '}).listen(Number(process.env.PORT))',
+        "import { fork } from 'node:child_process'",
+        "import { createServer } from 'node:net'",
+        "if (process.argv[2] === 'answer') {",
+        '  const relay = Number(process.argv[3])',
+        "  process.once('message', (_m, socket) => {",
+        "    process.send('held', () => process.disconnect())",
+        '    const answer = () => {',
+        '      try {',
+        '        process.kill(relay, 0)',
+        '        setTimeout(answer, 5)',
+        '      } catch {',
+        "        socket?.on('error', () => {})",
+        "        socket?.end('HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\nConnection: close\\r\\n\\r\\nok')",
+        '      }',
+        '    }',
+        "    socket?.once('data', answer)",
+        '  })',
+        '} else {',
+        '  const server = createServer({ pauseOnConnect: true }, (socket) => {',
+        '    server.close()',
+        "    if (process.env.FAKE_RELAY === 'flash-inuse') console.error('Error: listen EADDRINUSE: address already in use')",
+        "    const helper = fork(process.argv[1], ['answer', String(process.pid)])",
+        "    helper.once('message', () => process.exit(9))",
+        "    helper.send('socket', socket)",
+        '  })',
+        '  server.listen(Number(process.env.PORT))',
+        '}',
         '',
       ].join('\n'),
     )

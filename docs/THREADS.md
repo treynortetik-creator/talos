@@ -164,8 +164,8 @@ cards and the bridge's own tools).
 - **Archiving.** The agent can't post into an archived thread: `reply`, `attach` and `app_show` refuse it and name the
   default thread to post to instead (an archived thread is in no list and no badge, so a row there would never be
   seen); `read_thread` still works. A parent can't be archived while a live sub-thread depends on it: archive them together. The agent's
-  `archive_thread` proposes the parent and its sub-threads on one card; a sub-thread the owner made can only be archived by
-  the owner.
+  `archive_thread` proposes the parent and its sub-threads on one card, however many there are: a parent archived with its
+  sub-threads counts as one of the 6 changes a proposal may hold. A sub-thread the owner made can only be archived by the owner.
 
 ### Known gaps
 

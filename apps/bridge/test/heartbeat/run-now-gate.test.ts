@@ -147,4 +147,32 @@ describe('Run now on a heartbeat: the test is a warning, not a gate', () => {
     await h.app.expectFrame('ack', (r) => r.ref === f.id, { direction: 'in' })
     await waitFor(() => untestedLines().length === 1, 10_000, 'the untested line')
   })
+
+  test('a STALE snapshot (enabled, shadow) does not let through settings the fresh read cannot parse strictly: refused, nothing runs', async () => {
+    const { cfg, stdin } = await begin('shadow', true)
+    await waitFor(
+      () => (h.bridge.ctx.schedules as never as { lastGood: unknown }).lastGood !== null,
+      15_000,
+      'a snapshot',
+    )
+    const etag = h.box
+      .api<{ schedules: Array<{ id: string; etag: string }> }>(['snapshot'])
+      .schedules.find((j) => j.id === 'beat')?.etag
+    copyFileSync(h.box.bin, `${h.box.bin}.orig`)
+    writeFileSync(h.box.bin, `#!/bin/sh\ncase "$*" in *snapshot*) exit 1;; esac\nexec '${h.box.bin}.orig' "$@"\n`)
+    chmodSync(h.box.bin, 0o755)
+    h.box.change({
+      op: 'update',
+      id: 'beat',
+      base_etag: etag,
+      set: { enabled: false, meta: { [HEARTBEAT_META_KEY]: { ...cfg, mode: 'live', future_key: 1 } } },
+    })
+    const f = await h.app.runScheduleNow('beat')
+    const e = await h.app.expectFrame('error', (r) => r.ref === f.id, { direction: 'in', timeoutMs: 8000 })
+    expect(e.code).toBe('schedule_invalid')
+    expect(e.message).toBe(RUN_NOW_UNREADABLE)
+    await new Promise((r) => setTimeout(r, t(1500)))
+    expect(existsSync(stdin)).toBe(false)
+    expect(runNowRuns()).toEqual([])
+  })
 })

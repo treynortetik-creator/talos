@@ -292,6 +292,39 @@ describe('scripts/ci-desktop-gate.sh itself', () => {
     w.git('reset', '-q', '--hard', base)
     expect(rc(w.commit({ 'docs/x.md': 'changed' }, 'docs'))).toBe(1)
   })
+  it('a change to a file the Swift Core tests read runs desktop', () => {
+    const gate = join(here, 'ci-desktop-gate.sh')
+    const w = work()
+    const base = w.commit({ 'docs/x.md': 'a' }, 'base')
+    for (const f of [
+      'packages/protocol/fixtures/spec-hash/vectors.json',
+      'packages/protocol/src/dialog-files.ts',
+      'kit/hooks/permission-relay.py',
+      '.claude/settings.json',
+    ]) {
+      w.git('reset', '-q', '--hard', base)
+      const r = spawnSync('bash', [gate, base, w.commit({ [f]: 'changed' }, f)], { cwd: w.dir, env: cleanEnv() })
+      expect(r.status, f).toBe(0)
+    }
+  })
+
+  // a Core test names the files it compares against by path: one it opens and the list lacks would land untested
+  it('every protocol source and fixture folder the Core tests name is on the list', () => {
+    const dir = join(here, '../apps/desktop/Tests/TalosDesktopCoreTests')
+    const named = new Set<string>()
+    for (const f of readdirSync(dir).filter((n) => n.endsWith('.swift')))
+      for (const m of readFileSync(join(dir, f), 'utf8').matchAll(
+        /"(?:\.\.\/)*(packages\/protocol\/(?:src|fixtures)\/[\w./-]+)"/g,
+      ))
+        named.add(m[1] as string)
+    expect(named.size).toBeGreaterThan(10)
+    const input = [...named].map((n) => (/\.\w+$/.test(n) ? n : `${n}/a.json`))
+    const r = spawnSync('bash', [join(here, 'ci-desktop-gate.sh'), '--match'], {
+      input: `${input.join('\n')}\n`,
+      encoding: 'utf8',
+    })
+    expect(r.stdout.trim().split('\n')).toEqual(input)
+  })
 })
 
 // ---------- the install and kit tests: only when what they run changed ----------

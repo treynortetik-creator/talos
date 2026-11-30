@@ -36,6 +36,15 @@ public enum DialogVisibleText {
     return out
   }
 
+  /// Whether `text` holds anything `INVISIBLE_OR_BIDI` matches (the marker brackets themselves are not part of that).
+  static func hides(_ text: String) -> Bool {
+    var marks = 0
+    return text.unicodeScalars.contains { s in
+      marks = isMark(s) ? marks + 1 : 0
+      return marks >= 4 || listed(s) || categorised(s)
+    }
+  }
+
   private static func marker(_ s: Unicode.Scalar) -> String {
     let hex = String(s.value, radix: 16, uppercase: true)
     return "\u{27E6}U+" + String(repeating: "0", count: max(0, 4 - hex.count)) + hex + "\u{27E7}"
@@ -216,6 +225,10 @@ public struct NeedsYouPopupContent: Equatable, Sendable {
       sentence = d.options.contains(UsageLimitScreen.switchLabel)
         ? "\(name)'s session can't go on until the limit resets or you switch to another model. Stop and wait ends its current turn. Switch model opens the model list in the session. Nothing here spends money."
         : "\(name)'s session can't go on until the limit resets. Stop and wait ends its current turn. Nothing here spends money."
+    // never listed in the popup (`popupItems`): the words are here only so every kind has some
+    case .genericSelect:
+      title = "A menu in \(Self.cut60(name))'s session"
+      sentence = "\(name)'s session is waiting on a menu. Your pick goes straight into the session."
     case .apiKey:
       title = ApiKeyCard.title
       sentence = "\(name)'s session found an API key in your environment. If you use it, Claude Code bills that key instead of your Claude account. Claude Code's own default is not to use it."

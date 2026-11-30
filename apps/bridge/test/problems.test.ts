@@ -1,7 +1,16 @@
 // Problem reports on the Mac (docs/ERRORS.md): a real Bridge (live mode) wired to the FakeRelay, plus the service and the
 // CLI on their own with a fake clock. The files are read back from disk; nothing here checks a mock's answer.
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import {
   newId,
@@ -24,7 +33,15 @@ import { createLogger, nullLogger } from '../src/log.ts'
 import { OWNER_HOST_TEST } from '../src/platform.ts'
 import { cmdErrors, cmdRequeueBugReport } from '../src/problems/cli.ts'
 import { ProblemService, SCREENSHOT_TRIES } from '../src/problems/service.ts'
-import { closeProblem, listProblems, problemDirs } from '../src/problems/store.ts'
+import {
+  closeProblem,
+  fileProblem,
+  healProblem,
+  listProblems,
+  problemDirs,
+  reopenSeam,
+  screenshotPath,
+} from '../src/problems/store.ts'
 import { RelayHttpError } from '../src/relay-http.ts'
 import { refusedForWorkers } from '../src/worker/cli-refusal.ts'
 import { type Harness, startHarness, tempHome, waitFor } from './helpers.ts'
@@ -629,7 +646,7 @@ describe('talos-app errors', () => {
   }
   const env = (home: string) => loadEnv({ TALOS_APP_HOME: home })
 
-  test('list, show and close work; the output says it is data; a closed problem leaves the open list and a repeat reopens it', async () => {
+  test('list, show and close work; the output says it is data; a closed problem leaves the open list and a repeat moves it back', async () => {
     const home = tempHome()
     const { svc } = service(home)
     const p = problem({ message: `bad "${CANARY}"` })
@@ -652,7 +669,187 @@ describe('talos-app errors', () => {
     expect(l2.out.join('\n')).toContain('no open problems')
     await svc.onItem(problem({ message: `bad "${CANARY}"` })) // the same problem again
     expect(open(home)).toEqual([`${fp}.json`])
-    expect(readOpen(home, `${fp}.json`).count).toBe(1) // a fresh open file, not the old count
+    expect(readOpen(home, `${fp}.json`).count).toBe(2) // the same problem, moved back with its count
+    expect(existsSync(join(problemDirs(home).closed, `${fp}.json`))).toBe(false)
+  })
+
+  test('a reopened problem lives in one place: show and close answer for it, never "more than one"', async () => {
+    const home = tempHome()
+    const { svc } = service(home)
+    await svc.onItem(problem({ at: '2031-03-04T05:06:07.000Z' }))
+    const fp = open(home)[0]?.replace('.json', '') as string
+    expect(cmdErrors(env(home), ['close', fp.slice(0, 8)], io().io)).toBe(0)
+    const again = problem({ at: '2031-03-05T05:06:07.000Z' })
+    await svc.onItem(again) // a new report of it: open again
+    const d = problemDirs(home)
+    expect(readdirSync(d.closed)).toEqual([])
+    expect(open(home)).toEqual([`${fp}.json`])
+    const s = io()
+    expect(cmdErrors(env(home), ['show', fp.slice(0, 8)], s.io)).toBe(0)
+    expect(s.err).toEqual([])
+    expect(JSON.parse(s.out.slice(1).join('\n')).count).toBe(2)
+    const c = io()
+    expect(cmdErrors(env(home), ['close', fp.slice(0, 8)], c.io)).toBe(0)
+    expect(c.out.join('\n')).toContain(`closed ${fp.slice(0, 12)}`)
+    expect(open(home)).toEqual([])
+    expect(readdirSync(d.closed)).toEqual([`${fp}.json`])
+    // a replay of a report the closed file already holds changes nothing
+    await svc.onItem(again)
+    expect(open(home)).toEqual([])
+    expect(listProblems(home, 'all')).toHaveLength(1)
+  })
+
+  test('a copy left in both open/ and closed/ reads as the newer one and is settled by close, keeping every report', () => {
+    const home = tempHome()
+    const d = problemDirs(home)
+    mkdirSync(d.open, { recursive: true })
+    mkdirSync(d.closed, { recursive: true })
+    const fp = 'c7'.repeat(16)
+    const rec = (count: number, ids: string[], last: string) => ({
+      v: 1,
+      trust: 'external',
+      fingerprint: fp,
+      source: 'web',
+      kind: 'auto',
+      name: 'E',
+      message: 'm',
+      frames: [],
+      device: 'browser',
+      routes: [],
+      versions_seen: [{ app: '1', protocol: '1' }],
+      count,
+      first_seen: last,
+      last_seen: last,
+      truncated: false,
+      ids,
+    })
+    // what the old reopen left: a fresh open file beside the closed one, other reports in each
+    writeFileSync(
+      join(d.closed, `${fp}.json`),
+      JSON.stringify({ ...rec(3, ['a', 'b', 'c'], '2001-01-01T00:00:00.000Z'), screenshot_file: `${fp}.png` }),
+    )
+    writeFileSync(join(d.closed, `${fp}.png`), 'old picture')
+    writeFileSync(join(d.open, `${fp}.json`), JSON.stringify(rec(1, ['d'], '2001-02-01T00:00:00.000Z')))
+    utimesSync(join(d.closed, `${fp}.json`), new Date('2001-01-01T00:00:00Z'), new Date('2001-01-01T00:00:00Z'))
+    utimesSync(join(d.open, `${fp}.json`), new Date('2001-02-01T00:00:00Z'), new Date('2001-02-01T00:00:00Z'))
+    const s = io()
+    expect(cmdErrors(env(home), ['show', fp.slice(0, 8)], s.io)).toBe(0) // the newer copy, not "more than one"
+    expect(JSON.parse(s.out.slice(1).join('\n')).count).toBe(1)
+    expect(listProblems(home, 'all').map((l) => l.closed)).toEqual([false])
+    expect(listProblems(home, 'closed')).toEqual([])
+    const c = io()
+    expect(cmdErrors(env(home), ['close', fp.slice(0, 8)], c.io)).toBe(0)
+    expect(c.err).toEqual([])
+    expect(readdirSync(d.open)).toEqual([])
+    // the kept copy had no picture: the older copy's picture is carried over with it, not dropped
+    expect(readdirSync(d.closed).sort()).toEqual([`${fp}.json`, `${fp}.png`])
+    const healed = JSON.parse(readFileSync(join(d.closed, `${fp}.json`), 'utf8'))
+    expect(healed.screenshot_file).toBe(`${fp}.png`)
+    expect(readFileSync(join(d.closed, `${fp}.png`), 'utf8')).toBe('old picture')
+    expect(healed.count).toBe(4)
+    expect([...healed.ids].sort()).toEqual(['a', 'b', 'c', 'd'])
+    expect(healed.first_seen).toBe('2001-01-01T00:00:00.000Z')
+    expect(healed.last_seen).toBe('2001-02-01T00:00:00.000Z')
+  })
+
+  test('a move cut short (the new place written, the old not yet removed) is settled without counting twice', async () => {
+    const home = tempHome()
+    const { svc } = service(home)
+    await svc.onItem(problem({ at: '2031-03-04T05:06:07.000Z' }))
+    const fp = open(home)[0]?.replace('.json', '') as string
+    const d = problemDirs(home)
+    // the closed copy is still there, the open one already holds its reports and one more
+    const one = readFileSync(join(d.open, `${fp}.json`), 'utf8')
+    writeFileSync(join(d.closed, `${fp}.json`), one)
+    utimesSync(join(d.closed, `${fp}.json`), new Date('2001-01-01T00:00:00Z'), new Date('2001-01-01T00:00:00Z'))
+    await svc.onItem(problem({ at: '2031-03-05T05:06:07.000Z' }))
+    expect(readdirSync(d.closed)).toEqual([])
+    expect(readOpen(home, `${fp}.json`).count).toBe(2)
+  })
+
+  test('a move cut short at the 50-id limit is settled without counting twice', () => {
+    const home = tempHome()
+    const d = problemDirs(home)
+    mkdirSync(d.open, { recursive: true })
+    mkdirSync(d.closed, { recursive: true })
+    const fp = 'ab'.repeat(16)
+    const rec = (count: number, ids: string[]) => ({
+      v: 1,
+      trust: 'external',
+      fingerprint: fp,
+      source: 'web',
+      kind: 'auto',
+      name: 'E',
+      message: 'm',
+      frames: [],
+      device: 'browser',
+      routes: [],
+      versions_seen: [{ app: '1', protocol: '1' }],
+      count,
+      first_seen: '2001-01-01T00:00:00.000Z',
+      last_seen: '2001-01-01T00:00:00.000Z',
+      truncated: false,
+      ids,
+    })
+    const ids = Array.from({ length: 50 }, (_, i) => `id${i}`)
+    // the closed copy keeps its last 50 ids; the open one took it in plus one more, its first id trimmed off
+    writeFileSync(join(d.closed, `${fp}.json`), JSON.stringify(rec(60, ids)))
+    writeFileSync(join(d.open, `${fp}.json`), JSON.stringify(rec(61, [...ids, 'new'].slice(-50))))
+    utimesSync(join(d.closed, `${fp}.json`), new Date('2001-01-01T00:00:00Z'), new Date('2001-01-01T00:00:00Z'))
+    expect(healProblem(home, fp)).toBe(true)
+    expect(readdirSync(d.closed)).toEqual([])
+    expect(readOpen(home, `${fp}.json`).count).toBe(61)
+  })
+
+  test('errors close racing a reopen loses nothing, at every step of the reopen', () => {
+    const shot = (bytes: Uint8Array): ProblemT['screenshot'] => ({
+      media_id: newId('md'),
+      kind: 'image',
+      role: 'attachment',
+      mime: 'image/png',
+      name: 'screenshot.png',
+      size: bytes.length,
+      sha256: sha256Hex(bytes),
+    })
+    const file = (home: string, at: string, pic?: string) =>
+      fileProblem(home, problem({ at, ...(pic ? { screenshot: shot(new TextEncoder().encode(pic)) } : {}) }), {
+        nowIso: '2031-06-01T00:00:00.000Z',
+        paths: {},
+        ...(pic ? { screenshot: { bytes: new TextEncoder().encode(pic) } } : {}),
+      })
+    const steps: string[] = []
+    {
+      const home = tempHome()
+      const fp = file(home, '2031-03-04T05:06:07.000Z', 'pic').fingerprint
+      closeProblem(home, fp)
+      reopenSeam.step = (s) => void steps.push(s)
+      try {
+        file(home, '2031-03-05T05:06:07.000Z')
+      } finally {
+        reopenSeam.step = undefined
+      }
+    }
+    expect(steps.length).toBeGreaterThan(0)
+    for (const at of steps) {
+      const home = tempHome()
+      const fp = file(home, '2031-03-04T05:06:07.000Z', 'pic').fingerprint
+      closeProblem(home, fp)
+      // the CLI closes it at this point of the reopen, as a second process could
+      reopenSeam.step = (s) => {
+        if (s === at) closeProblem(home, fp)
+      }
+      try {
+        file(home, '2031-03-05T05:06:07.000Z')
+      } finally {
+        reopenSeam.step = undefined
+      }
+      const all = listProblems(home, 'all')
+      expect(all, at).toHaveLength(1)
+      expect(all[0]?.problem?.count, at).toBe(2)
+      const pic = all[0] ? screenshotPath(home, all[0]) : undefined
+      expect(pic, at).toBeDefined()
+      expect(readFileSync(pic as string, 'utf8'), at).toBe('pic')
+    }
   })
 
   test('an id that matches nothing or two problems is refused, never guessed; the exit code says so', async () => {

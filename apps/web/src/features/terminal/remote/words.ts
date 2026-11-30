@@ -28,15 +28,22 @@ export const TERM_WORDS = {
   typeFooterWatch: 'You\'re watching. To type, close this and open "Type into your agent\'s terminal".',
   switchToTyping: 'Switch to typing',
   watchOnly: 'Watch only',
-  webHint:
-    "Click the terminal and type. Your keys go to {name}'s pane only while this view is open. A key that never left this page shows as Not sent and is never sent later; one that may have reached the pane says so.",
-  phoneHint:
-    "Your keys go to {name}'s pane only while this view is open. A key that never left this page shows as Not sent and is never sent later; one that may have reached the pane says so.",
   terminalLabelTyping: 'Terminal output. Click it to type.',
   keysLabel: 'Terminal keys',
-  lineLabel: 'Text to send',
-  send: 'Send',
-  pressEnter: 'Press Enter after the text',
+  typeButton: 'Type',
+  typeInputLabel: 'Type into the terminal',
+  hideKeyboard: 'Hide keyboard',
+  moreKeys: 'More keys',
+  moreLabel: 'More terminal keys',
+  ctrlNext: 'ctrl: next key',
+  ctrlLocked: 'ctrl locked: tap ctrl to let go',
+  paste: 'Paste',
+  pasteRefused: "Paste isn't allowed here. Use the keyboard's own paste.",
+  pasteEmpty: 'Nothing to paste.',
+  keyHome: 'home',
+  keyEnd: 'end',
+  keyPageUp: 'pg ↑',
+  keyPageDown: 'pg ↓',
   hideTyping: 'Hide typing',
   showTyping: 'Show typing',
   hideTypingOn: 'Typing is hidden',
@@ -56,8 +63,6 @@ export const TERM_WORDS = {
   openShell: 'Open shell',
   shellTitle: 'Shell on your Mac',
   shellStatus: 'Shell on your Mac',
-  shellHint:
-    'Runs as you on your Mac, and your Mac shows it is open. A key that never left this page shows as Not sent and is never sent later; one that may have reached the shell says so.',
   terminalLabelShell: 'Shell on your Mac. Click it to type.',
 } as const
 

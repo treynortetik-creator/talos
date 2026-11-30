@@ -194,6 +194,8 @@ public enum BoxFrame {
   /// part trimmed. Anything else on a row that opens unknown parts refuses the row (and its shape goes to the audit, `refusedShape`).
   static func unknownPart(_ p: String) -> Bool {
     var t = jsTrim(p)
+    // the Remote Control marker's place is the end of the row (`withoutRemoteMarker`): a part that starts like it is never unknown
+    if t.hasPrefix(remoteMarker) { return false }
     // one allowlisted symbol and a space may open it ("⚠ low disk"); the text after it is read by the same rules
     let sc = Array(t.unicodeScalars)
     if sc.count > 2, neutralGlyph(sc[0]), sc[1] == " " {
@@ -257,6 +259,18 @@ public enum BoxFrame {
     case refused(shape: String?)
   }
 
+  /// Claude Code 2.1.332 draws `/rc` at the right edge of the status row of a session connected through Remote Control (real-2.1.332-remote-control,
+  /// there as a terminal hyperlink, which `InputBoxAttributes.stripEscapes` reads as the text `/rc`). It is a known part in one place only: exactly
+  /// that text, the last part of a row that has other parts before it. Anywhere else (not last, twice, on a row of its own, with a letter or a
+  /// word after it) it is no known part, and `unknownPart` never takes a part that starts with it. box-frame.ts, the same.
+  static let remoteMarker = "/rc"
+
+  /// `ps` without a last part that is the Remote Control marker (`remoteMarker`), when other parts come before it.
+  static func withoutRemoteMarker(_ ps: [String]) -> [String] {
+    guard ps.count >= 2, let last = ps.last, jsTrim(last) == remoteMarker else { return ps }
+    return Array(ps.dropLast())
+  }
+
   /// Claude Code's own status row (or blank), Talos's row (its first part, `talosStatusLine` or for one release `oldRecorderRow`; Claude
   /// Code's own parts may follow it on the row, as on a wide pane: real-2.1.323-statusline/thread), or neither. A row whose first part is
   /// one of Claude's mode heads (`modeHead`) or Talos's current row may also carry up to `unknownPartsPerRow` parts Talos does not know
@@ -267,7 +281,7 @@ public enum BoxFrame {
     if hasHiddenScalars(raw) { return .refused(shape: nil) }
     let c = digitsAsN(raw)
     if c.isEmpty { return .row(RowReading(kind: .claude, unknown: [])) }
-    let ps = parts(raw)
+    let ps = withoutRemoteMarker(parts(raw))
     if claudeParts(ps) { return .row(RowReading(kind: .claude, unknown: [])) }
     let first = jsTrim(ps[0])
     let current = matches(talosStatusLine, first)

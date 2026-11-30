@@ -77,7 +77,11 @@ git -C "$SRC" add -A; git -C "$SRC" commit -qm B; B="$(git -C "$SRC" rev-parse H
 cp "$INSTALL" "$SRC/apps/desktop/scripts/install-real.sh"
 printf '#!/bin/bash\nif [ "$1" = --rollback ]; then echo "install R $*" >> "$STUBLOG"; exec bash "$(dirname "$0")/install-real.sh" "$@"; fi\necho "install R $*" >> "$STUBLOG"\nexit 0\n' > "$SRC/apps/desktop/scripts/install.sh"
 git -C "$SRC" add -A; git -C "$SRC" commit -qm R; R="$(git -C "$SRC" rev-parse HEAD)"
-git -C "$SRC" push -q "$ORIGIN" "$A:refs/heads/main" "$B:refs/tags/v9.9.9" "$R:refs/tags/v9.9.10"; git -C "$ORIGIN" symbolic-ref HEAD refs/heads/main
+# commit D (on R): apps/chronos changes, and carries a stand-in refresh-live.sh that logs (the real one has its own tests in kit/scripts/test-update.sh)
+mkdir -p "$SRC/apps/chronos"; echo v2 > "$SRC/apps/chronos/lib.txt"
+printf '#!/bin/bash\necho "refresh ran" >> "$STUBLOG"\nexit ${REFRESH_RC:-0}\n' > "$SRC/apps/chronos/refresh-live.sh"
+git -C "$SRC" add -A; git -C "$SRC" commit -qm D; D="$(git -C "$SRC" rev-parse HEAD)"
+git -C "$SRC" push -q "$ORIGIN" "$A:refs/heads/main" "$B:refs/tags/v9.9.9" "$R:refs/tags/v9.9.10" "$D:refs/tags/v9.9.11"; git -C "$ORIGIN" symbolic-ref HEAD refs/heads/main
 ZIP="$T/Talos-9.9.9.zip"; echo zip > "$ZIP"
 PIN="$(printf 'a%.0s' $(seq 64))"
 DEST="$T/Applications"; mkdir -p "$DEST/Talos.app"
@@ -129,6 +133,17 @@ if [ "$rc" = 0 ] && head_is "$B" && [ "$(res)" = '{"v":1,"ok":true,"step":"swap"
   && grep -q "^install B --from-release $ZIP --sha256 $PIN --team ABCDE12345 --dest $DEST --no-relay-wait$" "$STUBLOG"; then
   ok "swap: the release's own install.sh swaps the app, without waiting for the relay"
 else bad "swap: exit $rc, result $(res), log: $(cat "$STUBLOG")"; fi
+
+# the installed Chronos follows the checkout: refresh-live.sh (it decides whether anything is to be done) runs after every good swap, once
+fresh; REL="$D" prepare >/dev/null; : > "$STUBLOG"; REL="$D" swap; rc=$?
+if [ "$rc" = 0 ] && [ "$(grep -c '^refresh ran$' "$STUBLOG")" = 1 ] && [ "$(res)" = '{"v":1,"ok":true,"step":"swap"}' ]; then ok "swap: the Chronos refresh runs once after a good swap"
+else bad "chronos refresh after a swap: exit $rc, result $(res), log: $(cat "$STUBLOG")"; fi
+fresh; REL="$R" prepare >/dev/null; : > "$STUBLOG"; REL="$R" swap; rc=$?
+if [ "$rc" = 0 ] && ! grep -q '^refresh ran$' "$STUBLOG" && [ "$(res)" = '{"v":1,"ok":true,"step":"swap"}' ]; then ok "swap: a release that has no refresh-live.sh runs nothing and swaps as before"
+else bad "no refresh script in the release: exit $rc, result $(res), log: $(cat "$STUBLOG")"; fi
+fresh; REL="$D" prepare >/dev/null; : > "$STUBLOG"; REFRESH_RC=7 REL="$D" swap; rc=$?
+if [ "$rc" = 0 ] && grep -q '^refresh ran$' "$STUBLOG" && [ "$(res)" = '{"v":1,"ok":true,"step":"swap"}' ]; then ok "swap: a refresh that exits non-zero never fails or undoes the update"
+else bad "failing chronos refresh: exit $rc, result $(res), log: $(cat "$STUBLOG")"; fi
 
 # the swap runs the release's install.sh with the system bash, never a `bash` found through the caller's PATH
 FAKEB="$T/fakebash"; mkdir -p "$FAKEB"; printf '#!/bin/sh\ntouch "%s/fake-bash-ran"\nexit 0\n' "$T" > "$FAKEB/bash"; chmod +x "$FAKEB/bash"; rm -f "$T/fake-bash-ran"

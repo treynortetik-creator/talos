@@ -22,7 +22,9 @@ import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { processGroup } from '../apps/bridge/src/proc-identity.ts'
 import { BRIDGE_CLI, BRIDGE_DIR } from '../e2e/harness/paths.ts'
-import { cleanEnv, files, groupAlive, readJson, type SandboxRecord } from '../e2e/sandbox/state.ts'
+import { cleanEnv, files, groupAlive, readJson, type SandboxRecord, socketOf } from '../e2e/sandbox/state.ts'
+import { t as scaled } from '../packages/testkit/src/time-factor.ts'
+import { ownTmuxSocket } from '../packages/testkit/src/tmux-owned.ts'
 
 const script = fileURLToPath(new URL('../e2e/sandbox.ts', import.meta.url))
 const have = (tool: string) =>
@@ -156,11 +158,15 @@ describe.skipIf(!canRun)('the Linux supervisor’s thread sessions, end to end i
   beforeAll(async () => {
     const up = sandbox('up', '--fake-claude')
     id = up.json.id ?? ''
+    if (id) ownTmuxSocket(socketOf(id)) // ended even if this run is killed before `down`
     if (id) ids.push(id)
     expect(up.code, `${JSON.stringify(up.json)} ${up.err.slice(-2000)}`).toBe(0)
     root = up.json.root
     home = up.json.home
     await supervisorReady()
+    // the launch approval refuses a claude_path that is not its own real path (a link on PATH would turn first-start answers off)
+    const claudePath = readJson<Json>(join(home, 'supervisor.json'))?.claude_path
+    expect(claudePath).toBe(realpathSync(claudePath))
   }, 400_000)
 
   it('a message to a dedicated thread is answered by its own session, not by Main', async () => {
@@ -210,7 +216,13 @@ describe.skipIf(!canRun)('the Linux supervisor’s thread sessions, end to end i
     expect(alive(main)).toBe(true)
     // the supervisor's own account
     expect(supervisorLog()).toMatch(new RegExp(`"event":"worker_live","thread":"${THREAD}","pid":"${pane}"`))
-    expect(supervisorLog()).toMatch(new RegExp(`"event":"worker_pointer","thread":"${THREAD}"`))
+    // the pointer's line comes after its Enter check (about a second of looks), which the worker's reply does not wait for
+    await until(
+      'the supervisor to log that it typed the pointer',
+      scaled(15_000),
+      () => new RegExp(`"event":"worker_pointer","thread":"${THREAD}"`).test(supervisorLog()),
+      () => supervisorLog().split('\n').slice(-8),
+    )
   }, 400_000)
 
   it('restart-thread parks the session and starts it again; the new one answers', async () => {

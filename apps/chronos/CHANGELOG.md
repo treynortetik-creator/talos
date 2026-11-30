@@ -2,6 +2,11 @@
 
 ## Next release
 
+- **A stall that can record nothing holds its job for an hour, and says so.** When a launch stall can write neither the stalled
+  marker nor the block, the job's claim is kept for one hour so the next tick does not start it again, and the run log and
+  `chronos.log` get one `NEEDS-YOU` line naming the claim. After the hour the job is tried again if it is still inside its catch-up
+  window; once a write works, the claim is released as usual. For a job with `times`, later slots wait no longer than that hour.
+
 - **The macOS installer has distinct exit codes and leaves nothing half-loaded.** `install.sh` now exits with a different code for
   python3 missing or too old, a config step, a plist, `launchctl` refusing an agent, and agents loaded but the tick not listed
   (asked for a few seconds, as launchd can lag); the list is in the header of `install.sh`. After a failed load nothing this run loaded

@@ -79,13 +79,44 @@ export CHRONOS_JOB="$id" CHRONOS_LOG="$LOG" CHRONOS_REPORT="$REPORT"
 
 notify() { CHRONOS_EVENT="$1" ch_step "${CH_STEP_DEADLINE_S:-60}" notify "$DIR/chronos-notify" "$2" >/dev/null 2>&1 || true; }     # a notify command is a network call: bounded, from outside
 release_claim() { rm -f "$CLAIM.owner.json"; rmdir "$CLAIM" 2>/dev/null; }     # the sibling owner file goes before the directory
+# After a launch stall, something must stop the tick starting the same job again: the `stalled-` marker or headless.blocked. With neither
+# (a clock run only: an event is never replayed), the claim is kept for one hour. It loses its owner file, or the next claim sweeps it as a
+# dead run's. Its sticky bit says its date is when the hold ends (chronoslib.held_claim_over), and it is dated one hour ahead: then the tick
+# tries again, and a run that can write its marker or block releases the claim as usual. Neither step needs a new inode.
+end_stalled_claim() {
+  if [ -n "$EVENT" ] || [ -e "$CH_STATE/stalled-$id-$D" ] || [ -e "$CH_HOME/headless.blocked" ]; then release_claim; return 0; fi
+  rm -f "$CLAIM.owner.json"
+  ch_step 20 hold-claim "$PYBIN" -c 'import os,sys,time; t=time.time()+3600; os.chmod(sys.argv[1],0o1700); os.utime(sys.argv[1],(t,t))' "$CLAIM" 2>/dev/null
+  echo "$(date '+%F %T') NEEDS-YOU STALL-CLAIM-KEPT $id: neither the stalled marker nor the block could be written, so this claim holds the job for an hour, then it is tried again; check that the disk can be written ($CLAIM)" | tee -a "$LOG"
+}
+# The stall write is what blocks headless, so a failure is never swallowed: its stderr goes to the run's log, it is tried twice, then the
+# block file is written directly (the same fields chx writes). True only when headless.blocked exists afterwards.
+stall_write() { local out; out="$(chx runlog stall --id "$id" --ds "$D" --run-id "${RUN_ID:-}" ${EVENT:+--hash "$EHASH"} 2>&1)" && return 0
+  printf '%s STALL-WRITE-FAILED %s: %s\n' "$(date '+%F %T')" "$id" "$out" >> "$LOG"; return 1; }
+block_headless() {
+  local since rid_json
+  stall_write || { sleep 1; stall_write; } || true
+  [ -n "$EVENT" ] || touch "$CH_STATE/stalled-$id-$D" 2>/dev/null
+  if [ ! -e "$CH_HOME/headless.blocked" ]; then
+    since="$(date '+%Y-%m-%dT%H:%M:%S%z')"; since="${since%??}:${since: -2}"
+    case "${RUN_ID:-}" in r_[0-9A-HJKMNP-TV-Z]*) rid_json="\"$RUN_ID\"" ;; *) rid_json=null ;; esac
+    printf '{"reason":"launch_stalled","since":"%s","id":"%s","ds":"%s","run_id":%s,"source":"watchdog","tcc_suspected":false}\n' \
+      "$since" "$id" "$D" "$rid_json" > "$CH_HOME/headless.blocked" 2>>"$LOG"
+  fi
+  [ -e "$CH_HOME/headless.blocked" ]
+}
+not_paused_line() { echo "$(date '+%F %T') STALL-BLOCK-FAILED $id: the block could not be written, so background runs were NOT paused$1" | tee -a "$LOG"; }
+not_paused_notice() { notify job_failed "Chronos: $id could not start, and Chronos could not pause background runs, so other jobs may hang the same way. Log: $LOG"; }
 # N1: a step of this script killed at its deadline (rc 137) is a launch stall, not a failed job: the day gets `stalled-` (terminal for the tick),
-# headless is blocked, and the owner reruns by hand. No automatic retry.
+# headless is blocked, and the owner reruns by hand. No automatic retry. A block that could not be written is said so, never "paused".
 stall_early() {
   echo "$(date '+%F %T') STALLED $id $1"
-  [ -z "$EVENT" ] && touch "$CH_STATE/stalled-$id-$D"
-  chx runlog stall --id "$id" --ds "$D" --run-id "${RUN_ID:-}" ${EVENT:+--hash "$EHASH"} >/dev/null 2>&1 || true
-  [ -e "$CH_HOME/headless.blocked" ] || printf '{"reason":"launch_stalled","id":"%s","ds":"%s","source":"watchdog","tcc_suspected":false}\n' "$id" "$D" > "$CH_HOME/headless.blocked" 2>/dev/null
+  if ! block_headless; then
+    not_paused_line ""
+    not_paused_notice
+    end_stalled_claim
+    exit 1
+  fi
   [ "${MODE:-failure}" = "never" ] || notify job_stalled "Chronos: $id could not start: a step of the run timed out ($1), usually a macOS privacy prompt nobody can see. Background runs are paused until you retry them."
   release_claim; exit 1
 }
@@ -246,7 +277,17 @@ if [ -n "$stalled" ]; then
   # a launch stall: the row says launch_stalled, the day is `stalled-` (never `failed-`, so it is terminal for the tick), headless is blocked
   # until Retry, and the claim is released. record, stall and the notice all run under the external deadline.
   record "$([ -n "$EVENT" ] && echo event || echo schedule)" >/dev/null || true
-  chx runlog stall --id "$id" --ds "$D" --run-id "$RUN_ID" ${EVENT:+--hash "$EHASH"} 2>&1 || true
+  # If headless.blocked cannot be made (block_headless), fail loudly: the notice says background runs are NOT paused and the run exits
+  # non-zero. The `stalled-` marker (tried on every path, so a Retry never re-runs this day) stops the next tick; when it could not be
+  # written either, the claim does (end_stalled_claim).
+  if ! block_headless; then
+    not_paused_line " (correcting the line above)"
+    write_status launch_stalled
+    rm -f "$RAW" "$ERRF"
+    not_paused_notice
+    end_stalled_claim
+    exit 1
+  fi
   write_status launch_stalled
   rm -f "$RAW" "$ERRF"
   echo "$(date '+%F %T') STALLED $id rc=$rc (no output and no CPU progress for ${CH_LAUNCH_TIMEOUT_S}s; headless runs are blocked)"

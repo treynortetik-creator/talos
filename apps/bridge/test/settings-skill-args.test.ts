@@ -4,6 +4,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { MAX_CONFIG_CHANGES, MAX_CONFIG_LINES } from '@talos-app/protocol'
 import { UNUSABLE_LINE } from '../src/peer/link-cli.ts'
 import { configPropose, settingsRead } from '../src/tools/config.ts'
 import { setThreadInstructions } from '../src/tools/thread-instructions.ts'
@@ -26,6 +27,16 @@ describe('talos-settings names what the bridge offers', () => {
   test('the tools it relies on exist by those names', () => {
     for (const t of [createThread, configPropose, settingsRead, setThreadInstructions])
       expect(skill).toContain(`\`${t.name}\``)
+  })
+})
+
+describe('config_propose states the limits the bridge applies', () => {
+  test('the changes argument names the change count, the folded archive and the line limit', () => {
+    const changes = (configPropose.inputSchema as unknown as { properties: { changes: { description: string } } })
+      .properties.changes
+    expect(changes.description).toContain(`1 to ${MAX_CONFIG_CHANGES} changes`)
+    expect(changes.description).toContain('a thread archived with its sub-threads counts as one')
+    expect(changes.description).toContain(`at most ${MAX_CONFIG_LINES} lines`)
   })
 })
 

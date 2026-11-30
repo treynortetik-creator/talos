@@ -1,11 +1,10 @@
 // The one planner a thread session's start is made by, for the supervisor and for the update check's report alike (as the Mac's
 // SupervisorController.workerOptions is): the same inputs give the same plan, so the report says what the supervisor would do.
-import type { MainLaunchConfig } from '@talos-app/protocol'
+import type { MainLaunchConfig, WorkerPort } from '@talos-app/protocol'
 import { readOsSandboxSwitch } from '../guards/os-sandbox.ts'
 import { autoContinueAtLimitOn, threadFenceOn } from './worker-config.ts'
 import { claudeJsonHome } from './worker-mcp.ts'
 import { managedSettingsDir } from './worker-policy.ts'
-import type { WorkerDeps } from './worker-types.ts'
 import { workerPlanner } from './workers-wiring.ts'
 
 export type SupervisorPlanDeps = {
@@ -44,8 +43,8 @@ export function osSandboxForStart(home: string, audit: SupervisorPlanDeps['audit
   return keptOn ? 'kept_on' : on
 }
 
-/** WorkerDeps.plan for this supervisor's settings. */
-export function supervisorPlan(d: SupervisorPlanDeps): WorkerDeps['plan'] {
+/** WorkerPort launch.plan for this supervisor's settings. */
+export function supervisorPlan(d: SupervisorPlanDeps): WorkerPort['launch']['plan'] {
   return (p) => {
     const c = d.launchCfg()
     if (!c) return { refused: { code: 'start_failed', detail: 'the supervisor settings cannot be read' } }

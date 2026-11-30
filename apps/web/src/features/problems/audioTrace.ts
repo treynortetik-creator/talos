@@ -16,7 +16,8 @@ export type AudioTraceCode =
   | 'media-error' // the element's own `error` (the MediaError code)
   | 'stalled-long' // `stalled` or `waiting` that did not end within STALL_TRACE_MS
   | 'interrupted' // a pause nobody asked for (a call, Siri, another app took the route)
-  | 'session-interrupted' // the page's audio session reported `interrupted`
+  | 'session-interrupted' // the page's audio session reported `interrupted`, or the iPhone shell said an interruption began
+  | 'resumed' // the interruption ended with iOS's shouldResume: the clip the system paused was started again
 
 /** The codes that carry the `order` field: the rows a report reads to see whether play() came before or after the route answer. */
 export const ORDER_CODES: ReadonlySet<AudioTraceCode> = new Set<AudioTraceCode>(['interrupted', 'give-up', 'restart'])

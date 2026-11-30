@@ -10,10 +10,10 @@ import TalosTestSupport
 /// signed tap in `main-dialog-answer.json`). Real private tmux server; `pane-select.sh` draws the REAL captures and logs every key.
 @Suite("Tool permission and question on Main", .serialized, .enabled(if: Rig.hasTmux))
 struct PaneSelectMainTests {
-  private func make(_ pane: String, _ extra: [String: String] = [:], memory: Double? = nil) throws -> (Rig, KeyLog) {
+  private func make(_ pane: String, _ extra: [String: String] = [:], memory: Double? = nil, settle: Double = 0.6) throws -> (Rig, KeyLog) {
     let keys = KeyLog()
     var t = Rig.defaultTimings()
-    t.promptSettle = 0.6
+    t.promptSettle = settle
     if let memory { t.safetyUnsentMemory = memory }
     var env = ["FAKE_DLG_KEYLOG": keys.path, "FAKE_PANE": pane]
     env.merge(extra) { _, b in b }
@@ -37,6 +37,11 @@ struct PaneSelectMainTests {
   /// The owner's signed tap for Main's offer, as the bridge writes it (`main-dialog-answer.json` in the default thread's folder), free text signed in.
   @discardableResult
   private func tap(_ r: Rig, _ o: DialogOffer, owner: TestOwner, choice: Int, control: String, text: String? = nil) throws -> [String: Any] {
+    try Self.tap(r, o, owner: owner, choice: choice, control: control, text: text)
+  }
+
+  @discardableResult
+  static func tap(_ r: Rig, _ o: DialogOffer, owner: TestOwner, choice: Int, control: String, text: String? = nil) throws -> [String: Any] {
     let cardId = "c_01JBF3V7Q8K2M4N6P8R0S2T405"
     var payload: [String: Any] = ["dialog_id": o.id, "dialog_kind": o.kind.rawValue, "expires_at": o.expires_at, "options": o.options, "thread": "general"]
     payload["subject"] = o.subject.map { $0 as Any } ?? NSNull()
@@ -55,6 +60,22 @@ struct PaneSelectMainTests {
     try FileManager.default.createDirectory(atPath: r.generalDir, withIntermediateDirectories: true)
     try JSONSerialization.data(withJSONObject: file).write(to: URL(fileURLWithPath: r.answerPath), options: .atomic)
     return file
+  }
+
+  /// The prompt gone for a moment (less than the settle that ends an offer) and back with the same text may be another ask that reads alike (the
+  /// agent asking again after a No at the pane): a new card, and the earlier tap presses nothing.
+  @Test func aPromptOnMainThatWentAwayForAMomentAndCameBackIsANewOffer() throws {
+    let blink = NSTemporaryDirectory() + "talos-pane-swap-blink-\(UUID().uuidString)"
+    defer { try? FileManager.default.removeItem(atPath: blink) }
+    let (r, keys) = try make("tool", ["FAKE_PANE_BLINK": blink], settle: 8)
+    defer { r.teardown(); keys.remove() }
+    let o = try offered(r)
+    #expect(FileManager.default.createFile(atPath: blink, contents: Data()))
+    #expect(r.wait(6) { r.audit.contains("main_pane_disturbed") }, "the blank did not disturb the offer: \(r.audit)")
+    #expect(r.sup.status.paneDialog?.id == o.id, "a moment away does not end the offer")
+    try FileManager.default.removeItem(atPath: blink)
+    #expect(r.wait(30) { r.sup.panePopupItem().map { $0.dialog.id != o.id } ?? false }, "no new offer: \(r.audit)")
+    #expect(keys.keys.isEmpty)
   }
 
   // MARK: the popup
@@ -120,6 +141,71 @@ struct PaneSelectMainTests {
     #expect(r.wait(20) { r.sup.tickNow(); return r.result?["control_id"] as? String == "ctl_2" })
     #expect(r.result?["outcome"] as? String == "pressed", "\(String(describing: r.result))")
     #expect(r.wait(5) { keys.keys == ["DIGIT:1"] }, "\(keys.keys)")
+  }
+
+  /// Several questions on Main: one offer for the phone card with every tab, no popup, and one signed tap fills and submits them
+  /// (`pane-tabs.sh`, the real 2.1.332 captures).
+  @Test func severalQuestionsOnMainAreOneOfferAndOneSignedTapSubmitsThem() throws {
+    let keys = KeyLog()
+    var t = Rig.defaultTimings()
+    t.promptSettle = 0.6
+    let r = try Rig(.tmux, scenario: "pane-tabs.sh", env: ["FAKE_DLG_KEYLOG": keys.path], timings: t)
+    defer { r.teardown(); keys.remove() }
+    r.start()
+    // no bridge wants a card of tabs yet: several settle times pass with them up and no arrow goes
+    #expect(r.wait(30) { r.sup.tickNow(); return r.audit.contains("main_ready") || r.sup.host.visibleRows()?.contains { $0.contains("Tab/Arrow keys") } == true })
+    // timing-ok: a negative window of several settle times
+    Thread.sleep(forTimeInterval: 3)
+    #expect(keys.keys.isEmpty && r.sup.status.paneDialog == nil, "\(keys.keys)")
+    try FileManager.default.createDirectory(atPath: r.generalDir, withIntermediateDirectories: true)
+    try PaneTabsThreadTests.bridgeWantsTabs(
+      talosHome: String(r.generalDir.dropLast("/workers/general".count)), thread: "general", at: Date(timeIntervalSince1970: r.clock.wallMs() / 1000))
+    #expect(r.wait(30) { r.sup.status.paneDialog?.questions != nil }, "audit: \(r.audit)")
+    let o = try #require(r.sup.status.paneDialog)
+    #expect(o.options.isEmpty && o.questions?.map(\.header) == ["Color", "Size", "Shape"] && r.sup.panePopupItem() == nil)
+    let walk = ["LEFT", "RIGHT", "RIGHT", "LEFT", "LEFT"]
+    #expect(keys.keys == walk, "\(keys.keys)")
+    let owner = TestOwner()
+    try r.pairPhone(owner)
+    let cardId = "c_01JBF3V7Q8K2M4N6P8R0S2T405"
+    let payload: [String: Any] = [
+      "dialog_id": o.id, "dialog_kind": "agent_question", "expires_at": o.expires_at, "options": [String](), "subject": NSNull(), "thread": "general",
+      "questions": try JSONSerialization.jsonObject(with: JSONEncoder().encode(try #require(o.questions))),
+    ]
+    let binding = TestOwner.json(["id": cardId, "kind": "dialog", "thread_id": "general", "payload": payload, "title": "A question", "primary_label": "Answer"])
+    let signed = TestOwner.json([
+      "type": "card.resolve", "v": 1, "id": "01JBF3V7Q8K2M4N6P8R0S2T4AC", "card_id": cardId, "action": "primary", "device_id": owner.deviceId,
+      "payload_hash": "sha256:" + TestOwner.hex(binding), "ts": ISOTime.string(Date().timeIntervalSince1970),
+      "answers": [["choice": 1], ["choice": 3, "text": "extra large please"], ["choice": 0]],
+    ])
+    let file: [String: Any] = [
+      "v": 2, "dialog_id": o.id, "action": "answers", "label": "Submit answers", "by": "Test phone", "at": ISOTime.string(Date().timeIntervalSince1970),
+      "control_id": "ctl_1", "proof": ["signed": signed, "osig": owner.osig(signed), "device_id": owner.deviceId, "binding": binding],
+    ]
+    try FileManager.default.createDirectory(atPath: r.generalDir, withIntermediateDirectories: true)
+    try JSONSerialization.data(withJSONObject: file).write(to: URL(fileURLWithPath: r.answerPath), options: .atomic)
+    #expect(r.wait(30) { r.sup.tickNow(); return r.result?["control_id"] as? String == "ctl_1" })
+    #expect(r.result?["outcome"] as? String == "pressed" && r.result?["label"] as? String == "Submit answers", "\(String(describing: r.result)) \(keys.keys)")
+    #expect(r.wait(5) { keys.keys.filter { $0 != "KEY" } == walk + ["DIGIT:2", "DIGIT:4", "TEXT:extra large please", "ENTER", "DIGIT:1", "DIGIT:1"] }, "\(keys.keys)")
+  }
+
+  /// Talos's own terminal (no tmux) cannot say whether the owner is at the screen, which has keys of its own: no arrow is pressed there, even when
+  /// the bridge wants a card, and the phone gets the several-questions line.
+  @Test func noArrowIsPressedOnMainWithoutTmuxAndThePhoneGetsTheLine() throws {
+    let keys = KeyLog()
+    var t = Rig.defaultTimings()
+    t.promptSettle = 0.6
+    let r = try Rig(.direct, scenario: "pane-tabs.sh", env: ["FAKE_DLG_KEYLOG": keys.path], timings: t)
+    defer { r.teardown(); keys.remove() }
+    try FileManager.default.createDirectory(atPath: r.generalDir, withIntermediateDirectories: true)
+    try PaneTabsThreadTests.bridgeWantsTabs(
+      talosHome: String(r.generalDir.dropLast("/workers/general".count)), thread: "general", at: Date(timeIntervalSince1970: r.clock.wallMs() / 1000))
+    r.start()
+    #expect(r.wait(30) { r.sup.tickNow(); return r.screenContains("Tab/Arrow keys") }, "control: the tabs are up")
+    #expect(r.wait(20) { r.sup.tickNow(); return r.phonePosts.contains { $0.contains("Answer them at the Mac") } }, "\(r.posts) \(keys.keys)")
+    // timing-ok: a negative window of several settle times with the tabs up
+    Thread.sleep(forTimeInterval: 3)
+    #expect(keys.keys.isEmpty && r.sup.status.paneDialog == nil, "\(keys.keys)")
   }
 
   @Test func aSignedTapWithOtherTextTypesItOnTheReal2329QuestionOnMain() throws {

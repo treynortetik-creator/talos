@@ -1,0 +1,321 @@
+// One push per turn end, through the real bridge (main's hub, its router and the worker events feed) and the fake relay: a dedicated
+// thread's agent replies go out with `push: false` (not silent: they count unread) while the relay lists turn-push/1, and the turn's end sends ONE turn.push with its outcome. With
+// the feature unlisted, and on main or a shared thread, every reply pushes as it always did. No real claude: workers.json and the
+// transcript are written as the supervisor and Claude Code write them.
+import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { BRIDGE_STANDBY_FEATURE, type MessageT, newId, newUlid, TURN_PUSH_FEATURE } from '@talos-app/protocol'
+import { t } from '@talos-app/testkit'
+import { claudeConfigDir } from '../src/claude-dir.ts'
+import { STOP_LINE } from '../src/router/stop-reason-words.ts'
+import { transcriptPath } from '../src/router/worker-context.ts'
+import { deliverAgentMessage } from '../src/tools/send.ts'
+import { eventually, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+
+setDefaultTimeout(t(30_000))
+
+const FIX = join(import.meta.dir, 'fixtures', 'transcripts')
+const SESSION = '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41'
+const DEFAULT_RELAY = ['schedules/1', 'schedules/2', 'thread-sessions/1', BRIDGE_STANDBY_FEATURE]
+const fresh = (name: string): string[] =>
+  readFileSync(join(FIX, `${name}.jsonl`), 'utf8')
+    .split('\n')
+    .filter((l) => l !== '')
+    .map((l) => {
+      const r = JSON.parse(l) as Record<string, unknown>
+      if ('timestamp' in r) r.timestamp = new Date().toISOString()
+      return JSON.stringify(r)
+    })
+
+let h: Harness | undefined
+afterEach(async () => {
+  await h?.stop()
+  h = undefined
+})
+
+const thread = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  name,
+  kind: 'fixed',
+  order: 5,
+  notify: 'all',
+  archived: false,
+  created_at: '2026-10-28T00:00:00.000Z',
+  ...extra,
+})
+
+/** `transcript`: written before the first look (the Claude folder is shared by this file's tests: never a leftover from the one before). */
+async function start(transcript = 'normal-end', feature = true) {
+  h = await startHarness({
+    relay: { relayFeatures: feature ? [...DEFAULT_RELAY, TURN_PUSH_FEATURE] : DEFAULT_RELAY },
+    config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
+      ...c,
+      threads: [...c.threads, thread('trip', 'Trip', { session: 'dedicated' }), thread('shared_one', 'Shared')],
+      dedicated: { enabled: true },
+    })) as never,
+  })
+  const x = h
+  await waitFor(() => existsSync(join(x.home, 'run', 'hub.sock')))
+  const claude = claudeConfigDir(x.bridge.ctx.env.userHome, x.bridge.ctx.env.claudeConfigDir)
+  putTranscript(claude, transcript)
+  writeWorkers(x)
+  x.bridge.optionCTick() // the first look: the events cursor at the log's end
+  return { x, claude }
+}
+
+function writeWorkers(x: Harness, over: Record<string, unknown> = {}) {
+  writeFileSync(
+    join(x.home, 'workers.json'),
+    JSON.stringify({
+      v: 1,
+      supervisor: { pid: 1, heartbeat_at: new Date().toISOString(), workers_supported: true },
+      threads: {
+        trip: {
+          state: 'busy',
+          session_id: SESSION,
+          tmux: 't-trip',
+          pane_pid: 0,
+          cwd: '/home/alex/project',
+          restarts: [],
+          error: null,
+          ...over,
+        },
+      },
+    }),
+  )
+}
+
+function putTranscript(claude: string, name: string) {
+  const path = transcriptPath(claude, '/home/alex/project', SESSION)
+  mkdirSync(join(path, '..'), { recursive: true })
+  writeFileSync(path, `${fresh(name).join('\n')}\n`)
+  const at = new Date(Date.now() - 60_000)
+  utimesSync(path, at, at)
+}
+
+let seq = 0
+function event(x: Harness, e: Record<string, unknown>) {
+  seq++
+  appendFileSync(join(x.home, 'worker-events.jsonl'), `${JSON.stringify({ v: 1, generation: 1, seq, ...e })}\n`)
+}
+/** A turn's end as the supervisor tells it: workers.json goes live with last_turn_at, and the event line, both at the same moment. */
+const turnEnded = (x: Harness) => {
+  const at = new Date().toISOString()
+  writeWorkers(x, { state: 'live', last_turn_at: at })
+  event(x, { kind: 'turn_ended', at, thread: 'trip', sessionId: SESSION, transcriptPath: null })
+}
+const crashed = (x: Harness) =>
+  event(x, {
+    kind: 'exited',
+    at: new Date().toISOString(),
+    thread: 'trip',
+    sessionId: SESSION,
+    pid: 4242,
+    code: 1,
+    signal: null,
+    hostLost: false,
+    asked: null,
+    transcriptPath: null,
+  })
+
+/** What the session's `reply` tool sends, through main's hub. */
+const sessionReply = (x: Harness, text: string) =>
+  x.bridge.hub?.onOut('trip', {
+    v: 1,
+    type: 'reply',
+    id: newUlid(),
+    ts: new Date().toISOString(),
+    message: {
+      id: `m_${newUlid()}`,
+      thread_id: 'trip',
+      author: 'agent',
+      kind: 'text',
+      text,
+      format: 'markdown',
+      attachments: [],
+      via: 'headless',
+      created_at: new Date().toISOString(),
+    },
+  })
+
+/** Every push the relay was asked for: each reply frame not marked silent or `push: false`, and each turn.push (one per frame id). */
+function pushes(x: Harness): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const f of x.relay.frames) {
+    if (f.direction !== 'from_bridge') continue
+    const raw = f.raw as Record<string, unknown>
+    if (seen.has(String(raw.id))) continue
+    seen.add(String(raw.id))
+    const m = raw.message as MessageT | undefined
+    if (raw.type === 'reply' && !raw.silent && raw.push !== false) out.push(`reply ${m?.thread_id}: ${m?.text}`)
+    if (raw.type === 'turn.push') out.push(`turn ${raw.thread_id} ${raw.outcome ?? '-'}: ${raw.text}`)
+  }
+  return out
+}
+const replies = (x: Harness, thread: string) =>
+  x.relay.frames
+    .filter((f) => f.direction === 'from_bridge' && (f.raw as { type?: string }).type === 'reply')
+    .map((f) => f.raw as { silent?: boolean; push?: unknown; message: MessageT })
+    .filter((r) => r.message.thread_id === thread)
+const quiet = () => sleep(t(200)) // timing-ok: negative window: nothing more is sent
+
+describe('one push per turn end, through the hub', () => {
+  test('the bridge hello lists turn-push/1, so a relay that takes it says so', async () => {
+    const { x } = await start()
+    const hello = x.relay.frames.find(
+      (f) => f.direction === 'from_bridge' && (f.raw as { type?: string }).type === 'hello',
+    )
+    const raw = (hello?.raw ?? {}) as { client?: { features?: string[] } }
+    expect(raw.client?.features).toContain(TURN_PUSH_FEATURE)
+  })
+
+  test('two replies then turn_ended: both push:false (not silent), then ONE turn.push with the outcome and the last reply', async () => {
+    const { x } = await start()
+    expect(await sessionReply(x, 'First part.')).toMatchObject({ ok: true })
+    expect(await sessionReply(x, 'The report is **ready**.')).toMatchObject({ ok: true })
+    // not silent: the relay counts them unread and the apps show their banners, as any reply
+    expect(replies(x, 'trip').map((r) => [r.silent, r.push])).toStrictEqual([
+      [undefined, false],
+      [undefined, false],
+    ])
+    turnEnded(x)
+    x.bridge.optionCTick()
+    await eventually(() => expect(pushes(x)).toEqual(['turn trip done: The report is ready.']))
+    x.bridge.optionCTick()
+    x.bridge.optionCTick()
+    await quiet()
+    expect(pushes(x)).toEqual(['turn trip done: The report is ready.'])
+  })
+
+  test('a turn that ends on a question: the stop line is silent, and the turn push says Needs you (no extra push)', async () => {
+    const { x, claude } = await start()
+    await sessionReply(x, 'Shall I book it?')
+    putTranscript(claude, 'trailing-question') // the turn's end, as Claude Code writes it
+    turnEnded(x)
+    x.bridge.optionCTick()
+    await eventually(() => expect(pushes(x)).toEqual(['turn trip needs_you: Shall I book it?']))
+    const line = replies(x, 'trip').find((r) => r.message.author === 'system')
+    expect(line?.message.text).toBe(STOP_LINE.text('Trip'))
+    expect(line?.silent).toBe(true)
+    await quiet()
+    expect(pushes(x)).toHaveLength(1)
+  })
+
+  test('a pending card at turn end: no turn push', async () => {
+    const { x } = await start()
+    await sessionReply(x, 'I made a card for it.')
+    const perm = x.bridge.ctx.permission
+    const was = perm.pendingFor.bind(perm)
+    perm.pendingFor = (thread: string) => thread === 'trip' || was(thread)
+    try {
+      turnEnded(x)
+      x.bridge.optionCTick()
+      await quiet()
+      expect(pushes(x)).toEqual([])
+      expect(x.bridge.ctx.turnPush?.owes('trip')).toBe(false)
+    } finally {
+      perm.pendingFor = was
+    }
+  })
+
+  test('a slow ack (the reply acked after the turn ended): still ONE turn.push, as what is owed was written before the send', async () => {
+    const { x } = await start()
+    const tr = x.bridge.ctx.transport
+    const real = tr.sendDurable.bind(tr)
+    let release = () => {}
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    tr.sendDurable = (async (f: Parameters<typeof real>[0]) => {
+      await gate
+      return real(f)
+    }) as typeof tr.sendDurable
+    try {
+      const sent = sessionReply(x, 'Slow one.')
+      await sleep(t(20)) // timing-ok: the turn's end comes after the reply reached the hub
+      turnEnded(x)
+      x.bridge.optionCTick()
+      release()
+      expect(await sent).toMatchObject({ ok: true })
+      await eventually(() => expect(pushes(x)).toEqual(['turn trip done: Slow one.']))
+    } finally {
+      tr.sendDurable = real
+    }
+  })
+
+  test('what is owed cannot be written: the reply goes with its own push and never fails over it', async () => {
+    const { x } = await start()
+    const store = x.bridge.ctx.store
+    const real = store.kvSet.bind(store)
+    store.kvSet = (k: string, v: string) => {
+      if (k.startsWith('turn_push:')) throw new Error('disk full')
+      return real(k, v)
+    }
+    try {
+      expect(await sessionReply(x, 'Pushed itself.')).toMatchObject({ ok: true })
+    } finally {
+      store.kvSet = real
+    }
+    turnEnded(x)
+    x.bridge.optionCTick()
+    await quiet()
+    expect(pushes(x)).toEqual(['reply trip: Pushed itself.'])
+  })
+
+  test('the relay stops listing turn-push/1 while a turn owes its push: paid at once, the old way (a plain notice), never dropped', async () => {
+    const { x } = await start()
+    await sessionReply(x, 'Working on it.')
+    x.bridge.ctx.turnPush?.setRelayFeatures(DEFAULT_RELAY)
+    await eventually(() => expect(pushes(x)).toEqual(['reply trip: New replies in this thread.']))
+    turnEnded(x)
+    x.bridge.optionCTick()
+    await quiet()
+    expect(pushes(x)).toHaveLength(1)
+  })
+
+  test('a crash with no turn_ended: ONE turn.push with no outcome, nothing after', async () => {
+    const { x } = await start()
+    await sessionReply(x, 'Working on it.')
+    crashed(x)
+    x.bridge.optionCTick()
+    await eventually(() => expect(pushes(x)).toEqual(['turn trip -: Working on it.']))
+    writeWorkers(x, { state: 'failed' })
+    turnEnded(x)
+    x.bridge.optionCTick()
+    await quiet()
+    expect(pushes(x)).toHaveLength(1)
+  })
+
+  test('the relay not listing turn-push/1: every reply pushes as it always did, and no turn.push is sent', async () => {
+    const { x } = await start('normal-end', false)
+    await sessionReply(x, 'First part.')
+    await sessionReply(x, 'Second part.')
+    turnEnded(x)
+    x.bridge.optionCTick()
+    await quiet()
+    expect(pushes(x)).toEqual(['reply trip: First part.', 'reply trip: Second part.'])
+  })
+
+  test("main and a shared thread are unchanged: main's own replies push each, and owe no turn push", async () => {
+    const { x } = await start()
+    const msg = (thread_id: string, text: string): MessageT => ({
+      id: newId('m'),
+      thread_id,
+      author: 'agent',
+      kind: 'text',
+      text,
+      format: 'plain',
+      attachments: [],
+      via: 'app',
+      created_at: new Date().toISOString(),
+    })
+    await deliverAgentMessage(x.bridge.ctx, msg('general', 'Main one.'), {})
+    await deliverAgentMessage(x.bridge.ctx, msg('shared_one', 'Shared one.'), {})
+    x.bridge.optionCTick()
+    await quiet()
+    expect(pushes(x)).toEqual(['reply general: Main one.', 'reply shared_one: Shared one.'])
+    expect(x.bridge.ctx.store.kvKeys('turn_push:')).toEqual([])
+  })
+})

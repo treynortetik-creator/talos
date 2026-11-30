@@ -3,6 +3,8 @@ import {
   AGENTS_MD_FEATURE,
   ALWAYS_ALLOW_2_FEATURE,
   ALWAYS_ALLOW_FEATURE,
+  ALWAYS_ALLOW_TOOLS_FEATURE,
+  ASK_TABS_FEATURE,
   ATTEST_FEATURE,
   DRIVING_FEATURE,
   FILES_FEATURE,
@@ -10,6 +12,7 @@ import {
   FILES_SENT_FEATURE,
   FOLDERS_FEATURE,
   type Frame,
+  GENERIC_SELECT_FEATURE,
   HEALTH_FEATURE,
   HEARTBEAT_FEATURE,
   HOST_LINUX_FEATURE,
@@ -19,6 +22,7 @@ import {
   MEMORY_FEATURE,
   MEMORY_GRAPH_FEATURE,
   MEMORY_ROOTS_FEATURE,
+  NATIVE_ACT_DEVICE_FEATURE,
   NATIVE_ACT_FEATURE,
   newUlid,
   ORIGINAL_TS_FEATURE,
@@ -43,6 +47,7 @@ import {
   THEMES_V2_FEATURE,
   THREAD_SESSIONS_FEATURE,
   THREADS_FEATURE,
+  TURN_PUSH_FEATURE,
 } from '@talos-app/protocol'
 import { isLoopbackUrl } from './config.ts'
 
@@ -132,8 +137,20 @@ export function bridgeFeatures(svc: {
     THEMES_V2_FEATURE,
     // reads the newer Always allow kinds (generic, schedule, undo, config); before attest/1, which a test pins last
     ALWAYS_ALLOW_2_FEATURE,
+    // reads `always_allow_tools` and takes `always` on a permission card; before attest/1, which a test pins last
+    ALWAYS_ALLOW_TOOLS_FEATURE,
     // files the log and error lines of the owner's own report (R1-6); before attest/1, which a test pins last
     ...(svc.problems ? [PROBLEMS_OWN_ATTACHED_FEATURE] : []),
+    // sends one turn.push at a dedicated thread's turn end and reads a relay ready past 20 features (router/turn-push.ts): only the relay
+    // reads it, so an older page that goes without it misses nothing; before attest/1, which a test pins last
+    TURN_PUSH_FEATURE,
+    // asks the relay whether it takes a card of several questions (dialog-card.ts) and reads its answer past 20; only the relay reads it, like
+    // the one above; before attest/1, which a test pins last
+    ASK_TABS_FEATURE,
+    // the same for the generic menu card (dialog-card.ts); before attest/1, which a test pins last
+    GENERIC_SELECT_FEATURE,
+    // checks a native.act signed by a phone's certified act-device key; only the relay reads it. Before attest/1, which a test pins last
+    NATIVE_ACT_DEVICE_FEATURE,
     // answers a phone's attest.request (BYOR phase 4): last, where an older page goes without it
     ATTEST_FEATURE,
     // last: an older page goes without it. Only while the Mac app's run channel is connected

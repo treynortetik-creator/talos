@@ -4,6 +4,8 @@
   chronos env                          shell assignments for the bash scripts
   chronos due                          jobs the tick would start right now (id|date); changes nothing
   chronos list                         every job, its schedule and next fire time
+  chronos busy                         every live claim (a clock run, a Run now, a trigger event run): id|claim; nothing printed = no run is going
+  chronos hold | unhold                stop / allow new starts while Talos's update replaces these files (the PAUSED marker; an owner's own pause is never touched)
   chronos claim <id> [YYYY-MM-DD[THHMM]] [--unattended]   atomic claim: CLAIMED | ALREADY_DONE | FAILED_TODAY | RUNNING_ELSEWHERE | NOT_DUE
   chronos done <id> [key]              touch the done-marker and release the claim (a job with `times`: the key is its slot, default the current one)
   chronos release <id> [key]           release a claim without marking done
@@ -62,6 +64,7 @@ def main(argv):
     elif cmd == "due":
         if C.test_seam("CHRONOS_TEST_BLOCK_FIFO"):   # tests only: block in the kernel like a stuck privacy check does
             open(C.test_seam("CHRONOS_TEST_BLOCK_FIFO"), "rb").read()
+        C.unhold_all(cfg, C.HOLD_STALE_S)       # a hold a refresh left behind (our note, minutes old) is lifted here, so the scheduler heals by itself
         try:
             due = C.due_jobs(cfg)
         except RuntimeError as e:
@@ -69,6 +72,15 @@ def main(argv):
             return 3
         for jid, ds in due:
             print("%s|%s" % (jid, ds))
+    elif cmd == "busy":
+        for jid, name in C.busy_claims(cfg):
+            print("%s|%s" % (jid, name))
+    elif cmd == "hold":
+        print(C.hold_all(cfg))
+    elif cmd == "unhold":
+        stale = int(args[args.index("--stale-min") + 1]) * 60 if "--stale-min" in args and args.index("--stale-min") + 1 < len(args) else None
+        if C.unhold_all(cfg, stale):
+            print("LIFTED")
     elif cmd == "list":
         try:
             jobs = C.load_jobs(cfg)

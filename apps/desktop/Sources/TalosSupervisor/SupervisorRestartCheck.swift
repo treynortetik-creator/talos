@@ -16,14 +16,32 @@ struct RestartCheckState {
   var following: Following?
   /// How often the request lines go out, and the one post in flight (`MainRestartCheck.PhoneLines`).
   var lines = MainRestartCheck.PhoneLines()
+  /// Refusal lines that came due while another post was running: one slot per kind (a routine refusal and a forged proof's alert have
+  /// their own 120 s, so neither takes the other's place), the newest of a kind kept. They are sent once that post has ended, the alert
+  /// first, each through `take` with its own spacing, unless a later request is acted on first (`HeldLine.survivesARestart`). Every hold
+  /// ends in the audit log.
+  var heldRefusals: [MainRestartCheck.PhoneLine: HeldLine] = [:]
   /// The dialog Main sits on at the Mac, and since when (unix seconds, first seen by this tick): `needs_you` in the file.
   var needsYou: (kind: String, since: Double)?
   /// The usage-limit screen's reset (unix seconds), worked out when it appeared: `needs_you.resets_at`, written only under that kind.
   var resetsAt: Double?
 
+  struct HeldLine {
+    var kind: MainRestartCheck.PhoneLine
+    var asMac: Bool
+    /// True of what stays true after a later request is acted on: a forged proof's alert, and a refusal that carries the phone-clock lead
+    /// (both are about the owner's proof or phone, not about this one request not restarting Main).
+    var survivesARestart: Bool
+    var text: (String?) -> String
+  }
+
   struct Following {
     var controlId: String
     var actedAt: Double
+    /// The audit log has said once that this request's stall line waits for a running post (`restart_stall_held`).
+    var stallHeldNoted = false
+    /// A newer request has been refused: its outcome is `last` now, and this request's own outcomes (stalled, came back) no longer replace it.
+    var newerOutcome = false
     /// The one phone line about a stall (or the dev-channel line `postDevWaitingToPhone` already sent) has gone out.
     var phoneTold = false
   }
@@ -47,6 +65,7 @@ extension Supervisor {
 
   func restartCheckTick(_ now: Double) {
     guard holdsSessionLock else { return }
+    postHeldRefusals()
     followRequest(now)
     let kind = Self.mainNeedsYouKind(needsYou)
     if kind != recovery.restartCheck.needsYou?.kind {
@@ -118,15 +137,21 @@ extension Supervisor {
 
   func requestActedOn(_ controlId: String, now: Double) {
     recovery.restartCheck.following = .init(controlId: controlId, actedAt: now)
+    // "Main was not restarted" must not land after a restart that did happen: a routine refusal still held for a post is dropped. A
+    // forged proof's alert and a refusal with the phone-clock lead stay (they are about the owner's proof or phone, true whatever came after).
+    for (kind, held) in recovery.restartCheck.heldRefusals where !held.survivesARestart {
+      recovery.restartCheck.heldRefusals[kind] = nil
+      audit("restart_line_dropped", ["kind": kind.rawValue, "why": "superseded"])
+    }
   }
 
   /// A refused request, whoever asked: recorded, and the owner told in one line (the Mac's own words: a reason from the closed list).
   /// `mayBeThePhone`: a request with no proof and no thread, as a bridge older than the proof writes for the phone's button; the line
   /// then also says how to restart anyway. `lead`: a fixed line of the Mac's own that goes first (`MainRestartCheck.clockPhoneLine`).
   func requestRefused(_ controlId: String, reason: String, mayBeThePhone: Bool = false, lead: String? = nil) {
-    recovery.restartCheck.following = nil
+    endFollow(of: controlId)
     recordOutcome(.init(controlId: controlId, at: options.wallClock() / 1000, outcome: .refused, detail: reason))
-    postRequestLine(.refused) { _ in
+    postRequestLine(.refused, hold: true, survivesARestart: lead != nil) { _ in
       if let lead { return lead + " " + MainRestartCheck.refusedPhoneLine(reason) }
       return mayBeThePhone ? MainRestartCheck.refusedUnprovedPhoneLine(reason) : MainRestartCheck.refusedPhoneLine(reason)
     }
@@ -134,9 +159,22 @@ extension Supervisor {
 
   /// A request whose owner's proof did not verify: recorded as refused (no detail: no reason from the list fits), and one fixed line.
   func requestProofBad(_ controlId: String) {
-    recovery.restartCheck.following = nil
+    endFollow(of: controlId)
     recordOutcome(.init(controlId: controlId, at: options.wallClock() / 1000, outcome: .refused))
-    postRequestLine(.refused) { _ in MainRestartCheck.proofBadPhoneLine }
+    postRequestLine(.proofBad, hold: true, survivesARestart: true) { _ in MainRestartCheck.proofBadPhoneLine }
+  }
+
+  /// A refusal ends the follow of the request it refuses, never the follow of another one: a second request refused (too soon, say) while
+  /// the first one's restart is being followed must not make that restart's stall go untold. The follow goes on, but the refusal is `last`
+  /// now (the newest request the app read), so the followed request's own outcomes stop being recorded (`Following.newerOutcome`).
+  private func endFollow(of controlId: String) {
+    guard var f = recovery.restartCheck.following else { return }
+    if f.controlId == controlId {
+      recovery.restartCheck.following = nil
+    } else {
+      f.newerOutcome = true
+      recovery.restartCheck.following = f
+    }
   }
 
   /// Whether this Mac knows a thread by `id` (config.json or workers.json): only then is the id named in the owner's line.
@@ -146,16 +184,41 @@ extension Supervisor {
     ).contains(id)
   }
 
-  /// The one way the three request lines go out: spaced and one at a time (`MainRestartCheck.PhoneLines`: at most 30 an hour of each
-  /// kind, one `talos-app post` child at a time). A line that may not go is dropped, and the audit log says so.
-  func postRequestLine(_ kind: MainRestartCheck.PhoneLine, asMac: Bool = true, _ text: (String?) -> String) {
+  /// The one way the four request lines go out: spaced and one at a time (`MainRestartCheck.PhoneLines`: at most 30 an hour of each
+  /// kind, one `talos-app post` child at a time). A line that may not go is dropped, and the audit log says so. `hold`: a line that is only
+  /// held back by a post still running is kept and sent when that post has ended (`postHeldRefusals`), not dropped; a line held back by
+  /// the spacing is dropped as before, and so is a held one that is retried inside the spacing. One line is kept per kind, the newest
+  /// (the older one is dropped as `replaced`). A held line that is replaced or dropped for a later request says so in the audit log, so
+  /// every `restart_line_held` row has an end. `survivesARestart`: see `HeldLine`.
+  func postRequestLine(
+    _ kind: MainRestartCheck.PhoneLine, asMac: Bool = true, hold: Bool = false, survivesARestart: Bool = false,
+    _ text: @escaping (String?) -> String
+  ) {
     guard recovery.restartCheck.lines.take(kind, awake: options.awake()) else {
-      audit("restart_line_dropped", ["kind": kind.rawValue, "why": recovery.restartCheck.lines.inFlight ? "in_flight" : "spaced"])
+      let inFlight = recovery.restartCheck.lines.inFlight
+      if hold, inFlight {
+        if recovery.restartCheck.heldRefusals[kind] != nil { audit("restart_line_dropped", ["kind": kind.rawValue, "why": "replaced"]) }
+        recovery.restartCheck.heldRefusals[kind] = .init(kind: kind, asMac: asMac, survivesARestart: survivesARestart, text: text)
+        audit("restart_line_held", ["kind": kind.rawValue, "why": "in_flight"])
+        return
+      }
+      audit("restart_line_dropped", ["kind": kind.rawValue, "why": inFlight ? "in_flight" : "spaced"])
       return
     }
     audit("restart_line_post", ["kind": kind.rawValue])
     let me = WeakRef(self)
     postToPhone(asMac: asMac, text, done: { me.value?.recovery.restartCheck.lines.finished() })
+  }
+
+  /// Each tick: the refusal lines that waited for a running post go once no post runs, the forged proof's alert first, one at a time (the
+  /// next waits for the next tick). Each goes through `take` with its own kind's spacing: one that is inside it is dropped as `spaced`
+  /// (audited) and the next is tried at once.
+  private func postHeldRefusals() {
+    for kind in [MainRestartCheck.PhoneLine.proofBad, .refused] {
+      guard !recovery.restartCheck.lines.inFlight else { return }
+      guard let held = recovery.restartCheck.heldRefusals.removeValue(forKey: kind) else { continue }
+      postRequestLine(held.kind, asMac: held.asMac, held.text)
+    }
   }
 
   /// The owner's line for a restart a session asked for and this app is acting on. `why` is the session's text (made plain when read,
@@ -180,15 +243,28 @@ extension Supervisor {
   /// `stalled` while it waits for the owner (a dialog Talos does not answer, its warning held, a start that shows nothing known, a start
   /// that could not be made). A stall that the owner then answers ends as `came_back`. The first stall of any kind also sends the phone
   /// one line naming it (`postToPhone`: `talos-app post`, run by this app, so no bridge of Main's is needed), unless the dev-channel line
-  /// already went.
+  /// already went. While another post runs (the request's own line) the stall waits: it is told on the first tick after that post ends.
+  /// Once a newer request has been refused (`newerOutcome`) its refusal is `last`: this request's stall and `came_back` are not recorded
+  /// over it, and the phone line goes as before.
   private func followRequest(_ now: Double) {
     guard var f = recovery.restartCheck.following else { return }
     defer { if recovery.restartCheck.following != nil { recovery.restartCheck.following = f } }
     // every stall is recorded; the first one of a request also tells the owner in one line (unless the dev-channel line already went)
     let stall = { (detail: String) in
-      self.recordOutcome(.init(controlId: f.controlId, at: self.options.wallClock() / 1000, outcome: .stalled, detail: detail))
+      if !f.newerOutcome {
+        self.recordOutcome(.init(controlId: f.controlId, at: self.options.wallClock() / 1000, outcome: .stalled, detail: detail))
+      }
       if self.launch?.devCard.phonePosted == true, f.actedAt <= (self.launch?.startedAt ?? -.infinity) { f.phoneTold = true }
       guard !f.phoneTold else { return }
+      // a post still running (the request's own line, say) takes no second one: this stall is looked at again on the next tick, not told
+      // as done and lost (a stall can come seconds after the request, a post may run a minute). The flood limit is `take`'s, as before.
+      guard !self.recovery.restartCheck.lines.inFlight else {
+        if !f.stallHeldNoted {
+          f.stallHeldNoted = true
+          self.audit("restart_stall_held", ["why": "in_flight"])
+        }
+        return
+      }
       f.phoneTold = true
       self.postRequestLine(.stalled) { _ in MainRestartCheck.stallPhoneLine(detail) }
     }
@@ -202,7 +278,7 @@ extension Supervisor {
       return
     }
     if phase == .running, cameBack(l, now) {
-      recordOutcome(.init(controlId: f.controlId, at: options.wallClock() / 1000, outcome: .cameBack))
+      if !f.newerOutcome { recordOutcome(.init(controlId: f.controlId, at: options.wallClock() / 1000, outcome: .cameBack)) }
       recovery.restartCheck.following = nil
       return
     }

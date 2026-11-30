@@ -13,7 +13,7 @@ import { ROOT } from './size-report.ts'
 const SCREEN = 'screen text Claude Code draws, matched and never shown to the owner'
 const SWIFT_NOTICE = 'apps/desktop/Sources/TalosDesktopCore/SupervisorNotice.swift'
 const SESSION_SWITCHER = 'apps/desktop/Sources/TalosDesktopCore/SessionSwitcher.swift'
-const WORKER_NOTICES = 'apps/bridge/src/supervisor/worker-notices.ts'
+const WORKER_NOTICES = 'apps/bridge/src/worker-lifecycle/worker-notices.ts'
 const LINUX_USAGE_LIMIT = 'apps/bridge/src/supervisor/usage-limit.ts'
 
 const ALLOWED: Allowed[] = [

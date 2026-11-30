@@ -24,7 +24,6 @@ export const QuietLinesFrame = frame('quiet.lines', {
   /** Already cleaned and redacted: at most 3, each at most 100 characters (code points; 400 allows for how they count in UTF-16 and a newer build). */
   lines: z.array(z.string().max(400)).max(PANE_LINES_MAX),
 })
-export const QUIET_LINES_BRIDGE_FRAME_TYPES = ['quiet.lines'] as const
 
 const INVISIBLE = new RegExp(
   `${INVISIBLE_OR_BIDI.source}|[\\u00ad\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff]`,

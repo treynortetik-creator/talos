@@ -17,7 +17,9 @@ import TalosDesktopCore
 struct PaneAnswerDriver {
   enum Step { case number(SelectNumber), text(AnswerText), enter, escape
     /// `n` Backspaces: only the usage-limit answer's clearing of its own typed `/model`.
-    case backspaces(Int) }
+    case backspaces(Int)
+    /// One tab over, among several questions (`PaneTabsDriver` only).
+    case arrow(TabArrow) }
 
   enum Blocked: Equatable { case typing, unreadable }
 
@@ -174,16 +176,24 @@ struct PaneAnswerDriver {
   private func menuGoneRows(idle: Bool = false) -> [String]? {
     let until = awake() + echoWait
     var last: String?
+    var looks = 0
     repeat {
       pause()
       if let rows = read(), UsageLimitScreen.readMenu(rows) == nil {
-        guard idle else { return rows }
+        looks += 1
+        guard idle else {
+          if looks == 2 { return rows }
+          continue
+        }
         if let sig = KeyGuard.idleSignature(rows) {
           if sig == last { return rows }
           last = sig
         } else {
           last = nil
         }
+      } else {
+        looks = 0
+        last = nil
       }
     } while awake() < until
     return nil
@@ -194,9 +204,12 @@ struct PaneAnswerDriver {
   /// prompt offered again, never as an answer that stood. A pane that cannot be read says nothing.
   private func offeredScreenGone() -> Bool {
     let until = awake() + echoWait
+    // two looks in a row without it: one capture caught mid-redraw is not the prompt gone
+    var looks = 0
     repeat {
       pause()
-      if let rows = read(), screen(rows: rows, freeTextAt: freeText) == nil { return true }
+      if let rows = read(), screen(rows: rows, freeTextAt: freeText) == nil { looks += 1 } else { looks = 0 }
+      if looks == 2 { return true }
     } while awake() < until
     return false
   }

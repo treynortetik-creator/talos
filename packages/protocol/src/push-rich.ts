@@ -25,6 +25,7 @@
 //   act input   = "talos-act/v1\n" + device_id + "\n" + id + "\n" + ts + "\n" + grant.osig + "\n" + body
 //   seal AAD    = "talos-push/v1|" + device_id + "|" + kind + "|" + (card_id ?? "") + "|" + push_id
 import { z } from 'zod'
+import { ACT_CERT_MAX_CHARS, type ActDeviceCertT, actCardSigningInput, checkActCert, RawP256 } from './act-device.ts'
 import { b64urlDecode, b64urlEncode, utf8 } from './encoding.ts'
 import { sha256Hex } from './hash.ts'
 import { CardId, DeviceId, IsoTs, Sha256Ref, ThreadId, Ulid } from './ids.ts'
@@ -45,11 +46,15 @@ const subtle = () => globalThis.crypto.subtle
 export const NATIVE_ACT_FEATURE = 'native_act/1'
 
 /**
- * The two notification categories only the phone's notification extension can choose, after it has opened the seal: the
+ * The notification categories only the phone's notification extension can choose, after it has opened the seal: the
  * relay never sends them. They carry the buttons that act without opening the app. The app registers both
  * (TalosPushCore.categories); the extension picks one with RichPush.category.
  */
-export const RICH_CATEGORIES = { reply: 'TALOS_REPLY', cardLow: 'TALOS_CARD_LOW' } as const
+export const RICH_CATEGORIES = {
+  reply: 'TALOS_REPLY',
+  cardLow: 'TALOS_CARD_LOW',
+  cardAct: 'TALOS_CARD_ACT',
+} as const
 
 // ---- limits ----------------------------------------------------------------------------------------------------------
 
@@ -64,9 +69,6 @@ export const ACT_MAX_AGE_MS = 10 * 60_000
 /** APNs allows 4096 bytes in all; the sealed text stays well inside it. */
 export const SEAL_TEXT_MAX_BYTES = 1500
 export const NATIVE_REPLY_MAX_CHARS = 4000
-
-/** An uncompressed P-256 point (0x04 || X || Y), 65 bytes, as 87 base64url characters. */
-export const RawP256 = z.string().regex(/^[A-Za-z0-9_-]{87}$/)
 
 export const GRANT_SCOPES = ['reply', 'approve_low'] as const
 export type GrantScope = (typeof GRANT_SCOPES)[number]
@@ -173,6 +175,8 @@ export const NativeActWire = z.strictObject({
   grant: z.string().max(2048),
   body: z.string().max(NATIVE_REPLY_MAX_CHARS * 4 + 200),
   asig: z.string().regex(/^[A-Za-z0-9_-]{86}$/),
+  /** The act-device certificate (act-device.ts). With it, `asig` is the certified key's and the tap may only Approve a card. */
+  cert: z.string().max(ACT_CERT_MAX_CHARS).optional(),
 })
 export type NativeActWireT = z.infer<typeof NativeActWire>
 
@@ -219,9 +223,19 @@ export type ActProblem =
   | 'act_future'
   | 'scope'
   | 'grant_mismatch'
+  | 'bad_cert'
+  | 'cert_mismatch'
 
 export type ActCheck =
-  | { ok: true; frame: NativeActWireT; grant: NativeGrantT; act: ActBodyT; grantRaw: Record<string, unknown> }
+  | {
+      ok: true
+      frame: NativeActWireT
+      grant: NativeGrantT
+      act: ActBodyT
+      grantRaw: Record<string, unknown>
+      /** Present when the tap was signed by the certified act-device key. */
+      cert?: ActDeviceCertT
+    }
   | { ok: false; reason: ActProblem }
 
 /**
@@ -265,18 +279,28 @@ export async function checkNativeAct(
   // The grant must have been in force when the action was signed.
   if (ts < Date.parse(g.grant.ts) - NATIVE_SKEW_MS || ts > Date.parse(g.grant.exp))
     return { ok: false, reason: 'expired' }
+  let cert: ActDeviceCertT | undefined
+  if (f.cert !== undefined) {
+    let certRaw: unknown
+    try {
+      certRaw = JSON.parse(f.cert)
+    } catch {
+      return { ok: false, reason: 'bad_cert' }
+    }
+    const c = await checkActCert(certRaw, devicePub)
+    if (!c.ok) return c
+    // The notification key is readable by the app's extensions; a certificate naming it would add nothing to it.
+    if (c.cert.device_id !== f.device_id || c.cert.act_pub === g.grant.act_pub)
+      return { ok: false, reason: 'cert_mismatch' }
+    cert = c.cert
+  }
+  const signed = { device_id: f.device_id, id: f.id, ts: f.ts, grant_osig: g.grant.osig, body: f.body }
+  const input = cert ? actCardSigningInput({ ...signed, cert_osig: cert.osig }) : actSigningInput(signed)
   let ok = false
   try {
-    const key = await importRawP256(g.grant.act_pub, 'verify')
+    const key = await importRawP256(cert ? cert.act_pub : g.grant.act_pub, 'verify')
     const sig = b64urlDecode(f.asig)
-    ok =
-      sig.length === 64 &&
-      (await subtle().verify(
-        { name: 'ECDSA', hash: 'SHA-256' },
-        key,
-        sig,
-        utf8(actSigningInput({ device_id: f.device_id, id: f.id, ts: f.ts, grant_osig: g.grant.osig, body: f.body })),
-      ))
+    ok = sig.length === 64 && (await subtle().verify({ name: 'ECDSA', hash: 'SHA-256' }, key, sig, utf8(input)))
   } catch {
     ok = false
   }
@@ -290,9 +314,18 @@ export async function checkNativeAct(
   const body = ActBody.safeParse(bodyRaw)
   if (!body.success || (body.data.a === 'reply' && body.data.text.trim() === ''))
     return { ok: false, reason: 'bad_body' }
-  const need: GrantScope = body.data.a === 'reply' ? 'reply' : 'approve_low'
-  if (!grantScopes(g.grant).includes(need)) return { ok: false, reason: 'scope' }
-  return { ok: true, frame: f, grant: g.grant, act: body.data, grantRaw: grantRaw as Record<string, unknown> }
+  if (cert) {
+    if (body.data.a !== 'approve') return { ok: false, reason: 'scope' }
+  } else if (!grantScopes(g.grant).includes(body.data.a === 'reply' ? 'reply' : 'approve_low'))
+    return { ok: false, reason: 'scope' }
+  return {
+    ok: true,
+    frame: f,
+    grant: g.grant,
+    act: body.data,
+    grantRaw: grantRaw as Record<string, unknown>,
+    ...(cert ? { cert } : {}),
+  }
 }
 
 /** The message id a native reply is stored under: stable per action, so a retry cannot post it twice. */
@@ -313,15 +346,13 @@ export async function signNativeAct(args: {
   grant: Record<string, unknown> & { osig: string }
   body: ActBodyT
   actPrivateKey: CryptoKey
+  /** With a certificate, `actPrivateKey` is the key it names. */
+  cert?: ActDeviceCertT
 }): Promise<NativeActWireT> {
   const body = JSON.stringify(args.body)
-  const sig = new Uint8Array(
-    await subtle().sign(
-      { name: 'ECDSA', hash: 'SHA-256' },
-      args.actPrivateKey,
-      utf8(actSigningInput({ device_id: args.deviceId, id: args.id, ts: args.ts, grant_osig: args.grant.osig, body })),
-    ),
-  )
+  const signed = { device_id: args.deviceId, id: args.id, ts: args.ts, grant_osig: args.grant.osig, body }
+  const input = args.cert ? actCardSigningInput({ ...signed, cert_osig: args.cert.osig }) : actSigningInput(signed)
+  const sig = new Uint8Array(await subtle().sign({ name: 'ECDSA', hash: 'SHA-256' }, args.actPrivateKey, utf8(input)))
   return {
     v: 1,
     id: args.id,
@@ -331,6 +362,7 @@ export async function signNativeAct(args: {
     grant: JSON.stringify(args.grant),
     body,
     asig: b64urlEncode(sig),
+    ...(args.cert ? { cert: JSON.stringify(args.cert) } : {}),
   }
 }
 
@@ -461,7 +493,7 @@ export function normalizeNoticeText(text: string): string {
   return text.replace(/\s+\n/g, '\n').trim()
 }
 
-/** Card kinds a notification may approve. Everything that leaves the app (email, message, deploy, push, publish, purchase) or
+/** Card kinds the notification key may approve (the act-device key covers every kind, act-device.ts). Everything that leaves the app (email, message, deploy, push, publish, purchase) or
  *  changes the Mac's own settings (schedule, app_action) is open-in-the-app only, whatever risk the agent put on it. */
 export const NATIVE_APPROVABLE_KINDS: readonly string[] = CARD_KINDS.filter((k) => CARD_KIND_TABLE[k].nativeApprovable)
 
@@ -542,7 +574,7 @@ export function richContentFor(a: {
   text: string
   subtitle?: string
   threadId?: string
-  card?: { id: string; risk: 'low' | 'high'; payload_hash: string }
+  card?: { id: string; risk?: 'low' | 'high'; payload_hash: string }
 }): RichContentT {
   const body = clipUtf8(normalizeNoticeText(redactLinkCodes(a.text)), SEAL_TEXT_MAX_BYTES - 300)
   const out: RichContentT = { v: 1, b: body || ' ', k: a.kind }
@@ -550,7 +582,7 @@ export function richContentFor(a: {
   if (a.threadId && ThreadId.safeParse(a.threadId).success) out.t = a.threadId
   if (a.card) {
     out.c = a.card.id
-    out.r = a.card.risk
+    if (a.card.risk) out.r = a.card.risk
     out.h = a.card.payload_hash
   }
   return RichContent.parse(out)

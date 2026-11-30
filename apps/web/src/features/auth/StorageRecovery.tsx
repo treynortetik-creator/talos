@@ -4,7 +4,7 @@ import { Button } from '../../ui/index.ts'
 import { Mascot } from '../../ui/Mascot.tsx'
 import { Meander } from '../../ui/Meander.tsx'
 
-export type RecoveryKind = 'opening' | 'storage' | 'wipe'
+export type RecoveryKind = 'opening' | 'key' | 'storage' | 'wipe'
 
 function body(kind: RecoveryKind, wipeMode: 'all' | 'keep' | null, where: Where): { title: string; text: string } {
   // A browser can be held up by another Talos tab; the iPhone and Mac apps have no tabs, and Try again reuses the stuck open.
@@ -25,6 +25,12 @@ function body(kind: RecoveryKind, wipeMode: 'all' | 'keep' | null, where: Where)
           title: "Talos couldn't finish clearing this device",
           text: 'You signed out here, but some saved chats or unsent messages could not be removed from this device. Talos will not send or show them. Try again to remove them.',
         }
+  }
+  if (kind === 'key') {
+    return {
+      title: "Talos can't read this device's key",
+      text: `The key is saved, but this device would not give it back. Nothing was deleted. Try again, or ${first}. If it never reads, pair this device again with a new setup link.`,
+    }
   }
   return {
     title: "Talos can't open its storage",
@@ -68,11 +74,14 @@ export function StorageRecovery({
   wipeMode = null,
   where = whereAmI(),
   onRetry,
+  onPairAgain,
 }: {
   kind: RecoveryKind
   wipeMode?: 'all' | 'keep' | null
   where?: Where
   onRetry: () => void
+  /** Offered only for a key that stays unreadable (a phone restored from a backup keeps the row, not what unlocks it). */
+  onPairAgain?: () => void
 }) {
   const { title, text } = body(kind, wipeMode, where)
   return (
@@ -87,6 +96,11 @@ export function StorageRecovery({
         <Button onClick={onRetry} autoFocus>
           Try again
         </Button>
+        {kind === 'key' && onPairAgain && (
+          <Button variant="ghost" onClick={onPairAgain}>
+            Pair this device again
+          </Button>
+        )}
         <section className="flex flex-col gap-2 text-sm text-text-2" aria-labelledby="clear-device">
           <h2 id="clear-device" className="m-0 text-base font-semibold text-text">
             Last resort: clear this device's data

@@ -252,6 +252,7 @@ describe('scripts/gate-wide-inputs.txt: the gate itself and the build and test c
       // every script the gate sources or runs, and the lists and readers it reads
       'scripts/gate-fast.sh',
       'scripts/gate-fast-keepout.txt',
+      'scripts/ci-desktop-gate.sh', // which paths need the Mac app's tests
       'scripts/path-fold.sh',
       'scripts/talos-machine.sh',
       'scripts/check-no-personal.sh',

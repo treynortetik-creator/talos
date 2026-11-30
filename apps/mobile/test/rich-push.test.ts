@@ -92,7 +92,9 @@ describe('rich notifications: native wiring', () => {
     expect(plugin).toMatch(
       /if let quick = PushCore\.quickAction\(identifier: response\.actionIdentifier\) \{\s*return TalosQuickAct\.handle\(quick, response: response, done: completionHandler\)/,
     )
-    expect(plugin.indexOf('PushCore.quickAction(identifier')).toBeLessThan(plugin.indexOf('PushCore.actionName('))
+    // (the page's event, with its one-time Approve token, is built by PushCore.tapEvent, which ApproveHandoffTests covers)
+    expect(plugin.indexOf('PushCore.tapEvent(')).toBeGreaterThan(-1)
+    expect(plugin.indexOf('PushCore.quickAction(identifier')).toBeLessThan(plugin.indexOf('PushCore.tapEvent('))
   })
 
   it('the plugin hands the page public keys only, keeps a grant only for its own keys, and every new call is behind the gate', () => {

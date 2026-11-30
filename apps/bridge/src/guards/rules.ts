@@ -3,7 +3,7 @@
 import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
-import { WORKER_FILES } from '@talos-app/protocol'
+import { SIGNIN_FILES, WORKER_FILES } from '@talos-app/protocol'
 import { realFileSync, walkLinks } from '../real-file.ts'
 import { appOnly, COMMANDS, kitVendorDir, terminalOnly, terminalOnlyNames } from '../talos.ts'
 import {
@@ -116,6 +116,7 @@ export function denyRules(cfg: GuardConfig): string[] {
     // the secret store's folder (a keyring-less computer's file_0600 backend): no read through the tools either
     `Read(/${join(cfg.home, 'secrets')})`,
     `Read(/${join(cfg.home, 'secrets')}/**)`,
+    ...SIGNIN_NEVER.map((f) => `Read(/${join(cfg.home, f)})`),
   ]
   const gated = [
     ...terminalOnlyNames('talos-app').map((n) => `Bash(talos-app ${n}:*)`),
@@ -142,6 +143,7 @@ export function denyRules(cfg: GuardConfig): string[] {
     'Bash(*main-restart-check.json*)',
     'Bash(*relay-redeploy-request.json*)',
     'Bash(*relay-redeploy-result.json*)',
+    ...SIGNIN_NEVER.map((f) => `Bash(*${f}*)`),
     'Bash(*.claude/dev-mods*)',
   ]
 }
@@ -175,9 +177,17 @@ export function supervisorDenyRules(talosHome: string): string[] {
       `Edit(/${join(home, f)})`,
       `Edit(/${join(home, f)}/**)`,
     ]),
-    ...SUPERVISOR_NEVER.map((f) => `Bash(*${f}*)`),
+    ...SIGNIN_NEVER.flatMap((f) => [`Read(/${join(home, f)})`, `Edit(/${join(home, f)})`]),
+    ...[...SUPERVISOR_NEVER, ...SIGNIN_NEVER].map((f) => `Bash(*${f}*)`),
   ]
 }
+
+/**
+ * The sign-in card's files in the Talos home (signin-card.ts, supervisor/signin-desk.ts): a session that wrote one could put its
+ * own sign-in link on the owner's card, and one that read the answer (or the name it is renamed to while it is read) could take
+ * the code. In HOME_NEVER and HOME_WRITE_DENIED, so the OS sandbox denies reading and writing them too.
+ */
+export const SIGNIN_NEVER: string[] = [...Object.values(SIGNIN_FILES), `${SIGNIN_FILES.answer}.taken`]
 
 /** Files and folders inside the Talos home that no command may name at all. */
 /** The bridge's signing keys: a session that read one could sign as the bridge. */
@@ -207,6 +217,7 @@ export const HOME_NEVER = [
   // the secret store's folder on a computer with no keyring (secrets/store.ts): values sit in files here; a session goes through
   // `talos-app peer ...`, never the raw file
   'secrets',
+  ...SIGNIN_NEVER,
   ...SUPERVISOR_NEVER,
 ]
 /**
@@ -223,6 +234,7 @@ const DIALOG_FILE_NAMES: string[] = [
   WORKER_FILES.mainDialogProofsUsed,
   WORKER_FILES.wakeState,
   WORKER_FILES.wakeWritten,
+  WORKER_FILES.tabsWanted,
 ]
 /** The needs-you file `abs` (lower-cased, resolved) names inside a worker's folder, or undefined. */
 function dialogFileAt(abs: string, home: string): string | undefined {
@@ -247,6 +259,9 @@ export const HOME_READ_ONLY = [
   'screen',
   // which secret store this computer uses (secrets/store.ts): the bridge writes it once; a session may read it, never change it
   'secret-backend',
+  // the bridge reads them; a command may too, and writes neither
+  'worker-events.jsonl',
+  'worker-events.jsonl.1',
   ...SUPERVISOR_READ_ONLY,
 ]
 /**
@@ -256,7 +271,8 @@ export const HOME_READ_ONLY = [
  * request, the bridge's signing keys, the guards' own folder and the tripwire's files, the device list, the screen helper's allowed-apps
  * list (Talos.app is its only writer), config.json, the folders the owner chose for threads (a card-less trust), phone recovery's
  * request, the permission-mode and restart-check requests the Mac app acts on, the last-good and config-history copies, the relay
- * update files, which secret store this computer uses and the store's own files, then the Linux supervisor's files.
+ * update files, which secret store this computer uses and the store's own files, the supervisor's worker event log, then the Linux
+ * supervisor's files.
  */
 export const HOME_WRITE_DENIED = [
   'bridge.env',
@@ -287,6 +303,10 @@ export const HOME_WRITE_DENIED = [
   'run/shell-seen.json',
   'secret-backend',
   'secrets',
+  // the supervisor's worker events (worker-lifecycle/event-log.ts) and their one older file: the bridge acts on each line
+  'worker-events.jsonl',
+  'worker-events.jsonl.1',
+  ...SIGNIN_NEVER,
   ...SUPERVISOR_NEVER,
   ...SUPERVISOR_READ_ONLY,
 ] as const
@@ -305,6 +325,7 @@ const BARE_STEMS = [
   'relay-redeploy-result.json',
   ...SUPERVISOR_NEVER,
   ...DIALOG_FILE_NAMES,
+  ...SIGNIN_NEVER,
 ]
 
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh'])
@@ -720,7 +741,7 @@ function bashDecision(cmd: string, cfg: GuardConfig, cwd?: string): GuardDeny | 
 
   if ((BARE_STEMS.some((s) => hay.includes(s)) && !searchOnly) || mentions(names(cfg.home, HOME_NEVER)))
     return {
-      deny: "Talos guard: the guard rules, the tripwire record, enroll-pending, agent-request.json, permission-mode-request.json, main-restart-check.json, the supervisor's control file, the owner's Stop (supervisor-stopped), the restart proofs and the bridge's signing keys (bridge.key and its .next and .prev) and its socket (run/hub.sock) belong to the app and the owner; no command may touch them. The same goes for the needs-you files (dialog-answer.json and its siblings) and the wake bookkeeping (wake-state.json, wake-written.json).",
+      deny: "Talos guard: the guard rules, the tripwire record, enroll-pending, agent-request.json, permission-mode-request.json, main-restart-check.json, the supervisor's control file, the owner's Stop (supervisor-stopped), the restart proofs and the bridge's signing keys (bridge.key and its .next and .prev) and its socket (run/hub.sock) and the sign-in files (signin.json and its siblings) belong to the app and the owner; no command may touch them. The same goes for the needs-you files (dialog-answer.json and its siblings) and the wake bookkeeping (wake-state.json, wake-written.json).",
     }
   // the secret store's folder and the signing keys by a relative name: each path word is resolved against the folder its command
   // runs in (`cd <home> && cat secrets/x`, `cd ~/.config && cat talos/secrets/x`, `cat ../secrets/x` from workers/, `cd <home> && cat
@@ -793,7 +814,8 @@ function bashDecision(cmd: string, cfg: GuardConfig, cwd?: string): GuardDeny | 
     } else if (
       !l.includes('/') &&
       l.length >= 2 &&
-      HOME_NEVER.some((n) => n.startsWith(l)) &&
+      // not the sign-in names: `sig*` is ordinary source (they have their own longer-stem rule below)
+      HOME_NEVER.some((n) => !SIGNIN_NEVER.includes(n) && n.startsWith(l)) &&
       WRITES_STRICT.test(quiet(cmd))
     ) {
       return {
@@ -807,6 +829,9 @@ function bashDecision(cmd: string, cfg: GuardConfig, cwd?: string): GuardDeny | 
     const last = stem?.slice(stem.lastIndexOf('/') + 1) ?? ''
     if (last.length >= 6 && DIALOG_FILE_NAMES.some((n) => n.startsWith(last)))
       return { deny: 'Talos guard: that wildcard can reach a needs-you file (dialog-answer.json and its siblings).' }
+    // `signin-a*` and longer: shorter stems are ordinary source file names
+    if (last.length >= 8 && SIGNIN_NEVER.some((n) => n.startsWith(last)))
+      return { deny: 'Talos guard: that wildcard can reach a sign-in file (signin-answer.json and its siblings).' }
   }
   const writes = WRITES.test(quiet(cmd))
   // the launch and its scripts: read freely (a pipe into json.tool, a copy out to /tmp), never a target of a write
@@ -929,7 +954,7 @@ export function guardDecision(call: GuardCall, cfg: GuardConfig): GuardDeny | un
     if (dialog) return { deny: `Talos guard: ${dialog} is passed between the Mac and the bridge; only they write it.` }
     // the installed list, and the supervisor's files from THIS code: a machine updated without running install-guards again is
     // still covered for them (its guards.json was written before they existed; Fable R1-6)
-    const live = [...SUPERVISOR_NEVER, ...SUPERVISOR_READ_ONLY].map((f) => join(cfg.home, f))
+    const live = [...SUPERVISOR_NEVER, ...SUPERVISOR_READ_ONLY, ...SIGNIN_NEVER].map((f) => join(cfg.home, f))
     const hit =
       [...cfg.writeDenied, ...live].find((t) => spellings(t).some((s) => under(abs, s))) ??
       hardLinkTo(file.startsWith('~') ? join(cfg.userHome, file.slice(1)) : file, [...cfg.writeDenied, ...live])

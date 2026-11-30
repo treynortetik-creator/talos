@@ -1,0 +1,27 @@
+{
+  "thread": "trip",
+  "dialog_id": "Tb4Zq3LmWt5RcXvNa2KdBe",
+  "dialog_kind": "agent_question",
+  "subject": null,
+  "options": [],
+  "questions": [
+    {
+      "header": "Color",
+      "question": "Which color do you prefer?",
+      "options": [
+        "Red",
+        "Blue"
+      ]
+    },
+    {
+      "header": "Size",
+      "question": "Which size do you want?",
+      "options": [
+        "Small",
+        "Large",
+        "Other…"
+      ],
+      "free_text": 2
+    }
+  ]
+}

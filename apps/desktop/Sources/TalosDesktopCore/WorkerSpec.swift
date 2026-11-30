@@ -111,6 +111,8 @@ public struct WorkerSpec: Equatable, Sendable {
     case guardsUnreadable
     /// The settings' `permissions` (or its `deny`) have a shape the Talos-home deny cannot be added to.
     case fenceUnmergeable
+    /// The settings' `permissions.allow` is not exactly the rules the supervisor wrote (`WorkerAlwaysRules.allowProblem`).
+    case allowChanged(String)
     /// The settings lack the Talos-home deny (`WorkerFence`).
     case fenceMissing
     /// The settings lack the write deny on the session's own hook copy, settings or MCP config (`WorkerFence.workerFilesDeny`).
@@ -138,6 +140,7 @@ public struct WorkerSpec: Equatable, Sendable {
       case .subThreadFolder(let why): return "sub-thread folder: \(why)"
       case .guardsUnreadable: return "the guards settings file is installed but unreadable; run talos-app install-guards again"
       case .fenceUnmergeable: return "the settings' permissions can't take the Talos home deny: they are not an object with a list of deny rules"
+      case .allowChanged(let why): return why
       case .fenceMissing: return "the worker's settings lack the Talos home deny"
       case .workerFilesOpen: return "the worker's settings don't deny editing its own permission hook, settings or MCP config"
       case .sandboxMissing: return "the OS sandbox block is not in the settings as the supervisor built it"
@@ -199,6 +202,8 @@ public struct WorkerSpec: Equatable, Sendable {
     public var resumeCutTurn = false
     /// The thread's compact point in tokens (`compactWindowEnv`); nil: not set.
     public var compactWindow: Int?
+    /// The thread's granted "Always allow" rules as Claude Code rule strings (`WorkerAlwaysRules`), read for this start.
+    public var alwaysAllow: [String] = []
 
     public init(
       threadId: String, claudePath: String, baseEnv: [String: String], talosHome: String, agentDir: String,
@@ -406,6 +411,12 @@ public struct WorkerSpec: Equatable, Sendable {
       else { throw BuildError.fenceUnmergeable }
       fenced = added
     }
+    // the thread's stored Always allow rules, as Claude Code's own rule strings: its engine decides what they cover
+    guard let allowed = WorkerAlwaysRules.adding(i.alwaysAllow, to: fenced) else { throw BuildError.fenceUnmergeable }
+    fenced = allowed
+    // the allow rules are the supervisor's own, exactly: the state file's, the thread's stored ones and the guards'
+    let stateAllow = i.permissionHook.stateBytes != nil ? WorkerHook.stateAllowRules(agentDir: i.agentDir, threadId: i.threadId) : []
+    let allow = stateAllow + i.alwaysAllow + WorkerAlwaysRules.guardsAllow(talosHome: i.talosHome)
     // the status line records the session's plan-usage reading for the bridge (WorkerUsage), run by the hook's python3; it takes
     // the place of any other status line, which a session outside the agent folder does not load anyway
     fenced["statusLine"] = WorkerUsage.statusLine(python: i.permissionHook.python, talosHome: i.talosHome, threadId: i.threadId)
@@ -420,7 +431,7 @@ public struct WorkerSpec: Equatable, Sendable {
       settingsJSON: String(decoding: data, as: UTF8.self), mcpAllowed: i.mcp?.allowed ?? [],
       mcpOwnFolder: i.mcp.map { Array($0.ownFolder.keys) } ?? [], main: main, foldersSettingsOff: ownFolder, mainSources: mainSources,
       promptToken: projectText == nil ? nil : token)
-    try spec.validate(threadFence: i.threadFence, osSandbox: i.osSandbox)
+    try spec.validate(threadFence: i.threadFence, osSandbox: i.osSandbox, allow: allow)
     return spec
   }
 
@@ -454,7 +465,8 @@ public struct WorkerSpec: Equatable, Sendable {
   /// The last line of defence: a spec that could load a channel, run headless or carry a Telegram token never runs.
   /// `threadFence` is the supervisor's own read of the developer thread fence for this start, never anything the spec says: only
   /// when it is false may the settings lack the Talos-home deny. A spec built with the fence off is refused where the read is on.
-  public func validate(threadFence: Bool = true, osSandbox: OsSandbox.Pieces? = nil) throws {
+  /// `allow`: exactly what `permissions.allow` is to hold, as the supervisor built it; nil: not checked.
+  public func validate(threadFence: Bool = true, osSandbox: OsSandbox.Pieces? = nil, allow: [String]? = nil) throws {
     for a in args {
       for f in Self.forbiddenArgs where a == f || a.hasPrefix(f + "=") {
         throw BuildError.forbiddenArg(f)
@@ -498,6 +510,7 @@ public struct WorkerSpec: Equatable, Sendable {
     let settings = (try? JSONSerialization.jsonObject(with: Data(settingsJSON.utf8))) as? [String: Any] ?? [:]
     // the switch is on (the supervisor's own read, never the spec's): the settings carry the sandbox it built, locked, and its environment
     if let sb = osSandbox, !OsSandbox.carries(settings, sb) { throw BuildError.sandboxMissing }
+    if let allow, let why = WorkerAlwaysRules.allowProblem(settings, expected: allow) { throw BuildError.allowChanged(why) }
     // TALOS_APP_THREAD_STATE=1 exactly when the settings run both thread-state commands (the kit's session-start and compaction-guard
     // leave Main's state to Main only then): neither without the other
     let flag = env[WorkerHook.threadStateEnv]

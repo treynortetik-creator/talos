@@ -42,6 +42,8 @@ extension WorkerManager {
     i.osSandbox = osSandbox
     i.resumeCutTurn = resumeCutTurn
     i.compactWindow = s.compactWindow
+    // the thread's granted Always allow rules, read now (the dry plan too, so both hash the same settings)
+    i.alwaysAllow = WorkerAlwaysRules.rules(talosHome: options.talosHome, threadId: id)
     return i
   }
 

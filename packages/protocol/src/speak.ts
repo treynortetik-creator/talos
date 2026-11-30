@@ -13,6 +13,19 @@ export const SPEAK_MAX_CHARS = 4000
 export const SPEAK_MIN_CHARS = 2
 /** How often the app asks again while the Mac is still making the audio. */
 export const SPEAK_POLL_MS = 1500
+/**
+ * How often the app asks again while the Mac is sending a long message in pieces ('partial'), so the next piece is there
+ * before the one playing ends. 750 ms keeps one tap under the relay's read-aloud budget (90 a minute, refilled 1.5 a second).
+ */
+export const SPEAK_PARTIAL_POLL_MS = 750
+/**
+ * Until the first audio is there, for at most SPEAK_FIRST_POLL_WINDOW_MS after the tap, the app asks this often: the first piece
+ * of a long message takes a few seconds, and how soon it is heard is the point of reading in pieces.
+ */
+export const SPEAK_FIRST_POLL_MS = 500
+export const SPEAK_FIRST_POLL_WINDOW_MS = 15_000
+/** The most pieces one message is read in (`parts` on `speak.result`). The Mac merges the rest into the last piece. */
+export const SPEAK_MAX_PARTS = 24
 /** Never read more than this much of the message into memory before cleaning it. */
 const SPEAK_INPUT_CAP = 200_000
 

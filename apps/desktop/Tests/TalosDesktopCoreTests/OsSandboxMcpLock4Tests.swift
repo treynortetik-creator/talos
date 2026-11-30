@@ -289,7 +289,10 @@ struct OsSandboxMcpLock4Tests {
     // run by sh with the path as given, so `$0` is the path the launcher finds its folder from (a started file's URL would be spelled by the system)
     p.executableURL = URL(fileURLWithPath: "/bin/sh")
     p.arguments = [path, "/", "--", "/bin/sh", "-c", "echo \"[$DEVELOPER_DIR][$SDKROOT][$TMPDIR][$(pwd)]\""]
-    p.environment = ["PATH": "/usr/bin:/bin", "DEVELOPER_DIR": "/x", "SDKROOT": "/y", "TMPDIR": "/tmp/theirs"]
+    // a headersHelper inherits its PATH as it is: a `dirname` planted there must not choose TMPDIR
+    let planted = try t.file("Planted/dirname", "#!/bin/sh\necho /planted\n")
+    chmod(planted, 0o755)
+    p.environment = ["PATH": "\(t.root)/Planted:/usr/bin:/bin", "DEVELOPER_DIR": "/x", "SDKROOT": "/y", "TMPDIR": "/tmp/theirs"]
     let out = Pipe()
     p.standardOutput = out
     p.standardError = FileHandle.nullDevice

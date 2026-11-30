@@ -1,0 +1,9 @@
+⏺ I can write the report in a few ways.
+
+────────────────────────────────────────────────────────────
+ Export conversation
+
+❯ 1. Copy to clipboard
+  2. Save to file
+
+Enter to select · ↑/↓ to navigate · Esc to cancel

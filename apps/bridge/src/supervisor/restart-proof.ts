@@ -11,7 +11,7 @@
 import { createHash } from 'node:crypto'
 import { deviceIdFromJwk, type JwkP256T, jcs, verifyOwnerSignedString } from '@talos-app/protocol'
 import { writeFileAtomic } from '../fsutil.ts'
-import { readSmallFile } from './worker-dialogs.ts'
+import { readSmallFile } from '../small-file.ts'
 
 export const RESTART_PROOF_MAX_AGE_MS = 5 * 60_000
 export const RESTART_PROOF_MAX_FUTURE_MS = 2 * 60_000

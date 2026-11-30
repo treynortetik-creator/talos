@@ -1,6 +1,8 @@
 // Request/response schemas for every HTTP route in spec 3.8, plus a machine-readable route table.
 // WebAuthn JSON (SimpleWebAuthn) is typed as opaque objects: the relay hands it straight to @simplewebauthn/server.
+
 import { z } from 'zod'
+import { ActDeviceCert, RawP256 } from './act-device.ts'
 import { BugInboxDelivery, BugReportAck, BugReportDestination, BugReportPost } from './bug-report.ts'
 import {
   AppUpdateFrame,
@@ -357,6 +359,29 @@ export const routes = {
     req: z.union([NativeGrant, NativeGrantRevoke]),
     note: "204; a native.grant (or native.grant.revoke) signed by the session's pinned device; 401 bad_signature, 409 replay, 403 wrong_device",
   },
+  pushActDeviceStatus: {
+    id: 'pushActDeviceStatus',
+    method: 'GET',
+    path: '/api/push/act-device',
+    auth: 'session',
+    owner: 'WP1',
+    res: z.object({
+      registered: z.boolean(),
+      act_pub: RawP256.optional(),
+      cert_osig: ActDeviceCert.shape.osig.optional(),
+      bridge: z.boolean(),
+    }),
+    note: "the act-device certificate the relay holds for this session's device (its key and its signature), and whether the Mac can check one",
+  },
+  pushActDevicePut: {
+    id: 'pushActDevicePut',
+    method: 'POST',
+    path: '/api/push/act-device',
+    auth: 'session',
+    owner: 'WP1',
+    req: ActDeviceCert,
+    note: "204; a native.act_device certificate signed by the session's pinned device, kept with no expiry (device revoke turns it off); 401 bad_signature, 409 replay, 400 stale, 403 wrong_device",
+  },
   nativeAct: {
     id: 'nativeAct',
     method: 'POST',
@@ -365,7 +390,7 @@ export const routes = {
     owner: 'WP1',
     req: NativeActWire,
     res: z.object({ ok: z.literal(true), duplicate: z.boolean() }),
-    note: 'Reply or Approve from a notification; no cookie. 401 bad_signature (also for an unknown or revoked device and for a grant the relay no longer holds), 403 stepup_required, 409 replay | card_*, 409 mac_update_needed',
+    note: 'Reply or Approve from a notification; no cookie. 401 bad_signature (also for an unknown or revoked device and for a grant or act-device certificate the relay does not hold), 403 stepup_required, 409 replay | card_*, 409 mac_update_needed',
   },
   pushTest: {
     id: 'pushTest',

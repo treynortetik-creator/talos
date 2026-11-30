@@ -20,7 +20,8 @@ struct DialogProofTests {
     return .init(
       thread: o["thread"] as! String, dialogId: o["dialog_id"] as! String,
       kind: DialogReader.Kind(rawValue: o["dialog_kind"] as! String)!, subject: o["subject"] as? String, options: o["options"] as! [String],
-      freeText: o["free_text"] as? Int)
+      freeText: o["free_text"] as? Int,
+      questions: try o["questions"].map { try JSONDecoder().decode([AskedTab].self, from: JSONSerialization.data(withJSONObject: $0)) })
   }
   static func env(
     _ pane: DialogProofCheck.Pane, nowMs: Double = A2Fixtures.nowMs, pinnedKey: ((String) -> P256.Signing.PublicKey?)? = nil,
@@ -102,6 +103,29 @@ struct DialogProofTests {
     var other = try Self.pane("pane-question")
     other.freeText = 3
     #expect(try Self.verify("dialog-answer-question-pick", other) == .no(reason: .unverified, step: 4))
+  }
+
+  // MARK: several questions answered together
+
+  @Test func severalQuestionsPassWithOneSignedAnswerForEach() throws {
+    let tabs = try Self.pane("pane-tabs")
+    #expect(try Self.verify("dialog-answer-tabs", tabs) == .ok(choice: nil, label: nil, deviceId: "d_rjxnk4xufxem5xago5zd"))
+    let a = try #require(try A2Fixtures.answer("dialog-answer-tabs"))
+    #expect(a.action == .answers)
+    #expect(DialogProofCheck.signedAnswers(a, for: try #require(tabs.questions)) == [TabAnswer(choice: 1), TabAnswer(choice: 2, text: "extra large")])
+  }
+
+  @Test(arguments: [("dialog-answer-tabs-short", 3), ("dialog-answer-tabs-no-text", 3), ("dialog-answer-tabs-question-differs", 4)])
+  func aSeveralQuestionsAnswerThatDoesNotFitIsRefused(name: String, step: Int) throws {
+    #expect(try Self.verify(name, Self.pane("pane-tabs")) == .no(reason: .unverified, step: step), "\(name)")
+  }
+
+  @Test func answersAndASingleChoiceNeverStandInForEachOther() throws {
+    // each against the other's pane, under the answer's own dialog id so the check reaches what was signed
+    var one = try Self.pane("pane-question"), several = try Self.pane("pane-tabs")
+    (one.dialogId, several.dialogId) = (several.dialogId, one.dialogId)
+    #expect(try Self.verify("dialog-answer-tabs", one) == .no(reason: .unverified, step: 3))
+    #expect(try Self.verify("dialog-answer-question-pick", several) == .no(reason: .unverified, step: 3))
   }
 
   // MARK: every tampered answer is refused at its step

@@ -1,0 +1,259 @@
+// One push per turn end on a dedicated thread (specs/push-wording.md; protocol turn-push.ts). Only while the relay lists
+// TURN_PUSH_FEATURE; with an older relay every reply pushes as it always did.
+//   - During the turn: main's hub (hub/server.ts onOut) sends each of the session's agent replies with `push: false` (stored and counted
+//     unread as ever; only the relay's push is skipped), and the turn OWES a push, written BEFORE the send:
+//     kept in kv `turn_push:<session thread>` (the last reply's thread, plain text and time), so a bridge restart mid-turn still pays it.
+//   - At turn_ended (the supervisor's event, router/worker-events-feed.ts, or workers.json's last_turn_at moving past the last reply,
+//     the same look that writes the event: a dropped event still ends the turn): ONE `turn.push` with how the turn ended, from
+//     classifyStop (stop-reason.ts) on the transcript:
+//       a pending card in the thread  -> NO turn push: its card.create already pushed "Needs you", and that is the turn's push;
+//       question                      -> needs_you;   error, refused, stuck -> failed;   none -> done.
+//   - Safety: a turn that produced replies is always told, exactly once.
+//       exited (a crash, or a park or stop someone asked for) -> the push now, with no outcome (today's words);
+//       the session gone from workers.json (or no longer live) without a turn_ended, for GONE_GRACE_MS -> the same;
+//       workers.json unreadable and nothing heard for UNKNOWN_MS since the last reply or event -> the same.
+//     Never on a timer while workers.json says the session runs: a long turn with long gaps is still one push, at its end.
+//   - Main and shared threads never pass through here (their replies are main's own): a push per reply, unchanged.
+import {
+  type MessageT,
+  markdownToPlain,
+  type ReplyOutcome,
+  TURN_PUSH_FEATURE,
+  WORKER_LIVE_STATES,
+  type WorkersFileT,
+} from '@talos-app/protocol'
+import type { StopReason } from './stop-reason.ts'
+import type { StoppedEvent } from './worker-events-feed.ts'
+
+/** How long a session may be missing from workers.json (or not live) before its owed push goes without a turn_ended. */
+export const GONE_GRACE_MS = 15_000
+/** With workers.json unreadable: how long after the last reply or event the owed push goes anyway. */
+export const UNKNOWN_MS = 10 * 60_000
+
+const KEY = 'turn_push:'
+/** When each session thread's last turn push was paid (ms): a stop line about a stop at or before it adds no push (quietsLine). */
+const PAID = 'turn_paid:'
+/** The words of the one push sent the old way when the relay stops listing turn-push/1 while a turn owes one (a plain notice in its thread). */
+export const OLD_WAY_TEXT = 'New replies in this thread.'
+/** `at`: the last marked reply reached the hub; `first`: the turn's first one (a card older than it is another turn's). */
+type Owed = { thread: string; text: string; at: number; first: number; heardAt: number }
+
+export type TurnPushDeps = {
+  now: () => number
+  kvGet: (key: string) => string | undefined
+  kvSet: (key: string, value: string) => void
+  kvDelete: (key: string) => void
+  kvKeys: (prefix: string) => string[]
+  dedicated: (thread: string) => boolean
+  /** workers.json now (null: unreadable). */
+  file: () => WorkersFileT | null
+  /** How the session thread's turn ended, read from its transcript now (undefined: no transcript to read). */
+  reason: (thread: string, evt?: StoppedEvent) => StopReason | undefined
+  /** A card made at or after `since` (ms) is waiting on the owner in this thread (cardWaiting). */
+  cardPending: (thread: string, since: number) => boolean
+  /** Sends one turn.push (durable). Never throws. */
+  send: (thread: string, text: string, outcome: ReplyOutcome | undefined) => Promise<void>
+  /** The old way, for a relay that stopped listing turn-push/1: a plain notice in the thread, which every relay pushes. Never throws. */
+  sendOldWay: (thread: string, text: string) => Promise<void>
+  warn: (msg: string, f?: Record<string, unknown>) => void
+}
+
+export function outcomeOf(r: StopReason | undefined): ReplyOutcome | undefined {
+  if (!r) return undefined
+  if (r.kind === 'question') return 'needs_you'
+  if (r.kind === 'none') return 'done'
+  return 'failed' // error, refused, stuck
+}
+
+/** The slice of the card sources cardWaiting reads. */
+export type CardSources = {
+  ledger: { list(state: 'pending'): Array<{ thread_id: string; created_at: string; expires_at: string }> }
+  permission: { pendingFor(thread: string): boolean }
+  questions?: { pendingFor(thread: string): boolean } | undefined
+}
+
+/**
+ * A card waits on the owner in this thread and belongs to this turn: a ledger card still pending, not past its expiry and made at or after
+ * `since` (an older one is an earlier turn's, and its push was that turn's), or a permission or question card (they hold the session now).
+ */
+export function cardWaiting(c: CardSources, thread: string, since: number, now: number): boolean {
+  if (c.permission.pendingFor(thread) || c.questions?.pendingFor(thread) === true) return true
+  return c.ledger
+    .list('pending')
+    .some((r) => r.thread_id === thread && Date.parse(r.expires_at) > now && Date.parse(r.created_at) >= since)
+}
+
+export class TurnPush {
+  private on = false
+  private goneSince = new Map<string, number>()
+
+  constructor(private readonly d: TurnPushDeps) {}
+
+  /** From `ready.features`. */
+  setRelayFeatures(features: readonly string[]): void {
+    this.on = features.includes(TURN_PUSH_FEATURE)
+    if (this.on) return
+    // a relay without it (an older one redeployed, or a bridge restart that finds one): every turn still owed is paid now, the old way
+    for (const key of this.d.kvKeys(KEY)) {
+      const session = key.slice(KEY.length)
+      const owed = this.read(session)
+      if (!owed) continue
+      this.clear(session)
+      void this.d.sendOldWay(owed.thread, OLD_WAY_TEXT)
+    }
+  }
+
+  /** Does the relay take turn pushes (so a session's replies go silent)? */
+  enabled(): boolean {
+    return this.on
+  }
+
+  /** Does this session thread's turn owe a push now? */
+  owes(thread: string): boolean {
+    return this.read(thread) !== undefined
+  }
+
+  /**
+   * The hub, BEFORE it sends a session's reply (so a slow ack never puts the reply after its turn's end): `mark` when the reply goes out
+   * with `push: false` because its turn now owes the push. Only while the relay takes turn pushes, for a dedicated session, and for a reply
+   * the agent did not send silent. If what is owed cannot be written, the reply goes with its own push (no mark): it never fails over this.
+   * `undo` (a send that failed outright) puts back what was owed before.
+   */
+  take(
+    session: string,
+    m: Pick<MessageT, 'thread_id' | 'text' | 'format'>,
+    silent: boolean,
+  ): { mark: boolean; undo(): void } {
+    const none = { mark: false, undo: () => {} }
+    if (!this.on || silent || !this.d.dedicated(session)) return none
+    const raw = m.text ?? ''
+    const text = m.format === 'markdown' ? markdownToPlain(raw) : raw
+    const now = this.d.now()
+    let before: string | undefined
+    try {
+      before = this.d.kvGet(KEY + session)
+      const first = before !== undefined ? (this.read(session)?.first ?? now) : now
+      this.write(session, { thread: m.thread_id, text, at: now, first, heardAt: now })
+    } catch (err) {
+      this.d.warn('turn push not owed: the reply pushes itself', { thread: session, error: (err as Error).message })
+      return none
+    }
+    this.goneSince.delete(session)
+    return {
+      mark: true,
+      undo: () => {
+        try {
+          if (before === undefined) this.d.kvDelete(KEY + session)
+          else this.d.kvSet(KEY + session, before)
+        } catch {
+          // left owed: at worst one push about a reply that did not land
+        }
+      },
+    }
+  }
+
+  /**
+   * Is a stop line's push this turn push's? Then the line is posted silent: at a turn end (or not busy) while the turn owes its push, or
+   * about a stop at or before the turn push that was already paid.
+   */
+  quietsLine(thread: string, at: { event?: string; busy: boolean; reasonAt?: number }): boolean {
+    if (this.on && this.owes(thread) && (at.event !== undefined || !at.busy)) return true
+    const paid = Number(this.d.kvGet(PAID + thread) ?? Number.NaN)
+    return at.reasonAt !== undefined && Number.isFinite(paid) && at.reasonAt <= paid
+  }
+
+  /** A supervisor event (worker-events-feed.ts): a turn end pays the owed push with its outcome; an exit pays it with none. */
+  onEvent(evt: StoppedEvent): void {
+    const owed = this.read(evt.thread)
+    if (!owed) return
+    // an event from before the turn's last reply is about an earlier turn (or session): this turn's own end, an exit, or the backstop pays it
+    const at = Date.parse(evt.at)
+    if (Number.isFinite(at) && at < owed.at) return
+    if (evt.kind === 'exited') this.pay(evt.thread, owed, undefined)
+    else this.endTurn(evt.thread, owed, evt)
+  }
+
+  /** The router's tick: a turn end the event did not bring, a session gone without one, or nothing heard with workers.json unknown. */
+  tick(): void {
+    const keys = this.d.kvKeys(KEY)
+    if (keys.length === 0) return
+    const now = this.d.now()
+    const file = this.d.file()
+    for (const key of keys) {
+      const session = key.slice(KEY.length)
+      const owed = this.read(session)
+      if (!owed) continue
+      if (!file) {
+        if (now - owed.heardAt >= UNKNOWN_MS) this.pay(session, owed, undefined)
+        continue
+      }
+      const e = file.threads[session]
+      if (!e || !WORKER_LIVE_STATES.includes(e.state)) {
+        const since = this.goneSince.get(session) ?? now
+        this.goneSince.set(session, since)
+        if (now - since >= GONE_GRACE_MS) this.pay(session, owed, undefined)
+        continue
+      }
+      this.goneSince.delete(session)
+      const ended = e.last_turn_at ? Date.parse(e.last_turn_at) : Number.NaN
+      if (Number.isFinite(ended) && ended >= owed.at) this.endTurn(session, owed)
+    }
+  }
+
+  private endTurn(session: string, owed: Owed, evt?: StoppedEvent): void {
+    if (
+      this.d.cardPending(owed.thread, owed.first) ||
+      (owed.thread !== session && this.d.cardPending(session, owed.first))
+    ) {
+      this.clear(session) // the card's own push was the turn's push
+      return
+    }
+    let reason: StopReason | undefined
+    try {
+      reason = this.d.reason(session, evt)
+    } catch (err) {
+      this.d.warn('turn end not read', { thread: session, error: (err as Error).message })
+    }
+    this.pay(session, owed, outcomeOf(reason))
+  }
+
+  /** Clears what is owed FIRST, then sends: a second look, event or tick never pushes it again. */
+  private pay(session: string, owed: Owed, outcome: ReplyOutcome | undefined): void {
+    this.clear(session)
+    void this.d.send(owed.thread, owed.text, outcome)
+  }
+
+  /** Nothing owed any more, and the turn's push counted as paid now (a card's, a turn push, or the old way). */
+  private clear(session: string): void {
+    this.d.kvDelete(KEY + session)
+    this.goneSince.delete(session)
+    try {
+      this.d.kvSet(PAID + session, String(this.d.now()))
+    } catch {
+      // only the stop line's silence reads it
+    }
+  }
+
+  private read(session: string): Owed | undefined {
+    const raw = this.d.kvGet(KEY + session)
+    if (raw === undefined) return undefined
+    try {
+      const o = JSON.parse(raw) as Partial<Owed>
+      if (typeof o.thread === 'string' && typeof o.text === 'string' && typeof o.at === 'number')
+        return {
+          thread: o.thread,
+          text: o.text,
+          at: o.at,
+          first: typeof o.first === 'number' ? o.first : o.at,
+          heardAt: typeof o.heardAt === 'number' ? o.heardAt : o.at,
+        }
+    } catch {
+      // unreadable: still owed, with no words
+    }
+    return { thread: session, text: '', at: 0, first: 0, heardAt: 0 }
+  }
+
+  private write(session: string, o: Owed): void {
+    this.d.kvSet(KEY + session, JSON.stringify(o))
+  }
+}

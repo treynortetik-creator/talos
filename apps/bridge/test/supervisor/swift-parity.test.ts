@@ -49,7 +49,6 @@ import { COMPACT_WINDOW_ENV, compactWindowEnv } from '../../src/supervisor/compa
 import { LAUNCH_SPEC_EXCLUDED_ENV, STRIP_RULES_ENTRY } from '../../src/supervisor/launch-spec.ts'
 import { PRE_TOOL_SCRIPT, preToolHookCommand, preToolInto } from '../../src/supervisor/pretool-hook.ts'
 import { seedThreadState, threadStateTemplate } from '../../src/supervisor/thread-state-seed.ts'
-import { UPDATE_KEYS_QUIET_S, UPDATE_RELEASE_POLL_S } from '../../src/supervisor/update-restart.ts'
 import {
   installWorkerHook,
   NO_PYTHON,
@@ -57,8 +56,6 @@ import {
   STATE_HOOK,
   workerHookDir,
 } from '../../src/supervisor/worker-hook.ts'
-import { inOneFamily } from '../../src/supervisor/worker-launch.ts'
-import { lines as noticeLines, TOOL_PROMPT_HOLD_MAX_S } from '../../src/supervisor/worker-notices.ts'
 import { stateFileAllowRules, stateFileDenyRules } from '../../src/supervisor/worker-policy.ts'
 import {
   HOOK_CLEAN_LINE,
@@ -70,7 +67,10 @@ import {
   threadStateHookCommand,
 } from '../../src/supervisor/worker-spec.ts'
 import { subLaunch } from '../../src/supervisor/worker-subthreads.ts'
-import type { WorkerThread } from '../../src/supervisor/worker-types.ts'
+import { UPDATE_KEYS_QUIET_S, UPDATE_RELEASE_POLL_S } from '../../src/worker-lifecycle/update-restart.ts'
+import { inOneFamily } from '../../src/worker-lifecycle/worker-launch.ts'
+import { lines as noticeLines, TOOL_PROMPT_HOLD_MAX_S } from '../../src/worker-lifecycle/worker-notices.ts'
+import type { WorkerThread } from '../../src/worker-lifecycle/worker-types.ts'
 
 const SRC = join(import.meta.dir, '../../../desktop/Sources')
 const swift = (rel: string) => readFileSync(join(SRC, rel), 'utf8')

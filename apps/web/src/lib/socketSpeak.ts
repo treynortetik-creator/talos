@@ -1,6 +1,6 @@
 // The socket SpeakClient: one signed `speak.request`, one `speak.result` routed back by `request_id`. A refusal from the relay
 // or the Mac is an `error{ref}` and rejects with `TalosClientError` (see askRead in socketClient.ts).
-import { newUlid } from '@talos-app/protocol'
+import { type AttachmentRefT, newUlid, SPEAK_MAX_PARTS } from '@talos-app/protocol'
 import type { SpeakAnswer, SpeakClient } from './v2Client.ts'
 
 export type SocketSpeakDeps = {
@@ -10,18 +10,29 @@ export type SocketSpeakDeps = {
 
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
 
-/** One `speak.result` frame as an answer. Anything the app does not know degrades to 'working' (ask again) or a plain failure. */
+/**
+ * One `speak.result` frame as an answer. Anything the app does not know degrades to 'working' (ask again) or a plain failure; a
+ * 'partial' with no usable piece is 'working' too.
+ */
 export function toSpeakAnswer(f: Record<string, unknown>): SpeakAnswer {
   const counts = {
     ...(num(f.chars) !== undefined ? { chars: num(f.chars) as number } : {}),
     ...(num(f.total_chars) !== undefined ? { totalChars: num(f.total_chars) as number } : {}),
     ...(typeof f.truncated === 'boolean' ? { truncated: f.truncated } : {}),
   }
+  // A piece that is not a media ref is left out; a list with none left reads as no pieces at all.
+  const parts = (Array.isArray(f.parts) ? f.parts : [])
+    .filter((p): p is AttachmentRefT => isRef(p))
+    .slice(0, SPEAK_MAX_PARTS)
   if (f.state === 'ready') {
-    const media = f.media as SpeakAnswerMedia | undefined
-    if (!media || typeof media.media_id !== 'string')
+    const media = isRef(f.media) ? f.media : parts[0]
+    if (!media)
       return { state: 'failed', reason: 'tts_failed', message: 'Your Mac said the audio was ready but sent none.' }
-    return { state: 'ready', media: media as never, ...counts }
+    return { state: 'ready', media, ...(parts.length > 0 ? { parts } : {}), ...counts }
+  }
+  if (f.state === 'partial' && parts.length > 0) {
+    const waitS = num(f.wait_s)
+    return { state: 'partial', parts, ...(waitS !== undefined ? { waitS } : {}), ...counts }
   }
   if (f.state === 'failed') {
     return {
@@ -33,7 +44,8 @@ export function toSpeakAnswer(f: Record<string, unknown>): SpeakAnswer {
   const waitS = num(f.wait_s)
   return { state: 'working', ...(waitS !== undefined ? { waitS } : {}), ...counts }
 }
-type SpeakAnswerMedia = { media_id?: unknown }
+const isRef = (v: unknown): v is AttachmentRefT =>
+  Boolean(v) && typeof (v as { media_id?: unknown }).media_id === 'string'
 
 export function createSocketSpeak(d: SocketSpeakDeps): SpeakClient {
   return {

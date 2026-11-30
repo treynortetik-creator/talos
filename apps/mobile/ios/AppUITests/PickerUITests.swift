@@ -10,6 +10,8 @@ final class PickerUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
         app = XCUIApplication()
+        // The unsigned build cannot read the Keychain group; an empty in-memory relay list lets the fixture's build-time URL load.
+        app.launchArguments += ["-TalosDebugMemoryRelays", "1"]
         app.launch()
         XCTAssertTrue(plus.waitForExistence(timeout: 30), "the fixture composer did not load: is ui-test.sh's server up?\n\(app.debugDescription)")
     }

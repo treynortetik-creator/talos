@@ -11,6 +11,7 @@ import { lstatSync, mkdirSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import {
+  ASK_TABS_FEATURE,
   buildDialogProof,
   cleanDialogText,
   clipUnits,
@@ -26,6 +27,9 @@ import {
   DIALOG_OPENED_TEXT,
   DIALOG_RESULT_WAIT_MS,
   DIALOG_SENT_UNCONFIRMED_TEXT,
+  DIALOG_SUBMIT_LABEL,
+  DIALOG_TABS_ANSWERED_TEXT,
+  DIALOG_TABS_STOPPED_TEXT,
   DIALOG_UNCONFIRMED_TEXT,
   DIALOG_UNVERIFIED_TEXT,
   DIALOG_WORDING,
@@ -37,6 +41,7 @@ import {
   DialogResult,
   type DialogResultT,
   type DialogWhere,
+  dialogAnswersFit,
   dialogAnswerText,
   dialogFallbackLine,
   dialogFileFresh,
@@ -44,10 +49,14 @@ import {
   dialogOf,
   type ErrorCodeT,
   type Frame,
+  GENERIC_SELECT_FEATURE,
   NEEDS_YOU_FEATURE,
   newId,
   parseDialogFile,
   supervisorFresh,
+  TABS_WANTED_FILE,
+  TABS_WANTED_REFRESH_MS,
+  type TabsWantedFileT,
   verifyDialogAnswer,
   WORKER_FILES,
   type WorkersFileT,
@@ -57,8 +66,10 @@ import { type BridgeContext, postSystemNotice, threadRef } from './context.ts'
 import { emitEvent } from './events.ts'
 import { cardCreateFrame, cardUpdateFrame } from './frames-out.ts'
 import { removeFile, writeFileAtomic } from './fsutil.ts'
+import { genericMenuRisk } from './generic-menu.ts'
 import { say } from './owner-words.ts'
 import { readRegularFile } from './safe-open.ts'
+import { SignInCards } from './signin-card.ts'
 import { assertFrameFits } from './transport.ts'
 import { WorkersReader } from './worker/files.ts'
 
@@ -139,27 +150,85 @@ const MAIN_DIALOG_KINDS: ReadonlySet<DialogKindT> = new Set([
   'tool_permission',
   'agent_question',
   'usage_limit',
+  'generic_select',
 ])
 
 export class DialogCards {
   private relayOk = false
+  /** The relay also takes a card of several questions. */
+  private relayTabs = false
+  /** The relay also takes a generic menu card. */
+  private relayGeneric = false
+  /** thread -> when its `tabs-wanted.json` was last written by this process; a thread with no entry has none of ours. */
+  private readonly tabsWanted = new Map<string, number>()
   private stopped = false
   private timer: unknown
   private readonly reader: WorkersReader
+  /** A login dialog with a sign-in link: its card takes a code, and its files are its own (signin-card.ts). */
+  private readonly signIn: SignInCards
 
   constructor(private readonly ctx: BridgeContext) {
     this.reader = new WorkersReader(ctx.paths.home)
+    this.signIn = new SignInCards(ctx, (id) => this.deviceLabel(id))
   }
 
   /** Called with every `ready`: a relay that does not list needs-you/1 would refuse the card kind, so none is made. */
   setRelayFeatures(features: readonly string[]): void {
     this.relayOk = features.includes(NEEDS_YOU_FEATURE)
+    this.signIn.setRelayFeatures(features)
+    this.relayTabs = features.includes(ASK_TABS_FEATURE)
+    this.relayGeneric = features.includes(GENERIC_SELECT_FEATURE)
+    this.publishTabsWanted()
+  }
+
+  /** The relay socket closed (signin-card.ts). */
+  relayGone(): void {
+    this.signIn.relayGone()
   }
 
   stop(): void {
     this.stopped = true
+    this.signIn.stop()
     if (this.timer !== undefined) this.ctx.clock.clearTimeout(this.timer)
     this.timer = undefined
+    for (const thread of this.tabsWanted.keys()) this.removeOwn(thread, TABS_WANTED_FILE)
+    this.tabsWanted.clear()
+  }
+
+  // ---- whether a card of several questions is wanted -----------------------------------------------------------
+
+  /**
+   * Tells the Mac, per thread, whether it may read an ask's other tabs (`TABS_WANTED_FILE`). Looked at on every tick, at every `ready`, by the
+   * hook's question cards the moment they take an ask (so the Mac stops before that ask's screen closes under its arrows), and when a remote
+   * terminal view that can type is being opened.
+   */
+  publishTabsWanted(file: WorkersFileT | null = this.reader.read()): void {
+    const { ctx } = this
+    if (ctx.mode !== 'live' || this.stopped) return
+    const now = ctx.clock.now()
+    const able = this.relayOk && this.relayTabs && file !== null && supervisorFresh(file, now)
+    const threads = new Set([...Object.keys(file?.threads ?? {}), ctx.config.config.default_thread])
+    for (const thread of new Set([...threads, ...this.tabsWanted.keys()])) {
+      // someone who can type from a phone or a browser counts as a person at the pane (`main` is the default thread's pane)
+      const typing =
+        ctx.term?.typingInto(thread) || (thread === ctx.config.config.default_thread && ctx.term?.typingInto('main'))
+      const wanted =
+        able && threads.has(thread) && !!ctx.config.thread(thread) && !ctx.questions?.pendingFor(thread) && !typing
+      if (!wanted) {
+        this.removeOwn(thread, TABS_WANTED_FILE) // one left by an earlier run too
+        this.tabsWanted.delete(thread)
+        continue
+      }
+      const at = this.tabsWanted.get(thread)
+      if (at !== undefined && now - at < TABS_WANTED_REFRESH_MS) continue
+      const body: TabsWantedFileT = { v: 1, thread_id: thread, at: new Date(now).toISOString() }
+      try {
+        this.writeFile(thread, TABS_WANTED_FILE, body)
+        this.tabsWanted.set(thread, now)
+      } catch (e) {
+        ctx.log.warn('tabs wanted file not written', { thread, error: (e as Error).message })
+      }
+    }
   }
 
   // ---- records -------------------------------------------------------------------------------------------------
@@ -268,6 +337,7 @@ export class DialogCards {
     const now = ctx.clock.now()
     const file = this.reader.read()
     const fresh = supervisorFresh(file, now)
+    this.publishTabsWanted(file)
     const records = this.all()
     for (const [id, rec] of records) {
       if (rec.phase === 'waiting') this.progressWaiting(id, rec, file, fresh)
@@ -278,13 +348,15 @@ export class DialogCards {
       } else if (now - rec.at > KEEP_MS) ctx.store.kvDelete(KEY + id)
     }
     if (fresh && file && this.relayOk) this.mintNew(file)
+    const signingIn = this.signIn.tick()
     this.watch(
-      records.some(
-        ([, r]) =>
-          r.phase === 'waiting' ||
-          r.phase === 'answering' ||
-          (r.phase === 'expired' && !r.line && !r.noLine && !r.redo),
-      ),
+      signingIn ||
+        records.some(
+          ([, r]) =>
+            r.phase === 'waiting' ||
+            r.phase === 'answering' ||
+            (r.phase === 'expired' && !r.line && !r.noLine && !r.redo),
+        ),
     )
   }
 
@@ -319,7 +391,7 @@ export class DialogCards {
   /**
    * A dialog on a thread's pane in this workers.json, by id: the worker's own, or, on the default thread, Main's (`supervisor.main_dialog`:
    * Main has no entry of its own, and its card goes to the default thread). Looked up side by side, so a worker's dialog on the default
-   * thread never hides Main's. Main publishes only `dev_channels`, `tool_permission`, `agent_question` and `usage_limit` (the source decides which answer file a
+   * thread never hides Main's. Main publishes only `dev_channels`, `tool_permission`, `agent_question`, `usage_limit` and `generic_select` (the source decides which answer file a
    * tap goes to, never the kind: a thread session can ask the same question).
    */
   private liveDialog(file: WorkersFileT | null, thread: string, id: string): Dialog | undefined {
@@ -347,12 +419,20 @@ export class DialogCards {
     if (main && MAIN_DIALOG_KINDS.has(main.kind)) found.push([this.ctx.config.config.default_thread, main, true])
     for (const [thread, d, isMain] of found) {
       if (this.rec(d.id) || !this.ctx.config.thread(thread)) continue
+      // without the relay's word for it no card is made and no card file written, so the Mac posts its own line
+      if (!this.relayTakes(d)) continue
       // an open AskUserQuestion is already mirrored by the hook's question cards (permission/question.ts): no second card for it
       if (d.kind === 'agent_question' && this.ctx.questions?.pendingFor(thread)) continue
       this.mint(thread, d, isMain, false).catch((e) =>
         this.ctx.log.warn('dialog card not made', { thread, error: (e as Error).message }),
       )
     }
+  }
+
+  /** Whether the relay takes a card of this dialog: the later card shapes each have a feature of their own. */
+  private relayTakes(d: Dialog): boolean {
+    if (d.questions !== undefined && !this.relayTabs) return false
+    return d.kind !== 'generic_select' || this.relayGeneric
   }
 
   /**
@@ -369,6 +449,7 @@ export class DialogCards {
     const src = this.liveSource(file, owed.thread, id)
     if (
       !src ||
+      !this.relayTakes(src.dialog) ||
       Date.parse(src.dialog.expires_at) - this.ctx.clock.now() <= REOFFER_GRACE_MS ||
       !this.ctx.config.thread(owed.thread)
     ) {
@@ -392,6 +473,7 @@ export class DialogCards {
       thread_name: isMain ? 'Main' : threadRef(ctx, thread).name,
       now,
       main: isMain,
+      ...(d.kind === 'generic_select' && d.subject !== null ? { menu: genericMenuRisk(d.subject, d.options) } : {}),
     })
     if (!card) return
     assertFrameFits(cardCreateFrame(now, card))
@@ -470,10 +552,13 @@ export class DialogCards {
       action: 'primary' | 'kill' | 'revise'
       choice?: number | undefined
       text?: string | undefined
+      answers?: unknown
       edited?: unknown
     },
     deviceId: string,
   ): DialogPrecheck {
+    const signIn = this.signIn.precheck(f, deviceId)
+    if (signIn.handled) return signIn
     const row = this.ctx.ledger.get(f.card_id)
     if (row?.binding.kind !== 'dialog') return { handled: false }
     const by = this.deviceLabel(deviceId)
@@ -482,7 +567,13 @@ export class DialogCards {
     const d = dialogOf(row.binding)
     if (!d) return bad('This card cannot be answered.')
     if (f.action !== 'primary' || f.edited !== undefined) return bad('This card is answered with a button.')
-    if (d.dialog_kind === 'login' ? f.choice !== undefined : f.choice === undefined || f.choice >= d.options.length)
+    if (d.questions !== undefined) {
+      if (f.choice !== undefined || f.text !== undefined || !dialogAnswersFit(d.questions, f.answers))
+        return bad('Answer every question on this card.')
+    } else if (f.answers !== undefined) return bad('This card has one question.')
+    else if (
+      d.dialog_kind === 'login' ? f.choice !== undefined : f.choice === undefined || f.choice >= d.options.length
+    )
       return bad('That is not one of the buttons on this card.')
     // a question's free-text option takes the owner's words, and no other option takes any (the Mac types exactly what was signed)
     if (f.choice !== undefined && f.choice === d.free_text) {
@@ -516,6 +607,7 @@ export class DialogCards {
    * "answering" BEFORE the file is written, so a stop in between can never be told as "nothing was pressed" while the Mac presses.
    */
   async onResolved(row: LedgerRow, choice: number | null, raw: Record<string, unknown>): Promise<void> {
+    if (await this.signIn.onResolved(row, raw)) return this.watch(true)
     const { ctx } = this
     const d = dialogOf(row.binding)
     const found = d ? this.rec(d.dialog_id) : undefined
@@ -524,15 +616,25 @@ export class DialogCards {
       return
     }
     const proof = buildDialogProof(raw, row.binding)
-    const label = choice === null ? DIALOG_OPEN_LABEL : (d.options[choice] ?? '')
+    const tabs = d.questions !== undefined
+    const label = tabs ? DIALOG_SUBMIT_LABEL : choice === null ? DIALOG_OPEN_LABEL : (d.options[choice] ?? '')
+    // several questions: the Mac reports the review tab's own first row once it has submitted them all
+    const reported = tabs ? 0 : choice
     const nowMs = ctx.clock.now()
     const controlId = newId('c').replace(/^c_/, 'dc_')
-    this.save(d.dialog_id, { ...found, phase: 'answering', control_id: controlId, choice, label, answered_at: nowMs })
+    this.save(d.dialog_id, {
+      ...found,
+      phase: 'answering',
+      control_id: controlId,
+      choice: reported,
+      label,
+      answered_at: nowMs,
+    })
     const answer: DialogAnswerT | undefined = proof
       ? {
           v: 2,
           dialog_id: d.dialog_id,
-          ...(choice === null ? { action: 'open' as const } : { choice }),
+          ...(tabs ? { action: 'answers' as const } : choice === null ? { action: 'open' as const } : { choice }),
           label,
           by: row.resolution?.by ?? this.deviceLabel(proof.device_id),
           at: new Date(nowMs).toISOString(),
@@ -558,6 +660,7 @@ export class DialogCards {
               options: live.options,
               launch_changed: live.launch_changed,
               free_text: live.free_text,
+              questions: live.questions,
             }
           : {
               dialog_id: d.dialog_id,
@@ -566,6 +669,7 @@ export class DialogCards {
               options: d.options,
               launch_changed: d.launch_changed,
               free_text: d.free_text,
+              questions: d.questions,
             },
       })
       if (!verdict.ok) throw new Error(`proof check: ${verdict.why}`)
@@ -703,7 +807,7 @@ export class DialogCards {
     } else if (result.outcome === 'partial') {
       // Escape went and the answer stopped before it was done: said as it is, never as "nothing pressed"
       const why = (['closed', 'typed', 'cleared'] as const).find((k) => k === result.reason) ?? 'closed'
-      text = DIALOG_WORDING.usageStopped[why]
+      text = result.reason === 'tabs' ? DIALOG_TABS_STOPPED_TEXT : DIALOG_WORDING.usageStopped[why]
       ran = 'unknown'
     } else if (result.outcome === 'nothing_pressed' && result.reason === 'unconfirmed') {
       text = DIALOG_SENT_UNCONFIRMED_TEXT
@@ -727,7 +831,11 @@ export class DialogCards {
       ok = true
       ran = true
       text =
-        result.outcome === 'opened' ? DIALOG_OPENED_TEXT : dialogAnswerText(d.dialog_kind, d.subject, rec.label ?? '')
+        result.outcome === 'opened'
+          ? DIALOG_OPENED_TEXT
+          : d.questions !== undefined
+            ? DIALOG_TABS_ANSWERED_TEXT
+            : dialogAnswerText(d.dialog_kind, d.subject, rec.label ?? '')
     }
     if (!ctx.ledger.finish(row.id, ok)) return
     this.send(
@@ -753,6 +861,7 @@ export class DialogCards {
    * dialog (the record is marked before the post, and a post that fails is logged, not retried); the worker is never stopped.
    */
   async onCardExpired(row: LedgerRow): Promise<void> {
+    if (this.signIn.onCardExpired(row)) return
     const { ctx } = this
     const found = this.byCard(row.id)
     if (!found) return

@@ -426,12 +426,12 @@ describe('a status that could not be posted says so in the log, with why', () =>
       expect(run.out()).toMatch(new RegExp(`status not posted: local-ci/x ${reason.source}`))
       expect(run.out()).toContain('::error::ci-local: status not posted: local-ci/x')
     }
-    // no gh at all: a PATH of the fake tools (without gh) and the system's folders
+    // no gh at all: a PATH of the fake tools (without gh) and the system's folders without theirs (a runner may have gh in /usr/bin)
     const r = repo('job_x() { :; }')
     rmSync(join(r.T, 'bin/gh'))
     const run = r.start([...withStatus, '--jobs', 'x'], {
       ...repoArgs,
-      PATH: `${join(r.T, 'bin')}:/usr/bin:/bin:/usr/sbin:/sbin`,
+      PATH: `${join(r.T, 'bin')}:${systemPathWithout(r.T, ['gh'])}`,
     })
     expect(await run.done, run.out()).toBe(1)
     expect(run.out()).toContain('status not posted: local-ci/x (no gh on PATH)')

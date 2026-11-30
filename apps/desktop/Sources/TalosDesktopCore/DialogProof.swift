@@ -98,9 +98,13 @@ public enum DialogProofCheck {
     /// A question's free-text option, as the Mac itself recorded it. The signed card must say the same, and only an answer that chose this
     /// option carries a text (`DialogProofCheck.signedText`).
     public var freeText: Int?
+    /// Several questions at once, as the Mac itself recorded them. The signed card must carry exactly these, and the answer one choice per tab.
+    public var questions: [AskedTab]?
     public init(
-      thread: String, dialogId: String, kind: DialogReader.Kind, subject: String?, options: [String], launchChanged: [String]? = nil, freeText: Int? = nil
+      thread: String, dialogId: String, kind: DialogReader.Kind, subject: String?, options: [String], launchChanged: [String]? = nil, freeText: Int? = nil,
+      questions: [AskedTab]? = nil
     ) {
+      self.questions = questions
       self.freeText = freeText
       self.launchChanged = launchChanged
       self.thread = thread
@@ -157,6 +161,12 @@ public enum DialogProofCheck {
       guard let i = JSONValue.int(c), (0...5).contains(i) else { return no(3) }
       choice = i
     }
+    // several questions: one answer per tab in `answers`, and no `choice` or `text` of the frame's own; any other dialog has no `answers`
+    if let tabs = env.pane.questions {
+      guard choice == nil, signed["text"] == nil, answers(signed["answers"], for: tabs) != nil else { return no(3) }
+    } else if signed["answers"] != nil {
+      return no(3)
+    }
     // the text of a free-text answer is IN the signed frame (`text`): only the option the Mac recorded as free text takes one, and it must
     // be there. A frame with a text for any other option, or none for this one, is nothing.
     if let t = signed["text"] {
@@ -173,11 +183,14 @@ public enum DialogProofCheck {
       payload["thread"] as? String == env.pane.thread, ExactText.equal(payload["dialog_id"] as? String, env.pane.dialogId),
       payload["dialog_kind"] as? String == env.pane.kind.rawValue, sameSubject(payload["subject"], env.pane.subject),
       payload["options"] as? [String] != nil, ExactText.equal(payload["options"] as? [String] ?? [], env.pane.options),
-      sameLaunchChanged(payload["launch_changed"], env.pane.launchChanged), sameFreeText(payload["free_text"], env.pane.freeText)
+      sameLaunchChanged(payload["launch_changed"], env.pane.launchChanged), sameFreeText(payload["free_text"], env.pane.freeText),
+      sameQuestions(payload["questions"], env.pane.questions)
     else { return no(4) }
     // 5: the option, on the screen now, once
     var label: String?
-    if env.pane.kind == .login {
+    if env.pane.questions != nil {
+      guard a.action == .answers else { return no(5) }
+    } else if env.pane.kind == .login {
       guard choice == nil, a.action == .open else { return no(5) }
     } else {
       guard let c = choice, c < env.pane.options.count else { return no(5) }
@@ -186,6 +199,36 @@ public enum DialogProofCheck {
     if env.alreadyPressed { return no(5, .alreadyAnswered) }
     if let c = choice, let label, let screen = env.screenLabel, screen(c) != label { return no(5, .screenChanged) }
     return .ok(choice: choice, label: label, deviceId: proof.deviceId)
+  }
+
+  /// The signed `answers`: exactly one per tab, an option of that tab, with words exactly when it is the tab's free-text option. nil otherwise.
+  private static func answers(_ v: Any?, for tabs: [AskedTab]) -> [TabAnswer]? {
+    guard let list = v as? [[String: Any]], list.count == tabs.count else { return nil }
+    var out: [TabAnswer] = []
+    for (a, tab) in zip(list, tabs) {
+      guard Set(a.keys).isSubset(of: ["choice", "text"]), let c = JSONValue.int(a["choice"]), tab.options.indices.contains(c) else { return nil }
+      if c == tab.free_text {
+        guard let t = a["text"] as? String, PaneSelect.cleanAnswerText(t) == t else { return nil }
+        out.append(TabAnswer(choice: c, text: t))
+      } else {
+        guard a["text"] == nil else { return nil }
+        out.append(TabAnswer(choice: c))
+      }
+    }
+    return out
+  }
+
+  /// The answers a verified several-questions tap carries. Call it only after `verify` said ok.
+  public static func signedAnswers(_ a: DialogAnswerRequest, for tabs: [AskedTab]) -> [TabAnswer]? { answers(object(a.proof.signed)?["answers"], for: tabs) }
+
+  private static func sameQuestions(_ v: Any?, _ mine: [AskedTab]?) -> Bool {
+    guard let mine else { return v == nil }
+    guard let list = v as? [[String: Any]], list.count == mine.count else { return false }
+    return zip(list, mine).allSatisfy { q, m in
+      Set(q.keys).isSubset(of: ["header", "question", "options", "free_text", "text_max"]) && sameFreeText(q["text_max"], m.text_max) && ExactText.equal(q["header"] as? String, m.header)
+        && ExactText.equal(q["question"] as? String, m.question) && q["options"] as? [String] != nil
+        && ExactText.equal(q["options"] as? [String] ?? [], m.options) && sameFreeText(q["free_text"], m.free_text)
+    }
   }
 
   private static func sameFreeText(_ v: Any?, _ mine: Int?) -> Bool {

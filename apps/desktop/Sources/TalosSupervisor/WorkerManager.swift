@@ -82,6 +82,7 @@ public final class WorkerManager: @unchecked Sendable {
     /// A pointer held back by a draft, a scroll or a line never seen this long shows the thread as Needs you (no line in it).
     public var draftNoticeAfter: Double = 120
     public var deafAfter: (notice: Double, needsYou: Double, recover: Double) = (60, 600, 10)  // a thread Talos cannot type into: its line, Needs you, and the clear stretch that ends it
+    public var deafPointerTries = 45  // an owed pointer the guard refused for the screen's own sake this many ticks in a row: Needs you and the line, at once
     /// A known dialog offered to the bridge for a tap: how long the Mac waits for its card (`dialog-card.json`) before it posts its own line, and how long the card lives.
     public var cardAckWait: Double = 15
     public var cardLifetime: Double = 86400
@@ -297,6 +298,8 @@ public final class WorkerManager: @unchecked Sendable {
   public var openTerminals: (@Sendable (_ thread: String) -> Bool)?
   /// A login card's button: starts Claude's sign-in inside the app (`ClaudeLoginSession`, its link and code box) and brings that window forward. No terminal.
   public var openSignIn: (@Sendable (_ thread: String) -> Bool)?
+  /// The sign-in from the phone for these sessions (WorkerPhoneSignIn.swift); nil = none.
+  var _phoneSignIn: PhoneSignIn?
   /// The process table the background-work look reads (WorkerBackground.swift); nil = it could not be read. Tests swap it.
   public var procTable: @Sendable () -> [BackgroundWork.Proc]? = { ProcTable.live() }
   /// One process's argv, for the first background task's command (WorkerBackground.swift).
@@ -499,6 +502,7 @@ public final class WorkerManager: @unchecked Sendable {
   func fileModel() -> WorkersFile {
     var threads: [String: WorkersFile.Entry] = [:]
     for (id, r) in rt { threads[id] = r.persisted }
+    hideLoginOffers(&threads)  // while the phone can take the code, the sign-in card is the card
     return WorkersFile(
       supervisor: .init(
         pid: getpid(), heartbeat_at: ISOTime.string(now()), workers_supported: true, main_pane_pid: mainPanePid(),

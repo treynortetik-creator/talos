@@ -161,7 +161,7 @@ describe('a Main-session hook with an offer: the hook card wins', () => {
     const relay = relayCards(x)[0] as CardT
     const call = rawCall(x.home, offerLine())
     const card = await nextHookCard(x)
-    expect(card.session_allow).toEqual(SUGGEST)
+    expect(card.session_allow).toEqual(SUGGEST) // this fixture's session pid is only self-reported, so no Always allow is offered
     await eventually(() => expect(expiredUpdate(x, relay.id)?.reason).toBe('replaced_by_hook'))
     expect(live(x).map((r) => r.id)).toEqual([card.id])
     await session(x, card)

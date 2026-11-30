@@ -1,8 +1,8 @@
 // The rows just above Claude's input box, kept on the idle clock and published (only after four quiet minutes) as `quiet_lines`: at most 3 lines
-// of 100 characters, through the shared redact(). Pure checks on the selection; the workers.json side is in workers.test.ts.
+// of 100 characters, through the shared redact(). Pure checks on the selection; the workers.json side is in the scenario files in test/worker-lifecycle/ (pane-notices.test.ts).
 import { describe, expect, it } from 'bun:test'
 import { paneLines, QUIET_LINES_AFTER_MS, quietLinesFor } from '../../src/supervisor/pane-lines.ts'
-import { noteScreen } from '../../src/supervisor/worker-idle.ts'
+import { noteScreen } from '../../src/worker-lifecycle/worker-idle.ts'
 
 const rule = '─'.repeat(40)
 const screen = (above: string[], box = '', status = 'model: sonnet  12% ctx') => [

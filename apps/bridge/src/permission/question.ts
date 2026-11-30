@@ -169,6 +169,7 @@ export class QuestionAsks {
         ctx.ledger.create(c.card, 'bridge')
         this.byCard.set(c.card.id, ask)
       }
+      ctx.dialogs?.publishTabsWanted() // before anything is sent: the Mac must not read the tabs of a question that is carded here
       // sent at once, all together; if a card cannot be sent the others are taken back and the question waits for the timer alone
       const sent = await Promise.all(
         cards.map((c) =>

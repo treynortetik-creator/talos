@@ -66,7 +66,8 @@ struct ScreenCaptureRealTests {
     return (p, n, dir)
   }
 
-  @Test(.enabled(if: granted()), .timeLimit(.minutes(1)))
+  // skip: needs the screen recording grant and an unlocked screen (a locked one shows only the lock screen)
+  @Test(.enabled(if: granted() && !ScreenLockState.liveIsLocked()), .timeLimit(.minutes(1)))
   func anUngrantedAppsWindowNeverAppearsInAnAgentCapture() async throws {
     let (helper, windowID, dir) = try Self.showMagentaWindow()
     defer {

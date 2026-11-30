@@ -20,6 +20,11 @@ concurrency:
   group: silent-ci
   cancel-in-progress: false
 
+# `bash` is `bash -eo pipefail`: a `tools` step piped into tee fails when `tools` does (the default shell has no pipefail)
+defaults:
+  run:
+    shell: bash
+
 jobs:
   sweep:
     runs-on: [self-hosted, Linux, talos-ci-linux-b]

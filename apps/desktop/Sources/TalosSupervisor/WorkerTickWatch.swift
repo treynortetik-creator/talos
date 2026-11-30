@@ -137,6 +137,7 @@ extension WorkerManager {
       self.armTimer()
     }
     watchdog.start()
+    phoneSignIn?.startTicking()
   }
 
   /// A new timer for the loop, on the queue. The old one is cancelled first, so there is never more than one loop.
@@ -173,6 +174,7 @@ extension WorkerManager {
     watch.stopSupervising()
     watchdog.stop()
     napGuard.release()
+    phoneSignIn?.stop()
   }
 
   /// One tmux command for the tick, with its child recorded for the watchdog. tmux runs with the plain basics only: a worker start

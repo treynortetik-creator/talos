@@ -22,7 +22,7 @@ them share. The one-screen picture is [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE
 
 | You want to change                      | Look in                                                                                                                   |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| A message, frame or HTTP route shape    | `packages/protocol/src`: the frames, models and http files. Both sides import it.                                         |
+| A message, frame or HTTP route shape    | `packages/protocol/src`: frames, models, http; who may send or store a frame: `packages/protocol/src/frame-table.ts`      |
 | Card kinds, and who may create each     | `CARD_KIND_TABLE` in `packages/protocol/src/models.ts`; every other list and rule follows it                              |
 | What the agent is told and can call     | `INSTRUCTIONS` in `apps/bridge/src/instructions.ts`; tools in `apps/bridge/src/tools`                                     |
 | Relay routes, hub, storage              | `apps/relay/src/routes.ts`, `apps/relay/src/route-table.ts`, `apps/relay/src/core/hub.ts`, `apps/relay/src/core/store.ts` |
@@ -68,17 +68,17 @@ Stress loops and evals: `scripts/heavy-lock.sh run <name> -- <cmd>` (heavy lock:
 
 ## Size rules
 
-Big files and big functions are where parallel work collides and where one agent can no longer hold the whole thing in
-mind. `pnpm test` runs `scripts/size-budget.test.ts`, which warns on these limits against the list in
-`scripts/size-budget.json`. A warning never fails a test:
+Big files and functions are where parallel work collides and one agent can no longer hold the whole thing in mind.
+`scripts/size-budget.test.ts` (run by `pnpm test`) warns on these limits against `scripts/size-budget.json`. A warning
+never fails the gate:
 
 - **Prefer no new production file over 1,000 lines and no new function over 300 lines.** A "line" is a physical line, as
   `wc -l` counts it. Tests are not capped. Files are measured in every language; functions are measured for TypeScript only
-  (TypeScript and TSX files), so Swift, shell and Python functions are not checked.
-- **The list is closed.** The files and functions already over are in that JSON file and may stay; adding one or raising a
+  (.ts, .tsx).
+- **The list is closed.** Those already over are in that JSON file and may stay; adding one or raising a
   number warns. After splitting one below the limit, or deleting it, run `node scripts/size-report.ts --refresh-budget` to
   drop and lower entries. `node scripts/size-report.ts` prints growth in a listed one, so move code out when it is easy.
-- **This file stays under 12,000 characters.** This one does fail the test.
+- **This file stays under 12,000 characters.** This limit fails the test.
 
 `scripts/size-report.ts` is the one definition of what counts. Quote its numbers, not a count of your own.
 

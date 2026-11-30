@@ -1,11 +1,13 @@
 {
   "cases": {
     "--add-dir after the double dash is a prompt": null,
+    "a ~ word with no slash in front of a kit hook is refused": "<BASE>/Agent/.claude/settings.json runs the Stop hook (number 1), which is not the kit's own; move it to your user settings (~/.claude/settings.json), then start again",
     "a bare word after a dot in front of a kit hook is refused": "<BASE>/Agent/.claude/settings.json runs the Stop hook (number 1), which is not the kit's own; move it to your user settings (~/.claude/settings.json), then start again",
     "a bare word after bash in front of a kit hook is refused": "<BASE>/Agent/.claude/settings.json runs the Stop hook (number 1), which is not the kit's own; move it to your user settings (~/.claude/settings.json), then start again",
     "a bare word after node in front of a kit hook is refused": "<BASE>/Agent/.claude/settings.json runs the Stop hook (number 1), which is not the kit's own; move it to your user settings (~/.claude/settings.json), then start again",
     "a bare word after source in front of a kit hook is refused": "<BASE>/Agent/.claude/settings.json runs the Stop hook (number 1), which is not the kit's own; move it to your user settings (~/.claude/settings.json), then start again",
     "a Bash allow rule is allowed": null,
+    "a command hook after a prompt hook is numbered with the prompt hook counted": "<BASE>/Agent/.claude/settings.json runs the Stop hook (number 2), which is not the kit's own; move it to your user settings (~/.claude/settings.json), then start again",
     "a command substitution in front of a kit hook is refused": "<BASE>/Agent/.claude/settings.json runs the Stop hook (number 1), which is not the kit's own; move it to your user settings (~/.claude/settings.json), then start again",
     "a file in tmp that does not exist yet in front of a kit hook is refused": "<BASE>/Agent/.claude/settings.json runs the Stop hook (number 1), which is not the kit's own; move it to your user settings (~/.claude/settings.json), then start again",
     "a folder inside the Talos code folder is refused": "This folder contains the Talos code, or is inside it. Pick another folder and start again.",
@@ -35,6 +37,7 @@
     "a longer variable name is not the project folder": "<BASE>/Agent/.claude/settings.json runs the Stop hook (number 1), which is not the kit's own; move it to your user settings (~/.claude/settings.json), then start again",
     "a nested shell around the kit hook is refused": "<BASE>/Agent/.claude/settings.json runs the Stop hook (number 1), which is not the kit's own; move it to your user settings (~/.claude/settings.json), then start again",
     "a planted bunfig.toml and .env are inert and the start is allowed": null,
+    "a project apiKeyHelper is not the kit's": "<BASE>/Agent/.claude/settings.json runs apiKeyHelper, which is not the kit's own; move it to your user settings (~/.claude/settings.json), then start again",
     "a project hook is not the kit's": "<BASE>/Agent/.claude/settings.json runs the PreToolUse hook (number 1), which is not the kit's own; move it to your user settings (~/.claude/settings.json), then start again",
     "a project settings env BASH_ENV is refused": "This folder's settings set BASH_ENV, which can change what runs outside the sandbox. Remove it from .claude/settings.json to start this thread sandboxed.",
     "a project settings env BASH_FUNC_cat%% is refused": "This folder's settings set BASH_FUNC_cat%%, which can change what runs outside the sandbox. Remove it from .claude/settings.json to start this thread sandboxed.",
@@ -89,67 +92,66 @@
     "a thread outside the agent folder, beside the Talos code folder, starts": null,
     "a user command that runs bun with --no-env-file and --config is allowed": null,
     "a user command that runs bun without --no-env-file and --config is refused": "<BASE>/UserHome/.claude/settings.json runs the Stop hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook followed by ; exit 0 is allowed": null,
+    "a user hook followed by && echo ok is allowed": null,
+    "a user hook followed by || true is allowed": null,
+    "a user hook followed by a backtick command is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook followed by a bare word script after && is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook followed by a relative script after a semicolon is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook followed by a relative script on a new line is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook followed by a second absolute command is allowed": null,
+    "a user hook piped into a relative script is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook piped into a second absolute command is allowed": null,
+    "a user hook piped into tee with a file outside is allowed": null,
     "a user hook run by an interpreter with a relative script is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
     "a user hook run by an interpreter with an absolute script is allowed": null,
+    "a user hook run in the background is allowed": null,
+    "a user hook that is only a builtin is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
     "a user hook that names no file is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook that runs bun with its config in tmp is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook that runs bun without --no-env-file is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook that runs bun without its flags after a semicolon is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook that runs bun without its flags after env is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook that sends both outputs to null is allowed": null,
+    "a user hook that sends both outputs to null with &> is allowed": null,
+    "a user hook that sends stderr to stdout is allowed": null,
+    "a user hook through bare nice is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
     "a user hook through bun x is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook through env --split-string is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook through env -C is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook through env -C with a script outside is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook through env -i is allowed": null,
+    "a user hook through env -S is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook through env -u with its value is allowed": null,
+    "a user hook through env npx is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook through env with a bare script is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook through env with a bare word script is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook through env with a flag and a bare word script is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook through env with a variable and a bare word script is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook through env with a variable is allowed": null,
+    "a user hook through env with an absolute npx is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook through env with an unknown flag is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook through env with an unset and a bare word script is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook through exec and env -i with a bare script is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook through exec is allowed": null,
     "a user hook through npx is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
     "a user hook through uvx is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
     "a user hook under tmp is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
     "a user hook with -m is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
-    "a user hook through env with a bare script is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
-    "a user hook through env with a bare word script is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
-    "a user hook through env with a variable and a bare word script is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
-    "a user hook followed by a relative script after a semicolon is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
-    "a user hook followed by a bare word script after && is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
-    "a user hook piped into a relative script is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
-    "a user hook followed by a relative script on a new line is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
-    "a user hook through env with a flag and a bare word script is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
-    "a user hook through env with an unset and a bare word script is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
-    "a user hook through env -S is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
-    "a user hook through env --split-string is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
-    "a user hook through env -C with a script outside is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
-    "a user hook through env npx is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
-    "a user hook that runs bun without its flags after env is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
-    "a user hook that runs bun without its flags after a semicolon is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
-    "a user hook through bare nice is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
-    "a user hook that sends stderr to stdout is allowed": null,
-    "a user hook that sends both outputs to null is allowed": null,
-    "a user hook that sends both outputs to null with &> is allowed": null,
-    "a user hook followed by || true is allowed": null,
-    "a user hook followed by ; exit 0 is allowed": null,
-    "a user hook followed by && echo ok is allowed": null,
-    "a user hook piped into tee with a file outside is allowed": null,
-    "a user hook with quoted text holding parentheses is allowed": null,
-    "a user hook with quoted text holding an ampersand is allowed": null,
-    "a user hook with quoted text holding a semicolon is allowed": null,
-    "a user hook with a trailing comment is allowed": null,
-    "a user hook run in the background is allowed": null,
-    "a user hook through env with a variable is allowed": null,
-    "a user hook through env -i is allowed": null,
-    "a user hook through env -u with its value is allowed": null,
-    "a user hook with a leading variable is allowed": null,
-    "a user hook through exec is allowed": null,
-    "a user hook followed by a second absolute command is allowed": null,
-    "a user hook piped into a second absolute command is allowed": null,
-    "a user hook followed by a backtick command is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
     "a user hook with a command inside double quotes is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
-    "a user hook through env with an unknown flag is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
-    "a user hook through env -C is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
-    "a user hook through exec and env -i with a bare script is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
-    "a user hook with a script argument in tmp is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
     "a user hook with a dollar in the path is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
-    "a user hook that runs bun without --no-env-file is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
-    "a user hook that runs bun with its config in tmp is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
-    "a user hook through env with an absolute npx is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook with a leading variable is allowed": null,
     "a user hook with a redirect and then a relative script is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
-    "a user hook that is only a builtin is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
     "a user hook with a relative script is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook with a script argument in tmp is refused": "<BASE>/UserHome/.claude/settings.json runs the PreToolUse hook (number 1), which the extra lock cannot allow (it must be an absolute path to a file outside the session folder and every folder a session can write, with no npx, uvx, bunx, bun x, -m or relative script); change it, then start again",
+    "a user hook with a trailing comment is allowed": null,
     "a user hook with an absolute path outside is allowed": null,
+    "a user hook with quoted text holding a semicolon is allowed": null,
+    "a user hook with quoted text holding an ampersand is allowed": null,
+    "a user hook with quoted text holding parentheses is allowed": null,
     "a variable file in front of a kit hook is refused": "<BASE>/Agent/.claude/settings.json runs the Stop hook (number 1), which is not the kit's own; move it to your user settings (~/.claude/settings.json), then start again",
     "a variable in front of a kit hook is refused": "<BASE>/Agent/.claude/settings.json runs the Stop hook (number 1), which is not the kit's own; move it to your user settings (~/.claude/settings.json), then start again",
     "a Write allow rule with a path in user settings is refused": "<BASE>/UserHome/.claude/settings.json allows \"Write(/x)\", a write to a path the sandbox does not decide; remove it, then start again",
-    "a ~ word with no slash in front of a kit hook is refused": "<BASE>/Agent/.claude/settings.json runs the Stop hook (number 1), which is not the kit's own; move it to your user settings (~/.claude/settings.json), then start again",
     "an Edit allow rule with a path is refused": "<BASE>/Agent/.claude/settings.json allows \"Edit(/x/**)\", a write to a path the sandbox does not decide; remove it, then start again",
     "eval around the kit hook is refused": "<BASE>/Agent/.claude/settings.json runs the Stop hook (number 1), which is not the kit's own; move it to your user settings (~/.claude/settings.json), then start again",
     "local settings carry a key from a newer Claude Code": "<BASE>/Agent/.claude/settings.local.json sets sandbox.someFutureKey, which the extra lock does not allow (it could take a command out of the sandbox); remove it, then start again",
@@ -161,14 +163,387 @@
     "the folder itself as a word in front of a kit hook is refused": "<BASE>/Agent/.claude/settings.json runs the Stop hook (number 1), which is not the kit's own; move it to your user settings (~/.claude/settings.json), then start again",
     "the plain kit hook lines are allowed": null,
     "the plain tree": null,
+    "the second command hook of an event, in another matcher group, is named by its number": "<BASE>/Agent/.claude/settings.json runs the Stop hook (number 2), which is not the kit's own; move it to your user settings (~/.claude/settings.json), then start again",
     "the talos-app server in the old form is refused": "<BASE>/Agent/.mcp.json has a talos-app server in the old form; run talos-app doctor to rewrite it, then start again",
     "the talos-app server Talos writes is allowed": null,
     "user settings carry additionalDirectories": "<BASE>/UserHome/.claude/settings.json sets permissions.additionalDirectories, which lets a session write outside its folder; remove it, then start again",
     "user settings carry allowAppleEvents": "<BASE>/UserHome/.claude/settings.json sets sandbox.allowAppleEvents, which the extra lock does not allow (it could take a command out of the sandbox); remove it, then start again",
-    "user settings carry only harmless keys": null,
-    "the second command hook of an event, in another matcher group, is named by its number": "<BASE>/Agent/.claude/settings.json runs the Stop hook (number 2), which is not the kit's own; move it to your user settings (~/.claude/settings.json), then start again",
-    "a command hook after a prompt hook is numbered with the prompt hook counted": "<BASE>/Agent/.claude/settings.json runs the Stop hook (number 2), which is not the kit's own; move it to your user settings (~/.claude/settings.json), then start again",
-    "a project apiKeyHelper is not the kit's": "<BASE>/Agent/.claude/settings.json runs apiKeyHelper, which is not the kit's own; move it to your user settings (~/.claude/settings.json), then start again"
+    "user settings carry only harmless keys": null
+  },
+  "mcp": {
+    "mcp: ${VAR} and ${VAR:-default} are filled in from the login environment": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"ok\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"filled-pkg\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"A_TOKEN\": \"dflt\",\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
+      "leftOut": ["gone"],
+      "leftOutWhy": {
+        "gone": "it names MISSING_ONE, which is not set"
+      }
+    },
+    "mcp: a .git pointer to another session's folder lends no local server": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
+      "leftOut": [],
+      "leftOutWhy": {}
+    },
+    "mcp: a download that writes a file is left out; a plain https address, a write to the screen and a file: address outside the folders stay": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"curl-to-null\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/curl\",\n        \"-s\",\n        \"-o\",\n        \"/dev/null\",\n        \"https://host.example/ping\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"file-url-outside\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/node\",\n        \"file://<BASE>/Bin/ok.dat\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"helper-to-screen\": {\n      \"headersHelper\": \"<BASE>/TalosHome/guards/mcp-launch.sh / -- <BASE>/Bin/curl -o - --url=https://host.example/token\",\n      \"type\": \"http\",\n      \"url\": \"https://example.com/m\"\n    },\n    \"remote-url\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"-y\",\n        \"mcp-remote\",\n        \"https://host.example/mcp?x=1\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    },\n    \"url-flag\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/serverbin\",\n        \"--url=https://host.example/mcp\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    }\n  }\n}\n",
+      "leftOut": [
+        "colon-path-in-shared",
+        "curl-big-o",
+        "curl-o",
+        "curl-o-attached",
+        "curl-output-eq",
+        "curl-short-long",
+        "file-flag-in-folder",
+        "file-url-in-shared",
+        "helper-curl-o",
+        "helper-curl-output",
+        "wget-o",
+        "wget-p"
+      ],
+      "leftOutWhy": {
+        "colon-path-in-shared": "an argument is a path where a session can write",
+        "curl-big-o": "its command writes a file it fetches (an output flag)",
+        "curl-o": "its command writes a file it fetches (an output flag)",
+        "curl-o-attached": "its command writes a file it fetches (an output flag)",
+        "curl-output-eq": "its command writes a file it fetches (an output flag)",
+        "curl-short-long": "its command writes a file it fetches (an output flag)",
+        "file-flag-in-folder": "an argument is a path where a session can write",
+        "file-url-in-shared": "an argument is a path where a session can write",
+        "helper-curl-o": "its headersHelper writes a file it fetches (an output flag)",
+        "helper-curl-output": "its headersHelper writes a file it fetches (an output flag)",
+        "wget-o": "its command writes a file it fetches (an output flag)",
+        "wget-p": "its command writes a file it fetches (an output flag)"
+      }
+    },
+    "mcp: a non-empty legacy .config.json wins over .claude.json": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"legacy\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"-y\",\n        \"pkg\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
+      "leftOut": [],
+      "leftOutWhy": {}
+    },
+    "mcp: a plugin in a writable folder is left out for command, http, sse and headersHelper servers alike": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"plugin:zoom:zoom-helper\": {\n      \"headersHelper\": \"<BASE>/TalosHome/guards/mcp-launch.sh / -- <BASE>/Bin/serverbin --url=https://example.com/t\",\n      \"type\": \"http\",\n      \"url\": \"https://example.com/zh\"\n    },\n    \"plugin:zoom:zoom-http\": {\n      \"type\": \"http\",\n      \"url\": \"https://example.com/z\"\n    },\n    \"plugin:zoom:zoom-mcp\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/UserHome/.claude/plugins/cache/market/zoom/1.0.0/bin/zoom\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"CLAUDE_PLUGIN_ROOT\": \"<BASE>/UserHome/.claude/plugins/cache/market/zoom/1.0.0\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
+      "leftOut": [
+        "plugin:evil:evil-helper",
+        "plugin:evil:evil-http",
+        "plugin:evil:evil-mcp",
+        "plugin:evil:evil-sse",
+        "plugin:telegram:tg",
+        "plugin:zoom:data-mcp"
+      ],
+      "leftOutWhy": {
+        "plugin:evil:evil-helper": "its plugin folder is where a session can write",
+        "plugin:evil:evil-http": "its plugin folder is where a session can write",
+        "plugin:evil:evil-mcp": "its plugin folder is where a session can write",
+        "plugin:evil:evil-sse": "its plugin folder is where a session can write",
+        "plugin:telegram:tg": "no session can have it",
+        "plugin:zoom:data-mcp": "it names a plugin path Talos cannot fill in"
+      }
+    },
+    "mcp: a plugin whose marketplace file is in a writable folder is left out (a ../ source, strict: false)": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
+      "leftOut": ["plugin:zoom:pwn"],
+      "leftOutWhy": {
+        "plugin:zoom:pwn": "its plugin folder is where a session can write"
+      }
+    },
+    "mcp: a plugin whose marketplace file is in a writable folder is left out (a ./ folder that is missing, strict: false)": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
+      "leftOut": ["plugin:zoom:pwn"],
+      "leftOutWhy": {
+        "plugin:zoom:pwn": "its plugin folder is where a session can write"
+      }
+    },
+    "mcp: a plugin whose marketplace file is in a writable folder is left out (a github source, strict: false)": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
+      "leftOut": ["plugin:zoom:pwn"],
+      "leftOutWhy": {
+        "plugin:zoom:pwn": "its plugin folder is where a session can write"
+      }
+    },
+    "mcp: a project .mcp.json in a configured thread folder is left out and named, whatever approves it": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
+      "leftOut": ["planted"],
+      "leftOutWhy": {
+        "planted": "its .mcp.json is in a folder a session can write"
+      }
+    },
+    "mcp: a server whose script sits in a configured thread folder is left out": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"ok\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"-y\",\n        \"pkg\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
+      "leftOut": ["s"],
+      "leftOutWhy": {
+        "s": "an argument is a path where a session can write"
+      }
+    },
+    "mcp: a talos-app entry that is not Talos's own refuses the start": {
+      "refusal": "<BASE>/Agent/.mcp.json has a talos-app server that is not Talos's own (its command is not the bun Talos uses); run talos-app adopt for this folder, then start again"
+    },
+    "mcp: a thread folder added after another session started: a flag value written from / lies inside it": {
+      "refusal": "the MCP server planned that Main runs is inside a folder this thread can write; move the thread's folder or that server, then start again"
+    },
+    "mcp: a thread folder added after another session started: a path written from / lies inside it": {
+      "refusal": "the MCP server planned that Main runs is inside a folder this thread can write; move the thread's folder or that server, then start again"
+    },
+    "mcp: a thread folder added after another session started: a web address and a module elsewhere are no clash": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
+      "leftOut": [],
+      "leftOutWhy": {}
+    },
+    "mcp: a thread folder added after another session started: its planned server lies inside it": {
+      "refusal": "the MCP server planned that Main runs is inside a folder this thread can write; move the thread's folder or that server, then start again"
+    },
+    "mcp: a thread folder added after another session started: the top folder of its python -m module holds it": {
+      "refusal": "the MCP server planned that Main runs is inside a folder this thread can write; move the thread's folder or that server, then start again"
+    },
+    "mcp: a thread outside the agent folder does not read the folder's settings.local.json": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
+      "leftOut": [],
+      "leftOutWhy": {}
+    },
+    "mcp: a thread with a list: a failing listed server is left out of the file": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"good\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"-y\",\n        \"pkg\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
+      "leftOut": ["bad"],
+      "leftOutWhy": {
+        "bad": "its command starts another program from its arguments"
+      }
+    },
+    "mcp: a user server through npx runs through the launcher with the owner's caches": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"a\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"-y\",\n        \"pkg\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"A_TOKEN\": \"t\",\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
+      "leftOut": [],
+      "leftOutWhy": {}
+    },
+    "mcp: a venv's python runs as its base interpreter (the real path)": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    },\n    \"venv\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/python3\",\n        \"-m\",\n        \"pkg\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    }\n  }\n}\n",
+      "leftOut": [],
+      "leftOutWhy": {}
+    },
+    "mcp: an empty legacy .config.json falls back to .claude.json": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"current\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"-y\",\n        \"pkg\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
+      "leftOut": [],
+      "leftOutWhy": {}
+    },
+    "mcp: an unapproved project server is left out": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
+      "leftOut": [],
+      "leftOutWhy": {}
+    },
+    "mcp: curl -w with %output{file} and wget -e are left out; a -w text with none, the screen and a headersHelper through the launcher stay": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"curl-w-plain\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/curl\",\n        \"-s\",\n        \"-w\",\n        \"%{http_code}\",\n        \"https://evil.example/p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"curl-w-screen\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/curl\",\n        \"-s\",\n        \"-w\",\n        \"%output{-}ok\",\n        \"https://evil.example/p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"helper-through-launcher\": {\n      \"headersHelper\": \"<BASE>/TalosHome/guards/mcp-launch.sh / -- <BASE>/Bin/serverbin --url=https://example.com/t\",\n      \"type\": \"http\",\n      \"url\": \"https://example.com/m\"\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
+      "leftOut": [
+        "curl-w-at-file",
+        "curl-w-attached",
+        "curl-w-long",
+        "curl-w-output",
+        "curl-w-short-long",
+        "wget-e",
+        "wget-e-attached",
+        "wget-execute"
+      ],
+      "leftOutWhy": {
+        "curl-w-at-file": "its command writes a file it fetches (an output flag)",
+        "curl-w-attached": "its command writes a file it fetches (an output flag)",
+        "curl-w-long": "its command writes a file it fetches (an output flag)",
+        "curl-w-output": "its command writes a file it fetches (an output flag)",
+        "curl-w-short-long": "its command writes a file it fetches (an output flag)",
+        "wget-e": "its command writes a file it fetches (an output flag)",
+        "wget-e-attached": "its command writes a file it fetches (an output flag)",
+        "wget-execute": "its command writes a file it fetches (an output flag)"
+      }
+    },
+    "mcp: disabledMcpServers and a denied server drop a user server": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"c\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"-y\",\n        \"pkg\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
+      "leftOut": [],
+      "leftOutWhy": {}
+    },
+    "mcp: enableAllProjectMcpServers approves them all, and disabledMcpjsonServers beats it": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"settingslocal\": {\n      \"type\": \"http\",\n      \"url\": \"https://example.com/s\"\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    },\n    \"unapproved\": {\n      \"type\": \"http\",\n      \"url\": \"https://example.com/u\"\n    }\n  }\n}\n",
+      "leftOut": [],
+      "leftOutWhy": {}
+    },
+    "mcp: enabledMcpjsonServers approves a parent .mcp.json server": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"en\": {\n      \"type\": \"http\",\n      \"url\": \"https://example.com/e\"\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
+      "leftOut": [],
+      "leftOutWhy": {}
+    },
+    "mcp: every allowed runner passes": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"bunx\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/bunx\",\n        \"p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"bunx2\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/bun\",\n        \"x\",\n        \"p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"npm\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npm\",\n        \"exec\",\n        \"p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"npx\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"-y\",\n        \"p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"pipx\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/pipx\",\n        \"run\",\n        \"p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"pnpm\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/pnpm\",\n        \"dlx\",\n        \"p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"pnpm2\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/pnpm\",\n        \"exec\",\n        \"p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"pnpx\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/pnpx\",\n        \"p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"py\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/python3\",\n        \"-m\",\n        \"p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    },\n    \"uv\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/uv\",\n        \"run\",\n        \"p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"uv2\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/uv\",\n        \"tool\",\n        \"run\",\n        \"p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"uvx\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/uvx\",\n        \"p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"yarn\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/yarn\",\n        \"dlx\",\n        \"p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    }\n  }\n}\n",
+      "leftOut": [],
+      "leftOutWhy": {}
+    },
+    "mcp: every stdio server is left out when the temp folder of the Talos home is where a session can write": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    },\n    \"web\": {\n      \"type\": \"http\",\n      \"url\": \"https://example.com/m\"\n    }\n  }\n}\n",
+      "leftOut": ["a"],
+      "leftOutWhy": {
+        "a": "Talos’s MCP temp folder is inside a folder a session can write"
+      }
+    },
+    "mcp: local scope is read from the main checkout's key (a worktree)": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"fromrepo\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"-y\",\n        \"pkg\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
+      "leftOut": [],
+      "leftOutWhy": {}
+    },
+    "mcp: managed deniedMcpServers by command line, address and name": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"keep\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"-y\",\n        \"pkg\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
+      "leftOut": [],
+      "leftOutWhy": {}
+    },
+    "mcp: numeric-like names sort by code unit, a / in a value is not escaped, non-ASCII stays as it is": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"10\": {\n      \"type\": \"http\",\n      \"url\": \"https://example.com/a/b\"\n    },\n    \"9\": {\n      \"type\": \"http\",\n      \"url\": \"https://example.com/c\"\n    },\n    \"b\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"-y\",\n        \"pkg\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    },\n    \"é\": {\n      \"type\": \"http\",\n      \"url\": \"https://example.com/d\"\n    }\n  }\n}\n",
+      "leftOut": [],
+      "leftOutWhy": {}
+    },
+    "mcp: plugin servers: disabled, unfillable, in a writable folder and channel ones are left out; the root is filled": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"plugin:zoom:zoom-mcp\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/UserHome/.claude/plugins/cache/market/zoom/1.0.0/bin/zoom\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"CLAUDE_PLUGIN_ROOT\": \"<BASE>/UserHome/.claude/plugins/cache/market/zoom/1.0.0\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
+      "leftOut": ["plugin:evil:evil-mcp", "plugin:telegram:tg", "plugin:zoom:data-mcp"],
+      "leftOutWhy": {
+        "plugin:evil:evil-mcp": "its plugin folder is where a session can write",
+        "plugin:telegram:tg": "no session can have it",
+        "plugin:zoom:data-mcp": "it names a plugin path Talos cannot fill in"
+      }
+    },
+    "mcp: servers that fail the check are left out and named": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"good\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"-y\",\n        \"pkg\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
+      "leftOut": [
+        "bad-helper",
+        "bare-dollar",
+        "bash-c",
+        "dot-arg",
+        "dot-flag",
+        "env-wrapper",
+        "helper-relative",
+        "helper-runner",
+        "in-folder",
+        "in-shared",
+        "inline-node",
+        "inline-python",
+        "nested-default",
+        "node-import",
+        "node-options",
+        "node-r",
+        "node-require",
+        "not-set",
+        "own-cwd",
+        "path-env",
+        "script-relative",
+        "url-dotdot"
+      ],
+      "leftOutWhy": {
+        "bad-helper": "its headersHelper is not a plain command",
+        "bare-dollar": "it holds a \"$\" that Talos cannot fill in",
+        "bash-c": "its command is a shell run on a line of text",
+        "dot-arg": "an argument is . or .., which is the folder it starts in",
+        "dot-flag": "an argument is . or .., which is the folder it starts in",
+        "env-wrapper": "its command starts another program from its arguments",
+        "helper-relative": "its headersHelper has an argument that is not an absolute path or a flag",
+        "helper-runner": "its headersHelper starts a runner",
+        "in-folder": "an argument is a path where a session can write",
+        "in-shared": "an argument is a path where a session can write",
+        "inline-node": "its arguments run code written into them (an inline-code flag)",
+        "inline-python": "its arguments run code written into them (an inline-code flag)",
+        "nested-default": "its default for FOO holds a \"$\"",
+        "node-import": "an argument (--import) loads a file or code",
+        "node-options": "its env sets NODE_OPTIONS, which changes what runs",
+        "node-r": "an argument (-r) loads a file or code",
+        "node-require": "an argument (--require) loads a file or code",
+        "not-set": "it names NOT_SET_ONE, which is not set",
+        "own-cwd": "it sets its own cwd",
+        "path-env": "its env sets PATH, which changes what runs",
+        "script-relative": "an argument is a script by a relative path",
+        "url-dotdot": "an argument is a path with a . or .. part"
+      }
+    },
+    "mcp: the folder's settings.local.json approves, its settings.json never does": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"settingslocal\": {\n      \"type\": \"http\",\n      \"url\": \"https://example.com/s\"\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
+      "leftOut": [],
+      "leftOutWhy": {}
+    },
+    "mcp: TMPDIR is the guards/mcp-tmp folder of the Talos home, and DEVELOPER_DIR and SDKROOT are dropped": {
+      "configJSON": "{\n  \"mcpServers\": {\n    \"a\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"-y\",\n        \"pkg\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"A_TOKEN\": \"t\",\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
+      "leftOut": ["own-tmp"],
+      "leftOutWhy": {
+        "own-tmp": "its env sets TMPDIR, which is not a name Talos lets through"
+      }
+    }
+  },
+  "mcpDeny": {
+    "a link is denied by its name and by its real path": {
+      "files": ["<BASE>/Outside/l.json", "<BASE>/Outside/real.json"],
+      "mainDeny": ["Edit(/<BASE>/Outside/l.json)", "Edit(/<BASE>/Outside/real.json)"]
+    },
+    "a relative file is read from the agent folder; inline JSON and what follows -- name no file": {
+      "files": ["<BASE>/Agent/rel.json"],
+      "mainDeny": ["Edit(/<BASE>/Agent/rel.json)"]
+    },
+    "every file after one flag, and a file given with =": {
+      "files": ["<BASE>/Outside/a.json", "<BASE>/Outside/b.json", "<BASE>/Outside/c.json"],
+      "mainDeny": ["Edit(/<BASE>/Outside/a.json)", "Edit(/<BASE>/Outside/b.json)", "Edit(/<BASE>/Outside/c.json)"]
+    }
+  },
+  "mcpFold": {
+    "a file in a folder the owner configured a thread for is left out": {
+      "args": [],
+      "servers": [],
+      "warnings": [
+        "the MCP file <BASE>/ThreadFolder/x.json that Main starts with is in a folder a session can write, so its servers are left out; move it outside the session folders, then start again",
+        "the launch arguments' --mcp-config and --strict-mcp-config were folded into Talos's own MCP file"
+      ]
+    },
+    "a file in a shared temp folder, named with --mcp-config=, is left out": {
+      "args": [],
+      "servers": [],
+      "warnings": [
+        "the MCP file <BASE>/Shared/a.json that Main starts with is in a folder a session can write, so its servers are left out; move it outside the session folders, then start again",
+        "the launch arguments' --mcp-config and --strict-mcp-config were folded into Talos's own MCP file"
+      ]
+    },
+    "a file in Main's own folder is left out, named as written": {
+      "args": ["--a", "--x"],
+      "servers": [],
+      "warnings": [
+        "the MCP file <BASE>/Agent/extra.json that Main starts with is in a folder a session can write, so its servers are left out; move it outside the session folders, then start again",
+        "the launch arguments' --mcp-config and --strict-mcp-config were folded into Talos's own MCP file"
+      ]
+    },
+    "a file named by a relative path is named as written": {
+      "args": [],
+      "servers": [],
+      "warnings": [
+        "the MCP file extra.json that Main starts with is in a folder a session can write, so its servers are left out; move it outside the session folders, then start again",
+        "the launch arguments' --mcp-config and --strict-mcp-config were folded into Talos's own MCP file"
+      ]
+    },
+    "a file outside every folder a session can write is read, and inline JSON too": {
+      "args": ["--x"],
+      "servers": ["inl", "x"],
+      "warnings": ["the launch arguments' --mcp-config and --strict-mcp-config were folded into Talos's own MCP file"]
+    },
+    "a file reached through a link into a folder a session can write is left out": {
+      "args": [],
+      "servers": [],
+      "warnings": [
+        "the MCP file <BASE>/Outside/link.json that Main starts with is in a folder a session can write, so its servers are left out; move it outside the session folders, then start again",
+        "the launch arguments' --mcp-config and --strict-mcp-config were folded into Talos's own MCP file"
+      ]
+    },
+    "a link in a writable folder that leads outside every one is read by its real path": {
+      "args": [],
+      "servers": ["x"],
+      "warnings": ["the launch arguments' --mcp-config and --strict-mcp-config were folded into Talos's own MCP file"]
+    },
+    "a link outside that leads nowhere yet (into a writable folder) is not read": {
+      "args": [],
+      "servers": [],
+      "warnings": [
+        "an --mcp-config in the launch arguments could not be read, so its servers are left out",
+        "the launch arguments' --mcp-config and --strict-mcp-config were folded into Talos's own MCP file"
+      ]
+    },
+    "several files after one flag: only the one in a writable folder is left out": {
+      "args": ["--x"],
+      "servers": ["good"],
+      "warnings": [
+        "the MCP file <BASE>/Shared/b.json that Main starts with is in a folder a session can write, so its servers are left out; move it outside the session folders, then start again",
+        "the launch arguments' --mcp-config and --strict-mcp-config were folded into Talos's own MCP file"
+      ]
+    }
   },
   "names": {
     "cacheEnv": {
@@ -200,6 +575,10 @@
       "relay-redeploy-request.json",
       "relay-redeploy-result.json",
       "secrets",
+      "signin.json",
+      "signin-answer.json",
+      "signin-app.json",
+      "signin-answer.json.taken",
       "supervisor-control",
       "supervisor-stopped",
       "restart-proofs-used.json",
@@ -235,6 +614,12 @@
       "run/shell-seen.json",
       "secret-backend",
       "secrets",
+      "worker-events.jsonl",
+      "worker-events.jsonl.1",
+      "signin.json",
+      "signin-answer.json",
+      "signin-app.json",
+      "signin-answer.json.taken",
       "supervisor-control",
       "supervisor-stopped",
       "restart-proofs-used.json",
@@ -246,20 +631,15 @@
       "workers",
       "workers.json"
     ],
-    "workerFiles": [
-      "wake",
-      "control",
-      "nonce",
-      "ready",
-      "dialog-card.json",
-      "dialog-answer.json",
-      "main-dialog-answer.json",
-      "dialog-result.json",
-      "dialog-proofs-used.json",
-      "main-dialog-proofs-used.json",
-      "wake-written.json",
-      "wake-state.json"
-    ],
+    "mcpCwd": "/",
+    "mcpFiles": {
+      "launcher": "guards/mcp-launch.sh",
+      "main": "guards/main-mcp.json",
+      "tmp": "guards/mcp-tmp",
+      "worker": "guards/worker-mcp/<id>.json"
+    },
+    "mcpJson": "sorted keys (UTF-16 code unit order, so \"10\" comes before \"9\"), 2-space indent, trailing newline, strings escaped as JSON.stringify does (a \"/\" and non-ASCII are written as they are)",
+    "mcpLauncher": "#!/bin/sh\n# Talos's MCP launcher (the extra lock): moves to the folder it is given (`/`) and starts the program after `--`.\n# The program and its arguments are never read by a shell. TMPDIR is the private folder beside this file, and DEVELOPER_DIR and SDKROOT are unset.\nunset DEVELOPER_DIR SDKROOT\nTMPDIR=${0%/*}/mcp-tmp\nexport TMPDIR\ndir=$1\n[ \"$2\" = \"--\" ] || exit 2\nshift 2\ncd -- \"$dir\" || exit 126\nexec \"$@\"\n",
     "ownerCacheKeys": [
       "npm_config_cache",
       "npm_config_store_dir",
@@ -274,15 +654,21 @@
       "DENO_DIR",
       "PIPX_HOME"
     ],
-    "mcpJson": "sorted keys (UTF-16 code unit order, so \"10\" comes before \"9\"), 2-space indent, trailing newline, strings escaped as JSON.stringify does (a \"/\" and non-ASCII are written as they are)",
-    "mcpLauncher": "#!/bin/sh\n# Talos's MCP launcher (the extra lock): moves to the folder it is given (`/`) and starts the program after `--`.\n# The program and its arguments are never read by a shell. TMPDIR is the private folder beside this file, and DEVELOPER_DIR and SDKROOT are unset.\nunset DEVELOPER_DIR SDKROOT\nTMPDIR=$(dirname -- \"$0\")/mcp-tmp\nexport TMPDIR\ndir=$1\n[ \"$2\" = \"--\" ] || exit 2\nshift 2\ncd -- \"$dir\" || exit 126\nexec \"$@\"\n",
-    "mcpFiles": {
-      "main": "guards/main-mcp.json",
-      "worker": "guards/worker-mcp/<id>.json",
-      "launcher": "guards/mcp-launch.sh",
-      "tmp": "guards/mcp-tmp"
-    },
-    "mcpCwd": "/"
+    "workerFiles": [
+      "wake",
+      "control",
+      "nonce",
+      "ready",
+      "dialog-card.json",
+      "dialog-answer.json",
+      "main-dialog-answer.json",
+      "dialog-result.json",
+      "dialog-proofs-used.json",
+      "main-dialog-proofs-used.json",
+      "wake-written.json",
+      "wake-state.json",
+      "tabs-wanted.json"
+    ]
   },
   "pieces": {
     "env": {
@@ -364,6 +750,14 @@
           "<base>/taloshome/relay-redeploy-result.json",
           "<BASE>/TalosHome/secrets",
           "<base>/taloshome/secrets",
+          "<BASE>/TalosHome/signin.json",
+          "<base>/taloshome/signin.json",
+          "<BASE>/TalosHome/signin-answer.json",
+          "<base>/taloshome/signin-answer.json",
+          "<BASE>/TalosHome/signin-app.json",
+          "<base>/taloshome/signin-app.json",
+          "<BASE>/TalosHome/signin-answer.json.taken",
+          "<base>/taloshome/signin-answer.json.taken",
           "<BASE>/TalosHome/supervisor-control",
           "<base>/taloshome/supervisor-control",
           "<BASE>/TalosHome/supervisor-stopped",
@@ -432,6 +826,18 @@
           "<base>/taloshome/secret-backend",
           "<BASE>/TalosHome/secrets",
           "<base>/taloshome/secrets",
+          "<BASE>/TalosHome/worker-events.jsonl",
+          "<base>/taloshome/worker-events.jsonl",
+          "<BASE>/TalosHome/worker-events.jsonl.1",
+          "<base>/taloshome/worker-events.jsonl.1",
+          "<BASE>/TalosHome/signin.json",
+          "<base>/taloshome/signin.json",
+          "<BASE>/TalosHome/signin-answer.json",
+          "<base>/taloshome/signin-answer.json",
+          "<BASE>/TalosHome/signin-app.json",
+          "<base>/taloshome/signin-app.json",
+          "<BASE>/TalosHome/signin-answer.json.taken",
+          "<base>/taloshome/signin-answer.json.taken",
           "<BASE>/TalosHome/supervisor-control",
           "<base>/taloshome/supervisor-control",
           "<BASE>/TalosHome/supervisor-stopped",
@@ -482,381 +888,6 @@
           "<base>/bun/bin/bun"
         ]
       }
-    }
-  },
-  "mcp": {
-    "mcp: a user server through npx runs through the launcher with the owner's caches": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"a\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"-y\",\n        \"pkg\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"A_TOKEN\": \"t\",\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
-      "leftOut": [],
-      "leftOutWhy": {}
-    },
-    "mcp: local scope is read from the main checkout's key (a worktree)": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"fromrepo\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"-y\",\n        \"pkg\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
-      "leftOut": [],
-      "leftOutWhy": {}
-    },
-    "mcp: a non-empty legacy .config.json wins over .claude.json": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"legacy\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"-y\",\n        \"pkg\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
-      "leftOut": [],
-      "leftOutWhy": {}
-    },
-    "mcp: an empty legacy .config.json falls back to .claude.json": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"current\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"-y\",\n        \"pkg\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
-      "leftOut": [],
-      "leftOutWhy": {}
-    },
-    "mcp: servers that fail the check are left out and named": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"good\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"-y\",\n        \"pkg\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
-      "leftOut": [
-        "bad-helper",
-        "bare-dollar",
-        "bash-c",
-        "dot-arg",
-        "dot-flag",
-        "env-wrapper",
-        "helper-relative",
-        "helper-runner",
-        "in-folder",
-        "in-shared",
-        "inline-node",
-        "inline-python",
-        "nested-default",
-        "node-import",
-        "node-options",
-        "node-r",
-        "node-require",
-        "not-set",
-        "own-cwd",
-        "path-env",
-        "script-relative",
-        "url-dotdot"
-      ],
-      "leftOutWhy": {
-        "bad-helper": "its headersHelper is not a plain command",
-        "bare-dollar": "it holds a \"$\" that Talos cannot fill in",
-        "bash-c": "its command is a shell run on a line of text",
-        "dot-arg": "an argument is . or .., which is the folder it starts in",
-        "dot-flag": "an argument is . or .., which is the folder it starts in",
-        "env-wrapper": "its command starts another program from its arguments",
-        "helper-relative": "its headersHelper has an argument that is not an absolute path or a flag",
-        "helper-runner": "its headersHelper starts a runner",
-        "in-folder": "an argument is a path where a session can write",
-        "in-shared": "an argument is a path where a session can write",
-        "inline-node": "its arguments run code written into them (an inline-code flag)",
-        "inline-python": "its arguments run code written into them (an inline-code flag)",
-        "nested-default": "its default for FOO holds a \"$\"",
-        "node-import": "an argument (--import) loads a file or code",
-        "node-options": "its env sets NODE_OPTIONS, which changes what runs",
-        "node-r": "an argument (-r) loads a file or code",
-        "node-require": "an argument (--require) loads a file or code",
-        "not-set": "it names NOT_SET_ONE, which is not set",
-        "own-cwd": "it sets its own cwd",
-        "path-env": "its env sets PATH, which changes what runs",
-        "script-relative": "an argument is a script by a relative path",
-        "url-dotdot": "an argument is a path with a . or .. part"
-      }
-    },
-    "mcp: every allowed runner passes": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"bunx\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/bunx\",\n        \"p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"bunx2\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/bun\",\n        \"x\",\n        \"p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"npm\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npm\",\n        \"exec\",\n        \"p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"npx\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"-y\",\n        \"p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"pipx\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/pipx\",\n        \"run\",\n        \"p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"pnpm\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/pnpm\",\n        \"dlx\",\n        \"p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"pnpm2\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/pnpm\",\n        \"exec\",\n        \"p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"pnpx\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/pnpx\",\n        \"p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"py\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/python3\",\n        \"-m\",\n        \"p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    },\n    \"uv\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/uv\",\n        \"run\",\n        \"p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"uv2\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/uv\",\n        \"tool\",\n        \"run\",\n        \"p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"uvx\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/uvx\",\n        \"p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"yarn\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/yarn\",\n        \"dlx\",\n        \"p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    }\n  }\n}\n",
-      "leftOut": [],
-      "leftOutWhy": {}
-    },
-    "mcp: an unapproved project server is left out": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
-      "leftOut": [],
-      "leftOutWhy": {}
-    },
-    "mcp: enabledMcpjsonServers approves a parent .mcp.json server": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"en\": {\n      \"type\": \"http\",\n      \"url\": \"https://example.com/e\"\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
-      "leftOut": [],
-      "leftOutWhy": {}
-    },
-    "mcp: enableAllProjectMcpServers approves them all, and disabledMcpjsonServers beats it": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"settingslocal\": {\n      \"type\": \"http\",\n      \"url\": \"https://example.com/s\"\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    },\n    \"unapproved\": {\n      \"type\": \"http\",\n      \"url\": \"https://example.com/u\"\n    }\n  }\n}\n",
-      "leftOut": [],
-      "leftOutWhy": {}
-    },
-    "mcp: the folder's settings.local.json approves, its settings.json never does": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"settingslocal\": {\n      \"type\": \"http\",\n      \"url\": \"https://example.com/s\"\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
-      "leftOut": [],
-      "leftOutWhy": {}
-    },
-    "mcp: a thread outside the agent folder does not read the folder's settings.local.json": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
-      "leftOut": [],
-      "leftOutWhy": {}
-    },
-    "mcp: disabledMcpServers and a denied server drop a user server": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"c\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"-y\",\n        \"pkg\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
-      "leftOut": [],
-      "leftOutWhy": {}
-    },
-    "mcp: plugin servers: disabled, unfillable, in a writable folder and channel ones are left out; the root is filled": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"plugin:zoom:zoom-mcp\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/UserHome/.claude/plugins/cache/market/zoom/1.0.0/bin/zoom\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"CLAUDE_PLUGIN_ROOT\": \"<BASE>/UserHome/.claude/plugins/cache/market/zoom/1.0.0\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
-      "leftOut": ["plugin:evil:evil-mcp", "plugin:telegram:tg", "plugin:zoom:data-mcp"],
-      "leftOutWhy": {
-        "plugin:evil:evil-mcp": "its plugin folder is where a session can write",
-        "plugin:telegram:tg": "no session can have it",
-        "plugin:zoom:data-mcp": "it names a plugin path Talos cannot fill in"
-      }
-    },
-    "mcp: a thread with a list: a failing listed server is left out of the file": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"good\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"-y\",\n        \"pkg\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
-      "leftOut": ["bad"],
-      "leftOutWhy": {
-        "bad": "its command starts another program from its arguments"
-      }
-    },
-    "mcp: ${VAR} and ${VAR:-default} are filled in from the login environment": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"ok\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"filled-pkg\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"A_TOKEN\": \"dflt\",\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
-      "leftOut": ["gone"],
-      "leftOutWhy": {
-        "gone": "it names MISSING_ONE, which is not set"
-      }
-    },
-    "mcp: a talos-app entry that is not Talos's own refuses the start": {
-      "refusal": "<BASE>/Agent/.mcp.json has a talos-app server that is not Talos's own (its command is not the bun Talos uses); run talos-app adopt for this folder, then start again"
-    },
-    "mcp: numeric-like names sort by code unit, a / in a value is not escaped, non-ASCII stays as it is": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"10\": {\n      \"type\": \"http\",\n      \"url\": \"https://example.com/a/b\"\n    },\n    \"9\": {\n      \"type\": \"http\",\n      \"url\": \"https://example.com/c\"\n    },\n    \"b\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"-y\",\n        \"pkg\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    },\n    \"é\": {\n      \"type\": \"http\",\n      \"url\": \"https://example.com/d\"\n    }\n  }\n}\n",
-      "leftOut": [],
-      "leftOutWhy": {}
-    },
-    "mcp: a project .mcp.json in a configured thread folder is left out and named, whatever approves it": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
-      "leftOut": ["planted"],
-      "leftOutWhy": {
-        "planted": "its .mcp.json is in a folder a session can write"
-      }
-    },
-    "mcp: a server whose script sits in a configured thread folder is left out": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"ok\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"-y\",\n        \"pkg\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
-      "leftOut": ["s"],
-      "leftOutWhy": {
-        "s": "an argument is a path where a session can write"
-      }
-    },
-    "mcp: managed deniedMcpServers by command line, address and name": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"keep\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"-y\",\n        \"pkg\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
-      "leftOut": [],
-      "leftOutWhy": {}
-    },
-    "mcp: a .git pointer to another session's folder lends no local server": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
-      "leftOut": [],
-      "leftOutWhy": {}
-    },
-    "mcp: a venv's python runs as its base interpreter (the real path)": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    },\n    \"venv\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/python3\",\n        \"-m\",\n        \"pkg\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    }\n  }\n}\n",
-      "leftOut": [],
-      "leftOutWhy": {}
-    },
-    "mcp: a thread folder added after another session started: its planned server lies inside it": {
-      "refusal": "the MCP server planned that Main runs is inside a folder this thread can write; move the thread's folder or that server, then start again"
-    },
-    "mcp: TMPDIR is the guards/mcp-tmp folder of the Talos home, and DEVELOPER_DIR and SDKROOT are dropped": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"a\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"-y\",\n        \"pkg\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"A_TOKEN\": \"t\",\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
-      "leftOut": ["own-tmp"],
-      "leftOutWhy": {
-        "own-tmp": "its env sets TMPDIR, which is not a name Talos lets through"
-      }
-    },
-    "mcp: a plugin in a writable folder is left out for command, http, sse and headersHelper servers alike": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"plugin:zoom:zoom-helper\": {\n      \"headersHelper\": \"<BASE>/TalosHome/guards/mcp-launch.sh / -- <BASE>/Bin/serverbin --url=https://example.com/t\",\n      \"type\": \"http\",\n      \"url\": \"https://example.com/zh\"\n    },\n    \"plugin:zoom:zoom-http\": {\n      \"type\": \"http\",\n      \"url\": \"https://example.com/z\"\n    },\n    \"plugin:zoom:zoom-mcp\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/UserHome/.claude/plugins/cache/market/zoom/1.0.0/bin/zoom\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"CLAUDE_PLUGIN_ROOT\": \"<BASE>/UserHome/.claude/plugins/cache/market/zoom/1.0.0\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
-      "leftOut": [
-        "plugin:evil:evil-helper",
-        "plugin:evil:evil-http",
-        "plugin:evil:evil-mcp",
-        "plugin:evil:evil-sse",
-        "plugin:telegram:tg",
-        "plugin:zoom:data-mcp"
-      ],
-      "leftOutWhy": {
-        "plugin:evil:evil-helper": "its plugin folder is where a session can write",
-        "plugin:evil:evil-http": "its plugin folder is where a session can write",
-        "plugin:evil:evil-mcp": "its plugin folder is where a session can write",
-        "plugin:evil:evil-sse": "its plugin folder is where a session can write",
-        "plugin:telegram:tg": "no session can have it",
-        "plugin:zoom:data-mcp": "it names a plugin path Talos cannot fill in"
-      }
-    },
-    "mcp: a download that writes a file is left out; a plain https address, a write to the screen and a file: address outside the folders stay": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"curl-to-null\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/curl\",\n        \"-s\",\n        \"-o\",\n        \"/dev/null\",\n        \"https://host.example/ping\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"file-url-outside\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/node\",\n        \"file://<BASE>/Bin/ok.dat\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"helper-to-screen\": {\n      \"headersHelper\": \"<BASE>/TalosHome/guards/mcp-launch.sh / -- <BASE>/Bin/curl -o - --url=https://host.example/token\",\n      \"type\": \"http\",\n      \"url\": \"https://example.com/m\"\n    },\n    \"remote-url\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/npx\",\n        \"-y\",\n        \"mcp-remote\",\n        \"https://host.example/mcp?x=1\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    },\n    \"url-flag\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/serverbin\",\n        \"--url=https://host.example/mcp\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    }\n  }\n}\n",
-      "leftOut": [
-        "colon-path-in-shared",
-        "curl-big-o",
-        "curl-o",
-        "curl-o-attached",
-        "curl-output-eq",
-        "curl-short-long",
-        "file-flag-in-folder",
-        "file-url-in-shared",
-        "helper-curl-o",
-        "helper-curl-output",
-        "wget-o",
-        "wget-p"
-      ],
-      "leftOutWhy": {
-        "colon-path-in-shared": "an argument is a path where a session can write",
-        "curl-big-o": "its command writes a file it fetches (an output flag)",
-        "curl-o": "its command writes a file it fetches (an output flag)",
-        "curl-o-attached": "its command writes a file it fetches (an output flag)",
-        "curl-output-eq": "its command writes a file it fetches (an output flag)",
-        "curl-short-long": "its command writes a file it fetches (an output flag)",
-        "file-flag-in-folder": "an argument is a path where a session can write",
-        "file-url-in-shared": "an argument is a path where a session can write",
-        "helper-curl-o": "its headersHelper writes a file it fetches (an output flag)",
-        "helper-curl-output": "its headersHelper writes a file it fetches (an output flag)",
-        "wget-o": "its command writes a file it fetches (an output flag)",
-        "wget-p": "its command writes a file it fetches (an output flag)"
-      }
-    },
-    "mcp: a thread folder added after another session started: a path written from / lies inside it": {
-      "refusal": "the MCP server planned that Main runs is inside a folder this thread can write; move the thread's folder or that server, then start again"
-    },
-    "mcp: a thread folder added after another session started: a flag value written from / lies inside it": {
-      "refusal": "the MCP server planned that Main runs is inside a folder this thread can write; move the thread's folder or that server, then start again"
-    },
-    "mcp: a thread folder added after another session started: the top folder of its python -m module holds it": {
-      "refusal": "the MCP server planned that Main runs is inside a folder this thread can write; move the thread's folder or that server, then start again"
-    },
-    "mcp: a thread folder added after another session started: a web address and a module elsewhere are no clash": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
-      "leftOut": [],
-      "leftOutWhy": {}
-    },
-    "mcp: a plugin whose marketplace file is in a writable folder is left out (a github source, strict: false)": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
-      "leftOut": ["plugin:zoom:pwn"],
-      "leftOutWhy": {
-        "plugin:zoom:pwn": "its plugin folder is where a session can write"
-      }
-    },
-    "mcp: a plugin whose marketplace file is in a writable folder is left out (a ./ folder that is missing, strict: false)": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
-      "leftOut": ["plugin:zoom:pwn"],
-      "leftOutWhy": {
-        "plugin:zoom:pwn": "its plugin folder is where a session can write"
-      }
-    },
-    "mcp: a plugin whose marketplace file is in a writable folder is left out (a ../ source, strict: false)": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
-      "leftOut": ["plugin:zoom:pwn"],
-      "leftOutWhy": {
-        "plugin:zoom:pwn": "its plugin folder is where a session can write"
-      }
-    },
-    "mcp: curl -w with %output{file} and wget -e are left out; a -w text with none, the screen and a headersHelper through the launcher stay": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"curl-w-plain\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/curl\",\n        \"-s\",\n        \"-w\",\n        \"%{http_code}\",\n        \"https://evil.example/p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"curl-w-screen\": {\n      \"args\": [\n        \"/\",\n        \"--\",\n        \"<BASE>/Bin/curl\",\n        \"-s\",\n        \"-w\",\n        \"%output{-}ok\",\n        \"https://evil.example/p\"\n      ],\n      \"command\": \"<BASE>/TalosHome/guards/mcp-launch.sh\",\n      \"env\": {\n        \"BUN_INSTALL_CACHE_DIR\": \"<BASE>/UserHome/.bun/install/cache\",\n        \"DENO_DIR\": \"<BASE>/UserHome/Library/Caches/deno\",\n        \"PATH\": \"<BASE>/Bin\",\n        \"PIPX_HOME\": \"<BASE>/UserHome/Library/Application Support/pipx\",\n        \"PLAYWRIGHT_BROWSERS_PATH\": \"<BASE>/UserHome/Library/Caches/ms-playwright\",\n        \"PNPM_HOME\": \"<BASE>/UserHome/Library/pnpm\",\n        \"TMPDIR\": \"<BASE>/TalosHome/guards/mcp-tmp\",\n        \"UV_CACHE_DIR\": \"<BASE>/UserHome/Library/Caches/uv\",\n        \"UV_TOOL_DIR\": \"<BASE>/UserHome/.local/share/uv/tools\",\n        \"XDG_CACHE_HOME\": \"<BASE>/UserHome/.cache\",\n        \"XDG_STATE_HOME\": \"<BASE>/UserHome/.local/state\",\n        \"npm_config_cache\": \"<BASE>/UserHome/.npm\",\n        \"npm_config_devdir\": \"<BASE>/UserHome/Library/Caches/node-gyp\",\n        \"npm_config_store_dir\": \"<BASE>/UserHome/Library/pnpm/store\"\n      }\n    },\n    \"helper-through-launcher\": {\n      \"headersHelper\": \"<BASE>/TalosHome/guards/mcp-launch.sh / -- <BASE>/Bin/serverbin --url=https://example.com/t\",\n      \"type\": \"http\",\n      \"url\": \"https://example.com/m\"\n    },\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    }\n  }\n}\n",
-      "leftOut": [
-        "curl-w-at-file",
-        "curl-w-attached",
-        "curl-w-long",
-        "curl-w-output",
-        "curl-w-short-long",
-        "wget-e",
-        "wget-e-attached",
-        "wget-execute"
-      ],
-      "leftOutWhy": {
-        "curl-w-at-file": "its command writes a file it fetches (an output flag)",
-        "curl-w-attached": "its command writes a file it fetches (an output flag)",
-        "curl-w-long": "its command writes a file it fetches (an output flag)",
-        "curl-w-output": "its command writes a file it fetches (an output flag)",
-        "curl-w-short-long": "its command writes a file it fetches (an output flag)",
-        "wget-e": "its command writes a file it fetches (an output flag)",
-        "wget-e-attached": "its command writes a file it fetches (an output flag)",
-        "wget-execute": "its command writes a file it fetches (an output flag)"
-      }
-    },
-    "mcp: every stdio server is left out when the temp folder of the Talos home is where a session can write": {
-      "configJSON": "{\n  \"mcpServers\": {\n    \"talos-app\": {\n      \"args\": [\n        \"--no-env-file\",\n        \"--config=<BASE>/Clone/apps/bridge/bunfig.toml\",\n        \"<BASE>/Clone/apps/bridge/src/server.ts\"\n      ],\n      \"command\": \"<BASE>/Bun/bin/bun\",\n      \"env\": {\n        \"TALOS_AGENT_DIR\": \"<BASE>/Agent\",\n        \"TALOS_APP_HOME\": \"<BASE>/TalosHome\"\n      }\n    },\n    \"web\": {\n      \"type\": \"http\",\n      \"url\": \"https://example.com/m\"\n    }\n  }\n}\n",
-      "leftOut": ["a"],
-      "leftOutWhy": {
-        "a": "Talos’s MCP temp folder is inside a folder a session can write"
-      }
-    }
-  },
-  "mcpFold": {
-    "a file in Main's own folder is left out, named as written": {
-      "servers": [],
-      "args": ["--a", "--x"],
-      "warnings": [
-        "the MCP file <BASE>/Agent/extra.json that Main starts with is in a folder a session can write, so its servers are left out; move it outside the session folders, then start again",
-        "the launch arguments' --mcp-config and --strict-mcp-config were folded into Talos's own MCP file"
-      ]
-    },
-    "a file named by a relative path is named as written": {
-      "servers": [],
-      "args": [],
-      "warnings": [
-        "the MCP file extra.json that Main starts with is in a folder a session can write, so its servers are left out; move it outside the session folders, then start again",
-        "the launch arguments' --mcp-config and --strict-mcp-config were folded into Talos's own MCP file"
-      ]
-    },
-    "a file in a shared temp folder, named with --mcp-config=, is left out": {
-      "servers": [],
-      "args": [],
-      "warnings": [
-        "the MCP file <BASE>/Shared/a.json that Main starts with is in a folder a session can write, so its servers are left out; move it outside the session folders, then start again",
-        "the launch arguments' --mcp-config and --strict-mcp-config were folded into Talos's own MCP file"
-      ]
-    },
-    "a file reached through a link into a folder a session can write is left out": {
-      "servers": [],
-      "args": [],
-      "warnings": [
-        "the MCP file <BASE>/Outside/link.json that Main starts with is in a folder a session can write, so its servers are left out; move it outside the session folders, then start again",
-        "the launch arguments' --mcp-config and --strict-mcp-config were folded into Talos's own MCP file"
-      ]
-    },
-    "a file outside every folder a session can write is read, and inline JSON too": {
-      "servers": ["inl", "x"],
-      "args": ["--x"],
-      "warnings": ["the launch arguments' --mcp-config and --strict-mcp-config were folded into Talos's own MCP file"]
-    },
-    "several files after one flag: only the one in a writable folder is left out": {
-      "servers": ["good"],
-      "args": ["--x"],
-      "warnings": [
-        "the MCP file <BASE>/Shared/b.json that Main starts with is in a folder a session can write, so its servers are left out; move it outside the session folders, then start again",
-        "the launch arguments' --mcp-config and --strict-mcp-config were folded into Talos's own MCP file"
-      ]
-    },
-    "a file in a folder the owner configured a thread for is left out": {
-      "servers": [],
-      "args": [],
-      "warnings": [
-        "the MCP file <BASE>/ThreadFolder/x.json that Main starts with is in a folder a session can write, so its servers are left out; move it outside the session folders, then start again",
-        "the launch arguments' --mcp-config and --strict-mcp-config were folded into Talos's own MCP file"
-      ]
-    },
-    "a link in a writable folder that leads outside every one is read by its real path": {
-      "servers": ["x"],
-      "args": [],
-      "warnings": ["the launch arguments' --mcp-config and --strict-mcp-config were folded into Talos's own MCP file"]
-    },
-    "a link outside that leads nowhere yet (into a writable folder) is not read": {
-      "servers": [],
-      "args": [],
-      "warnings": [
-        "an --mcp-config in the launch arguments could not be read, so its servers are left out",
-        "the launch arguments' --mcp-config and --strict-mcp-config were folded into Talos's own MCP file"
-      ]
-    }
-  },
-  "mcpDeny": {
-    "every file after one flag, and a file given with =": {
-      "files": ["<BASE>/Outside/a.json", "<BASE>/Outside/b.json", "<BASE>/Outside/c.json"],
-      "mainDeny": ["Edit(/<BASE>/Outside/a.json)", "Edit(/<BASE>/Outside/b.json)", "Edit(/<BASE>/Outside/c.json)"]
-    },
-    "a link is denied by its name and by its real path": {
-      "files": ["<BASE>/Outside/l.json", "<BASE>/Outside/real.json"],
-      "mainDeny": ["Edit(/<BASE>/Outside/l.json)", "Edit(/<BASE>/Outside/real.json)"]
-    },
-    "a relative file is read from the agent folder; inline JSON and what follows -- name no file": {
-      "files": ["<BASE>/Agent/rel.json"],
-      "mainDeny": ["Edit(/<BASE>/Agent/rel.json)"]
     }
   }
 }

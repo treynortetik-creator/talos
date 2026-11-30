@@ -7,7 +7,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 INSTALL="$HERE/install.sh"
 T="$(mktemp -d "${TMPDIR:-/tmp}/talos rv d6.XXXXXX")"   # a space in the path on purpose
-trap 'rm -rf "$T"' EXIT
+# the private tmux server below goes too, however the script ends
+trap '[ -z "${SOCK:-}" ] || tmux -L "$SOCK" kill-server 2>/dev/null; rm -rf "$T"' EXIT
 export HOME="$T/home"; mkdir -p "$HOME"
 # The relay wait (relay-wait-test.sh) reads the Mac's Talos settings: keep a session's real app home out of these runs.
 unset TALOS_APP_HOME

@@ -27,6 +27,8 @@ public enum OsSandbox {
     "tripwire.json", "tripwire.writing", "devices.json", "screen", "config.json", "owner-folders.json", "agent-request.json",
     "permission-mode-request.json", "main-restart-check.json", "last-good", "config-history", "relay-connect.json", "relay-auto.json",
     "relay-redeploy-request.json", "relay-redeploy-result.json", "run/shell.sock", "run/shell-seen.json", "secret-backend", "secrets",
+    "worker-events.jsonl", "worker-events.jsonl.1",
+    "signin.json", "signin-answer.json", "signin-app.json", "signin-answer.json.taken",
     "supervisor-control", "supervisor-stopped", "restart-proofs-used.json", "restart-proof-mark.json", "restart-actor.json", "supervisor.json",
     "launch", dirName, "workers", "workers.json",
   ]
@@ -35,14 +37,16 @@ public enum OsSandbox {
     "mod.key", "bridge.key", "bridge.key.next", "bridge.key.prev", "run/hub.sock", "run/shell.sock", "run/shell-seen.json", "enroll-pending",
     "guards", "guards.json", "tripwire.json", "tripwire.writing",
     "agent-request.json", "permission-mode-request.json", "main-restart-check.json", "relay-redeploy-request.json", "relay-redeploy-result.json",
-    "secrets", "supervisor-control", "supervisor-stopped", "restart-proofs-used.json", "restart-proof-mark.json", "restart-actor.json",
+    "secrets",
+    "signin.json", "signin-answer.json", "signin-app.json", "signin-answer.json.taken",
+    "supervisor-control", "supervisor-stopped", "restart-proofs-used.json", "restart-proof-mark.json", "restart-actor.json",
   ]
   /// The files in each `workers/<thread>/` that pass between the supervisor and the bridge or configure the session (WORKER_FILES and the
   /// session's own settings, MCP config, project check and prompt).
   public static let workerControlNames = [
     "wake", "control", "nonce", "ready", "dialog-card.json", "dialog-answer.json", "main-dialog-answer.json", "dialog-result.json",
-    "dialog-proofs-used.json", "main-dialog-proofs-used.json", "wake-written.json", "wake-state.json", "settings.json", "mcp.json",
-    "project-check.json", "system-prompt.md",
+    "dialog-proofs-used.json", "main-dialog-proofs-used.json", "wake-written.json", "wake-state.json", "tabs-wanted.json",
+    "settings.json", "mcp.json", "project-check.json", "system-prompt.md",
   ]
   /// The cache folders a sandboxed session uses instead of the shared ones, which are outside the sandbox's writable area (CACHE_ENV).
   public static let cacheEnv: [(String, String)] = [

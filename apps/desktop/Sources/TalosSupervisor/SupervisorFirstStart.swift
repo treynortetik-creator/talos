@@ -13,6 +13,17 @@ import TalosDesktopCore
 ///   answers it; the key goes through the same guard, one arrow at a time from a fresh read.
 extension Supervisor {
   public static let signInLabel = "sign in"
+  /// Claude is signed in again (the phone's sign-in, or the Mac's window): a Main that shows either sign-in starts afresh. Both may
+  /// say so for one sign-in: the first takes the question down, so the second finds nothing to do.
+  public func restartAfterSignIn() {
+    q.async {
+      guard case .dialog(let label)? = self.needsYou, Self.isSignIn(label: label) else { return }
+      self.needsYou = nil
+      self.publish()
+      self.restartColdLocked()
+    }
+  }
+
   public static let apiKeyLabel = "api key"
   static let apiKeyLifetime: Double = 900
 

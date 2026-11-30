@@ -351,7 +351,7 @@ export class Hub implements Bus {
       noteStandby: (standby) => this.alarms.noteStandby(standby),
       setSuperseded: (on) => setBridgeSuperseded(this.d.store, on),
       sendBridge: (frame) => this.sendBridge(frame),
-      ready: (forApp) => this.ready(forApp),
+      ready: (forApp, bridgeFeatures) => this.ready(forApp, bridgeFeatures),
       broadcastPresence: () => this.broadcastPresence(),
       resendAllUnconsumed: () => this.resendAllUnconsumed(),
       resetStaleStatuses: () => this.status.resetStaleStatuses(),

@@ -67,6 +67,7 @@ extension WorkerManager {
     case .enter: return tmux(id).sendDialogKey(.enter)
     case .escape: return tmux(id).sendEscape()
     case .backspaces(let n): return tmux(id).sendBackspaces(n)
+    case .arrow(let a): return tmux(id).sendTabArrow(a)
     }
   }
 }

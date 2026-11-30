@@ -37,6 +37,9 @@ public enum RichPush {
     public static let cardLowCategory = "TALOS_CARD_LOW"
     public static let replyActionId = "TALOS_ACT_REPLY"
     public static let approveLowActionId = "TALOS_ACT_APPROVE_LOW"
+    /// The card notification of a phone that holds an act-device certificate: Approve runs in the background for every card.
+    public static let cardActCategory = "TALOS_CARD_ACT"
+    public static let approveCardActionId = "TALOS_ACT_APPROVE_CARD"
     /// The HKDF info string, the same bytes as SEAL_INFO.
     static let sealInfo = "talos-push/v1 aes-256-gcm"
     public static let replyMaxChars = 4000
@@ -44,7 +47,7 @@ public enum RichPush {
     /// it is part of `shownHash` (NOTICE_TITLE in push-rich.ts).
     public static let noticeTitle = "Talos"
     /// The categories that sign something on a press. Only the extension may set them, from a seal it opened.
-    static let signingCategories: Set<String> = [replyCategory, cardLowCategory]
+    static let signingCategories: Set<String> = [replyCategory, cardLowCategory, cardActCategory]
     /// Where the extension leaves what a press needs (`act(for:shown:userInfo:userText:)`).
     static let richKey = "talos_rich"
     /// The `shownHash` version an Approve is signed with (SHOWN_VERSION in push-rich.ts).
@@ -128,13 +131,17 @@ public enum RichPush {
         return "sha256:" + digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Which buttons this notification gets once it is open. A Reply needs a thread to go to. An Approve is offered only for a
-    /// low-risk card that arrived with its id and hash (the relay sends those only when the text IS the whole card). Anything
-    /// else keeps the category Apple delivered (Open, or the card's Open / Approve which opens the app).
-    public static func category(for c: RichContent) -> String? {
+    /// Which buttons this notification gets once it is open. A Reply needs a thread to go to. With an act-device certificate
+    /// (`actCert`), every card that arrived with its id and hash gets a background Approve, whatever its kind or risk. Without
+    /// one, only a low-risk card the text shows whole does (the relay sends `risk` with id and hash only then, or the risk is
+    /// high). Anything else keeps the category Apple delivered (Open, or the card's Open / Approve which opens the app).
+    public static func category(for c: RichContent, actCert: Bool = false) -> String? {
         switch c.kind {
         case "reply": return c.threadId != nil ? replyCategory : nil
-        case "card": return c.cardId != nil && c.risk == "low" && c.payloadHash != nil ? cardLowCategory : nil
+        case "card":
+            guard c.cardId != nil, c.payloadHash != nil else { return nil }
+            if actCert { return cardActCategory }
+            return c.risk == "low" ? cardLowCategory : nil
         default: return nil
         }
     }
@@ -169,7 +176,7 @@ public enum RichPush {
     /// accept. Without a `keyId` the buttons carry neither, and a press refuses them.
     public static func deliver(
         _ inbound: Delivery, opened: RichContent?, keyId: String? = nil, sealKey: P256.KeyAgreement.PrivateKey? = nil,
-        activeKeyId: String? = nil
+        activeKeyId: String? = nil, actCert: Bool = false
     ) -> Delivery {
         var out = inbound
         out.userInfo.removeValue(forKey: richKey)
@@ -186,7 +193,7 @@ public enum RichPush {
         // Marks this notification as holding opened words, so sign-out and "fixed phrase only" can take it off the screen.
         out.userInfo[PushCore.textMarkerKey] = PushCore.textMarkerValue
         if let keyId, keyId != activeKeyId || sealKey == nil { return out }
-        if let category = category(for: content) {
+        if let category = category(for: content, actCert: actCert) {
             out.category = category
             // What the app needs to act on a button press, taken from inside the seal: where a Reply goes, which card an
             // Approve is for and the hash of the words shown. The sealed bytes are dropped.
@@ -264,7 +271,93 @@ public enum RichPush {
         }
     }
 
-    public enum ActError: Error, Equatable { case noGrant, grantExpired, noScope, empty, tooLong }
+    public enum ActError: Error, Equatable { case noGrant, grantExpired, noScope, empty, tooLong, noCert }
+
+    // MARK: the act-device certificate (packages/protocol/src/act-device.ts)
+
+    /// The fields of a stored certificate the phone needs. It has no expiry: revoking the device is what turns it off.
+    public struct ActCertInfo: Equatable, Sendable {
+        public let deviceId: String
+        public let actPub: String
+        public let osig: String
+    }
+
+    public static func actCertInfo(_ certJson: String) -> ActCertInfo? {
+        guard let json = try? JSONSerialization.jsonObject(with: Data(certJson.utf8)) as? [String: Any],
+              json["type"] as? String == "native.act_device", let device = json["device_id"] as? String,
+              let pub = json["act_pub"] as? String, let osig = json["osig"] as? String, osig.count == 86 else { return nil }
+        return ActCertInfo(deviceId: device, actPub: pub, osig: osig)
+    }
+
+    /// True when the certificate is for exactly this key and this device.
+    public static func certNames(_ certJson: String, actPub: String, deviceId: String) -> Bool {
+        guard let c = actCertInfo(certJson) else { return false }
+        return c.actPub == actPub && c.deviceId == deviceId
+    }
+
+    /// What the page is told about the act-device key: its public half, and the signature of the stored certificate while that
+    /// certificate is for this key and this device. The relay takes a tap only under the very certificate it holds, so the page
+    /// makes a new one when this signature is missing or is not the relay's.
+    public static func actKeyAnswer(actPub: String, certJson: String?, deviceId: String?) -> [String: String] {
+        var answer = ["act_pub": actPub]
+        if let cert = certJson.flatMap(actCertInfo), cert.actPub == actPub, cert.deviceId == deviceId {
+            answer["cert_osig"] = cert.osig
+        }
+        return answer
+    }
+
+    /// Whether the relay's answer to a tap signed under the certificate says to forget that certificate. The relay refuses
+    /// one it does not hold as a bad signature; with it gone, the next time the app opens a new one is made.
+    public static func dropsActCert(status: Int?, code: String?) -> Bool {
+        status == 401 && code == "bad_signature"
+    }
+
+    /// How a tap is sent when it was signed under `cert` (nil: it was not). An answer that refuses that certificate drops it
+    /// first, so it is gone by the time the press ends.
+    public static func droppingRefusedCert(
+        _ cert: String?, drop: @escaping (String) -> Void, via transport: @escaping QuickActRun.Transport
+    ) -> QuickActRun.Transport {
+        guard let cert else { return transport }
+        return { body, reply in
+            transport(body) { status, code in
+                if dropsActCert(status: status, code: code) { drop(cert) }
+                reply(status, code)
+            }
+        }
+    }
+
+    /// The exact string the act-device key signs (`actCardSigningInput`).
+    public static func actCardSigningInput(
+        deviceId: String, id: String, ts: String, grantOsig: String, certOsig: String, body: String
+    ) -> String {
+        "talos-act-card/v1\n\(deviceId)\n\(id)\n\(ts)\n\(grantOsig)\n\(certOsig)\n\(body)"
+    }
+
+    /// An Approve signed by the act-device key. `sign` returns the raw 64-byte signature of the bytes it is given (the Secure
+    /// Enclave in the app, a software key in tests). The grant and the certificate travel as the exact strings the relay holds.
+    /// Only an Approve is ever signed this way, and only with a certificate for the grant's device.
+    public static func signCardApprove(
+        _ act: Act, grantJson: String, certJson: String, id: String, now: Date, sign: (Data) throws -> Data
+    ) throws -> [String: String] {
+        guard let g = grantInfo(grantJson) else { throw ActError.noGrant }
+        guard g.expMs > now.timeIntervalSince1970 * 1000 else { throw ActError.grantExpired }
+        guard case .approve = act else { throw ActError.noScope }
+        guard let c = actCertInfo(certJson), c.deviceId == g.deviceId else { throw ActError.noCert }
+        let ts = timestamp(now)
+        let body = act.bodyJson
+        let input = actCardSigningInput(deviceId: g.deviceId, id: id, ts: ts, grantOsig: g.osig, certOsig: c.osig, body: body)
+        let sig = try sign(Data(input.utf8))
+        return [
+            "v": "1", "id": id, "ts": ts, "type": "native.act", "device_id": g.deviceId, "grant": grantJson, "body": body,
+            "asig": Base64URL.encode(sig), "cert": certJson,
+        ]
+    }
+
+    private static func timestamp(_ date: Date) -> String {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f.string(from: date)
+    }
 
     /// The exact string that is signed (`actSigningInput`).
     public static func actSigningInput(deviceId: String, id: String, ts: String, grantOsig: String, body: String) -> String {
@@ -281,9 +374,7 @@ public enum RichPush {
             if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw ActError.empty }
             if text.count > replyMaxChars { throw ActError.tooLong }
         }
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let ts = f.string(from: now)
+        let ts = timestamp(now)
         let body = act.bodyJson
         let input = actSigningInput(deviceId: g.deviceId, id: id, ts: ts, grantOsig: g.osig, body: body)
         let sig = try key.signature(for: Data(input.utf8))
@@ -332,7 +423,7 @@ public enum RichPush {
         case .reply:
             guard let thread = rich["t"], let text = userText else { return nil }
             return .reply(threadId: thread, text: text)
-        case .approveLow:
+        case .approveLow, .approveCard:
             guard let card = rich["c"], let hash = rich["h"], let stored = rich["shown"] else { return nil }
             let seen = shownHash(shown.body, subtitle: shown.subtitle, title: shown.title)
             guard seen == stored else { return nil }
@@ -402,7 +493,8 @@ public enum RichPush {
         case "mac_update_needed": return .failed("Update Talos on your Mac to use notification buttons.")
         case "stepup_required", "open_in_app", "card_hash_mismatch": return .failed("This one needs you to open Talos.")
         case "act_stale", "act_future", "expired": return .failed("That took too long. Open Talos and try again.")
-        case "grant_not_current", "device_not_trusted", "scope", "bad_grant", "bad_signature", "bad_act_signature", "grant_mismatch":
+        case "grant_not_current", "device_not_trusted", "scope", "bad_grant", "bad_signature", "bad_act_signature", "grant_mismatch",
+             "bad_cert", "cert_mismatch":
             return .failed("Notification buttons need Talos opened once to renew. Open Talos.")
         case "unknown_thread": return .failed("That thread is gone. Open Talos.")
         case "replay": return .failed("That tap was already used. Open Talos to check.")

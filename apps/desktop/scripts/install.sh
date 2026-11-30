@@ -158,6 +158,7 @@ esac
 
 TARGET="$DEST/Talos.app" NEW="$DEST/.Talos.app.new" OLD="$DEST/.Talos.app.old" PREV="$DEST/.Talos.app.previous"
 LOCK="$DEST/.Talos.app.lock" LOCKED=0 STAGED=0
+TAKEOVER="$LOCK.takeover" TAKING=0
 
 # The prebuilt app: fetched into a folder only this user can read, and checked there before any of the install below sees it.
 # Every check works on that private copy, so the file that was checked is the file that is installed.
@@ -316,31 +317,79 @@ if [ "$MODE" = install ]; then
 fi
 [ "$MODE" = rollback ] || mkdir -p "$DEST"
 
+# lock: begin (install-lock-test.sh runs exactly this block)
 # One install or rollback at a time per folder: mkdir is the atomic claim. A lock whose owner is gone is taken over.
-take_lock() {
-  local owner lock_mtime
-  if ! mkdir "$LOCK" 2>/dev/null; then
-    [ -e "$LOCK" ] || [ -L "$LOCK" ] || { echo "install: cannot write to $DEST; nothing was changed" >&2; exit 1; }
-    owner="$(cat "$LOCK/pid" 2>/dev/null || true)"
-    case "$owner" in ''|*[!0-9]*) owner="" ;; esac
-    if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
-      echo "install: another install or rollback (pid $owner) is running in $DEST; nothing was changed" >&2; exit 7
-    fi
-    # No pid is a run that made the lock a moment ago and has not written it yet (mkdir and the pid write are two steps): not a dead
-    # owner. Such a lock is taken over only once it is old (30 s); a young one, or one whose age cannot be read, is busy.
-    if [ -z "$owner" ]; then
-      lock_mtime="$(/usr/bin/stat -f %m "$LOCK" 2>/dev/null || true)"
-      case "$lock_mtime" in ''|*[!0-9]*) lock_mtime="" ;; esac
-      if [ -z "$lock_mtime" ] || [ $(( $(/bin/date +%s) - lock_mtime )) -lt 30 ]; then
-        echo "install: another install or rollback is starting in $DEST; nothing was changed" >&2; exit 7
-      fi
-    fi
-    rm -rf "$LOCK"
-    mkdir "$LOCK" 2>/dev/null || { echo "install: another install or rollback is running in $DEST; nothing was changed" >&2; exit 7; }
+# The owner is only a pid, checked with kill -0: nothing checks that the process is an installer. A pid that was reused by another
+# live process of this user therefore reads as busy (exit 7, however old the lock is) until that process ends or the lock folder is
+# removed by hand: refusing is the safe mistake.
+busy() { echo "install: another install or rollback $1 in $DEST; nothing was changed" >&2; exit 7; }
+# older_than_30s <path>: false also when its age cannot be read.
+older_than_30s() {
+  local mtime
+  mtime="$(/usr/bin/stat -f %m "$1" 2>/dev/null || true)"
+  case "$mtime" in ''|*[!0-9]*) return 1 ;; esac
+  [ $(( $(/bin/date +%s) - mtime )) -ge 30 ]
+}
+lock_owner() {
+  local owner
+  owner="$(cat "$LOCK/pid" 2>/dev/null || true)"
+  case "$owner" in ''|*[!0-9]*) owner="" ;; esac
+  printf '%s' "$owner"
+}
+# Returns only when the lock that is there is abandoned; otherwise the run ends here with exit 7.
+require_stale_lock() {
+  local owner
+  owner="$(lock_owner)"
+  # No pid is a run that made the lock a moment ago and has not written it yet (mkdir and the pid write are two steps): not a dead
+  # owner. Such a lock is taken over only once it is old (30 s); a young one, or one whose age cannot be read, is busy.
+  if [ -z "$owner" ]; then
+    older_than_30s "$LOCK" || busy "is starting"
+    return 0
   fi
+  if kill -0 "$owner" 2>/dev/null; then busy "(pid $owner) is running"; fi
+  # The owner may have finished after its pid was read, and another run claimed the folder since. A dead owner's lock still
+  # names it when read again after it was seen to be gone.
+  [ "$(lock_owner)" = "$owner" ] || busy "is running"
+}
+take_lock() {
+  if mkdir "$LOCK" 2>/dev/null; then
+    LOCKED=1
+    echo $$ > "$LOCK/pid"
+    return 0
+  fi
+  # No lock there either: the folder cannot be written, or the lock was released a moment ago (then it is claimed below).
+  if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
+    require_stale_lock
+  elif [ ! -w "$DEST" ]; then
+    echo "install: cannot write to $DEST; nothing was changed" >&2; exit 1
+  fi
+  # Judging a lock stale and removing it are two steps, so only the run that makes the takeover folder may remove one, and it
+  # judges the lock again once it has that folder: what it saw before may be another run's new lock by now.
+  if ! mkdir "$TAKEOVER" 2>/dev/null; then
+    # A run killed during a takeover leaves the folder behind. The run that finds it old removes it and stops: if it went on,
+    # a second run that had also found it old could remove the folder this one had just made, and both would be inside.
+    if older_than_30s "$TAKEOVER" && rmdir "$TAKEOVER" 2>/dev/null; then
+      echo "install: removed what an interrupted takeover left in $DEST; nothing else was changed; run this again" >&2; exit 7
+    fi
+    busy "is taking over"
+  fi
+  TAKING=1
+  if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
+    require_stale_lock
+    rm -rf "$LOCK"
+  fi
+  # A run that found no lock at all needs no takeover folder, and may claim this one first.
+  mkdir "$LOCK" 2>/dev/null || busy "is running"
   LOCKED=1
   echo $$ > "$LOCK/pid"
+  release_takeover
 }
+release_takeover() {
+  [ "$TAKING" = 1 ] || return 0
+  rmdir "$TAKEOVER" 2>/dev/null || true
+  TAKING=0
+}
+# lock: end
 # An interrupted swap left no Talos.app but the copy that was set aside: put it back.
 put_back() {
   if [ ! -e "$TARGET" ] && [ ! -L "$TARGET" ] && is_talos_dir "$OLD"; then
@@ -379,6 +428,7 @@ on_exit() {
     fi
     rm -rf "$LOCK"
   fi
+  release_takeover
   exit "$rc"
 }
 trap on_exit EXIT

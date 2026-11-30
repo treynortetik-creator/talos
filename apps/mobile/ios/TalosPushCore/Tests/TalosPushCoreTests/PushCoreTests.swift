@@ -50,7 +50,7 @@ final class PushCoreTests: XCTestCase {
     }
 
     func testCategoriesMatchTheRelaysAndOnlyCardsHaveApprove() {
-        XCTAssertEqual(PushCore.categories.map(\.identifier), ["TALOS_OPEN", "TALOS_CARD", "TALOS_REPLY", "TALOS_CARD_LOW"])
+        XCTAssertEqual(PushCore.categories.map(\.identifier), ["TALOS_OPEN", "TALOS_CARD", "TALOS_REPLY", "TALOS_CARD_LOW", "TALOS_CARD_ACT"])
         XCTAssertEqual(PushCore.categories[0].buttons.map(\.title), ["Open"])
         XCTAssertEqual(PushCore.categories[1].buttons.map(\.title), ["Open", "Approve"])
         XCTAssertEqual(PushCore.categories[2].buttons.map(\.title), ["Open", "Reply"])
@@ -200,11 +200,11 @@ final class PushCoreIosWiringTests: XCTestCase {
         var deleted: [String] = []
         let id = "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"
         PushCore.deleteNotificationSecrets(keyId: id) { deleted.append($0) }
-        XCTAssertEqual(Set(deleted), ["enc.\(id)", "act.\(id)", "grant.\(id)"])
-        XCTAssertEqual(deleted.count, 3)
+        XCTAssertEqual(Set(deleted), ["enc.\(id)", "act.\(id)", "grant.\(id)", "acert.\(id)"])
+        XCTAssertEqual(deleted.count, 4)
         var legacy: [String] = []
         PushCore.deleteLegacyNotificationSecrets { legacy.append($0) }
-        XCTAssertEqual(Set(legacy), ["enc", "act", "grant"])
+        XCTAssertEqual(Set(legacy), ["enc", "act", "grant", "acert"])
     }
 
     func testSignOutTakesOnlyOpenedWordsOffTheScreen() {

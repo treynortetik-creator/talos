@@ -17,6 +17,9 @@ struct DeafState {
   var backSince: Double?
   /// The guard's reason for the last key it refused for this pane (`guardRead`).
   var lastWhy: String?
+  /// When (awake clock) the guard last refused a key for the screen's own sake: a plain screen read that looks fine does not end the run
+  /// within `refusalWins` of it (the guard reads the colours, the screen read does not).
+  var lastRefusalAwake: Double?
   /// This run's notice was held back by the debounce (a thread that flaps is told once in `noticeDebounce`): so its clearing is not told either.
   var silent = false
 }
@@ -35,7 +38,10 @@ extension WorkerManager {
     if case .deaf = look { look = DeafWatch.look(rows, escaped: paneRows(id)) }
     switch look {
     case .none: return
-    case .clear: deafLook(id, deaf: false)
+    case .clear:
+      // the guard's read of the same pane, with its colours, refused a key a moment ago: the key's read wins over this plain one
+      if let at = rt[id]?.deaf.lastRefusalAwake, awake() - at < Self.refusalWins { return }
+      deafLook(id, deaf: false)
     case .deaf(let why):
       // a turn can hide the box: a screen with no box is let go while one runs
       if busy, why == "no_input_box" { return }
@@ -53,6 +59,14 @@ extension WorkerManager {
     w.recoverAfter = options.deafAfter.recover
     let steps = w.observe(deaf: deaf, awake: awake(), wall: now())
     rt[id]?.deaf.watch = w
+    applyDeafSteps(id, steps)
+  }
+
+  /// How long a refused key outweighs a screen read that looks fine (seconds).
+  static let refusalWins: Double = 5
+
+  /// What became due on the watch: told, flagged or recovered.
+  func applyDeafSteps(_ id: String, _ steps: [DeafWatch.Step]) {
     for step in steps {
       switch step {
       case .notice:
@@ -84,12 +98,20 @@ extension WorkerManager {
   func countDeafRefusal(_ id: String, why: String) {
     rt[id]?.deaf.lastWhy = why
     guard DeafWatch.isDeaf(why: why) else { return }
+    rt[id]?.deaf.lastRefusalAwake = awake()
     rt[id]?.deaf.watch.countRefusal(wall: now())
   }
 
   /// A refused pointer is a look too, whatever the pane is doing (`noteHeldPointer(.refused)`).
   func noteRefusedPointer(_ id: String) {
-    if DeafWatch.isDeaf(why: rt[id]?.deaf.lastWhy) { deafLook(id, deaf: true) }
+    guard DeafWatch.isDeaf(why: rt[id]?.deaf.lastWhy) else { return }
+    deafLook(id, deaf: true)
+    // a pointer refused tick after tick is told and flagged at once (`DeafWatch.pointerRefused`), whatever the screen reads say
+    guard var w = rt[id]?.deaf.watch else { return }
+    w.pointerTries = options.deafPointerTries
+    let steps = w.pointerRefused(wall: now())
+    rt[id]?.deaf.watch = w
+    applyDeafSteps(id, steps)
   }
 
   /// A thread that was running deaf when its pane went away (a restart, a park, an exit): its run ends here and its recovery is said when

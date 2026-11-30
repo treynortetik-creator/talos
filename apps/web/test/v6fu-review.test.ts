@@ -266,7 +266,9 @@ describe('a history.page nobody asked for is dropped (finding 6)', () => {
     const c = await start()
     const p = c.loadHistory('general', 5).catch((e: Error) => e)
     const req = await (bridge as FakeBridge).expectFrame('history.request', () => true, { direction: 'in' })
-    ;(bridge as FakeBridge).send(
+    // a page for our request id but another thread, from a relay that is not playing fair (the real relay hands the Mac's one
+    // page to the asker and forgets the request, so the Mac's right page below could not follow a wrong one from the Mac)
+    ;(relay as FakeRelay).sendToApps(
       mkFrame('history.page', {
         request_id: req.request_id,
         thread_id: 'work',

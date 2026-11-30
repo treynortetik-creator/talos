@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { type WakeFileT, wakeDecision } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
 import { GOVERNOR_PARK_RETRY_MS } from '../src/router/router.ts'
-import { takeWake } from '../src/supervisor/workers-file.ts'
+import { takeWake } from '../src/worker-lifecycle/workers-file.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
 
 let h: Harness | undefined

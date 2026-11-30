@@ -44,6 +44,7 @@ import {
 import type { WorkerStore } from '../worker/store.ts'
 import { noteStatusSent } from '../worker/working-row.ts'
 import { cliParityRefusal } from './cli-parity.ts'
+import { peerPidField } from './peer-pid.ts'
 import { type FenceDeps, workerFrameProblem } from './worker-fence.ts'
 import { dropPage, FILE_TOOLS, type PageUp, runFileTool } from './worker-files.ts'
 
@@ -439,6 +440,8 @@ export class HubServer {
         tool_name: msg.tool_name,
         tool_input: msg.tool_input,
         ...(msg.pid !== undefined ? { pid: msg.pid } : {}),
+        // the kernel's word for who is at the other end, for the proof of Main's scope (permission/always-tools.ts); never the hook's own
+        ...(msg.thread_id === undefined ? peerPidField(c.sock) : {}),
         ...(msg.cwd !== undefined ? { cwd: msg.cwd } : {}),
         ...(msg.permission_mode !== undefined ? { mode: msg.permission_mode } : {}),
         ...(msg.suggest !== undefined ? { suggest: msg.suggest } : {}),
@@ -771,10 +774,15 @@ export class HubServer {
       if (sent && f.type === 'status') noteStatusSent(ctx, f.thread_id, f.state)
       return { ok: true, state: 'sent' }
     }
+    // a dedicated thread's agent reply goes out with `push: false` while the relay takes turn pushes: its turn pushes once, at its end
+    // (router/turn-push.ts). What the turn owes is written now, before the send: a slow ack must not put the reply after the turn's end.
+    const owed = f.type === 'reply' ? ctx.turnPush?.take(thread, f.message, f.silent === true) : undefined
+    const out: Frame = owed?.mark === true && f.type === 'reply' ? { ...f, push: false } : f
     try {
-      const r = await ctx.transport.sendDurable(f)
+      const r = await ctx.transport.sendDurable(out)
       return { ok: true, state: r.state === 'acked' ? 'sent' : 'queued' }
     } catch (e) {
+      owed?.undo()
       const code = (e as { code?: string }).code ?? 'internal'
       return { ok: false, code: String(code).slice(0, 40), message: (e as Error).message }
     }

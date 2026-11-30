@@ -47,7 +47,9 @@ diff against every class below.
   first: break the code, watch it fail, restore it.
 - **Enforced by:** partly. Gate check: the timing lint (`scripts/timing-lint.ts`; a skipped test needs `// skip: <why>`).
   Test: the leak guard (`packages/testkit/src/leak-guard.ts`) fails a test file that leaves cwd, env, the clock or timers
-  changed. Whether a test goes red when the code breaks: reviewer only.
+  changed.
+  Test: the test relay against the real hub, for every frame type (`apps/relay/test/core/frame-table-fake-vs-real.test.ts`);
+  both read their frame sets off `FRAME_TABLE`, and `packages/protocol/test/frame-lists.test.ts` fails a hand-kept set of frame types. Whether a test goes red when the code breaks: reviewer only.
 
 ### 5. Silent failure
 

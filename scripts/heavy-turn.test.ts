@@ -85,7 +85,8 @@ function machine(extra: Record<string, string> = {}) {
   }
   // a CI run: takes a run slot as ci-local.sh does (ci_acquire_slot), writes <tag>.ran, waits for <tag>.go, releases. inner: it then
   // takes a CI slot of the suites mutex the way a job does (no CI_MUTEX_WHAT: a ci ticket) and writes <tag>.inner
-  const ci = (name: string, more: Record<string, string> = {}, inner = false) => {
+  // 'quiet': the unit is check's quiet group (ci_mutex_all, every one of CI's slots), asked for only once <name>.start is there
+  const ci = (name: string, more: Record<string, string> = {}, inner: boolean | 'quiet' = false) => {
     const script = join(cache, `${name}.ci.sh`)
     writeFileSync(
       script,
@@ -96,7 +97,8 @@ CI_SLOTS=\${CI_SLOTS:-3} CI_MAX_LOAD=0 CI_POLL=\${CI_POLL:-0.1} CI_LOCK_TIMEOUT=
 trap 'ci_release_all' EXIT
 ci_acquire_slot "$LOCKS" "${name}" || exit 1
 echo "$$" > "${cache}/${name}.ran"
-${inner ? `ci_mutex "$LOCKS" suites touch "${cache}/${name}.inner"` : ''}
+${inner === 'quiet' ? waitForFile(`${cache}/${name}.start`) : ''}
+${inner ? `${inner === 'quiet' ? 'ci_mutex_all' : 'ci_mutex'} "$LOCKS" suites touch "${cache}/${name}.inner"` : ''}
 ${waitForFile(`${cache}/${name}.go`)}
 `,
     )
@@ -609,6 +611,48 @@ describe('gate and CI take turns', () => {
     expect(readFileSync(join(m.cache, 'logs', 'lock-waits.tsv'), 'utf8')).toMatch(
       /\tturn\t[^\t]*\t[1-9]\d*\tgot\tturn\n/,
     )
+  })
+
+  it('a ci step that waits for the turn steps out of line: an admitted run’s quiet group still goes, then the gate, then the step', async () => {
+    const m = machine()
+    const run = m.ci('runA', {}, 'quiet')
+    await m.until(() => m.ran('runA'))
+    const g = m.gate('g1') // waits for the run
+    await m.until(() => /CI runs hold the machine/.test(g.err()))
+    // a workflow step: it waits for the queued gate, and its CI ticket is older than the quiet group's
+    const step = spawn('bash', [HL, 'ci', 'step', '--', 'touch', join(m.cache, 'step.ran')], { env: m.env })
+    kids.push(step)
+    let said = ''
+    step.stderr?.on('data', (d) => {
+      said += d
+    })
+    const stepDone = new Promise<number | null>((r) => step.on('exit', (code) => r(code)))
+    await m.until(() => /gates that are queued go before this run/.test(said))
+    writeFileSync(join(m.cache, 'runA.start'), '') // the quiet group takes CI's slots only when first in line
+    await m.until(() => m.has('runA.inner'))
+    expect(m.ran('step')).toBe(false)
+    run.go()
+    await m.until(() => m.ran('g1'))
+    expect(m.ran('step')).toBe(false) // out of line while it waits, but still waiting
+    g.go()
+    expect([await run.done, await g.done, await stepDone]).toEqual([0, 0, 0])
+    expect(m.ran('step')).toBe(true)
+    expect(m.queue('suites')).toEqual([])
+  })
+
+  it('a ci step that gives up while out of line leaves no ticket behind', async () => {
+    const m = machine()
+    const g = m.gate('g1')
+    await m.until(() => m.ran('g1'))
+    const step = spawnSync('bash', [HL, 'ci', 'step', '--', 'true'], {
+      env: { ...m.env, HEAVY_LOCK_TIMEOUT: '2' },
+      encoding: 'utf8',
+      timeout: 30_000 * F,
+    })
+    expect(step.status).toBe(75)
+    expect(m.queue('suites')).toEqual([])
+    g.go()
+    expect(await g.done).toBe(0)
   })
 
   it('an admitted run goes on with its own holds while a gate waits (no deadlock)', async () => {

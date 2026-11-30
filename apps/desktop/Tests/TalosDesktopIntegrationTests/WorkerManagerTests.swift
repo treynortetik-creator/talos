@@ -39,6 +39,7 @@ final class WorkerRig: @unchecked Sendable {
     log = root + "/fake.log"
     typed = root + "/typed.log"
     envLog = root + "/env"
+    TmuxReaper.watchThisRun()
     socket = "talos-test-\(getpid())-\(UInt32.random(in: 0...UInt32.max))"
     for d in [talosHome, agentDir, root + "/home"] {
       try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true)
@@ -60,6 +61,11 @@ final class WorkerRig: @unchecked Sendable {
     ].merging(extraEnv) { _, b in b }
     makeManager()
   }
+
+  /// The rig's ready timeout, unless a test is about that timeout and sets its own. A start is a tmux session, the fake's shell and
+  /// its ready file, real processes whatever the test's clocks say: with the whole suite beside it that has taken longer than 8 s,
+  /// which then failed the start (`start_failed`) for no reason of the test's. A start that works ends the wait the moment it is up.
+  static let startLimit = 60.0
 
   /// The first tick of a manager made right after another one detached. It must win `workers.lock`: the lock is released with
   /// `flock(LOCK_UN)`, so a copy of the old descriptor that a spawn in flight still holds cannot keep it. A tick that did not
@@ -84,7 +90,7 @@ final class WorkerRig: @unchecked Sendable {
     o.home = root + "/home"
     o.tick = 0.2
     o.heartbeat = 0.5
-    o.readyTimeout = 8
+    o.readyTimeout = Self.startLimit
     o.parkGrace = 2
     o.echoWait *= waitScale  // a key gets longer to show on a slow machine, as every wait does
     o.idleSecondsOverride = idle

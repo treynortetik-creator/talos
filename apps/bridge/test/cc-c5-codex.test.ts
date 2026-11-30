@@ -3,12 +3,12 @@
 // documented event and item types (https://learn.chatgpt.com/docs/non-interactive-mode.md); the inner fields of their
 // command_execution and file_change items are not verified against a real run. No test calls the real codex.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { CODEX_FORBIDDEN_FLAGS } from '@talos-app/protocol'
 import { runCli } from '../src/cli.ts'
-import { type CodexRunDeps, parseCodexLine, runCodex } from '../src/codex.ts'
+import { type CodexRunDeps, collectProduced, markDir, parseCodexLine, runCodex } from '../src/codex.ts'
 import { type Harness, startHarness } from './helpers.ts'
 
 const FIX = resolve(import.meta.dir, 'fixtures')
@@ -233,7 +233,6 @@ describe('codex run', () => {
     const dir = mkdtempSync(join(root, 'repo-'))
     Bun.spawnSync(['git', '-C', dir, 'init', '-q'])
     writeFileSync(join(dir, 'old.txt'), 'old')
-    await Bun.sleep(30)
     const { calls, deps } = spyDeps({ now: () => Date.now() })
     const r = await runCodex({ ...base, dir, sandbox: 'workspace-write' }, deps)
     const names = r.files.map((f) => f.split('/').pop()).sort()
@@ -241,6 +240,54 @@ describe('codex run', () => {
     expect(calls.find((c) => c.tool === 'reply' && !c.args.silent)?.args.files).toEqual(r.files)
     const argv = readFileSync(join(root, 'argv.log'), 'utf8')
     expect(argv).toContain('workspace-write')
+  })
+
+  test('what a run produced is told by what was there before it, not by comparing file times with the clock', async () => {
+    // Linux stamps files from a coarse clock that can read a few ms behind Date.now() (seen as flakes on 11-28). Here the
+    // process clock is a minute ahead of the file system: a file-time check misses every file; a before/after look does not.
+    set('FAKE_GENIMG', '1')
+    set('FAKE_PNG', 'pic.png')
+    set('FAKE_WRITE', 'edited.txt')
+    const dir = mkdtempSync(join(root, 'repo-'))
+    Bun.spawnSync(['git', '-C', dir, 'init', '-q'])
+    writeFileSync(join(dir, 'pic.png'), 'an older image') // rewritten by the run: an image that changed is attached
+    writeFileSync(join(dir, 'edited.txt'), 'before') // rewritten by the run: an edited file that is not an image is not
+    writeFileSync(join(dir, 'untouched.png'), 'img')
+    const { deps } = spyDeps({ now: () => Date.now() + 60_000 })
+    const r = await runCodex({ ...base, dir, sandbox: 'workspace-write' }, deps)
+    expect(r.files.map((f) => f.split('/').pop()).sort()).toEqual(['exec-1.png', 'pic.png'])
+    set('FAKE_WRITE', '.env.local')
+    set('FAKE_PNG', undefined)
+    const second = spyDeps({ now: () => Date.now() + 60_000 })
+    const again = await runCodex({ ...base, dir, sandbox: 'workspace-write' }, second.deps)
+    // the image from the first run is old now; the new protected file is found, so it is named rather than lost
+    expect(again.files.map((f) => f.split('/').pop())).toEqual(['exec-1.png'])
+    const final = second.calls.find((c) => c.tool === 'reply' && !c.args.silent)
+    expect(String(final?.args.text)).toContain('Not attached: .env.local (protected file')
+  })
+
+  test('a file deleted and made again at the same path counts as new, even when the inode number comes back', () => {
+    // Linux often gives a freed inode number to the next file made, so a delete and remake can keep the number. The record
+    // below is what such a run leaves: the same inode as now, an older birth. The birthtime inequality is what catches it.
+    const dir = mkdtempSync(join(root, 'repo-'))
+    for (const n of ['report.md', '.env.local', 'kept.md']) writeFileSync(join(dir, n), 'before')
+    const real = markDir(dir)
+    for (const n of ['report.md', '.env.local']) {
+      rmSync(join(dir, n))
+      writeFileSync(join(dir, n), 'after')
+    }
+    const before = new Map(
+      [...real].map(([p, m]) => {
+        const st = statSync(p)
+        return [p, p.endsWith('kept.md') ? m : { ...m, ino: st.ino, birthtimeMs: st.birthtimeMs - 1000 }]
+      }),
+    )
+    const names = collectProduced(dir, before, undefined).files.map((f) => f.split('/').pop())
+    // .env.local is found here, so runCodex names it in "Not attached" (the .env test above) instead of losing it
+    expect(names.sort()).toEqual(['.env.local', 'report.md'])
+    // no birthtime (0: the file system has none) falls back to the inode, so the same inode is not new
+    const noBirth = new Map([...before].map(([p, m]) => [p, { ...m, birthtimeMs: 0 }]))
+    expect(collectProduced(dir, noBirth, undefined).files).toEqual([])
   })
 
   test('an answer over the reply cap is attached whole as codex-answer.md with a preview', async () => {

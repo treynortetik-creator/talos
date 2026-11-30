@@ -7,7 +7,7 @@ import TalosRelayCore
 
 @testable import App
 
-/// The Reply press, end to end through `TalosQuickAct.run` with the Keychain, the network and the clock replaced: what it reads,
+/// The Reply and card Approve presses, end to end through `TalosQuickAct.run` with the Keychain, the network and the clock replaced: what it reads,
 /// what it sends and what it tells the owner, for a press on another relay's notification, on a relay that took an old relay's
 /// place, on button data the extension did not make, and when the app moves on while the press is being signed.
 final class TalosQuickActTests: XCTestCase {
@@ -44,6 +44,12 @@ final class TalosQuickActTests: XCTestCase {
         var trustScript: [Bool]?
         var trustLooks = 0
 
+        var certs: [String: String] = [:]
+        var enclave: [String: P256.Signing.PrivateKey] = [:]  // stands in for the Secure Enclave key
+        /// What the relay answers a posted frame.
+        var answer: (Int, String?) = (200, nil)
+        var dropped: [(keyId: String, cert: String)] = []
+
         func env() -> TalosQuickAct.Env {
             TalosQuickAct.Env(
                 activeRelay: { [unowned self] in
@@ -53,7 +59,7 @@ final class TalosQuickActTests: XCTestCase {
                 encKey: { [unowned self] id in keyReads.append("enc.\(id)"); return keychain[id]?.enc },
                 actKey: { [unowned self] id in keyReads.append("act.\(id)"); return keychain[id]?.act },
                 grant: { [unowned self] id in keyReads.append("grant.\(id)"); return grants[id] },
-                post: { [unowned self] url, body, reply in posts.append((url, body)); reply(200, nil) },
+                post: { [unowned self] url, body, reply in posts.append((url, body)); reply(answer.0, answer.1) },
                 fail: { [unowned self] message, done in failures.append(message); done() },
                 trusted: { [unowned self] id in
                     defer { trustLooks += 1 }
@@ -62,7 +68,13 @@ final class TalosQuickActTests: XCTestCase {
                 },
                 now: { Date(timeIntervalSince1970: 1_800_000_000) },
                 startBackgroundTask: { _ in {} },
-                retryLater: { $0() })
+                retryLater: { $0() },
+                actCert: { [unowned self] id in keyReads.append("acert.\(id)"); return certs[id] },
+                enclaveSigner: { [unowned self] id in
+                    keyReads.append("acthi.\(id)")
+                    return enclave[id].map { key in { try key.signature(for: $0).rawRepresentation } }
+                },
+                dropActCert: { [unowned self] id, cert in dropped.append((id, cert)) })
         }
     }
 
@@ -228,5 +240,111 @@ final class TalosQuickActTests: XCTestCase {
         press(rig, buttonData(keyA, sealedWith: keys))
         XCTAssertTrue(rig.posts.isEmpty)
         XCTAssertEqual(rig.failures, ["Notification buttons are off on this phone. Open Talos and tap Show message text."])
+    }
+
+    // MARK: Approve on a card, signed by the act-device key
+
+    private let cardId = "c_01JBF3V7Q8K2M4N6P8R0S2T4V7"
+    private let cardHash = "sha256:" + String(repeating: "a", count: 64)
+
+    /// A high-risk email card's notification as the extension delivers it to a phone that holds a certificate.
+    private func cardNotification(_ keyId: String, sealedWith keys: Keys) -> RichPush.Delivery {
+        let inbound = RichPush.Delivery(title: "Talos", subtitle: "", body: "New card", category: "TALOS_OPEN", userInfo: [:])
+        let content = RichContent(subtitle: "General", body: "Send the weekly note\nTo: alex@example.com", kind: "card",
+                                  threadId: nil, cardId: cardId, risk: "high", payloadHash: cardHash)
+        return RichPush.deliver(inbound, opened: content, keyId: keyId, sealKey: keys.enc, activeKeyId: keyId, actCert: true)
+    }
+
+    private func certify(_ rig: Rig, _ keyId: String) -> P256.Signing.PrivateKey {
+        let key = P256.Signing.PrivateKey()
+        rig.enclave[keyId] = key
+        rig.certs[keyId] = """
+        {"type":"native.act_device","device_id":"dev-\(keyId)","act_pub":"\(Base64URL.encode(key.publicKey.x963Representation))","osig":"\(String(repeating: "C", count: 86))"}
+        """
+        return key
+    }
+
+    private func tapApprove(_ rig: Rig, _ d: RichPush.Delivery) {
+        TalosQuickAct.run(.approveCard, shown: RichPush.Shown(title: d.title, subtitle: d.subtitle, body: d.body),
+                          userInfo: d.userInfo, userText: nil, env: rig.env(), done: { rig.finished += 1 })
+    }
+
+    func testApproveOnAHighRiskCardsNotificationSendsOneFrameSignedByTheCertifiedKey() throws {
+        let rig = Rig()
+        let keys = pair(rig, keyA)
+        let enclaveKey = certify(rig, keyA)
+        rig.active = [(keyA, originA)]
+        let d = cardNotification(keyA, sealedWith: keys)
+        XCTAssertEqual(d.category, "TALOS_CARD_ACT")
+        XCTAssertEqual(PushCore.quickAction(identifier: "TALOS_ACT_APPROVE_CARD"), .approveCard)
+        tapApprove(rig, d)
+        XCTAssertEqual(rig.failures, [])
+        XCTAssertEqual(rig.finished, 1)
+        XCTAssertEqual(rig.posts.count, 1)
+        XCTAssertFalse(rig.keyReads.contains("act.\(keyA)"), "the notification key signs nothing here")
+        let frame = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(rig.posts.first?.body)) as? [String: Any])
+        XCTAssertEqual(frame["cert"] as? String, rig.certs[keyA])
+        let body = try XCTUnwrap(frame["body"] as? String)
+        XCTAssertTrue(body.contains(cardId) && body.contains(cardHash) && body.contains("approve"))
+        let input = RichPush.actCardSigningInput(
+            deviceId: "dev-\(keyA)", id: try XCTUnwrap(frame["id"] as? String), ts: try XCTUnwrap(frame["ts"] as? String),
+            grantOsig: String(repeating: "A", count: 86), certOsig: String(repeating: "C", count: 86), body: body)
+        let asig = try XCTUnwrap(Base64URL.decode(try XCTUnwrap(frame["asig"] as? String)))
+        XCTAssertTrue(enclaveKey.publicKey.isValidSignature(
+            try P256.Signing.ECDSASignature(rawRepresentation: asig), for: Data(input.utf8)))
+    }
+
+    func testApproveWithNoCertificateSendsNothingAndSaysToOpenTalos() {
+        let rig = Rig()
+        let keys = pair(rig, keyA)
+        rig.active = [(keyA, originA)]
+        tapApprove(rig, cardNotification(keyA, sealedWith: keys))
+        XCTAssertTrue(rig.posts.isEmpty)
+        XCTAssertEqual(rig.failures, ["Approve from notifications needs Talos opened once. Open Talos."])
+        XCTAssertEqual(rig.finished, 1)
+    }
+
+    func testARevokedDevicesApproveIsRefusedAndTheOwnerIsTold() {
+        let rig = Rig()
+        let keys = pair(rig, keyA)
+        _ = certify(rig, keyA)
+        rig.active = [(keyA, originA)]
+        rig.answer = (401, "bad_signature")   // what the relay answers a revoked device's tap
+        tapApprove(rig, cardNotification(keyA, sealedWith: keys))
+        XCTAssertEqual(rig.posts.count, 1, "not retried")
+        XCTAssertEqual(rig.failures, ["Notification buttons need Talos opened once to renew. Open Talos."])
+        XCTAssertEqual(rig.finished, 1)
+    }
+
+    func testARefusedSignatureDropsTheCertificateThatPressCarriedSoTheNextOpenMakesANewOne() {
+        let rig = Rig()
+        let keys = pair(rig, keyA)
+        _ = certify(rig, keyA)
+        rig.active = [(keyA, originA)]
+        rig.answer = (401, "bad_signature")   // e.g. the relay holds another certificate than this phone
+        tapApprove(rig, cardNotification(keyA, sealedWith: keys))
+        XCTAssertEqual(rig.dropped.map(\.keyId), [keyA])
+        XCTAssertEqual(rig.dropped.map(\.cert), [rig.certs[keyA]])
+    }
+
+    func testAnyOtherAnswerAndARefusedReplyKeepTheCertificate() {
+        for answer in [(200, nil), (409, "card_not_pending"), (403, "open_in_app"), (500, nil)] as [(Int, String?)] {
+            let rig = Rig()
+            let keys = pair(rig, keyA)
+            _ = certify(rig, keyA)
+            rig.active = [(keyA, originA)]
+            rig.answer = answer
+            tapApprove(rig, cardNotification(keyA, sealedWith: keys))
+            XCTAssertEqual(rig.dropped.count, 0, "\(answer)")
+        }
+        // a Reply is signed by the notification key: its refusal says nothing about the certificate
+        let rig = Rig()
+        let keys = pair(rig, keyA)
+        _ = certify(rig, keyA)
+        rig.active = [(keyA, originA)]
+        rig.answer = (401, "bad_signature")
+        press(rig, buttonData(keyA, sealedWith: keys))
+        XCTAssertEqual(rig.posts.count, 1)
+        XCTAssertEqual(rig.dropped.count, 0)
     }
 }

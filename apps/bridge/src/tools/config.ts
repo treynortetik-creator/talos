@@ -3,7 +3,14 @@
 // change and tells him at once how to undo it; otherwise it is a card he approves (config-propose/service.ts). The bridge writes,
 // never the agent, and only the paths of the closed list the settings table builds. Main session of a live bridge, and a thread's
 // own session for its OWN thread (it asks main over the hub); a headless process is refused.
-import { AGENT_CONFIG_REFUSED, AGENT_PATH_FORMS, AGENT_SETTINGS_PHRASE, AGENT_VALUE_HINTS } from '@talos-app/protocol'
+import {
+  AGENT_CONFIG_REFUSED,
+  AGENT_PATH_FORMS,
+  AGENT_SETTINGS_PHRASE,
+  AGENT_VALUE_HINTS,
+  MAX_CONFIG_CHANGES,
+  MAX_CONFIG_LINES,
+} from '@talos-app/protocol'
 import { settingsReadText } from '../config-propose/settings-read.ts'
 import { fail, needStr, ok } from './common.ts'
 import { OWN_THREAD, type ToolRecord, WORKER_NO_THREAD } from './define.ts'
@@ -25,7 +32,7 @@ export const configPropose: ToolRecord = {
       reason: { type: 'string', description: 'Why, in one line (up to 280 characters). Shown on the card.' },
       changes: {
         type: 'array',
-        description: `1 to 6 changes. value by path: ${AGENT_VALUE_HINTS}.`,
+        description: `1 to ${MAX_CONFIG_CHANGES} changes (a thread archived with its sub-threads counts as one; at most ${MAX_CONFIG_LINES} lines in all). value by path: ${AGENT_VALUE_HINTS}.`,
         items: {
           type: 'object',
           properties: {

@@ -19,6 +19,7 @@ import {
   existsSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -166,7 +167,7 @@ function supervisorEnv(rec: SandboxRecord): Record<string, string> {
     // claude, HOME is the owner's: no login shell, so Main's environment is only this one, never what their profile exports.
     SHELL: rec.mode === 'fake' ? '/bin/sh' : '/usr/bin/false',
     // A fake session needs nothing of the owner's; the real `claude` needs their sign-in, which lives under their home.
-    ...(rec.mode === 'fake' ? { HOME: f.userHome } : {}),
+    ...(rec.mode === 'fake' ? { HOME: f.userHome, XDG_DATA_HOME: '' } : {}),
   }
 }
 
@@ -347,6 +348,53 @@ function writeSupervisorConfig(rec: SandboxRecord, env: Record<string, string>):
   })
 }
 
+/** Where the kit's releases live for a session whose HOME is `userHome` (worker-hook.ts kitVendor: no TALOS_KIT_HOME, no XDG_DATA_HOME). */
+export const kitVendorOf = (userHome: string) => join(userHome, '.local', 'share', 'talos', 'kit')
+
+/**
+ * A thread session starts only from a sealed kit release (worker-hook.ts releaseHook), and a fake-claude sandbox has no owner's
+ * install to borrow, so it gets its own: built and activated by the kit's own installer (plugin-release.py build --activate) into
+ * the sandbox's HOME, never into the real ~/.local/share/talos (HOME, XDG_DATA_HOME and every TALOS_ variable are the sandbox's
+ * or unset for the build). A real-claude sandbox runs on the owner's HOME and their own install.
+ */
+export function installKit(userHome: string, env: Record<string, string>): void {
+  const vendor = kitVendorOf(userHome)
+  const r = spawnSync(
+    'python3',
+    [
+      join(ROOT, 'kit', 'scripts', 'plugin-release.py'),
+      'build',
+      '--source',
+      join(ROOT, 'kit'),
+      '--vendor',
+      vendor,
+      '--activate',
+    ],
+    { env: { ...env, HOME: userHome, XDG_DATA_HOME: '' }, encoding: 'utf8', timeout: 60_000 },
+  )
+  if (r.status !== 0)
+    throw new SandboxError(
+      'kit_install_failed',
+      `the sandbox's kit release could not be built: ${r.stdout}${r.stderr}`.slice(-2000),
+    )
+}
+
+/** A sealed release is read-only down to its folders: made writable again so the sandbox's folder can go (no GNU-only chmod). */
+function makeWritable(dir: string): void {
+  let entries: import('node:fs').Dirent[] = []
+  try {
+    chmodSync(dir, 0o700)
+    entries = readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return
+  }
+  for (const e of entries) {
+    const p = join(dir, e.name)
+    if (e.isDirectory()) makeWritable(p)
+    else if (!e.isSymbolicLink()) chmodSync(p, 0o600)
+  }
+}
+
 export async function up(opts: UpOptions, note: (line: string) => void = () => {}): Promise<Record<string, unknown>> {
   const env = cleanEnv()
   const node = process.execPath
@@ -364,6 +412,7 @@ export async function up(opts: UpOptions, note: (line: string) => void = () => {
   const f = files(root)
   mkdirSync(root, { mode: 0o700 })
   for (const d of [f.home, f.agent, f.userHome, f.inbox, f.relayData, f.bin]) mkdirSync(d, { mode: 0o700 })
+  if (opts.mode === 'fake') installKit(f.userHome, env)
   const port = await freePort()
   const origin = `http://localhost:${port}`
 
@@ -376,6 +425,9 @@ export async function up(opts: UpOptions, note: (line: string) => void = () => {
   } else {
     claudePath = need('claude', env)
   }
+  // the launch approval (supervisor/launch-approval.ts) refuses a claude_path that is not its own real path, and `claude` on PATH
+  // is usually a link: the resolved one is what supervisor.json says
+  claudePath = safeRealpath(claudePath)
   const rec: SandboxRecord = {
     v: 1,
     id,
@@ -609,6 +661,7 @@ export async function down(id: string): Promise<Record<string, unknown>> {
   } else {
     leftovers.push('sandbox.json was unreadable: no process could be identified, only the folder is removed')
   }
+  makeWritable(files(root).userHome)
   rmSync(root, { recursive: true, force: true })
   return { id, removed: !existsSync(root), stopped, leftovers }
 }

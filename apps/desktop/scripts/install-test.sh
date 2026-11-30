@@ -45,7 +45,7 @@ run() { HOME="$FAKEHOME" PATH="$STUB:$PATH" bash "$INSTALL" "$@"; }
 snap() { find "$1" -mindepth 1 -exec stat -f '%N|%z|%m|%HT|%Y' {} + 2>/dev/null | LC_ALL=C sort | shasum | cut -d' ' -f1; }
 build_of() { /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$1/Contents/Info.plist" 2>/dev/null; }
 verifies() { codesign --verify --strict "$1" 2>/dev/null; }
-no_temp() { [ ! -e "$1/.Talos.app.new" ] && [ ! -e "$1/.Talos.app.old" ] && [ ! -e "$1/.Talos.app.lock" ]; }
+no_temp() { [ ! -e "$1/.Talos.app.new" ] && [ ! -e "$1/.Talos.app.old" ] && [ ! -e "$1/.Talos.app.lock" ] && [ ! -e "$1/.Talos.app.lock.takeover" ]; }
 
 run --app "$APP" --dest "$T/dest" --no-open --no-quit >/dev/null 2>&1 && ok "installs" || bad "install failed"
 verifies "$T/dest/Talos.app" && ok "installed copy verifies" || bad "installed copy does not verify"

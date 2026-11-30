@@ -382,13 +382,16 @@ public enum MainRestartCheck {
 
   // MARK: how often the owner hears about requests
 
-  /// The three phone lines about restart requests. A process that writes agent-request.json itself can make one request a second
+  /// The four phone lines about restart requests. A process that writes agent-request.json itself can make one request a second
   /// (a fresh control_id every tick), so none of them may follow requests one for one.
   public enum PhoneLine: String, CaseIterable, Sendable {
     /// "Main is restarting, asked by ...": only for a session's request the app acts on.
     case restarting
     /// "Main was not restarted: ...": any refused request.
     case refused
+    /// "Main was not restarted: a restart request that claimed to be yours did not verify.": a forged or stale owner's proof. Its own kind
+    /// and its own 120 s, so a routine refusal line that went a moment before never makes the alert "spaced" and drops it.
+    case proofBad
     /// "Main restarted on request and is waiting at your Mac (...)": the first hold of a restart a request began.
     case stalled
     /// Row 12: Main's start did not finish, its last conversation can't be resumed, or its start could not be made (`SupervisorNotice`'s
@@ -400,8 +403,13 @@ public enum MainRestartCheck {
   public static let phoneLineGap: Double = AgentRecovery.requestMinGap
 
   /// The bound, worst case, whatever writes the request file: each kind at most once per `phoneLineGap` (120 s), so at most 30 an
-  /// hour of each and 90 an hour in all, and never more than ONE `talos-app post` child running for them: a line due while one runs is
-  /// dropped, not queued. Every request is still recorded in `last` and in the audit log; only the phone line is spaced.
+  /// hour of each and 120 an hour in all (the four request kinds), and never more than ONE `talos-app post` child running for them: a line due while one runs is
+  /// dropped, not queued. Two exceptions, each of one slot and still behind `take`: a stall (the owner must hear that Main is stuck) is
+  /// looked at again on the next tick, and a refusal is kept, one slot per kind (`refused` and `proofBad` each keep their newest, so neither takes
+  /// the other's place), and tried again once the post has ended, the forged proof's alert first, each through `take` with its own
+  /// kind's 120 s: it goes if they are over, and is dropped as spaced if not. A kept routine refusal is dropped when a later request is
+  /// acted on (a forged proof's alert, and a refusal with the phone-clock lead, are not). Each hold, replacement and drop is an audit row.
+  /// Every request is still recorded in `last` and in the audit log; only the phone line is spaced.
   public struct PhoneLines: Equatable, Sendable {
     var postedAt: [PhoneLine: Double] = [:]
     public private(set) var inFlight = false

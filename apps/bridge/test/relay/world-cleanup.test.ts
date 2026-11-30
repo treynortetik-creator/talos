@@ -18,3 +18,17 @@ test('closing the worlds refuses new connections to every fake and clears both s
   expect(railwayTestSeam.url).toBeUndefined()
   expect(releaseFeedTestSeam.url).toBeUndefined()
 })
+
+// a fake that listens on every address shares its port with any 127.0.0.1 listener, which then gets all its calls ("Railway isn't
+// answering"). The system hands such a port to the fake when another test process is already on it.
+test('no other 127.0.0.1 listener can be on a fake’s port', () => {
+  const w = world()
+  for (const url of [w.railway.url, w.relay.url, w.feed.url]) {
+    const second = () => {
+      Bun.serve({ hostname: '127.0.0.1', port: Number(new URL(url).port), fetch: () => new Response('taken') }).stop(
+        true,
+      )
+    }
+    expect(second, url).toThrow()
+  }
+})

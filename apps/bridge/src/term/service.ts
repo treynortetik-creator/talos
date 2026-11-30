@@ -94,6 +94,8 @@ export type TermServiceDeps = {
   sessionOf(target: string): string | null
   /** Is this device still pinned and not revoked? Asked now and then while its views are open. Absent: always. */
   deviceOk?(deviceId: string): boolean
+  /** A view that can type is being opened (`typingInto` already counts it). */
+  typeViewOpening?: () => void
   /**
    * Types bytes into a session's pane (leaving copy mode first); true when tmux took them. Absent: this Mac does not take typing,
    * does not list term-type/1, and answers a type open `unsupported`. Never retried, never logged with its bytes.
@@ -163,6 +165,10 @@ export class TermService {
   watchCount(): number {
     return this.watches.size
   }
+  /** Whether a view that can type into this target's pane is open, or opening. */
+  typingInto(target: string): boolean {
+    return [...this.views.values()].some((v) => v.tier === 'type' && v.target === target)
+  }
   /** The stream offset reached on a session's pane (how many output bytes were read), or null when it is not watched. */
   head(session: string): number | null {
     return this.watches.get(session)?.ring.head ?? null
@@ -203,6 +209,7 @@ export class TermService {
     // Counted before the first await: two opens at once must not both pass the limit.
     const reserve = this.reserve(termId, deviceId, frame.target, tier)
     this.views.set(termId, reserve)
+    if (tier === 'type') d.typeViewOpening?.() // before the first await, so before the view is announced or takes a key
     this.starting.set(session, (this.starting.get(session) ?? 0) + 1)
     const watch = await this.watchFor(session)
     const stillStarting = (this.starting.get(session) ?? 1) - 1

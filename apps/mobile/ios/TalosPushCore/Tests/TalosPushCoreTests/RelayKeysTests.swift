@@ -27,7 +27,7 @@ final class RelayKeysTests: XCTestCase {
     func testEachPairingHasItsOwnAccountsAndNoneIsTheOldSharedOne() {
         let a = PushCore.keychainAccounts(keyId: keyA)
         let b = PushCore.keychainAccounts(keyId: keyB)
-        XCTAssertEqual(a.count, 3)
+        XCTAssertEqual(a.count, 4)
         XCTAssertTrue(Set(a).isDisjoint(with: b), "one pairing's items are never another's")
         XCTAssertTrue(Set(a).isDisjoint(with: PushCore.keychainAccounts), "and none is the old single-relay account")
         XCTAssertTrue(a.allSatisfy { $0.hasSuffix(keyA) })

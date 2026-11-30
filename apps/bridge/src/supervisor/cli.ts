@@ -6,7 +6,6 @@
 //   talos-app supervise stop       ask the running supervisor to stop Main (it stays stopped, across reboots, until `start`)
 //   talos-app supervise start      ask it to start Main again (--anyway: past another session holding the channels, once)
 // One supervisor per Talos home: supervisor.lock holds the pid and start token of the one that runs.
-import { spawnSync } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import {
   appendFileSync,
@@ -33,7 +32,6 @@ import type { BridgeEnv } from '../config.ts'
 import { DeviceStore } from '../devices.ts'
 import { processStartTime } from '../proc-identity.ts'
 import { bridgeLiveness, readStatusFile } from '../status-file.ts'
-import { postSystemRow } from '../system-post.ts'
 import { writeControl } from '../worker/files.ts'
 import { ENV_MARKER, LoginEnvCache, loginShellEnvAsync, parseLoginEnv } from './login-env.ts'
 
@@ -43,29 +41,32 @@ import { isSessionId } from './launch-approval.ts'
 
 export { isSessionId }
 
-import { machineName } from '../owner-words.ts'
-import { ownerHost } from '../platform.ts'
+import { readSmallFile } from '../small-file.ts'
 import { BRIDGE_COMMIT } from '../version.ts'
+import {
+  createWorkerLifecycle,
+  logWorkerEvents,
+  type WorkerLifecycle,
+  type WorkerSnapshot,
+} from '../worker-lifecycle/index.ts'
 import { firstStartWiring } from './first-start-wiring.ts'
 import { buildLaunchEnv, processEnv } from './launch-env.ts'
 import { MainSupervisor } from './main.ts'
 import type { MainStateExtras } from './main-state.ts'
-import { type MainEvent, ownerTeller, viewCommand } from './notices.ts'
-import { supervisorPlan } from './plan-wiring.ts'
+import { ownerTeller, viewCommand } from './notices.ts'
 import { runTool, systemIdentity } from './proc.ts'
 import { restartActorWiring } from './restart-wiring.ts'
 import { kitAnchor } from './rooted-kit.ts'
 import type { SignInDriver } from './signin.ts'
+import { SignInDesk } from './signin-desk.ts'
 import { signInDriverFor } from './signin-wiring.ts'
+import { quitInOrder, startInOrder } from './supervise-order.ts'
 import { checkTakeover, parseAgents, procOf, readBotPid, readBridgePid } from './takeover.ts'
 import { superviseAttach, superviseThreads } from './thread-view.ts'
 import { TmuxPtyHost } from './tmux-host.ts'
 import { threadFolderReader, workerConfigReaders } from './worker-config.ts'
-import { readSmallFile } from './worker-dialogs.ts'
 import { kitVendor, releaseHook } from './worker-hook.ts'
-import { postOutcome } from './worker-notices.ts'
-import { WorkerManager } from './workers.ts'
-import { setWorkersOn } from './workers-file.ts'
+import { workerPortFor } from './worker-port-wiring.ts'
 import { dedicatedThreads, MAIN_ENV_UNKNOWN } from './workers-wiring.ts'
 
 export const SUPERVISOR_FILES = {
@@ -752,7 +753,7 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     takeover: async (ours, mainEnv) =>
       checkTakeover({
         // the thread sessions this supervisor runs are ours too: never "another session holding the channel"
-        ourPgids: new Set([...ours, ...workers.ownedPgids()]),
+        ourPgids: new Set([...ours, ...(workersNow?.ownedPgids ?? [])]),
         botPid: readBotPid(
           join(mainEnv.TELEGRAM_STATE_DIR || join(userHome, '.claude', 'channels', 'telegram'), 'bot.pid'),
         ),
@@ -797,7 +798,6 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
   })
   // the owner's switch for thread sessions (supervisor.json `workers`): off, every thread goes to Main and none is started
   const workersEnabled = () => launchCfg()?.workers !== false
-  setWorkersOn(workersEnabled)
   if (!workersEnabled()) audit('workers_off', { why: 'supervisor.json workers: false' })
   // the hook's fences at each start: every configured thread's folder (the last read kept while config.json cannot be read)
   const fencedFolders = threadFolderReader(home)
@@ -808,64 +808,47 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     return e ? buildLaunchEnv(e, launchCfg()?.env ?? {}) : {}
   })
   let signIn: SignInDriver | null = null // the supervisor's own sign-in (signin.ts)
-  const workers: WorkerManager = new WorkerManager({
-    home,
-    signInLink: () => signIn?.link() ?? null,
-    mainSignedIn: () => main.status().phase === 'running' && !main.signedOut(),
-    agentDir: () => launchCfg()?.agentDir ?? null,
-    hostFor: (id) =>
-      new TmuxPtyHost({
-        tmux,
-        configPath: conf,
-        session: `t-${id}`,
-        ...(socket ? { socket } : {}),
-        identity: systemIdentity,
-        launchDir: join(home, SUPERVISOR_FILES.launchDir),
+  let signInDesk: SignInDesk | null = null
+  // built after Main is attached (startInOrder), never before: its heartbeat runs on its own timer
+  const makeLifecycle = () =>
+    createWorkerLifecycle(
+      workerPortFor({
+        home,
+        userHome,
+        tmux: { bin: tmux, conf, socket, launchDir: join(home, SUPERVISOR_FILES.launchDir), identity: systemIdentity },
+        main,
+        launchCfg,
+        workersEnabled,
+        configReaders,
+        fencedFolders,
+        loginEnv,
+        withToken: fsw.withToken,
+        resolveOnPath,
+        claudeDirOf: mainClaudeDir,
+        sessionSaved,
+        findTranscript,
+        newSessionId: () => randomUUID(),
+        updateGovernor: () => updateGovernorOf(home),
+        releaseId: releaseIdNow,
+        signInCard: () => signInDesk?.cardState() ?? 'none',
+        pinnedKey: (id) => pairedDevices.pinnedKey(id),
+        holdsLock: () => holdsLock(home),
+        audit,
       }),
-    ...configReaders,
-    // restart-on-update (update-restart.ts): the governor a live bridge reports, and the release this runs
-    updateGovernor: () => updateGovernorOf(home),
-    releaseId: releaseIdNow,
-    plan: supervisorPlan({
-      home,
-      userHome,
-      launchCfg,
-      fencedFolders,
-      mainEnv: () => {
-        const started = main.launchEnv()
-        return started === null ? null : started.known ? started.env : MAIN_ENV_UNKNOWN
+      {
+        now: () => Date.now(),
+        setTimeout: (f, ms) => setTimeout(f, ms),
+        clearTimeout: (h) => clearTimeout(h as never),
       },
-      claudeDirOf: mainClaudeDir,
-      resolveOnPath,
-      audit,
-    }),
-    // a thread session's environment as the Mac builds it: the login shell's, with the settings' `env` on top
-    loginEnv: {
-      refreshIfDue: () => loginEnv.refreshIfDue(),
-      current: () => {
-        const e = loginEnv.current()
-        return e ? fsw.withToken(buildLaunchEnv(e, launchCfg()?.env ?? {})) : null
-      },
-    },
-    sessionSaved: (cwd, id, env) => sessionSaved(cwd, id, mainClaudeDir(env, userHome)),
-    newSessionId: () => randomUUID(),
-    now: () => performance.now() / 1000,
-    wallMs: () => Date.now(),
-    audit,
-    mainPanePid: () => main.status().panePid ?? 0,
-    supervisorPid: process.pid,
-    // a worker's notice is a system row signed in this process, never `talos-app post` (an agent can run that)
-    post: (thread, text) => postOutcome(() => postSystemRow({ ...processEnv(), TALOS_APP_HOME: home }, thread, text)),
-    where: (id) => ({
-      attach: `talos-app supervise attach ${id}`,
-      restart: `talos-app supervise restart-thread ${id}`,
-      machine: machineName(),
-      ...(ownerHost() === 'windows' ? { windows: true } : {}),
-    }),
-    // a tap's proof is checked against the bridge's own paired devices (read fresh when the file changes)
-    pinnedKey: (id) => pairedDevices.pinnedKey(id),
-  })
+    )
+  let lifecycle: WorkerLifecycle | null = null
+  let workersNow: WorkerSnapshot | null = null // workers.json as last published, and the process groups that are the lifecycle's
+  const workers = {
+    entry: (id: string) => workersNow?.file.threads[id],
+    restart: async (id: string) => void (await lifecycle?.submit(`restart-${randomUUID()}`, id, { kind: 'restart' })),
+  }
   signIn = signInDriverFor({
+    home,
     env: () => fsw.withToken({ ...(loginShellEnv() ?? processEnv()), TALOS_APP_HOME: home }),
     claude: (env) => resolveOnPath(launchCfg()?.claudePath ?? 'auto', env),
     main,
@@ -874,18 +857,35 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     workers,
     audit,
   })
-  let workersTicking = false
+  // its link goes to the phone as a card, and the owner's signed code comes back (signin-desk.ts)
+  const desk = new SignInDesk({
+    home,
+    signIn,
+    pinnedKey: (id) => pairedDevices.pinnedKey(id),
+    audit,
+  })
+  signInDesk = desk
   audit('supervisor_start', { pid: String(process.pid) })
   const control = join(home, SUPERVISOR_FILES.control)
   rmSync(control, { force: true }) // a request no supervisor was there to take is not this one's
   // the owner's stop holds across supervisor restarts and reboots, until their start
   // the lock is read back once more right before Main is touched (a takeover race settles here, not a tick later)
-  if (!holdsLock(home)) {
-    audit('lock_lost')
-    io.err('talos-app supervise: another supervisor took over')
-    return ANOTHER_RUNS_EXIT
-  }
-  await main.attachOrStart(first.startOnLaunch && !existsSync(stoppedFlag))
+  const started = await startInOrder({
+    holdsLock: () => holdsLock(home),
+    lockLost: () => {
+      audit('lock_lost')
+      io.err('talos-app supervise: another supervisor took over')
+    },
+    attachMain: () => main.attachOrStart(first.startOnLaunch && !existsSync(stoppedFlag)),
+    makeLifecycle,
+  })
+  if (!started) return ANOTHER_RUNS_EXIT
+  lifecycle = started.lifecycle
+  // the bridge is another process: what happens to a session reaches it as lines in worker-events.jsonl (event-log.ts)
+  void logWorkerEvents(started.lifecycle, { home, audit })
+  void (async () => {
+    for await (const s of started.lifecycle.observe()) workersNow = s
+  })()
   let stopping = false
   let done: () => void = () => {}
   const finished = new Promise<void>((r) => {
@@ -894,15 +894,18 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
   const quit = async (why: string) => {
     if (stopping) return
     stopping = true
-    clearInterval(timer)
-    signIn?.cancel()
-    main.halt() // a tick already queued does nothing once the lock goes
-    // the supervisor quits, Main does not: the next supervisor adopts it. What is already queued finishes first (bounded);
-    // no new pass is added (a supervisor that lost the lock must not touch Main again)
-    await Promise.race([main.idle().catch(() => {}), new Promise((r) => setTimeout(r, 5_000))])
-    main.detach()
-    // thread sessions run on too: the next supervisor adopts them from workers.json
-    await Promise.race([workers.detach().catch(() => {}), new Promise((r) => setTimeout(r, 5_000))])
+    const lc = lifecycle
+    await quitInOrder({
+      stopTimers: () => {
+        clearInterval(timer)
+        signIn?.cancel()
+        desk.close()
+      },
+      mainHalt: () => main.halt(),
+      mainIdle: () => main.idle(),
+      mainDetach: () => main.detach(),
+      lifecycleDetach: lc ? () => lc.detach() : null,
+    })
     audit('supervisor_exit', { why })
     releaseLock(home)
     done()
@@ -926,18 +929,9 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
       }
       await tokenRestart.tick()
       await signIn?.tick()
+      await desk.tick()
       await restartActor.tick()
       await main.tick()
-      // on its own queue, one pass at a time: a slow worker read never holds up Main's heartbeat
-      if (!workersTicking) {
-        workersTicking = true
-        void workers
-          .tick()
-          .catch((e: unknown) => audit('workers_tick_failed', { error: String((e as Error)?.message ?? e) }))
-          .finally(() => {
-            workersTicking = false
-          })
-      }
     } catch (e) {
       // nothing in one pass may end supervision: it is logged, and the next pass runs
       audit('tick_failed', { error: String((e as Error)?.message ?? e) })

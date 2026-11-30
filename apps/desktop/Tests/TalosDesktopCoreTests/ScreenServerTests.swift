@@ -366,8 +366,11 @@ struct ScreenSocketTests {
     defer { d.cleanup() }
     let proto = ScreenProtocol(service: FakeScreenService(), allowList: EmptyScreenAllowList(), signing: FakeSigning())
     let before = openDescriptors()
-    for _ in 0..<200 {
-      let s = ScreenSocket(path: d.path, proto: proto)
+    // Each round on its own path: a server released a moment ago can still answer on its path until its accept thread runs and
+    // closes it, so a start on the same path could be refused with "another Talos app already answers" (a flake on main 11-29).
+    // What this test checks is the descriptors, not the path.
+    for round in 0..<200 {
+      let s = ScreenSocket(path: d.root + "/s\(round).sock", proto: proto)
       try s.start()
     }
     let leaked = waitUntil(timeout: 5) { openDescriptors() <= before + 2 } ? 0 : openDescriptors() - before

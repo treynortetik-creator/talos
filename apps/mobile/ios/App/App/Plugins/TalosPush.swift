@@ -19,6 +19,8 @@ final class TalosPushCenter: NSObject, UNUserNotificationCenterDelegate {
     /// longer be showing it (`pageLeft`), so a stale one never silences a push.
     var viewingThread: String?
     private var waiting: [String: Any]?
+    /// The one-time tokens of Approve taps on high-risk card notifications (ApproveHandoff), in memory only.
+    let approvals = ApproveHandoff()
     /// The last tap that went through to a page, and when. The page never says it acted on it, so a page that is replaced
     /// right after (`requeueRecentlyDelivered`) may have lost it.
     private var delivered: (event: [String: Any], at: Date)?
@@ -51,6 +53,7 @@ final class TalosPushCenter: NSObject, UNUserNotificationCenterDelegate {
         waiting = nil
         delivered = nil
         viewingThread = nil
+        approvals.clear()
         unregisterRemote()
     }
 
@@ -85,22 +88,32 @@ final class TalosPushCenter: NSObject, UNUserNotificationCenterDelegate {
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
-        // Reply and Approve-on-a-low-risk-card are done here in the background, with no web page: the page never hears them.
+        // Reply and a card's background Approve are done here in the background, with no web page: the page never hears them.
         if let quick = PushCore.quickAction(identifier: response.actionIdentifier) {
             return TalosQuickAct.handle(quick, response: response, done: completionHandler)
         }
         defer { completionHandler() }
-        guard let action = PushCore.actionName(identifier: response.actionIdentifier,
-                                               defaultIdentifier: UNNotificationDefaultActionIdentifier,
-                                               dismissIdentifier: UNNotificationDismissActionIdentifier),
-              let path = PushCore.navigatePath(response.notification.request.content.userInfo) else { return }
-        tapped(action: action, path: path)
+        // Only here, where iOS hands over a real tap, can an Approve on a TALOS_CARD notification get its one-time token
+        // (ApproveHandoff); `shown` is what that notification displayed.
+        let content = response.notification.request.content
+        guard let event = PushCore.tapEvent(
+            identifier: response.actionIdentifier, defaultIdentifier: UNNotificationDefaultActionIdentifier,
+            dismissIdentifier: UNNotificationDismissActionIdentifier, category: content.categoryIdentifier,
+            userInfo: content.userInfo,
+            shown: RichPush.Shown(title: content.title, subtitle: content.subtitle, body: content.body),
+            approvals: approvals) else { return }
+        tapped(event)
     }
 
     /// A tap on a notification (or one of its buttons): kept until a page takes it.
-    func tapped(action: String, path: String) {
-        waiting = ["action": action, "navigate": path]
+    func tapped(_ event: [String: String]) {
+        waiting = event
         flush()
+    }
+
+    /// A tap with no token (tests, and every tap but a TALOS_CARD Approve).
+    func tapped(action: String, path: String) {
+        tapped(["action": action, "navigate": path])
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
@@ -123,10 +136,13 @@ final class TalosPushCenter: NSObject, UNUserNotificationCenterDelegate {
 ///   setViewing({thread})   thread = the key Apple's pushes carry for it (General/Inbox id, or the relay's opaque ref), or null
 ///   nativeKeys()           -> { enc_pub, act_pub }  makes this relay's notification keys the first time (public halves only ever leave)
 ///   storeGrant({grant})    keeps the device-key-signed grant, only if it names this relay's keys; rejects otherwise
-///   clearGrant()           Turn off / sign out: deletes this relay's grant and both private keys (other relays' are kept)
+///   clearGrant()           Turn off / sign out: deletes this relay's grant, certificate and private keys (other relays' are kept)
+///   actDeviceKey()         -> { act_pub, cert_osig? } or {}  makes this relay's Secure Enclave key the first time
+///   storeActCert({cert})   keeps the device-key-signed certificate, only if it names that key and the grant's device
 /// The keys are per pairing, named by the key id of the profile the calling page's web view was built from (never by a value the page sends).
 ///   clearDelivered({tags}) removes delivered notifications whose thread-id is one of tags (`thread:<key>`, `card:<id>`)
-///   event "action"         -> { action: 'open' | 'approve', navigate: '/in/app/path' }
+///   event "action"         -> { action: 'open' | 'approve', navigate: '/in/app/path', approve?: one-time token }
+///   claimApprove({nonce, card}) -> { shown } once for a token this app made for that card's Approve tap, else {}
 @objc(TalosPushPlugin)
 public class TalosPushPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "TalosPushPlugin"
@@ -141,6 +157,9 @@ public class TalosPushPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "nativeKeys", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "storeGrant", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "clearGrant", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "actDeviceKey", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "storeActCert", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "claimApprove", returnType: CAPPluginReturnPromise),
     ]
 
     private var waiting: [CAPPluginCall] = []
@@ -306,6 +325,48 @@ public class TalosPushPlugin: CAPPlugin, CAPBridgedPlugin {
             try NativeKeyStore.saveGrant(grant, keyId: keyId) ? call.resolve() : call.reject("invalid", "invalid")
         } catch {
             call.reject("keychain", "keychain")
+        }
+    }
+
+    /// The public half of this relay's act-device key, made in the Secure Enclave the first time, and the signature of the
+    /// stored certificate for it, when there is one (`RichPush.actKeyAnswer`). An empty answer on a phone with no Enclave.
+    @objc func actDeviceKey(_ call: CAPPluginCall) {
+        guard TalosPluginGate.allows(bridge) else { return call.reject("not allowed from this page") }
+        guard let keyId = TalosPluginGate.keyId(bridge) else { return call.reject("no relay", "no relay") }
+        do {
+            guard let key = try NativeKeyStore.ensureEnclaveKey(keyId: keyId) else { return call.resolve([:]) }
+            let pub = Base64URL.encode(key.publicKey.x963Representation)
+            call.resolve(RichPush.actKeyAnswer(
+                actPub: pub, certJson: NativeKeyStore.actCert(keyId: keyId),
+                deviceId: NativeKeyStore.grant(keyId: keyId).flatMap(RichPush.grantInfo)?.deviceId))
+        } catch {
+            call.reject("keychain", "keychain")
+        }
+    }
+
+    @objc func storeActCert(_ call: CAPPluginCall) {
+        guard TalosPluginGate.allows(bridge) else { return call.reject("not allowed from this page") }
+        guard let keyId = TalosPluginGate.keyId(bridge) else { return call.reject("no relay", "no relay") }
+        guard let cert = call.getString("cert"), cert.utf8.count <= 2048 else { return call.reject("invalid", "invalid") }
+        do {
+            try NativeKeyStore.saveActCert(cert, keyId: keyId) ? call.resolve() : call.reject("invalid", "invalid")
+        } catch {
+            call.reject("keychain", "keychain")
+        }
+    }
+
+    /// The page spends the token an Approve tap brought (ApproveHandoff.claim) before it signs anything. It gets back the hash
+    /// of what the notification displayed, once; an unknown, used, lapsed or other card's token gets an empty answer.
+    @objc func claimApprove(_ call: CAPPluginCall) {
+        guard TalosPluginGate.allows(bridge) else { return call.reject("not allowed from this page") }
+        guard let nonce = call.getString("nonce"), nonce.utf8.count <= 64,
+              let card = call.getString("card"), card.utf8.count <= 64 else { return call.reject("invalid", "invalid") }
+        DispatchQueue.main.async {
+            if let shown = TalosPushCenter.shared.approvals.claim(nonce: nonce, cardId: card) {
+                call.resolve(["shown": shown])
+            } else {
+                call.resolve([:])
+            }
         }
     }
 

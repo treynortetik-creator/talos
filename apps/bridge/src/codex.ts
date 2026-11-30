@@ -145,20 +145,43 @@ function walk(dir: string, depth: number, out: string[]) {
   }
 }
 
+type FileMark = { ino: number; birthtimeMs: number; mtimeMs: number; size: number }
+
+/**
+ * What the run directory holds before a run. The files a run produced are found by comparing with this, never by comparing
+ * file times with the process clock: Linux stamps files from a coarse clock that can read a few ms behind Date.now(), so a
+ * file made right after the start looked older than the run (flakes seen 11-28). Birthtime is kept only to tell a remade file
+ * from the old one, and is not on every file system.
+ */
+export function markDir(dir: string): Map<string, FileMark> {
+  const paths: string[] = []
+  walk(dir, 3, paths)
+  const marks = new Map<string, FileMark>()
+  for (const p of paths) {
+    try {
+      const st = statSync(p)
+      marks.set(p, { ino: st.ino, birthtimeMs: st.birthtimeMs, mtimeMs: st.mtimeMs, size: st.size })
+    } catch {}
+  }
+  return marks
+}
+
 /**
  * Files this run produced: everything in Codex's generated-images folder for the run's thread, plus images changed and
- * other files created in the run directory since it started. Capped; the extras are only named.
+ * other files created in the run directory since `before` was taken (markDir). Capped; the extras are only named.
  */
-export function collectProduced(dir: string, startMs: number, codexThreadId: string | undefined) {
+export function collectProduced(dir: string, before: Map<string, FileMark>, codexThreadId: string | undefined) {
   const found: string[] = []
   if (codexThreadId && /^[\w-]{1,80}$/.test(codexThreadId))
     walk(join(codexHome(), 'generated_images', codexThreadId), 1, found)
-  const inDir: string[] = []
-  walk(dir, 3, inDir)
-  for (const p of inDir) {
-    const st = statSync(p)
-    const isImage = IMAGE_EXT.has(extname(p).toLowerCase())
-    if (isImage ? st.mtimeMs >= startMs : st.birthtimeMs >= startMs) found.push(p)
+  for (const [p, now] of markDir(dir)) {
+    const was = before.get(p)
+    // A deleted and remade file can get its old inode number back (Linux reuses them), so a different birthtime also means
+    // new. Birthtimes are only compared with each other, never with the clock; 0 (none on this file system) leaves the inode.
+    const reborn = !!was && was.birthtimeMs > 0 && now.birthtimeMs > 0 && was.birthtimeMs !== now.birthtimeMs
+    const created = !was || was.ino !== now.ino || reborn
+    const changed = created || was.mtimeMs !== now.mtimeMs || was.size !== now.size
+    if (IMAGE_EXT.has(extname(p).toLowerCase()) ? changed : created) found.push(p)
   }
   const ok = [...new Set(found)].filter((p) => statSync(p).size <= MAX_FILE_BYTES)
   ok.sort((a, b) => Number(IMAGE_EXT.has(extname(b).toLowerCase())) - Number(IMAGE_EXT.has(extname(a).toLowerCase())))
@@ -242,7 +265,7 @@ export async function runCodex(a: CodexRunArgs, deps: CodexRunDeps): Promise<Cod
     'codex',
     ...codexExecArgv({ dir, sandbox: a.sandbox, prompt: a.prompt, lastMessagePath: last, images: a.images }),
   ]
-  const startMs = deps.now()
+  const before = markDir(dir)
   let codexThread: string | undefined
   let message = ''
   let usage: Record<string, number> = {}
@@ -309,7 +332,7 @@ export async function runCodex(a: CodexRunArgs, deps: CodexRunDeps): Promise<Cod
     ? `Codex ran past ${Math.round((deps.timeoutMs ?? CODEX_TIMEOUT_MS) / 60_000)} minutes and was stopped.`
     : (failure ??
       (code !== 0 ? `codex exited with code ${code}${stderr ? `: ${stderr.split('\n').pop()}` : ''}` : undefined))
-  const produced = collectProduced(dir, startMs, codexThread)
+  const produced = collectProduced(dir, before, codexThread)
   const { files, skipped } = splitRefused(produced.files)
   const extra = produced.extra
   const ok = !error

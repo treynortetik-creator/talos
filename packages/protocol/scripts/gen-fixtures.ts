@@ -625,6 +625,12 @@ unsigned['quiet.lines'] = {
   thread_id: 'trip',
   lines: ['Reading the file', 'Running the tests'],
 }
+unsigned['turn.push'] = {
+  ...env('turn.push', 240),
+  thread_id: 'general',
+  text: 'The draft is ready in the shared folder.\nThree sections, 212 words.',
+  outcome: 'done',
+}
 unsigned['workers.status'] = {
   ...env('workers.status', 122),
   status: {

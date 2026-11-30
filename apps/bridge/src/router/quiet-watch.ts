@@ -36,7 +36,10 @@ export type QuietDeps = {
    * Never throws.
    */
   post: (where: string, session: string, lines?: readonly unknown[]) => Promise<void>
-  /** Was the owner told why this thread session stopped (stop-watch.ts, or the error card) at or after `at`? Then this notice would repeat it. */
+  /**
+   * Was the owner told why this thread session stopped (stop-watch.ts, or the error card) at or after `at`, and is it still at that
+   * stop? Then this notice would repeat it. Asked only for a message of the session's own thread, where that is told.
+   */
   stopToldSince?: (thread: string, at: number) => boolean
   warn?: (msg: string, f?: Record<string, unknown>) => void
 }
@@ -80,7 +83,8 @@ export class QuietWatch {
       const active = e.last_active_at ? Date.parse(e.last_active_at) : Number.NaN
       if (!Number.isFinite(active) || now - active < QUIET_MS) continue
       if (runEnded(e, c.at)) continue // it restarted since: reportUnanswered's notice
-      if (this.d.stopToldSince?.(c.thread_id, c.at)) continue // the stop line (or the error card) already said why it stopped
+      // the stop line (or the error card) already said why it stopped, in the session's own thread: another thread has not heard it
+      if (c.message_thread === c.thread_id && this.d.stopToldSince?.(c.thread_id, c.at)) continue
       if (store.answeredIn(c.thread_id, c.message_thread, c.at)) continue
       const slot = toTell.get(c.message_thread) ?? {
         session: c.thread_id,

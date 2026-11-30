@@ -419,10 +419,10 @@ public final class AutoUpdater: @unchecked Sendable {
       saidOff = true
       switch phase {
       case .waiting(let r, _, _), .notice(let r, _, _):
-        audit("dropped", ["version": r.manifest.version, "why": "switched off"])
+        audit("dropped", ["version": r.manifest.version, "why": UpdateWaitReason.switchedOff.logToken])
         dropDownload(r)
       case .final(let r, _, _, let ref):
-        audit("dropped", ["version": r.manifest.version, "why": "switched off"])
+        audit("dropped", ["version": r.manifest.version, "why": UpdateWaitReason.switchedOff.logToken])
         restore(r, ref: ref)
         dropDownload(r)
       case .applying: return
@@ -455,7 +455,7 @@ public final class AutoUpdater: @unchecked Sendable {
         if first, !why.isEmpty { audit("waiting", ["version": ready.manifest.version, "why": why.joined(separator: "; ")]) }
         phase = .waiting(ready, wait, notBefore: notBefore)
       case .gaveUp:
-        audit("gave_up_waiting", ["version": ready.manifest.version, "why": why.isEmpty ? "not quiet" : why.joined(separator: "; ")])
+        audit("gave_up_waiting", ["version": ready.manifest.version, "why": why.isEmpty ? UpdateWaitReason.notQuiet.logToken : why.joined(separator: "; ")])
         draftWatch = DraftWatch()
         dropDownload(ready)
         phase = .idle(next: nextCheck(hooks.awake()))  // from now: the wait is longer than an interval, so not from the check
@@ -483,13 +483,13 @@ public final class AutoUpdater: @unchecked Sendable {
         guard hooks.healthy() else {
           restore(ready, ref: ref)
           if forced { fail(AutoUpdate.notHealthyLine) }
-          return postpone(ready, why: "this app is not healthy itself", say: false)
+          return postpone(ready, why: [.appNotHealthy], say: false)
         }
         // and Main must be able to restart onto the release afterwards, or every good release would fail its health gate
         guard hooks.mainCanRestart() else {
           restore(ready, ref: ref)
           if forced { fail(AutoUpdate.cannotRestartLine) }
-          return postpone(ready, why: "Main would not come back from a restart", say: false)
+          return postpone(ready, why: [.mainWouldNotRestart], say: false)
         }
         guard keepBeforeSwap(ready) else {
           restore(ready, ref: ref)
@@ -542,18 +542,18 @@ public final class AutoUpdater: @unchecked Sendable {
   }
 
   /// Why the update must not go on now: the owner wrote since the notice, or a look is not quiet. nil: go on.
-  private func interrupted(owner: String?) -> String? {
+  private func interrupted(owner: String?) -> [UpdateWaitReason]? {
     let nowOwner = hooks.ownerActivity()
-    if nowOwner != owner, nowOwner != nil { return "the owner wrote" }
+    if nowOwner != owner, nowOwner != nil { return [.ownerWrote] }
     var why = hooks.look()
     if forced { why = forcedSplit(why, now: hooks.awake()).hold }  // an Update now keeps the draft, and waits on threads only so long
     else { why = autoDraftFilter(why, now: hooks.awake()) }
-    return why.isEmpty ? nil : why.joined(separator: "; ")
+    return why.isEmpty ? nil : why.map(UpdateWaitReason.init(logToken:))
   }
 
-  private func postpone(_ ready: Ready, why: String, say: Bool = true) {
+  private func postpone(_ ready: Ready, why: [UpdateWaitReason], say: Bool = true) {
     forced = false
-    audit("postponed", ["version": ready.manifest.version, "why": why])
+    audit("postponed", ["version": ready.manifest.version, "why": UpdateWaitReason.logText(why)])
     if say { hooks.post(AutoUpdate.postponedLine(ready.manifest.version)) }
     phase = .waiting(ready, QuietWait(since: ready.readyAt), notBefore: hooks.awake() + options.postponeFor)
   }

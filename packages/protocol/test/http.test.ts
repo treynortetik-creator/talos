@@ -30,6 +30,8 @@ const SPEC_ROUTES = [
   'POST /api/push/apns',
   'GET /api/push/grant',
   'POST /api/push/grant',
+  'GET /api/push/act-device',
+  'POST /api/push/act-device',
   'POST /api/native/act',
   'POST /api/push/test',
   'POST /api/media',

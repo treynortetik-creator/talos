@@ -31,6 +31,25 @@ public struct SessionConfig: Equatable, Sendable {
     public static let playing = SessionConfig(category: .playback, spokenAudio: true, mixWithOthers: false)
 }
 
+/// An AVAudioSession interruption (a call, Siri, an alarm), without the framework. The plugin passes each one to the page as
+/// the `interruption` event, so the page can restart a clip the system paused (item 6b); the page decides whether to.
+public enum AudioInterruption: Equatable, Sendable {
+    case began
+    /// `shouldResume`: iOS's own hint that playback may start again now.
+    case ended(shouldResume: Bool)
+
+    /// The event name the web adapter listens for (`apps/web/src/lib/capacitorPlatform.ts`).
+    public static let eventName = "interruption"
+
+    /// What the page receives: `{phase: "began"}` or `{phase: "ended", shouldResume: Bool}`.
+    public var payload: [String: Any] {
+        switch self {
+        case .began: return ["phase": "began"]
+        case .ended(let shouldResume): return ["phase": "ended", "shouldResume": shouldResume]
+        }
+    }
+}
+
 /// The slice of AVAudioSession the policy needs. Every call can throw; the policy never lets that reach the page as a
 /// crash, only as a rejected call.
 public protocol AudioSessionDriving: AnyObject {
@@ -51,6 +70,8 @@ public final class AudioSessionPolicy: @unchecked Sendable {
     private var releasePending = false
     /// Called with a short, secret-free description when a deactivate fails. The app logs it.
     public var onWarning: (@Sendable (String) -> Void)?
+    /// Called after each interruption's route step, outside the lock. The plugin forwards it to the page.
+    public var onInterruption: (@Sendable (AudioInterruption) -> Void)?
 
     public init(driver: AudioSessionDriving) { self.driver = driver }
 
@@ -104,6 +125,23 @@ public final class AudioSessionPolicy: @unchecked Sendable {
         }
         _mode = new
         interrupted = false
+    }
+
+    /// One interruption from iOS: the route rule first, then the page is told. On `ended` the route is back before the page
+    /// hears it, so its play() finds it taken. A route that cannot be taken back is logged, and the page is still told: its
+    /// play() then fails where the owner sees it.
+    public func handle(_ interruption: AudioInterruption) {
+        switch interruption {
+        case .began:
+            interruptionBegan()
+        case .ended(let shouldResume):
+            do {
+                try interruptionEnded(shouldResume: shouldResume)
+            } catch {
+                onWarning?("audio session could not be taken back after an interruption")
+            }
+        }
+        onInterruption?(interruption)
     }
 
     /// A phone call or Siri took the route. Web audio is paused by the system; remember that a reply was in progress.

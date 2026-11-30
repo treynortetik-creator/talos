@@ -102,7 +102,7 @@ export interface PushTransport {
 export type RichPushInput = {
   text: string
   /** A card push only: which card, and what it is worth, so the phone can offer Approve and bind it to what it shows. */
-  card?: { id: string; risk: 'low' | 'high'; payload_hash: string }
+  card?: { id: string; risk?: 'low' | 'high'; payload_hash: string }
   /** A card push the owner can only deny: the push gets the Open-only category, with or without a seal. */
   openOnly?: boolean
 }

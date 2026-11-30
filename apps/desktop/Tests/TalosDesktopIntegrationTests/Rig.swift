@@ -179,6 +179,7 @@ final class Rig: @unchecked Sendable {
     holderLog = root + "/holders.log"
     configPath = root + "/desktop.json"
     auditPath = root + "/supervisor.log"
+    TmuxReaper.watchThisRun()
     socket = "talos-test-\(getpid())-\(UInt32.random(in: 0...UInt32.max))"
     for d in [home + "/.claude/channels/telegram", talosHome, agentDir, agentsDir, stateDir] {
       try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true)

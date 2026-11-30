@@ -323,6 +323,99 @@ struct MainRestartCheckOutcomeTests {
     #expect(r.phonePosts.filter { $0.contains(line) }.count == 1, "one line: \(r.phonePosts)")
   }
 
+  /// The audit text between two markers: what `r.audit` has after the first `from` (all of it when `from` is nil).
+  static func auditAfter(_ audit: String, _ from: String) -> Substring? {
+    audit.range(of: from).map { audit[$0.upperBound...] }
+  }
+
+  /// A stall that comes seconds after the request (folder trust here; `.blocked`, a stop that is not the owner's and a sign-in screen do the
+  /// same) while the request's own line is still being posted: only one `talos-app post` child runs at a time, so the stall line is not
+  /// sent in that tick. It was told as done anyway and never sent again, so the phone heard only "Main is restarting". The post child here
+  /// stays running until the test lets it end (`.hold`), so the stall is shown to come first (the audit's `restart_stall_held` is before any
+  /// `post ok=`), and the stall line goes, once, after that post has ended.
+  @Test func aStallWhileTheRequestsOwnLineIsStillPostingIsToldWhenThatPostEnds() throws {
+    let r = try Rig.plainRig("trust-dialog.sh")
+    defer { r.teardown() }
+    r.start()
+    #expect(r.wait(20) { r.sup.tickNow(); return r.sup.status.needsYou == .dialog("folder trust") }, "audit: \(r.audit)")
+    let hold = r.postLog + ".hold"
+    FileManager.default.createFile(atPath: hold, contents: Data())
+    let line = MainRestartCheck.stallPhoneLine("folder trust")
+    try r.request("c1")
+    r.sup.tickNow()
+    #expect(r.wait(30) { r.sup.tickNow(); return r.starts.count == 2 && r.lastOutcome == "stalled" }, "\(String(describing: r.last)), audit: \(r.audit)")
+    // the stall was held back by the running post, and no post had ended when it was
+    #expect(r.wait(10) { r.sup.tickNow(); return r.audit.contains("restart_stall_held") }, "the stall was not held: \(r.audit)")
+    let before = Self.auditAfter(r.audit, "restart_line_post kind=restarting") ?? ""
+    #expect(before.contains("restart_stall_held") && !(before.prefix(upTo: before.range(of: "restart_stall_held")!.lowerBound)).contains(" post ok="), "audit: \(r.audit)")
+    #expect(!r.phonePosts.contains { $0.contains(line) }, "the stall line went while a post ran: \(r.phonePosts)")
+    unlink(hold)  // the request's own post ends
+    #expect(r.wait(40) { r.sup.tickNow(); return r.phonePosts.contains { $0.contains(line) } }, "the stall was never told: posts: \(r.phonePosts), audit: \(r.audit)")
+    let restartingAt = r.phonePosts.firstIndex { $0.contains("Main is restarting") }
+    let stallAt = r.phonePosts.firstIndex { $0.contains(line) }
+    #expect(restartingAt != nil && stallAt != nil && restartingAt! < stallAt!, "the request's own line goes first: \(r.phonePosts)")
+    for _ in 0..<10 {
+      r.clock.advance(30)
+      r.sup.tickNow()
+    }
+    r.sup.drain()
+    #expect(r.phonePosts.filter { $0.contains(line) }.count == 1, "one line: \(r.phonePosts)")
+  }
+
+  /// R2-1: the same held stall, and a second request refused as too soon while it waits. The refusal ends the follow of ITS request only:
+  /// the first request's stall is still told. The refusal's own line is held for the running post too, and goes after it.
+  @Test func aSecondRequestRefusedWhileTheFirstsStallWaitsForAPostDoesNotLoseThatStall() throws {
+    let r = try Rig.plainRig("trust-dialog.sh")
+    defer { r.teardown() }
+    r.start()
+    #expect(r.wait(20) { r.sup.tickNow(); return r.sup.status.needsYou == .dialog("folder trust") }, "audit: \(r.audit)")
+    let hold = r.postLog + ".hold"
+    FileManager.default.createFile(atPath: hold, contents: Data())
+    let stallLine = MainRestartCheck.stallPhoneLine("folder trust")
+    let refusedLine = MainRestartCheck.refusedPhoneLine("too_soon")
+    try r.request("c1")
+    r.sup.tickNow()
+    #expect(r.wait(30) { r.sup.tickNow(); return r.starts.count == 2 && r.audit.contains("restart_stall_held") }, "audit: \(r.audit)")
+    try r.request("c2")
+    r.sup.tickNow()
+    #expect(r.wait(10) { r.sup.tickNow(); return r.audit.contains("restart_line_held") }, "the refusal was not held: \(r.audit)")
+    unlink(hold)
+    #expect(
+      r.wait(40) { r.sup.tickNow(); return r.phonePosts.contains { $0.contains(stallLine) } && r.phonePosts.contains { $0.contains(refusedLine) } },
+      "both lines go after the post: \(r.phonePosts), audit: \(r.audit)")
+    for _ in 0..<10 {
+      r.clock.advance(30)
+      r.sup.tickNow()
+    }
+    r.sup.drain()
+    #expect(r.phonePosts.filter { $0.contains(stallLine) }.count == 1, "one stall line: \(r.phonePosts)")
+    #expect(r.phonePosts.filter { $0.contains(refusedLine) }.count == 1, "one refusal line: \(r.phonePosts)")
+  }
+
+  /// R3-2: `last` is the newest request the app read. The followed request's stall is looked at every tick while Main waits; once a newer
+  /// request has been refused, that stall must not write itself over the refusal (a lead's `restart_main check` would lose its own). The
+  /// stall line still goes to the phone.
+  @Test func aFollowedRequestsStallDoesNotOverwriteANewerRequestsRefusal() throws {
+    let r = try Rig.plainRig("trust-dialog.sh")
+    defer { r.teardown() }
+    r.start()
+    #expect(r.wait(20) { r.sup.tickNow(); return r.sup.status.needsYou == .dialog("folder trust") }, "audit: \(r.audit)")
+    let stallLine = MainRestartCheck.stallPhoneLine("folder trust")
+    try r.request("c1")
+    r.sup.tickNow()
+    #expect(r.wait(30) { r.sup.tickNow(); return r.starts.count == 2 && r.lastOutcome == "stalled" }, "\(String(describing: r.last)), audit: \(r.audit)")
+    try r.request("c2")
+    r.sup.tickNow()
+    r.sup.drain()
+    #expect(r.lastOutcome == "refused" && r.last?["control_id"] as? String == "c2", "control: \(String(describing: r.last))")
+    for _ in 0..<6 { r.nextWrite() }  // the stall is looked at again each of these ticks
+    r.sup.drain()
+    #expect(
+      r.lastOutcome == "refused" && r.last?["detail"] as? String == "too_soon" && r.last?["control_id"] as? String == "c2",
+      "the refusal of the newer request was overwritten: \(String(describing: r.last)), audit: \(r.audit)")
+    #expect(r.wait(20) { r.sup.tickNow(); return r.phonePosts.contains { $0.contains(stallLine) } }, "the stall line still goes: \(r.phonePosts)")
+  }
+
   /// An app relaunch keeps the last outcome: read back from the file it wrote.
   @Test func theLastOutcomeSurvivesAnAppRelaunch() throws {
     let r = try Rig.plainRig()
@@ -884,8 +977,9 @@ struct MainRestartCheckSpacedLinesTests {
     #expect(lines <= 2, "\(lines) lines")
   }
 
-  /// One `talos-app post` at a time: while one runs, the next line is dropped (and the audit says so), not queued behind it.
-  @Test func onePostInFlightAndTheNextIsDropped() throws {
+  /// One `talos-app post` at a time: while one runs, a refusal that comes due is not a second child. It is kept (the newest only, the audit
+  /// says so) and goes once that post has ended.
+  @Test func onePostInFlightAndTheNextRefusalWaitsForIt() throws {
     let r = try Rig(.direct, scenario: "idle.sh") { c in
       c.args = ["--dangerously-skip-permissions"]
       c.talosAppCommand = [Rig.fixtures + "/talos-app-post-slow"]
@@ -907,13 +1001,243 @@ struct MainRestartCheckSpacedLinesTests {
     r.sup.drain()
     usleep(300_000)
     #expect(r.phonePosts.count == 1, "a second child while one runs: \(r.phonePosts)")
-    #expect(r.audit.contains("restart_line_dropped kind=refused why=in_flight"), "\(r.audit)")
+    #expect(r.audit.contains("restart_line_held kind=refused why=in_flight"), "\(r.audit)")
     FileManager.default.createFile(atPath: r.stateDir + "/release-post", contents: Data())
     #expect(r.wait(10) { r.sup.tickNow(); return r.audit.contains(" post ok=1") })
+    #expect(r.wait(10) { r.sup.tickNow(); return r.phonePosts.count == 2 }, "the held refusal goes once the post ended: \(r.phonePosts)")
     r.clock.advance(300)
     try r.request("q3")
     r.sup.tickNow()
-    #expect(r.wait(5) { r.phonePosts.count == 2 }, "free again once it ended: \(r.phonePosts)")
+    #expect(r.wait(5) { r.phonePosts.count == 3 }, "free again once it ended: \(r.phonePosts)")
+  }
+}
+
+/// Review round 3: what a refusal line held for a running post may and may not do. The first line's `talos-app post` stays running while
+/// `$FAKE_POST_LOG.hold` exists (the fake `talos-app`), so each step happens while it runs.
+@Suite("Main restart check: review round 3", .serialized)
+struct MainRestartCheckRound3Tests {
+  /// Main stopped by the owner: every request is refused (`owner_stopped`), each with its refusal line.
+  private func stoppedRig() throws -> Rig {
+    let r = try Rig.plainRig()
+    r.start()
+    #expect(r.runningAfter(starts: 1))
+    r.sup.stop()
+    #expect(r.wait(10) { r.sup.tickNow(); return r.phase() == .stopped(.user) })
+    return r
+  }
+
+  private func settle(_ r: Rig) {
+    for _ in 0..<10 {
+      r.clock.advance(30)
+      r.sup.tickNow()
+    }
+    r.sup.drain()
+    usleep(300_000)
+  }
+
+  /// R3-1 and R4-1 (b): a forged proof's alert and a routine refusal are held for a running post (the request's own "restarting" line)
+  /// side by side, one slot per kind, each with its own 120 s: both reach the phone, the alert first. A routine refusal neither
+  /// replaces the alert nor is thrown away because the alert is held.
+  @Test func aHeldForgedProofAlertAndALaterRoutineRefusalAreBothSentTheAlertFirst() throws {
+    let r = try Rig.plainRig()
+    let hold = r.postLog + ".hold"
+    defer {
+      unlink(hold)
+      r.teardown()
+    }
+    r.start()
+    #expect(r.runningAfter(starts: 1))
+    try r.pinPhone()
+    FileManager.default.createFile(atPath: hold, contents: Data())
+    try r.request("c1")
+    r.sup.tickNow()
+    #expect(r.runningAfter(starts: 2), "audit: \(r.audit)")
+    #expect(r.wait(5) { r.phonePosts.filter { $0.contains("Main is restarting") }.count == 1 }, "\(r.phonePosts)")
+    try r.writeAgentRequest("c2", proof: r.ownerProof("other"))  // a proof for another control id
+    r.sup.tickNow()
+    #expect(r.wait(5) { r.sup.tickNow(); return r.audit.contains("restart_line_held kind=proofBad") }, "the alert was not held: \(r.audit)")
+    try r.request("c3")  // too soon after c1
+    r.sup.tickNow()
+    #expect(r.wait(5) { r.sup.tickNow(); return r.audit.contains("restart_line_held kind=refused") }, "the refusal was not held: \(r.audit)")
+    unlink(hold)
+    let alert = { r.phonePosts.firstIndex { $0.hasSuffix(MainRestartCheck.proofBadPhoneLine) } }
+    let refusal = { r.phonePosts.firstIndex { $0.contains(MainRestartCheck.refusedPhoneLine("too_soon")) } }
+    #expect(
+      r.wait(60) { r.sup.tickNow(); return alert() != nil && refusal() != nil },
+      "both lines reach the phone: \(r.phonePosts), audit: \(r.audit)")
+    settle(r)
+    #expect(alert() != nil && refusal() != nil && alert()! < refusal()!, "the alert goes first: \(r.phonePosts)")
+    #expect(r.phonePosts.filter { $0.hasSuffix(MainRestartCheck.proofBadPhoneLine) }.count == 1, "\(r.phonePosts)")
+    #expect(r.phonePosts.filter { $0.contains(MainRestartCheck.refusedPhoneLine("too_soon")) }.count == 1, "\(r.phonePosts)")
+  }
+
+  /// R4-1 (a): a forged alert posts, a routine refusal is held for it, and a second forged proof inside the alert's 120 s is held too
+  /// (its own slot). That second alert is dropped as spaced when it is retried, but the refusal, whose own spacing allows it, still goes.
+  @Test func aHeldRoutineRefusalIsNotLostToAForgedProofThatItsOwnSpacingDrops() throws {
+    let r = try stoppedRig()
+    let hold = r.postLog + ".hold"
+    defer {
+      unlink(hold)
+      r.teardown()
+    }
+    try r.pinPhone()
+    FileManager.default.createFile(atPath: hold, contents: Data())
+    try r.writeAgentRequest("c1", proof: r.ownerProof("other"))  // forged proof P1: its line posts and runs
+    r.sup.tickNow()
+    #expect(r.wait(5) { r.phonePosts.filter { $0.hasSuffix(MainRestartCheck.proofBadPhoneLine) }.count == 1 }, "\(r.phonePosts)")
+    r.clock.advance(10)
+    try r.request("c2")  // a routine refusal: held for P1's post
+    r.sup.tickNow()
+    #expect(r.wait(5) { r.sup.tickNow(); return r.audit.contains("restart_line_held kind=refused") }, "audit: \(r.audit)")
+    r.clock.advance(10)
+    try r.writeAgentRequest("c3", proof: r.ownerProof("other"))  // forged P2, inside the alert's 120 s: held, then dropped as spaced
+    r.sup.tickNow()
+    #expect(r.wait(5) { r.sup.tickNow(); return r.audit.contains("restart_line_held kind=proofBad") }, "audit: \(r.audit)")
+    unlink(hold)
+    #expect(
+      r.wait(40) { r.sup.tickNow(); return r.phonePosts.contains { $0.contains(MainRestartCheck.refusedPhoneLine("owner_stopped")) } },
+      "c2's refusal was thrown away: \(r.phonePosts), audit: \(r.audit)")
+    settle(r)
+    #expect(r.audit.contains("restart_line_dropped kind=proofBad why=spaced"), "audit: \(r.audit)")
+    #expect(r.phonePosts.filter { $0.hasSuffix(MainRestartCheck.proofBadPhoneLine) }.count == 1, "\(r.phonePosts)")
+    #expect(r.phonePosts.filter { $0.contains(MainRestartCheck.refusedPhoneLine("owner_stopped")) }.count == 1, "\(r.phonePosts)")
+  }
+
+  /// R4-2: a refusal that carries the phone-clock lead is about the owner's phone and stays true after a later restart: it is not dropped
+  /// when a later request is acted on (a routine one is, R3-3).
+  @Test func aHeldRefusalThatCarriesTheClockLeadSurvivesALaterRestart() throws {
+    let r = try Rig.plainRig()
+    let hold = r.postLog + ".hold"
+    defer {
+      unlink(hold)
+      r.teardown()
+    }
+    r.start()
+    #expect(r.runningAfter(starts: 1))
+    try r.pinPhone()
+    FileManager.default.createFile(atPath: hold, contents: Data())
+    try r.request("c1")
+    r.sup.tickNow()
+    #expect(r.runningAfter(starts: 2))
+    #expect(r.wait(5) { r.phonePosts.count == 1 }, "c1's own line runs: \(r.phonePosts)")
+    try r.writeAgentRequest("c2", proof: r.ownerProof("c2", frameAgeMs: 6 * 60_000))  // a slow phone clock, too soon after c1
+    r.sup.tickNow()
+    #expect(r.wait(5) { r.sup.tickNow(); return r.audit.contains("restart_line_held kind=refused") }, "audit: \(r.audit)")
+    try r.request("c3", owner: true)  // the owner's tap is acted on at once
+    r.sup.tickNow()
+    #expect(r.runningAfter(starts: 3), "audit: \(r.audit)")
+    #expect(!r.audit.contains("why=superseded"), "the clock line was dropped: \(r.audit)")
+    unlink(hold)
+    #expect(
+      r.wait(60) { r.sup.tickNow(); return r.phonePosts.contains { $0.contains("check the phone's clock") } },
+      "the clock line never reached the phone: \(r.phonePosts), audit: \(r.audit)")
+  }
+
+  /// A forged proof's alert has its own line kind and its own 120 s: a routine refusal line that went a moment before must not make
+  /// the alert "spaced" and drop it.
+  @Test func aForgedProofAlertGoesEvenWhenARoutineRefusalLineWentSecondsBefore() throws {
+    let r = try stoppedRig()
+    defer { r.teardown() }
+    try r.pinPhone()
+    try r.request("c1")
+    r.sup.tickNow()
+    #expect(r.wait(5) { r.phonePosts.count == 1 }, "c1's routine refusal line: \(r.phonePosts)")
+    #expect(r.wait(10) { r.sup.tickNow(); return r.audit.contains(" post ok=") }, "audit: \(r.audit)")
+    r.clock.advance(10)  // inside the 120 s of the refusal kind
+    try r.writeAgentRequest("c2", proof: r.ownerProof("other"))
+    r.sup.tickNow()
+    #expect(
+      r.wait(20) { r.sup.tickNow(); return r.phonePosts.contains { $0.hasSuffix(MainRestartCheck.proofBadPhoneLine) } },
+      "the forged-proof alert never reached the phone: \(r.phonePosts), audit: \(r.audit)")
+    // its own 120 s: a second forged proof inside them is still spaced
+    r.clock.advance(10)
+    try r.writeAgentRequest("c3", proof: r.ownerProof("other"))
+    r.sup.tickNow()
+    settle(r)
+    #expect(r.phonePosts.filter { $0.hasSuffix(MainRestartCheck.proofBadPhoneLine) }.count == 1, "\(r.phonePosts)")
+  }
+
+  /// R3-3: a refusal held for a running post is dropped once a later request is acted on: "Main was not restarted" must not land right
+  /// after a restart that did happen (the owner's own tap, here).
+  @Test func aHeldRefusalIsDroppedWhenALaterRequestIsActedOn() throws {
+    let r = try Rig.plainRig()
+    let hold = r.postLog + ".hold"
+    defer {
+      unlink(hold)
+      r.teardown()
+    }
+    r.start()
+    #expect(r.runningAfter(starts: 1))
+    FileManager.default.createFile(atPath: hold, contents: Data())
+    try r.request("c1")
+    r.sup.tickNow()
+    #expect(r.runningAfter(starts: 2))
+    #expect(r.wait(5) { r.phonePosts.count == 1 }, "c1's own line runs: \(r.phonePosts)")
+    try r.request("c2")  // too soon after c1: refused, its line held for c1's post
+    r.sup.tickNow()
+    #expect(r.wait(5) { r.sup.tickNow(); return r.audit.contains("restart_line_held kind=refused") }, "audit: \(r.audit)")
+    try r.request("c3", owner: true)  // the owner's tap goes at once
+    r.sup.tickNow()
+    #expect(r.runningAfter(starts: 3), "audit: \(r.audit)")
+    #expect(r.audit.contains("restart_line_dropped kind=refused why=superseded"), "audit: \(r.audit)")
+    unlink(hold)
+    settle(r)
+    #expect(!r.phonePosts.contains { $0.contains(MainRestartCheck.refusedPhoneLine("too_soon")) }, "\(r.phonePosts)")
+  }
+
+  /// R3-5: a line that is not a refusal and comes due while a post runs is dropped, not queued.
+  @Test func aRestartingLineDueWhileAPostRunsIsDroppedNotQueued() throws {
+    let r = try Rig.plainRig()
+    let hold = r.postLog + ".hold"
+    defer {
+      unlink(hold)
+      r.teardown()
+    }
+    r.start()
+    #expect(r.runningAfter(starts: 1))
+    FileManager.default.createFile(atPath: hold, contents: Data())
+    try r.request("a1")
+    r.sup.tickNow()
+    #expect(r.runningAfter(starts: 2))
+    #expect(r.wait(5) { r.phonePosts.filter { $0.contains("Main is restarting") }.count == 1 }, "\(r.phonePosts)")
+    r.clock.advance(AgentRecovery.requestMinGap)
+    try r.request("a2")
+    r.sup.tickNow()
+    #expect(r.runningAfter(starts: 3), "audit: \(r.audit)")
+    #expect(r.audit.contains("restart_line_dropped kind=restarting why=in_flight"), "audit: \(r.audit)")
+    unlink(hold)
+    settle(r)
+    #expect(r.phonePosts.filter { $0.contains("Main is restarting") }.count == 1, "queued, then sent: \(r.phonePosts)")
+    #expect(!r.audit.contains("restart_line_held kind=restarting"), "audit: \(r.audit)")
+  }
+
+  /// R3-5 and R3-4: a held refusal still obeys the 120 s spacing when it is retried, and every `restart_line_held` row has an end in the
+  /// audit log: replaced by a newer one, or dropped as spaced (or sent, which the other tests show).
+  @Test func aHeldRefusalStillObeysTheSpacingAndEveryHeldLineHasAnEnd() throws {
+    let r = try stoppedRig()
+    let hold = r.postLog + ".hold"
+    defer {
+      unlink(hold)
+      r.teardown()
+    }
+    FileManager.default.createFile(atPath: hold, contents: Data())
+    try r.request("q1")
+    r.sup.tickNow()
+    #expect(r.wait(5) { r.phonePosts.count == 1 }, "\(r.phonePosts)")
+    r.clock.advance(10)
+    try r.request("q2")
+    r.sup.tickNow()
+    #expect(r.wait(5) { r.sup.tickNow(); return r.audited("restart_line_held") == 1 }, "audit: \(r.audit)")
+    r.clock.advance(10)
+    try r.request("q3")
+    r.sup.tickNow()
+    #expect(r.wait(5) { r.sup.tickNow(); return r.audited("restart_line_held") == 2 }, "audit: \(r.audit)")
+    #expect(r.audited("restart_line_dropped kind=refused why=replaced") == 1, "q2 was replaced by q3: \(r.audit)")
+    unlink(hold)  // 20 s after q1's line: too soon for another refusal line
+    #expect(r.wait(20) { r.sup.tickNow(); return r.audited("restart_line_dropped kind=refused why=spaced") == 1 }, "audit: \(r.audit)")
+    settle(r)
+    #expect(r.phonePosts.count == 1, "the held line went inside the spacing: \(r.phonePosts)")
+    #expect(r.audited("restart_line_held") == 2 && r.audited("restart_line_dropped kind=refused why=spaced") == 1)
   }
 }
 

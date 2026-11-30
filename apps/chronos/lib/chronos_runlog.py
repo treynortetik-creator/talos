@@ -748,12 +748,17 @@ def stall_run(cfg, jid, ds, run_id, event_hash="", at=None):
     if not C.ID_RE.match(jid or "") or not C.SLOT_RE.match(ds or ""):
         raise RunError("bad_request", "bad id or date")
     os.makedirs(cfg["state_dir"], exist_ok=True)
-    if event_hash:
-        C.remove_claim(C.event_claim_path(cfg, jid, ds, event_hash))
-    else:
+    if not event_hash:
         open(C.stalled_path(cfg, jid, ds), "a").close()
-        C.remove_claim(C.claim_path(cfg, jid, ds))
+    # the block goes first, then the claim: at no moment is the claim gone with no block (a tick in the gap would start another headless run)
     write_block(cfg, at, jid, ds, run_id if RUN_ID_RE.match(run_id or "") else None, "watchdog")
+    C.remove_claim(C.event_claim_path(cfg, jid, ds, event_hash) if event_hash else C.claim_path(cfg, jid, ds))
+
+
+def _pid_record(pid):
+    """What an owner file says about the run script: its pid and what proves a later process with that pid is another one. A live owner is
+    never swept."""
+    return {"pid": int(pid), "pid_start": C.proc_start(pid), "pid_id": C.proc_identity(pid)}
 
 
 def open_run(cfg, jid, ds, trigger="clock", event_hash="", at=None, pid=None):
@@ -767,8 +772,14 @@ def open_run(cfg, jid, ds, trigger="clock", event_hash="", at=None, pid=None):
         claimed = at
         if prev and prev.get("run_id") == rid and prev.get("claimed_at"):
             claimed = _aware_to_local(prev["claimed_at"])
-        extra = {"pid": int(pid), "pid_start": C.proc_start(pid)} if pid else None      # the run script's pid + start time: a live owner is never swept
+        extra = _pid_record(pid) if pid else None
         write_owner(cfg, jid, ds, rid, "headless", claimed, manual=trigger == "run_now", trigger=trigger, extra=extra)
+    elif event_hash and pid and C.ID_RE.match(jid or "") and C.SLOT_RE.match(ds or "") and C.EVENT_HASH_RE.match(event_hash):
+        # a trigger (event) run: its claim is claim-<id>-<date>-<hash>, and its owner file next to it carries the run script's pid, so a live run
+        # is known to be live and a dead one to be dead (the clock runs' owner files are what the readers above look at; this one has its own name)
+        _write_json(C.event_claim_path(cfg, jid, ds, event_hash) + ".owner.json",
+                    {"run_id": rid, "id": jid, "ds": ds, "runner": "headless", "claimed_at": C.aware_iso(at), "fire_at": None, "manual": False,
+                     "bridge_instance": "", "trigger": trigger, "event_hash": event_hash, **_pid_record(pid)})
     return rid
 
 

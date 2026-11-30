@@ -463,16 +463,17 @@ struct WorkerDialogTests {
     #expect(r.wait(10) { !recorded() }, "the slot stayed taken by a notice that never went")
   }
 
-  /// Thread schedules: the worker's preamble says it owns its own thread's schedules, and not the other things.
-  @Test func theWorkerPreambleGivesItsOwnThreadsSchedules() throws {
+  /// Thread schedules: the schedule rules live once, in the Talos tool instructions; the preamble points there and repeats none.
+  @Test func theWorkerPreamblePointsAtTheToolInstructionsForSchedules() throws {
     let r = try WorkerRig()
     defer { r.teardown() }
     r.mgr.startTicking()
     try r.wake("trip")
     #expect(r.wait(10) { r.up("trip") })
     let start = try #require(r.starts.first)
-    #expect(start.contains("schedule_propose") && start.contains("schedules_list") && start.contains("schedule_run_start") && start.contains("schedule_run_done"))
-    #expect(start.contains("You don't own briefs, the inbox, other threads"))
-    #expect(!start.contains("You don't own schedules"))
+    #expect(start.contains("How to use the Talos tools is in the Talos tool instructions the server gave you at start."))
+    for word in ["schedule_propose", "schedules_list", "schedule_run_start", "schedule_run_done", "don't own"] {
+      #expect(!start.contains(word), "the preamble repeats a tool rule: \(word)")
+    }
   }
 }

@@ -623,6 +623,16 @@ fi
 INSTALLED=0
 plist_version() { /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$1/Contents/Info.plist" 2>/dev/null || true; }
 BEFORE_VERSION="$(plist_version "$DEST/Talos.app")"
+# The app is updated and healthy; the INSTALLED Chronos (the copy in ~/.local/share/chronos) follows the new checkout. refresh-live.sh (in the
+# new tree) compares the copy with the checkout itself, so it needs no old and new commit, and decides the rest (installed and Talos's own, the
+# scheduler runs from the copy, no job running, new starts held while the files are replaced). It says one line and always exits 0: a Chronos
+# that was not refreshed never undoes or fails the update, and it never changes the result file (already written).
+chronos_refresh() {
+  local script="$CHECKOUT/apps/chronos/refresh-live.sh"
+  [ -f "$script" ] && [ ! -L "$script" ] || return 0
+  "$BASH_BIN" "$script" </dev/null || true
+  return 0
+}
 # Whether the new app is in place: known from the bundle itself, so a swap stopped in the middle of install.sh (after its rename,
 # before it returned) is still rolled back, never left as a new app on old code.
 installed_new() {
@@ -687,6 +697,7 @@ if [ "$rc" = 0 ]; then
   fi
   DONE=1
   result true
+  chronos_refresh
   say "updated"
   exit 0
 fi

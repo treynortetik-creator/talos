@@ -1,9 +1,11 @@
 # Main or a thread session on a tool permission or the agent's own question (pane-prompts rows 8 and 9), drawn from the REAL 2.1.318 captures
 # (../real-2.1.318: bash-permission, askuser-select) and the synthetic screens beside them (../synthetic). Every key from the pane is logged
 # (FAKE_DLG_KEYLOG): DIGIT:<n>, UP, DOWN, ENTER, ESC, CHAR:<c>, and TEXT:<what was in the field> at the Enter that ends a typed answer.
-#   FAKE_PANE=tool|tool-other|question|multi|garbled|question329|tool329 (the 329 ones: the REAL 2.1.329 captures; its free-text row is 4 and the focused footer differs)    which screen. `tool-other` is another command (../synthetic/bash-permission-other.txt).
+#   FAKE_PANE=tool|tool-other|question|multi|garbled|generic|question329|tool329 (the 329 ones: the REAL 2.1.329 captures; its free-text row is 4 and the focused footer differs)    which screen. `tool-other` is another command (../synthetic/bash-permission-other.txt).
 #   FAKE_PANE_STICKY=1     a key is logged and the screen stays as it was (a redraw that lags, or a prompt that does not go away)
+#   FAKE_PANE_BLINK=<file> while that file is there the pane shows no prompt (a redraw); then the same screen is back
 #   FAKE_PANE_SWAP=<file>  when that file appears the screen becomes the OTHER command's tool permission, as if another prompt took its place
+#                          FAKE_PANE_SWAP_TO=<screen file> draws that screen instead
 # ASSUMED, not captured (docs/PANE-PROMPTS): a digit on a numbered Select row chooses it at once, and on `Type something.` it puts the cursor in the
 # field instead (the field then shows what is typed, and Enter sends it). Unlike a real Select, a digit here is logged whatever row it names, so a
 # test can see a key that should never have gone.
@@ -28,13 +30,18 @@ case "$kind" in
   tool329) file="$R329/bash-permission.txt"; kind=tool ;;
   multi) file="$S/askuser-multi.txt" ;;
   garbled) file="$S/bash-permission-garbled.txt" ;;
+  generic) file="$S/generic-select.txt" ;;
 esac
 stty -echo -icanon min 1 time 0 2>/dev/null
 draw "$file"
-mode=select; buf=; swapped=
+mode=select; buf=; swapped=; blinked=
 answered() { printf '\033[2J\033[H'; input_box; while IFS= read -rsn1 _; do keylog KEY; done; exit 0; }
 while true; do
-  if [ -z "$swapped" ] && [ -n "${FAKE_PANE_SWAP:-}" ] && [ -f "$FAKE_PANE_SWAP" ]; then swapped=1; file="$S/bash-permission-other.txt"; draw "$file"; fi
+  if [ -z "$swapped" ] && [ -n "${FAKE_PANE_SWAP:-}" ] && [ -f "$FAKE_PANE_SWAP" ]; then swapped=1; file="${FAKE_PANE_SWAP_TO:-$S/bash-permission-other.txt}"; draw "$file"; fi
+  if [ -n "${FAKE_PANE_BLINK:-}" ]; then
+    if [ -f "$FAKE_PANE_BLINK" ]; then [ -n "$blinked" ] || { blinked=1; printf '\033[2J\033[H redrawing'; }
+    elif [ -n "$blinked" ]; then blinked=; draw "$file"; fi
+  fi
   IFS= read -rsn1 -t 1 ch || continue
   case "$ch" in
     $'\033') IFS= read -rsn2 -t 1 seq; case "$seq" in "[A"|"OA") keylog UP ;; "[B"|"OB") keylog DOWN ;; "") keylog ESC ;; *) keylog "ESC:$seq" ;; esac ;;

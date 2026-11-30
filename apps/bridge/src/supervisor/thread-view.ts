@@ -6,10 +6,10 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ThreadId, TMUX_SOCKET } from '@talos-app/protocol'
 import type { CliIO } from '../cli-main.ts'
+import { cleanTitle } from '../worker-lifecycle/index.ts'
 import { readSupervisorConfig, resolveOnPath, SUPERVISOR_FILES, testSocket } from './cli.ts'
 import { processEnv } from './launch-env.ts'
 import { viewCommand } from './notices.ts'
-import { cleanTitle } from './worker-notices.ts'
 import { dedicatedThreads } from './workers-wiring.ts'
 
 /** The threads with a session of their own, from config.json as the supervisor reads it; null when it cannot be read. */

@@ -346,7 +346,9 @@ cannot run is not a pass. In order, stopping at the first that fails:
 2. **lint**: `biome check .`, the whole tree.
 3. **personal**: `scripts/check-no-personal.sh` on the working tree, with the private list (`scripts/personal-denylist.txt`) from
    this checkout or the main checkout of the repository. When there is none it says so, and only the generic rules run.
-4. **size**: the production file size budget (`scripts/size-budget.test.ts`).
+4. **size**: the production file size budget (`scripts/size-budget.test.ts`). `AGENTS.md` past its limit, or a failed docs check in that step, refuses. A production
+   file over 1,000 lines is a warning: after the step the gate prints `size: warning: <path> is <n> lines (limit 1000)` for each one (` (new)` is added to a file not on the closed list)
+   (`node scripts/size-report.ts --warn`), and `--checks-only` shows the same lines. They never refuse.
 5. **suites**: the tests of what changed since the base (by default the merge base with `origin/main`), uncommitted and
    untracked files included. A file in a Vitest project goes to `vitest related`, which runs the tests that import it. A bridge
    source file runs the bridge test files that import it by name; a changed bridge test file runs itself. A change to
@@ -610,7 +612,7 @@ waiting CI run, and only a run that holds the machine, or one that has waited be
 push that waited behind a long queue and then timed out at an hour threw away its gate and its rebase. An explicit `HEAVY_LOCK_TIMEOUT`
 still applies to it, and an explicit `0` means no limit for anyone. During a changeover a waiter on the old lock code may still let a late push gate go first. (A
 plain 30-minute cap that let a waiting push gate go before CI was removed once: four late gates in a row left `main` with no verdict
-for 2 h. The turn's cap counts gates as well as minutes, so that cannot happen again: see the starvation cap below.) A ticket is CI only by its kind line, which ci-local writes; a `heavy-lock.sh run` named `slot 1` is not CI. The one other writer is `heavy-lock.sh ci <name> -- <cmd>`, for a heavy step of a workflow job on a CI runner (`ci.yml`, `web-bundle.yml`'s specs): it holds one of CI's slots 1..K as a CI job does, never a gate's slot and never a new one, and its name starts `ci-step `. For the turns it is a CI run: while it holds, `ci_turn_holders` lists it and a gate waits; before it takes its slot it asks as a new CI run does (`ci_turn_ci_enter`: it waits while a gate holds and behind the gates queued before it, unless starved). Only that word sets it (`CI_MUTEX_AS_CI`, cleared when `heavy-lock.sh` starts, so an exported copy changes nothing).
+for 2 h. The turn's cap counts gates as well as minutes, so that cannot happen again: see the starvation cap below.) A ticket is CI only by its kind line, which ci-local writes; a `heavy-lock.sh run` named `slot 1` is not CI. The one other writer is `heavy-lock.sh ci <name> -- <cmd>`, for a heavy step of a workflow job on a CI runner (`ci.yml`, `web-bundle.yml`'s specs): it holds one of CI's slots 1..K as a CI job does, never a gate's slot and never a new one, and its name starts `ci-step `. For the turns it is a CI run: while it holds, `ci_turn_holders` lists it and a gate waits; before it takes its slot it asks as a new CI run does (`ci_turn_ci_enter`: it waits while a gate holds and behind the gates queued before it, unless starved). While it waits for that turn its ticket is set aside (`.part`), as a yielding job's is, so it never holds up a run's quiet group. Only that word sets it (`CI_MUTEX_AS_CI`, cleared when `heavy-lock.sh` starts, so an exported copy changes nothing).
 
 **Heavy slots.** The number of slots is `TALOS_HEAVY_SLOTS` in the environment, else the first line of
 `~/.cache/talos-ci/heavy-slots` (or `$TALOS_CI_CACHE/heavy-slots`), else **4**; `1` is the one-lock behaviour exactly, and 8 is

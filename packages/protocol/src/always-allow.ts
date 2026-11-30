@@ -1,6 +1,7 @@
 // "Always allow" (owner ruling 2026-11-14: "If it's sending anything external, you should be able to allow it and also have an
 // option to always allow it ... just like it's in Claude Code"). A card of a send kind offers Always allow / Allow / Deny; an
-// always-allowed kind is sent without a card, with a silent line in the thread (passes within 10 minutes fold into one). The list lives in config.json
+// always-allowed kind is sent without a card, with a silent line in the thread (passes within 10 minutes fold into one). This list is
+// for ACTION cards only; a Claude Code tool-permission card has its own (always-allow-tools.ts). The list lives in config.json
 // (`always_allow`): the owner's signed tap on a card, his signed change in Settings, or the agent when he asks in his own words
 // (config_propose, blocked by "Lock Talos settings") are the only writers. Scope is per card kind; `destination` is reserved
 // for a narrower scope later and is always null now.
@@ -15,7 +16,7 @@ export const isSendKind = (k: string): k is SendKind => (SEND_KINDS as readonly 
 /**
  * The ACTION kinds a card may offer "Always allow" for (owner, 2026-11-21: while in development, the fewer approvals the better):
  * the send kinds plus the generic, schedule and undo cards (an app_action card is not in it yet: an app's request needs its own pass-through) and a restricted `config` (config-propose.ts
- * `cardOffersAlways` says which config cards). Never `decision` or `dialog` (they ask a question), and never a permission card.
+ * `cardOffersAlways` says which config cards). Never `decision` or `dialog` (they ask a question), and never a permission card (a Claude Code tool rule has its own list and its own words: always-allow-tools.ts).
  */
 export const ALWAYS_KINDS = [...SEND_KINDS, 'generic', 'schedule', 'undo', 'config'] as const
 export type AlwaysKind = (typeof ALWAYS_KINDS)[number]

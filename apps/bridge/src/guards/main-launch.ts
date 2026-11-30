@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { MCP_ALWAYS_DENIED } from '@talos-app/protocol'
+import { alwaysAllowRules } from '../always-rules.ts'
 import { writeFileAtomic } from '../fsutil.ts'
 import { claudeJsonHome } from '../supervisor/worker-mcp.ts'
 import { settingsFileRules } from '../supervisor/worker-policy.ts'
@@ -70,12 +71,30 @@ const object = (text: string | null): Json | null => {
   }
 }
 
+/** A rule string that reads back as itself on Claude Code's command line: `Tool(content)` with no other bracket in the content. */
+export const flagSafeRule = (rule: string): boolean => {
+  const open = rule.indexOf('(')
+  if (open < 0) return false
+  const content = rule.slice(open + 1, -1)
+  return rule.endsWith(')') && !/[()]/.test(content)
+}
+
 /** `settings` with every always-denied server in `deniedMcpServers` (a union: what was there stays). */
 export function denyingComputerUse(settings: Json): Json {
   const denied = Array.isArray(settings.deniedMcpServers) ? [...(settings.deniedMcpServers as unknown[])] : []
   for (const n of MCP_ALWAYS_DENIED)
     if (!denied.some((d) => (d as { serverName?: unknown } | null)?.serverName === n)) denied.push({ serverName: n })
   return { ...settings, deniedMcpServers: denied }
+}
+
+/** `settings` with the stored Always allow rules of Main added to `permissions.allow` (a union); the settings as they were when there are none. */
+export function allowingStored(settings: Json, rules: readonly string[]): Json {
+  if (rules.length === 0) return settings
+  const perms = (
+    typeof settings.permissions === 'object' && settings.permissions !== null ? settings.permissions : {}
+  ) as Json
+  const had = Array.isArray(perms.allow) ? (perms.allow as unknown[]) : []
+  return { ...settings, permissions: { ...perms, allow: [...had, ...rules.filter((r) => !had.includes(r))] } }
 }
 
 const sorted = (v: unknown): unknown =>
@@ -149,6 +168,15 @@ export function mainLaunchArgs(args: string[], talosHome: string, given: LaunchI
   const file = guardsFile(talosHome)
   const launch = mainLaunchPath(talosHome)
   const guards = read(file)
+  // Main's stored Always allow rules (scope `main`), read now; Claude Code's own engine decides what each one covers
+  const always = alwaysAllowRules(talosHome, 'main', io.read)
+  // on the command line a single-`/` file rule means the project, as Claude Code reads a session's rule: those go in there too
+  const alwaysFlags = alwaysAllowRules(talosHome, 'main', io.read, undefined, 'flags')
+  // as flags, where the owner's own settings (or an unreadable guards file) leave no file of ours to write them into. Claude Code's
+  // flag parser ends a rule at the first `)` and ignores backslashes, then splits on spaces and commas, so a rule whose content holds a
+  // bracket could become a bare tool allow the owner never signed: such a rule is left out here (that session asks for it instead)
+  const flagSafe = alwaysFlags.filter(flagSafeRule)
+  const allowFlags = flagSafe.length > 0 ? ['--allowedTools', ...flagSafe] : []
   // only the owner's flags count: past the first `--` every word is the prompt (review R3-4)
   const end = args.indexOf('--')
   const i = args.findIndex((a, n) => (end < 0 || n < end) && (a === '--settings' || a.startsWith('--settings=')))
@@ -176,7 +204,7 @@ export function mainLaunchArgs(args: string[], talosHome: string, given: LaunchI
         : []
     if (sandboxOn) w.push(`the launch args already include --settings: ${SANDBOX_NOT_ON}`)
     return {
-      args: [...args.slice(0, i), ...DISALLOWED_TOOLS_ARGS, ...args.slice(i)],
+      args: [...args.slice(0, i), ...allowFlags, ...DISALLOWED_TOOLS_ARGS, ...args.slice(i)],
       warnings: w,
       ...(unreadable ? { unreadable } : {}),
       ...(notRecorded ? { notRecorded: true as const } : {}),
@@ -278,7 +306,7 @@ export function mainLaunchArgs(args: string[], talosHome: string, given: LaunchI
     return {
       args: [
         '--settings',
-        JSON.stringify(sandboxed(denyingComputerUse({}))),
+        JSON.stringify(sandboxed(allowingStored(denyingComputerUse({}), always))),
         ...(mcp?.flags ?? []),
         ...(mcp?.args ?? args),
       ],
@@ -290,7 +318,7 @@ export function mainLaunchArgs(args: string[], talosHome: string, given: LaunchI
     const why = `the guards' file cannot be read: ${MAIN_LAUNCH_NOT_DENIED}`
     // with the switch on, a launch that cannot carry the sandbox does not start
     if (pieces) return { args, warnings: [], refusal: `${why}; and ${SANDBOX_NOT_ON}, so Main is not started` }
-    return { args: ['--settings', file, ...args], warnings: [why] }
+    return { args: [...allowFlags, '--settings', file, ...args], warnings: [why] }
   }
   // the installed rules, with any this version adds that they lack (guards installed by an older Talos)
   const perms = (typeof g.permissions === 'object' && g.permissions !== null ? g.permissions : {}) as Json
@@ -298,11 +326,11 @@ export function mainLaunchArgs(args: string[], talosHome: string, given: LaunchI
   const deny = [...had, ...[...supervisorDenyRules(talosHome), ...lockDeny].filter((r) => !had.includes(r))]
   const current = { ...g, permissions: { ...perms, deny } }
   try {
-    write(launch, JSON.stringify(sorted(sandboxed(denyingComputerUse(current)))))
+    write(launch, JSON.stringify(sorted(sandboxed(allowingStored(denyingComputerUse(current), always)))))
   } catch (e) {
     const why = `${launch} could not be written (${(e as Error).message}): ${MAIN_LAUNCH_NOT_DENIED}`
     if (pieces) return { args, warnings: [], refusal: `${why}; and ${SANDBOX_NOT_ON}, so Main is not started` }
-    return { args: ['--settings', file, ...args], warnings: [why] }
+    return { args: [...allowFlags, '--settings', file, ...args], warnings: [why] }
   }
   return { args: ['--settings', launch, ...(mcp?.flags ?? []), ...(mcp?.args ?? args)], warnings: [], ...recheck }
 }

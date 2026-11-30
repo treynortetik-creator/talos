@@ -7,6 +7,12 @@ import { MAX_FRAME_BYTES, MAX_FRAME_BYTES_UNAUTH, WireErrorCode } from './errors
 import { FILES_KINDS, FILES_LIST_MAX, FilesEntry, FilesPath } from './files.ts'
 import { FOLDER_LIST_MAX, FOLDER_PATH_MAX, FsEntry, FsListPath } from './folders.ts'
 import { frame, Osig, ownerFrame } from './frame-base.ts'
+import {
+  DIRECTION_TYPES,
+  type Direction,
+  type V2_READ_OWNER_FRAME_TYPES,
+  type V2_READ_RESPONSE_FRAME_TYPES,
+} from './frame-table.ts'
 import { AgentsMdFileFrame, AgentsMdReadFrame, AgentsMdWriteFrame } from './frames-agents-md.ts'
 import { CardCreateFrame, CardResolveFrame, CardUpdateFrame } from './frames-cards.ts'
 import { FilesPutFrame, FilesPutResultFrame } from './frames-files-put.ts'
@@ -14,9 +20,6 @@ import { FilesSentFrame, FilesSentListFrame } from './frames-files-sent.ts'
 import { MemoryGraphFrame, MemoryGraphResultFrame } from './frames-memory-graph.ts'
 import { MemoryFoldersFrame, MemoryFoldersResultFrame, MemoryRootsSetFrame } from './frames-memory-roots.ts'
 import {
-  TERM_APP_FRAME_TYPES,
-  TERM_BRIDGE_FRAME_TYPES,
-  TERM_OWNER_FRAME_TYPES,
   TermAckFrame,
   TermClosedFrame,
   TermCloseFrame,
@@ -63,15 +66,10 @@ import {
   ThreadStatus,
 } from './models.ts'
 import { PeerMessage, PeerName } from './peer.ts'
-import {
-  PLUGIN_ADD_BRIDGE_FRAME_TYPES,
-  PLUGIN_ADD_OWNER_FRAME_TYPES,
-  PluginAddRequestFrame,
-  PluginAddResultFrame,
-} from './plugin-add.ts'
+import { PluginAddRequestFrame, PluginAddResultFrame } from './plugin-add.ts'
 import { Problem } from './problems.ts'
 import { NativeActWire } from './push-rich.ts'
-import { QUIET_LINES_BRIDGE_FRAME_TYPES, QuietLinesFrame } from './quiet-lines.ts'
+import { QuietLinesFrame } from './quiet-lines.ts'
 import { RunBlockRef } from './run.ts'
 import {
   RunId,
@@ -98,14 +96,10 @@ import {
 import { CappedAgentsSnapshot } from './session-agents.ts'
 import { PHONE_PATCH_ENTRIES } from './settings-table.ts'
 import { ShareContent } from './share.ts'
+import { SPEAK_MAX_PARTS } from './speak.ts'
 import { MAX_THREAD_SESSION_STATES, ThreadSessionStateItem, WorkersStatus } from './thread-sessions.ts'
-import {
-  UNDO_BRIDGE_FRAME_TYPES,
-  UNDO_OWNER_FRAME_TYPES,
-  UndoMark,
-  UndoRequestFrame,
-  UndoRequestResultFrame,
-} from './undo.ts'
+import { TurnPushFrame } from './turn-push.ts'
+import { UndoMark, UndoRequestFrame, UndoRequestResultFrame } from './undo.ts'
 
 // Sha256Ref lives in ids.ts (exported; SCHEDULES S2.1) so schedules.ts can use it without an import cycle.
 // The envelope builders are in frame-base.ts and the card frames in frames-cards.ts; both are part of this module's exports.
@@ -300,6 +294,13 @@ export const ReplyFrame = frame('reply', {
   message: Message,
   silent: z.boolean().optional(),
   /**
+   * `false`: the relay sends this reply no push (APNs, ntfy, web push); in every other way it is an ordinary reply (stored, counted
+   * unread, an in-app banner), unlike `silent`. The bridge marks a dedicated thread session's replies so while the relay lists
+   * turn-push/1: the turn pushes once at its end (turn-push.ts). Read tolerantly (any value; only `false` skips the push), and an older
+   * relay ignores it and pushes the reply as it always did.
+   */
+  push: z.unknown().optional(),
+  /**
    * The notice of a setting the agent changed that decides which alerts reach the owner: the relay pushes it as `settings_changed`,
    * through the quiet window, the master switch and thread alerts. An older relay ignores the field and pushes a plain reply.
    */
@@ -315,6 +316,14 @@ export const ReplyFrame = frame('reply', {
    * text is the fixed notice (`isShellOpenedText`); anything else is an ordinary reply. An older relay ignores the field.
    */
   shell_opened: z.strictObject({ device_id: DeviceId }).optional(),
+  /**
+   * How the agent's turn ended, on the one reply the bridge pushes per turn end: the relay's push then says "Done in {thread}" (or
+   * Needs you, Failed) and the sealed copy starts "Done: {first line}" (REPLY_OUTCOMES). Absent: today's "New reply in {thread}".
+   * An older relay ignores the field (the frame is not strict). Read tolerantly, like a grant's scopes: any value is taken, and one
+   * this build does not know (another word, a number, an object) is today's words (`asReplyOutcome` at each use), never a refused
+   * reply: the message itself must not be lost over its push's wording.
+   */
+  outcome: z.unknown().optional(),
 })
 
 /**
@@ -603,29 +612,13 @@ export const HeartbeatTestResultFrame = frame('heartbeat.test_result', {
   request_id: Ulid,
   result: z.record(z.string(), z.unknown()),
 })
-/** The signed Heartbeat frame (app -> relay -> bridge). */
-export const HEARTBEAT_OWNER_FRAME_TYPES = ['heartbeat.test'] as const
-/** The answer (bridge -> relay -> app). */
-export const HEARTBEAT_BRIDGE_FRAME_TYPES = ['heartbeat.test_result'] as const
-
-/** The five signed schedule frames (app -> relay -> bridge). */
-export const SCHEDULE_OWNER_FRAME_TYPES = [
-  'schedules.list',
-  'schedule.get',
-  'schedule.patch',
-  'schedule.run_now',
-  'schedule.control',
-] as const
-/** The three bridge -> relay -> app schedule frames. */
-export const SCHEDULE_BRIDGE_FRAME_TYPES = ['schedules.snapshot', 'schedule.detail', 'schedule.status'] as const
 
 // ---- Claude Code session (docs/CLAUDE-CODE.md C2.5, C4.6) -------------------------------------------------------
 // session.control and session.spawn are durable and consumable, with "consumed" meaning "the result was recorded" (in
 // history.sqlite), not "pushed as a notification": a relay replay after a bridge restart then finds the id in the
 // persisted seen-ids and re-sends the stored result instead of running twice (a history kept aside has no stored ids: the bridge then refuses a
-// control signed before the reset, see history-recover.ts). They sit on their own lists
-// (SESSION_CONSUMABLE_FRAME_TYPES, SESSION_DURABLE_FRAME_TYPES) until WP-C2/C3 implement that in the bridge and merge
-// them into CONSUMABLE_FRAME_TYPES / DURABLE_FRAME_TYPES; until then the bridge and relay ignore them (fail closed).
+// control signed before the reset, see history-recover.ts). Their rows are in frame-table.ts; session.spawn's says
+// `live: false`, because the bridge and relay ignore it for now (fail closed).
 
 export const SessionStateFrame = frame('session.state', { state: SessionState })
 export const SessionInventoryFrame = frame('session.inventory', { inventory: SessionInventory })
@@ -690,8 +683,6 @@ export const ThreadSessionControlFrame = ownerFrame('thread.session.control', {
   wake_id: z.string().max(64).optional(), // cancel_wake only; the bridge checks the id and that the wake is that lane's
 })
 export const WorkersStatusFrame = frame('workers.status', { status: WorkersStatus })
-export const THREAD_SESSION_OWNER_FRAME_TYPES = ['thread.session.control'] as const
-export const THREAD_SESSION_BRIDGE_FRAME_TYPES = ['workers.status'] as const
 
 // ---- Phone recovery -----------------------------------------------------------------------------------------------
 // `agent.recover` is the owner's "restart the agent" from the phone. It follows
@@ -722,8 +713,6 @@ export const AgentRecoverResultFrame = frame('agent.recover.result', {
   text: z.string().max(4000), // plain
   at: IsoTs,
 })
-export const AGENT_RECOVER_OWNER_FRAME_TYPES = ['agent.recover'] as const
-export const AGENT_RECOVER_BRIDGE_FRAME_TYPES = ['agent.recover.result'] as const
 /** The request file's name under $TALOS_APP_HOME. Its status twin, MAIN_RESTART_CHECK_FILE, is in main-restart.ts. */
 export const AGENT_REQUEST_FILE = 'agent-request.json'
 /** `proof.signed_b64url`'s cap, in base64url characters: a real `agent.recover` signs about 170 bytes, so this is room, not a limit. */
@@ -765,19 +754,6 @@ export const AgentRequestFile = z
     asked_by: z.unknown().optional(),
   })
   .transform(({ asked_by: _legacy, ...rest }) => rest)
-
-/** The two signed session frames (app -> relay -> bridge). */
-export const SESSION_OWNER_FRAME_TYPES = ['session.control', 'session.spawn'] as const
-/** The bridge -> relay -> app session frames. The relay keeps the last state, inventory, list and agents for `ready`. */
-export const SESSION_BRIDGE_FRAME_TYPES = [
-  'session.state',
-  'session.inventory',
-  'session.control.result',
-  'session.list',
-  'session.agents',
-] as const
-export const SESSION_CONSUMABLE_FRAME_TYPES = ['session.control', 'session.spawn'] as const
-export const SESSION_DURABLE_FRAME_TYPES = ['session.control', 'session.control.result', 'session.spawn'] as const
 
 // ---- v2 features (docs/V2-FEATURES.md V1.3) -------------------------------------------------------------------------
 // Search and memory frames follow the Schedules rules (SCHEDULES S2.2): not durable, not consumable, never stored by
@@ -868,15 +844,20 @@ export const SpeakRequestFrame = ownerFrame('speak.request', {
   fresh: z.boolean(),
 })
 /**
- * `state` is 'ready' (`media` is the audio), 'working' (ask again) or 'failed' (`reason`, `message`). The state and reason
- * are open strings on purpose: a newer Mac's new value must degrade one button, not drop the frame. `chars` is how many
- * characters were read, `total_chars` how many the message had; `truncated` says the cap cut it. `wait_s` is how long the
- * Mac may take before it gives up (so the app's own clock outlasts it).
+ * `state` is 'ready' (`media` is the audio), 'working' (ask again), 'partial' (`parts` so far, ask again soon) or 'failed'
+ * (`reason`, `message`). The state and reason are open strings on purpose: a newer Mac's new value must degrade one button,
+ * not drop the frame. A long message is read in pieces: `parts` lists the pieces made so far, in order, each its own file;
+ * `done` is false while more are coming and true on 'ready'. On 'ready' `media` is still the whole message as ONE file, so an
+ * app that predates `parts` (it reads 'partial' as 'working') plays all of it. `chars` is how many characters were read,
+ * `total_chars` how many the message had; `truncated` says the cap cut it. `wait_s` is how long the Mac may take before it
+ * gives up (so the app's own clock outlasts it).
  */
 export const SpeakResultFrame = frame('speak.result', {
   request_id: Ulid,
   state: z.string().min(1).max(20),
   media: AttachmentRef.optional(),
+  parts: z.array(AttachmentRef).max(SPEAK_MAX_PARTS).optional(),
+  done: z.boolean().optional(),
   reason: z.string().min(1).max(40).optional(),
   message: z.string().max(300).optional(),
   chars: z.number().int().min(0).optional(),
@@ -1073,50 +1054,7 @@ export const AppUpdateFrame = frame('app.update', {
   state: z.enum(['superseded', 'closed', 'revoked']),
   reason: z.string().max(200).optional(),
 })
-export const APP_OWNER_FRAME_TYPES = ['app.request'] as const
-export const APP_BRIDGE_FRAME_TYPES = ['app.response', 'app.update'] as const
 
-/**
- * The signed request frames (app -> relay -> bridge), each answered on the bridge's readQueue and never stored by the relay.
- * All read, except `agents_md.write`, which saves the thread's AGENTS.md (frames-agents-md.ts), and `files.put`, which puts an
- * uploaded file in a thread's folder (frames-files-put.ts). `files.sent` lists the files sent in Talos (frames-files-sent.ts).
- * `memory.roots_set` saves which folders Notes shows (frames-memory-roots.ts).
- */
-export const V2_READ_OWNER_FRAME_TYPES = [
-  'search.query',
-  'memory.tree',
-  'memory.read',
-  'memory.search',
-  'memory.graph',
-  'speak.request',
-  'fs.list',
-  'files.list',
-  'files.read',
-  'bug.context',
-  'agents_md.read',
-  'agents_md.write',
-  'files.put',
-  'files.sent',
-  'memory.folders',
-  'memory.roots_set',
-] as const
-/** The bridge -> relay -> app answers, routed to the asking socket only. */
-export const V2_READ_RESPONSE_FRAME_TYPES = [
-  'search.results',
-  'memory.listing',
-  'memory.file',
-  'memory.results',
-  'memory.graph_result',
-  'speak.result',
-  'fs.listing',
-  'files.listing',
-  'files.file',
-  'bug.context_result',
-  'agents_md.file',
-  'files.put_result',
-  'files.sent_list',
-  'memory.folders_result',
-] as const
 /** Which answer each signed read expects (core/ephemeral.ts drops any other type for that request_id). */
 export const V2_READ_RESPONSE_FOR = {
   'search.query': 'search.results',
@@ -1207,6 +1145,7 @@ export const frameSchemas = {
   'plugin.add.request': PluginAddRequestFrame,
   'plugin.add.result': PluginAddResultFrame,
   'quiet.lines': QuietLinesFrame,
+  'turn.push': TurnPushFrame,
   'workers.status': WorkersStatusFrame,
   'session.agents': SessionAgentsFrame,
   'health.beat': HealthBeatFrame,
@@ -1264,194 +1203,6 @@ export type FrameType = keyof typeof frameSchemas
 export const FRAME_TYPES = Object.keys(frameSchemas) as FrameType[]
 export type FrameOf<T extends FrameType> = z.infer<(typeof frameSchemas)[T]>
 export type Frame = { [K in FrameType]: FrameOf<K> }[FrameType]
-
-/** Owner (signed) frame types. */
-export const OWNER_FRAME_TYPES = [
-  'message',
-  'card.resolve',
-  'config.patch',
-  ...SCHEDULE_OWNER_FRAME_TYPES,
-  ...HEARTBEAT_OWNER_FRAME_TYPES,
-  ...SESSION_OWNER_FRAME_TYPES,
-  ...THREAD_SESSION_OWNER_FRAME_TYPES,
-  ...AGENT_RECOVER_OWNER_FRAME_TYPES,
-  ...UNDO_OWNER_FRAME_TYPES,
-  ...PLUGIN_ADD_OWNER_FRAME_TYPES,
-  ...V2_READ_OWNER_FRAME_TYPES,
-  ...APP_OWNER_FRAME_TYPES,
-  ...TERM_OWNER_FRAME_TYPES,
-] as const satisfies readonly FrameType[]
-
-/** Frames that are stored durably and acked (3.4 "durable" column). */
-export const DURABLE_FRAME_TYPES: readonly FrameType[] = [
-  'message',
-  'transcript',
-  'reply',
-  'card.create',
-  'card.resolve',
-  'card.update',
-  'hook.event',
-  'hook.digest',
-  'inbox.item',
-  'inbox.update',
-  'thread.upsert',
-  'thread.archive',
-  'config.sync',
-  'config.patch',
-  'device.enrolled',
-  'device.pinned',
-  'device.revoked',
-  'share.item',
-  'problem.item',
-  'peer.message',
-  'native.act',
-  'app.update',
-]
-
-/**
- * Relay->bridge frames the bridge turns into a Claude channel notification. These get the second ack stage
- * (`consumed`) and stay in the relay's replay buffer until it arrives.
- */
-export const CONSUMABLE_FRAME_TYPES: readonly FrameType[] = [
-  'message',
-  'card.resolve',
-  'hook.event',
-  'hook.digest',
-  'share.item',
-  'problem.item',
-  'peer.message',
-  'native.act',
-]
-
-export type Direction = 'app_to_relay' | 'relay_to_app' | 'bridge_to_relay' | 'relay_to_bridge'
-
-const COMMON: FrameType[] = ['ping', 'pong', 'error']
-
-export const DIRECTION_TYPES: Record<Direction, readonly FrameType[]> = {
-  app_to_relay: [
-    ...COMMON,
-    'hello',
-    'message',
-    'card.resolve',
-    'inbox.update',
-    'thread.read',
-    'thread.unread',
-    'config.patch',
-    'catchup.request',
-    'history.request',
-    'media.fetch',
-    'visibility',
-    ...SCHEDULE_OWNER_FRAME_TYPES,
-    ...HEARTBEAT_OWNER_FRAME_TYPES,
-    ...SESSION_OWNER_FRAME_TYPES,
-    ...THREAD_SESSION_OWNER_FRAME_TYPES,
-    ...AGENT_RECOVER_OWNER_FRAME_TYPES,
-    ...UNDO_OWNER_FRAME_TYPES,
-    ...PLUGIN_ADD_OWNER_FRAME_TYPES,
-    ...V2_READ_OWNER_FRAME_TYPES,
-    ...APP_OWNER_FRAME_TYPES,
-    ...TERM_APP_FRAME_TYPES,
-  ],
-  relay_to_app: [
-    ...COMMON,
-    'ready',
-    'ack',
-    'message.stored',
-    'transcript',
-    'reply',
-    'receipt',
-    'status',
-    'presence',
-    'card.create',
-    'card.update',
-    'inbox.item',
-    'inbox.update',
-    'thread.upsert',
-    'thread.archive',
-    'thread.read',
-    'thread.unread',
-    'config.sync',
-    'catchup.batch',
-    'catchup.reset',
-    'catchup.summary',
-    'history.page',
-    'media.ready',
-    'device.pinned',
-    ...SCHEDULE_BRIDGE_FRAME_TYPES,
-    ...HEARTBEAT_BRIDGE_FRAME_TYPES,
-    ...SESSION_BRIDGE_FRAME_TYPES,
-    ...THREAD_SESSION_BRIDGE_FRAME_TYPES,
-    ...AGENT_RECOVER_BRIDGE_FRAME_TYPES,
-    ...UNDO_BRIDGE_FRAME_TYPES,
-    ...PLUGIN_ADD_BRIDGE_FRAME_TYPES,
-    ...QUIET_LINES_BRIDGE_FRAME_TYPES,
-    ...V2_READ_RESPONSE_FRAME_TYPES,
-    ...APP_BRIDGE_FRAME_TYPES,
-    ...TERM_BRIDGE_FRAME_TYPES,
-  ],
-  bridge_to_relay: [
-    ...COMMON,
-    'hello',
-    'ack',
-    'replay.request',
-    'transcript',
-    'reply',
-    'receipt',
-    'status',
-    'card.create',
-    'card.update',
-    'inbox.update',
-    'thread.upsert',
-    'thread.archive',
-    'config.sync',
-    'history.page',
-    'device.pinned',
-    ...SCHEDULE_BRIDGE_FRAME_TYPES,
-    ...HEARTBEAT_BRIDGE_FRAME_TYPES,
-    ...SESSION_BRIDGE_FRAME_TYPES,
-    ...THREAD_SESSION_BRIDGE_FRAME_TYPES,
-    ...AGENT_RECOVER_BRIDGE_FRAME_TYPES,
-    ...UNDO_BRIDGE_FRAME_TYPES,
-    ...PLUGIN_ADD_BRIDGE_FRAME_TYPES,
-    ...QUIET_LINES_BRIDGE_FRAME_TYPES,
-    ...V2_READ_RESPONSE_FRAME_TYPES,
-    ...APP_BRIDGE_FRAME_TYPES,
-    ...TERM_BRIDGE_FRAME_TYPES,
-    'health.beat',
-    'attest.response',
-  ],
-  relay_to_bridge: [
-    ...COMMON,
-    'challenge',
-    'ready',
-    'ack',
-    'message',
-    'card.resolve',
-    'config.patch',
-    'hook.event',
-    'hook.digest',
-    'history.request',
-    'media.fetch',
-    'device.enrolled',
-    'device.revoked',
-    'attest.request',
-    ...SCHEDULE_OWNER_FRAME_TYPES,
-    ...HEARTBEAT_OWNER_FRAME_TYPES,
-    ...SESSION_OWNER_FRAME_TYPES,
-    ...THREAD_SESSION_OWNER_FRAME_TYPES,
-    ...AGENT_RECOVER_OWNER_FRAME_TYPES,
-    ...UNDO_OWNER_FRAME_TYPES,
-    ...PLUGIN_ADD_OWNER_FRAME_TYPES,
-    ...V2_READ_OWNER_FRAME_TYPES,
-    ...APP_OWNER_FRAME_TYPES,
-    ...TERM_APP_FRAME_TYPES,
-    'term.closed', // the relay's own: the page's socket closed, so the viewer is gone
-    'share.item',
-    'problem.item',
-    'peer.message',
-    'native.act',
-  ],
-}
 
 export function isFrameFor(direction: Direction, frame: { type: string }): boolean {
   return (DIRECTION_TYPES[direction] as readonly string[]).includes(frame.type)

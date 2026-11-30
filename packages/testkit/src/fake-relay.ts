@@ -46,7 +46,9 @@ import {
   type BufferEntry,
   CATCHUP_PAGE,
   CONSUMABLE,
+  DEVICE_CHECKED,
   type FakeRelayOptions,
+  NOT_LIVE,
   OWNER_FRAMES,
   PAIRING_IN,
   PAIRING_OUT,
@@ -120,6 +122,8 @@ export class FakeRelay {
   /** v2 reads (docs/V2-FEATURES.md V1.3): request_id -> asking socket and the one answer type it takes. */
   private readReqs = new Map<string, { ws: WebSocket; want: string; frameId: string }>()
   private readRefs = new Map<string, WebSocket>()
+  /** The socket that asked for each history page, by request id: the Mac's answer goes to it alone (hub-bridge-frames.ts). */
+  private historyAskers = new Map<string, WebSocket>()
   /** MCP apps: request_id -> the socket that asked; `app.response` goes only there (MCP-APPS-SPEC M3.4). Not stored, not replayed. */
   private appReqs = new Map<string, WebSocket>()
   /** The terminal views (core/term.ts): term_id -> the one app socket it is bound to. Never stored or replayed. */
@@ -566,6 +570,9 @@ export class FakeRelay {
         if (frame.type === 'term.closed') this.termViews.delete(frame.term_id)
         return this.sendTo(sock, 'to_app', raw)
       }
+      case 'turn.push':
+        // the real relay pushes it as a reply and keeps nothing for the apps (core/hub-bridge-frames.ts): acked, never sent on
+        return this.sendTo(ws, 'to_bridge', mkFrame('ack', { ref: frame.id }))
       case 'app.response': {
         const sock = this.appReqs.get(frame.request_id)
         if (!sock) return // unknown or expired request id: dropped
@@ -623,6 +630,13 @@ export class FakeRelay {
       })
     // The Mac pinned a device (the real relay's auth module does this on device.pinned).
     if (frame.type === 'device.pinned' && frame.ok) this.pinned.add(frame.device_id)
+    // a history page goes to the socket that asked for it, once, and to no one else; a page nobody asked for is dropped (as the hub does)
+    if (frame.type === 'history.page') {
+      const asker = this.historyAskers.get(frame.request_id)
+      this.historyAskers.delete(frame.request_id)
+      if (asker) this.sendTo(asker, 'to_app', out)
+      return
+    }
     if (BRIDGE_TO_APPS.has(frame.type)) {
       this.rec.record('to_app', out, JSON.stringify(out))
       for (const a of this.receivers(frame.type)) a.send(JSON.stringify(out))
@@ -723,8 +737,16 @@ export class FakeRelay {
       this.refreshPairing(ws)
       if (this.limited.has(ws) && !PAIRING_IN.has(frame.type))
         return this.error(ws, 'to_app', 'device_not_pinned', 'this device is not pinned by your Mac yet', frame.id)
+      // Listed in the protocol but handled by nobody yet: the real relay takes it and does nothing (frame-table.ts `live`).
+      if (NOT_LIVE.has(frame.type)) return
+      // Only a signed frame names a device the relay checks (core/hub.ts ownerDeviceOk); another frame's device_id is not read.
       const signedBy = (raw as { device_id?: unknown }).device_id
-      if (session?.device && typeof signedBy === 'string' && signedBy !== session.device)
+      if (
+        DEVICE_CHECKED.has(frame.type) &&
+        session?.device &&
+        typeof signedBy === 'string' &&
+        signedBy !== session.device
+      )
         return this.error(ws, 'to_app', 'unauthorized', 'frame signed by a device other than this session', frame.id)
       this.onAppFrame(ws, frame, raw)
     })
@@ -916,6 +938,7 @@ export class FakeRelay {
         }
         // an `error{ref}` from the Mac (unsigned, forged, replayed) goes back to this socket, like the real relay does
         this.readRefs.set(frame.id, ws)
+        this.historyAskers.set(frame.request_id, ws)
         return void this.sendToBridge(raw, { durable: false })
       case 'media.fetch':
         if (!this.bridgeConnected) return this.error(ws, 'to_app', 'mac_offline', 'your Mac is offline', frame.id)

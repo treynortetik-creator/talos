@@ -7,27 +7,55 @@
 // payload carries them, so payload_hash covers every button. Subject and labels come from a repository the owner may not
 // control: they are plain text everywhere, with hidden characters shown (`dialogVisibleText`), never markdown or HTML.
 import { z } from 'zod'
-import { payloadHash } from './canonical.ts'
+import { jcs, payloadHash } from './canonical.ts'
 import {
+  DIALOG_ANSWER_MAX_BYTES,
+  DIALOG_BINDING_MAX,
   DIALOG_TTL_S,
   DialogFacts,
   DialogId,
   DialogKind,
   type DialogKindT,
+  DialogQuestions,
+  type DialogQuestionT,
   FreeText,
+  GENERIC_SELECT_REFINE,
+  genericSelectFits,
   LaunchChanged,
+  optionsFitKind,
+  questionsFit,
   usageLimitOptionsFit,
   type WorkerDialogT,
 } from './dialog-files.ts'
 import { IsoTs, ThreadId } from './ids.ts'
 import { bindingFrom, type CardT } from './models.ts'
 import { INVISIBLE_OR_BIDI } from './permission.ts'
+import { SIGNIN_URL_MAX, signInUrlAllowed } from './signin-rules.ts'
 
 /** The relay feature that says it knows `kind:'dialog'` and the app it ships can draw one. The bridge makes none without it. */
 export const NEEDS_YOU_FEATURE = 'needs-you/1'
 
 /** The one development channel Talos adds to Main's launch (the Mac's `AutoConfirmGuard.talosChannel`). */
 export const TALOS_DEV_CHANNEL = 'server:talos-app'
+
+/**
+ * In a bridge's `hello.client.features` and, only to such a bridge, in `ready.features` (past the 20 an older reader takes): the relay passes a
+ * signed `card.resolve` with `answers` and ships a web app that draws a card of several questions. The bridge makes no such card without it.
+ */
+export const ASK_TABS_FEATURE = 'ask-tabs/1'
+
+/**
+ * In a bridge's `hello.client.features` and, only to such a bridge, in `ready.features` (past the 20 an older reader takes): the relay takes a card
+ * of kind `generic_select` and ships a web app that draws it. The bridge makes no such card without it.
+ */
+export const GENERIC_SELECT_FEATURE = 'generic-select/1'
+
+/** The button of a card with several questions, and what its answer is called on the Mac (the review tab's own row). */
+export const DIALOG_SUBMIT_LABEL = 'Submit answers'
+export const DIALOG_TABS_SEND_LABEL = 'Send your answers'
+export const DIALOG_TABS_ANSWERED_TEXT = 'Your answers were submitted'
+export const DIALOG_TABS_STOPPED_TEXT =
+  'Stopped part way, so nothing was submitted. Some questions may be filled in: finish at the Mac.'
 
 export const DIALOG_OPEN_LABEL = 'Open on the Mac'
 export const DIALOG_FOOTNOTE = 'Your Mac presses the key for you. The session answers your message once it is in.'
@@ -63,6 +91,7 @@ export const DIALOG_WORDING = {
     tool_permission: 'Allow this tool request?',
     agent_question: "A question from {thread}'s session",
     usage_limit: "{thread}'s session hit its usage limit",
+    generic_select: "A menu in {thread}'s session",
   },
   /** The heading when the server is known: `Use github?`. `{server}` is the name as read (hidden characters shown, cut at 60). */
   titleNamed: { mcp_consent: 'Use {server}?' },
@@ -79,6 +108,16 @@ export const DIALOG_WORDING = {
     agent_question: "{thread}'s session is asking you to choose. Your answer goes straight into the session.",
     usage_limit:
       "{thread}'s session can't go on until the limit resets or you switch to another model. Stop and wait ends its current turn. Switch model opens the model list in the session. Nothing here spends money.",
+    generic_select: "{thread}'s session is waiting on a menu. Your pick goes straight into the session.",
+  },
+  /** The one warning line of a high-risk generic menu card, by the menu's class (apps/bridge/src/generic-menu.ts picks it). */
+  menuWarning: {
+    grant: 'This gives the agent more access.',
+    money: 'This can change what you spend.',
+    destructive: 'This can delete or lose work.',
+    outward: 'This sends or publishes something.',
+    account: 'This changes your account or sign-in.',
+    unknown: "Talos doesn't know this menu. Read it before you pick.",
   },
   /** The sentence when the card has no Switch model button (a limit another model does not lift). */
   sentenceUsageLimitWaitOnly:
@@ -124,6 +163,7 @@ const DIALOG_PROMPT: Record<DialogKindT, string> = {
   tool_permission: 'allow a tool request',
   agent_question: 'answer a question',
   usage_limit: 'choose what to do at the usage limit',
+  generic_select: 'choose from a menu',
 }
 
 /** What a dialog card binds: the dialog, nothing else. */
@@ -136,9 +176,21 @@ export const DialogCardPayload = z
     launch_changed: LaunchChanged.optional(),
     /** A question's free-text option (its index in `options`): the card draws a text field for it. */
     free_text: FreeText.optional(),
+    /** A sign-in card (signin-card.ts): Claude's sign-in link; the card takes a code. */
+    signin_url: z.string().max(SIGNIN_URL_MAX).refine(signInUrlAllowed, 'not a Claude sign-in link').optional(),
+    /** Several questions at once: the card shows each and takes one answer for all of them. */
+    questions: DialogQuestions.optional(),
     expires_at: IsoTs,
   })
-  .refine((d) => (d.dialog_kind === 'login' ? d.options.length === 0 : d.options.length >= 1), {
+  .refine((d) => d.signin_url === undefined || d.dialog_kind === 'login', {
+    path: ['signin_url'],
+    message: 'only a login card has a sign-in link',
+  })
+  .refine(questionsFit, {
+    path: ['questions'],
+    message: 'several questions are one question dialog with nothing of its own',
+  })
+  .refine(optionsFitKind, {
     path: ['options'],
     message: 'a login dialog has no options; the others have at least one',
   })
@@ -150,6 +202,7 @@ export const DialogCardPayload = z
     path: ['options'],
     message: 'a usage-limit dialog offers only Stop and wait and Switch model',
   })
+  .refine(genericSelectFits, GENERIC_SELECT_REFINE)
 export type DialogCardPayloadT = z.infer<typeof DialogCardPayload>
 
 /**
@@ -257,7 +310,8 @@ export function dialogFallbackLine(kind: DialogKindT, where: DialogWhere): strin
     kind === 'bypass' ||
     kind === 'tool_permission' ||
     kind === 'agent_question' ||
-    kind === 'usage_limit'
+    kind === 'usage_limit' ||
+    kind === 'generic_select'
   )
     return `${what}. Its card expired without an answer, so nothing was pressed.`
   return where.kind === 'mac'
@@ -300,12 +354,66 @@ export function cleanDialogText(text: string): string | null {
   return t
 }
 
+/** Columns, counted as the Mac counts them (`PaneTabs.textWidth`): everything from U+1100 up as two. */
+export const dialogTextWidth = (text: string): number =>
+  [...text].reduce((n, ch) => n + ((ch.codePointAt(0) ?? 0) >= 0x1100 ? 2 : 1), 0)
+
+/** The two rows Claude Code adds under a tab's own options, by their names on the pane. */
+const PANE_ROWS = ['Type something.', 'Chat about this']
+const squashed = (text: string): string => text.replace(/[\s\u2502]/gu, '')
+
+/**
+ * Why the Mac could not type `text` into a question's free-text row and know it again, or null when it can (the Mac's `PaneTabs.takes`): `row`,
+ * it reads as one of the rows already there, spaces aside, or carries a mark the Mac refuses a row for; `wide`, it is longer than the pane's row.
+ */
+export function dialogTabTextProblem(q: DialogQuestionT, text: string): 'row' | 'wide' | null {
+  const rows = [...q.options.filter((_, i) => i !== q.free_text), ...PANE_ROWS]
+  if (rows.some((r) => squashed(r) === squashed(text))) return 'row'
+  if (text.startsWith('[') || text.endsWith('\u2714') || text.includes('\u2502')) return 'row'
+  return dialogTextWidth(text) > (q.text_max ?? DIALOG_TEXT_MAX) ? 'wide' : null
+}
+
+export type DialogTabAnswerT = { choice: number; text?: string | undefined }
+
+/**
+ * Whether `answers` answers every one of `questions`: one each, in order, a choice that is one of that question's options, and words (one clean line,
+ * as `cleanDialogText` keeps it) exactly when the choice is its free-text option.
+ */
+export function dialogAnswersFit(
+  questions: readonly DialogQuestionT[],
+  answers: unknown,
+): answers is DialogTabAnswerT[] {
+  if (!Array.isArray(answers) || answers.length !== questions.length) return false
+  return questions.every((q, i) => {
+    const a = answers[i] as { choice?: unknown; text?: unknown } | null
+    if (typeof a !== 'object' || a === null || Object.keys(a).some((k) => k !== 'choice' && k !== 'text')) return false
+    const c = a.choice
+    if (!Number.isInteger(c) || (c as number) < 0 || (c as number) >= q.options.length) return false
+    if (c !== q.free_text) return a.text === undefined
+    return typeof a.text === 'string' && cleanDialogText(a.text) === a.text && dialogTabTextProblem(q, a.text) === null
+  })
+}
+
 /** The option the owner chose, if the index is one of the card's. */
 export function dialogChoiceLabel(
   d: Pick<DialogCardPayloadT, 'dialog_kind' | 'options'>,
   choice: number,
 ): string | null {
   return d.dialog_kind === 'login' ? null : (d.options[choice] ?? null)
+}
+
+/** Room an answer file needs besides the card's binding: the signed frame with four of the longest answers, the signature and the labels. */
+const ANSWER_REST_BYTES = 3500
+
+/** Whether an answer file can carry this binding: within the proof's own limit, and, escaped again as the file holds it, within the file's. */
+const answerFileHolds = (binding: string): boolean =>
+  binding.length <= DIALOG_BINDING_MAX &&
+  new TextEncoder().encode(JSON.stringify(binding)).length <= DIALOG_ANSWER_MAX_BYTES - ANSWER_REST_BYTES
+
+/** How a generic menu was judged: its class, and the line the card carries. A null line is a harmless menu, an ordinary card. */
+export type GenericMenuWarning = {
+  menu: keyof typeof DIALOG_WORDING.menuWarning | 'harmless'
+  warning: string | null
 }
 
 export type ComposeDialogCardInput = {
@@ -316,6 +424,8 @@ export type ComposeDialogCardInput = {
   now: number
   /** The dialog is Main's own (`supervisor.main_dialog`). Only the development-channels words differ; Main's is the default. */
   main?: boolean
+  /** A generic menu's judgement. Left out, a generic menu card is high risk with the unknown-menu line. */
+  menu?: GenericMenuWarning
 }
 
 /**
@@ -334,9 +444,16 @@ export function composeDialogCard(input: ComposeDialogCardInput): CardT | null {
     options: d.options,
     ...(d.launch_changed === undefined ? {} : { launch_changed: d.launch_changed }),
     ...(d.free_text === undefined ? {} : { free_text: d.free_text }),
+    ...(d.questions === undefined ? {} : { questions: d.questions }),
     expires_at: new Date(expiresMs).toISOString(),
   }
   if (!DialogCardPayload.safeParse(payload).success) return null
+  const warning =
+    d.kind !== 'generic_select'
+      ? null
+      : input.menu === undefined
+        ? DIALOG_WORDING.menuWarning.unknown
+        : input.menu.warning
   const card: CardT = {
     id: input.card_id,
     thread_id: input.thread_id,
@@ -358,7 +475,9 @@ export function composeDialogCard(input: ComposeDialogCardInput): CardT | null {
     kill_label: '',
     allow_edit: false,
     allow_revise: false,
-    risk: 'low',
+    // a high-risk card is answered in the app only: the relay and the bridge refuse it from a notification
+    risk: warning === null ? 'low' : 'high',
+    ...(warning === null ? {} : { warning }),
     origin: 'background',
     payload,
     payload_hash: `sha256:${'0'.repeat(64)}`,
@@ -367,6 +486,8 @@ export function composeDialogCard(input: ComposeDialogCardInput): CardT | null {
     expires_at: payload.expires_at,
   }
   card.payload_hash = payloadHash(bindingFrom(card))
+  // several long questions can be more than an answer file carries: no card, rather than one whose answer is always refused
+  if (d.questions !== undefined && !answerFileHolds(jcs(bindingFrom(card)))) return null
   return card
 }
 

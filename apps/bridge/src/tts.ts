@@ -16,17 +16,25 @@ export const AUDIO_MIME: Record<string, string> = {
 
 export type TtsResult = { ok: true; path: string; mime: string; ext: string } | { ok: false; reason: string }
 
-export async function synthesize(env: BridgeEnv, p: BridgePaths, text: string, id: string): Promise<TtsResult> {
+/** Something that can make one file without a new process (speak/tts-serve.ts); null means "run the command instead". */
+export type TtsWarm = { say(text: string, out: string): Promise<{ ok: true } | { ok: false; reason: string } | null> }
+
+export async function synthesize(
+  env: BridgeEnv,
+  p: BridgePaths,
+  text: string,
+  id: string,
+  warm?: TtsWarm,
+): Promise<TtsResult> {
   if (!env.ttsCmd) return { ok: false, reason: 'no TTS command configured' }
   const out = join(p.media, `tts-${id}.${env.ttsExt}`)
-  const res = await runArgv(
-    fillArgv(env.ttsCmd, {
-      out,
-      text: text.startsWith('-') ? ` ${text}` : text,
-    }) /* never starts with '-': no flag injection */,
-    env.ttsTimeoutS * 1000,
-  )
-  if (!res.ok) return { ok: false, reason: res.reason === 'timeout' ? 'timed out' : `command failed (${res.reason})` }
+  const said = text.startsWith('-') ? ` ${text}` : text /* never starts with '-': no flag injection */
+  const viaWarm = warm ? await warm.say(said, out) : null
+  if (viaWarm && !viaWarm.ok) return { ok: false, reason: `command failed (${viaWarm.reason})` }
+  if (!viaWarm) {
+    const res = await runArgv(fillArgv(env.ttsCmd, { out, text: said }), env.ttsTimeoutS * 1000)
+    if (!res.ok) return { ok: false, reason: res.reason === 'timeout' ? 'timed out' : `command failed (${res.reason})` }
+  }
   if (!existsSync(out) || statSync(out).size === 0) return { ok: false, reason: 'command wrote no audio' }
   if (!env.ffmpeg)
     return { ok: true, path: out, ext: env.ttsExt, mime: AUDIO_MIME[env.ttsExt] ?? 'application/octet-stream' }

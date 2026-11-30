@@ -741,7 +741,7 @@ def set_paused(jid, paused):
 def set_pause_all(paused):
     os.makedirs(CFG["home_dir"], exist_ok=True)
     if paused:
-        open(PAUSE_ALL, "a").close()
+        C.pause_all_by_owner(CFG)
     else:
         try:
             os.remove(PAUSE_ALL)

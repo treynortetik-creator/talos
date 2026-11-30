@@ -38,6 +38,7 @@ import {
   TERMINAL_ONLY,
 } from './launch-env.ts'
 import { preToolInto } from './pretool-hook.ts'
+import { addAlwaysAllow, allowProblem, guardsAllowRules, workerAllowRules } from './worker-allow.ts'
 import { STATE_HOOK, workerHookDir } from './worker-hook.ts'
 import type { WorkerMcpPlan } from './worker-mcp.ts'
 import { checkMcpArgs, checkMcpSettings, connectorsOff, mcpArgs } from './worker-mcp-spec.ts'
@@ -203,6 +204,8 @@ export type WorkerInputs = {
    * a missing key as on). Absent: the config default (AUTO_CONTINUE_AT_LIMIT_DEFAULT).
    */
   autoContinueAtLimit?: boolean
+  /** The thread's stored "Always allow" rules as Claude Code rule strings (always-rules.ts), read for this start; written into `permissions.allow`. */
+  alwaysAllow?: readonly string[]
 }
 
 export type WorkerSpec = {
@@ -235,6 +238,8 @@ export type Trusted = {
   osSandbox?: OsSandboxPieces | null
   /** The switch as the supervisor itself read it for this start: the settings must carry exactly this. Absent: the default. */
   autoContinueAtLimit?: boolean
+  /** Exactly what `permissions.allow` is to hold (worker-allow.ts workerAllowRules), as the supervisor built it: nothing more, nothing less. Absent: not checked. */
+  allow?: readonly string[]
   /**
    * A sub-thread in its own folder outside its parent's: the parent folder's deny rules as the supervisor read them, every one of
    * which must be in the settings (the parent's fence holds in a folder the parent does not contain).
@@ -760,6 +765,9 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
     if (typeof added === 'string') return no('fence_unmergeable', added)
     withState = added
   }
+  // the thread's stored Always allow rules, as Claude Code's own rule strings: its engine decides what they cover (never on a Talos distro)
+  const alwaysWhy = i.rooted ? null : addAlwaysAllow(perms, i.alwaysAllow ?? [])
+  if (alwaysWhy) return no('fence_unmergeable', alwaysWhy)
   // the status line records the session's plan-usage reading for the hub (protocol usage-readings.ts), run by the hook's python3;
   // it takes the place of any other status line, which a thread session outside the agent folder does not load anyway
   settings = {
@@ -796,6 +804,7 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
     outsideAgentFolder: i.cwd !== null && i.settingSources !== undefined,
     osSandbox: i.osSandbox ?? null,
     ...(i.autoContinueAtLimit === undefined ? {} : { autoContinueAtLimit: i.autoContinueAtLimit }),
+    allow: workerAllowRules(i),
   })
   return spec
 }
@@ -968,6 +977,11 @@ export function validateSpec(spec: WorkerSpec, trusted: Trusted): void {
   if (settings.autoContinueAtUsageLimit !== (trusted.autoContinueAtLimit ?? AUTO_CONTINUE_AT_LIMIT_DEFAULT))
     no('forbidden_env', 'autoContinueAtUsageLimit is not in the settings as the supervisor read it')
   if (mcp?.refusal) no('escalation', `mcp: ${mcp.refusal}`, 'mcp')
+  // the allow rules are the supervisor's own, exactly: the state file's and the thread's stored ones, never any other
+  if (trusted.allow !== undefined) {
+    const why = allowProblem(settings, [...trusted.allow, ...guardsAllowRules(home)])
+    if (why) no('escalation', why)
+  }
   const d = checkCeiling(spec.args, settings, mcp?.allowed ?? [], Object.keys(mcp?.ownFolder ?? {}), trusted.main)
   if (d) no('escalation', `${d.axis}: ${d.detail}`, d.axis)
 }

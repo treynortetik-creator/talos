@@ -10,6 +10,8 @@ extension WorkerManager {
     var needsYou: [String: String]
     /// The dialogs a popup may show (WorkerDialogPopup.swift).
     var popup: [NeedsYouPopupItem]
+    /// This copy holds `workers.lock`: it runs the thread sessions.
+    var active = false
   }
 
   /// The thread sessions as of the last tick. Never waits for the queue, so no caller (the main thread, the cooperative pool) can
@@ -21,7 +23,7 @@ extension WorkerManager {
   /// Replaces what reads return. On the queue, after anything that changes it: the end of each tick, `tune`, `stopAll`.
   func publish() {
     refreshDeafFile()
-    let p = Published(file: fileModel(), needsYou: rt.compactMapValues { waitingOn($0) }, popup: popupItems())
+    let p = Published(file: fileModel(), needsYou: rt.compactMapValues { waitingOn($0) }, popup: popupItems(), active: lockFd >= 0)
     publishedLock.withLock { _published = p }
   }
 }

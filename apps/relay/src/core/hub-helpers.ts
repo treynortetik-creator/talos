@@ -1,6 +1,6 @@
 // Small pure helpers of the hub files: which thread a frame belongs to, whether it counts as unread, what a card push
 // may show.
-import { type CardT, cardNotice } from '@talos-app/protocol'
+import { actCertAppOnly, type CardT, cardNotice } from '@talos-app/protocol'
 import type { Clock, Logger, RichPushInput } from '../services.ts'
 
 export function errName(e: unknown): string {
@@ -49,17 +49,22 @@ export function threadOf(frame: Record<string, unknown>): string | undefined {
 }
 
 /**
- * What a card push may show: the words `cardNotice` builds from the whole card. The card's id, risk and hash ride along
- * (so the phone can offer Approve) only when that text IS the whole card; a clipped, attached, payload-carrying or
- * outward-facing card gets its text and no button.
+ * What a card push may show: the words `cardNotice` builds from the card. Its id and hash ride along so the phone can
+ * offer Approve with its act-device key, which covers every kind and risk. `risk` rides along only when the text IS the
+ * whole card: it is what lets the older notification key offer its own low-risk Approve. A card a notification cannot
+ * approve (`actCertAppOnly`) gets its words and no id.
  */
 export function cardRich(card: CardT): RichPushInput {
   const n = cardNotice(card)
   return {
     text: n.text,
-    ...(n.complete ? { card: { id: card.id, risk: card.risk, payload_hash: card.payload_hash } } : {}),
-    // A permission card the notification can't offer Approve for (a note it has no room for, a long call, a repeated id)
-    // gets Open: the app shows it with its note, and Allow is a tap there.
+    ...(n.complete
+      ? { card: { id: card.id, risk: card.risk, payload_hash: card.payload_hash } }
+      : !actCertAppOnly(card)
+        ? { card: { id: card.id, payload_hash: card.payload_hash } }
+        : {}),
+    // A permission card not shown whole (a note it has no room for, a long call, a repeated id) is delivered with Open.
+    // A phone with an act-device key adds Approve from the sealed id, except on a repeated id, which has none.
     ...(card.kind === 'permission' && !n.complete ? { openOnly: true } : {}),
   }
 }

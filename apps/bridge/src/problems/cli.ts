@@ -13,6 +13,7 @@ import type { RelayHttp } from '../relay-http.ts'
 import {
   closeProblem,
   findProblem,
+  healProblem,
   type ListedProblem,
   listProblems,
   type StoredProblem,
@@ -160,6 +161,7 @@ export function cmdErrors(env: BridgeEnv, args: string[], io: CliIO, thread = fa
     if (sub === 'close') {
       const l = pick(env.home, rest[0])
       if (l.closed) {
+        healProblem(env.home, l.fingerprint) // a leftover open copy of it goes now
         io.out(`${l.fingerprint.slice(0, 12)} is already closed`)
         return 0
       }

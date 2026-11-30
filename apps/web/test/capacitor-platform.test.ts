@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { audioMode, createCapacitorPlatform, hapticCall, installNativePlatform } from '../src/lib/capacitorPlatform'
+import {
+  audioMode,
+  createCapacitorPlatform,
+  hapticCall,
+  installNativePlatform,
+  readInterruption,
+} from '../src/lib/capacitorPlatform'
 import { getPlatform, setPlatform, webPlatform } from '../src/lib/platform'
 
 afterEach(() => setPlatform(webPlatform))
@@ -90,6 +96,83 @@ describe('capacitorPlatform adapter', () => {
     createCapacitorPlatform(shell().scope).audioSession.set('playback')
     expect(spy).toHaveBeenCalledTimes(1)
     spy.mockRestore()
+  })
+
+  describe("item 6b: the shell's interruption events", () => {
+    it('reads began and ended strictly: only a real true is a resume, an unknown phase is dropped', () => {
+      expect(readInterruption({ phase: 'began' })).toEqual({ phase: 'began' })
+      expect(readInterruption({ phase: 'ended', shouldResume: true })).toEqual({ phase: 'ended', shouldResume: true })
+      for (const shouldResume of [false, 'true', 1, null, undefined])
+        expect(readInterruption({ phase: 'ended', shouldResume })).toEqual({ phase: 'ended', shouldResume: false })
+      // a newer shell's extra field degrades nothing
+      expect(readInterruption({ phase: 'began', reason: 'builtInMicMuted' })).toEqual({ phase: 'began' })
+      for (const junk of [null, undefined, 'ended', 3, {}, { phase: 'over' }, { phase: 'ENDED', shouldResume: true }])
+        expect(readInterruption(junk)).toBeNull()
+    })
+
+    it('listens once on TalosAudio and hands each event to the latest handler', async () => {
+      const added: string[] = []
+      let cb: (d: unknown) => void = () => {}
+      const p = createCapacitorPlatform({
+        Capacitor: {
+          Plugins: {
+            TalosAudio: {
+              addListener: async (e: string, f: (d: unknown) => void) => {
+                added.push(e)
+                cb = f
+                return { remove: async () => {} }
+              },
+            },
+          },
+        },
+      })
+      const first: unknown[] = []
+      const second: unknown[] = []
+      p.audioSession.onInterruption?.((e) => first.push(e))
+      p.audioSession.onInterruption?.((e) => second.push(e))
+      expect(added).toEqual(['interruption'])
+      cb({ phase: 'ended', shouldResume: true })
+      cb({ phase: 'nope' })
+      expect(first).toEqual([])
+      expect(second).toEqual([{ phase: 'ended', shouldResume: true }])
+    })
+
+    it('an older shell without addListener, or one that throws, is a no-op', () => {
+      expect(() =>
+        createCapacitorPlatform({ Capacitor: { Plugins: { TalosAudio: {} } } }).audioSession.onInterruption?.(() => {}),
+      ).not.toThrow()
+      const throwing = createCapacitorPlatform({
+        Capacitor: {
+          Plugins: {
+            TalosAudio: {
+              addListener: () => {
+                throw new Error('x')
+              },
+            },
+          },
+        },
+      })
+      expect(() => throwing.audioSession.onInterruption?.(() => {})).not.toThrow()
+    })
+
+    it('a handler that throws does not break the native callback', () => {
+      let cb: (d: unknown) => void = () => {}
+      const p = createCapacitorPlatform({
+        Capacitor: {
+          Plugins: {
+            TalosAudio: {
+              addListener: (_e: string, f: (d: unknown) => void) => {
+                cb = f
+              },
+            },
+          },
+        },
+      })
+      p.audioSession.onInterruption?.(() => {
+        throw new Error('handler')
+      })
+      expect(() => cb({ phase: 'began' })).not.toThrow()
+    })
   })
 
   describe('audioSession.set hands back the native answer (the player waits for it before play())', () => {

@@ -170,6 +170,17 @@
       "owner": "relay",
       "added": "2026-11-14",
       "removeBy": null
+    },
+    {
+      "name": "TALOS_APP_TTS_SERVE",
+      "surface": "bridge",
+      "default": "off",
+      "key": "ttsServe",
+      "readers": ["apps/bridge/src/config.ts"],
+      "test": "flag:TALOS_APP_TTS_SERVE",
+      "owner": "bridge",
+      "added": "2026-11-29",
+      "removeBy": null
     }
   ]
 }

@@ -61,10 +61,13 @@ export function createClientOwner(
         ...(input.note ? { note: input.note } : {}),
         ...(input.choice !== undefined ? { choice: input.choice } : {}),
         ...(input.text !== undefined ? { text: input.text } : {}),
+        ...(input.answers ? { answers: input.answers } : {}),
         // signed with the rest: only the owner's own tap can always-allow a kind
         ...(input.always ? { always: true } : {}),
         // signed with the rest: only the owner's own tap can allow a kind of call for the session
         ...(input.session ? { session: true, ...(input.sessionHash ? { session_hash: input.sessionHash } : {}) } : {}),
+        // "Always allow" on a tool rule: the hash of the rules and scope shown, signed with the rest
+        ...(input.always && input.session && input.alwaysHash ? { always_hash: input.alwaysHash } : {}),
       })
     },
     async patchConfig(patch) {

@@ -185,6 +185,7 @@ struct ReviewD2ViewerTests {
   @Test func aSendIsOneTmuxProcessAndReachesTheProgramEvenFromCopyMode() throws {
     let root = Rig.realPath((TestTemp.base as NSString).appendingPathComponent("talos-send-\(UUID().uuidString.prefix(8))"))
     try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+    TmuxReaper.watchThisRun()
     let socket = "talos-test-\(getpid())-\(UInt32.random(in: 0...UInt32.max))"
     let sends = root + "/sends"
     let got = root + "/got"

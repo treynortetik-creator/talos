@@ -15,7 +15,7 @@ import {
   SESSION_PROOF_CODE_ID,
   signDeviceProof,
 } from '@talos-app/protocol'
-import { loadDeviceKey } from '../../lib/deviceKey.ts'
+import { DeviceKeyUnreadableError, loadDeviceKey } from '../../lib/deviceKey.ts'
 import { createHttp, HttpError } from '../../lib/http.ts'
 import { getShell, inShell } from '../../lib/native/shell.ts'
 import type { SocketClient } from '../../lib/socketClient.ts'
@@ -183,7 +183,11 @@ export async function runEnrollment(
         await http.json('POST', routes.deviceVerify.path, { ...payload, proof: { nonce: body.challenge, sig } })
       }
     }
-    let key = await client.ensureDevice()
+    // A saved key that cannot be read cannot sign for this device. The owner brought a new link to pair it, so a new key.
+    let key = await client.ensureDevice().catch((e: unknown) => {
+      if (e instanceof DeviceKeyUnreadableError) return client.ensureDevice({ replace: true })
+      throw e
+    })
     try {
       await pinDevice(key)
     } catch (e) {

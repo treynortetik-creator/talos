@@ -1,5 +1,8 @@
 #!/bin/bash
 # Fake `talos-app`: records each call in $FAKE_POST_LOG. A restore prints $FAKE_RESTORE_OUTPUT (\n for new lines), if set.
 printf '%s\n' "$*" >> "${FAKE_POST_LOG:-/dev/null}"
+# While a file "$FAKE_POST_LOG.hold" exists each call stays running after it was logged (a post that takes long to end): the test ends it by
+# removing the file. A call also ends by itself after 60 s, and when the test folder is gone.
+n=0; while [ -f "$FAKE_POST_LOG.hold" ] && [ "$n" -lt 1200 ]; do sleep 0.05; n=$((n+1)); done
 case "$1" in restore-last-good) [ -n "$FAKE_RESTORE_OUTPUT" ] && printf '%b\n' "$FAKE_RESTORE_OUTPUT" ;; esac
 exit 0

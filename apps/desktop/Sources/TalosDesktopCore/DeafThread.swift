@@ -69,6 +69,13 @@ public struct DeafWatch: Equatable, Sendable {
   private var clearSeen = false
   public private(set) var noticed = false
   public private(set) var needsYou = false
+  /// A pointer the thread is owed, refused by the guard for the screen's own sake this many ticks in a row (a tick is about a second), is
+  /// told and flagged at once: it does not wait for the 10 minutes `needsYouAfter` asks of a screen no message waits on. The screen read
+  /// each tick (`look`) and the guard's read before a key can disagree; the key's read is the one that holds a message back, so a run of
+  /// refused pointers stands on its own.
+  public var pointerTries: Int = 45
+  /// Consecutive ticks a pointer was refused for a deaf reason (`pointerRefused`).
+  public private(set) var refusedStreak = 0
   /// Wall-clock times of refused keys (real attempts to press one), the last hour only.
   public private(set) var refusals: [Double] = []
 
@@ -125,6 +132,28 @@ public struct DeafWatch: Equatable, Sendable {
     return out
   }
 
+  /// An owed pointer was refused for a deaf reason on this tick. After `pointerTries` in a row the thread is told (if it was not) and
+  /// shown as Needs you, whatever the screen reads say (a run is begun for it when none is).
+  public mutating func pointerRefused(wall: Double) -> [Step] {
+    refusedStreak += 1
+    guard refusedStreak >= pointerTries, !needsYou else { return [] }
+    if sinceWall == nil {
+      sinceWall = wall
+      observed = 0
+    }
+    needsYou = true
+    var out: [Step] = []
+    if !noticed {
+      noticed = true
+      out.append(.notice)
+    }
+    out.append(.needsYou)
+    return out
+  }
+
+  /// The pointer went through, or nothing is owed: the streak starts over.
+  public mutating func pointerNotRefused() { refusedStreak = 0 }
+
   /// The run is over: what to say about it (only a run that was told about has anything to say).
   public mutating func end() -> [Step] {
     let was = noticed ? [Step.recovered(sinceWall: sinceWall ?? 0)] : []
@@ -134,6 +163,7 @@ public struct DeafWatch: Equatable, Sendable {
     clearSeen = false
     noticed = false
     needsYou = false
+    refusedStreak = 0
     return was
   }
 

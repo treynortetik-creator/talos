@@ -1,12 +1,6 @@
 // What FakeRelay's modules share: the option and record types, and the frame-type sets the relay routes by. No state.
 import type { IncomingMessage } from 'node:http'
-import {
-  type AgentConfigT,
-  CONSUMABLE_FRAME_TYPES,
-  HEARTBEAT_OWNER_FRAME_TYPES,
-  SCHEDULE_OWNER_FRAME_TYPES,
-  V2_READ_OWNER_FRAME_TYPES,
-} from '@talos-app/protocol'
+import { type AgentConfigT, FRAME_SETS } from '@talos-app/protocol'
 
 export type RelayDirection = 'from_app' | 'from_bridge' | 'to_app' | 'to_bridge'
 
@@ -61,67 +55,31 @@ export type HttpRecord = {
   status: number
 }
 
-// session.control is consumable (docs/CLAUDE-CODE.md C2.5): kept until the bridge records its result.
-export const CONSUMABLE = new Set<string>([
-  ...CONSUMABLE_FRAME_TYPES,
-  'session.control',
-  'thread.session.control',
-  'agent.recover',
-  'undo.request',
-  'plugin.add.request',
-])
-export const BRIDGE_DURABLE = new Set([...CONSUMABLE, 'config.patch', 'device.enrolled', 'device.revoked'])
-export const OWNER_FRAMES = new Set(['message', 'card.resolve', 'config.patch', 'session.control'])
+// Every frame set below is read off the protocol's FRAME_TABLE, the table the real relay reads: a fake must refuse what the
+// real system refuses, so it keeps no list of its own.
+// Kept until the bridge records it (docs/CLAUDE-CODE.md C2.5: a control until its result is recorded).
+export const CONSUMABLE = FRAME_SETS.consumable
+/** Frames the relay stores for the Mac and resends until it acks them. */
+export const BRIDGE_DURABLE = FRAME_SETS.bridgeDurable
+/** Owner frames the relay stores: a repeat of one (same id) is acked again and never passed on twice. */
+export const OWNER_FRAMES = FRAME_SETS.ownerStored
+/** Frames whose signing device the relay checks against the session's. */
+export const DEVICE_CHECKED = FRAME_SETS.deviceChecked
+/** Listed in the protocol, handled by neither the relay nor the Mac yet: taken and dropped. */
+export const NOT_LIVE = FRAME_SETS.notLive
 // docs/SCHEDULES.md S4: never stored or buffered, seq-less dedup, request/response by request_id, mac_offline at once.
-export const SCHEDULE_OWNER = new Set<string>([...SCHEDULE_OWNER_FRAME_TYPES, ...HEARTBEAT_OWNER_FRAME_TYPES])
-export const V2_READ = new Set<string>(V2_READ_OWNER_FRAME_TYPES)
+export const SCHEDULE_OWNER = FRAME_SETS.scheduleOwner
+export const V2_READ = FRAME_SETS.v2Read
 export const CATCHUP_PAGE = 200
 
 /** What an UNPINNED app socket may receive and send (core/hub.ts PAIRING_OUT / PAIRING_IN). */
-export const PAIRING_OUT = new Set(['ready', 'presence', 'device.pinned', 'ack', 'error', 'ping', 'pong'])
-export const PAIRING_IN = new Set(['hello', 'ping', 'pong', 'visibility'])
+export const PAIRING_OUT = FRAME_SETS.pairingOut
+export const PAIRING_IN = FRAME_SETS.pairingIn
 
 /** Bridge frames the relay stamps, acks and remembers by id (core/hub.ts processBridgeDurable). */
-export const BRIDGE_STORED = new Set([
-  'reply',
-  'card.create',
-  'card.update',
-  'transcript',
-  'thread.upsert',
-  'thread.archive',
-  'config.sync',
-  'inbox.update',
-  'device.pinned',
-  'session.control.result',
-  'agent.recover.result',
-  'undo.request.result',
-  'plugin.add.result',
-  'app.update',
-])
-/** Bridge frames that reach the apps. */
-export const BRIDGE_TO_APPS = new Set([
-  'reply',
-  'card.create',
-  'card.update',
-  'transcript',
-  'receipt',
-  'status',
-  'thread.upsert',
-  'thread.archive',
-  'config.sync',
-  'inbox.update',
-  'history.page',
-  'device.pinned',
-  'session.state',
-  'session.inventory',
-  'session.control.result',
-  'agent.recover.result',
-  'undo.request.result',
-  'plugin.add.result',
-  'session.agents',
-  'workers.status',
-  'app.update',
-])
+export const BRIDGE_STORED = FRAME_SETS.bridgeStored
+/** Bridge frames that reach every pinned app. */
+export const BRIDGE_TO_APPS = FRAME_SETS.bridgeToApps
 
 export function safeJson(b: Buffer): unknown {
   try {

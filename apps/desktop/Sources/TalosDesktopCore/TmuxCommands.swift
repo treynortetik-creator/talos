@@ -206,6 +206,11 @@ public struct TmuxCommands: Equatable, Sendable {
     ]
   }
 
+  /// One tab left or right among the agent's several questions (`PaneTabs`): an arrow by key name, which picks nothing. Leaves copy mode first.
+  public func sendTabArrow(_ a: TabArrow) -> [String] {
+    base + ["if-shell", "-F", "-t", paneTarget, "#{pane_in_mode}", "send-keys -t \(paneTarget) -X cancel", ";", "send-keys", "-t", paneTarget, a.rawValue]
+  }
+
   /// The number key of a numbered Select (a tool permission's row, a question's row): `1` to `9`, by the digit itself, and nothing else.
   /// Leaves copy mode first, in the same invocation.
   public func sendSelectNumber(_ n: SelectNumber) -> [String] {
@@ -365,6 +370,8 @@ public struct TmuxCommands: Equatable, Sendable {
     return rows
   }
 }
+
+public enum TabArrow: String, Sendable { case left = "Left", right = "Right" }
 
 /// The number key a Select row is chosen by: one digit, 1 to 9.
 public struct SelectNumber: Equatable, Sendable {

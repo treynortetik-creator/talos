@@ -33,7 +33,8 @@ public enum OsSandboxMcpHarden {
     "# Talos's MCP launcher (the extra lock): moves to the folder it is given (`/`) and starts the program after `--`.",
     "# The program and its arguments are never read by a shell. TMPDIR is the private folder beside this file, and DEVELOPER_DIR and SDKROOT are unset.",
     "unset DEVELOPER_DIR SDKROOT",
-    "TMPDIR=$(dirname -- \"$0\")/mcp-tmp",
+    // no program looked up on PATH: a headersHelper inherits it as it is
+    "TMPDIR=${0%/*}/mcp-tmp",
     "export TMPDIR",
     "dir=$1",
     "[ \"$2\" = \"--\" ] || exit 2",

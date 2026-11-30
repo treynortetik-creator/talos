@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { createDeviceKey } from '@talos-app/protocol'
 import { runCli } from '../src/cli.ts'
 import { paths } from '../src/config.ts'
@@ -38,6 +38,16 @@ describe('tripwire', () => {
     expect(s.alerts[0]).toContain('devices.json')
     await s.wire.check()
     expect(s.alerts).toHaveLength(1)
+  })
+
+  test('a value canonical JSON refuses (a number read as Infinity) still raises its alert: the tripwire is never silenced by one', async () => {
+    const s = await setup()
+    await s.wire.check()
+    writeFileSync(s.p.configJson, '{"version":1,"rev":1,"trust_mode":1e400}\n')
+    expect(() => securityState(dirname(s.p.configJson), 'config')).not.toThrow()
+    await s.wire.check()
+    expect(s.alerts).toHaveLength(1)
+    expect(s.alerts[0]).toContain('trust')
   })
 
   test('talos-app devices revoke through the CLI raises a notice naming the device, not the key', async () => {
@@ -78,6 +88,74 @@ describe('tripwire', () => {
     await s.wire.check()
     expect(s.alerts).toHaveLength(1)
     expect(s.alerts[0]).toContain('config.json')
+  })
+
+  test.each(['always_allow_tools', 'always_allow'])(
+    'a direct edit of %s in config.json alerts (a grant a session gets without a card), naming the field and never its value',
+    async (key) => {
+      const s = await setup()
+      await s.wire.check()
+      const rule = [{ tool: 'Bash', content: 'python:*', scope: 'main', added_at: '2026-11-29T10:00:00.000Z' }]
+      writeFileSync(s.p.configJson, `${JSON.stringify({ version: 1, rev: 1, trust_mode: false, [key]: rule })}\n`)
+      await s.wire.check()
+      expect(s.alerts).toHaveLength(1)
+      expect(s.alerts[0]).toContain(key)
+      expect(s.alerts[0]).not.toContain('python')
+      await s.wire.check()
+      expect(s.alerts).toHaveLength(1)
+    },
+  )
+
+  test('the bridge’s own owner-signed write of always_allow_tools (recordedWrite) raises nothing, and a later direct edit still does', async () => {
+    const s = await setup()
+    await s.wire.check()
+    const list = (c: string) => [{ tool: 'Bash', content: c, scope: 'main', added_at: '2026-11-29T10:00:00.000Z' }]
+    recordedWrite(s.p.configJson, 'config', () =>
+      writeJsonAtomic(
+        s.p.configJson,
+        { version: 1, rev: 2, trust_mode: false, always_allow_tools: list('git status') },
+        0o600,
+      ),
+    )
+    await s.wire.check()
+    expect(s.alerts).toEqual([])
+    writeFileSync(
+      s.p.configJson,
+      `${JSON.stringify({ version: 1, rev: 2, trust_mode: false, always_allow_tools: list('git status:*') })}\n`,
+    )
+    await s.wire.check()
+    expect(s.alerts).toHaveLength(1)
+    expect(s.alerts[0]).toContain('always_allow_tools')
+  })
+
+  test('a baseline written before these two fields were watched is renewed quietly, once, and the fields are watched from then on', async () => {
+    const s = await setup()
+    await s.wire.check()
+    // the baseline as an older bridge wrote it: no always_allow, no always_allow_tools
+    const file = join(home, 'tripwire.json')
+    const b = JSON.parse(readFileSync(file, 'utf8'))
+    delete b.config.fields.always_allow
+    delete b.config.fields.always_allow_tools
+    const legacy = await import('node:crypto').then((c) => {
+      const f = b.config.fields as Record<string, string>
+      const keys = Object.keys(f).sort()
+      return c
+        .createHash('sha256')
+        .update(JSON.stringify(keys.map((k) => [k, f[k]])))
+        .digest('hex')
+    })
+    b.config.h = legacy
+    b.config.hist = []
+    writeFileSync(file, JSON.stringify(b))
+    const wire = new Tripwire({ home, now: () => 1_000_000, alert: async (t) => void s.alerts.push(t) })
+    await wire.check()
+    expect(s.alerts).toEqual([])
+    writeFileSync(
+      s.p.configJson,
+      `${JSON.stringify({ version: 1, rev: 1, trust_mode: false, always_allow_tools: [] })}\n`,
+    )
+    await wire.check()
+    expect(s.alerts).toHaveLength(1) // watched now
   })
 
   test('a pin made in-process by a script outside the bridge raises a notice with label and id, never the key', async () => {

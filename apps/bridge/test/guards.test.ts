@@ -11,9 +11,10 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { SIGNIN_FILES } from '@talos-app/protocol'
 import { bridgeChildEnv } from '@talos-app/testkit'
 import { runInstallGuards, withGuardsSettings } from '../src/guards/install.ts'
-import { buildGuardConfig, denyRules, guardDecision } from '../src/guards/rules.ts'
+import { buildGuardConfig, denyRules, guardDecision, real, supervisorDenyRules } from '../src/guards/rules.ts'
 import { DEFAULT_ASK_RULES } from '../src/permission/ask-rules.ts'
 import { fenceDenyRules } from '../src/supervisor/worker-policy.ts'
 
@@ -486,6 +487,7 @@ describe('guard decisions', () => {
       'main-dialog-proofs-used.json',
       'wake-state.json',
       'wake-written.json',
+      'tabs-wanted.json',
     ]) {
       expect(write(join(home, 'workers', 'trip', n))?.deny, n).toContain(n)
       expect(write(join(home, 'workers', 'trip', n), 'Edit'), n).toBeDefined()
@@ -692,6 +694,65 @@ describe('guard decisions', () => {
       expect(bash('talos-app relay connect')).toBeDefined()
       expect(bash('talos-app relay update')).toBeUndefined()
       expect(bash('talos-app relay status')).toBeUndefined()
+    })
+  })
+  describe('the worker event log: a forged line could move the bridge past real events and name a file for it to open', () => {
+    test.each(['worker-events.jsonl', 'worker-events.jsonl.1'])(
+      '%s is never written by a shell or a file tool',
+      (n) => {
+        const f = join(home, n)
+        for (const c of [
+          `echo '{}' >> ${f}`,
+          `cd ${home} && printf x >> ${n}`,
+          `tee -a ${f}`,
+          `cp /tmp/forged.jsonl ${f}`,
+          `mv /tmp/forged.jsonl ${f}`,
+          `rm ${f}`,
+          `python3 -c "open('${f}','a')"`,
+        ])
+          expect(bash(c), c).toBeDefined()
+        for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), `${n} ${tool}`).toBeDefined()
+        expect(bash(`cat ${f}`), 'reading stays allowed').toBeUndefined()
+        expect(denyRules(cfg)).toContain(`Edit(/${real(f)})`)
+      },
+    )
+  })
+  describe('the sign-in files: a session that wrote one could fake a card, and one that read one could take the code', () => {
+    const names = ['signin.json', 'signin-answer.json', 'signin-app.json', 'signin-answer.json.taken']
+    test.each(names)('%s is never touched by a command or a file tool', (n) => {
+      const f = join(home, n)
+      for (const c of [
+        `cat ${f}`,
+        `echo '{}' > ${f}`,
+        `cd ${home} && printf x > ${n}`,
+        `cd ${home} && cat ${n}`,
+        `mv /tmp/forged.json ${f}`,
+        `rm ${f}`,
+        `python3 -c "open('${f}').read()"`,
+      ])
+        expect(bash(c), c).toBeDefined()
+      for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), `${n} ${tool}`).toBeDefined()
+      expect(denyRules(cfg)).toContain(`Bash(*${n}*)`)
+      expect(denyRules(cfg)).toContain(`Read(/${real(f)})`)
+      expect(denyRules(cfg)).toContain(`Edit(/${real(f)})`)
+    })
+    test('every name in SIGNIN_FILES is covered', () => {
+      for (const n of Object.values(SIGNIN_FILES)) expect(names).toContain(n)
+    })
+    test('guards installed before these files existed still cover them', () => {
+      const old = { ...cfg, writeDenied: cfg.writeDenied.filter((p) => !p.includes('signin')) }
+      for (const n of names) {
+        const f = join(home, n)
+        expect(guardDecision({ tool_name: 'Write', tool_input: { file_path: f } }, old), n).toBeDefined()
+        expect(supervisorDenyRules(home)).toContain(`Bash(*${n}*)`)
+        expect(supervisorDenyRules(home)).toContain(`Read(/${real(f)})`)
+      }
+    })
+    test('a wildcard that reaches the answer file is refused', () => {
+      for (const c of [`cat ${home}/signin-ans*`, `cat ${home}/sign*`]) expect(bash(c), c).toBeDefined()
+    })
+    test('a short sig* wildcard away from the home is ordinary source and stays allowed', () => {
+      for (const c of ['rm sig*', 'rm signin*.bak']) expect(bash(c), c).toBeUndefined()
     })
   })
   describe('the secret files: <home>/secrets/ is never read, written or listed by a session', () => {

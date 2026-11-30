@@ -3,9 +3,10 @@
 // (packages/protocol sub-threads.ts) are judged at propose time, so the owner is never asked to approve a card the write would
 // then refuse.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type CardT, CONFIG_PROPOSE_FEATURE } from '@talos-app/protocol'
+import { agentConfigPatch, type CardT, CONFIG_PROPOSE_FEATURE, ConfigCardPayload } from '@talos-app/protocol'
+import { t } from '@talos-app/testkit'
 import { eventually, type Harness, startHarness, waitFor } from './helpers.ts'
 
 let h: Harness | undefined
@@ -224,5 +225,77 @@ describe('threads.<id>.parent through config_propose', () => {
         `thread "${id}" and its parent "boss" work in the same folder; they can edit the same files`,
       )
     },
+  )
+})
+
+describe('a new thread whose write landed before a restart is read back as applied', () => {
+  // the crash window: the owner approved, the bridge wrote the thread, and stopped before it could say so
+  async function writtenThenCrashed(value: Record<string, unknown>) {
+    const x = await start({ lock: true, shared: true })
+    await ownerAsks(x, 'make a thread for flights under Boss')
+    const card = await proposeCard(x, [{ path: 'threads.flights', value }])
+    const out = x.bridge.ctx.ledger.resolve(
+      { card_id: card.id, action: 'primary', payload_hash: card.payload_hash as string, ts: new Date().toISOString() },
+      Date.now(),
+    )
+    expect(out.ok).toBe(true)
+    // the write itself, through the same patch builder and config writer the card's apply uses
+    const p = ConfigCardPayload.parse(card.payload)
+    const cur = x.bridge.ctx.config.config
+    const now = new Date().toISOString()
+    const w = x.bridge.ctx.config.applyPatch(cur.rev, agentConfigPatch(p.changes, cur, now), Date.now(), {
+      agent: true,
+    })
+    expect(w.ok).toBe(true)
+    const home = x.home
+    const saved = JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'))
+    await x.stop()
+    h = undefined
+    return { card, home, saved }
+  }
+  const restart = async (home: string, saved: unknown) => {
+    h = await startHarness({ relay: RELAY, home, config: (() => saved) as never })
+    return h
+  }
+
+  test(
+    'made with a session, a parent and a colour: Saved after the restart, not failed',
+    async () => {
+      const value = {
+        name: 'Flights',
+        topic: 'bookings',
+        icon: 'plane',
+        color: 'mint',
+        parent: 'boss',
+        session: 'dedicated',
+      }
+      const { card, home, saved } = await writtenThenCrashed(value)
+      const made = (saved as { threads: Array<Record<string, unknown>> }).threads.find((t) => t.id === 'flights')
+      expect(made).toMatchObject({ color: 'mint', parent_id: 'boss', session: 'dedicated' })
+      const x = await restart(home, saved)
+      await eventually(() => expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('done'))
+      const upd = await x.relay.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'done', {
+        direction: 'from_bridge',
+      })
+      expect(upd.result?.text).toMatch(/^Saved\./)
+    },
+    t(60_000),
+  )
+
+  test(
+    'a thread that does not hold what the card set (another colour) is not read as applied',
+    async () => {
+      const value = { name: 'Flights', topic: 'bookings', color: 'mint', parent: 'boss', session: 'dedicated' }
+      const { card, home, saved } = await writtenThenCrashed(value)
+      const s = saved as { threads: Array<Record<string, unknown>> }
+      const other = { ...s, threads: s.threads.map((t) => (t.id === 'flights' ? { ...t, color: 'pink' } : t)) }
+      const x = await restart(home, other)
+      await eventually(() => expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('failed'))
+      const upd = await x.relay.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'failed', {
+        direction: 'from_bridge',
+      })
+      expect(upd.result?.text).toMatch(/Check Settings/)
+    },
+    t(60_000),
   )
 })

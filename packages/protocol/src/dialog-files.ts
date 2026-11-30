@@ -22,6 +22,10 @@ import { CardId, IsoTs, ThreadId } from './ids.ts'
  * and the owner's words travel IN the signed frame (`text`). Neither is read off a Linux supervisor's pane yet; the Mac reads both (`PaneSelect`).
  * `usage_limit` is Claude Code's usage-limit menu: `subject` says in plain words which limit and when it resets, and the options are
  * only `Stop and wait` (Escape) and `Switch model` (Escape, then `/model`), never a row that spends usage credits. The Mac reads it (`PaneSelect`).
+ * `generic_select` is a numbered menu on the pane that nothing else here names: `subject` is the menu's own text as read and the options are its rows.
+ * The Mac sends every such menu it can read whole (`PaneGeneric.swift`: no field, tabs, boxes or hidden text, and no screen another reader owns). The bridge says how
+ * risky it is: a harmless listed menu is an ordinary card, every other one is high risk with one warning line (`apps/bridge/src/generic-menu.ts`). Only the owner's own
+ * signed tap answers it (one digit), never a notification's button when high risk. A bridge makes the card only with `GENERIC_SELECT_FEATURE` from its relay.
  */
 export const DIALOG_KINDS = [
   'trust',
@@ -32,6 +36,7 @@ export const DIALOG_KINDS = [
   'tool_permission',
   'agent_question',
   'usage_limit',
+  'generic_select',
 ] as const
 export const DialogKind = z.enum(DIALOG_KINDS)
 export type DialogKindT = z.infer<typeof DialogKind>
@@ -55,6 +60,8 @@ export const DIALOG_FILE_MAX_BYTES = 4096
  * subject, each possibly escaped twice), so it has its own, larger cap.
  */
 export const DIALOG_ANSWER_MAX_BYTES = 16 * 1024
+/** The longest card binding a proof carries. */
+export const DIALOG_BINDING_MAX = 12288
 /** An answer older than this (by its own `at`) is ignored, or dated this far ahead. Same limits as agent-request.json. */
 export const DIALOG_ANSWER_MAX_AGE_MS = 300_000
 export const DIALOG_ANSWER_MAX_FUTURE_MS = 60_000
@@ -86,6 +93,53 @@ export const DialogControlId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)
 
 const Label = z.string().min(1).max(DIALOG_LABEL_MAX)
 
+/** The most questions one AskUserQuestion carries, drawn by Claude Code as tabs. */
+export const DIALOG_MAX_QUESTIONS = 4
+
+/**
+ * One of the agent's several questions (a tab on the pane), exactly as the Mac read it: the tab's name, the question and its options, with the
+ * free-text one (`Other…`) named by its index when the tab has one.
+ */
+export const DialogQuestion = z
+  .strictObject({
+    header: z.string().min(1).max(60),
+    question: z.string().min(1).max(DIALOG_SUBJECT_MAX),
+    options: z.array(Label).min(2).max(DIALOG_MAX_OPTIONS),
+    free_text: z
+      .number()
+      .int()
+      .min(0)
+      .max(DIALOG_MAX_OPTIONS - 1)
+      .optional(),
+    /** With `free_text`: the widest answer the Mac's pane can show back, counted by `dialogTextWidth`. */
+    text_max: z.number().int().min(1).max(DIALOG_LABEL_MAX).optional(),
+  })
+  .refine((q) => q.free_text === undefined || q.free_text < q.options.length, {
+    path: ['free_text'],
+    message: 'the free-text option is one of the options',
+  })
+export type DialogQuestionT = z.infer<typeof DialogQuestion>
+export const DialogQuestions = z.array(DialogQuestion).min(2).max(DIALOG_MAX_QUESTIONS)
+
+type QuestionsShape = {
+  kind?: string
+  dialog_kind?: string
+  subject: string | null
+  options: string[]
+  free_text?: number | undefined
+  questions?: unknown
+}
+/**
+ * A dialog of several questions is an `agent_question` with no subject, options or free text of its own: all of it is per question. A reader from
+ * before `questions` refuses the empty `options`, so it makes no card, and never one for a single tab.
+ */
+export const questionsFit = (d: QuestionsShape): boolean =>
+  d.questions === undefined ||
+  ((d.dialog_kind ?? d.kind) === 'agent_question' &&
+    d.subject === null &&
+    d.options.length === 0 &&
+    d.free_text === undefined)
+
 /**
  * With a `dev_channels` dialog the guard refused because Main's start command is not the one the owner last confirmed: what differs at
  * the level the launch fingerprint knows. Names only, never a value (an env value can be a secret). An empty list means the Mac cannot say
@@ -99,6 +153,17 @@ export const FreeText = z
   .int()
   .min(0)
   .max(DIALOG_MAX_OPTIONS - 1)
+/** A generic menu is its text and at least two rows to pick between: with neither there is nothing for the owner to decide on. */
+export const genericSelectFits = (d: {
+  kind?: string
+  dialog_kind?: string
+  subject: string | null
+  options: string[]
+}) => (d.dialog_kind ?? d.kind) !== 'generic_select' || (d.subject !== null && d.options.length >= 2)
+export const GENERIC_SELECT_REFINE = {
+  path: ['options'],
+  message: 'a generic menu has its screen text and two or more rows',
+}
 /** The only two choices a usage-limit card has. Any other option (a row that spends credits, say) is not a card. */
 export const USAGE_LIMIT_OPTIONS = ['Stop and wait', 'Switch model'] as const
 export const usageLimitOptionsFit = (d: { kind?: string; dialog_kind?: string; options: string[] }): boolean => {
@@ -109,9 +174,9 @@ export const usageLimitOptionsFit = (d: { kind?: string; dialog_kind?: string; o
 const freeTextFits = (d: { kind?: string; dialog_kind?: string; options: string[]; free_text?: number | undefined }) =>
   d.free_text === undefined || ((d.dialog_kind ?? d.kind) === 'agent_question' && d.free_text < d.options.length)
 
-/** A login dialog has nothing to choose; the others have at least one option. */
-const optionsFitKind = (d: { dialog_kind?: string; kind?: string; options: string[] }) =>
-  (d.dialog_kind ?? d.kind) === 'login' ? d.options.length === 0 : d.options.length >= 1
+/** A login dialog has nothing to choose, and several questions have their options per question; the others have at least one option. */
+export const optionsFitKind = (d: { dialog_kind?: string; kind?: string; options: string[]; questions?: unknown }) =>
+  (d.dialog_kind ?? d.kind) === 'login' || d.questions !== undefined ? d.options.length === 0 : d.options.length >= 1
 
 /**
  * The shared shape of a dialog on a card and in workers.json. `subject` is the folder or server the dialog is about, exactly
@@ -142,10 +207,16 @@ export const WorkerDialog = z
     launch_changed: LaunchChanged.optional(),
     /** A question's free-text option: its index in `options`. Absent for every other dialog and for a question with none. */
     free_text: FreeText.optional(),
+    /** Several questions at once (an `agent_question` only): every tab, in order. */
+    questions: DialogQuestions.optional(),
     seen_at: IsoTs,
     expires_at: IsoTs,
   })
   .refine(optionsFitKind, { path: ['options'], message: 'a login dialog has no options; the others have at least one' })
+  .refine(questionsFit, {
+    path: ['questions'],
+    message: 'several questions are one question dialog with nothing of its own',
+  })
   .refine(freeTextFits, {
     path: ['free_text'],
     message: 'only a question has a free-text option, and it is one of its options',
@@ -154,10 +225,11 @@ export const WorkerDialog = z
     path: ['options'],
     message: 'a usage-limit dialog offers only Stop and wait and Switch model',
   })
+  .refine(genericSelectFits, GENERIC_SELECT_REFINE)
 export type WorkerDialogT = z.infer<typeof WorkerDialog>
 
-/** The choice an answer carries: an option index, or `open` (the login card's one button). Exactly one. */
-const choiceOrOpen = (a: { choice?: number | undefined; action?: 'open' | undefined }) =>
+/** What an answer carries: an option index, `open` (the login card's one button) or `answers` (several questions). Exactly one of choice and action. */
+const choiceOrOpen = (a: { choice?: number | undefined; action?: 'open' | 'answers' | undefined }) =>
   (a.choice === undefined) !== (a.action === undefined)
 
 /**
@@ -169,7 +241,7 @@ export const DialogProof = z.strictObject({
   signed: z.string().min(1).max(4096),
   osig: z.string().regex(/^[A-Za-z0-9_-]{86}$/),
   device_id: z.string().regex(/^d_[a-z2-7]{20}$/),
-  binding: z.string().min(1).max(12288),
+  binding: z.string().min(1).max(DIALOG_BINDING_MAX),
 })
 export type DialogProofT = z.infer<typeof DialogProof>
 
@@ -206,6 +278,9 @@ export type DialogProofT = z.infer<typeof DialogProof>
  *     it wrote to workers.json. A login dialog has no options and no `choice`.
  *     A question's free-text answer carries its words in the signed frame as `text` (one line, 1 to 120 characters, no control or invisible
  *     character): the frame has a `text` if and only if `choice` is the Mac's recorded `free_text` index, and `payload.free_text` equals it.
+ *     Several questions (`payload.questions`, which must equal the Mac's record exactly): the signed frame has no `choice` and no `text` but `answers`,
+ *     one per question in order, each `{choice}` within that question's options, with `text` if and only if the choice is its `free_text`; the answer
+ *     file says `action:'answers'`. The Mac fills each tab and submits only when the review tab lists exactly those answers.
  *  5. `payload.options[signed.choice]` equals, character for character, the label the screen shows now at that place, and the
  *     Mac has not pressed anything for this `dialog_id` before (a press by a popup click, or by an earlier answer, counts).
  *     Then it presses at most once per `dialog_id`. For login nothing is typed: the Mac brings Terminals forward.
@@ -222,7 +297,8 @@ export const DialogAnswer = z
       .min(0)
       .max(DIALOG_MAX_OPTIONS - 1)
       .optional(),
-    action: z.literal('open').optional(),
+    /** `answers`: several questions; every choice is in the signed frame's `answers`, and nowhere else. */
+    action: z.enum(['open', 'answers']).optional(),
     /** The label the owner saw on the button. Display only. */
     label: Label,
     by: z.string().min(1).max(60),
@@ -236,7 +312,8 @@ export type DialogAnswerT = z.infer<typeof DialogAnswer>
 export const DIALOG_OUTCOMES = ['pressed', 'nothing_pressed', 'opened', 'partial'] as const
 export const DIALOG_NOTHING_REASONS = ['screen_changed', 'already_answered', 'unverified', 'unconfirmed'] as const
 /** Why a usage-limit answer stopped part way (`outcome: 'partial'`): Escape went, so it is never "nothing pressed". */
-export const DIALOG_PARTIAL_REASONS = ['closed', 'typed', 'cleared'] as const
+/** `tabs`: an answer to several questions that stopped part way; nothing was submitted. */
+export const DIALOG_PARTIAL_REASONS = ['closed', 'typed', 'cleared', 'tabs'] as const
 export const DIALOG_RESULT_SOURCES = ['card', 'mac'] as const
 /**
  * `workers/<thread>/dialog-result.json` (the Mac writes, the bridge reads and deletes): what happened. Strict.
@@ -290,6 +367,17 @@ export const DialogResult = z
     message: 'only nothing_pressed and partial have a reason',
   })
 export type DialogResultT = z.infer<typeof DialogResult>
+
+/**
+ * `workers/<thread>/tabs-wanted.json` (the bridge writes, the Mac reads): a card of several questions could be made for this thread now (the relay
+ * takes one, and no question of the hook's waits). Only then does the Mac press the arrows that read the other tabs. The bridge writes it again
+ * every TABS_WANTED_REFRESH_MS and takes it away when that stops being true; the Mac ignores one older than TABS_WANTED_MAX_AGE_MS. It answers
+ * nothing: written by anything else, the most it does is let the Mac read an ask no person is looking at.
+ */
+export const TABS_WANTED_FILE = 'tabs-wanted.json'
+export const TABS_WANTED_REFRESH_MS = 10_000
+export const TABS_WANTED_MAX_AGE_MS = 45_000
+export type TabsWantedFileT = { v: 1; thread_id: string; at: string }
 
 export const DIALOG_CARD_STATUSES = ['waiting', 'answered', 'closed', 'expired'] as const
 /**

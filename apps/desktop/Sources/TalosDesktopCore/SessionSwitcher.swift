@@ -305,6 +305,17 @@ public enum WorkerNotice {
   public static let loginLine =
     "This thread's session is waiting on a 'sign in' prompt: Claude Code is signed out. Choose Sign in to Claude again in the Talos menu on the Mac."
 
+  /// The `needs you` reason of a signed-out session (`promptName(.loginExpired)`).
+  public static let signInKind = "sign in"
+
+  /// The signed-out line while a phone can take the code (`lines.login` in worker-notices.ts). `posted`: the card has gone out;
+  /// without one the line says where to sign in and promises nothing that is not sent. It never carries the sign-in link.
+  public static func signInLine(posted: Bool) -> String {
+    posted
+      ? "Sign in to Claude again: Claude Code is signed out for this thread's session. Talos started the sign-in on your Mac. The sign-in card in the app has the link and a box for the code."
+      : "Sign in to Claude again: Claude Code is signed out for this thread's session. Sign in to Claude on your Mac, the computer that runs Talos; this thread's session starts again on your next message after that."
+  }
+
   /// The line for a card-able question that got no card (the screen could not be read whole, or no bridge made one).
   public static func noCardLine(_ screen: DialogMatcher.Screen) -> String {
     "This thread's session is waiting on a '\(promptName(screen))' prompt. Talos could not put it on a card, so nothing was pressed and it still waits for your answer."

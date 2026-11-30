@@ -506,6 +506,50 @@ describe('follow-ups from the review of ffd0e721', () => {
     expect(patch.threads.find((t) => t.id === 'trip')).toMatchObject({ archived: true, session: 'shared' })
   })
 
+  it('2c. a parent archived with all its sub-threads is one change, however many; the cap still holds for anything else', () => {
+    const subs = Array.from({ length: 10 }, (_, i) =>
+      thread(`bed${i}`, 'agent', { parent_id: 'garden', ...(i % 2 ? { session: 'dedicated' } : {}) }),
+    )
+    const c = config({
+      dedicated: { enabled: true },
+      threads: [...defaultConfig.threads, thread('trip', 'agent'), thread('garden', 'agent'), ...subs],
+    })
+    const archiveAll = ['garden', ...subs.map((s) => s.id)].map((id) => ({
+      path: `threads.${id}.archived`,
+      value: true,
+    }))
+    const changes = ok(archiveAll, c)
+    // every line is still on the card: eleven archives and the five session switches
+    expect(changes).toHaveLength(16)
+    // one archive change and five others fit; a sixth other does not
+    const others = [
+      { path: 'threads.trip.name', value: 'Travel' },
+      { path: 'threads.trip.topic', value: 'Planes' },
+      { path: 'threads.trip.icon', value: 'plane' },
+      { path: 'threads.trip.color', value: 'mint' },
+      { path: 'timezone', value: 'Europe/Paris' },
+    ]
+    expect(ok([...archiveAll, ...others], c)).toHaveLength(21)
+    expect(refused([...archiveAll, ...others, { path: 'threads.trip.notify', value: 'off' }], c)).toMatch(/At most 6/)
+    // threads that are not under the archived parent are each their own change
+    const loose = config({
+      threads: [...defaultConfig.threads, ...['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((id) => thread(id, 'agent'))],
+    })
+    expect(
+      refused(
+        ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((id) => ({ path: `threads.${id}.archived`, value: true })),
+        loose,
+      ),
+    ).toMatch(/At most 6/)
+    // sub-threads archived without their parent are not folded
+    expect(refused([...subs.slice(0, 7).map((s) => ({ path: `threads.${s.id}.archived`, value: true }))], c)).toMatch(
+      /At most 6/,
+    )
+    // the card binds every line, and the apply-time check accepts it as drawn
+    const v = verifyConfigPayload({ v: 1, base_rev: 0, reason: 'x', changes }, c)
+    expect(v.ok, v.ok ? '' : v.error).toBe(true)
+  })
+
   it('3. the 20-thread warning counts the batch itself, and an unarchive', () => {
     const warned = (raw: unknown, c: AgentConfigT) => {
       const r = resolveConfigChanges(raw, c)

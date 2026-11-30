@@ -38,8 +38,6 @@ export const UndoRequestResultFrame = frame('undo.request.result', {
   card_id: CardId.optional(), // the undo card the bridge made
   at: IsoTs,
 })
-export const UNDO_OWNER_FRAME_TYPES = ['undo.request'] as const
-export const UNDO_BRIDGE_FRAME_TYPES = ['undo.request.result'] as const
 
 /** What an undo card binds: the message and the exact point it restores (a commit or a copy folder). */
 export const UndoCardPayload = z.strictObject({

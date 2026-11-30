@@ -12,7 +12,7 @@ import { z } from 'zod'
 import { isAlwaysKind } from './always-allow.ts'
 import { type AgentConfigT, trustOn } from './config.ts'
 import { isInheritedName, ThreadId } from './ids.ts'
-import type { CardT, ThreadT } from './models.ts'
+import { type CardT, Thread, type ThreadT } from './models.ts'
 import {
   AGENT_REFUSED_NAMES,
   AGENT_RULES,
@@ -54,6 +54,11 @@ export type AgentConfigPath = string
  */
 export const AGENT_CONFIG_REFUSED = AGENT_REFUSED_NAMES
 
+/**
+ * Changes in one proposal, so the owner can read every line of the card before approving it. Archiving a thread with its
+ * sub-threads counts as one change, whatever the number of sub-threads (foldedSubThreads): the card says it in one sentence
+ * and the write cannot archive the parent without them.
+ */
 export const MAX_CONFIG_CHANGES = 6
 /**
  * Agent-made threads past which a proposal carries a warning (Pantheon 2026-11-15: a warning, not a refusal; trust mode skips
@@ -61,6 +66,11 @@ export const MAX_CONFIG_CHANGES = 6
  */
 export const MAX_AGENT_THREADS = 20
 export const MAX_THREADS_TOTAL = 40
+/**
+ * Lines one proposal may hold in all, folded ones included: a parent archived with every other thread the config can hold under
+ * it, each line with the session switch archiving it can bring, still fits.
+ */
+export const MAX_CONFIG_LINES = 2 * MAX_THREADS_TOTAL
 
 type RowPath = Exclude<AgentSettingPath, 'threads'>
 type Risk = 'low' | 'high'
@@ -117,13 +127,19 @@ export function riskOfPath(path: string): Risk | undefined {
 
 /**
  * The config keys a card may never be "Always allowed" for, because changing one widens what Talos does without asking:
- * `always_allow` itself, the settings lock, the thread fence, and every thread field (`threads` and `threads.<id>.*`, which
+ * `always_allow` itself, the tool-rule list `always_allow_tools`, the settings lock, the thread fence, and every thread field (`threads` and `threads.<id>.*`, which
  * includes a thread's own session, folder and MCP list). A config card that touches any of them, or any row the table marks
  * high, or whose changes cannot be read, always gets a card and no Always allow.
  * Guards, the permission mode and the card-run allowlist are NOT config keys (guards are files made by `install-guards`, the
  * permission mode has its own consent card, the card-run list is code), so a config card cannot change them at all.
  */
-export const CONFIG_TRUST_KEYS = ['always_allow', 'settings_lock', 'dev.thread_fence', 'threads'] as const
+export const CONFIG_TRUST_KEYS = [
+  'always_allow',
+  'always_allow_tools',
+  'settings_lock',
+  'dev.thread_fence',
+  'threads',
+] as const
 export const isConfigTrustPath = (path: string): boolean =>
   CONFIG_TRUST_KEYS.some((k) => path === k || path.startsWith(`${k}.`))
 
@@ -363,6 +379,69 @@ const threadsAfter = (
 const withThreads = (current: AgentConfigT, threads: ThreadT[]): AgentConfigT => ({ ...current, threads })
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+
+/** The fields of a thread a created-thread change sets, as the writer stores them; the list's own fields (order, date) are not. */
+const MADE_FIELDS = ['name', 'icon', 'topic', 'color', 'parent_id', 'session'] as const
+const canonical = (v: unknown): unknown =>
+  Array.isArray(v)
+    ? v.map(canonical)
+    : typeof v === 'object' && v !== null
+      ? Object.fromEntries(
+          Object.entries(v as Record<string, unknown>)
+            .filter(([, x]) => x !== undefined)
+            .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+            .map(([k, x]) => [k, canonical(x)]),
+        )
+      : v
+
+/** The keys of a created thread a `threads.<id>.<field>` line sets: the thread's own key, and the one under `session_opts`. */
+const keysOfField = (field: string): string[] =>
+  field === 'parent'
+    ? ['parent_id']
+    : field.startsWith('session_opts.')
+      ? [field.slice('session_opts.'.length)]
+      : [field]
+
+/**
+ * Whether `config` holds `want` at a proposal's path: what a restart reads back to tell an applied card from one never written.
+ * A created thread is judged on the fields its creation line set (name, topic, icon, colour, parent, session and each session
+ * setting), in the form the writer stores them (`parent` is `parent_id`, the folder cleaned, the settings under `session_opts`).
+ * Fields it left out are not judged, and neither are the defaults the thread schema fills in. `card` is every path of the same
+ * card: a field a `threads.<id>.<field>` line of it sets is that line's to judge, not the creation line's.
+ */
+export function configHolds(
+  config: AgentConfigT,
+  path: AgentConfigPath,
+  want: unknown,
+  card: ReadonlyArray<AgentConfigPath> = [],
+): boolean {
+  const t = targetOf(path)
+  if (t?.kind !== 'new_thread' || want === null) return same(canonical(readConfigPath(config, path)), canonical(want))
+  const have = threadOf(config, t.id)
+  const parsed = ruleOf(t).value.safeParse(want)
+  if (!have || !parsed.success) return false
+  const setLater = new Set<string>()
+  for (const p of card) {
+    const o = targetOf(p)
+    if (o?.kind === 'thread_field' && o.id === t.id) for (const k of keysOfField(o.field)) setLater.add(k)
+  }
+  // the thread as the writer would make it, and the stored one, both read through the config's own thread schema; only the
+  // keys the raw thread carries are compared, so a default the parse adds (a model of 'inherit', say) is never judged
+  const raw = newThread(t.id, parsed.data, config, have.created_at, 0)
+  const made = Thread.safeParse(raw)
+  const stored = Thread.safeParse(have)
+  if (!made.success || !stored.success) return false
+  const m = made.data
+  const st = stored.data
+  const fields = MADE_FIELDS.every((k) => raw[k] === undefined || setLater.has(k) || same(m[k], st[k]))
+  const rawOpts = (raw.session_opts ?? {}) as Record<string, unknown>
+  const madeOpts = (m.session_opts ?? {}) as Record<string, unknown>
+  const storedOpts = (st.session_opts ?? {}) as Record<string, unknown>
+  const opts = Object.keys(rawOpts).every(
+    (k) => rawOpts[k] === undefined || setLater.has(k) || same(canonical(madeOpts[k]), canonical(storedOpts[k])),
+  )
+  return fields && opts
+}
 
 export type ConfigChange = { path: AgentConfigPath; old: unknown; new: unknown }
 /** `warnings`: what the agent is told and the proposal goes ahead anyway (present only when there is one). */
@@ -627,14 +706,48 @@ function reachIssue(
  * sub-threads of its own; main (no `opts.thread`) may name any thread. A thread made in the proposal can take fields in the
  * same proposal (`threads.<id>` first). `opts.roots` is what a folder is judged against: without it none is accepted.
  */
+/**
+ * The sub-threads a proposal archives together with their parent (both `threads.<id>.archived: true` in it, the parent as the
+ * config has it now). Their lines, and the switch of their session to shared, are part of the parent's one archive change.
+ */
+function foldedSubThreads(items: ReadonlyArray<{ path: unknown; value: unknown }>, current: AgentConfigT): Set<string> {
+  const archived = new Set<string>()
+  for (const i of items) {
+    const t = typeof i.path === 'string' ? targetOf(i.path) : undefined
+    if (t?.kind === 'thread_field' && t.field === 'archived' && i.value === true) archived.add(t.id)
+  }
+  return new Set(
+    [...archived].filter((id) => {
+      const parent = threadOf(current, id)?.parent_id
+      return parent !== undefined && archived.has(parent)
+    }),
+  )
+}
+
+/** How many changes count toward MAX_CONFIG_CHANGES: the lines of a sub-thread archived with its parent do not. */
+function countedChanges(items: ReadonlyArray<{ path: unknown; value: unknown }>, current: AgentConfigT): number {
+  const folded = foldedSubThreads(items, current)
+  return items.filter((i) => {
+    const t = typeof i.path === 'string' ? targetOf(i.path) : undefined
+    if (t?.kind !== 'thread_field' || !folded.has(t.id)) return true
+    return !((t.field === 'archived' && i.value === true) || (t.field === 'session' && i.value === 'shared'))
+  }).length
+}
+
 export function resolveConfigChanges(
   raw: unknown,
   current: AgentConfigT,
   opts: { thread?: string; roots?: FolderRoots; now?: string } = {},
 ): ResolvedChanges {
   if (!Array.isArray(raw) || raw.length === 0) return { ok: false, error: 'changes must be a list of {path, value}' }
-  if (raw.length > MAX_CONFIG_CHANGES)
-    return { ok: false, error: `At most ${MAX_CONFIG_CHANGES} settings in one proposal.` }
+  const tooMany = `At most ${MAX_CONFIG_CHANGES} settings in one proposal (a thread archived with its sub-threads counts as one)`
+  const tooLong = `At most ${MAX_CONFIG_LINES} lines in one proposal`
+  if (raw.length > MAX_CONFIG_LINES) return { ok: false, error: `${tooLong}.` }
+  const asked = raw.map((i) => ({
+    path: (i as { path?: unknown } | null)?.path,
+    value: (i as { value?: unknown } | null)?.value,
+  }))
+  if (countedChanges(asked, current) > MAX_CONFIG_CHANGES) return { ok: false, error: `${tooMany}.` }
   const now = opts.now ?? new Date().toISOString()
   const seen = new Set<string>()
   const out: ConfigChange[] = []
@@ -681,11 +794,15 @@ export function resolveConfigChanges(
         out.push({ path: sessionPath, old: 'dedicated', new: 'shared' })
     }
   }
-  if (out.length > MAX_CONFIG_CHANGES)
-    return {
-      ok: false,
-      error: `At most ${MAX_CONFIG_CHANGES} settings in one proposal (archiving a dedicated thread also switches its session to shared, which counts as one).`,
-    }
+  const why = '; archiving a dedicated thread also switches its session to shared, which counts as one.'
+  if (out.length > MAX_CONFIG_LINES) return { ok: false, error: `${tooLong}${why}` }
+  if (
+    countedChanges(
+      out.map((c) => ({ path: c.path, value: c.new })),
+      current,
+    ) > MAX_CONFIG_CHANGES
+  )
+    return { ok: false, error: `${tooMany}${why}` }
   const reach = reachIssue(out, current, now, opts.thread !== undefined)
   if (reach) return { ok: false, error: reach }
   return batch.warnings.length
@@ -709,7 +826,7 @@ export const ConfigCardPayload = z.strictObject({
       }),
     )
     .min(1)
-    .max(MAX_CONFIG_CHANGES),
+    .max(MAX_CONFIG_LINES),
 })
 export type ConfigCardPayloadT = z.infer<typeof ConfigCardPayload>
 

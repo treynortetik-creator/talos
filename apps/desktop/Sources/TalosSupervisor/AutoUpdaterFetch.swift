@@ -99,14 +99,29 @@ public enum ProcTable {
     }
   }
 
-  /// The background work under these pane processes, as one short reason ("background work: zsh (pid 412), ..."); nil when there is
-  /// none. A table that cannot be read is a reason too: unknown is not quiet.
-  public static func reason(panes: [Int32], table: [BackgroundWork.Proc]? = live()) -> String? {
+  /// The background work under these pane processes, as one reason ("background work: zsh (pid 412), ..." in the log); nil when
+  /// there is none. A table that cannot be read is a reason too: unknown is not quiet.
+  public static func waitReason(panes: [Int32], table: [BackgroundWork.Proc]? = live()) -> UpdateWaitReason? {
     guard !panes.isEmpty else { return nil }
-    guard let table else { return "the process list could not be read" }
+    guard let table else { return .processListUnreadable }
     let found = BackgroundWork.offenders(table, panes: panes)
     guard !found.isEmpty else { return nil }
-    return "background work: " + found.prefix(5).map { "\($0.name) (pid \($0.pid))" }.joined(separator: ", ")
+    return .backgroundWork(found.prefix(5).map { "\($0.name) (pid \($0.pid))" }.joined(separator: ", "))
+  }
+
+  /// The updater's two background-work looks, Main's pane first, then the thread agents' panes, whose reason says it is theirs.
+  public static func waitReasons(
+    mainPane: Int32?, threadPanes: [Int32], table: @autoclosure () -> [BackgroundWork.Proc]? = live()
+  ) -> [UpdateWaitReason] {
+    var why: [UpdateWaitReason] = []
+    if let p = mainPane, let bg = waitReason(panes: [p], table: table()) { why.append(bg) }
+    if !threadPanes.isEmpty, let bg = waitReason(panes: threadPanes, table: table()) { why.append(bg.underThreads) }
+    return why
+  }
+
+  /// `waitReason` as its log token.
+  public static func reason(panes: [Int32], table: [BackgroundWork.Proc]? = live()) -> String? {
+    waitReason(panes: panes, table: table)?.logToken
   }
 }
 

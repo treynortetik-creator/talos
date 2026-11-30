@@ -29,7 +29,7 @@ function statements(src: string): string[] {
 describe("gate.sh and the land broker's seatbelt", () => {
   const st = statements(gate).map((x) => x.replace(/ # .*$/, ''))
   const runsCode = (s: string) =>
-    /((bun|node) -e |pnpm (-s )?(exec )?(vitest|typecheck|timing-lint)|bun (run|test)\b|playwright test|node_modules\/\.bin\/biome|node scripts\/test-delta)/.test(
+    /((bun|node) -e |pnpm (-s )?(exec )?(vitest|typecheck|timing-lint)|bun (run|test)\b|playwright test|node_modules\/\.bin\/biome|node scripts\/(test-delta|size-report))/.test(
       s,
     )
 
@@ -51,6 +51,7 @@ describe("gate.sh and the land broker's seatbelt", () => {
       'vitest run --project scripts scripts/size-budget',
       'timing-lint',
       'test-delta',
+      'size-report.ts --warn',
       'vitest related',
       'test-parallel',
       'bun test',
@@ -60,6 +61,17 @@ describe("gate.sh and the land broker's seatbelt", () => {
         st.some((s) => s.includes(needle) && /(twrap|tstep|rstep)/.test(s)),
         needle,
       ).toBe(true)
+  })
+
+  it('the size warning lines print after the size step and can never refuse the gate (the 1,000-line cap is a warning)', () => {
+    const sizeAt = st.findIndex((s) => /^step size /.test(s))
+    const warnAt = st.findIndex((s) => s.includes('size-report.ts --warn'))
+    expect(sizeAt).toBeGreaterThan(-1)
+    expect(warnAt).toBeGreaterThan(sizeAt)
+    const warn = st[warnAt] ?? ''
+    expect(warn).toMatch(/twrap node scripts\/size-report\.ts --warn/)
+    expect(warn).not.toMatch(/\b(refuse|step|tstep|rstep)\b/)
+    expect(warn).toMatch(/\|\| say /) // a failure to list is said, never a refusal
   })
 
   it('the test steps and twrap itself live in the pinned script: no `scripts/gate*.sh` or gate/ file is read from the tree under test', () => {

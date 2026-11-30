@@ -136,6 +136,7 @@ export function createTermService(
     openSource,
     audit: new TermAudit(ctx.store.db),
     sessionOf: (t) => sessionOfTarget(ctx, t),
+    typeViewOpening: () => ctx.dialogs?.publishTabsWanted(), // the Mac stops pressing arrows there
     deviceOk: (id) => ctx.devices.pinnedKey(id) !== undefined,
     ...(openShell ? { openShell } : {}),
     ...(openShell && shellOpened ? { shellOpened } : {}),

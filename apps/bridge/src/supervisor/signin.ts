@@ -10,30 +10,14 @@
 // A wrong code: the CLI ends the login. The flow says so (`error: 'wrong_code'`), starts a fresh login (a new link) and keeps asking, so
 // the owner is offered a retry, never an empty card. A signed-in answer from `claude auth status --json` (never the screen's words)
 // ends the flow and calls `onSignedIn` once, which is where the sessions that were waiting on the sign-in resume.
+import { cleanSignInCode, signInUrlAllowed } from '@talos-app/protocol'
 import type { Subprocess } from 'bun'
-
-export const SIGNIN_HOSTS = ['claude.ai', 'claude.com', 'anthropic.com'] as const
-/** Longest code the gate takes. A real code is under 200 characters. */
-export const CODE_MAX = 512
 
 export interface SignInScreen {
   url: string | null
   wantsCode: boolean
   /** The CLI said the code was not accepted. */
   rejected: boolean
-}
-
-function allowedUrl(s: string): boolean {
-  let u: URL
-  try {
-    u = new URL(s)
-  } catch {
-    return false
-  }
-  if (u.protocol !== 'https:' || u.username !== '' || u.password !== '' || u.port !== '') return false
-  const host = u.hostname.toLowerCase()
-  if (!/^[a-z0-9.-]+$/.test(host)) return false
-  return SIGNIN_HOSTS.some((h) => host === h || host.endsWith(`.${h}`))
 }
 
 const REJECTED =
@@ -50,7 +34,7 @@ export function parseSignInScreen(rows: readonly string[]): SignInScreen {
     if (url !== null) continue
     for (const m of row.matchAll(/https?:\/\/[^\s<>"']+/g)) {
       const cand = m[0].replace(/[.,;:!?)\]}]+$/, '')
-      if (allowedUrl(cand)) {
+      if (signInUrlAllowed(cand)) {
         url = cand
         break
       }
@@ -59,11 +43,9 @@ export function parseSignInScreen(rows: readonly string[]): SignInScreen {
   return { url, wantsCode, rejected }
 }
 
-/** One line of printable characters the CLI could be asked for: no control character, no space, so no other key can ride along. */
+/** One run of printable characters, as it is: no control character and no space, so no other key can ride along. */
 export function validCode(code: string): boolean {
-  if (code.length === 0 || code.length > CODE_MAX) return false
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused
-  return !/[\u0000- \u007f-\u009f]/.test(code)
+  return cleanSignInCode(code) === code
 }
 
 export interface LoginPty {
@@ -155,6 +137,14 @@ export async function claudeAuthStatus(claude: string, env: Record<string, strin
   }
 }
 
+/** A login that dies with no code typed is started this many times in all, each start waiting twice as long as the last. */
+const IDLE_LOGINS = 3
+const RESPAWN_MS = 5_000
+/** A login that took a code and neither ended nor signed in within this is hung: shorter than SIGNIN_RESULT_WAIT_MS. */
+const CODE_WAIT_MS = 90_000
+/** After this many sign-ins that ended with no code typed, the next waits until the owner has been heard from. */
+const UNATTENDED_TRIES = 3
+
 export type SignInState =
   | { phase: 'idle' }
   | { phase: 'waiting'; url: string | null; wantsCode: boolean; error: 'wrong_code' | null; attempt: number }
@@ -174,6 +164,9 @@ export interface SignInDeps {
   returnDelayMs?: number
   /** The whole sign-in gets this long. */
   limitMs?: number
+  /** The wait before the first restart of a login that died with no code typed. */
+  respawnMs?: number
+  codeWaitMs?: number
 }
 
 export class SignInFlow {
@@ -184,8 +177,15 @@ export class SignInFlow {
   private attempt = 1
   private error: 'wrong_code' | null = null
   private submitted = false
+  /** A code was typed into one of this run's logins: somebody is there. */
+  codeTyped = false
+  private submittedAt = 0
+  private idleDeaths = 0
   private checkedAfterEnd = false
   private lastStatusAt = 0
+  /** Counts the logins started by this flow, and when (wall clock, ms) the one running gives up. */
+  runs = 0
+  endsAtMs = 0
 
   constructor(private readonly d: SignInDeps) {}
 
@@ -199,6 +199,12 @@ export class SignInFlow {
     this.cancelled = false
     this.attempt = 1
     this.error = null
+    this.codeTyped = false
+    this.idleDeaths = 0
+    // the last run's ending is not this one's: the first thing the loop does takes a while
+    this.state = { phase: 'idle' }
+    this.runs += 1
+    this.endsAtMs = Date.now() + (this.d.limitMs ?? 15 * 60_000)
     this.run = this.loop().finally(() => {
       this.run = null
     })
@@ -228,7 +234,7 @@ export class SignInFlow {
 
   private async loop(): Promise<void> {
     const poll = this.d.pollMs ?? 250
-    const deadline = Date.now() + (this.d.limitMs ?? 15 * 60_000)
+    const deadline = this.endsAtMs
     // already signed in: nothing to do but resume
     if ((await this.d.status()) === 'in') return this.finish()
     if (!this.begin()) {
@@ -270,11 +276,18 @@ export class SignInFlow {
               pty.kill()
               if (this.submitted) this.error = 'wrong_code'
               this.attempt += 1
-              if (!this.begin()) {
+              const idle = !this.submitted
+              if (idle && ++this.idleDeaths >= IDLE_LOGINS) {
                 this.state = { phase: 'failed', why: 'login_ended' }
                 return
               }
               this.state = { phase: 'waiting', url: null, wantsCode: false, error: this.error, attempt: this.attempt }
+              if (idle) await this.pause((this.d.respawnMs ?? RESPAWN_MS) * 2 ** (this.idleDeaths - 1), deadline)
+              if (this.cancelled || Date.now() >= deadline) continue
+              if (!this.begin()) {
+                this.state = { phase: 'failed', why: 'login_ended' }
+                return
+              }
               continue
             }
           }
@@ -284,12 +297,32 @@ export class SignInFlow {
           this.lastStatusAt = Date.now()
           if ((await this.d.status()) === 'in') return this.finish()
         }
+        // hung on the code: a fresh login, so the owner gets a new link and not a card that never ends
+        if (this.submitted && pty.alive() && Date.now() - this.submittedAt >= (this.d.codeWaitMs ?? CODE_WAIT_MS)) {
+          if ((await this.d.status()) === 'in') return this.finish()
+          if (this.cancelled) continue
+          pty.kill()
+          this.error = null
+          this.attempt += 1
+          this.state = { phase: 'waiting', url: null, wantsCode: false, error: null, attempt: this.attempt }
+          if (!this.begin()) {
+            this.state = { phase: 'failed', why: 'login_ended' }
+            return
+          }
+          continue
+        }
         await Bun.sleep(poll)
       }
     } finally {
       this.pty?.kill()
       this.pty = null
     }
+  }
+
+  /** Waits `ms`, or until the run is cancelled or its time is up. */
+  private async pause(ms: number, deadline: number): Promise<void> {
+    const end = Math.min(Date.now() + ms, deadline)
+    while (!this.cancelled && Date.now() < end) await Bun.sleep(Math.min(this.d.pollMs ?? 250, end - Date.now()))
   }
 
   private async finish(): Promise<void> {
@@ -310,6 +343,8 @@ export class SignInFlow {
     if (!validCode(clean)) return { ok: false, reason: 'bad_code' }
     if (!pty.write(clean)) return { ok: false, reason: 'write_failed' }
     this.submitted = true
+    this.submittedAt = Date.now()
+    this.codeTyped = true
     this.error = null
     this.checkedAfterEnd = false
     await Bun.sleep(this.d.returnDelayMs ?? 500)
@@ -333,20 +368,26 @@ export interface SignInDriverDeps {
   /** A line to the owner (once per spell): the sign-in did not clear what was signed out. */
   tell: (what: 'still_signed_out') => void
   /**
-   * Whether a login may be started at all. It is false on Linux until the owner can type the code from the phone (nothing calls
-   * `submitCode` there, so a login would only wait for a code that never comes): the thread line tells them to sign in on the computer.
+   * Whether a login may be started now. True only while the owner's app can take the code (signin-desk.ts appTakesSignInCode):
+   * otherwise a login would only wait for a code that never comes, and the thread line tells them to sign in on the computer.
    */
-  startLogins: boolean
+  startLogins: boolean | (() => boolean)
+  /** When the owner last sent something (wall clock, ms), as the bridge reports it; null when it does not say. */
+  ownerActiveAt?: () => number | null
   now?: () => number
   pollMs?: number
   returnDelayMs?: number
   limitMs?: number
+  respawnMs?: number
 }
 
 /** Starts the sign-in when a session needs it, hands out its link, and resumes what waited once Claude is signed in. */
 export class SignInDriver {
   private readonly flow: SignInFlow
   private failedAt = 0
+  /** Sign-ins in a row, in this signed-out spell, that ended with no code typed. */
+  private unattended = 0
+  private toldUsedUp = false
   private signedInAt = 0
   /** A restart followed a sign-in and nobody has been seen signed in since: no second restart until that happens. */
   private needsClean = false
@@ -362,6 +403,7 @@ export class SignInDriver {
       ...(d.pollMs !== undefined ? { pollMs: d.pollMs } : {}),
       ...(d.returnDelayMs !== undefined ? { returnDelayMs: d.returnDelayMs } : {}),
       ...(d.limitMs !== undefined ? { limitMs: d.limitMs } : {}),
+      ...(d.respawnMs !== undefined ? { respawnMs: d.respawnMs } : {}),
     })
   }
 
@@ -383,6 +425,12 @@ export class SignInDriver {
     return this.flow.state
   }
 
+  /** While a login waits: which one it is, when it gives up, and the first thread that needed it. */
+  waiting(): { run: number; endsAtMs: number; thread: string | null } | null {
+    if (this.flow.state.phase !== 'waiting') return null
+    return { run: this.flow.runs, endsAtMs: this.flow.endsAtMs, thread: this.needed.threads[0] ?? null }
+  }
+
   submitCode(code: string): Promise<SubmitResult> {
     return this.flow.submitCode(code)
   }
@@ -401,7 +449,8 @@ export class SignInDriver {
   }
 
   private async look(): Promise<void> {
-    if (!this.d.startLogins) return
+    const may = this.d.startLogins
+    if (!(typeof may === 'function' ? may() : may)) return
     const now = (this.d.now ?? Date.now)()
     const main = this.d.signedOut() && !this.d.ownerStopped()
     const threads = this.d.signedOutThreads()
@@ -409,10 +458,15 @@ export class SignInDriver {
       // a clean spell: the last sign-in worked, and the next one may start
       this.needsClean = false
       this.toldStuck = false
+      this.unattended = 0
+      this.toldUsedUp = false
       return
     }
     const s = this.flow.state
-    if (s.phase === 'failed' && this.failedAt === 0) this.failedAt = now
+    if (s.phase === 'failed' && this.failedAt === 0) {
+      this.failedAt = now
+      this.unattended = this.flow.codeTyped ? 0 : this.unattended + 1
+    }
     // after a success, the restart it caused gets two minutes to clear what was signed out. Still signed out after that (a refused token,
     // say): not another login and not another restart, one line instead
     if (this.needsClean) {
@@ -425,8 +479,19 @@ export class SignInDriver {
       return
     }
     if (this.flow.pid !== null || s.phase === 'waiting') return
-    // a sign-in that failed is tried again after ten minutes, not in a tight loop
-    if (s.phase === 'failed' && now - this.failedAt < 10 * 60_000) return
+    // nobody has typed a code in several tries: no more cards and pushes until the owner has been heard from again
+    if (this.unattended >= UNATTENDED_TRIES) {
+      const heard = this.d.ownerActiveAt?.() ?? null
+      if (heard === null || heard <= this.failedAt) {
+        if (!this.toldUsedUp) {
+          this.toldUsedUp = true
+          this.d.audit('signin_tries_used_up', {})
+        }
+        return
+      }
+      this.unattended = 0
+      this.toldUsedUp = false
+    } else if (s.phase === 'failed' && now - this.failedAt < 10 * 60_000) return // not a tight loop
     this.failedAt = 0
     this.needed = { main, threads }
     if (this.flow.start()) this.d.audit('signin_started', { main: String(main), threads: String(threads.length) })
@@ -435,9 +500,11 @@ export class SignInDriver {
   private async resume(): Promise<void> {
     this.signedInAt = (this.d.now ?? Date.now)()
     this.needsClean = true
-    const n = this.needed
-    this.d.audit('signin_done', { main: String(n.main), threads: String(n.threads.length) })
-    if (n.main) await this.d.restartMain()
-    for (const id of n.threads) await this.d.restartThread(id)
+    // who needed it when it started, and whoever signed out while it waited
+    const main = (this.needed.main || this.d.signedOut()) && !this.d.ownerStopped()
+    const threads = [...new Set([...this.needed.threads, ...this.d.signedOutThreads()])]
+    this.d.audit('signin_done', { main: String(main), threads: String(threads.length) })
+    if (main) await this.d.restartMain()
+    for (const id of threads) await this.d.restartThread(id)
   }
 }

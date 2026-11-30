@@ -38,6 +38,20 @@ export const replyFrame = (
   ...(extra.shell_opened ? { shell_opened: { device_id: extra.shell_opened } } : {}),
 })
 
+/** A dedicated thread's one push at its agent's turn end (protocol turn-push.ts; router/turn-push.ts). */
+export const turnPushFrame = (
+  now: number,
+  thread_id: string,
+  text: string,
+  outcome: 'done' | 'needs_you' | 'failed' | undefined,
+): Of<'turn.push'> => ({
+  ...env(now),
+  type: 'turn.push',
+  thread_id,
+  text,
+  ...(outcome ? { outcome } : {}),
+})
+
 export const ackFrame = (now: number, ref: string, stage: 'delivered' | 'consumed'): Of<'ack'> => ({
   ...env(now),
   type: 'ack',

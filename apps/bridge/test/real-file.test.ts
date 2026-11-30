@@ -385,7 +385,7 @@ const FOLDER_ONLY: Record<string, string[]> = {
     "fine = fine && !lstatSync(dir).isSymbolicLink() && realpathSync(dir) === join(realpathSync(agentDir), 'threads')",
   ],
   'supervisor/worker-hook.ts': ['realpathSync,', 'return realpathSync(p)'],
-  'supervisor/worker-launch.ts': ["import { realpathSync } from 'node:fs'", 'return realpathSync(cwd)'],
+  'worker-lifecycle/worker-launch.ts': ["import { realpathSync } from 'node:fs'", 'return realpathSync(cwd)'],
   'supervisor/worker-mcp.ts': ['realpathSync,', 'return realpathSync(p)'],
   'supervisor/worker-policy.ts': ['realpathSync,', 'return realpathSync(p)'],
   // a sub-thread's folder and its parent's (moved out of worker-policy.ts): folders only
@@ -410,7 +410,7 @@ const FOLDER_ONLY: Record<string, string[]> = {
     'return realpathSync(i.talosHome)',
     'cwd = realpathSync(given)',
   ],
-  'supervisor/workers-file.ts': ["import { readFileSync, realpathSync, renameSync, rmSync } from 'node:fs'"],
+  'worker-lifecycle/workers-file.ts': ["import { readFileSync, realpathSync, renameSync, rmSync } from 'node:fs'"],
   // the same thread and parent FOLDERS as workers-wiring.ts (its plan helpers moved here unchanged)
   'supervisor/worker-thread-plan.ts': ["import { realpathSync, rmSync } from 'node:fs'", 'return realpathSync(p)'],
   'supervisor/workers-wiring.ts': [

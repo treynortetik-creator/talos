@@ -229,3 +229,8 @@ talos-cut-
 talos-cutreap-
 # Mac clone-fence tests (R1256)
 talos-fence-
+talos-always-
+talos-unit-tabs-wanted-
+talos-pane-swap-park-
+talos-generic-swap-
+talos-pane-swap-blink-

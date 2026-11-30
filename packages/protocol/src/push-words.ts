@@ -3,7 +3,7 @@
 // turns the look off). Everything here is pure: the relay calls it, and the tests and the service worker's parser rely on
 // the limits below.
 import { visibleText } from './permission.ts'
-import type { PushPayloadT } from './push.ts'
+import { type PushPayloadT, REPLY_OUTCOME_WORDS, type ReplyOutcome } from './push.ts'
 import { redact } from './redact.ts'
 
 /** The title and body limits of `PushPayload` (a longer one makes the whole payload unreadable to the service worker). */
@@ -67,4 +67,26 @@ export function withPushWords(p: PushPayloadT, words: { thread?: string; text: s
   const n = p.notification
   // The thread's banner is replaced by the next reply (they share a tag), and the words now differ: it must still be heard.
   return { ...p, notification: { ...n, title: thread || n.title, body: preview, ...(n.tag ? { renotify: true } : {}) } }
+}
+
+/** The longest first line a sealed turn-end push shows after its word ("Done: ..."). */
+export const OUTCOME_LINE_MAX = 120
+
+/**
+ * The first non-empty line of a reply, as one redacted line of at most OUTCOME_LINE_MAX characters (an ellipsis when cut), through
+ * the same flattening and redaction as the browser preview (`oneLine`).
+ */
+export function firstLine(text: string): string {
+  for (const line of text.split(/\r\n|\r|\n/)) {
+    const one = oneLine(line, OUTCOME_LINE_MAX)
+    if (one) return one
+  }
+  return ''
+}
+
+/** The sealed body of a turn-end push: "Done: {first line}" (just the word when the reply has no text line). */
+export function outcomeBody(outcome: ReplyOutcome, text: string): string {
+  const word = REPLY_OUTCOME_WORDS[outcome]
+  const line = firstLine(text)
+  return line ? `${word}: ${line}` : word
 }

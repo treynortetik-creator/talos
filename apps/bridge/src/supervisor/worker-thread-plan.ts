@@ -2,6 +2,7 @@
 // limit): the thread's MCP plan and, outside the agent folder, its system prompt.
 import { realpathSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import type { WorkerPlanRequest } from '@talos-app/protocol'
 import { workerMcpConfigPath } from '@talos-app/protocol'
 import { writeFileAtomic } from '../fsutil.ts'
 import { claudeMdExcludes, instructionsText } from '../worker/instruction-files.ts'
@@ -11,10 +12,9 @@ import { planWorkerMcp, type WorkerMcpPlan } from './worker-mcp.ts'
 import { INSTRUCTION_FILES_MODE } from './worker-policy.ts'
 import { workerPreamble } from './worker-preamble.ts'
 import { workerSystemPromptPath } from './worker-spec.ts'
-import type { WorkerDeps } from './worker-types.ts'
 import type { PlannerInputs } from './workers-wiring.ts'
 
-type PlanRequest = Parameters<WorkerDeps['plan']>[0]
+type PlanRequest = WorkerPlanRequest
 
 function realOrNull(p: string): string | null {
   try {

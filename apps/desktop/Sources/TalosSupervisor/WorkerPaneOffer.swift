@@ -14,12 +14,29 @@ extension WorkerManager {
   /// nothing else then ends or replaces the offer. The Select is offered once its own rows have held still for `dialogSettle`; an offer ends when
   /// the pane has shown none for that long; a different screen is a new sighting with a new id.
   func syncPane(_ id: String, rows: [String]) -> Bool {
+    if let page = PaneTabs.read(rows: rows) { return syncPaneTabs(id, page: page) }
+    notePaneWithoutTabs(id, rows: rows)
     guard let r = rt[id] else { return false }
     let t = awake()
     guard let s = PaneSelect.read(rows: rows) else {
-      guard r.offer.isPane else { return false }
+      guard r.offer.isPane else {
+        // a screen that was read and is not offered yet: one frame caught mid-draw is not the card given up on
+        if r.offer.paneSeen != nil {
+          let since = r.offer.paneGoneSince ?? t
+          rt[id]?.offer.paneGoneSince = since
+          if t - since < options.dialogSettle {
+            rt[id]?.offer.cardComing = true
+          } else {
+            rt[id]?.offer.paneSeen = nil
+            rt[id]?.offer.paneGoneSince = nil
+          }
+        }
+        return false
+      }
       if rt[id]?.offer.paneGoneSince == nil { rt[id]?.offer.paneGoneSince = t }
       rt[id]?.offer.paneSeen = nil
+      // it left and may come back reading the same, as another ask: no tap for the old card, and a new one once it holds still
+      rt[id]?.offer.disturbed = true
       if t - (rt[id]?.offer.paneGoneSince ?? t) >= options.dialogSettle { endOffer(id) }
       return true
     }
@@ -30,7 +47,11 @@ extension WorkerManager {
     }
     // a different screen in place of the offered one: that offer ends (a tap for it presses nothing) and a new sighting follows once it holds still
     if r.offer.isPane, r.offer.paneBound != s.bound, r.entry.dialog != nil, r.offer.enterUnsentFor == nil { endOffer(id) }
-    if t - (rt[id]?.offer.paneSince ?? t) >= options.dialogSettle { offerPane(id, s) }
+    if t - (rt[id]?.offer.paneSince ?? t) >= options.dialogSettle {
+      offerPane(id, s)
+    } else {
+      rt[id]?.offer.cardComing = true
+    }
     return true
   }
 
@@ -52,6 +73,13 @@ extension WorkerManager {
     if let o = r.entry.dialog, same(o), !r.offer.disturbed, r.offer.enterSentFor != o.id, r.offer.sinceAwake != nil,
       !WorkerReoffer.ranOut(o, wallNow: t)
     {
+      return
+    }
+    // a menu nobody names may be one the owner just opened at the keys (a picker): before every new card, none while a client is typing or the
+    // clients cannot be read
+    // Somebody typing only puts the card off. Clients that cannot be read give no card to wait for: the line goes.
+    if s.kind == .genericSelect, let block = typingBlock(id) {
+      rt[id]?.offer.cardComing = block == .typing
       return
     }
     rt[id]?.entry.dialog = DialogOffer(

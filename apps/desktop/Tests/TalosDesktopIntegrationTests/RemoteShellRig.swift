@@ -204,7 +204,8 @@ final class RemoteShellRig: @unchecked Sendable {
         lock.withLock { launches += 1 }
         if launchNothing { return nil }
         // HOME is the temp folder, so a login shell reads none of the owner's own profile files
-        let env = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": home, "TERM": "xterm-256color", "PS1": "$ "]
+        // and HISTFILE is /dev/null: on hang-up sh may save its history into HOME, which here is the app's home the canary test reads
+        let env = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": home, "TERM": "xterm-256color", "PS1": "$ ", "HISTFILE": "/dev/null"]
         if let script { return RemoteShellLaunch(executable: "/bin/sh", execName: "sh", args: ["-c", script], environment: env, folder: home) }
         return RemoteShellLaunch(executable: "/bin/sh", execName: "-sh", environment: env, folder: home)
       })

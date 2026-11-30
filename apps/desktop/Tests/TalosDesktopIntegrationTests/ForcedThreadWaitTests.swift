@@ -144,6 +144,32 @@ struct ForcedThreadWaitTests {
     #expect(!FileManager.default.fileExists(atPath: markerPath(r)), "no thread was named, so there is no list")
   }
 
+  /// Every reason the background-work look can give, for Main's pane and for a thread's, is logged whole: from the look the app's
+  /// wiring calls to the updater's audit line.
+  @Test func everyBackgroundLookReasonIsLoggedWhole() throws {
+    let table: [BackgroundWork.Proc] = [.init(pid: 10, ppid: 1, name: "claude"), .init(pid: 11, ppid: 10, name: "zsh")]
+    let looks: [(Int32?, [Int32], [BackgroundWork.Proc]?, String)] = [
+      (10, [], table, "background work: zsh (pid 11)"),
+      (nil, [10], table, "thread background work: zsh (pid 11)"),
+      (10, [], nil, "the process list could not be read"),
+      (nil, [10], nil, "thread background work: the process list could not be read"),
+    ]
+    for (main, threads, procs, expected) in looks {
+      let tokens = ProcTable.waitReasons(mainPane: main, threadPanes: threads, table: procs).map(\.logToken)
+      #expect(tokens == [expected])
+      let r = try Rig()
+      r.busy.set(tokens)
+      let u = try Self.ready(r)
+      u.updateNow()
+      u.queue.sync {}
+      Self.steps(r, u, 3)
+      let logged = r.audit().split(separator: "\n").filter { $0.contains("update_now_waiting") }
+      #expect(logged.contains { $0.hasSuffix("why=\(expected)") || $0.contains("why=\(expected) ") }, "\(r.audit())")
+      #expect(UpdateWaitReason(logToken: expected).isThread == (main == nil), "\(expected)")
+    }
+    #expect(ProcTable.waitReasons(mainPane: nil, threadPanes: [], table: nil).isEmpty, "no pane, nothing to wait for")
+  }
+
   // MARK: Update now anyway
 
   @Test func updateNowAnywaySkipsTheThreadWaitAtOnce() throws {

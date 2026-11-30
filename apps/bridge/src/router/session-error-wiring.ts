@@ -8,6 +8,7 @@ import { SupersededByMain, type WorkerStore } from '../worker/store.ts'
 import { SessionErrorCards } from './session-error-cards.ts'
 import { lastRecordUuid, SessionErrorWatch, SINCE_SLACK_MS } from './session-error-watch.ts'
 import { stopToldKey } from './stop-watch.ts'
+import { noteStopRecord } from './stop-wiring.ts'
 import { turnEndedSince } from './update-resend.ts'
 
 export function wireSessionErrors(
@@ -74,7 +75,13 @@ export function wireSessionErrors(
     ownerEndedSince: (thread, at) => turnEndedSince(ctx, thread, at),
     raise: async (e) => {
       ctx.store.kvSet(stopToldKey(e.thread), String(ctx.clock.now())) // the quiet notice then does not repeat it (stop-watch.ts)
-      await ctx.sessionErrors?.raise(e)
+      noteStopRecord(ctx, e.thread, e.session, e.found.uuid)
+      try {
+        await ctx.sessionErrors?.raise(e)
+      } catch (err) {
+        ctx.store.kvDelete(stopToldKey(e.thread)) // nothing was told: the quiet notice may speak
+        throw err
+      }
     },
     warn: (msg, f) => ctx.log.warn(msg, f),
   })

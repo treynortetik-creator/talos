@@ -446,6 +446,7 @@ export class Bridge {
           onDisconnect: ({ code, authed }) => {
             this.log.info('relay socket closed', { code, authed })
             this.ctx.term?.endAll('mac_offline', false) // the relay dropped its side of every view with the socket
+            this.ctx.dialogs?.relayGone()
             this.statusWriter?.poke()
           },
           onSuperseded: () => this.pauseSuperseded(),
@@ -972,6 +973,7 @@ export class Bridge {
     this.hubClient?.close()
     await this.hub?.close().catch(() => {})
     ;(this.ctx.search as Partial<SearchServiceHandle> | undefined)?.stop?.()
+    this.ctx.speak?.stop?.() // a voice command kept warm between read-aloud pieces
     // A hand-over already made when stop began finishes its books (seen, consumed) before the store closes, or the relay would
     // replay a message the agent has. Waiting work is refused now; a handler stuck on something else is not waited for past the cap.
     await this.inboundSettled()

@@ -3,7 +3,7 @@
 // reference version of that check, in TypeScript: the bridge builds the proof with `buildDialogProof` and runs the check on its
 // own answer before it writes the file, and the tests run it against the fixtures the Swift side is built against.
 import { jcs } from './canonical.ts'
-import { cleanDialogText } from './dialog-card.ts'
+import { cleanDialogText, dialogAnswersFit } from './dialog-card.ts'
 import {
   DIALOG_PROOF_MAX_AGE_MS,
   DIALOG_PROOF_MAX_FUTURE_MS,
@@ -11,6 +11,7 @@ import {
   type DialogAnswerT,
   type DialogKindT,
   type DialogProofT,
+  type DialogQuestionT,
 } from './dialog-files.ts'
 import { sha256Hex } from './hash.ts'
 import type { JwkP256T } from './models.ts'
@@ -35,6 +36,8 @@ export type PaneDialog = {
   launch_changed?: readonly string[] | undefined
   /** A question's free-text option, as the Mac recorded it. The signed card must say the same, and only an answer that chose it carries a `text`. */
   free_text?: number | undefined
+  /** Several questions at once, as the Mac recorded them. The signed card must carry exactly these, and the tap one answer for each. */
+  questions?: readonly DialogQuestionT[] | undefined
 }
 
 export type DialogVerifyEnv = {
@@ -79,11 +82,16 @@ function sameFacts(binding: Record<string, unknown>, pane: PaneDialog): boolean 
       : Array.isArray(lc) &&
         lc.length === pane.launch_changed.length &&
         lc.every((x, i) => x === pane.launch_changed?.[i])
+  const sameQuestions =
+    pane.questions === undefined
+      ? p.questions === undefined
+      : p.questions !== undefined && jcs(p.questions) === jcs(pane.questions)
   const sameFree =
     pane.free_text === undefined ? p.free_text === undefined || p.free_text === null : p.free_text === pane.free_text
   return (
     sameLaunch &&
     sameFree &&
+    sameQuestions &&
     p.dialog_id === pane.dialog_id &&
     p.dialog_kind === pane.dialog_kind &&
     p.subject === pane.subject &&
@@ -122,6 +130,10 @@ export async function verifyDialogAnswer(input: unknown, env: DialogVerifyEnv): 
     const choice = signed.choice
     if (choice !== undefined && !(Number.isInteger(choice) && (choice as number) >= 0 && (choice as number) <= 5))
       return no(3, 'choice is not 0 to 5')
+    if (env.pane.questions !== undefined) {
+      if (choice !== undefined || signed.text !== undefined || !dialogAnswersFit(env.pane.questions, signed.answers))
+        return no(3, 'not one answer for each question')
+    } else if (signed.answers !== undefined) return no(3, 'answers on a dialog that has one question')
     // a free-text answer's words are IN the signed frame: only the option the Mac recorded as free text takes any, and it must have them
     const text = signed.text
     if (text !== undefined) {
@@ -152,7 +164,9 @@ export async function verifyDialogAnswer(input: unknown, env: DialogVerifyEnv): 
     if (!sameFacts(binding, env.pane)) return no(4, 'the card is not the dialog this Mac saw')
     // 5: the option, on the screen now, once
     const options = env.pane.options
-    if (env.pane.dialog_kind === 'login') {
+    if (env.pane.questions !== undefined) {
+      if (a.action !== 'answers') return no(5, 'several questions are answered together')
+    } else if (env.pane.dialog_kind === 'login') {
       if (choice !== undefined || a.action !== 'open') return no(5, 'a login dialog is opened, not chosen')
     } else if (choice === undefined || (choice as number) >= options.length) return no(5, 'no such option')
     if (env.alreadyPressed) return no(5, 'already pressed for this dialog', 'already_answered')

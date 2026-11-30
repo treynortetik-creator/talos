@@ -4,7 +4,8 @@
 // web, the Mac's bridge and the tests agree on what "newer" means.
 import type { z } from 'zod'
 import { ErrorCode } from './errors.ts'
-import { type Direction, frameSchemas, isFrameFor } from './frames.ts'
+import { ARCHIVED_FRAME_TYPES, CODE_FRAME_TYPES, type Direction, SIGNED_FRAME_TYPES } from './frame-table.ts'
+import { frameSchemas, isFrameFor } from './frames.ts'
 import { PROTOCOL_VERSION } from './version.ts'
 
 /** A type name as a peer would write it. Anything else is junk, not a newer version, and is never repeated back. */
@@ -35,14 +36,15 @@ function keysOf(schema: unknown, seen = new Set<unknown>()): Set<string> {
 const SIG_KEY = /(^|_)[a-z]?sig$/
 
 /**
- * Frame types that carry a signature, read from the schemas themselves so a signed frame added later is covered with no
- * list to keep. A refused signed frame is a security matter (a forged or tampered frame), never "your app is out of date".
+ * The frame types whose schema has a signature key. frame-table.ts keeps the list the rest of the code reads
+ * (SIGNED_FRAME_TYPES); a test holds the two together, so a signed frame added later cannot be left out of the table.
  */
-export const SIGNED_FRAME_TYPES: ReadonlySet<string> = new Set(
-  Object.entries(frameSchemas)
-    .filter(([, schema]) => [...keysOf(schema)].some((k) => SIG_KEY.test(k)))
-    .map(([type]) => type),
-)
+export const signedTypesInSchemas = (): Set<string> =>
+  new Set(
+    Object.entries(frameSchemas)
+      .filter(([, schema]) => [...keysOf(schema)].some((k) => SIG_KEY.test(k)))
+      .map(([type]) => type),
+  )
 
 /** True when the raw frame names a type that carries a signature, or has a signature field of its own. */
 export function looksSigned(raw: unknown): boolean {
@@ -87,9 +89,6 @@ function onlyNewerFaults(issues: readonly z.core.$ZodIssue[], raw: unknown): boo
   )
 }
 
-/** The frame types whose `code` is a WireErrorCode: an unlisted code parses, as 'internal' (protocol audit O5). */
-const CODE_FRAME_TYPES: ReadonlySet<string> = new Set(['error', 'session.control.result', 'agent.recover.result'])
-
 /**
  * A frame that DID parse but carried an error code this build does not list. Since O5 it is delivered (the code reads as
  * 'internal', the words are kept), and it is still a sign the peer is newer, so a caller notes it as it notes a newer shape:
@@ -101,19 +100,6 @@ export function newerInParsed(raw: unknown): Unparsed {
   if (typeof type !== 'string' || !CODE_FRAME_TYPES.has(type) || typeof code !== 'string') return { kind: 'broken' }
   return ErrorCode.safeParse(code).success ? { kind: 'broken' } : { kind: 'newer_shape', type }
 }
-
-/**
- * Frame types an older peer may still send or a relay may still hold (a catch-up, a queue for an offline Mac) after voice
- * input was archived (2026-11-19, docs/archived/voice.md). This build no longer reads them, and they are no sign of a newer
- * peer: they are refused or skipped without an "update Talos" notice.
- */
-export const ARCHIVED_FRAME_TYPES: ReadonlySet<string> = new Set([
-  'voice_note',
-  'voice.state',
-  'voice.ask',
-  'voice.progress',
-  'voice.ended',
-])
 
 /** Why a raw frame from `direction`'s sender did not parse (call it only after `parseFrame` said no). */
 export function classifyUnparsed(raw: unknown, direction: Direction): Unparsed {

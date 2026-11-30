@@ -58,16 +58,22 @@ A screenshot can show messages. The form says so, shows the report before it is 
 
 A failed or stalled audio start leaves one extra `auto` report named `Audio trace: <event>` (`apps/web/src/features/problems/audioTrace.ts`).
 Events: `play-rejected` (the error name), `restart` and `give-up` (the stall self-heal), `media-error` (the MediaError code),
-`stalled-long` (`stalled` or `waiting` past 8 seconds), `interrupted` (a pause nobody asked for: a call, Siri, another app) and
-`session-interrupted` (WebKit's audio session API). The message is `key=value` pairs: the event, readyState, networkState, paused,
+`stalled-long` (`stalled` or `waiting` past 8 seconds), `interrupted` (a pause nobody asked for: a call, Siri, another app),
+`session-interrupted` (WebKit's audio session API says `interrupted`, detail `interrupted`; or the iPhone shell says an
+interruption began while a clip plays, detail `native`) and `resumed` (detail `native`: the interruption ended and the clip it
+paused was started again). The message is `key=value` pairs: the event, readyState, networkState, paused,
 the rounded position and speed, the restart count, for `interrupted`, `restart` and `give-up` the order in which the audio-route call
 and play() happened (`order=r-812/a-640/p-640`: milliseconds since the route was asked for, since the phone answered it or `cap` when
 play() went ahead without an answer or `none`, and since play() was called), the screen kind (thread, card or other: never an id), the file's MIME type and a
 size bucket, the platform and engine version from the user agent, and native or web. No file name, URL, message text or thread
 name is ever passed in, and the same scrubber runs over it. At most one per event a minute and five a minute in all, plus the
 session cap; held ones count in Health's "held back". The last three lines also go after the note in "Report a problem", where
-the preview shows them. The iPhone shell's TalosAudio plugin does not surface AVAudioSession interruptions or route changes to the
-page yet, so on the shell an interruption shows up as the `interrupted` pause.
+the preview shows them. The iPhone shell's TalosAudio plugin passes AVAudioSession interruptions to the page as `interruption` events
+(`began`, then `ended` with iOS's `shouldResume`). The player starts the clip again only when the system paused it within two seconds
+of the `began`, iOS says `shouldResume`, the same clip is still loaded and nothing the owner did (play, pause, another clip, stop)
+came in between; an owner's pause is never undone. A `play()` refused on that restart is a `play-rejected` trace and the row's
+refused line, as any refusal. Route changes (headphones out) are not passed on: that pause stays an `interrupted` pause and waits for
+Play. A browser and an older shell send no events, and a paused clip waits for Play there.
 
 ## Reports from another install
 
@@ -101,7 +107,7 @@ Repeats of a filed problem change the count and `last_seen`, and `first_seen` to
 ```
 talos-app errors list [--closed|--all]
 talos-app errors show <id>      # the start of the id, 4+ hex characters; two matches are refused, never guessed
-talos-app errors close <id>     # moves it (and its screenshot) to closed/; a repeat later opens a fresh file
+talos-app errors close <id>     # moves it (and its screenshot) to closed/; a repeat later moves it back to open/, count and all
 talos-app errors requeue-bug-report <report id>   # asks the relay to send one of your own device's bug reports again (signed with this Mac's key)
 ```
 

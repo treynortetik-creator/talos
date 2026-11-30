@@ -7590,6 +7590,7 @@
       "work.enabled",
       "work.retention",
       "permission_relay",
+      "always_allow_tools",
       "trust_mode",
       "bug_webhook_url",
       "peers",

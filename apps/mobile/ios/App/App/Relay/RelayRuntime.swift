@@ -82,7 +82,7 @@ struct RelayRuntime {
         #if DEBUG
         // The simulator's unsigned build has no Keychain group; the DEBUG hook keeps its list in memory.
         var sweeps = true
-        if DebugAddRelay.stub() != nil { store = { DebugAddRelay.store }; sweeps = false }
+        if DebugAddRelay.memoryRelays || DebugAddRelay.stub() != nil { store = { DebugAddRelay.store }; sweeps = false }
         let allowBuildTime = true
         #else
         let sweeps = true

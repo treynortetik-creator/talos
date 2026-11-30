@@ -218,7 +218,7 @@ type CardKindFacts = {
   destinationOptional: boolean
   /** A notification may offer Approve for this kind (the card must also be complete). The rest open in the app only. */
   nativeApprovable: boolean
-  /** With trust mode on, a card of this kind still needs the passkey. */
+  /** With trust mode on, a card of this kind is high risk; every other kind is low. */
   highRiskUnderTrust: boolean
   /** The bridge acts on the decision itself; the agent is never told about it. */
   bridgeHandled: boolean
@@ -227,7 +227,7 @@ type CardKindFacts = {
 /**
  * Every card kind, in wire order, with the facts each rule used to keep in its own list. This is the one list: the
  * `Card.kind` enum, the agent and bridge-only arrays, the app's labels and icons, notification approval, body edits,
- * the destination rule, the trust-mode passkey rule and the bridge's handled set all follow it.
+ * the destination rule, the trust-mode risk rule and the bridge's handled set all follow it.
  */
 export const CARD_KIND_TABLE = {
   email: {
@@ -385,7 +385,7 @@ export const CARD_KIND_TABLE = {
     icon: 'undo',
     bodyEditable: false,
     destinationOptional: true,
-    nativeApprovable: false, // it rewrites and may delete files: the app, with the passkey
+    nativeApprovable: false, // it rewrites and may delete files: approved in the app only
     highRiskUnderTrust: true,
     bridgeHandled: true,
   },
@@ -513,6 +513,11 @@ export const Card = z.object({
         .array(z.object({ tool: z.string().min(1).max(640), content: z.string().min(1).max(1600) }))
         .min(1)
         .max(3),
+      /**
+       * The bridge will also keep these rules as an "Always allow" (always-allow-tools.ts) in this scope: `main`, or the proven thread's id.
+       * Only on a card whose scope the bridge could prove and whose list has room. Absent: no Always allow button.
+       */
+      always_scope: z.string().min(1).max(64).optional().catch(undefined),
     })
     .optional()
     .catch(undefined),

@@ -23,10 +23,12 @@ import {
   writeConnection,
   writeState,
 } from './files.ts'
-import { identifyToken, Railway, type RailwayAuth, RailwayError } from './railway.ts'
+import { identifyToken, Railway, type RailwayAuth, RailwayError, type RailwayOptions } from './railway.ts'
 import { appDetail, appFailureText, appResult, requestRedeploy } from './redeploy.ts'
 
-export type RelayCliDeps = { secrets?: SecretStore }
+/** `railway`: tests hand in their stand-in Railway here, so a run never depends on a process-wide setting another test can move. */
+/** `feedUrl`: TESTS ONLY, this run's releases list (release-feed.ts feedDeps). */
+export type RelayCliDeps = { secrets?: SecretStore; railway?: RailwayOptions; feedUrl?: string }
 
 export const RELAY_USAGE = `usage: talos-app relay connect | status | update | auto on|off | disconnect
   connect      let this computer update your online relay (you paste a Railway token; terminal only)
@@ -54,11 +56,11 @@ export async function cmdRelay(env: BridgeEnv, args: string[], io: CliIO, deps: 
   try {
     switch (sub) {
       case 'connect':
-        return await connect(env, rest, io, secrets)
+        return await connect(env, rest, io, secrets, deps.railway)
       case 'status':
         return status(env, io)
       case 'update':
-        return await update(env, io, secrets)
+        return await update(env, io, secrets, deps.railway, deps.feedUrl)
       case 'auto':
         return autoSwitch(env, rest, io)
       case 'disconnect':
@@ -91,6 +93,7 @@ async function connect(
   args: string[],
   io: CliIO,
   secrets: () => Promise<SecretStore>,
+  railway?: RailwayOptions,
 ): Promise<number> {
   if (args.length > 0)
     return fail(
@@ -120,7 +123,7 @@ async function connect(
   if (!TOKEN_SHAPE.test(token))
     return fail(io, "that doesn't look like a Railway token (letters, digits, - and _ only). Nothing was stored.")
 
-  const ident = await identifyToken(token)
+  const ident = await identifyToken(token, railway)
   let auth: RailwayAuth
   if (ident.kind === 'project') {
     auth = { kind: 'project', token }
@@ -136,7 +139,7 @@ async function connect(
     if ((await ask(io, 'Type yes to keep it anyway: ')).toLowerCase() !== 'yes')
       return fail(io, 'not kept. Nothing was stored.')
   }
-  const rw = new Railway(auth)
+  const rw = new Railway(auth, railway)
   const picked = await pickService(rw, ident, env, io)
   if (typeof picked === 'number') return picked
   io.out(`relay service: ${picked.serviceName}, environment ${picked.environmentName}`)
@@ -329,7 +332,13 @@ function autoSwitch(env: BridgeEnv, args: string[], io: CliIO): number {
 
 // ---- update ---------------------------------------------------------------------------------------------------------------------
 
-async function update(env: BridgeEnv, io: CliIO, secrets: () => Promise<SecretStore>): Promise<number> {
+async function update(
+  env: BridgeEnv,
+  io: CliIO,
+  secrets: () => Promise<SecretStore>,
+  railway?: RailwayOptions,
+  feedUrl?: string,
+): Promise<number> {
   const c = readConnection(env.home)?.file
   if (!c) return fail(io, NOT_CONNECTED_HINT)
   if (!env.relayUrl) return fail(io, 'this install has no relay URL, so there is no relay to update.')
@@ -342,7 +351,7 @@ async function update(env: BridgeEnv, io: CliIO, secrets: () => Promise<SecretSt
   } catch (e) {
     return fail(io, `your relay didn't answer (${(e as Error).message}), so it wasn't updated.`)
   }
-  const got = typeof health.release === 'string' ? await loadReleases(feedDeps(env, io.now)) : undefined
+  const got = typeof health.release === 'string' ? await loadReleases(feedDeps(env, io.now, feedUrl)) : undefined
   const state = relayReleaseState({ release: health.release, version: health.version }, got?.versions, got?.failure)
   if (state.state === 'not-a-release') return fail(io, "your relay deploys from main; it isn't updated from releases.")
   if (state.state === 'unknown')
@@ -361,6 +370,7 @@ async function update(env: BridgeEnv, io: CliIO, secrets: () => Promise<SecretSt
     home: env.home,
     now: io.now,
     secrets,
+    ...(railway ? { railway } : {}),
   })
   if (!out.ok) {
     record(env.home, { release: target, at: io.now(), state: 'failed', by: 'cli', via: c.via, reason: out.text })

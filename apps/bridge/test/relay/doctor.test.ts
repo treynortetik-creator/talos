@@ -1,7 +1,8 @@
 // doctor: the `relay release` row points at `relay connect` or `relay update`; a `relay connect` row only when connected.
 import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
-import { cli, connectProject, useWorldCleanup, type World, world } from './helpers.ts'
+import { releaseFeedTestSeam } from '../../src/release-feed.ts'
+import { cli, connectProject, fakeFeed, useWorldCleanup, type World, world } from './helpers.ts'
 
 useWorldCleanup()
 
@@ -21,6 +22,17 @@ describe('doctor: relay release and relay connect', () => {
     expect(row?.detail).toContain('talos-app relay connect')
     expect(row?.detail).toContain('to update now, redeploy it in Railway')
     expect(r.some((x) => x.name === 'relay connect')).toBe(false)
+  })
+  // the flake: bun goes on running a timed-out test's calls, and one that moved the process-wide feed address while this doctor
+  // was still on its earlier checks made it count the releases of another list ('ok' for a relay two behind)
+  test('the releases list is the run’s own, whatever moves the process-wide address while doctor runs', async () => {
+    const w = world({ relayRelease: '0.1.6' })
+    const other = fakeFeed(['0.1.6'])
+    const running = rows(w)
+    releaseFeedTestSeam.url = other.url
+    const row = (await running).find((x) => x.name === 'relay release')
+    expect(row?.level, `relay release row: ${JSON.stringify(row)}`).toBe('warn')
+    expect(other.hits).toBe(0)
   })
   test('connected: the behind row says talos-app relay update; the connect row is ok and names the kind and auto', async () => {
     const w = world({ relayRelease: '0.1.6' })

@@ -29,6 +29,45 @@ struct DeafThreadTests {
     #expect(!DeafWatch.isDeaf(why: nil))
   }
 
+  // MARK: an owed pointer refused tick after tick
+
+  /// The 2026-11-29 case: the guard refused the pointer every tick for 47 minutes while the screen read each tick said "fine", so the
+  /// run never gathered seconds and nobody was told. A pointer refused `pointerTries` ticks in a row is told and flagged by itself, in
+  /// order (the line, then Needs you), once, and a pointer that goes through starts the count over.
+  @Test func anOwedPointerRefusedTickAfterTickIsToldAndFlaggedWithoutTheScreenReads() {
+    var w = DeafWatch()
+    #expect(w.pointerTries == 45, "about 45 seconds at one tick a second: inside a minute")
+    for i in 1..<45 {
+      #expect(w.pointerRefused(wall: 1000 + Double(i)).isEmpty, "try \(i)")
+      // the screen read that looks fine each tick (a plain read of the pane): no help, no harm
+      _ = w.observe(deaf: false, awake: Double(i), wall: 1000 + Double(i))
+    }
+    #expect(w.pointerRefused(wall: 1045) == [.notice, .needsYou])
+    #expect(w.needsYou && w.noticed && w.sinceWall == 1045)
+    #expect(w.pointerRefused(wall: 1046).isEmpty, "once")
+    // a thread already told by the screen reads is only flagged
+    var told = DeafWatch(noticeAfter: 0.5, needsYouAfter: 600)
+    _ = told.observe(deaf: true, awake: 0, wall: 5)
+    #expect(told.observe(deaf: true, awake: 1, wall: 6) == [.notice])
+    told.pointerTries = 2
+    #expect(told.pointerRefused(wall: 7).isEmpty)
+    #expect(told.pointerRefused(wall: 8) == [.needsYou])
+  }
+
+  @Test func aPointerThatGoesThroughStartsTheCountOver() {
+    var w = DeafWatch()
+    w.pointerTries = 3
+    _ = w.pointerRefused(wall: 1)
+    _ = w.pointerRefused(wall: 2)
+    w.pointerNotRefused()
+    #expect(w.pointerRefused(wall: 3).isEmpty)
+    #expect(w.pointerRefused(wall: 4).isEmpty)
+    #expect(w.pointerRefused(wall: 5) == [.notice, .needsYou], "three in a row again")
+    // the end of a run starts it over as well
+    _ = w.end()
+    #expect(w.refusedStreak == 0 && !w.needsYou)
+  }
+
   /// Colours that cannot say there is a draft leave the screen deaf: only a box READ as holding the owner's text hands the hold to
   /// the draft's own line.
   @Test func plainRowsGivenAsColoursDoNotHideADeafScreen() throws {

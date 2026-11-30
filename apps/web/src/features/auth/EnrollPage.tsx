@@ -13,6 +13,7 @@ import { Mascot, type MascotState } from '../../ui/Mascot.tsx'
 import { markFirstRun } from '../agent-config/firstRun.ts'
 import { EnrollError, parseSetupLink, runEnrollment } from './passkeys.ts'
 import { useSession } from './session.ts'
+import { useLeaveIfPaired } from './stillPaired.ts'
 
 type Step =
   | { kind: 'ios-install' }
@@ -62,6 +63,9 @@ export function EnrollPage() {
     if (ios && !installed) return { kind: 'ios-install' }
     return parseSetupLink(location.hash) ? { kind: 'ready' } : { kind: 'paste' }
   })
+
+  // Not with a link in hand: pairing again with a new link is something the owner asked for.
+  useLeaveIfPaired(step.kind === 'paste' && !code, client.deviceKey, () => nav('/', { replace: true }))
 
   const start = async (c: string) => {
     if (!client.ensureDevice) return setStep({ kind: 'error', message: 'This build cannot enroll.' })

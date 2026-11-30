@@ -94,6 +94,35 @@ out="$(TALOS_TTS_ENGINE=say T file "$SB/l.wav" "legacy")"; [ -s "$SB/l.wav" ] &&
 out="$(TALOS_TTS=bogus T file "$SB/m.wav" "x")"; [ "$?" = 2 ] && ok "tts: an unknown TALOS_TTS value is refused (exit 2)" || no "bogus engine accepted" "$out"
 rm -rf "$D" "$VD"; out="$(TALOS_TTS=qwen T file "$SB/n.wav" "x")"; [ "$?" != 0 ] && <<<"$out" grep -q 'voice/setup.sh --qwen' && ok "tts: forcing Qwen when nothing is installed names the install command" || no "forced qwen hint missing" "$out"
 
+# ---------------- TTS serve mode (Talos read aloud keeps Kokoro loaded: TALOS_APP_TTS_SERVE=1 runs `tts.sh file --serve`)
+mk_kokoro; : > "$LOG"; out="$(T file --serve </dev/null)"; rc=$?
+{ [ "$rc" = 0 ] && grep -q 'kokoro:.*kokoro_tts.py --serve af_heart' "$LOG" && [ "$(used say)" = 0 ]; } && ok "tts serve: with Kokoro (and no Qwen voice) the Kokoro serve loop is started" || no "kokoro serve not started" "$out $(cat "$LOG")"
+mk_qwen; mk_ref; : > "$LOG"; out="$(T file --serve </dev/null)"; rc=$?
+{ [ "$rc" = 1 ] && [ "$(used kokoro)" = 0 ] && <<<"$out" grep -q 'no serve mode'; } && ok "tts serve: with a Qwen voice set up it refuses (exit 1), so the voice never switches to Kokoro" || no "serve with qwen wrong" "rc=$rc $out"
+: > "$LOG"; out="$(TALOS_TTS=say T file --serve </dev/null)"; rc=$?
+{ [ "$rc" = 1 ] && [ "$(used kokoro)" = 0 ] && [ "$(used say)" = 0 ]; } && ok "tts serve: TALOS_TTS=say has no serve mode (exit 1)" || no "serve with say wrong" "rc=$rc $out"
+: > "$LOG"; out="$(TALOS_TTS=kokoro T file "$SB/s1.wav" "plain still")"
+{ [ "$(used kokoro)" = 1 ] && [ -s "$SB/s1.wav" ]; } && ok "tts serve: the plain file call is unchanged" || no "plain call broke" "$out"
+rm -rf "$D" "$VD"; out="$(T file --serve </dev/null)"; rc=$?
+{ [ "$rc" = 1 ] && <<<"$out" grep -q 'setup.sh --kokoro'; } && ok "tts serve: nothing installed -> exit 1 naming the install command" || no "serve without kokoro wrong" "rc=$rc $out"
+# kokoro_tts.py --serve itself, with stand-in kokoro_onnx and soundfile modules: one model load, one file and one answer per line
+FK="$SB/fakemods"; mkdir -p "$FK"
+cat > "$FK/kokoro_onnx.py" <<FAKE
+class Kokoro:
+    def __init__(self, model, voices):
+        open("$SB/kloads", "a").write("load\n")
+    def create(self, text, voice, speed, lang):
+        if text.startswith("FAIL"):
+            raise RuntimeError("the model refused")
+        return [0.0] * len(text), 24000
+FAKE
+cat > "$FK/soundfile.py" <<FAKE
+def write(path, samples, rate, format=None):
+    open(path, "w").write("WAV%d" % len(samples))
+FAKE
+out="$(printf '%s\n' '{"id":"r1","out":"'"$SB"'/p1.wav","text":"One."}' '{"id":"r2","out":"'"$SB"'/p2.wav","text":"FAIL now"}' '{"id":"r3","out":"'"$SB"'/p3.wav","text":"Three."}' | PYTHONPATH="$FK" python3 "$A/scripts/voice/kokoro_tts.py" --serve 2>&1)"
+{ [ "$(sed -n 1p <<<"$out")" = ready ] && [ "$(sed -n 2p <<<"$out")" = 'ok r1' ] && case "$(sed -n 3p <<<"$out")" in 'error r2 the model refused'*) true ;; *) false ;; esac && [ "$(sed -n 4p <<<"$out")" = 'ok r3' ] && [ -s "$SB/p1.wav" ] && [ -s "$SB/p3.wav" ] && [ "$(grep -c load "$SB/kloads")" = 1 ]; } && ok "kokoro_tts.py --serve: ready, one model load, ok <id> / error <id> per line, keeps serving after a failed piece" || no "kokoro serve loop wrong" "$out"
+
 # ---------------- STT chain
 printf 'fakeaudio' > "$SB/note.ogg"; S() { ( cd "$A" && bash scripts/stt.sh "$@" 2>&1 ); }
 mk_pk() { # fake venv-stt python

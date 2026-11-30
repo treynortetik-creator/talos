@@ -230,15 +230,17 @@ public final class Supervisor: @unchecked Sendable {
 
   /// Restart from the menu = a cold start (D2). `before` runs on the queue after the stop has finished, just before the start.
   public func restartCold(before: (@Sendable () -> Void)? = nil) {
-    q.async {
-      let me = WeakRef(self)
-      let go = { before?(); me.value?.startColdLocked() }
-      if self.isLive {
-        self.afterStop = go
-        self.beginStop(reason: .user, closeHost: false)
-      } else {
-        go()
-      }
+    q.async { self.restartColdLocked(before: before) }
+  }
+
+  func restartColdLocked(before: (@Sendable () -> Void)? = nil) {
+    let me = WeakRef(self)
+    let go = { before?(); me.value?.startColdLocked() }
+    if isLive {
+      afterStop = go
+      beginStop(reason: .user, closeHost: false)
+    } else {
+      go()
     }
   }
 

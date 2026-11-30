@@ -1,12 +1,84 @@
 """_update_app.py: `talos update --app-repo`: merge an upstream ref into the owner's app branch in a side worktree. Python 3.9, standard library only."""
 import os
+import shlex
+import signal
 import subprocess
+import tempfile
+import time
 
-from _update_common import Stop, rm_tree
+from _update_common import Interrupted, Stop, rm_tree, say, warn
 
 
 def git(repo, *args, **kw):
     return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", repo] + list(args), capture_output=True, text=True, timeout=120, **kw)
+
+
+def refresh_log():
+    """The refresh's log (refresh-live.sh writes it too: the same path, whatever the caller's environment): what the owner's one line leaves out."""
+    return os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config"), "talos", "chronos-refresh.log")
+
+
+def chronos_refresh(repo):
+    """At the END of a good update that moved the app checkout: apps/chronos/refresh-live.sh brings the installed Chronos up to the checkout
+    (it decides by comparing the copy with the checkout whether anything is to be done, holds new starts, never replaces files under a running
+    job) and says ONE short line itself; the detail goes to the log. It runs in a session of its own, so a Ctrl-C at the terminal cannot tear the
+    copy halfway, and with a limit (TALOS_CHRONOS_REFRESH_LIMIT_S, 300 s) after which its whole group is stopped. Never raises, never fails the update."""
+    script = os.path.join(repo, "apps", "chronos", "refresh-live.sh")
+    if not os.path.isfile(script) or os.path.islink(script):
+        return
+    try:
+        limit = int(os.environ.get("TALOS_CHRONOS_REFRESH_LIMIT_S") or 300)
+    except ValueError:
+        limit = 300
+    by_hand = "bash %s" % shlex.quote(script)
+    log = refresh_log()
+
+    def problem(short, detail):
+        """Line C for the owner; the reason and the command to run by hand to the log (and stderr, where the agent reads it)."""
+        try:
+            os.makedirs(os.path.dirname(log), exist_ok=True)
+            with open(log, "a", encoding="utf-8") as fh:
+                fh.write("%s %s By hand: %s\n" % (time.strftime("%F %T"), detail, by_hand))
+        except OSError:
+            pass
+        warn("chronos refresh: %s By hand: %s" % (detail, by_hand))
+        say("The scheduler didn't finish updating (%s). Your Talos update is fine. Details: %s." % (short, log))
+
+    out = None
+    try:
+        out = tempfile.NamedTemporaryFile(mode="w+", prefix="talos-chronos-refresh-", suffix=".out", delete=False)
+        p = subprocess.Popen(["bash", script], stdin=subprocess.DEVNULL, stdout=out, start_new_session=True)       # stderr stays the caller's
+    except OSError as e:
+        problem("it couldn't be started", "the refresh could not be started (%s)." % e)
+        return
+    try:
+        p.wait(timeout=limit)
+    except subprocess.TimeoutExpired:
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(p.pid, sig)
+            except OSError:
+                pass
+            try:
+                p.wait(timeout=5)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        problem("it took too long", "the refresh did not finish within %d seconds, so it was stopped; the scheduler's files may be only partly copied." % limit)
+        return
+    except (KeyboardInterrupt, Interrupted):
+        problem("the update was interrupted", "the update was interrupted while the scheduler was being refreshed; the refresh was left to finish by itself "
+                "(what it did is logged here when it ends).")
+        return
+    finally:
+        out.close()
+    try:
+        text = open(out.name, encoding="utf-8", errors="replace").read().strip()
+        os.remove(out.name)
+    except OSError:
+        text = ""
+    if text:
+        say(text)
 
 
 def app_merge(repo, ref, apply):

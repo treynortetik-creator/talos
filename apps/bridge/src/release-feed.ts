@@ -296,6 +296,7 @@ export async function relayReleaseReport(
 }
 
 /** The feed's inputs from the bridge's environment and clock. */
-export function feedDeps(env: { home: string }, now: () => number): ReleaseFeedDeps {
-  return { home: env.home, now, url: releaseFeedTestSeam.url }
+export function feedDeps(env: { home: string }, now: () => number, testUrl?: string): ReleaseFeedDeps {
+  // `testUrl` is TESTS ONLY too, handed in with one run's deps: it stays that run's own, where the seam is the whole process's
+  return { home: env.home, now, url: testUrl ?? releaseFeedTestSeam.url }
 }

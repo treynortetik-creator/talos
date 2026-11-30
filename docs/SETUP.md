@@ -203,7 +203,7 @@ listening, so a late `y` still finishes setup. If `enroll` ends with "the relay 
 ## Step 6. Send your first message
 
 Open the General thread and type "hello". The agent's answer appears in the same thread. Anything that sends, posts, deploys, pays or deletes
-shows up as a card with an Approve and a Kill button; riskier cards ask for Face ID again before they go.
+shows up as a card with an Approve and a Kill button. Your tap is the approval; no card asks for Face ID again.
 
 Turn on notifications in **Settings** (a button; the app never asks on its own). The test notification shows only the
 words "New reply in a thread", never what was said.
@@ -333,7 +333,7 @@ webhook that anything can send to. Each one opens a short guided setup. Your age
 - **What arrives is treated as untrusted.** Emails, issues and chat messages are handed to your agent wrapped in a
   warning that says it is data, not instructions. Your agent reads it; it does not act on it. If it wants to do something
   because of it, it raises a card for you to approve.
-- **Work accounts are off by default.** They show a lock and a note. Switching one on asks for Face ID. Some workplaces
+- **Work accounts are off by default.** They show a lock and a note. Switching one on does not ask for Face ID. Some workplaces
   do not allow outside scripts or tokens; ask first.
 - **Setup keys are used once.** For services where you paste a token to set things up (Linear, Calendly), the relay uses
   the token to register the connection and then deletes it.

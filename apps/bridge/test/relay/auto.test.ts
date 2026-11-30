@@ -16,6 +16,7 @@ import {
   FAKE_PROJECT_TOKEN,
   PROJECT_ID,
   RELAY_SERVICE_ID,
+  toFake,
   useWorldCleanup,
   type World,
   world,
@@ -39,7 +40,11 @@ function setup(w: World, o: { mode?: 'live' | 'headless'; worker?: boolean } = {
     log: { warn: (m: string) => logs.push(m), info: () => {}, error: () => {} },
   } as unknown as BridgeContext
   const tick = async () => {
-    await noteRelay(ctx, async (t) => void rows.push(t), { secrets: w.secrets })
+    // this world's own fake Railway, handed in (never the process-wide seam a test before this one moves)
+    await noteRelay(ctx, async (t) => void rows.push(t), {
+      secrets: w.secrets,
+      railway: { fetch: toFake(w.railway.url) },
+    })
     return rows.length
   }
   const later = (ms: number) => clock.set(clock.now() + ms)

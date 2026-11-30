@@ -56,7 +56,7 @@ import time
 sys.dont_write_bytecode = True      # never write a .pyc: a staged release must still match its content hash after the checks have run on it
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from _update_app import app_merge, git  # noqa: E402
+from _update_app import app_merge, chronos_refresh, git  # noqa: E402
 from _update_fetch import fetch_bytes  # noqa: E402
 from _update_trust import cmd_trust_key, combined_allowed  # noqa: E402
 from _update_common import (FAILED, HALF, NAMESPACE, OK, PLUGIN_DIR, PR, PRINCIPAL, USAGE, Interrupted, Stop,  # noqa: E402
@@ -583,7 +583,10 @@ def cmd_update(a):
         rm_tree(stage)          # gone already when it was renamed into releases/
         rm_tree(dl)
     j["_dir"] = os.path.join(vendor, "update-journal.d")
-    return forward(a, agent, vendor, fd, j)
+    rc = forward(a, agent, vendor, fd, j)
+    if rc == OK and a.app_repo:
+        chronos_refresh(a.app_repo)     # last: the installed Chronos follows the checkout (never fails the update; a skipped one is caught up next time)
+    return rc
 
 
 def agent_lag(agent, cur, cur_rel):

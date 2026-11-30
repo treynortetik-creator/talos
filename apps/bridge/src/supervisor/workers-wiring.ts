@@ -11,7 +11,11 @@ import {
   SPEC_HASH_PATTERN,
   ThreadSessionOpts,
   threadSessionMode,
+  type WorkerPlan,
+  type WorkerPlanRequest,
+  type WorkerThread,
 } from '@talos-app/protocol'
+import { workerAlwaysRules } from '../always-rules.ts'
 import { ensureDir, writeFileAtomic } from '../fsutil.ts'
 import { planOsSandbox, SWITCH_UNREADABLE_NOTE } from '../guards/os-sandbox.ts'
 import { mcpConfigFiles } from '../guards/os-sandbox-mcp.ts'
@@ -31,6 +35,7 @@ import { INSTRUCTIONS_ENTRY, instructionsDigest, type LaunchSpecInputs, launchSp
 import { writeLockedMcp } from './locked-mcp.ts'
 import { rootedHookDir } from './rooted-kit.ts'
 import { strictlyInside } from './sub-thread-folder.ts'
+import { workerAllowRules } from './worker-allow.ts'
 import { prepareWorkerFolder } from './worker-folder-prep.ts'
 import {
   type HookPlace,
@@ -41,7 +46,7 @@ import {
   STATE_FILES,
   STATE_HOOK,
 } from './worker-hook.ts'
-import { unreadOpts, workerLaunch } from './worker-launch.ts'
+import { unreadOpts, workerLaunch } from './worker-launch-plan.ts'
 import {
   claudeJsonHome,
   visibleMcpNames,
@@ -87,8 +92,6 @@ import {
 } from './worker-spec.ts'
 import { effectiveOpts, ownOpts, subLaunch } from './worker-subthreads.ts'
 import { threadMcp, threadSystemPrompt } from './worker-thread-plan.ts'
-import type { WorkerDeps } from './worker-types.ts'
-import type { WorkerPlan, WorkerThread } from './workers.ts'
 
 type RawThread = {
   id?: unknown
@@ -456,11 +459,11 @@ function startSwitches(i: PlannerInputs, thread: string, folder: string, dry: bo
 }
 
 /**
- * What one start asks of the planner (worker-types.ts WorkerDeps.plan). `dry` is the update check's plan: the same checks, launch and
+ * What one start asks of the planner (protocol WorkerPlanRequest). `dry` is the update check's plan: the same checks, launch and
  * spec hash as a real start, with nothing made, copied, removed or audited (a sub-thread's missing folder is refused, never made;
  * helpers audit nothing either) (Fable R1 on the dry plan).
  */
-type PlanRequest = Parameters<WorkerDeps['plan']>[0]
+type PlanRequest = WorkerPlanRequest
 
 /** The plan function WorkerManager takes: one start's launch, or why it may not start. */
 export function workerPlanner(given: PlannerInputs) {
@@ -643,6 +646,8 @@ export function workerPlanner(given: PlannerInputs) {
         settingsDeny: [...new Set([...parentRules.deny, ...narrowing.deny, ...sessionRules.deny])],
         osSandbox: sw.osSandbox,
         autoContinueAtLimit: sw.autoContinueAtLimit,
+        // the thread's stored Always allow rules, read now: a rule removed since the last start is not in this file
+        alwaysAllow: workerAlwaysRules(i.talosHome, p.thread.id),
       }
       const spec = buildWorkerSpec(inputs) // checks the sandbox block too (validateSpec's osSandbox)
       validateSpec(spec, {
@@ -650,6 +655,7 @@ export function workerPlanner(given: PlannerInputs) {
         parentDeny: parentRules.deny,
         threadFence: inputs.threadFence !== false,
         autoContinueAtLimit: sw.autoContinueAtLimit,
+        allow: workerAllowRules(inputs),
         osSandbox: sw.osSandbox,
         main,
         claudePath: claude,

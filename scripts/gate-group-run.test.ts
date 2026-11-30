@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { killPid } from '../packages/testkit/src/pid-guard.ts'
 import { timeFactor } from '../packages/testkit/src/time-factor.ts'
+import { groupLimited } from './gate-test-env'
 import { waitForever } from './wait-loop.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -86,6 +87,22 @@ describe('gate/group-run.pl', () => {
     killPid(c.pid, 'SIGINT')
     expect(await done).toBe(143)
     expect(signals(d)).toEqual(['INT', 'TERM']) // once each, in that order: no second INT
+  })
+
+  // the gate's own tests run their commands through groupLimited, and a command may start a limiter of its own (gate.sh does): the
+  // inner one's group is out of the outer's reach, so the outer must let the inner stop it before it kills anything
+  it('a nested limiter: at the outer limit the grandchild goes too, even one that ignores INT and TERM, so spawnSync returns', () => {
+    const d = tmp()
+    const body = `trap "" INT TERM; echo $$ > "${d}/pid"; ${waitForever(d, { cap: 15 })}`
+    const r = spawnSync(
+      ...groupLimited(2, ['sh', '-c', 'perl "$1" 600 sh -c "$2"; :', 'sh', PL, body], { stopWait: 4 }),
+      { env: env({ WEB_LIMIT_NAME: '' }), encoding: 'utf8' },
+    )
+    // the loop saying it gave up means it ran on to its own end, holding the pipes: no limiter stopped it
+    expect(r.stderr).not.toContain('gave up waiting')
+    expect(r.stderr).toContain('group-run: the command was stopped after 2 s')
+    expect(r.status).toBe(142)
+    expect(() => killPid(Number(readFileSync(join(d, 'pid'), 'utf8')), 0)).toThrow('ESRCH')
   })
 
   it('scripts/gate.sh runs the web specs through it', () => {

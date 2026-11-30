@@ -31,6 +31,11 @@ enum TalosQuickAct {
         /// Asks iOS for background time; `expired` runs if it runs out. Returns what ends the task.
         var startBackgroundTask: (_ expired: @escaping () -> Void) -> () -> Void
         var retryLater: (_ work: @escaping () -> Void) -> Void
+        /// The act-device certificate, and a signature by the Secure Enclave key it names (nil when there is no such key).
+        var actCert: (_ keyId: String) -> String? = { _ in nil }
+        var enclaveSigner: (_ keyId: String) -> ((Data) throws -> Data)? = { _ in nil }
+        /// Forgets the stored certificate, if it is still the one given.
+        var dropActCert: (_ keyId: String, _ refused: String) -> Void = { _, _ in }
 
         static var live: Env {
             Env(
@@ -55,7 +60,12 @@ enum TalosQuickAct {
                         if t != .invalid { UIApplication.shared.endBackgroundTask(t) }
                     }
                 },
-                retryLater: { work in DispatchQueue.global().asyncAfter(deadline: .now() + 1, execute: work) })
+                retryLater: { work in DispatchQueue.global().asyncAfter(deadline: .now() + 1, execute: work) },
+                actCert: { NativeKeyStore.actCert(keyId: $0) },
+                enclaveSigner: { keyId in
+                    NativeKeyStore.enclaveKey(keyId: keyId).map { key in { try key.signature(for: $0).rawRepresentation } }
+                },
+                dropActCert: { NativeKeyStore.dropActCert($1, keyId: $0) })
         }
     }
 
@@ -110,8 +120,21 @@ enum TalosQuickAct {
         guard let sealKey = env.encKey(keyId), RichPush.pressIsAuthentic(userInfo: userInfo, sealKey: sealKey) else {
             return env.fail("Talos couldn't read that notification. Open Talos.", done)
         }
-        guard let grant = env.grant(keyId), let key = env.actKey(keyId) else {
-            return env.fail("Notification buttons are off on this phone. Open Talos and tap Show message text.", done)
+        let off = "Notification buttons are off on this phone. Open Talos and tap Show message text."
+        guard let grant = env.grant(keyId) else { return env.fail(off, done) }
+        // The keys are read here, before the background task, so a press with nothing to sign with ends at once. An Approve on
+        // any card is signed in the Secure Enclave; a Reply and the older low-risk Approve by the notification key.
+        let sign: (_ id: String, _ now: Date) throws -> [String: String]
+        var signedUnder: String?  // the certificate this press carries, forgotten if the relay refuses it
+        if action == .approveCard {
+            guard let cert = env.actCert(keyId), let signer = env.enclaveSigner(keyId) else {
+                return env.fail("Approve from notifications needs Talos opened once. Open Talos.", done)
+            }
+            sign = { try RichPush.signCardApprove(act, grantJson: grant, certJson: cert, id: $0, now: $1, sign: signer) }
+            signedUnder = cert
+        } else {
+            guard let key = env.actKey(keyId) else { return env.fail(off, done) }
+            sign = { try RichPush.signAct(act, grantJson: grant, id: $0, now: $1, key: key) }
         }
         var endBackgroundTask: () -> Void = {}
         let runLock = NSLock()
@@ -127,9 +150,9 @@ enum TalosQuickAct {
         let id = RichPush.newActId()
         let frame: [String: String]
         do {
-            frame = try RichPush.signAct(act, grantJson: grant, id: id, now: env.now(), key: key)
+            frame = try sign(id, env.now())
         } catch let e as RichPush.ActError {
-            return run.conclude(e == .grantExpired || e == .noGrant || e == .noScope
+            return run.conclude(e == .grantExpired || e == .noGrant || e == .noScope || e == .noCert
                 ? "Notification buttons need Talos opened once to renew. Open Talos." : "Talos couldn't send that. Open Talos.")
         } catch {
             return run.conclude("Talos couldn't send that. Open Talos.")
@@ -144,7 +167,9 @@ enum TalosQuickAct {
         }
         run.send(
             body: RichPush.wireJson(frame),
-            transport: { body, reply in env.post(url, body, reply) },
+            transport: RichPush.droppingRefusedCert(
+                signedUnder, drop: { env.dropActCert(keyId, $0) },
+                via: { body, reply in env.post(url, body, reply) }),
             retryLater: { work in env.retryLater(work) })
     }
 

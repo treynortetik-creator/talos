@@ -12,6 +12,7 @@ import {
   THREAD_SESSIONS_FEATURE,
   THREADS_FEATURE,
 } from '@talos-app/protocol'
+import { t } from '@talos-app/testkit'
 import { expect, test } from '../../harness/fixtures.ts'
 import { enroll, heardFeatures, oldClientSignedIn, openThread, sendText } from './helpers.ts'
 
@@ -115,4 +116,51 @@ test('old client: a message written offline waits and is delivered once on recon
   await expect(page.getByRole('img', { name: 'Waiting to send' })).toHaveCount(0)
   await page.waitForTimeout(500)
   expect(stack.claude.notifications.filter((n) => n.content === 'sent while offline')).toHaveLength(1)
+})
+
+test('old client: Listen on a long message still gets the whole message as one file', async ({
+  stack,
+  page,
+  context,
+}) => {
+  // what the page hears for its read-aloud asks, recorded from the first socket on
+  const results: Array<{
+    state?: string
+    media?: { media_id: string; size: number }
+    parts?: Array<{ media_id: string; size: number }>
+  }> = []
+  page.on('websocket', (ws) => {
+    ws.on('framereceived', (f) => {
+      if (typeof f.payload !== 'string') return
+      try {
+        const j = JSON.parse(f.payload) as { type?: string }
+        if (j.type === 'speak.result') results.push(j as never)
+      } catch {}
+    })
+  })
+  const fetched: string[] = []
+  page.on('request', (r) => {
+    const id = /\/media\/(md_[0-9A-Z]{26})/.exec(r.url())?.[1]
+    if (id) fetched.push(id)
+  })
+  await oldClientSignedIn(stack, page, context, { autoReply: false })
+  const long = Array.from(
+    { length: 12 },
+    (_, i) => `Point ${i + 1}: the old app must still hear every word of a long answer, start to end.`,
+  ).join(' ')
+  expect((await stack.claude.callTool('reply', { thread_id: 'general', text: long })).isError).toBeFalsy()
+  await expect(said(page, long)).toBeVisible()
+  await page.getByRole('button', { name: 'Listen to this message' }).last().click()
+  await expect.poll(() => results.some((r) => r.state === 'ready'), { timeout: t(60_000) }).toBe(true)
+  const done = results.find((r) => r.state === 'ready')
+  // read in pieces on this Mac, and ONE joined file beside them for a page that predates pieces
+  expect(done?.parts?.length ?? 0).toBeGreaterThan(1)
+  expect(done?.media).toBeDefined()
+  expect(done?.parts?.some((p) => p.media_id === done.media?.media_id)).toBe(false)
+  expect(done?.media?.size ?? 0).toBeGreaterThan(Math.max(...(done?.parts ?? []).map((p) => p.size)))
+  // the page loads audio (the joined file on an old page, the pieces on a new one) and never says it got none
+  await expect.poll(() => fetched.length, { timeout: t(15_000) }).toBeGreaterThan(0)
+  const known = new Set([done?.media?.media_id, ...(done?.parts ?? []).map((p) => p.media_id)])
+  expect(fetched.every((id) => known.has(id))).toBe(true)
+  await expect(page.getByText(/ready but sent none/)).toHaveCount(0)
 })

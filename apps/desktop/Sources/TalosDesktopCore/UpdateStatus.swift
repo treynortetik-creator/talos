@@ -12,7 +12,7 @@ public enum UpdateStatus: Equatable, Sendable {
   case downloading(version: String)
   /// Downloaded and verified; waiting for its moment. The menu offers it.
   case ready(version: String)
-  /// Ready, but a session is working or someone is typing. `why` is the raw look (log words); the window says it plainly.
+  /// Ready, but a session is working or someone is typing. `why` is the raw look (`UpdateWaitReason` log tokens); the window says it plainly.
   case waitingForQuiet(version: String, why: [String])
   /// The relay (the server the phone talks to) is on an older build than the update.
   /// `why`: the quiet rule's raw reasons when a session is busy as well (the window says both).
@@ -189,29 +189,13 @@ public enum UpdateStatus: Equatable, Sendable {
   }
 
   /// The plain headline for what an Update now still waits for (first reason first). Main's draft is not one: the owner's ask overrides it.
-  static func waitHeadline(_ why: [String]) -> String {
-    let first = (why.first ?? "").lowercased()
-    if first.contains("background") { return "Waiting for background work" }
-    if first.contains("draft") { return first.hasPrefix("main") ? "Waiting: you have unsent text in your main chat" : "Waiting: you have unsent text in one of your chats" }
-    if first.contains("wrote") || first.contains("typing") || first.contains("keys") { return "Waiting: you are typing" }
-    if first.contains("owner") { return "Waiting: your agent is waiting for you" }
-    if first.contains("restart") || first.contains("cleaning") { return "Waiting: your agent is restarting" }
-    return "Waiting for your agent to finish its turn"
-  }
+  static func waitHeadline(_ why: [String]) -> String { UpdateWaitReason.words(for: why).headline }
 
   /// A version or a line on one line, with no control characters (these come from a feed or a log).
   static func one(_ s: String) -> String { UpdateRestartLine.oneLine(s) }
 
-  /// The first reason Talos is waiting, as a clause. The raw reasons are log words (`Supervisor.autoUpdateLook`, `AutoUpdater`).
-  static func quietReason(_ why: [String]) -> String {
-    let first = (why.first ?? "").lowercased()
-    if first.contains("background") { return "an agent is running something in the background" }
-    if first.contains("draft") { return "a message is waiting to be sent" }
-    if first.contains("wrote") || first.contains("typing") { return "you are typing" }
-    if first.contains("owner") { return "your agent is waiting for you" }
-    if first.contains("restart") || first.contains("cleaning") { return "your agent is restarting" }
-    return "your agent is busy"
-  }
+  /// The first reason Talos is waiting, as a clause.
+  static func quietReason(_ why: [String]) -> String { UpdateWaitReason.words(for: why).clause }
 }
 
 /// The menu item that opens the update window.

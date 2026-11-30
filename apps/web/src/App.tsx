@@ -5,6 +5,7 @@ import type { StoreApi } from 'zustand/vanilla'
 import { EnrollPage } from './features/auth/EnrollPage.tsx'
 import { LoginPage } from './features/auth/LoginPage.tsx'
 import { proveDeviceInPlace } from './features/auth/passkeys.ts'
+import { onAppFront } from './features/auth/reread.ts'
 import { StorageRecovery } from './features/auth/StorageRecovery.tsx'
 import { clearAfterSessionEnd, pendingWipe, useSession } from './features/auth/session.ts'
 import { startOwnerClient } from './features/auth/startClient.ts'
@@ -107,7 +108,7 @@ function Gate({ children, soft = false }: { children: ReactNode; soft?: boolean 
   const status = useSession((s) => s.status)
   const me = useSession((s) => s.me)
   const [hasKey, setHasKey] = useState<boolean | null>(FAKE ? true : null)
-  const [startFailed, setStartFailed] = useState<false | 'storage' | 'wipe'>(false)
+  const [startFailed, setStartFailed] = useState<false | 'key' | 'storage' | 'wipe'>(false)
   const [startAttempt, setStartAttempt] = useState(0)
   const [openingHelp, setOpeningHelp] = useState(false)
   const authFailed = useMetaAuthFailed(client)
@@ -153,8 +154,8 @@ function Gate({ children, soft = false }: { children: ReactNode; soft?: boolean 
     void (async () => {
       const result = await startOwnerClient({ client, storage, pinned: me?.device_pinned ?? false, isGone: () => gone })
       if (result === 'gone') return
-      if (result === 'storage' || result === 'wipe') {
-        // Storage refused to open or a wipe cannot finish: never an endless splash. The owner sees why and has a way out.
+      if (result === 'key' || result === 'storage' || result === 'wipe') {
+        // Storage refused to open, the saved key cannot be read or a wipe cannot finish: never an endless splash. The owner sees why and has a way out.
         setStartFailed(result)
         return
       }
@@ -177,6 +178,12 @@ function Gate({ children, soft = false }: { children: ReactNode; soft?: boolean 
       offResume?.()
     }
   }, [client, status, me, storage, startAttempt])
+
+  // What could not be read may read now: a storage or key failure is tried again each time the app comes to the front.
+  useEffect(() => {
+    if (startFailed !== 'key' && startFailed !== 'storage') return
+    return onAppFront(() => setStartAttempt((n) => n + 1))
+  }, [startFailed])
 
   // Signed out by any path (401 on refresh, setAnon): the client must not outlive the session.
   useEffect(() => {
@@ -205,6 +212,7 @@ function Gate({ children, soft = false }: { children: ReactNode; soft?: boolean 
       <StorageRecovery
         kind={startFailed || 'opening'}
         wipeMode={pendingWipe()}
+        onPairAgain={() => navRef.current('/enroll')}
         onRetry={() => {
           setOpeningHelp(false)
           setStartFailed(false)

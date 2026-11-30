@@ -135,8 +135,12 @@ struct TmuxUnknownTests {
     r.tmuxBin = shim.path
     r.makeSupervisor()
     try coldStartConfirmed(r)
+    // The short read deadline above can run out on a healthy read of the cold start on a busy machine, which writes the same
+    // "unreadable" line before any restart: only a line written after the crash, with the respawn done, is the one waited for.
+    let before = r.audit.count
     FileManager.default.createFile(atPath: r.stateDir + "/crash-now", contents: Data())  // the agent crashes, the restart respawns the pane
-    #expect(r.wait(30) { r.audit.contains("start_pane_unreadable") }, "\(r.phase()) audit: \(r.audit)")
+    #expect(
+      r.wait(30) { shim.isArmed && r.audit.dropFirst(before).contains("start_pane_unreadable") }, "\(r.phase()) audit: \(r.audit)")
     let pane = realPanePid(r)
     #expect(pane != nil && kill(pane!, 0) == 0, "control: the respawned agent is running")
     for _ in 0..<3 { r.sup.tickNow() }
@@ -374,8 +378,9 @@ struct TmuxUnknownTests {
     FileManager.default.createFile(atPath: on, contents: Data())
     r.tuneOptions = { $0.takeoverCheck = false }  // the live Main would otherwise be a takeover blocker before the host is reached
     let s2 = r.makeSupervisor()
+    let before = r.audit.count  // the first start may have written the same line (a healthy read past the short deadline)
     s2.start()
-    #expect(r.wait(15) { r.audit.contains("start_pane_unreadable") }, Comment(rawValue: r.audit))
+    #expect(r.wait(15) { r.audit.dropFirst(before).contains("start_pane_unreadable") }, Comment(rawValue: r.audit))
     FileManager.default.createFile(atPath: flap, contents: Data())  // one answer each for has-session and display-message, then refusals
     s2.tickNow()
     #expect(!r.audit.contains("start_failed"), "failed on the flap: \(r.audit)")

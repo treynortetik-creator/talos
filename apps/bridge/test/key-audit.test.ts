@@ -113,10 +113,10 @@ describe('who may load the private key', () => {
   test('the supervisor files that still post a system row with the key are exactly these four, and the file says why', () => {
     const users = filesMatching(/from '(\.\.|\.)\/system-post\.ts'/)
     expect(users).toEqual([
-      'supervisor/cli.ts',
       'supervisor/notices.ts',
       'supervisor/restart-wiring.ts',
       'supervisor/worker-config.ts',
+      'supervisor/worker-port-wiring.ts',
     ])
     expect(text(join(SRC, 'system-post.ts'))).toContain('R0754')
   })

@@ -52,6 +52,9 @@ export class NativePushError extends Error {
 
 const FAILURES = new Set<NativePushFailure>(['denied', 'unavailable', 'prompt', 'timeout', 'failed'])
 const CARD_PATH = /^\/card\/c_[0-9A-HJKMNP-TV-Z]{26}$/
+/** The shell's one-time Approve token (TalosPushCore ApproveHandoff): 32 random bytes, base64url. */
+const APPROVE_TOKEN = /^[A-Za-z0-9_-]{43}$/
+const SHOWN = /^sha256:[0-9a-f]{64}$/
 
 /**
  * What iOS holds for this app: the notification permission (anything unexpected reads as 'prompt', never as granted) and
@@ -113,10 +116,12 @@ export async function unregisterNative(scope: unknown = globalThis): Promise<voi
 /**
  * Taps on a notification (or on its Open / Approve button). The path is the in-app path the relay put in the payload; it
  * is validated like every path a shell may hand the page, and anything else is dropped. `Approve` opens the card armed (in memory, not in the URL):
- * its button gets focus and waits for a tap in the app, and nothing is approved by the link itself.
+ * its button gets focus and waits for a tap in the app, and nothing is approved by the link itself. An Approve on a TALOS_CARD
+ * notification also carries the shell's one-time token (`approve`); it is passed on only in memory, and it means nothing until the
+ * shell takes it back (`claimNativeApprove`).
  */
 export function onNativePushAction(
-  nav: (path: string, opts?: { arm?: string }) => void,
+  nav: (path: string, opts?: { arm?: string; approve?: string }) => void,
   scope: unknown = globalThis,
 ): () => void {
   try {
@@ -125,16 +130,18 @@ export function onNativePushAction(
     let removed = false
     let handle: { remove?: () => unknown } | null = null
     const attach = p.addListener('action', (event) => {
-      const e = event as { navigate?: unknown; action?: unknown } | null
+      const e = event as { navigate?: unknown; action?: unknown; approve?: unknown } | null
       const path = NativeNavigate.shape.path.safeParse(e?.navigate)
       if (!path.success) return
       // Approve on a card opens that card armed: it is shown with its button focused, waiting for a tap in the app.
       // Nothing approves by itself.
       // Only a bare /card/<id> path can be armed. Open, and every other path, never is.
       // The arm travels in memory (the second argument), never in the URL: a link in agent text cannot carry it.
-      if (e?.action === 'approve' && CARD_PATH.test(path.data))
-        nav(path.data, { arm: path.data.slice('/card/'.length) })
-      else nav(path.data)
+      if (e?.action === 'approve' && CARD_PATH.test(path.data)) {
+        const arm = path.data.slice('/card/'.length)
+        const approve = typeof e.approve === 'string' && APPROVE_TOKEN.test(e.approve) ? e.approve : undefined
+        nav(path.data, approve ? { arm, approve } : { arm })
+      } else nav(path.data)
     })
     void Promise.resolve(attach)
       .then((h) => {
@@ -152,6 +159,28 @@ export function onNativePushAction(
     }
   } catch {
     return () => {}
+  }
+}
+
+/**
+ * Spends an Approve token with the shell: the hash of what that notification displayed, once, for a token the shell made for
+ * this card's Approve tap. `none` = the shell does not know it (made up, used, lapsed, another card's, an app relaunched since);
+ * `unavailable` = the shell could not be asked (an older build, a page the shell does not serve, a failed call). Never throws.
+ */
+export async function claimNativeApprove(
+  nonce: string,
+  cardId: string,
+  scope: unknown = globalThis,
+): Promise<{ ok: true; shown: string } | { ok: false; why: 'none' | 'unavailable' }> {
+  try {
+    const p = plugin(scope) as { claimApprove?: Method } | null
+    if (!nativePushAvailable(scope) || typeof p?.claimApprove !== 'function') return { ok: false, why: 'unavailable' }
+    const r = (await p.claimApprove({ nonce, card: cardId })) as { shown?: unknown } | null
+    return typeof r?.shown === 'string' && SHOWN.test(r.shown)
+      ? { ok: true, shown: r.shown }
+      : { ok: false, why: 'none' }
+  } catch {
+    return { ok: false, why: 'unavailable' }
   }
 }
 
@@ -284,6 +313,27 @@ export async function nativeKeys(scope: unknown = globalThis): Promise<{ encPub:
   const act = RawP256.safeParse(r?.act_pub)
   if (!enc.success || !act.success) throw new NativePushError('invalid')
   return { encPub: enc.data, actPub: act.data }
+}
+
+/**
+ * The public half of this phone's act-device key (made in the Secure Enclave the first time), and the signature of the
+ * certificate the shell holds for it (`certOsig`; absent when it holds none). Null on an older shell or a phone with no
+ * Secure Enclave: there is no software fallback.
+ */
+export async function actDeviceKey(scope: unknown = globalThis): Promise<{ actPub: string; certOsig?: string } | null> {
+  const p = plugin(scope) as { actDeviceKey?: Method } | null
+  if (!nativePushAvailable(scope) || typeof p?.actDeviceKey !== 'function') return null
+  const r = (await p.actDeviceKey()) as { act_pub?: unknown; cert_osig?: unknown } | null
+  const pub = RawP256.safeParse(r?.act_pub)
+  if (!pub.success) return null
+  return { actPub: pub.data, ...(typeof r?.cert_osig === 'string' ? { certOsig: r.cert_osig } : {}) }
+}
+
+/** Hands the shell the certificate the relay just accepted. The shell keeps it only if it names its own key. */
+export async function storeActCert(certJson: string, scope: unknown = globalThis): Promise<void> {
+  const p = plugin(scope) as { storeActCert?: Method } | null
+  if (!nativePushAvailable(scope) || typeof p?.storeActCert !== 'function') throw new NativePushError('missing')
+  await p.storeActCert({ cert: certJson })
 }
 
 /** True when this build of the shell can hold a grant at all (an older one cannot, so there is nothing to revoke). */

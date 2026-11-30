@@ -142,7 +142,7 @@ const LIVE_STATES = new Set(['starting', 'live', 'busy', 'parking', 'stopping'])
 /**
  * The threads that may have a session talking right now: the config's dedicated, non-archived threads, PLUS every thread the
  * supervisor's status file (workers.json) still lists as not stopped, since a session finishes its turn after its thread was switched
- * to shared, archived, or the master switch went off (supervisor/workers.ts). A status file that exists but cannot be read or parsed
+ * to shared, archived, or the master switch went off (worker-lifecycle/workers.ts). A status file that exists but cannot be read or parsed
  * fails closed: every thread. No file at all means no supervisor ever ran here, so no session.
  */
 export function sessionThreads(home: string, config: AgentConfigT): string[] | 'all' {

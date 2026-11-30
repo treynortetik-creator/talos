@@ -13,17 +13,30 @@
 //   live region (below the last solid rule, or the whole pane when there is none, as the start screens are drawn): the exact option
 //   reader (readDialog, the one first-start answers by) for folder trust, MCP consent and the bypass disclaimer, first-start's reader for the theme, the
 //   security notes and the dev-channels warning. A phrase on screen never names anything by itself.
-// - And, independently, never a key while Claude Code's usage-limit menu is anywhere on the pane (usage-limit.ts), nor when the
-//   pane cannot be read, nor with no intent stated.
+// - {type:'pane', kind, bound}: the one key of an owner's tap on the card of a tool permission, the agent's question or the
+//   usage-limit menu (pane-select.ts). Allowed only while the screen, read whole, is the one the card was made for (`bound`); for
+//   a number key, only the number of a row the card has a button for (never a standing grant, never into a question's text
+//   field); with no number it is the usage-limit menu's Escape, the only key that menu ever gets.
+// - And, independently, never any other key while Claude Code's usage-limit menu is anywhere on the pane (usage-limit.ts), nor
+//   when the pane cannot be read, nor with no intent stated.
 import { type DialogKeyKind, WORKER_POINTER_TEXT } from '@talos-app/protocol'
 import { boxAtColumn0, exactBoxText, strangeRowUnder } from './box-frame.ts'
 import { detectPrompt, readDialog } from './dialog-reader.ts'
 import { firstStartScreen } from './first-start.ts'
+import { buttonNumbers, readPaneSelect, takesDigits } from './pane-select.ts'
 import { draftPresent, inputBox, isFrameRule, liveDialog, stripEscapes } from './screen.ts'
 import { isUsageLimit } from './usage-limit.ts'
 
+/**
+ * The key a pane card's tap presses: the number drawn on a row of a tool permission or a question, or Escape on the usage-limit
+ * menu. `bound` is the screen the card was made for (PaneScreen.bound).
+ */
+export type PaneKey =
+  | { type: 'pane'; kind: 'tool_permission' | 'agent_question'; bound: string; number: number }
+  | { type: 'pane'; kind: 'usage_limit'; bound: string }
+
 /** What the sender means to press: the screen must be exactly this. */
-export type KeyIntent = { type: 'box'; holds: 'empty' | 'ours' } | { type: 'dialog'; kind: DialogKeyKind }
+export type KeyIntent = { type: 'box'; holds: 'empty' | 'ours' } | { type: 'dialog'; kind: DialogKeyKind } | PaneKey
 
 /** Why a key was refused, for the audit: a short code, and the row under the box that is not a status row when that was it. */
 export type KeyRefusal = { why: string; row?: string }
@@ -96,6 +109,13 @@ function dialogLive(rows: string[], kind: DialogKeyKind): boolean {
   return firstStartScreen(region).kind === kind
 }
 
+/** The screen, read whole, is the card's own, and the key is one that card has. */
+function paneLive(rows: string[], k: PaneKey): boolean {
+  const s = readPaneSelect(rows)
+  if (s === null || s.kind !== k.kind || s.bound !== k.bound) return false
+  return k.kind === 'usage_limit' || (takesDigits(s) && buttonNumbers(s).includes(k.number))
+}
+
 /** Why a key meant as `intent` may not go to a pane showing `escaped` (its coloured rows; null: unread), or null: it may. */
 export function keyRefusal(escaped: readonly string[] | null, intent?: KeyIntent): KeyRefusal | null {
   if (escaped === null) return { why: 'unreadable' }
@@ -103,7 +123,12 @@ export function keyRefusal(escaped: readonly string[] | null, intent?: KeyIntent
   const all = [...escaped]
   while (all.length > 0 && stripEscapes(all[all.length - 1] as string).trim() === '') all.pop()
   const rows = all.map(stripEscapes)
-  if (isUsageLimit(rows)) return { why: 'usage_limit' }
+  if (isUsageLimit(rows))
+    return intent.type === 'pane' && intent.kind === 'usage_limit' && paneLive(rows, intent)
+      ? null
+      : { why: 'usage_limit' }
+  if (intent.type === 'pane')
+    return intent.kind !== 'usage_limit' && paneLive(rows, intent) ? null : { why: `not_${intent.kind}` }
   if (intent.type === 'box') return boxRefusal(all, rows, intent.holds)
   return dialogLive(rows, intent.kind) ? null : { why: `not_${intent.kind}` }
 }

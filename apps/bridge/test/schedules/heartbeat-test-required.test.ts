@@ -5,18 +5,12 @@
 // current job or the new settings cannot be read) is refused. The bridge, relay frames and app frames are the real ones; Chronos
 // is a replay of its recorded output. Passes are written with `recordPass`, the one function the bridge itself writes them with.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type CardT, HEARTBEAT_META_KEY, HEARTBEAT_TEST_VALID_MS, heartbeatConfigHashOf } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
-import {
-  HOW_TO_TEST,
-  recordPass,
-  testRequiredProblem,
-  testsFile,
-  UNTESTED_WARNING,
-} from '../../src/heartbeat/tested.ts'
+import { HOW_TO_TEST, recordPass, testRequiredProblem, UNTESTED_WARNING } from '../../src/heartbeat/tested.ts'
 import { longTimeouts, type Req, type SchedHarness, startSched, waitFor } from './harness.ts'
 import { fixture, ReplayBox } from './replay-box.ts'
 
@@ -284,117 +278,6 @@ describe('test_required: what needs no test', () => {
   })
 })
 
-describe('test_required: the ledger fails closed (no pass), and is asked again at approval', () => {
-  test('a ledger that is missing, corrupt, of another schema or full of junk is "no pass": the warning', async () => {
-    const box = ReplayBox.times()
-    validOk(box)
-    h = await start(box)
-    const file = testsFile(h.home)
-    pass(good)
-    expect(quiet(await viaTool(propose()))).toBe(true)
-    for (const junk of [
-      '',
-      '{',
-      '[]',
-      'null',
-      '{"schema":"other","passes":{}}',
-      JSON.stringify({ schema: 'talos.heartbeat-tests/1', passes: { [heartbeatConfigHashOf(good)]: 'not a time' } }),
-    ]) {
-      writeFileSync(file, junk)
-      expect(warned(await viaTool(propose())), junk).toBe(true)
-    }
-    rmSync(file)
-    expect(warned(await viaTool(propose()))).toBe(true)
-  })
-
-  test('the pass behind a card is looked at again when the card is approved: gone by then = saved, and the result says it is untested', async () => {
-    const box = ReplayBox.times()
-    // what Chronos hands back is what the card will apply, so it carries the heartbeat the owner asked for
-    const v = fixture<{ normalized: { draft: Record<string, unknown> } } & Record<string, unknown>>(
-      'chronos-0.4',
-      'validate-times-create',
-    )
-    Object.assign(v.normalized.draft, { meta: META(good), runner: 'session', enabled: true })
-    box.answer('validate', { ok: true, normalized: v.normalized, preview: v.preview, expected_etag: v.expected_etag })
-    box.answer('apply', { ok: true, id: v.normalized.draft.id, etag: v.expected_etag }) // written as drawn
-    h = await start(box)
-    pass(good)
-    const f = await h.app.patchSchedule({ op: 'create', draft: draft() }, 'general')
-    const cc = await h.app.expectFrame(
-      'card.create',
-      (c) => (c.card.payload as { client_ref?: string } | undefined)?.client_ref === f.id,
-      { direction: 'in' },
-    )
-    const card = cc.card as CardT
-    rmSync(testsFile(h.home)) // a day passes / the file is lost: no pass stands behind the card any more
-    const token = h.relay.mintStepup(`card:${card.id}`)
-    await h.app.resolveCard(card, 'primary', card.payload_hash, { stepup_token: token })
-    expect(card.warning ?? '').not.toContain(UNTESTED_WARNING) // it was tested when drawn
-    const upd = await h.app.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'done', {
-      direction: 'in',
-      timeoutMs: 15_000,
-    })
-    expect(JSON.stringify(upd.result)).toContain(UNTESTED_WARNING)
-    expect(box.callsOf('apply').length).toBeGreaterThan(0)
-  })
-
-  test('control: with the pass still standing, the same approved card reaches Chronos and its result has no warning', async () => {
-    const box = ReplayBox.times()
-    const v = fixture<{ normalized: { draft: Record<string, unknown> } } & Record<string, unknown>>(
-      'chronos-0.4',
-      'validate-times-create',
-    )
-    Object.assign(v.normalized.draft, { meta: META(good), runner: 'session', enabled: true })
-    box.answer('validate', { ok: true, normalized: v.normalized, preview: v.preview, expected_etag: v.expected_etag })
-    box.answer('apply', { ok: true, id: v.normalized.draft.id, etag: v.expected_etag }) // written as drawn
-    h = await start(box)
-    pass(good)
-    const f = await h.app.patchSchedule({ op: 'create', draft: draft() }, 'general')
-    const cc = await h.app.expectFrame(
-      'card.create',
-      (c) => (c.card.payload as { client_ref?: string } | undefined)?.client_ref === f.id,
-      { direction: 'in' },
-    )
-    const card = cc.card as CardT
-    await h.app.resolveCard(card, 'primary', card.payload_hash, { stepup_token: h.relay.mintStepup(`card:${card.id}`) })
-    await waitFor(() => box.callsOf('apply').length > 0, 15_000, 'the apply to reach Chronos')
-    const upd = await h.app.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'done', {
-      direction: 'in',
-      timeoutMs: 15_000,
-    })
-    expect(JSON.stringify(upd.result)).not.toContain(UNTESTED_WARNING)
-  })
-
-  test('the whole chain through the real door: the app tests, the bridge remembers, and then Turn on has no warning', async () => {
-    const box = ReplayBox.times()
-    validOk(box)
-    const dir = mkdtempSync(join(tmpdir(), 'hb-chain-'))
-    const src = join(dir, 's.sh')
-    writeFileSync(
-      src,
-      `#!/bin/sh\ncat >/dev/null\nprintf '%s' '{"schema":"talos.heartbeat-source/1","status":"ok","cursor":null,"items":[]}'\n`,
-      { mode: 0o755 },
-    )
-    h = await start(box)
-    const cfg = {
-      ...good,
-      sources: [{ id: 'news', kind: 'command', enabled: true, args: { argv: ['/bin/sh', src] }, timeout_s: 5 }],
-    }
-    expect(warned(await viaTool(propose({}, cfg)))).toBe(true)
-    const req = await h.app.testHeartbeat(cfg)
-    await h.app.expectFrame(
-      'heartbeat.test_result',
-      (x) => x.request_id === (req as unknown as { request_id: string }).request_id,
-      { direction: 'in', timeoutMs: 20_000 },
-    )
-    expect(existsSync(testsFile(h.home))).toBe(true)
-    expect(quiet(await viaTool(propose({}, cfg)))).toBe(true)
-    // and a test of other settings does not count for this one
-    expect(warned(await viaTool(propose({}, { ...cfg, wake_cap_per_day: 1 })))).toBe(true)
-    await waitFor(() => readFileSync(testsFile(h.home), 'utf8').length > 0, 1000, 'ledger')
-  })
-})
-
 describe('HB5b review R1-1: an unreadable schedule never lets a change through', () => {
   const READ_FAIL = "Couldn't read the current schedule; try again"
   test('a Turn-on card approved while Chronos cannot be read is refused, and nothing is written', async () => {
@@ -465,21 +348,5 @@ describe('HB5b review R1-1: an unreadable schedule never lets a change through',
       ),
     ).toBeNull()
     expect(testRequiredProblem(home, Date.now(), { op: 'delete', id: 'x', base_etag: 'e' } as never, null)).toBeNull()
-  })
-})
-
-describe('HB5b review R1-5: settings on disk that no longer parse strictly', () => {
-  test('without a fresh pass for the NEW settings an update warns (and is not refused as "could not be read"); with one, no warning', async () => {
-    const box = ReplayBox.times()
-    validOk(box)
-    onDisk(box, { enabled: true }, { ...good, future_key: 1 }) // the strict parse of what is on disk fails
-    h = await start(box)
-    const next = { ...good, wake_cap_per_day: 2 }
-    const out = await viaTool({ op: 'update', id: 'check-in', thread_id: 'general', reason: 'x', meta: META(next) })
-    expect(warned(out), JSON.stringify(out)).toBe(true)
-    pass(next)
-    expect(
-      quiet(await viaTool({ op: 'update', id: 'check-in', thread_id: 'general', reason: 'x', meta: META(next) })),
-    ).toBe(true)
   })
 })

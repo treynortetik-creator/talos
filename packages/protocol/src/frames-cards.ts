@@ -1,6 +1,6 @@
 // The three card frames. Split out of frames.ts, which re-exports them.
 import { z } from 'zod'
-import { DIALOG_MAX_OPTIONS } from './dialog-files.ts'
+import { DIALOG_MAX_OPTIONS, DIALOG_MAX_QUESTIONS } from './dialog-files.ts'
 import { frame, ownerFrame } from './frame-base.ts'
 import { CardId, Sha256Ref } from './ids.ts'
 import { Card } from './models.ts'
@@ -37,6 +37,24 @@ export const CardResolveFrame = ownerFrame('card.resolve', {
    */
   text: z.string().min(1).max(120).optional(),
   /**
+   * A dialog card with several questions: one entry per question, in order, signed with the rest of the frame. `choice` indexes that question's
+   * options; `text` goes with its free-text option only. Sent instead of `choice` and `text`.
+   */
+  answers: z
+    .array(
+      z.strictObject({
+        choice: z
+          .number()
+          .int()
+          .min(0)
+          .max(DIALOG_MAX_OPTIONS - 1),
+        text: z.string().min(1).max(120).optional(),
+      }),
+    )
+    .min(2)
+    .max(DIALOG_MAX_QUESTIONS)
+    .optional(),
+  /**
    * "Always allow <kind>": with action 'primary' on a card that offers it (cardOffersAlways), the owner also allows that kind from now on
    * (owner ruling 2026-11-14). Signed with the rest of the frame, so only the owner's own tap carries it; the bridge adds the
    * kind to `always_allow` only after it verifies that signature for this card. Ignored on any other action or kind.
@@ -54,6 +72,12 @@ export const CardResolveFrame = ownerFrame('card.resolve', {
    * is a plain allow. So a relay cannot have the phone show one rule and the owner sign another.
    */
   session_hash: Sha256Ref.optional(),
+  /**
+   * "Always allow" on a permission card (always-allow-tools.ts): with `always: true`, `session: true` and `session_hash`, the sha256 of the
+   * canonical {rules, scope} the button showed (`alwaysToolHash`). The bridge stores the rules it holds only when this matches them and
+   * the scope it proved itself; otherwise the tap is the plain "for this session" allow and nothing is stored.
+   */
+  always_hash: Sha256Ref.optional(),
   stepup_token: z.string().max(200).optional(), // old apps only (the passkey step-up, removed 2026-11-14): stripped, never read
   stepup: z.unknown().optional(), // old apps only (the passkey step-up, removed 2026-11-14): accepted, never read
 })

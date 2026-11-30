@@ -417,11 +417,88 @@ describe('ci-local.sh gates', () => {
   })
 })
 
+// The sandbox workers test (scripts/sandbox-workers.test.ts): thread sessions end to end against the real relay, supervisor and
+// bridge, only Claude Code faked. It runs on Linux, in the quiet hold after Chronos's suite, with TALOS_SANDBOX_E2E=1 on that one
+// command (it skips without it), and a skip is a red: the no-silent-skip count must read "N of N ran".
+describe('check: the sandbox workers test', () => {
+  type Repo = ReturnType<typeof repo>
+  const linux = { uname: '[ "$1" = -s ] && { echo Linux; exit 0; }\nexec /usr/bin/uname "$@"' }
+  // a fake pnpm that writes down each call with the switch it saw, exits 1 when the call has $FAIL_ON, and answers the
+  // no-silent-skip reporter as $FAKE_COUNT says
+  const pnpm = `echo "pnpm $* SANDBOX=\${TALOS_SANDBOX_E2E:-}" >> "$CALLS"
+[ -n "\${FAIL_ON:-}" ] && [[ "$* " == *"$FAIL_ON"* ]] && exit 1
+case "$*" in *sandbox-workers.test.ts*) echo "no-silent-skip: scripts/sandbox-workers.test.ts: \${FAKE_COUNT:-6 of 6} ran" ;; esac
+exit 0`
+  const withTest = (r: Repo) => {
+    mkdirSync(join(r.clone, 'scripts'), { recursive: true })
+    writeFileSync(join(r.clone, 'scripts/sandbox-workers.test.ts'), '// stand-in\n')
+    r.git(r.clone, 'add', '-A')
+    r.git(r.clone, 'commit', '-qm', 'sandbox workers test')
+  }
+  const runs = (r: Repo) => r.calledLines().filter((l) => l.includes('sandbox-workers.test.ts'))
+
+  it('runs once, with the switch on that one command, after Chronos in the quiet hold; the job passes', async () => {
+    const r = repo('', { ...linux, pnpm })
+    withTest(r)
+    expect(await r.start([...noStatus, '--jobs', 'check']).done).toBe(0)
+    expect(runs(r)).toEqual([
+      'pnpm exec vitest run --project scripts scripts/sandbox-workers.test.ts --retry=0 --reporter=default ' +
+        `--reporter=${r.clone}/scripts/ci-no-silent-skip.ts SANDBOX=1`,
+    ])
+    // no other call saw the switch
+    expect(r.calledLines().filter((l) => l.endsWith('SANDBOX=1'))).toHaveLength(1)
+    const log = r.log('check')
+    expect(log).toMatch(/\[step\] \d+s exit 0: step_sandbox_workers/)
+    expect(log.indexOf('+ step_sandbox_workers')).toBeGreaterThan(log.indexOf('+ step_bun_schedules'))
+    expect(log.indexOf('+ step_sandbox_workers')).toBeLessThan(log.indexOf('+ step_bun_rest'))
+  })
+
+  it.each(['0 of 6', '5 of 6'])(
+    'a count of "%s ran" is a red: a skipped test never passes in silence',
+    async (count) => {
+      const r = repo('', { ...linux, pnpm })
+      withTest(r)
+      expect(await r.start([...noStatus, '--jobs', 'check'], { FAKE_COUNT: count }).done).toBe(1)
+      expect(runs(r)).toHaveLength(1)
+    },
+  )
+
+  it('a red run, and a run that printed no count, fail the job', async () => {
+    const a = repo('', { ...linux, pnpm })
+    withTest(a)
+    expect(await a.start([...noStatus, '--jobs', 'check'], { FAIL_ON: 'sandbox-workers' }).done).toBe(1)
+    const b = repo('', { ...linux, pnpm: 'echo "pnpm $*" >> "$CALLS"; exit 0' })
+    withTest(b)
+    expect(await b.start([...noStatus, '--jobs', 'check']).done).toBe(1)
+  })
+
+  it('a red contract suite does not hide it', async () => {
+    const r = repo('', { ...linux, pnpm })
+    withTest(r)
+    expect(await r.start([...noStatus, '--jobs', 'check'], { FAIL_ON: 'test:contract' }).done).toBe(1)
+    expect(runs(r)).toHaveLength(1)
+  })
+
+  it('is skipped, and said so, off Linux and by a commit that has no such test; the job still passes', async () => {
+    const mac = repo('', { uname: '[ "$1" = -s ] && { echo Darwin; exit 0; }\nexec /usr/bin/uname "$@"', pnpm })
+    withTest(mac)
+    expect(await mac.start([...noStatus, '--jobs', 'check']).done).toBe(0)
+    expect(runs(mac)).toEqual([])
+    expect(mac.log('check')).toContain('the sandbox workers test skipped: it runs on Linux only')
+    const old = repo('', { ...linux, pnpm })
+    expect(await old.start([...noStatus, '--jobs', 'check']).done).toBe(0)
+    expect(runs(old)).toEqual([])
+    expect(old.log('check')).toContain(
+      'the sandbox workers test skipped: this commit has no scripts/sandbox-workers.test.ts',
+    )
+  })
+})
+
 // A red suite never hides the ones after it. A push run stops at the first red one and says what it left out, one
 // `NOT RUN: <suite> (<why>)` line each; a hostile run (CI_HOSTILE=1) runs the later suites too, and the job still fails.
 describe('check: a red suite and the suites after it', () => {
   const uname = { uname: '[ "$1" = -s ] && { echo Darwin; exit 0; }\nexec /usr/bin/uname "$@"' }
-  const QUIET_RED = 'step_contract, step_bun_schedules or step_chronos failed'
+  const QUIET_RED = 'step_contract, step_bun_schedules, step_chronos or step_sandbox_workers failed'
   const notRun = (log: string) => log.split('\n').filter((l) => l.startsWith('NOT RUN: '))
   const ran = (r: ReturnType<typeof repo>, what: string) => r.calledLines().some((l) => l.includes(what))
 
@@ -496,6 +573,7 @@ describe('check: a red suite and the suites after it', () => {
           'step_contract',
           'step_bun_schedules',
           'step_chronos',
+          'step_sandbox_workers',
           'step_bun_rest',
           'step_vitest',
           'step_corepack_install',
@@ -747,6 +825,7 @@ describe('every place a job leaves steps out says NOT RUN', () => {
     'step_contract',
     'step_bun_schedules',
     'step_chronos',
+    'step_sandbox_workers',
     'step_bun_rest',
     'step_vitest',
     'step_corepack_install',
@@ -922,7 +1001,7 @@ describe('every place a job leaves steps out says NOT RUN', () => {
         const r = swiftRepo(jobs)
         expect(await r.start([...noStatus, '--jobs', 'desktop'], { TALOS_CI_FORCE_DESKTOP: '1' }).done, why).toBe(1)
         const lines = notRun(r.log('desktop'))
-        expect(lines).toHaveLength(15)
+        expect(lines).toHaveLength(16)
         expect(lines.every((l) => l.endsWith(`(${why})`))).toBe(true)
         expect(lines.some((l) => l.startsWith('NOT RUN: guards-test.sh(auto-update-apply-test.sh,'))).toBe(true)
         expect(side(r, 'desktop')).toBe(`${lines.join('\n')}\n`)
@@ -947,6 +1026,7 @@ describe('every place a job leaves steps out says NOT RUN', () => {
       'step_contract',
       'step_bun_schedules',
       'step_chronos',
+      'step_sandbox_workers',
     ])
     // had (the marker is there): the file is the group's own to write
     const T2 = mkdtempSync(join(tmpdir(), 'cinr-'))

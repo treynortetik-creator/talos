@@ -18,7 +18,7 @@ import {
   type Proc,
   procTable,
 } from '../../src/supervisor/bg-work.ts'
-import { BUSY_KIND } from '../../src/supervisor/worker-notices.ts'
+import { BUSY_KIND } from '../../src/worker-lifecycle/worker-notices.ts'
 
 const REAL: Proc[] = [
   { pid: 43682, ppid: 2326, name: '2.1.325', argv: ['/home/alex/.local/bin/claude', '--settings', '{}'] },

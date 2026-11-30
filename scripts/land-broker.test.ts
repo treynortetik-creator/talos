@@ -77,7 +77,7 @@ function fixture(extraEnv: Record<string, string> = {}) {
   for (const d of [home, ctl]) mkdirSync(d, { recursive: true })
   writeFileSync(
     join(home, '.gitconfig'),
-    '[user]\n\tname = Alex Example\n\temail = alex@example.com\n[protocol "file"]\n\tallow = always\n[init]\n\tdefaultBranch = main\n',
+    '[user]\n\tname = Alex Example\n\temail = alex@example.com\n[protocol "file"]\n\tallow = always\n[init]\n\tdefaultBranch = main\n[maintenance]\n\tauto = false\n',
   )
   writeFileSync(p('list.txt'), RULES)
   const posts = p('posts.log')
@@ -1272,6 +1272,18 @@ describe('land-broker.sh: what a ref cannot change about how it is landed', () =
     f.commitAt(wt, 'control\n\nVerified: none - fixture', T0)
     f.git(wt, 'push', 'origin', 'HEAD:refs/heads/control-branch')
     expect(existsSync(mark)).toBe(true)
+  })
+
+  // `git commit` starts a repack in the background once .git/objects/17 holds two loose objects (the commit's own id changes
+  // every run), and it deletes loose objects while a fixture's `git clone` is copying them: "failed to copy file ... No such
+  // file or directory".
+  it("the fixtures' git starts no background maintenance", () => {
+    const f = fixture()
+    f.env.GIT_TRACE = '1'
+    const r = f.git(f.mach, 'commit', '-q', '--allow-empty', '-m', 'x')
+    expect(r.status, r.stderr).toBe(0)
+    expect(r.stderr).toContain('built-in: git commit')
+    expect(r.stderr).not.toContain('maintenance run')
   })
 
   it("3. the dependency step runs with --ignore-scripts (a ref's install scripts are its code)", () => {

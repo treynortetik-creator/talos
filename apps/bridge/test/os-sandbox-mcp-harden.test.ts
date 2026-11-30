@@ -649,6 +649,18 @@ describe('lock 4 round 2, 5: the launcher pins TMPDIR and unsets DEVELOPER_DIR a
     expect(r.stdout.toString().trim()).toBe(`[][][${join(t.root, 'talos', 'guards', 'mcp-tmp')}]`)
   })
 
+  // a headersHelper inherits its PATH as it is, so the launcher must find its own folder without looking a program up there
+  test('a `dirname` planted on the PATH does not choose TMPDIR', () => {
+    const t = tree()
+    writeFileSync(t.launcher, launcherText())
+    chmodSync(t.launcher, 0o700)
+    writeFileSync(join(t.bin, 'dirname'), '#!/bin/sh\necho /planted\n', { mode: 0o755 })
+    const r = Bun.spawnSync([t.launcher, t.mcpCwd, '--', '/bin/sh', '-c', 'echo "[$TMPDIR]"'], {
+      env: { PATH: `${t.bin}:/usr/bin:/bin` },
+    })
+    expect(r.stdout.toString().trim()).toBe(`[${join(t.root, 'talos', 'guards', 'mcp-tmp')}]`)
+  })
+
   test('a headersHelper runs through the launcher, so it gets the same environment', () => {
     const t = tree()
     const c = ctxOf(t)

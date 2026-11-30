@@ -84,6 +84,8 @@ final class SupervisorController: ObservableObject {
   /// Whether a usable tmux (3.2+) exists. Found once at launch: it runs a process, so no view asks for it.
   var tmuxUsable: Bool
   private var refresh: Timer?
+  /// Ends a phone sign-in's login at quit (`wire`).
+  private var quitObserver: NSObjectProtocol?
   /// The popup for a thread session's start-up questions (NeedsYouPopup.swift); it never takes the keyboard.
   private var needsYouPopups: NeedsYouPopupController?
   /// Settings changed before setup wait here (U8); see `PreSetup`.
@@ -195,6 +197,15 @@ final class SupervisorController: ObservableObject {
     workerBox.manager = m
     guard let m else { return }
     let sup = supervisor
+    // a signed-out thread session can be signed in from the phone (PhoneSignIn.swift); a login this app started ends with the app
+    var signIn = m.phoneSignInDeps()
+    signIn.ownerSigningIn = { ClaudeSignInCoordinator.shared.isRunning }
+    signIn.watchMain(sup)
+    m.attachPhoneSignIn(signIn)
+    if quitObserver == nil {
+      let box = workerBox
+      quitObserver = PhoneSignInQuit.observe { box.manager?.phoneSignIn?.stopForQuit(within: 1) }
+    }
     // Main's development-channels warning, when refused, goes to the owner as a card the bridge posts (SupervisorDevCard.swift)
     m.setMainDialog { [weak sup] in sup?.status.devDialog ?? sup?.status.paneDialog }
     // a worker stuck on a prompt gets one line in its own thread, through the same signed `talos-app post` main's notices use

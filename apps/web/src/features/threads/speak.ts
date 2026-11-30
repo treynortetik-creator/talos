@@ -4,11 +4,18 @@
 // the audio), the plain-words failures and the "only the first N characters" note. It lives outside React, so a tap survives
 // leaving the thread. If he has left by the time the audio is ready, it plays only where system controls (lock screen, Control
 // Center, media keys) can stop it; otherwise it waits for the next Listen. Nothing here plays out loud without a tap that asked for it.
-import { SPEAK_FEATURE, SPEAK_POLL_MS } from '@talos-app/protocol'
+import {
+  type AttachmentRefT,
+  SPEAK_FEATURE,
+  SPEAK_FIRST_POLL_MS,
+  SPEAK_FIRST_POLL_WINDOW_MS,
+  SPEAK_PARTIAL_POLL_MS,
+  SPEAK_POLL_MS,
+} from '@talos-app/protocol'
 import { useSyncExternalStore } from 'react'
 import { type TalosClient, TalosClientError } from '../../lib/client.ts'
 import type { SocketClient } from '../../lib/socketClient.ts'
-import { audioPlayer, mediaControlsAvailable, screenOf, subscribeAudio } from './audioPlayer.ts'
+import { type AudioPart, audioPlayer, mediaControlsAvailable, screenOf, subscribeAudio } from './audioPlayer.ts'
 import { mediaUrl } from './media.ts'
 
 export type SpeakView = {
@@ -188,12 +195,69 @@ function keepFileReachable(client: TalosClient, key: string, mediaId: string, on
   })
 }
 
+/** A failed load of one piece asks the Mac for THAT piece's file once; it comes back under a new URL at the same spot. */
+function keepPiecesReachable(client: TalosClient, key: string, onFailed: (msg: string) => void): void {
+  watchPlayer()
+  registered.get(key)?.()
+  let asking: string | null = null
+  const back = new Set<string>()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const offReady = client.onFrame('media.ready', (f) => {
+    if (f.media_id !== asking) return
+    clearTimeout(timer)
+    back.add(asking)
+    asking = null
+    audioPlayer.partSrcChanged(key, f.media_id, `${mediaUrl(f.media_id)}?c=2&r=1`)
+  })
+  const gaveUp = () => {
+    offReady()
+    onFailed("The audio couldn't be loaded. Tap to make it again.")
+  }
+  const unregister = audioPlayer.registerRow(key, () => ({
+    src: audioPlayer.state().src,
+    onError: () => {
+      const id = audioPlayer.currentPartId()
+      if (!id || asking === id) return // the wait for the Mac goes on
+      if (back.has(id)) {
+        clearTimeout(timer)
+        gaveUp()
+        return
+      }
+      asking = id
+      if ('fetchMedia' in client) (client as SocketClient).fetchMedia(id)
+      clearTimeout(timer)
+      timer = setTimeout(gaveUp, REHYDRATE_MS)
+    },
+  }))
+  registered.set(key, () => {
+    clearTimeout(timer)
+    offReady()
+    unregister()
+  })
+}
+
+const toParts = (refs: AttachmentRefT[]): AudioPart[] =>
+  refs.map((r) => ({
+    mediaId: r.media_id,
+    src: `${mediaUrl(r.media_id)}?c=2`,
+    ...(r.duration_ms ? { durationMs: r.duration_ms } : {}),
+  }))
+
+/** How long to wait before asking again: soon while pieces come in, or before the first sound of a tap; else the usual. */
+function nextAskMs(state: string, heard: boolean, tapAt: number): number {
+  if (state === 'partial') return SPEAK_PARTIAL_POLL_MS
+  if (!heard && Date.now() - tapAt < SPEAK_FIRST_POLL_WINDOW_MS) return SPEAK_FIRST_POLL_MS
+  return SPEAK_POLL_MS
+}
+
 /**
- * The tap. Asks the Mac, follows its answers until 'ready' or 'failed', then hands the audio to the player. A second tap while
+ * The tap. Asks the Mac, follows its answers until 'ready' or 'failed', then hands the audio to the player. A long message
+ * comes in pieces ('partial'): the first plays at once and the rest are added to the same player item as they come. A second tap while
  * asking is `cancelSpeak`'s business, not this function's. No message text is sent anywhere or kept here (not even for the lock-screen title): the Mac reads its own copy.
  */
 export function startSpeak(client: TalosClient, m: { id: string; thread_id: string }): void {
-  if (runs.has(m.id)) return
+  // a tap while preparing is cancelSpeak's; a tap after the pieces' clip was put away starts over (the Mac has what it made)
+  if (runs.has(m.id) && speakView(m.id).status === 'loading') return
   const pausesAtTap = audioPlayer.pauseRequestCount()
   const screenAtTap = currentScreen()
   const why = refusal(client)
@@ -208,55 +272,123 @@ export function startSpeak(client: TalosClient, m: { id: string; thread_id: stri
   const live = () => runs.get(m.id) === mine
   const prior = speakView(m.id).note
   setView(m.id, { status: 'loading', ...(prior ? { note: prior } : {}) })
+  const key = speakKey(m.id)
+  const tapAt = Date.now()
   void (async () => {
     let fresh = true
     let deadline = 0
-    try {
-      for (;;) {
-        const a = await speak.request({ messageId: m.id, threadId: m.thread_id, fresh })
+    /** The pieces' clip is in the player (pieces are added to it from now on). */
+    let opened = false
+    /** Asks that failed in a row after the first piece played: the clip goes on, the asking tries again. */
+    let misses = 0
+    for (;;) {
+      let a: Awaited<ReturnType<typeof speak.request>>
+      try {
+        a = await speak.request({ messageId: m.id, threadId: m.thread_id, fresh })
+      } catch (e) {
         if (!live()) return
-        fresh = false
-        if (a.state === 'failed') {
-          runs.delete(m.id)
-          setView(m.id, { status: 'failed', message: a.message })
-          return
+        // with pieces playing, a lost ask (offline for a moment, the rate limit) is asked again; before that it is the failure
+        if (opened && misses < 5 && Date.now() < deadline) {
+          misses++
+          await sleep(2000 * misses)
+          if (!live()) return
+          continue
         }
-        if (a.state === 'ready') {
-          runs.delete(m.id)
-          const key = speakKey(m.id)
+        runs.delete(m.id)
+        if (opened) audioPlayer.endParts(key)
+        setView(m.id, { status: 'failed', message: speakErrorText(e) })
+        return
+      }
+      if (!live()) return
+      misses = 0
+      fresh = false
+      if (a.state === 'failed') {
+        runs.delete(m.id)
+        if (opened) {
+          audioPlayer.endParts(key) // what was made plays to its end; the rest is not coming
+          setView(m.id, { status: 'failed', message: `${a.message} Only the start of the message was read.` })
+        } else setView(m.id, { status: 'failed', message: a.message })
+        return
+      }
+      const pieces = a.state === 'partial' ? a.parts : a.state === 'ready' ? a.parts : undefined
+      if (pieces && pieces.length > 0 && a.state !== 'working') {
+        const done = a.state === 'ready'
+        if (done) runs.delete(m.id)
+        if (opened) {
+          if (audioPlayer.state().item?.key !== key) {
+            runs.delete(m.id) // he put it away (another clip, a stop): nothing more to add; the Mac finishes and keeps it
+            return
+          }
+          audioPlayer.appendParts(key, toParts(pieces), done)
+        } else {
           const note = countNote(a.chars, a.totalChars, a.truncated)
           const base: SpeakView = { status: 'idle', ...(note ? { note } : {}) }
           if (speakerTaken(pausesAtTap, key, screenAtTap)) {
-            // Nothing is loaded and nothing plays: the Mac keeps the audio, so the next Listen is instant.
-            setView(m.id, { ...base, hint: READY_HINT })
+            runs.delete(m.id)
+            setView(m.id, { ...base, hint: READY_HINT }) // the Mac goes on and keeps it: the next Listen starts at once
             return
           }
-          keepFileReachable(client, key, a.media.media_id, (msg) => setView(m.id, { status: 'failed', message: msg }))
+          opened = true
+          const first = pieces[0] as AttachmentRefT
+          keepPiecesReachable(client, key, (msg) => setView(m.id, { status: 'failed', message: msg }))
           setView(m.id, base)
           audioPlayer.open(
-            { key, mediaId: a.media.media_id, title: NOW_PLAYING_TITLE, mime: a.media.mime, size: a.media.size },
-            `${mediaUrl(a.media.media_id)}?c=2`,
+            {
+              key,
+              mediaId: first.media_id,
+              title: NOW_PLAYING_TITLE,
+              mime: first.mime,
+              size: first.size,
+              parts: toParts(pieces),
+              partsDone: done,
+            },
+            `${mediaUrl(first.media_id)}?c=2`,
             [],
             { play: true, onRefused: () => setView(m.id, { ...speakView(m.id), hint: REFUSED_HINT }) },
           )
-          return
         }
+        if (done || a.state !== 'partial') return
         if (!deadline) deadline = Date.now() + (a.waitS ?? DEFAULT_WAIT_S) * 1000 + SLACK_MS
         if (Date.now() > deadline) {
           runs.delete(m.id)
-          setView(m.id, {
-            status: 'failed',
-            message: 'Your Mac is taking too long to make the audio. Tap to try again.',
-          })
+          audioPlayer.endParts(key)
+          setView(m.id, { status: 'failed', message: 'Your Mac is taking too long to make the rest of the audio.' })
           return
         }
-        await sleep(SPEAK_POLL_MS)
+        await sleep(nextAskMs(a.state, true, tapAt))
         if (!live()) return
+        continue
       }
-    } catch (e) {
+      if (a.state === 'ready') {
+        runs.delete(m.id)
+        const note = countNote(a.chars, a.totalChars, a.truncated)
+        const base: SpeakView = { status: 'idle', ...(note ? { note } : {}) }
+        if (speakerTaken(pausesAtTap, key, screenAtTap)) {
+          // Nothing is loaded and nothing plays: the Mac keeps the audio, so the next Listen is instant.
+          setView(m.id, { ...base, hint: READY_HINT })
+          return
+        }
+        keepFileReachable(client, key, a.media.media_id, (msg) => setView(m.id, { status: 'failed', message: msg }))
+        setView(m.id, base)
+        audioPlayer.open(
+          { key, mediaId: a.media.media_id, title: NOW_PLAYING_TITLE, mime: a.media.mime, size: a.media.size },
+          `${mediaUrl(a.media.media_id)}?c=2`,
+          [],
+          { play: true, onRefused: () => setView(m.id, { ...speakView(m.id), hint: REFUSED_HINT }) },
+        )
+        return
+      }
+      if (!deadline) deadline = Date.now() + (a.waitS ?? DEFAULT_WAIT_S) * 1000 + SLACK_MS
+      if (Date.now() > deadline) {
+        runs.delete(m.id)
+        setView(m.id, {
+          status: 'failed',
+          message: 'Your Mac is taking too long to make the audio. Tap to try again.',
+        })
+        return
+      }
+      await sleep(nextAskMs(a.state, false, tapAt))
       if (!live()) return
-      runs.delete(m.id)
-      setView(m.id, { status: 'failed', message: speakErrorText(e) })
     }
   })()
 }

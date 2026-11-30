@@ -268,7 +268,7 @@ export async function runDoctorChecks(
       if (h.ok) {
         const connected = isConnected(env.home)
         const rr = await relayReleaseReport(
-          feedDeps(env, io.now),
+          feedDeps(env, io.now, deps.relay?.feedUrl),
           { release: h.release, version: h.version },
           { connected },
         )

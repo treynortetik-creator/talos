@@ -36,6 +36,96 @@ def blocked(e):
     return json.load(open(p)) if os.path.exists(p) else None
 
 
+def assert_held_for_an_hour(t, cp):
+    left = os.path.getmtime(cp) - time.time()
+    t.assertTrue(3500 < left <= 3600, "the claim is dated %d s ahead, not one hour" % left)
+
+
+def assert_one_needs_you_line(t, text, cp):
+    found = [l for l in text.splitlines() if "NEEDS-YOU" in l]
+    t.assertEqual(len(found), 1, text)
+    t.assertIn(cp, found[0])
+
+
+def the_hour_has_passed(cp):
+    """What the clock does to a held claim: its date, one hour ahead when it was kept, is now just behind."""
+    past = time.time() - 1
+    os.utime(cp, (past, past))
+
+
+class HeldClaim(unittest.TestCase):
+    """The claim a stall keeps: owner file gone, sticky bit set, dated at the moment it ends."""
+
+    def setUp(self):
+        self.e = Env([job("alpha", time=None, times=["09:00", "09:20"])])
+        self.p = lambda *a: os.path.join(self.e.cfg["state_dir"], *a)
+        self.cp = self.p("claim-alpha-" + D + "T0900")
+        os.makedirs(self.cp)
+        os.chmod(self.cp, 0o1700)
+        os.utime(self.cp, (time.time() + 3600,) * 2)
+
+    def tearDown(self):
+        self.e.cleanup()
+
+    def test_it_holds_back_a_later_slot_only_until_its_hour_ends_though_nobody_claims_its_key_again(self):
+        at = D + "T09:30"
+        self.assertEqual(self.e.due(at)[1], [])
+        self.assertEqual([n for _i, n in C.busy_claims(self.e.cfg)], [os.path.basename(self.cp)])
+        the_hour_has_passed(self.cp)
+        self.assertEqual(C.busy_claims(self.e.cfg), [])
+        self.assertEqual([l.split("|")[:2] for l in self.e.due(at)[1]], [["alpha", D + "T0920"]])
+        self.assertTrue(os.path.isdir(self.cp), "due is a read")
+        r = self.e.run([sys.executable, CLI, "claim", "alpha", D + "T0920"], CHRONOS_NOW=at)
+        self.assertIn("CLAIMED", r.stdout, r.stdout + r.stderr)
+        self.assertFalse(os.path.isdir(self.cp))
+
+
+class EarlyStall(unittest.TestCase):
+    """A step of the run script killed at its deadline, before claude starts, with the launch-stall block impossible to write."""
+
+    def setUp(self):
+        self.e = Env([job("alpha", time="09:00")], step_deadline_s=2)
+        self.st = self.e.cfg["state_dir"]
+        self.p = lambda *a: os.path.join(self.st, *a)
+        self.fifo = os.path.join(self.e.tmp, "stuck.fifo")
+        os.mkfifo(self.fifo)
+
+    def tearDown(self):
+        os.chmod(self.e.cfg["home_dir"], 0o700)
+        self.e.cleanup()
+
+    def early_stall(self):
+        os.makedirs(self.p("claim-alpha-" + D))
+        os.chmod(self.e.cfg["home_dir"], 0o500)                 # headless.blocked cannot be created
+        r = self.e.run(["/bin/bash", RUN, "alpha", D], CHRONOS_NOW=NOW, CHRONOS_TEST_BLOCK_FIFO_RUN=self.fifo)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIsNone(blocked(self.e))
+        return r
+
+    @unittest.skipIf(os.geteuid() == 0, "root ignores the read-only folder")
+    def test_an_early_stall_that_cannot_write_the_block_never_says_runs_are_paused(self):
+        r = self.early_stall()
+        self.assertNotIn("NEEDS-YOU", r.stdout)                 # the marker landed, so no claim is held
+        note = open(self.e.notify_file).read()
+        self.assertIn("could not pause background runs", note)
+        self.assertNotIn("Background runs are paused", note)
+        self.assertIn("STALL-BLOCK-FAILED", r.stdout)
+        logs = "".join(open(os.path.join(self.e.cfg["logs_dir"], n)).read() for n in os.listdir(self.e.cfg["logs_dir"]) if n.startswith("alpha-"))
+        self.assertIn("STALL-WRITE-FAILED", logs)
+        self.assertTrue(os.path.exists(self.p("stalled-alpha-" + D)))
+        self.assertFalse(os.path.isdir(self.p("claim-alpha-" + D)))
+
+    @unittest.skipIf(os.geteuid() == 0, "root ignores the read-only folder")
+    def test_an_early_stall_that_can_write_neither_marker_nor_block_keeps_its_claim(self):
+        os.symlink(os.path.join(self.e.tmp, "no-such-folder", "x"), self.p("stalled-alpha-" + D))
+        r = self.early_stall()
+        assert_one_needs_you_line(self, r.stdout, self.p("claim-alpha-" + D))
+        self.assertTrue(os.path.isdir(self.p("claim-alpha-" + D)))
+        self.assertFalse(os.path.exists(self.p("claim-alpha-%s.owner.json" % D)))
+        self.assertFalse(C.sweep_stale_claim(self.e.cfg, self.p("claim-alpha-" + D)))
+        assert_held_for_an_hour(self, self.p("claim-alpha-" + D))
+
+
 class LaunchStall(unittest.TestCase):
     """FAKE_MODE=hang is `exec sleep 120`: no stream bytes, no CPU. launch_timeout_s=2 and a 1 s poll make that a stall in about 3 s."""
 
@@ -52,6 +142,8 @@ class LaunchStall(unittest.TestCase):
         self.e.run(["/bin/bash", TICK], CHRONOS_NOW=D + "T09:15", FAKE_MODE="hang")
         self.assertTrue(self.e.wait_for(lambda: os.path.exists(self.p("stalled-alpha-" + D)), 30), "no stalled marker")
         self.assertTrue(self.e.wait_for(lambda: not os.path.isdir(self.p("claim-alpha-" + D))))
+        # the block is written by the same step but read from another process: wait for it (bounded) instead of reading once
+        self.assertTrue(self.e.wait_for(lambda: blocked(self.e) is not None, 30), "headless.blocked was never written")
 
     def test_a_hang_is_stalled_not_failed_with_the_claim_released_and_the_block_written(self):
         self.stall()
@@ -69,6 +161,104 @@ class LaunchStall(unittest.TestCase):
         row = [json.loads(l) for l in open(self.e.cfg["runs_file"])][-1]
         self.assertEqual((row["job"], row["run_id"], row["status"], row["ok"]), ("alpha", b["run_id"], "launch_stalled", False))
         self.assertEqual(self.leftover_sleepers(), [])
+
+    @unittest.skipIf(os.geteuid() == 0, "root ignores the read-only folder")
+    def test_a_failed_stall_write_is_logged_and_never_passes_as_a_pause(self):
+        home = self.e.cfg["home_dir"]
+        os.chmod(home, 0o500)                                   # headless.blocked cannot be created: every stall write fails
+        try:
+            self.e.run(["/bin/bash", TICK], CHRONOS_NOW=D + "T09:15", FAKE_MODE="hang")
+            self.assertTrue(self.e.wait_for(lambda: os.path.exists(self.p("stalled-alpha-" + D)), 30), "no stalled marker")
+            logs = lambda: "".join(open(os.path.join(self.e.cfg["logs_dir"], n)).read() for n in os.listdir(self.e.cfg["logs_dir"]) if n.startswith("alpha-"))
+            self.assertTrue(self.e.wait_for(lambda: "STALL-BLOCK-FAILED" in logs(), 30), "the failed block was not logged: " + logs())
+            self.assertIn("STALL-WRITE-FAILED", logs())
+            self.assertIsNone(blocked(self.e))
+            self.assertTrue(self.e.wait_for(lambda: os.path.exists(self.e.notify_file), 30), "no notification")
+            note = open(self.e.notify_file).read()
+            self.assertIn("could not pause background runs", note)
+            self.assertNotIn("headless.blocked", note)
+            self.assertTrue(self.e.wait_for(lambda: not os.path.isdir(self.p("claim-alpha-" + D))), "the claim was kept")
+        finally:
+            os.chmod(home, 0o700)
+
+    @unittest.skipIf(os.geteuid() == 0, "root ignores the read-only folder")
+    def test_a_stall_that_can_write_neither_marker_nor_block_holds_its_claim_for_an_hour_then_retries_until_a_write_lands(self):
+        home = self.e.cfg["home_dir"]
+        marker = self.p("stalled-alpha-" + D)
+        # a link into a folder that is not there: the marker cannot be made, while the claim folder can still be removed (as with no free inodes)
+        os.symlink(os.path.join(self.e.tmp, "no-such-folder", "x"), marker)
+        cp = self.p("claim-alpha-" + D)
+        os.chmod(home, 0o500)                                   # and no headless.blocked
+        starts = lambda: open(self.e.fake_log).read().count("TASK-BODY-alpha")
+        chronos_log = os.path.join(self.e.cfg["logs_dir"], "chronos.log")
+        held = lambda: os.path.exists(chronos_log) and open(chronos_log).read().count("NEEDS-YOU")
+        tick = lambda at: self.e.run(["/bin/bash", TICK], CHRONOS_NOW=D + at, FAKE_MODE="hang")
+        try:
+            tick("T09:15")
+            self.assertTrue(self.e.wait_for(lambda: held() == 1, 30), "no NEEDS-YOU line")
+            time.sleep(2)                                       # what is left of the run after its line
+            self.assertEqual(starts(), 1)
+            assert_one_needs_you_line(self, open(chronos_log).read(), cp)
+            self.assertFalse(os.path.exists(cp + ".owner.json"), "an owner file with a finished pid gets the claim swept as dead")
+            assert_held_for_an_hour(self, cp)
+            for at in ("T09:20", "T10:05"):
+                tick(at)
+            time.sleep(1.5)
+            self.assertEqual(starts(), 1, "the stalled job was started again inside the hour")
+            self.assertFalse(C.sweep_stale_claim(self.e.cfg, cp))
+
+            the_hour_has_passed(cp)                             # writes still fail: one retry, held again, one more line
+            tick("T10:20")
+            self.assertTrue(self.e.wait_for(lambda: held() == 2, 30), "the retry after the hour did not run and hold again")
+            time.sleep(2)
+            self.assertEqual(starts(), 2)
+            assert_held_for_an_hour(self, cp)
+
+            os.chmod(home, 0o700)                               # writes work again
+            os.unlink(marker)
+            the_hour_has_passed(cp)
+            tick("T11:20")
+            self.assertTrue(self.e.wait_for(lambda: os.path.exists(marker) and not os.path.isdir(cp), 30), "the claim was not freed")
+            self.assertEqual(starts(), 3)
+            self.assertEqual(held(), 2)
+            self.assertIsNotNone(blocked(self.e), "the stall is now recorded the normal way")
+        finally:
+            os.chmod(home, 0o700)
+
+    def test_when_chx_dies_the_direct_block_write_and_the_stalled_marker_still_land(self):
+        lib = os.path.join(self.e.tmp, "pylib")
+        os.makedirs(lib)
+        with open(os.path.join(lib, "sitecustomize.py"), "w") as fh:
+            fh.write(chr(10).join(["import sys", "if sys.argv[1:3] == ['runlog', 'stall']:", "    sys.stderr.write('boom')", "    sys.exit(1)", ""]))
+        self.e.run(["/bin/bash", TICK], CHRONOS_NOW=D + "T09:15", FAKE_MODE="hang", PYTHONPATH=lib)
+        self.assertTrue(self.e.wait_for(lambda: blocked(self.e) is not None, 40), "no direct block")
+        self.assertTrue(self.e.wait_for(lambda: not os.path.isdir(self.p("claim-alpha-" + D))))
+        b = blocked(self.e)
+        self.assertEqual((b["reason"], b["id"], b["ds"], b["source"]), ("launch_stalled", "alpha", D, "watchdog"))
+        self.assertRegex(b["run_id"], r"^r_[0-9A-HJKMNP-TV-Z]{26}$")
+        self.assertRegex(b["since"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$")
+        self.assertTrue(os.path.exists(self.p("stalled-alpha-" + D)), "the stalled marker is missing")
+        self.assertIn("STALL-WRITE-FAILED", "".join(open(os.path.join(self.e.cfg["logs_dir"], n)).read() for n in os.listdir(self.e.cfg["logs_dir"]) if n.startswith("alpha-")))
+        os.remove(self.e.cfg["blocked_file"])                                    # what a successful Retry does
+        n = open(self.e.fake_log).read().count("TASK-BODY-alpha")
+        self.e.run(["/bin/bash", TICK], CHRONOS_NOW=D + "T09:25", FAKE_MODE="hang")
+        time.sleep(1.5)
+        self.assertEqual(open(self.e.fake_log).read().count("TASK-BODY-alpha"), n, "the stalled day ran again after Retry")
+
+    def test_stall_run_writes_the_block_before_it_releases_the_claim(self):
+        import chronos_runlog as RL
+        cp = C.claim_path(self.e.cfg, "alpha", D)
+        os.makedirs(cp)
+        seen = []
+        real = RL.write_block
+        RL.write_block = lambda *a, **k: (seen.append(os.path.isdir(cp)), real(*a, **k))
+        try:
+            RL.stall_run(self.e.cfg, "alpha", D, "r_" + "0" * 25 + "1")
+        finally:
+            RL.write_block = real
+        self.assertEqual(seen, [True], "the claim was already gone when the block was written")
+        self.assertFalse(os.path.isdir(cp))
+        self.assertIsNotNone(blocked(self.e))
 
     def leftover_sleepers(self):
         return []                                           # the hung child is `sleep 120` with a unique parent: Env.cleanup waits for any process holding the temp dir

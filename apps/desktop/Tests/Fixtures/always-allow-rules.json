@@ -1,0 +1,923 @@
+{
+  "strings": [
+    {
+      "tool": "Bash",
+      "content": "git status",
+      "rule": "Bash(git status)"
+    },
+    {
+      "tool": "Bash",
+      "content": "npm run test:*",
+      "rule": "Bash(npm run test:*)"
+    },
+    {
+      "tool": "Bash",
+      "content": "echo (hi)",
+      "rule": "Bash(echo \\(hi\\))"
+    },
+    {
+      "tool": "Bash",
+      "content": "a\\b",
+      "rule": "Bash(a\\\\b)"
+    },
+    {
+      "tool": "Bash",
+      "content": "x) Bash(rm -rf /",
+      "rule": "Bash(x\\) Bash\\(rm -rf /)"
+    },
+    {
+      "tool": "Bash",
+      "content": "echo \\)",
+      "rule": "Bash(echo \\\\\\))"
+    },
+    {
+      "tool": "Bash",
+      "content": "echo (\u0301x)\u0301",
+      "rule": "Bash(echo \\(\u0301x\\)\u0301)"
+    },
+    {
+      "tool": "mcp__server__tool",
+      "content": "name",
+      "rule": "mcp__server__tool(name)"
+    },
+    {
+      "tool": "WebFetch",
+      "content": "domain:example.com",
+      "rule": "WebFetch(domain:example.com)"
+    },
+    {
+      "tool": "Ba sh",
+      "content": "ls",
+      "rule": null
+    },
+    {
+      "tool": "1Bash",
+      "content": "ls",
+      "rule": null
+    },
+    {
+      "tool": "Bash(",
+      "content": "ls",
+      "rule": null
+    },
+    {
+      "tool": "Bash\n",
+      "content": "ls",
+      "rule": null
+    },
+    {
+      "tool": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+      "content": "ls",
+      "rule": null
+    },
+    {
+      "tool": "Bash",
+      "content": "",
+      "rule": null
+    }
+  ],
+  "lists": [
+    {
+      "name": "a thread gets its own granted rules, never another thread's or Main's",
+      "thread": "trip",
+      "config": {
+        "always_allow_tools": [
+          {
+            "tool": "Bash",
+            "content": "git status",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "ls other",
+            "scope": "other",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "ls main",
+            "scope": "main",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "echo (hi)",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          }
+        ]
+      },
+      "tripwire": {
+        "granted_tools": [
+          "e59e87f424f682cb9325aecee59567086d9e4c977bdf6fbc5a6fd578c21cfa71",
+          "00b965250a3582edfb0ec65e167d32439bf4ba90931f4f29a91be04944d1b2f5",
+          "53226410ac79ab0a08dc68f387543a183cc22e6c6839d9b451b8624ca3b69269",
+          "dd5fe8698d7cd82f0e12a8f01fcd9f0587d8527b7f1a2b4a1833e31abb5011f2"
+        ]
+      },
+      "expect": ["Bash(git status)", "Bash(echo \\(hi\\))"]
+    },
+    {
+      "name": "a list nobody granted adds nothing",
+      "thread": "trip",
+      "config": {
+        "always_allow_tools": [
+          {
+            "tool": "Bash",
+            "content": "git status",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "echo (hi)",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          }
+        ]
+      },
+      "tripwire": {
+        "granted_tools": []
+      },
+      "expect": []
+    },
+    {
+      "name": "an edited rule is not the granted one, and the untouched one stays",
+      "thread": "trip",
+      "config": {
+        "always_allow_tools": [
+          {
+            "tool": "Bash",
+            "content": "git push:*",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "echo (hi)",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          }
+        ]
+      },
+      "tripwire": {
+        "granted_tools": [
+          "e59e87f424f682cb9325aecee59567086d9e4c977bdf6fbc5a6fd578c21cfa71",
+          "dd5fe8698d7cd82f0e12a8f01fcd9f0587d8527b7f1a2b4a1833e31abb5011f2"
+        ]
+      },
+      "expect": ["Bash(echo \\(hi\\))"]
+    },
+    {
+      "name": "a rule moved here from another thread's scope is not granted here",
+      "thread": "trip",
+      "config": {
+        "always_allow_tools": [
+          {
+            "tool": "Bash",
+            "content": "git status",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          }
+        ]
+      },
+      "tripwire": {
+        "granted_tools": ["0304f91d8fad56f4a4080fa2d5946415b324316c928c8dcb73a032634efb8388"]
+      },
+      "expect": []
+    },
+    {
+      "name": "a thread called main is never handed the rules of Main",
+      "thread": "main",
+      "config": {
+        "always_allow_tools": [
+          {
+            "tool": "Bash",
+            "content": "ls main",
+            "scope": "main",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          }
+        ]
+      },
+      "tripwire": {
+        "granted_tools": ["53226410ac79ab0a08dc68f387543a183cc22e6c6839d9b451b8624ca3b69269"]
+      },
+      "expect": []
+    },
+    {
+      "name": "an entry that is not valid is dropped even when its hash is granted",
+      "thread": "trip",
+      "config": {
+        "always_allow_tools": [
+          {
+            "tool": "Bash",
+            "content": "extra key",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z",
+            "note": "x"
+          },
+          {
+            "tool": "Bash",
+            "content": "no date",
+            "scope": "trip"
+          },
+          {
+            "tool": "Bash",
+            "content": "bad date",
+            "scope": "trip",
+            "added_at": "yesterday"
+          },
+          {
+            "tool": "Bash",
+            "content": "no seconds",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "no such day",
+            "scope": "trip",
+            "added_at": "2026-02-30T03:04:05Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "newline date",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z\n"
+          },
+          {
+            "tool": "Bash",
+            "content": "*",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": ":*",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "   ",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "WebFetch",
+            "content": "domain:*",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Read",
+            "content": "//**",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "rm\u200bx",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "a\u00a0b",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "a\u3000b",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "a\nb",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "e\u0301\u0301\u0301\u0301",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Ba sh",
+            "content": "ls",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "offset date",
+            "scope": "trip",
+            "added_at": "2024-02-29T23:59:59.5-07:00"
+          }
+        ]
+      },
+      "tripwire": {
+        "granted_tools": [
+          "9affebda9ee28cc4a79fac0a419aaf6a2894223658a551c67d50370c2d8b9b11",
+          "162c221875d1dccd0d306354b63585fafcd0bafbc646bfa6e7a0f7cd6790df4a",
+          "3c4807142f9f8317047e629a156ed8efdf8731698db6fa9493ddcb192f383558",
+          "b6eb60b551b249bfe75bf1eb97f9cb47e863d3ce9ea209ae8726a9d64c3b8c5a",
+          "1eca0960c273355e2930408e7da235b2aeb50f918264b125f45a1ecb9b4bdc0f",
+          "449a2828a48147a472bb6f8d6e2133ad02f7d5f515f1e13c9c1b0221c2655b34",
+          "633055b11ac5533a3527ba280dc35905c512886b7f0d12e120f68821205b901c",
+          "30660a7ba14514b50d1548951aa8272e1df58c7fed448ba80909d5bb53294576",
+          "1695601971fbca05bafdffa61ae8573bcfd21992122188044a2d3c41ee7f9d48",
+          "dab61e3ccd954609209a96e8d94f4634b3f357231716eeb67f19acff95f85240",
+          "23953caa69d401c3387f2dea507c43daa4431c1b4931d6bef48c96e5dc6205d6",
+          "73105f3a4e2603d1592813e5491785d0c296e17bf0a5cf0d333879560105d1b4",
+          "2d9b7bbe0793e2383e939821c75cb523d0ae16c3d5af6753ba5485bbc08e612e",
+          "58d60b82428172a0306fcc548336aa912c6c97f7b624244d89803c720216a102",
+          "429769114c80f6212a7e7348cf5c0814809d9f723602bbc1991da60498dfa68f",
+          "f0e15c027c579a31efd274de5c97b39fd10eea103114dc1ca1e34cc0fae6f63f",
+          "c56f60817c33ff0c9bbf456246a506c60a49d452f21e4b86a69049a97063afe3",
+          "814658883850d4d0d5ede72a1c5e622b8f9103f5ec615c20248c6e9ac9e8a0c6",
+          "60f82455cbdd7d94b08a795d0bec90a011046a4af3d088c4404b97c581f95fee",
+          "8552a05feb2155e17f03d4f1a12c45ae166e5c2027ec700a97d8fd2def15857e",
+          "c4452cb56f687209464b286cdd3e88c0252560c5c22d0d39abee4758ea0fc276"
+        ]
+      },
+      "expect": [
+        "Bash(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx)",
+        "Bash(offset date)"
+      ]
+    },
+    {
+      "name": "a file rule that starts with one slash is left out of a settings file",
+      "thread": "trip",
+      "config": {
+        "always_allow_tools": [
+          {
+            "tool": "Read",
+            "content": "/src/**",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Edit",
+            "content": "/notes.md",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Read",
+            "content": "//home/alex/notes/**",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Edit",
+            "content": "~/notes.md",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Write",
+            "content": "out/a.txt",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "/usr/bin/true",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          }
+        ]
+      },
+      "tripwire": {
+        "granted_tools": [
+          "361170f685e38dbdd345ea1b4cebd2bfb9f4a44929ec5061805f85ea17680bc9",
+          "bf3ae7e7f747ca783273df98f8e45566fe4f2d457f4a79a656603c6c9d0182e0",
+          "f12098480dbfdb81fbd24fa16eacd02a663da4b970beaecbb41c251ca875067f",
+          "a40e3eff0b5b9c0d4abe2811a882b0d66487138614976569fd8012457eb9b861",
+          "f36a4f3b6c3b1183bdbbfc0f9b581e9384f73d78e5b6242dcb901036fb690fa3",
+          "9dbe8e68107b85163603f27990a7420692687e94265971ac95456cc8b28b73bc"
+        ]
+      },
+      "expect": ["Read(//home/alex/notes/**)", "Edit(~/notes.md)", "Write(out/a.txt)", "Bash(/usr/bin/true)"]
+    },
+    {
+      "name": "a repeat is written once, and two spellings of one letter are two rules",
+      "thread": "trip",
+      "config": {
+        "always_allow_tools": [
+          {
+            "tool": "Bash",
+            "content": "git status",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "git status",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "echo \u00e9",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "echo e\u0301",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          }
+        ]
+      },
+      "tripwire": {
+        "granted_tools": [
+          "e59e87f424f682cb9325aecee59567086d9e4c977bdf6fbc5a6fd578c21cfa71",
+          "e59e87f424f682cb9325aecee59567086d9e4c977bdf6fbc5a6fd578c21cfa71",
+          "31f13ffbd40b846f86f0efec6e5821f9c3b8d2c1990dbca7cc9c43a7bdc51e8e",
+          "6cc3bccddbf35ecd3c1297b67df511378ba37408fe67622d3fa751a542fd5407"
+        ]
+      },
+      "expect": ["Bash(git status)", "Bash(echo \u00e9)", "Bash(echo e\u0301)"]
+    },
+    {
+      "name": "entries past the fiftieth are ignored",
+      "thread": "trip",
+      "config": {
+        "always_allow_tools": [
+          {
+            "tool": "Bash",
+            "content": "cmd 0",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 1",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 2",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 3",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 4",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 5",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 6",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 7",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 8",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 9",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 10",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 11",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 12",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 13",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 14",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 15",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 16",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 17",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 18",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 19",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 20",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 21",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 22",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 23",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 24",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 25",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 26",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 27",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 28",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 29",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 30",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 31",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 32",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 33",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 34",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 35",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 36",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 37",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 38",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 39",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 40",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 41",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 42",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 43",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 44",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 45",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 46",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 47",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 48",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 49",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 50",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          },
+          {
+            "tool": "Bash",
+            "content": "cmd 51",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          }
+        ]
+      },
+      "tripwire": {
+        "granted_tools": [
+          "d9f4a86f98e10059f8665cde959095ff78d50d62384015e793c96d8564c7f294",
+          "4594a3db1b8569f68ccc1cd8ea9708601501f880fbb489f9e7f4e6cbd501502b",
+          "bc7ee2fc50c893499f8428931b4a3aeea6c7add044d4f099839bdaf41cc33b8b",
+          "4317014d28e75485e3fce1a48a3c5dfce5f7ccfd667db2898f154c5939f6b031",
+          "0d4d1a5c77c8f8ca1355d7c609a137eff18745bec9eaff8d49786ef59d19fb56",
+          "1897f06656ba8d6ed7a4a2c0e1094e7bf1a3e1997094ab989d83c0fdb11ef0bc",
+          "79440dbf61dbb92caa1aeb6054133e7c60c0cabc15d77e8a75093652ff70a947",
+          "79f7811cf93395f44e8f9b774a3ebe4bd4cd6b03c94a0847e063ea0987cab65c",
+          "e764d11348d049f25d3b48b2fe2bc909f2ede26781271104d54ed4341ad15e89",
+          "ccadf55bfc531268cf6c574dc38c8edef3fe9c7ca59d1cb384779755af99b0b9",
+          "64ef1a13b8825a32f5e826834bab3cc37a10014efddf47c4d39f67cc5f55f6b2",
+          "d58c29f2b9fb9284b35952ca7257efbda797c87bbd5d52bf5f6f39cadee91643",
+          "6e3156869871f9082b594b2059c79b796f95a2730f397232e53c3ea4a31fd132",
+          "a950fc30c368f0c812fbb4f66daa1acaafe875048dd42691caf6cc508b978ff0",
+          "403b6a1e20e521eb36a95f8cf64fb5ca2190773d85a50421a66e0b31742614e0",
+          "9ae78383cc5e75d3672d1f54404dfbe814f9e5a022dda41432dc69116f2b4661",
+          "2f108a0a1c421e40d88eea7ccb0b3d3d514c5cdb397c1e2fd151913063fc1ffd",
+          "6827f979dca3173ba76671f6b98bd877946f574f3dc92904f955985e9a4a2baa",
+          "c810e6d1fe52ce5accd61bb8824b4c22bc33d3a7e163860a68ba2245228708ad",
+          "5dfe7874eda83166a5588ae146fd7ab32060cebc10196ae414c53738737d01c8",
+          "16613997b7421e49128dfc718800798997901fd0a87669d7d1f7663565b7ebfe",
+          "0fd32bc505a71b0abbc3b6fcadcfaac7bc5f34d3a8e45c5b5e64809fa5d2fa85",
+          "e07d2f3fb60c092427e0bf724e20b7782ba458e0658f952591a01d7df9a318db",
+          "a84d48e2941396d1c14277c30a669b1cfcfaa6a6adb5f688d1b4050c6382baaa",
+          "ede7e8482f048ac283cc8d7b9a18a58eece8b1bf58e1d851c8266b89f74d8068",
+          "8e1bd7762f309bf331180a8aafa272959f5fa21a545cc44549abfb7d4c58b2f3",
+          "74f798ca35d24c4e95fa740d90eb344e7356c9ddc30138715d5938dff76e8eaf",
+          "7b677b9e8b8c387aadb1f3e78c1709fd067bd07e45ac7e9ac4460ace1a94d5cf",
+          "40de3377378f1bef6d7da2bb5ed5b9de377beadd00c2b29734b5cda20ad63f47",
+          "679df9f2619238081df07ca99b01b216fd78db01d41abe022a32fb43c2660b4c",
+          "12228d94e98514bf3056294414c3c35a9d775bbd121a8996abb2d022a477a451",
+          "c9cd05bae9f2d55aa9cc305e63312c97158b181dcf136fd554e6e07bd293a997",
+          "f3d5d0a6dcd8f2ea80bc6b1042eca8ac6e126b060b41d633474c026b8be5ca3d",
+          "380fb75008397cd70e6a7bb5d814a92a1322dd71ea2b522e9386f54977675219",
+          "9fb624edb7ee7f8b28039c21e3166b3066ddb2961379f96e09c135b5ffc0027e",
+          "20ae6678f0a487c9b56b97bf70680df14ef1d0ec82d58181c4b2284a0ff667cf",
+          "88f4112704ebd940362a52a04c4dfcb4f84a28b0f1e45a33dd2e5b2792132f0c",
+          "8c3441de57fa6f96cf0a63a7a693f94d488f5007166f5225e0d09981e76f4718",
+          "cf540f078af7d074e59025708882028212352f91bb05c06c855eee5653fbc9ec",
+          "0bed8e232ab743de462f888f5d10442b478d8d5273773a92f20d07535bad7082",
+          "f84e2cd41705bfa19d2874e78d3b4fc551b93fde7ea9ecd41e76a36e75e4178c",
+          "ed2e78878d26cbf30ceb42e42913bc13e56047864fbfa7653de4331cfe610531",
+          "ab6575b412887e539375ae380a8f99fe7222ecb1744196f8e85eae3b6aa0ee0b",
+          "bc2b1a1325ad90674e27f121ddfd9e142f86c58546411d6ba52da48e1418dad3",
+          "e6cac74641bc4eabc0e8d7caa46b0f1ffc06836358433e79ed0ef66f21545693",
+          "0149ce486e681c0706ab373d30e7eaf3b47c09a377eecca161e00a481442c8c5",
+          "2ae69cb65e0e427c6b9fddfa8f5c2862274c6fb397ccff7dc4719c16aabcaaa3",
+          "520708e55f6bd48dfb7d8f90548f79d71bade9a47846e8f752a33260e9a740c3",
+          "ab33b67e8e93052da915ffb392f5afce67fb390e5cee208287f08301bce1d333",
+          "459f8d8596050d6de45059e256a4581f14b605a2351cfae2bf168be3102a10bf",
+          "3ce3c2b580cead13cf98e84778760df62a5241da9c7de886b8e583c043cd2bbe",
+          "50c62ee53112f35bae59f13fd714cc7d8107d400f0be0d6b4b5272c43558d212"
+        ]
+      },
+      "expect": [
+        "Bash(cmd 0)",
+        "Bash(cmd 1)",
+        "Bash(cmd 2)",
+        "Bash(cmd 3)",
+        "Bash(cmd 4)",
+        "Bash(cmd 5)",
+        "Bash(cmd 6)",
+        "Bash(cmd 7)",
+        "Bash(cmd 8)",
+        "Bash(cmd 9)",
+        "Bash(cmd 10)",
+        "Bash(cmd 11)",
+        "Bash(cmd 12)",
+        "Bash(cmd 13)",
+        "Bash(cmd 14)",
+        "Bash(cmd 15)",
+        "Bash(cmd 16)",
+        "Bash(cmd 17)",
+        "Bash(cmd 18)",
+        "Bash(cmd 19)",
+        "Bash(cmd 20)",
+        "Bash(cmd 21)",
+        "Bash(cmd 22)",
+        "Bash(cmd 23)",
+        "Bash(cmd 24)",
+        "Bash(cmd 25)",
+        "Bash(cmd 26)",
+        "Bash(cmd 27)",
+        "Bash(cmd 28)",
+        "Bash(cmd 29)",
+        "Bash(cmd 30)",
+        "Bash(cmd 31)",
+        "Bash(cmd 32)",
+        "Bash(cmd 33)",
+        "Bash(cmd 34)",
+        "Bash(cmd 35)",
+        "Bash(cmd 36)",
+        "Bash(cmd 37)",
+        "Bash(cmd 38)",
+        "Bash(cmd 39)",
+        "Bash(cmd 40)",
+        "Bash(cmd 41)",
+        "Bash(cmd 42)",
+        "Bash(cmd 43)",
+        "Bash(cmd 44)",
+        "Bash(cmd 45)",
+        "Bash(cmd 46)",
+        "Bash(cmd 47)",
+        "Bash(cmd 48)",
+        "Bash(cmd 49)"
+      ]
+    },
+    {
+      "name": "a value that is not a list reads as no list",
+      "thread": "trip",
+      "config": {
+        "always_allow_tools": {
+          "0": {
+            "tool": "Bash",
+            "content": "git status",
+            "scope": "trip",
+            "added_at": "2026-01-02T03:04:05.000Z"
+          }
+        }
+      },
+      "tripwire": {
+        "granted_tools": ["e59e87f424f682cb9325aecee59567086d9e4c977bdf6fbc5a6fd578c21cfa71"]
+      },
+      "expect": []
+    },
+    {
+      "name": "no list at all",
+      "thread": "trip",
+      "config": {},
+      "tripwire": {
+        "granted_tools": ["e59e87f424f682cb9325aecee59567086d9e4c977bdf6fbc5a6fd578c21cfa71"]
+      },
+      "expect": []
+    }
+  ]
+}

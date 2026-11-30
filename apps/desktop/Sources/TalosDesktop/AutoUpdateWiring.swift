@@ -112,7 +112,7 @@ extension SupervisorController {
           accepted: KeychainCloneAcceptance().accepted(), unsafe: unsafe)
       },
       look: {
-        var why: [String] = []
+        var why: [UpdateWaitReason] = []
         var threadPanes: [Int32] = []
         if let m = box.manager {
           let w = m.autoUpdateLook()
@@ -122,9 +122,8 @@ extension SupervisorController {
         let main = sup.autoUpdateLook()
         why += main.notQuiet
         // background work is told apart by whose pane it runs under: an Update now waits for both (Main's and a thread's, up to the same 2 hours), and only Update now anyway skips a thread's
-        if let p = main.pane, let bg = ProcTable.reason(panes: [p]) { why.append(bg) }
-        if let bg = ProcTable.reason(panes: threadPanes) { why.append(AutoUpdate.threadBackgroundReason + bg.dropFirst("background work".count)) }
-        return why
+        why += ProcTable.waitReasons(mainPane: main.pane, threadPanes: threadPanes)
+        return why.map(\.logToken)
       },
       post: { text in sup.postAutoUpdateLine(text) },
       env: { box.manager?.loginEnvironment() ?? env })

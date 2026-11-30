@@ -25,10 +25,11 @@ struct MainFirstStartTests {
     defer { r.teardown() }
     r.start()
     #expect(r.wait(25) { keys.keys == ["ENTER", "ENTER", "ENTER"] }, "keys: \(keys.keys) audit: \(r.audit)")
+    // the fake logs a key as it reads it, and the supervisor writes its audit line only once the send has returned: waited for
     for screen in ["theme", "security_notes", "login_success"] {
-      #expect(r.audit.contains("first_start_enter"), "audit: \(r.audit)")
-      #expect(r.audit.contains("screen=\(screen)"), "\(screen) audit: \(r.audit)")
+      #expect(r.wait(10) { r.audit.contains("screen=\(screen)") }, "\(screen) audit: \(r.audit)")
     }
+    #expect(r.audit.contains("first_start_enter"), "audit: \(r.audit)")
     Thread.sleep(forTimeInterval: 1.5)
     #expect(keys.keys == ["ENTER", "ENTER", "ENTER"], "no second Enter for any of them: \(keys.keys)")
   }
@@ -41,7 +42,7 @@ struct MainFirstStartTests {
     r.start()
     let label = Supervisor.signInLabel
     #expect(r.wait(25) { r.sup.status.needsYou == .dialog(label) }, "\(String(describing: r.sup.status.needsYou)) audit: \(r.audit)")
-    #expect(r.allEvents.contains(.openSignIn))
+    #expect(r.wait(10) { r.allEvents.contains(.openSignIn) }, "events: \(r.allEvents)")  // may be emitted just after the status
     Thread.sleep(forTimeInterval: 1.0)
     #expect(!r.allEvents.contains(.openTerminal), "the sign-in is the app's own window: \(r.allEvents)")
     #expect(keys.keys == ["ENTER", "ENTER", "ENTER"], "only the three looks before it, nothing on the sign-in screen: \(keys.keys)")

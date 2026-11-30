@@ -26,8 +26,8 @@ function shell() {
     updateNowPlaying: async (o?: Record<string, unknown>) =>
       void calls.push({ method: 'updateNowPlaying', options: o }),
     clearNowPlaying: async () => void calls.push({ method: 'clearNowPlaying', options: undefined }),
-    addListener: async (_e: string, cb: (d: unknown) => void) => {
-      command = cb
+    addListener: async (e: string, cb: (d: unknown) => void) => {
+      if (e === 'remoteCommand') command = cb // the interruption listener (item 6b) has its own test file
       return { remove: async () => {} }
     },
   }
@@ -421,13 +421,13 @@ describe('D37: older or missing shells', () => {
     expect(() => audioPlayer.open(it, '/media/x?c=2', [], { play: true })).not.toThrow()
   })
 
-  it('listens for commands once, however many clips play', () => {
+  it('listens for commands (and interruptions) once each, however many clips play', () => {
     const s = shell()
-    let adds = 0
+    const adds: string[] = []
     const plugins = s.scope.Capacitor.Plugins.TalosAudio
     const inner = plugins.addListener
     plugins.addListener = async (e: string, cb: (d: unknown) => void) => {
-      adds++
+      adds.push(e)
       return inner(e, cb)
     }
     setPlatform(createCapacitorPlatform(s.scope))
@@ -436,6 +436,6 @@ describe('D37: older or missing shells', () => {
       media(120, 0)
       audioPlayer.open(it, `/media/${it.mediaId}?c=2`, [], { play: true })
     }
-    expect(adds).toBe(1)
+    expect(adds.sort()).toEqual(['interruption', 'remoteCommand'])
   })
 })

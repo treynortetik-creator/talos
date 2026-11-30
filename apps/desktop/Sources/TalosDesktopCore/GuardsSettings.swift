@@ -87,6 +87,12 @@ public enum GuardsSettings {
   /// guards' file cannot be read or the merged one written, the guards' file goes in as before, so the guards are never dropped
   /// for the deny's sake, and the warning ends with `notDenied` (the Supervisor tells the phone).
   ///
+  /// Main's granted "Always allow" rules (`WorkerAlwaysRules`, scope `main`), read from `talosHome` at each start, join
+  /// `permissions.allow`, and the finished settings must hold exactly the guards' allow rules and those; otherwise none of them is
+  /// added (Main then asks) and a warning says why. Where no settings text of Talos's carries them (the owner's own `--settings`, a
+  /// guards file that cannot be read or a launch file that cannot be written), the flag-safe ones go in as `--allowedTools`, always
+  /// followed by another option, which ends the list.
+  ///
   /// With the OS sandbox switch on (`sandbox`, a closure the caller gives only then: it runs the preflight and builds the pieces, OsSandbox.swift),
   /// the sandbox block and its environment ride in the same one settings text. A launch that cannot carry it does not start (`refusal`: the
   /// preflight's line, or the settings file that could not be made), and the owner's own `--settings` is left alone with a warning that the lock
@@ -101,6 +107,10 @@ public enum GuardsSettings {
     let file = path(talosHome: talosHome)
     let guards = read(file)
     let launch = mainLaunchPath(talosHome: talosHome)
+    let allowFlags = { () -> [String] in
+      let rules = WorkerAlwaysRules.mainRules(talosHome: talosHome, asFlags: true)
+      return rules.isEmpty ? [] : ["--allowedTools"] + rules
+    }
     let encode = { (o: [String: Any]) in try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys, .withoutEscapingSlashes]) }
     // only the owner's flags count: past the first `--` every word is the prompt (review R3-4)
     let flags = args.prefix(while: { $0 != "--" })
@@ -110,7 +120,7 @@ public enum GuardsSettings {
       if sandbox != nil { w.append("the launch args already include --settings: \(sandboxNotOn)") }
       // right before their --settings, so the next word is an option and the rule list ends there
       var out = args
-      out.insert(contentsOf: disallowedToolsArgs, at: i)
+      out.insert(contentsOf: allowFlags() + disallowedToolsArgs, at: i)
       return (out, w, nil)
     }
     // the lock's own files (its MCP file, its launcher) are protected from Main's file tools by the guards' deny rules: with none, Main does not start
@@ -139,7 +149,7 @@ public enum GuardsSettings {
         let why = "the guards' file cannot be read: \(notDenied)"
         // with the switch on, a launch that cannot carry the sandbox does not start
         if pieces != nil { return (args, [], "\(why); and \(sandboxNotOn), so Main is not started") }
-        return (["--settings", file] + args, [why], nil)
+        return (allowFlags() + ["--settings", file] + args, [why], nil)
       }
       obj = o
     }
@@ -148,18 +158,31 @@ public enum GuardsSettings {
       guard let withDeny = WorkerFence.adding(deny: lockDeny, to: obj) else { return (args, [], "the guards' file cannot take the extra lock's edit rules; and \(sandboxNotOn), so Main is not started") }
       obj = withDeny
     }
-    guard let data = encode(carrying(denyingComputerUse(obj))) else {
+    let always = WorkerAlwaysRules.mainRules(talosHome: talosHome)
+    var settings = carrying(denyingComputerUse(obj))
+    var warnings: [String] = []
+    if !always.isEmpty {
+      let expected = WorkerAlwaysRules.allowStrings(obj["permissions"]) + always
+      let allowing = WorkerAlwaysRules.adding(always, to: obj).map { carrying(denyingComputerUse($0)) }
+      let problem = allowing.map { WorkerAlwaysRules.allowProblem($0, expected: expected) } ?? "permissions.allow is not a list of rules"
+      if let allowing, problem == nil {
+        settings = allowing
+      } else {
+        warnings.append("the kept Always allow rules are NOT applied to main: \(problem ?? "")")
+      }
+    }
+    guard let data = encode(settings) else {
       let why = "the main settings could not be made: \(notDenied)"
       if pieces != nil { return (args, [], "\(why); and \(sandboxNotOn), so Main is not started") }
-      return (guards == nil ? args : ["--settings", file] + args, [why], nil)
+      return (guards == nil ? args : allowFlags() + ["--settings", file] + args, [why], nil)
     }
-    guard guards != nil else { return (["--settings", String(decoding: data, as: UTF8.self)] + mcpFlags + launchArgs, [], nil) }
+    guard guards != nil else { return (["--settings", String(decoding: data, as: UTF8.self)] + mcpFlags + launchArgs, warnings, nil) }
     do { try write(data, launch) } catch {
       let why = "\(launch) could not be written (\(error)): \(notDenied)"
       if pieces != nil { return (args, [], "\(why); and \(sandboxNotOn), so Main is not started") }
-      return (["--settings", file] + args, [why], nil)
+      return (allowFlags() + ["--settings", file] + args, [why], nil)
     }
-    return (["--settings", launch] + mcpFlags + launchArgs, [], nil)
+    return (["--settings", launch] + mcpFlags + launchArgs, warnings, nil)
   }
 
   /// What the MCP step of Main's start gives back with the lock on: a refusal, or the flags to add after `--settings` and the owner's arguments without his own

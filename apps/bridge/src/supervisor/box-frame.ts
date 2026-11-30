@@ -136,6 +136,8 @@ const NEUTRAL_GLYPH = /^[\u29c9\u26a0] /
  * for; "entering" is another word). Hints shaped "x to y" stay allowed.
  */
 const unknownPart = (p: string): boolean => {
+  // the marker's place is the end of the row (`withoutRemoteMarker`): a part that starts like it is never unknown
+  if (p.startsWith(REMOTE_MARKER)) return false
   if (!NEUTRAL_GLYPH.test(p) || [...p].length <= 2) return narrowPart(p)
   // after a symbol an answer word anywhere in it ("⚠ low yes") refuses as well
   const t = [...p].slice(2).join('')
@@ -173,6 +175,17 @@ export function refusedShape(p: string): string {
   return `${cp.length}:${['a', 'A', 'N', 's', 'p', 'u'].filter((k) => kinds.has(k)).join('')}`
 }
 
+/**
+ * Claude Code 2.1.332 draws `/rc` at the right edge of the status row of a session connected through Remote Control
+ * (real-2.1.332-remote-control; there it is a terminal hyperlink, which stripEscapes reads as the text `/rc`). It is a known part in
+ * one place only: exactly that text, the last part of a row that has other parts before it. Anywhere else (not last, twice, on a row
+ * of its own, with a letter or a word after it) it is no known part, and `unknownPart` never takes a part that starts with it.
+ * BoxFrame.swift, the same.
+ */
+const REMOTE_MARKER = '/rc'
+const withoutRemoteMarker = (parts: string[]): string[] =>
+  parts.length >= 2 && parts[parts.length - 1] === REMOTE_MARKER ? parts.slice(0, -1) : parts
+
 type RowKind = { kind: 'claude' | 'recorder'; unknown: string[] } | { kind: null; refused?: string }
 /**
  * Claude Code's own status row (or blank), the usage recorder's row (its first part; Claude's parts may follow), or neither (with
@@ -183,7 +196,7 @@ function rowKind(row: string): RowKind {
   if (HIDDEN.test(raw.replace(/\t/g, ' '))) return { kind: null }
   const c = raw.replace(/\d+/g, 'N')
   if (c === '') return { kind: 'claude', unknown: [] }
-  const parts = raw.split(/\s{2,}| · /).map((p) => p.trim())
+  const parts = withoutRemoteMarker(raw.split(/\s{2,}| · /).map((p) => p.trim()))
   const head = parts[0] as string
   const known = (p: string, i: number) =>
     STATUS_PARTS.some((r) => r.test(p.replace(/\d+/g, 'N'))) || (i === parts.length - 1 && cutPart(p))

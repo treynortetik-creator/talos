@@ -182,7 +182,7 @@ A call runs **with no tap** only when all of these hold:
 **Everything else becomes an `app_action` card** in the thread: "{label} wants to run {tool}". It names the server and
 tool, shows the exact arguments, warns "Asked for by an app, not by you or the agent.", and offers `Run {tool}` or
 `Kill app request`. It expires in 10 minutes. The card is low risk only when the server marks the tool both non-destructive and not
-open-world; any other card needs Face ID.
+open-world; any other card is high risk (a label: no card asks for Face ID).
 
 The card is built by the Mac, and the arguments you approve are the arguments that run. On the agent path, a gate hook
 replaces whatever the agent types with the approved arguments, or blocks the call while a card is still waiting.

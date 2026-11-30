@@ -1,4 +1,4 @@
-// scripts/heavy-lock.sh ci: a workflow step on a CI runner (ci.yml, relay-image.yml) holds the heavy lock as one of CI's own jobs.
+// scripts/heavy-lock.sh ci: a workflow step on a CI runner (ci.yml, web-bundle.yml) holds the heavy lock as one of CI's own jobs.
 // It goes in CI's slots 1..K only, so a moved job never becomes a third CI slot and never takes a gate's; its ticket is CI's kind
 // (served before gates, as ci-local's own jobs are); its command gets a CI hold's port. An exported CI_MUTEX_AS_CI never moves a
 // plain `run` (a gate) into CI's slots: only the `ci` word does.

@@ -33,11 +33,13 @@ applyTheme()
 // CC-C3: `?fake_mod=offline|absent` starts the fake Claude Code session without a live mod (screenshots, e2e).
 // Agents panel: `?fake_agents=demo|empty` makes the fake mod send a scripted roster or an empty snapshot.
 // `?fake_host=windows|linux|none` plays an agent on that computer (a Mac by default): the app's words follow it.
+// `?fake_voice=pieces` gives the fake Mac a voice that reads a message in pieces (read aloud, lib/fakeV2.ts createFakeSpeak).
 function fakeMod(): {
   mod?: 'offline' | 'absent'
   agents?: 'demo' | 'empty'
   host?: 'windows' | 'linux' | 'none'
   macOffline?: boolean
+  voice?: 'pieces'
 } {
   const q = new URLSearchParams(location.search)
   const m = q.get('fake_mod')
@@ -48,6 +50,7 @@ function fakeMod(): {
     ...(a === 'demo' || a === 'empty' ? { agents: a } : {}),
     ...(h === 'windows' || h === 'linux' || h === 'none' ? { host: h } : {}),
     ...(q.get('fake_offline') === '1' ? { macOffline: true } : {}),
+    ...(q.get('fake_voice') === 'pieces' ? { voice: 'pieces' as const } : {}),
   }
 }
 
@@ -78,12 +81,13 @@ if (shell) attachShell(shell, client)
 installProblems({ storage, client })
 
 // iPhone app: a tap on a notification (or its Open / Approve button) opens the path the relay put in it. Approve opens
-// the card armed (in memory, not in the URL): its button gets focus and waits for a tap in the app; nothing approves by itself.
+// the card armed (in memory, not in the URL): its button gets focus and waits for a tap in the app. Only an Approve tap that
+// carries the shell's one-time token can approve a plain high-risk card at once (CardView, pushApprove.ts).
 startNativeBadge(client)
 // Read state follows the notifications: a read thread or a decided card leaves the tray, and the web app badge follows the open cards.
 startReadSync(client)
 onNativePushAction((path, opts) => {
-  if (opts?.arm) armCard(opts.arm)
+  if (opts?.arm) armCard(opts.arm, Date.now(), opts.approve)
   history.pushState(null, '', path)
   dispatchEvent(new PopStateEvent('popstate'))
 })

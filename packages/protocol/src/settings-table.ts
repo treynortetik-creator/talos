@@ -506,6 +506,16 @@ export const SETTINGS_TABLE = defineSettingsTable({
     },
     default: [],
   },
+  // "Always allow" for Claude Code tool rules (always-allow-tools.ts): the owner's only. The bridge stores a rule from his signed tap on a
+  // permission card; Settings > Always allowed removes one (a signed patch of the whole list). The agent has no rule here, so a
+  // proposal for it is refused by name; it is also a CONFIG_TRUST_KEYS key, so no config card can ever carry it.
+  always_allow_tools: {
+    phone: 'leaf',
+    agent: false,
+    risk: 'high',
+    refusedByName: true,
+    default: undefined,
+  },
   // Developer: the thread fence (dev.ts DEV_ROWS; owner ruling 2026-11-15). The owner turns it off or on in Settings → Developer
   // (a signed tap), or asks the agent: off is made at once only when he asked in his own words and the lock is off (otherwise a
   // card); a thread's own session can never name it (it may only change its own thread). Takes effect at each session's next start.

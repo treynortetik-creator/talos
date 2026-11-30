@@ -1,0 +1,25 @@
+{
+  "v": 1,
+  "type": "speak.result",
+  "id": "01JBF3V7Q8K2M4N6P8R0S2T448",
+  "ts": "2026-10-28T15:32:11.120Z",
+  "request_id": "01JBF3V7Q8K2M4N6P8R0S2T445",
+  "state": "partial",
+  "parts": [
+    {
+      "media_id": "md_01JBF3V7Q8K2M4N6P8R0S2T449",
+      "kind": "audio",
+      "role": "voice_reply",
+      "mime": "audio/mp4",
+      "name": "read-aloud-1.m4a",
+      "size": 9120,
+      "sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "duration_ms": 11200
+    }
+  ],
+  "done": false,
+  "chars": 1820,
+  "total_chars": 1820,
+  "truncated": false,
+  "wait_s": 1110
+}

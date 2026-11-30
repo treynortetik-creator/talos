@@ -5,6 +5,10 @@
 // notice, 2026-11-13). So every name the scripts read for the machine, its cores, the time factor, a handoff, a lock, the
 // push lease or the private list is dropped here, by prefix where there is one, and each test sets only what it means to.
 
+import { fileURLToPath } from 'node:url'
+
+const GROUP_RUN = fileURLToPath(new URL('./gate/group-run.pl', import.meta.url))
+
 /** Prefixes of every variable the gate scripts, the hook and the lock read for their own decisions. */
 // BASH_FUNC_: an exported shell function (gate.sh and the broker export `git` to call it by absolute path). Inherited, the
 // scripts under test skip a fake git on PATH, and a fake that execs "git" by name execs itself (a broker gate hung, 2026-11-28).
@@ -43,17 +47,15 @@ export function gateOwned(name: string): boolean {
 }
 
 /**
- * argv run under a wall-clock limit that kills its whole process group: a sync spawn blocks vitest's own test timeout, and
- * spawnSync's `timeout` kills only the first process, then waits on the pipes that a leftover child still holds (a broker
- * gate sat 55 min on a looping fake git, 2026-11-28). The child gets its own group; at the limit the group gets SIGKILL and
- * the run exits 124 with one line on stderr.
+ * argv run under the standard group limiter (scripts/gate/group-run.pl), as spawnSync's first two arguments: a sync spawn blocks
+ * vitest's own test timeout, and spawnSync's `timeout` kills only the first process, then waits on the pipes that a leftover child
+ * still holds (a broker gate sat 55 min on a looping fake git, 2026-11-28). At the limit the group gets INT, TERM, then KILL, and
+ * the run exits 142. `stopWait` is the pause after INT and after TERM, long enough for a limiter inside (gate.sh has its own, 5 s
+ * each) to stop its group first: that group is out of this one's reach once its limiter is killed.
  */
-export function groupLimited(seconds: number, argv: string[]): string[] {
-  const perl =
-    'my $t=shift; my $p=fork(); die "fork: $!" unless defined $p; if ($p==0) { setpgrp(0,0); exec @ARGV or exit 127 } ' +
-    '$SIG{ALRM}=sub { kill "KILL", -$p; print STDERR "group-limited: did not finish in ${t} s, its process group was killed\n"; exit 124 }; ' +
-    'alarm $t; waitpid($p,0); exit($? & 127 ? 128 + ($? & 127) : $? >> 8)'
-  return ['/usr/bin/perl', '-e', perl, String(Math.max(1, Math.round(seconds))), ...argv]
+export function groupLimited(seconds: number, argv: string[], o: { stopWait?: number } = {}): [string, string[]] {
+  const limit = String(Math.max(1, Math.round(seconds)))
+  return ['/usr/bin/perl', [GROUP_RUN, '--stop-wait', String(o.stopWait ?? 12), limit, ...argv]]
 }
 
 /** This process's environment without anything a running gate or hook may have set, plus `extra`. */

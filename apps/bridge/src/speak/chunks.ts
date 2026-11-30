@@ -1,0 +1,103 @@
+// How a long message is cut into pieces for read aloud, so the first words play within seconds instead of after the whole
+// message is made. The first piece is short (it decides how soon sound starts); each later piece may be about twice the one
+// before, up to a cap, so the next piece is usually made before the one playing ends. Cuts fall at sentence ends; a sentence
+// longer than the budget is cut at a clause mark, else at a word. Pure: no clock, no files.
+import { SPEAK_MAX_PARTS } from '@talos-app/protocol'
+
+/** The first piece: at most this many characters (sentences are packed while they fit). */
+export const FIRST_CHUNK_MAX = 160
+/** The smallest budget of a later piece, and the largest. */
+export const NEXT_CHUNK_MIN = 120
+export const NEXT_CHUNK_MAX = 800
+
+const len = (s: string) => Array.from(s).length
+
+/** Sentences, each keeping its own end mark and the space after it: "One. Two?" -> ["One. ", "Two?"]. */
+export function sentences(text: string): string[] {
+  const out: string[] = []
+  let start = 0
+  let i = 0
+  while (i < text.length) {
+    const c = text[i] as string
+    if (c === '\n') {
+      while (text[i] === '\n') i++
+    } else if ('.!?…'.includes(c)) {
+      let j = i
+      while (j < text.length && '.!?…'.includes(text[j] as string)) j++
+      while (j < text.length && `"'”’)]`.includes(text[j] as string)) j++
+      // an end mark only ends a sentence before a space or the end ("3.5" and "e.g.x" do not)
+      if (j < text.length && !/\s/.test(text[j] as string)) {
+        i = j
+        continue
+      }
+      i = j
+      while (i < text.length && /[ \t]/.test(text[i] as string)) i++
+      while (text[i] === '\n') i++
+    } else {
+      i++
+      continue
+    }
+    out.push(text.slice(start, i))
+    start = i
+  }
+  if (start < text.length) out.push(text.slice(start))
+  return out
+}
+
+/** Cuts the front off an over-long sentence: at most `max` characters, at a clause mark in the back half, else a word. */
+function cutOnce(s: string, max: number): [string, string] {
+  const head = Array.from(s).slice(0, max).join('')
+  for (let i = head.length - 1; i >= Math.floor(head.length / 2); i--) {
+    if (/[,;:—–]/.test(head[i] as string) && /\s/.test(s[i + 1] ?? ' ')) return [s.slice(0, i + 1), s.slice(i + 1)]
+  }
+  const sp = head.lastIndexOf(' ')
+  const cut = sp > head.length / 4 ? sp + 1 : head.length
+  return [s.slice(0, cut), s.slice(cut)]
+}
+
+/**
+ * The pieces `text` is read in, in order. Joined they are the text again (minus surrounding blanks per piece). A text that fits
+ * the first budget is one piece: read exactly as before chunking existed.
+ */
+export function speakChunks(text: string): string[] {
+  const t = text.trim()
+  if (len(t) <= FIRST_CHUNK_MAX) return t ? [t] : []
+  const chunks: string[] = []
+  let cur = ''
+  let budget = FIRST_CHUNK_MAX
+  const flush = () => {
+    const c = cur.trim()
+    if (c) {
+      chunks.push(c)
+      budget = Math.min(NEXT_CHUNK_MAX, Math.max(NEXT_CHUNK_MIN, 2 * len(c)))
+    }
+    cur = ''
+  }
+  for (const s of sentences(t)) {
+    if (len(cur) + len(s) <= budget) {
+      cur += s
+      continue
+    }
+    if (cur.trim()) flush()
+    if (len(s) <= budget) {
+      cur = s
+      continue
+    }
+    // each cut takes the budget of its own piece, so a long sentence grows like the rest
+    let rest = s
+    while (len(rest) > budget) {
+      const [head, tail] = cutOnce(rest, budget)
+      cur = head
+      flush()
+      rest = tail
+    }
+    cur = rest
+  }
+  flush()
+  // never more pieces than the frame carries: the tail goes into the last one
+  if (chunks.length > SPEAK_MAX_PARTS) {
+    const tail = chunks.splice(SPEAK_MAX_PARTS - 1).join(' ')
+    chunks.push(tail)
+  }
+  return chunks
+}

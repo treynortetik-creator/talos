@@ -215,6 +215,27 @@ describe('propose time', () => {
     expect(JSON.stringify(cfg(h))).toBe(before)
   })
 
+  test.each([
+    [
+      'always_allow_tools',
+      [{ tool: 'Bash', content: 'git status', scope: 'main', added_at: '2026-11-29T10:00:00.000Z' }],
+    ],
+    ['always_allow_tools', []],
+    ['always_allow_tools.0', { tool: 'Bash', content: 'ls', scope: 'main', added_at: '2026-11-29T10:00:00.000Z' }],
+  ])(
+    'the agent can never write the tool rules (%p): refused by name, no card, nothing written',
+    async (path, value) => {
+      h = await start()
+      await ownerAsks(h)
+      const before = JSON.stringify(cfg(h))
+      const r = await propose(h, [{ path, value }])
+      expect(r.isError).toBe(true)
+      noCardMinted(h)
+      expect(JSON.stringify(cfg(h))).toBe(before)
+      expect(cfg(h).always_allow_tools).toBeUndefined()
+    },
+  )
+
   test('one forbidden path in a list of good ones refuses the whole proposal', async () => {
     h = await start()
     await ownerAsks(h)

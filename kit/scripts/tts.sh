@@ -4,6 +4,7 @@
 #   bash scripts/tts.sh play "text"                 speak through the Mac's speakers
 #   bash scripts/tts.sh file out.m4a "text"         render to a file (.m4a, .wav, .aiff, or .mp3 with ffmpeg)
 #   echo "text" | bash scripts/tts.sh play -        text on stdin
+#   bash scripts/tts.sh file --serve                stay running for Talos read aloud (TALOS_APP_TTS_SERVE=1): Kokoro only
 #
 # Engines, tried in this order, each skipped automatically when it is not installed (suggested, never required):
 #   qwen    Qwen3-TTS voice cloning via mlx-audio (Apple Silicon). Needs `bash scripts/voice/setup.sh --qwen` AND a
@@ -18,13 +19,24 @@
 # Long documents: do not speak a whole file. Write a short narration (what a person would say out loud, not a
 # raw read of the markdown) and render that. Phones play .m4a and .mp3 inline; send it with the reply tool's
 # `files`, and also send the same words as text.
+#
+# Serve mode (the bridge's TALOS_APP_TTS_SERVE=1 starts `tts.sh file --serve`): the Kokoro model loads once and stays loaded
+# while Talos reads a long message piece by piece. It prints `ready`, then makes one file per JSON line on stdin
+# ({"id": "...", "out": "...", "text": "..."}) and answers `ok <id>` or `error <id> <why>`. Only when the plain call would use Kokoro: with a Qwen
+# voice set up (your own voice), or with `say`, it exits 1 at once and Talos runs `tts.sh file <out> <text>` per piece instead,
+# so the voice never changes.
 set -euo pipefail
 MODE="${1:-}"; shift || true
+SERVE=0
+if [ "$MODE" = file ] && [ "${1:-}" = "--serve" ]; then SERVE=1; shift; elif [ "$MODE" = "--serve" ]; then SERVE=1; MODE=file; fi
 case "$MODE" in play|file) ;; *) echo "usage: tts.sh play \"text\" | tts.sh file out.m4a \"text\"" >&2; exit 2 ;; esac
 OUT=""
-if [ "$MODE" = file ]; then OUT="${1:?usage: tts.sh file <out> \"text\"}"; shift; fi
-if [ "${1:-}" = "-" ]; then TEXT="$(cat)"; else TEXT="$*"; fi
-[ -n "$TEXT" ] || { echo "tts.sh: no text" >&2; exit 1; }
+TEXT=""
+if [ "$SERVE" = 0 ]; then
+  if [ "$MODE" = file ]; then OUT="${1:?usage: tts.sh file <out> \"text\"}"; shift; fi
+  if [ "${1:-}" = "-" ]; then TEXT="$(cat)"; else TEXT="$*"; fi
+  [ -n "$TEXT" ] || { echo "tts.sh: no text" >&2; exit 1; }
+fi
 
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}/talos"
 KPY="$DATA/venv/bin/python"
@@ -40,6 +52,17 @@ SRC=""
 have_kokoro() { [ -x "$KPY" ] && [ -f "$DATA/models/kokoro/kokoro-v1.0.onnx" ] && [ -f "$DATA/models/kokoro/voices-v1.0.bin" ] && "$KPY" -c 'import kokoro_onnx, soundfile' >/dev/null 2>&1; }
 have_qwen_pkg() { [ -x "$QPY" ] && "$QPY" -c 'import mlx_audio' >/dev/null 2>&1; }
 have_qwen_ref() { [ -s "$VOICEDIR/ref.wav" ] && [ -s "$VOICEDIR/ref.txt" ]; }
+
+if [ "$SERVE" = 1 ]; then
+  # the same engine the plain call would pick, or no serve mode at all (one voice for the whole message)
+  case "$ENGINE" in
+    say|qwen) echo "tts.sh: serve mode is for Kokoro only (TALOS_TTS=$ENGINE)" >&2; exit 1 ;;
+    auto) if have_qwen_pkg && have_qwen_ref; then echo "tts.sh: Qwen3-TTS is your voice here and has no serve mode" >&2; exit 1; fi ;;
+  esac
+  have_kokoro || { echo "tts.sh: serve mode needs Kokoro (bash scripts/voice/setup.sh --kokoro)" >&2; exit 1; }
+  rm -rf "$TMP"; trap - EXIT # exec replaces this shell, so its exit trap would never run
+  exec "$KPY" "$KSCRIPT" --serve "${TALOS_TTS_VOICE:-af_heart}"
+fi
 
 if [ "$ENGINE" = auto ] || [ "$ENGINE" = qwen ]; then
   if ! have_qwen_pkg; then

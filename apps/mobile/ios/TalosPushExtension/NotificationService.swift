@@ -30,7 +30,9 @@ final class NotificationService: UNNotificationServiceExtension {
         contentHandler(
             opened.map {
                 Self.content(
-                    RichPush.deliver(inbound, opened: $0.content, keyId: $0.keyId, sealKey: $0.key, activeKeyId: activeKeyId),
+                    RichPush.deliver(
+                        inbound, opened: $0.content, keyId: $0.keyId, sealKey: $0.key, activeKeyId: activeKeyId,
+                        actCert: NativeKeyStore.holdsActCert(keyId: $0.keyId)),
                     from: request.content)
             } ?? plain)
         handler = nil

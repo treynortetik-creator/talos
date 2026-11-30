@@ -510,10 +510,10 @@ The `thread_session` tool (`apps/bridge/src/tools/sessions.ts`) lets the main se
   - `restarts`: the crash restarts the supervisor recorded (`by: "crash"`) and the restarts Main asked for through this tool (`by: "main"`, with its `why`, from `main_restarts`), oldest first, the newest 10. The owner's own button is in neither list.
   - A thread with no entry reads `state: null`, "no session yet (never started)"; asked for by id, a thread without its own session reads `state: null`, "answered by Main, no session of its own".
   - It also says when the supervisor heartbeat is stale (the Mac app is not running), and lists an entry the hub cannot read as `unreadable`.
-  - Who writes the fields: both supervisors write all three (the Linux one in `supervisor/worker-status.ts`), and move `last_turn_at` when a turn ends (the pane goes quiet after a pointer, a park waiting for the turn included). The owner's stop always records `owner`, whatever reason was there before. `needs_you.kind` is always Talos's own words (a dialog's name from a fixed list, a prompt's title from the detector's fixed table), never screen text.
+  - Who writes the fields: both supervisors write all three (the Linux one in `worker-lifecycle/worker-status.ts`), and move `last_turn_at` when a turn ends (the pane goes quiet after a pointer, a park waiting for the turn included). The owner's stop always records `owner`, whatever reason was there before. `needs_you.kind` is always Talos's own words (a dialog's name from a fixed list, a prompt's title from the detector's fixed table), never screen text.
   - Known on both sides, not yet fixed: adoption records `interrupted` over a reason already recorded (a session the owner was stopping that exits while the supervisor restarts reads "off: interrupted"); an idle live session found gone after a supervisor restart gets no reason; a park because Main's own launch narrowed (`main_narrowed`) or a sub-thread's settings would now be refused (`sub_refused`) reads as the owner's, since the protocol's `stopped_why` has no words for them yet.
 - `wake` writes a `resume` wake; `restart` writes a `restart` wake (same conversation). Both go through the same check as the owner's button (`router/session-control.ts`): not dedicated, the Mac app not running, an unreadable saved session and the usage governor refuse alike (trust mode's pass-through and its warning included). The default thread is refused by name. A busy session restarts when its turn ends, or after 15 minutes if it does not (the owner's stop limit, `WORKER_TIMING.owner_stop_s`; the Mac's `stopLimit`), as the button's does.
-- Restart applies an instruction edit now: a session reads its thread's instruction files (and the release's preamble and settings) when it starts, so a change to them reaches a running session at its next restart. After an update, the supervisor does that itself (restart-on-update, `dedicated.restart_on_update`, on by default): right after it starts and whenever the release it runs changes, each running session whose launch spec differs from the one it launched with (`spec_hash`: a new release, its own instruction files changed, or the guards re-pinned by the refresh at Main's start after a bun upgrade, which the Mac counts as a release change) is restarted once for that spec, resuming its conversation, one at a time, only while it is quiet (no turn, no draft in its box, no key in an attached client lately, nothing waiting on the owner, no background work under it), and held while the usage governor is not ok, off or unknown (no usage reading yet, which also lets a start through). The owner gets one line in the default thread: "Updated or instructions changed: restarted A, B; C restarts when its turn ends; D failed; E was not restarted (it did not start again)." (Linux: `supervisor/update-restart.ts`; the line's shared cases: `apps/desktop/Tests/Fixtures/update-restart-line.json`.) A session started in the agent folder picks up an edit to that folder's instruction files at its next restart; restart it to apply the edit now. To see, without changing anything, what an update would restart: `talos-app update-check --dry` on Linux (`Talos --update-check` on the Mac) prints one line per running thread session, `<thread id>  <state>` (unchanged, spec changed, instructions changed, no record, busy (would wait), or unknown (dry plan refused)), then a count, and nothing else: no file text, path, hash, environment or display name. It writes, audits and locks nothing. "Instructions changed" means only the instructions a session outside the agent folder is handed changed; each start records their digest (`WorkerLaunched.instructions_hash`) beside its spec hash. The report plans with Main's environment as a restarted supervisor rebuilds it (from the login shell), so for a Main started with an environment since changed it can say more than the running supervisor would restart.
+- Restart applies an instruction edit now: a session reads its thread's instruction files (and the release's preamble and settings) when it starts, so a change to them reaches a running session at its next restart. After an update, the supervisor does that itself (restart-on-update, `dedicated.restart_on_update`, on by default): right after it starts and whenever the release it runs changes, each running session whose launch spec differs from the one it launched with (`spec_hash`: a new release, its own instruction files changed, or the guards re-pinned by the refresh at Main's start after a bun upgrade, which the Mac counts as a release change) is restarted once for that spec, resuming its conversation, one at a time, only while it is quiet (no turn, no draft in its box, no key in an attached client lately, nothing waiting on the owner, no background work under it), and held while the usage governor is not ok, off or unknown (no usage reading yet, which also lets a start through). The owner gets one line in the default thread: "Updated or instructions changed: restarted A, B; C restarts when its turn ends; D failed; E was not restarted (it did not start again)." (Linux: `worker-lifecycle/update-restart.ts`; the line's shared cases: `apps/desktop/Tests/Fixtures/update-restart-line.json`.) A session started in the agent folder picks up an edit to that folder's instruction files at its next restart; restart it to apply the edit now. To see, without changing anything, what an update would restart: `talos-app update-check --dry` on Linux (`Talos --update-check` on the Mac) prints one line per running thread session, `<thread id>  <state>` (unchanged, spec changed, instructions changed, no record, busy (would wait), or unknown (dry plan refused)), then a count, and nothing else: no file text, path, hash, environment or display name. It writes, audits and locks nothing. "Instructions changed" means only the instructions a session outside the agent folder is handed changed; each start records their digest (`WorkerLaunched.instructions_hash`) beside its spec hash. The report plans with Main's environment as a restarted supervisor rebuilds it (from the login shell), so for a Main started with an environment since changed it can say more than the running supervisor would restart.
 - What an update would restart, read-only: on the Mac, `Talos.app/Contents/MacOS/Talos --update-check` (Linux: `talos-app update-check --dry`) prints one line per running session, `<thread id>  <state>` (unchanged, spec changed, instructions changed, no record, busy (would wait), unknown (dry plan refused)), then a count. It runs the update check's own dry plan and prints nothing else: no file text, paths, hashes, environment or names. It starts nothing, writes nothing, takes no lock and runs no tmux; exit 0 whatever it finds. "instructions changed" means only the instruction files handed to a session outside the agent folder changed (`launched.instructions_hash`); a session started in the agent folder picks up an edit to that folder's instruction files at its next restart; restart it to apply the edit now.
 - `wake` looks at the published state first, because a resume wake does nothing to a running session: on a `starting`, `live` or `busy` session it is refused ("already running"), and on a `failed` one too (the Mac does not start a failed session on a resume; restart clears the failure). Both write no wake file and post nothing. On `parking` or `stopping` it is passed on: both supervisors start the session again once it has stopped, and the answer says so.
 - No `fresh` and no `park`: each is refused in a sentence. A fresh conversation stays the owner's button.
@@ -725,7 +725,7 @@ BRIDGE runs `claude plugin install <name>@<marketplace> --scope user` with `CLAU
 against `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` first), makes sure it is on at user scope (`claude plugin enable`), and ends the card in words (never the command's own
 output). On a Talos distro (`kitAnchor()` is not `home`) nothing is installed from the phone: the request is refused with a plain reason, again at the tap.
 The install is not awaited under the card's lane barrier (it can take minutes), and an install in flight when the bridge stops is ended in words (`recover`).
-Main and every thread then load it: the enabled-plugin set is part of a session's launch (`WorkerLaunched.plugins`, `supervisor/worker-launch.ts`), so a running
+Main and every thread then load it: the enabled-plugin set is part of a session's launch (`WorkerLaunched.plugins`, `worker-lifecycle/worker-launch.ts`), so a running
 thread session restarts through the normal park AFTER ITS TURN, never by cutting one. With an `mcp_allow` list a plugin that has no MCP server (skills,
 commands, agents, hooks) is no longer switched off (`planWorkerMcp`; one with servers not on the list still is). For each thread that HAS a list, the plugin's
 servers are offered as `plugin:<name>:<server>` through the ordinary settings proposal (`config_propose`: a card, or direct by its own rules). Approval-hook
@@ -921,8 +921,8 @@ Asked for by the owner on 2026-11-15; the rules below are the build lead's.
 
 A thread session's Claude Code pane can stop on a dialog only the owner may answer. For three known dialogs the owner now
 answers with a tap, on the iPhone, the web app or the Mac app, instead of in Terminals. **In scope:** folder trust (`trust`), MCP
-server consent (`mcp_consent`) and login (`login`). **Not in scope:** any dialog Talos does not
-recognise; it keeps the thread line "This thread's session is waiting on a '<prompt>' prompt; open this thread in Terminals on the Mac to answer." (on Linux: "…; attach on <machine> to answer: talos-app supervise attach <id>") There is no
+server consent (`mcp_consent`) and login (`login`), and on the Mac a plain numbered menu nobody names ("A menu nobody names" below).
+**Not in scope:** any other dialog Talos does not recognise; it keeps the thread line "This thread's session is waiting on a '<prompt>' prompt; open this thread in Terminals on the Mac to answer." (on Linux: "…; attach on <machine> to answer: talos-app supervise attach <id>") There is no
 Face ID or step-up: the tap is the approval. The first answer wins; every other face shows "Answered on <device>".
 
 **The tool permission and the agent's own question (Mac, pane-prompts rows 8 and 9).** When Claude Code asks its own permission question in
@@ -948,9 +948,152 @@ for Main (`supervisor.main_dialog`). Kinds `tool_permission` and `agent_question
   Allowed. A Main card the phone does not acknowledge in 15 s gets the plain line; Main's stall alarm waits 10 minutes behind an offer.
 - A timed-out key is never sent again for that card; the unchanged screen is offered again, new id, after a short memory (the same
   rule as the safety popups).
-- A question with several tabs (`← ☐ A  ☐ B  ✔ Submit →`) is NOT put on a card question by question: the thread gets one line, "asking
-  several questions at once, which Talos cannot put on a card. Answer them at the Mac."
+- **Several questions at once** (AskUserQuestion with 2 to 4 questions) are tabs: `←  ☐ Color  ☐ Size  ✔ Submit  →`, one question on screen,
+  footer `Enter to select · Tab/Arrow keys to navigate · Esc to cancel` (not the one-question footer), and a last tab that reviews the answers and has
+  `1. Submit answers` / `2. Cancel`. Measured on 2.1.332: `Tests/Fixtures/real-2.1.332-ask-tabs`. `PaneTabs` reads them, as exactly as `PaneSelect`.
+  They become **one card** with every question, its options and `Other…`.
+  - **Reading every tab.** The pane shows one tab, and which one is marked by colour only, so once the first look has held still the Mac walks:
+    `←` until it does nothing (the first tab, as measured), `→` over one tab fewer than the header names, `←` back to the first. Arrows pick
+    nothing, and **the walk never steps onto the review tab**, where one key submits. It starts and goes on only while all of this holds, asked
+    before each arrow: the bridge wants a card of tabs for this thread (`tabs-wanted.json` below), **no person's tmux client is attached** to the
+    pane, however long it has been quiet (clients that cannot be read count as one, and so does everyone on Main without tmux, where the owner's
+    terminal is no client; the remote view's own client does not count, but while a remote terminal that can type is open on the session the
+    bridge takes `tabs-wanted.json` away), no tab is answered, and the cursor is not in a text field (there the arrows edit the text). A walk that stops part way goes back to the tab it started
+    on, each of those arrows under the same rules; when that cannot be done it presses nothing more. Either way the ask is left at the Mac
+    (`pane_tabs_left_at_mac` in the log, `back=` saying which). **Once per appearance**: after that, or after an answer went, no more arrows
+    and no new card until the tabs have left the pane. If a `←` took longer than the 2 s it gets to show, the Mac could take a later tab for the
+    first; it would then see the review tab, leave it with `←` and make no card.
+  - **Wire.** `dialog.questions: [{header, question, options, free_text?}]` on an `agent_question` whose `subject` is null, `options` is `[]` and
+    which has no `free_text`. A bridge from before this refuses the empty `options`, so it makes no card (never one for the first tab alone). The
+    bridge makes the card only when the relay lists `ask-tabs/1`, which a relay adds, past the 20 names an older reader takes, only for a bridge
+    whose hello listed it. The one signed `card.resolve` carries `answers: [{choice, text?}]`, one per question, instead of `choice`; the answer
+    file says `action: "answers"`. The relay refuses (`bad_frame`) a tap whose `answers` don't fit the card's questions, or any `answers` on a card
+    with one question, and the card stays pending; the bridge checks again. The Mac checks the signed card's `questions` against its own record. A question with `free_text` also carries
+    `text_max`, the widest answer the pane's one row can show back (every character from U+1100 up counted as two columns). No card is made when
+    the questions are too long for the answer file to carry.
+  - **Answering.** One digit per tab (free text: the digit, the words, Enter, which goes only once the field shows exactly those words), then `1` on
+    the review tab, and only when that tab lists exactly the questions with the answers given and warns of nothing unanswered. Every key follows a
+    fresh read of the exact page (`KeyGuard.Intent.paneTabs`: which question, which tabs are answered) and is refused otherwise. A mismatch, a
+    person typing or a key not seen to take stops everything after it: the result is `partial`, reason `tabs` ("Stopped part way, so nothing was
+    submitted…"), or `unconfirmed` for the Submit key itself, which counts as taken only once the tabs are gone on two matching looks with
+    something drawn. Each key is also tied to the row the cursor was on at the Mac's last read, and Enter to exactly the words the field held. No
+    digit or arrow goes while the cursor is in the text field, and the words go only into an empty one. All answers are checked before the first
+    key: against the card, and each "Other" answer against the pane as wide as it is then. Words that read as one of the rows already there
+    (spaces aside), start with `[`, end with `✔`, hold `│` or are longer than the row are refused; the card and the bridge refuse them too.
+  - **Left at the Mac** (no card; the thread gets "asking several questions at once, which Talos cannot put on a card. Answer them at the Mac."):
+    checkbox (`multiSelect`) questions, tab names cut with `…` or a header over two rows (measured at 60 and 30 columns), an ask already partly
+    answered or with the cursor in a text field, two tabs with the same question, two options that differ only in spaces, a pane with a person's
+    terminal attached or a remote terminal that can type open on it, Main without tmux, and anything else not read whole. There is no Mac popup for several
+    questions. When Claude Code's permission hook already mirrors the ask as one card per question (above), the bridge makes no second card.
+
+**A menu with no reader of its own (Mac).** Every numbered select menu reaches the phone. One that no reader above recognises, and that
+is read whole, becomes a card of kind `generic_select`, for a thread session and for Main (`supervisor.main_dialog`). Risky ones are
+marked, and are answered in the app only. The card shows the menu's own text as read and one button per row.
+
+- **Read** (`PaneSelect`, `PaneGeneric.swift`) only when all of it is there: one frame rule above it, 1 to 8 rows of text under the rule,
+  2 to 6 options numbered from 1 with one cursor, only blank rows between the first option and the footer, and as the last row one of
+  `Enter to select · ↑/↓ to navigate · Esc to cancel`, `Enter to confirm · Esc to cancel` or `Enter to select · Esc to cancel`. No second
+  numbered list, and at most 500 characters of text.
+- **Left at the Mac** (the thread gets the line), because a digit cannot safely answer what the card would show:
+  - anything not read whole, and anything under an option (a description included: the pane's text cannot tell it from the rest of a
+    wrapped label, and a button must never name only part of what it picks);
+  - _hidden, drawn or cut text:_ invisible, direction-changing, control or private characters, `…`, the replacement mark, drawn boxes,
+    blocks and shapes, spinner dots;
+  - _checkboxes and tabs:_ ticks, boxes, radio circles, `[ ]` or `( )` at the start of a row (spaces inside included), `√`, `×`, a question
+    header's box, the arrows `←`, `↑`, `↓` and the tabs' footer (`→` is read: Claude Code's own menus use it);
+  - _a list that goes on or a cut label:_ `⋯`, `⋮`, `⇩`, or an option ending `...`;
+  - _a place to type:_ an option that ends `:`, holds `__`, starts `Other`, `Chat about` or `Input`, has the word `write`, `type`, `enter`,
+    `paste`, `custom`, `feedback`, `describe`, `specify`, `reason`, `edit`, `explain`, `comment`, `search` or `filter`, says `your own` or
+    `something else`, or says `tell Claude` without ending `(esc)`; no digit goes while the cursor is on an option that says `tell Claude`; a
+    row such as `type to …`, `Search:` or `ctrl+g`; and the focused field's footer;
+  - _the screens other readers own_ (trust, MCP consent, bypass, development channel, first-start, sign-in, the API key question, computer
+    use, usage limit, a tool permission, the agent's question), however little of one its own reader could read: short stems of their words
+    (such as `mcp server`, `trust th`, `login method`, `limit reached`, `out of usage`), the usage menu's title wrapped over two rows beside
+    one of its options, a tool's header with `do you want` or `would you like`, a `☐`, a `╌` box or their footer keep them from becoming a
+    generic card. Only the rows under the frame rule are looked at, wrapped rows joined with and without a hyphen at the cut. A menu of
+    another kind that uses one of these stems also stays at the Mac. Their own readers and cards are unchanged.
+- **How risky** is said by the bridge (`apps/bridge/src/generic-menu.ts`), so there is one list and no copy of it in the Mac app:
+  `packages/protocol/fixtures/needs-you/claude-menus-2.1.332.json`, the select menus found in the strings of the 2.1.332 binary, each
+  `harmless`, `grant`, `money`, `account`, `destructive` or `outward`, with the reason. It may not hold every menu.
+  - **Harmless**, word for word (all the text above the options and every option in order, case, letter forms and runs of space aside;
+    text a version supplies must match the entry's own pattern): an ordinary card, `risk: low`, no warning. One option or row of text
+    different is another menu.
+  - **Every other menu** is `risk: high` with a warning in the card's `warning`, which the owner's signature covers
+    (`DIALOG_WORDING.menuWarning`):
+
+    | class       | line                                                   |
+    | ----------- | ------------------------------------------------------ |
+    | grant       | This gives the agent more access.                      |
+    | money       | This can change what you spend.                        |
+    | destructive | This can delete or lose work.                          |
+    | outward     | This sends or publishes something.                     |
+    | account     | This changes your account or sign-in.                  |
+    | unknown     | Talos doesn't know this menu. Read it before you pick. |
+
+  - A listed menu is found by its title in the first rows of its text (more text may follow) together with every choice of the entry that
+    Claude Code does not fill in, or, with no title, by exactly its options. A listed entry that has neither title nor fixed options (only
+    text filled in while it runs) cannot be found.
+  - The menu's words are read too, listed or not: every row and option apart, and the rows joined by nothing, so a word cut by a row's end is
+    found. **The warning joins the line of every class the list or the words name**, in the order money, destructive, grant, outward,
+    account. A card takes 160 characters: all five lines are longer, and the account line is then left off. When a limit resets is not read
+    as losing work. With no class named the line is `unknown`. The words only choose the lines. They never refuse a card, and no word list
+    knows every wording: a risky menu in words it does not know still gets a high-risk card, with the unknown line.
+  - A bridge that has no judgement for a generic menu makes it high risk with the unknown line.
+- **A high-risk card is answered in the app only**, by the rule every high-risk card has: the relay and the bridge each refuse a
+  notification's answer (`open_in_app`). A dialog card of any kind is also never offered Approve in a notification, and the page never
+  approves one from a notification tap (`pushApprove.ts`).
+- **What this does not cover.** The pane's text cannot prove which part of Claude Code drew it: another program that draws a menu in the
+  reader's shape gets a card, and one that draws a listed harmless menu word for word gets an ordinary one. The binary's strings are not
+  a live screen. With 2.1.332 several of its menus draw a line under each choice or no numbers, and so stay at the Mac.
+- **No card without a guard on the keys.** Before every new card id (an expired card's replacement included), no attached client may have
+  typed lately, and clients that cannot be read count as typing. Main without tmux gets no such card and no key: that terminal has no
+  clients to ask about. When no card can be made, the thread gets the prompt's line.
+- **Answer.** Only the owner's own signed tap (`DialogProofCheck`). There is no Mac popup for it, and a popup answer is refused. The Mac
+  sends ONE digit, after a fresh read of a menu equal to the offered one in text, options and footer (not the cursor), under
+  the same key-guard binding as the agent's question (`Intent.pane`). No Enter and no arrow ever go. A menu still on screen afterwards is
+  reported as not seen to take. First answer wins; the other devices show "Answered on <device>".
+- **Feature.** The bridge makes the card only when the relay lists `generic-select/1`, which a relay adds, past the 20 names an older
+  reader takes, only for a bridge whose hello listed it. Without it there is no card and no card file, so the thread gets the same line as
+  before. A bridge from before the kind reads no dialog. An app from before it, served by a newer relay, shows the card as one to answer
+  on the Mac. With a card posted the Mac sends no line of its own; if the card expires, the bridge's one line says its card expired and
+  nothing was pressed.
+- Not captured: no real screen of such a menu is in the fixtures (`synthetic/generic-select.txt` is written by hand), and
+  that a digit picks the row at once is assumed from the agent's question. Linux supervisors do not read these menus.
+
 - Not yet: Linux supervisors do not read these two prompts (their threads keep the old line), what a typed word looks like in the free-text row is assumed (not captured).
+
+- Not yet: what a typed word looks like in the free-text row is assumed (not captured).
+
+**The same prompts on Linux and WSL** (thread sessions; `supervisor/pane-select.ts`, the port of `PaneSelect`, and
+`worker-lifecycle/worker-pane-prompts.ts`). A tool permission, the agent's question and the usage-limit menu become the same cards,
+through the same checks on a tap (the owner's signature from a paired device, this card, this sighting, once). Both readers are held
+to one verdict table over every capture and synthetic screen (`Tests/Fixtures/pane-select-vectors.json`: kind, card subject, and
+the text an answer is tied to, byte for byte). **Every answer on Linux is ONE key**, so some buttons stay on the Mac:
+
+| Card             | Linux offers                                                      | The key                             |
+| ---------------- | ----------------------------------------------------------------- | ----------------------------------- |
+| Tool permission  | `Allow once`, `Deny`                                              | the number on the `Yes` or `No` row |
+| Agent's question | its rows; no `Other…` (free text takes a number, words and Enter) | the number on the row               |
+| Usage limit      | `Stop and wait`; no `Switch model` (Escape, `/model`, Enter)      | Escape                              |
+- The offer waits until the prompt's own rows have held still. The key follows a fresh exact read with nobody's tmux client typing,
+  and the host's key guard reads the pane again itself (`KeyIntent` `pane`): only the offered screen, only the number of a row the card
+  has a button for (never a standing grant), Escape only on the usage-limit menu, nothing in copy mode.
+- A question gets no card while the cursor is in its text field, or when its `Type something.` row cannot be found: there a number
+  is typed as text.
+- A key not seen to take the screen away is "sent, not seen to take": never reported as pressed, never sent again for that card.
+  The screen counts as gone only after two looks in a row without it (Mac too): one capture can catch a redraw halfway.
+- A prompt that leaves the pane, even for a moment, spends its card (Mac too): what comes back may be another ask that reads the
+  same, so it gets a new card once it holds still.
+- Never a card, on either side: a command Claude Code withholds (`(value cannot be shown in full…`), text with `…` or `⋯` in it,
+  and a tool prompt whose top rule is not at column 0 or whose header is not one space in (with the real ones scrolled off, rows of
+  a command can look like them).
+- A settled screen no card can answer ends an offer that is disturbed, run out or made for another screen, and a card holds the
+  thread's line back only while it waits for a tap on an offer that is not disturbed.
+- Anything not read exactly keeps the old line ("…attach on <machine> to answer: talos-app supervise attach <id>", or the
+  usage-limit line), and so does a card that never arrives within 15 s. A tool permission or question on offer holds that line back as
+  a known dialog does.
+- Still the old line on Linux: several questions in tabs, the computer-use and every other prompt, and **Main** (the Linux
+  supervisor publishes no `main_dialog` for these). A Windows host has no pane key, so it makes none of these cards.
 
 **The computer-use permission dialog** (`Computer Use needs macOS permissions`, from a computer-use tool's `request_access` while macOS
 has not allowed the program) is neither: it is never offered as a card, because Enter on its first row opens System Settings on the
@@ -1003,15 +1146,15 @@ card says how far it got (result outcome `partial`, reason `closed`, `typed` or 
   session's model"), when it resets if the screen says (rebuilt from numbers and a time zone the system knows), and that Talos pressed
   nothing; no terminal, no pane, no command. The log says `usage_limit_seen` with `line=yes` or `line=held_hourly`.
 
-On Linux (the supervisor in `apps/bridge/src/supervisor/`, `usage-limit.ts`, ported from `UsageLimitScreen` with its tests; **no card yet**, FOLLOWUPS
-"usage-limit card on Linux") the same screen is its own kind for every reader (`liveDialog`, `classify`: `usage_limit`; the prompt detector and the tap reader see none):
+On Linux (the supervisor in `apps/bridge/src/supervisor/`, `usage-limit.ts`, ported from `UsageLimitScreen` with its tests; a thread session's
+card has **Stop and wait** only, "The same prompts on Linux and WSL" above) the same screen is its own kind for every reader (`liveDialog`, `classify`: `usage_limit`; the prompt detector and the tap reader see none):
 
 - every key Talos sends goes through `TmuxPtyHost`, which reads the coloured pane first and allows the key only for what the sender
   states it means to press (`key-guard.ts`, an allowlist): typing Talos's line into Claude's own input box when it is live,
   empty, and has only Claude Code's status rows under it (`box-frame.ts`; the Enter and Backspaces when it holds exactly that
   line, drawn as Claude Code draws typed text), or a key for a named dialog when that kind's exact reader matches the live region
-  (the option reader for trust and MCP consent, the same one first-start answers by). Nothing goes to this menu anywhere on the
-  pane, to a select Talos cannot name, to an unreadable pane, or with no intent; a refused pointer is told to the thread once,
+  (the option reader for trust and MCP consent, the same one first-start answers by), or the one key of a pane card (above). Nothing
+  but its own card's Escape goes to this menu anywhere on the pane, and nothing goes to a select Talos cannot name, to an unreadable pane, or with no intent; a refused pointer is told to the thread once,
   after the hold wait, and the audit's `worker_pointer_held` says why (the guard's code, and the row under the box that is not one
   of Claude Code's); a first-start key refused three times on one screen leaves the start waiting on that screen, said once;
 - what the key guard reads is the screen, and the screen can be drawn by anything that prints there: a status line a hostile
@@ -1136,9 +1279,10 @@ card's binding)**, strict fields, `control_id` of `[A-Za-z0-9_-]{1,64}` acted on
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `workers.json` `supervisor.main_dialog` (Mac → bridge) | Main's own dialog, the development-channels warning, in the same shape as `dialog` below with `kind: dev_channels`, `subject` = the channels (comma separated) and, when the guard refused because Main's start command is not the confirmed one, `launch_changed`: a list of `folder\|program\|flags\|env` (names only; empty = not confirmed yet). The bridge makes the card on the default thread; the card and result files are in `workers/<default thread>/`; Main's answer is `main-dialog-answer.json` there, apart from a worker's `dialog-answer.json`. Not read from a worker's pane                                                                                                                                       |
 | `workers.json` `threads.<id>.dialog` (Mac → bridge)    | `{ id, kind: trust\|mcp_consent\|login, subject: string\|null, options: string[], cursor: int\|null, seen_at, expires_at }`. `expires_at` = `seen_at` + 86 400 s (a day; an older Mac wrote 900 s, and a reader takes whatever the file says). `options`: 1 to 6 labels of at most 120 characters (none for login); `subject` at most 500. Anything that does not fit reads as "no dialog" and the rest of the file stays valid                                                                                                                                                                                                                                                                                                       |
+| `tabs-wanted.json` (bridge → Mac)                      | `{ v:1, thread_id, at }`. There while a card of several questions could be made for the thread: the relay lists `ask-tabs/1` no question of the permission hook's waits and no remote terminal that can type is open on its pane (`main` is the default thread's). Rewritten every 10 s, removed when that stops (at once when the hook takes an ask, or such a terminal is being opened) and when the bridge stops; the Mac ignores one older than 45 s. Without it the Mac presses no arrow. It answers nothing: forged, the most it does is let the Mac read an ask that nobody's terminal is attached to                                                                                                                          |
 | `dialog-card.json` (bridge → Mac)                      | `{ v:1, dialog_id, card_id, thread_id, status: waiting\|answered\|closed\|expired, by?, label?, at }`. Written when the card is made and rewritten when it changes. **The Mac posts its old thread line only when no such file naming this dialog appears within 15 s of first seeing it** (`DIALOG_CARD_WAIT_MS`: one whole 10 s poll plus the write; the bridge normally makes the card within a second of `workers.json` changing). An old bridge, a relay without `needs-you/1` or a bridge that is down never writes it, so those get today's behaviour. While a file for the dialog exists the Mac posts no line for it; the bridge posts the expiry line. **Display only**: a forged one can only hide the Mac's fallback line |
-| `dialog-answer.json` (bridge → Mac)                    | `{ v:2, dialog_id, choice\|action:'open', label, by, at, control_id, proof }`, strict, at most 16 KiB. `choice`, `action`, `label` and `by` are for display and logging only. `proof = { signed, osig, device_id, binding }`: see "How the Mac verifies an answer". The Mac acts once per `dialog_id`, deletes the file, and always writes `dialog-result.json`                                                                                                                                                                                                                                                                                                                                                                       |
-| `dialog-result.json` (Mac → bridge)                    | strict: `{ v:1, dialog_id, control_id?, source: card\|mac, outcome: pressed\|nothing_pressed\|opened, choice?, label?, reason?, at }`. `source:'card'` answers one bridge answer (`control_id` required; `pressed` carries `choice` and the `label` the screen showed; `nothing_pressed` carries `reason`: `screen_changed`, `already_answered` or `unverified`). `source:'mac'` is a popup press (no `control_id`; `pressed` or `opened`). The bridge deletes the file once used                                                                                                                                                                                                                                                     |
+| `dialog-answer.json` (bridge → Mac)                    | `{ v:2, dialog_id, choice\|action:'open'\|'answers', label, by, at, control_id, proof }`, strict, at most 16 KiB. `choice`, `action`, `label` and `by` are for display and logging only. `proof = { signed, osig, device_id, binding }`: see "How the Mac verifies an answer". The Mac acts once per `dialog_id`, deletes the file, and always writes `dialog-result.json`                                                                                                                                                                                                                                                                                                                                                            |
+| `dialog-result.json` (Mac → bridge)                    | strict: `{ v:1, dialog_id, control_id?, source: card\|mac, outcome: pressed\|nothing_pressed\|opened\|partial, choice?, label?, reason?, at }`. `source:'card'` answers one bridge answer (`control_id` required; `pressed` carries `choice` and the `label` the screen showed; `nothing_pressed` carries `reason`: `screen_changed`, `already_answered` or `unverified`). `partial` is an answer that stopped part way, with `reason` `closed`, `typed` or `cleared` (a usage-limit answer) or `tabs` (several questions: nothing was submitted). `source:'mac'` is a popup press (no `control_id`; `pressed` or `opened`). The bridge deletes the file once used                                                                    |
 | `dialog-proofs-used.json` (Mac only)                   | `{ v:1, used: string[] }`, the newest 64. Each entry is `<dialog_id>\|<sha256 of proof.signed>`, for every proof that checked out, written before any key is sent. A copy of a tap (the same signed text, however its signature is spelled) is answered `already_answered`, after a relaunch too. The bridge never reads it; its guard keeps tools off it                                                                                                                                                                                                                                                                                                                                                                             |
 | `main-dialog-proofs-used.json` (Mac only)              | The same list for Main's development-channels card, beside `main-dialog-answer.json` in the default thread's folder, kept apart from a worker's on that thread                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
@@ -1235,6 +1379,67 @@ opened, nothing pressed with each reason, and a popup press).
   same build.
 - `NATIVE_APPROVABLE_KINDS` does not include `dialog`: a notification opens the app, and a notification Approve of a dialog card is
   refused by the relay and the bridge.
+
+## Signing in from the phone
+
+A thread session that shows "Not logged in" (Linux, WSL or the Mac) reaches the owner as a card, **"Claude needs you to sign in on <thread>"**,
+with Claude's sign-in link, a box for the code and **Send**. The code is typed into the supervisor's own `claude auth login`, not into
+the thread's pane; once Claude says it is signed in, the waiting sessions restart. The Mac app keeps its own sign-in window too; "On
+the Mac" below says how the two meet. The card is a `dialog` card of kind `login` whose payload has a `signin_url` (protocol `signin-card.ts`); without one a login
+card is the "Open on the Mac" card of "Needs-you prompts".
+
+- **Gate.** The relay ships the web app, so it says whether the app can draw the code box: it lists `signin-card/1` in the `ready` of a
+  bridge that lists `turn-push/1` (a bridge that reads a longer `ready`). While it does, the bridge keeps `signin-app.json` fresh. The
+  supervisor starts a login only while that file is fresh. Otherwise nothing starts and the thread line says where to sign in.
+- **The thread line.** While a phone can take a code, the supervisor holds the signed-out line for up to 30 seconds. It names the
+  card only once the bridge says (`posted` in `signin-app.json`) that the card for the waiting link has gone out; otherwise it
+  says to sign in on the computer. The line never carries the sign-in link.
+- **Files** in `$TALOS_APP_HOME` (0600): `signin.json` (supervisor writes: the waiting link, and what came of the last one),
+  `signin-answer.json` (bridge writes, supervisor takes by rename and removes), `signin-app.json` (bridge writes).
+- **The code is signed.** Send is an edited `card.resolve` (`edited.fields` is the one `code` field, with `edited_hash`), so the code is
+  inside what the owner's key signs. The bridge and then the supervisor check the signature against `devices.json`, that the card
+  carries the link and the id waiting now, and that the tap is at most 15 minutes old. Each link takes one code. An answer that fails
+  types nothing. The supervisor does not store or log the code. The relay stores the owner's frame, sealed, to send it on; once
+  the computer acks that it has taken it, the relay rewrites the stored event without the code (`signin-code.ts`). The event
+  stays for the other devices. A tap the computer never takes keeps the code until the relay's buffer runs out (`BUFFER_DAYS`,
+  7 by default). Rewriting the row is not a secure erase of the database file, and the owner's other open devices get the frame
+  live as it was sent.
+- **Link.** Only an https link to one of Claude Code's own sign-in pages gets into the file, the card or the page, matched by exact
+  host and path (`SIGNIN_PAGES` in the protocol's `signin-rules.ts`).
+- **The files.** The guards refuse a session any command or file tool that names `signin.json`, `signin-answer.json`,
+  `signin-app.json` or `signin-answer.json.taken`, and their `Read` and `Edit` deny rules cover them. With the OS sandbox on, its
+  lists name all four too: no sandboxed command can read or write them, with or without the guards.
+- **Unused cards.** When a card ends with no code typed (it could not be handed over, the supervisor could not check it, the
+  login did not take it, or nothing took it in time) and the same login still waits, one replacement card is made, never a
+  second. A typed code that neither signs in nor is refused within 90 seconds restarts the login, which brings a new link.
+- **Nobody there.** A login that dies with no code typed is started again after 5 and then 10 seconds, three starts in all.
+  After three sign-ins in a row that ended with no code typed, the next waits for a message from the owner (or for a time
+  when nobody is signed out).
+- **Endings.** A wrong code fails the card and a new card comes with a new link. A login that times out (15 minutes) or is replaced
+  closes its card. A code with no report in two minutes ends the card as unconfirmed.
+- **Not covered:** Main being signed out. The bridge runs inside Main, so no card can be made then.
+
+### On the Mac
+
+`PhoneSignIn` (TalosSupervisor, started and stopped with the thread sessions) is the Mac's twin of `signin.ts` and `signin-desk.ts`,
+and `SignInRules` (TalosDesktopCore) of `signin-rules.ts` and `verifySignInAnswer`. The login is a `ClaudeLoginSession`. Both sides read
+`packages/protocol/fixtures/signin/vectors.json`: links, codes, signed answers with the reason each is refused for, and the files
+(`signin-vectors.test.ts`, `SignInCardRulesTests.swift`). The files, the gate, the three tries, the backoff, the owner-message rule,
+the one code per link and the result file are the same. Where the Mac differs:
+
+- **One card.** The Mac also offers a signed-out session as an "Open on the Mac" login card. That offer is left out of `workers.json`
+  while `signin-app.json` is fresh and a phone login waits for a code, is being retried or has just succeeded. It comes back once none is
+  coming (the tries are used up, the sign-in failed or did not clear the screen, the Mac's own window is signing in). The Mac's own popup
+  keeps it. With no fresh file, the card and the thread line are as before.
+- **Only a thread session starts a login.** Main signed out starts none (no bridge runs to make a card). If Main shows the sign-in when a
+  login succeeds (a start waiting on it, or a running session whose login expired), it is restarted with the threads, once.
+- **The Mac's own sign-in window wins.** While it runs a login, the phone's is ended and none starts.
+- **No browser tab.** The login runs with `BROWSER=/usr/bin/true`. Not checked: an `env.BROWSER` in the user's own Claude settings may
+  override it, and the Mac would then open a tab.
+- **Link spelling.** The Mac takes a listed page only when written plainly (printable ASCII, no dot segments or backslash). The
+  TypeScript check parses the link first and also takes such spellings. The Mac is never looser.
+- **Waits** (backoff, hung code, ten minutes between sign-ins, the two minutes after a success) run on a clock that stops while the Mac
+  sleeps. The login's 15 minutes and the files' ages are wall clock.
 
 ## A thread session that stopped on an API error or a refusal
 
@@ -1393,3 +1598,24 @@ now sends for it over the session's own hub connection, as the thread that conne
   connection): the session says Talos is older than this session and asks for a restart. An older, key-holding session works
   against a newer bridge as before. With no hub, files and pages answer "Talos isn't running on this computer, so nothing was sent.
   Start Talos and try again."
+
+## Where the thread-session lifecycle lives (worker lifecycle step 1)
+
+All of a thread session's lifecycle on Linux and WSL is one module, `apps/bridge/src/worker-lifecycle/`, with three operations
+(`index.ts`, types in `interface.ts`):
+
+- `submit(id, thread, intent)` asks for a start, a park, a restart or a stop and answers a receipt (accepted, refused with a reason, or
+  unavailable); the same id gets the same answer and is carried out once.
+- `observe()` gives the latest snapshot of what workers.json says (plus the threads waiting on the owner and the process groups that
+  are the lifecycle's own); a slow reader gets the newest, never a backlog.
+- `detach()` settles what is in flight and lets every session run on, for the next supervisor to adopt.
+- `events()` tells, in order and not coalesced, that a session exited (with what asked for it) or ended a turn; `logWorkerEvents` writes
+  them as lines in `<talos home>/worker-events.jsonl` and `readWorkerEvents` reads them back, for the bridge, which is another process.
+
+The module owns the one-second heartbeat and the order of everything; no host ticks it, writes a state, or sequences a park and a
+restart. Every state change goes through `transitions.ts` (`moveTo`, over `WORKER_TRANSITIONS`). It takes one `WorkerPort`
+(`packages/protocol/src/worker-port.ts`) in five groups (panes, config, launch, platform, post and audit) and a clock: `talos-app
+supervise` builds the real one (`supervisor/worker-port-wiring.ts`), and tests use the fake port and fake clock in `packages/testkit`
+(`fake-worker-port.ts`). The scenario tests are in `apps/bridge/test/worker-lifecycle/`, each compared with a golden trace of what the
+old engine did (`traces/`, rewritten only from a checkout of that engine). workers.json v1 and the wake, control, ready and nonce files are
+unchanged; the Mac app does not use this module yet.

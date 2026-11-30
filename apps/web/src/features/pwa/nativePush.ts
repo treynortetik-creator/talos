@@ -28,6 +28,7 @@ import {
   storeNativeGrant,
   unregisterNative,
 } from '../../lib/nativePush.ts'
+import { ensureActDevice } from './nativeActDevice.ts'
 import {
   choice,
   choiceGeneration,
@@ -166,6 +167,7 @@ export async function registerNativeGrant(d: Deps, stillOnIn: () => boolean = ()
       return false
     }
     setGrantStored(true)
+    await ensureActDevice(d, stillOn)
     return true
   } catch {
     return false
@@ -222,6 +224,7 @@ async function renewNativeGrant(d: Deps, stillOn: () => boolean): Promise<void> 
   // Keychain while the relay keeps its copy).
   if (left >= GRANT_RENEW_BEFORE_MS && grantStored()) {
     set({ rich: true })
+    await ensureActDevice(d, stillOn)
     return
   }
   const rich = await registerNativeGrant(d, () => stillOn() && textChoice() === 'on')

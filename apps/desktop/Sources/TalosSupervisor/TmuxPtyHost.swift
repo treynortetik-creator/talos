@@ -737,6 +737,14 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
   }
 
   @discardableResult
+  public func sendTabArrow(_ a: TabArrow) -> SendOutcome {
+    guard lock.withLock({ paneId }) != nil else { return .failed }
+    let r = tmux(commands.sendTabArrow(a))
+    if r.timedOut { return .unknown }
+    return r.ok ? .sent : .failed
+  }
+
+  @discardableResult
   public func sendEscape() -> SendOutcome {
     guard lock.withLock({ paneId }) != nil else { return .failed }
     let r = tmux(commands.sendEscape())

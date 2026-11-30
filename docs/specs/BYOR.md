@@ -2,6 +2,8 @@
 
 Status: draft, 2026-11-10. Source: ROADMAP.md, "App Store release + bring-your-own relay". Code refs are `~/Documents/talos-app` at the 2026-11-10 checkout. "Verified" means read in code or fetched live today; "inferred" means my reading, not checked.
 
+> **Since this draft:** the passkey step-up was removed on 2026-11-14. No card needs a passkey, so what this draft says about step-up for risky cards is history (docs/SECURITY.md, No step-up).
+
 ## 1. Goals and non-goals
 
 **Goals**

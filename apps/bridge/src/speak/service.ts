@@ -25,10 +25,17 @@ import type { Logger } from '../log.ts'
 import type { MediaStore } from '../media.ts'
 import { say as hostSay } from '../owner-words.ts'
 import { readRegularFile } from '../safe-open.ts'
-import { SPEAK_CACHE_PREFIX, synthesize, type TtsResult } from '../tts.ts'
+import { AUDIO_MIME, SPEAK_CACHE_PREFIX, synthesize, type TtsResult } from '../tts.ts'
 import type { SpeakBody } from '../v2-seams.ts'
+import { audioDurationMs, canJoin, joinAudio, joinable } from './audio-join.ts'
+import { speakChunks } from './chunks.ts'
+import { TtsServer } from './tts-serve.ts'
 
-/** Syntheses running at once. A Mac's voice model is heavy; more than this queue (the app sees 'working'). */
+/**
+ * Voice commands running at once. A Mac's voice model is heavy; more than this queue (the app sees 'working'). A long message is
+ * made one piece at a time, so it never holds more than one of these; between its pieces it gives its place back, and the first
+ * piece of another message waiting for one goes ahead of its next piece (so a tap on a second message starts promptly).
+ */
 export const SPEAK_MAX_PARALLEL = 2
 /** How long a reply waits for its `voice_text` audio before the text goes out alone and the audio follows. */
 export const VOICE_ATTACH_WAIT_MS = 20_000
@@ -51,10 +58,35 @@ export const busyMessage = (): string =>
 export const NO_TTS_MESSAGE =
   'Your Mac has no voice set up yet. Set TALOS_APP_TTS_CMD in bridge.env to a text-to-speech command (a JSON list, see docs/SETUP.md) and restart Talos.'
 
-type Entry = { ref: AttachmentRefT; sha: string; at: number; chars: number; total: number; truncated: boolean }
+/**
+ * The kept answer for one message (`speak-<id>.json`). `ref` is the whole message as one file. A message read in pieces also
+ * has `parts` (in order) and `done: true`; such an entry is only written once every piece and the joined file are made, so an
+ * entry with `parts` but without `done: true` (none is written today) is never served. `ref` is missing only when the pieces
+ * could not be joined. An entry from before pieces has `ref` alone.
+ */
+type Entry = {
+  ref?: AttachmentRefT
+  parts?: AttachmentRefT[]
+  done?: true
+  sha: string
+  at: number
+  chars: number
+  total: number
+  truncated: boolean
+}
 type Failure = { reason: SpeakReason; message: string }
 type Outcome = { ok: true; entry: Entry } | ({ ok: false } & Failure)
-type Job = { promise: Promise<Outcome>; outcome?: Outcome; doneAt?: number }
+type Job = {
+  promise: Promise<Outcome>
+  outcome?: Outcome
+  doneAt?: number
+  /** The pieces made and uploaded so far, in order (a message read in pieces). */
+  parts: AttachmentRefT[]
+  /** Settles when the first piece is out, or the job has ended either way. */
+  first: Promise<void>
+  /** How many pieces the message is read in (1 = one file, as before pieces). */
+  count: number
+}
 
 export type SpeakDeps = {
   env: BridgeEnv
@@ -86,6 +118,10 @@ export class SpeakService {
   private waiters: Array<() => void> = []
   /** Reply voices waiting for a slot: they go after every read-aloud tap that is waiting, so a tap never sits behind them. */
   private replyWaiters: Array<() => void> = []
+  /** The next piece of a message already playing: after every first piece that waits, before reply voices. */
+  private nextWaiters: Array<() => void> = []
+  /** The voice command kept running between pieces, when it says it can (TALOS_APP_TTS_SERVE=1). */
+  private readonly warm: TtsServer | undefined
   private readonly graceMs: number
   private readonly maxParallel: number
   private readonly maxWaiting: number
@@ -101,6 +137,12 @@ export class SpeakService {
     this.maxWaiting = o.maxWaiting ?? SPEAK_MAX_WAITING
     this.replyWaitMs = o.replyWaitMs ?? VOICE_ATTACH_WAIT_MS
     this.synth = o.synth ?? synthesize
+    this.warm = d.env.ttsServe ? new TtsServer(d.env, d.log) : undefined
+  }
+
+  /** Bridge shutdown: a voice command kept running is stopped. */
+  stop(): void {
+    this.warm?.stop()
   }
 
   /** Jobs not finished yet (tests). */
@@ -142,7 +184,10 @@ export class SpeakService {
       })
     }
     const sha = sha256Hex(new TextEncoder().encode(say.text))
-    const waitS = 2 * env.ttsTimeoutS + 30
+    const chunks = canJoin(env) ? speakChunks(say.text) : [say.text]
+    // Each piece has its own time limit, and the joined file one more: the app's clock must outlast them all.
+    const waitS =
+      chunks.length > 1 ? Math.min(3600, (chunks.length + 1) * env.ttsTimeoutS + 30) : 2 * env.ttsTimeoutS + 30
     const body = (extra: Partial<SpeakBody> & Pick<SpeakBody, 'state'>): SpeakBody => ({
       chars: Array.from(say.text).length,
       total_chars: say.total,
@@ -150,12 +195,18 @@ export class SpeakService {
       ...extra,
     })
 
+    const ready = (e: Entry): SpeakBody =>
+      body({
+        state: 'ready',
+        ...(e.ref ? { media: e.ref } : {}),
+        ...(e.parts ? { parts: e.parts, done: true } : {}),
+      })
     const hit = this.readCache(f.message_id, sha)
     if (hit) {
       const moving = this.reupload(f.message_id, hit)
-      if (!moving) return body({ state: 'ready', media: hit.ref })
+      if (!moving) return ready(hit)
       if (f.fresh) await this.pause(moving.promise)
-      return moving.done ? body({ state: 'ready', media: hit.ref }) : body({ state: 'working', wait_s: waitS })
+      return moving.done ? ready(hit) : body({ state: 'working', wait_s: waitS })
     }
 
     this.forgetOld()
@@ -163,7 +214,7 @@ export class SpeakService {
     if (job?.outcome) {
       const o = job.outcome
       // Retry drops the remembered failure; a remembered success whose audio has since gone is stale. A running job is never dropped.
-      if ((!o.ok && f.fresh) || (o.ok && !this.d.media.hasKept(o.entry.ref.media_id))) {
+      if ((!o.ok && f.fresh) || (o.ok && !this.allKept(o.entry))) {
         this.jobs.delete(f.message_id)
         job = undefined
       }
@@ -171,19 +222,37 @@ export class SpeakService {
     if (!job) {
       // A new job past the cap is refused where the owner sees it; a job already running is always joined.
       if (this.active >= this.maxParallel + this.maxWaiting) return failed({ reason: 'busy', message: busyMessage() })
-      job = this.start(f.message_id, say.text, sha, say)
+      job = this.start(f.message_id, chunks, sha, say)
     }
-    // Only the first ask of a tap waits (for a quick synthesis). A follow-up answers now.
-    if (!job.outcome && f.fresh) await this.pause(job.promise)
+    // Only the first ask of a tap waits (for a quick synthesis, or the first piece of a long one). A follow-up answers now.
+    if (!job.outcome && f.fresh) await this.pause(job.first)
     const out = job.outcome
-    if (!out) return body({ state: 'working', wait_s: waitS })
+    if (!out) {
+      if (job.parts.length === 0) return body({ state: 'working', wait_s: waitS })
+      return body({ state: 'partial', parts: [...job.parts], done: false, wait_s: waitS })
+    }
     if (!out.ok) return failed(out)
-    return body({ state: 'ready', media: out.entry.ref })
+    return ready(out.entry)
   }
 
-  private start(messageId: string, text: string, sha: string, say: { total: number; truncated: boolean }): Job {
-    const job = {} as Job
-    job.promise = this.run(messageId, text, sha, say).then(
+  private start(
+    messageId: string,
+    chunks: string[],
+    sha: string,
+    say: { text: string; total: number; truncated: boolean },
+  ): Job {
+    let firstOut: () => void = () => {}
+    const job: Job = {
+      promise: Promise.resolve() as unknown as Promise<Outcome>,
+      parts: [],
+      first: new Promise<void>((r) => (firstOut = r)),
+      count: chunks.length,
+    }
+    const work =
+      chunks.length > 1
+        ? this.runPieces(messageId, job, firstOut, chunks, sha, say)
+        : this.run(messageId, say.text, sha, say)
+    job.promise = work.then(
       (o) => this.finish(job, o),
       (e) => {
         this.d.log.error('read aloud crashed', { error: (e as Error).message })
@@ -197,6 +266,7 @@ export class SpeakService {
         })
       },
     )
+    void job.promise.then(firstOut) // a job that ended (either way) before its first piece settles `first` too
     this.jobs.set(messageId, job)
     return job
   }
@@ -205,6 +275,12 @@ export class SpeakService {
     job.outcome = o
     job.doneAt = this.d.clock.now()
     return o
+  }
+
+  /** Every file the entry points at is still kept on this Mac. */
+  private allKept(e: Entry): boolean {
+    const ids = [...(e.ref ? [e.ref.media_id] : []), ...(e.parts ?? []).map((p) => p.media_id)]
+    return ids.length > 0 && ids.every((id) => this.d.media.hasKept(id))
   }
 
   private forgetOld() {
@@ -220,80 +296,169 @@ export class SpeakService {
   async synthesizeForReply(text: string, id: string): Promise<TtsResult> {
     await this.slot('reply')
     try {
-      return await this.synth(this.d.env, this.d.paths, text, id)
+      return await this.synth(this.d.env, this.d.paths, text, id, this.warm)
     } finally {
       this.release()
     }
   }
 
-  private async slot(kind: 'read' | 'reply' = 'read'): Promise<void> {
+  private async slot(kind: 'read' | 'next' | 'reply' = 'read'): Promise<void> {
     if (this.running < this.maxParallel) {
       this.running++
       return
     }
-    await new Promise<void>((resolve) => (kind === 'reply' ? this.replyWaiters : this.waiters).push(resolve))
+    const line = kind === 'reply' ? this.replyWaiters : kind === 'next' ? this.nextWaiters : this.waiters
+    await new Promise<void>((resolve) => line.push(resolve))
   }
   private release() {
-    const next = this.waiters.shift() ?? this.replyWaiters.shift()
+    const next = this.waiters.shift() ?? this.nextWaiters.shift() ?? this.replyWaiters.shift()
     if (next)
       next() // the slot passes straight on
     else this.running--
   }
 
+  /** One synthesis; a failure in the owner's words. */
+  private async make(text: string, id: string): Promise<{ ok: true; tts: TtsResult & { ok: true } } | Outcome> {
+    const { env, paths, log } = this.d
+    const tts = await this.synth(env, paths, text, id, this.warm)
+    if (tts.ok) return { ok: true, tts }
+    log.warn('read aloud failed', { reason: tts.reason })
+    return {
+      ok: false,
+      reason: 'tts_failed',
+      message: `${hostSay({ mac: 'Your Mac', linux: 'Your computer' })} couldn't make the audio (${tts.reason}).`,
+    }
+  }
+
+  /** Uploads one made file; the ref carries its length when the bridge can read it. */
+  private async send(tts: TtsResult & { ok: true }, name: string): Promise<AttachmentRefT | Outcome> {
+    try {
+      const ref = await this.d.media.upload(tts.path, { role: 'voice_reply', name, mime: tts.mime, kind: 'audio' })
+      const ms = audioDurationMs(tts.path)
+      return ms !== undefined && ms > 0 ? { ...ref, duration_ms: ms } : ref
+    } catch (e) {
+      this.d.log.warn('read aloud upload failed', { error: (e as Error).message })
+      return {
+        ok: false,
+        reason: 'upload_failed',
+        message: hostSay({
+          mac: "The audio was made, but your Mac couldn't send it to the relay.",
+          linux: "The audio was made, but your computer couldn't send it to the relay.",
+        }),
+      }
+    }
+  }
+
+  private keep(messageId: string, entry: Entry): void {
+    try {
+      writeFileAtomic(this.cachePath(messageId), JSON.stringify(entry), 0o600)
+    } catch (e) {
+      this.d.log.warn('read aloud index not written', { error: (e as Error).message }) // the answer still goes out; a second tap just makes it again
+    }
+  }
+
+  /** A message that fits one piece: one synthesis, one file, as before pieces existed. */
   private async run(
     messageId: string,
     text: string,
     sha: string,
     say: { total: number; truncated: boolean },
   ): Promise<Outcome> {
-    const { env, paths, media, log } = this.d
     await this.slot()
     try {
-      const tts = await this.synth(env, paths, text, newId('m').slice(2))
-      if (!tts.ok) {
-        log.warn('read aloud failed', { reason: tts.reason })
-        return {
-          ok: false,
-          reason: 'tts_failed',
-          message: `${hostSay({ mac: 'Your Mac', linux: 'Your computer' })} couldn't make the audio (${tts.reason}).`,
-        }
-      }
-      let ref: AttachmentRefT
-      try {
-        ref = await media.upload(tts.path, {
-          role: 'voice_reply',
-          name: `read-aloud.${tts.ext}`,
-          mime: tts.mime,
-          kind: 'audio',
-        })
-      } catch (e) {
-        log.warn('read aloud upload failed', { error: (e as Error).message })
-        return {
-          ok: false,
-          reason: 'upload_failed',
-          message: hostSay({
-            mac: "The audio was made, but your Mac couldn't send it to the relay.",
-            linux: "The audio was made, but your computer couldn't send it to the relay.",
-          }),
-        }
-      }
-      const entry: Entry = {
-        ref,
-        sha,
-        at: this.d.clock.now(),
-        chars: Array.from(text).length,
-        total: say.total,
-        truncated: say.truncated,
-      }
-      try {
-        writeFileAtomic(this.cachePath(messageId), JSON.stringify(entry), 0o600)
-      } catch (e) {
-        log.warn('read aloud index not written', { error: (e as Error).message }) // the answer still goes out; a second tap just makes it again
-      }
+      const made = await this.make(text, newId('m').slice(2))
+      if (!('tts' in made)) return made
+      const ref = await this.send(made.tts, `read-aloud.${made.tts.ext}`)
+      if ('ok' in ref) return ref
+      const entry = this.entry(sha, text, say, { ref })
+      this.keep(messageId, entry)
       return { ok: true, entry }
     } finally {
       this.release()
     }
+  }
+
+  private entry(
+    sha: string,
+    text: string,
+    say: { total: number; truncated: boolean },
+    files: Pick<Entry, 'ref' | 'parts' | 'done'>,
+  ): Entry {
+    return {
+      ...files,
+      sha,
+      at: this.d.clock.now(),
+      chars: Array.from(text).length,
+      total: say.total,
+      truncated: say.truncated,
+    }
+  }
+
+  /**
+   * A long message, piece by piece in order: each piece is made, uploaded and listed on the job as soon as it is done (the app
+   * starts playing the first while the rest are made). The place in the parallel limit is held for one piece at a time. At the
+   * end the pieces are joined into one file for an app that predates pieces; only then is the kept answer written.
+   */
+  private async runPieces(
+    messageId: string,
+    job: Job,
+    firstOut: () => void,
+    chunks: string[],
+    sha: string,
+    say: { text: string; total: number; truncated: boolean },
+  ): Promise<Outcome> {
+    const { env, paths, log } = this.d
+    const id = newId('m').slice(2)
+    const files: string[] = []
+    let ext = ''
+    for (const [i, chunk] of chunks.entries()) {
+      await this.slot(i === 0 ? 'read' : 'next')
+      let made: Awaited<ReturnType<SpeakService['make']>>
+      try {
+        made = await this.make(chunk, `${id}-${i + 1}`)
+      } finally {
+        this.release()
+      }
+      if (!('tts' in made)) return made
+      // a file the bridge cannot join (not WAV or MP3 inside, whatever its name): the message is made in one piece, as before
+      if (i === 0 && !joinable(env, made.tts.path, made.tts.ext)) {
+        log.info('read aloud: the voice command writes a format the bridge cannot join; one piece', {
+          ext: made.tts.ext,
+        })
+        return this.run(messageId, say.text, sha, say)
+      }
+      const ref = await this.send(made.tts, `read-aloud-${i + 1}.${made.tts.ext}`)
+      if ('ok' in ref) return ref
+      files.push(made.tts.path)
+      ext = made.tts.ext
+      job.parts.push(ref)
+      if (i === 0) firstOut()
+    }
+    // The final answer always carries the whole message as one playable file (`media`, all an older app reads): the pieces
+    // joined, or when they cannot be joined (or that file is refused), the whole text made once more. Without it: a failure.
+    let whole: AttachmentRefT | Outcome | undefined
+    const out = join(paths.media, `tts-${id}-all.${ext}`)
+    if (await joinAudio(env, files, ext, out)) {
+      whole = await this.send(
+        { ok: true, path: out, ext, mime: AUDIO_MIME[ext] ?? 'application/octet-stream' },
+        `read-aloud.${ext}`,
+      )
+    }
+    if (!whole || 'ok' in whole) {
+      log.warn('read aloud: the pieces could not be joined into one file; making the whole message once', { ext })
+      await this.slot('next')
+      try {
+        const made = await this.make(say.text, `${id}-all`)
+        if (!('tts' in made)) return made
+        whole = await this.send(made.tts, `read-aloud.${made.tts.ext}`)
+      } finally {
+        this.release()
+      }
+      if ('ok' in whole) return whole
+    }
+    const entry = this.entry(sha, say.text, say, { ref: whole, parts: [...job.parts], done: true })
+    this.keep(messageId, entry)
+    return { ok: true, entry }
   }
 
   private cachePath(messageId: string): string {
@@ -307,8 +472,15 @@ export class SpeakService {
     if (!raw) return null
     try {
       const e = JSON.parse(raw.toString('utf8')) as Partial<Entry>
-      if (e.sha !== sha || typeof e.at !== 'number' || !e.ref || typeof e.ref.media_id !== 'string') return null
-      if (!this.d.media.hasKept(e.ref.media_id)) return null
+      if (e.sha !== sha || typeof e.at !== 'number') return null
+      const isRef = (r: unknown) => typeof (r as AttachmentRefT | undefined)?.media_id === 'string'
+      if (e.ref !== undefined && !isRef(e.ref)) return null
+      if (e.parts !== undefined) {
+        // pieces: only a finished list is an answer (a half-made message is made again, never served as the whole)
+        if (e.done !== true || !Array.isArray(e.parts) || e.parts.length < 2 || !e.parts.every(isRef)) return null
+      }
+      if (!e.ref) return null // every answer carries the whole message as one file
+      if (!this.allKept(e as Entry)) return null
       return e as Entry
     } catch {
       return null
@@ -343,7 +515,10 @@ export class SpeakService {
     const t: { promise: Promise<void>; done: boolean } = { promise: Promise.resolve(), done: false }
     t.promise = (async () => {
       try {
-        if (await this.d.media.rehydrate(e.ref.media_id)) {
+        const ids = [...(e.ref ? [e.ref.media_id] : []), ...(e.parts ?? []).map((p) => p.media_id)]
+        let all = true
+        for (const id of ids) if (!(await this.d.media.rehydrate(id))) all = false
+        if (all) {
           writeFileAtomic(this.cachePath(messageId), JSON.stringify({ ...e, at: this.d.clock.now() }), 0o600)
         }
       } catch (err) {

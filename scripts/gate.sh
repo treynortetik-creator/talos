@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
 # The one gate every push goes through (the pre-push hook runs it; builders run it by hand before they push). It REFUSES on
-# any failure, and when it cannot run at all: there is no "warning only" here. In this order, stopping at the first that fails:
+# any failure, and when it cannot run at all: there is no "warning only" here, except the size cap (step 4). In this order, stopping at the first that fails:
 #   1. typecheck  the whole workspace (pnpm typecheck: tsgo by default, TALOS_TYPECHECK=tsc for tsc; scripts/typecheck.mjs picks)
 #   2. lint       biome check . (the whole tree)
 #   3. personal   check-no-personal on the working tree, with the maintainer's private list when this checkout or the main
 #                 checkout of the repository has one (it says so when there is none)
-#   4. size       the production file size budget (scripts/size-budget.test.ts)
+#   4. size       the production file size budget (scripts/size-budget.test.ts). AGENTS.md past its limit, or a failed docs check in that step, refuses; a production
+#                 file over 1,000 lines is a warning, one "size: warning: <path> is <n> lines (limit 1000)" line each, never a refusal
 #   4a. timing    the timing lint over this change's added and changed test lines (scripts/timing-lint.ts --changed <base>): a literal
 #                 wait or timeout not scaled by the time factor, a test whose waits outrun its timeout, or a skipped test that does not say why
 #                 (no `// skip: <why>` on the line or the line before), refuses
 #   4a'. test-delta  one line, information only: the test cases the change adds and removes (scripts/test-delta.ts), never refuses
-#   4b. swift     "swift build (<package>)": swift build --build-tests in each SwiftPM package a changed *.swift file or Package.swift /
-#                 Package.resolved belongs to, in the fast gate too. Not a Mac, or no swift: REFUSED (land it from a Mac)
+#   4b. swift     "swift build (<package>)": swift build --build-tests, then swift test --skip-build (apps/desktop: its Core tests
+#                 only), in each SwiftPM package a changed *.swift file or Package.swift / Package.resolved belongs to, and in
+#                 apps/desktop for a path in scripts/ci-desktop-gate.sh's list, in the fast gate too. Not a Mac, or no swift: REFUSED (land it from a Mac)
 #   5. suites     the tests the change touches, from the changed paths against the base (see `plan_suites`), the e2e specs
 #                 among them (Playwright, one worker); --full runs every Vitest project, the whole bridge suite and every e2e
 #                 spec instead
@@ -475,12 +477,15 @@ rec_end() {
   ) && say "recorded for CI: $id at ${sha:0:7} (gate $GATE_ID)" || say "not recorded for CI ($id): $dir could not be written"
 }
 
-# swift_build <package folder>: swift build --build-tests there, in a process group of its own with a time limit (GATE_SWIFT_LIMIT
-# seconds, 900 x the time factor), under the machine's desktop mutex like the Mac app's Swift test script. Without
-# Xcode the Command Line Tools keep Testing.framework outside the default search path: the same flags as test.sh.
+# swift_build <package folder>: swift build --build-tests there, then swift test --skip-build with the same flags (a test that
+# compiles can still fail), each in a process group of its own with a time limit (GATE_SWIFT_LIMIT seconds, 900 x the time
+# factor), under the machine's desktop mutex like the Mac app's Swift test script. The Mac app runs its Core tests only (CI runs
+# its Integration and GUI tests), at test.sh's parallel width; every other package runs all its tests. A run that ran no test
+# fails: swift test exits 0 when a filter matches nothing. Without Xcode the Command Line Tools keep Testing.framework outside
+# the default search path: the same flags as test.sh.
 swift_build() {
-  local p="$1" lim="${GATE_SWIFT_LIMIT:-}" top="$PWD" F=/Library/Developer/CommandLineTools/Library/Developer/Frameworks rc
-  local flags=() lock=()
+  local p="$1" lim="${GATE_SWIFT_LIMIT:-}" top="$PWD" F=/Library/Developer/CommandLineTools/Library/Developer/Frameworks rc out
+  local flags=() lock=() only=()
   case "$lim" in '' | *[!0-9]* | 0) lim=$((900 * TALOS_TEST_TIME_FACTOR)) ;; esac
   if ! xcodebuild -version >/dev/null 2>&1 && [ -d "$F" ]; then
     flags=(-Xswiftc -F -Xswiftc "$F" -Xlinker -F -Xlinker "$F" -Xlinker -rpath -Xlinker "$F")
@@ -488,11 +493,36 @@ swift_build() {
   if [ -f "$GS/heavy-lock.sh" ] && ! bash "$GS/heavy-lock.sh" held desktop; then
     lock=(bash "$GS/heavy-lock.sh" desktop "gate swift build ($p)" --)
   fi
-  (cd "$p" && "${lock[@]+"${lock[@]}"}" perl -e '$t=shift; $p=fork; if(!$p){setpgrp(0,0); exec @ARGV} $SIG{ALRM}=sub{kill "TERM",-$p; sleep 5; kill "KILL",-$p; exit 142}; alarm $t; waitpid($p,0); exit($? & 127 ? 128+($? & 127) : $? >> 8)' \
-    "$lim" swift build --build-tests "${flags[@]+"${flags[@]}"}")
+  swift_limited "$p" "$lim" swift build --build-tests "${flags[@]+"${flags[@]}"}"
   rc=$?
   [ "$rc" != 142 ] || say "the swift build of $p was stopped after $lim s (GATE_SWIFT_LIMIT)"
-  return $rc
+  [ "$rc" = 0 ] || return $rc
+  [ "$p" != apps/desktop ] || only=(--filter TalosDesktopCoreTests)
+  out="$(mktemp "${TMPDIR:-/tmp}/gate-swift-test-XXXXXX")" || { say "no temp file for the output of the swift tests of $p"; return 1; }
+  (
+    # the Mac app's Swift test script says why: two fewer tests at once than the cores, or finished terminals keep their ptys
+    if [ "$p" = apps/desktop ] && [ -z "${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-}" ]; then
+      cores="$(sysctl -n hw.activecpu 2>/dev/null || echo 3)"
+      export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="$((cores > 2 ? cores - 2 : 1))"
+    fi
+    swift_limited "$p" "$lim" swift test --skip-build "${flags[@]+"${flags[@]}"}" "${only[@]+"${only[@]}"}"
+  ) 2>&1 | tee "$out" >&2
+  rc=${PIPESTATUS[0]}
+  [ "$rc" != 142 ] || say "the swift tests of $p were stopped after $lim s (GATE_SWIFT_LIMIT)"
+  # swift-testing's count, or XCTest's (an XCTest package also prints "Test run with 0 tests")
+  if [ "$rc" = 0 ] && ! grep -qE 'Test run with [1-9]|Executed [1-9][0-9]* tests?' "$out"; then
+    say "the swift tests of $p ran no test (no \"Test run with N tests\" or \"Executed N tests\" above 0 in the output)"
+    rc=1
+  fi
+  rm -f "$out"
+  return "$rc"
+}
+# swift_limited <folder> <seconds> <cmd...>: cmd in that folder, under swift_build's lock, its whole process group stopped at the limit
+swift_limited() {
+  local dir="$1" secs="$2"
+  shift 2
+  (cd "$dir" && "${lock[@]+"${lock[@]}"}" perl -e '$t=shift; $p=fork; if(!$p){setpgrp(0,0); exec @ARGV} $SIG{ALRM}=sub{kill "TERM",-$p; sleep 5; kill "KILL",-$p; exit 142}; alarm $t; waitpid($p,0); exit($? & 127 ? 128+($? & 127) : $? >> 8)' \
+    "$secs" "$@")
 }
 
 # swift_parse: swiftc -parse on each file of SWIFT_PARSE (the Xcode app's changed files); every one is tried, any failure fails
@@ -519,6 +549,8 @@ if [ "$IN_LOCK" = 0 ]; then
   if [ "$FAST" = 1 ]; then step "personal (this change only: its files and commit messages)" fast_personal "$EXTRA"
   else step personal env CHECK_EXTRA_RULES="$EXTRA" bash "$GS/check-no-personal.sh"; fi
   step size twrap pnpm exec vitest run --project scripts scripts/size-budget.test.ts
+  # the 1,000-line cap is a WARNING: one plain line per production file over it, in the gate's own output, never a refusal
+  if [ -f scripts/size-report.ts ]; then twrap node scripts/size-report.ts --warn >&2 || say "size: could not list the files over the limit (a warning only)"; fi
   # a literal wait, or waits that outrun the test's timeout, on the lines this change adds or changes (old code blocks nobody)
   if [ -n "$BASE" ]; then step timing twrap pnpm -s timing-lint --changed "$BASE"; else say "timing: no base to diff against, skipped"; fi
   # how many tests this change adds or removes, one line (information only: never refuses, and a counter that breaks says nothing)

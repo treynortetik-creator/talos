@@ -2,11 +2,11 @@
 // it is not in that app). Piece 1 of the remote terminal: a read-only view of the agent's tmux pane, Main's or a thread's own.
 //
 // Piece 3 adds a third fixed card, "Open a shell on your Mac" (only when the Mac lists term-shell/1): a login shell the Mac app runs, with a
-// red bar and the typing controls (Hide typing starts on). Like the others it opens only from a tap on that card on this screen: no deep
+// red bar and the typing controls (Hide typing is there for a password, off to start: what is typed stays visible). Like the others it opens only from a tap on that card on this screen: no deep
 // link, query, notification action or agent card can open or prefill it, and nothing here reads the URL.
 //
 // Piece 2 adds the type tier: a second fixed card, "Type into your agent's terminal" (its own tap, never an upgrade in place), and in a
-// type view the keys go to the pane: on a computer by typing in the terminal, on a phone by the keys bar and text line (TypingBar).
+// type view the keys go to the pane: on a computer by typing in the terminal, on a phone by its own keyboard through a hidden input and a key strip (PhoneTyping).
 // The card is FIXED app UI. Nothing an agent writes can make, fill in or point at it: there is no agent card, no deep link and no
 // notification button that opens it, and one tap on Watch is one view. Before the tap nothing is asked of the Mac. After it the
 // terminal is xterm.js, read-only; closing it, leaving the screen, or losing the connection ends the view.
@@ -21,13 +21,15 @@ import { cn } from '../../../ui/cn.ts'
 import { useWorkersStatus } from '../../thread-sessions/store.ts'
 import { bufferedSink } from './buffered.ts'
 import type { InputState } from './input.ts'
+import { PhoneTyping } from './PhoneTyping.tsx'
 import { secondsLeft, TermSession, type TermView } from './session.ts'
 import { type Target, TermCards } from './TermCards.tsx'
-import { TypingBar } from './TypingBar.tsx'
-import { maybeWords, notSentWords, TERM_WORDS, terminalTitle, timeLeft, typingLine, withName } from './words.ts'
+import { TermHeader } from './TermHeader.tsx'
+import { usePhoneScreen } from './usePhoneScreen.ts'
+import { maybeWords, notSentWords, TERM_WORDS, terminalTitle, timeLeft, typingLine } from './words.ts'
 import { FONT_MAX, type MountedTerminal, mountTerminal } from './xtermMount.ts'
 
-/** A touch device (a phone or tablet): it types with the keys bar and text line, not with a keyboard on the terminal. */
+/** A touch device (a phone or tablet): it types with the phone's own keyboard through a hidden input and a key strip, not in the terminal. */
 const isTouch = (): boolean => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
 
 /** Main, and every thread whose own session is running (a thread on the shared session has no pane of its own to show). */
@@ -85,6 +87,9 @@ export default function RemoteTerminalScreen() {
   const [asked, setAsked] = useState<'view' | 'type' | 'shell'>('view')
   const touch = useMemo(isTouch, [])
   const typeButton = useRef<HTMLButtonElement>(null)
+  // the phone's keyboard is up exactly while the hidden input has focus
+  const phoneInput = useRef<HTMLInputElement>(null)
+  const [keyboard, setKeyboard] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   // what the Mac sends before xterm has loaded is held, up to 1 MiB: past that, or if xterm never loads, the view ends with words
   const sink = useMemo(() => bufferedSink(1024 * 1024, () => abortRef.current(TERM_WORDS.loadFailed)), [])
@@ -214,6 +219,7 @@ export default function RemoteTerminalScreen() {
       setAsked(tier)
       setInput({ waiting: 0, notSent: 0, maybe: 0, rateLimited: false })
       setTooLong(false)
+      setKeyboard(false)
       void session.start(target, tier)
     },
     [session, unavailable, typeUnavailable, shellUnavailable],
@@ -229,6 +235,9 @@ export default function RemoteTerminalScreen() {
     session.close()
     setTimeout(() => typeButton.current?.focus(), 0)
   }, [session])
+
+  const phoneType = touch && view.phase === 'watching' && view.tier !== 'view'
+  const { kb, free, raiseKeyboard } = usePhoneScreen({ phoneType, keyboard, boxRef, phoneInput, mounted })
 
   if (view.phase !== 'watching' && view.phase !== 'opening') {
     return (
@@ -260,37 +269,27 @@ export default function RemoteTerminalScreen() {
     [input.rateLimited ? TERM_WORDS.tooFast : null, notSentWords(input.notSent), maybeWords(input.maybe)]
       .filter(Boolean)
       .join(' ') || null
+  // a phone in a type or shell view: a compact header, the whole height for the terminal, the phone's own keyboard to type
+  const compact = phoneType
   return (
     <div
       data-testid="remote-terminal"
       data-tier={shell ? 'shell' : typeView ? 'type' : 'view'}
-      className="flex h-full min-h-0 min-w-0 flex-col"
+      className={cn(
+        'relative flex min-h-0 min-w-0 flex-col',
+        // while the keyboard is up the screen is exactly the part of the page it leaves free
+        free ? 'fixed inset-x-0 z-40 bg-bg' : 'h-full',
+      )}
+      style={free ? { top: free.top, height: free.height } : undefined}
     >
-      <header
-        data-testid="terminal-bar"
-        className={cn(
-          'flex shrink-0 items-center gap-2 border-b border-line bg-surface px-3 py-2',
-          // amber for typing into the agent's pane, red for a shell on the Mac
-          typeView && (shell ? 'border-t-4 border-t-danger' : 'border-t-4 border-t-warn'),
-        )}
-      >
-        <div className="min-w-0 flex-1">
-          <h1 className="truncate text-md font-semibold text-text">
-            {shell ? TERM_WORDS.shellTitle : terminalTitle(name)}
-          </h1>
-          <p data-testid="terminal-status" className="truncate text-xs text-text-2">
-            {status}
-          </p>
-        </div>
-        {typeView && !shell && (
-          <Button variant="outline" data-testid="terminal-watch-only" onClick={onWatchOnly}>
-            {TERM_WORDS.watchOnly}
-          </Button>
-        )}
-        <Button variant="outline" data-testid="terminal-close" onClick={() => session.close()}>
-          {TERM_WORDS.close}
-        </Button>
-      </header>
+      <TermHeader
+        compact={compact}
+        accent={typeView ? (shell ? 'shell' : 'type') : null}
+        title={shell ? TERM_WORDS.shellTitle : terminalTitle(name)}
+        status={status}
+        onWatchOnly={typeView && !shell ? onWatchOnly : null}
+        onClose={() => session.close()}
+      />
       {loadError && (
         <p role="alert" className="px-4 py-3 text-sm text-danger">
           {TERM_WORDS.loadFailed}
@@ -304,6 +303,16 @@ export default function RemoteTerminalScreen() {
           shell ? TERM_WORDS.terminalLabelShell : typeView ? TERM_WORDS.terminalLabelTyping : TERM_WORDS.terminalLabel
         }
         data-testid="terminal-box"
+        onKeyDown={
+          phoneType
+            ? (e) => {
+                if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                  e.preventDefault()
+                  raiseKeyboard()
+                }
+              }
+            : undefined
+        }
         className="min-h-0 min-w-0 flex-1 overflow-auto bg-[#0a0e10] p-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
       >
         <div ref={hostRef} data-testid="terminal-host" className="w-fit" />
@@ -317,9 +326,11 @@ export default function RemoteTerminalScreen() {
           {tooLong ? TERM_WORDS.tooLong : lost}
         </p>
       )}
-      {typeView && touch && view.phase === 'watching' && view.tier !== 'view' && (
-        <TypingBar
-          startHidden={shell}
+      {phoneType && (
+        <PhoneTyping
+          inputRef={phoneInput}
+          keyboard={kb}
+          onKeyboard={setKeyboard}
           send={(b) => {
             setTooLong(false)
             return session.type(b)
@@ -328,11 +339,7 @@ export default function RemoteTerminalScreen() {
           onTooLong={() => setTooLong(true)}
         />
       )}
-      {typeView ? (
-        <p className="shrink-0 border-t border-line bg-surface px-4 py-3 text-sm text-text-2">
-          {shell ? TERM_WORDS.shellHint : withName(touch ? TERM_WORDS.phoneHint : TERM_WORDS.webHint, name)}
-        </p>
-      ) : (
+      {typeView ? null : (
         <div className="flex shrink-0 flex-col gap-2 border-t border-line bg-surface px-4 py-3">
           <p className="text-sm text-text-2">{typeUnavailable ? TERM_WORDS.footer : TERM_WORDS.typeFooterWatch}</p>
           {!typeUnavailable && (

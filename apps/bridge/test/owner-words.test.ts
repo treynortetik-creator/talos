@@ -11,10 +11,10 @@ import { OWNER_HOST_TEST } from '../src/platform.ts'
 import { ChronosAdapter, headlessOffMac } from '../src/schedules/chronos-adapter.ts'
 import { NO_SCHEDULER_TEXT, noSchedulerText } from '../src/schedules/closed-adapter.ts'
 import { usageLimitThreadLine } from '../src/supervisor/usage-limit.ts'
-import { lines, type Where } from '../src/supervisor/worker-notices.ts'
 import { restartMain } from '../src/tools/restart-main.ts'
 import { schedulesList } from '../src/tools/schedules.ts'
 import { threadSession } from '../src/tools/sessions.ts'
+import { lines, type Where } from '../src/worker-lifecycle/worker-notices.ts'
 
 const as = (host: Host) => {
   OWNER_HOST_TEST.host = host

@@ -109,6 +109,9 @@ public protocol PtyHost: AnyObject, Sendable {
   /// Escape, for the computer-use permission dialog only (`ComputerUseDismiss`).
   @discardableResult
   func sendEscape() -> SendOutcome
+  /// One tab left or right among the agent's several questions (`PaneTabs`). Only the gate sends it, with `.paneTabs`.
+  @discardableResult
+  func sendTabArrow(_ a: TabArrow) -> SendOutcome
   /// Bottom-anchored screen text. nil when the screen could not be read (a failed or timed-out capture): that says nothing
   /// about what is on it, and a caller must not take it for an empty screen.
   func visibleRows() -> [String]?
@@ -155,6 +158,7 @@ extension PtyHost {
   /// An app-owned pty: the digit itself, and the typed words as UTF-8 bytes.
   public func sendSelectNumber(_ n: SelectNumber) -> SendOutcome { send(keys: [UInt8(0x30 + n.value)]) }
   public func sendAnswerText(_ t: AnswerText) -> SendOutcome { send(keys: Array(t.text.utf8)) }
+  public func sendTabArrow(_ a: TabArrow) -> SendOutcome { send(keys: [0x1b, 0x4f, a == .right ? 0x43 : 0x44]) }
   /// An app-owned pty: the one byte. Claude reads a lone ESC as the Escape key once nothing follows it.
   public func sendEscape() -> SendOutcome { send(keys: [0x1b]) }
   public func clientActivity() -> Double? { nil }

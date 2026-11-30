@@ -171,6 +171,10 @@ export function redact(text: string, o: RedactOptions = {}): string {
       .replace(/(?<![A-Za-z0-9_])cn_[0-9A-Za-z]{22}(?![0-9A-Za-z])/g, 'cn_[redacted]')
       // a numeric id, a colon and a long token
       .replace(/(?<!\d)\d{6,}:[A-Za-z0-9_-]{30,}/g, '[redacted]')
+      // a provider API key by its own prefix, however short (a truncated or example key is still one): `sk-ant-` and 8 or more key
+      // characters. Not inside a word (task-ant-...), but after `_`, `/` or any other mark (KEY_sk-ant-..., a path segment): that
+      // only hides more.
+      .replace(/(?<![A-Za-z0-9-])sk-ant-[A-Za-z0-9_-]{8,}/g, '[redacted]')
       // anything that looks like a key or token: 32+ URL-safe or base64 characters in a row (a path has slashes, so it is safe)
       .replace(/[A-Za-z0-9_+-]{32,}={0,2}/g, '[redacted]')
       // the value of a pair whose name an earlier rule already hid (an AWS secret written as secret=value or secret:value)

@@ -45,6 +45,25 @@ struct DeafThreadIntegrationTests {
     #expect(r.mgr.needsYou()["trip"] != WorkerNotice.refusedKind)
   }
 
+  /// A pointer refused tick after tick raises Needs you and the line by itself, though the screen reads are given ten minutes: the guard's
+  /// refusals alone carry it (2026-11-29, a Remote Control marker made the guard refuse for 47 minutes with no sign).
+  @Test func anOwedPointerTheGuardKeepsRefusingIsToldAndFlaggedWithinTheTries() throws {
+    let r = try WorkerRig(scenario: "worker-real.sh", extraEnv: ["FAKE_REAL_START": "screen:unknown-menu-under-box"])
+    defer { r.teardown() }
+    let log = NoticeLog()
+    r.trackNotices(log)
+    r.mgr.tune {
+      $0.deafAfter = (600, 600, 10)  // the screen reads would say nothing for ten minutes
+      $0.deafPointerTries = 4
+    }
+    r.mgr.startTicking()
+    try r.wake("trip")
+    #expect(r.wait(15) { r.mgr.needsYou()["trip"] == WorkerNotice.refusedKind }, "\(r.mgr.needsYou()) \(r.why("trip"))")
+    let words = WorkerNotice.deafLine(name: r.mgr.displayName(ofThread: "trip"), id: "trip")
+    #expect(r.wait(10) { log.all.count == 1 }, "\(log.all)")
+    #expect(log.all.first?.text == words)
+  }
+
   /// A thread that flaps (deaf, fine, deaf again within the debounce): one line pair per 10 minutes, but Needs you comes back at once.
   @Test func aThreadThatFlapsIsToldOncePerDebounceAndStaysFlagged() throws {
     let s1 = TestTemp.base + "talos-deaf-flap1-\(UUID().uuidString.prefix(6))"

@@ -6,19 +6,45 @@ import Foundation
 /// the owner's. The state is tracked across the whole row, code by code, left to right. Only 0 (and an empty code), 1, 2, 7, 22, 27 and
 /// 39 are known; any other code counts as "not dim", which reads as a draft: the safe side, a pointer is never typed onto text.
 public enum InputBoxAttributes {
-  /// `ESC [ … m` and any other CSI sequence removed.
+  /// `ESC [ … m` and any other CSI sequence removed, and a whole OSC sequence (`ESC ] … BEL` or `ESC ] … ESC \`: a terminal hyperlink's
+  /// address, a title) with its body: that text is never drawn. One that never ends is not read as one, so what follows it stays in the row
+  /// (and refuses it, as any text Talos does not know).
   public static func stripEscapes(_ s: String) -> String {
     var out = ""
-    var it = s.makeIterator()
-    while let ch = it.next() {
-      if ch == "\u{1B}" {
-        guard let next = it.next() else { break }
-        if next == "[" { while let c = it.next(), !(c.asciiValue.map { $0 >= 0x40 && $0 <= 0x7E } ?? false) {} }
+    let chars = Array(s)
+    var i = 0
+    while i < chars.count {
+      let ch = chars[i]
+      guard ch == "\u{1B}" else {
+        out.append(ch)
+        i += 1
         continue
       }
-      out.append(ch)
+      guard i + 1 < chars.count else { break }
+      if chars[i + 1] == "]", let end = oscEnd(chars, from: i) {
+        i = end
+        continue
+      }
+      if chars[i + 1] == "[" {
+        i += 2
+        while i < chars.count, !(chars[i].asciiValue.map { $0 >= 0x40 && $0 <= 0x7E } ?? false) { i += 1 }
+        i += 1
+      } else {
+        i += 2
+      }
     }
     return out
+  }
+
+  /// Where an OSC sequence that starts at `chars[i]` (`ESC ]`) ends: just after its BEL or `ESC \`; nil when it has no end on the row.
+  static func oscEnd(_ chars: [Character], from i: Int) -> Int? {
+    var j = i + 2
+    while j < chars.count {
+      if chars[j] == "\u{07}" { return j + 1 }
+      if chars[j] == "\u{1B}" { return j + 1 < chars.count && chars[j + 1] == "\\" ? j + 2 : nil }
+      j += 1
+    }
+    return nil
   }
 
   struct Cell {
@@ -34,6 +60,10 @@ public enum InputBoxAttributes {
     var i = 0
     while i < chars.count {
       let ch = chars[i]
+      if ch == "\u{1B}", i + 1 < chars.count, chars[i + 1] == "]", let end = oscEnd(chars, from: i) {
+        i = end
+        continue
+      }
       if ch == "\u{1B}", i + 1 < chars.count, chars[i + 1] == "[" {
         var j = i + 2
         var params = ""

@@ -19,7 +19,7 @@ import {
   verifyOwnerSignedString,
 } from '../src/index.ts'
 import { loadTestKey } from './helpers.ts'
-import { buildAnswerFixtures, LOGIN, QUESTION, TOOL, TRIP, TRIP_ID, USAGE } from './support/needs-you-fixtures.ts'
+import { buildAnswerFixtures, LOGIN, QUESTION, TABS, TOOL, TRIP, TRIP_ID, USAGE } from './support/needs-you-fixtures.ts'
 
 const DIR = join(import.meta.dirname, '..', 'fixtures', 'needs-you')
 const read = (name: string): unknown => JSON.parse(readFileSync(join(DIR, name), 'utf8'))
@@ -44,11 +44,13 @@ if (process.env.UPDATE_NEEDS_YOU_FIXTURES) {
       subject: d.subject,
       options: d.options,
       ...(d.free_text === undefined ? {} : { free_text: d.free_text }),
+      ...(d.questions === undefined ? {} : { questions: d.questions }),
     })
     writeFileSync(join(DIR, 'pane-question.json'), `${JSON.stringify(pane('trip', QUESTION), null, 2)}\n`)
     writeFileSync(join(DIR, 'pane-tool.json'), `${JSON.stringify(pane('trip', TOOL), null, 2)}\n`)
     writeFileSync(join(DIR, 'pane-usage.json'), `${JSON.stringify(pane('trip', USAGE), null, 2)}\n`)
     writeFileSync(join(DIR, 'pane-trip.json'), `${JSON.stringify(pane('trip', TRIP), null, 2)}\n`)
+    writeFileSync(join(DIR, 'pane-tabs.json'), `${JSON.stringify(pane('trip', TABS), null, 2)}\n`)
     writeFileSync(join(DIR, 'pane-login.json'), `${JSON.stringify(pane('inbox2', LOGIN), null, 2)}\n`)
   })()
 }
@@ -333,5 +335,26 @@ describe('the pieces, as the Mac rebuilds them', () => {
       {},
     )
     expect(p?.signed).not.toContain('relay')
+  })
+})
+
+describe('several questions answered together', () => {
+  const tabsPane = read('pane-tabs.json') as Pane
+  it('passes with one signed answer per question and no choice of its own', async () => {
+    const v = await verifyDialogAnswer(read('dialog-answer-tabs.json'), env(tabsPane))
+    expect(v).toMatchObject({ ok: true, choice: null, label: null })
+  })
+  it.each([
+    ['dialog-answer-tabs-short.json', 3],
+    ['dialog-answer-tabs-no-text.json', 3],
+    ['dialog-answer-tabs-question-differs.json', 4],
+  ])('%s is refused at step %i', async (name, step) => {
+    expect(await verifyDialogAnswer(read(name), env(tabsPane))).toMatchObject({ ok: false, step })
+  })
+  it('a one-question pane takes no answers, and a several-questions pane no single choice', async () => {
+    expect(await verifyDialogAnswer(read('dialog-answer-tabs.json'), env(questionPane))).toMatchObject({ ok: false })
+    expect(await verifyDialogAnswer(read('dialog-answer-question-pick.json'), env(tabsPane))).toMatchObject({
+      ok: false,
+    })
   })
 })

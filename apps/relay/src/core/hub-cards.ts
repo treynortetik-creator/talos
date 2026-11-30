@@ -4,10 +4,15 @@
 // or card-state checks, so read both when auditing trust.
 import {
   type ActBodyT,
+  type ActDeviceCertT,
+  actCertAppOnly,
   type CardT,
   cardNotice,
+  dialogAnswersFit,
+  dialogOf,
   type FrameOf,
   type MessageT,
+  NATIVE_ACT_DEVICE_FEATURE,
   NATIVE_ACT_FEATURE,
   NATIVE_ACT_TYPE,
   type NativeActWireT,
@@ -100,6 +105,17 @@ export const cardsFrames = {
       if (check.expired) this.expireCard(check.expired)
       return
     }
+    // A dialog card's `answers` must fit its own questions, and a card with one question takes none. Refused here, the card stays
+    // pending; the bridge and the Mac check again.
+    const dialog = dialogOf(check.card)
+    if (
+      dialog &&
+      frame.action === 'primary' &&
+      (dialog.questions === undefined
+        ? frame.answers !== undefined
+        : frame.choice !== undefined || !dialogAnswersFit(dialog.questions, frame.answers))
+    )
+      return this.appError(a, 'bad_frame', "the answers don't fit this card's questions", frame.id)
     // A second resolve of the same card finds it no longer pending, whatever the bridge does with the first. The card
     // change is written in the same transaction as the outbox row, so a failed write leaves the card pending.
     this.acceptOwner(a, frame, raw, check.card.thread_id, [], () =>
@@ -121,15 +137,20 @@ export const cardsFrames = {
    */
   acceptNativeAct(
     this: CardsCtx,
-    check: { frame: NativeActWireT; act: ActBodyT },
+    check: { frame: NativeActWireT; act: ActBodyT; cert?: ActDeviceCertT },
     raw: Record<string, unknown>,
   ): { ok: true; duplicate: boolean } | { ok: false; status: 400 | 403 | 404 | 409; code: string; message: string } {
     const store = this.d.store
     const f = check.frame
     const act = check.act
-    const hash = sha256Hex(`${f.id}\n${f.ts}\n${f.grant}\n${f.body}\n${f.asig}`)
+    const certified = check.cert !== undefined
+    const hash = sha256Hex(`${f.id}\n${f.ts}\n${f.grant}\n${f.body}\n${f.asig}${f.cert ? `\n${f.cert}` : ''}`)
     // An older Mac drops a frame type it does not know. When the last hello says so, say so now instead of "done".
-    if (this.bridgeFeatures.known() && !this.bridgeFeatures.has(NATIVE_ACT_FEATURE))
+    // One that predates the certificate cannot parse a frame carrying it, so there the Mac must have said it can.
+    if (
+      (this.bridgeFeatures.known() && !this.bridgeFeatures.has(NATIVE_ACT_FEATURE)) ||
+      (certified && !this.bridgeFeatures.has(NATIVE_ACT_DEVICE_FEATURE))
+    )
       return {
         ok: false,
         status: 409,
@@ -177,10 +198,12 @@ export const cardsFrames = {
         }
         const known = store.getCard(act.card_id)
         if (!known) throw new NativeRefusal(404, 'card_not_pending', 'unknown card')
-        if (known.risk === 'high')
+        // The act-device key approves every kind and risk. The notification key keeps its narrow rule: low risk, and
+        // only a card the notification shows whole. Some cards need the app's own signed tap whichever key signed.
+        if (certified ? actCertAppOnly(known) : known.risk === 'high')
           throw new NativeRefusal(403, 'open_in_app', 'This card is approved in the app, not from a notification.')
         const notice = cardNotice(known)
-        if (!notice.complete)
+        if (!certified && !notice.complete)
           throw new NativeRefusal(
             403,
             'open_in_app',

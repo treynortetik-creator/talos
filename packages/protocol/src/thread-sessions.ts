@@ -7,7 +7,7 @@
 // own session (`clearUnswitchedSessions`), so nothing starts that the owner did not turn on.
 import { z } from 'zod'
 import { CompactWindowRead, CompactWindowStrict } from './compact-window.ts'
-import { WorkerDialog } from './dialog-files.ts'
+import { TABS_WANTED_FILE, WorkerDialog } from './dialog-files.ts'
 import { HubPermOver, HubPermToolUse } from './hub-perm-over.ts'
 import { IsoTs, ThreadId } from './ids.ts'
 import { SpecHash } from './spec-hash.ts'
@@ -667,6 +667,8 @@ export const WORKER_FILES = {
   wakeWritten: 'wake-written.json',
   // the reader's own record (wake-decision.ts WakeState): the capped wakes it carried out. 0600
   wakeState: 'wake-state.json',
+  // the bridge's word that the Mac may walk an ask's other tabs (dialog-files.ts): removing it holds the walk back
+  tabsWanted: TABS_WANTED_FILE,
 } as const
 export const WORKER_NONCE_ENV = 'TALOS_APP_WORKER_NONCE'
 

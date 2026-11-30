@@ -5,6 +5,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  FEATURES_MAX,
   HEARTBEAT_FEATURE,
   HeartbeatConfig,
   heartbeatConfigHashOf,
@@ -356,7 +357,7 @@ describe('turning off reaches a test in flight', () => {
 describe('the feature and the busy words', () => {
   test('the bridge lists heartbeat/1', () => {
     expect(bridgeFeatures({})).toContain(HEARTBEAT_FEATURE)
-    expect(bridgeFeatures({}).length).toBeLessThanOrEqual(20)
+    expect(bridgeFeatures({}).length).toBeLessThanOrEqual(FEATURES_MAX)
   })
   test('the busy summary starts "Busy:" and matches the pattern the app reads', () => {
     expect(BUSY_SUMMARY.startsWith('Busy:')).toBe(true)

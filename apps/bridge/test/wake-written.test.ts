@@ -13,8 +13,8 @@ import {
   wakeCapCheck,
   wakeDecision,
 } from '@talos-app/protocol'
-import { takeWake } from '../src/supervisor/workers-file.ts'
 import { readControl, readWake, wakeCapTimes, workerDir, writeControl, writeWake } from '../src/worker/files.ts'
+import { takeWake } from '../src/worker-lifecycle/workers-file.ts'
 
 const dirs: string[] = []
 const home = () => {

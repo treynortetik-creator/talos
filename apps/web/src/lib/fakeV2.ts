@@ -1,5 +1,6 @@
 // In-memory SearchClient + MemoryClient for fakeClient (VITE_FAKE=1 and the web tests). Generic content only.
 import {
+  type AttachmentRefT,
   FILES_PUT_REFUSED_NAMES,
   FILES_PUT_WORDING,
   FILES_WORDING,
@@ -7,6 +8,7 @@ import {
   foldForSearch,
   type MemoryEntryT,
   type MessageT,
+  newId,
   ownValue,
   type SearchHitT,
 } from '@talos-app/protocol'
@@ -279,15 +281,34 @@ export function createFakeMemory(deps: { macOnline: () => boolean }): MemoryClie
   }
 }
 
+/** How many pieces the fake Mac reads a long message in (`voice: 'pieces'`), each one second of silent WAV. */
+export const FAKE_SPEAK_PIECES = 3
+
 /**
  * Read aloud as a Mac with no voice command would answer it: a message that is not an agent message of that thread is not found,
  * the first ask is 'working', the next is the plain-words no_tts failure. Mac offline rejects like the socket client does.
+ * With `voice: 'pieces'` (`?fake_voice=pieces`) it is a Mac WITH a voice that reads in pieces: each ask lists one piece more
+ * ('partial') until all FAKE_SPEAK_PIECES are 'ready'; the audio itself is whatever the page gets for `/media/<id>` (a spec
+ * routes those).
  */
 export function createFakeSpeak(deps: {
   messages: () => Record<string, MessageT[]>
   macOnline: () => boolean
+  voice?: 'pieces'
 }): SpeakClient {
   const asked = new Set<string>()
+  const pieces = new Map<string, { refs: AttachmentRefT[]; shown: number }>()
+  const piece = (i: number): AttachmentRefT =>
+    ({
+      media_id: newId('md'),
+      kind: 'audio',
+      role: 'voice_reply',
+      mime: 'audio/wav',
+      name: `read-aloud-${i + 1}.wav`,
+      size: 8044,
+      sha256: '0'.repeat(64),
+      duration_ms: 1000,
+    }) as AttachmentRefT
   return {
     async request({ messageId, threadId, fresh }) {
       if (!deps.macOnline()) throw new TalosClientError('mac_offline')
@@ -300,6 +321,17 @@ export function createFakeSpeak(deps: {
           reason: 'not_found',
           message: 'That message is no longer on your Mac, so it cannot be read aloud.',
         }
+      }
+      if (deps.voice === 'pieces') {
+        const p = pieces.get(messageId) ?? {
+          refs: Array.from({ length: FAKE_SPEAK_PIECES }, (_, i) => piece(i)),
+          shown: 0,
+        }
+        pieces.set(messageId, p)
+        p.shown = Math.min(FAKE_SPEAK_PIECES, p.shown + 1)
+        const parts = p.refs.slice(0, p.shown)
+        if (p.shown < FAKE_SPEAK_PIECES) return { state: 'partial', parts, waitS: 60 }
+        return { state: 'ready', media: parts[0] as AttachmentRefT, parts }
       }
       if (fresh) asked.delete(messageId)
       if (!asked.has(messageId)) {

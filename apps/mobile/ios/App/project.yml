@@ -125,6 +125,8 @@ targets:
         NSCameraUsageDescription: Talos uses the camera to scan the setup code your Mac shows, and when you take a photo to attach to a message.
         # Long-press "Save to Photos" on an image.
         TalosKeychainGroup: $(AppIdentifierPrefix)app.talos.shared
+        # the app's own group (second in the entitlements files): the handle of the Secure Enclave key that approves cards
+        TalosAppKeychainGroup: $(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)
         NSPhotoLibraryAddUsageDescription: Talos saves images to your photo library when you choose Save to Photos.
     settings:
       base:

@@ -27,7 +27,14 @@ import {
   type PtyLaunch,
   type PtySendResult,
 } from '@talos-app/protocol'
-import { type KeyIntent, type KeyRefusal, keyRefusal, type ShapeNote, takeUnknownShapes } from './key-guard.ts'
+import {
+  type KeyIntent,
+  type KeyRefusal,
+  keyRefusal,
+  type PaneKey,
+  type ShapeNote,
+  takeUnknownShapes,
+} from './key-guard.ts'
 import { OAUTH_TOKEN_FILE_ENV } from './oauth-token.ts'
 import { groupAlive, type ProcIdentity, type RunResult, runTool, signalOwnGroup, systemIdentity } from './proc.ts'
 import {
@@ -553,6 +560,17 @@ export class TmuxPtyHost implements PtyHost {
     if (!this.paneId || (key !== 'Up' && key !== 'Down' && key !== 'Enter')) return 'failed'
     if (await this.keysRefused(kind ? { type: 'dialog', kind } : undefined)) return 'refused'
     return this.sent(await this.tmux(this.cmd.sendDialogKey(key)))
+  }
+
+  /**
+   * The one key of a pane card's tap: the number on a row of a tool permission or a question, or Escape on the usage-limit
+   * menu. The key guard reads the pane again and takes it only on the card's own screen; nothing goes in copy mode.
+   */
+  async sendPaneKey(key: PaneKey): Promise<PtySendResult> {
+    if (!this.paneId) return 'failed'
+    if (key.kind === 'usage_limit') return this.unlessInMode('Escape', key)
+    if (!Number.isInteger(key.number) || key.number < 1 || key.number > 9) return 'failed'
+    return this.unlessInMode(`-l -- ${key.number}`, key)
   }
 
   /** Literal text with no Enter (the pointer is typed, then looked at, then submitted). A line break is refused. */

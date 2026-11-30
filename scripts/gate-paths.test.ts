@@ -30,7 +30,8 @@ const tmp = (p: string) => {
 /** A global git config with core.quotePath set as given: every git the scripts run reads it. */
 const quoteConfig = (on: boolean) => {
   const f = join(tmp('qp-'), 'gitconfig')
-  writeFileSync(f, `[core]\n\tquotePath = ${on}\n`)
+  // no background repack after a commit: it deletes loose objects while a fixture's `git clone` copies them
+  writeFileSync(f, `[core]\n\tquotePath = ${on}\n[maintenance]\n\tauto = false\n`)
   return f
 }
 const QUOTE = [true, false]
@@ -179,6 +180,7 @@ function pushSetup(quote: boolean) {
       'denylist.generic.txt',
       'gate-inputs.txt',
       'gate-wide-inputs.txt',
+      'ci-desktop-gate.sh', // gate.sh and swift-race.sh ask it which paths need the Mac app's tests
     ]) {
       mkdirSync(join(dir, 'scripts'), { recursive: true })
       cpSync(join(here, f), join(dir, 'scripts', f))

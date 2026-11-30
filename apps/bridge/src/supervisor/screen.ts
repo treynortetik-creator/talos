@@ -223,13 +223,25 @@ export function inputBox(rows: string[]): [number, number] | null {
   return null
 }
 
-/** `ESC [ … <final>` (any CSI sequence, colour or not) removed: the text tmux's `capture-pane -e` drew. */
+/**
+ * `ESC [ … <final>` (any CSI sequence, colour or not) removed: the text tmux's `capture-pane -e` drew. A whole OSC sequence (`ESC ] … BEL`
+ * or `ESC ] … ESC \`: a terminal hyperlink's address, a title) goes with its body, since that text is never drawn (Claude Code 2.1.332 draws
+ * its Remote Control marker `/rc` as a hyperlink). One that never ends is not read as one, so what follows it stays in the row (and refuses
+ * it, as any text Talos does not know). InputBoxAttributes.stripEscapes, the same.
+ */
 export function stripEscapes(row: string): string {
   let out = ''
   for (let i = 0; i < row.length; i++) {
     const ch = row[i] as string
     if (ch === '\u001b') {
-      if (row[i + 1] === '[') {
+      if (row[i + 1] === ']') {
+        const end = oscEnd(row, i)
+        if (end !== null) {
+          i = end - 1
+          continue
+        }
+        i++
+      } else if (row[i + 1] === '[') {
         i += 2
         while (i < row.length && !isCsiFinal(row.charCodeAt(i))) i++
       } else i++
@@ -238,6 +250,14 @@ export function stripEscapes(row: string): string {
     out += ch
   }
   return out
+}
+/** Where the OSC sequence that starts at `row[i]` (a string by code unit, or its characters) (`ESC ]`) ends: just after its BEL or `ESC \`; null when it has no end on the row. */
+function oscEnd(row: ArrayLike<string>, i: number): number | null {
+  for (let j = i + 2; j < row.length; j++) {
+    if (row[j] === '\u0007') return j + 1
+    if (row[j] === '\u001b') return row[j + 1] === '\\' ? j + 2 : null
+  }
+  return null
 }
 const isCsiFinal = (c: number) => c >= 0x40 && c <= 0x7e
 
@@ -249,6 +269,13 @@ function cells(row: string, st: { dim: boolean; reverse: boolean }): Cell[] {
   const chars = [...row]
   for (let i = 0; i < chars.length; i++) {
     const ch = chars[i] as string
+    if (ch === '\u001b' && chars[i + 1] === ']') {
+      const end = oscEnd(chars, i)
+      if (end !== null) {
+        i = end - 1
+        continue
+      }
+    }
     if (ch === '\u001b' && chars[i + 1] === '[') {
       let j = i + 2
       let params = ''

@@ -62,6 +62,9 @@ public enum KeyGuard {
     /// have the same `bound` (kind, tool, subject, every numbered row; not the cursor). `freeText` is the question's free-text row, whose label
     /// the owner's typing replaces.
     case pane(PaneBinding)
+    /// A key for the agent's several questions (`PaneTabs`): the live page must be exactly the one named (which question, which tabs are answered, and
+    /// on the review tab what it lists). `freeText` is that tab's free-text row, whose label the owner's typing replaces.
+    case paneTabs(TabsBinding)
     /// A key of the usage-limit card's answer (`UsageBinding`).
     case usageLimit(UsageBinding)
     /// Escape for a stalled model request on Main (the box empty, the working line up, no dialog or select anywhere).
@@ -76,6 +79,7 @@ public enum KeyGuard {
       case .dialog(let k): return k.rawValue
       case .devWarning: return DialogKind.devChannels.rawValue
       case .pane(let b): return b.kind.rawValue
+      case .paneTabs: return "agent_question_tabs"
       case .usageLimit(let b): return "usage-limit-\(b.step.rawValue)"
       case .interrupt: return "interrupt"
       case .interruptBlank: return "interrupt-blank"
@@ -119,6 +123,24 @@ public enum KeyGuard {
     }
   }
 
+  /// What a key on a page of several questions is tied to (see `Intent.paneTabs`): the page, where its cursor was on the sender's last read, and
+  /// for the keys that go INTO the free-text field (`freeText`, set for no other key) what that field held then.
+  public struct TabsBinding: Equatable, Sendable {
+    /// `PaneTabs.signature`.
+    public var signature: String
+    /// The row the cursor is on (`PaneTabs.cursor`).
+    public var cursor: Int
+    public var freeText: Int?
+    /// With `freeText`: exactly what the field holds. nil: nothing, as before the words are typed.
+    public var typed: String?
+    public init(signature: String, cursor: Int, freeText: Int? = nil, typed: String? = nil) {
+      self.signature = signature
+      self.cursor = cursor
+      self.freeText = freeText
+      self.typed = typed
+    }
+  }
+
   /// Why a key was refused, for the audit: a short code (the Linux guard's codes), and the row under the box that is not a status row when
   /// that was it.
   public struct Refusal: Equatable, Sendable {
@@ -138,7 +160,7 @@ public enum KeyGuard {
     case .devChannels: return .dialog(.devChannels)
     case .login: return nil
     // the two pane Selects state `.pane` with the offer's own binding (`PaneSelect`), never an intent by kind alone
-    case .toolPermission, .agentQuestion, .usageLimit: return nil
+    case .toolPermission, .agentQuestion, .usageLimit, .genericSelect: return nil
     case .apiKey: return .dialog(.apiKey)
     case .bypass: return .dialog(.bypass)
     }
@@ -191,6 +213,19 @@ public enum KeyGuard {
         ExactText.equal(s.bound, b.bound)
       else { return Refusal("not_\(b.kind.rawValue)") }
       return nil
+    case .paneTabs(let b):
+      guard let page = PaneTabs.read(rows: rows, freeTextAt: b.freeText), ExactText.equal(PaneTabs.signature(page), b.signature) else {
+        return Refusal("not_agent_question_tabs")
+      }
+      guard PaneTabs.cursor(page) == b.cursor else { return Refusal("agent_question_tabs_cursor") }
+      guard let field = b.freeText else {
+        // a digit or an arrow never goes while the cursor is in the text field
+        if case .question(let q) = page, PaneTabs.inTextField(q) { return Refusal("agent_question_tabs_cursor") }
+        return nil
+      }
+      // the words and their Enter go only into the focused field, holding exactly what the sender saw in it
+      guard case .question(let q) = page, q.screen.cursor == field, PaneTabs.inTextField(q) else { return Refusal("agent_question_tabs_cursor") }
+      return PaneTabs.fieldHolds(q, b.typed) ? nil : Refusal("agent_question_tabs_field")
     case .devWarning(let highlighted, let channels):
       guard let d = devWarning(rows), ExactText.equal(d.highlighted ?? "", highlighted), d.channels == channels else {
         return Refusal("not_\(DialogKind.devChannels.rawValue)")

@@ -7,8 +7,13 @@
 //     came just after the last write is told at the end of the wait, not at the next poll: about 10 s at most;
 //   - at once, through onWorkerStopped(evt), when the worker engine says a turn ended or the session exited. The poll stays as the
 //     backstop: that stream can drop events, and the keys below stop doubles.
+//     An event that comes late (the bridge was down, or a log replayed after a reset) is dropped, left to the poll: one whose `at` is
+//     before the transcript's last write (EVENT_SLACK_MS allowed), before workers.json's last_turn_at or turn_started_at, or not a time.
+//     Judged against a later transcript, a turn still running would read as cut off.
 // Once per stop: kv `stop_reason:<session>:<uuid>` (the last record's uuid; for a repeat, the first call of the run), set BEFORE the
-// post, so a second look, a later poll or a restart never tells it again. Doubles with the other paths are skipped, never repeated:
+// post, so a second look, a later poll or a restart never tells it again. A repeat is read back to its first call (up to
+// RUN_MAX_BYTES); past that the first call in view moves, so each look also marks the run's newest call, and a run holding any
+// marked call is already told. Doubles with the other paths are skipped, never repeated:
 //   - refusal and error: the error watch's own key (`session_error:...`); this watch never posts them;
 //   - an open AskUserQuestion that the phone already shows as cards (permission/question.ts), a dialog or a prompt the supervisor
 //     reports (`needs_you`, `dialog`), or a needs-you notice posted since the stop's record was written: remembered as told, not posted;
@@ -16,10 +21,12 @@
 // A step with no result is stuck only after STUCK_MS of time it was free to run: while a permission card, a prompt or a dialog holds
 // it nothing is said and its window starts again, and a gap in the polls longer than ASLEEP_GAP_MS (the bridge or the machine asleep)
 // starts every window again.
-//   - the quiet notice (quiet-watch.ts) skips a message whose thread was told a stop after it was read (kv `stop_told:<thread>`).
+//   - the quiet notice (quiet-watch.ts) skips a message of this thread told a stop after it was read (kv `stop_told:<thread>`),
+//     while the session is still at that stop (stop-wiring.ts stopToldSince).
 import { statSync } from 'node:fs'
 import { WORKER_LIVE_STATES, type WorkerEntryT, type WorkersFileT } from '@talos-app/protocol'
 import type { Clock } from '../clock.ts'
+import type { WorkerEvent } from '../worker-lifecycle/index.ts'
 import {
   type CheckOpts,
   QUIET_MS as ERROR_QUIET_MS,
@@ -27,38 +34,32 @@ import {
   readEnd,
   type SessionErrorWatch,
 } from './session-error-watch.ts'
-import { classifyStop, type StopReason } from './stop-reason.ts'
-import { findTranscript, transcriptPath } from './worker-context.ts'
+import { classifyStop, runMayStartEarlier, type StopReason } from './stop-reason.ts'
+import { findTranscript, pathInProjects, transcriptPath } from './worker-context.ts'
 
 /** The quiet wait before a question or a stuck agent is told: long enough that the turn's next record has started. */
 export const STOP_QUIET_MS = 3_000
-/** The end of the file read (a stop is decided by the last records; a repeat run fits easily). */
+/** How far the transcript's last write may come after an event's `at` and the event still be about it (clocks and mtimes are coarse). */
+export const EVENT_SLACK_MS = 1_000
+/** The end of the file read first (most stops are decided by the last records). */
 const TAIL_BYTES = 1024 * 1024
+/** The most read to find where a repeat run starts: calls with large results (screenshots) fill the first read after a few. */
+const RUN_MAX_BYTES = 32 * TAIL_BYTES
 
-/**
- * The worker engine's event (worker-lifecycle/, another machine's change). A LOCAL mirror until that lands: then import
- * `WorkerEvent` from `../worker-lifecycle/index.ts` and delete this copy.
- */
-export type WorkerEvent =
-  | {
-      kind: 'exited'
-      at: string
-      thread: string
-      sessionId: string | null
-      pid: number
-      code: number | null
-      signal: number | null
-      hostLost: boolean
-      /** Who asked for the exit; null: nobody did. */
-      asked: 'owner' | 'cap' | 'idle' | 'stop' | 'update' | 'restart' | null
-      transcriptPath: string | null
-    }
-  | { kind: 'turn_ended'; at: string; thread: string; sessionId: string | null; transcriptPath: string | null }
+/** The transcript's end, read further back while a run of identical calls reaches the start of what was read. */
+function readRun(path: string): ReturnType<typeof readEnd> {
+  for (let bytes = TAIL_BYTES; ; bytes *= 2) {
+    const r = readEnd(path, bytes)
+    if (!r || r.whole || bytes >= RUN_MAX_BYTES || !runMayStartEarlier(r.lines)) return r
+  }
+}
 
 /** The port the worker engine calls: run the stop check for that thread now. */
 export type StopPort = { onWorkerStopped(evt: WorkerEvent): void }
 
 export type StopLine = Extract<StopReason, { kind: 'question' | 'stuck' }> & { exited?: boolean }
+/** What brought a stop line: the supervisor's event, or a look while workers.json says the session is in a turn (`busy`). */
+export type StopAt = { event?: 'turn_ended' | 'exited'; busy: boolean }
 
 export type StopWatchDeps = {
   claudeDir: () => string | undefined
@@ -70,6 +71,8 @@ export type StopWatchDeps = {
   sinceMs: number
   seen: (key: string) => boolean
   mark: (key: string) => void
+  /** Takes a mark back: the line it stood for was not posted. */
+  unmark: (key: string) => void
   /** Did the owner end this thread's turn by hand at or after `at`? */
   ownerEndedSince: (thread: string, at: number) => boolean
   /** Has another path told the owner this thread waits on him at or after `since` (question cards now, the needs-you notice)? */
@@ -80,8 +83,8 @@ export type StopWatchDeps = {
   told?: (thread: string, session: string, lastUuid: string | undefined) => void
   /** The error watch, asked to look at one thread now. */
   errors: Pick<SessionErrorWatch, 'checkThread'>
-  /** Posts the line (stop-reason-words.ts) in the thread. Never throws. */
-  post: (thread: string, line: StopLine) => Promise<void>
+  /** Posts the line (stop-reason-words.ts) in the thread. `at`: what brought it (a turn end or an exit), and whether the turn still runs. Never throws. */
+  post: (thread: string, line: StopLine, at: StopAt) => Promise<void>
   warn?: (msg: string, f?: Record<string, unknown>) => void
 }
 
@@ -99,6 +102,8 @@ export class StopWatch implements StopPort {
   private found = new Map<string, { session: string; path: string | undefined; at: number }>()
   /** When something last held each thread's step (a permission card, a prompt or dialog on the pane): its stuck window starts again then. */
   private heldAt = new Map<string, number>()
+  /** The last event path told as ignored: one warn for it, though several looks read the same event. */
+  private ignoredPath: string | undefined
   private lastPollAt: number | undefined
   /** When the bridge last woke from a gap in its polls: no step's stuck window counts the time before it. */
   private awakeSince = Number.NEGATIVE_INFINITY
@@ -123,29 +128,83 @@ export class StopWatch implements StopPort {
 
   /** The worker engine's event: the stop check for that thread, now (see the header). */
   onWorkerStopped(evt: WorkerEvent): void {
+    if (evt.kind === 'dropped') return // nothing to look at: the poll is the backstop
     try {
       if (!this.d.dedicated(evt.thread)) return
       const e = this.d.file()?.threads[evt.thread]
       const session = evt.sessionId ?? e?.session_id ?? null
       if (!e || !session) return
+      if (this.stale(evt, e, session)) return // the poll looks at it as it is now
       const asked = evt.kind === 'exited' && evt.asked !== null
+      const named = this.namedPath(evt)
       const mode: Mode = {
         event: evt.kind,
         asked,
         session,
-        ...(evt.transcriptPath ? { path: evt.transcriptPath } : {}),
+        ...(named ? { path: named } : {}),
       }
       const errOpts: CheckOpts = {
         quietMs: 0,
         anyState: true,
         ...(asked ? { refusalOnly: true } : {}),
-        ...(evt.transcriptPath ? { path: evt.transcriptPath } : {}),
+        ...(named ? { path: named } : {}),
       }
       this.d.errors.checkThread(evt.thread, { ...e, session_id: session }, errOpts)
       this.check(evt.thread, { ...e, session_id: session }, mode)
     } catch (err) {
       this.d.warn?.('stop check failed', { thread: evt.thread, error: (err as Error).message })
     }
+  }
+
+  /** The event's transcript path, used only when it resolves under the Claude projects folder: it was read from a file. */
+  private namedPath(evt: Exclude<WorkerEvent, { kind: 'dropped' }>): string | undefined {
+    const named = evt.transcriptPath
+    if (!named) return undefined
+    const claudeDir = this.d.claudeDir()
+    const path = claudeDir ? pathInProjects(claudeDir, named) : undefined
+    if (!path && this.ignoredPath !== named) {
+      this.ignoredPath = named
+      this.d.warn?.('worker event transcript path ignored', { thread: evt.thread })
+    }
+    return path
+  }
+
+  /** Is this event older than what the session did since (see the header)? A transcript that cannot be found is no evidence. */
+  private stale(evt: Exclude<WorkerEvent, { kind: 'dropped' }>, e: WorkerEntryT, session: string): boolean {
+    const at = Date.parse(evt.at)
+    if (Number.isNaN(at)) return true
+    for (const later of [e.last_turn_at, e.turn_started_at]) if (later && Date.parse(later) > at) return true
+    const claudeDir = this.d.claudeDir()
+    const path = this.namedPath(evt) ?? (claudeDir ? this.pathOf(evt.thread, claudeDir, e.cwd, session) : undefined)
+    if (!path) return false
+    try {
+      return statSync(path).mtimeMs > at + EVENT_SLACK_MS
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * How this session thread's turn ended, read from its transcript now, the way a line is decided (the turn push, turn-push.ts). Undefined: no
+   * session or no transcript to read.
+   */
+  reasonNow(thread: string, evt?: Exclude<WorkerEvent, { kind: 'dropped' }>): StopReason | undefined {
+    const e = this.d.file()?.threads[thread]
+    const session = evt?.sessionId ?? e?.session_id
+    if (!session) return undefined
+    const claudeDir = this.d.claudeDir()
+    const path =
+      (evt && this.namedPath(evt)) ?? (claudeDir && e ? this.pathOf(thread, claudeDir, e.cwd, session) : undefined)
+    if (!path) return undefined
+    let mtimeMs: number
+    try {
+      mtimeMs = statSync(path).mtimeMs
+    } catch {
+      return undefined
+    }
+    const r = readRun(path)
+    if (!r) return undefined
+    return classifyStop(r.lines, { quietMs: this.d.clock.now() - mtimeMs, exited: evt?.kind === 'exited', busy: false })
   }
 
   /** Every re-check timer stopped (the router closing). */
@@ -202,21 +261,34 @@ export class StopWatch implements StopPort {
     // a busy session's turn has not ended: only a stuck step or an open question is news then (a cut reply needs the turn over)
     if (!m.event && e.state === 'busy' && reason.kind === 'stuck' && reason.how === 'cut') return
     const key = stopKey(session, reason.uuid)
-    if (this.d.seen(key)) return
+    const run = reason.kind === 'stuck' ? (reason.uuids ?? []).map((u) => stopKey(session, u)) : []
+    const newest = run[0]
+    const carry = () => {
+      if (newest && !this.d.seen(newest)) this.d.mark(newest)
+    }
+    if (this.d.seen(key) || run.some((k) => this.d.seen(k))) {
+      carry()
+      return
+    }
     const at = reason.at ?? now
     const toldOther =
       e.needs_you || e.dialog || this.d.toldElsewhere(thread, at) || (m.asked === true && reason.kind === 'stuck')
     if (at < this.d.sinceMs || this.d.ownerEndedSince(thread, at) || toldOther) {
       this.d.mark(key) // history, moved past, already told, or a stop someone asked for: remembered, never posted
+      carry()
       return
     }
     this.d.mark(key) // BEFORE the post
+    carry()
     this.d.mark(stopToldKey(thread))
     this.d.told?.(thread, session, last)
     const line: StopLine = { ...reason, ...(m.event === 'exited' ? { exited: true } : {}) }
     void this.d
-      .post(thread, line)
-      .catch((err) => this.d.warn?.('stop line not posted', { thread, error: (err as Error).message }))
+      .post(thread, line, { ...(m.event ? { event: m.event } : {}), busy: !m.event && e.state === 'busy' })
+      .catch((err) => {
+        this.d.unmark(stopToldKey(thread)) // nothing was told: the quiet notice may speak
+        this.d.warn?.('stop line not posted', { thread, error: (err as Error).message })
+      })
   }
 
   private look(thread: string, path: string, key: string, quietMs: number, m: Mode, busy: boolean): Look {
@@ -224,7 +296,7 @@ export class StopWatch implements StopPort {
     // a cached answer with a pending stuck window is decided again: the quiet time moved
     if (hit && hit.key === `${path}:${key}` && !(hit.reason.kind === 'none' && hit.reason.recheckInMs !== undefined))
       return hit
-    const r = readEnd(path, TAIL_BYTES)
+    const r = readRun(path)
     const reason = r
       ? classifyStop(r.lines, { quietMs, exited: m.event === 'exited', busy })
       : ({ kind: 'none' } as const)

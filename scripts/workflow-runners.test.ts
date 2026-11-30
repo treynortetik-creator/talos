@@ -250,6 +250,14 @@ describe('the jobs moved off GitHub’s runners', () => {
       }
     expect(n).toBeGreaterThanOrEqual(7)
   })
+  it('a tools step runs under pipefail, so a failed `tools` fails the step (shell: bash for the whole workflow, or the step)', () => {
+    for (const f of Object.keys(MOVED))
+      for (const [name, j] of jobsOf(f))
+        for (const s of (j.steps ?? []).filter((x) => /ci-runner\.sh tools/.test(x.run ?? ''))) {
+          const wf = workflows[f] as Workflow & { defaults?: { run?: { shell?: string } } }
+          expect((s as Step & { shell?: string }).shell ?? wf.defaults?.run?.shell, `${f} ${name}`).toBe('bash')
+        }
+  })
   it('no fixed host port and no docker prune; every docker name is this run’s own; no docker login', () => {
     for (const f of Object.keys(MOVED)) {
       const t = text(f)
@@ -294,6 +302,27 @@ describe('the jobs moved off GitHub’s runners', () => {
       }
     }
   })
+  it('the check job’s held step also runs the real-sandbox worker test, with the switch set on that one command and a skip failing the step', () => {
+    const steps = heldSteps(workflows['ci.yml']?.jobs.check as Job)
+    expect(steps.length).toBe(1)
+    const run = steps[0]?.run ?? ''
+    const lines = run.split('\n').filter((l) => l.includes('scripts/sandbox-workers.test.ts'))
+    expect(lines.length).toBeGreaterThan(0)
+    expect(run).toMatch(
+      /TALOS_SANDBOX_E2E=1 pnpm exec vitest run --project scripts scripts\/sandbox-workers\.test\.ts --retry=0 /,
+    )
+    // set for that command alone: never workflow-wide, job-wide or step-wide, never on another line of the script
+    const code = text('ci.yml')
+      .split('\n')
+      .filter((l) => !l.trim().startsWith('#'))
+      .join('\n')
+    expect(code.match(/TALOS_SANDBOX_E2E/g)?.length).toBe(1)
+    // a skipped file would pass in silence: the step reads the no-silent-skip count and fails unless every test ran
+    expect(run).toContain('--reporter=./scripts/ci-no-silent-skip.ts')
+    expect(run).toMatch(
+      /grep -qE "no-silent-skip: scripts\/sandbox-workers\.test\.ts: \(\[1-9\]\[0-9\]\*\) of \\1 ran"/,
+    )
+  })
   it('a job that makes a scratch or temp folder removes it in its last, always() step', () => {
     for (const [f, jobs] of Object.entries(MOVED))
       for (const name of Object.keys(jobs)) {
@@ -335,16 +364,17 @@ describe('the held suites’ TMPDIR', () => {
         GITHUB_ENV: join(env, 'env'),
         GITHUB_RUN_ID: '12345678901',
         GITHUB_RUN_ATTEMPT: '2',
+        GITHUB_JOB: 'browser',
       },
       encoding: 'utf8',
     })
     const out = readFileSync(join(env, 'env'), 'utf8').trim()
     return { status: r.status, dir: out.replace(/^SUITE_TMP=/, '') }
   }
-  it('a folder under /tmp named for this run and attempt, 0700, made empty: never under the runner temp', () => {
+  it('a folder under /tmp named for this run, attempt and job, 0700, made empty: never under the runner temp', () => {
     const base = mkdtempSync(join(tmpdir(), 'rt-'))
     dirs.push(base)
-    const want = '/tmp/tci-12345678901-2'
+    const want = '/tmp/tci-12345678901-2-browser' // two jobs of one run never share it, even on one machine
     rmSync(want, { recursive: true, force: true })
     mkdirSync(join(want, 'left-over'), { recursive: true })
     const r = run(base, '/h')

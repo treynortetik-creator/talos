@@ -10,7 +10,7 @@ extension WorkerRig {
   @discardableResult
   func manager(
     install: Bool = true, idle: Double? = nil, tmux: String? = nil, parkGrace: Double = 2,
-    readyTimeout: Double = 8, capHold: Double = 120, busyWindow: Double = 0.5, mainPanePid: @escaping @Sendable () -> Int32 = { 0 },
+    readyTimeout: Double = WorkerRig.startLimit, capHold: Double = 120, busyWindow: Double = 0.5, mainPanePid: @escaping @Sendable () -> Int32 = { 0 },
     now: (@Sendable () -> Double)? = nil, awake: (@Sendable () -> Double)? = nil
   ) -> WorkerManager {
     var o = WorkerManager.Options(

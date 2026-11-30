@@ -74,6 +74,7 @@ final class TmuxWorld {
   /// The agent: a pane that records every byte typed at it and the size it was given. Bounded, ends with its tty.
   init() throws {
     cannotTakeTheKeyboard()
+    TmuxReaper.watchThisRun()  // a run killed before `close()` still ends this server
     _ = Self.root
     Self.hookBundle()
     dir = Self.root + "/\(UUID().uuidString.prefix(8))"
@@ -89,13 +90,31 @@ final class TmuxWorld {
       exec cat >> '\(dir)/keys'
       """)
     Self.direct(sock, ["-f", Self.conf, "new-session", "-d", "-s", "agent", "-x", "120", "-y", "40", "--", "/bin/bash", dir + "/agent.sh"])
-    try #require(SupervisorController.configPath.hasPrefix(Self.root), "refusing to build a controller on the real config")
-    try #require(!FileManager.default.fileExists(atPath: SupervisorController.configPath))
-    model = SupervisorController()
-    try #require(model.hostKind == .tmux)
-    try #require(model.configured == false)
-    model.status.childPid = 1
-    TerminalWindowController.shared.attach(model: model)
+    // from here the server is up: an init that throws gives the caller nothing to `close()`
+    model = try Self.controller(endingOnThrow: sock)
+  }
+
+  /// The controller on the scratch config, attached to the window. A check that fails ends the server on its way out.
+  private static func controller(endingOnThrow sock: String) throws -> SupervisorController {
+    do {
+      try #require(SupervisorController.configPath.hasPrefix(root), "refusing to build a controller on the real config")
+      try #require(!FileManager.default.fileExists(atPath: SupervisorController.configPath))
+      let model = SupervisorController()
+      try #require(model.hostKind == .tmux)
+      try #require(model.configured == false)
+      model.status.childPid = 1
+      TerminalWindowController.shared.attach(model: model)
+      return model
+    } catch {
+      end(sock)
+      throw error
+    }
+  }
+
+  /// This world's own server, by its private socket name.
+  nonisolated static func end(_ sock: String) {
+    direct(sock, ["kill-server"])
+    try? FileManager.default.removeItem(atPath: "/tmp/tmux-\(getuid())/\(sock)")
   }
 
   @discardableResult
@@ -155,8 +174,7 @@ final class TmuxWorld {
   func close() {
     if let w = window, w.isVisible { w.performClose(nil) }
     for w in NSApp.windows where w.title == "Talos" { w.orderOut(nil) }
-    _ = tmux("kill-server")  // private socket only
-    try? FileManager.default.removeItem(atPath: "/tmp/tmux-\(getuid())/\(sock)")
+    Self.end(sock)  // private socket only
   }
 }
 

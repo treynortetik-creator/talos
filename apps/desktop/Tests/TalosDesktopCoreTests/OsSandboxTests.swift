@@ -17,8 +17,9 @@ final class SbxTree {
   var claudeDir: String { root + "/UserHome/.claude" }
 
   /// `spaced`: the root's name has a space in it (`Fx ROOT`), so the agent folder, the kit and every path built from them do too.
-  init(spaced: Bool = false) throws {
-    let made = (TestTemp.base as NSString).appendingPathComponent("talos-osbx-\(UUID().uuidString.prefix(8))")
+  /// `parent`: where the throwaway root is made; a test that binds a Unix socket in the tree passes a short one (sun_path holds 104 bytes).
+  init(spaced: Bool = false, parent: String = TestTemp.base) throws {
+    let made = (parent as NSString).appendingPathComponent("talos-osbx-\(UUID().uuidString.prefix(8))")
     try FileManager.default.createDirectory(atPath: made, withIntermediateDirectories: true)
     base = try TestTemp.real(made)
     root = base + (spaced ? "/Fx ROOT" : "/FxROOT")
@@ -178,7 +179,7 @@ struct OsSandboxParityTests {
       cases[try #require(c["name"] as? String)] = refusal(ct, c["launchArgs"] as? [String] ?? [], bridge, writable: c["writableRoots"] as? [String] ?? [], folder: c["folder"] as? String ?? "Agent", loadsProject: c["loadsProject"] as? Bool ?? true)
     }
     let names: [String: Any] = [
-      "denyWrite": OsSandbox.denyWriteNames, "denyRead": OsSandbox.denyReadNames, "workerFiles": Array(OsSandbox.workerControlNames.prefix(12)),
+      "denyWrite": OsSandbox.denyWriteNames, "denyRead": OsSandbox.denyReadNames, "workerFiles": Array(OsSandbox.workerControlNames.prefix(13)),
       "cacheEnv": Dictionary(uniqueKeysWithValues: OsSandbox.cacheEnv),
       // the names the locked MCP file is built from
       "ownerCacheKeys": OsSandboxMcpHarden.ownerCacheKeys, "mcpJson": OsSandboxMcpHarden.jsonFormat, "mcpLauncher": OsSandboxMcpHarden.launcherText,
@@ -554,6 +555,40 @@ struct OsSandboxRefusalTests {
     try t.protectedHome()
     #expect(OsSandbox.preflight(talosHome: t.home) == nil)
     guard case .ready = t.prepare() else { Issue.record("refused"); return }
+  }
+
+  /// The open Mac app keeps a live listening socket at run/shell.sock; the preflight must not take it for a protected name gone wrong
+  /// (the TypeScript twin is apps/bridge/test/os-sandbox-shell-files.test.ts). Made under /tmp: TMPDIR can be too long for sun_path.
+  @Test func theAppsListeningShellSocketIsNoRefusal() throws {
+    let t = try SbxTree(parent: "/tmp")
+    defer { t.cleanup() }
+    try t.protectedHome()
+    let run = t.home + "/run"
+    try FileManager.default.createDirectory(atPath: run, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    let path = run + "/shell.sock"
+    let bytes = Array(path.utf8)
+    var addr = sockaddr_un()
+    try #require(bytes.count < MemoryLayout.size(ofValue: addr.sun_path), "socket path too long: \(path)")
+    addr.sun_family = sa_family_t(AF_UNIX)
+    withUnsafeMutableBytes(of: &addr.sun_path) { buf in for (i, b) in bytes.enumerated() { buf[i] = b } }
+    let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+    try #require(fd >= 0)
+    defer {
+      close(fd)
+      unlink(path)
+    }
+    let bound = withUnsafePointer(to: &addr) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+    }
+    try #require(bound == 0, "bind: errno \(errno)")
+    try #require(chmod(path, 0o600) == 0)
+    try #require(listen(fd, 16) == 0, "listen: errno \(errno)")
+    // control: a real socket, mode 0600, at the name the preflight would otherwise refuse
+    var st = stat()
+    try #require(lstat(path, &st) == 0)
+    #expect(st.st_mode & S_IFMT == S_IFSOCK)
+    #expect(st.st_mode & 0o777 == 0o600)
+    #expect(OsSandbox.preflight(talosHome: t.home) == nil)
   }
 
   @Test func aHardLinkMadeBeforeTheStartIsRefusedNamingTheFileAndTheFix() throws {

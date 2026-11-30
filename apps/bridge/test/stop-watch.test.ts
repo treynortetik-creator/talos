@@ -2,16 +2,26 @@
 // write: the poll every 10 s, a re-check timer at the end of the quiet wait, and the worker engine's events at once. Fake clock
 // throughout (the file's mtime is set from it); the error watch is the real one, so a refusal or an error is its card, never a line here.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { WorkersFileT } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
 import { type Episode, SessionErrorWatch } from '../src/router/session-error-watch.ts'
 import { REPEAT_BUSY_N, REPEAT_N, STUCK_MS } from '../src/router/stop-reason.ts'
-import { type StopLine, StopWatch, stopKey, stopToldKey, type WorkerEvent } from '../src/router/stop-watch.ts'
+import { type StopLine, StopWatch, stopKey, stopToldKey } from '../src/router/stop-watch.ts'
 import { stopLineText } from '../src/router/stop-wiring.ts'
 import { transcriptPath } from '../src/router/worker-context.ts'
+import type { WorkerEvent } from '../src/worker-lifecycle/index.ts'
 
 const FIX = join(import.meta.dir, 'fixtures', 'transcripts')
 const fixture = (name: string): string[] =>
@@ -42,6 +52,8 @@ function setup(
     permission?: () => boolean
     seen?: Set<string>
     dedicated?: boolean
+    postFails?: boolean
+    warns?: string[]
   } = {},
 ) {
   const clock = fakeClock('2031-03-10T12:00:00.000Z')
@@ -81,7 +93,12 @@ function setup(
     },
     permissionPending: () => opts.permission?.() === true,
     errors,
-    post: async (_thread, line) => void posts.push({ at: clock.now(), line }),
+    unmark: (k) => void seen.delete(k),
+    warn: (m) => void opts.warns?.push(m),
+    post: async (_thread, line) => {
+      if (opts.postFails) throw new Error('SQLITE_FULL: database or disk is full')
+      posts.push({ at: clock.now(), line })
+    },
   })
   /** The transcript, last written at `at` (ms on the fake clock). */
   const put = (lines: string[], at = clock.now(), where = path) => {
@@ -256,6 +273,18 @@ describe('once per stop', () => {
   })
 })
 
+describe('a stop line that was not posted', () => {
+  test('the thread is not recorded as told, so the quiet notice can still speak; the line itself is not tried again', async () => {
+    const s = setup({ postFails: true })
+    s.put(fixture('turn-cut'), s.clock.now() - 60_000)
+    s.poll()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(s.seen.has(stopToldKey('trip'))).toBe(false)
+    expect([...s.seen].some((k) => k.startsWith(`stop_reason:${SESSION}:`))).toBe(true)
+  })
+})
+
 describe('no doubles with the other paths', () => {
   test('an open question the phone already shows (or the needs-you notice told): remembered, never posted', () => {
     const s = setup({ told: true })
@@ -376,6 +405,57 @@ describe('the worker engine port: onWorkerStopped', () => {
     ...over,
   })
 
+  describe("an event's transcriptPath is used only inside the Claude projects folder", () => {
+    const OTHER = 'another-project'
+    /** The session's own transcript ends in a tool step with no result; the file the event names ends in a question. */
+    const run = (where: (s: ReturnType<typeof setup>) => string) => {
+      const warns: string[] = []
+      const s = setup({ entry: { state: 'busy' }, warns })
+      s.put(fixture('turn-cut'))
+      const named = where(s)
+      s.watch.onWorkerStopped(ended({ transcriptPath: named }))
+      const reason = s.watch.reasonNow('trip', ended({ transcriptPath: named }) as never)
+      return { s, warns, reason }
+    }
+    const ignored = 'worker event transcript path ignored'
+
+    test('inside: read, no warn', () => {
+      const x = run((s) => {
+        const p = join(s.claude, 'projects', OTHER, `${SESSION}.jsonl`)
+        s.put(fixture('trailing-question'), s.clock.now(), p)
+        return p
+      })
+      expect(x.s.posts[0]?.line).toMatchObject({ kind: 'question', how: 'text' })
+      expect(x.reason).toMatchObject({ kind: 'question' })
+      expect(x.warns).toEqual([])
+    })
+
+    test('outside: ignored with a warn, the session own transcript is read instead', () => {
+      const x = run((s) => {
+        const p = join(tmp(), `${SESSION}.jsonl`)
+        s.put(fixture('trailing-question'), s.clock.now(), p)
+        return p
+      })
+      expect(x.s.posts.filter((p) => p.line.kind === 'question')).toEqual([])
+      expect(x.reason?.kind).not.toBe('question')
+      expect(x.warns).toContain(ignored)
+    })
+
+    test('a link inside the folder that points out: ignored with a warn', () => {
+      const x = run((s) => {
+        const out = join(tmp(), `${SESSION}.jsonl`)
+        s.put(fixture('trailing-question'), s.clock.now(), out)
+        const link = join(s.claude, 'projects', OTHER, `${SESSION}.jsonl`)
+        mkdirSync(dirname(link), { recursive: true })
+        symlinkSync(out, link)
+        return link
+      })
+      expect(x.s.posts.filter((p) => p.line.kind === 'question')).toEqual([])
+      expect(x.reason?.kind).not.toBe('question')
+      expect(x.warns).toContain(ignored)
+    })
+  })
+
   test('turn_ended: the question is told at once, no quiet wait, even while workers.json still reads busy', () => {
     const s = setup({ entry: { state: 'busy' } })
     s.put(fixture('trailing-question'))
@@ -441,6 +521,38 @@ describe('the worker engine port: onWorkerStopped', () => {
     t.watch.onWorkerStopped(ended({ transcriptPath: null }))
     expect(t.posts).toHaveLength(1)
   })
+  test('a late turn_ended (the bridge was down, or a replay) while the session runs a newer turn posts nothing (R1-3)', () => {
+    const s = setup({ entry: { state: 'busy' } })
+    s.clock.advance(5 * 60_000)
+    s.put(fixture('turn-cut')) // the turn running now, written just now: read as a whole turn it looks cut off
+    s.watch.onWorkerStopped(ended()) // its `at` is five minutes ago
+    s.watch.onWorkerStopped(exited())
+    expect(s.posts).toHaveLength(0)
+    s.run(30_000) // the poll: busy, so a cut reply is not news yet
+    expect(s.posts).toHaveLength(0)
+  })
+  test('an event older than workers.json says (a later turn started or ended), or with no time, posts nothing (R1-3)', () => {
+    for (const entry of [
+      { state: 'busy', turn_started_at: '2031-03-10T12:00:05.000Z' },
+      { state: 'live', last_turn_at: '2031-03-10T12:00:05.000Z' },
+    ]) {
+      const s = setup({ entry })
+      s.put(fixture('trailing-question'))
+      s.watch.onWorkerStopped(ended())
+      expect(s.posts).toHaveLength(0)
+    }
+    const n = setup()
+    n.put(fixture('trailing-question'))
+    n.watch.onWorkerStopped(ended({ at: 'not a time' }))
+    expect(n.posts).toHaveLength(0)
+  })
+  test('a late event does not ask the error watch either: a running turn is not judged by it (R1-3)', () => {
+    const s = setup({ entry: { state: 'busy' } })
+    s.clock.advance(5 * 60_000)
+    s.put(fixture('refusal'))
+    s.watch.onWorkerStopped(ended())
+    expect(s.raised).toHaveLength(0)
+  })
   test('a normal end, an unknown thread or no session: nothing, and never a throw', () => {
     const s = setup()
     s.put(fixture('normal-end'))
@@ -482,5 +594,58 @@ describe('the words', () => {
       expect(t).not.toContain('\n')
     }
     expect(new Set(texts).size).toBe(texts.length)
+  })
+})
+
+describe('a loop whose output is large', () => {
+  /** The sample's prompt, then `n` identical calls, each pair (call and result) a little over `bytes` long. */
+  const bigLoop = (n: number, bytes: number): string[] => {
+    const rs = fixture('repeated-tool-call').map((l) => JSON.parse(l))
+    const isResult = (r: { type: string; message?: { content: unknown } }) =>
+      r.type === 'user' && Array.isArray(r.message?.content)
+    const head = rs.filter((r) => r.type !== 'assistant' && !isResult(r)).map((r) => JSON.stringify(r))
+    const call = rs.find((r) => r.type === 'assistant')
+    const result = rs.find(isResult)
+    const output = 'x'.repeat(bytes)
+    const pairs = Array.from({ length: n }, (_, i) => {
+      const c = structuredClone(call)
+      c.uuid = `call-${i}`
+      c.message.content[0].id = `toolu_big_${i}`
+      const r = structuredClone(result)
+      r.uuid = `result-${i}`
+      r.message.content[0].tool_use_id = `toolu_big_${i}`
+      r.message.content[0].content = output
+      r.toolUseResult = undefined
+      return [JSON.stringify(c), JSON.stringify(r)]
+    })
+    return [...head, ...pairs.flat()]
+  }
+  /** The loop as it stood after each of `counts` calls, each seen by a poll once the file was quiet. */
+  const grow = (s: ReturnType<typeof setup>, counts: number[], bytes: number) => {
+    for (const n of counts) {
+      s.put(bigLoop(n, bytes))
+      s.clock.advance(POLL)
+      s.poll()
+    }
+  }
+  const upTo = (from: number, to: number, step = 1) =>
+    Array.from({ length: Math.floor((to - from) / step) + 1 }, (_, i) => from + i * step)
+
+  test('one line, however far the loop runs past the first read of the file', () => {
+    const s = setup({ entry: { state: 'busy' } })
+    grow(s, upTo(REPEAT_BUSY_N, REPEAT_BUSY_N + 16), 40_000)
+    expect(s.posts.map((p) => p.line)).toMatchObject([{ how: 'repeat', uuid: 'call-0' }])
+  })
+  for (const busy of [true, false])
+    test(`results so big that the run does not fit the first read are still told (busy ${busy})`, () => {
+      const s = setup({ entry: { state: busy ? 'busy' : 'live' } })
+      const n = busy ? REPEAT_BUSY_N : REPEAT_N
+      grow(s, [n, n + 1, n + 2], 120_000)
+      expect(s.posts.map((p) => p.line)).toMatchObject([{ how: 'repeat', uuid: 'call-0', count: n }])
+    })
+  test('one line even when the run outgrows the longest read', () => {
+    const s = setup({ entry: { state: 'busy' } })
+    grow(s, upTo(24, 48, 4), 1_000_000)
+    expect(s.posts.map((p) => p.line)).toMatchObject([{ how: 'repeat', uuid: 'call-0' }])
   })
 })

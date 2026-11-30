@@ -21,6 +21,8 @@ public enum PaneSelect {
     /// Claude Code's usage-limit menu (row 7): not a Select Talos answers by a row's number but a card whose two buttons are Escape and
     /// Escape then `/model` (`KeyGuard.Intent.usageLimit`). The rows are the menu's own, kept only to tie an answer to this exact screen.
     case usageLimit = "usage_limit"
+    /// A numbered menu no other reader names, read whole (`PaneGeneric.swift`): answered like a question, by one row's digit.
+    case genericSelect = "generic_select"
   }
 
   public struct Row: Equatable, Sendable {
@@ -65,6 +67,8 @@ public enum PaneSelect {
   public static let rowBreak = " \u{23CE} "
   static let maxLabel = 120
   static let toolHeaders = ["Bash command", "Create file", "Edit file"]
+  /// What Claude Code draws in place of a value it will not show: the owner approves what he can see, so this is no card.
+  static let withheld = "(value cannot be shown in full"
   static let toolFooters = [
     "Esc to cancel", "Esc to cancel \u{00B7} Tab to amend",
     "Esc to cancel \u{00B7} Tab to amend \u{00B7} ctrl+x ctrl+k twice to stop background agents",
@@ -93,8 +97,9 @@ public enum PaneSelect {
     // the known dialogs are never these
     if DialogMatcher.liveDialog(tail) != .none { return nil }
     if toolFooters.contains(footer) { return readTool(tail) }
-    if questionFooters.contains(footer) { return readQuestion(tail, freeTextAt: freeTextAt) }
-    return nil
+    if questionFooters.contains(footer), let question = readQuestion(tail, freeTextAt: freeTextAt) { return question }
+    // the fallback: a numbered menu with no reader of its own, read whole (`PaneGeneric.swift`)
+    return freeTextAt == nil ? readGeneric(tail) : nil
   }
 
   /// The usage-limit menu as a card's screen: only when the footer says Esc cancels it (the one key every button starts with), and with the numbered
@@ -111,11 +116,11 @@ public enum PaneSelect {
     return Screen(kind: .usageLimit, tool: nil, subject: subject, rows: rows, cursor: m.cursor, freeText: nil, allow: nil, deny: nil, bound: bound, limit: m.info, typed: nil)
   }
 
-  /// A question with several tabs (`← ☐ Color  ☐ Size  ✔ Submit →`): the card does not take these, the owner answers them at the Mac.
+  /// A question with several tabs (`← ☐ Color  ☐ Size  ✔ Submit →`). `read` never reads one; `PaneTabs` does. One that gets no card is named so.
   public static func isMultiQuestion(_ all: [String]) -> Bool {
     var tail = all
     while let l = tail.last, l.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { tail.removeLast() }
-    guard let f = tail.last.map(DialogMatcher.clean), questionFooters.contains(f) else { return false }
+    guard let f = tail.last.map(DialogMatcher.clean), questionFooters.contains(f) || PaneTabs.footers.contains(f) else { return false }
     return tail.suffix(30).contains { r in
       let t = DialogMatcher.clean(r)
       return (t.hasPrefix("\u{2190}") && t.contains("\u{2610}")) || (t.contains("\u{2610}") && t.contains("Submit"))
@@ -127,10 +132,10 @@ public enum PaneSelect {
     return !t.isEmpty && t.allSatisfy { $0 == "\u{254C}" }
   }
 
-  private static func isBlank(_ row: String) -> Bool { row.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+  static func isBlank(_ row: String) -> Bool { row.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
   /// `❯ 2. label` or `  2. label`: the number, the label, whether the cursor is on it, and the column the label starts at.
-  private static func numbered(_ row: String) -> (n: Int, label: String, cursor: Bool, col: Int)? {
+  static func numbered(_ row: String) -> (n: Int, label: String, cursor: Bool, col: Int)? {
     var chars = Substring(row)
     var col = 0
     while chars.first == " " {
@@ -159,14 +164,14 @@ public enum PaneSelect {
 
   private static func hasControl(_ s: String) -> Bool { s.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) } }
 
-  private static func exactText(_ s: String) -> String? {
-    guard (1...maxSubject).contains(s.count), !hasControl(s), !s.contains("\u{2026}"), !s.contains("\u{FFFD}") else { return nil }
+  static func exactText(_ s: String) -> String? {
+    guard (1...maxSubject).contains(s.count), !hasControl(s), !s.contains("\u{2026}"), !s.contains("\u{22EF}"), !s.contains("\u{FFFD}") else { return nil }
     return s
   }
 
   /// The numbered rows right above `end` (exclusive), top to bottom, with the index of the first. Rows between them that are not numbered
   /// (a description under an option, indented deeper than its label) are skipped when `descriptions` is true.
-  private static func optionRows(_ t: [String], above end: Int, descriptions: Bool) -> (first: Int, rows: [(n: Int, label: String, cursor: Bool, index: Int)])? {
+  static func optionRows(_ t: [String], above end: Int, descriptions: Bool) -> (first: Int, rows: [(n: Int, label: String, cursor: Bool, index: Int)])? {
     var out: [(n: Int, label: String, cursor: Bool, index: Int)] = []
     var i = end - 1
     var pending: [Int] = []  // description rows seen (below their option) and not yet claimed by the numbered row above them
@@ -189,7 +194,7 @@ public enum PaneSelect {
 
   private static func leadingSpaces(_ r: String) -> Int { r.prefix { $0 == " " }.count }
 
-  private static func finish(_ kind: Kind, tool: String?, subject: String, found: [(n: Int, label: String, cursor: Bool, index: Int)], freeTextAt: Int?) -> Screen? {
+  static func finish(_ kind: Kind, tool: String?, subject: String, found: [(n: Int, label: String, cursor: Bool, index: Int)], freeTextAt: Int?) -> Screen? {
     guard (2...6).contains(found.count), found.enumerated().allSatisfy({ $0.element.n == $0.offset + 1 }),
       Set(found.map { $0.label.unicodeScalars.map(\.value) }).count == found.count,
       found.allSatisfy({ (1...maxLabel).contains($0.label.count) && !hasControl($0.label) }),
@@ -222,7 +227,9 @@ public enum PaneSelect {
   /// Anchored from the QUESTION row upward, never from a rule or a header found by looking for one: a command or a file is text an agent writes, and
   /// it can contain its own rule row, its own `Bash command` and its own `╌` rows to make the reader start inside it. So the screen above the question
   /// must be exactly one prompt: ONE frame rule in all the rows above it, the header right under that rule, exactly two `╌` rows after the header
-  /// (the box), and no row of the box's body that is a header. Anything else is no prompt (no card, the line says so).
+  /// (the box), and no row of the box's body that is a header. Anything else is no prompt (no card, the line says so). The rule starts at column 0
+  /// and the header is one space in, as Claude Code draws them: with the real ones scrolled off, rows of a command that look like them sit
+  /// deeper. A value Claude Code withholds is no prompt either.
   private static func readTool(_ t: [String]) -> Screen? {
     var end = t.count - 1
     while end > 0, isBlank(t[end - 1]) { end -= 1 }
@@ -232,7 +239,11 @@ public enum PaneSelect {
     guard question.hasPrefix("Do you want"), question.hasSuffix("?"), exactText(question) != nil else { return nil }
     let rules = (0..<qAt).filter { DialogMatcher.isFrameRule(t[$0]) }
     guard rules.count == 1, let top = rules.first, top + 1 < qAt else { return nil }
+    guard t[top].first != " ", t[top + 1].first == " ", t[top + 1].dropFirst().first.map({ $0 != " " }) == true else { return nil }
     let headerAt = top + 1
+    // anywhere from the header to the question, as one text: it can sit on a file's path row, after other words, or wrap
+    let prompt = t[headerAt...qAt].joined(separator: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    guard !prompt.contains(withheld) else { return nil }
     let header = DialogMatcher.clean(t[headerAt])
     guard toolHeaders.contains(where: { header == $0 || header.hasPrefix($0 + " \u{00B7} from the ") }), exactText(header) != nil else { return nil }
     guard t[top...].filter({ DialogMatcher.clean($0).first == DialogMatcher.Strings.pointer }).count == 1 else { return nil }
@@ -263,11 +274,21 @@ public enum PaneSelect {
   /// Anchored the same way: from the footer up through the numbered rows (and the one divider before the last row), then the question, then the ONE frame
   /// rule above the whole thing with `☐ <label>` right under it. A rule or a `☐` row inside the question's text is no question.
   private static func readQuestion(_ t: [String], freeTextAt: Int?) -> Screen? {
+    guard !isMultiQuestion(t), let p = questionParts(t, isHeader: { DialogMatcher.clean($0).hasPrefix("\u{2610} ") }),
+      !p.lines.contains(where: { DialogMatcher.clean($0).hasPrefix("\u{2610}") }), let subject = exactText(p.lines.joined(separator: " "))
+    else { return nil }
+    return finish(.agentQuestion, tool: nil, subject: subject, found: p.found, freeTextAt: freeTextAt)
+  }
+
+  typealias FoundRow = (n: Int, label: String, cursor: Bool, index: Int)
+
+  /// A question's parts, for the one-question screen and for one tab of several (`PaneTabs`): the header row right under the one frame rule, the
+  /// question's rows (trimmed, blank rows dropped, 1 to 4) and the numbered rows. `t`'s last row is the footer.
+  static func questionParts(_ t: [String], isHeader: (String) -> Bool) -> (header: String, lines: [String], found: [FoundRow])? {
     var end = t.count - 1
     while end > 0, isBlank(t[end - 1]) { end -= 1 }
     let rules = (0..<end).filter { DialogMatcher.isFrameRule(t[$0]) }
-    guard (1...2).contains(rules.count), let top = rules.first, top + 1 < end, !isMultiQuestion(t) else { return nil }
-    guard DialogMatcher.clean(t[top + 1]).hasPrefix("\u{2610} ") else { return nil }
+    guard (1...2).contains(rules.count), let top = rules.first, top + 1 < end, isHeader(t[top + 1]) else { return nil }
     guard let opts = optionRows(t, above: end, descriptions: true) else { return nil }
     var rowsFound = opts.rows
     var first = opts.first
@@ -281,9 +302,8 @@ public enum PaneSelect {
     guard first > top + 1, t[top...].filter({ DialogMatcher.clean($0).first == DialogMatcher.Strings.pointer }).count == 1 else { return nil }
     // the question: the rows between the header and the first option, as one text
     let q = t[(top + 2)..<first].filter { !isBlank($0) }.map { $0.trimmingCharacters(in: .whitespaces) }
-    guard !q.isEmpty, q.count <= 4, !q.contains(where: { DialogMatcher.clean($0).hasPrefix("\u{2610}") }), let subject = exactText(q.joined(separator: " "))
-    else { return nil }
-    return finish(.agentQuestion, tool: nil, subject: subject, found: rowsFound, freeTextAt: freeTextAt)
+    guard !q.isEmpty, q.count <= 4 else { return nil }
+    return (t[top + 1], q, rowsFound)
   }
 
   // MARK: what is offered, and how a choice becomes a key
@@ -296,6 +316,7 @@ public enum PaneSelect {
     case .toolPermission: return [allowLabel, denyLabel]
     case .agentQuestion: return (0..<answerRows(s)).map { $0 == s.freeText ? otherLabel : s.rows[$0].label }
     case .usageLimit: return UsageLimitScreen.buttons(model: s.limit?.model)
+    case .genericSelect: return s.rows.map(\.label)
     }
   }
 
@@ -312,6 +333,7 @@ public enum PaneSelect {
     case .agentQuestion: return (0..<answerRows(s)).contains(i) ? i : nil
     // a button, not a row: Escape (and `/model`) answer it, never a row's number
     case .usageLimit: return nil
+    case .genericSelect: return s.rows.indices.contains(i) ? i : nil
     }
   }
 

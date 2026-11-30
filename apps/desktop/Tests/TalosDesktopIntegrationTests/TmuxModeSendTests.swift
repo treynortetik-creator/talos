@@ -14,6 +14,7 @@ struct TmuxModeSendTests {
     let socket = "talos-test-\(getpid())-\(UInt32.random(in: 0...UInt32.max))"
     let cmd: TmuxCommands
     init() throws {
+      TmuxReaper.watchThisRun()
       let c = TmuxCommands(tmux: Rig.tmuxPath!, socket: socket, configPath: Rig.tmuxConf, session: "t-quote")
       // `cat -v` with the tty's echo off: what arrives is printed once, control characters made visible. READY is printed once the
       // echo is off, so nothing is sent while the tty would still echo it (the text would show twice).

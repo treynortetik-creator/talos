@@ -8,13 +8,16 @@ import TalosRelayCore
 ///   -TalosDebugRelayId <r_...>           answers the descriptor fetch with this relay (plus -TalosDebugKind hosted|self and
 ///                                        -TalosDebugMinApp <version>) instead of the network
 ///   -TalosDebugDescriptorFail 1          the descriptor fetch fails as if offline
-/// With a stub, the relay list is kept in memory so the simulator's unsigned build needs no Keychain group.
+///   -TalosDebugMemoryRelays 1            keeps the relay list in memory (empty at launch), so the build-time URL loads (the UI tests)
+/// With a stub or the memory flag, the relay list is kept in memory so the simulator's unsigned build needs no Keychain group
+/// (there, reading the real group fails with a missing entitlement, and an unreadable list never falls back to the build-time URL).
 enum DebugAddRelay {
     static let store = RelayStore(backing: InMemoryKeychain())
     static var opened = false
     private static let defaults = UserDefaults.standard
 
     static var link: String? { defaults.string(forKey: "TalosDebugEnrollLink") }
+    static var memoryRelays: Bool { defaults.string(forKey: "TalosDebugMemoryRelays") == "1" }
 
     struct Stub: DescriptorFetching {
         let json: String?

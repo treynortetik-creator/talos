@@ -1,14 +1,22 @@
 // The router's side of the quiet-agent notice: builds the watch from the router's own pieces, and ticks it together with the session-error
 // watch (session-error-wiring.ts), so router.ts holds one field and one tick for both.
-import { newId, QUIET_LINES_FEATURE, sanitizePaneLines, type WorkersFileT } from '@talos-app/protocol'
+import {
+  newId,
+  QUIET_LINES_FEATURE,
+  sanitizePaneLines,
+  threadSessionMode,
+  type WorkersFileT,
+} from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
-import { quietLinesFrame } from '../frames-out.ts'
+import { quietLinesFrame, turnPushFrame } from '../frames-out.ts'
 import type { WorkerStore } from '../worker/store.ts'
 import { QuietWatch, quietKey } from './quiet-watch.ts'
 import { QUIET } from './quiet-words.ts'
 import { wireSessionErrors } from './session-error-wiring.ts'
 import type { StopWatch } from './stop-watch.ts'
 import { stopToldSince, wireStopWatch } from './stop-wiring.ts'
+import { cardWaiting, TurnPush } from './turn-push.ts'
+import { WorkerEventsFeed } from './worker-events-feed.ts'
 
 export function wireQuiet(
   ctx: BridgeContext,
@@ -23,9 +31,46 @@ export function wireQuiet(
   setRelayFeatures(features: readonly string[]): void
 } {
   const errors = wireSessionErrors(ctx, errorDeps)
-  const stop = wireStopWatch(ctx, errors, errorDeps.workers)
-  // LIFECYCLE-PLUG: when apps/bridge/src/worker-lifecycle/ lands, feed its observe() events here, one call each:
-  //   for await (const evt of lifecycle.events()) stop.onWorkerStopped(evt)
+  const turn = new TurnPush({
+    now: () => ctx.clock.now(),
+    kvGet: (key) => ctx.store.kvGet(key),
+    kvSet: (key, value) => ctx.store.kvSet(key, value),
+    kvDelete: (key) => ctx.store.kvDelete(key),
+    kvKeys: (prefix) => ctx.store.kvKeys(prefix),
+    dedicated: (t) => threadSessionMode(ctx.config.config, t) === 'dedicated',
+    file: () => errorDeps.workers().read(),
+    reason: (thread, evt) => stop.reasonNow(thread, evt),
+    cardPending: (thread, since) => cardWaiting(ctx, thread, since, ctx.clock.now()),
+    send: async (thread, text, outcome) => {
+      try {
+        await ctx.transport.sendDurable(turnPushFrame(ctx.clock.now(), thread, text, outcome))
+      } catch (err) {
+        ctx.log.warn('turn push not sent', { thread, error: (err as Error).message })
+      }
+    },
+    sendOldWay: async (thread, text) => {
+      try {
+        await postSystemNotice(ctx, text, { thread: threadRef(ctx, thread) })
+      } catch (err) {
+        ctx.log.warn('turn push not sent the old way', { thread, error: (err as Error).message })
+      }
+    },
+    warn: (msg, f) => ctx.log.warn(msg, f),
+  })
+  ctx.turnPush = turn
+  // a stop line whose push is the turn push's (owed at its turn end, or about a stop the paid turn push already told) is posted silent
+  const stop = wireStopWatch(ctx, errors, errorDeps.workers, (thread, at) => turn.quietsLine(thread, at))
+  // the supervisor's worker events (worker-events.jsonl), read at each tick: a turn that ended or a session that exited is looked at now
+  const events = new WorkerEventsFeed({
+    home: ctx.paths.home,
+    kvGet: (key) => ctx.store.kvGet(key),
+    kvSet: (key, value) => ctx.store.kvSet(key, value),
+    onEvent: (evt) => {
+      stop.onWorkerStopped(evt) // first: its line is decided while the turn still owes its push
+      turn.onEvent(evt)
+    },
+    warn: (msg, f) => ctx.log.warn(msg, f),
+  })
   let linesOk = false
   const quiet = new QuietWatch({
     now: () => ctx.clock.now(),
@@ -52,11 +97,14 @@ export function wireQuiet(
     stop,
     setRelayFeatures: (features) => {
       linesOk = features.includes(QUIET_LINES_FEATURE)
+      turn.setRelayFeatures(features)
     },
     tick: (file, dedicated) => {
       errors.tick(file, dedicated)
       stop.tick(file, dedicated)
       quiet.tick(file, dedicated)
+      events.tick() // last, and it never throws: a store or log it cannot read never keeps the watches above from their look
+      turn.tick() // after the events: a turn_ended read this tick pays with its outcome before any fallback looks
     },
   }
 }

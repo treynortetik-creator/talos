@@ -12,7 +12,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { type CardT, permissionCardAllowsPrimary } from '@talos-app/protocol'
-import { t, tmuxTestPrefix } from '@talos-app/testkit'
+import { t, testTmuxSocket } from '@talos-app/testkit'
 import { installWorkerHook, releaseHook } from '../src/supervisor/worker-hook.ts'
 import { INSTRUCTION_FILES_MODE } from '../src/supervisor/worker-policy.ts'
 import { withPermissionHook } from '../src/supervisor/worker-spec.ts'
@@ -269,7 +269,7 @@ function launch(
       JSON.stringify({ hooks: { PermissionRequest: template.hooks.PermissionRequest } }),
     )
   }
-  const sock = `${tmuxTestPrefix()}-permhook-${Math.random().toString(36).slice(2, 8)}`
+  const sock = testTmuxSocket(`permhook-${Math.random().toString(36).slice(2, 8)}`)
   const envWords = Object.entries({
     PATH: process.env.PATH ?? '',
     HOME: home,
@@ -748,7 +748,7 @@ async function folderConfigLoads(user: boolean) {
       },
     }),
   )
-  const sock = `${tmuxTestPrefix()}-permhook-${Math.random().toString(36).slice(2, 8)}`
+  const sock = testTmuxSocket(`permhook-${Math.random().toString(36).slice(2, 8)}`)
   const envWords = Object.entries({
     PATH: '/usr/bin:/bin',
     HOME: home,

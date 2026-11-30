@@ -44,16 +44,18 @@ test('from the phone menu to a shell on the Mac: Terminal, Open shell, type, see
   await expect(page.getByTestId('terminal-card-shell')).toBeVisible()
   await shot('2-cards')
 
-  // one tap on the shell card opens it: the red bar, the keys bar and the text line
+  // one tap on the shell card opens it: the red bar and the whole screen for the terminal
   await page.getByTestId('terminal-open-shell').click()
   await expect(page.getByTestId('remote-terminal')).toHaveAttribute('data-tier', 'shell')
   await expect(page.getByRole('heading', { name: 'Shell on your Mac' })).toBeVisible()
   await shot('3-shell')
 
-  // he types a command; the Mac receives it, and its answer shows in the terminal
-  const line = page.getByTestId('term-line')
-  await line.fill('echo hello from the phone')
-  await page.getByTestId('term-send').click()
+  // the owner types a command; the Mac receives it, and its answer shows in the terminal
+  // a tap on the terminal raises the keyboard, which types straight in
+  await page.getByTestId('terminal-box').tap()
+  await expect(page.getByTestId('key-strip')).toBeVisible()
+  await page.keyboard.type('echo hello from the phone')
+  await page.keyboard.press('Enter')
   await expect.poll(() => typed(page)).toBe('echo hello from the phone\r')
   await fakeTerm(page, 'say', '\r\nhello from the phone\r\n$ ')
   await expect(page.locator('.xterm-rows')).toContainText('hello from the phone')

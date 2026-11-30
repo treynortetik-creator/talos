@@ -3,7 +3,7 @@ import { TERM_INPUT_SEND_MAX_BYTES } from '@talos-app/protocol'
 
 const enc = new TextEncoder()
 
-/** The keys bar's fixed keys. Arrows depend on the terminal's cursor mode (`arrowBytes`). */
+/** The key strip's fixed keys. Arrows depend on the terminal's cursor mode (`arrowBytes`). */
 export const KEY_BYTES = {
   esc: Uint8Array.of(0x1b),
   tab: Uint8Array.of(0x09),
@@ -35,26 +35,86 @@ export function ctrlByte(ch: string): Uint8Array | null {
   return null
 }
 
+/** The keys panel's fixed keys: the usual xterm sequences. */
+export const MORE_BYTES = {
+  ctrlD: Uint8Array.of(0x04),
+  ctrlZ: Uint8Array.of(0x1a),
+  ctrlL: Uint8Array.of(0x0c),
+  ctrlR: Uint8Array.of(0x12),
+  home: enc.encode('\x1b[H'),
+  end: enc.encode('\x1b[F'),
+  pageUp: enc.encode('\x1b[5~'),
+  pageDown: enc.encode('\x1b[6~'),
+} as const
+
+/** The one character the hidden input always holds, so Backspace on an "empty" field still fires on iOS (it is never sent). */
+export const SENTINEL = '\u200b'
+
+/** What the phone keyboard told the hidden input, as far as this file needs it (a `beforeinput` event, or a `compositionend`). */
+export type TypedEvent = { inputType: string; data: string | null }
+
+export type Typed = { ok: true; bytes: Uint8Array } | { ok: false; why: 'ignored' | 'too_long' }
+
 /**
- * Paste and the text line: line breaks become a space and every other control byte (C0, DEL, C1, tab) is dropped, so pasted text can
+ * The owner's keyboard as bytes: text is stripped of control bytes and sent as UTF-8; Backspace is DEL; Return is CR. A composition
+ * is sent once, when it ends (`compositionend`), never while it is still being worked out. Paste has its own path (`pasteBytes`).
+ * Anything else the keyboard reports (a format change, a drop, a history step) sends nothing. So does a replacement
+ * (`insertReplacementText`, an autocorrect or suggestion): it replaces a word the PANE has, not this field (which holds only the
+ * sentinel), so how many characters to delete first cannot be known, and sending the new word alone would double it (`hel` + `hello`).
+ */
+export function typedBytes(ev: TypedEvent): Typed {
+  switch (ev.inputType) {
+    case 'insertText':
+    case 'compositionend':
+      return textBytes(ev.data ?? '')
+    case 'deleteContentBackward':
+      return { ok: true, bytes: Uint8Array.of(0x7f) }
+    case 'insertLineBreak':
+    case 'insertParagraph':
+      return { ok: true, bytes: KEY_BYTES.enter }
+    default:
+      return { ok: false, why: 'ignored' }
+  }
+}
+
+function textBytes(text: string): Typed {
+  const body = enc.encode(stripControls(text))
+  if (body.length === 0) return { ok: false, why: 'ignored' }
+  if (body.length > TERM_INPUT_SEND_MAX_BYTES) return { ok: false, why: 'too_long' }
+  return { ok: true, bytes: body }
+}
+
+/**
+ * The same typing with Ctrl armed: one typed character becomes its control byte (a character with none sends nothing); Return,
+ * Backspace and longer text go as they were.
+ */
+export function ctrlTyped(ev: TypedEvent, typed: Typed): Typed {
+  if (!typed.ok || !(ev.inputType === 'insertText' || ev.inputType === 'compositionend')) return typed
+  const text = stripControls(ev.data ?? '')
+  if ([...text].length !== 1) return typed
+  const b = ctrlByte(text)
+  return b ? { ok: true, bytes: b } : { ok: false, why: 'ignored' }
+}
+
+export type CtrlState = 'off' | 'once' | 'lock'
+
+/** The Ctrl key's own tap: off arms it for one key; a second tap within 350 ms locks it; a tap on a lit one lets go. */
+export function ctrlAfterTap(state: CtrlState, sinceLastTapMs: number): CtrlState {
+  if (state === 'off') return 'once'
+  if (state === 'once' && sinceLastTapMs <= 350) return 'lock'
+  return 'off'
+}
+
+/** Pasted text: stripped of control bytes, refused over 4 KiB. */
+export const pasteBytes = (text: string): Typed => textBytes(text)
+
+/**
+ * Control bytes in pasted or typed text: line breaks become a space and every other control byte (C0, DEL, C1, tab) is dropped, so pasted text can
  * never carry an escape sequence, a ^C or a newline into the pane.
  */
 export function stripControls(text: string): string {
   // biome-ignore lint/suspicious/noControlCharactersInRegex: removing control characters is the point
   return text.replace(/\r\n|[\r\n]/g, ' ').replace(/[\x00-\x1f\x7f-\x9f]/g, '')
-}
-
-export type Line = { ok: true; bytes: Uint8Array } | { ok: false; why: 'empty' | 'too_long' }
-
-/** The text line as bytes: stripped, UTF-8, Enter after it when asked; refused over 4 KiB (the words are the screen's). */
-export function encodeLine(text: string, enter: boolean): Line {
-  const body = enc.encode(stripControls(text))
-  if (body.length > TERM_INPUT_SEND_MAX_BYTES) return { ok: false, why: 'too_long' }
-  if (body.length === 0 && !enter) return { ok: false, why: 'empty' }
-  const bytes = new Uint8Array(body.length + (enter ? 1 : 0))
-  bytes.set(body)
-  if (enter) bytes[body.length] = 0x0d
-  return { ok: true, bytes }
 }
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: telling control characters apart is the point

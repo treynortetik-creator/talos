@@ -12,14 +12,19 @@ struct WorkerStatusFieldsTests {
   @Test func aTurnHasItsStartWhileItRunsAndLastTurnAtIsItsEnd() throws {
     let r = try WorkerRig()
     defer { r.teardown() }
+    // A turn ends once the pane has been quiet for `busyWindow` (0.5 s in the rig): on a busy machine it could begin and end before
+    // the test looked. The window is held open until its start has been read, then put back.
+    r.mgr.tune { $0.busyWindow = 600 }
     r.mgr.startTicking()
+    let wokeAt = Date().timeIntervalSince1970
     try r.wake("trip")
     #expect(r.wait(10) { r.typedLines.count == 1 }, "\(r.why("trip"))")
     let typedAt = Date().timeIntervalSince1970
     // the pointer starts a turn: its start is on file, and the end of a turn not yet finished is not
     #expect(r.wait(5) { r.rawEntry()?["turn_started_at"] is String }, "\(String(describing: r.rawEntry()))")
     let started = try #require(ISOTime.parse(r.rawEntry()?["turn_started_at"] as? String ?? ""))
-    #expect(abs(started - typedAt) < 5)
+    #expect(started >= wokeAt - 1 && started <= Date().timeIntervalSince1970, "not between the wake and now: \(started - typedAt) s from the line")
+    r.mgr.tune { $0.busyWindow = 0.5 }
     // the pane goes quiet: the turn is over, `last_turn_at` takes its end and the start goes
     #expect(r.wait(10) { r.rawEntry()?["turn_started_at"] == nil && r.rawEntry()?["last_turn_at"] is String }, "\(String(describing: r.rawEntry()))")
     let ended = try #require(ISOTime.parse(r.rawEntry()?["last_turn_at"] as? String ?? ""))
@@ -37,6 +42,7 @@ struct WorkerStatusFieldsTests {
     #expect(r.wait(10) { r.liveCount("trip") == 1 }, "\(r.why("trip"))")
     #expect(r.wait(10) { r.state("trip") == "parked" }, "\(r.why("trip"))")
     #expect(r.wait(3) { r.rawEntry()?["stopped_why"] as? String == "idle" }, "\(String(describing: r.rawEntry()))")
+    r.mgr.tune { $0.idleSecondsOverride = 600 }  // or the second session parks (and says idle again) before the file is read
     try r.wake("trip")
     #expect(r.wait(10) { r.liveCount("trip") == 2 }, "\(r.why("trip"))")
     #expect(r.wait(3) { r.rawEntry()?["stopped_why"] == nil }, "a running session has no stop reason: \(String(describing: r.rawEntry()))")
@@ -47,7 +53,9 @@ struct WorkerStatusFieldsTests {
     defer { r.teardown() }
     r.mgr.startTicking()
     try r.wake("trip")
-    #expect(r.wait(10) { r.liveCount("trip") == 1 }, "\(r.why("trip"))")
+    // Parked only once the wake's pointer is in. "Live" comes first, and a park taken while the pointer is still owed is followed by
+    // a new start to deliver it (the manager's rule), so the thread never stays parked and the owner's reason is gone.
+    #expect(r.wait(10) { r.liveCount("trip") == 1 && r.typedLines.count == 1 && r.entry("trip")?.pointer_owed_until == nil }, "\(r.why("trip"))")
     try r.wake("trip", action: "park", ids: [])
     #expect(r.wait(15) { r.state("trip") == "parked" }, "\(r.why("trip"))")
     #expect(r.wait(3) { r.rawEntry()?["stopped_why"] as? String == "owner" }, "\(String(describing: r.rawEntry()))")

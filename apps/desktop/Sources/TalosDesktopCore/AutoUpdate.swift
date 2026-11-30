@@ -21,23 +21,16 @@ public enum AutoUpdate {
   /// Quiet must be seen this many looks in a row (a look every `quietPoll` seconds) before anything moves.
   public static let quietLooks = 2
   public static let quietPoll: Double = 30
-  /// The quiet look's words for unsent text in Main's box. An automatic update waits on it; an Update now does not.
-  public static let mainDraftReason = "main has a draft"
+  /// `UpdateWaitReason.mainDraft` as the quiet look carries it.
+  public static let mainDraftReason = UpdateWaitReason.mainDraft.logToken
   /// An automatic update that waits on unsent text in Main's box goes anyway once the text has been the same this long (a copy is saved).
   public static let draftStaleAfter: Double = 2 * 3600
-  /// The quiet look's words for background work under a thread's session (`thread <id> busy` names a busy thread).
-  public static let threadBackgroundReason = "thread background work"
-  /// A reason of the quiet look that belongs to the thread agents (never to Main): an Update now waits for these like for Main (the same
-  /// 2 hours, then it says so), and only the owner's "Update now anyway" goes past them sooner.
-  public static func isThreadReason(_ why: String) -> Bool {
-    why.hasPrefix("thread ") || why == "a thread restart is under way"
-  }
-  /// The thread id a reason names (`thread <id> busy`); nil for the ones that name none.
-  public static func threadId(in why: String) -> String? {
-    guard why.hasPrefix("thread "), !why.hasPrefix(threadBackgroundReason) else { return nil }
-    let id = why.dropFirst("thread ".count).prefix { $0 != " " }
-    return id.isEmpty ? nil : String(id)
-  }
+  /// How a quiet look's reason for background work under a thread's session begins.
+  public static let threadBackgroundReason = UpdateWaitReason.threadBackgroundPrefix
+  /// `UpdateWaitReason.isThread` of a quiet look's reason.
+  public static func isThreadReason(_ why: String) -> Bool { UpdateWaitReason(logToken: why).isThread }
+  /// `UpdateWaitReason.threadId` of a quiet look's reason.
+  public static func threadId(in why: String) -> String? { UpdateWaitReason(logToken: why).threadId }
   /// The folder under the Talos home where the updater keeps its downloads and records (0700).
   public static let folder = "auto-update"
   /// The owner's warning before Talos quits for an update; a message from the owner in it postpones the update.

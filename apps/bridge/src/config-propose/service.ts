@@ -26,12 +26,12 @@ import {
   clipUnits,
   configCardCandidate,
   configChangesOfferAlways,
+  configHolds,
   describeChange,
   type FolderRoots,
   isAlwaysKind,
   newId,
   payloadHash,
-  readConfigPath,
   resolveConfigChanges,
   subThreadPatchIssue,
   subThreadWarnings,
@@ -442,8 +442,10 @@ export class ConfigProposals {
       )
         continue
       const p = ConfigCardPayload.safeParse(row.binding.payload)
-      const fresh = (path: AgentConfigPath, want: unknown) =>
-        JSON.stringify(readConfigPath(cur, path)) === JSON.stringify(want)
+      // every field the card set, in the form the writer stores it (a created thread's parent, colour and session too); a field
+      // of a created thread that another line of the card sets is judged by that line
+      const paths = p.success ? p.data.changes.map((c) => c.path) : []
+      const fresh = (path: AgentConfigPath, want: unknown) => configHolds(cur, path, want, paths)
       let text = 'The bridge restarted before this was saved. Check Settings, then ask again if it is not there.'
       let ok = false
       if (p.success) {

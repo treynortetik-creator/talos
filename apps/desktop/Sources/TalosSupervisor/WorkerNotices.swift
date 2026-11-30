@@ -70,6 +70,7 @@ extension WorkerManager {
     } else {
       rt[id] = r
     }
+    if prompt == WorkerNotice.signInKind, sendPhoneSignInLine(id) { return }  // a phone can take the code
     if lineWaitsForCard(id) { return }  // offered to the bridge for a card: the line is the fallback, after the card wait
     // the computer-use dialog is dismissed, not answered: its "waiting on" line only once it is left for the owner (WorkerComputerUse.swift)
     if prompt == Self.computerUseKind, rt[id]?.cu.leftForOwner != true { return }
@@ -306,6 +307,7 @@ extension WorkerManager {
     noteDraftHold(id, held: hold == .draft)
     noteNoBoxHold(id, held: hold == .noBox)
     noteTimedHold(id, \.unseenHold, kind: WorkerNotice.unseenKind, held: hold == .unseen)
+    if hold != .refused { rt[id]?.deaf.watch.pointerNotRefused() }
     if hold == .refused { noteRefusedPointer(id) }  // a refused pointer is a look at the deaf-thread alarm (WorkerDeaf.swift)
     noteCopyModeHold(id, held: false)  // every caller has read the pane as in no mode, or has no pointer left to hold
   }

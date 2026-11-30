@@ -89,7 +89,8 @@ extension WorkerManager {
   /// Whether this answer is the owner's: the one place that decides it, so where the proof's key comes from can change without touching the
   /// rest. The Mac's own record of the dialog (`offer`, in memory) is what the signed card must equal.
   func isAuthentic(_ id: String, _ offer: DialogOffer, _ a: DialogAnswerRequest) -> DialogProofCheck.Verdict {
-    let pane = DialogProofCheck.Pane(thread: id, dialogId: offer.id, kind: offer.kind, subject: offer.subject, options: offer.options, freeText: offer.free_text)
+    let pane = DialogProofCheck.Pane(
+      thread: id, dialogId: offer.id, kind: offer.kind, subject: offer.subject, options: offer.options, freeText: offer.free_text, questions: offer.questions)
     let devices = options.talosHome + "/devices.json"
     return DialogProofCheck.verify(
       a,
@@ -126,6 +127,10 @@ extension WorkerManager {
     // The screen was seen to change under this offer: the dialog there now may not be the one the tap was for, however alike it reads.
     // Checked after the proof is used up, so this tap is refused for good, a relaunch (which forgets what it saw) included.
     guard rt[id]?.offer.disturbed != true else { return .nothing() }
+    if let tabs = offer.questions {
+      guard let answers = DialogProofCheck.signedAnswers(a, for: tabs) else { return .nothing(.unverified) }
+      return pressPaneTabs(id, offer, answers)
+    }
     guard let choice, let label else {
       // login: no key. The Terminals window comes to the thread. With no window to bring (no handler, or it can't), nothing happened.
       guard let open = openSignIn, open(id) else { return .nothing(nil) }
@@ -164,7 +169,7 @@ extension WorkerManager {
 
   func press(_ id: String, _ offer: DialogOffer, _ choice: Int, _ chosen: String, text: String? = nil) -> AnswerOutcome {
     // a tool permission or the agent's question: one number key (and a free-text answer's words), each checked against the offered screen
-    if offer.kind == .toolPermission || offer.kind == .agentQuestion || offer.kind == .usageLimit { return pressPane(id, offer, choice, chosen, text: text) }
+    if offer.kind.isPaneSelect { return pressPane(id, offer, choice, chosen, text: text) }
     // every key states the offered dialog's kind, and the key guard lets it go only onto that dialog, read exactly (`KeyGuard`)
     guard let intent = KeyGuard.intent(for: offer.kind) else { return .nothing() }
     for _ in 0...offer.options.count {

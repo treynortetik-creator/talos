@@ -30,6 +30,8 @@
 	<string>Talos uses the camera to scan the setup code your Mac shows, and when you take a photo to attach to a message.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Talos saves images to your photo library when you choose Save to Photos.</string>
+	<key>TalosAppKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>TalosKeychainGroup</key>
 	<string>$(AppIdentifierPrefix)app.talos.shared</string>
 	<key>UIApplicationSceneManifest</key>

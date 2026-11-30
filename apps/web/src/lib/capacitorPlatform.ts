@@ -1,6 +1,6 @@
 // The Platform adapter for the Capacitor iPhone shell (apps/mobile, IOS-SPEC WP-W1/WP-I4). Spreads webPlatform and
 // overrides only what the shell does better: haptics (the native Taptic Engine), the audio session (AVAudioSession via
-// the shell's TalosAudio plugin) and installState (a shell is never "add to Home Screen first").
+// the shell's TalosAudio plugin, and its interruptions) and installState (a shell is never "add to Home Screen first").
 //
 // The page is served by the relay, so it cannot import @capacitor/*: the shell injects `window.Capacitor`, whose
 // `Plugins` proxy carries every native plugin. Every call is feature-detected and never throws; a missing plugin (older
@@ -8,6 +8,7 @@
 // not the relay's own top frame, so nothing here widens what an agent page can do.
 import { isNativeShell } from './native.ts'
 import {
+  type AudioInterruption,
   type AudioSessionType,
   type HapticKind,
   type MediaHandlers,
@@ -72,6 +73,48 @@ export const COMMAND_DEDUPE_MS = 250
 const NATIVE_ACTIONS = new Set(['play', 'pause', 'seekbackward', 'seekforward', 'nexttrack', 'previoustrack', 'seekto'])
 
 type Listener = { remove?: () => unknown }
+type ListenerPlugin = {
+  addListener?: (e: string, cb: (d: unknown) => void) => Promise<Listener> | Listener | undefined
+}
+
+/** The plugin's `interruption` payload, read strictly: an unknown phase is dropped, and only a real `true` is a resume. */
+export function readInterruption(d: unknown): AudioInterruption | null {
+  if (typeof d !== 'object' || d === null) return null
+  const { phase, shouldResume } = d as { phase?: unknown; shouldResume?: unknown }
+  if (phase === 'began') return { phase: 'began' }
+  if (phase === 'ended') return { phase: 'ended', shouldResume: shouldResume === true }
+  return null
+}
+
+/** The shell's `interruption` events (item 6b). One listener on the plugin, one handler (the player's); never throws. */
+function createInterruptions(scope: unknown): (handler: (e: AudioInterruption) => void) => void {
+  let handler: ((e: AudioInterruption) => void) | null = null
+  let listening = false
+  return (h) => {
+    handler = h
+    if (listening) return
+    const plugin = plugins(scope)?.TalosAudio as unknown as ListenerPlugin | undefined
+    if (typeof plugin?.addListener !== 'function') return
+    try {
+      const handle = plugin.addListener('interruption', (d) => {
+        const e = readInterruption(d)
+        if (!e) return
+        try {
+          handler?.(e)
+        } catch {
+          /* a handler must not break the native callback */
+        }
+      })
+      listening = true
+      if (handle && typeof (handle as Promise<Listener>).catch === 'function')
+        void (handle as Promise<Listener>).catch(() => {
+          listening = false
+        })
+    } catch {
+      /* an older shell without the event: a paused clip waits for Play, as before */
+    }
+  }
+}
 
 /**
  * The lock screen and Control Center (audit D37). The page's own `navigator.mediaSession` is kept (WebKit may or may not
@@ -102,9 +145,7 @@ function createMediaSession(scope: unknown): Platform['mediaSession'] {
 
   const listen = () => {
     if (listening) return
-    const plugin = plugins(scope)?.TalosAudio as unknown as
-      | { addListener?: (e: string, cb: (d: unknown) => void) => Promise<Listener> | Listener | undefined }
-      | undefined
+    const plugin = plugins(scope)?.TalosAudio as unknown as ListenerPlugin | undefined
     if (typeof plugin?.addListener !== 'function') return
     try {
       const handle = plugin.addListener('remoteCommand', (d) => {
@@ -183,6 +224,7 @@ export function createCapacitorPlatform(scope: unknown = globalThis): Platform {
         webPlatform.audioSession.set(type)
         return call(scope, 'TalosAudio', 'setMode', { mode: audioMode(type) })
       },
+      onInterruption: createInterruptions(scope),
     },
     mediaSession: createMediaSession(scope),
   }

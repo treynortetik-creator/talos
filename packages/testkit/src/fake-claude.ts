@@ -33,6 +33,9 @@ export type PermissionOutcome = 'applied' | 'unknown_id' | 'repeated_id' | 'clos
 export type PermissionVerdictRecord = { request_id: string; behavior: string; outcome: PermissionOutcome; at: number }
 export type PermissionPromptState = 'open' | 'allowed' | 'denied'
 
+/** How long the SDK gets, once the child has exited, to settle the handshake itself (a last reply still in the pipe, or `close`). */
+const EXIT_SETTLE_MS = 1000
+
 export type ChannelNote = { content: string; meta: Record<string, string>; at: number }
 export type ToolResult = { content: Array<{ type: string; text?: string }>; isError?: boolean }
 
@@ -166,7 +169,7 @@ export class FakeClaude {
       this.stderrText += d.toString()
     })
     try {
-      await this.client.connect(this.transport)
+      await this.connect()
     } catch (e) {
       // the process never came up, so nobody will call stop(): the transport goes, and the child's folder after the process
       const proc = this.childProcess()
@@ -177,6 +180,38 @@ export class FakeClaude {
       throw e
     }
     return this
+  }
+
+  /**
+   * The MCP handshake, which also fails when the child has exited, whether or not the SDK hears of it. The SDK learns of a dead
+   * child only from the process object's `close` event, and listens for it after spawn() returns. Under load, Bun can see a fast
+   * child's exit inside spawn() itself: `close` never reaches the SDK, and `initialize` waits out its 60 s request timeout. So
+   * the exit is read off the process object (exitCode, signalCode), which needs no event.
+   */
+  private async connect(): Promise<void> {
+    const connecting = this.client.connect(this.transport)
+    // read now: connect() has spawned the child before its first await
+    const proc = this.childProcess()
+    if (!proc) return connecting
+    let poll: ReturnType<typeof setInterval> | undefined
+    const gone = new Promise<never>((_, reject) => {
+      let seenAt: number | undefined
+      poll = setInterval(() => {
+        if (proc.exitCode === null && proc.signalCode === null) return
+        seenAt ??= Date.now()
+        if (Date.now() - seenAt < EXIT_SETTLE_MS) return
+        const how = `code ${proc.exitCode}, signal ${proc.signalCode}`
+        reject(new Error(`the server process exited (${how}) before the MCP handshake finished\n${this.stderrText}`))
+        // the close the SDK missed: it rejects what is still pending and clears the 60 s timer
+        this.transport.onclose?.()
+      }, 25)
+    })
+    try {
+      // the race also handles the loser: whichever rejects second is not an unhandled rejection
+      await Promise.race([connecting, gone])
+    } finally {
+      clearInterval(poll)
+    }
   }
 
   /** The SDK transport's own child-process object (it keeps it in `_process`, private), or undefined when it is not there. */

@@ -71,6 +71,16 @@ export const TOOL: WorkerDialogT = {
   ]),
   cursor: null,
 }
+export const TABS_ID = 'Tb4Zq3LmWt5RcXvNa2KdBe'
+/** Several questions at once: no subject or options of its own; the second tab offers free text. */
+export const TABS: WorkerDialogT = {
+  ...dialogOn(TABS_ID, 'agent_question', null, []),
+  cursor: null,
+  questions: [
+    { header: 'Color', question: 'Which color do you prefer?', options: ['Red', 'Blue'] },
+    { header: 'Size', question: 'Which size do you want?', options: ['Small', 'Large', 'Other\u2026'], free_text: 2 },
+  ],
+}
 export const TRIP = dialogOn(TRIP_ID, 'trust', '/home/alex/trip', ['No, exit', 'Yes, I trust this folder'])
 export const LOGIN = dialogOn(LOGIN_ID, 'login', null, [])
 
@@ -106,6 +116,17 @@ async function signedAnswer(opts: {
   )
   const proof = buildDialogProof(raw, bindingFrom(opts.c))
   const d = opts.display
+  if (opts.extra?.answers !== undefined)
+    return {
+      v: 2,
+      dialog_id: (opts.c.payload as { dialog_id: string }).dialog_id,
+      action: 'answers',
+      label: 'Submit answers',
+      by: "Alex's iPhone",
+      at: TAP_TS,
+      control_id: 'dc_01M6V2TGWJCH4P49F79Q2317CD',
+      proof,
+    }
   return {
     v: 2,
     dialog_id: (opts.c.payload as { dialog_id: string }).dialog_id,
@@ -248,6 +269,24 @@ export async function buildAnswerFixtures() {
   // step 3: a kill, and an edit: not an answer
   files['dialog-answer-kill.json'] = await signedAnswer({ ...base, action: 'kill' })
   files['dialog-answer-edited.json'] = await signedAnswer({ ...base, extra: { edited: { fields: [] } } })
+  const tabsCard = card('c_01JBF3V7Q8K2M4N6P8R0S2T40A', 'trip', 'Trip', TABS)
+  const tBase = { c: tabsCard, deviceId: a.deviceId, key: keyA }
+  const picks = [{ choice: 1 }, { choice: 2, text: 'extra large' }]
+  files['dialog-answer-tabs.json'] = await signedAnswer({ ...tBase, extra: { answers: picks } })
+  files['dialog-answer-tabs-short.json'] = await signedAnswer({ ...tBase, extra: { answers: picks.slice(0, 1) } })
+  files['dialog-answer-tabs-no-text.json'] = await signedAnswer({
+    ...tBase,
+    extra: { answers: [picks[0], { choice: 2 }] },
+  })
+  // the owner signed a card whose second question reads differently from the tabs on the pane
+  files['dialog-answer-tabs-question-differs.json'] = await signedAnswer({
+    ...tBase,
+    c: rebound(tabsCard, (c) => {
+      const q = (c.payload as { questions: { question: string }[] }).questions[1] as { question: string }
+      q.question = 'Which weight do you want?'
+    }),
+    extra: { answers: picks },
+  })
   // the agent's question and a tool permission (pane-prompts rows 8 and 9): a free-text answer carries its words IN the signed frame
   const questionCard = card('c_01JBF3V7Q8K2M4N6P8R0S2T408', 'trip', 'Trip', QUESTION)
   const qBase = { c: questionCard, deviceId: a.deviceId, key: keyA }

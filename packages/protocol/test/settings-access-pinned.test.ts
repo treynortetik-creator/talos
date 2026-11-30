@@ -139,6 +139,7 @@ describe('phone path: the exported lists', () => {
       'memory_browser',
       'media_keep_days',
       'always_allow',
+      'always_allow_tools',
       'dev.thread_fence',
       'dev.note_lookup',
       'os_sandbox',

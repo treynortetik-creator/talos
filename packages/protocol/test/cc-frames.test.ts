@@ -18,6 +18,7 @@ import {
   DURABLE_FRAME_TYPES,
   deriveEnrollBind,
   ErrorCode,
+  FRAME_SETS,
   FRAME_TYPES,
   newEnrollCode,
   OWNER_FRAME_TYPES,
@@ -94,16 +95,18 @@ describe('session frames (C2.5)', () => {
       expect(DIRECTION_TYPES.app_to_relay as readonly string[], t).not.toContain(t)
     }
   })
-  it('controls and spawns are consumable on their own list ("consumed" = result recorded), merged later by WP-C2/C3', () => {
+  it('controls and spawns are consumable with "consumed" = result recorded; the relay stores a control, and ignores a spawn for now', () => {
     expect([...SESSION_CONSUMABLE_FRAME_TYPES].sort()).toEqual(['session.control', 'session.spawn'])
     expect([...SESSION_DURABLE_FRAME_TYPES].sort()).toEqual(
       ['session.control', 'session.control.result', 'session.spawn'].sort(),
     )
-    // kept apart until the bridge implements them, so today's bridge and relay do not change behaviour
-    for (const t of SESSION_CONSUMABLE_FRAME_TYPES) {
-      expect(CONSUMABLE_FRAME_TYPES as readonly string[]).not.toContain(t)
-      expect(DURABLE_FRAME_TYPES as readonly string[]).not.toContain(t)
-    }
+    // consumed on delivery is the notification frames' rule, not theirs
+    for (const t of SESSION_CONSUMABLE_FRAME_TYPES) expect(CONSUMABLE_FRAME_TYPES as readonly string[]).not.toContain(t)
+    // the relay stores a control and its result; session.spawn is listed but neither it nor the Mac handles it yet
+    expect(DURABLE_FRAME_TYPES as readonly string[]).toContain('session.control')
+    expect(DURABLE_FRAME_TYPES as readonly string[]).toContain('session.control.result')
+    expect(DURABLE_FRAME_TYPES as readonly string[]).not.toContain('session.spawn')
+    expect(FRAME_SETS.consumable.has('session.spawn')).toBe(false)
   })
   it('session.control: stop needs turn_id; command needs a command; others take none', () => {
     const ok = { ...env('session.control'), control_id: '01JBF3V7Q8K2M4N6P8R0S2T4C1', thread_id: 'general', ...owner }

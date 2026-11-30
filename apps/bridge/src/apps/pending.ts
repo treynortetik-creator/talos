@@ -87,22 +87,27 @@ export function listPending(p: AppPaths, nowMs: number): PendingListing {
 
 /**
  * The captures still in use: each claimed request linked to a tool call takes its result from one. Every pruner keeps them.
- * Throws when the claimed requests cannot all be read (the folder cannot be listed, or a file cannot be read or is not a
- * request): then which captures are in use is not known.
+ * Throws when the claimed requests cannot all be read (the folder cannot be listed, or a file cannot be read, or is a recent
+ * one that is not a request): then which captures are in use is not known. A file that is not a request and is older than a
+ * claim can live is dropped (see `listClaimed`), so it cannot stop pruning for good.
  */
-export function linkedCaptureIds(p: AppPaths): Set<string> {
+export function linkedCaptureIds(p: AppPaths, nowMs: number, warn?: Warn): Set<string> {
   const keep = new Set<string>()
-  for (const c of listClaimed(p, { strict: true })) if (c.linked) keep.add((c.req as ClaimedRequestT).tool_use_id)
+  for (const c of listClaimed(p, { strict: { nowMs, warn } }))
+    if (c.linked) keep.add((c.req as ClaimedRequestT).tool_use_id)
   return keep
 }
 
+type Warn = (msg: string, fields: Record<string, unknown>) => void
+
 /**
  * The claimed requests. A file that is half-written, gone or not a request is skipped, and a folder that cannot be listed holds
- * none; with `strict`, only a folder or file that is not there is skipped, and anything else throws.
+ * none. With `strict`, a folder or file that is not there is skipped and a read failure throws; a file that reads but is not a
+ * request is removed once it is older than `CLAIM_TO_POST_MS` (no call still waits on it), and throws while it is newer.
  */
 export function listClaimed(
   p: AppPaths,
-  o: { strict?: boolean } = {},
+  o: { strict?: { nowMs: number; warn?: Warn | undefined } } = {},
 ): Array<{ req: ClaimedRequestT | AppPendingRequestT; linked: boolean; mtimeMs: number }> {
   const out: Array<{ req: ClaimedRequestT | AppPendingRequestT; linked: boolean; mtimeMs: number }> = []
   const gone = (e: unknown) => (e as NodeJS.ErrnoException).code === 'ENOENT'
@@ -117,8 +122,14 @@ export function listClaimed(
     if (!n.endsWith('.json') || n.startsWith('.')) continue
     const f = join(p.claimed, n)
     try {
-      const raw: unknown = JSON.parse(readFileSync(f, 'utf8'))
+      const text = readFileSync(f, 'utf8')
       const mtimeMs = statSync(f).mtimeMs
+      let raw: unknown
+      try {
+        raw = JSON.parse(text)
+      } catch {
+        // stays undefined: not a request
+      }
       const linked = ClaimedRequest.safeParse(raw)
       if (linked.success) {
         out.push({ req: linked.data, linked: true, mtimeMs })
@@ -126,7 +137,11 @@ export function listClaimed(
       }
       const bare = AppPendingRequest.safeParse(raw)
       if (bare.success) out.push({ req: bare.data, linked: false, mtimeMs })
-      else if (o.strict) throw new Error(`claimed request ${n} is not a request`)
+      else if (o.strict) {
+        if (!(o.strict.nowMs - mtimeMs > CLAIM_TO_POST_MS)) throw new Error(`claimed request ${n} is not a request`)
+        unlinkSync(f)
+        o.strict.warn?.('dropped a stale claimed file that is not a request', { file: n })
+      }
     } catch (e) {
       // half-written or gone
       if (o.strict && !gone(e)) throw e

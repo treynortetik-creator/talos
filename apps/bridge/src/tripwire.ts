@@ -21,6 +21,17 @@ type Baseline = Partial<Record<WatchedFile, Entry>>
 const HISTORY = 16
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
+/**
+ * The hash of one watched value. A value canonical JSON refuses (a number JSON reads as Infinity, a lone surrogate) is hashed as a
+ * fixed marker of its text instead of throwing: a throw here would silence every alert and stop the grants being pruned.
+ */
+const fieldHash = (v: unknown): string => {
+  try {
+    return sha(jcs(v))
+  } catch {
+    return sha(`(invalid)${String(v)}`)
+  }
+}
 
 function readJson(path: string): unknown {
   try {
@@ -47,20 +58,22 @@ export function securityState(
     fields = {}
     meta = {}
     for (const d of list) {
-      fields[`devices:${String(d.id)}`] = sha(jcs({ key: d.pubkey_jwk ?? null, revoked: d.revoked_at ?? null }))
+      fields[`devices:${String(d.id)}`] = fieldHash({ key: d.pubkey_jwk ?? null, revoked: d.revoked_at ?? null })
       // labels and the revoked flag are kept to word a notice; they are not part of the hash, and no key is kept
       meta[String(d.id)] = { n: label(d.name), r: Boolean(d.revoked_at) }
     }
   } else {
     const work = (raw.work ?? {}) as Record<string, unknown>
     fields = {
-      trust_mode: sha(jcs(raw.trust_mode ?? null)),
+      trust_mode: fieldHash(raw.trust_mode ?? null),
       // `mirror` left the schema with the mirror feature; it stays hashed so the baseline stored before the upgrade still matches
-      mirror: sha(jcs(raw.mirror ?? null)),
-      permission_relay: sha(jcs(raw.permission_relay ?? null)),
-      dedicated: sha(jcs(raw.dedicated ?? null)),
-      work: sha(jcs(work.enabled ?? null)),
+      mirror: fieldHash(raw.mirror ?? null),
+      permission_relay: fieldHash(raw.permission_relay ?? null),
+      dedicated: fieldHash(raw.dedicated ?? null),
+      work: fieldHash(work.enabled ?? null),
     }
+    // what a session is allowed without a card: the action kinds and the tool rules (always-allow.ts, always-allow-tools.ts)
+    for (const k of GRANT_FIELDS) fields[k] = fieldHash(raw[k] ?? null)
   }
   const keys = Object.keys(fields).sort()
   return { h: sha(jcs(keys.map((k) => [k, fields[k]]))), fields, ...(meta ? { meta } : {}) }
@@ -74,6 +87,14 @@ function label(name: unknown): string {
     .slice(0, 40)
   return t || '(no name)'
 }
+
+/** The config fields that grant a session something without a card: watched like the trust fields. */
+const GRANT_FIELDS = ['always_allow', 'always_allow_tools'] as const
+
+/** A baseline written before the grant fields were watched: it has neither, and every other field is as it was. Renewed once, quietly. */
+const beforeGrantFields = (was: Entry, cur: { fields: Record<string, string> }): boolean =>
+  GRANT_FIELDS.every((k) => was.fields[k] === undefined) &&
+  Object.keys(was.fields).every((k) => was.fields[k] === cur.fields[k])
 
 const baselineFile = (home: string) => join(home, 'tripwire.json')
 const markerFile = (home: string) => join(home, 'tripwire.writing')
@@ -105,6 +126,49 @@ function readBaseline(home: string): Baseline {
 }
 
 /**
+ * The tool rules the owner granted, one hash per rule (`granted_tools` in tripwire.json, a file no session may read or write). Only the
+ * owner's own Always tap adds to it (`grantToolRules`); every recorded write of config.json only PRUNES it to the rules still in the
+ * list (never adds), and the tripwire's renewal keeps it as it is. A launch applies a stored rule only when its hash is here, so an entry
+ * put into config.json by anything else (a hand edit, an agent, a later write that carried it along) never applies, notice or not.
+ */
+const GRANTED = 'granted_tools'
+type ToolKey = { tool: string; content: string; scope: string }
+export const toolRuleHash = (e: ToolKey): string => fieldHash({ tool: e.tool, content: e.content, scope: e.scope })
+function readGranted(home: string): string[] {
+  const b = readJson(baselineFile(home))
+  const g = b && typeof b === 'object' ? (b as Record<string, unknown>)[GRANTED] : undefined
+  return Array.isArray(g) ? g.filter((x): x is string => typeof x === 'string' && x.length > 0) : []
+}
+/** The `granted_tools` value to carry into a rewrite of tripwire.json, unchanged. */
+const keepGranted = (home: string): Record<string, string[]> => {
+  const g = readGranted(home)
+  return g.length > 0 ? { [GRANTED]: g } : {}
+}
+/** The entries of `list` the owner granted (the rest are left out: that session asks). */
+export function grantedToolEntries<T extends ToolKey>(home: string, list: readonly T[]): T[] {
+  const granted = new Set(readGranted(home))
+  return list.filter((e) => granted.has(toolRuleHash(e)))
+}
+/** The owner's Always tap: these rules, in this scope, are granted from now on. Called only after his signed tap was checked and stored. */
+export function grantToolRules(home: string, entries: readonly ToolKey[]): void {
+  const b = readJson(baselineFile(home))
+  const base = b && typeof b === 'object' ? (b as Record<string, unknown>) : {}
+  const granted = [...new Set([...readGranted(home), ...entries.map(toolRuleHash)])]
+  writeJsonAtomic(baselineFile(home), { ...base, [GRANTED]: granted }, 0o600)
+}
+/** The grants pruned to the rules still in config.json (`raw`): a removed rule is no longer granted, and nothing new ever is. */
+function prunedGranted(home: string, raw: unknown): Record<string, string[]> {
+  const list = raw && typeof raw === 'object' ? (raw as { always_allow_tools?: unknown }).always_allow_tools : undefined
+  const present = new Set(
+    (Array.isArray(list) ? list : [])
+      .filter((e): e is ToolKey => !!e && typeof e === 'object' && typeof (e as ToolKey).tool === 'string')
+      .map((e) => toolRuleHash(e)),
+  )
+  const kept = readGranted(home).filter((h) => present.has(h))
+  return kept.length > 0 ? { [GRANTED]: kept } : {}
+}
+
+/**
  * Runs a write the app makes itself. The marker goes first, so a check that runs in the middle waits; the new state is
  * recorded after (with the hashes it came through, so the bridge can tell a recorded change from a rewritten baseline),
  * so a check that runs later sees nothing unusual. `file` is the path being written.
@@ -125,9 +189,15 @@ export function recordedWrite<T>(file: string, which: WatchedFile, write: () => 
       const prior = before[which]
       const now = securityState(home, which)
       const hist = prior && prior.h !== now.h ? [...prior.hist, prior.h].slice(-HISTORY) : (prior?.hist ?? [])
+      // a write of config.json only ever prunes the grants (a removed rule is no longer granted); only grantToolRules adds
+      const granted = which === 'config' ? prunedGranted(home, readJson(join(home, NAME.config))) : keepGranted(home)
       writeJsonAtomic(
         baselineFile(home),
-        { ...before, [which]: { h: now.h, hist, fields: now.fields, ...(now.meta ? { meta: now.meta } : {}) } },
+        {
+          ...before,
+          [which]: { h: now.h, hist, fields: now.fields, ...(now.meta ? { meta: now.meta } : {}) },
+          ...granted,
+        },
         0o600,
       )
     } finally {
@@ -244,6 +314,9 @@ export class Tripwire {
           next[which] = onDisk
           // the app wrote this itself, but a script on this Mac can call the same store: every device change is told
           if (which === 'devices') alerts.push(...deviceNotices(was, onDisk))
+        } else if (which === 'config' && beforeGrantFields(was, cur)) {
+          next[which] = entryOf(cur, [...was.hist, was.h].slice(-HISTORY))
+          rewrite = true
         } else {
           alerts.push(
             `${NAME[which]} was changed outside Talos (${describeChange(which, was.fields, cur.fields)}). If you did not do that, check your devices and settings now: run talos-app devices in Terminal, and look at the trust setting.`,
@@ -260,7 +333,7 @@ export class Tripwire {
       }
     }
     this.mem = next
-    if (rewrite) writeJsonAtomic(baselineFile(home), next, 0o600)
+    if (rewrite) writeJsonAtomic(baselineFile(home), { ...next, ...keepGranted(home) }, 0o600)
     for (const text of alerts) await this.d.alert(text)
   }
 

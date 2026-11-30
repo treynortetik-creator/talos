@@ -27,7 +27,7 @@ import {
   updateCheckRows,
 } from '../../src/supervisor/update-check.ts'
 import { foldsCase } from '../../src/supervisor/worker-policy.ts'
-import type { WorkerPlan, WorkerThread } from '../../src/supervisor/worker-types.ts'
+import type { WorkerPlan, WorkerThread } from '../../src/worker-lifecycle/worker-types.ts'
 import { cleanupReleases, sealedRelease } from './kit-release-fixture.ts'
 
 const H = (c: string) => `sha256:${c.repeat(64)}`

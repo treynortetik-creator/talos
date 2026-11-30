@@ -18,11 +18,16 @@ concurrency:
 permissions:
   contents: read
 
+# `bash` is `bash -eo pipefail`: a `tools` step piped into tee fails when `tools` does (the default shell has no pipefail)
+defaults:
+  run:
+    shell: bash
+
 jobs:
   check:
     name: install, personal-data check, typecheck, lint, tests
     runs-on: [self-hosted, Linux, talos-ci-linux]
-    timeout-minutes: 110 # setup, typecheck, lint and build (about 20 min), the held suites step (75), and 15 to spare
+    timeout-minutes: 113 # setup, typecheck, lint and build (about 20 min), the held suites step (78), and 15 to spare
     env:
       INPUT_REF: ${{ github.ref_name }} # ci-runner.sh guard: a dispatch of a plain ref
       HEAVY_LOCK_TIMEOUT: "2700"
@@ -56,7 +61,7 @@ jobs:
       # under the runner's _work tree: a runner made under umask 0002 leaves it group-writable, and the hook, kit and folder-fence tests refuse that
       - name: A short temp folder of this run's own for the suites (TMPDIR)
         run: |
-          d="/tmp/tci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          d="/tmp/tci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
           rm -rf "$d" && mkdir -m 700 "$d"
           echo "SUITE_TMP=$d" >> "$GITHUB_ENV"
           echo "the suites' TMPDIR is $d"
@@ -78,10 +83,13 @@ jobs:
       - run: pnpm lint
       - name: Build (web bundle, relay bundle)
         run: pnpm build
-      # One hold of one of CI's heavy slots for the four suites, so they wait once: each runs even when one before it failed, and the
-      # step fails if any did. Its limit: the lock wait (HEAVY_LOCK_TIMEOUT, 45 min), the suites (about 20), and 10 to spare.
-      - name: The suites (Vitest; bun test of the bridge; the bridge contract suite; the schedules captures), under one of CI's heavy slots
-        timeout-minutes: 75
+      # One hold of one of CI's heavy slots for the five suites, so they wait once: each runs even when one before it failed, and the
+      # step fails if any did. The fifth is the real-sandbox worker test (scripts/sandbox-workers.test.ts: the real relay, supervisor and
+      # bridge, only Claude Code faked): it skips unless TALOS_SANDBOX_E2E=1, which is set on that one command and nowhere else, and a
+      # skip fails the step (ci-no-silent-skip.ts counts what ran). Its limit: the lock wait (HEAVY_LOCK_TIMEOUT, 45 min), the suites
+      # (about 20), the sandbox test (about 3: 15 s of setup, 2 min of tests), and 10 to spare.
+      - name: The suites (Vitest; bun test of the bridge; the bridge contract suite; the schedules captures; the sandbox workers), under one of CI's heavy slots
+        timeout-minutes: 78
         run: |
           TMPDIR="$SUITE_TMP" bash scripts/heavy-lock.sh ci ci-yml-suites -- bash -c '
             rc=0
@@ -89,6 +97,12 @@ jobs:
             echo "::group::bun test (bridge)"; pnpm test:bun || rc=1; echo "::endgroup::"
             echo "::group::Bridge contract suite (real bridge process under Bun, driven by the testkit FakeRelay)"; pnpm --filter @talos-app/bridge test:contract || rc=1; echo "::endgroup::"
             echo "::group::Schedules captures (the real bridge against the real Chronos CLI)"; bun run apps/bridge/scripts/capture-schedules.ts --check || rc=1; echo "::endgroup::"
+            echo "::group::Sandbox workers (thread sessions end to end: the real relay, supervisor and bridge; only Claude Code is faked)"
+            out="$TMPDIR/sandbox-workers.out"
+            TALOS_SANDBOX_E2E=1 pnpm exec vitest run --project scripts scripts/sandbox-workers.test.ts --retry=0 --reporter=default --reporter=./scripts/ci-no-silent-skip.ts > "$out" 2>&1
+            r=$?; cat "$out"
+            { [ "$r" = 0 ] && grep -qE "no-silent-skip: scripts/sandbox-workers.test.ts: ([1-9][0-9]*) of \1 ran" "$out"; } || rc=1
+            echo "::endgroup::"
             exit "$rc"'
 
       # Last, and run even when a step above failed, so an advisory never hides test results and a red test never hides one.
@@ -186,7 +200,7 @@ jobs:
       # under the runner's _work tree: a runner made under umask 0002 leaves it group-writable, and the hook, kit and folder-fence tests refuse that
       - name: A short temp folder of this run's own for the suites (TMPDIR)
         run: |
-          d="/tmp/tci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          d="/tmp/tci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
           rm -rf "$d" && mkdir -m 700 "$d"
           echo "SUITE_TMP=$d" >> "$GITHUB_ENV"
           echo "the suites' TMPDIR is $d"
@@ -250,7 +264,7 @@ jobs:
           [ -n "$addr" ] || { echo "docker gave the container no host port"; exit 1; }
           for i in $(seq 1 30); do curl -fsS "$addr/healthz" && break; sleep 1; done
           curl -fsS "$addr/healthz"
-          curl -fsS "$addr/" | grep -q '<div id="root">'
+          curl -fsS "$addr/" | grep '<div id="root">' > /dev/null
           test "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Test-Session: none' "$addr/api/me")" = 401
           docker exec "$RELAY_CONTAINER" sh -c 'grep -q "^Uid:\s*10001" /proc/1/status'
           docker logs "$RELAY_CONTAINER"

@@ -59,6 +59,7 @@ step build-app.sh bash scripts/build-app.sh --release --out "$OUT"
 step "test.sh(BuiltAppArt)" env TALOS_BUILT_APP="$OUT/Talos.app" bash scripts/test.sh --filter BuiltAppArt
 # guards-test.sh runs six scripts of its own (auto-update-apply-test.sh and the others in its name here): a NOT RUN line names them
 step "guards-test.sh(auto-update-apply-test.sh,release-publish-test.sh,path-leak-test.sh,nested-code-test.sh,bundle-modes-check-test.sh,rpath-scrub-test.sh)" bash scripts/guards-test.sh
+step install-lock-test.sh bash scripts/install-lock-test.sh
 step install-test.sh bash scripts/install-test.sh "$OUT/Talos.app"
 # The prebuilt-app security cases need a signature through Apple's certificates. They run ONLY with an identity named explicitly in
 # TALOS_TEST_APPLE_SIGN_ID (the owner's own Talos identity); nothing here picks one from the keychain, because the first match on a

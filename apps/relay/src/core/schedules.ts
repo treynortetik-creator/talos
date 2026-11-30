@@ -3,12 +3,13 @@
 // socket by request_id, schedule.status is fanned out and never stored. The only things written are seq-less seen ids
 // (`sf:<frame id>`, `sa:<alert key>`) in core_dedup.
 import {
+  FRAME_SETS,
   type FrameOf,
   HEARTBEAT_FEATURE,
-  HEARTBEAT_OWNER_FRAME_TYPES,
+  type HEARTBEAT_OWNER_FRAME_TYPES,
   HEARTBEAT_TEST_WAIT_MS,
   type PushIntent,
-  SCHEDULE_OWNER_FRAME_TYPES,
+  type SCHEDULE_OWNER_FRAME_TYPES,
 } from '@talos-app/protocol'
 import { RateLimiter } from '../auth/limits.ts'
 import type { Clock, Logger } from '../services.ts'
@@ -56,10 +57,7 @@ export interface ScheduleHost {
 }
 
 export function isScheduleOwnerType(t: string): t is OwnerType {
-  return (
-    (SCHEDULE_OWNER_FRAME_TYPES as readonly string[]).includes(t) ||
-    (HEARTBEAT_OWNER_FRAME_TYPES as readonly string[]).includes(t)
-  )
+  return FRAME_SETS.scheduleOwner.has(t)
 }
 
 export class ScheduleRouter {

@@ -28,6 +28,7 @@ import {
   ThreadId,
 } from '@talos-app/protocol'
 import { writeFileAtomic } from '../fsutil.ts'
+import { readSmallFile } from '../small-file.ts'
 import {
   AGENT_RESTARTS_PER_HOUR,
   type CheckInputs,
@@ -62,7 +63,6 @@ import {
   recordProofUsed,
   verifyRestartProof,
 } from './restart-proof.ts'
-import { readSmallFile } from './worker-dialogs.ts'
 
 export const REQUEST_MAX_BYTES = 4096
 export const REQUEST_MAX_AGE_MS = 300_000

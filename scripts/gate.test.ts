@@ -43,7 +43,7 @@ function repo() {
   const T = mkdtempSync(join(tmpdir(), 'gate-'))
   dirs.push(T)
   const git = (...a: string[]) => {
-    const r = spawnSync('/usr/bin/perl', groupLimited(scaled(60_000) / 1000, ['git', ...a]).slice(1), {
+    const r = spawnSync(...groupLimited(scaled(60_000) / 1000, ['git', ...a]), {
       cwd: T,
       env,
       encoding: 'utf8',
@@ -80,7 +80,7 @@ function repo() {
   }
   // a hang fails in minutes, naming itself (groupLimited, gate-test-env.ts)
   const gate = (...a: string[]) =>
-    spawnSync('/usr/bin/perl', groupLimited(scaled(240_000) / 1000, ['bash', 'scripts/gate.sh', ...a]).slice(1), {
+    spawnSync(...groupLimited(scaled(240_000) / 1000, ['bash', 'scripts/gate.sh', ...a]), {
       cwd: T,
       env,
       encoding: 'utf8',

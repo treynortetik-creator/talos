@@ -202,6 +202,29 @@ step_chronos() {
 }
 # the contract suite is a Vitest run of its own (apps/bridge): its tests go in check's per-test file too
 step_contract() { pnpm --filter @talos-app/bridge test:contract --retry=0 --reporter=default --reporter="$ROOT/scripts/ci-test-results-vitest.ts" "$@"; }
+# The sandbox workers test (scripts/sandbox-workers.test.ts): thread sessions end to end against the real relay, supervisor and
+# bridge in a sandbox, only Claude Code faked. Linux only (the Mac's thread sessions are the Swift app's), and the test skips
+# unless TALOS_SANDBOX_E2E=1, which is set on this one command and nowhere else. A skip must never pass in silence: the
+# no-silent-skip reporter's count has to read "N of N ran" (N above 0), or the step is red. About 2 min of tests and 15 s of setup.
+# A commit from before the test has none and says so.
+step_sandbox_workers() {
+  local out rc
+  if [ "$(uname -s)" != Linux ]; then
+    echo "ci-local: the sandbox workers test skipped: it runs on Linux only"
+    return 0
+  fi
+  if [ ! -f scripts/sandbox-workers.test.ts ]; then
+    echo "ci-local: the sandbox workers test skipped: this commit has no scripts/sandbox-workers.test.ts"
+    return 0
+  fi
+  out="$(mktemp)"
+  TALOS_SANDBOX_E2E=1 pnpm exec vitest run --project scripts scripts/sandbox-workers.test.ts --retry=0 --reporter=default --reporter="$ROOT/scripts/ci-no-silent-skip.ts" > "$out" 2>&1
+  rc=$?
+  cat "$out"
+  { [ "$rc" = 0 ] && grep -qE "no-silent-skip: scripts/sandbox-workers.test.ts: ([1-9][0-9]*) of \1 ran" "$out"; } || rc=1
+  rm -f "$out"
+  return $rc
+}
 
 # One thing at a time where a test waits on real time. The contract suite and the schedules tests give a real bridge and the real
 # Chronos CLI 3 seconds to answer, and every way of running them beside anything else failed on some run (docs/CI-LOCAL.md has
@@ -211,7 +234,7 @@ step_contract() { pnpm --filter @talos-app/bridge test:contract --retry=0 --repo
 # A hostile run (CI_HOSTILE=1) goes on after a red suite so the later ones are looked at too (the job still fails); every other run
 # stops at the first red one. Whatever is left out says so in the log, one line each, `NOT RUN: <suite> (<why>)`, and in the .notrun file
 # beside the log: a report (scripts/ci-runner/alert.sh) lists the lines of that file, so a suite that never ran is never read as one that passed.
-QUIET_STEPS="step_contract step_bun_schedules step_chronos" QUIET_RED="step_contract, step_bun_schedules or step_chronos failed" LOUD_STEPS="step_bun_rest step_vitest step_corepack_install"
+QUIET_STEPS="step_contract step_bun_schedules step_chronos step_sandbox_workers" QUIET_RED="step_contract, step_bun_schedules, step_chronos or step_sandbox_workers failed" LOUD_STEPS="step_bun_rest step_vitest step_corepack_install"
 hostile_run() { [ "${CI_HOSTILE:-}" = 1 ]; }
 not_run() { # not_run <log> <why> <suite...>: a line each in the log and in the .notrun file beside it, which a report reads alone
   # (a test that prints "NOT RUN: ..." is no suite left out). Control characters out, a line at most 300 characters, a file at most 200.
@@ -262,6 +285,8 @@ quiet_suites() {
   local rc=$?
   # Chronos's suite after them, whatever they said: a red contract suite must not hide a red Chronos test (or the other way round)
   run "$1" step_chronos || rc=1
+  # and the sandbox workers test after that, for the same reason (Linux only: it says so and passes elsewhere)
+  run "$1" step_sandbox_workers || rc=1
   ci_quiet_end "$LOCKS" "$rc"
   [ "$rc" != 0 ] || : > "$RESULTS/quiet-ok"
   : > "$RESULTS/quiet-done"

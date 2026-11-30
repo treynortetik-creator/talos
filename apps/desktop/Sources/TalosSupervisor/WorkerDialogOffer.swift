@@ -47,6 +47,12 @@ struct OfferState {
   var paneSeen: String?
   var paneSince: Double = 0
   var paneGoneSince: Double?
+  /// The last look left a card on its way (`syncPane`): the screen read for one has not held still long enough yet, its menu waits for somebody to
+  /// stop typing, or it has only just stopped reading. The prompt's line waits with it (`lineWaitsForCard`).
+  var cardComing = false
+  /// The agent's several questions: what was read of them, and since when (awake clock) no tab header has been on the pane.
+  var tabs = PaneTabsWatch()
+  var tabsGoneSince: Double?
   /// Whether the offer on offer is a tool permission or a question (it carries its screen).
   var isPane: Bool { paneBound != nil }
 
@@ -63,6 +69,7 @@ extension WorkerManager {
   /// unsettled screen changes nothing (the arrows of an answer redraw it), and a settled one with no dialog ends the offer.
   func syncOffer(_ id: String, rows: [String], seen: DialogMatcher.Screen, settled: Bool) {
     guard let r = rt[id] else { return }
+    rt[id]?.offer.cardComing = false
     var onUsageLimit = false
     if case .usageLimit = seen { onUsageLimit = true }
     guard seen.isDialog, !onUsageLimit else {
@@ -144,10 +151,13 @@ extension WorkerManager {
     dirty = true
   }
 
-  /// Whether the thread's line for the dialog on screen waits: the bridge has a card for it (then it never goes from the Mac), or the
+  /// Whether the thread's line for the dialog on screen waits: its card is still on the way here (`cardComing`: the offer times a screen on its own,
+  /// so a slow look must not let the line's wait end first), the bridge has a card for it (then it never goes from the Mac), or the
   /// bridge has had `cardAckWait` since the Mac first offered it and has not said so (then it goes, as it always did).
   func lineWaitsForCard(_ id: String) -> Bool {
-    guard let r = rt[id], let o = r.entry.dialog else { return false }
+    guard let r = rt[id] else { return false }
+    if r.offer.cardComing { return true }
+    guard let o = r.entry.dialog else { return false }
     if folderIsReal(id), DialogCardAck.dialogId(path: dir(id) + "/" + DialogCardAck.fileName) == o.id { return true }
     guard let since = r.offer.sinceAwake else { return false }
     return awake() - since < options.cardAckWait

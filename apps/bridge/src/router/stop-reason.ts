@@ -9,7 +9,8 @@
 //                       a question mid-reply, or one followed by a closing remark, is not one.
 //   stuck       the agent is not getting anywhere:
 //                 repeat  the same tool call with the same result (name, input and result content hashed) REPEAT_N times in a row
-//                         in the current turn, twice that while the session reads busy; a call still waiting on its result is not counted
+//                         in the current turn, twice that while the session reads busy; a call still waiting on its result is not counted.
+//                         A caller that reads only the file's end reads further back while `runMayStartEarlier` says so.
 //                 tool    the last record is a tool_use with no result and the step has been quiet STUCK_MS (or the session exited)
 //                 cut     the last record is an assistant reply with stop_reason null or max_tokens and nothing after it. UNPROVEN:
 //                         no real Claude Code 2.1.332 record has either (each block record carries the reply's final stop_reason);
@@ -47,7 +48,15 @@ export type StopKind = 'refused' | 'error' | 'question' | 'stuck' | 'none'
 export type StopReason =
   | { kind: 'refused' | 'error'; uuid: string; at: number | undefined; error: Omit<Found, 'uuid' | 'at'> }
   | { kind: 'question'; how: 'ask' | 'text'; uuid: string; at: number | undefined }
-  | { kind: 'stuck'; how: 'repeat' | 'tool' | 'cut'; uuid: string; at: number | undefined; count?: number }
+  | {
+      kind: 'stuck'
+      how: 'repeat' | 'tool' | 'cut'
+      uuid: string
+      at: number | undefined
+      count?: number
+      /** A repeat: every record of the run in these lines, newest first. */
+      uuids?: string[]
+    }
   /** `recheckInMs`: a tool_use still inside the stuck window; look again then. */
   | { kind: 'none'; recheckInMs?: number }
 
@@ -136,17 +145,20 @@ function resultsOf(recs: readonly Rec[]): Map<string, unknown> {
   return out
 }
 
-/** The run of identical calls with identical results that ends the current turn: its length and the uuid of its first record (the key). */
-function repeatRun(recs: readonly Rec[]): { count: number; uuid: string; at: number | undefined } | undefined {
+/**
+ * The run of identical calls with identical results that ends the current turn: its records (newest first), and whether it is `open`:
+ * nothing in these records ends it (another call, a prompt, a turn's end), so it may start before them.
+ */
+function repeatRun(recs: readonly Rec[]): { count: number; run: Rec[]; open: boolean } {
   const results = resultsOf(recs)
   let want: string | undefined
   let count = 0
-  let first: Rec | undefined
+  const run: Rec[] = []
   for (let i = recs.length - 1; i >= 0; i--) {
     const r = recs[i] as Rec
-    if (isPrompt(r)) break
+    if (isPrompt(r)) return { count, run, open: false }
     if (r.row.type !== 'assistant') continue
-    if (ENDED.has(str(r.msg.stop_reason) ?? '')) break // a turn ended here: the run is in an earlier turn
+    if (ENDED.has(str(r.msg.stop_reason) ?? '')) return { count, run, open: false } // the run is in an earlier turn
     const uses = r.blocks.filter((b) => b.type === 'tool_use')
     for (let j = uses.length - 1; j >= 0; j--) {
       const u = uses[j] as Row
@@ -155,17 +167,16 @@ function repeatRun(recs: readonly Rec[]): { count: number; uuid: string; at: num
       if (want === undefined && (id === undefined || !results.has(id))) continue
       const h = callHash(str(u.name) ?? '', u.input, id === undefined ? undefined : results.get(id))
       if (want === undefined) want = h
-      else if (h !== want) return count > 1 && first ? done(count, first) : undefined
+      else if (h !== want) return { count, run, open: false }
       count++
-      first = r
+      if (run[run.length - 1] !== r) run.push(r)
     }
   }
-  return count > 1 && first ? done(count, first) : undefined
+  return { count, run, open: true }
 }
-const done = (count: number, r: Rec) => {
-  const uuid = str(r.row.uuid)
-  return uuid ? { count, uuid, at: atOf(r.row) } : undefined
-}
+
+/** May the run of identical calls at the end of these lines (a file's end) have started before them? */
+export const runMayStartEarlier = (lines: readonly string[]): boolean => repeatRun(conversation(lines)).open
 
 export function classifyStop(lines: readonly string[], input: StopInput): StopReason {
   const recs = conversation(lines)
@@ -182,9 +193,13 @@ export function classifyStop(lines: readonly string[], input: StopInput): StopRe
   const tail = last.blocks[last.blocks.length - 1]
   const toolName = last.row.type === 'assistant' && tail?.type === 'tool_use' ? (str(tail.name) ?? '') : undefined
   if (toolName === ASK_TOOL) return { kind: 'question', how: 'ask', uuid, at }
-  const run = repeatRun(recs)
-  if (run && run.count >= (input.busy ? REPEAT_BUSY_N : REPEAT_N))
-    return { kind: 'stuck', how: 'repeat', uuid: run.uuid, at: run.at, count: run.count }
+  const { count, run } = repeatRun(recs)
+  const first = run[run.length - 1]
+  const firstUuid = str(first?.row.uuid)
+  if (first && firstUuid && count >= (input.busy ? REPEAT_BUSY_N : REPEAT_N)) {
+    const uuids = run.flatMap((r) => str(r.row.uuid) ?? [])
+    return { kind: 'stuck', how: 'repeat', uuid: firstUuid, at: atOf(first.row), count, uuids }
+  }
   if (toolName !== undefined) {
     if (LONG_TOOLS.has(toolName)) return { kind: 'none' }
     if (input.exited || input.quietMs >= STUCK_MS) return { kind: 'stuck', how: 'tool', uuid, at }

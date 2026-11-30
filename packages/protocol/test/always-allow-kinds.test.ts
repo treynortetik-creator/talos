@@ -50,7 +50,13 @@ describe('the grantable kinds', () => {
 
 describe('CONFIG_TRUST_KEYS', () => {
   it('names exactly the settings that widen what Talos does without asking', () => {
-    expect([...CONFIG_TRUST_KEYS]).toEqual(['always_allow', 'settings_lock', 'dev.thread_fence', 'threads'])
+    expect([...CONFIG_TRUST_KEYS]).toEqual([
+      'always_allow',
+      'always_allow_tools',
+      'settings_lock',
+      'dev.thread_fence',
+      'threads',
+    ])
   })
   it.each([
     ['always_allow', true],

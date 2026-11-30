@@ -8,53 +8,53 @@ extension Supervisor {
   /// Quiet: running and idle as the last `claude agents` poll says it (or, with no answer from it, no output on the pane for the busy
   /// window), nothing asking the owner, nothing typed in its box, and no key in an attached client for `keysQuiet`. Anything that cannot
   /// be read is not quiet. Not running at all (stopped, or never started) is quiet: nothing there can be cut.
-  public func autoUpdateLook(keysQuiet: Double = AutoUpdate.keysQuiet, busyWindow: Double = 15) -> (notQuiet: [String], pane: Int32?) {
+  public func autoUpdateLook(keysQuiet: Double = AutoUpdate.keysQuiet, busyWindow: Double = 15) -> (notQuiet: [UpdateWaitReason], pane: Int32?) {
     q.sync { quietLookLocked(keysQuiet: keysQuiet, busyWindow: busyWindow) }
   }
 
   /// `autoUpdateLook` for a caller already on the queue (the permission change that waits for Main to finish).
-  func quietLookLocked(keysQuiet: Double = AutoUpdate.keysQuiet, busyWindow: Double = 15) -> (notQuiet: [String], pane: Int32?) {
+  func quietLookLocked(keysQuiet: Double = AutoUpdate.keysQuiet, busyWindow: Double = 15) -> (notQuiet: [UpdateWaitReason], pane: Int32?) {
     do {
       switch phase {
       case .idle, .blocked, .stopped: return ([], nil)
-      case .starting, .cleaningUp, .waitingToRestart, .stopping: return (["main \(Self.phaseWord(phase))"], status.childPid)
+      case .starting, .cleaningUp, .waitingToRestart, .stopping: return ([Self.phaseReason(phase)], status.childPid)
       case .running: break
       }
       let pane = status.childPid
-      var why: [String] = []
-      if needsYou != nil || status.devDialog != nil || launch?.promptWatch.current != nil { why.append("main needs the owner") }
+      var why: [UpdateWaitReason] = []
+      if needsYou != nil || status.devDialog != nil || launch?.promptWatch.current != nil { why.append(.mainNeedsOwner) }
       let wall = options.wallClock() / 1000
       switch status.agentActivity {
       case "idle": break
       case nil:
         guard let out = host.lastOutputAt()?.timeIntervalSince1970 else {
-          why.append("main unreadable")
+          why.append(.mainUnreadable)
           break
         }
-        if wall - out < busyWindow { why.append("main busy") }
-      default: why.append("main \(status.agentActivity ?? "busy")")
+        if wall - out < busyWindow { why.append(.mainBusy) }
+      default: why.append(status.agentActivity.map(UpdateWaitReason.mainActivity) ?? .mainBusy)
       }
       if let rows = host.visibleRows() {
-        if PointerTyper.draftPresent(rows: rows) { why.append(AutoUpdate.mainDraftReason) }
+        if PointerTyper.draftPresent(rows: rows) { why.append(.mainDraft) }
       } else {
-        why.append("main unreadable")
+        why.append(.mainUnreadable)
       }
       if let keys = host.clientActivities() {
-        if keys.contains(where: { wall - $0 < keysQuiet }) { why.append("main keys") }
+        if keys.contains(where: { wall - $0 < keysQuiet }) { why.append(.mainKeys) }
       } else {
-        why.append("main unreadable")
+        why.append(.mainUnreadable)
       }
       return (why, pane)
     }
   }
 
-  private static func phaseWord(_ p: Phase) -> String {
+  private static func phaseReason(_ p: Phase) -> UpdateWaitReason {
     switch p {
-    case .starting: return "starting"
-    case .cleaningUp: return "cleaning up"
-    case .waitingToRestart: return "waiting to restart"
-    case .stopping: return "stopping"
-    default: return "busy"
+    case .starting: return .mainPhase(.starting)
+    case .cleaningUp: return .mainPhase(.cleaningUp)
+    case .waitingToRestart: return .mainPhase(.waitingToRestart)
+    case .stopping: return .mainPhase(.stopping)
+    default: return .mainBusy
     }
   }
 

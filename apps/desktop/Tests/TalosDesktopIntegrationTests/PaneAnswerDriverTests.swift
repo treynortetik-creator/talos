@@ -31,6 +31,7 @@ struct PaneAnswerDriverTests {
         case .enter: name = "ENTER"
         case .escape: name = "ESC"
         case .backspaces(let n): name = "BSPACE:\(n)"
+        case .arrow(let a): name = a.rawValue
         }
         if outcome == .sent || outcome == .unknown { sent.append(name) }
         if let n = advance[name], screens.count > 1 {
@@ -123,6 +124,22 @@ struct PaneAnswerDriverTests {
       return r.n <= 2 ? tool : nil
     }
     #expect(d.run(option: 0, text: nil) == .unknown)
+  }
+
+  /// One capture caught mid-redraw is not the prompt gone: it takes two looks in a row without it.
+  @Test(arguments: [("bash-permission", false, "empty-input"), ("usage-limit", true, "usage-limit-after-esc")])
+  func oneTornFrameAfterTheKeyIsNotAnAnswerThatStood(name: String, synthetic: Bool, without: String) throws {
+    let up = try Self.rows(name, synthetic: synthetic), gone = try Self.rows(without, synthetic: synthetic)
+    let p = Pane([up])
+    var d = driver(p, try screen(up))
+    final class Torn: @unchecked Sendable { var done = false }
+    let torn = Torn()
+    d.read = {
+      guard !p.sent.isEmpty, !torn.done else { return up }
+      torn.done = true
+      return gone
+    }
+    #expect(d.run(option: 0, text: nil) == .unknown && torn.done)
   }
 
   @Test func aScreenThatChangedSinceTheOfferPressesNothingAtEachLook() throws {

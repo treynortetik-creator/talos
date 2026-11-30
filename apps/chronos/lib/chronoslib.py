@@ -26,6 +26,7 @@ eligibility (`due --for session`) and RFC 3339 times with an IANA zone.
 Testing hooks: CHRONOS_CONFIG (alternate config file), CHRONOS_NOW (fake clock, 2026-10-05T09:00), CHRONOS_TEST_BLOCK_FIFO
 (tests only: make `chronos due` block in the kernel so the tick's external deadline can be proven).
 """
+import contextlib
 import datetime
 import hashlib
 import json
@@ -780,17 +781,20 @@ def live_claims(cfg, jid, at=None):
     out = []
     for n in names:
         m = rx.match(n)
-        if m and os.path.isdir(os.path.join(cfg["state_dir"], n)) and not claim_pid_dead(os.path.join(cfg["state_dir"], n)):
+        if m and os.path.isdir(os.path.join(cfg["state_dir"], n)) and not claim_gone(os.path.join(cfg["state_dir"], n)):
             out.append(m.group(1))
     return sorted(out)
 
 
 def claim_pid_dead(cp):
-    """True only when the claim's owner file records a pid (a headless run) and no such process exists: the run crashed holding the claim.
-    EPERM means the process exists. A claim with no pid (a session claim) or an unreadable owner file is never dead here."""
+    """True only when the claim's owner file records a pid (a headless run) and that run is gone: no such process, or the pid now belongs to
+    another one (its `pid_id` differs: a recycled pid, also one we may not signal). The run crashed holding the claim. Without a `pid_id`, or
+    when the current one cannot be read, a process that exists (EPERM included) keeps the claim. A claim with no pid (a session claim) or an
+    unreadable owner file is never dead here."""
     try:
         with open(cp + ".owner.json", encoding="utf-8") as fh:
-            pid = json.load(fh).get("pid")
+            own = json.load(fh)
+        pid, ident = own.get("pid"), own.get("pid_id")
     except (OSError, ValueError, AttributeError):
         return False
     if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
@@ -800,12 +804,139 @@ def claim_pid_dead(cp):
     except ProcessLookupError:
         return True
     except OSError:
+        pass
+    if not isinstance(ident, str) or not ident:
         return False
-    return False
+    current = proc_identity(pid)
+    return bool(current) and current != ident
+
+
+def held_claim(cp):
+    """The date a held claim ends, or None for any other claim. chronos-run.sh keeps a claim after a launch stall it could record nowhere:
+    no owner file, the sticky bit set, and the folder dated at the moment the hold ends."""
+    try:
+        st = os.stat(cp)
+    except OSError:
+        return None
+    return st.st_mtime if st.st_mode & stat.S_ISVTX and not os.path.exists(cp + ".owner.json") else None
+
+
+def held_claim_over(cp):
+    until = held_claim(cp)
+    return until is not None and time.time() >= until
+
+
+def claim_gone(cp):
+    """True when nothing stands behind the claim any more: its recorded run died, or its hold has ended."""
+    return claim_pid_dead(cp) or held_claim_over(cp)
+
+
+def busy_claims(cfg):
+    """[(id, claim folder name)]: every claim that is live right now, whatever its shape: a clock slot or date (claim-<id>-<ds>), a Run now
+    key (claim-<id>-<date>T<hhmm>) or a trigger EVENT run (claim-<id>-<date>-<10 hex>). One rule for anything that must not replace
+    Chronos's files under a running job (Talos's update asks it). A READ: a claim whose recorded run died is not counted, nothing is swept."""
+    rx = re.compile(r"^claim-(.+?)-\d{4}-\d{2}-\d{2}")
+    try:
+        names = sorted(os.listdir(cfg["state_dir"]))
+    except OSError:
+        return []
+    out = []
+    for n in names:
+        m = rx.match(n)
+        p = os.path.join(cfg["state_dir"], n)
+        if not (m and os.path.isdir(p)) or claim_gone(p):
+            continue
+        if not claim_has_pid(p) and claim_age_s(p) > cfg["stale_claim_min"] * 60:
+            continue                # no run script records itself here and the claim is older than a run can be: its run died long ago
+        out.append((m.group(1), n))
+    return out
+
+
+def claim_has_pid(cp):
+    """True when the claim's owner file records a run script pid (a headless clock run, and since 0.4 an event run)."""
+    try:
+        with open(cp + ".owner.json", encoding="utf-8") as fh:
+            pid = json.load(fh).get("pid")
+    except (OSError, ValueError, AttributeError):
+        return False
+    return isinstance(pid, int) and not isinstance(pid, bool) and pid > 0
+
+
+def claim_age_s(cp):
+    """Seconds since the claim was made: the owner file's claimed_at when there is one, else the folder's mtime (as `sweep_stale_claim`)."""
+    try:
+        with open(cp + ".owner.json", encoding="utf-8") as fh:
+            t = datetime.datetime.fromisoformat(json.load(fh)["claimed_at"])
+        if t.tzinfo is not None:
+            t = t.astimezone(zone_info()).replace(tzinfo=None)
+        return (now() - t).total_seconds()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    try:
+        return time.time() - os.path.getmtime(cp)
+    except OSError:
+        return 0
+
+
+HOLD_NOTE = "held by Talos's update while the scheduler is replaced; it removes this itself\n"
+HOLD_STALE_S = 600           # a refresh holds for seconds; a hold with our note this old was left by one that never finished
+
+
+@contextlib.contextmanager
+def _pause_marker_lock(cfg):
+    """Held while the PAUSED marker is changed, so `unhold_all` cannot read its own note and then remove a pause the owner made in between."""
+    import fcntl
+    with open(cfg["pause_all"] + ".lock", "a") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        yield
+
+
+def pause_all_by_owner(cfg):
+    """The owner's Pause all, from the api or the web UI. The marker is left empty, also over a hold: `unhold_all` and the stale-hold
+    takeover only touch a marker that carries the hold's note, so the owner's pause stays until the owner resumes."""
+    os.makedirs(cfg["home_dir"], exist_ok=True)
+    with _pause_marker_lock(cfg):
+        open(cfg["pause_all"], "w").close()
+
+
+def hold_all(cfg, at_s=None):
+    """Stop new starts for the length of a file copy, with the PAUSED marker the tick, the triggers and `claim --unattended` already honour.
+    -> "HELD" (made here; `unhold_all` removes it) or "ALREADY" (the owner's own pause: never touched). A hold left by a killed refresh
+    (our note, over an hour old) is taken over, so one crash cannot leave the scheduler paused."""
+    p = cfg["pause_all"]
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with _pause_marker_lock(cfg):
+        try:
+            if _read_bytes(p).decode("utf-8", "replace") == HOLD_NOTE and (at_s or time.time()) - os.path.getmtime(p) > HOLD_STALE_S:
+                os.remove(p)
+        except OSError:
+            pass
+        try:
+            fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            return "ALREADY"
+        with os.fdopen(fd, "w") as fh:
+            fh.write(HOLD_NOTE)
+    return "HELD"
+
+
+def unhold_all(cfg, older_than_s=None):
+    """Remove the PAUSED marker only when it is the one `hold_all` made (its note), and, with `older_than_s`, only when it is that old; an
+    owner's pause stays. True when it removed one."""
+    try:
+        with _pause_marker_lock(cfg):
+            if _read_bytes(cfg["pause_all"]).decode("utf-8", "replace") != HOLD_NOTE:
+                return False
+            if older_than_s is not None and time.time() - os.path.getmtime(cfg["pause_all"]) <= older_than_s:
+                return False
+            os.remove(cfg["pause_all"])
+            return True
+    except OSError:
+        return False
 
 
 def sweep_dead_claims(cfg, jid):
-    """Called by an actual claim (never a read): remove this job's claims, of any key, whose recorded pid is dead."""
+    """Called by an actual claim (never a read): remove this job's claims, of any key, whose recorded pid is dead or whose hold has ended."""
     try:
         names = os.listdir(cfg["state_dir"])
     except OSError:
@@ -813,7 +944,7 @@ def sweep_dead_claims(cfg, jid):
     rx = re.compile(r"^claim-%s-\d{4}-\d{2}-\d{2}(?:T\d{4})?\Z" % re.escape(jid))
     for n in names:
         cp = os.path.join(cfg["state_dir"], n)
-        if rx.match(n) and os.path.isdir(cp) and claim_pid_dead(cp):
+        if rx.match(n) and os.path.isdir(cp) and claim_gone(cp):
             remove_claim(cp)
 
 
@@ -936,6 +1067,27 @@ def proc_start(pid):
         return ""
 
 
+def proc_identity(pid):
+    """What tells one process from a later one with the same pid, the same for every reader ('' if it cannot be read). `proc_start` is not:
+    ps prints it in the reader's time zone and language. Linux: the boot id and the kernel's start tick (a clock step moves neither).
+    Elsewhere: the ps start time with the zone and language fixed."""
+    import subprocess
+    try:
+        with open("/proc/sys/kernel/random/boot_id", encoding="ascii") as fh:
+            boot = fh.read().strip()
+        with open("/proc/%d/stat" % int(pid), "rb") as fh:
+            return "%s:%s" % (boot, fh.read().rsplit(b")", 1)[1].split()[19].decode("ascii"))     # field 22; the name before ")" may hold spaces
+    except (OSError, ValueError, IndexError):
+        if os.path.isdir("/proc/sys/kernel"):
+            return ""
+    try:
+        r = subprocess.run(["/bin/ps", "-o", "lstart=", "-p", str(int(pid))], capture_output=True, text=True, timeout=10,
+                           env={"LC_ALL": "C", "TZ": "UTC0"})
+        return r.stdout.strip() if r.returncode == 0 else ""
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return ""
+
+
 def proc_alive(pid, start=None):
     cur = proc_start(pid)
     return bool(cur) and (not start or cur == start)
@@ -947,6 +1099,11 @@ def sweep_stale_claim(cfg, cp, at=None):
     at = at or now()
     if not os.path.isdir(cp):
         return False
+    if held_claim(cp) is not None:       # its own date ends it, with no stale age added
+        if not held_claim_over(cp):
+            return False
+        remove_claim(cp)
+        return not os.path.isdir(cp)
     age = None
     try:
         with open(cp + ".owner.json", encoding="utf-8") as fh:

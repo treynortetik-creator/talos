@@ -23,6 +23,7 @@ import {
   validateAgentConfig,
   writeSwitchOnFirstUse,
 } from '@talos-app/protocol'
+import { withoutGoneThreadRules } from './always-rules.ts'
 import { saveConfigVersion } from './config-history.ts'
 import { mtimeMs, readJsonFile, writeJsonAtomic } from './fsutil.ts'
 import { rememberSwitch } from './guards/os-sandbox-record.ts'
@@ -355,7 +356,9 @@ export class ConfigFile {
    * from a stale copy in memory: a write made between that edit and the next reload must not put the old value back, or
    * `trust off` would silently undo itself.
    */
-  private write(c: AgentConfigT, fromMemory = false, cleared: ReturnType<typeof clearedPaths> = []) {
+  private write(given: AgentConfigT, fromMemory = false, cleared: ReturnType<typeof clearedPaths> = []) {
+    // a removed thread's Always allow rules go with it (always-rules.ts)
+    let c = withoutGoneThreadRules(given)
     const raw = readJsonFile(this.path)
     let onDisk: unknown = c // what goes into the file; `this.current` stays what this build reads
     if (existsSync(this.path)) {

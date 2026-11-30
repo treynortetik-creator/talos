@@ -39,7 +39,7 @@ an ordinary edit. Anything else in that file needs the owner. Start with [`AGENT
 
 - The one table: `CARD_KIND_TABLE` in `packages/protocol/src/models.ts`. A kind is one entry with every fact the rules
   need: who mints it (`'agent'` or `'bridge'`), its label and glyph, its icon key, whether the body is editable, whether it
-  may have no destination, whether a notification may approve it, whether trust mode still needs the passkey, and whether
+  may have no destination, whether a notification may approve it, whether trust mode keeps it high risk, and whether
   the bridge handles the decision itself. Leave a field out and `pnpm typecheck` fails. `AGENT_CARD_KINDS`,
   `BRIDGE_ONLY_CARD_KINDS`, the `Card.kind` enum, the agent tool's schema (`apps/bridge/src/tools/card.ts`),
   `isBodyEditable`, `validateCard`, `riskForTrust`, `NATIVE_APPROVABLE_KINDS` and the ledger's handled set all read it.
@@ -48,7 +48,7 @@ an ordinary edit. Anything else in that file needs the owner. Start with [`AGENT
   `DONE_VERB` and `FAIL_VERB` in `logic.ts` are the wording for a finished or failed card; add the kind to them too.
 - Destination, risk and notification approval are table fields (`destinationOptional`, `highRiskUnderTrust`,
   `nativeApprovable`). `validateCard` (`packages/protocol/src/card-edits.ts`) refuses a card with no destination unless the
-  kind is optional. A new kind that moves money must set `highRiskUnderTrust` or it loses its passkey step in trust mode.
+  kind is optional. A new kind that moves money must set `highRiskUnderTrust` or trust mode mints it low risk.
   `permission/ask-rules.ts` is about which tool calls reach the phone, not card risk.
 - Tests that pin the kinds on purpose and must be updated with the change: `packages/protocol/test/card-kinds-pinned.test.ts`,
   `apps/web/test/cards/kind-labels-pinned.test.ts`, `apps/web/test/cards/kind-table.test.ts`, `packages/protocol/test/card-kind-table.test.ts` and the "agent card kinds" case

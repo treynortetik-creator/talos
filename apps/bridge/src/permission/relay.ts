@@ -10,7 +10,7 @@
 
 import { join } from 'node:path'
 import {
-  type CardT,
+  alwaysToolHash,
   cleanDenyNote,
   cleanSessionRules,
   composePermissionCard,
@@ -34,72 +34,29 @@ import { cardCreateFrame, cardUpdateFrame } from '../frames-out.ts'
 import { agentDirFromEnv } from '../last-good.ts'
 import { say } from '../owner-words.ts'
 import { assertFrameFits, type DurableResult } from '../transport.ts'
+import { peerIsMainSession, roomFor, storeFromOwnerTap, toolScope } from './always-tools.ts'
 import { askRuleFiles, askRulesIn } from './ask-rules.ts'
 import { askRuleMatches, BYPASS_MODE } from './ask-why.ts'
 import { type Explainer, type ExplainRequest, explainRequestOf, explainToCard } from './explainer.ts'
 import { agentFileWarning } from './frontmatter-risk.ts'
 import { renderHookCall } from './hook-render.ts'
 import { parseQuestions } from './question.ts'
+import type {
+  ChannelRequest,
+  HookDecision,
+  HookOffer,
+  HookRequest,
+  Pending,
+  PreCheck,
+  RelayNote,
+  ResolveOutcome,
+} from './relay-types.ts'
 import { ResultWatch, safeTranscriptPath } from './transcript-watch.ts'
+
+export type { HookDecision, HookRequest, PreCheck, ResolveOutcome }
 
 export type VerdictSender = (verdict: PermissionVerdictT) => Promise<void>
 /** `hook`: raised for a PermissionRequest hook (kit/hooks/permission-relay.py), answered to that hook and not over MCP. */
-/** A channel request, as `onRequest` parsed it. */
-type ChannelRequest = Parameters<typeof composePermissionCard>[0]['request']
-/**
- * `paired`: for a hook card that took the place of a channel card, the channel request it stands in for. If the hook ends with no
- * answer (it died, was ended, timed out, or its card could not be sent) the prompt is still open at Claude Code, so that channel card is
- * raised again (`drop`).
- */
-type Pending = {
-  card: CardT
-  requestId: string
-  hook?: true
-  mismatch?: boolean
-  paired?: ChannelRequest
-  /** The exact-call watch of this card (`watchResult`); a channel card raised again takes it over from its hook card. */
-  armed?: ResultWatch
-  /** Set on a channel card a hook's id was attached to (route H2): tool + input. A second request with that key ends the watch (see `seen`). */
-  carriedKey?: string
-}
-
-/**
- * A prompt a PermissionRequest hook reports. `thread` is a PROVEN worker thread (hub/server.ts), absent for the main session;
- * `pid` and `cwd` are what a main-session hook says about itself (shown on its card, never trusted for anything else).
- */
-export type HookRequest = {
-  thread?: string
-  tool_name: string
-  tool_input: unknown
-  pid?: number
-  cwd?: string
-  /** The session's permission mode as the hook's input names it (`permission_mode`); used only for the "why it asked" line. */
-  mode?: string
-  /** The rule Claude Code offered for "Allow for this session", as the hook kept it (checked again by `cleanSessionRules` when the card is made). */
-  suggest?: { rules: unknown }
-  /**
-   * The call this prompt is for, when the hook tied it to exactly ONE PreToolUse record of its own session: the call's tool_use id, the
-   * session, the subagent (when the call is a subagent's) and the transcript path the hook was given. `watchResult` reads the transcript.
-   */
-  session_id?: string
-  tool_use_id?: string
-  agent_id?: string
-  transcript_path?: string
-}
-/** `allow` and `deny` are only ever the owner's signed answer to the card; everything else is `none` (leave the prompt alone). */
-export type HookDecision = {
-  decision: 'allow' | 'deny' | 'answer' | 'none'
-  reason: string
-  /** With `answer` only (an AskUserQuestion, permission/question.ts): the question text to its answer, which the hook hands back as `updatedInput.answers`. */
-  answers?: Record<string, string>
-  /** The owner's own words with a `deny` (cleaned, capped): signed in the card.resolve, so no program wrote them. Never logged. */
-  note?: string
-  /** With an `allow` only: the owner's signed tap chose "Allow for this session". The hook prints its own stored rule; nothing here names one. */
-  session?: true
-  /** With `session`: the hash the owner signed, which the hook compares with its own stored rules. */
-  session_hash?: string
-}
-
 /**
  * How long a main-session hook request waits to see whether the channel relay carries the same prompt (it then answers it, and a
  * second card would be a double). Claude Code starts both at the same moment, so the twin is normally there already.
@@ -142,25 +99,6 @@ const normPreview = (s: string): string => {
   }
   return t.replace(/\s+/g, ' ').trim()
 }
-
-export type PreCheck =
-  | { handled: false }
-  | { handled: true; ok: true }
-  | { handled: true; ok: false; code: ErrorCodeT; reason: string }
-
-export type ResolveOutcome = { ok: true } | { ok: false; code: ErrorCodeT; reason: string }
-
-/** A relay card that can stand in for a hook's. `sent` settles once the send is over: true when it went, false when it threw. */
-type RelayNote = {
-  tool: string
-  json: string
-  at: number
-  sent: Promise<boolean>
-  cardId: string
-  params: ChannelRequest
-}
-/** A Main-session hook card with a session offer that no relay card has been paired with yet (a relay request for the same call is then not made). */
-type HookOffer = { tool: string; json: string; at: number }
 
 export class PermissionRelay {
   private readonly ids = new OpenPermissionIds()
@@ -473,6 +411,7 @@ export class PermissionRelay {
     ownerNote?: string,
     session?: boolean,
     sessionHash?: string,
+    always?: { hash: string | undefined },
   ): Promise<ResolveOutcome> {
     const { ctx } = this
     const p = this.pending.get(row.id)
@@ -527,6 +466,14 @@ export class PermissionRelay {
         !p.mismatch &&
         sessionHash !== undefined &&
         sessionHash === sessionRulesHash(held)
+      // "Always allow" keeps the rules only when the tap is a session tap AND its own hash matches the rules and scope THIS bridge holds
+      // (never the card's words): anything else is the plain session allow it came with, and nothing is stored
+      const keep =
+        forSession &&
+        always !== undefined &&
+        p.scope !== undefined &&
+        p.card.session_allow?.always_scope === p.scope &&
+        always.hash === alwaysToolHash(held, p.scope)
       if (
         !waiter?.({
           decision: v.verdict.behavior,
@@ -536,6 +483,8 @@ export class PermissionRelay {
         })
       )
         return fail('send_failed', 'internal')
+      // stored only after the hook took the answer: a tap that never reached Claude Code keeps nothing
+      if (keep && held && p.scope !== undefined) void storeFromOwnerTap(ctx, held, p.scope, p.card.thread_id)
     } else {
       if (!this.sender) return fail('no_channel', 'permission_closed')
       // a send that fails is tried again twice (a moment's hiccup on the channel), then said as failed, with why
@@ -784,9 +733,17 @@ export class PermissionRelay {
     // channel too. A twin means the relay card answers it; a second card would be a double.
     const mainSession = req.thread === undefined && req.pid !== undefined && this.sessionPids.has(req.pid)
     const relayMayCarry = mainSession && this.enabled
+    // the scope an "Always allow" tap on this call's card would keep its rules in: a proven thread, or Main only when the socket's own peer
+    // proves it (always-tools.ts peerIsMainSession); never the pid the hook reports about itself
+    // (the proof walks the process tree, a few blocking `ps` calls: only for a call that has a rule to offer at all)
+    const offered = validSessionOffer(req.tool_name, req.suggest?.rules) !== undefined
+    const scope = toolScope(
+      req,
+      offered && mainSession && peerIsMainSession(req.peer_pid, req.pid, [...this.sessionPids]),
+    )
     // A Main-session hook that carries a session offer WINS over the channel's card: the channel verdict has no field for a session
     // rule, so the owner must see the hook's card (with its third button) and answer through the hook. The same check the composer uses.
-    const hookWins = relayMayCarry && validSessionOffer(req.tool_name, req.suggest?.rules) !== undefined
+    const hookWins = relayMayCarry && offered
     let twinSent = false
     let twin: RelayNote | undefined
     let carrier: RelayNote | undefined
@@ -856,11 +813,22 @@ export class PermissionRelay {
       // (said unless this card took the twin: a channel request that comes later is not made into a card, but nothing says it will)
       ...(relayMayCarry && !twin ? { other_channels: ['Another card for this call'] } : {}),
     })
+    // the button "Always allow" is offered only where a tap could keep the rules (a proven scope, room in the list) and the call would
+    // be let through later: not an edit of an agent file, and not a call the owner's own ask rule stops (always-tools.ts)
+    const offeredRules = card.session_allow?.rules
+    if (
+      scope !== undefined &&
+      offeredRules &&
+      found.length === 0 &&
+      !card.asked_why &&
+      roomFor(ctx, offeredRules, scope)
+    )
+      card.session_allow = { rules: offeredRules, always_scope: scope }
     this.ids.add(requestId)
     const frame = cardCreateFrame(nowMs, card)
     assertFrameFits(frame)
     ctx.ledger.create(card)
-    this.pending.set(card.id, { card, requestId, hook: true })
+    this.pending.set(card.id, { card, requestId, hook: true, ...(scope !== undefined ? { scope } : {}) })
     this.watchResult(card.id, req)
     if (hookWins && !twin)
       this.hookOffers.set(card.id, { tool: req.tool_name, json: normPreview(call.json), at: nowMs })

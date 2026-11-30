@@ -70,6 +70,7 @@ import {
   TalosClientError,
 } from './client.ts'
 import { createFakeAgentsMd, type FakeAgentsMd, type FakeAgentsMdSeed } from './fakeAgentsMd.ts'
+import { createFakeAlwaysTools } from './fakeAlwaysTools.ts'
 import { checkFields, missingRequired } from './fakeConnectionFields.ts'
 import { createFakeFilesSent } from './fakeFilesSent.ts'
 import { createFakeMemoryFolders } from './fakeMemoryFolders.ts'
@@ -116,6 +117,8 @@ export type FakeClientOptions = {
   files?: FakeFilesTree
   /** AGENTS.md of threads that have one on the fake Mac already. */
   agentsMd?: FakeAgentsMdSeed
+  /** Read aloud: 'pieces' is a Mac with a voice that reads a message in pieces (createFakeSpeak); default, no voice set up. */
+  voice?: 'pieces'
 }
 
 /** Seeds: a config, two threads, one pending high-risk card, one inbox item, one agent message. */
@@ -270,6 +273,8 @@ export type FakeClient = TalosClient & {
   readonly session: FakeSession
   /** The made-up tmux pane behind the terminal view: print into it, make the relay drop output, end the view. */
   readonly fakeTerm: FakeTerm
+  /** The fake bridge raises a tool-permission card for the agent's call (a stored Always allow never answers it: Claude Code does, from its settings file). */
+  raisePermissionCard(card: CardT): void
 }
 
 export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
@@ -360,6 +365,15 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
     for (const l of listeners.get(type) ?? []) l(frame as never)
   }
   const fakeTerm = createFakeTerm({ emit, macOnline: () => store.getState().presence.bridge_online })
+  const alwaysTools = createFakeAlwaysTools({
+    getConfig: () => store.getState().config,
+    setConfig: (config) => set(() => ({ config })),
+    addCard: (card) => {
+      set((s) => ({ cards: [...s.cards, card] }))
+      emit('card.create', { card })
+    },
+    iso,
+  })
 
   const owner = async (frame: Record<string, unknown>) => {
     const key = await keyPromise
@@ -555,12 +569,14 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
     memoryFolders: createFakeMemoryFolders({ macOnline: () => store.getState().presence.bridge_online }),
     bugs,
     bugReports,
+    raisePermissionCard: alwaysTools.raise,
     term: fakeTerm,
     fakeTerm,
     fakeFolders,
     speak: createFakeSpeak({
       messages: () => store.getState().messages,
       macOnline: () => store.getState().presence.bridge_online,
+      ...(opts.voice ? { voice: opts.voice } : {}),
     }),
     async publicJwk() {
       return (await keyPromise).publicJwk
@@ -683,6 +699,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
         if (input.editedHash !== expected)
           throw new TalosClientError('card_hash_mismatch', 'edited_hash does not match the edits')
       }
+      alwaysTools.onTap(card, input)
       await owner({
         type: 'card.resolve',
         card_id: cardId,
@@ -693,8 +710,10 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
         ...(input.note ? { note: input.note } : {}),
         ...(input.choice !== undefined ? { choice: input.choice } : {}),
         ...(input.text !== undefined ? { text: input.text } : {}),
+        ...(input.answers ? { answers: input.answers } : {}),
         ...(input.always ? { always: true } : {}),
         ...(input.session ? { session: true, ...(input.sessionHash ? { session_hash: input.sessionHash } : {}) } : {}),
+        ...(input.always && input.session && input.alwaysHash ? { always_hash: input.alwaysHash } : {}),
       })
       const at = iso()
       // Like the real Mac: a killed or revised card is finished at once (nothing runs, so no result follows); only an

@@ -63,6 +63,12 @@ struct ProofEdit {
   /// A free-text answer's words, signed into the frame (`text`), and what the card binds as its free-text option (nil: the offer's own).
   var text: String?
   var freeText: Int??
+  /// An answer to several questions: what the owner signs per tab (`answers`), and what the card binds as `questions` (nil: the offer's own).
+  var answers: [[String: Any]]?
+  var questions: [AskedTab]?
+  /// What a high-risk card's binding also covers: its risk and its warning (nil: the card says neither).
+  var risk: String?
+  var warning: String?
 }
 
 extension WorkerRig {
@@ -93,22 +99,29 @@ extension WorkerRig {
     if let changed = edit.subject { subject = changed }
     payload["subject"] = subject.map { $0 as Any } ?? NSNull()
     if let f = edit.freeText ?? offer.free_text { payload["free_text"] = f }
-    let binding = TestOwner.json([
+    if let q = edit.questions ?? offer.questions {
+      payload["questions"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(q))
+    }
+    var card: [String: Any] = [
       "id": cardId, "kind": "dialog", "thread_id": edit.thread ?? "trip", "payload": payload, "title": "Trust this folder?", "primary_label": "Answer",
-    ])
+    ]
+    if let risk = edit.risk { card["risk"] = risk }
+    if let warning = edit.warning { card["warning"] = warning }
+    let binding = TestOwner.json(card)
     var frame: [String: Any] = [
       "type": "card.resolve", "v": 1, "id": "01JBF3V7Q8K2M4N6P8R0S2T4AA", "card_id": cardId, "action": edit.action, "device_id": owner.deviceId,
       "payload_hash": "sha256:" + TestOwner.hex(binding), "ts": ISOTime.string(Date().timeIntervalSince1970 + edit.tsOffset),
     ]
     if let choice { frame["choice"] = choice }
     if let text = edit.text { frame["text"] = text }
+    if let answers = edit.answers { frame["answers"] = answers }
     let signed = TestOwner.json(frame)
     var o: [String: Any] = [
-      "v": 2, "dialog_id": dialogId ?? offer.id, "label": displayLabel ?? (choice.map { offer.options[$0] } ?? "Open on the Mac"), "by": "Test phone",
+      "v": 2, "dialog_id": dialogId ?? offer.id, "label": displayLabel ?? (choice.map { offer.options[$0] } ?? (edit.answers == nil ? "Open on the Mac" : DialogOffer.submitLabel)), "by": "Test phone",
       "at": ISOTime.string(at), "control_id": control,
       "proof": ["signed": signed, "osig": owner.osig(signed), "device_id": owner.deviceId, "binding": binding],
     ]
-    if open { o["action"] = "open" } else if let choice { o["choice"] = choice }
+    if edit.answers != nil { o["action"] = "answers" } else if open { o["action"] = "open" } else if let choice { o["choice"] = choice }
     try writeRaw(o)
     return o
   }

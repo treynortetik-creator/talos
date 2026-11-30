@@ -4,6 +4,7 @@
 
 import { join } from 'node:path'
 import {
+  actCertAppOnly,
   cardNotice,
   cardOffersAlways,
   checkNativeAct,
@@ -38,9 +39,11 @@ export const cardsFrames = {
    * A Reply or Approve the phone signed with its notification key. The relay already checked it, and is not trusted for
    * that: the chain is checked again here against the device key THIS Mac pinned (device key -> grant -> action key), then
    * the action becomes the same message or card resolution an app frame would have been, through the same handlers, so
-   * every later rule (seen ids, known thread, card state, payload hash, permission cards) applies unchanged. One rule is
-   * added: a high-risk card is never approved this way, whatever the relay says (it is approved in the app, never from the
-   * lock screen; no passkey since 2026-11-14).
+   * every later rule (seen ids, known thread, card state, payload hash, permission cards) applies unchanged.
+   *
+   * Two keys can sign an Approve. The phone's act-device key (a certificate the device key signed once, protocol
+   * act-device.ts) approves every card kind and risk: the notification showed the card's words and the tap is the approval.
+   * The older notification key keeps its narrow rule: low risk, and only a card the notification can show whole.
    */
   async onNativeAct(this: Inbound, it: Item, f: Of<'native.act'>) {
     const { ctx } = this
@@ -91,8 +94,9 @@ export const cardsFrames = {
     // it. Past it the card stays pending (the refusal tells the relay to put it back) and the owner gets the failed-tap push.
     if (ctx.clock.now() - Date.parse(f.ts) > NATIVE_APPROVE_MAX_AGE_MS)
       return deny('stale', 'That Approve waited too long. Open the card in the app.', 'approve_too_old')
+    const certified = check.cert !== undefined
     const row = ctx.ledger.get(act.card_id)
-    if (row?.binding.risk === 'high')
+    if (!certified && row?.binding.risk === 'high')
       return deny('open_in_app', 'This card is approved in the app, not from a notification.', 'high_risk')
     // a permission-mode change is allowed from the card in the app only: its Allow is the owner's signed card.resolve
     if (row && isUpdateResendCard(row.binding))
@@ -106,12 +110,15 @@ export const cardsFrames = {
     // a card with talos-app commands on it is approved in the app: only his signed card.resolve there runs them (card-cli.ts)
     if (row && hasCliField(row.binding))
       return deny('open_in_app', 'This card is approved in the app, not from a notification.', 'cli_card')
+    // A menu card needs a chosen button, and a screen consent is verified by the Mac app from the app's own signed tap
+    if (certified && row && actCertAppOnly(row.binding))
+      return deny('open_in_app', 'This card is answered in the app, not from a notification.', 'app_only_card')
     // Approvals bind what was shown. The words the notification displayed are rebuilt here from THIS Mac's copy of the
     // card; the phone signed a hash of what it displayed. A relay that sealed other words, or a card that cannot be shown
     // whole in a notification, is refused. (A card the ledger does not know falls through to the normal resolve refusal.)
     if (row) {
       const notice = cardNotice(row.binding)
-      if (!notice.complete)
+      if (!certified && !notice.complete)
         return deny(
           'card_hash_mismatch',
           'This card has more than a notification can show. Open it in the app.',
@@ -174,7 +181,8 @@ export const cardsFrames = {
     // Ask for changes the flag is ignored, as it always was (it rides only on a primary tap, which is the only one that adds).
     if (f.always === true) {
       const known = ctx.ledger.get(f.card_id)
-      if (known && f.action === 'primary' && !cardOffersAlways(known.binding))
+      // a permission card is the exception: its own relay decides (permission/always-tools.ts), and a tap it cannot honour is the plain allow
+      if (known && f.action === 'primary' && known.binding.kind !== 'permission' && !cardOffersAlways(known.binding))
         return this.reject(it, 'bad_frame', 'this card does not offer Always allow')
     }
     const out = ctx.ledger.resolve(
@@ -246,6 +254,8 @@ export const cardsFrames = {
         f.note,
         it.frame.type === 'card.resolve' && f.session === true,
         it.frame.type === 'card.resolve' ? f.session_hash : undefined,
+        // "Always allow" on a tool rule: only the owner's signed card.resolve, with the hash of the rules and scope he saw
+        it.frame.type === 'card.resolve' && f.always === true ? { hash: f.always_hash } : undefined,
       )
       // The card says "failed" in the app either way. A tap from a notification was answered "done" by the relay, so it also
       // gets a refusal: the relay turns that into the failed-tap push, and the owner is not left thinking the Allow went through.

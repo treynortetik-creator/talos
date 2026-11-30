@@ -161,19 +161,4 @@ export const TermClosedFrame = strictFrame('term.closed', {
   why: z.string().regex(/^[a-z][a-z_]{0,23}$/),
 })
 
-/** App -> relay -> Mac. */
-export const TERM_APP_FRAME_TYPES = [
-  'term.open',
-  'term.resume',
-  'term.close',
-  'term.input',
-  'term.resize',
-  'term.ack',
-] as const
-/** The five the owner signs. */
-export const TERM_OWNER_FRAME_TYPES = ['term.open', 'term.resume', 'term.close', 'term.input', 'term.resize'] as const
-/** Mac -> relay -> app (the relay also sends `term.closed` itself, for a lag). */
-export const TERM_BRIDGE_FRAME_TYPES = ['term.opened', 'term.key', 'term.out', 'term.input_ack', 'term.closed'] as const
-export const TERM_FRAME_TYPES = [...TERM_APP_FRAME_TYPES, ...TERM_BRIDGE_FRAME_TYPES] as const
-
 export type TermCloseWhy = (typeof TERM_CLOSE_WHY)[number]

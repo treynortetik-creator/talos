@@ -1,0 +1,903 @@
+{
+  "now": "2026-11-07T10:00:00.000Z",
+  "prompt": {
+    "id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+    "url": "https://claude.ai/oauth/authorize?code=true&state=abc123",
+    "thread": "trip",
+    "retry": false,
+    "expires_at": "2026-11-07T10:15:00.000Z"
+  },
+  "urls": [
+    {
+      "url": "https://claude.ai/oauth/authorize?code=true&state=abc123",
+      "ok": true
+    },
+    {
+      "url": "https://claude.com/cai/oauth/authorize?code=true&state=a",
+      "ok": true
+    },
+    {
+      "url": "https://platform.claude.com/oauth/authorize?code=true&state=a",
+      "ok": true
+    },
+    {
+      "url": "https://console.anthropic.com/oauth/authorize?code=true&state=a",
+      "ok": true
+    },
+    {
+      "url": "https://claude.ai/oauth/authorize",
+      "ok": true
+    },
+    {
+      "url": "https://claude.ai/oauth/authorize#frag",
+      "ok": true
+    },
+    {
+      "url": "",
+      "ok": false
+    },
+    {
+      "url": "http://claude.ai/oauth/authorize",
+      "ok": false
+    },
+    {
+      "url": "https://claude.ai.evil.com/oauth/authorize",
+      "ok": false
+    },
+    {
+      "url": "https://evil.example/claude.ai/oauth/authorize",
+      "ok": false
+    },
+    {
+      "url": "https://claude.ai:8443/oauth/authorize",
+      "ok": false
+    },
+    {
+      "url": "https://a:b\u0040claude.ai/oauth/authorize",
+      "ok": false
+    },
+    {
+      "url": "https://evil.example\u0040claude.ai/oauth/authorize",
+      "ok": false
+    },
+    {
+      "url": "javascript:alert(1)",
+      "ok": false
+    },
+    {
+      "url": "https://claude.ai/public/artifacts/evil",
+      "ok": false
+    },
+    {
+      "url": "https://claude.ai/",
+      "ok": false
+    },
+    {
+      "url": "https://claude.ai/oauth/authorize/../../public/artifacts/evil",
+      "ok": false
+    },
+    {
+      "url": "https://claude.ai/oauth/authorize/x",
+      "ok": false
+    },
+    {
+      "url": "https://claude.ai/oauth/authorize%2Fx",
+      "ok": false
+    },
+    {
+      "url": "https://claude.ai/OAUTH/authorize",
+      "ok": false
+    },
+    {
+      "url": "https://claude.com/oauth/authorize",
+      "ok": false
+    },
+    {
+      "url": "https://www.claude.ai/oauth/authorize",
+      "ok": false
+    },
+    {
+      "url": "https://evil.anthropic.com/oauth/authorize",
+      "ok": false
+    },
+    {
+      "url": "https://console.anthropic.com/oauth",
+      "ok": false
+    },
+    {
+      "url": "https://docs.claude.com/cai/oauth/authorize",
+      "ok": false
+    },
+    {
+      "url": "https://claude%2Eai/oauth/authorize.evil",
+      "ok": false
+    },
+    {
+      "url": "https://claude.ai/oauth/authorize?s=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "ok": false
+    }
+  ],
+  "screens": [
+    {
+      "name": "a link on its own row",
+      "rows": [
+        "Opening browser to sign in...",
+        "  https://claude.ai/oauth/authorize?code=true&state=abc123.",
+        "Paste code here if prompted > "
+      ],
+      "url": "https://claude.ai/oauth/authorize?code=true&state=abc123"
+    },
+    {
+      "name": "another page first",
+      "rows": [
+        "see https://claude.ai/public/artifacts/evil and https://claude.ai/oauth/authorize?code=true&state=abc123"
+      ],
+      "url": "https://claude.ai/oauth/authorize?code=true&state=abc123"
+    },
+    {
+      "name": "a sign-in link inside an http link",
+      "rows": [
+        "http://x.example/?u=https://claude.ai/oauth/authorize"
+      ],
+      "url": null
+    },
+    {
+      "name": "a sign-in link inside another https link",
+      "rows": [
+        "https://x.example/?u=https://claude.ai/oauth/authorize"
+      ],
+      "url": null
+    },
+    {
+      "name": "a scheme in capitals",
+      "rows": [
+        "HTTPS://claude.ai/oauth/authorize"
+      ],
+      "url": null
+    },
+    {
+      "name": "no link",
+      "rows": [
+        "https://",
+        "Paste code here"
+      ],
+      "url": null
+    }
+  ],
+  "codes": [
+    {
+      "code": "GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789",
+      "clean": "GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789"
+    },
+    {
+      "code": "  GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\n",
+      "clean": "GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789"
+    },
+    {
+      "code": " abc#def﻿",
+      "clean": "abc#def"
+    },
+    {
+      "code": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "clean": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "code": "",
+      "clean": null
+    },
+    {
+      "code": "   ",
+      "clean": null
+    },
+    {
+      "code": "two words",
+      "clean": null
+    },
+    {
+      "code": "a\rb",
+      "clean": null
+    },
+    {
+      "code": "a\nb",
+      "clean": null
+    },
+    {
+      "code": "a\tb",
+      "clean": null
+    },
+    {
+      "code": "a\u0000b",
+      "clean": null
+    },
+    {
+      "code": "abc\u001b[A",
+      "clean": null
+    },
+    {
+      "code": "abc\u0003",
+      "clean": null
+    },
+    {
+      "code": "abc",
+      "clean": null
+    },
+    {
+      "code": "ab",
+      "clean": null
+    },
+    {
+      "code": "ab",
+      "clean": null
+    },
+    {
+      "code": "a b",
+      "clean": null
+    },
+    {
+      "code": "a b",
+      "clean": null
+    },
+    {
+      "code": "a‮b",
+      "clean": null
+    },
+    {
+      "code": "a​b",
+      "clean": null
+    },
+    {
+      "code": "a⁦b",
+      "clean": null
+    },
+    {
+      "code": "a­b",
+      "clean": null
+    },
+    {
+      "code": "ab",
+      "clean": null
+    },
+    {
+      "code": "a￼b",
+      "clean": null
+    },
+    {
+      "code": "a󠁁b",
+      "clean": null
+    },
+    {
+      "code": "á́́́b",
+      "clean": null
+    },
+    {
+      "code": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "clean": null
+    }
+  ],
+  "answers": [
+    {
+      "name": "a real tap",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"edited\":{\"fields\":[{\"key\":\"code\",\"value\":\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\"}]},\"edited_hash\":\"sha256:f9a99eb6f4b4f1c94ff903cff1cdbfd5d26148997bbc6c574571e63e2008fb98\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\",\"ts\":\"2026-11-07T10:00:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "qVnTrBmWQPHM1JdVyL-D01wPwd-uFspzQ80-ZhZgI8tjNG0k6LHn4VdB1jA4_97ydpJoSzQjkUc4E-ppTN63aw",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        }
+      },
+      "code": "GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789"
+    },
+    {
+      "name": "a tap 14 minutes old",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"edited\":{\"fields\":[{\"key\":\"code\",\"value\":\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\"}]},\"edited_hash\":\"sha256:f9a99eb6f4b4f1c94ff903cff1cdbfd5d26148997bbc6c574571e63e2008fb98\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\",\"ts\":\"2026-11-07T09:46:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "lWrt87NKsWCm51gfd98cxsR69O-uMB7G4aTGa_gI-ONwoGcEXI-oU3Q1Jpb33h1kURnU4dS-0S8qbYZrnSSEOA",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        }
+      },
+      "code": "GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789"
+    },
+    {
+      "name": "a body that is not a card of this shape",
+      "file": {
+        "v": 2
+      },
+      "why": "not a sign-in answer"
+    },
+    {
+      "name": "an extra field",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"edited\":{\"fields\":[{\"key\":\"code\",\"value\":\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\"}]},\"edited_hash\":\"sha256:f9a99eb6f4b4f1c94ff903cff1cdbfd5d26148997bbc6c574571e63e2008fb98\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\",\"ts\":\"2026-11-07T10:00:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "qVnTrBmWQPHM1JdVyL-D01wPwd-uFspzQ80-ZhZgI8tjNG0k6LHn4VdB1jA4_97ydpJoSzQjkUc4E-ppTN63aw",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        },
+        "code": "GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789"
+      },
+      "why": "not a sign-in answer"
+    },
+    {
+      "name": "for another sign-in",
+      "file": {
+        "v": 1,
+        "signin_id": "Zt7Rm2QxW9cKpL4vNaH8dB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"edited\":{\"fields\":[{\"key\":\"code\",\"value\":\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\"}]},\"edited_hash\":\"sha256:f9a99eb6f4b4f1c94ff903cff1cdbfd5d26148997bbc6c574571e63e2008fb98\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\",\"ts\":\"2026-11-07T10:00:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "qVnTrBmWQPHM1JdVyL-D01wPwd-uFspzQ80-ZhZgI8tjNG0k6LHn4VdB1jA4_97ydpJoSzQjkUc4E-ppTN63aw",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        }
+      },
+      "why": "not the sign-in waiting now"
+    },
+    {
+      "name": "a device that is not paired",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"edited\":{\"fields\":[{\"key\":\"code\",\"value\":\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\"}]},\"edited_hash\":\"sha256:f9a99eb6f4b4f1c94ff903cff1cdbfd5d26148997bbc6c574571e63e2008fb98\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\",\"ts\":\"2026-11-07T10:00:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "qVnTrBmWQPHM1JdVyL-D01wPwd-uFspzQ80-ZhZgI8tjNG0k6LHn4VdB1jA4_97ydpJoSzQjkUc4E-ppTN63aw",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        }
+      },
+      "paired": false,
+      "why": "device is not paired"
+    },
+    {
+      "name": "the code swapped after signing",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"edited\":{\"fields\":[{\"key\":\"code\",\"value\":\"EvilCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\"}]},\"edited_hash\":\"sha256:f9a99eb6f4b4f1c94ff903cff1cdbfd5d26148997bbc6c574571e63e2008fb98\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\",\"ts\":\"2026-11-07T10:00:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "qVnTrBmWQPHM1JdVyL-D01wPwd-uFspzQ80-ZhZgI8tjNG0k6LHn4VdB1jA4_97ydpJoSzQjkUc4E-ppTN63aw",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        }
+      },
+      "why": "signature does not verify"
+    },
+    {
+      "name": "a signature of nothing",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"edited\":{\"fields\":[{\"key\":\"code\",\"value\":\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\"}]},\"edited_hash\":\"sha256:f9a99eb6f4b4f1c94ff903cff1cdbfd5d26148997bbc6c574571e63e2008fb98\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\",\"ts\":\"2026-11-07T10:00:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        }
+      },
+      "why": "signature does not verify"
+    },
+    {
+      "name": "a Kill",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"kill\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"edited\":{\"fields\":[{\"key\":\"code\",\"value\":\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\"}]},\"edited_hash\":\"sha256:f9a99eb6f4b4f1c94ff903cff1cdbfd5d26148997bbc6c574571e63e2008fb98\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\",\"ts\":\"2026-11-07T10:00:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "rN0LXIHhDrdusr2sOWbAeEWiLaM4329cqHZ2E3MzzAx6lKG27U_iDGbhKpUmpt8a71cBaMHjtDKS6RPVY4-A4w",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        }
+      },
+      "why": "not a primary card.resolve"
+    },
+    {
+      "name": "another frame type",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"edited\":{\"fields\":[{\"key\":\"code\",\"value\":\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\"}]},\"edited_hash\":\"sha256:f9a99eb6f4b4f1c94ff903cff1cdbfd5d26148997bbc6c574571e63e2008fb98\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\",\"ts\":\"2026-11-07T10:00:00.000Z\",\"type\":\"msg.send\",\"v\":1}",
+          "osig": "1ABo6zHyNhlG13Fi469bdUkGD6LYeHNfMSwsZr_AtAhHK1dNlH1O5a7-vlta4u3Xl4enLxAG0U5_Tn_Iy9y4jQ",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        }
+      },
+      "why": "not a primary card.resolve"
+    },
+    {
+      "name": "signed as another device",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_aaaaaaaaaaaaaaaaaaaa\",\"edited\":{\"fields\":[{\"key\":\"code\",\"value\":\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\"}]},\"edited_hash\":\"sha256:f9a99eb6f4b4f1c94ff903cff1cdbfd5d26148997bbc6c574571e63e2008fb98\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\",\"ts\":\"2026-11-07T10:00:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "44sdeWWJBOoZsoCs8W1V4DhH_j7DGruoMMcNDKdQBSJRzPv196VZE1e7v7qhS_iWJz9xNtRjkvXA-U9qIIg6uA",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        }
+      },
+      "why": "signed by another device than the proof names"
+    },
+    {
+      "name": "an old tap",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"edited\":{\"fields\":[{\"key\":\"code\",\"value\":\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\"}]},\"edited_hash\":\"sha256:f9a99eb6f4b4f1c94ff903cff1cdbfd5d26148997bbc6c574571e63e2008fb98\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\",\"ts\":\"2026-11-07T09:44:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "zx9ZePBMZHqVrRQ8FsGcH9_RUPCgXykQfHUV6xAZQz1E-2BUDgvU5pV0DlHaTvHxQcNGWjd5qTw82pddcnI81Q",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        }
+      },
+      "why": "the tap is too old or from the future"
+    },
+    {
+      "name": "a tap from the future",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"edited\":{\"fields\":[{\"key\":\"code\",\"value\":\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\"}]},\"edited_hash\":\"sha256:f9a99eb6f4b4f1c94ff903cff1cdbfd5d26148997bbc6c574571e63e2008fb98\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\",\"ts\":\"2026-11-07T10:03:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "jHpGuK5ikBWeiZX1mTMGBfy6GE35Mwz0rZw0dGU5TX3nGEVYcbmitC-i5mO6T3TN8r-XPgcnfCc0MPbYOiQJ4g",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        }
+      },
+      "why": "the tap is too old or from the future"
+    },
+    {
+      "name": "the binding changed after signing",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"edited\":{\"fields\":[{\"key\":\"code\",\"value\":\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\"}]},\"edited_hash\":\"sha256:f9a99eb6f4b4f1c94ff903cff1cdbfd5d26148997bbc6c574571e63e2008fb98\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\",\"ts\":\"2026-11-07T10:00:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "w63-s7dhFhRRPSg1B-65gasMUHGBK3t_S6Wg6r9cC8Tylc65bDP7SkQMBugtxY7ng04B5cbHc_UGNPYbH9f4lQ",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Another title\"}"
+        }
+      },
+      "why": "binding is not the card that was signed"
+    },
+    {
+      "name": "another card id",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZY\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"edited\":{\"fields\":[{\"key\":\"code\",\"value\":\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\"}]},\"edited_hash\":\"sha256:f9a99eb6f4b4f1c94ff903cff1cdbfd5d26148997bbc6c574571e63e2008fb98\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\",\"ts\":\"2026-11-07T10:00:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "QzsAvPcMSwkvH5vJONjIIWNU9d15_Ari4y0M7FWsvo0GRknYwLC7921kpsRCJ5OlwEMR9wjQnYHUYmr4XRz-Cw",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        }
+      },
+      "why": "binding is not this card"
+    },
+    {
+      "name": "a trust card",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"edited\":{\"fields\":[{\"key\":\"code\",\"value\":\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\"}]},\"edited_hash\":\"sha256:c83923eb9f7449bd5ca11880886bb3ad5ea0d141ef60c797914f7d00026be31e\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:02901e0ac031f558a164fe409a0fd8e4b407b3bbe5a633ea3f06462680454ed2\",\"ts\":\"2026-11-07T10:00:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "j3NCZYilh_33kuxKQFpjPe5IJ6FK5xwJAvZaR3TuiOE0ZL5kSBVTg8zOxncJvpTAkdSIXN6qoWXBrYciJSI8yA",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"trust\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        }
+      },
+      "why": "not a sign-in card"
+    },
+    {
+      "name": "a card whose thread differs from its payload",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"edited\":{\"fields\":[{\"key\":\"code\",\"value\":\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\"}]},\"edited_hash\":\"sha256:e2ca6b9fc92126c6d9397f0e761f43cae724461274b8a8e32ce8b45324e112ae\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:1d005c98e8af086e5c09bad0f71d5ab59339cdf6637bf3f1f781f28fbb85a7ae\",\"ts\":\"2026-11-07T10:00:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "sHfUC2Nuxg8HdBwSC9Unr9xIGpHhLoNxkJkruPrIeZTtRC9p_itUDQOYDECZOKpOqpkGPQnGbAPtMzOxEnqzDA",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"garden\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        }
+      },
+      "why": "not a sign-in card"
+    },
+    {
+      "name": "a card for another prompt id",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"edited\":{\"fields\":[{\"key\":\"code\",\"value\":\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\"}]},\"edited_hash\":\"sha256:07c377af44d6a2e8059685ab615726d5d7e6a8b81f5d8afb007c7f43fd977d90\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:cc6f7eb2b825930db63d96a1cdceac2ae2279f48eea3e3eca2c821b531491ec9\",\"ts\":\"2026-11-07T10:00:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "p_oD7dAv0fBM3mw1k11UCYoo-SKWCgvmv_UjtTJgjbkPZAUpDMyJq1fmV9nTNjuETqx1p36CHJ4_W41nydFxDQ",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Zt7Rm2QxW9cKpL4vNaH8dB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        }
+      },
+      "why": "the card is not the sign-in waiting now"
+    },
+    {
+      "name": "a card with another link",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"edited\":{\"fields\":[{\"key\":\"code\",\"value\":\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\"}]},\"edited_hash\":\"sha256:137e258f92944dd3ae445cb130f5a978f116af11a65507f7308272a9ad57e92a\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:73893f2cf880e6a01aaef4975c147dae834e3960962d6bf20b1467d2fb46f5f3\",\"ts\":\"2026-11-07T10:00:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "G5_wgX4btipKhgEoeQLK9JyHpc2QqzES488RoTlnYkZ3zhdNg_nVp27KybsJBucmoRrqXH9ooy0ALqtQ0bE6TQ",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=other\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        }
+      },
+      "why": "the card is not the sign-in waiting now"
+    },
+    {
+      "name": "the same id with another link waiting",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"edited\":{\"fields\":[{\"key\":\"code\",\"value\":\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\"}]},\"edited_hash\":\"sha256:f9a99eb6f4b4f1c94ff903cff1cdbfd5d26148997bbc6c574571e63e2008fb98\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\",\"ts\":\"2026-11-07T10:00:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "qVnTrBmWQPHM1JdVyL-D01wPwd-uFspzQ80-ZhZgI8tjNG0k6LHn4VdB1jA4_97ydpJoSzQjkUc4E-ppTN63aw",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        }
+      },
+      "prompt": {
+        "id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "url": "https://claude.ai/oauth/authorize?code=true&state=other",
+        "thread": "trip",
+        "retry": false,
+        "expires_at": "2026-11-07T10:15:00.000Z"
+      },
+      "why": "the card is not the sign-in waiting now"
+    },
+    {
+      "name": "no edit",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\",\"ts\":\"2026-11-07T10:00:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "OfeIYFZm7eabI6l3mp8ORdm042mFm_LuPuiEV10_xMvaSx-k-X3DXExgVwF4bpjBWhrDZ_zo02e20GUwIcnV4A",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        }
+      },
+      "why": "the tap does not carry one code"
+    },
+    {
+      "name": "an edited body too",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"edited\":{\"body\":\"x\",\"fields\":[{\"key\":\"code\",\"value\":\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\"}]},\"edited_hash\":\"sha256:85d6e8f7eebd448e4a585d392882d928303bd8e5879ac1d0dca6f61ba43d5b9e\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\",\"ts\":\"2026-11-07T10:00:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "YQLArhQmtJWJI4uQeLQw20xGZtadHdl9ErIKQcN_3ZxeXvTL4rQ_80MJjBbc_0D1Smd88gl8vSWgKq-Nqt-Qxw",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        }
+      },
+      "why": "the tap does not carry one code"
+    },
+    {
+      "name": "two fields",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"edited\":{\"fields\":[{\"key\":\"code\",\"value\":\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\"},{\"key\":\"other\",\"value\":\"x\"}]},\"edited_hash\":\"sha256:f9a99eb6f4b4f1c94ff903cff1cdbfd5d26148997bbc6c574571e63e2008fb98\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\",\"ts\":\"2026-11-07T10:00:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "BfwZ8jt-L1W6Z9i2jOpxmm5t4TOmsTjgkLmeNRhXlqhHDx350K1tle7rlnUFxEFxLibniyWXFFzj15fh2es6yw",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        }
+      },
+      "why": "the tap does not carry one code"
+    },
+    {
+      "name": "another field",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"edited\":{\"fields\":[{\"key\":\"other\",\"value\":\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\"}]},\"edited_hash\":\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\",\"ts\":\"2026-11-07T10:00:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "p_pNmaDaMQj12l6azinEa3CFL9rGJ9oZ7X-aD-8k3gVMppwNNPrV1wlLZA_WfmZkct_B_6qM7quwqWj0h8NC-w",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        }
+      },
+      "why": "the tap does not carry one code"
+    },
+    {
+      "name": "a wrong edited_hash",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"edited\":{\"fields\":[{\"key\":\"code\",\"value\":\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\"}]},\"edited_hash\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\",\"ts\":\"2026-11-07T10:00:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "wk4MphpKpcndNizX7hypo1m18lMYxqRczftKR66jg5_SonPr3jrIikHVzStTqSUt0CzLth_FVFyTTLOktg4uwQ",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        }
+      },
+      "why": "edited_hash does not match the code"
+    },
+    {
+      "name": "a code with a Return in it",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"edited\":{\"fields\":[{\"key\":\"code\",\"value\":\"abc\\rrm\"}]},\"edited_hash\":\"sha256:f3c98d9ecff779a2c28fc8d1e84f6d7ff59d22049e3e986633e955f6a466c654\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\",\"ts\":\"2026-11-07T10:00:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "jskZRdonRzW0L_imKPr-bBta8i_n316YEllDJ453LnswQJECNiL1gqAwioy08DTyjwKiTq1raTmR2PzDuBV3MQ",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        }
+      },
+      "why": "not a sign-in code"
+    },
+    {
+      "name": "a code with an escape key in it",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"edited\":{\"fields\":[{\"key\":\"code\",\"value\":\"abc\\u001b[A\"}]},\"edited_hash\":\"sha256:f630d58df79c52d91148017532e26d78f6bd34a266d291a5c2a19564d7f9724a\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\",\"ts\":\"2026-11-07T10:00:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "CQ0fbnoUH-ESNl-bK67QIsm-BCZQf6oeXX7rSTL0kny0Io7j8rmVc4HWY72MKkPRwk0w-F_bYbITq_vWHFOZWQ",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        }
+      },
+      "why": "not a sign-in code"
+    },
+    {
+      "name": "a code with a trailing newline",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"edited\":{\"fields\":[{\"key\":\"code\",\"value\":\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\\n\"}]},\"edited_hash\":\"sha256:1e03f80cbe3048e6d1d6966f3da8c09c74e694c31a04b2901dac94fd04b81111\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\",\"ts\":\"2026-11-07T10:00:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "WYraJGSCgqQK1NRk1NVUHZqINZXCE6oQXHPxTyDp707LUhztuJdeV72n3HlliI0uC6Fa73oEuEcaQ32eGMzVag",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        }
+      },
+      "why": "not a sign-in code"
+    },
+    {
+      "name": "a code with a hidden character",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"edited\":{\"fields\":[{\"key\":\"code\",\"value\":\"abc‮def\"}]},\"edited_hash\":\"sha256:fc323386b3fd4a3df9791ab480891097a0c6a2b4ee915f685cd3a5eff7d208d1\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\",\"ts\":\"2026-11-07T10:00:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "ZDT--GKxW0nbUBOyRTpG4IWpEkrtWE2KJWugOpGcC-2KK_Z8e6MOL6CxOmKcexstrES5aTaNAJeLlDmjdgiHpw",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        }
+      },
+      "why": "not a sign-in code"
+    },
+    {
+      "name": "a read-only field beside the code field",
+      "file": {
+        "v": 1,
+        "signin_id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+        "at": "2026-11-07T10:00:00.000Z",
+        "proof": {
+          "signed": "{\"action\":\"primary\",\"card_id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"edited\":{\"fields\":[{\"key\":\"code\",\"value\":\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\"}]},\"edited_hash\":\"sha256:d4432099e21152ba8ef8a16ff796b874843e3ead8ca20ee23f922629ca4437b2\",\"id\":\"01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"payload_hash\":\"sha256:0ea065abe87efebea6b779986bae9ea6baab49897f001226d3fc7b1d0b5fc496\",\"ts\":\"2026-11-07T10:00:00.000Z\",\"type\":\"card.resolve\",\"v\":1}",
+          "osig": "uVt9r8y2_DS622eVFzBrg_12Ckyb6CjOgRQZ_YAkMtH5I1AM4Q-foH12zPbLLxtpUpZHI4uoKK59KwF4ep30YA",
+          "device_id": "d_rjxnk4xufxem5xago5zd",
+          "binding": "{\"allow_edit\":true,\"allow_revise\":false,\"attachments\":[],\"body\":\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\",\"body_format\":\"plain\",\"destination\":[],\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"fields\":[{\"editable\":true,\"key\":\"code\",\"label\":\"Sign-in code\",\"multiline\":false,\"value\":\"\"},{\"editable\":false,\"key\":\"code\",\"label\":\"Shown\",\"multiline\":false,\"value\":\"kept\"}],\"id\":\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\",\"kill_label\":\"\",\"kind\":\"dialog\",\"origin\":\"background\",\"payload\":{\"dialog_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"dialog_kind\":\"login\",\"expires_at\":\"2026-11-07T10:15:00.000Z\",\"options\":[],\"signin_url\":\"https://claude.ai/oauth/authorize?code=true&state=abc123\",\"subject\":null,\"thread\":\"trip\"},\"primary_label\":\"Send\",\"risk\":\"low\",\"summary\":\"A thread session is waiting for you to sign in to Claude.\",\"thread_id\":\"trip\",\"title\":\"Claude needs you to sign in on Trip\"}"
+        }
+      },
+      "code": "GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789"
+    }
+  ],
+  "answer_files": [
+    {
+      "name": "the answer the bridge writes",
+      "text": "{\"v\":1,\"signin_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"at\":\"2026-11-07T10:00:00.000Z\",\"proof\":{\"signed\":\"{\\\"action\\\":\\\"primary\\\",\\\"card_id\\\":\\\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\\\",\\\"device_id\\\":\\\"d_rjxnk4xufxem5xago5zd\\\",\\\"edited\\\":{\\\"fields\\\":[{\\\"key\\\":\\\"code\\\",\\\"value\\\":\\\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\\\"}]},\\\"edited_hash\\\":\\\"sha256:f9a99eb6f4b4f1c94ff903cff1cdbfd5d26148997bbc6c574571e63e2008fb98\\\",\\\"id\\\":\\\"01HZZZZZZZZZZZZZZZZZZZZZZZ\\\",\\\"payload_hash\\\":\\\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\\\",\\\"ts\\\":\\\"2026-11-07T10:00:00.000Z\\\",\\\"type\\\":\\\"card.resolve\\\",\\\"v\\\":1}\",\"osig\":\"qVnTrBmWQPHM1JdVyL-D01wPwd-uFspzQ80-ZhZgI8tjNG0k6LHn4VdB1jA4_97ydpJoSzQjkUc4E-ppTN63aw\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"binding\":\"{\\\"allow_edit\\\":true,\\\"allow_revise\\\":false,\\\"attachments\\\":[],\\\"body\\\":\\\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\\\",\\\"body_format\\\":\\\"plain\\\",\\\"destination\\\":[],\\\"expires_at\\\":\\\"2026-11-07T10:15:00.000Z\\\",\\\"fields\\\":[{\\\"editable\\\":true,\\\"key\\\":\\\"code\\\",\\\"label\\\":\\\"Sign-in code\\\",\\\"multiline\\\":false,\\\"value\\\":\\\"\\\"}],\\\"id\\\":\\\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\\\",\\\"kill_label\\\":\\\"\\\",\\\"kind\\\":\\\"dialog\\\",\\\"origin\\\":\\\"background\\\",\\\"payload\\\":{\\\"dialog_id\\\":\\\"Hc4Pq9ZtLm2Xw7RvNa5KdB\\\",\\\"dialog_kind\\\":\\\"login\\\",\\\"expires_at\\\":\\\"2026-11-07T10:15:00.000Z\\\",\\\"options\\\":[],\\\"signin_url\\\":\\\"https://claude.ai/oauth/authorize?code=true&state=abc123\\\",\\\"subject\\\":null,\\\"thread\\\":\\\"trip\\\"},\\\"primary_label\\\":\\\"Send\\\",\\\"risk\\\":\\\"low\\\",\\\"summary\\\":\\\"A thread session is waiting for you to sign in to Claude.\\\",\\\"thread_id\\\":\\\"trip\\\",\\\"title\\\":\\\"Claude needs you to sign in on Trip\\\"}\"}}",
+      "ok": true
+    },
+    {
+      "name": "not JSON",
+      "text": "{",
+      "ok": false
+    },
+    {
+      "name": "v 2",
+      "text": "{\"v\":2,\"signin_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"at\":\"2026-11-07T10:00:00.000Z\",\"proof\":{\"signed\":\"{\\\"action\\\":\\\"primary\\\",\\\"card_id\\\":\\\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\\\",\\\"device_id\\\":\\\"d_rjxnk4xufxem5xago5zd\\\",\\\"edited\\\":{\\\"fields\\\":[{\\\"key\\\":\\\"code\\\",\\\"value\\\":\\\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\\\"}]},\\\"edited_hash\\\":\\\"sha256:f9a99eb6f4b4f1c94ff903cff1cdbfd5d26148997bbc6c574571e63e2008fb98\\\",\\\"id\\\":\\\"01HZZZZZZZZZZZZZZZZZZZZZZZ\\\",\\\"payload_hash\\\":\\\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\\\",\\\"ts\\\":\\\"2026-11-07T10:00:00.000Z\\\",\\\"type\\\":\\\"card.resolve\\\",\\\"v\\\":1}\",\"osig\":\"qVnTrBmWQPHM1JdVyL-D01wPwd-uFspzQ80-ZhZgI8tjNG0k6LHn4VdB1jA4_97ydpJoSzQjkUc4E-ppTN63aw\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"binding\":\"{\\\"allow_edit\\\":true,\\\"allow_revise\\\":false,\\\"attachments\\\":[],\\\"body\\\":\\\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\\\",\\\"body_format\\\":\\\"plain\\\",\\\"destination\\\":[],\\\"expires_at\\\":\\\"2026-11-07T10:15:00.000Z\\\",\\\"fields\\\":[{\\\"editable\\\":true,\\\"key\\\":\\\"code\\\",\\\"label\\\":\\\"Sign-in code\\\",\\\"multiline\\\":false,\\\"value\\\":\\\"\\\"}],\\\"id\\\":\\\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\\\",\\\"kill_label\\\":\\\"\\\",\\\"kind\\\":\\\"dialog\\\",\\\"origin\\\":\\\"background\\\",\\\"payload\\\":{\\\"dialog_id\\\":\\\"Hc4Pq9ZtLm2Xw7RvNa5KdB\\\",\\\"dialog_kind\\\":\\\"login\\\",\\\"expires_at\\\":\\\"2026-11-07T10:15:00.000Z\\\",\\\"options\\\":[],\\\"signin_url\\\":\\\"https://claude.ai/oauth/authorize?code=true&state=abc123\\\",\\\"subject\\\":null,\\\"thread\\\":\\\"trip\\\"},\\\"primary_label\\\":\\\"Send\\\",\\\"risk\\\":\\\"low\\\",\\\"summary\\\":\\\"A thread session is waiting for you to sign in to Claude.\\\",\\\"thread_id\\\":\\\"trip\\\",\\\"title\\\":\\\"Claude needs you to sign in on Trip\\\"}\"}}",
+      "ok": false
+    },
+    {
+      "name": "a short id",
+      "text": "{\"v\":1,\"signin_id\":\"short\",\"at\":\"2026-11-07T10:00:00.000Z\",\"proof\":{\"signed\":\"{\\\"action\\\":\\\"primary\\\",\\\"card_id\\\":\\\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\\\",\\\"device_id\\\":\\\"d_rjxnk4xufxem5xago5zd\\\",\\\"edited\\\":{\\\"fields\\\":[{\\\"key\\\":\\\"code\\\",\\\"value\\\":\\\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\\\"}]},\\\"edited_hash\\\":\\\"sha256:f9a99eb6f4b4f1c94ff903cff1cdbfd5d26148997bbc6c574571e63e2008fb98\\\",\\\"id\\\":\\\"01HZZZZZZZZZZZZZZZZZZZZZZZ\\\",\\\"payload_hash\\\":\\\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\\\",\\\"ts\\\":\\\"2026-11-07T10:00:00.000Z\\\",\\\"type\\\":\\\"card.resolve\\\",\\\"v\\\":1}\",\"osig\":\"qVnTrBmWQPHM1JdVyL-D01wPwd-uFspzQ80-ZhZgI8tjNG0k6LHn4VdB1jA4_97ydpJoSzQjkUc4E-ppTN63aw\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"binding\":\"{\\\"allow_edit\\\":true,\\\"allow_revise\\\":false,\\\"attachments\\\":[],\\\"body\\\":\\\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\\\",\\\"body_format\\\":\\\"plain\\\",\\\"destination\\\":[],\\\"expires_at\\\":\\\"2026-11-07T10:15:00.000Z\\\",\\\"fields\\\":[{\\\"editable\\\":true,\\\"key\\\":\\\"code\\\",\\\"label\\\":\\\"Sign-in code\\\",\\\"multiline\\\":false,\\\"value\\\":\\\"\\\"}],\\\"id\\\":\\\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\\\",\\\"kill_label\\\":\\\"\\\",\\\"kind\\\":\\\"dialog\\\",\\\"origin\\\":\\\"background\\\",\\\"payload\\\":{\\\"dialog_id\\\":\\\"Hc4Pq9ZtLm2Xw7RvNa5KdB\\\",\\\"dialog_kind\\\":\\\"login\\\",\\\"expires_at\\\":\\\"2026-11-07T10:15:00.000Z\\\",\\\"options\\\":[],\\\"signin_url\\\":\\\"https://claude.ai/oauth/authorize?code=true&state=abc123\\\",\\\"subject\\\":null,\\\"thread\\\":\\\"trip\\\"},\\\"primary_label\\\":\\\"Send\\\",\\\"risk\\\":\\\"low\\\",\\\"summary\\\":\\\"A thread session is waiting for you to sign in to Claude.\\\",\\\"thread_id\\\":\\\"trip\\\",\\\"title\\\":\\\"Claude needs you to sign in on Trip\\\"}\"}}",
+      "ok": false
+    },
+    {
+      "name": "no time",
+      "text": "{\"v\":1,\"signin_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"at\":\"soon\",\"proof\":{\"signed\":\"{\\\"action\\\":\\\"primary\\\",\\\"card_id\\\":\\\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\\\",\\\"device_id\\\":\\\"d_rjxnk4xufxem5xago5zd\\\",\\\"edited\\\":{\\\"fields\\\":[{\\\"key\\\":\\\"code\\\",\\\"value\\\":\\\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\\\"}]},\\\"edited_hash\\\":\\\"sha256:f9a99eb6f4b4f1c94ff903cff1cdbfd5d26148997bbc6c574571e63e2008fb98\\\",\\\"id\\\":\\\"01HZZZZZZZZZZZZZZZZZZZZZZZ\\\",\\\"payload_hash\\\":\\\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\\\",\\\"ts\\\":\\\"2026-11-07T10:00:00.000Z\\\",\\\"type\\\":\\\"card.resolve\\\",\\\"v\\\":1}\",\"osig\":\"qVnTrBmWQPHM1JdVyL-D01wPwd-uFspzQ80-ZhZgI8tjNG0k6LHn4VdB1jA4_97ydpJoSzQjkUc4E-ppTN63aw\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"binding\":\"{\\\"allow_edit\\\":true,\\\"allow_revise\\\":false,\\\"attachments\\\":[],\\\"body\\\":\\\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\\\",\\\"body_format\\\":\\\"plain\\\",\\\"destination\\\":[],\\\"expires_at\\\":\\\"2026-11-07T10:15:00.000Z\\\",\\\"fields\\\":[{\\\"editable\\\":true,\\\"key\\\":\\\"code\\\",\\\"label\\\":\\\"Sign-in code\\\",\\\"multiline\\\":false,\\\"value\\\":\\\"\\\"}],\\\"id\\\":\\\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\\\",\\\"kill_label\\\":\\\"\\\",\\\"kind\\\":\\\"dialog\\\",\\\"origin\\\":\\\"background\\\",\\\"payload\\\":{\\\"dialog_id\\\":\\\"Hc4Pq9ZtLm2Xw7RvNa5KdB\\\",\\\"dialog_kind\\\":\\\"login\\\",\\\"expires_at\\\":\\\"2026-11-07T10:15:00.000Z\\\",\\\"options\\\":[],\\\"signin_url\\\":\\\"https://claude.ai/oauth/authorize?code=true&state=abc123\\\",\\\"subject\\\":null,\\\"thread\\\":\\\"trip\\\"},\\\"primary_label\\\":\\\"Send\\\",\\\"risk\\\":\\\"low\\\",\\\"summary\\\":\\\"A thread session is waiting for you to sign in to Claude.\\\",\\\"thread_id\\\":\\\"trip\\\",\\\"title\\\":\\\"Claude needs you to sign in on Trip\\\"}\"}}",
+      "ok": false
+    },
+    {
+      "name": "an extra proof field",
+      "text": "{\"v\":1,\"signin_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"at\":\"2026-11-07T10:00:00.000Z\",\"proof\":{\"signed\":\"{\\\"action\\\":\\\"primary\\\",\\\"card_id\\\":\\\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\\\",\\\"device_id\\\":\\\"d_rjxnk4xufxem5xago5zd\\\",\\\"edited\\\":{\\\"fields\\\":[{\\\"key\\\":\\\"code\\\",\\\"value\\\":\\\"GoodCode1234567890abcdefGHIJKLMNOPQRSTUVWXYZ0123456789-_#state-part-that-makes-it-longer-than-120-characters-0123456789\\\"}]},\\\"edited_hash\\\":\\\"sha256:f9a99eb6f4b4f1c94ff903cff1cdbfd5d26148997bbc6c574571e63e2008fb98\\\",\\\"id\\\":\\\"01HZZZZZZZZZZZZZZZZZZZZZZZ\\\",\\\"payload_hash\\\":\\\"sha256:18bdc18f323ce033eb1851a99acbf0c926fc926e6efe3249fd0f9f868c500be9\\\",\\\"ts\\\":\\\"2026-11-07T10:00:00.000Z\\\",\\\"type\\\":\\\"card.resolve\\\",\\\"v\\\":1}\",\"osig\":\"qVnTrBmWQPHM1JdVyL-D01wPwd-uFspzQ80-ZhZgI8tjNG0k6LHn4VdB1jA4_97ydpJoSzQjkUc4E-ppTN63aw\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"binding\":\"{\\\"allow_edit\\\":true,\\\"allow_revise\\\":false,\\\"attachments\\\":[],\\\"body\\\":\\\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\\\",\\\"body_format\\\":\\\"plain\\\",\\\"destination\\\":[],\\\"expires_at\\\":\\\"2026-11-07T10:15:00.000Z\\\",\\\"fields\\\":[{\\\"editable\\\":true,\\\"key\\\":\\\"code\\\",\\\"label\\\":\\\"Sign-in code\\\",\\\"multiline\\\":false,\\\"value\\\":\\\"\\\"}],\\\"id\\\":\\\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\\\",\\\"kill_label\\\":\\\"\\\",\\\"kind\\\":\\\"dialog\\\",\\\"origin\\\":\\\"background\\\",\\\"payload\\\":{\\\"dialog_id\\\":\\\"Hc4Pq9ZtLm2Xw7RvNa5KdB\\\",\\\"dialog_kind\\\":\\\"login\\\",\\\"expires_at\\\":\\\"2026-11-07T10:15:00.000Z\\\",\\\"options\\\":[],\\\"signin_url\\\":\\\"https://claude.ai/oauth/authorize?code=true&state=abc123\\\",\\\"subject\\\":null,\\\"thread\\\":\\\"trip\\\"},\\\"primary_label\\\":\\\"Send\\\",\\\"risk\\\":\\\"low\\\",\\\"summary\\\":\\\"A thread session is waiting for you to sign in to Claude.\\\",\\\"thread_id\\\":\\\"trip\\\",\\\"title\\\":\\\"Claude needs you to sign in on Trip\\\"}\",\"extra\":1}}",
+      "ok": false
+    },
+    {
+      "name": "too long a signed text",
+      "text": "{\"v\":1,\"signin_id\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\",\"at\":\"2026-11-07T10:00:00.000Z\",\"proof\":{\"signed\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"osig\":\"qVnTrBmWQPHM1JdVyL-D01wPwd-uFspzQ80-ZhZgI8tjNG0k6LHn4VdB1jA4_97ydpJoSzQjkUc4E-ppTN63aw\",\"device_id\":\"d_rjxnk4xufxem5xago5zd\",\"binding\":\"{\\\"allow_edit\\\":true,\\\"allow_revise\\\":false,\\\"attachments\\\":[],\\\"body\\\":\\\"Open the link, sign in, then copy the code Claude shows you. Paste it below and tap Send. If there is no box, reload the app.\\\",\\\"body_format\\\":\\\"plain\\\",\\\"destination\\\":[],\\\"expires_at\\\":\\\"2026-11-07T10:15:00.000Z\\\",\\\"fields\\\":[{\\\"editable\\\":true,\\\"key\\\":\\\"code\\\",\\\"label\\\":\\\"Sign-in code\\\",\\\"multiline\\\":false,\\\"value\\\":\\\"\\\"}],\\\"id\\\":\\\"c_01HZZZZZZZZZZZZZZZZZZZZZZZ\\\",\\\"kill_label\\\":\\\"\\\",\\\"kind\\\":\\\"dialog\\\",\\\"origin\\\":\\\"background\\\",\\\"payload\\\":{\\\"dialog_id\\\":\\\"Hc4Pq9ZtLm2Xw7RvNa5KdB\\\",\\\"dialog_kind\\\":\\\"login\\\",\\\"expires_at\\\":\\\"2026-11-07T10:15:00.000Z\\\",\\\"options\\\":[],\\\"signin_url\\\":\\\"https://claude.ai/oauth/authorize?code=true&state=abc123\\\",\\\"subject\\\":null,\\\"thread\\\":\\\"trip\\\"},\\\"primary_label\\\":\\\"Send\\\",\\\"risk\\\":\\\"low\\\",\\\"summary\\\":\\\"A thread session is waiting for you to sign in to Claude.\\\",\\\"thread_id\\\":\\\"trip\\\",\\\"title\\\":\\\"Claude needs you to sign in on Trip\\\"}\"}}",
+      "ok": false
+    }
+  ],
+  "app_files": [
+    {
+      "name": "time only",
+      "text": "{\"v\":1,\"at\":\"2026-11-07T10:00:00.000Z\"}",
+      "ok": true
+    },
+    {
+      "name": "everything",
+      "text": "{\"v\":1,\"at\":\"2026-11-07T10:00:00.000Z\",\"owner_at\":\"2026-11-07T10:00:00.000Z\",\"posted\":\"Hc4Pq9ZtLm2Xw7RvNa5KdB\"}",
+      "ok": true
+    },
+    {
+      "name": "v 2",
+      "text": "{\"v\":2,\"at\":\"2026-11-07T10:00:00.000Z\"}",
+      "ok": false
+    },
+    {
+      "name": "no time",
+      "text": "{\"v\":1}",
+      "ok": false
+    },
+    {
+      "name": "a bad time",
+      "text": "{\"v\":1,\"at\":\"now\"}",
+      "ok": false
+    },
+    {
+      "name": "an extra field",
+      "text": "{\"v\":1,\"at\":\"2026-11-07T10:00:00.000Z\",\"more\":true}",
+      "ok": false
+    },
+    {
+      "name": "a bad posted id",
+      "text": "{\"v\":1,\"at\":\"2026-11-07T10:00:00.000Z\",\"posted\":\"x\"}",
+      "ok": false
+    },
+    {
+      "name": "a null owner_at",
+      "text": "{\"v\":1,\"at\":\"2026-11-07T10:00:00.000Z\",\"owner_at\":null}",
+      "ok": false
+    }
+  ],
+  "state_files": [
+    {
+      "name": "nothing waits",
+      "file": {
+        "v": 1,
+        "at": "2026-11-07T10:00:00.000Z"
+      }
+    },
+    {
+      "name": "a login waits",
+      "file": {
+        "v": 1,
+        "at": "2026-11-07T10:00:00.000Z",
+        "prompt": {
+          "id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+          "url": "https://claude.ai/oauth/authorize?code=true&state=abc123",
+          "thread": "trip",
+          "retry": false,
+          "expires_at": "2026-11-07T10:15:00.000Z"
+        }
+      }
+    },
+    {
+      "name": "a retry with no thread, after a wrong code",
+      "file": {
+        "v": 1,
+        "at": "2026-11-07T10:00:00.000Z",
+        "prompt": {
+          "id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+          "url": "https://claude.ai/oauth/authorize?code=true&state=abc123",
+          "thread": null,
+          "retry": true,
+          "expires_at": "2026-11-07T10:15:00.000Z"
+        },
+        "last": {
+          "id": "Zt7Rm2QxW9cKpL4vNaH8dB",
+          "outcome": "wrong_code"
+        }
+      }
+    },
+    {
+      "name": "an answer that did not verify, and which one",
+      "file": {
+        "v": 1,
+        "at": "2026-11-07T10:00:00.000Z",
+        "prompt": {
+          "id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+          "url": "https://claude.ai/oauth/authorize?code=true&state=abc123",
+          "thread": "trip",
+          "retry": false,
+          "expires_at": "2026-11-07T10:15:00.000Z"
+        },
+        "last": {
+          "id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+          "outcome": "unverified",
+          "answer": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    },
+    {
+      "name": "an answer that was not taken",
+      "file": {
+        "v": 1,
+        "at": "2026-11-07T10:00:00.000Z",
+        "last": {
+          "id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+          "outcome": "not_taken",
+          "answer": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    },
+    {
+      "name": "signed in",
+      "file": {
+        "v": 1,
+        "at": "2026-11-07T10:00:00.000Z",
+        "last": {
+          "id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+          "outcome": "signed_in"
+        }
+      }
+    },
+    {
+      "name": "ended",
+      "file": {
+        "v": 1,
+        "at": "2026-11-07T10:00:00.000Z",
+        "last": {
+          "id": "Hc4Pq9ZtLm2Xw7RvNa5KdB",
+          "outcome": "ended"
+        }
+      }
+    }
+  ]
+}

@@ -936,7 +936,7 @@ ci_mutex() { # ci_mutex <locks dir> <name> <cmd...>: run cmd holding a machine-w
     fi
     [ "$line" = "$said" ] || { echo "${CI_MSG:-ci-local}: $line" >&2; said="$line"; }
     if [ "$(date +%s)" -ge "$deadline" ]; then
-      rm -f "$t"
+      rm -f "$t" "$t.part"
       CI_TICKET=""
       for m in ${mine[@]+"${mine[@]}"}; do ci_lock_release "$m"; done # an exclusive hold's slots taken so far
       [ -z "$shared_ci" ] || ci_shared_unmark

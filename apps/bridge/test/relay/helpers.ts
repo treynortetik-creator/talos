@@ -34,8 +34,12 @@ export async function closeWorlds(): Promise<void> {
   releaseFeedTestSeam.url = undefined
 }
 
-function serve(opts: Parameters<typeof Bun.serve>[0]) {
-  const srv = Bun.serve(opts)
+/**
+ * A fake on 127.0.0.1 only, the address its URL names. On Bun's default (every address) the system can hand it a port another
+ * process (a test file running beside this one) already holds on 127.0.0.1, and that listener gets every call meant for the fake.
+ */
+function serve(opts: { port: 0; fetch: (req: Request) => Response | Promise<Response> }) {
+  const srv = Bun.serve({ ...opts, hostname: '127.0.0.1' })
   servers.push(srv)
   return srv
 }
@@ -209,6 +213,15 @@ export function world(
   return { home, railway, relay, feed, secrets, env }
 }
 
+/**
+ * A fetch that sends every Railway call to `url` (a fake's address), whatever address the client was built with. It is the plain
+ * fetch, not the guarded one: the CLI and auto tests no longer exercise createGuardedFetch's loopback allowance (its own tests do).
+ */
+export const toFake =
+  (url: string) =>
+  (_to: string | URL | Request, init?: RequestInit): Promise<Response> =>
+    fetch(url, init)
+
 export async function cli(
   w: Pick<World, 'env' | 'secrets'> & Partial<Pick<World, 'railway' | 'feed'>>,
   argv: string[],
@@ -223,7 +236,8 @@ export async function cli(
   } = {},
 ) {
   if (w.railway) railwayTestSeam.url = w.railway.url
-  releaseFeedTestSeam.url = o.feedUrl ?? w.feed?.url ?? releaseFeedTestSeam.url
+  const feedUrl = o.feedUrl ?? w.feed?.url
+  releaseFeedTestSeam.url = feedUrl ?? releaseFeedTestSeam.url
   const out: string[] = []
   const err: string[] = []
   const answers = [...(o.answers ?? [])]
@@ -250,7 +264,14 @@ export async function cli(
       now: () => Date.now(),
     },
     { ...w.env, ...o.env },
-    { relay: { secrets: w.secrets } },
+    {
+      relay: {
+        secrets: w.secrets,
+        ...(feedUrl ? { feedUrl } : {}),
+        // this world's own fake Railway, handed in: the run never reads the process-wide seam, which a test before this one moves
+        ...(w.railway ? { railway: { fetch: toFake(w.railway.url) } } : {}),
+      },
+    },
   )
   return {
     code,

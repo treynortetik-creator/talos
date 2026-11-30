@@ -1,8 +1,121 @@
 # Changelog
 
+## Approve any card straight from its iPhone notification
+
+- Press Approve on a card's notification and it is approved: every kind and risk, high-risk and send cards included. The phone asks to be unlocked, and Talos stays closed.
+- The notification shows the card's words, cut if they do not fit. Your tap approves the whole card.
+- The first time, open Talos once so the phone can set up its key. Nothing expires; revoking the device turns it off. Message text must be on, and Talos opened within the last 30 days.
+- Still answered in the app: menu cards, screen-access consent, a permission-mode change, cards that run Talos commands, an offer to send a turn again, a session error, a peer address, and a permission prompt with a repeated request id (it has no Allow anywhere).
+- Needs the new relay, Mac app and iPhone app.
+
+## An agent session can no longer write the log that says a thread's turn ended
+
+- On Linux and WSL, Talos keeps a small log of when a thread's turn ends or its session exits, and uses it to tell you why an agent stopped. A session could add a made-up line to it, which could delay those notes and notifications. Sessions can now read that log but not change it. Talos also ignores a line numbered far ahead of the clock, and only opens a transcript named in the log when it is inside Claude Code's projects folder.
+## A busy Mac no longer says it could not make a card it then made
+
+- On a loaded Mac, a thread could be told Talos could not put a waiting prompt on a card, and the card then showed up a moment later. The Mac now says that only once it is not going to make a card for what is on the screen.
+## Answer more of a Linux thread's prompts from your phone (Linux and WSL)
+
+- When a thread session on Linux asks to use a tool, asks you a question or hits its usage limit, you now get a card instead of only a line telling you to attach to the computer. A tool request offers Allow once and Deny. A question offers its choices. A usage limit offers Stop and wait. Each tap presses one key, and only if the screen is still exactly the one the card showed.
+- Still done at the computer: typing your own answer to a question, switching model at a usage limit, several questions at once, standing permissions, Main's prompts, and Windows. A screen Talos cannot read exactly keeps the old line.
+## Two Mac installs can no longer run over each other
+
+- If an earlier install had been stopped and left its lock behind, two installs or rollbacks started at the same moment could both clear it and both go ahead. Now only one does, and the other says another one is running. If a run is killed while clearing such a lock, the next run after 30 seconds tidies up and asks you to run it again.
+
+## The Mac app's update log no longer garbles one reason for waiting
+
+- When the Mac app could not read the process list for your thread agents, its log said "thread background workt could not be read". It now says "thread background work: the process list could not be read". The update waits the same way as before.
+## Sign a thread in to Claude from your phone, on the Mac too
+
+- When a thread's agent on your Mac is signed out of Claude, your phone now gets the sign-in card: the link, a box for the code and Send. It is the same card Linux and WSL already had, and the waiting session starts again once the code works. It needs the relay and the Mac app on this version.
+- While your phone can take the code, this card replaces the "Open on the Mac" sign-in card, so you get one card, not two. Signing in at the Mac still works, and a login you start there takes over from the phone's.
+- The sign-in Talos starts for your phone does not open a browser tab on the Mac.
+
+## The Mac app keeps its reasons for waiting to update in one list
+
+- No change you can see. Why an update waits or is put off, and the words the update window says for it, are now written in one place.
+
+## A paired phone no longer opens on "Set up Talos on this device"
+
+- Sometimes the app opened on the pairing screen although the phone was already paired, and closing and reopening it fixed it. The browser can answer "nothing" for a saved device key it could not read at that moment, and Talos took that to mean the phone had no key. Talos now reads it again, waits until the app is in front, and opens by itself. If the key still cannot be read, it says so, with Try again and Pair this device again. The pairing screen also leaves by itself once it sees the device is paired after all. A device that really has no key still shows the pairing screen.
+
+## A remote shell that exits takes its background jobs with it
+
+- Typing `exit` or pressing Ctrl+D in a shell opened from your phone left its background jobs (`nohup something &`) running on your Mac, past the shell's time limit. They are now ended with the shell, the same as when you close it
+
+## The "gone quiet" notice speaks again after a thread's agent moves on
+
+- Once Talos had said why a thread's agent stopped, it stayed silent about every message read before that, even if the agent recovered, worked on and went quiet without answering. It now stays silent only while the agent is still at that same stop. A stop line that could not be posted no longer counts, and a message you asked in another thread the agent serves gets its own notice.
+
+## Sign a thread in to Claude from your phone (Linux and WSL)
+
+- When a thread session needs a Claude sign-in, you now get a card, "Claude needs you to sign in on <thread>", with the sign-in link, a box for the code and Send. Send is signed like any card answer, the code goes only to Claude on your computer, and the waiting session starts again. A wrong code brings a new card with a new link.
+- This works once the relay and the computer both run this version. Until then nothing changes: the thread line tells you to sign in on the computer. The Mac app keeps its own sign-in.
+- If a card ends before your code went in, you get one replacement for the same link. A code that Claude never answers restarts the sign-in with a new link. Everything that is signed out by the time the code works is started again.
+- With nobody around, Talos tries three sign-ins and then waits for a message from you, so cards do not repeat all night. The thread line mentions the card only once it has been sent, and no longer includes the sign-in link.
+- With the OS sandbox on, a sandboxed command cannot read or change the sign-in files, with or without the guards.
+- Only Claude Code's own sign-in pages can appear as a card's link. The guards keep agent sessions away from the sign-in files, and the relay removes your code from its stored copy of the tap once the computer has taken it.
+## A menu Talos does not know can be answered from your phone
+## A few known harmless menus can be answered from your phone
+## Every numbered menu can be answered from your phone
+
+- When your agent's screen stops on a numbered menu that no other card covers, you get a card with the menu's words and one button per choice, so it no longer waits at the Mac. Your tap presses that one number, and only after your Mac has read the same menu again. There is no Mac popup for it.
+- Risky menus are marked with a warning saying why, one line for each reason: it gives the agent more access, can change what you spend, can delete or lose work, sends or publishes something, or changes your account or sign-in. Money is said first. A menu Talos does not know says "Talos doesn't know this menu. Read it before you pick." The warning comes from a list of Claude Code's menus and, for others, from the words on the screen, so read the menu itself too.
+- Marked menus are answered in the app only, never from a notification's button. Only a menu listed as harmless, word for word, is an ordinary card.
+- A few menus still wait at the Mac, because one number cannot safely answer them: one with a place to type, checkboxes or tabs, one with a line of explanation under a choice, one cut off or only partly drawn, and one with more than six choices. With Claude Code 2.1.332 that includes several of its own menus. The folder trust, server, sign-in, tool permission, question and usage-limit screens work as before.
+- There is no card while you are typing in that session or when your Mac cannot tell whether you are, and none for the main session when it runs without tmux.
+- It takes a newer Mac app and relay. With an older one you get the same line in the thread as before.
+
+## Several questions from your agent are one card
+
+- When your agent asks two to four questions at once, you now get one card on your phone with every question, its choices and an "Other" box. Answer them all and send once: your Mac fills in each question and submits. It checks the screen before every key, and submits only when Claude Code's own review lists exactly your answers. If anything differs, it stops, submits nothing and the card says so.
+- To read the other questions, your Mac steps through them once with the arrow keys, which choose nothing, and never onto the page that submits. It does this only when a card can actually be made, and never while you have a terminal attached to that session or a remote terminal that can type is open on it. Nor on your main agent when it runs in Talos's own terminal instead of tmux. If it has to stop part way, it puts the screen back where it was when it safely can.
+- Nothing is typed or picked if the cursor has moved from where your Mac last saw it. An "Other" answer that reads like one of the choices, or is too long for the Mac's screen, is refused on the card before you can send it.
+- These still have to be answered at the Mac: questions where you can tick several boxes, a terminal too narrow to show the full question names, two choices that differ only in spacing, very long questions that do not fit one card, and questions somebody has already started answering.
+
+## A thread whose agent shows "/rc" can be typed into again
+
+- Claude Code 2.1.332 marks a session connected through Remote Control with `/rc` at the right edge of its status row, drawn as a link. Talos read the link's hidden address as text under the input box, found a row it did not know and refused to type into that thread, once a second, with nothing said. It now reads the link as the text you see, and `/rc` counts as one of Claude Code's own status parts when it is the last thing on the row (anywhere else it is still refused).
+- A message waiting for a thread that Talos keeps refusing to type into now raises Needs you and one plain line in that thread after about 45 seconds, even when the screen checks disagree with the typing check. Before, that took ten minutes and could never happen at all.
+
+## Approve on a high-risk card's notification approves it
+
+- On the iPhone, tapping Approve on a high-risk card's notification now approves it as soon as the app opens: no second tap. The card reads "Sending…" until your Mac says yes, and only then says "Approved" and its title; if the Mac says no, or the card was denied elsewhere, it never says "Approved". The one-tap approval happens only when the card is still exactly what the notification showed; a card that changed, was already answered or is gone just opens. Cards that are answered in the app (settings, commands and the like) still open with their button ready. If the phone can't sign right then (offline, or not yet confirmed by your Mac), the card opens with its button ready and a line saying so.
+
+## The Mac app says version 0.1.10
+
+- The app's version (About, the self-test, the update check) now matches the release tag: 0.1.10. This release brings your agent's terminal to your phone or a browser (watch it, type into it, or open a shell on your Mac, with the shell's files closed to every agent command); a thread line that says why its agent stopped; a stall or refused restart that is told on your phone even while another message is sending; the relay keeping messages it could not send yet; the web app no longer skipping messages after a reconnect; files still in use no longer removed; an approval card's edit changing only the field you edited; the Amphora look's clay jar when you switch threads; and Nyx in place of the Memory section.
+
+## Safer self-update and Run now
+
+- The updater now also refuses a checkout whose git settings name a submodule's own git folder, the same as it already refuses one with submodules.
+
+## iPhone: audio plays on after a call
+
+- In the iPhone app, a voice note or reply that a phone call, Siri or an alarm paused now plays on by itself from the same spot when the interruption is over, as long as iOS says to resume and you have not touched the player meanwhile. You no longer have to open the app to start it again. A clip you paused yourself stays paused, and so does one paused by unplugging headphones. If iOS refuses the restart, the message's player says so, and Play on the lock screen still works.
+
+## Notifications can say how a turn ended
+
+- The relay can now word a reply notification by how the agent's turn ended: "Done in General", "Needs you in General" or "Failed in General" on the lock screen, and, on a phone with message text on, "Done:" (or Needs you, Failed) followed by the reply's first line, at most 120 characters, with keys and passwords hidden. A browser notification with message text on starts with the same word. A thread set to "Needs you only" also gets a reply whose turn ended waiting on you. Nothing changes yet: the Mac starts sending how a turn ended in a later update, and until then every reply still reads "New reply in ...". Keys that start with `sk-ant-` are now hidden wherever Talos hides secrets, even short ones.
+- The relay can also send a thread's one notification at the end of its agent's turn, after replies that went out without one, worded the same way and following the same quiet hours and thread alert settings. It is used only by a Mac that asks for it, so nothing changes until the Mac's own update.
+- A thread with its own session now notifies you once when its agent's turn ends, not once per message: "Done in Trip", "Needs you in Trip" or "Failed in Trip", with the turn's last reply as the text when message text is on. Its replies still appear in the thread as they come and count as unread, without a notification each, and the line that says why it stopped no longer adds a second notification. When a card is waiting on you at the turn's end, the card's own notification is the only one. If the session crashes or is stopped before its turn ends, you still get one notification, in today's words. If the relay is rolled back to an older version while a turn is under way, you get one "New replies in this thread." notification for it at once. General and shared threads are unchanged: a notification per reply. With a relay that has not been updated, every reply still notifies as before.
+
+## Always allow on Claude Code's permission cards
+
+- When Claude Code offers to remember a rule for a call (the "Allow ... for the rest of this session" button), the card now also has **Always allow**, in plain words: "Always allow: run `git status` in General" (or "in the main agent"), in a look of its own. One tap allows the call, allows that rule for the rest of the running session, and keeps it for that thread (or the main agent). Talos never lets a call through itself: the kept rule goes into the settings Talos writes for that session when it starts, and Claude Code applies it with its own checks (a command chained onto an allowed one still asks, and your own ask rules and the guards still win). It applies from that session's next start. Your agent can never add one.
+- A rule that is far broader than it looks (an interpreter or shell such as Python, Node or `bash`; a `**` folder rule at your home folder or above) is still offered, with a plain warning on the button: "Always allow lets the agent run ANY Python command".
+- Settings → Account → **Always allowed** lists these rules with their thread, each with Remove (Remove all covers them too), says they apply from the session's next start, and marks the broad ones. A changed config.json that adds or changes a rule outside the app raises the usual notice in the Inbox.
+
 ## A thread says why its agent stopped
 
 - When a thread's own session stops to ask you something, or gets stuck (the same step with the same result over and over, one step with no result for over 30 minutes while nothing was waiting on you, or a reply cut off partway), the thread now gets one plain line saying so within about 10 seconds, with an Open terminal button. A refusal or an error still gets its card, now as fast. Each stop is told once, and the "quiet for 5 minutes" notice no longer repeats a stop you were already told about.
+- That line now comes within a few seconds of the session's turn ending or its process exiting, read from the supervisor's own record of those moments, instead of waiting for the next look; a restart of the bridge never repeats an old one.
+
+## Listen starts within seconds on long messages
+
+- Tapping Listen on a long agent message now starts speaking after the first sentence is made, usually in about 2 to 3 seconds, instead of after the whole message (half a minute for a 300-word answer). The rest is made while you listen and plays straight after, in the same player, with any voice command. Pause, the lock screen and the saved spot cover the whole message; you can jump back within what has played, and a jump past what is made so far waits at its end. An app that has not updated yet still gets the whole message as one file.
+- With the kit's Kokoro voice, setting `TALOS_APP_TTS_SERVE=1` in `bridge.env` keeps the voice model loaded between pieces, so each one is made faster.
+
 ## The web app no longer skips messages after a reconnect
 
 - Opening one thread's latest messages right after the connection came back could move the app's place in your history past messages from your other threads, which were then never delivered. A device that has caught up before now keeps its place until the relay's catch-up has filled the gap; only a brand-new device still takes its place from the first page it loads.
@@ -11,19 +124,23 @@
 - A Done or Snooze made while offline is no longer lost on tab close when the browser refused to save it once: it is kept and saved again on your next change and every few seconds until it works.
 - After your relay was restored from a backup (so it holds fewer messages than this device), the web app now starts catching up from the relay's own position, not from its old, higher one, so messages that arrived in between are no longer skipped.
 - In a Heartbeat's test sheet, when the test has not passed (not run, failed, or run for other settings) you can now turn the job on anyway: **Turn on anyway** sits under the warning, which stays, and one tap turns it on. After a passing test it is still **Turn on**, and **Run test** stays the first button.
+
 ## The phone no longer has a command palette
 
 - The command palette ("Type a thread, a command or a search") is gone from the phone and from any touch screen with no mouse or trackpad. The pull-down from the top of Home or the thread list is removed, and so are the chords there (an iPad or iPhone with a hardware keyboard too). Everything it listed is in the phone's menu and bottom bar: Needs you, All threads and every thread, Schedules, Nyx, Settings, Report a bug, and the + for a new thread.
 - On a computer the palette opens only from Cmd+K (Ctrl+K), and Cmd+J for the Needs-you list. Esc closes it (with text in the box the first Esc clears the text), a click outside closes it, and there is now a visible Close button.
+
 ## Scheduled jobs, updates and heartbeats: fixes
 
 - When Main tries to rerun a failed scheduled job and the start breaks, the day's one rerun is no longer used up: Main is told it is still unused and can try again.
 - A scheduled job that Main fixed and that fails again the next day now wakes Main for a new repair, even within two hours of the fix. Before, the old repair still counted as open until its two hours were up, so the owner got the alert straight away. A second failure on the same day still goes to the owner: one repair a day, as before.
 - `talos-app update` and `talos-app rollback` now work in an ordinary git checkout: a worktree, a shallow clone, or one with settings such as `pull.rebase` or `commit.gpgsign`. They still refuse a checkout whose git config names a program to run, another config file to read, or another way onto the network, and git is only let use https, ssh or a local folder.
 - Turning on a heartbeat, or using Run now on one that is off, no longer fails when its settings have not been tested in the last 24 hours. It goes ahead, and you get a plain line saying it hasn't been tested yet and how to test it (Schedules, Heartbeat, Test). A tested heartbeat shows no such line.
+
 ## Approval cards: an edit can only change the field you edited
 
 - A card that shows the same field twice, once read-only and once for you to edit, no longer lets your edit change the read-only copy too. Your edit now reaches only the field you can edit, so what the agent gets matches what you approved. New cards that name a field twice are refused, and the agent is told why.
+
 ## Relay fixes
 
 - A setup code that is used up, burned or runs out while your passkey is being registered is now refused ("code_invalid"), and no passkey is saved. Before, a code checked just before the passkey check could still be taken after it had stopped being valid.
@@ -42,15 +159,18 @@
 - Attachment cleanup no longer removes an attachment that is still in use when Talos cannot read what is in use (a failed read of the outbox, the cards, the thread routes or a file's record). That hour's cleanup removes nothing, says so once in the log, and the next one tries again.
 - Talos no longer sets your message history aside as damaged when the computer is short of memory or another error says nothing about the file. Only a file SQLite reports as corrupt or not a database, or that fails its check, is set aside. A damaged search index is still rebuilt from your messages, which are all kept. For any other error the history is left as it is, Talos does not start, and the reason names the error. It checks again at the next start.
 - An app result that is still waiting to be shown is no longer removed when the saved results pass their 64 MB limit. Older results that are not in use go first; if only results in use are left, nothing more is removed and the log says so.
+
 ## Permission cards and peer links: fixes
 
 - "Allow for this session" now keeps working when Talos could not get a plain explanation of a command because the explainer failed on its own (it took too long, stopped with an error or could not start). Before, such a card was marked "Doesn't match", and the next command of the same kind asked again. A command too long to explain, or one whose explanation came back in the wrong form, still reads "Doesn't match".
 - A one-paste link that cannot finish on the side that showed the code now says why. A full list of linked agents says so, with the limit of 8. A key store that refused the key says so and is tried again on the next polls while the code is watched; only if that keeps failing does the link close, with words that say the key store failed. Before, both read "Link to <name> was taken by another install", which only a real second use of the code now says.
 - When two linked agents have written to your agent since you last spoke to it, a message to either one is still held back (so one's words can't be passed to the other), and it now says so plainly: "Two linked agents have written since you last spoke, so I can't tell whose message this answers. Reply here first (anything), then send again."
+
 ## The relay no longer loses messages it could not send yet
 
 - When more items arrive during the quiet window than one morning digest can hold (over 200, or too much text), the ones left out now come in the next digest instead of being counted as delivered and dropped when your Mac confirmed the first one. The "+N more" line now says they come in the next digest.
 - One damaged message waiting for your Mac no longer stops the relay from resending the others: it is set aside and logged once, and the rest still go out. The resend loop also keeps running after any other error in one pass, instead of stopping until the relay restarts.
+
 ## The jar switch plays every time on a phone, and slower
 
 - On a phone the jar used to play once and then every later switch was the short fade. The first frames of a switch (while the phone is still getting the jar ready) no longer count as "slow", and only two slow switches in a row switch it off for the session. The jar is also now got ready once, quietly, after the page opens, and kept, so each switch only has to paint its two panels. It is let go when the app goes to the background and built again when you are back.
@@ -64,6 +184,12 @@
 - **Settings, Appearance, Look** has **Amphora** (the default) and **Plain** (the screen just changes, as before). It is a choice for this device only.
 - It plays only for a tap that opens a thread, not for a notification, the back button or the first screen. With Reduce Motion on, or if this device cannot draw the jar quickly, it is a short fade instead. The jar is not kept in memory between switches, and the part that draws it is only fetched once the app has been quiet for a moment.
 
+## Problem reports, thread changes and archiving a thread with its sub-threads
+
+- A problem that comes back after you closed it now moves back to the open list with its count and history, instead of leaving a second copy in the closed list; `talos-app errors show` and `errors close` work on it again rather than saying the id "matches more than one problem". Closing a problem at the moment a new report reopens it no longer deletes it. A copy already left in both lists is read as the newer one and merged into one the next time it is closed or reported, counting each report once and keeping its screenshot.
+- A new thread the agent proposed with its own session, a parent thread or a colour, approved just before Talos restarted, now reads as **Saved** after the restart instead of failing with "Check Settings". This also holds when another line of the same card changed one of its settings. A thread that does not hold what the card asked for still says so.
+- Archiving a thread with its sub-threads now fits on one card however many sub-threads it has; before, a thread with more than five sub-threads (fewer when they had sessions of their own) could not be archived at all. A proposal still holds at most 6 changes, and the thread with its sub-threads counts as one; a proposal over 80 lines in all is refused in words that say so.
+
 ## The iPhone app no longer cries wolf when your Mac is slow to answer
 
 - A single missed Mac check, a Wi-Fi to cellular handoff, coming back from the background, or a relay restart of up to a minute now show nothing, however long ago your Mac last answered. The app checks again quietly (after 2, 5, 10, 20 and 30 seconds) and sharing and the camera stay on while it does. The banner appears only once your Mac has been silent for 2 minutes, counted from the first missed check, and at least 3 checks in a row have missed; then the app tries once a minute. Going to the background does not restart that count. A wrong key, a bad signature or a changed key still stops everything at once, and the 24-hour block is unchanged.
@@ -73,6 +199,7 @@
 ## The relay's Railway settings are set in the dashboard
 
 - The repository no longer has a `railway.json`: Railway was not reading it, and new services cannot use one at all. The relay's Railway settings (Dockerfile path, watch paths, healthcheck, restart policy, one replica, sleep off) are now a table in `docs/deploy-railway.md`, and the setup guides say to set them by hand in the service's Settings. A running relay is not affected.
+
 ## Watch your agent's terminal from your phone or a browser
 
 - A new **Terminal** screen in the web app and the iPhone app shows your agent's terminal live, read-only: Main's, or the terminal of a thread that has its own session. Tap **Watch** on the card ("Watch your agent's terminal", "Read-only. Nothing you do here types into it.") and pick which terminal. The header says whose terminal it is, "Watching · read-only", and the time left; **Close** ends it. Nothing you do on that screen types into the terminal, and no keyboard opens on a phone.
@@ -97,6 +224,7 @@
 - Viewing your memory (the page tree and the 3D graph) now happens in Nyx. The notes browser, the Clio graph and "Ask" on a note are gone from the app. Settings, Memory folders still picks which folders your Mac shares as notes.
 - Each thread's folder on your Mac, which used to sit under Memory, is now **Thread files**: in the sidebar, in the phone menu, and as a button in each thread's settings. Look through a thread's folder and add files to it as before. Old links to a folder under Memory open it there.
 - **Add Nyx to agents** lists Main and each thread's agent with a box each. The boxes are switched off for now and say it is coming soon.
+
 ## A reply with a spoken version always comes with audio, and a decode error tries once more
 
 - When your agent gives a reply a spoken version, the audio is now always made and attached when a text-to-speech command is set up, whatever the "Spoken replies" setting says; that setting now only decides whether replies without a spoken version are read aloud too. If no audio can be made (no text-to-speech command, the command failed, or the audio could not be uploaded), the agent is told why, so it can send an audio file instead, and the text reply still goes out. A slow speech command no longer holds the text back: after 20 seconds the text is sent and the audio follows as its own message. The Spoken replies setting's help text now says a reply with a spoken version still comes with audio on Never.
@@ -106,10 +234,12 @@
 
 - A very long reply from your agent is now drawn a screenful at a time, so it scrolls and opens smoothly on a phone. It looks the same as before: a code block, table or list is never split, a reply that is still growing only redraws its last part, and a single code block too large to draw is shown as plain text.
 - A screen reader now says what an action did when nothing else on screen tells it: Copy ("Copied"), Send ("Sent", or "Saved. It sends when you're back online." when you are offline), answering a card ("Answered:" and the button you pressed, or "Revision sent"), Stop and its Undo, Done and Snooze with Undo, and "<thread> needs you" when a card arrives for a thread you are not looking at. One announcer speaks all of these, so nothing is read twice.
+
 ## The relay's logs keep no addresses, and "Sign out everywhere" ends a pairing in progress
 
 - The relay's logs no longer carry IP addresses, user agents, URLs, paths or device details (names, models, system versions, push tokens). Where two clients must be told apart, a short keyed hash stands in for the address.
 - "Sign out everywhere" now also cancels a pairing that is under way: a setup code that was shown but not used stops working, and a device that did its half and waits for the Mac's answer is revoked, so a later yes pairs nothing. Devices already paired stay paired.
+
 ## Your phone still gets replies while the Mac app is open, and browser pushes say what was said
 
 - Notifications in the iPhone app now show the words by default: one tap on "Turn on notifications" gives message text and the Reply and Approve buttons on a new phone. Apple still sees only a fixed phrase; the words travel sealed and only the phone opens them. A phone that had message text off keeps it off and is asked once whether to turn it on. If the words cannot be turned on, the row says so and offers Try again. On a shared phone, set Show Previews to Never for Talos in iPhone Settings, Notifications. The Mac's browser switch now says iPhone notifications have their own switch, also on by default.
@@ -131,13 +261,16 @@
 
 - Upgrading an agent folder from kit 1.x no longer stops at the installer's own check: the kit's install test now runs inside an agent folder as well as in the repository, and the kit installer decides whose Chronos it is before it looks for a bundled one.
 - Chronos's installer and uninstaller never load or unload agents in your real login session when HOME is not your own home folder.
+
 ## A scheduler problem no longer fails a new install
 
 - If the background scheduler (Chronos) cannot be set up while Talos creates a new agent, the agent is still finished and the install says in one line that the scheduler was not added, why, and how to add it. Running the installer again finishes it. Nothing half-loaded is left behind.
 - Chronos's notify command is now stored in a form that works when your home folder has a space or a quote in its name.
+
 ## Retrying an iPhone share sends it once
 
 - If the reply to a share from the iPhone share sheet is lost and you tap Send again, Talos no longer files it twice: the app sends the same share number on a retry and the relay answers the repeat without storing it again. If you change the note between tries, it counts as a new share. An older relay still works but may keep both copies.
+
 ## A busy thread agent gets longer
 
 - A busy thread agent now gets ten minutes to pick up your message before your main agent answers it for it (three minutes when its session has to be started first). Meanwhile the thread says why it waits (busy, waiting for you, or not taking messages), and when the main agent does answer it says so in one line.
@@ -147,6 +280,7 @@
 ## Safety guards hold when their answer is lost
 
 - Three of an agent's safety checks (the append-only, vault and timeline guards) now still block a risky action when their answer cannot be delivered, instead of letting it through.
+
 ## Memory lookup and saved thread state
 
 - An agent's memory lookup now answers only your own messages, and a thread's saved state is no longer cut off when it is long.
@@ -160,6 +294,7 @@
 ## The installer's dry run stays clean
 
 - The installer's dry run no longer downloads a second pnpm when the one installed is a different version.
+
 ## Fleet roll call
 
 - Leads can list which machines in the fleet are reachable, with each one's latest status line (`/rollcall`).
@@ -167,6 +302,7 @@
 ## One place for what is true
 
 - `talos-app facts` prints what is true right now: versions, relay, cards, links and update settings, in one place.
+
 ## Protected settings files stay protected
 
 - Agents can no longer overwrite Talos's protected settings files with a short file name from inside the Talos folder.
@@ -178,6 +314,7 @@
 ## The Mac app says version 0.1.9
 
 - The app's version (About, the self-test, the update check) now matches the release tag: 0.1.9. This release brings a redesigned Settings window in plain words (Your agent, Phone & Mac, Privacy & access, General, and Advanced for the technical parts) and a plain-words menu bar menu; Check for Updates always answers; Update now explains what it is waiting for, waits at most 5 minutes for busy thread agents, keeps a copy of your unsent text and offers Send again for a cut-off thread turn; links to other sites open in your browser; See and remove your devices from Phone & Mac; and each release now publishes an image for your Talos server.
+
 ## A second Talos keeps its linked agents
 
 - A second Talos on the same Mac keeps its linked agents after an update.
@@ -189,6 +326,7 @@
 ## The Mac app says version 0.1.8
 
 - The app's version (About, the self-test, the update check) now matches the release tag: 0.1.8. This release brings a readable Allow updates window and a Talos About window with Check for Updates, plain words in place of engineer terms, Allow once / Deny and question cards answered from your phone, links kept per Talos home with a plain "needs re-linking" line in peer list and doctor, a Talos settings skill for your agent, a Downloads tidy-up that waits for setup to finish, and first-run fixes (moving the app into Applications, a disk-space check before the Apple tools download, the Apple dialog no longer hidden behind Talos).
+
 ## Your online relay can update itself
 
 - Your online relay can update itself: run talos-app relay connect once, and it moves to each new release.
@@ -216,6 +354,7 @@
 
 - The app's version (About, the self-test, the update check) now matches the release tag: 0.1.5, the release that sets itself up with no Terminal (it fetches its own Talos copy, pairs this Mac with the four words in a window of its own, and presses Esc for you once when Main's model request looks stuck).
 - Your agent can now link another Talos and manage approved devices itself, unless Lock Talos settings is on.
+
 ## Pick how your agent asks permission
 
 - Mac settings, Session, now starts with one plain choice: Permission mode, Auto (recommended), Ask me or Bypass all. Picking one changes the flag in your saved launch command (never two) and restarts the agent for you, a cold start where you confirm the startup dialog once; if the agent is in the middle of a turn it asks first. Under Bypass all, no permission cards reach your phone. A launch command you imported shows the right choice, and an unusual combination shows "Custom (from your launch command)" and is left alone until you choose. Whenever the saved launch command is not the one the agent is running with, the Session tab says so and offers one button, Restart to apply.
@@ -235,6 +374,7 @@
 ## The needs-you count sits in the header
 
 - In a conversation, the "needs you" count moved from a row above the message box into the thread's header, as a small chip with the number. Tap it to go to the first card that needs you; the conversation gets the row's space back.
+
 ## The Mac app tells you when Main's model request looks stuck
 
 - When Main has been told your message, has made no tool call, and the model has not answered the newest turn in its transcript, with its working line and screen unchanged, for 3 minutes (5 while it says it is thinking, or its only reply so far is a thinking block; never while it runs a tool or a sub-agent), the Mac app now says so once, with the time of your message and what to do (press Esc in its pane, then send again). Once told, the line stays until the model answers or the message is taken in. Before, the working line's ticking timer made a stuck request look like activity. Nothing is pressed or re-sent for you. The bridge log also now records when its relay socket opens and when the relay accepts it, not only when it closes.
@@ -242,9 +382,11 @@
 ## Report a bug sits in the message box
 
 - On a phone, inside a conversation, the Report a bug button now sits in the message box's buttons, beside +, so the conversation gets the space it used to keep for it.
+
 ## Installing the Mac app from a public clone no longer stops at the relay check
 
 - `install.sh` waits until your relay serves this build or a newer one. From a clone of the public repo it always stopped with "this build's commit is not in the clone it was built from", because the app and the relay name commits of the private repo. It now finds them through the public snapshots, which name the commit each was made from. A relay on a commit no snapshot was made from can't be ordered, so the install says so and goes ahead.
+
 ## The talos-app command stays with the user who installed it
 
 - The installer no longer puts the `talos-app` command in a folder every user of the Mac shares (such as /opt/homebrew/bin next to a Homebrew bun). It uses a folder in your own home (~/.local/bin or ~/.bun/bin), so a second person on the same Mac with their own Talos keeps their own command. The command remembers who installed it: if another user runs it, it hands over to that user's own `talos-app` if they have one, otherwise it says it belongs to another user's Talos and how to install their own. After installing, if a different `talos-app` earlier on your PATH would still run instead, the installer names that file and how to fix it (it never deletes or edits it). If you already have an older `talos-app` of your own in a shared folder, installing again locks that one to you as well (nothing else in it changes), so other users of the Mac stop running your copy through it.
@@ -252,9 +394,11 @@
 ## The working indicator takes no room
 
 - While the agent is working, a thin line now runs along the top of the message box instead of a row above it, so it never pushes or covers a message. Stop sits among the message box's buttons. The jump-to-latest and report-a-bug buttons keep exactly as much room under the newest message as they need.
+
 ## Thread sessions in the Mac app keep their own live state file
 
 - A dedicated thread's session in the Mac app now gets `threads/<id>.state.md` in the agent folder (made at its start if it is missing, never overwritten), and its own hook puts that file back in front of it at every start, resume, clear, fork and after a compaction. A thread's compaction no longer overwrites the main session's carry, and the thread is no longer handed the main session's state. The session may edit exactly that one file without a prompt. This is the same behaviour the Linux supervisor gained, and it takes effect once the app is rebuilt: the hook files ship inside the app, so an update restarts running thread sessions to pick it up.
+
 ## Two of your Talos agents can message each other
 
 - Two of your Talos agents can now message each other (set up on each Mac with `talos-app peer create` and `peer add`).
@@ -266,6 +410,7 @@
 ## The Mac app says version 0.1.4
 
 - The app's version (About, the self-test, the update check) now matches the release tag: 0.1.4, the release with Run in Terminal and the relay attestation the iPhone app needs.
+
 ## A message the relay sent twice is answered once
 
 - A message the relay sent twice is no longer answered by both the main session and a thread session.
@@ -287,9 +432,11 @@
 
 - When your Mac is locked or the screen saver is on, the agent's screen tools now answer "The Mac is locked; Talos does nothing until the owner unlocks it" and do nothing. Before, a key press while the lock screen was in front asked you to allow "loginwindow".
 - The lock screen, the screen saver and the system's password prompts can never be put on the allowed list, and Talos never asks you about them.
+
 ## The iPhone "Add your relay" scanner shows the camera picture
 
 - The camera picture on the scan screen was never drawn (a grey box, with the camera running and the scan working), because it was sized before the screen had laid itself out. The picture is now the box's own layer, so it always fills the box. Checked by layout tests on the iPhone simulator, which has no camera; not checked on a real iPhone.
+
 ## Run a script in your terminal pane with one tap
 
 - In the Talos Mac app, tapping Run on a shell block can now run it in that thread's Terminal pane (your own shell), instead of handing it to the agent. The script is sent as one paste then Enter, so a multi-line block runs as one piece.
@@ -310,6 +457,7 @@
 - Sharing from the iPhone share sheet and the Reply and Approve buttons on notifications now go to the relay you scanned. Switching relays clears the saved share link, so the new relay's page sets it again.
 - Each relay's notification keys are now kept apart on the phone. A notification from a relay you are no longer on shows its words but offers no Reply or Approve, and a button press is refused unless the notification really came through the Talos notification extension for the relay you are on. A relay you remove or replace loses its keys, and the phone lets go of its push registration when you switch. After this update, open Settings and tap Show message text once more: the old keys, which were shared by every relay, are deleted rather than reused.
 - Each relay gets its own storage on the phone, so logins and saved data never mix between relays, and a removed or replaced relay's storage is deleted.
+
 ## View > Reload in the Mac app
 
 - The Talos Mac app has a View menu with Reload (Cmd-R). It loads the current page of the Talos window again, so a new web build or relay shows without quitting the app, and no session stops. Your agent can press it with the screen key tool as "cmd+r". With no Talos window in front it is dimmed and does nothing.
@@ -330,6 +478,7 @@
 ## Typed text goes in as key presses, and your agent is told whether it landed
 
 - `screen_type` now types each character as a key press (the same way `screen_key` does), which apps like Terminal need. Its reply says "verified", "could not verify (this app's text isn't readable)" or "did not land"; it no longer says "Typed N characters" when nothing arrived.
+
 ## Your agent can use Talos itself, but never approve for you
 
 - Talos.app can now go on the Mac's list of apps your agent may control, with the same card and the same signature check as any app, so your agent can open a thread, type and send in Talos. Nothing your agent clicks or types ever answers an approval card or a permission prompt (Approve, Deny, Always allow, dialog options, the needs-you popup, sheets); those stay yours, and the agent is told when one was ignored. Terminals in Talos (your agent's pane, your own shell, the sign-in pane) never take your agent's clicks or keys, and the sign-in window with the setup link is kept out of your agent's screenshots.
@@ -338,9 +487,11 @@
 
 - The app's version (About, the self-test, the update check) now matches the release tag: 0.1.3, the release with the bridge stop and park message-loss fixes.
 - Bug reports and logs now hide more secrets: quoted cookies, passwords in Redis-style URLs, dotted setting names like db.password (however long the name), passwords with a ? or # in a URL, unclosed quotes, and a few bot tokens that slipped through. A card no longer fails when an emoji falls at the point where its title is cut.
+
 ## Threads can change your Claude agents, skills and commands once you allow it
 
 - With the thread fence off, a thread can now change your Claude agents, skills and commands after you allow it on a card; the card warns you when the change would let the agent approve its own actions, use other tools or switch models. Settings files and hooks stay closed to threads.
+
 ## A bug report from your own device is not lost on its way to your Mac
 
 - The relay now keeps a report until your Mac has filed it, not only until the Mac has taken it, and sends it again if filing failed. If the screenshot cannot be fetched, the Mac asks again (five tries) before it files the report without it, and says why. A report whose queue entry expired while the Mac was away is queued again, and `talos-app errors requeue-bug-report <id>` sends one report again.
@@ -360,19 +511,24 @@
 ## A public snapshot no longer needs a landing freeze
 
 - `scripts/publish-public.sh` now also accepts a checkout of the green branch, when that commit is on main and has all six CI passes, so a snapshot can be made while other machines keep landing.
+
 ## Approving a settings card leaves a line in the thread
 
 - When you approve a settings card, the thread now keeps a line saying what changed and how to undo it. Asking your agent to turn the thread fence off now does it directly.
+
 ## Wrong pairing codes no longer cancel your pending links
 
 - A stranger can no longer cancel your pending pairing links by guessing codes; repeated wrong tries now only lock out that network for ten minutes.
+
 ## Sign-out hangs up a live call, and uploads are checked against what you sent
 
 - Signing out, or having this device revoked, now ends a voice call in progress: the microphone and the call connection close.
 - A file you send is checked after it uploads: if the server reports a different hash or size than the file you chose, the send fails with a clear message instead of going out.
+
 ## The downloadable app no longer carries the builder's user name
 
 - A release build used to hold about 1,400 build paths (`/Users/<name>/...`) in its binary. Release builds now map the checkout and home folder to neutral names and leave out the linker's debug map, and `release-app.sh` refuses to notarize any app whose Mach-O files still hold a home-folder or checkout path (`scripts/path-leak-check.sh`; test: `scripts/path-leak-test.sh`).
+
 ## A thread can sit under another thread that works in the same folder
 
 - You can now put a thread under another one even when both work in the same folder (or the thread has no folder of its own): drag it, or pick it under "Under" in its settings. Before, this was refused with "a sub-thread's folder must be inside its parent's folder". The thread now runs in its parent's folder and follows it when it moves. You see one warning, "this thread and its parent work in the same folder; they can edit the same files". It needs the Talos app on your Mac updated (or the Linux supervisor); on an older one the old refusal stays.
@@ -391,6 +547,7 @@
 ## A thread with its own folder can sit under another thread
 
 - You can now put a thread that has its own session and its own folder under another thread, even when its folder is outside the parent's folder (your Talos code thread under the agent thread, say). Talos tells you once that it keeps its own folder, so it does not get the parent's instructions; the parent's privacy rules (files it may not read or send) still apply to it. The folder has to exist already; a missing one is refused, and so is the parent's own folder. A thread's own session now also lists its sub-threads when it looks at the thread list.
+
 ## The live bridge checkout stays on its deployed commit
 
 - The clone the Mac's bridge runs from can be marked live (`scripts/live-checkout.sh mark`). In that clone a checkout or pull that moves HEAD off the marked commit is put straight back and refused with a plain line (`.githooks/live-guard.sh`, run by post-checkout and post-merge). `scripts/live-checkout.sh deploy <sha>` is the one way to move it: detached, dependencies installed, marker updated. Worktrees never carry the marker. `git reset` runs no hook and is not covered. Test: `scripts/live-guard-test.sh`.
@@ -403,13 +560,16 @@
 ## No more flashing "offline" on short drops
 
 - A short drop of the connection (to your server, or your Mac going away for a moment) no longer flashes a banner. Talos says so only once the connection has been down for 30 seconds. Messages you send meanwhile wait and go out when it is back, as before.
+
 ## Run: one tap for any plain script, and Run again
 
 - **Run** on a script your agent posts now takes one tap for any plain script, however long. A script with look-alike or other unusual characters still asks twice.
 - Once a Run has gone, the button says **Run again**: a fresh tap runs the same script again. A tap that is resent or replayed still runs only once.
+
 ## A new install also fetches the reranker model
 
 - A new install now downloads the reranker model (about 571 MB) along with semantic memory search, so `--rerank` is ready when you want it. A computer with under 3 GiB of memory skips it with one line saying how to add it later. `--no-reranker` skips it. Searches still rerank only when asked. If the download fails the install still finishes, and `talos-app doctor` shows the memory search row as a warning with the command to try again.
+
 ## A thread's own session is pointed at the notes you mention
 
 - When your message to a thread names a person, project or company you have a note about, that thread's own session is given a pointer to the note (its title, one line and the start of it) and can read it before answering, within the folders Memory already shows and nothing else. Settings, Developer, "Notes that may matter" turns it off.
@@ -417,10 +577,12 @@
 ## The weekly wiki check and the weekly snapshot cost nothing, and are on from the start
 
 - The weekly wiki check and the weekly snapshot are now plain commands instead of Claude runs, so they use none of your plan. A new agent with the scheduler has both on from the start. The morning brief, the state sweep and the nightly memory run still use Claude, so they stay off until you turn them on. Jobs you already have are left as they are.
+
 ## Clio, and the Clio graph
 
 - Talos's memory system is called **Clio**. The Memory screen now reads "Clio, your agent's memory"; the tab is still Memory.
 - **Graph** on Clio opens your notes in 3D, each a dot coloured by its folder and sized by how linked it is, with the links between them. Drag to turn it, scroll to zoom, choose a note to see what it links to and open it. Find a note narrows it to the matches and their neighbours; the folder buttons hide a folder. It turns slowly on its own (not with reduced motion). With a very large memory it shows the most recently changed 2,000 notes and says so.
+
 ## Talos needs Bun 1.4.4 or newer
 
 - `./install.sh`, `apps/bridge/scripts/install.sh` and `talos-app doctor` now ask for Bun 1.4.4 or newer (it was 1.3.11),
@@ -431,17 +593,21 @@
 ## Background jobs run on Linux and the Windows PC
 
 - With Chronos's background timer running (its Linux installer now starts it), jobs that run by themselves, and command jobs like the memory index refresh, run on Linux and on the Windows PC too, each card saying it runs unattended with full permissions. A job limited to the tools it lists still runs only on a Mac for now. Schedules says which jobs can't run on this computer and why.
+
 ## Pick Memory's folders in Settings
 
 - **Settings, Memory folders** lists the folders in your agent folder, with how many notes each holds. Tick the ones Notes in Memory should show and tap Save; Memory turns on with them. Before, this was only possible in a terminal at the Mac. Untick them all to turn Notes off. If your Mac is offline, it says nothing was saved.
+
 ## Library: your pages and files in one place
 
 - **Library** replaces Files and Pages: one list, newest first, of the pages your agent published and the files sent in Talos, in every thread. It opens on what your agent sent; the switch at the top shows what you sent. Pages are marked and open full screen. Filters: All, Pages or Files (with Docs, Audio and Images under Files).
 - With your Mac offline, the pages still list; the files come back when it is online.
+
 ## A new agent's memory is searchable by meaning, and browsable from the phone, from the start
 
 - A new install now sets up semantic memory search by itself, so the agent finds a note that says the same thing in other words. On a computer with less than 15 GB of memory it uses the smaller model. `--no-memory-search` skips it. If the setup fails (no internet, no Python 3.10), search still works by words, and `talos-app doctor` (on Windows, **Check Talos**) says so with the one command that sets it up.
 - The phone's memory browser is set up at install too: your memory and wiki folders, with no questions. An agent you already have is not changed, and a memory browser you set up yourself is never replaced.
+
 ## Your agent can set itself a wake-up
 
 - An agent that has to wait (for a build, a reply, a time of day) can now set a one-shot wake-up with a note to itself, then rest. Its thread's session can be parked meanwhile and use nothing; at the time it starts again and picks up where the note says.
@@ -456,11 +622,13 @@
 
 - When a reply comes in or grows as it streams, the thread follows it to the newest line, on the phone, the iPhone app and a computer. Scrolled up to read? You stay put, and the down arrow counts what came. Your own message always takes you to the bottom.
 - On a phone, the keyboard goes down after you tap Send, so you see the whole thread while the reply comes in.
+
 ## The prebuilt Mac app installs on a clean Mac with no questions
 
 - `install.sh --from-release` no longer needs Node on a Mac that has no relay set yet, and never fails an install because Node is missing.
 - After every one of its checks passes (the sha256 you gave, notarized by Apple, signed by the team you gave), it removes the download flag from the installed Talos, so macOS opens it from Applications without asking and without running it from a temporary copy. It says in one line what it checked.
 - A Talos that is running from such a temporary copy anyway does not try to update, and says once how to fix it: move it to Applications and reopen it.
+
 ## A thread's session is no longer put to sleep while its background work runs
 
 - A thread with its own session is no longer parked for being idle while something it started is still running in the background (a long command, a wait it set for itself). It parks once that work ends. When the session limit forces one to stop anyway, Talos stops one with nothing running first; if every session has work running, the thread that loses it gets one line saying how many tasks were running and the first one's command.
@@ -471,6 +639,7 @@
 
 - **Report a bug** now opens the moment you tap it, with "Getting the screen…" while the picture of the screen is taken behind it. It used to wait two or three seconds first. Taps while it opens do nothing more.
 - **Add a picture**: choose a screenshot from your photo library or a file, or paste one, if the picture of the screen is missing or you want a different one. You can mark it up the same way.
+
 ## A thread's agent comes back after you sign in
 
 ## A Developer switch for the thread fence
@@ -762,6 +931,7 @@
 - Answering Main's development-channel warning from your phone still starts that launch, but no longer remembers it: the next
   start of the same changed launch asks again. Only a click on the Talos popup at your Mac remembers it, because the phone's
   answer arrives through files a program running as you could also write.
+
 ## Messages that went missing without a word
 
 - After a long time away, a new message arriving while the app was still catching up could make it skip everything it had
@@ -967,6 +1137,7 @@
   (/mnt/c), where file permissions are not enforced.
 - Once Talos has used your keyring, it keeps using it: if the keyring is not running or is locked, signing in to an app says
   so rather than saving to a file instead.
+
 ## Report a bug from the app
 
 - **Command palette > Report a bug** (and a row in Help) takes a picture of the screen you are on, then opens a form on top of it. Mark the picture with a pen, arrow, box, text or Blur in amber, blue or white ink; Blur really pixelates what is under it in the picture that is sent. Say what went wrong, and optionally what you expected.

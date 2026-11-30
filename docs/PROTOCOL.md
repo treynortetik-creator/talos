@@ -150,6 +150,32 @@ with its stored frame when it is 7 days old. Just before that sweep the relay re
   the text too. Absent means nothing is claimed; an older reader treats `"unknown"` as absent.
 - Both are optional and an unreadable value reads as absent, so an older peer on either side is unaffected.
 
+## Approve from a notification (`native.act` with `cert`)
+
+Code: `packages/protocol/src/act-device.ts` and `push-rich.ts`; vectors `packages/protocol/fixtures/act-device/`
+(`vectors.json` from `scripts/gen-act-device-vectors.ts`; `swift-wire.json` signed by the phone's Swift).
+
+- **Certificate.** An owner frame signed by the device key, strict: `{v:1, type:"native.act_device", device_id, act_pub,
+  ts, nonce, osig}`. `act_pub` is a raw P-256 point (87 base64url characters), made in the iPhone's Secure Enclave, and must
+  differ from the grant's `act_pub`. No expiry. It travels and is stored as the exact JSON string (at most 2048 characters).
+- **Hand-in.** `POST /api/push/act-device` (session, CSRF, `push_apns` limit): the session's own pinned device, `ts` within
+  the registration skew, nonce used once; one certificate per device, a later one replaces it. `GET /api/push/act-device`
+  answers `{registered, act_pub?, cert_osig?, bridge}`; `cert_osig` is the held certificate's `osig`, and `bridge` is true
+  when the Mac's last hello listed `native_act_device/1`.
+- **Keeping both sides on one certificate.** A tap counts only under the exact certificate the relay holds. On open, the
+  page makes a new one unless the phone's stored `osig` (the shell's `actDeviceKey` answer) equals `cert_osig`. A phone
+  whose certificate tap is answered `401 bad_signature` deletes that stored certificate, if it is still the one the tap
+  carried, so the next open makes another. Until then its notifications get the buttons of a phone with no certificate.
+- **Tap.** The `native.act` frame with `cert`. `asig` is then the certified key over
+  `"talos-act-card/v1\n" + device_id + "\n" + id + "\n" + ts + "\n" + grant.osig + "\n" + cert.osig + "\n" + body`,
+  and `body` may only be an `approve`. The grant must be in force, as for any `native.act`.
+- **Accepted when** the certificate verifies under a pinned, unrevoked device key (relay: it is also the one held), the
+  signature, card id, `payload_hash` and `shown` hash match a pending card, and the action id is new. Risk, kind and whether
+  the notification showed the card whole are not limits. `actCertAppOnly` lists the cards refused with `open_in_app`.
+  Refusals of the certificate itself: `bad_cert`, `cert_mismatch`; a certificate the relay does not hold is
+  `bad_signature`; a Mac without the feature is `409 mac_update_needed`.
+- **Without `cert`** nothing changed: low risk, whole card, `approve_low` scope.
+
 ## Never miss a card or a reply (owner calls O2, O7, O21)
 
 - **Card lifetime.** A background card now lives 86400 s (one day), the same as a chat card; it used to be 1800 s, so it died
@@ -377,21 +403,36 @@ base62 chars (connection, a capability). Frame ids are bare ULIDs.
 
 ## Other helpers in the package
 
-| Module                              | Contents                                                                                                                                                                    |
-| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `canonical.ts`                      | `jcs`, `sha256Hex`, `payloadHash(binding)` = `sha256:<hex>`                                                                                                                 |
-| `hash.ts`                           | Synchronous SHA-256, HMAC-SHA256, HKDF-SHA256 (verified against `node:crypto` in tests)                                                                                     |
-| `enroll.ts`                         | Enrollment code, `code_auth`, `code_bind`, `bindingMac`, `verifyBinding`                                                                                                    |
-| `bridge-auth.ts`                    | Ed25519 challenge and HTTP signature helpers, key id, rotation signature                                                                                                    |
-| `untrusted.ts`                      | `wrapExternal`, `sanitizeExternal`, `stripSpecialTokens`, `sanitizeMetaValue`                                                                                               |
-| `quiet-window.ts`                   | `isQuiet`, `nextQuietEnd` (Intl, any IANA zone, DST-safe)                                                                                                                   |
-| `push.ts`                           | `PushPayload`, `buildPushPayload` (fixed templates, no free text field; `push-words.ts` adds a browser reply's preview), `badgeCount` (the one app-icon number)             |
-| `fingerprint.ts`                    | `fingerprintWords(device_id)`: four PGP words for pin confirmation                                                                                                          |
-| `http.ts`                           | Request and response schemas and a route table for spec 3.8                                                                                                                 |
-| `native.ts`                         | Native-shell JS bridge messages (page <-> Mac/iPhone web view), strict zod; fixtures in `fixtures/native/`                                                                  |
-| `thread-sessions.ts`                | Option C: the per-thread switch, `dedicated` settings, `workers.json`, wake file, hub lines; fixtures in `fixtures/option-c/` ([OPTION-C.md](OPTION-C.md))                  |
-| `dialog-card.ts`, `dialog-files.ts` | Needs-you prompts: the `dialog` card (composer, payload, texts) and the files the Mac and the bridge share; `needs-you/1` ([OPTION-C.md](OPTION-C.md), "Needs-you prompts") |
-| `frames-cards.ts`, `frame-base.ts`  | The three card frames (`card.resolve` carries `choice`) and the envelope builders, split out of `frames.ts`                                                                 |
+| Module                              | Contents                                                                                                                                                                                                                                            |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `canonical.ts`                      | `jcs`, `sha256Hex`, `payloadHash(binding)` = `sha256:<hex>`                                                                                                                                                                                         |
+| `hash.ts`                           | Synchronous SHA-256, HMAC-SHA256, HKDF-SHA256 (verified against `node:crypto` in tests)                                                                                                                                                             |
+| `enroll.ts`                         | Enrollment code, `code_auth`, `code_bind`, `bindingMac`, `verifyBinding`                                                                                                                                                                            |
+| `bridge-auth.ts`                    | Ed25519 challenge and HTTP signature helpers, key id, rotation signature                                                                                                                                                                            |
+| `untrusted.ts`                      | `wrapExternal`, `sanitizeExternal`, `stripSpecialTokens`, `sanitizeMetaValue`                                                                                                                                                                       |
+| `quiet-window.ts`                   | `isQuiet`, `nextQuietEnd` (Intl, any IANA zone, DST-safe)                                                                                                                                                                                           |
+| `push.ts`                           | `PushPayload`, `buildPushPayload` (fixed templates, no free text field; `push-words.ts` adds a browser reply's preview), `badgeCount` (the one app-icon number)                                                                                     |
+| `fingerprint.ts`                    | `fingerprintWords(device_id)`: four PGP words for pin confirmation                                                                                                                                                                                  |
+| `http.ts`                           | Request and response schemas and a route table for spec 3.8                                                                                                                                                                                         |
+| `native.ts`                         | Native-shell JS bridge messages (page <-> Mac/iPhone web view), strict zod; fixtures in `fixtures/native/`                                                                                                                                          |
+| `thread-sessions.ts`                | Option C: the per-thread switch, `dedicated` settings, `workers.json`, wake file, hub lines; fixtures in `fixtures/option-c/` ([OPTION-C.md](OPTION-C.md))                                                                                          |
+| `dialog-card.ts`, `dialog-files.ts` | Needs-you prompts: the `dialog` card (composer, payload, texts) and the files the Mac and the bridge share; `needs-you/1`, `generic-select/1`, and `ask-tabs/1` for one card of several questions ([OPTION-C.md](OPTION-C.md), "Needs-you prompts") |
+| `frames-cards.ts`, `frame-base.ts`  | The three card frames (`card.resolve` carries `choice`) and the envelope builders, split out of `frames.ts`                                                                                                                                         |
+| `always-allow-tools.ts`             | "Always allow" on a Claude Code tool rule: the `always_allow_tools` entry, the words and the hashes (see below); `always-allow-tools/1`                                                                                                             |
+
+## Always allow on a tool rule
+
+On a permission card that carries Claude Code's own offer (`session_allow.rules`), `session_allow.always_scope` (`main` or a thread id)
+says the bridge can keep those rules. The owner's signed `card.resolve` then carries `session: true`, `session_hash` (the hash of the
+rules), `always: true` and `always_hash` (`alwaysToolHash`: the sha256 of the canonical `{always_allow_tool: rules, scope}` the button
+showed). The bridge stores `{tool, content, scope, added_at}` entries in config.json `always_allow_tools` (at most 50) only when both
+hashes match what it holds and the scope it proved; otherwise the tap is the plain "for this session" allow. The list is read leniently
+(an invalid entry is dropped, never the list), is written by the owner's signed tap and his signed `config.patch` only, and is never an
+agent setting. The bridge does not answer a later call on a stored entry: the supervisor writes each entry as a Claude Code rule
+string (`alwaysToolRuleString`: `Tool(content)`) into `permissions.allow` of the settings file of the session of its scope, at that
+session's next start, and Claude Code's own engine decides what it covers. `always_scope` is `main` only when the hub socket's peer
+pid proves the request is from below Main's Claude Code. The app
+offers the button only to a bridge that says `always-allow-tools/1`. See [SECURITY.md](SECURITY.md), "No step-up, and Always allow".
 
 ## Config patches: when a save counts
 

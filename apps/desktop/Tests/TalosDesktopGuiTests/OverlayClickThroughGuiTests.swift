@@ -66,7 +66,9 @@ struct OverlayClickThroughGuiTests {
     return ScreenApp(bundleID: w.bundleID, pid: w.pid, name: w.name)
   }
 
-  @Test func aClearWindowThatIgnoresTheMouseLetsTheClickReachTheTarget() throws {
+  // skip: behind a lock screen the shield window takes every click, so no click can reach the target
+  @Test(.enabled(if: !ScreenLockState.liveIsLocked(), "the screen is locked"))
+  func aClearWindowThatIgnoresTheMouseLetsTheClickReachTheTarget() throws {
     let t = target()
     let o = overlay(.clearIgnoring)
     defer { o.close(); t.close() }
@@ -96,7 +98,9 @@ struct OverlayClickThroughGuiTests {
 
   /// The socket's thread asks while the main thread is free (as in the app): the hit test hops to main and answers. The test itself must
   /// not sit on the main thread, which then could not run the hop.
-  @Test nonisolated func theSocketThreadGetsTheSameAnswerThroughTheMainThread() async throws {
+  // skip: behind a lock screen the shield window takes every click, so no click can reach the target
+  @Test(.enabled(if: !ScreenLockState.liveIsLocked(), "the screen is locked"))
+  nonisolated func theSocketThreadGetsTheSameAnswerThroughTheMainThread() async throws {
     let (t, o, app, p) = try await MainActor.run { () throws -> (NSWindow, NSWindow, ScreenApp, CGPoint) in
       let me = OverlayClickThroughGuiTests()
       let t = me.target()

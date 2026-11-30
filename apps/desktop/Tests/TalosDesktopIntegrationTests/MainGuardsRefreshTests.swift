@@ -356,6 +356,18 @@ final class TypingHost: PtyHost, @unchecked Sendable {
       get { lock.withLock { v } }
       set { lock.withLock { v = newValue } }
     }
+    private var blind = false
+    /// The clients cannot be read.
+    var unreadable: Bool {
+      get { lock.withLock { blind } }
+      set { lock.withLock { blind = newValue } }
+    }
+    private var wall: (@Sendable () -> Double)?
+    /// The clock the supervisor reads, when a test moves it.
+    var clock: @Sendable () -> Double {
+      get { lock.withLock { wall } ?? { Date().timeIntervalSince1970 } }
+      set { lock.withLock { wall = newValue } }
+    }
   }
   let base: PtyHost
   let flag: Flag
@@ -378,8 +390,8 @@ final class TypingHost: PtyHost, @unchecked Sendable {
   func terminate(graceSeconds: Double) { base.terminate(graceSeconds: graceSeconds) }
   func close() { base.close() }
   func detach() { base.detach() }
-  func clientActivity() -> Double? { flag.on ? Date().timeIntervalSince1970 : base.clientActivity() }
-  func clientActivities() -> [Double]? { flag.on ? [Date().timeIntervalSince1970] : base.clientActivities() }
+  func clientActivity() -> Double? { flag.unreadable ? nil : flag.on ? flag.clock() : base.clientActivity() }
+  func clientActivities() -> [Double]? { flag.unreadable ? nil : flag.on ? [flag.clock()] : base.clientActivities() }
   var childPid: Int32? { base.childPid }
   var onExit: (@Sendable (ExitInfo) -> Void)? {
     get { base.onExit }

@@ -24,7 +24,7 @@ export const PushPayload = z.object({
 export type PushPayloadT = z.infer<typeof PushPayload>
 
 export type PushTemplate =
-  | 'reply' // New reply in {thread}
+  | 'reply' // New reply in {thread}; with an outcome, Done / Needs you / Failed in {thread}
   | 'needs_you' // Needs you in {thread}
   | 'overnight' // Overnight: {n} items
   | 'session_stopped' // {agent}'s Mac session stopped
@@ -126,6 +126,29 @@ export type PushIntent = {
   except_device?: string
   /** `bridge_takeover` only: when it happened, `HH:MM` in the owner's time zone. Anything else is left out of the text. */
   time?: string
+  /**
+   * `reply` only: how the agent's turn ended (`ReplyFrame.outcome`). It changes the verb of the fixed text ("Done in General")
+   * and the start of the sealed body ("Done: ..."). Absent (an older bridge): today's words, "New reply in {thread}".
+   */
+  outcome?: ReplyOutcome
+}
+
+/** How a turn ended, as a push says it. A pending card is `needs_you`; an error, a refusal or a stuck agent is `failed`. */
+export const REPLY_OUTCOMES = ['done', 'needs_you', 'failed'] as const
+export type ReplyOutcome = (typeof REPLY_OUTCOMES)[number]
+/** The word each outcome is told with, in the fixed text and at the start of the sealed body. */
+export const REPLY_OUTCOME_WORDS: Record<ReplyOutcome, string> = {
+  done: 'Done',
+  needs_you: 'Needs you',
+  failed: 'Failed',
+}
+/** The value when it is an outcome this build knows, else undefined (the caller then uses today's words). */
+export function asReplyOutcome(v: unknown): ReplyOutcome | undefined {
+  return typeof v === 'string' && (REPLY_OUTCOMES as readonly string[]).includes(v) ? (v as ReplyOutcome) : undefined
+}
+/** A reply's outcome, when it has one this build knows; any other template has none. */
+export function replyOutcome(intent: Pick<PushIntent, 'template' | 'outcome'>): ReplyOutcome | undefined {
+  return intent.template === 'reply' ? asReplyOutcome(intent.outcome) : undefined
 }
 
 /** The slice of AgentConfig that push needs. */
@@ -191,6 +214,11 @@ export function isNeedsYouTemplate(t: PushTemplate): boolean {
   return t === 'needs_you' || t === 'card_expiring' || t === 'session_waiting'
 }
 
+/** The same judgement for one push: a needs-you template, or a reply whose turn ended waiting on the owner (`outcome: needs_you`). */
+export function isNeedsYouPush(intent: Pick<PushIntent, 'template' | 'outcome'>): boolean {
+  return isNeedsYouTemplate(intent.template) || replyOutcome(intent) === 'needs_you'
+}
+
 /** The slice of a card the app badge looks at. */
 export type BadgeCard = { state: string; expires_at: string; relay_expires_at?: string; thread_id: string }
 /** The slice of a thread the app badge looks at. */
@@ -222,8 +250,9 @@ export function buildPushPayload(intent: PushIntent, config: PushConfig): PushPa
   const agent = config.agent.name
   const thread = threadLabel(intent, config)
   const n = Math.max(0, Math.trunc(Number(intent.count ?? 0)))
+  const outcome = replyOutcome(intent)
   const T = {
-    reply: { body: `New reply in ${thread}`, kind: 'reply' },
+    reply: { body: outcome ? `${REPLY_OUTCOME_WORDS[outcome]} in ${thread}` : `New reply in ${thread}`, kind: 'reply' },
     needs_you: { body: `Needs you in ${thread}`, kind: 'card' },
     overnight: { body: `Overnight: ${n} items`, kind: 'digest' },
     session_stopped: { body: `${agent}'s Mac session stopped`, kind: 'system' },

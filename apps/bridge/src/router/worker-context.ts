@@ -19,8 +19,9 @@
 // `context`, never an error, and never main's numbers. The state is sent as a scoped `session.state` (SessionState.scope),
 // which only a relay that lists `thread-sessions/1` is sent: an older app's strict SessionState refuses `scope`.
 import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { MAX_THREAD_SESSION_STATES, type SessionStateT, type WorkersFileT } from '@talos-app/protocol'
+import { realFileSync } from '../real-file.ts'
 
 /** Read this much of the end of a transcript first, then this much if no reply was in it (one tool result can be huge). */
 const TAIL_BYTES = [256 * 1024, 4 * 1024 * 1024] as const
@@ -131,6 +132,19 @@ export function findTranscript(claudeDir: string, sessionId: string): string | u
     // no projects folder yet
   }
   return undefined
+}
+
+/**
+ * `path` resolved (every link followed) when it is a file under `<claudeDir>/projects`, else undefined: for a path that came from
+ * outside this process. The projects folder may itself be a link.
+ */
+export function pathInProjects(claudeDir: string, path: string): string | undefined {
+  try {
+    const found = realFileSync(path)
+    return found.startsWith(`${realFileSync(join(claudeDir, 'projects'))}${sep}`) ? found : undefined
+  } catch {
+    return undefined
+  }
 }
 
 type Cached = { key: string; reading: ContextReading | undefined }

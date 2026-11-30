@@ -42,6 +42,11 @@ export interface Platform {
      * the tap's permission would be gone).
      */
     set(type: AudioSessionType): void | Promise<void>
+    /**
+     * The iPhone app's AVAudioSession interruptions (a call, Siri, an alarm), for the message player: one handler, a later call
+     * replaces it. Optional: a browser and an older shell have none, and nothing restarts on its own there.
+     */
+    onInterruption?(handler: (e: AudioInterruption) => void): void
   }
   wakeLock: {
     /** Holds the screen awake. Resolves a release function (a no-op when unsupported or refused). */
@@ -74,6 +79,8 @@ export interface Platform {
 
 /** `paused`: a clip is loaded and stopped. The route stays held, not mixing, so iOS keeps Talos as the Now Playing app (a mixing session is not eligible) and the lock screen's Play still reaches it. */
 export type AudioSessionType = 'playback' | 'paused' | 'auto'
+/** `shouldResume`: iOS's hint that playback may start again now. */
+export type AudioInterruption = { phase: 'began' } | { phase: 'ended'; shouldResume: boolean }
 export type MediaHandlers = Partial<
   Record<'play' | 'pause' | 'nexttrack' | 'previoustrack' | 'seekbackward' | 'seekforward', () => void>
 > & {

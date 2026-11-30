@@ -120,7 +120,7 @@ export function pruneCapturesInUse(
 ): number {
   let keep: Set<string>
   try {
-    keep = new Set([...also, ...linkedCaptureIds(p)])
+    keep = new Set([...also, ...linkedCaptureIds(p, nowMs, warn)])
   } catch (e) {
     warn?.('captures not pruned: the claimed requests could not be read', { error: (e as Error).message })
     return 0

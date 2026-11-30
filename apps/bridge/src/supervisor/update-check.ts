@@ -8,6 +8,7 @@
 import { readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import type { WorkerPlan, WorkerPort, WorkerThread } from '@talos-app/protocol'
 import { readWorkersFile, ThreadId, type WorkerEntryT } from '@talos-app/protocol'
 import type { BridgeEnv } from '../config.ts'
 import { workersJsonPath } from '../worker/files.ts'
@@ -16,7 +17,6 @@ import { buildLaunchEnv, processEnv } from './launch-env.ts'
 import { readOAuthToken, withOAuthToken } from './oauth-token.ts'
 import { supervisorPlan } from './plan-wiring.ts'
 import { threadFolderReader } from './worker-config.ts'
-import type { WorkerDeps, WorkerPlan, WorkerThread } from './worker-types.ts'
 import { dedicatedThreads } from './workers-wiring.ts'
 
 export const UPDATE_CHECK_STATES = [
@@ -106,7 +106,7 @@ export type UpdateCheckInputs = {
   agentDir: string | null
   /** The environment a start would get now (null: none can be built). */
   baseEnv: Record<string, string> | null
-  plan: WorkerDeps['plan']
+  plan: WorkerPort['launch']['plan']
 }
 
 /** One row per running session (live or busy, with a conversation): a session not running takes the new spec at its next start. */

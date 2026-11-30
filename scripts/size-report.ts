@@ -2,6 +2,8 @@
 //
 //   node scripts/size-report.ts            print the report
 //   node scripts/size-report.ts --json     the same numbers as JSON (what scripts/size-budget.test.ts reads)
+//   node scripts/size-report.ts --warn     one "size: warning: <path> is <n> lines (limit <l>)" line per file over the limit; exit 0
+//                                          (what the gate prints after its size step: the 1,000-line cap warns, it never refuses)
 //
 // A line is a physical line of a tracked file: each "\n" ends one, and a last line with no "\n" counts too. Blank lines and
 // comments count. Nothing is stripped, so the number matches `wc -l` and what an editor shows.
@@ -430,6 +432,21 @@ export function refreshBudget(report: Report, budget: Budget): Budget {
   }
 }
 
+/**
+ * One plain line per production file over the limit, biggest first: what the gate prints after its size step. The cap is a
+ * warning, never a refusal, so this names every such file (a listed giant too). When the closed list is given, a file that is
+ * not on it ends with " (new)", so a new giant stands out from the old ones.
+ */
+export function formatFileWarnings(r: Report, limit: number, listed?: Record<string, number>): string[] {
+  return r
+    .filesOver(limit)
+    .sort((a, b) => b.lines - a.lines || (a.path < b.path ? -1 : 1))
+    .map(
+      (f) =>
+        `size: warning: ${f.path} is ${f.lines} lines (limit ${limit})${listed && listed[f.path] === undefined ? ' (new)' : ''}`,
+    )
+}
+
 /** The report's sections about the closed list: what grew, what is stale, what is new and over. Empty when all is quiet. */
 export function formatListStatus(r: Report, b: Budget): string {
   const { newOver, growth, stale } = compareToList(r, b)
@@ -458,6 +475,15 @@ if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathS
     process.stdout.write(
       `${JSON.stringify({ totals: r.totals, fileCounts: r.fileCounts, filesOver1000: r.filesOver(1000), functionsOver300: r.functions.filter((f) => f.lines > 300) }, null, 2)}\n`,
     )
+  } else if (process.argv.includes('--warn')) {
+    try {
+      const b = loadBudget()
+      const lines = formatFileWarnings(r, b.fileLines, b.filesOverLimit)
+      if (lines.length) process.stdout.write(`${lines.join('\n')}\n`)
+    } catch (e) {
+      process.stderr.write(`${(e as Error).message}\n`)
+      process.exitCode = 1
+    }
   } else if (process.argv.includes('--refresh-budget')) {
     const next = refreshBudget(r, loadBudget())
     writeFileSync(join(ROOT, 'scripts', 'size-budget.json'), `${JSON.stringify(next, null, 2)}\n`)

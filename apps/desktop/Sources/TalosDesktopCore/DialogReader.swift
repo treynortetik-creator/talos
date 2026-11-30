@@ -25,6 +25,13 @@ public enum DialogReader {
     /// Claude Code's usage-limit menu (`PaneSelect`, row 7): `subject` says which limit and when it resets, the options are `Stop and wait`
     /// (Escape) and, when the headline names a model, `Switch model` (Escape, then `/model`). Never a row that spends usage credits.
     case usageLimit = "usage_limit"
+    /// A numbered menu no other reader names (`PaneGeneric`): a phone card only, with no Mac popup; keys by the offer's own binding.
+    case genericSelect = "generic_select"
+
+    /// The kinds read by `PaneSelect`: an answer is keys checked against the exact screen the offer was made for (`KeyGuard.Intent.pane`).
+    public var isPaneSelect: Bool { self == .toolPermission || self == .agentQuestion || self == .usageLimit || self == .genericSelect }
+    /// Whether a Mac popup may list it. A generic menu is answered by the owner's signed tap alone; at the Mac, the pane is right there.
+    public var hasPopup: Bool { self != .genericSelect }
   }
 
   public struct Dialog: Equatable, Sendable {
@@ -162,7 +169,7 @@ public enum DialogReader {
       } else {
         return nil
       }
-    case .login, .devChannels, .apiKey, .toolPermission, .agentQuestion, .usageLimit: return nil  // login has no select; the channel question and the two pane Selects have their own readers
+    case .login, .devChannels, .apiKey, .toolPermission, .agentQuestion, .usageLimit, .genericSelect: return nil  // login has no select; the channel question and the two pane Selects have their own readers
     }
     if let escaped, !intensityOK(escaped, top: top, options: first...last, cursor: c) { return nil }
     return Dialog(kind: kind, subject: subject, options: options, cursor: c - first)

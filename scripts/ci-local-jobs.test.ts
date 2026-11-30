@@ -981,7 +981,7 @@ exit 0`
         ['delphi\tcompleted', 'cyclops\tcompleted'],
       )
     const notRun = (log: string) => log.split('\n').filter((l) => l.startsWith('NOT RUN: '))
-    const why = 'step_contract, step_bun_schedules or step_chronos failed'
+    const why = 'step_contract, step_bun_schedules, step_chronos or step_sandbox_workers failed'
 
     it('a push run: every part is NOT RUN, those on another machine say so, and nothing of them is read', async () => {
       const r = answered()
@@ -1007,6 +1007,7 @@ exit 0`
         `NOT RUN: step_contract (${why})`,
         `NOT RUN: step_bun_schedules (${why})`,
         `NOT RUN: step_chronos (${why})`,
+        `NOT RUN: step_sandbox_workers (${why})`,
         `NOT RUN: step_corepack_install (${why})`,
         `NOT RUN: bridge-shard-1 (${why}; it runs on delphi and its result is not read here)`,
         `NOT RUN: bridge-shard-2 (${why}; it runs on cyclops and its result is not read here)`,
@@ -1029,6 +1030,7 @@ exit 0`
           `NOT RUN: step_contract (${why})`,
           `NOT RUN: step_bun_schedules (${why})`,
           `NOT RUN: step_chronos (${why})`,
+          `NOT RUN: step_sandbox_workers (${why})`,
           `NOT RUN: step_corepack_install (${why})`,
           `NOT RUN: bridge-shard-1 (${why}; it runs on delphi and its result is not read here)`,
           `NOT RUN: bridge-shard-2 (${why}; it runs on cyclops and its result is not read here)`,

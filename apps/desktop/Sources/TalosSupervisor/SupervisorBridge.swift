@@ -25,7 +25,7 @@ extension Supervisor {
 
   /// Dialog labels answered in the app's own window or popup, never in the pane.
   static func hasOwnWindow(label: String) -> Bool { isSignIn(label: label) || label == apiKeyLabel || isSafetyLabel(label) }
-  static func isSignIn(label: String) -> Bool { label == signInLabel || label == DialogMatcher.Screen.loginExpired.label }
+  public static func isSignIn(label: String) -> Bool { label == signInLabel || label == DialogMatcher.Screen.loginExpired.label }
 
   /// This start's bridge is up: `status.json` says `live`, from a running process, stamped after the spawn and under 45 seconds old.
   func bridgeIsLive(_ l: Launch) -> Bool { liveBridgeStatus(l) != nil }

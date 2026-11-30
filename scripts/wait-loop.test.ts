@@ -220,10 +220,8 @@ const ALLOWED: Record<string, string[]> = {
     'until grep -q "h20 exit=" /tmp/claude-501/tasks/bwd5h811r.output 2>/dev/null; do sleep 15; done',
   ],
   // the same: a listed process's command line, and the sentence the supervisor says about it
-  'apps/bridge/test/supervisor/workers.test.ts': [
-    'until [ -f /tmp/${id}.done ]; do sleep 15; done',
-    'until [ -f /tmp/t.done ]; do sleep 15; done',
-  ],
+  'apps/bridge/test/worker-lifecycle/idle-park.test.ts': ['until [ -f /tmp/${id}.done ]; do sleep 15; done'],
+  'apps/bridge/test/worker-lifecycle/update-restart.test.ts': ['until [ -f /tmp/t.done ]; do sleep 15; done'],
 }
 
 describe('no stub in a test waits for ever', () => {
