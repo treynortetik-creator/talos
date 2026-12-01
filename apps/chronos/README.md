@@ -197,7 +197,7 @@ Two mitigations, both used here:
 ## Quick start
 
 ```bash
-bin/chronos list              # your jobs and their next fire times
+bin/chronos list              # your jobs, on | paused | disabled, and their next fire times
 ```
 
 1. Open the UI, open **Daily Summary**, read its prompt, tick **Enabled**, save.
@@ -287,7 +287,7 @@ plain `time` keeps the date as its key, exactly as before.
 - A job with `times` cannot be armed as one in-session timer: the SessionStart hook skips it, and the API refuses `runner: session` for it unless
   `session_runner` is `"talos"`. Background (headless) runs have no such limit.
 - `session_wait_notify_min` notifies once per **date** for such a job, not once per slot. `health` reports `missed_recently` only after two missed
-  slots in a row. The tick deletes slot markers (`ran-`, `failed-`, `stalled-`, `run-*.json`, `waitnotified-`) more than 15 days old (`chronos prune`; longer than the UI's 14-day strip, so a ran slot never turns into a red day). `chronos prune` also deletes per-slot reports and logs older than that, but always keeps each job's newest slot report and log.
+  slots in a row, and never for a paused job. The tick deletes slot markers (`ran-`, `failed-`, `stalled-`, `run-*.json`, `waitnotified-`) more than 15 days old (`chronos prune`; longer than the UI's 14-day strip, so a ran slot never turns into a red day). `chronos prune` also deletes per-slot reports and logs older than that, but always keeps each job's newest slot report and log.
 - `chronos api config set session_runner hook` is refused while a job with `times` runs in the session (the hook cannot arm it).
 - The UI keeps a job's `times` on save; `{"times": null}` turns it back into a plain single-time job, and restoring a snapshot from before `times` does the same.
 - **Release order for Talos.** `chronos api version` now has a `features` key, and a slot `ds` (`2026-10-30T0945`) is not a plain date. A Talos build that

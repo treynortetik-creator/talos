@@ -11,6 +11,7 @@ import { pruneAttachmentRetries } from './attachment-retry.ts'
 import { attestHandler } from './attest.ts'
 import { backfillCardRows, tellOwnerHistoryKeptAside } from './bridge-housekeeping.ts'
 import type { BridgeOptions } from './bridge-options.ts'
+import { createBrowserService } from './browser/wiring.ts'
 import { BugContextService } from './bug-context/service.ts'
 import { CardExpiry } from './card-expiry.ts'
 import { CardLedger } from './cards-ledger.ts'
@@ -376,6 +377,8 @@ export class Bridge {
     }
     // The remote terminal's read-only view of the agent's pane: the live main bridge, with tmux on this Mac (src/term)
     if (live && !worker) this.ctx.term = createTermService(this.ctx, p.home, opts.term)
+    // The one browser the owner watches and the agent uses (src/browser)
+    if (live && !worker) this.ctx.browser = createBrowserService(this.ctx, env, opts.browser)
     // WP-V5: the memory browser (only a live bridge answers the app; headless processes would just hold a second index)
     if (live) this.stopMemory = installMemory(this.ctx)
     if (live && !worker) this.ctx.memoryRoots = memoryRootsFor(this.ctx, opts.undo?.agentDir) // Settings > Memory folders
@@ -446,6 +449,7 @@ export class Bridge {
           onDisconnect: ({ code, authed }) => {
             this.log.info('relay socket closed', { code, authed })
             this.ctx.term?.endAll('mac_offline', false) // the relay dropped its side of every view with the socket
+            this.ctx.browser?.endAll('ended', false)
             this.ctx.dialogs?.relayGone()
             this.statusWriter?.poke()
           },
@@ -961,6 +965,7 @@ export class Bridge {
     this.statusWriter?.stop()
     this.ctx.permission.closeAll()
     this.stopTimers()
+    const browserEnded = this.ctx.browser?.dispose() // the shared browser runs on for the next bridge (browser/chrome.ts)
     this.health?.stop()
     this.silence?.stop()
     this.ctx.problems?.stop()
@@ -980,6 +985,7 @@ export class Bridge {
     await this.results.settled(RESULT_WRITE_CAP_MS)
     await this.after.stopDelay?.()
     await this.client?.stop()
+    await browserEnded
     // nothing may touch the store after it closes; a stuck write must not hang shutdown (the injected clock never fires its timeouts)
     await Promise.race([
       this.ctx.schedules?.idle().catch(() => {}),

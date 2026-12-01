@@ -21,6 +21,7 @@ import type {
 } from '@talos-app/protocol'
 import { createContext, createElement, type ReactNode, useContext } from 'react'
 import { type StoreApi, useStore } from 'zustand'
+import type { BrowserClient } from './browserClient.ts'
 import { initialSchedulesSlice, type SchedulesClient, type SchedulesSlice } from './schedulesClient.ts'
 import type { TermClient } from './termClient.ts'
 import type {
@@ -239,6 +240,8 @@ export interface TalosClient {
   readonly bugs?: BugReportClient
   /** The read-only terminal view of the agent's pane (piece 1 of the remote terminal). Absent on a client that cannot ask the Mac. */
   readonly term?: TermClient
+  /** The Browser panel's calls: the agent's own browser on the Mac, live. Absent on a client that cannot ask the Mac. */
+  readonly browser?: BrowserClient
   /**
    * CC-C3: signs and sends a raw owner frame (`session.control`) and resolves on the relay's ack; rejects with
    * `TalosClientError`. Optional so older clients keep compiling; the answer arrives as `session.control.result`.

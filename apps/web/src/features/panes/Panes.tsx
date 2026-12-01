@@ -1,11 +1,13 @@
 // Stacked panes beside the chat (owner-approved design, 2026-11-11). The thread header's toolbar adds and removes them; they
 // stack in a column on the right of the chat, each with a title bar that folds it to just that bar or closes it. The layout
 // is kept per thread on this device (panesStore.ts). Library is the pages and files sent in Talos, every thread (features/files,
-// SentFiles). Terminal is the Mac app's own (only there; a remote shell over the relay is never offered).
-import { type ReactNode, useEffect, useState } from 'react'
+// SentFiles). Terminal is the Mac app's own (only there; a remote shell over the relay is never offered). Browser is the agent's
+// own browser on the Mac, live (features/browser), once the Mac lists browser-view/1.
+import { lazy, type ReactNode, Suspense, useEffect, useState } from 'react'
 import { getShell } from '../../lib/native/shell.ts'
 import { cn } from '../../ui/cn.ts'
-import { IconBook, IconClose, IconTerminal } from '../../ui/icons.tsx'
+import { IconBook, IconBrowser, IconClose, IconTerminal } from '../../ui/icons.tsx'
+import { useBrowserViewListed } from '../browser/listed.ts'
 import { FilesSheet as LibrarySheet } from '../files/FilesSheet.tsx'
 import { SentFiles } from '../files/SentFiles.tsx'
 import { SENT_TEXT } from '../files/sentLogic.ts'
@@ -24,17 +26,24 @@ export const PANE_TEXT = {
   hide: (t: string) => `Hide ${t}`,
 } as const
 
-const TITLES: Record<PaneId, string> = { library: SENT_TEXT.title, terminal: 'Terminal' }
+const TITLES: Record<PaneId, string> = { library: SENT_TEXT.title, terminal: 'Terminal', browser: 'Browser' }
 
-/** The panes this device can show: the Library always (its pages need no Mac), the terminal only in the Mac app. */
-export function availablePanes(): PaneId[] {
-  return ['library', ...(getShell()?.kind === 'desktop' ? (['terminal'] as const) : [])]
+const BrowserScreen = lazy(() => import('../browser/BrowserScreen.tsx'))
+
+/** The panes this device can show: the Library always (its pages need no Mac), the terminal only in the Mac app, the browser once the Mac lists it. */
+export function availablePanes(browserListed = false): PaneId[] {
+  return [
+    'library',
+    ...(getShell()?.kind === 'desktop' ? (['terminal'] as const) : []),
+    ...(browserListed ? (['browser'] as const) : []),
+  ]
 }
-const useAvailablePanes = () => availablePanes()
+const useAvailablePanes = () => availablePanes(useBrowserViewListed())
 
 const ICONS: Record<PaneId, (p: { width?: number; height?: number }) => ReactNode> = {
   library: (p) => <IconBook {...p} aria-hidden="true" />,
   terminal: (p) => <IconTerminal {...p} aria-hidden="true" />,
+  browser: (p) => <IconBrowser {...p} aria-hidden="true" />,
 }
 
 /** The pane column needs a desktop: narrower than this, the header's Library button opens the Library sheet instead. */
@@ -162,6 +171,15 @@ function Pane({
     >
       {pane === 'library' ? (
         <FilesBody threadId={threadId} collapsed={collapsed} canFold={canFold} />
+      ) : pane === 'browser' ? (
+        <>
+          <TitleBar threadId={threadId} pane={pane} collapsed={collapsed} canFold={canFold} />
+          {!collapsed && (
+            <Suspense fallback={null}>
+              <BrowserScreen embedded />
+            </Suspense>
+          )}
+        </>
       ) : (
         <>
           {/* the owner's own close ends the pane's shells; the slot unmounting alone only hides them */}

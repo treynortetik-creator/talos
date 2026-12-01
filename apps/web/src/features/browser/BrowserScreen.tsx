@@ -1,0 +1,190 @@
+// The Browser screen: the agent's own browser on the Mac, live (the same one the agent uses), in a browser, on the phone app and on
+// a computer's main area (the route /browser, a link beside Terminal in the sidebar and the phone menu). The screen is FIXED app UI:
+// nothing an agent writes can open it, fill in its address bar or press a key in it. Opening it is one signed `browser.open` for one
+// view; closing it, leaving the screen or losing the connection ends the view, and opening again is a new view.
+//
+// The screen shows the latest frame (nothing is stored: features/browser/session.ts), a tab strip, back, forward, reload and an
+// address bar. The owner's pointer and keys go through session.act into input.ts (at most once, a Not sent line when one does not).
+import { BROWSER_VIEW_FEATURE } from '@talos-app/protocol'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useTalos, useTalosClient } from '../../lib/client.ts'
+import { Button } from '../../ui/button.tsx'
+import { cn } from '../../ui/cn.ts'
+import { useFreeArea } from '../terminal/remote/viewport.ts'
+import { BrowserBar } from './BrowserBar.tsx'
+import { BrowserStage } from './BrowserStage.tsx'
+import { canvasSink } from './canvasSink.ts'
+import type { BrowserInputState } from './input.ts'
+import { PhoneTyping } from './PhoneTyping.tsx'
+import { BrowserSession, type BrowserViewState } from './session.ts'
+import { BROWSER_WORDS, notSentWords } from './words.ts'
+
+/** A touch device (a phone or tablet): it types with its own keyboard through a hidden input. */
+const isTouch = (): boolean => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
+
+/** Why the browser cannot be opened now, in words; null when it can. */
+export function useBrowserUnavailable(): string | null {
+  const macOnline = useTalos((s) => s.presence.bridge_online)
+  const macHas = useTalos((s) => s.presence.features?.includes(BROWSER_VIEW_FEATURE) === true)
+  const known = useTalos((s) => s.presence.features !== undefined)
+  const relayHas = useTalos((s) => s.relayFeatures.includes(BROWSER_VIEW_FEATURE))
+  const pinned = useTalos((s) => s.devicePinned)
+  const readySeq = useTalos((s) => s.readySeq ?? 0)
+  if (!pinned) return BROWSER_WORDS.unpinned
+  if (readySeq > 0 && !relayHas) return BROWSER_WORDS.relayNeedsUpdate
+  if (!macOnline) return BROWSER_WORDS.macAway
+  if (known && !macHas) return BROWSER_WORDS.needsUpdate
+  return null
+}
+
+export default function BrowserScreen({ embedded = false }: { embedded?: boolean }) {
+  const client = useTalosClient()
+  const unavailable = useBrowserUnavailable()
+  const connection = useTalos((s) => s.connection)
+  const [view, setView] = useState<BrowserViewState>({ phase: 'idle' })
+  const [input, setInput] = useState<BrowserInputState>({ waiting: 0, notSent: 0 })
+  const [keyboard, setKeyboard] = useState(false)
+  const touch = useMemo(isTouch, [])
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const phoneInput = useRef<HTMLInputElement>(null)
+  const autoOpened = useRef(false)
+  const session = useMemo(
+    () =>
+      new BrowserSession({
+        client,
+        sink: canvasSink(() => canvasRef.current),
+        onView: setView,
+        onInput: setInput,
+      }),
+    [client],
+  )
+
+  // Leaving the screen ends the view; the Mac is told.
+  useEffect(() => () => session.dispose(), [session])
+  // The relay closes a view with its socket, and a closed view is never reopened by itself.
+  useEffect(() => {
+    if (connection !== 'online') session.connectionLost()
+  }, [connection, session])
+
+  const open = useCallback(() => {
+    if (unavailable) return
+    const box = rootRef.current?.getBoundingClientRect()
+    const scale = typeof window === 'undefined' ? 1 : Math.min(2, window.devicePixelRatio || 1)
+    setInput({ waiting: 0, notSent: 0 })
+    setKeyboard(false)
+    void session.start((box?.width || 1280) * scale, (box?.height || 800) * scale)
+  }, [session, unavailable])
+
+  // The panel opens the view once, when it is first shown and the Mac can show it. After Close or an end, opening again is a tap.
+  useEffect(() => {
+    if (autoOpened.current || unavailable || view.phase !== 'idle') return
+    autoOpened.current = true
+    open()
+  }, [unavailable, view.phase, open])
+
+  const live = view.phase === 'watching' || view.phase === 'opening'
+  const kb = keyboard && touch && live
+  // a phone shows the panel full-screen: the bottom bar steps aside, and with the keyboard up the screen sits on it
+  useEffect(() => {
+    if (!touch || !live) return
+    const root = document.documentElement
+    root.dataset.termFull = 'open'
+    return () => {
+      delete root.dataset.termFull
+    }
+  }, [touch, live])
+  const free = useFreeArea(kb)
+
+  const act = useCallback((ev: Parameters<BrowserSession['act']>[0]) => void session.act(ev), [session])
+  const lost = notSentWords(input.notSent)
+  const w = view.phase === 'watching' ? view.w : 0
+  const h = view.phase === 'watching' ? view.h : 0
+
+  return (
+    <div
+      ref={rootRef}
+      data-testid="browser-panel"
+      data-phase={view.phase}
+      className={cn('relative flex min-h-0 min-w-0 flex-col', free ? 'fixed inset-x-0 z-40 bg-bg' : 'h-full')}
+      style={free ? { top: free.top, height: free.height } : undefined}
+    >
+      {live ? (
+        <BrowserBar
+          title={view.phase === 'watching' ? view.title : ''}
+          status={view.phase === 'opening' ? BROWSER_WORDS.opening : view.phase === 'watching' ? view.title : ''}
+          url={view.phase === 'watching' ? view.url : ''}
+          tabs={view.phase === 'watching' ? view.tabs : []}
+          act={act}
+          embedded={embedded}
+          onClose={() => session.close()}
+        />
+      ) : (
+        <StateCard
+          words={view.phase === 'ended' ? view.words : unavailable}
+          again={view.phase === 'ended'}
+          disabled={unavailable !== null}
+          embedded={embedded}
+          onOpen={open}
+        />
+      )}
+      <BrowserStage canvasRef={canvasRef} w={w} h={h} shown={live} touch={touch} act={act} />
+      {live && lost && (
+        <p
+          role="status"
+          data-testid="browser-not-sent"
+          className="shrink-0 border-t border-line bg-surface px-4 py-2 text-sm font-medium text-warn"
+        >
+          {lost}
+        </p>
+      )}
+      {touch && live && <PhoneTyping inputRef={phoneInput} keyboard={kb} onKeyboard={setKeyboard} act={act} />}
+    </div>
+  )
+}
+
+function StateCard({
+  words,
+  again,
+  disabled,
+  embedded,
+  onOpen,
+}: {
+  words: string | null
+  again: boolean
+  disabled: boolean
+  /** In the pane column: the pane's own title bar names it. */
+  embedded: boolean
+  onOpen(): void
+}) {
+  return (
+    <section
+      data-testid="browser-state"
+      aria-labelledby="browser-state-title"
+      className="m-4 flex flex-col gap-3 rounded-card border border-line bg-surface p-4"
+    >
+      {embedded ? (
+        <span id="browser-state-title" className="sr-only">
+          {BROWSER_WORDS.title}
+        </span>
+      ) : (
+        <h1 id="browser-state-title" className="text-md font-semibold text-text">
+          {BROWSER_WORDS.title}
+        </h1>
+      )}
+      {words && (
+        <p role="status" data-testid="browser-state-words" className="text-md text-text-2">
+          {words}
+        </p>
+      )}
+      <Button
+        data-testid="browser-open"
+        aria-disabled={disabled}
+        className={cn(disabled && 'opacity-50')}
+        onClick={onOpen}
+      >
+        {again ? BROWSER_WORDS.openAgain : BROWSER_WORDS.open}
+      </Button>
+    </section>
+  )
+}

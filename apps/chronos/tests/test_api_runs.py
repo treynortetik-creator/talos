@@ -342,10 +342,12 @@ class Health(Base):
         self.assertEqual(self.health()["headless"], "unused")           # the only job is session-only
 
     def test_paused_held_both_and_missed(self):
-        self.e.touch(self.e.cfg["pause_all"])
         self.e.set_jobs([job("both", time="07:30", in_session=True), job("gone", time="05:00")])
+        self.e.touch(self.e.cfg["pause_all"])
+        self.assertEqual(self.codes(self.health(now="2026-10-05T09:00")), ["legacy_both_runner", "paused_all"])   # nothing is missed under Pause all
+        os.remove(self.e.cfg["pause_all"])
         h = self.health(now="2026-10-05T09:00")
-        self.assertEqual(self.codes(h), ["legacy_both_runner", "missed_recently", "paused_all"])
+        self.assertEqual(self.codes(h), ["legacy_both_runner", "missed_recently"])
         self.assertEqual([i["schedule_id"] for i in h["issues"] if i["code"] == "legacy_both_runner"], ["both"])
         self.assertEqual([i["schedule_id"] for i in h["issues"] if i["code"] == "missed_recently"], ["gone"])      # 05:00 + 180 min = 08:00
         e = Env([job("hh", time="07:30")], approval_required=True)

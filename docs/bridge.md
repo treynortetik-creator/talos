@@ -105,6 +105,7 @@ shows the same start time and a command containing `apps/bridge/src/server.ts`. 
 | `TALOS_APP_SCHEDULER_TIMEOUT_S` | 15                          | every call to the scheduler is killed after this long                                                                                           |
 | `TALOS_APP_CHRONOS_NOW`         | unset                       | test builds only (`NODE_ENV=test`), passed to Chronos as `CHRONOS_NOW`; any other environment refuses to start                                  |
 | `TALOS_APP_APPS`                | unset                       | `1` = MCP apps on (the three app tools, the app instructions, `app.request` handling). Re-read every 2 s, so `0` takes effect without a restart |
+| `TALOS_APP_BROWSER_CHROME`      | the newest installed        | the Chrome the browser panel runs, or `off`. Unset, only a bridge in the default folder on a Mac runs one (see "The browser panel" below)       |
 
 Under `TALOS_INBOX_ROOT` Talos prunes and removes only the thread folders it made (each holds a `.talos-inbox-folder`
 marker file) and never anything else, so the root may be a folder you share with other things. Folders an earlier build
@@ -894,6 +895,30 @@ notes are in [SECURITY.md](SECURITY.md); this is what the bridge does. While the
   `apps logout <server>` forgets the sign-in. `apps strict on` makes calls to servers Talos cannot re-check ask each time.
 - **Logs** hold view ids, tool names, decisions, codes, byte counts and a hash of the arguments; never arguments, text or
   results. Scan decisions go to `apps/scan.log`.
+
+### The browser panel
+
+The live main bridge runs one browser that the owner watches and drives from the app and that the agent's browser tools
+share: Chrome for Testing, headless, found under `~/Library/Application Support/Talos/browsers/chrome/`, with its DevTools
+port on loopback (`127.0.0.1:9333`) and the profile `~/.config/talos/browser/profile` (the saved logins). Code:
+`apps/bridge/src/browser`.
+
+- **Pointing other tools at it.** The agent's Playwright MCP must connect with `--cdp-endpoint http://127.0.0.1:9333`; a
+  Playwright that launches its own Chrome on the same profile locks the bridge out. While another Chrome holds the profile,
+  the bridge launches nothing, says why in `bridge.log` and looks again.
+- **Who can reach it.** Any program on this Mac can use that port, and so the browser's logged-in sites. The profile's cookies
+  are stored without the macOS keychain, as the agent's browser tools stored them.
+- **Keeping it alive.** It is started again after it ends, waiting longer each time (1 s up to 30 s). A bridge that stops or
+  restarts leaves it running, with its tabs and whatever the agent is doing in it, and the next bridge takes it over. A bridge
+  started with `TALOS_APP_BROWSER_CHROME=off` closes the one left running.
+- **Following the agent.** A view shows the tab in front of the tab strip. The agent's browser library makes every page believe
+  it is in front and Chrome sends no event for a switch, so the strip is read twice a second while a view is open.
+- **The stream.** `browser-view/1` is listed whenever the bridge runs a browser; while that browser is down an open is
+  refused with the reason, which the panel shows. Opens, closes and inputs are owner-signed;
+  pictures are held in memory only, at most three unacked and twelve a second per view; two views at once. Input is at most
+  once, and a skipped input number ends the view. An open the browser has not answered within 20 seconds is refused.
+- **Another folder** (a sandbox or a test, with `TALOS_APP_BROWSER_CHROME` naming a binary): the profile is in that folder and
+  Chrome picks a free port, written in the profile's `DevToolsActivePort` file.
 
 ### Permission prompts on the phone
 

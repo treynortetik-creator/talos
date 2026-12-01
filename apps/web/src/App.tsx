@@ -56,6 +56,7 @@ import { Meander } from './ui/Meander.tsx'
 const ThreadFilesScreen = lazy(() =>
   import('./features/files/ThreadFiles.tsx').then((m) => ({ default: m.ThreadFilesScreen })),
 )
+const BrowserScreen = lazy(() => import('./features/browser/BrowserScreen.tsx'))
 const HelpScreen = lazy(() => import('./features/help/HelpScreen.tsx').then((m) => ({ default: m.HelpScreen })))
 const FAKE = import.meta.env.VITE_FAKE === '1'
 /** How long a stale 'online' (no new `ready` since the screen opened) is trusted before a missing card is called gone. */
@@ -389,6 +390,14 @@ export function App({ client, storage }: { client: TalosClient; storage: Storage
                     }
                   />
                   <Route path="terminal" element={<TerminalScreen />} />
+                  <Route
+                    path="browser"
+                    element={
+                      <Suspense fallback={null}>
+                        <BrowserScreen />
+                      </Suspense>
+                    }
+                  />
                   <Route
                     path="drive"
                     element={

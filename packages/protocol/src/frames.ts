@@ -14,6 +14,15 @@ import {
   type V2_READ_RESPONSE_FRAME_TYPES,
 } from './frame-table.ts'
 import { AgentsMdFileFrame, AgentsMdReadFrame, AgentsMdWriteFrame } from './frames-agents-md.ts'
+import {
+  BrowserAckFrame,
+  BrowserClosedFrame,
+  BrowserCloseFrame,
+  BrowserFrameFrame,
+  BrowserInputFrame,
+  BrowserOpenFrame,
+  BrowserTabsFrame,
+} from './frames-browser.ts'
 import { CardCreateFrame, CardResolveFrame, CardUpdateFrame } from './frames-cards.ts'
 import { FilesPutFrame, FilesPutResultFrame } from './frames-files-put.ts'
 import { FilesSentFrame, FilesSentListFrame } from './frames-files-sent.ts'
@@ -1197,6 +1206,13 @@ export const frameSchemas = {
   'term.key': TermKeyFrame,
   'term.out': TermOutFrame,
   'term.closed': TermClosedFrame,
+  'browser.open': BrowserOpenFrame,
+  'browser.close': BrowserCloseFrame,
+  'browser.frame': BrowserFrameFrame,
+  'browser.ack': BrowserAckFrame,
+  'browser.tabs': BrowserTabsFrame,
+  'browser.input': BrowserInputFrame,
+  'browser.closed': BrowserClosedFrame,
 } as const
 
 export type FrameType = keyof typeof frameSchemas

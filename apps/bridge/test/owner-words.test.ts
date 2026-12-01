@@ -135,6 +135,7 @@ const MAC_ONLY_TEXT = [
   '3. Mac app: run', // printed only on a Mac
   'asked the Mac app to check for a new version', // `talos-app update`, printed only on a Mac (askMacAppToCheck)
   'could not ask the Mac app to check for a new version', // and its failure, the same guard
+  'Macintosh; Intel Mac OS X 10_15_7', // the browser's user agent: what websites read, never a sentence for the owner
   'The Mac app re-pins it', // and says what to do without it
   'No scheduler is installed on this Mac. Tell the owner', // NO_SCHEDULER_TEXT, the Mac's branch of noSchedulerText()
   'On a Mac, the Talos app runs thread sessions', // MAC_SUPERVISE_LINE, printed only on a Mac (cmdSupervise, platform darwin)

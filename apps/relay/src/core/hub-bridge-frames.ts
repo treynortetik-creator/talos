@@ -17,6 +17,7 @@ import {
 } from '@talos-app/protocol'
 import type { RichPushInput } from '../services.ts'
 import type { AppRouter } from './apps.ts'
+import type { BrowserRouter } from './browser.ts'
 import { checkNewCard } from './cards.ts'
 import type { EphemeralRouter } from './ephemeral.ts'
 import { noteBridgeMain } from './features.ts'
@@ -39,6 +40,7 @@ export type BridgeFramesCtx = {
   appRouter: AppRouter
   ephemeral: EphemeralRouter
   term: TermRouter
+  browser: BrowserRouter
   schedules: ScheduleRouter
   getConfig(): ReturnType<Store['getConfig']>
   setConfig(config: NonNullable<ReturnType<Store['getConfig']>>): void
@@ -91,6 +93,11 @@ export const bridgeFrames = {
       case 'term.input_ack':
       case 'term.closed':
         return this.term.onBridge(frame, raw)
+      // the browser stream (core/browser.ts): only to the socket the view is bound to, never stored
+      case 'browser.frame':
+      case 'browser.tabs':
+      case 'browser.closed':
+        return this.browser.onBridge(frame, raw)
       case 'schedules.snapshot':
       case 'schedule.detail':
       case 'heartbeat.test_result':
@@ -464,6 +471,7 @@ export const bridgeFrames = {
     if (!frame.ref) return
     if (this.ephemeral.onError(frame.ref, raw)) return // a read's error: to the asker or nowhere, never stored
     if (this.term.onError(frame.ref, raw)) return // a terminal open's error: to the asker, never stored
+    if (this.browser.onError(frame.ref, raw)) return // a browser open's, close's or input's error: likewise
     if (this.appRouter.onError(frame)) return // an app request's error: to the asker as a failed app.response
     // A history request's error (unsigned, forged, replayed): to the asker or nowhere, never stored as a system message.
     for (const h of this.historyReqs.values()) {

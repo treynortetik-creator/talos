@@ -1,19 +1,13 @@
 // Bug hunt 2026-11-10 #3: a scheduled-job offer that ended in SKIP (the owner paused the job, then resumed it) blocked
 // every later offer of that job and day. The job never ran, and the owner was told "no session was running", which was
 // false. Real bridge, real Chronos, injected clock.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { t } from '@talos-app/testkit'
 import { eventually } from '../helpers.ts'
-import {
-  draft,
-  longTimeouts,
-  nextRun,
-  readSidecar,
-  type SchedHarness,
-  sleep,
-  startSched,
-} from '../schedules/harness.ts'
+import { draft, nextRun, readSidecar, type SchedHarness, sleep, startSched } from '../schedules/harness.ts'
 
-longTimeouts()
+// real Chronos processes and minutes of injected time: what longTimeouts() sets (60 s), written out so timing-lint can see it
+setDefaultTimeout(t(60_000))
 
 let h = undefined as unknown as SchedHarness
 afterEach(async () => {
@@ -80,14 +74,18 @@ describe('bug hunt #3: a SKIP gives the offer back', () => {
   test('skipped and never due again in its window: the missed notice says it was skipped, not that no session was running', async () => {
     h = await startSched({ now: BEFORE_0730, jobs: [job()] })
     await h.advance(90_000)
-    const first = await nextRun(h, 'daily-digest')
-    pause(true)
-    expect(await h.agent.start(first.meta.run_id as string)).toBe('SKIP: paused')
+    // three offers, each given back with SKIP, then the runner stops asking; the job is on again when its window closes
+    // (a job still paused then is not announced at all: schedules/paused-parked.test.ts)
+    for (let i = 0; i < 3; i++) {
+      await eventually(() => expect(h.notesOf('schedule_run').length).toBe(i + 1))
+      pause(true)
+      expect(await h.agent.start(h.notesOf('schedule_run')[i]?.meta.run_id as string)).toBe('SKIP: paused')
+      pause(false)
+      await h.advance(61_000)
+    }
     const side = readSidecar(h) as { offers: Record<string, { released?: { why: string } }> }
     expect(Object.values(side.offers).map((o) => o.released?.why)).toEqual(['paused'])
-    await h.advance(31 * 60_000) // the window closes while the job is still paused
-    pause(false)
-    await h.advance(5 * 60_000)
+    await h.advance(31 * 60_000)
     await h.bridge.ctx.schedules?.refresh(true)
     await eventually(() => expect(systemRows().some((t) => t.includes('was missed'))).toBe(true))
     const missed = systemRows().filter((t) => t.includes('was missed'))

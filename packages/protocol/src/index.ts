@@ -42,6 +42,7 @@ export {
   AGENTS_MD_MAX_BYTES,
   AGENTS_MD_WORDING,
 } from './frames-agents-md.ts'
+export * from './frames-browser.ts'
 export {
   FILES_PUT_ANSWER_MS,
   FILES_PUT_CLASH_MAX,

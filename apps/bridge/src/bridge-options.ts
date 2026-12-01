@@ -34,6 +34,8 @@ export type BridgeOptions = {
   apps?: Partial<AppServiceDeps>
   /** Terminal view test seams: where a pane comes from, or no service at all. Production passes nothing. */
   term?: import('./term/wiring.ts').TermWiringOptions
+  /** Browser panel test seam: a keeper of the test's own. Production passes nothing (browser/wiring.ts decides). */
+  browser?: import('./browser/wiring.ts').BrowserWiringOptions
   /** Linked agents test seam: the key store, the fetch to the other inbox and the clock of the sender loop. Production passes nothing. */
   peers?: import('./peer/service.ts').PeerServiceOptions
   /** Tests: swap the read-aloud synthesis or its timing. */

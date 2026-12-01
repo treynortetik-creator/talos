@@ -14,6 +14,7 @@ import {
 } from '@talos-app/protocol'
 import { noteDeviceUse, type Session, sessionActive, sessionEndReason, sessionPinned } from '../auth/contract.ts'
 import type { AppRouter } from './apps.ts'
+import type { BrowserRouter } from './browser.ts'
 import type { EphemeralRouter } from './ephemeral.ts'
 import { errName, type HubTimers } from './hub-helpers.ts'
 import type { AppConn, Conn, FrameRejected, HubDeps } from './hub-types.ts'
@@ -35,6 +36,7 @@ export type AppConnCtx = {
   apps: Map<string, AppConn>
   ephemeral: EphemeralRouter
   term: TermRouter
+  browser: BrowserRouter
   appRouter: AppRouter
   isStopped(): boolean
   timers: HubTimers
@@ -90,6 +92,7 @@ export const appConnFrames = {
         this.apps.delete(a.id)
         this.ephemeral.dropSocket(a.id)
         this.term.dropSocket(a.id)
+        this.browser.dropSocket(a.id)
         this.appRouter.dropSocket(a.id)
       },
     }

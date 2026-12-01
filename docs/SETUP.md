@@ -405,7 +405,8 @@ button; a reply the agent also gives a spoken version (`voice_text`) still comes
 - **If a bridge says "superseded".** Two bridges used the same key. The relay logs a warning, the app says "Another bridge connected" and, once the newer one is gone, "Bridge superseded" until the older one rejoins by itself (within a minute or two). If you did not start a second bridge, stop it or run `talos-app rotate`.
 - **Moving to a new address.** Change `PUBLIC_ORIGIN` and `RP_ID` on Railway, press **Deploy**, then run `talos-app enroll` for
   each device and `talos-app devices revoke <id>` for the old ones. Passkeys cannot be moved; they must be recreated.
-- **Uninstalling.** Delete the `talos-app` entry from the agent folder's `.mcp.json`, delete `~/.config/talos/app`
+- **Uninstalling.** On a Mac, first set `TALOS_APP_BROWSER_CHROME=off` and restart the bridge once: that closes the browser
+  the browser panel leaves running. Then delete the `talos-app` entry from the agent folder's `.mcp.json`, delete `~/.config/talos/app`
   (your history is in there; keep it if you want it), and delete the Railway project.
 
 ## Upgrading

@@ -10,6 +10,7 @@ import {
   type AttachmentRefT,
   applyCardEdits,
   applyMergePatch,
+  BROWSER_VIEW_FEATURE,
   BUG_WEBHOOK_URL_RULE,
   type BugReportBodyT,
   bindingFrom,
@@ -71,6 +72,7 @@ import {
 } from './client.ts'
 import { createFakeAgentsMd, type FakeAgentsMd, type FakeAgentsMdSeed } from './fakeAgentsMd.ts'
 import { createFakeAlwaysTools } from './fakeAlwaysTools.ts'
+import { createFakeBrowser, type FakeBrowser } from './fakeBrowser.ts'
 import { checkFields, missingRequired } from './fakeConnectionFields.ts'
 import { createFakeFilesSent } from './fakeFilesSent.ts'
 import { createFakeMemoryFolders } from './fakeMemoryFolders.ts'
@@ -171,6 +173,7 @@ export function seedState(): ClientState {
         TERM_VIEW_FEATURE, // the fake Mac shows its pane (lib/fakeTerm.ts)
         TERM_TYPE_FEATURE, // and takes keys into it
         TERM_SHELL_FEATURE, // and opens a shell on the Mac app
+        BROWSER_VIEW_FEATURE, // and shows its browser (lib/fakeBrowser.ts)
       ],
       features_at: '2026-10-28T15:00:00.000Z',
     },
@@ -180,9 +183,11 @@ export function seedState(): ClientState {
       'heartbeat/1',
       'health/1',
       'share/1',
+      BROWSER_VIEW_FEATURE,
       TERM_VIEW_FEATURE,
       TERM_TYPE_FEATURE,
       TERM_SHELL_FEATURE,
+      BROWSER_VIEW_FEATURE,
     ],
     config,
     threads: config.threads,
@@ -275,6 +280,8 @@ export type FakeClient = TalosClient & {
   readonly session: FakeSession
   /** The made-up tmux pane behind the terminal view: print into it, make the relay drop output, end the view. */
   readonly fakeTerm: FakeTerm
+  /** The made-up browser behind the Browser panel: its tabs and pages, what it was sent, closing the view. */
+  readonly fakeBrowser: FakeBrowser
   /** The fake bridge raises a tool-permission card for the agent's call (a stored Always allow never answers it: Claude Code does, from its settings file). */
   raisePermissionCard(card: CardT): void
 }
@@ -368,6 +375,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
     for (const l of listeners.get(type) ?? []) l(frame as never)
   }
   const fakeTerm = createFakeTerm({ emit, macOnline: () => store.getState().presence.bridge_online })
+  const fakeBrowser = createFakeBrowser({ emit, macOnline: () => store.getState().presence.bridge_online })
   const alwaysTools = createFakeAlwaysTools({
     getConfig: () => store.getState().config,
     setConfig: (config) => set(() => ({ config })),
@@ -575,6 +583,8 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
     raisePermissionCard: alwaysTools.raise,
     term: fakeTerm,
     fakeTerm,
+    browser: fakeBrowser,
+    fakeBrowser,
     fakeFolders,
     speak: createFakeSpeak({
       messages: () => store.getState().messages,

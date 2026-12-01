@@ -18,6 +18,7 @@ import { type BridgeContext, defaultThreadRef, postSystemNotice, threadRef } fro
 import type { Enrollment } from './enrollment.ts'
 import { ackFrame, errorFrame } from './frames-out.ts'
 import { MAX_FUTURE_MS } from './history-store.ts'
+import { browserFrames } from './inbound-browser.ts'
 import { cardsFrames } from './inbound-cards.ts'
 import { configFrames } from './inbound-config.ts'
 import { eventsFrames } from './inbound-events.ts'
@@ -86,6 +87,8 @@ export class Inbound {
   appQueue: Promise<void> = Promise.resolve()
   /** Signed terminal-view frames (src/inbound-term.ts): their own queue, so a view never waits behind chat. */
   termQueue: Promise<void> = Promise.resolve()
+  /** The browser panel's signed frames (src/inbound-browser.ts): their own queue, in arrival order. */
+  browserQueue: Promise<void> = Promise.resolve()
   inflight = new Set<string>()
   /**
    * Ids of owner messages whose notification already reached the agent in this process, noted in the same synchronous step as
@@ -190,7 +193,7 @@ export class Inbound {
     ctx.log.warn('relay frame did not parse', { id, type, message })
     // The credit and a viewer-gone are unsigned and ephemeral. An error naming one would be stored by the relay as a system message
     // (it has no route for them), so they are dropped here after the log line, and nothing is remembered for them.
-    if (type === 'term.ack' || type === 'term.closed') return
+    if (type === 'term.ack' || type === 'term.closed' || type === 'browser.ack' || type === 'browser.closed') return
     this.noteNewer(raw)
     if (!id) {
       ctx.transport.sendEphemeral(errorFrame(ctx.clock.now(), 'bad_frame', message))
@@ -273,6 +276,10 @@ export class Inbound {
       return termFrames.onTermFrame.call(this, { raw, frame, receivedAt: ctx.clock.now() })
     if (frame.type === 'term.ack') return ctx.term?.ack(frame.term_id, frame.upto)
     if (frame.type === 'term.closed') return ctx.term?.viewerGone(frame.term_id, frame.why)
+    if (frame.type === 'browser.open' || frame.type === 'browser.close' || frame.type === 'browser.input')
+      return browserFrames.onBrowserFrame.call(this, { raw, frame, receivedAt: ctx.clock.now() })
+    if (frame.type === 'browser.ack') return ctx.browser?.ack(frame.view_id, frame.upto)
+    if (frame.type === 'browser.closed') return ctx.browser?.viewerGone(frame.view_id)
     // A revoke must beat any read already waiting on the read queue: apply it on arrival, ahead of the main queue (which
     // can be blocked behind the agent). The queued handler below still posts the notice and acks; revoking twice is a no-op.
     // No seen-id skip: a redelivered old revoke can only hit the id it named, and a revoked id is a permanent tombstone
@@ -281,6 +288,7 @@ export class Inbound {
       try {
         ctx.devices.revoke(frame.device_id, new Date(ctx.clock.now()).toISOString())
         ctx.term?.endDevice(frame.device_id) // its terminal views end with it
+        ctx.browser?.endDevice(frame.device_id)
       } catch (e) {
         ctx.log.error('early device revoke failed', { error: (e as Error).message })
       }

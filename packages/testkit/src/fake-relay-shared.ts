@@ -35,6 +35,8 @@ export type FakeRelayOptions = {
   revokeSharedPasskey?: boolean
   /** The relay's clock for card expiry. Default `Date.now`; pass a test's injected clock when the Mac runs on one. */
   now?: () => number
+  /** How long an unanswered `browser.open` keeps its place. Default: the real relay's limit. */
+  browserAnswerMs?: number
 }
 
 /**

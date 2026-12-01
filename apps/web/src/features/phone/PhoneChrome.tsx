@@ -11,6 +11,7 @@ import { cn } from '../../ui/cn.ts'
 import {
   IconBell,
   IconBook,
+  IconBrowser,
   IconBug,
   IconClock,
   IconClose,
@@ -23,6 +24,7 @@ import {
 import { keepEscapeInBox, Sheet, SheetClose, SheetContent, SheetTitle } from '../../ui/index.ts'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { Wordmark } from '../../ui/Wordmark.tsx'
+import { useBrowserViewListed } from '../browser/listed.ts'
 import { openBugReport } from '../bugreport/store.ts'
 import { THREAD_FILES_TITLE, useThreadFilesOn } from '../files/threadFilesLink.ts'
 import { useSchedulesDot } from '../schedules/sync.ts'
@@ -192,6 +194,7 @@ function SessionStatus({ threadId }: { threadId: string }) {
 function MenuBody({ onClose, onEditThread }: { onClose: () => void; onEditThread: (t: ThreadT) => void }) {
   const filesOn = useThreadFilesOn()
   const termViewListed = useTermViewListed()
+  const browserListed = useBrowserViewListed()
   const agent = useAgentName()
   const threads = useVisibleThreads()
   const unread = useTalos((s) => s.unread)
@@ -352,6 +355,13 @@ function MenuBody({ onClose, onEditThread }: { onClose: () => void; onEditThread
           <NavLink to="/terminal" className={link} onClick={onClose} data-testid="menu-terminal">
             <IconTerminal width={20} height={20} />
             Terminal
+          </NavLink>
+        )}
+        {/* the agent's own browser on the Mac, live, once the Mac lists it */}
+        {browserListed && (
+          <NavLink to="/browser" className={link} onClick={onClose} data-testid="menu-browser">
+            <IconBrowser width={20} height={20} />
+            Browser
           </NavLink>
         )}
         <NavLink to="/settings" className={link} onClick={onClose}>

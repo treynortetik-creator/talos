@@ -1,0 +1,64 @@
+// Every word the Browser panel shows, in one place. The panel is fixed app UI: nothing an agent writes can open it or fill it in.
+import type { BrowserClosedWhy } from '@talos-app/protocol'
+
+export const BROWSER_WORDS = {
+  title: 'Browser',
+  menu: 'Browser',
+  opening: 'Opening the browser…',
+  live: 'Live',
+  open: 'Open the browser',
+  openAgain: 'Open again',
+  close: 'Close',
+  back: 'Back',
+  forward: 'Forward',
+  reload: 'Reload',
+  address: 'Address',
+  addressHint: 'Search or enter an address',
+  newTab: 'New tab',
+  closeTab: (title: string) => `Close tab ${title}`,
+  tabs: 'Tabs',
+  untitled: 'New tab',
+  view: 'The page, live. Click it to type. Press Escape to leave it.',
+  viewLabel: 'Live browser page',
+  typeButton: 'Keyboard',
+  typeInputLabel: 'Type into the page',
+  hideKeyboard: 'Hide keyboard',
+  keysLabel: 'Page keys',
+  // states
+  notRunning: "The browser isn't running on your Mac.",
+  macAway: 'Your Mac is offline.',
+  needsUpdate: 'Update Talos on your Mac to see its browser.',
+  relayNeedsUpdate: 'This relay needs an update before it can show the browser.',
+  unpinned: 'Waiting for your Mac to confirm this device.',
+  loadFailed: "The browser view couldn't load. Try again.",
+  noAnswer: 'Your Mac did not answer.',
+  refusedUrl: 'Only web addresses (http or https) can be opened here.',
+  notSentLabel: 'Not sent',
+  tooFast: 'Too fast for the connection. Slow down a little.',
+  outOfStep: 'Your clicks and your Mac got out of step, so the browser view closed.',
+} as const
+
+/** Why a view ended, in the owner's words (each is followed by the way to open again). `reason`: the Mac's own, when it has no browser. */
+export function closedWords(why: BrowserClosedWhy | string, reason?: string): string {
+  if (reason) return `${BROWSER_WORDS.notRunning.slice(0, -1)}: ${reason}`
+  switch (why) {
+    case 'lag':
+      return 'The connection fell behind, so the view closed.'
+    case 'gone':
+      return BROWSER_WORDS.macAway
+    case 'refused':
+      return 'Your Mac refused this view.'
+    case 'ended':
+      return 'The browser view ended.'
+    case 'socket_closed':
+      return 'The connection dropped, so the view closed.'
+    default:
+      return 'The browser view ended.'
+  }
+}
+
+/** The count of events that never left this page, as a line (a count only, never what they were). */
+export function notSentWords(n: number): string | null {
+  if (n <= 0) return null
+  return n === 1 ? 'Not sent: 1 click or key. Do it again.' : `Not sent: ${n} clicks or keys. Do them again.`
+}

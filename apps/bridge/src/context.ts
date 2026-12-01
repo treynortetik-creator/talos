@@ -328,6 +328,8 @@ export type BridgeContext = {
   bugContext?: BugContextSeam
   /** The remote terminal's read-only view of the agent's pane (src/term): the live main bridge with tmux. Absent elsewhere. */
   term?: import('./term/service.ts').TermService
+  /** The browser panel (src/browser): the live main bridge that runs the browser. Absent elsewhere. */
+  browser?: import('./browser/view.ts').BrowserService
   /** MCP apps (docs/APPS.md): present on a live bridge; it answers app requests with a fixed refusal while the feature is off. */
   apps?: AppService
   /** Problem reports (docs/ERRORS.md): the live main bridge files them; absent elsewhere. */

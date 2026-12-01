@@ -11,7 +11,7 @@
 //   consume       'delivery' = the Mac acks `consumed` once it pushed the frame into Claude; 'result' = once it recorded the
 //                 frame's result; either way the relay keeps it until then
 //   pairing       'in' / 'out' / 'both': an app socket the Mac has not pinned yet may send / be sent it
-//   ephemeral     never stored, replayed or acked by seq: answered to the asking socket ('schedule', 'read', 'term', 'app')
+//   ephemeral     never stored, replayed or acked by seq: answered to the asking socket ('schedule', 'read', 'term', 'browser', 'app')
 //   family        the feature a group of frames belongs to (the per-feature exports below read it)
 //   live          false = listed, but neither the relay nor the Mac handles it yet: the relay takes it and drops it
 //   toApps        a frame from the Mac that goes to every app the Mac has pinned
@@ -51,6 +51,7 @@ export type FrameFamily =
   | 'v2_read'
   | 'app'
   | 'term'
+  | 'browser'
 
 export type FrameRow = {
   dirs: readonly Direction[]
@@ -58,7 +59,7 @@ export type FrameRow = {
   durable: boolean
   consume: 'none' | 'delivery' | 'result'
   pairing: 'none' | 'in' | 'out' | 'both'
-  ephemeral: null | 'schedule' | 'read' | 'term' | 'app'
+  ephemeral: null | 'schedule' | 'read' | 'term' | 'browser' | 'app'
   family: null | FrameFamily
   live: boolean
   toApps: boolean
@@ -242,6 +243,15 @@ export const FRAME_TABLE = {
   'term.key': row({ dirs: [R2A, B2R], ephemeral: 'term', family: 'term' }),
   'term.out': row({ dirs: [R2A, B2R], ephemeral: 'term', family: 'term' }),
   'term.closed': row({ dirs: [R2A, B2R, R2B], ephemeral: 'term', family: 'term' }),
+  'browser.open': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'browser', family: 'browser' }),
+  'browser.close': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'browser', family: 'browser' }),
+  'browser.input': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'browser', family: 'browser' }),
+  'browser.ack': row({ dirs: [A2R, R2B], ephemeral: 'browser', family: 'browser' }),
+  'browser.frame': row({ dirs: [R2A, B2R], ephemeral: 'browser', family: 'browser' }),
+  'browser.tabs': row({ dirs: [R2A, B2R], ephemeral: 'browser', family: 'browser' }),
+  // the relay says browser.closed itself, both ways (like term.closed): to the page for a lag, and to the Mac when the page's
+  // socket has gone, since it cannot sign a browser.close for the owner
+  'browser.closed': row({ dirs: [R2A, B2R, R2B], ephemeral: 'browser', family: 'browser' }),
 } as const satisfies Record<FrameType, FrameRow>
 
 type Table = typeof FRAME_TABLE
@@ -315,6 +325,8 @@ export const V2_READ_RESPONSE_FRAME_TYPES = family('v2_read', false) as readonly
   signed: null
 }>[]
 export const TERM_OWNER_FRAME_TYPES = family('term', true)
+export const BROWSER_OWNER_FRAME_TYPES = family('browser', true)
+export const BROWSER_FRAME_TYPES = where((r) => r.family === 'browser') as readonly KeysWith<{ family: 'browser' }>[]
 export const TERM_FRAME_TYPES = where((r) => r.family === 'term') as readonly KeysWith<{ family: 'term' }>[]
 
 // ---- the sets the relay, the bridge and the test relay route by ----------------------------------------------------
@@ -342,7 +354,9 @@ export const FRAME_SETS = {
   v2Read: set((r) => r.family === 'v2_read' && r.signed === 'owner'),
   /** Signed reads the Mac answers on its read queue: never queued, never acked, a failed one is not remembered. */
   ephemeralRead: set(
-    (r) => (r.signed === 'owner' || r.signed === 'owner_read') && (r.ephemeral === 'read' || r.ephemeral === 'term'),
+    (r) =>
+      (r.signed === 'owner' || r.signed === 'owner_read') &&
+      (r.ephemeral === 'read' || r.ephemeral === 'term' || r.ephemeral === 'browser'),
   ),
   /** What an unpinned app socket may send, and be sent: enough to finish pairing and nothing of the owner's data. */
   pairingIn: set((r) => r.pairing === 'in' || r.pairing === 'both'),

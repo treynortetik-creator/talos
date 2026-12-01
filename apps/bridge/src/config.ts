@@ -72,6 +72,8 @@ export type BridgeEnv = {
   explainer: string | undefined
   /** MCP apps (MCP-APPS-SPEC): off unless TALOS_APP_APPS=1. Off, the bridge registers no app tool and answers app requests with a fixed refusal. */
   apps: boolean
+  /** `TALOS_APP_BROWSER_CHROME`: the Chrome the browser panel runs, or `off` (browser/wiring.ts). */
+  browserChrome?: string | undefined
 }
 
 export function defaultHome(): string {
@@ -192,6 +194,7 @@ export function loadEnv(processEnv: Record<string, string | undefined> = process
     alertNtfyUrl: merged.TALOS_APP_ALERT_NTFY_URL?.trim() || undefined,
     explainer: merged.TALOS_EXPLAINER?.trim() || undefined,
     apps: flag('TALOS_APP_APPS', [merged]),
+    browserChrome: merged.TALOS_APP_BROWSER_CHROME?.trim() || undefined,
   }
 }
 

@@ -3,7 +3,7 @@
 // every read and write is wrapped, and the layout then simply lasts until the page is reloaded.
 import { useCallback, useSyncExternalStore } from 'react'
 
-export const PANE_IDS = ['library', 'terminal'] as const
+export const PANE_IDS = ['library', 'terminal', 'browser'] as const
 export type PaneId = (typeof PANE_IDS)[number]
 export type PaneLayout = { open: PaneId[]; collapsed: PaneId[] }
 

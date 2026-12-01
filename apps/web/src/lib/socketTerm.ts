@@ -4,56 +4,15 @@ import { b64urlEncode, newUlid, signOwnerFrame } from '@talos-app/protocol'
 import { NoAnswerError, NotSentError, TalosClientError } from './client.ts'
 import { APP_REQUEST_SETTLE_MS } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
+import { sendSigned as sendSignedFrame } from './socketSigned.ts'
 import type { TermClient } from './termClient.ts'
 
 /** How long an open may wait for its `term.opened` before the page says the Mac did not answer. */
 export const TERM_OPEN_WAIT_MS = 20_000
 
 export function createSocketTerm(c: SocketCtx): TermClient {
-  /** Signs `frame` as the device and puts it on the socket; the relay's `error{ref}` for it rejects `answered`. */
-  async function sendSigned(
-    frame: Record<string, unknown>,
-    answered: (done: () => void) => () => void,
-    waitMs: number,
-  ) {
-    if (!c.canSend()) throw new NotSentError('mac_offline', "You're offline.")
-    const k = await c.ensureKey()
-    if (!c.store.getState().devicePinned)
-      throw new NotSentError('device_not_pinned', 'Waiting for your Mac to confirm this device.')
-    const id = newUlid()
-    const signed = await signOwnerFrame({ v: 1, id, ts: c.signedTs(), ...frame, device_id: k.deviceId }, k.privateKey)
-    // The socket may have gone while this was being signed: nothing may be sent into it.
-    if (!c.canSend()) throw new NotSentError('mac_offline', "You're offline.")
-    await new Promise<void>((resolve, reject) => {
-      let off: () => void = () => {}
-      const finish = () => {
-        clearTimeout(timer)
-        off()
-        c.pending.delete(id)
-        resolve()
-      }
-      const timer = setTimeout(finish, waitMs)
-      off = answered(finish)
-      // an `error{ref}` for this frame lands on the pending map (the `error` case of the dispatch)
-      c.pending.set(id, {
-        resolve: () => {},
-        reject: (e) => {
-          clearTimeout(timer)
-          off()
-          reject(e)
-        },
-        timer,
-      })
-      try {
-        c.ws?.send(JSON.stringify(signed))
-      } catch {
-        clearTimeout(timer)
-        off()
-        c.pending.delete(id)
-        reject(new NotSentError('mac_offline', "You're offline."))
-      }
-    })
-  }
+  const sendSigned = (frame: Record<string, unknown>, answered: (done: () => void) => () => void, waitMs: number) =>
+    sendSignedFrame(c, frame, answered, waitMs)
 
   const none = () => () => {}
   return {

@@ -379,6 +379,60 @@ the relay lists it too; a type open to a Mac without it is answered `term.closed
   `input_failed`; the words tell the owner to close the menu on the Mac and open the view again.
 - **Audit.** The row also counts bytes and frames typed, never what was typed.
 
+## The browser stream (the agent's browser, watched and driven from the app)
+
+`browser.*` frames carry the web app's and the iPhone app's look at the agent's Chrome on the Mac, and the owner's clicks and keys into it
+(feature `browser-view/1`; the frames are in `packages/protocol/src/frames-browser.ts`). It is a stream of its own, copied closely from the
+terminal's: **unsequenced** (no `relay.seq`, no catch-up, no outbox, no push), never stored, never re-sent when the Mac says hello again.
+One `view_id` is bound to one app socket and the one device behind it, from the signed open until the view ends. The Mac lists
+`browser-view/1` in its hello; the relay lists it in `ready.features` to an app only while its Mac lists it. A relay does not pass any
+`browser.*` frame to a Mac whose hello lacks it: it answers the app `browser.closed{why:'refused'}`. Every schema is strict, with no
+`.default()`, so a frame that parses is exactly what was sent. `view_id` is `bv_` + a ULID, chosen by the page for each open and never
+reused.
+
+| Frame            | Direction                       | Signed         | Body                                                                                                                                                       |
+| ---------------- | ------------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `browser.open`   | app to Mac                      | owner (`osig`) | `view_id`, `max_w`, `max_h` (1 to 4096): the largest picture the page can use                                                                              |
+| `browser.close`  | app to Mac                      | owner          | `view_id`, `why?` (a lower-case word, at most 24 characters)                                                                                               |
+| `browser.input`  | app to Mac                      | owner          | `view_id`, `n` (an integer, 1, 2, 3...), `ev` (below)                                                                                                      |
+| `browser.ack`    | app to Mac                      | no             | `view_id`, `upto`: the `seq` of the newest frame the page has drawn (the credit)                                                                           |
+| `browser.frame`  | Mac to app                      | no             | `view_id`, `seq`, `tab_id`, `w`, `h` (1 to 4096), `jpeg`, `url`, `title`                                                                                   |
+| `browser.tabs`   | Mac to app                      | no             | `view_id`, `tabs`: up to 64 of `{tab_id, url, title, active}`                                                                                              |
+| `browser.closed` | Mac to app, and the relay's own | no             | `view_id`, `why`: `lag`, `gone`, `refused` or `ended` (an unknown short word is read as `ended`); `reason?`: the Mac's plain words, at most 300 characters |
+
+The envelope's own `id` and `ts` are the frame's id and time; the signed three also carry `device_id` and `osig`, like every owner frame.
+
+- **Input.** `ev` is an object with a `type` field, and each type refuses any field not listed: `click{x,y,button,count}` (`button`
+  `left`, `middle` or `right`; `count` 1 to 3), `down{x,y,button}` and `up{x,y,button}` (a press and a release; `click` stays for taps), `move{x,y}`, `wheel{x,y,dx,dy}` (`dx` and `dy` whole numbers from -10000 to 10000),
+  `key{key,code,mods,down}` (`key` and `code` 1 to 32 characters; `mods` a list of `alt`, `ctrl`, `meta`, `shift`, none twice), `text{s}`
+  (1 to 1024 characters), `nav{url}`, `back`, `forward`, `reload`, `tab{op,tab_id?}` (`op` `select`, `new` or `close`; `tab_id` required
+  for select and close and absent for new). `x` and `y` are whole numbers in FRAME pixels, 0 to 4096; the Mac scales them to the page's
+  CSS pixels. A `nav` address is at most 8 KiB, `http:` or `https:` with a host, or exactly `about:blank`, with no whitespace or control
+  character. A `tab_id` is 1 to 64 letters, digits, `_` or `-`.
+- **Pictures.** `jpeg` is the JPEG's own bytes, base64url without padding. At most **180 KiB** raw (`BROWSER_JPEG_MAX_BYTES`): the spec's
+  192 KiB becomes exactly 256 KiB once encoded, which is the relay's whole frame cap, so the schema stops lower and a test proves the
+  biggest frame (a full picture, a 2 KiB `url` and a 512-character `title`, every character escaped to six bytes) is under it. `url` (at
+  most 2048 characters) and `title` (at most 512) are only shown, never followed, and may be any text (`chrome-error://...` is fine).
+- **Flow control.** Per view, at most 3 frames or 512 KiB of pictures not yet acked. The Mac sends only within the window (it drops, it
+  does not queue) and the page sends `browser.ack{upto}` for each frame it draws. The relay stops sending to a socket with more than 1 MiB
+  waiting: the page gets `browser.closed{why:'lag'}` and the Mac is told the view ended.
+- **Limits.** 2 views open at once on the relay. An open the Mac does not answer within 30 s (a picture, `browser.tabs`, `browser.closed` or `error{ref}`) frees its place: the page hears `browser.closed{why:'refused'}` and the Mac `browser.closed{why:'refused'}` too; an `error{ref}` for the open frees it at once. Input at most 60 frames a second from one socket; above that the relay answers the usual
+  `error{rate_limited}`. A signed `browser.open` or `browser.input` older than two minutes (or that far ahead) writes and opens nothing:
+  the relay refuses it (`browser.closed{why:'refused'}` for an open, `error{bad_frame}` for an input) and the Mac checks again, with the phone's clock skew allowed. Input is AT MOST ONCE as in "Typing": the Mac takes a frame only when `n` is the
+  very next one for that `view_id`, with an `id` never seen, from the device that opened the view. There is no input
+  ack: a repeated or older `n` does nothing, and a skipped one ends the view (`refused`), so a page never types into a view that has
+  stopped listening. A frame the relay refused (`rate_limited`) never reached the Mac, so the page sends that `n` again, with those after it, after a pause of a second; the page sends at most 50 a second, and ends the view if it keeps being refused.
+- **At the Mac** (`apps/bridge/src/browser`): a view shows the tab in front and follows it (the Mac reads Chrome's tab strip twice a
+  second, so a switch or a new title shows within about half a second; a still page's title comes in `browser.tabs`); at most 12 pictures a second per view; a view whose pictures go unacked for two minutes
+  ends (`lag`); pointer positions scale from the pixels of the newest picture the page has acked, and nothing aimed at one tab's
+  picture (pointer, keys, text, an address, back, forward, reload) is carried out once another tab is in front; `click.count` is that click's number in a run, so a double click is a click with `count` 1 and then one with 2.
+- **Why a view ends** (`browser.closed{why}`): `lag` (the relay dropped the socket's frames), `gone` (the Mac went away), `refused` (the
+  open was refused: signature, device, age, replay, a Mac without the feature, or too many views), `ended` (the view ended at the Mac:
+  the browser closed, or the owner's `browser.close` was handled). A Mac that runs a browser lists `browser-view/1` even while
+  that browser is down: it answers an open `refused`, and ends views `ended`, with a `reason` the page shows. When the viewing socket closes, the relay tells the Mac
+  `browser.closed{why:'gone'}` for each of its views (it cannot sign a `browser.close` for the owner); watching again is a new open and
+  a new `view_id`.
+
 ## Errors and close codes
 
 `bad_frame`, `unauthorized`, `stepup_required`, `stepup_invalid`, `card_not_pending`, `card_expired`,

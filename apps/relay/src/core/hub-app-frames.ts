@@ -3,6 +3,7 @@
 // families (hub-chat.ts and the rest); the owner-device check each signed frame needs is `ownerDeviceOk` in hub.ts.
 import type { Frame } from '@talos-app/protocol'
 import type { AppRouter } from './apps.ts'
+import type { BrowserRouter } from './browser.ts'
 import type { EphemeralRouter } from './ephemeral.ts'
 import type { CardsCtx } from './hub-cards.ts'
 import { cardsFrames } from './hub-cards.ts'
@@ -31,6 +32,7 @@ export type AppFramesCtx = {
   schedules: ScheduleRouter
   ephemeral: EphemeralRouter
   term: TermRouter
+  browser: BrowserRouter
   appRouter: AppRouter
   sendApp(a: AppConn, frame: Record<string, unknown>): void
   appError(a: AppConn, code: string, message: string, ref?: unknown): void
@@ -166,6 +168,14 @@ export const appFrames = {
         return this.term.onApp(a.id, frame.device_id, frame, raw)
       case 'term.ack':
         return this.term.onAck(a.id, frame, raw)
+      // The browser stream (core/browser.ts): signed by the device like the terminal's, never stored, queued or replayed
+      case 'browser.open':
+      case 'browser.close':
+      case 'browser.input':
+        if (!this.ownerDeviceOk(a, frame.device_id, frame.id)) return
+        return this.browser.onApp(a.id, frame.device_id, frame, raw)
+      case 'browser.ack':
+        return this.browser.onAck(a.id, frame, raw)
       case 'pong':
       case 'error':
       case 'hello':

@@ -28,6 +28,7 @@ const FEATURES = [
   'term-view/1',
   'term-type/1',
   'term-shell/1',
+  'browser-view/1',
   'peer/1',
   'problems/1',
   'problems-install/1',
@@ -317,8 +318,17 @@ const NEEDS_STATE = new Set(['inbox.update', 'history.request'])
 const ASKER_ONLY = new Set(['history.page'])
 // A view is bound to the socket the Mac has answered the open of, and a request or view id is good once at the real relay:
 // these two facts are state, not the frame's type, so they are probed for the device check only.
-const VIEW_BOUND = new Set(['term.ack', 'term.resume', 'term.close', 'term.input', 'term.resize'])
-const ONE_USE_IDS = new Set(['app.request', 'term.open'])
+const VIEW_BOUND = new Set([
+  'term.ack',
+  'term.resume',
+  'term.close',
+  'term.input',
+  'term.resize',
+  'browser.ack',
+  'browser.close',
+  'browser.input',
+])
+const ONE_USE_IDS = new Set(['app.request', 'term.open', 'browser.open'])
 const types = (FRAME_TYPES as string[]).filter((ty) => !SKIP.has(ty) && HAS_FIXTURE(ty))
 const bridgeTypes = types.filter((ty) => !ASKER_ONLY.has(ty))
 const appTypes = types.filter((ty) => !NEEDS_STATE.has(ty))

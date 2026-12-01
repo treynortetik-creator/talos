@@ -21,6 +21,9 @@ export const failKeys = (id: string, runId: string | undefined, ds: string, stat
   `fail|${id}|${ds}|${status}`,
 ]
 
+/** Set beside the day's missed key when that miss was kept quiet (the job off or paused, its thread's session parked). */
+export const quietMissKey = (id: string, ds: string) => `quiet-miss|${id}|${ds}`
+
 export const SKIP_WORDS: Record<string, string> = {
   already_done: 'already done',
   running_elsewhere: 'running elsewhere',

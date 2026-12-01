@@ -27,6 +27,7 @@ import type { AppFrameContext, BridgeFrameContext, Bus, RichPushInput } from '..
 import { AppRouter } from './apps.ts'
 import { BridgeAlarms } from './bridge-alarms.ts'
 import { dropBridgeFrames as dropFrames, storedFrameIds as storedIds } from './bridge-frames.ts'
+import { BrowserRouter } from './browser.ts'
 import { markNeedsYouOwed, needsYouRefused } from './card-reminder.ts'
 import { DEFAULT_AGENT_CONFIG } from './default-config.ts'
 import { EphemeralRouter } from './ephemeral.ts'
@@ -68,6 +69,7 @@ import {
 } from './hub-types.ts'
 import type { UndeliveredCtx } from './hub-undelivered.ts'
 import { undeliveredFrames } from './hub-undelivered.ts'
+import { READ_BUCKETS } from './read-buckets.ts'
 import { ScheduleRouter } from './schedules.ts'
 import type { Store, StoredFrame } from './store.ts'
 import { TermRouter } from './term.ts'
@@ -108,6 +110,7 @@ export class Hub implements Bus {
   /** MCP Apps request routing (core/apps.ts): app.request to the bridge, app.response back to the asking socket. */
   readonly appRouter: AppRouter
   readonly term: TermRouter
+  readonly browser: BrowserRouter
   readonly bridgeFeatures: BridgeFeatures
   private twoStageBridge = false
   private schedules: ScheduleRouter
@@ -159,25 +162,18 @@ export class Hub implements Bus {
       appError,
     }
     this.ephemeral = new EphemeralRouter(host)
-    this.term = new TermRouter({
+    const streamHost = {
       ...host,
-      bridgeHas: (feature) => this.bridgeFeatures.has(feature),
-      buffered: (id) => this.apps.get(id)?.conn.bufferedAmount?.() ?? 0,
-    })
-    // each signed read's rate bucket (auth/limits.ts); an upload also waits longer: the Mac fetches up to 50 MB first
-    const bucket: Partial<Record<string, string>> = {
-      'search.query': 'search',
-      'files.sent': 'search', // a query over the Mac's history, like search
-      'speak.request': 'speak',
-      'fs.list': 'folders',
+      bridgeHas: (feature: string) => this.bridgeFeatures.has(feature),
+      buffered: (id: string) => this.apps.get(id)?.conn.bufferedAmount?.() ?? 0,
     }
-    for (const t of ['files.list', 'files.read', 'agents_md.read', 'agents_md.write', 'files.put']) bucket[t] = 'files'
-    bucket['bug.context'] = 'bug_context'
+    this.term = new TermRouter(streamHost)
+    this.browser = new BrowserRouter(streamHost)
     for (const t of V2_READ_OWNER_FRAME_TYPES)
       this.ephemeral.register(
         t,
         V2_READ_RESPONSE_FOR[t],
-        bucket[t] ?? 'memory',
+        READ_BUCKETS[t] ?? 'memory',
         t === 'files.put' ? FILES_PUT_ANSWER_MS : undefined,
       )
     this.appRouter = new AppRouter({
@@ -293,6 +289,7 @@ export class Hub implements Bus {
       d,
       readyExtras: this.readyExtras,
       presence: () => this.presence(),
+      bridgeHas: (feature) => this.bridgeFeatures.has(feature),
       cfg: () => this.cfg(),
       threads: () => this.threads(),
     }
@@ -301,6 +298,7 @@ export class Hub implements Bus {
       apps: this.apps,
       ephemeral: this.ephemeral,
       term: this.term,
+      browser: this.browser,
       appRouter: this.appRouter,
       isStopped: () => this.stopped,
       timers: this.timers,
@@ -322,6 +320,7 @@ export class Hub implements Bus {
       schedules: this.schedules,
       ephemeral: this.ephemeral,
       term: this.term,
+      browser: this.browser,
       appRouter: this.appRouter,
       sendApp: (a, frame) => this.sendApp(a, frame),
       appError: (a, code, message, ref) => this.appError(a, code, message, ref),
@@ -369,6 +368,7 @@ export class Hub implements Bus {
       appRouter: this.appRouter,
       ephemeral: this.ephemeral,
       term: this.term,
+      browser: this.browser,
       schedules: this.schedules,
       getConfig: () => this.config,
       setConfig: (config) => {

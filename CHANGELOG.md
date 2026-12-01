@@ -1,11 +1,32 @@
 # Changelog
 
+## A job you switch off stays quiet
+
+- Switching a scheduled job off in Schedules now also stops the "was missed" notes for it, and the same goes for Pause all.
+- A job whose thread's session is resting (parked for being idle, or by you) no longer posts "was missed" for a run it was
+  never asked to do. After a crash or a restart, or when it was asked and never started the run, you still hear about it.
+- `chronos list` on the Mac shows a switched-off job as `paused`, not `on`.
+
 ## Screenshot straight into a thread (Mac app)
 
 - Press ⌃⌥⌘S in any app, drag over part of the screen, and the picture is waiting in your last thread's message box. Add a line and send it, or remove it: nothing is sent for you. Space picks a whole window; Esc cancels.
 - The first time, macOS asks to let Talos record the screen. If macOS offers Quit & Reopen, say yes.
 - Change the keys in Talos Settings → General → Screenshot.
 - Needs the Mac app on this version.
+
+## The Browser panel: watch your agent's browser, and use it yourself
+
+- On a computer, open **Browser** beside a thread; on a phone, **Browser** is in the menu. You see the page your Mac's browser is showing, live, and can click, type, scroll, switch tabs and enter an address. Sign in to a site there and it stays signed in for you and your agent.
+- Needs the new relay and Mac app. If the browser on your Mac cannot run, the panel says why.
+
+## The Mac runs the browser for the panel
+
+- The Mac now keeps one browser running (Chrome for Testing, out of sight) that the browser panel shows and drives, and that your agent can share, so a site you sign in to stays signed in.
+- The agent's browser tools have to connect to this browser instead of starting their own on the same profile. Until they are set to, whichever starts first keeps the profile and the other cannot use it.
+
+## The wire frames for a browser panel
+
+- Talos now has the frames the app and the Mac use to show the agent's browser and take your clicks and keys.
 
 ## Approve any card straight from its iPhone notification
 

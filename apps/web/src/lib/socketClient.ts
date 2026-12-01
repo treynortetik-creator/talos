@@ -26,6 +26,7 @@ import { createSocketState } from './socket-state.ts'
 import type { SocketClient, SocketClientOptions } from './socket-types.ts'
 import { createSocketUpload } from './socket-upload.ts'
 import { createSocketAgentsMd } from './socketAgentsMd.ts'
+import { createSocketBrowser } from './socketBrowser.ts'
 import { createSocketBugs } from './socketBugs.ts'
 import { createSocketFiles } from './socketFiles.ts'
 import { createSocketFolders } from './socketFolders.ts'
@@ -145,6 +146,7 @@ export function createSocketClient(opts: SocketClientOptions): SocketClient {
     memoryFolders,
     bugs,
     term: createSocketTerm(c),
+    browser: createSocketBrowser(c),
     store,
     meta,
     api,

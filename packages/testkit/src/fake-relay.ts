@@ -36,6 +36,7 @@ import {
   WS_CLOSE,
 } from '@talos-app/protocol'
 import { WebSocket, WebSocketServer } from 'ws'
+import { FakeBrowserViews } from './fake-relay-browser.ts'
 import { CARD_CLOSED_ON_MAC, cardProblem, RelayCards } from './fake-relay-cards.ts'
 import { RelayHttp } from './fake-relay-http.ts'
 import { FakePeers } from './fake-relay-peers.ts'
@@ -128,7 +129,8 @@ export class FakeRelay {
   private appReqs = new Map<string, WebSocket>()
   /** The terminal views (core/term.ts): term_id -> the one app socket it is bound to. Never stored or replayed. */
   private termViews = new Map<string, WebSocket>()
-  private bridgeFeatures: string[] = []
+  private browser: FakeBrowserViews // the browser views (core/browser.ts): never stored or replayed
+  bridgeFeatures: string[] = [] // what the Mac's hello listed
   /** A replaced bridge was seen alive (its standby hello was turned away) and no hello has found the slot empty since (presence.superseded). */
   private superseded = false
   /** docs/SUBAGENTS.md: the last session.agents snapshot, memory only, handed out in `ready.session_agents`. */
@@ -140,6 +142,7 @@ export class FakeRelay {
     this.opts = opts
     this.host = opts.host ?? 'relay.example.com'
     this.config = opts.agentConfig ?? loadExampleConfig('default')
+    this.browser = new FakeBrowserViews(this, opts)
     this.cards = new RelayCards(() => (this.opts.now ?? Date.now)())
     this.peers = new FakePeers({
       now: () => (this.opts.now ?? Date.now)(),
@@ -201,6 +204,7 @@ export class FakeRelay {
   }
 
   async stop(): Promise<void> {
+    this.browser.stop()
     for (const s of this.sockets) s.terminate()
     this.appWss.close()
     this.bridgeWss.close()
@@ -362,7 +366,7 @@ export class FakeRelay {
     return out
   }
 
-  private sendTo(ws: WebSocket, dir: RelayDirection, f: Record<string, unknown>) {
+  sendTo(ws: WebSocket, dir: RelayDirection, f: Record<string, unknown>) {
     if (this.blackHole && dir === 'to_bridge') {
       this.blackHoled++
       return
@@ -416,6 +420,7 @@ export class FakeRelay {
       clearTimeout(timer)
       if (this.bridge === ws) {
         this.bridge = null
+        this.browser.bridgeGone()
         this.broadcastPresence()
       }
     })
@@ -464,6 +469,7 @@ export class FakeRelay {
           clearTimeout(timer)
           this.bridgeFeatures = frame.client.features ?? []
           live?.close(WS_CLOSE.SUPERSEDED)
+          if (live) this.browser.bridgeGone()
           if (!live) this.superseded = false
           this.bridge = ws
           this.sendTo(
@@ -492,6 +498,7 @@ export class FakeRelay {
   }
 
   private onBridgeFrame(ws: WebSocket, frame: Frame, raw: Record<string, unknown>) {
+    if (frame.type.startsWith('browser.')) return this.browser.fromMac(frame, raw)
     switch (frame.type) {
       case 'ping':
         return this.sendTo(ws, 'to_bridge', mkFrame('pong', { nonce: frame.nonce }))
@@ -535,6 +542,7 @@ export class FakeRelay {
       case 'health.beat':
         return
       case 'error': {
+        if (frame.ref && this.browser.onError(frame.ref, raw)) return
         // The Mac refused a card.resolve before acting on it: the card is pending again, or expired if it lapsed, and the
         // apps are told (hub.ts rollbackRejectedResolve).
         const resolved = frame.ref ? this.resolveRefs.get(frame.ref) : undefined
@@ -702,6 +710,7 @@ export class FakeRelay {
       clearTimeout(timer)
       this.apps.delete(ws)
       this.limited.delete(ws)
+      this.browser.dropSocket(ws)
     })
     ws.on('message', (data) => {
       const text = data.toString()
@@ -773,14 +782,9 @@ export class FakeRelay {
   private onAppFrame(ws: WebSocket, frame: Frame, raw: Record<string, unknown>) {
     if (SCHEDULE_OWNER.has(frame.type)) return this.onScheduleFrame(ws, frame, raw)
     if (V2_READ.has(frame.type)) return this.onReadFrame(ws, frame, raw)
-    if (
-      frame.type === 'term.open' ||
-      frame.type === 'term.resume' ||
-      frame.type === 'term.close' ||
-      frame.type === 'term.input' ||
-      frame.type === 'term.resize' ||
-      frame.type === 'term.ack'
-    ) {
+    if (frame.type.startsWith('browser.')) return this.browser.fromApp(ws, frame, raw)
+    // every term.* an app may send (the direction was checked as the frame was read)
+    if (frame.type.startsWith('term.') && 'term_id' in frame) {
       if (frame.type === 'term.open') {
         if (!this.bridgeConnected)
           return this.sendTo(

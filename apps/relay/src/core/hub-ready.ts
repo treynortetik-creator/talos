@@ -3,6 +3,7 @@
 import {
   ASK_TABS_FEATURE,
   BRIDGE_STANDBY_FEATURE,
+  BROWSER_VIEW_FEATURE,
   CONFIG_PROPOSE_FEATURE,
   CUSTOM_THEMES_FEATURE,
   FEATURES_IMPLIED_FEATURE,
@@ -35,6 +36,8 @@ export type ReadyCtx = {
   presence(): PresenceT
   cfg(): Parameters<typeof withLegacyMirror>[0] | typeof DEFAULT_AGENT_CONFIG
   threads(): ThreadT[]
+  /** The live Mac lists this feature in its hello. */
+  bridgeHas(feature: string): boolean
 }
 
 export const readyFrames = {
@@ -68,7 +71,14 @@ export const readyFrames = {
         // the same for a card of several questions: this relay passes its signed answers and ships a page that draws it
         .concat(!forApp && bridgeFeatures.includes(ASK_TABS_FEATURE) ? [ASK_TABS_FEATURE] : [])
         // and for the generic menu card: this relay takes the kind and ships a page that draws it
-        .concat(!forApp && bridgeFeatures.includes(GENERIC_SELECT_FEATURE) ? [GENERIC_SELECT_FEATURE] : []),
+        .concat(!forApp && bridgeFeatures.includes(GENERIC_SELECT_FEATURE) ? [GENERIC_SELECT_FEATURE] : [])
+        // and for the browser panel's stream (core/browser.ts): past the cap, so only to the Mac whose hello lists it, and to an app
+        // while its Mac lists it
+        .concat(
+          (forApp ? this.bridgeHas(BROWSER_VIEW_FEATURE) : bridgeFeatures.includes(BROWSER_VIEW_FEATURE))
+            ? [BROWSER_VIEW_FEATURE]
+            : [],
+        ),
     })
     if (!forApp) return base
     const cfg = this.cfg()

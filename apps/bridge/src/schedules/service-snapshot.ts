@@ -4,11 +4,14 @@
 import {
   dateOfRunKey,
   type HealthIssueT,
+  leadThreadFor,
   runsInSession,
   type SchedulerHealthT,
   type ScheduleSnapshotT,
   type ScheduleT,
   safeLine,
+  supervisorFresh,
+  type WorkerStoppedWhyT,
 } from '@talos-app/protocol'
 import { defaultThreadRef, postSystemNotice } from '../context.ts'
 import { scheduleStatusFrame } from '../frames-out.ts'
@@ -18,7 +21,7 @@ import { type AdapterError, healthState, issueFor } from './chronos-adapter.ts'
 import { hostLabel, localZone } from './discovery.ts'
 import { syncBackgroundMemory } from './job-memory-background.ts'
 import type { ScheduleService } from './service.ts'
-import { FAILURE_STATUSES, FAILURE_WORDS, failKeys, NOTICE_MAX_AGE_MS } from './service-shared.ts'
+import { FAILURE_STATUSES, FAILURE_WORDS, failKeys, NOTICE_MAX_AGE_MS, quietMissKey } from './service-shared.ts'
 import { withMainMark } from './sidecar.ts'
 
 /** Never throws: a hung or unreadable scheduler is a snapshot with a health issue, from the last good one when we have it. */
@@ -182,13 +185,68 @@ export async function noticesFor(this: ScheduleService, snap: ScheduleSnapshotT)
     }
     if (s.today === 'missed') {
       // One notice per job per DAY: with several fire times, each slot a closed session misses would otherwise say it again.
-      const ds = dateOfRunKey(this.chronos()?.dayOf(s.id) ?? this.iso().slice(0, 10))
+      const ds = this.missedDay(s.id)
       const keys = failKeys(s.id, undefined, ds, 'missed')
-      if (ds >= cutoff && !keys.some((k) => this.sidecar.wasNotified(k)))
-        await this.reportFailure(s, 'missed', ds, keys)
+      if (ds >= cutoff && !keys.some((k) => this.sidecar.wasNotified(k))) {
+        // A quiet miss is marked as told, so it is not announced later, when the job is switched on or the session wakes.
+        if (this.quietMiss(s, snap.health)) this.markAll([...keys, quietMissKey(s.id, ds)])
+        else await this.reportFailure(s, 'missed', ds, keys)
+      }
     }
     if (s.today === 'held' && this.managed(snap)) await this.noticeHeld(s)
   }
+}
+
+/** The run key of the slot Chronos shows for a job (today's date when it showed none). */
+export function missedSlot(this: ScheduleService, jobId: string): string {
+  return this.chronos()?.dayOf(jobId) ?? this.iso().slice(0, 10)
+}
+
+/** The date of that slot: what a missed notice is counted under. */
+export function missedDay(this: ScheduleService, jobId: string): string {
+  return dateOfRunKey(this.missedSlot(jobId))
+}
+
+/** The parks that are a session at rest. A crash, a restart or any other end is something the owner may have to act on. */
+const RESTING: ReadonlySet<WorkerStoppedWhyT> = new Set<WorkerStoppedWhyT>(['idle', 'owner'])
+
+/**
+ * Is the thread's own session at rest? Only a running supervisor's word counts: a dead one leaves `parked` in workers.json for
+ * good (the same two checks as `thread_session status`).
+ */
+export function sessionResting(this: ScheduleService, threadId: string): boolean {
+  const lead = leadThreadFor(this.ctx.config.config, threadId)
+  if (lead === undefined) return false
+  const file = this.workers.read()
+  if (!file || !supervisorFresh(file, this.now()) || !file.supervisor.workers_supported) return false
+  const e = file.threads[lead]
+  return e?.state === 'parked' && !!e.stopped_why && RESTING.has(e.stopped_why)
+}
+
+/**
+ * A miss the owner is not told about: nobody expected the run (the job is off or paused, which is what the app's off switch
+ * does, or everything is paused: Chronos still calls such a slot missed), or the session of the job's thread is at rest and
+ * holds no offer of that slot. An offer it was sent and never started (or gave back with SKIP) decides: only the latter is quiet.
+ */
+export function quietMiss(this: ScheduleService, s: ScheduleT, health: SchedulerHealthT): boolean {
+  if (!s.enabled || s.paused || health.paused_all) return true
+  if (!this.sessionResting(this.threadOfJob(s.id).id)) return false
+  const slot = this.missedSlot(s.id)
+  return !this.sidecar
+    .offersOfDay(s.id, dateOfRunKey(slot))
+    .some((o) => o.trigger === 'clock' && o.ds === slot && !o.released)
+}
+
+/** The jobs missed today that are worth telling: the heartbeat's "schedule failures" source reads these. */
+export function missedJobs(this: ScheduleService): Array<{ id: string; name: string; ds: string }> {
+  const snap = this.lastGood
+  if (!snap) return []
+  return snap.schedules.flatMap((s) => {
+    if (s.today !== 'missed') return []
+    const ds = this.missedDay(s.id)
+    if (this.quietMiss(s, snap.health) || this.sidecar.wasNotified(quietMissKey(s.id, ds))) return []
+    return [{ id: s.id, name: s.name, ds }]
+  })
 }
 
 /** Marks every key; false (and stop) on the first refused save, so the caller does not post a notice that noticesFor will repeat. */

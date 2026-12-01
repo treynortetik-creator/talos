@@ -27,6 +27,7 @@ export const IconArrowDown = (p: P) => <Icon d={'M12 5v14M6 13l6 6 6-6'} {...p} 
 export const IconShare = (p: P) => (
   <Icon d={'M12 15V3M8 7l4-4 4 4M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1'} {...p} />
 )
+export const IconReload = (p: P) => <Icon d={'M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6'} {...p} />
 export const IconPlus = (p: P) => <Icon d={'M12 5v14M5 12h14'} {...p} />
 export const IconMic = (p: P) => (
   <Icon d={'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3'} {...p} />
@@ -93,6 +94,7 @@ export const IconSun = (p: P) => (
 )
 export const IconSearch = (p: P) => <Icon d={'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4'} {...p} />
 export const IconTerminal = (p: P) => <Icon d={'M4 5h16v14H4zM8 10l3 2-3 2M13 15h4'} {...p} />
+export const IconBrowser = (p: P) => <Icon d={'M3 5h18v14H3zM3 9h18M6 7h.01M9 7h.01'} {...p} />
 export const IconBook = (p: P) => <Icon d={'M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h10'} {...p} />
 export const IconBug = (p: P) => (
   <Icon

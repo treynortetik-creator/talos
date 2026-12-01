@@ -882,6 +882,8 @@ def health(cfg, at=None):
         try:
             if C.is_held(cfg, j):
                 add("held_jobs", j["id"])
+            if paused_all or C.is_paused(cfg, j["id"]):
+                continue            # nobody expected a paused job to run: its passed slots are not news
             if j.get("enabled") is True and C.clock_on(j) and C.is_times(j):
                 # a missed slot is not news when the next one covers it: report only two missed slots in a row
                 born = str(j.get("created") or "")[:10]

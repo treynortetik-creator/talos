@@ -1345,6 +1345,13 @@ Why this and not the alternatives:
    running in its window" only when the job was never offered; "it was skipped at its time (paused) and did not come due
    again in its window" when the session answered the offer with SKIP; "the session was asked to run it and never started
    it" when an offer went out and no `schedule_run_start` claimed it.
+   **No row** (and nothing for the heartbeat's schedule failures) when nobody expected the run: the job is off or paused
+   (the app's row switch is a pause) or everything is paused. Nor when the thread's own session is at rest and was not
+   left owing the run: `workers.json` has it `parked` with `stopped_why` `idle` or `owner`, the supervisor's heartbeat is
+   fresh with `workers_supported`, and no clock offer of that slot is still outstanding (one given back with SKIP is
+   not). Chronos still calls such a day `missed`; the bridge marks it as handled, so it is not announced later, after a
+   resume or a wake. Every other miss is reported: a crash or restart park, a stale supervisor, a `failed` wake, an
+   offer nobody started.
 5. **An offer that ends in SKIP is given back.** When `schedule_run_start` answers SKIP before anything was claimed (the
    job was paused, on hold, not due), the offer is marked released in the sidecar. If Chronos lists the job as due again
    (the owner resumed it inside the window), the runner offers it again under a new run id; the old id is dead. At most

@@ -105,6 +105,7 @@ export function register(services: RelayServices): void {
   // Services made by createRelayServices carry a runtime; the unit-test fakes do not, and need no timers.
   findRuntime(services)?.start()
   const hub = findRuntime(services)?.hub
+  hub?.onBridgeGone(() => hub.browser.bridgeGone()) // the browser views end with the Mac too
   hub?.onBridgeGone(() => hub.term.bridgeGone()) // the terminal views end with the Mac; nothing waits for its next hello
   registerProblems(services)
   registerBugReports(services) // the Mac's `consumed` for a report marks it filed

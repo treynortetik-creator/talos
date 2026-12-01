@@ -8,7 +8,6 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  dateOfRunKey,
   needsSchedulesV2,
   runsInSession,
   SCHEDULES_FEATURE,
@@ -24,6 +23,7 @@ import { HeartbeatRunner, type HeartbeatSeams, type HeartbeatWake, type RunnerDe
 import { HeartbeatTester } from '../heartbeat/test-run.ts'
 import { makeWake, triageAvailable } from '../heartbeat/wake.ts'
 import { WakeMe } from '../wake-me/service.ts'
+import { WorkersReader } from '../worker/files.ts'
 import type { AdapterError, ChronosAdapter } from './chronos-adapter.ts'
 import { type Discovered, discover } from './discovery.ts'
 import { InstanceRegistry } from './instances.ts'
@@ -74,6 +74,9 @@ import { MAIN_PROPOSER, NEEDS_V2 } from './service-shared.ts'
 import {
   degraded,
   markAll,
+  missedDay,
+  missedJobs,
+  missedSlot,
   missedWhy,
   noteByDay,
   noticeHeld,
@@ -81,9 +84,11 @@ import {
   overlay,
   pauseJobsOfArchivedThreads,
   postFailure,
+  quietMiss,
   reportFailure,
   safeSnapshot,
   sendStatus,
+  sessionResting,
   syncJobMemory,
 } from './service-snapshot.ts'
 import {
@@ -136,6 +141,8 @@ export class ScheduleService {
   readonly jobMemory: JobMemory
   readonly bgMemory = newBackgroundMemoryState()
   readonly instances: InstanceRegistry
+  /** The supervisor's workers.json, read again only when the file changes. */
+  readonly workers: WorkersReader
   disc: Discovered | null = null
   private unansweredAt = 0
   private queueTail: Promise<unknown> = Promise.resolve()
@@ -175,6 +182,7 @@ export class ScheduleService {
     readonly deps: ScheduleServiceDeps,
   ) {
     this.instances = new InstanceRegistry(join(ctx.paths.home, 'instances'))
+    this.workers = new WorkersReader(ctx.paths.home)
     this.sidecar = new Sidecar(
       ctx.paths.home,
       () => this.gate(),
@@ -213,14 +221,7 @@ export class ScheduleService {
         home: ctx.paths.home,
         userHome: ctx.env.userHome,
         runs: () => Object.entries(this.sidecar.all.runs),
-        missed: () =>
-          (this.lastGood?.schedules ?? [])
-            .filter((j) => j.today === 'missed')
-            .map((j) => ({
-              id: j.id,
-              name: j.name,
-              ds: dateOfRunKey(this.chronos()?.dayOf(j.id) ?? this.iso().slice(0, 10)),
-            })),
+        missed: () => this.missedJobs(),
         jobName: (id) => safeLine(this.lastGood?.schedules.find((j) => j.id === id)?.name ?? id),
         selfJobId,
         ...(seams.ghBin ? { ghBin: seams.ghBin } : {}),
@@ -525,6 +526,21 @@ export class ScheduleService {
   }
   missedWhy(...a: Parameters<typeof missedWhy>) {
     return missedWhy.call(this, ...a)
+  }
+  missedSlot(...a: Parameters<typeof missedSlot>) {
+    return missedSlot.call(this, ...a)
+  }
+  sessionResting(...a: Parameters<typeof sessionResting>) {
+    return sessionResting.call(this, ...a)
+  }
+  missedDay(...a: Parameters<typeof missedDay>) {
+    return missedDay.call(this, ...a)
+  }
+  quietMiss(...a: Parameters<typeof quietMiss>) {
+    return quietMiss.call(this, ...a)
+  }
+  missedJobs(...a: Parameters<typeof missedJobs>) {
+    return missedJobs.call(this, ...a)
   }
   pauseJobsOfArchivedThreads(...a: Parameters<typeof pauseJobsOfArchivedThreads>) {
     return pauseJobsOfArchivedThreads.call(this, ...a)

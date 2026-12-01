@@ -2,6 +2,10 @@
 
 ## Next release
 
+- **`chronos list` shows a paused job as `paused`.** A pause (one job, or everything) leaves `enabled` alone, so the list said `on`
+  with a next fire time for a job that nothing would start. It now says `paused` with no next time; `disabled` is unchanged.
+  `health` no longer reports a paused job under `missed_recently`, nor any job while everything is paused.
+
 - **A stall that can record nothing holds its job for an hour, and says so.** When a launch stall can write neither the stalled
   marker nor the block, the job's claim is kept for one hour so the next tick does not start it again, and the run log and
   `chronos.log` get one `NEEDS-YOU` line naming the claim. After the hour the job is tried again if it is still inside its catch-up

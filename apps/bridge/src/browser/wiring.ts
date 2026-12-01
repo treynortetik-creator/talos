@@ -1,0 +1,89 @@
+// Builds the browser panel for a live main bridge (bridge.ts): the keeper of Chrome (chrome.ts) and the stream (view.ts). Only the bridge in the default Talos folder of a Mac runs a browser by
+// itself: a bridge in any other folder (a test, a sandbox) must not take the owner's port or profile, so it runs one only when
+// TALOS_APP_BROWSER_CHROME names a binary, and then in a profile of its own folder, on a free port Chrome picks.
+// `TALOS_APP_BROWSER_CHROME=off` turns it off, and closes the browser an earlier bridge left running.
+import { join } from 'node:path'
+import { type BridgeEnv, defaultHome } from '../config.ts'
+import type { BridgeContext } from '../context.ts'
+import { connectCdp } from './cdp.ts'
+import { BROWSER_PORT, ChromeKeeper } from './chrome.ts'
+import { findChromeForTesting } from './find-chrome.ts'
+import { BrowserService } from './view.ts'
+
+/** What the wiring needs of the keeper (a test hands in its own). */
+export type ChromeLike = {
+  readonly reachable: boolean
+  readonly wsUrl: string | null
+  /** Why there is no browser, in plain words. */
+  readonly reason?: string | null
+  start(): void
+  stop(): Promise<void>
+  onChange(fn: () => void): void
+}
+
+export type BrowserWiringOptions = {
+  /** Test seam: the browser's keeper (a real Chrome in production). */
+  keeper?: ChromeLike
+}
+
+/** Where Chrome is, which profile and which DevTools port it gets, or null when this bridge runs no browser. */
+export function browserPlace(
+  env: Pick<BridgeEnv, 'home' | 'userHome' | 'testRoot' | 'browserChrome'>,
+  platform: string = process.platform,
+  home: string = defaultHome(),
+): { binary: () => string | null; profileDir: string; port: number } | null {
+  const named = env.browserChrome
+  if (named === 'off') return null
+  const own = env.home === home && !env.testRoot
+  if (!named && (!own || platform !== 'darwin')) return null
+  return {
+    binary: () => named ?? findChromeForTesting(env.userHome),
+    // the profile the agent's browser tools have used all along, beside the app's folder
+    profileDir: own ? join(env.home, '..', 'browser', 'profile') : join(env.home, 'browser', 'profile'),
+    port: own ? BROWSER_PORT : 0,
+  }
+}
+
+/** Switched off: the browser the bridge of this folder left running, if any, is closed. */
+export async function closeSwitchedOff(
+  env: Parameters<typeof browserPlace>[0],
+  keeper: (place: NonNullable<ReturnType<typeof browserPlace>>) => { close(): Promise<void> },
+  platform: string = process.platform,
+  home: string = defaultHome(),
+): Promise<void> {
+  if (env.browserChrome !== 'off') return
+  const place = browserPlace({ ...env, browserChrome: undefined }, platform, home)
+  // a port Chrome picked is never left running
+  if (place && place.port !== 0) await keeper(place).close()
+}
+
+export function createBrowserService(
+  ctx: BridgeContext,
+  env: BridgeEnv,
+  o: BrowserWiringOptions | undefined,
+): BrowserService | undefined {
+  let keeper = o?.keeper
+  if (!keeper) {
+    const make = (at: NonNullable<ReturnType<typeof browserPlace>>) =>
+      new ChromeKeeper({ clock: ctx.clock, log: ctx.log, ...at })
+    const place = browserPlace(env)
+    if (!place) {
+      void closeSwitchedOff(env, make).catch(() => ctx.log.warn('the switched-off browser could not be closed'))
+      return undefined
+    }
+    keeper = make(place)
+  }
+  const chrome = keeper
+  const service = new BrowserService({
+    clock: ctx.clock,
+    log: ctx.log,
+    send: (frame) => ctx.transport.sendEphemeral(frame),
+    chrome,
+    connect: (url) => connectCdp(url, { clock: ctx.clock }),
+    deviceOk: (id) => ctx.devices.pinnedKey(id) !== undefined,
+    dispose: () => chrome.stop(),
+  })
+  chrome.onChange(() => service.chromeChanged())
+  chrome.start()
+  return service
+}

@@ -6,6 +6,7 @@ import {
   ALWAYS_ALLOW_TOOLS_FEATURE,
   ASK_TABS_FEATURE,
   ATTEST_FEATURE,
+  BROWSER_VIEW_FEATURE,
   DRIVING_FEATURE,
   FILES_FEATURE,
   FILES_PUT_FEATURE,
@@ -92,6 +93,8 @@ export function bridgeFeatures(svc: {
   paneRun?: { available: boolean } | undefined
   /** The read-only terminal view (src/term): the live main bridge with tmux. */
   term?: { available: boolean; canType?: boolean; canShell?: boolean } | undefined
+  /** The browser panel (src/browser): there when this bridge runs a browser, up or down (an open then says why). */
+  browser?: object | undefined
   /** "Add plugin to agent" (src/plugins): present on a live main bridge, which is the one that answers `plugin.add.request`. */
   agentPlugins?: unknown
   /** Sub-threads: advertised only while the Mac app reports it checks a sub-thread's folder (workers.json). */
@@ -161,6 +164,8 @@ export function bridgeFeatures(svc: {
     ...(svc.term?.available && svc.term.canType ? [TERM_TYPE_FEATURE] : []),
     // a login shell on the Mac app's shell.sock (piece 3): last of all, after typing, so an older page goes without it too
     ...(svc.term?.available && svc.term.canShell ? [TERM_SHELL_FEATURE] : []),
+    // the browser panel, whether or not Chrome answers just now: newest, so an older page goes without it first
+    ...(svc.browser ? [BROWSER_VIEW_FEATURE] : []),
   ]
 }
 

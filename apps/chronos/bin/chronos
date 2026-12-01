@@ -3,7 +3,7 @@
 
   chronos env                          shell assignments for the bash scripts
   chronos due                          jobs the tick would start right now (id|date); changes nothing
-  chronos list                         every job, its schedule and next fire time
+  chronos list                         every job, its schedule, on | paused | disabled, and next fire time
   chronos busy                         every live claim (a clock run, a Run now, a trigger event run): id|claim; nothing printed = no run is going
   chronos hold | unhold                stop / allow new starts while Talos's update replaces these files (the PAUSED marker; an owner's own pause is never touched)
   chronos claim <id> [YYYY-MM-DD[THHMM]] [--unattended]   atomic claim: CLAIMED | ALREADY_DONE | FAILED_TODAY | RUNNING_ELSEWHERE | NOT_DUE
@@ -91,9 +91,12 @@ def main(argv):
         if bad:
             sys.stderr.write("jobs file unreadable (%s): %d entr%s not a job object with an id\n" % (cfg["jobs_file"], len(bad), "y is" if len(bad) == 1 else "ies are"))
             return 3
+        all_paused = os.path.exists(cfg["pause_all"])
         for j in jobs:
-            nf = C.next_fires(j, C.now(), 1) if j.get("enabled") else []
-            print("%-24s %-34s %-9s next: %s" % (j["id"], C.english(j), "on" if j.get("enabled") else "disabled",
+            on = bool(j.get("enabled"))
+            paused = on and (all_paused or C.is_paused(cfg, str(j["id"])))     # a paused job stays enabled, but nothing starts it
+            nf = C.next_fires(j, C.now(), 1) if on and not paused else []
+            print("%-24s %-34s %-9s next: %s" % (j["id"], C.english(j), "disabled" if not on else "paused" if paused else "on",
                                                  C.iso(nf[0]) if nf else "-"))
     elif cmd == "claim" and args:
         res = C.claim(cfg, args[0], unattended="--unattended" in args, ds=next((a for a in args[1:] if not a.startswith("--")), None))

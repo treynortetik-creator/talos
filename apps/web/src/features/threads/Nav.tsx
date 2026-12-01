@@ -11,6 +11,7 @@ import { cn } from '../../ui/cn.ts'
 import {
   IconBell,
   IconBook,
+  IconBrowser,
   IconBug,
   IconClock,
   IconFile,
@@ -23,11 +24,14 @@ import {
 import { Mascot } from '../../ui/Mascot.tsx'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { Wordmark } from '../../ui/Wordmark.tsx'
+import { useBrowserViewListed } from '../browser/listed.ts'
 import { BUG_LABEL, bugPlacement } from '../bugreport/BugButton.tsx'
 import { openBugReport } from '../bugreport/store.ts'
 import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
 import { THREAD_FILES_TITLE, useThreadFilesOn } from '../files/threadFilesLink.ts'
+import { PANES_QUERY } from '../panes/Panes.tsx'
 import { useSchedulesDot, useSchedulesSync } from '../schedules/sync.ts'
+import { useMediaQuery } from '../settings/useMedia.ts'
 import { useTermViewListed } from '../terminal/openTerminal.ts'
 import { ThreadManageList } from './manage/ThreadManageList.tsx'
 import { SUB_TOGGLE_PAD, SubThreadToggle } from './SubThreadToggle.tsx'
@@ -181,6 +185,9 @@ export function Sidebar() {
   )
   const filesOn = useThreadFilesOn()
   const termViewListed = useTermViewListed()
+  const browserListed = useBrowserViewListed()
+  // a computer with room for the pane column opens the browser as a pane in a thread; narrower, it is this link
+  const panesWide = useMediaQuery(PANES_QUERY)
   /** The row's words: shown beside the icon, read aloud but not drawn on the rail. */
   const text = (label: string) => (collapsed ? <span className="sr-only">{label}</span> : label)
   const tip = (label: string) => (collapsed ? { title: label } : {})
@@ -398,6 +405,15 @@ export function Sidebar() {
               <IconTerminal width={20} height={20} />
             </span>
             {text('Terminal')}
+          </NavLink>
+        )}
+        {/* The agent's own browser on the Mac, live, once the Mac lists it. */}
+        {browserListed && !panesWide && (
+          <NavLink to="/browser" className={link} {...tip('Browser')} data-testid="nav-browser">
+            <span className="grid size-7 place-items-center">
+              <IconBrowser width={20} height={20} />
+            </span>
+            {text('Browser')}
           </NavLink>
         )}
         {bugPlacement() === 'b' && (
