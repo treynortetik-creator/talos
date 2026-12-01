@@ -12,6 +12,7 @@ import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
 import { needsOwnerNow, placedAt } from '../cards/logic.ts'
 import { useNow } from '../cards/util.ts'
 import { ImageViewer, useVoiceOrder, VoiceOrderContext } from './Attachments.tsx'
+import { shownChoicesId } from './ChoiceButtons.tsx'
 import {
   FOLLOW_NEW_TEXT,
   isFollowing,
@@ -493,6 +494,8 @@ export function Timeline({
   // Announce new agent replies politely.
   const lastAgent = [...messages].reverse().find((m) => m.author === 'agent')
 
+  // buttons wait for this run's first `ready`: a cached snapshot can hold a question already answered elsewhere
+  const choicesId = shownChoicesId(messages, readySeq !== undefined && connection === 'online')
   let prevDay = ''
   return (
     <VoiceOrderContext.Provider value={order}>
@@ -592,6 +595,7 @@ export function Timeline({
                       inbox={inbox}
                       onOpenImage={setViewer}
                       onOpenItem={onOpenItem}
+                      choicesOpen={r.message.id === choicesId}
                     />
                   ) : r.card ? (
                     <TimelineCard card={r.card} threadName={threadName} highlighted={r.card.id === highlightCard} />

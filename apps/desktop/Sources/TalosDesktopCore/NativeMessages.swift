@@ -205,6 +205,9 @@ public enum NativeToWeb: Equatable, Sendable {
   /// What became of a Run for the terminal pane that the app accepted or refused (`run_result`): the page shows it by the message it
   /// sent. `reason` is present exactly when `ok` is false. Carries no text the shell printed.
   case runResult(clientMsgId: String, ok: Bool, reason: RunResultReason?)
+  /// The screenshot hotkey's picture (`capture_drop`): the page puts it in a thread's composer as a pending attachment, never
+  /// sent, and answers `capture_ack`. nil thread = the one last on screen. Only a page that lists `capture-drop` gets it.
+  case captureDrop(req: String, threadId: String?, dataB64: String, width: Int, height: Int)
 
   public var object: [String: Any] {
     switch self {
@@ -229,6 +232,11 @@ public enum NativeToWeb: Equatable, Sendable {
       var o: [String: Any] = ["type": "run_result", "client_msg_id": id, "ok": ok]
       if let reason { o["reason"] = reason.rawValue }
       return o
+    case .captureDrop(let r, let t, let d, let w, let h):
+      return [
+        "type": "capture_drop", "req": r, "thread_id": t.map { $0 as Any } ?? NSNull(), "mime": "image/png", "data_b64": d,
+        "width": w, "height": h, "mode": "region",
+      ]
     }
   }
 
@@ -250,6 +258,10 @@ public enum NativeToWeb: Equatable, Sendable {
     case .folderPicked(let r, let p, let why):
       return CompanionReq.isValid(r) && (p.map(FolderPath.isValid) ?? true) && !(p != nil && why != nil) ? m : nil
     case .runResult(let id, let ok, let reason): return PaneRun.isMsgId(id) && ok == (reason == nil) ? m : nil
+    case .captureDrop(let r, let t, let d, let w, let h):
+      let edge = 1...CaptureImage.maxEdge
+      return CompanionReq.isValid(r) && (t.map(ThreadIdRule.isValid) ?? true) && !d.isEmpty
+        && d.utf8.count <= (CaptureImage.maxBytes + 2) / 3 * 4 && edge.contains(w) && edge.contains(h) ? m : nil
     }
   }
 

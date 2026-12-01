@@ -234,3 +234,4 @@ talos-unit-tabs-wanted-
 talos-pane-swap-park-
 talos-generic-swap-
 talos-pane-swap-blink-
+shot-

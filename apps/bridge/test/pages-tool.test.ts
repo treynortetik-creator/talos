@@ -3,12 +3,25 @@
 // said plainly, a bad title stopped before anything is sent, and no share tool anywhere.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
+import { mkdtempSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { PAGES_FULL } from '@talos-app/protocol'
 import { AGENT_TOOL_NAMES, PAGE_BRIDGE_TOOLS, WORKER_THREAD_LOCKED_TOOLS } from '../src/tools/table.ts'
 import { type Harness, startHarness } from './helpers.ts'
 
 let h: Harness
-afterEach(async () => h?.stop())
+const dirs: string[] = []
+/** A folder outside the Talos home, as an agent's work folder is. */
+const outside = () => {
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), 'pages-'))
+  dirs.push(dir)
+  return dir
+}
+afterEach(async () => {
+  await h?.stop()
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
+})
 
 const HTML = '<!doctype html><title>Rota</title><p>week 46</p>'
 const pageCalls = () => h.relay.http.filter((r) => r.path.startsWith('/bridge/pages'))
@@ -110,6 +123,73 @@ describe('publish_page', () => {
     ]) {
       const res = await h.bridge.callTool('publish_page', { thread_id: 'general', ...args })
       expect(res.isError).toBe(true)
+    }
+    expect(pageCalls()).toEqual([])
+  })
+
+  test('file_path: the Mac reads the file and publishes its bytes, like inline html', async () => {
+    h = await startHarness()
+    const file = join(outside(), 'rota.html')
+    writeFileSync(file, HTML)
+    const res = await h.bridge.callTool('publish_page', { thread_id: 'general', title: 'Rota', file_path: file })
+    expect(res.isError, res.content[0]?.text).toBeFalsy()
+    expect(json(res).version).toBe(createHash('sha256').update(HTML).digest('hex'))
+    expect(pageCalls()[0]?.body.toString('utf8')).toBe(HTML)
+    await h.relay.expectFrame('reply', (r) => r.message.page?.page_id === json(res).page_id, {
+      direction: 'from_bridge',
+    })
+  })
+
+  test('both html and file_path, or neither, is refused before anything is sent', async () => {
+    h = await startHarness()
+    const file = join(outside(), 'rota.html')
+    writeFileSync(file, HTML)
+    for (const args of [{ html: HTML, file_path: file }, {}, { html: '', file_path: file }]) {
+      const res = await h.bridge.callTool('publish_page', { thread_id: 'general', title: 'Rota', ...args })
+      expect(res.isError).toBe(true)
+      expect(res.content[0]?.text).toBe('give exactly one of html or file_path')
+    }
+    expect(pageCalls()).toEqual([])
+  })
+
+  test('file_path obeys the same path rules as reply files: nothing protected, relative or missing is sent', async () => {
+    h = await startHarness()
+    const dir = outside()
+    writeFileSync(join(dir, '.env'), 'KEY=placeholder')
+    writeFileSync(join(h.home, 'notes.html'), HTML)
+    symlinkSync(join(h.home, 'notes.html'), join(dir, 'innocent.html'))
+    for (const [file_path, why] of [
+      [join(dir, '.env'), 'refusing to upload a protected file'],
+      [join(h.home, 'notes.html'), 'refusing to upload a protected file'],
+      [join(dir, 'innocent.html'), 'refusing to upload a protected file'],
+      ['rota.html', 'not an absolute path'],
+      [join(dir, 'missing.html'), 'no such file'],
+      [dir, 'not a regular file'],
+    ]) {
+      const res = await h.bridge.callTool('publish_page', { thread_id: 'general', title: 'Rota', file_path })
+      expect(res.isError, file_path).toBe(true)
+      expect(res.content[0]?.text, file_path).toContain(why)
+    }
+    expect(pageCalls()).toEqual([])
+  })
+
+  test('file_path has the 10 MB cap and refuses an empty file, in plain words', async () => {
+    h = await startHarness()
+    const dir = outside()
+    writeFileSync(join(dir, 'big.html'), '')
+    truncateSync(join(dir, 'big.html'), 10 * 1024 * 1024 + 1)
+    writeFileSync(join(dir, 'empty.html'), '')
+    for (const [name, why] of [
+      ['big.html', 'big.html is over 10 MB'],
+      ['empty.html', 'empty.html is empty'],
+    ] as const) {
+      const res = await h.bridge.callTool('publish_page', {
+        thread_id: 'general',
+        title: 'Rota',
+        file_path: join(dir, name),
+      })
+      expect(res.isError).toBe(true)
+      expect(res.content[0]?.text).toBe(why)
     }
     expect(pageCalls()).toEqual([])
   })

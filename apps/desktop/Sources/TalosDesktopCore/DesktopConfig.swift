@@ -85,8 +85,20 @@ public struct DesktopConfig: Codable, Equatable, Sendable {
   }
 
   public struct Hotkeys: Codable, Equatable, Sendable {
+    public static let defaultCapture = "ctrl+opt+cmd+s"
     public var compose: String
-    public init(compose: String) { self.compose = compose }
+    /// The screenshot hotkey (`CaptureFlow`).
+    public var capture: String
+    public init(compose: String, capture: String = Hotkeys.defaultCapture) {
+      self.compose = compose
+      self.capture = capture
+    }
+    public init(from decoder: Decoder) throws {
+      let c = try decoder.container(keyedBy: CodingKeys.self)
+      compose = try c.decode(String.self, forKey: .compose)
+      // absent in an older file, or not text: this one shortcut reads as the default, never the whole file as broken
+      capture = ((try? c.decodeIfPresent(String.self, forKey: .capture)) ?? nil) ?? Hotkeys.defaultCapture
+    }
   }
 
   public var v: Int

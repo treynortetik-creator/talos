@@ -3,7 +3,7 @@ import SwiftUI
 import TalosDesktopCore
 
 /// Mac settings, General (mock "Settings: General"): when Talos opens, the Dock, keeping the Mac awake, updates, the Companion and
-/// the Quick message shortcut. Opening the Talos window at launch is in Advanced.
+/// the Quick message and Screenshot shortcuts. Opening the Talos window at launch is in Advanced.
 extension SettingsView {
   var generalTab: some View {
     SettingsPage(title: MacWords.tabGeneral) {
@@ -41,7 +41,10 @@ extension SettingsView {
       }
       HStack(alignment: .top, spacing: 18) {
         CompanionCard().frame(maxWidth: .infinity)
-        QuickMessageCard(model: model)
+        VStack(spacing: 18) {
+          QuickMessageCard(model: model)
+          ScreenshotCard(model: model)
+        }
       }
       SettingsCaption(versionFooter).accessibilityIdentifier("version-footer")
     }

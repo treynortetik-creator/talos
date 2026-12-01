@@ -268,10 +268,12 @@ struct MainGuardsRefreshSessionFolderTests {
     #expect(rows(r).last?.hasSuffix("guards_refresh_failed why=bun in a session folder") == true, "\(rows(r))")
     #expect(!FileManager.default.fileExists(atPath: planted.mark))
     // the same bun with the temp folders refused (the default). The bun sits under /tmp itself, not the rig's folder: a CI runner's
-    // TMPDIR can be outside the default temp roots (Lemnos, 2026-11-14), and the rule under test is "a bun in a temp folder"
+    // TMPDIR can be outside the default temp roots (Lemnos, 2026-11-14), and the rule under test is "a bun in a temp folder".
+    // A repository that is itself under /tmp has that root left out by the rig: then the per-user temp folder, another default root
     let r2 = try guardsRig()
     defer { r2.teardown() }
-    let tmpDir = "/tmp/talos-guards-bun-\(UUID().uuidString.prefix(8))"
+    let tmpBase = Rig.realPath(Rig.fixtures).hasPrefix("/private/tmp/") ? NSTemporaryDirectory() : "/tmp/"
+    let tmpDir = tmpBase + "talos-guards-bun-\(UUID().uuidString.prefix(8))"
     try FileManager.default.createDirectory(atPath: tmpDir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(atPath: tmpDir) }
     let other = tmpDir + "/bun"

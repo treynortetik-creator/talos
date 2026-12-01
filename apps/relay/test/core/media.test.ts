@@ -1,7 +1,7 @@
 // Media: upload, sniffing, sandbox headers, ranges, sha256 checks, encryption at rest, eviction and rehydrate (spec 5.4).
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { newId, sha256Hex } from '@talos-app/protocol'
+import { newId, PAGE_CSP, sha256Hex } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { isInlineMime, sniffMime } from '../../src/core/sniff.ts'
@@ -268,6 +268,64 @@ describe('bridge media routes', () => {
     expect(new Uint8Array(await dl.arrayBuffer())).toEqual(PNG)
     expect(dl.headers.get('x-talos-sha256')).toBe(sha256Hex(PNG))
     expect((await bridgeFetch(relay, 'GET', `/bridge/media/${newId('md')}`)).status).toBe(404)
+  })
+})
+
+describe('an HTML report the Mac sends', () => {
+  const put = async (r: TestRelay, bytes: Uint8Array, name = 'brief.html') => {
+    const id = newId('md')
+    const res = await bridgeFetch(r, 'PUT', `/bridge/media/${id}`, bytes, {
+      'content-type': 'text/html',
+      'x-talos-sha256': sha256Hex(bytes),
+      'x-talos-name': name,
+    })
+    expect(res.status).toBe(200)
+    return id
+  }
+  const filler = `<style>.x{src:url(data:font/woff2;base64,${'A'.repeat(546 * 1024)})}</style><main>Report</main>`
+
+  // a real page need not open with a tag the byte check knows
+  it.each([
+    ['a comment first', '<!-- built nightly -->\n<!doctype html><html><body>'],
+    ['a title first', '<title>Report</title>\n'],
+    ['an XML prolog first', '<?xml version="1.0"?>\n<!DOCTYPE html><html><body>'],
+    ['a main element first', '<main><h1>Report</h1></main>\n'],
+  ])('546 KB with %s opens as a sandboxed page, byte for byte', async (_name, head) => {
+    relay = await startTestRelay()
+    const bytes = text(head + filler)
+    const id = await put(relay, bytes)
+    const page = await get(relay, `/media/${id}/page`)
+    expect(page.status).toBe(200)
+    expect(page.headers.get('content-security-policy')).toBe(PAGE_CSP)
+    expect(sha256Hex(new Uint8Array(await page.arrayBuffer()))).toBe(sha256Hex(bytes))
+    // the file itself is still a download, never shown in the app's own origin
+    const raw = await get(relay, `/media/${id}`)
+    expect(raw.headers.get('content-disposition')).toMatch(/^attachment;/)
+    expect(raw.headers.get('content-security-policy')).toMatch(/^sandbox;/)
+  })
+
+  it('a known binary stays what it is, whatever the Mac calls it', async () => {
+    relay = await startTestRelay()
+    expect((await get(relay, `/media/${await put(relay, PNG)}/page`)).status).toBe(404)
+  })
+
+  it.each([['Windows-1252', Uint8Array.from([...text('<title>Caf'), 0xe9, ...text('</title><main>Report</main>')])]])(
+    'a page in %s the Mac calls HTML still opens sandboxed',
+    async (_name, bytes) => {
+      relay = await startTestRelay()
+      const page = await get(relay, `/media/${await put(relay, bytes)}/page`)
+      expect(page.status).toBe(200)
+      expect(page.headers.get('content-security-policy')).toBe(PAGE_CSP)
+    },
+  )
+
+  it("the app's own upload cannot claim words into a page", async () => {
+    relay = await startTestRelay()
+    const ref = (await (
+      await upload(relay, text('<!-- note --> plain words'), { 'content-type': 'text/html' })
+    ).json()) as { media_id: string; mime: string }
+    expect(ref.mime).toBe('text/plain')
+    expect((await get(relay, `/media/${ref.media_id}/page`)).status).toBe(404)
   })
 })
 

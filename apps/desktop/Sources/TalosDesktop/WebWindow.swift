@@ -25,6 +25,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
       if !pageReady {
         pageFeatures = []
         failPendingAcks()
+        onPageGone?()
         companionGone()
         // The room the page asked for belonged to the document that is gone; a new document asks again.
         terminalRect = nil
@@ -63,6 +64,9 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   private var activeObserver: NSObjectProtocol?
   private var replyTracker = LastReplyTracker()
   private var replyDone: (@MainActor (LastReplyTracker.Outcome) -> Void)?
+  /// The page's answer to a screenshot handed to it (`capture_ack`), and the document going away before it could answer.
+  var onCaptureAck: ((_ req: String, _ ok: Bool, _ reason: String?) -> Void)?
+  var onPageGone: (() -> Void)?
   /// A native notification request from the page (WP-D4 shows it).
   var onNotify: ((_ title: String, _ body: String, _ navigate: String, _ tag: String?) -> Void)?
 
@@ -550,7 +554,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     case .runWitness(let thread, let id, let sha):
       guard signedIn, !shellPaneBarred else { break }
       runChannel.witness(threadId: thread, clientMsgId: id, scriptSha256: sha)
-    case .captureAck: break  // the screenshot hotkey (screen-helper lane 5) handles it; nothing sends capture_drop yet
+    case .captureAck(let req, let ok, let reason): onCaptureAck?(req, ok, reason)
     }
   }
 

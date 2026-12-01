@@ -50,6 +50,7 @@ struct NativeFixtureTests {
       ("terminal_select", .terminalSelect(session: "general")),
       ("run_result", .runResult(clientMsgId: "m_01JBF3V7Q8K2M4N6P8R0S1T2V3", ok: false, reason: .expired)),
       ("folder_picked", .folderPicked(req: "r12", path: "/Users/alex/Projects")),
+      ("capture_drop", .captureDrop(req: "r12", threadId: nil, dataB64: "iVBORw0KGgo=", width: 1280, height: 800)),
     ]
     for (type, msg) in cases {
       let sample = try #require(((n[type] as? [String: Any])?["sample"]) as? [String: Any])

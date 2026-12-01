@@ -139,6 +139,14 @@ with its stored frame when it is 7 days old. Just before that sweep the relay re
   (`core_state.dead_mac_warned`) is kept in the store, so a relay restart does not repeat it, and is cleared when nothing is
   waiting any more. It is relay-sent and is not one of the Mac's push phrases.
 
+## Answer choices on an agent message (`Message.choices`)
+
+An agent text message may carry `choices`: 1 to 4 short answers (each one clean line of 1 to 80 characters, no repeats) for a
+question the text ends in. The app shows them as buttons, plus Other, under the newest message only; a tap sends the choice as
+the owner's own text message with `reply_to` set to the agent message. The field is optional and read with a catch, so a value
+that breaks a rule reads as absent, and an older app shows the text alone. On a row that is not an agent text message the field
+also reads as absent. The agent sets it through `reply`'s `choices` argument; nothing else in the bridge acts on it.
+
 ## Card decisions: `resolution.taken_at` and `result.ran`
 
 - `card.update` carries `resolution{action, at, edited, payload_hash, note?, taken_at?}`. `at` is the owner's signed tap; it can
@@ -395,6 +403,10 @@ why, when the relay knows: `expired` (idle or past its limit), `revoked`, `logge
 than the session's, `device_changed`. The field is optional. An app that gets no reason, or one it does not know, treats the
 session as revoked: only `expired`, `signed_in_again` and `device_changed` let it keep messages that were queued but not yet
 delivered.
+
+## Media types
+
+The relay takes an upload's type from its bytes, with one exception: text the bridge PUTs as `text/html` is stored as `text/html`, so a page that opens with a comment or a `<title>` is still served, sandboxed, at `/media/:id/page`.
 
 ## Identifiers
 

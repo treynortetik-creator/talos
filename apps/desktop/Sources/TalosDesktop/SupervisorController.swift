@@ -705,6 +705,7 @@ final class SupervisorController: ObservableObject {
 
   /// The compose hotkey, after setup (before it the hotkey lives in the app's own defaults: `HotkeyView`).
   func saveComposeHotkey(_ saved: String) { saveSetting { $0.hotkeys.compose = saved } }
+  func saveCaptureHotkey(_ saved: String) { saveSetting { $0.hotkeys.capture = saved } }
 
   /// The launch command box (Mac settings → Session). Program and arguments only; see `LaunchEdit`.
   func editLaunchLine(_ text: String) -> LaunchEdit.Outcome {

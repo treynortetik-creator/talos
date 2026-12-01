@@ -70,15 +70,17 @@ public enum WebPolicy {
     return (url.host ?? "").isEmpty ? .deny : .openExternally(url)
   }
 
-  /// Frames inside the page. An agent's HTML attachment is a sandboxed iframe on /media/..., so the relay origin loads
-  /// there (the message gate, not this check, keeps it from the native handler). Anything else is refused.
+  /// Frames inside the page. An agent's HTML attachment is a sandboxed iframe on /media/..., and a published page one on
+  /// /p/<id>/frame, so those load there (the message gate, not this check, keeps them from the native handler). Anything else
+  /// is refused.
   public static func decideSubframe(_ url: URL, relay: RelayOrigin) -> NavigationDecision {
     let scheme = url.scheme?.lowercased() ?? ""
     if scheme == "about" { return url.absoluteString == "about:blank" || url.absoluteString == "about:srcdoc" ? .allow : .deny }
     if scheme == "blob" || scheme == "data" { return .deny }
-    // Only agent pages (/media/...) are ever framed. Any other relay path in a frame could speak to the shell as the main
-    // frame (WebKit reports `top.webkit...` calls from a same-origin frame that way), so the shell doesn't rest on relay headers.
-    return (scheme == "http" || scheme == "https") && relay.contains(url) && isMediaPath(url) ? .allow : .deny
+    // Only agent pages are ever framed. Any other relay path in a frame could speak to the shell as the main frame (WebKit
+    // reports `top.webkit...` calls from a same-origin frame that way), so the shell doesn't rest on relay headers.
+    return (scheme == "http" || scheme == "https") && relay.contains(url) && (isMediaPath(url) || isPageFrame(url))
+      ? .allow : .deny
   }
 
   /// A link followed inside a frame (the page's own, or an agent's page in its sandboxed frame): the frame rules, and, only when the owner
@@ -91,6 +93,12 @@ public enum WebPolicy {
     let scheme = url.scheme?.lowercased() ?? ""
     guard scheme == "http" || scheme == "https", !(url.host ?? "").isEmpty, !relay.contains(url) else { return .deny }
     return .openExternally(url)
+  }
+
+  /// A published page's own bytes, exactly `/p/<page id>/frame`. Read as written, with no decoding: an escaped or dotted path
+  /// that only resolves to this one is not it.
+  static func isPageFrame(_ url: URL) -> Bool {
+    url.path(percentEncoded: true).wholeMatch(of: #/\/p\/pg_[0-9A-HJKMNP-TV-Z]{26}\/frame/#) != nil
   }
 
   /// A path is in the media space when its decoded, dot-resolved form starts with /media (any case, any escaping).

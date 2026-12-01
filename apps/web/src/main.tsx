@@ -39,6 +39,7 @@ function fakeMod(): {
   agents?: 'demo' | 'empty'
   host?: 'windows' | 'linux' | 'none'
   macOffline?: boolean
+  ready?: boolean
   voice?: 'pieces'
 } {
   const q = new URLSearchParams(location.search)
@@ -50,6 +51,7 @@ function fakeMod(): {
     ...(a === 'demo' || a === 'empty' ? { agents: a } : {}),
     ...(h === 'windows' || h === 'linux' || h === 'none' ? { host: h } : {}),
     ...(q.get('fake_offline') === '1' ? { macOffline: true } : {}),
+    ...(q.get('fake_ready') === '1' ? { ready: true } : {}),
     ...(q.get('fake_voice') === 'pieces' ? { voice: 'pieces' as const } : {}),
   }
 }

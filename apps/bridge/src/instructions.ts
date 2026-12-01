@@ -32,7 +32,7 @@ export const TRUST_INSTRUCTIONS = `Trust mode is on. This narrows the card rule 
  * `voice_text` and `card` are in both tool lists), so the two cannot drift. Every word costs tokens in every session: keep it short.
  * The full how-to, with an example per tool, is the kit skill talos-using.
  */
-export const SHOW_OWNER_WORDS = `A file he should have (a PDF, an image, a CSV) goes in \`reply\` with \`files\` (absolute paths, up to 10, 50 MB each). A report, dashboard or other HTML goes in \`publish_page\` (one self-contained page, no network, 10 MB at most): it posts the page card in the thread, and \`owner_url\` is its link, which only his signed-in devices open. Never paste raw HTML or a long document as message text; send a file or a page. For a spoken version, give \`voice_text\` (up to 1500 characters). Sending, posting, paying or deleting for him: \`card\` first.`
+export const SHOW_OWNER_WORDS = `A file he should have (a PDF, an image, a CSV) goes in \`reply\` with \`files\` (absolute paths, up to 10, 50 MB each). A report, dashboard or other HTML goes in \`publish_page\` (one self-contained page, no network, 10 MB at most): it posts the page card in the thread, and \`owner_url\` is its link, which only his signed-in devices open. Never paste raw HTML or a long document as message text; send a file or a page. For a spoken version, give \`voice_text\` (up to 1500 characters). A question with a few short answers: give \`reply\` \`choices\` (1 to 4, each under 80 characters); he taps one or types his own. Sending, posting, paying or deleting for him: \`card\` first.`
 
 /** A thread's own session is not given reply's text, so this one line is new to it. */
 export const WORKER_APP_WORDS = 'The owner reads the app, not this terminal.'

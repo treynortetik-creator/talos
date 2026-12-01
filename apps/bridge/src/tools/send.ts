@@ -1,9 +1,13 @@
 // `reply` and `attach`: one agent message into a thread, with files and optional voice (spec 4.4).
 import {
   type AttachmentRefT,
+  choicesProblem,
+  cleanChoice,
   DETAILS_IN_THREAD,
   drivingActive,
   effectiveSessionOpts,
+  MESSAGE_CHOICE_MAX_CHARS,
+  MESSAGE_CHOICES_MAX,
   type MessageT,
   newId,
   parentThread,
@@ -27,7 +31,7 @@ import { OWN_THREAD, type ToolRecord } from './define.ts'
 const MAX_FILES = 10
 
 /** What `checkUploadable` needs to know about a thread session: it is one, and the folder its lead marker sits in. */
-function workerOpts(ctx: BridgeContext) {
+export function workerOpts(ctx: BridgeContext) {
   return ctx.worker ? senderFor(ctx, ctx.worker.thread) : { worker: false }
 }
 
@@ -105,6 +109,23 @@ const filesFrom = (v: unknown): string[] => {
   return v as string[]
 }
 
+/** The reply's `choices`, cleaned (trimmed), or undefined when none were given. Anything unusable is an error in plain words. */
+function choicesFrom(v: unknown): string[] | undefined {
+  if (v === undefined) return undefined
+  if (!Array.isArray(v) || v.some((x) => typeof x !== 'string'))
+    throw new ToolError('choices must be a list of short texts')
+  const cleaned = v.map((x) => cleanChoice(x))
+  if (cleaned.some((x) => x === null)) {
+    throw new ToolError(
+      `each choice must be one line of 1 to ${MESSAGE_CHOICE_MAX_CHARS} characters, with no hidden characters`,
+    )
+  }
+  const choices = cleaned as string[]
+  const problem = choicesProblem(choices)
+  if (problem) throw new ToolError(problem)
+  return choices
+}
+
 export const reply: ToolRecord = {
   name: 'reply',
   _meta: ALWAYS_LOAD,
@@ -114,7 +135,7 @@ export const reply: ToolRecord = {
   instructions: `Messages from the Talos app arrive as <channel source="talos-app" thread_id=… message_id=… kind=… trust=…>. The owner reads the app, not this terminal. Answer with \`reply\`, passing \`thread_id\` back unchanged; never answer in a different thread. Threads are topics. Reply in the thread a message came from.`,
   told: ['main'],
   description:
-    'Send a message to the owner in a thread. Pass thread_id back unchanged from the notification. Optional: files (absolute paths), voice_text (the spoken version, made into audio), silent (no push).',
+    'Send a message to the owner in a thread. Pass thread_id back unchanged from the notification. Optional: files (absolute paths; an .html file shows as a page card), voice_text (the spoken version, made into audio), silent (no push).',
   inputSchema: {
     type: 'object',
     properties: {
@@ -125,7 +146,7 @@ export const reply: ToolRecord = {
         type: 'array',
         items: { type: 'string' },
         maxItems: MAX_FILES,
-        description: 'Absolute paths, 50 MB each at most.',
+        description: 'Absolute paths, 50 MB each at most. An .html file shows as a page card the owner can open.',
       },
       format: { type: 'string', enum: ['markdown', 'plain'], description: 'Default markdown.' },
       voice_text: {
@@ -137,12 +158,21 @@ export const reply: ToolRecord = {
         }),
       },
       silent: { type: 'boolean' },
+      choices: {
+        type: 'array',
+        items: { type: 'string' },
+        minItems: 1,
+        maxItems: MESSAGE_CHOICES_MAX,
+        description:
+          'Only when the text ends in a question the owner can answer in a word: 1 to 4 short answers, e.g. ["Yes","No"]. Plain text only: no emoji modifiers or invisible characters. The app shows them as buttons, plus Other.',
+      },
     },
     required: ['text'],
   },
   async handler(ctx, args) {
     try {
       const threadId = postThreadArg(ctx, args)
+      const choices = choicesFrom(args.choices)
       const text = needStr(args, 'text', 32_000)
       const voiceText = str(args.voice_text)
       if (voiceText && voiceText.length > 1500) throw new ToolError('voice_text is over 1500 characters')
@@ -187,6 +217,7 @@ export const reply: ToolRecord = {
         text,
         format: args.format === 'plain' ? 'plain' : 'markdown',
         ...(replyTo && /^m_[0-9A-HJKMNP-TV-Z]{26}$/.test(replyTo) ? { reply_to: replyTo } : {}),
+        ...(choices ? { choices } : {}),
         attachments,
         via: ctx.mode === 'live' ? 'app' : 'headless',
         created_at: new Date(ctx.clock.now()).toISOString(),

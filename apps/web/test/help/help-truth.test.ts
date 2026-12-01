@@ -684,6 +684,18 @@ const CLAIMS: Record<string, Proof[]> = {
     () => expect(hasLabel(MAC_TAB_TEXT.General ?? '', 'Quick message')).toBe(true),
     () => expect(hasLabel(MAC_TAB_TEXT.General ?? '', 'Change shortcut')).toBe(true),
   ],
+  'Drag over part of the screen; the picture waits in your last thread’s message box, not sent.': [
+    has('apps/desktop/Sources/TalosDesktopCore/CaptureShot.swift', 'p.arguments = ["-i"'),
+    has('apps/web/src/features/native/capture.ts', 'store.getState().dropFiles(thread, [file], { focus: true })'),
+    has('apps/desktop/Sources/TalosDesktopCore/DesktopConfig.swift', 'defaultCapture = "ctrl+opt+cmd+s"'),
+  ],
+  'Esc cancels.': [has('apps/desktop/Sources/TalosDesktopCore/CaptureShot.swift', 'case .cancelled: return')],
+  'macOS asks for Screen Recording the first time.': [
+    has(
+      'apps/desktop/Sources/TalosDesktop/CaptureCoordinator.swift',
+      'ScreenSetupShared.model.grant(.screenRecording)',
+    ),
+  ],
   'In the box, ⌘↩ sends and Esc closes it.': [
     has('apps/desktop/Sources/TalosDesktop/QuickCompose.swift', 'Send (⌘↩), Esc'),
   ],

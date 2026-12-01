@@ -1,5 +1,12 @@
 # Changelog
 
+## Screenshot straight into a thread (Mac app)
+
+- Press ⌃⌥⌘S in any app, drag over part of the screen, and the picture is waiting in your last thread's message box. Add a line and send it, or remove it: nothing is sent for you. Space picks a whole window; Esc cancels.
+- The first time, macOS asks to let Talos record the screen. If macOS offers Quit & Reopen, say yes.
+- Change the keys in Talos Settings → General → Screenshot.
+- Needs the Mac app on this version.
+
 ## Approve any card straight from its iPhone notification
 
 - Press Approve on a card's notification and it is approved: every kind and risk, high-risk and send cards included. The phone asks to be unlocked, and Talos stays closed.
@@ -7,6 +14,11 @@
 - The first time, open Talos once so the phone can set up its key. Nothing expires; revoking the device turns it off. Message text must be on, and Talos opened within the last 30 days.
 - Still answered in the app: menu cards, screen-access consent, a permission-mode change, cards that run Talos commands, an offer to send a turn again, a session error, a peer address, and a permission prompt with a repeated request id (it has no Allow anywhere).
 - Needs the new relay, Mac app and iPhone app.
+## An HTML report the agent sends now opens
+
+- Some HTML files sent in a reply would not open (one that starts with a comment or its title, for example). They now show as a page card you can open. A report already sent opens too, while your Mac still has the file. Needs the relay on this version.
+- The agent can publish a page straight from a file.
+- In the Mac app, a published page's Open button now shows the page. Needs the Mac app on this version.
 
 ## An agent session can no longer write the log that says a thread's turn ended
 

@@ -1,15 +1,16 @@
 import CoreGraphics
 import Foundation
 
-/// What a Talos session sees of the screen and how it clicks and types (screen helper, lane 1). The rules live here, in one
-/// place the socket server (lane 2) and the capture hotkey (lane 5) both go through; the four macOS pieces (ScreenCaptureKit,
+/// What a Talos session sees of the screen and how it clicks and types (screen helper). The rules live here, in one
+/// place the socket server goes through; the four macOS pieces (ScreenCaptureKit,
 /// CGEvent, NSWorkspace, the two permission checks) sit behind protocols so every rule is tested with fakes.
 ///
 /// The rules:
 /// - `agentCapture` shows only the windows of allowed apps, plus the desktop picture. Every other window is a gap. The filter
 ///   is an allow list (windows named one by one), so a window that opens after the list was read is a gap as well. When the
 ///   list cannot be read, the answer is a refusal with a plain reason, never the whole screen.
-/// - `ownerCapture` is the owner's own keypress: whole display, one window or a region, unfiltered.
+/// - `ownerCapture` is for the owner, never an agent: whole display, one window or a region, unfiltered. (The screenshot
+///   hotkey uses macOS's own region picker instead, CaptureShot.swift.)
 /// - Input goes only to an allowed app that is in front at the moment of each event. Talos is an app like any other here: the owner
 ///   puts it on the list the same way. What an agent's event can never do, in any app list, is answer an approval card or a
 ///   permission prompt (`SyntheticInput`, `ProtectedInputScript`). A click or a scroll also needs the window under the pointer to
@@ -78,7 +79,7 @@ public struct ScreenCore: Sendable {
     return try await shoot(plan)
   }
 
-  /// The owner's own screenshot (the hotkey): unfiltered.
+  /// The owner's own screenshot: unfiltered.
   public func ownerCapture(mode: ScreenArea) async throws(ScreenRefusal) -> ScreenShot {
     guard permissions.screenRecording() else { throw .screenRecordingNotGranted }
     let content: ScreenContent

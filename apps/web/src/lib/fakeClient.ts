@@ -104,6 +104,8 @@ export type FakeClientOptions = {
   replyDelayMs?: number
   /** Start with the Mac offline (presence.bridge_online=false). */
   macOffline?: boolean
+  /** Start as if the relay's first `ready` had landed (the answer buttons wait for it). */
+  ready?: boolean
   /** Which computer the fake agent runs on (lib/hostWords.ts): a Mac by default; 'none' plays an older bridge. */
   host?: 'mac' | 'windows' | 'linux' | 'none'
   now?: () => number
@@ -281,6 +283,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
   let lastWorkers: unknown
   const now = opts.now ?? Date.now
   const state = seedState()
+  if (opts.ready) state.readySeq = 1
   if (opts.macOffline) state.presence = { ...state.presence, bridge_online: false }
   if (opts.host && opts.host !== 'mac') {
     const other = { windows: HOST_WINDOWS_FEATURE, linux: HOST_LINUX_FEATURE, none: null }[opts.host]
@@ -656,19 +659,23 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
         text,
         format: 'plain',
         attachments,
+        ...(replyTo ? { reply_to: replyTo } : {}),
         via: 'app',
         created_at: iso(),
         ...(state === 'sent' ? { receipt: 'sent' as const } : {}),
       })
       if (store.getState().presence.bridge_online) {
         setTimeout(() => {
+          // "ask me ..." gets a question with answer buttons, so specs can drive tap-to-answer
+          const asks = text.startsWith('ask me')
           const reply: MessageT = {
             id: newId('m'),
             thread_id: threadId,
             seq: ++seq,
             author: 'agent',
             kind: 'text',
-            text: `echo: ${text}`,
+            text: asks ? 'Shall I go on?' : `echo: ${text}`,
+            ...(asks ? { choices: ['Yes', 'No'] } : {}),
             // a fenced block echoes back as markdown, so specs can get a real code block into the timeline
             format: text.includes('```') ? 'markdown' : 'plain',
             attachments: [],

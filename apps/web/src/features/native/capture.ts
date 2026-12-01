@@ -16,13 +16,37 @@ export const CAPTURE_TAKE_MS = 20_000
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
 
 // The thread last on screen (/t/:thread, or a card's thread), kept by the Shell. A capture with no pinned thread goes there.
+// Kept in the browser's storage too, so a relaunch or a reload still knows it; storage that throws or is empty is fine.
+const LAST_KEY = 'talos.capture.lastThread'
 let lastViewed: string | null = null
+function stored(): string | null {
+  try {
+    return localStorage.getItem(LAST_KEY)
+  } catch {
+    return null
+  }
+}
 export function noteViewedThread(thread: string | null): void {
-  if (thread) lastViewed = thread
+  if (!thread) return
+  lastViewed = thread
+  try {
+    localStorage.setItem(LAST_KEY, thread)
+  } catch {
+    // private window or blocked storage: memory only
+  }
+}
+/** Tests only: a fresh page (memory gone, storage kept). */
+export function reloadCaptureState(): void {
+  lastViewed = null
 }
 /** Tests only. */
 export function resetCaptureState(): void {
   lastViewed = null
+  try {
+    localStorage.removeItem(LAST_KEY)
+  } catch {
+    // nothing stored
+  }
 }
 
 /** The thread a capture goes to: the pinned one, else the one last on screen, else the default one; only a live thread. */
@@ -30,7 +54,7 @@ export function captureThread(client: TalosClient, pinned: string | null): strin
   const st = client.store.getState()
   const live = (id: string | null | undefined): id is string =>
     !!id && st.threads.some((t) => t.id === id && !t.archived && t.kind !== 'system')
-  for (const id of [pinned, lastViewed, st.config?.default_thread, 'general']) if (live(id)) return id
+  for (const id of [pinned, lastViewed ?? stored(), st.config?.default_thread, 'general']) if (live(id)) return id
   return null
 }
 

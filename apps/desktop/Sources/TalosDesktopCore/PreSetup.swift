@@ -9,12 +9,13 @@ public protocol SettingsStore: AnyObject {
 
 /// Settings changed before setup (U8). `desktop.json` existing is what makes the next launch start a session, so a toggle must
 /// never create it. Until Import or Adopt makes the file, the values live here (UserDefaults in the app), come back on the next
-/// launch, and are merged into the file when setup happens. The compose hotkey keeps its own older key
+/// launch, and are merged into the file when setup happens. Each hotkey keeps a key of its own
 /// (`HotkeyController.preSetupKey`), which is merged too.
 public struct PreSetup: Equatable, Sendable {
   public static let key = "settings.preSetup.v1"
   /// The hotkey's own key, from before this type existed.
   public static let hotkeyKey = "hotkey.compose"
+  public static let captureHotkeyKey = "hotkey.capture"
 
   public var host: DesktopConfig.Host?
   public var agentDir: String?
@@ -30,6 +31,7 @@ public struct PreSetup: Equatable, Sendable {
   public var keepAwakeOnAC: Bool?
   public var openWindowAtLaunch: Bool?
   public var hotkey: String?
+  public var captureHotkey: String?
   public var autoUpdate: Bool?
   public var unstickMain: Bool?
 
@@ -84,6 +86,7 @@ public struct PreSetup: Equatable, Sendable {
     if let v = autoUpdate { o.autoUpdate = v }
     if let v = unstickMain { o.unstickMain = v }
     if let v = hotkey { o.hotkeys.compose = v }
+    if let v = captureHotkey { o.hotkeys.capture = v }
     return o
   }
 
@@ -132,6 +135,10 @@ public struct PreSetup: Equatable, Sendable {
       p.hotkey = h
       any = true
     }
+    if let h = store.string(forKey: captureHotkeyKey), !h.isEmpty {
+      p.captureHotkey = h
+      any = true
+    }
     return any ? p : nil
   }
 
@@ -147,6 +154,7 @@ public struct PreSetup: Equatable, Sendable {
   public static func clear(_ store: SettingsStore) {
     store.set(nil, forKey: key)
     store.set(nil, forKey: hotkeyKey)
+    store.set(nil, forKey: captureHotkeyKey)
   }
 
   // MARK: the three moments
@@ -162,6 +170,7 @@ public struct PreSetup: Equatable, Sendable {
   public static func record(_ c: DesktopConfig, in store: SettingsStore) {
     var p = snapshot(of: c)
     p.hotkey = store.string(forKey: hotkeyKey)
+    p.captureHotkey = store.string(forKey: captureHotkeyKey)
     p.save(store)
   }
 

@@ -46,6 +46,7 @@ struct TalosApp: App {
     KeepAwake.shared.start(enabled: cfg.keepAwakeOnAC)
     WebController.shared.prepare()
     HotkeyController.shared.bootstrap(configured: cfg.hotkeys.compose)
+    HotkeyController.capture.bootstrap(configured: cfg.hotkeys.capture)
     SupervisorController.launchTrust = KeychainLaunchTrust()  // the app seals the confirmed launch with its Keychain key; tests keep the in-memory store
     // Made now, not when the menu is first opened: the Terminal screen in the Talos window reads it from the first launch.
     _model = StateObject(wrappedValue: SupervisorController())
@@ -89,6 +90,7 @@ struct TalosApp: App {
             updateTitle: { UpdateController.shared.menuTitle },
             updateDot: { UpdateController.shared.menuDot })
           UpdateController.shared.openWindow = { openWindow(id: "updates") }
+          CaptureCoordinator.shared.openAccess = { SettingsRouter.open(.access) { openWindow(id: $0) } }
           AppMenu.shared.install()
           AppMenu.shared.keepInstalled()
           model.installQuitHooks()

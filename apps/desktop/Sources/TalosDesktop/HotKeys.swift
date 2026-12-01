@@ -15,10 +15,15 @@ final class HotKeys {
     case failed(Int32)
   }
 
-  var onPress: (() -> Void)?
-  private var ref: EventHotKeyRef?
-  private(set) var current: HotkeySpec?
+  var onPress: ((HotkeySlot) -> Void)?
+  private var refs: [HotkeySlot: EventHotKeyRef] = [:]
+  // Two tables, not one of pairs: with `held[slot]?.spec` over a table of pairs, a debug build (Swift 6.4) read a value back
+  // for an empty table (`HotKeysTests.registersReplacesAndUnregisters`).
+  private var specs: [HotkeySlot: HotkeySpec] = [:]
   private var handlerInstalled = false
+
+  func current(_ slot: HotkeySlot) -> HotkeySpec? { specs[slot] }
+  var all: [HotkeySpec] { HotkeySlot.allCases.compactMap { specs[$0] } }
 
   private func installHandlerOnce() {
     guard !handlerInstalled else { return }
@@ -26,52 +31,82 @@ final class HotKeys {
     var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
     InstallEventHandler(
       GetApplicationEventTarget(),
-      { _, _, _ in
-        DispatchQueue.main.async { HotKeys.shared.onPress?() }
+      { _, event, _ in
+        var id = EventHotKeyID()
+        let status = GetEventParameter(
+          event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
+          MemoryLayout<EventHotKeyID>.size, nil, &id)
+        guard status == noErr, id.signature == HotKeys.signature, let slot = HotkeySlot(rawValue: id.id) else {
+          return OSStatus(eventNotHandledErr)
+        }
+        DispatchQueue.main.async { HotKeys.shared.onPress?(slot) }
         return noErr
       }, 1, &spec, nil, nil)
   }
 
-  /// Registers `spec`, replacing the current one only if the new one is accepted: a refused rebind leaves the old
-  /// hotkey working.
+  nonisolated static let signature = OSType(0x54_4C_53_48)  // 'TLSH'
+
+  /// Registers `spec` for `slot`, replacing that slot's current one only if the new one is accepted: a refused rebind leaves
+  /// the old hotkey working.
   @discardableResult
-  func register(_ spec: HotkeySpec) -> Outcome {
-    if spec == current { return .ok }
+  func register(_ spec: HotkeySpec, slot: HotkeySlot = .compose) -> Outcome {
+    if spec == specs[slot] { return .ok }
     installHandlerOnce()
     var newRef: EventHotKeyRef?
-    let id = EventHotKeyID(signature: OSType(0x54_4C_53_48), id: 1)  // 'TLSH'
+    let id = EventHotKeyID(signature: Self.signature, id: slot.rawValue)
     // Exclusive: with option 0 Carbon reports a clash only inside this process (measured with two processes). Exclusive
     // makes a combination another app holds exclusively come back as -9878. A holder using plain options stays invisible.
     let status = RegisterEventHotKey(spec.keyCode, spec.modifiers, id, GetApplicationEventTarget(), OptionBits(kEventHotKeyExclusive), &newRef)
     if status == OSStatus(eventHotKeyExistsErr) { return .taken }
     guard status == noErr, let newRef else { return .failed(status) }
-    if let old = ref { UnregisterEventHotKey(old) }
-    ref = newRef
-    current = spec
+    if let old = refs[slot] { UnregisterEventHotKey(old) }
+    refs[slot] = newRef
+    specs[slot] = spec
     return .ok
   }
 
   func unregister() {
-    if let r = ref { UnregisterEventHotKey(r) }
-    ref = nil
-    current = nil
+    for ref in refs.values { UnregisterEventHotKey(ref) }
+    refs = [:]
+    specs = [:]
   }
 }
 
-/// The compose hotkey as the owner configured it (`desktop.json` `hotkeys.compose`, default ctrl+opt+space): registers it
-/// at launch, rebinds it from the settings view, and tells the owner when another app already has the combination.
+/// One of Talos's global shortcuts as the owner configured it (`desktop.json` `hotkeys`): registers it at launch, rebinds it
+/// from the settings view, and tells the owner when the combination is already taken. `shared` is the quick message
+/// (default ctrl+opt+space), `capture` the screenshot (default ctrl+opt+cmd+s).
 @MainActor
 final class HotkeyController: ObservableObject {
-  static let shared = HotkeyController()
-  static let fallback = "ctrl+opt+space"
-  static let preSetupKey = "hotkey.compose"
+  static let shared = HotkeyController(
+    slot: .compose, fallback: "ctrl+opt+space", preSetupKey: PreSetup.hotkeyKey)
+  static let capture = HotkeyController(
+    slot: .capture, fallback: DesktopConfig.Hotkeys.defaultCapture, preSetupKey: PreSetup.captureHotkeyKey)
+
+  let slot: HotkeySlot
+  let fallback: String
+  /// Where a change is held before setup makes `desktop.json`.
+  let preSetupKey: String
 
   @Published private(set) var spec: HotkeySpec?
   @Published private(set) var message = ""
 
+  private init(slot: HotkeySlot, fallback: String, preSetupKey: String) {
+    self.slot = slot
+    self.fallback = fallback
+    self.preSetupKey = preSetupKey
+  }
+
+  /// What a press of each shortcut does.
+  static func perform(_ slot: HotkeySlot) {
+    switch slot {
+    case .compose: QuickCompose.shared.toggle()
+    case .capture: CaptureCoordinator.shared.press()
+    }
+  }
+
   func bootstrap(configured: String) {
-    HotKeys.shared.onPress = { QuickCompose.shared.toggle() }
-    let wanted = (try? HotkeySpec.parse(configured)) ?? (try? HotkeySpec.parse(Self.fallback))
+    HotKeys.shared.onPress = { HotkeyController.perform($0) }
+    let wanted = (try? HotkeySpec.parse(configured)) ?? (try? HotkeySpec.parse(fallback))
     guard let wanted else { return }
     apply(wanted, persist: nil)
   }
@@ -79,20 +114,28 @@ final class HotkeyController: ObservableObject {
   /// Rebinds; returns true when the new combination is active. A refused one leaves the old hotkey working.
   @discardableResult
   func apply(_ s: HotkeySpec, persist: ((String) -> Void)?) -> Bool {
-    if let sys = SystemHotkeys.holder(of: s) {
-      message = "\(s.display) is a macOS shortcut (\(sys)). Your previous hotkey still works."
+    let kept = spec == nil ? "" : " Your previous shortcut still works."
+    let others = HotkeySlot.allCases.filter { $0 != slot }.compactMap { o in HotKeys.shared.current(o).map { (o, $0) } }
+    if let line = HotkeyClash.line(s, others: others, keepsOld: spec != nil) {
+      message = line
       return false
     }
-    switch HotKeys.shared.register(s) {
+    if let sys = SystemHotkeys.holder(of: s) {
+      message = "\(s.display) is a macOS shortcut (\(sys)).\(kept)"
+      return false
+    }
+    switch HotKeys.shared.register(s, slot: slot) {
     case .ok:
       spec = s
-      // an agent never presses Talos's own hotkey through the screen tools
-      ScreenHelperHost.talosHotkeys.value = [ScreenKeyGuard.combo(carbonKey: s.keyCode, carbonModifiers: s.modifiers)]
+      // an agent never presses Talos's own hotkeys through the screen tools
+      ScreenHelperHost.talosHotkeys.value = HotKeys.shared.all.map {
+        ScreenKeyGuard.combo(carbonKey: $0.keyCode, carbonModifiers: $0.modifiers)
+      }
       message = "Active: \(s.display)"
       persist?(s.text)
       return true
     case .taken:
-      message = "\(s.display) is already held by another app. Your previous hotkey still works."
+      message = "\(s.display) is already held by another app.\(kept)"
       return false
     case .failed(let st):
       message = "Couldn't register \(s.display) (error \(st))."

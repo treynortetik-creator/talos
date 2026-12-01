@@ -109,6 +109,9 @@ const userHome = () => process.env.HOME || homedir()
 
 export type Downloaded = { path: string; ref: AttachmentRefT }
 
+/** Whose path is being judged: a thread's own session (`worker`) has the tighter rules `checkUploadable` applies. */
+export type Sender = { worker?: boolean; leadCwd?: string; leadParentCwd?: string; thread?: string }
+
 export class MediaStore {
   constructor(
     private readonly p: BridgePaths,
@@ -241,6 +244,47 @@ export class MediaStore {
     return { realPath, size: st.size, dev: st.dev, ino: st.ino }
   }
 
+  /** The bytes of a path the agent gave, under the same rules as an upload: for a tool that sends them some other way. */
+  readUploadable(path: string, sender?: Sender): Uint8Array {
+    return this.readChecked(path, this.checkUploadable(path, sender), sender)
+  }
+
+  /** The bytes of a path `checkUploadable` accepted, judged again on the handle they are read from. */
+  private readChecked(
+    path: string,
+    { realPath, dev, ino }: { realPath: string; dev: number; ino: number },
+    sender?: Sender,
+  ): Uint8Array {
+    // Read through ONE handle opened with no link followed, not by name: a folder swapped for a link to the bridge home
+    // after the check above would otherwise send a protected file (keys, ledger) off the Mac. The handle is fstat'ed
+    // again because the check above was on a name. O_NONBLOCK: a named pipe must not hang the bridge.
+    let fd: number
+    try {
+      fd = openResolvedNoFollow(realPath, constants.O_NONBLOCK)
+    } catch {
+      throw new MediaError(`cannot read ${basename(path)}`)
+    }
+    try {
+      const st = fstatSync(fd)
+      if (!st.isFile()) throw new MediaError(`not a regular file: ${path}`)
+      if (st.size > MAX_FILE_BYTES) throw new MediaError(`file is over 50 MB: ${path}`)
+      // the HANDLE is what is read, so the handle is what is judged: not a key file whatever its name, and for a thread session
+      // the very file that was checked, with one name (a swap or a hard link made after the check on the name must not win)
+      if (this.isKeyFile(st)) throw new MediaError(`refusing to upload a protected file: ${basename(path)}`)
+      if (sender?.worker) {
+        if (st.dev !== dev || st.ino !== ino)
+          throw new MediaError(`the file changed while it was being read: ${basename(path)}`)
+        if (st.nlink > 1) throw new MediaError(`refusing to upload a file with more than one name: ${basename(path)}`)
+      }
+      return new Uint8Array(readFileSync(fd))
+    } catch (e) {
+      if (e instanceof MediaError) throw e
+      throw new MediaError(`cannot read ${basename(path)}`)
+    } finally {
+      closeSync(fd)
+    }
+  }
+
   /**
    * Set in a key-less command-line process (R0754): the file goes to the live bridge, which reads it, uploads it and answers the ref.
    * This process still judges the path first; the bridge judges it again by the same rules.
@@ -260,7 +304,7 @@ export class MediaStore {
       kind?: AttachmentRefT['kind']
       /** Who is sending (what `checkUploadable` takes). The path is resolved and judged again here, by these same rules, and
        * the file is read from that resolution: a name re-pointed since the caller's own check gets no weaker a look. */
-      sender?: { worker?: boolean; leadCwd?: string; leadParentCwd?: string; thread?: string }
+      sender?: Sender
     } = {},
   ): Promise<AttachmentRefT> {
     const { realPath, dev, ino } = this.checkUploadable(path, opts.sender)
@@ -271,35 +315,7 @@ export class MediaStore {
         ...(opts.mime ? { mime: opts.mime } : {}),
         ...(opts.kind ? { kind: opts.kind } : {}),
       })
-    // Read through ONE handle opened with no link followed, not by name: a folder swapped for a link to the bridge home
-    // after the check above would otherwise send a protected file (keys, ledger) off the Mac. The handle is fstat'ed
-    // again because the check above was on a name. O_NONBLOCK: a named pipe must not hang the bridge.
-    let fd: number
-    try {
-      fd = openResolvedNoFollow(realPath, constants.O_NONBLOCK)
-    } catch {
-      throw new MediaError(`cannot read ${basename(path)}`)
-    }
-    let bytes: Uint8Array
-    try {
-      const st = fstatSync(fd)
-      if (!st.isFile()) throw new MediaError(`not a regular file: ${path}`)
-      if (st.size > MAX_FILE_BYTES) throw new MediaError(`file is over 50 MB: ${path}`)
-      // the HANDLE is what is read, so the handle is what is judged: not a key file whatever its name, and for a thread session
-      // the very file that was checked, with one name (a swap or a hard link made after the check on the name must not win)
-      if (this.isKeyFile(st)) throw new MediaError(`refusing to upload a protected file: ${basename(path)}`)
-      if (opts.sender?.worker) {
-        if (st.dev !== dev || st.ino !== ino)
-          throw new MediaError(`the file changed while it was being read: ${basename(path)}`)
-        if (st.nlink > 1) throw new MediaError(`refusing to upload a file with more than one name: ${basename(path)}`)
-      }
-      bytes = new Uint8Array(readFileSync(fd))
-    } catch (e) {
-      if (e instanceof MediaError) throw e
-      throw new MediaError(`cannot read ${basename(path)}`)
-    } finally {
-      closeSync(fd)
-    }
+    const bytes = this.readChecked(path, { realPath, dev, ino }, opts.sender)
     const sha = sha256Hex(bytes)
     const mime = opts.mime ?? mimeFor(realPath)
     const id = newId('md')

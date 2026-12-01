@@ -201,6 +201,7 @@ export const HELP_SECTIONS: Section[] = [
           { q: 'End this Mac’s access to your account', where: [w('mac', 'Phone & Mac', 'Disconnect this Mac…')] },
           { q: 'macOS permissions, such as notifications', where: [w('mac', 'Privacy & access')] },
           { q: 'The Quick message shortcut', where: [w('mac', 'General', 'Quick message', 'Change shortcut')] },
+          { q: 'The Screenshot shortcut', where: [w('mac', 'General', 'Screenshot', 'Change shortcut')] },
           {
             q: 'The Talos character, the little figure on screen',
             where: [w('mac', 'General', 'Show the Talos character'), w('menubar', 'Show Talos character')],
@@ -366,6 +367,11 @@ export const HELP_SECTIONS: Section[] = [
                 keys: '⌃⌥Space',
                 what: 'Quick message',
                 when: 'From any app. This is the default; change it in ((Talos Settings → General → Change shortcut)). In the box, ⌘↩ sends and Esc closes it.',
+              },
+              {
+                keys: '⌃⌥⌘S',
+                what: 'Screenshot into a thread',
+                when: 'Drag over part of the screen; the picture waits in your last thread’s message box, not sent. Esc cancels. macOS asks for Screen Recording the first time.',
               },
             ],
           },

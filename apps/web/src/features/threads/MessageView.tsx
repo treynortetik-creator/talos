@@ -17,6 +17,7 @@ import { PageCard } from '../pages/PageCard.tsx'
 import { AppEchoRow, AppViewCard, CardView, EventRow } from '../registry.ts'
 import { SharedContentBox } from '../share/SharedContentBox.tsx'
 import { AttachmentView } from './Attachments.tsx'
+import { ChoiceButtons } from './ChoiceButtons.tsx'
 import { Markdown } from './Markdown.tsx'
 import { REVEAL } from './messageRow.ts'
 import { QuietLines } from './QuietLines.tsx'
@@ -490,12 +491,15 @@ export function MessageView({
   inbox,
   onOpenImage,
   onOpenItem,
+  choicesOpen,
 }: {
   message: MessageT
   cards: CardT[]
   inbox: InboxItemT[]
   onOpenImage: (a: AttachmentRefT) => void
   onOpenItem: (i: InboxItemT) => void
+  /** The agent's answer buttons show under this message (it is the newest one and the owner has not answered). */
+  choicesOpen?: boolean
 }) {
   const agent = useAgentName()
   const threadName = useTalos((s) => s.threads.find((t) => t.id === m.thread_id)?.name ?? m.thread_id)
@@ -666,6 +670,7 @@ export function MessageView({
         ) : (
           bubble
         )}
+        {choicesOpen && !owner && <ChoiceButtons m={m} />}
       </div>
     </article>
   )

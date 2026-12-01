@@ -8,6 +8,8 @@ A small menu-bar app for your Mac. It is optional: everything in [`SETUP.md`](SE
 - **A menu-bar icon that tells you the truth**: the session, the bridge and the relay each report separately.
 - **Windows**: the Talos web app in its own window, the agent's terminal, and a quick-compose panel you can open from any
   app with a hotkey (default Control-Option-Space).
+- **A screenshot hotkey** (default Control-Option-Command-S): drag over part of the screen and the picture waits in the
+  last thread's message box, not sent.
 - **Notifications** with fixed text only ("New reply in General"), never message content.
 - **A desktop companion** (off until you turn it on): a small figure that shows when the agent is working or needs you. When idle it breathes, blinks, fidgets and takes short walks along its line, and nine times a day, spread across the whole 24 hours (quiet hours included, at least 40 minutes apart), it goes on a longer round; "Rounds and little moments" in settings turns the fidgets, walks and Rounds off; the breathing, blinks, ember, direct reactions, dozing off and waking stay.
 
@@ -363,19 +365,20 @@ and the Bridge line leaves "unknown". `talos-app status` and `talos-app status -
 
 ## Everyday use
 
-| I want to...                                                   | Do this                                                                                                          |
-| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Open the app in a window                                       | Menu, **Show Talos**. Closing the window only hides it.                                                          |
-| Read Help                                                      | Menu, **Talos Help** (or Help, Talos Help at the top of the screen). It opens the Help page in the Talos window. |
-| See or type into the agent                                     | Menu, **Terminals…**. It is the real session; closing the window does not stop the agent.                        |
-| See the agent or a thread's session in the Talos window        | Sidebar, **Terminal** (Mac app only), then the tabs across the top (below). Leaving it ends only the view.       |
-| Send a quick message from any app                              | The compose hotkey, type or dictate, Command-Return. Esc closes without sending. Change it in Hotkeys.           |
-| See a thread's own session, or answer a question it stopped on | Menu, **Terminals…**, then pick the thread in the sidebar (below).                                               |
-| Stop or restart the agent                                      | Menu, **Stop your agent** / **Restart your agent**. **Quit and stop the agent** also ends the session.           |
-| Start Talos when I log in                                      | Settings, General. Off by default.                                                                               |
-| Turn the companion on                                          | Settings, **Talos on screen**, or the menu.                                                                      |
-| Update Talos                                                   | Build again and run `install.sh`; a tmux agent keeps running through it.                                         |
-| Go back to running it in Terminal                              | Menu, **Copy Terminal command**, then **Quit and stop the agent**, then paste the command in Terminal.           |
+| I want to...                                                   | Do this                                                                                                           |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Open the app in a window                                       | Menu, **Show Talos**. Closing the window only hides it.                                                           |
+| Read Help                                                      | Menu, **Talos Help** (or Help, Talos Help at the top of the screen). It opens the Help page in the Talos window.  |
+| See or type into the agent                                     | Menu, **Terminals…**. It is the real session; closing the window does not stop the agent.                         |
+| See the agent or a thread's session in the Talos window        | Sidebar, **Terminal** (Mac app only), then the tabs across the top (below). Leaving it ends only the view.        |
+| Send a quick message from any app                              | The compose hotkey, type or dictate, Command-Return. Esc closes without sending. Change it in Settings, General.  |
+| Put a screenshot in a thread from any app                      | Control-Option-Command-S, drag a region: it waits in the last thread's box, unsent. Change it: Settings, General. |
+| See a thread's own session, or answer a question it stopped on | Menu, **Terminals…**, then pick the thread in the sidebar (below).                                                |
+| Stop or restart the agent                                      | Menu, **Stop your agent** / **Restart your agent**. **Quit and stop the agent** also ends the session.            |
+| Start Talos when I log in                                      | Settings, General. Off by default.                                                                                |
+| Turn the companion on                                          | Settings, **Talos on screen**, or the menu.                                                                       |
+| Update Talos                                                   | Build again and run `install.sh`; a tmux agent keeps running through it.                                          |
+| Go back to running it in Terminal                              | Menu, **Copy Terminal command**, then **Quit and stop the agent**, then paste the command in Terminal.            |
 
 ## How a new reply reaches you
 

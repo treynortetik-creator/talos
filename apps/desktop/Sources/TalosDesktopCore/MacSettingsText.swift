@@ -18,6 +18,11 @@ public enum MacSettingsText {
   public static let generalPath = MacWords.path(MacWords.tabGeneral)
   public static let permissionsPath = MacWords.path(MacWords.tabAccess)
 
+  /// The screenshot hotkey on Settings → General, and what Privacy & access says after a press without the permission.
+  public static let screenshotCaption = "Pick part of your screen. It lands in your last thread, ready to send."
+  public static let screenshotNeedsScreen =
+    "To take a screenshot into a thread, allow \u{201C}\(MacWords.screenRowTitle)\u{201D} below. If macOS offers Quit & Reopen, say yes."
+
   public static let autoUpdateTitle = "Update Talos by itself"
   public static let autoUpdateHelp =
     "Installs each new release by itself, only while your agent is not working, and says so in your default thread. Off: Talos never looks for one."
@@ -29,7 +34,7 @@ public enum MacSettingsText {
     case agentFolder, launchCommand, permissionMode, host, notifyThread
     case autoRestart, autoConfirmRestart, startSessionOnLaunch, openTerminalOnDialog
     case relayAddress, talosAppCommand
-    case composeHotkey
+    case composeHotkey, captureHotkey
     case startAtLogin, dockIcon, keepAwake, companion, openWindowAtLaunch, autoUpdate, unstickMain
   }
 
@@ -47,7 +52,7 @@ public enum MacSettingsText {
     case .openTerminalOnDialog: return "Applies from the next time the agent needs you."
     case .relayAddress: return "Applies when you press Return or close this window. The Talos window reloads then."
     case .talosAppCommand: return "Applies to the next Sign in or Forget this Mac."
-    case .composeHotkey: return "Applies now."
+    case .composeHotkey, .captureHotkey: return "Applies now."
     case .startAtLogin: return "Applies the next time you log in."
     case .dockIcon: return "Applies now."
     case .keepAwake: return "Applies now."

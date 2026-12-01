@@ -99,7 +99,9 @@ public enum MacWords {
       AutoUpdate.relayBehindLine(version: "0.1.9", relay: "abc", app: "def"),
       UpdateStatus.relayBehind(version: "0.1.9", relay: "abc", app: "def").words.headline,
       UpdateStatus.relayBehind(version: "0.1.9", relay: "abc", app: "def").words.detail,
+      MacSettingsText.screenshotCaption, MacSettingsText.screenshotNeedsScreen, CaptureFlow.notTakenLine,
     ]
+      + [CapturePage.connecting, .signedOut, .tooOld].compactMap(\.problem)
       + PermissionMode.allCases.flatMap { [$0.settingsName, $0.settingsBlurb] }
       + PermissionModeSetting.settingsTexts
       + PermissionsModel.table.flatMap { [$0.1, $0.2] } + [PermissionsModel.notificationsWhy, PermissionsModel.reopenNote]

@@ -81,6 +81,15 @@ enum PermissionChecks {
   }
 }
 
+/// The Screen Recording grant, one for the app: Settings → Privacy & access and the screenshot hotkey press the same one.
+@MainActor
+enum ScreenSetupShared {
+  static let model = ScreenSetupModel(
+    permissions: LiveScreenPermissions(), grants: LiveScreenGrants(), test: { await ScreenCore.live().liveTest() },
+    serving: { ScreenHelperHost.notServingReason },
+    memory: FileScreenGrantMemory(path: SupervisorController.supportDir + "/screen-grant-pressed"))
+}
+
 /// Mac settings, Privacy & access (mock "Settings: Privacy and access"): what your agent may use, in three groups: Allowed, You said
 /// no (with a button to allow it) and Not asked yet (folded away; macOS asks the first time a task needs it). Live checks where macOS
 /// has a read-only one; folder and Automation prompts only when the owner presses Ask now. Every row is a warning; nothing blocks (D10).
@@ -93,10 +102,8 @@ struct PermissionsView: View {
   /// The apps list and the screen test, folded under the one "See and use the screen" row until asked for.
   @State private var showApps = false
   /// Screen control (screen helper lane 4): the Allow buttons and the live test of the screen helper itself.
-  @State private var screen = ScreenSetupModel(
-    permissions: LiveScreenPermissions(), grants: LiveScreenGrants(), test: { await ScreenCore.live().liveTest() },
-    serving: { ScreenHelperHost.notServingReason },
-    memory: FileScreenGrantMemory(path: SupervisorController.supportDir + "/screen-grant-pressed"))
+  @State private var screen = ScreenSetupShared.model
+  @ObservedObject private var capture = CaptureCoordinator.shared
 
   /// Every permission, with the two screen ones folded into one "See and use the screen" row (`PermissionsModel.screenState`).
   var rows: [PermissionsModel.Row] {
@@ -144,6 +151,9 @@ struct PermissionsView: View {
 
   var body: some View {
     SettingsPage(title: MacWords.tabAccess, subtitle: "Your agent asks for each of these the first time a task needs it, never all at once.") {
+      if capture.wantsScreenRecording && !LiveScreenPermissions().screenRecording() {
+        SettingsCaption(MacSettingsText.screenshotNeedsScreen, color: SP.orange).accessibilityIdentifier("screenshot-needs-screen")
+      }
       let allowed = rows(in: .allowed)
       let no = rows(in: .saidNo)
       let notYet = rows(in: .notAskedYet)

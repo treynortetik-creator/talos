@@ -67,6 +67,22 @@ struct WebPolicyTests {
     }
   }
 
+  @Test func subframesMayLoadAPublishedPagesFrameAndNoOtherPagePath() {
+    let id = "pg_01JBF3V7Q8K2M4N6P8R0S2T4V9"
+    for ok in ["/p/\(id)/frame", "/p/\(id)/frame?v=abc"] {
+      #expect(WebPolicy.decideSubframe(u("https://relay.example.com" + ok), relay: relay) == .allow, "\(ok)")
+      #expect(WebPolicy.decideLinkInFrame(u("https://relay.example.com" + ok), relay: relay, userInitiated: false) == .allow, "\(ok)")
+    }
+    for bad in ["/p/\(id)", "/p/\(id)/frame/x", "/p/not-a-page/frame", "/p/\(id)/frame%2F..%2F..%2F..%2Ft", "/p/\(id)/%66rame",
+      "/p/../t/general", "/x/p/\(id)/frame", "/P/\(id)/frame", "/api/pages/\(id)"]
+    {
+      #expect(WebPolicy.decideSubframe(u("https://relay.example.com" + bad), relay: relay) == .deny, "\(bad)")
+    }
+    for other in ["https://evil.example/p/\(id)/frame", "http://relay.example.com/p/\(id)/frame"] {
+      #expect(WebPolicy.decideSubframe(u(other), relay: relay) == .deny, "\(other)")
+    }
+  }
+
   @Test func anIPv6LoopbackRelayHasAUsableURL() {
     let r = RelayOrigin("http://[::1]:3000")
     #expect(r?.host == "[::1]")

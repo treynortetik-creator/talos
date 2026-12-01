@@ -16,6 +16,7 @@ import {
 } from './ids.ts'
 import { MainState } from './main-state.ts'
 import { MessageRef } from './memory.ts'
+import { MessageChoices } from './message-choices.ts'
 import { PageRef } from './org-pages.ts'
 import { PermissionExplain } from './permission-explain.ts'
 import { ShareContent } from './share.ts'
@@ -124,66 +125,74 @@ export type AppViewT = z.infer<typeof AppView>
 export const MessageAction = z.object({ kind: z.literal('open_terminal'), thread: ThreadId })
 export type MessageActionT = z.infer<typeof MessageAction>
 
-export const Message = z.object({
-  id: MsgId,
-  thread_id: ThreadId,
-  seq: z.number().int().optional(), // seq assigned by relay
-  // 'hook' + kind 'event' = an integration event row (7.1). 'app' = an MCP app view or its echo row (bridge-minted only).
-  author: z.enum(['owner', 'agent', 'system', 'hook', 'app']),
-  kind: z.enum(['text', 'voice_note', 'file', 'event', 'card', 'call_record', 'voice_turn', 'app']),
-  text: z.string().max(32_000).optional(),
-  format: z.enum(['markdown', 'plain']).default('plain'),
-  reply_to: MsgId.optional(),
-  attachments: z.array(AttachmentRef).max(10).default([]),
-  transcript: z
-    .object({ text: z.string(), engine: z.string().max(40), status: z.enum(['pending', 'done', 'failed']) })
-    .optional(),
-  event_id: EventId.optional(),
-  card_id: CardId.optional(),
-  // 'share' = a row from share-to-Talos (docs/V2-FEATURES.md V4.3)
-  via: z.enum(['app', 'voice', 'headless', 'hook', 'share']).default('app'),
-  call: z.object({ voice_session_id: VoiceId, duration_s: z.number().int(), delegations: z.number().int() }).optional(),
-  // 'not_delivered' (D38): the relay gave up on a message the Mac never took. An unknown value reads as no receipt.
-  receipt: z.enum(['sent', 'delivered', 'seen', 'not_delivered']).optional().catch(undefined),
-  created_at: IsoTs,
-  edited_at: IsoTs.optional(),
-  /** Notes the owner attached from the memory browser (docs/V2-FEATURES.md V5.3). */
-  refs: z.array(MessageRef).max(5).optional(),
-  /** Shared material (either share path). Always wrapped external by the bridge; never part of `text` (V4.7). */
-  share_content: ShareContent.optional(),
-  /** Which share link a token share arrived through ("iPhone"), for "Shared via {label}". Set by the relay only. */
-  share_label: z.string().min(1).max(40).optional(),
-  /**
-   * MCP app view (kind `app`). A view that fails to parse reads as absent: the row degrades to "can't show this app",
-   * it does not take the frame down. `appMessageProblem` is the mint-time check that the pair is consistent.
-   */
-  app: AppView.optional().catch(undefined),
-  /** The view an echo row (author `app`, kind `text`) belongs to. */
-  app_view_id: ViewId.optional(),
-  /**
-   * An org page publish_page put in the thread (docs/ORG-PAGES-SPEC.md): the row is an ordinary agent text message, and
-   * an app that knows pages shows it as a page card. A value that fails to parse reads as absent, so the row stays its
-   * text, and an older app that does not know the field shows the text too.
-   */
-  page: PageRef.optional().catch(undefined),
-  /**
-   * A hand-off between Talos sessions (system rows the live bridge writes). The label ("Talos → Trip lead: TASK") is data
-   * here, not part of `text`, so the body cannot imitate it. An unreadable value reads as absent.
-   */
-  handoff: z
-    .object({ label: z.string().min(1).max(160), type: z.enum(['TASK', 'RESULT', 'BLOCK']) })
-    .optional()
-    .catch(undefined),
-  /**
-   * A heartbeat digest row (system rows the live bridge writes). Its text came from outside (an issue title, a subject), so
-   * the app draws it under a fixed "Heartbeat" label as a quote, never as a Talos notice. Anything but `true` reads as absent.
-   */
-  heartbeat: z.literal(true).optional().catch(undefined),
-  /** An owner message's undo point (undo.ts), from a bridge that can undo: the "Undo to here" action reads it. */
-  undo: UndoMark,
-  /** Buttons this row offers (system rows the live bridge writes): see MessageAction. An older reader ignores the field; an unreadable value reads as absent. */
-  actions: z.array(MessageAction).max(3).optional().catch(undefined),
-})
+export const Message = z
+  .object({
+    id: MsgId,
+    thread_id: ThreadId,
+    seq: z.number().int().optional(), // seq assigned by relay
+    // 'hook' + kind 'event' = an integration event row (7.1). 'app' = an MCP app view or its echo row (bridge-minted only).
+    author: z.enum(['owner', 'agent', 'system', 'hook', 'app']),
+    kind: z.enum(['text', 'voice_note', 'file', 'event', 'card', 'call_record', 'voice_turn', 'app']),
+    text: z.string().max(32_000).optional(),
+    format: z.enum(['markdown', 'plain']).default('plain'),
+    reply_to: MsgId.optional(),
+    attachments: z.array(AttachmentRef).max(10).default([]),
+    transcript: z
+      .object({ text: z.string(), engine: z.string().max(40), status: z.enum(['pending', 'done', 'failed']) })
+      .optional(),
+    event_id: EventId.optional(),
+    card_id: CardId.optional(),
+    // 'share' = a row from share-to-Talos (docs/V2-FEATURES.md V4.3)
+    via: z.enum(['app', 'voice', 'headless', 'hook', 'share']).default('app'),
+    call: z
+      .object({ voice_session_id: VoiceId, duration_s: z.number().int(), delegations: z.number().int() })
+      .optional(),
+    // 'not_delivered' (D38): the relay gave up on a message the Mac never took. An unknown value reads as no receipt.
+    receipt: z.enum(['sent', 'delivered', 'seen', 'not_delivered']).optional().catch(undefined),
+    created_at: IsoTs,
+    edited_at: IsoTs.optional(),
+    /** Notes the owner attached from the memory browser (docs/V2-FEATURES.md V5.3). */
+    refs: z.array(MessageRef).max(5).optional(),
+    /** Shared material (either share path). Always wrapped external by the bridge; never part of `text` (V4.7). */
+    share_content: ShareContent.optional(),
+    /** Which share link a token share arrived through ("iPhone"), for "Shared via {label}". Set by the relay only. */
+    share_label: z.string().min(1).max(40).optional(),
+    /**
+     * MCP app view (kind `app`). A view that fails to parse reads as absent: the row degrades to "can't show this app",
+     * it does not take the frame down. `appMessageProblem` is the mint-time check that the pair is consistent.
+     */
+    app: AppView.optional().catch(undefined),
+    /** The view an echo row (author `app`, kind `text`) belongs to. */
+    app_view_id: ViewId.optional(),
+    /**
+     * An org page publish_page put in the thread (docs/ORG-PAGES-SPEC.md): the row is an ordinary agent text message, and
+     * an app that knows pages shows it as a page card. A value that fails to parse reads as absent, so the row stays its
+     * text, and an older app that does not know the field shows the text too.
+     */
+    page: PageRef.optional().catch(undefined),
+    /**
+     * A hand-off between Talos sessions (system rows the live bridge writes). The label ("Talos → Trip lead: TASK") is data
+     * here, not part of `text`, so the body cannot imitate it. An unreadable value reads as absent.
+     */
+    handoff: z
+      .object({ label: z.string().min(1).max(160), type: z.enum(['TASK', 'RESULT', 'BLOCK']) })
+      .optional()
+      .catch(undefined),
+    /**
+     * A heartbeat digest row (system rows the live bridge writes). Its text came from outside (an issue title, a subject), so
+     * the app draws it under a fixed "Heartbeat" label as a quote, never as a Talos notice. Anything but `true` reads as absent.
+     */
+    heartbeat: z.literal(true).optional().catch(undefined),
+    /** An owner message's undo point (undo.ts), from a bridge that can undo: the "Undo to here" action reads it. */
+    undo: UndoMark,
+    /** Buttons this row offers (system rows the live bridge writes): see MessageAction. An older reader ignores the field; an unreadable value reads as absent. */
+    actions: z.array(MessageAction).max(3).optional().catch(undefined),
+    /** Short answers an agent text message offers when it ends in a question (message-choices.ts). Any other row, or an unreadable value, reads as absent. */
+    choices: MessageChoices.optional().catch(undefined),
+  })
+  .overwrite((m) =>
+    m.choices !== undefined && (m.author !== 'agent' || m.kind !== 'text') ? { ...m, choices: undefined } : m,
+  )
 
 /** Icon keys a card kind may name. The app maps each key to a drawing; a key with no drawing fails its type check. */
 export type CardIconKey =

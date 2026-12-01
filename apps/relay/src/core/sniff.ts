@@ -1,5 +1,5 @@
-// MIME sniffing from magic bytes (spec 5.4). The relay never trusts the uploader's Content-Type: a `.html` file
-// claiming `image/png` is stored and served as HTML (an attachment, in a sandbox).
+// MIME sniffing from magic bytes (spec 5.4). The relay does not take an uploader's Content-Type for the type: a `.html` file
+// claiming `image/png` is stored and served as HTML (an attachment, in a sandbox). The one exception is `bridgeMime` below.
 
 const startsWith = (b: Uint8Array, sig: number[], at = 0) => sig.every((v, i) => b[at + i] === v)
 const ascii = (b: Uint8Array, from: number, to: number) => String.fromCharCode(...b.subarray(from, to))
@@ -62,6 +62,19 @@ export function sniffMime(bytes: Uint8Array, claimed = ''): string {
     return 'text/plain'
   }
   return 'application/octet-stream'
+}
+
+/**
+ * The type of a file the Mac uploads. The Mac names HTML by the file's extension, and a real page need not open with
+ * anything the byte check knows (a comment or a `<title>` first), which left it stored as text that no page view serves.
+ * So anything the Mac calls HTML is stored as HTML, which is only ever served sandboxed, unless the bytes carry a known
+ * signature (an image, a PDF, audio, video): a page in Latin-1 or UTF-16 is not strict UTF-8 text and must still open.
+ */
+export function bridgeMime(sniffed: string, claimed = ''): string {
+  const saysHtml = claimed.split(';')[0]?.trim().toLowerCase() === 'text/html'
+  return saysHtml && ['text/plain', 'application/json', 'image/svg+xml', 'application/octet-stream'].includes(sniffed)
+    ? 'text/html'
+    : sniffed
 }
 
 /** Types shown inline; everything else, including SVG and HTML, is an attachment (spec 5.4). */

@@ -654,15 +654,23 @@ struct OsSandboxRefusalTests {
     #expect(t.prepare() == .refused("hooks is a symbolic link that does not lead into the kit release (\(t.kit)); put the kit's link back (run the kit's install again), then start again"))
   }
 
+  /// The package's folder, from this file's own path, not the working folder, which other tests may change.
+  static let package = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
+  /// A repository cloned into a temp folder has no folder of its own outside every temp folder.
+  static var packageInTempFolder: Bool {
+    guard let p = try? TestTemp.real(package) else { return false }
+    return OsSandboxFolder.tempRoots().contains { p == $0 || p.hasPrefix($0 + "/") }
+  }
+
   /// The default writable roots (the shared temp folders): a kit release that sits outside every one of them, and outside the session folder,
   /// is credited and the start goes ahead; the same release inside the temp folders is refused with the writable-kit line.
-  @Test func withTheDefaultWritableRootsAKitOutsideEveryTempFolderStarts() throws {
+  @Test(.enabled(if: !packageInTempFolder, "the repository is inside a temp folder: no kit folder here is outside every temp folder"))
+  func withTheDefaultWritableRootsAKitOutsideEveryTempFolderStarts() throws {
     let t = try SbxTree()
     defer { t.cleanup() }
     try t.protectedHome()
     // a fresh folder of this test's own in the package's build folder (never a temp folder, never the shared one itself)
-    // from this file's own path, not the working folder, which other tests may change
-    let build = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path + "/.build"
+    let build = Self.package + "/.build"
     try FileManager.default.createDirectory(atPath: build, withIntermediateDirectories: true)
     let outside = try TestTemp.real(build) + "/talos-osbx-kit-\(UUID().uuidString.prefix(8))"
     try FileManager.default.createDirectory(atPath: outside + "/hooks", withIntermediateDirectories: true)

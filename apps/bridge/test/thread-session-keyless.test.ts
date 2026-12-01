@@ -288,6 +288,22 @@ describe('pages from a thread session', () => {
     expect(rows(h, out.page_id, out.version)).toHaveLength(1)
   })
 
+  test('a page from a file: its own inbox goes, another thread’s inbox and the Talos folder are refused', async () => {
+    const { h, w, inboxRoot } = await start()
+    const html = '<!-- nightly --><title>Rota</title><p>week 46</p>'
+    for (const t of ['trip', 'other']) writeFileSync(join(inboxRoot, t, 'rota.html'), html)
+    writeFileSync(join(h.home, 'media', 'rota.html'), html)
+    const publish = (file_path: string) => w.callTool('publish_page', { thread_id: 'trip', title: 'Rota', file_path })
+    const other = await publish(join(inboxRoot, 'other', 'rota.html'))
+    expect(text(other)).toContain('only send files from its own inbox')
+    const home = await publish(join(h.home, 'media', 'rota.html'))
+    expect(text(home)).toContain('cannot send a file from the Talos folder')
+    expect(pageCalls(h)).toHaveLength(0)
+    const r = await publish(join(inboxRoot, 'trip', 'rota.html'))
+    expect(r.isError, text(r)).toBeFalsy()
+    expect(pageCalls(h)[0]?.body.toString('utf8')).toBe(html)
+  })
+
   test('10 MiB crosses in chunks and arrives byte for byte; one byte more is refused before the relay', async () => {
     const { h, w } = await start()
     const html = `<p>${'a'.repeat(10 * 1024 * 1024 - 7)}</p>`

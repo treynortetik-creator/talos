@@ -11,6 +11,7 @@ import {
   captureThread,
   handleCaptureDrop,
   noteViewedThread,
+  reloadCaptureState,
   resetCaptureState,
 } from '../../src/features/native/capture.ts'
 import { initialClientState, type TalosClient } from '../../src/lib/client.ts'
@@ -100,6 +101,13 @@ describe('capture_drop', () => {
     expect(captureThread(t.client, 'nope')).toBe('trip')
     expect(captureThread(t.client, 'old')).toBe('trip')
     noteViewedThread(null) // leaving a thread for the inbox keeps the last one
+    expect(captureThread(t.client, null)).toBe('trip')
+  })
+
+  it('the thread last on screen survives a reload or relaunch of the page', () => {
+    const t = setup()
+    noteViewedThread('trip')
+    reloadCaptureState() // the page starts again: memory is gone, the browser's storage is not
     expect(captureThread(t.client, null)).toBe('trip')
   })
 

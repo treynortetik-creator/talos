@@ -41,8 +41,9 @@ versioned.
 
 ## Show a page: `publish_page`
 
-For anything with layout: a report, a chart, a checklist, a one-page summary. Pass a one-line `title` and the whole page as `html`
-(10 MB at most). The page must be self-contained: scripts, styles, fonts and images (as `data:` URLs) go inside it. It runs in a
+For anything with layout: a report, a chart, a checklist, a one-page summary. Pass a one-line `title` and the whole page as `html`,
+or, when it is already written to a file, as `file_path` (an absolute path, the rules of `reply`'s `files`); give exactly one of the
+two (10 MB at most). The page must be self-contained: scripts, styles, fonts and images (as `data:` URLs) go inside it. It runs in a
 sandbox with no network, so it cannot fetch anything. Never paste the HTML into a message.
 
 ```

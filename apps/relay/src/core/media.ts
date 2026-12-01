@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path'
 import { type AppCspT, type AttachmentRefT, newId, sha256Hex, storedMime } from '@talos-app/protocol'
 import type { Clock, CryptoService, MediaStore } from '../services.ts'
-import { kindForMime, sniffMime } from './sniff.ts'
+import { bridgeMime, kindForMime, sniffMime } from './sniff.ts'
 import type { MediaRow, Store } from './store.ts'
 
 export type SaveArgs = {
@@ -35,10 +35,12 @@ export class FileMediaStore implements MediaStore {
     return join(this.dir, `${id}.bin`)
   }
 
-  /** Stores bytes under `id` (or a new one). The stored MIME is the sniffed one, never the claimed one. */
+  /** Stores bytes under `id` (or a new one). The stored MIME is the sniffed one, never the claimed one (but see `bridgeMime`). */
   save(args: SaveArgs): { ref: AttachmentRefT; row: MediaRow } {
     const id = args.id ?? newId('md')
-    const mime = storedMime(args.declaredType ?? null, sniffMime(args.bytes, args.claimedMime))
+    const sniffed = sniffMime(args.bytes, args.claimedMime)
+    const mime =
+      args.origin === 'bridge' ? bridgeMime(sniffed, args.claimedMime) : storedMime(args.declaredType ?? null, sniffed)
     if (args.appCsp && mime !== 'text/html') throw new Error('an app CSP goes only with an HTML page')
     const sha256 = sha256Hex(args.bytes)
     const name = cleanName(args.name)

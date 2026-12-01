@@ -262,6 +262,9 @@ final class Rig: @unchecked Sendable {
       Thread.detachNewThread(work)
     }
     o.guardsBunCandidates = [Rig.fixtures + "/fake-bun"]
+    // The fake bun and the fake checkout sit in this repository. A repository cloned into a temp folder would have both refused as
+    // files a session can write, so a temp root that holds them is left out.
+    o.guardsTmpRoots.removeAll { GuardsRefresh.isUnder(Rig.realPath(Rig.fixtures), [$0]) }
     tuneOptions?(&o)
     let s = Supervisor(options: o, host: h, probe: probe, clock: clock, timings: timings, random: { 0 })
     s.onEvent = { [weak self] e in self?.lock.withLock { self?.events.append(e) } }
