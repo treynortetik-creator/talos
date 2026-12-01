@@ -1,5 +1,10 @@
 # Changelog
 
+## The Mac app says version 0.1.11
+
+- This release is 0.1.11. Every published release now gets its own number, so a Mac on an earlier 0.1.10 build sees it as
+  newer and updates.
+
 ## A job you switch off stays quiet
 
 - Switching a scheduled job off in Schedules now also stops the "was missed" notes for it, and the same goes for Pause all.
