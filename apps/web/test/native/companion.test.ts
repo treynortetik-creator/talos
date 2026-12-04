@@ -110,6 +110,20 @@ describe('buildCompanionFrame', () => {
     ])
   })
 
+  it('needs counts threads, not cards: 12 threads with two pending cards each is 12', () => {
+    const ids = Array.from({ length: 12 }, (_, i) => `t${i}`)
+    const s = {
+      ...base(),
+      threads: ids.map((id) => thread(id)),
+      cards: ids.flatMap((id) => [
+        buildCard({ thread_id: id }, new Date(NOW)),
+        buildCard({ thread_id: id }, new Date(NOW)),
+      ]),
+    } as never
+    const f = buildCompanionFrame(input(s))
+    expect([f.needs, f.rows.length]).toEqual([12, 12])
+  })
+
   it('a thread the agent set to needs_you with no card is a needs-you row and counts once, even with unread', () => {
     const card = buildCard({ thread_id: 'withcard' }, new Date(NOW))
     const st = (id: string, state: string) => ({ thread_id: id, state, since: '2026-10-28T15:00:00.000Z' })

@@ -18,6 +18,7 @@ import {
 import { isRuleAskCard } from './action-rule-asks.ts'
 import { addFromOwnerTap } from './always-allow.ts'
 import { type CardCliResult, hasCliField, runCardCli } from './card-cli.ts'
+import { cardCodeSink } from './card-code.ts'
 import type { LedgerRow, ResolutionRecord } from './cards-ledger.ts'
 import { localClock } from './clock-meta.ts'
 import { postSystemNotice, threadRef } from './context.ts'
@@ -171,7 +172,12 @@ export const cardsFrames = {
       ctx.log.security('question card resolve refused', { card_id: f.card_id, code: qst.code })
       return this.reject(it, qst.code, qst.reason)
     }
-    const dlg = qst?.handled ? undefined : ctx.dialogs?.precheck(f, f.device_id)
+    const imp = ctx.chromeImport?.precheck(f)
+    if (imp?.handled && !imp.ok) {
+      ctx.log.security('chrome import card resolve refused', { card_id: f.card_id, code: imp.code })
+      return this.reject(it, imp.code, imp.reason)
+    }
+    const dlg = qst?.handled || imp?.handled ? undefined : ctx.dialogs?.precheck(f, f.device_id)
     if (dlg?.handled && !dlg.ok) {
       ctx.log.security('dialog card resolve refused', { card_id: f.card_id, code: dlg.code })
       return this.reject(it, dlg.code, dlg.reason)
@@ -228,6 +234,14 @@ export const cardsFrames = {
     if (qst?.handled && qst.ok) {
       this.fire(cardUpdateFrame(nowMs, { card_id: f.card_id, state: 'resolved', resolution: out.resolution }))
       ctx.questions?.onResolved(row, qst.choice, qst.text)
+      return this.done(it)
+    }
+    if (imp?.handled && imp.ok) {
+      this.fire(cardUpdateFrame(nowMs, { card_id: f.card_id, state: 'resolved', resolution: out.resolution }))
+      // not awaited: the keychain's prompt waits on the owner, and the cards behind this tap must not
+      void ctx.chromeImport
+        ?.onResolved(row, imp.choice)
+        .catch((e) => ctx.log.warn('chrome import not finished', { error: (e as Error).message }))
       return this.done(it)
     }
     if (dlg?.handled && dlg.ok) {
@@ -390,7 +404,7 @@ export const cardsFrames = {
   },
 
   /**
-   * Runs the commands of an approved card (card-cli.ts), posts what they printed to the card's thread and records the result in the
+   * Runs the commands of an approved card (card-cli.ts), posts a short summary to the card's thread and records the result in the
    * ledger. The `telling` marker stays until the end: a bridge that dies mid-run leaves it, and startup ends the card as "may have run".
    */
   async applyCliCard(this: Inbound, it: Item, row: LedgerRow, resolution: ResolutionRecord, nowMs: number) {
@@ -402,8 +416,10 @@ export const cardsFrames = {
         const text = 'Open this card in the app to approve it, so nothing was run.'
         r = { ok: false, ran: 0, text, owner: text }
       } else {
-        const { runCli } = await import('./cli-main.ts')
-        r = await runCardCli(ctx, row, runCli)
+        const runCli = this.opts.runCli ?? (await import('./cli-main.ts')).runCli
+        // a `peer link` card's code goes back to the socket that sent THIS card.resolve, once, and nowhere else (card-code.ts)
+        const sink = cardCodeSink(ctx, this.relayFeatures, { ref: it.frame.id, card_id: row.id })
+        r = await runCardCli(ctx, row, runCli, sink)
       }
     } catch (e) {
       const text = `Nothing was confirmed: ${(e as Error).message}`

@@ -212,3 +212,34 @@ export function targetsOf(p: Parsed): string[] {
   else if (INTERPRETERS.test(head)) out.push(...words.slice(i + 1))
   return out
 }
+
+/** A glob over one file name (`*`, `?`, `[...]`, `{a,b}`), lower-cased. */
+export function globMatch(pattern: string, name: string): boolean {
+  const open = /\{([^{}]*)\}/.exec(pattern)
+  if (open)
+    return open[1]
+      .split(',')
+      .some((alt) => globMatch(pattern.slice(0, open.index) + alt + pattern.slice(open.index + open[0].length), name))
+  let re = ''
+  for (let k = 0; k < pattern.length; k++) {
+    const c = pattern[k] as string
+    if (c === '*') re += '[^/]*'
+    else if (c === '?') re += '[^/]'
+    else if (c === '[') {
+      const end = pattern.indexOf(']', k + 2)
+      if (end < 0) re += '\\['
+      else {
+        re += `[${pattern
+          .slice(k + 1, end)
+          .replace(/^!/, '^')
+          .replace(/\\/g, '\\\\')}]`
+        k = end
+      }
+    } else re += c.replace(/[.+^${}()|\\\]]/g, '\\$&')
+  }
+  try {
+    return new RegExp(`^${re}$`, 'i').test(name)
+  } catch {
+    return true
+  }
+}

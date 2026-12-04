@@ -201,6 +201,31 @@ struct WorkersFileReadTests {
     #expect(try Self.read(d).file.threads["trip"]?.session_id == Self.sidTrip)
   }
 
+  /// Only a file confirmed missing (ENOENT), or one of zero bytes, is "no file". A file that is there and cannot be read is never
+  /// mistaken for one: that mistake had the first heartbeat write an empty list over it.
+  @Test func onlyAMissingOrEmptyFileIsNoFile() throws {
+    let dir = NSTemporaryDirectory() + "workers-look-\(UUID().uuidString)"
+    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    defer {
+      chmod(dir + "/denied.json", 0o600)
+      try? FileManager.default.removeItem(atPath: dir)
+    }
+    func put(_ name: String, _ text: String) { FileManager.default.createFile(atPath: dir + "/" + name, contents: Data(text.utf8)) }
+    put("good.json", "{\"v\":1}")
+    put("empty.json", "")
+    put("denied.json", "{\"v\":1}")
+    chmod(dir + "/denied.json", 0)
+    try FileManager.default.createDirectory(atPath: dir + "/folder.json", withIntermediateDirectories: false)
+    #expect(WorkersFileRead.look(atPath: dir + "/good.json") == .bytes(Data("{\"v\":1}".utf8)))
+    #expect(WorkersFileRead.look(atPath: dir + "/nothing.json") == .missing)
+    #expect(WorkersFileRead.look(atPath: dir + "/empty.json") == .empty)
+    #expect(WorkersFileRead.look(atPath: dir + "/denied.json") == .unreadable, "EACCES")
+    #expect(WorkersFileRead.look(atPath: dir + "/folder.json") == .unreadable, "EISDIR")
+    #expect(WorkersFileRead.look(atPath: dir + "/good.json/workers.json") == .unreadable, "ENOTDIR: a part of the path is a file")
+    try FileManager.default.createSymbolicLink(atPath: dir + "/dangling.json", withDestinationPath: dir + "/nowhere.json")
+    #expect(WorkersFileRead.look(atPath: dir + "/dangling.json") == .unreadable, "a link that leads nowhere is there, not missing")
+  }
+
   /// The key, the notice ids and their words are the protocol's (`packages/protocol/src/workers-unreadable.ts`), read from that
   /// file so the Mac and the bridge cannot drift apart.
   @Test func theContractIsTheProtocols() throws {

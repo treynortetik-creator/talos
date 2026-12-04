@@ -132,7 +132,11 @@ export function attachShell(shell: Shell, client: TalosClient, opts: { nav?: Nav
     ready()
     const st = client.store.getState()
     const live = useSession.getState().status === 'authed'
-    const count = live ? st.cards.filter((c) => c.state === 'pending' && cardExpiryMs(c) > Date.now()).length : 0
+    // threads with a pending card, not cards. The companion's Needs you also counts flagged threads with no card, so the badge can be lower.
+    const count = live
+      ? new Set(st.cards.filter((c) => c.state === 'pending' && cardExpiryMs(c) > Date.now()).map((c) => c.thread_id))
+          .size
+      : 0
     if (count !== lastBadge) {
       lastBadge = count
       bridge.send({ type: 'badge', count })

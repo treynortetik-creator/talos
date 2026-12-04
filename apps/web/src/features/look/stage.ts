@@ -19,10 +19,12 @@ import {
   turnDistance,
   type Viewport,
 } from './framing.ts'
+import { buildDecal, type Decal } from './idle/decal.ts'
+import { figuresAt, poseAt } from './idle/timeline.ts'
 import { BASE_TEXTURES, buildJar, type Jar } from './jarModel.ts'
 import { FOV_DEG, SLOT_SPECS, type SlotSpec } from './jarSpec.ts'
 import { NAME_FONT, nameOnlyDraw, type PanelDraw, rowsDraw, SMALL_TEXTURE } from './panelDraw.ts'
-import type { Endpoint, Phase3D, Stage, WarmStage } from './types.ts'
+import type { Endpoint, IdleStage, Phase3D, Stage, WarmStage } from './types.ts'
 
 export interface WarmOptions {
   viewport: Viewport
@@ -91,6 +93,12 @@ export interface StageOptions {
   to: Endpoint
   /** names for the panels that show only a name, by slot index */
   names: Record<number, string>
+  viewport: Viewport
+  pixelRatio: number
+}
+
+/** The idle scene's own part: the screen it is drawn for. */
+export interface IdleOptions {
   viewport: Viewport
   pixelRatio: number
 }
@@ -282,6 +290,19 @@ export async function createWarmStage(w: WarmOptions): Promise<WarmStage> {
   /** Which switch holds the jar: a newer `begin` takes it from an older one, whose later steps then stop. */
   let holder = 0
   let disposed = false
+  let decal: Decal | null = null
+  let preparing: Promise<void> | null = null
+  /** Sizes the renderer and camera to a screen (only when it differs from what they have). */
+  const fit = (viewport: Viewport, pixelRatioNow: number) => {
+    const pr = Math.min(pixelRatioNow, 2)
+    if (viewport.w === vp.w && viewport.h === vp.h && pr === pixelRatio) return
+    vp = viewport
+    pixelRatio = pr
+    r.setPixelRatio(pr)
+    r.setSize(vp.w, vp.h, false)
+    camera.aspect = vp.w / vp.h
+    camera.updateProjectionMatrix()
+  }
 
   return {
     canvas: c,
@@ -294,15 +315,8 @@ export async function createWarmStage(w: WarmOptions): Promise<WarmStage> {
       }
       j.resetPanels() // a switch that was cut short may have left its panels
       delete c.dataset.lookReady
-      const pr = Math.min(o.pixelRatio, 2)
-      if (o.viewport.w !== vp.w || o.viewport.h !== vp.h || pr !== pixelRatio) {
-        vp = o.viewport
-        pixelRatio = pr
-        r.setPixelRatio(pr)
-        r.setSize(vp.w, vp.h, false)
-        camera.aspect = vp.w / vp.h
-        camera.updateProjectionMatrix()
-      }
+      if (decal) decal.mesh.visible = false // the idle scene's patch is for the idle scene
+      fit(o.viewport, o.pixelRatio)
       const a = o.from.slot
       const b = o.to.slot
       const same = a.index === b.index
@@ -399,10 +413,92 @@ export async function createWarmStage(w: WarmOptions): Promise<WarmStage> {
         },
       }
     },
+    prepareIdle(pace, signal) {
+      if (disposed || lost) return Promise.reject(notReady())
+      if (decal) return Promise.resolve()
+      preparing ??= inSlices(
+        [
+          async () => {
+            const d = await buildDecal(j.maps, j.maxAnisotropy)
+            if (disposed || lost) {
+              d.dispose()
+              throw notReady()
+            }
+            decal = d
+            j.group.add(d.mesh)
+          },
+          () => r.initTexture((decal as Decal).texture),
+          async () => {
+            // the decal's own program compiles here, in idle time, never at the first idle frame
+            const d = decal as Decal
+            d.mesh.visible = true
+            try {
+              await within(r.compileAsync(scene, camera), COMPILE_LIMIT_MS, 'the idle shaders')
+            } finally {
+              d.mesh.visible = false
+            }
+          },
+        ],
+        pace,
+        signal,
+      ).catch((e) => {
+        if (decal) {
+          j.group.remove(decal.mesh)
+          decal.dispose()
+          decal = null
+        }
+        throw e
+      })
+      const p = preparing
+      p.catch(() => {
+        if (preparing === p) preparing = null
+      })
+      return p
+    },
+    idle(o: IdleOptions): IdleStage {
+      if (disposed || lost || !decal) throw notReady()
+      const d = decal
+      const mine = ++holder
+      j.resetPanels()
+      delete c.dataset.lookReady
+      fit(o.viewport, o.pixelRatio)
+      const full = pixelRatio
+      d.mesh.visible = true
+      d.update(0)
+      const frame = (t: number) => {
+        if (mine !== holder || disposed || lost) return
+        const p = poseAt(t, vp)
+        j.group.rotation.set(p.rotationX, p.rotationY, 0)
+        j.group.position.set(...p.position)
+        camera.position.set(0, 0, p.distance)
+        camera.lookAt(0, 0, 0)
+        d.update(figuresAt(t))
+        r.render(scene, camera)
+      }
+      frame(0)
+      return {
+        canvas: c,
+        frame,
+        setQuality(pr) {
+          if (mine !== holder) return
+          pixelRatio = Math.max(1, Math.min(pr, full)) // a later `fit` at the device's own ratio then puts it back
+          r.setPixelRatio(pixelRatio)
+        },
+        dispose() {
+          if (mine !== holder || disposed) return
+          holder++
+          c.remove()
+          d.mesh.visible = false
+          pixelRatio = full
+          r.setPixelRatio(full)
+        },
+      }
+    },
     dispose() {
       if (disposed) return
       disposed = true
       holder++
+      decal?.dispose()
       j.dispose()
       r.dispose()
       r.forceContextLoss()

@@ -49,6 +49,8 @@ export const BROWSER_SETTLE_MS = 250
 export const BROWSER_STALL_MS = 2 * 60_000
 /** A view that has been told nothing by now is refused: before the relay's own limit (30 s) gives its open up. */
 export const BROWSER_ANSWER_MS = 20_000
+/** The owner's close waits this long for the inputs already received (a key-up sent just before it) to be carried out. */
+export const BROWSER_CLOSE_WAIT_MS = 1000
 const DEVICE_CHECK_MS = 1000
 /** How often the tab strip is read while a view is open. */
 export const BROWSER_LOOK_MS = 500
@@ -100,6 +102,13 @@ type View = {
   settle: unknown
   /** Moves between tabs run one at a time. */
   chain: Promise<void>
+  /** The owner's inputs, one after the other. */
+  inputs: Promise<void>
+  /** Tab choices among them that have not been carried out yet. */
+  tabOps: number
+  /** The owner's close was received: no new input is taken, and the view ends when the inputs received before it are done. */
+  closing: boolean
+  closeWait: unknown
   held: Held | null
   inflight: Array<{ seq: number; bytes: number; geometry: Geometry }>
   seq: number
@@ -194,7 +203,9 @@ export class BrowserService {
       this.d.log.security('browser open repeats a view id in use', { view_id: viewId })
       return void this.closeView(same, 'refused', true)
     }
-    if (this.views.size >= BROWSER_MAX_OPEN) return void this.sendClosed(viewId, 'refused')
+    // a view whose owner has closed it is leaving: it does not hold a place against the limit
+    if ([...this.views.values()].filter((v) => !v.closing).length >= BROWSER_MAX_OPEN)
+      return void this.sendClosed(viewId, 'refused')
     if (!this.d.chrome.reachable) return void this.sendClosed(viewId, 'refused', this.whyDown())
     // counted before the first await: two opens at once must not both pass the limit
     const view: View = {
@@ -215,6 +226,10 @@ export class BrowserService {
       toldAt: Number.NEGATIVE_INFINITY,
       settle: null,
       chain: Promise.resolve(),
+      inputs: Promise.resolve(),
+      tabOps: 0,
+      closing: false,
+      closeWait: null,
       held: null,
       inflight: [],
       seq: 0,
@@ -253,7 +268,13 @@ export class BrowserService {
     if (!v) return
     if (v.deviceId !== deviceId)
       return void this.d.log.security('browser close from another device', { view_id: viewId })
-    this.closeView(v, 'ended', true)
+    if (v.closing) return
+    // The inputs already received are carried out first (the key-ups sent just before the close), but not for ever: a Chrome that
+    // does not answer holds the close for BROWSER_CLOSE_WAIT_MS. A revoke, a viewer gone and a stop do not wait.
+    v.closing = true
+    const end = () => this.closeView(v, 'ended', true)
+    v.closeWait = this.d.clock.setTimeout(end, BROWSER_CLOSE_WAIT_MS)
+    void v.inputs.then(end)
   }
 
   /**
@@ -266,6 +287,7 @@ export class BrowserService {
     if (!v) return
     if (v.deviceId !== deviceId)
       return void this.d.log.security('browser input from another device', { view_id: v.viewId })
+    if (v.closing) return
     if (frame.n <= v.lastN) return
     if (frame.n !== v.lastN + 1) {
       this.d.log.warn('browser input skipped a number; view closed', { view_id: v.viewId })
@@ -274,19 +296,33 @@ export class BrowserService {
     // taken now, whatever happens to it: it is never carried out a second time
     v.lastN = frame.n
     this.sweepDevices()
-    const cdp = this.cdp
-    if (v.closed || !cdp || (!v.session && frame.ev.type !== 'tab')) return
-    const target = {
-      sessionId: v.session ?? '',
-      tabId: v.tabId ?? '',
-      geometry: v.geometry,
-      behind: v.behind,
-      pointer: v.pointer,
-      isPage: (id: string) => this.tabs.has(id),
-    }
-    applyInput(cdp, target, frame.ev)
-      .then(({ show }) => (show ? this.follow(v, show) : undefined))
-      .catch(() => this.d.log.warn('browser input failed', { view_id: v.viewId, type: frame.ev.type }))
+    // One at a time. What the owner saw (the picture an input is aimed at) is read now; which tab the view is on is read when the
+    // input's turn comes, so two quick Backs go back twice. An input sent after a tab choice waits for the move and reads the view
+    // as it is then, not the picture of the tab being left.
+    const afterTab = v.tabOps > 0
+    const saw = { geometry: v.geometry, behind: v.behind }
+    const chooses = frame.ev.type === 'tab'
+    if (chooses) v.tabOps++
+    v.inputs = v.inputs.then(async () => {
+      try {
+        const cdp = this.cdp
+        if (v.closed || !cdp || (!v.session && !chooses)) return
+        const target = {
+          sessionId: v.session ?? '',
+          tabId: v.tabId ?? '',
+          geometry: afterTab ? v.geometry : saw.geometry,
+          behind: afterTab ? v.behind : saw.behind,
+          pointer: v.pointer,
+          isPage: (id: string) => this.tabs.has(id),
+        }
+        const { show } = await applyInput(cdp, target, frame.ev)
+        if (show) await this.follow(v, show)
+      } catch {
+        this.d.log.warn('browser input failed', { view_id: v.viewId, type: frame.ev.type })
+      } finally {
+        if (chooses) v.tabOps--
+      }
+    })
   }
 
   /** The credit: the page has drawn up to `upto`. */
@@ -346,6 +382,13 @@ export class BrowserService {
   async dispose(): Promise<void> {
     this.stopAll()
     await this.d.dispose?.()
+  }
+
+  /** A connection of its own to the browser, for one job (the caller closes it): the cookie import. */
+  openConnection(): Promise<Cdp> {
+    const url = this.d.chrome.wsUrl
+    if (!url || !this.d.chrome.reachable) return Promise.reject(new Error('The panel browser is not running.'))
+    return this.d.connect(url)
   }
 
   // ---- the browser connection --------------------------------------------------------------------------------------
@@ -824,6 +867,7 @@ export class BrowserService {
     this.answered(v)
     this.d.clock.clearTimeout(v.pace)
     this.d.clock.clearTimeout(v.stall)
+    this.d.clock.clearTimeout(v.closeWait)
     if (this.views.get(v.viewId) === v) this.views.delete(v.viewId)
     if (tell) this.sendClosed(v.viewId, why, reason)
     this.leave(v)

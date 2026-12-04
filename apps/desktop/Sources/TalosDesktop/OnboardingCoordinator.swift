@@ -19,6 +19,16 @@ protocol PhonePairing: AnyObject {
   func cancel()
 }
 
+/// This Mac's own chat window sign-in, as the coordinator needs it. The live one is `LiveMacPairing` (the same enroll run as the menu's Connect
+/// this Mac, whose four words are answered in the small Talos window); a test hands in a fake.
+@MainActor
+protocol MacPairing: AnyObject {
+  /// What happened, as flow events (`macPaired`: this Mac's chat window is signed in; `macFailed`).
+  var onEvent: ((OnboardingFlow.Event) -> Void)? { get set }
+  func start()
+  func cancel()
+}
+
 /// What running the whole "Getting Talos ready" came to.
 enum ProvisionOutcome: Equatable, Sendable {
   case ok
@@ -26,6 +36,8 @@ enum ProvisionOutcome: Equatable, Sendable {
   case failed(message: String, onTools: Bool)
   /// Apple's tools are missing and there is not enough free space for their installer: it was not asked. `have` is the free bytes.
   case needSpace(have: Int64)
+  /// Stopped for a reason that has its own words and buttons (`SetupFailure`); its raw text is `log`.
+  case stopped(SetupFailure)
 }
 
 /// Drives the new first-run screens: it owns an `OnboardingFlow`, turns its effects into the app's existing machinery (the Talos
@@ -44,6 +56,13 @@ final class OnboardingCoordinator: ObservableObject {
       ) async -> ProvisionOutcome = { _, _, _ in .ok }
     /// Whether the internet answers (any reply at all from GitHub counts).
     var isOnline: () async -> Bool = { true }
+    /// "Update it" on an older agent folder: the installer's own apply, then the check that the agent's entry launches. `.ok` only when both pass.
+    var updateFolder: (_ dir: String) async -> ProvisionOutcome = { _ in .ok }
+    /// "Choose another folder": the folder picker; true when a folder was chosen and the setup should go on with it.
+    var pickFolder: () -> Bool = { false }
+    var reportBug: () -> Void = {}
+    /// The setup log (raw installer words go here, never on screen).
+    var log: (String) -> Void = { _ in }
     /// The scheduler could not be added: said plainly, never fatal.
     var schedulerNote: (String) -> Void = { _ in }
     /// Claude's state on this Mac after the download: signed in, or not (nil: could not tell), with what sign-in needs.
@@ -59,8 +78,16 @@ final class OnboardingCoordinator: ObservableObject {
     var readyHold: TimeInterval = 2.5
     var frontInterval: TimeInterval = 0.5
     var pairing: any PhonePairing
-    /// The agent starts; true when it was started. Setup's end.
-    var startAgent: () -> Bool = { false }
+    /// Starts the agent (if it does not run yet) and waits until it runs and, with `needsServer`, until its connection to the server is up.
+    /// nil: it is up. Otherwise the plain reason it is not (the supervisor's own sentence when it gave one). Before any pairing is offered.
+    var startTalos: (_ needsServer: Bool) async -> String? = { _ in nil }
+    /// This Mac's own chat window sign-in, and whether that window is already signed in (the page said so).
+    var macPairing: any MacPairing = NoMacPairing()
+    var thisMacPinned: () -> Bool = { true }
+    /// "Copy details" on a screen that failed: the sentence on screen and the step's name; the live one puts a redacted block on the pasteboard.
+    var copyDetails: (_ reason: String?, _ step: String) -> Void = { _, _ in }
+    /// Opens the settings where the Talos server's address goes.
+    var openSettings: () -> Void = {}
     /// Whether a phone link can be made on this Mac now (the Mac already has somewhere to connect phones through).
     var hasRelay: () -> Bool = { false }
     /// Asks the bridge for the agent's first hello (kept pending until the bridge takes it): `true` when the phone was connected.
@@ -72,6 +99,13 @@ final class OnboardingCoordinator: ObservableObject {
     var toolsPoll: TimeInterval = 3
     /// Whether macOS is installing Apple's tools now (as opposed to still showing its question).
     var toolsInstalling: () -> Bool = { FileManager.default.fileExists(atPath: "/Library/Developer/CommandLineTools") }
+  }
+
+  @MainActor final class NoMacPairing: MacPairing {
+    var onEvent: ((OnboardingFlow.Event) -> Void)?
+    nonisolated init() {}
+    func start() {}
+    func cancel() {}
   }
 
   struct NoApps: AppActivating {
@@ -97,6 +131,7 @@ final class OnboardingCoordinator: ObservableObject {
   private var toolsTask: Task<Void, Never>?
   private var frontTask: Task<Void, Never>?
   private var holdTask: Task<Void, Never>?
+  private var startTask: Task<Void, Never>?
   private var downloadStart = Date()
   private var signInToken: UUID?
   private var signInCheck = SignInCheck(claude: nil, env: [:], signedIn: nil)
@@ -107,14 +142,20 @@ final class OnboardingCoordinator: ObservableObject {
   init(deps: Deps) {
     self.deps = deps
     self.deps.pairing.onEvent = { [weak self] e in self?.send(e) }
+    self.deps.macPairing.onEvent = { [weak self] e in self?.send(e) }
   }
 
   func setOpenURL(_ f: @escaping (URL) -> Void) { deps.openURL = f }
   func setCloseWindow(_ f: @escaping () -> Void) { deps.closeWindow = f }
+  func setOpenSettings(_ f: @escaping () -> Void) { deps.openSettings = f }
 
   // MARK: events in
 
   func send(_ e: OnboardingFlow.Event) {
+    switch e {
+    case .startAgainPressed, .macTryAgain, .agentFailed, .macFailed: extras.detailsCopied = false
+    default: break
+    }
     var next = flow
     let effects = next.apply(e)
     flow = next
@@ -141,12 +182,20 @@ final class OnboardingCoordinator: ObservableObject {
       wordsMatch: { [weak self] e, b in self?.wordsMatch(event: e, button: b) },
       wordsDontMatch: { [weak self] in self?.send(.wordsDontMatch) },
       retryPairing: { [weak self] in self?.retryPairing() },
+      startAgain: { [weak self] in self?.send(.startAgainPressed) },
+      macTryAgain: { [weak self] in self?.send(.macTryAgain) },
+      copyDetails: { [weak self] in self?.copyDetails() },
+      openSettings: { [weak self] in self?.openSettingsAndClose() },
+      finishDone: { [weak self] in self?.deps.closeWindow() },
       showAppleWindow: { [weak self] in self?.showAppleWindow() },
       recheckSpace: { [weak self] in self?.recheckSpace() },
       openStorage: { [weak self] in
         if let u = URL(string: ToolsSpace.storageSettingsURL) { self?.deps.openURL(u) }
       },
-      tryAnyway: { [weak self] in self?.tryAnyway() })
+      tryAnyway: { [weak self] in self?.tryAnyway() },
+      updateFolder: { [weak self] in self?.send(.updateFolderPressed) },
+      chooseAnotherFolder: { [weak self] in self?.chooseAnotherFolder() },
+      reportBug: { [weak self] in self?.deps.reportBug() })
   }
 
   /// "The words match": only a real click goes through. The pairing refuses an agent's synthetic click or key; then nothing changes.
@@ -165,6 +214,12 @@ final class OnboardingCoordinator: ObservableObject {
 
   var isActive: Bool { flow.isActive }
 
+  /// The page's Start again belongs to setup's Connect this Mac step: only while the setup window is on screen and a try is working. A window
+  /// closed on that step leaves the step (and its Try again) but gives the page's Start again no say over the pairing.
+  var pageRestartBelongsToSetup: Bool { windowOpen && flow.step == .thisMac && flow.mac == .working }
+  private var windowOpen = false
+  func windowOpened() { windowOpen = true }
+
   /// "Just this Mac for now", also from a pairing that failed: the code in flight is cancelled first.
   func chooseThisMacOnly() {
     if flow.step == .pair {
@@ -174,6 +229,12 @@ final class OnboardingCoordinator: ObservableObject {
       flow = next
     }
     send(.chooseThisMacOnly)
+  }
+
+  /// "Choose another folder": the picker; with a folder chosen the same setup runs again on it (a stop that needs a choice never ran by itself).
+  func chooseAnotherFolder() {
+    guard flow.step == .ready, case .failed = flow.download, deps.pickFolder() else { return }
+    send(.tryAgain)
   }
 
   func retryPairing() {
@@ -190,6 +251,7 @@ final class OnboardingCoordinator: ObservableObject {
       performed.append(e)
       switch e {
       case .startDownload: runDownload()
+      case .updateFolder(let dir): runUpdate(dir)
       case .holdReady: holdThenContinue()
       case .startSignIn: beginSignIn()
       case .cancelSignIn:
@@ -197,6 +259,9 @@ final class OnboardingCoordinator: ObservableObject {
         stopWatchingSignIn()
       case .startPairing: deps.pairing.start()
       case .cancelPairing: deps.pairing.cancel()
+      case .startAgent: runStart()
+      case .startMacPairing: deps.macPairing.start()
+      case .cancelMacPairing: deps.macPairing.cancel()
       case .confirmWords: break  // already written by `wordsMatch`, on the real click
       case .declineWords: deps.pairing.decline()
       case .finish: finish()
@@ -220,28 +285,61 @@ final class OnboardingCoordinator: ObservableObject {
     downloadTask = Task { [weak self] in
       guard let self else { return }
       let outcome = await self.deps.provision(progress, tools, ignore)
-      self.downloadTask = nil
-      self.toolsTask?.cancel()
-      self.toolsTask = nil
-      guard !self.ended else { return }
-      switch outcome {
-      case .needSpace(let have):
-        // the install is not asked for yet: the screen says how much is free, and Try again runs the same check again
-        self.send(.toolsNeedSpace(have: have))
-      case .ok:
-        self.signInCheck = await self.deps.checkSignIn()
-        guard !self.ended else { return }
-        self.extras.downloadElapsed = self.deps.now().timeIntervalSince(self.downloadStart)
-        self.send(.downloadDone(signedIn: self.signInCheck.signedIn))
-      case .failed(let message, let onTools):
-        if !onTools, await !self.deps.isOnline() {
-          self.send(.downloadOffline)
-          self.watchForInternet()
-        } else {
-          self.extras.failureDetail = message
-          self.send(.downloadFailed(onTools ? OnboardingCopy.appleClosed : message))
-        }
+      await self.conclude(outcome)
+    }
+  }
+
+  /// "Update it": the older agent folder is updated, then setup goes on as a finished download does. Success only when the update says so;
+  /// a failure goes back to the categorised stop.
+  private func runUpdate(_ dir: String) {
+    guard downloadTask == nil else { return }
+    offlineTask?.cancel()
+    offlineTask = nil
+    extras.updatingFolder = true
+    OnboardingMarker.set(home: deps.home)
+    downloadTask = Task { [weak self] in
+      guard let self else { return }
+      let outcome = await self.deps.updateFolder(dir)
+      self.extras.updatingFolder = false
+      await self.conclude(outcome)
+    }
+  }
+
+  /// What a finished run (download or update) came to.
+  private func conclude(_ outcome: ProvisionOutcome) async {
+    downloadTask = nil
+    toolsTask?.cancel()
+    toolsTask = nil
+    guard !ended else { return }
+    switch outcome {
+    case .needSpace(let have):
+      // the install is not asked for yet: the screen says how much is free, and Try again runs the same check again
+      send(.toolsNeedSpace(have: have))
+    case .ok:
+      signInCheck = await deps.checkSignIn()
+      guard !ended else { return }
+      extras.downloadElapsed = deps.now().timeIntervalSince(downloadStart)
+      send(.downloadDone(signedIn: signInCheck.signedIn))
+    case .failed(let message, let onTools):
+      deps.log("setup stopped\(onTools ? " at Apple's tools" : ""): \(message)")
+      if onTools {
+        send(.downloadFailed(.needsChoice(log: message, sentence: OnboardingCopy.appleClosed)))
+      } else {
+        await stop(.download(log: message))
       }
+    case .stopped(let failure):
+      deps.log("setup stopped (\(failure.kind)): \(failure.log)")
+      await stop(failure)
+    }
+  }
+
+  /// Offline wins for a stop that may be the internet (Talos then checks again by itself); every other stop waits for the owner.
+  private func stop(_ failure: SetupFailure) async {
+    if failure.mayBeNetwork, await !deps.isOnline() {
+      send(.downloadOffline)
+      watchForInternet()
+    } else {
+      send(.downloadFailed(failure))
     }
   }
 
@@ -377,25 +475,76 @@ final class OnboardingCoordinator: ObservableObject {
     if let s = extras.signInLink, let u = URL(string: s) { deps.openURL(u) }
   }
 
+  // MARK: 3b: Starting Talos
+
+  /// Starts the agent and waits for it, with the server's connection when there is a server. Never in `finish`: by then pairing was offered.
+  private func runStart() {
+    startTask?.cancel()
+    let needsServer = deps.hasRelay()
+    startTask = Task { [weak self] in
+      guard let self else { return }
+      let why = await self.deps.startTalos(needsServer)
+      guard !Task.isCancelled, !self.ended else { return }
+      if let why { self.send(.agentFailed(why)) } else { self.send(.agentUp(hasServer: needsServer, thisMacPinned: self.deps.thisMacPinned())) }
+    }
+  }
+
+  /// The words on the failed screen, handed to Copy details with the step's name.
+  private func copyDetails() {
+    switch flow.step {
+    case .startTalos: if case .failed(let m) = flow.start { deps.copyDetails(m, OnboardingCopy.startTitle) }
+    case .thisMac: if case .failed(let m) = flow.mac { deps.copyDetails(m, OnboardingCopy.macTitle) }
+    default: return
+    }
+    extras.detailsCopied = true
+  }
+
+  private func openSettingsAndClose() {
+    deps.openSettings()
+    deps.closeWindow()
+  }
+
   // MARK: 5: the end
 
+  /// Setup is over. Talos already runs (it started before the phone was offered) and, with a server, this Mac's chat window is signed in
+  /// (its step came first), so the chat window opens now. With no server to open a chat through, the window stays with the reason and a button.
   private func finish() {
     OnboardingMarker.clear(home: deps.home)
     ended = true
-    _ = deps.startAgent()
     deps.requestHello(flow.phoneConnected)
     deps.showTalos()
-    deps.closeWindow()
+    if deps.hasRelay() {
+      deps.closeWindow()
+    } else {
+      extras.finalNoServer = true
+    }
   }
 
   /// The window went away before the end: nothing it started keeps running. A sign-in the owner already began is left to finish
   /// (it is one app-wide run); the download is not interrupted either, so the next open finds the work done.
   func windowClosed() {
+    windowOpen = false
     offlineTask?.cancel()
     toolsTask?.cancel()
     frontTask?.cancel()
     holdTask?.cancel()
-    if flow.step == .pair { deps.pairing.cancel() }
+    // Talos starting or this Mac connecting is not left running behind a window nobody sees: it ends here, and the screen offers it again
+    if flow.step == .startTalos, flow.start == .starting {
+      startTask?.cancel()
+      send(.agentFailed(OnboardingCopy.startClosed))
+    }
+    if flow.step == .thisMac, flow.mac == .working {
+      deps.macPairing.cancel()
+      send(.macFailed(OnboardingCopy.macClosed))
+    }
+    // a code the owner has not confirmed is cancelled with the window, and the flow goes back to the phone choice with it: this coordinator is
+    // reused when setup opens again in the same run, and it would draw the cancelled code with nothing waiting to confirm it
+    if flow.step == .pair {
+      var next = flow
+      let effects = next.closedMidPairing()
+      flow = next
+      perform(effects)
+    }
     if flow.step == .signIn, flow.signIn == .waiting { deps.signIn.cancel() }
     stopWatchingSignIn()
   }

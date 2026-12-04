@@ -5,6 +5,7 @@ import {
   NATIVE_FEATURES_MAX,
   NATIVE_TO_WEB,
   NativeToWeb,
+  SHELL_FEATURE_NEW_PAIR_CODE,
   TERMINAL_RECT_MAX,
   WEB_TO_NATIVE,
   WebToNative,
@@ -52,6 +53,7 @@ const ok = {
     script_sha256: 'b'.repeat(64),
   },
   capture_ack: { type: 'capture_ack', req: 'r12', ok: true },
+  new_pair_code: { type: 'new_pair_code' },
 } as const
 
 describe('web -> native bridge messages', () => {
@@ -225,6 +227,15 @@ describe('shell_pane (page -> shell, untrusted): where the owner shell goes, nev
   it('nothing about the shell ever goes shell -> page', () => {
     expect(Object.keys(NATIVE_TO_WEB).filter((k) => k.startsWith('shell'))).toEqual([])
     expect(NativeToWeb.safeParse(pane).success).toBe(false)
+  })
+})
+
+describe('new_pair_code', () => {
+  it('is page -> shell only, carries nothing, and has its own feature word', () => {
+    expect(WebToNative.safeParse({ type: 'new_pair_code' }).success).toBe(true)
+    expect(WebToNative.safeParse({ type: 'new_pair_code', code: 'x' }).success).toBe(false)
+    expect(NativeToWeb.safeParse({ type: 'new_pair_code' }).success).toBe(false)
+    expect(SHELL_FEATURE_NEW_PAIR_CODE).toBe('new-pair-code')
   })
 })
 

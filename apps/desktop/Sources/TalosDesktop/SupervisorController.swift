@@ -48,6 +48,9 @@ final class SupervisorController: ObservableObject {
   static weak var current: SupervisorController?
 
   let supervisor: Supervisor
+  /// The tmux socket the agent's host runs on (nil without tmux): `talos` in the app. The one name the owner's reset looks at, signals and
+  /// ends; a test that builds a controller names its own `talos-test-*` socket (`init(socket:)`), so it can never reach the owner's server.
+  let tmuxSocket: String?
   /// Option C (docs/OPTION-C.md): thread sessions. Runs only with the tmux host; starts nothing until the owner
   /// switches a thread to "Own session" and main's bridge writes a wake file for it.
   /// Replaced only when the Talos home changes with no thread session running (`followTalosHome`).
@@ -102,7 +105,7 @@ final class SupervisorController: ObservableObject {
     }
   }
 
-  init(store: SettingsStore = DefaultsStore()) {
+  init(store: SettingsStore = DefaultsStore(), socket: String = TmuxCommands.defaultSocket) {
     self.store = store
     let start = Self.startupConfig(store: store)
     let cfg = start.config
@@ -120,7 +123,7 @@ final class SupervisorController: ObservableObject {
     let tmuxConf = Bundle.main.path(forResource: "tmux", ofType: "conf")
     tmuxUsable = foundTmux != nil && tmuxConf != nil  // what the host choice below can actually use
     if cfg.host != .direct, let tmux = foundTmux, let conf = tmuxConf {
-      let cmds = TmuxCommands(tmux: tmux, socket: TmuxCommands.defaultSocket, configPath: conf)
+      let cmds = TmuxCommands(tmux: tmux, socket: socket, configPath: conf)
       host = TmuxPtyHost(commands: cmds, launchDir: LaunchFile.dir(talosHome: Self.talosHome(cfg: cfg, env: env)), baseEnv: env)
       attach = cmds.attach()
       has = cmds.hasSession()
@@ -128,6 +131,7 @@ final class SupervisorController: ObservableObject {
       host = SwiftTermPtyHost()
     }
     hostKind = host.kind
+    tmuxSocket = (host as? TmuxPtyHost)?.socketName
     tmuxAttach = attach
     tmuxHasSession = has
     let box = workerBox
@@ -141,6 +145,8 @@ final class SupervisorController: ObservableObject {
     opts.managedDir = MainManagedSettings.systemDir
     opts.checksBridge = true  // Main's Talos bridge must show a live status after the warning is answered, or the owner is told
     opts.configKnownUnreadable = start.unreadable
+    opts.tmuxPath = foundTmux  // the takeover check asks every tmux server of this user which panes run in the agent folder
+    opts.resetHold = { [box] on in box.manager?.holdForReset(on) }  // the thread sessions' manager holds still while the server is reset
     let sup = Supervisor(options: opts, host: host, probe: probe)
     supervisor = sup
     workers = Self.makeWorkers(cfg: cfg, env: env, probe: probe, mainPid: { sup.status.childPid ?? 0 }, current: { sup.currentConfig() },
@@ -382,7 +388,7 @@ final class SupervisorController: ObservableObject {
     status = supervisor.status
     switch e {
     case .needsYou(let n):
-      notice = "\(SupervisorNotice.needsYou): \(Self.describe(n))"
+      notice = "\(SupervisorNotice.needsYou): \(Self.describe(n, popup: status.safetyDialog != nil))"
       needsYouEventNotice = notice
     case .openSignIn:
       // shown, never forced on the owner: no activation, no key, and no login is started until he clicks (`showSignIn(startNow: false)`)
@@ -451,14 +457,14 @@ final class SupervisorController: ObservableObject {
   /// What the menu says for `notice`. The supervisor's own needs-you line describes `status.needsYou` as it is now: it puts the
   /// question back quietly (no event) after a blank screen or when another dialog's warning ends, so the text of the last event
   /// can be about a dialog that is gone. Every other notice, and a thread session's needs-you line, is shown as it was set.
-  static func following(_ notice: String, eventNotice: String?, current: Supervisor.NeedsYou?) -> String {
+  static func following(_ notice: String, eventNotice: String?, current: Supervisor.NeedsYou?, popup: Bool = false) -> String {
     guard let current, notice == eventNotice else { return notice }
-    return "\(SupervisorNotice.needsYou): \(describe(current))"
+    return "\(SupervisorNotice.needsYou): \(describe(current, popup: popup))"
   }
 
-  static func describe(_ n: Supervisor.NeedsYou) -> String {
+  static func describe(_ n: Supervisor.NeedsYou, popup: Bool = false) -> String {
     switch n {
-    case .dialog(let what): return SupervisorNotice.mainDialog(what)
+    case .dialog(let what): return SupervisorNotice.mainDialog(what, popup: popup)
     case .confirmColdStart: return "accept the dev-channel warning in the Talos popup"
     case .restartNotConfirmed(let why): return "the restart's dialog wasn't confirmed (\(why.rawValue))"
     case .stuck: return "the session looks stuck"
@@ -476,12 +482,16 @@ final class SupervisorController: ObservableObject {
     if s.configUnreadable { return SupervisorNotice.configUnreadableStatus }
     let host = s.host == .tmux ? "tmux" : "owned pty"
     switch s.phase {
-    case .idle: return "Agent: not started · \(host)"
+    case .idle:
+      if case .starting = s.tmuxWait { return "Agent: waiting. \(TmuxUnansweredText.waitingToStart)" }
+      if s.tmuxWait == .checking { return "Agent: checking. \(TmuxUnansweredText.checking)" }
+      return "Agent: not started · \(host)"
     case .blocked: return "Blocked: another agent is already using this account"
-    case .starting: return "Agent: starting · \(host)"
+    case .starting: if case .starting = s.tmuxWait { return "Agent: waiting. \(TmuxUnansweredText.waitingToStart)" }
+      return "Agent: starting · \(host)"
     case .running: return "Agent: running · \(host)\(s.childPid.map { " · pid \($0)" } ?? "")"
     case .cleaningUp, .waitingToRestart: return "Agent: restarting · \(host)"
-    case .stopping: return "Agent: stopping"
+    case .stopping: return s.tmuxWait == .stopping ? "Agent: stopping. \(TmuxUnansweredText.waitingToStop)" : "Agent: stopping"
     case .stopped(let r): return r.isFailure ? "Agent stopped. \(r.plainSentence)" : "Agent: stopped"
     }
   }
@@ -512,11 +522,18 @@ final class SupervisorController: ObservableObject {
   var beginSession: @MainActor (SupervisorController) -> Bool = { $0.start() }
   /// The Blocked screen's one-shot answer (BlockedText.startAnywayButton). The supervisor refuses it unless it is blocked now
   /// and no holder is Telegram, so a stale click does nothing.
+  /// The Blocked card's "Stop it and continue" and "Cancel" (BlockedText): the supervisor ends what the card named and goes on, or gives up.
+  func stopOthersAndContinue() {
+    supervisor.startTicking(); supervisor.stopOthersAndContinue()
+  }
+
+  func cancelBlocked() { supervisor.cancelBlocked() }
+
   func startAnyway() {
     guard prepareToStart() else { return }
     supervisor.startTicking(); supervisor.startAnyway()
   }
-  func stop() { supervisor.stop() }
+  func stop() { supervisor.startTicking(); supervisor.stop() }  // a stop is driven by the tick (its grace, its deadline): it starts the timer like every other action
 
   /// "Quit and stop the agent": the same quit as every other, with the stop forced. The quit is held until the stop has finished
   /// (SIGTERM, SIGKILL after the grace, kill-session) or 15 seconds have passed, so the menu never claims a stop that hasn't
@@ -779,25 +796,8 @@ final class SupervisorController: ObservableObject {
 
   /// The blocking half of "Find a running session". Never on the main thread.
   nonisolated static func lookForSession(supervisor: Supervisor, probe: SystemProbe, cfg: DesktopConfig) -> AdoptLookup {
-    guard let b = supervisor.takeoverBlockers().first else {
-      return AdoptLookup(plan: nil, note: "No other session holds Telegram or the bridge.")
-    }
-    guard let snap = ProcessInspect.snapshot(b.sessionPid) else {
-      return AdoptLookup(plan: nil, note: "Couldn't read pid \(b.sessionPid).")
-    }
-    let claude = cfg.claudePath == "auto" ? "claude" : cfg.claudePath
-    let env = LoginShellEnv.build(shellEnv: probe.loginShellEnv() ?? [:], overrides: [:])
-    let resolved = LoginShellEnv.which(claude, path: env["PATH"], isExecutable: FileManager.default.isExecutableFile)
-    let entry = resolved.flatMap { probe.agents(claude: $0, env: env) }.flatMap { AgentsList.interactive($0, pid: b.sessionPid) }
-    guard let plan = AdoptPlan.from(snapshot: snap, agentsEntry: entry, loginEnv: env) else {
-      return AdoptLookup(plan: nil, note: "Couldn't read that session's command.")
-    }
-    return AdoptLookup(
-      plan: plan,
-      note: plan.envReadable
-        ? "Type /exit in that terminal, then press Continue."
-        : "macOS doesn't show another process's environment. If your Terminal command sets variables (VAR=value claude …), paste the whole command into Import below first. Then type /exit in that terminal and press Continue."
-    )
+    let found = SessionLookup.look(blockers: supervisor.takeoverBlockers(), claudePath: cfg.claudePath, probe: probe)
+    return AdoptLookup(plan: found.plan, note: found.note)
   }
 
   func continueAdopt() {

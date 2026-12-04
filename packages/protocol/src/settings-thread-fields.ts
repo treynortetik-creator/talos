@@ -6,6 +6,7 @@ import { z } from 'zod'
 import type { AgentConfigT } from './config.ts'
 import { ThreadId } from './ids.ts'
 import { THREAD_TOPIC_MAX, type ThreadT } from './models.ts'
+import { THREAD_PLUGINS_MAX, ThreadPluginList } from './plugin-name.ts'
 import type { AgentRule } from './settings-table.ts'
 import { canBeDedicated, DEFAULT_IDLE_PARK_MIN } from './thread-sessions.ts'
 import { none, Plain, SETUP_THREAD_FIELD_RULES, ThreadIdleValue, ThreadSessionValue } from './thread-setup-fields.ts'
@@ -29,6 +30,7 @@ export const THREAD_FIELDS = [
   'model',
   'mcp_allow',
   'session_opts.cwd',
+  'plugins',
 ] as const
 export type ThreadField = (typeof THREAD_FIELDS)[number]
 
@@ -156,6 +158,20 @@ export const THREAD_FIELD_RULES: Readonly<Record<ThreadField, ThreadFieldRow>> =
     },
     read: (t) => t.session_opts?.idle_park_min ?? DEFAULT_IDLE_PARK_MIN,
     set: (v, t) => ({ session_opts: { ...(t?.session_opts ?? {}), idle_park_min: v } }),
+  },
+  // The plugins switched on for this thread only (the supervisor adds them to its launch; they must be installed already). High, like its MCP list:
+  // what a session can reach. A thread session may propose its own: adding a key is always a card for the owner's tap (the bridge), taking one off may be direct.
+  plugins: {
+    risk: 'high',
+    rule: {
+      label: 'plugins',
+      phrase: 'the plugins a thread loads',
+      hint: `a list of up to ${THREAD_PLUGINS_MAX} installed plugins, each written name@marketplace; [] for none`,
+      value: ThreadPluginList,
+      show: (v) => (Array.isArray(v) ? (v.length ? v.join(', ') : 'none') : String(v)),
+    },
+    read: (t) => t.plugins ?? [],
+    set: (v) => ({ plugins: Array.isArray(v) && v.length === 0 ? null : v }),
   },
   ...SETUP_THREAD_FIELD_RULES,
 }

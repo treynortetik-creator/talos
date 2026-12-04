@@ -171,12 +171,12 @@ export class Store {
     return v === null ? null : Number(v)
   }
 
-  /** Events of a thread that form chat history, newest first. */
+  /** Events of a thread that form chat history (a card's creation too: its row is the card's place), newest first. */
   threadEvents(threadId: string, beforeSeq: number | null, limit: number): StoredFrame[] {
     const rows = this.db
       .prepare(
         `select frame_id, body from core_events
-         where thread_id = ? and seq < ? and type in ('message', 'voice_note', 'reply', 'message.stored')
+         where thread_id = ? and seq < ? and type in ('message', 'voice_note', 'reply', 'message.stored', 'card.create')
          order by seq desc limit ?`,
       )
       .all(threadId, beforeSeq ?? Number.MAX_SAFE_INTEGER, limit) as Array<{ frame_id: string; body: Buffer }>

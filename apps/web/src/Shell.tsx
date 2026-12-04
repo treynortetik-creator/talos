@@ -5,8 +5,12 @@ import { Outlet, useLocation, useMatch, useNavigate } from 'react-router'
 import { FirstRunGate } from './features/agent-config/FirstRun.tsx'
 import { BugReporter } from './features/bugreport/BugReporter.tsx'
 import { openBugReport } from './features/bugreport/store.ts'
+import { CardCodeSheet } from './features/cards/CardCodeSheet.tsx'
 import { useAnnounceNeedsYou } from './features/cards/useAnnounceNeedsYou.ts'
 import { useAwaitingOwner } from './features/cards/useAwaitingOwner.ts'
+import { DriveOffNotice } from './features/drive/DriveOffNotice.tsx'
+import { NotConnectedYet, useNeverConnected } from './features/health/NotConnectedYet.tsx'
+import { IdleAmphora } from './features/look/idle/IdleAmphora.tsx'
 import { LookTransition } from './features/look/LookTransition.tsx'
 import { noteViewedThread } from './features/native/capture.ts'
 import { type ActionCtx, DIALOG_GUARDED, dialogOpen, runAction } from './features/palette/actions.ts'
@@ -56,6 +60,10 @@ export function Shell() {
   const onCard = useMatch('/card/:id')
   const onTerminal = useMatch('/terminal') !== null
   const inThread = onThread !== null || onCard !== null
+  // Home, the thread list and a thread show the agent's chats: with the Mac never connected they are empty, so say why instead.
+  // Settings and Help stay reachable.
+  const neverConnected = useNeverConnected()
+  const showsAgent = loc.pathname === '/' || loc.pathname === '/threads' || loc.pathname.startsWith('/t/')
   const [detail, setDetail] = useState<{ node: ReactNode; title?: string } | null>(null)
 
   const api = useMemo(
@@ -175,7 +183,7 @@ export function Shell() {
               id="main"
             >
               <Suspense fallback={<div className="p-6 text-text-2">Loading…</div>}>
-                <Outlet />
+                {neverConnected && showsAgent ? <NotConnectedYet /> : <Outlet />}
               </Suspense>
             </main>
             {!inThread && <BottomBar />}
@@ -214,10 +222,13 @@ export function Shell() {
           </Sheet>
         </div>
         <LookTransition />
+        <IdleAmphora />
         <ThreadBanner />
+        <DriveOffNotice />
         <FirstRunGate />
         <UpdateReady />
         <BugReporter />
+        <CardCodeSheet />
         <Palette phone={phone} macApp={macApp} hasSession={hasSession} hasSidebar={!phone} ctx={ctx} />
         {approving ? null : <ToastViewport />}
       </DetailPanelContext.Provider>

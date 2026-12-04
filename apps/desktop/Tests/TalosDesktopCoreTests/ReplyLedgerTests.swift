@@ -84,6 +84,33 @@ struct ReplyLedgerDeliveryTests {
   }
 }
 
+@Suite("Reply ledger: a replaced page")
+struct ReplyLedgerPageRestartTests {
+  /// The Mac window replaces a web view that hung (`replaceWebView`): the new page has empty sessionStorage, so its reply numbers
+  /// start at 1 again while the ledger still remembers 1 as acknowledged, and the next reply was dropped as already shown.
+  @Test func aReplyNumberedFromOneAgainAfterThePageWasReplacedIsDelivered() {
+    var l = ReplyLedger()
+    _ = l.update(inputs())
+    #expect(l.update(inputs([h("ops", 1)], at: 0)).deliver == [h("ops", 1)])
+    _ = l.shown([h("ops", 1)])
+    // control: the same number from the same page is the one he already showed
+    #expect(l.update(inputs([h("ops", 1)], at: 1)).deliver.isEmpty)
+    l.pageRestarted()
+    _ = l.update(inputs([], at: 2))  // the new page's first frame: nothing held yet
+    #expect(l.update(inputs([h("ops", 1)], at: 3)).deliver == [h("ops", 1)], "the new page's reply 1 is a new reply")
+  }
+
+  @Test func everyThreadsCountIsForgottenNotJustOne() {
+    var l = ReplyLedger()
+    _ = l.update(inputs())
+    _ = l.update(inputs([h("ops", 4), h("work", 7)], at: 0))
+    _ = l.shown([h("ops", 4), h("work", 7)])
+    l.pageRestarted()
+    let fx = l.update(inputs([h("ops", 1), h("work", 2)], at: 1))
+    #expect(Set(fx.deliver) == [h("ops", 1), h("work", 2)])
+  }
+}
+
 @Suite("Reply ledger: when he stops")
 struct ReplyLedgerStopTests {
   private func taken(key: Bool = true, quiet: Bool = false) -> ReplyLedger {

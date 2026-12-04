@@ -8,6 +8,7 @@ import { clockTime, dayLabel } from '../../lib/format.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconClose, IconPencil, IconSearch } from '../../ui/icons.tsx'
 import { ESCAPE_BOX, searchBoxKeys } from '../../ui/keys.ts'
+import { TileGlyph } from '../../ui/TileGlyph.tsx'
 import { MIN_CHARS, segments } from '../search/logic.ts'
 import { useSearchHits } from '../search/useSearchHits.ts'
 import { NewThread } from './ThreadSettings.tsx'
@@ -102,7 +103,7 @@ export function ThreadTools({
         }}
         className={tool}
       >
-        <IconSearch width={18} height={18} />
+        <TileGlyph glyph="search" />
       </button>
       <NewThread compact tone="chrome" {...(onCreated ? { onCreated } : {})} />
       <button

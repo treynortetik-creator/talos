@@ -11,6 +11,7 @@ import { t } from '@talos-app/testkit'
 import {
   bunLoginPty,
   claudeAuthStatus,
+  type LoginPty,
   parseSignInScreen,
   SignInDriver,
   SignInFlow,
@@ -225,6 +226,106 @@ function driverFor(
   })
   return { d, calls }
 }
+
+describe('the status check reads only what it understood', () => {
+  const script = (body: string): string => {
+    const dir = mkdtempSync(join(tmpdir(), 'talos-signin-status-'))
+    dirs.push(dir)
+    const claude = join(dir, 'claude')
+    writeFileSync(claude, `#!/bin/sh\n${body}\n`)
+    chmodSync(claude, 0o755)
+    return claude
+  }
+  const env = { PATH: process.env.PATH ?? '/usr/bin:/bin' }
+  it('a crash or a kill with no JSON is unknown, never signed out', async () => {
+    expect(await claudeAuthStatus(script('exit 3'), env)).toBe('unknown')
+    expect(await claudeAuthStatus(script('kill -TERM $$'), env)).toBe('unknown')
+    expect(await claudeAuthStatus(script('echo "not json"; exit 0'), env)).toBe('unknown')
+    expect(await claudeAuthStatus(script('echo \'{"loggedIn":"yes"}\''), env)).toBe('unknown')
+  })
+  it('a boolean loggedIn decides, whatever the exit code', async () => {
+    expect(await claudeAuthStatus(script('echo \'{"loggedIn":true}\''), env)).toBe('in')
+    expect(await claudeAuthStatus(script('echo \'{"loggedIn":false}\'; exit 1'), env)).toBe('out')
+  })
+})
+
+describe('a login that died with no code typed and a status nobody can read', () => {
+  it('is started again with the backoff and ends as login_ended, never sitting on the dead login\u2019s link', async () => {
+    let starts = 0
+    const dead = (): LoginPty => ({
+      rows: () => ['visit: https://claude.ai/oauth/authorize?code=true&state=old'],
+      write: () => false,
+      alive: () => false,
+      kill: () => {},
+      pid: null,
+    })
+    const flow = new SignInFlow({
+      spawn: () => {
+        starts++
+        return dead()
+      },
+      status: async () => 'unknown',
+      onSignedIn: () => {},
+      pollMs: 10,
+      returnDelayMs: 10,
+      respawnMs: 10,
+      limitMs: 60_000,
+    })
+    flow.start()
+    await flow.settled()
+    expect(flow.state).toEqual({ phase: 'failed', why: 'login_ended' })
+    expect(starts).toBe(3)
+  })
+})
+
+describe('the idle count', () => {
+  it('starts over once the owner has typed a code: idle, wrong code, idle, idle is not login_ended', async () => {
+    type Plan = { dies: 'idle' | 'after_code' | 'never' }
+    const plan: Plan[] = [
+      { dies: 'idle' },
+      { dies: 'after_code' },
+      { dies: 'idle' },
+      { dies: 'idle' },
+      { dies: 'never' },
+    ]
+    let starts = 0
+    const spawn = (): LoginPty => {
+      const p = plan[starts++] as Plan
+      let dead = p.dies === 'idle'
+      return {
+        rows: () => [
+          'visit: https://claude.ai/oauth/authorize?code=true&state=abc',
+          p.dies === 'idle' ? '' : 'Paste code here if prompted > ',
+        ],
+        write: () => {
+          if (p.dies === 'after_code') dead = true
+          return true
+        },
+        alive: () => !dead,
+        kill: () => {
+          dead = true
+        },
+        pid: null,
+      }
+    }
+    const flow = new SignInFlow({
+      spawn,
+      status: async () => 'out',
+      onSignedIn: () => {},
+      pollMs: 10,
+      returnDelayMs: 10,
+      respawnMs: 5,
+      limitMs: 60_000,
+    })
+    flow.start()
+    await until(() => flow.state.phase === 'waiting' && flow.state.wantsCode && starts === 2, t(5000))
+    expect((await flow.submitCode(GOOD)).ok).toBe(true)
+    await until(() => starts === 5 && flow.state.phase === 'waiting' && flow.state.wantsCode, t(10_000))
+    expect(flow.state.phase).toBe('waiting') // three idle deaths in all, but never three in a row
+    flow.cancel()
+    await flow.settled()
+  })
+})
 
 describe('the driver: who needs the sign-in, and who resumes after it', () => {
   it('starts the sign-in for a signed-out Main, shows the link, and restarts Main and the waiting threads once signed in', async () => {

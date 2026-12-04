@@ -2,11 +2,25 @@ import Foundation
 import TalosDesktopCore
 
 /// What the supervisor remembers for `AgentRecovery`. Queue-confined with the rest of its state.
+/// One spell of Main at Claude's sign-in screen. `told` is the record that the phone has the line for this spell: kept in a file beside the
+/// app's other state (`main-sign-in-told`), so an app relaunch in the same spell says nothing again. Only Main really signed in ends the spell.
+struct SignInWatch {
+  /// Awake clock when this look first saw the sign-in screen; nil while it is not on the pane.
+  var since: Double?
+  var told = false
+  var loaded = false
+  var inFlight = false
+  /// Awake clock before which a failed post is not tried again.
+  var retryAfter = -Double.infinity
+}
+
 struct RecoveryState {
   /// Main's computer-use permission dialog: Escape per appearance and per hour (SupervisorComputerUse.swift).
   var computerUse = ComputerUseDismiss()
   /// Main's usage-limit screen: its appearances and the hourly phone line (SupervisorUsageLimit.swift).
   var usageLimit = UsageLimitWatch()
+  /// Main's sign-in screen and the phone line about it (SupervisorFirstStart.swift).
+  var signIn = SignInWatch()
   /// The control_id last acted on. A request with the same one is cleared and ignored.
   var lastHandledId: String?
   /// The same for the agent's permission-mode request (SupervisorPermissionMode.swift), and when (awake clock) one was last acted on.
@@ -329,7 +343,8 @@ extension Supervisor {
   /// audit log (`post ok=`, `system_row result=`).
   @discardableResult
   /// `done` runs on the queue once the post has finished, whichever way (also at once when nothing was started).
-  func postToPhone(asMac: Bool = true, _ text: (String?) -> String, done: (@Sendable () -> Void)? = nil) -> Bool {
+  /// `result` says how the post came out (`.failed` also when nothing could be started); a caller that must send until it has gone out uses it.
+  func postToPhone(asMac: Bool = true, _ text: (String?) -> String, done: (@Sendable () -> Void)? = nil, result: (@Sendable (PostOutcome) -> Void)? = nil) -> Bool {
     let env = launchEnv()
     let found = resolveTalosApp(env: env)
     let app = CrashPost.readAppConfig(probe.readFile(talosAppHome + "/config.json"))
@@ -338,8 +353,13 @@ extension Supervisor {
     guard let cmd = found.command, let thread = config.notifyThread ?? app.defaultThread else {
       audit("post_skipped", ["why": found.command == nil ? found.why : "no default thread"])
       defer { done?() }
-      guard let macLine else { return false }
-      return postSystemRow(macLine, thread: config.notifyThread ?? app.defaultThread, env: env)
+      guard let macLine else {
+        result?(.failed)
+        return false
+      }
+      let started = postSystemRow(macLine, thread: config.notifyThread ?? app.defaultThread, env: env)
+      result?(started ? .unknown : .failed)  // the Mac's own row is on its way: said, but not known to have arrived
+      return started
     }
     let text = line
     let probe = self.probe
@@ -350,7 +370,9 @@ extension Supervisor {
       queue.sync {
         me.value?.audit("post", ["ok": outcome == .sent ? "1" : "0"])
         // refused (a config.json the CLI can't load, say): the Mac's own row; a timeout may have been sent, so never twice
-        if outcome == .failed, let macLine { me.value?.postSystemRow(macLine, thread: thread, env: env) }
+        var said = outcome
+        if outcome == .failed, let macLine, me.value?.postSystemRow(macLine, thread: thread, env: env) == true { said = .unknown }
+        result?(said)
         done?()
       }
     }

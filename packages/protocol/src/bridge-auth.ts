@@ -2,6 +2,7 @@
 // (HTTP). WebCrypto Ed25519 is available in Node 24, Bun and current browsers.
 import { b64urlDecode, b64urlEncode, randomBytes, utf8 } from './encoding.ts'
 import { sha256, sha256Hex } from './hash.ts'
+import { joinSigString } from './invite.ts'
 
 const subtle = () => globalThis.crypto.subtle
 
@@ -203,4 +204,25 @@ export function signRotation(newPrivateKey: CryptoKey, newPubkeyB64: string, ts:
 }
 export function verifyRotation(newPubkeyB64: string, ts: number, sigNew: string) {
   return verifyString(newPubkeyB64, rotateString(newPubkeyB64, ts), sigNew)
+}
+
+// ---- join (an invite) ---------------------------------------------------------------------------------------------
+
+/** `sig` for POST /bridge/join: Ed25519 by the key being enrolled over "talos-join/1|<relay host>|<code>". */
+export function signJoin(privateKey: CryptoKey, relayHost: string, code: string) {
+  return signString(privateKey, joinSigString(relayHost, code))
+}
+export function verifyJoin(pubkeyB64: string, relayHost: string, code: string, sigB64: string) {
+  return verifyString(pubkeyB64, joinSigString(relayHost, code), sigB64)
+}
+
+// ---- the join marker (join.swap) ----------------------------------------------------------------------------------
+
+/** Domain tag of the signature on `talos-app join`'s swap marker (join-cli.ts says what the bytes cover). */
+export const JOIN_MARKER_DOMAIN = 'talos-join-marker/1'
+export function signJoinMarker(privateKey: CryptoKey, bytes: string) {
+  return signString(privateKey, `${JOIN_MARKER_DOMAIN}\n${bytes}`)
+}
+export function verifyJoinMarker(publicKeyB64: string, bytes: string, sigB64: string) {
+  return verifyString(publicKeyB64, `${JOIN_MARKER_DOMAIN}\n${bytes}`, sigB64)
 }

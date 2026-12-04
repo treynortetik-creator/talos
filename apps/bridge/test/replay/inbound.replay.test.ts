@@ -64,6 +64,27 @@ const sequences: Record<string, (r: Replay) => Promise<void>> = {
     await r.settle()
   },
 
+  async peer_link_card(r) {
+    const res = await r.h.bridge.callTool('card', {
+      thread_id: 'general',
+      kind: 'decision',
+      title: 'Link the other Talos',
+      primary_label: 'Make a code',
+      kill_label: 'Not now',
+      risk: 'low',
+      origin: 'chat',
+      cli: [['peer', 'link', 'work']],
+    })
+    if (res.isError) throw new Error(res.content[0]?.text)
+    const id = /card (c_[0-9A-HJKMNP-TV-Z]{26})/.exec(res.content[0]?.text ?? '')?.[1]
+    const card = (await r.h.relay.expectFrame('card.create', (x) => x.card.id === id, { direction: 'from_bridge' }))
+      .card
+    await r.settle()
+    r.note('the owner approves: the card and the thread say a code was made; the code itself is never recorded')
+    await r.pushSigned(resolve(r, card, 'primary'))
+    await r.settle()
+  },
+
   async card_second_tap(r) {
     const card = await makeCard(r, 'Post the update')
     await r.settle()
@@ -179,7 +200,10 @@ const results: Record<string, unknown> = {}
 describe('inbound replay', () => {
   for (const [name, play] of Object.entries(sequences)) {
     test(name, async () => {
-      rp = await startReplay({ permissionRelay: name === 'permission_card_precheck' })
+      rp = await startReplay({
+        permissionRelay: name === 'permission_card_precheck',
+        peerLink: name === 'peer_link_card',
+      })
       await play(rp)
       const got = JSON.parse(JSON.stringify(rp.finish()))
       results[name] = got

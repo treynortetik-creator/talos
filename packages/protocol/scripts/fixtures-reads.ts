@@ -16,6 +16,13 @@ export function readFixtures({ env, ulid, msgId, mdId, owner, SHA }: FixtureHelp
 } {
   const unsigned: Record<string, Frame> = {}
   const signed: Record<string, Frame> = {}
+  // card.code (frames-cards.ts): a pairing code, made up here on an example host
+  unsigned['card.code'] = {
+    ...env('card.code', 151),
+    ref: ulid(152),
+    card_id: `c_${ulid(153)}`,
+    code: `talos-link:relay.example.com/cn_${ulid(154).slice(0, 22).toLowerCase()}/${'A'.repeat(43)}`,
+  }
   signed['speak.request'] = {
     ...env('speak.request', 132),
     request_id: ulid(133),
@@ -201,6 +208,28 @@ export function readFixtures({ env, ulid, msgId, mdId, owner, SHA }: FixtureHelp
     edges: [[0, 1]],
     total_nodes: 2,
     truncated: false,
+  }
+  // Settings -> Voice on this Mac: ask, start the download, remove, sample, pick
+  signed['voice.local'] = {
+    ...env('voice.local', 250),
+    request_id: ulid(251),
+    action: 'set',
+    engine: 'local',
+    voice: 'af_heart',
+    ...owner,
+  }
+  unsigned['voice.local_result'] = {
+    ...env('voice.local_result', 252),
+    request_id: ulid(251),
+    phase: 'installing',
+    step: 'model',
+    percent: 40,
+    engine: 'local',
+    voice: 'af_heart',
+    using: 'say',
+    has_command: false,
+    need_mb: 1500,
+    free_mb: 200000,
   }
   unsigned['files.sent_list'] = {
     ...env('files.sent_list', 170),

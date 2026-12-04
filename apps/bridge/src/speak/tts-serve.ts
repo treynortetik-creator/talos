@@ -106,6 +106,13 @@ export class TtsServer {
     this.kill()
   }
 
+  /** The engine or voice behind this command changed: the running process (which holds the old one) ends; the next piece starts a fresh one. */
+  recycle(): void {
+    this.failures = 0
+    this.offUntil = 0
+    this.kill()
+  }
+
   private start(): Promise<boolean> {
     if (this.proc && this.ready) return this.ready
     const argv = serveArgv(this.env.ttsCmd ?? [])

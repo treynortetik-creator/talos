@@ -108,6 +108,11 @@ INSTALL_DIR="$SRC"
 if [ "$COPY" = yes ]; then
   INSTALL_DIR="$HOME/.local/share/chronos"
   [ "$PROTECTED" = 1 ] && [ "$MACOS" = 1 ] && say "note: this checkout is in a macOS-protected folder, so the runtime is copied to $INSTALL_DIR (see README, TCC)."
+  # a git checkout in the runtime's place is a Chronos someone cloned there: its folders are never replaced
+  if [ -d "$INSTALL_DIR/.git" ]; then
+    echo "$INSTALL_DIR is a git checkout of a Chronos you cloned yourself, so this installer will not replace its folders. Move it aside (for example: mv $INSTALL_DIR $INSTALL_DIR.mine), or run that checkout's own install.sh. Nothing was changed." >&2
+    exit 1
+  fi
   mkdir -p "$INSTALL_DIR"
   for d in bin lib ui hooks examples systemd; do rm -rf "$INSTALL_DIR/$d"; cp -R "$SRC/$d" "$INSTALL_DIR/$d"; done
   find "$INSTALL_DIR" -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
@@ -240,11 +245,21 @@ PYEOF
   TIMER="off"
   if [ "$LOAD" = 0 ]; then
     TIMER="written, not started (--no-load)"
+  elif ! "$SYSTEMCTL" --user show-environment >/dev/null 2>&1; then
+    TIMER="not started: no systemd user session here"
   elif "$SYSTEMCTL" --user daemon-reload >/dev/null 2>&1 && "$SYSTEMCTL" --user enable --now chronos-tick.timer >/dev/null 2>&1; then
     TIMER="on"
   else
-    TIMER="not started: no systemd user session here"
+    TIMER="not started: systemd would not turn it on (is it masked? see: systemctl --user status chronos-tick.timer)"
   fi
+  # The "deferred" marker: made ONLY when the timer could not be turned on for want of a user session (never for --no-load, never when
+  # systemd answered and refused), and removed once it is on. Talos's ./install.sh turns the timer on at a rerun only while it is there,
+  # so a timer the owner switched off, or masked, is never touched.
+  DEFERRED="$HOME_DIR/timer-deferred"
+  case "$TIMER" in
+    on | "not started: systemd would not turn it on"*) rm -f "$DEFERRED" ;;
+    "not started: no systemd user session here") mkdir -p "$HOME_DIR" && : > "$DEFERRED" ;;
+  esac
   LINGER=""
   if [ "$TIMER" = on ] && [ "$("$LOGINCTL" show-user "$(id -un)" -p Linger --value 2>/dev/null)" != yes ]; then
     LINGER="It runs while you are logged in; for a computer nobody logs in to: loginctl enable-linger $(id -un)"
@@ -253,6 +268,9 @@ PYEOF
     on) LINE="The background timer is on (every 5 minutes): jobs run by themselves, and jobs in a Talos thread work too." ;;
     *) LINE="The background timer is $TIMER, so only jobs that run in a Talos thread run. Run the tick by hand: bash $INSTALL_DIR/bin/chronos-tick.sh" ;;
   esac
+  # what it needs, said plainly (the install itself is fine without it; the units are written but NOT enabled, so the timer starts
+  # only after `enable`: Talos's ./install.sh does that on its next run once systemd answers, or you do it by hand)
+  [ "$TIMER" != "not started: no systemd user session here" ] || LINE="$LINE To run by itself it needs systemd with a user session (on WSL: systemd=true under [boot] in /etc/wsl.conf, then wsl --shutdown). Once it has one, run ./install.sh in your Talos folder again, or: systemctl --user enable --now chronos-tick.timer"
   if [ "$QUIET" = 1 ]; then
     echo "$CHVER installed on Linux: $LINE${LINGER:+ $LINGER.} Config $CONFIG"
     exit 0

@@ -163,4 +163,33 @@ describe('relay env', () => {
     expect(lines.join('\n')).toMatch(/APNS_KEY_ID/)
     expect(lines.join('\n')).not.toMatch(/SECRETKEYBODY|has space|abcde12345/)
   })
+
+  describe('JOIN_CODE and JOIN_CODE_EXPIRES_AT', () => {
+    const code = 'AbCdEfGhIjKlMnOpQrSt_-'
+    const end = '2026-12-09T10:00:00.000Z'
+    it('are accepted together, and neither is needed', () => {
+      expect(loadEnv({ ...base, JOIN_CODE: code, JOIN_CODE_EXPIRES_AT: end }).JOIN_CODE_EXPIRES_AT).toBe(end)
+      expect(loadEnv({ ...base, JOIN_CODE: code, JOIN_CODE_EXPIRES_AT: '2026-12-09T10:00:00Z' }).JOIN_CODE).toBe(code)
+      expect(loadEnv(base)).not.toHaveProperty('JOIN_CODE')
+    })
+    it('a JOIN_CODE with no end is refused, and the message names the variable', () => {
+      expect(() => loadEnv({ ...base, JOIN_CODE: code })).toThrow(/JOIN_CODE_EXPIRES_AT/)
+    })
+    it('the end must be a strict ISO time ending in Z', () => {
+      for (const bad of [
+        'tomorrow',
+        '2026-12-09',
+        '2026-12-09T10:00:00',
+        '2026-12-09T10:00:00+01:00',
+        '2026-12-09 10:00:00Z',
+        'Dec 9 2026 10:00 GMT',
+        '1796810400000',
+        '2026-13-09T10:00:00Z',
+        '',
+      ])
+        expect(() => loadEnv({ ...base, JOIN_CODE: code, JOIN_CODE_EXPIRES_AT: bad }), bad).toThrow(
+          /JOIN_CODE_EXPIRES_AT/,
+        )
+    })
+  })
 })

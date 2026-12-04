@@ -19,6 +19,7 @@ import { MessageRef } from './memory.ts'
 import { MessageChoices } from './message-choices.ts'
 import { PageRef } from './org-pages.ts'
 import { PermissionExplain } from './permission-explain.ts'
+import { ThreadPluginList } from './plugin-name.ts'
 import { ShareContent } from './share.ts'
 import { ThreadSessionMode, ThreadSessionOpts } from './thread-sessions.ts'
 import { UndoMark } from './undo.ts'
@@ -60,11 +61,19 @@ export const Thread = z.object({
   parent_id: ThreadId.optional().catch(undefined),
   /** Option C (docs/OPTION-C.md): `dedicated` = this thread's own worker session. Absent = `shared`. */
   session: ThreadSessionMode.optional().catch(undefined),
+  /** The plugins (name@marketplace) switched on for this thread only, on top of the ones switched on for the whole agent. A list this build can't read is none. */
+  plugins: ThreadPluginList.optional().catch(undefined),
   /** A value that is present but not readable as session settings reads as the empty MCP list, never as none: see McpAllowRead. */
   session_opts: ThreadSessionOpts.optional().catch((ctx) =>
     ctx.input === undefined ? undefined : ThreadSessionOpts.parse({ mcp_allow: [] }),
   ),
 })
+
+/**
+ * Most files one message can carry. The relay refuses a `message` frame over it (and a stored `Message`), so an app stops at
+ * this many before anything uploads: use this, never the number.
+ */
+export const MAX_MESSAGE_ATTACHMENTS = 10
 
 export const AttachmentRef = z.object({
   media_id: MediaId,
@@ -136,7 +145,7 @@ export const Message = z
     text: z.string().max(32_000).optional(),
     format: z.enum(['markdown', 'plain']).default('plain'),
     reply_to: MsgId.optional(),
-    attachments: z.array(AttachmentRef).max(10).default([]),
+    attachments: z.array(AttachmentRef).max(MAX_MESSAGE_ATTACHMENTS).default([]),
     transcript: z
       .object({ text: z.string(), engine: z.string().max(40), status: z.enum(['pending', 'done', 'failed']) })
       .optional(),
@@ -721,6 +730,27 @@ export const Device = z.object({
 
 export type ThreadT = z.infer<typeof Thread>
 export type MessageT = z.infer<typeof Message>
+
+/**
+ * The history row of a card (`kind:'card'`), written by the Mac for search and its own pages and built by the relay for
+ * its own pages. One shape, with an id derived from the card's, so a card that arrives from both sources is one row.
+ */
+export function cardHistoryRow(
+  c: Pick<CardT, 'id' | 'thread_id' | 'title' | 'created_at'> & { summary?: string | undefined },
+): MessageT {
+  return {
+    id: `m_${c.id.slice(2)}`,
+    thread_id: c.thread_id,
+    author: 'agent', // a schedule card's words are the agent's proposal: never a `system` row
+    kind: 'card',
+    text: [c.title, c.summary].filter(Boolean).join('\n'),
+    format: 'plain',
+    attachments: [],
+    card_id: c.id,
+    via: 'app',
+    created_at: c.created_at,
+  }
+}
 export type AttachmentRefT = z.infer<typeof AttachmentRef>
 export type NormalizedEventT = z.infer<typeof NormalizedEvent>
 export type InboxItemT = z.infer<typeof InboxItem>

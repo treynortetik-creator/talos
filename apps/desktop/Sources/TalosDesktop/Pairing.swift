@@ -21,6 +21,9 @@ enum PairingPhase: Equatable {
   case confirm([String])
   case done(String)
   case failed(String)
+  /// The supervisor says the agent is not running (or still starting), so nobody could pin the device: said BEFORE any code is made or
+  /// any words are shown, with the fix button (or Try again). Decided by the supervisor's phase, never by what the enroll program prints.
+  case blocked(PairingBlock.Decision)
   /// The owner said the words do not match: `n` was written, the child ended, nothing is connected. A new code is offered.
   case mismatch
 }
@@ -53,6 +56,16 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
   private var exitWatch: Task<Void, Never>?
   var panelForTest: PairingPanel? { panel }
   var writeOverride: (([UInt8]) -> Void)?
+  /// Starts the agent (the menu's Start): set by whoever opens the window. nil: only Try again is offered.
+  var startAgent: (() -> Void)?
+  var canStartAgent: Bool { startAgent != nil }
+  /// The supervisor's own word on whether the agent runs (its phase). nil: cannot tell, which never blocks.
+  var agentState: (@Sendable () -> PairingBlock.AgentState)?
+  /// How long Start Talos waits for the agent to run before it says why not. Tests shorten it.
+  var startBound: TimeInterval = 30
+  var startPoll: TimeInterval = 0.5
+  /// The phone's own window (the menu's "Connect a phone…"); the setup screen shows its own phone step and leaves this false.
+  private(set) var phoneWindow = false
   private var pinTimer: Task<Void, Never>?
   private var panel: PairingPanel?
   /// Tests: how many times the sign-in window was brought to the front, and the details pane opened.
@@ -71,9 +84,10 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
 
   var isRunning: Bool { terminal?.process.running ?? false }
 
-  func start(config: DesktopConfig, web: WebController, purpose: PairingPurpose = .thisMac) {
+  func start(config: DesktopConfig, web: WebController, purpose: PairingPurpose = .thisMac, ownWindow: Bool = false) {
     // A sign-in is already open: bring its window forward, never a second enroll.
     guard !starting, !isRunning else { frontPanel(); return }
+    phoneWindow = purpose == .phone && ownWindow
     // the purpose first: whoever listens for this run's phases reads it, so a failure said below is never taken for another run's
     self.purpose = purpose
     link = nil
@@ -81,12 +95,21 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
       if purpose == .phone { phase = .failed(OnboardingCopy.pairFailed) }
       return
     }
-    starting = true
     lastConfig = config
+    self.web = web
+    // The supervisor says no agent is running: nothing is made or shown, only the one plain sentence and its button.
+    let decision = PairingBlock.decide(agentState?())
+    if decision != .proceed {
+      confirmedExit = nil
+      confirmEnabled = false
+      phase = .blocked(decision)
+      frontPanel()
+      return
+    }
+    starting = true
     confirmedExit = nil
     phase = .starting
     confirmEnabled = false
-    self.web = web
     if purpose == .thisMac { web.show() }  // the page must be up to receive the code
     Task.detached {
       let r = TalosAppCLI.resolve(config: config)
@@ -247,10 +270,91 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     if let pid = terminal?.process.shellPid, pid > 0 { kill(pid, SIGKILL) }
   }
 
+  /// "Start Talos" on the block: starts the agent, waits on the supervisor's own phase (up to `startBound`), and then connects. If the agent
+  /// does not come up, the block says why (the supervisor's reason) instead of waiting for ever.
+  func startAgentAndRetry() {
+    guard let startAgent, let agentState else { return newCode() }
+    startAgent()
+    phase = .blocked(.starting)
+    let bound = startBound
+    let poll = startPoll
+    Task { @MainActor [weak self] in
+      let last = await Task.detached { PairingBlock.waitForRunning(poll: agentState, bound: bound, interval: poll) }.value
+      guard let self, case .blocked = self.phase else { return }  // the owner closed it meanwhile
+      if last == .running { self.newCode() } else { self.phase = .blocked(PairingBlock.decide(last)) }
+    }
+  }
+
+  /// How long the old run's program may take to end before it is ended by force (tests shorten it).
+  var endWait: TimeInterval = 5
+  private var restarting: Task<Void, Never>?
+  /// A Start again is waiting for the old child to end before it makes the new code.
+  var restartPending: Bool { restarting != nil }
+  /// True only while `restart` ends the old try: the `.idle` that publishes is the restart's own, not the owner closing the window.
+  private(set) var cancellingForRestart = false
+  private var lastPageRestart: Date?
+  /// Called when a restart goes ahead (setup's try starts its limit over with the new words).
+  var onRestart: (() -> Void)?
+
+  /// Whether the page's Start again is answered now (`new_pair_code`). Never over a phone's try, never while a restart is already
+  /// waiting, never over words the owner is answering (unless setup's own Connect this Mac step is on screen), at most one per `every`.
+  static func pageRestartAllowed(
+    purpose: PairingPurpose, running: Bool, starting: Bool, phase: PairingPhase, restartPending: Bool, setupMacActive: Bool,
+    sinceLast: TimeInterval?, every: TimeInterval = 10
+  ) -> Bool {
+    if let sinceLast, sinceLast < every { return false }
+    if restartPending || starting { return false }
+    if purpose == .phone, running { return false }
+    if setupMacActive { return true }
+    switch phase {
+    case .confirm, .done: return false  // the owner is answering, or has answered
+    default: return true  // idle, starting, waiting (a code nobody used), failed, mismatch, blocked: this window's try is over or unanswered
+    }
+  }
+
+  /// The page's Start again, checked and counted. true: go ahead.
+  func acceptPageRestart(setupMacActive: Bool) -> Bool {
+    let ok = Self.pageRestartAllowed(
+      purpose: purpose, running: isRunning, starting: starting, phase: phase, restartPending: restartPending, setupMacActive: setupMacActive,
+      sinceLast: lastPageRestart.map { now().timeIntervalSince($0) })
+    if ok { lastPageRestart = now() }
+    return ok
+  }
+
+  /// "Start again" from the page: a try that is still waiting is ended (a no, if the words are up), then a fresh code is made. A try the owner
+  /// already said yes to is left to finish; one that is being made right now is not made twice.
+  func restart(config: DesktopConfig, web: WebController, purpose: PairingPurpose = .thisMac, ownWindow: Bool = false) {
+    guard !starting else { return }
+    if isRunning, session?.answered == true { return frontPanel() }
+    restarting?.cancel()
+    restarting = nil
+    onRestart?()
+    if isRunning {
+      cancellingForRestart = true
+      cancel()
+      cancellingForRestart = false
+    }
+    restarting = Task { @MainActor [weak self] in
+      guard let self else { return }
+      var waited: TimeInterval = 0
+      while self.isRunning, waited < self.endWait, !Task.isCancelled {
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        waited += 0.1
+      }
+      if self.isRunning {
+        self.killChild()
+        for _ in 0..<20 where self.isRunning { try? await Task.sleep(nanoseconds: 100_000_000) }
+      }
+      guard !Task.isCancelled else { return }
+      self.restarting = nil
+      self.start(config: config, web: web, purpose: purpose, ownWindow: ownWindow)
+    }
+  }
+
   /// "Make a new code" after a mismatch or a failure: a fresh enroll (a new one-use code); the old child is already gone.
   func newCode() {
     guard let cfg = lastConfig, let web, !isRunning, !starting else { return }
-    start(config: cfg, web: web, purpose: purpose)
+    start(config: cfg, web: web, purpose: purpose, ownWindow: phoneWindow)
   }
 
   /// One place the sign-in answer is written to our own enroll child's pty (KeyGuardTests names it).
@@ -262,6 +366,9 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
   /// Ends our own enroll child (`n` first when a question is open, then SIGTERM via LocalProcess) and removes tab 2 and the
   /// sign-in window. Nothing else is touched.
   @objc func cancel() {
+    // a Start again still waiting for the old child never launches after this
+    restarting?.cancel()
+    restarting = nil
     // After the owner confirmed, nothing ends the child: it has the answer to write. The window just goes away; `exitWatch` ends a stuck one.
     if session?.answered == true, isRunning {
       panel?.orderOut(nil)
@@ -301,7 +408,7 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
   // MARK: the sign-in window
   /// The app's own sign-in window: forward and key, over the Talos window, so the owner never hunts for it.
   func frontPanel() {
-    guard purpose == .thisMac else { return }  // the setup screen is the window for a phone's four words
+    guard purpose == .thisMac || phoneWindow else { return }  // the setup screen is the window for a phone's four words
     let p = panel ?? PairingPanel(controller: self)
     panel = p
     panelFronted += 1
@@ -344,7 +451,7 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     if var s = session, s.answered == nil { _ = s.decline(); session = s }
     if case .done = phase { confirmedExit = exitCode ?? -1 }
     switch phase {
-    case .done, .failed, .idle, .mismatch: return
+    case .done, .failed, .idle, .mismatch, .blocked: return
     default: break
     }
     if let m = SignInHelp.exitMessage(

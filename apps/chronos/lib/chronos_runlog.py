@@ -124,9 +124,104 @@ def all_denied(ps):
     return d > 0 and ps["tool_uses"] > 0 and d >= ps["tool_uses"]
 
 
+# Claude Code's own plan-limit wording, and nothing wider: a gh, MCP-server or billing line that says "rate limit exceeded" is not the plan's limit.
+LIMIT_TEXT_RE = re.compile(r"claude (ai )?usage limit reached|you['\u2019]ve hit your (usage |session |weekly |opus |sonnet )?limit|\b(5-hour|five-hour|weekly|session|opus|sonnet) limit reached", re.I)
+LIMIT_STATUSES = ("rejected", "limit_reached", "blocked")
+WINDOW_CAP_S = {"five_hour": 6 * 3600, "seven_day": 8 * 86400}    # the longest a hold may last: the 5-hour window and the weekly one, plus slack
+DEFAULT_HOLD_S = 3600                                             # no reset time known
+UNKNOWN_TYPE_CAP_S = 6 * 3600
+
+
+def usage_limit_evidence(cfg, a, ps, raw_text):
+    """A launch stall that is really the plan's usage limit -> {"reset": epoch or None, "type": "five_hour"|"seven_day"|None}; otherwise None
+    (never a guess). Evidence is only (1) a rate-limit event in this run's own stream, or a rate-limit record written since the run started,
+    whose status says the limit was hit, or (2) Claude Code's own limit wording in the run's output or its error stream. A record that is old,
+    or only a warning, is not evidence. The reset is that of the WINDOW that was rejected (rateLimitType); a record that names no window gets
+    the nearest reset, never the farthest."""
+    def reset_of(rec, typ):
+        uw = rec.get("unifiedWindows") or {}
+        w = rec.get(typ) if isinstance(rec.get(typ), dict) else uw.get(typ)
+        got = [w.get("resetsAt")] if isinstance(w, dict) else []
+        if (rec.get("rateLimitType") or rec.get("rate_limit_type")) == typ:
+            got.append(rec.get("resetsAt"))
+        got = [float(x) for x in got if isinstance(x, (int, float)) and not isinstance(x, bool) and x > a.end]
+        return min(got) if got else None
+
+    def hit(rec):
+        if not isinstance(rec, dict) or str(rec.get("status") or "").lower() not in LIMIT_STATUSES:
+            return None
+        typ = rec.get("rateLimitType") or rec.get("rate_limit_type")
+        if typ in WINDOW_CAP_S:
+            return {"reset": reset_of(rec, typ), "type": typ}
+        nearest = [r for r in (reset_of(rec, t) for t in WINDOW_CAP_S) if r is not None]
+        top = rec.get("resetsAt")
+        if isinstance(top, (int, float)) and not isinstance(top, bool) and top > a.end:
+            nearest.append(float(top))
+        return {"reset": min(nearest) if nearest else None, "type": None}
+    found = hit(ps["rate"])
+    if not found:
+        try:
+            with open(cfg["rate_file"], encoding="utf-8") as fh:
+                rec = json.load(fh)
+            if isinstance(rec, dict) and float(rec.get("captured_ts") or 0) >= a.start:
+                found = hit(rec)
+        except (OSError, ValueError, TypeError):
+            pass
+    if not found:
+        err = ""
+        try:
+            with open(a.err, encoding="utf-8", errors="replace") as fh:
+                err = fh.read()
+        except OSError:
+            pass
+        if LIMIT_TEXT_RE.search(raw_text + "\n" + err):
+            found = {"reset": None, "type": None}
+    return found
+
+
+def limit_hold_seconds(found, now):
+    """How long the job rests: to a minute after the rejected window's reset, never past that window's cap; an hour when no reset is known."""
+    if not found or found.get("reset") is None:
+        return DEFAULT_HOLD_S
+    cap = WINDOW_CAP_S.get(found.get("type"), UNKNOWN_TYPE_CAP_S)
+    return int(min(max(found["reset"] - now + 60, 60), cap))
+
+
+def retry_verdict(cfg, job, ds, kind, hold_s, at):
+    """What is true of a job whose run the plan's limit stopped, once it rests `hold_s` seconds from `at`:
+    "retry" (the tick starts it again inside its catch-up window), "late" (the window ends first: nothing starts it again today),
+    "late_once" (the same for a one-time job, which is never started again by itself), "event" (an event run is never replayed),
+    "manual" (a Run now key: only Run now starts it)."""
+    if kind == "event":
+        return "event"
+    try:
+        day = datetime.date.fromisoformat(str(ds)[:10])
+        for key, fire in C.slots(job, day):
+            if key == ds:
+                grace = 0 if job.get("once") else cfg["grace_min"]
+                back = at + datetime.timedelta(seconds=hold_s)
+                if fire + datetime.timedelta(minutes=grace) <= back < fire + datetime.timedelta(minutes=C.window_minutes(job)):
+                    return "retry"
+                return "late_once" if job.get("once") else "late"
+    except (ValueError, TypeError, KeyError, AttributeError):
+        pass
+    return "manual"
+
+
+LIMIT_SUMMARY = {
+    "retry": "It will run again by itself after the reset.",
+    "late": "Its catch-up window ends before the reset, so it will not run by itself today; press Run now after the reset.",
+    "late_once": "This one-time job will not run by itself (its window ends before the reset); it is still on, so press Run now after the reset.",
+    "manual": "Press Run now after the reset.",
+    "event": "An event run is not repeated.",
+}
+
+
 def write_log(a, ps, raw_text):
     res = ps["result"]
-    if getattr(a, "launch_stalled", 0):
+    if getattr(a, "usage_limited", None):
+        body = "[chronos: the plan's usage limit was reached, so the run did not start. Background runs are not blocked.]"
+    elif getattr(a, "launch_stalled", 0):
         body = "[chronos: launch stalled. No output and no CPU progress, so the run was killed and background runs are paused.]"
         if ps["last_assistant"]:
             body = ps["last_assistant"] + "\n" + body
@@ -176,6 +271,7 @@ def save_rate(cfg, a, rate):
 
 def run_fields(cfg, a, ok):
     """The v0.3.0 fields of a headless run's row: run id, ds, runner, status, trigger_kind, started_at, claude_path."""
+    # a usage-limited run keeps `launch_stalled` (the one status an older Talos also reads) and says why in `reason`, which the run object never carries
     status = "launch_stalled" if getattr(a, "launch_stalled", 0) else ("ok" if ok else ("timed_out" if a.timed_out else "failed"))
     claude = ""
     if not getattr(a, "command", 0) and getattr(a, "claude_bin", ""):
@@ -201,10 +297,29 @@ def record(cfg, a):
             ok = False           # every tool call was refused: the run "finished" but did nothing; a failure, not a done job
     else:
         ok = bool(a.marker_path) and os.path.exists(a.marker_path)
+    a.usage_limited = usage_limit_evidence(cfg, a, ps, raw_text) if getattr(a, "launch_stalled", 0) and not getattr(a, "command", 0) else None
     if getattr(a, "launch_stalled", 0):
         ok = False
     row["ok"] = bool(ok)
     row.update(run_fields(cfg, a, ok))
+    hold_s, verdict = 0, None
+    if a.usage_limited:
+        hold_s = limit_hold_seconds(a.usage_limited, a.end)
+        try:
+            job = next((j for j in C.load_jobs(cfg) if isinstance(j, dict) and j.get("id") == a.id), None)
+        except Exception:
+            job = None
+        verdict = retry_verdict(cfg, job or {}, getattr(a, "ds", ""), a.kind, hold_s, C.now())
+        row["reason"] = "usage_limited"
+        row["retry"] = verdict
+        if a.kind != "event":
+            try:
+                if C.SLOT_RE.match(str(getattr(a, "ds", "") or "")):
+                    open(C.limited_day_path(cfg, a.id, a.ds), "a").close()    # the day reads as limited, not missed, once its window closes
+                C.write_limit_hold(cfg, a.id, time.time() + hold_s)   # before the claim goes: at no moment is the job free to start again
+            except OSError as e:
+                sys.stderr.write("runlog: could not write the usage-limit hold: %r\n" % e)
+                hold_s = 0
     try:
         write_log(a, ps, raw_text)
     except Exception as e:
@@ -219,7 +334,10 @@ def record(cfg, a):
         save_rate(cfg, a, ps["rate"])
     except Exception as e:
         sys.stderr.write("runlog: could not save rate limits: %r\n" % e)
-    print("ok" if ok else "fail")
+    if a.usage_limited:
+        print("usage_limited %d %s" % (hold_s, verdict))
+    else:
+        print("ok" if ok else "fail")
 
 
 # --------------------------------------------------------------------------- reading (UI)
@@ -539,6 +657,8 @@ def schedule_run(cfg, row):
             out["ended_at"] = C.aware_iso(datetime.datetime.fromtimestamp(float(row["start_ts"]) + float(row["duration_s"])))
     except (ValueError, TypeError, OverflowError, OSError):
         pass
+    if row.get("reason") == "usage_limited":
+        out["summary"] = ("The plan's usage limit was reached, so it did not start. " + LIMIT_SUMMARY.get(row.get("retry"), LIMIT_SUMMARY["manual"]))[:280]
     note = late_note(cfg, jid, ds, rid)
     if note:
         out["late_note"] = note[:280]
@@ -738,7 +858,14 @@ def read_block(cfg):
 
 
 def write_block(cfg, at, jid=None, ds=None, run_id=None, source="watchdog", tcc_suspected=False):
-    _write_json(cfg["blocked_file"], {"reason": "launch_stalled", "since": C.aware_iso(at), "id": jid, "ds": ds, "run_id": run_id,
+    """One continuous block keeps its first `since`, id, ds and run: a later stall or a failed Retry probe only updates the source and the macOS
+    guess. (The owner is told once per block, and a block is told by its start.) A new block, after Retry cleared the old one, starts afresh."""
+    old = read_block(cfg)
+    if isinstance(old, dict) and old.get("reason") == "launch_stalled" and old.get("since"):
+        jid, ds, run_id, since = old.get("id"), old.get("ds"), old.get("run_id"), old["since"]
+    else:
+        since = C.aware_iso(at)
+    _write_json(cfg["blocked_file"], {"reason": "launch_stalled", "since": since, "id": jid, "ds": ds, "run_id": run_id,
                                       "source": source, "tcc_suspected": bool(tcc_suspected)})
 
 
@@ -1006,10 +1133,11 @@ def probe(cfg, at=None):
             pass
         shutil.rmtree(work, ignore_errors=True)
     if answered:
-        try:
-            os.remove(cfg["blocked_file"])
-        except FileNotFoundError:
-            pass
+        for gone in (cfg["blocked_file"], cfg["blocked_file"] + ".notified"):      # the block is over, so the next one is told afresh
+            try:
+                os.remove(gone)
+            except FileNotFoundError:
+                pass
         return {"ok": True, "text": "Background runs work.", "stalled_in_window": stalled_in_window(cfg, at)}
     write_block(cfg, at, old.get("id"), old.get("ds"), old.get("run_id"), "probe", tcc_suspected=True)
     return {"ok": False, "text": text or "Claude did not answer within %d s. macOS is probably waiting for permission." % cfg["probe_timeout_s"],

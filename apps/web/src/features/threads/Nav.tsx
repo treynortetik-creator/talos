@@ -8,21 +8,11 @@ import { numberedThreads, threadChordLabel } from '../../lib/keymap.ts'
 import { getShell } from '../../lib/native/shell.ts'
 import { freshStatus, freshStatuses } from '../../lib/threadStatus.ts'
 import { cn } from '../../ui/cn.ts'
-import {
-  IconBell,
-  IconBook,
-  IconBrowser,
-  IconBug,
-  IconClock,
-  IconFile,
-  IconSearch,
-  IconSettings,
-  IconSidebar,
-  IconTerminal,
-  IconThreads,
-} from '../../ui/icons.tsx'
+import { GreekIcon } from '../../ui/GreekIcon.tsx'
+import { IconBrowser, IconClock, IconSidebar, IconThreads } from '../../ui/icons.tsx'
 import { Mascot } from '../../ui/Mascot.tsx'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
+import { TileGlyph } from '../../ui/TileGlyph.tsx'
 import { Wordmark } from '../../ui/Wordmark.tsx'
 import { useBrowserViewListed } from '../browser/listed.ts'
 import { BUG_LABEL, bugPlacement } from '../bugreport/BugButton.tsx'
@@ -40,6 +30,9 @@ import { groupSubThreads, rolledUpUnread, useOpenSubThreads } from './subThreads
 import { ThreadRowWithSettings } from './ThreadMoreButton.tsx'
 import { ThreadSearchResults, ThreadTools, useThreadSearch } from './ThreadSearch.tsx'
 import { useAgentName, useVisibleThreads } from './useThreads.ts'
+
+/** The sidebar's Needs you and bottom icons: 15 % over the 20 px they were (the owner asked for them bigger); still inside the 28 px slot, so they line up with their labels as before. */
+export const NAV_ICON_PX = 23
 
 /** Same rule as Home's "Needs you" tab: an expired or unverifiable card never shows in the badge. */
 export function useNeedsYouCount(): number {
@@ -101,7 +94,7 @@ export function BottomBar() {
       </NavLink>
       <NavLink to="/" end className={item}>
         <span className="relative">
-          <IconBell />
+          <GreekIcon name="needs" size={22} />
           {needs > 0 && (
             <span
               className="absolute -top-1.5 left-[calc(100%-0.5rem)] min-w-5 rounded-pill bg-accent px-1 text-center font-mono text-xs leading-5 text-on-accent shadow-[0_0_0_2px_var(--chrome)]"
@@ -122,7 +115,7 @@ export function BottomBar() {
         Schedules
       </NavLink>
       <NavLink to="/settings" className={item}>
-        <IconSettings />
+        <GreekIcon name="settings" size={22} />
         Settings
       </NavLink>
       {bugB && (
@@ -133,7 +126,7 @@ export function BottomBar() {
           onClick={() => void openBugReport()}
           className={item({ isActive: false })}
         >
-          <IconBug />
+          <GreekIcon name="bug" size={22} />
           {BUG_LABEL}
         </button>
       )}
@@ -218,14 +211,12 @@ export function Sidebar() {
   return (
     <aside
       ref={asideRef}
-      className={cn(
-        'frieze hidden shrink-0 flex-col shadow-[inset_-3px_0_0_var(--chrome),inset_-4.5px_0_0_var(--on-chrome)] md:flex',
-        collapsed ? 'w-[4.25rem]' : 'w-60',
-      )}
+      className={cn('frieze frieze-edge relative hidden shrink-0 flex-col md:flex', collapsed ? 'w-[4.25rem]' : 'w-60')}
       aria-label="Sidebar"
       data-collapsed={collapsed ? 'true' : 'false'}
     >
       <div className={cn('flex items-center pt-5 pb-4', collapsed ? 'flex-col gap-3 pr-1.5 pl-0' : 'gap-3 px-4')}>
+        {/* the mascot at rest too: the owner asked for it back over the black-figure tile */}
         <Mascot
           state={!macOnline ? 'worried' : working ? 'working' : 'pleased'}
           size={36}
@@ -260,7 +251,7 @@ export function Sidebar() {
       >
         <NavLink to="/" end className={link} {...tip('Needs you')}>
           <span className="grid size-7 place-items-center">
-            <IconBell width={20} height={20} />
+            <GreekIcon name="needs" size={NAV_ICON_PX} />
           </span>
           {text('Needs you')}
           {needs > 0 && count(needs, `${needs} need you`)}
@@ -279,7 +270,7 @@ export function Sidebar() {
               }}
               className="grid min-h-11 w-full place-items-center rounded-button text-on-chrome-2 hover:bg-chrome-hover hover:text-on-chrome"
             >
-              <IconSearch width={20} height={20} />
+              <TileGlyph glyph="search" />
             </button>
           ) : (
             <ThreadTools search={search} editing={editing} onEditing={setEditing} onCreated={(id) => nav(`/t/${id}`)} />
@@ -386,14 +377,14 @@ export function Sidebar() {
       <div className={cn('border-t border-chrome-line p-2', collapsed ? 'pr-2.5 pl-1' : 'pr-3')}>
         <NavLink to="/memory" className={link} {...tip('Nyx')}>
           <span className="grid size-7 place-items-center">
-            <IconBook width={20} height={20} />
+            <GreekIcon name="nyx" size={NAV_ICON_PX} />
           </span>
           {text('Nyx')}
         </NavLink>
         {filesOn && (
           <NavLink to="/files" className={link} {...tip(THREAD_FILES_TITLE)}>
             <span className="grid size-7 place-items-center">
-              <IconFile width={20} height={20} />
+              <GreekIcon name="files" size={NAV_ICON_PX} />
             </span>
             {text(THREAD_FILES_TITLE)}
           </NavLink>
@@ -402,7 +393,7 @@ export function Sidebar() {
         {(getShell() || termViewListed) && (
           <NavLink to="/terminal" className={link} {...tip('Terminal')}>
             <span className="grid size-7 place-items-center">
-              <IconTerminal width={20} height={20} />
+              <GreekIcon name="terminal" size={NAV_ICON_PX} />
             </span>
             {text('Terminal')}
           </NavLink>
@@ -411,7 +402,7 @@ export function Sidebar() {
         {browserListed && !panesWide && (
           <NavLink to="/browser" className={link} {...tip('Browser')} data-testid="nav-browser">
             <span className="grid size-7 place-items-center">
-              <IconBrowser width={20} height={20} />
+              <IconBrowser width={NAV_ICON_PX} height={NAV_ICON_PX} />
             </span>
             {text('Browser')}
           </NavLink>
@@ -426,14 +417,14 @@ export function Sidebar() {
             {...tip(BUG_LABEL)}
           >
             <span className="grid size-7 place-items-center">
-              <IconBug width={20} height={20} />
+              <GreekIcon name="bug" size={NAV_ICON_PX} />
             </span>
             {text(BUG_LABEL)}
           </button>
         )}
         <NavLink to="/settings" className={link} {...tip('Settings')}>
           <span className="grid size-7 place-items-center">
-            <IconSettings width={20} height={20} />
+            <GreekIcon name="settings" size={NAV_ICON_PX} />
           </span>
           {text('Settings')}
         </NavLink>

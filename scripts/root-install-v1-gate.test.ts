@@ -50,12 +50,15 @@ describe.skipIf(process.platform !== 'darwin')(
         // The harness PATH holds only the tools the installer uses; the kit's suites also call the owner's Mac tools (curl, mkfifo
         // and others), so the system folders follow it. The stubs and the real node, bun and git still come first.
         const PATH = `${sb.bin}:/usr/bin:/bin:/usr/sbin:/sbin`
-        // a hung suite must not hang CI: the whole install's process group is killed a minute before the test's own limit
+        // a hung suite must not hang CI: the whole install's process group is killed a minute before the test's own limit.
+        // The limits are 20 minutes (19 for the install): the gate is the kit's whole self-test, and it cannot do less on purpose (this
+        // test exists to run it once, where the owner's carry runs it). It took 489 s on a loaded Mac, so the old 15 minutes left
+        // under twice that; 20 leaves more than twice, and a hang still ends the run.
         const r = run(
           sb,
           ['--agent-dir', dir, '--no-app', '--apply', '--yes'],
           { PATH },
-          { groupTimeoutMs: t(840_000) },
+          { groupTimeoutMs: t(1_140_000) },
         )
         expect(r.code, r.out.split('\n').slice(-60).join('\n')).toBe(0)
         expect(r.out).toContain('CHECKS PASSED')
@@ -63,7 +66,7 @@ describe.skipIf(process.platform !== 'darwin')(
         expect(r.out).toContain('== Carried onto this kit')
         expect(sums(dir)).toEqual(owner)
       },
-      t(900_000),
+      t(1_200_000),
     )
   },
 )

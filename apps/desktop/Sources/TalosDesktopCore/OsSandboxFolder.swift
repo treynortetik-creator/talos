@@ -568,7 +568,7 @@ enum OsSandboxFolder {
   /// git root's, then `.mcp.json`, then the owner's user settings. One plain line for the first one that may not run, or nil.
   static func commandProblem(
     _ folder: String, claudeDir: String, loadsProject: Bool, kitDir: String, talosHome: String = "", trusted: Trusted? = nil,
-    writableRoots: [String]? = nil
+    writableRoots: [String]? = nil, userHome: String? = nil
   ) -> String? {
     let templates = trusted.map { $0.clone + "/kit/templates/lead" }
     func moved(_ where_: String, _ what: String, blocked: Bool = false) -> String {
@@ -577,15 +577,24 @@ enum OsSandboxFolder {
         : "\(where_) runs \(what), which is not the kit's own; move it to your user settings (~/.claude/settings.json), then start again"
     }
     if loadsProject {
-      var dirs: [String] = []
-      for d in [folder, gitRoot(folder)] where !dirs.contains(d) { dirs.append(d) }
-      for d in dirs {
+      // the settings commands of every folder Claude Code loads from (a `.git` file's main checkout too); the `.mcp.json` check below keeps to the folder and its git root
+      let loaded = loadedRoots(folder, userHome: userHome)
+      if let problem = loaded.problem { return problem }
+      for d in loaded.dirs {
         for (_, file) in projectSettings(d) {
           for (name, c) in settingsCommands(readJSON(file) ?? [:]) {
             let r = kitOwn(c, folder, kitDir, templates: templates, argv: nil, writableRoots: writableRoots)
-            if !r.ok { return moved(file, name, blocked: r.blockedByWritable) }
+            if !r.ok {
+              let why = moved(file, name, blocked: r.blockedByWritable)
+              // a kit in a writable place is a problem with the kit's location, not with the setting: its own words stay
+              return r.blockedByWritable ? why : linkedWording(why, folder: folder, linked: loaded.linked)
+            }
           }
         }
+      }
+      var own: [String] = []
+      for d in [folder, gitRoot(folder)] where !own.contains(d) { own.append(d) }
+      for d in own {
         // the servers of `.mcp.json` are not loaded by a locked session (it runs `--strict-mcp-config` with Talos's own file), so only the
         // `talos-app` entry is still judged here, as the file Talos itself wrote (the others are checked, and left out, by OsSandboxMcpHarden)
         let talos = ((readJSON(d + "/.mcp.json")?["mcpServers"] as? [String: Any])?["talos-app"] as? [String: Any]) ?? [:]
@@ -653,41 +662,144 @@ enum OsSandboxFolder {
   /// The env keys a project or local settings file may carry: the package-cache folders `lead init` writes and the connector switch.
   private static let settingsEnvOK: Set<String> = Set(OsSandbox.cacheEnv.map { $0.0 } + ["ENABLE_CLAUDEAI_MCP_SERVERS"])
 
-  private static let writeRule = try? NSRegularExpression(pattern: #"^(?:Edit|Write|MultiEdit|NotebookEdit)\(.+\)$"#)
+  static let writeRule = try? NSRegularExpression(pattern: #"^(?:Edit|Write|MultiEdit|NotebookEdit)\(.+\)$"#)
 
   /// Settings that could take a command out of the sandbox or let a session write outside its folder, in any settings file the session loads
   /// (the folder's and its git root's project and local settings for Main and a thread in the agent folder; the owner's user settings for every
   /// session): a `sandbox` key outside the allow-list, `permissions.additionalDirectories`, or an Edit/Write allow rule with a path. A Bash
   /// allow rule is none of these. One plain line naming the file and the key, or nil.
-  static func settingsProblem(_ folder: String, claudeDir: String, loadsProject: Bool) -> String? {
+  static func settingsProblem(_ folder: String, claudeDir: String, loadsProject: Bool, userHome: String? = nil) -> String? {
     var files: [String] = []
+    var linked: [String] = []
     if loadsProject {
-      var dirs: [String] = []
-      for d in [folder, gitRoot(folder)] where !dirs.contains(d) { dirs.append(d) }
-      files = dirs.flatMap { d in projectSettings(d).map { $0.file } }
+      let loaded = loadedRoots(folder, userHome: userHome)
+      if let problem = loaded.problem { return problem }
+      linked = loaded.linked
+      files = loaded.dirs.flatMap { d in projectSettings(d).map { $0.file } }
     }
     let userFile = claudeDir + "/settings.json"
     files.append(userFile)
     for f in files {
       guard let s = readJSON(f) else { continue }
       if let key = foreignSandboxKey(s) {
-        return "\(f) sets sandbox.\(key), which the extra lock does not allow (it could take a command out of the sandbox); remove it, then start again"
+        return linkedWording(
+          "\(f) sets sandbox.\(key), which the extra lock does not allow (it could take a command out of the sandbox); remove it, then start again",
+          folder: folder, linked: linked)
       }
       let perms = s["permissions"] as? [String: Any] ?? [:]
       if let extra = perms["additionalDirectories"] as? [Any], !extra.isEmpty {
-        return "\(f) sets permissions.additionalDirectories, which lets a session write outside its folder; remove it, then start again"
+        return linkedWording(
+          "\(f) sets permissions.additionalDirectories, which lets a session write outside its folder; remove it, then start again",
+          folder: folder, linked: linked)
       }
       for rule in (perms["allow"] as? [Any] ?? []).compactMap({ $0 as? String })
       where writeRule?.firstMatch(in: rule, range: NSRange(rule.startIndex..., in: rule)) != nil {
-        return "\(f) allows \"\(shown(rule))\", a write to a path the sandbox does not decide; remove it, then start again"
+        return linkedWording(
+          "\(f) allows \"\(shown(rule))\", a write to a path the sandbox does not decide; remove it, then start again", folder: folder, linked: linked)
       }
-      // the env of a project or local settings file goes into the whole session: only the keys `lead init` writes
-      if f != userFile, let env = s["env"] as? [String: Any],
+      if f == userFile {
+        // the owner's env reaches every hook, the kit's too: a loader variable may name only an absolute path no session can write
+        if let why = userEnvProblem(f, s, writable: [folder, realOf(folder)] + tempRoots()) { return why }
+      } else if let env = s["env"] as? [String: Any],
+        // the env of a project or local settings file goes into the whole session: only the keys `lead init` writes
         let key = env.keys.sorted(by: { Array($0.utf16).lexicographicallyPrecedes(Array($1.utf16)) }).first(where: { !settingsEnvOK.contains($0) }) {
-        return "This folder's settings set \(key), which can change what runs outside the sandbox. Remove it from .claude/\((f as NSString).lastPathComponent) to start this thread sandboxed."
+        return linkedWording(
+          "This folder's settings set \(key), which can change what runs outside the sandbox. Remove it from .claude/\((f as NSString).lastPathComponent) to start this thread sandboxed.",
+          folder: folder, linked: linked)
       }
     }
     return nil
+  }
+
+  /// Variables that make a program load code or a script from a path: each one is read by a language runtime or a shell a hook starts.
+  private static let loaderEnv = [
+    "NODE_OPTIONS", "PYTHONPATH", "PYTHONSTARTUP", "BASH_ENV", "ENV", "PERL5LIB", "RUBYOPT", "RUBYLIB", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES",
+  ]
+
+  /// The words of `value` that name a path for loader variable `key`: every entry of a path list; after -r, -I, --require, --import, --loader or
+  /// --experimental-loader for an option list (the TypeScript `envPaths`).
+  static func envPaths(_ key: String, _ value: String) -> [String] {
+    let ws = CharacterSet.whitespacesAndNewlines
+    if value.trimmingCharacters(in: ws).isEmpty { return [] }
+    if key == "NODE_OPTIONS" || key == "RUBYOPT" {
+      var out: [String] = []
+      let t = value.trimmingCharacters(in: ws).components(separatedBy: ws).filter { !$0.isEmpty }
+      let long = ["--require", "--import", "--loader", "--experimental-loader"]
+      var n = 0
+      while n < t.count {
+        let w = t[n]
+        if long.contains(w) || w == "-r" || w == "-I" {
+          if n + 1 < t.count {
+            n += 1
+            out.append(t[n])
+          }
+        } else if let f = long.first(where: { w.hasPrefix($0 + "=") }) {
+          out.append(String(w.dropFirst(f.count + 1)))
+        } else if (w.hasPrefix("-r") || w.hasPrefix("-I")) && !w.hasPrefix("--") {
+          out.append(String(w.dropFirst(2)))
+        }
+        n += 1
+      }
+      return out
+    }
+    if key == "LD_PRELOAD" || key == "DYLD_INSERT_LIBRARIES" {
+      let one = value.replacingOccurrences(of: "[:\\s]+", with: "\u{1}", options: .regularExpression)
+      return one.components(separatedBy: "\u{1}")
+    }
+    return value.components(separatedBy: ":")
+  }
+
+  /// The first loader variable in the owner's user settings `env` whose value names a relative path (or an empty entry) or a path a session can
+  /// write, as the plain line, or nil. A value that is not text, or a blank one, is not judged.
+  private static func userEnvProblem(_ file: String, _ s: [String: Any], writable: [String]) -> String? {
+    let env = s["env"] as? [String: Any] ?? [:]
+    for key in loaderEnv {
+      guard let v = env[key] as? String else { continue }
+      if envPaths(key, v).contains(where: { !$0.hasPrefix("/") || inWritable($0, writable) }) {
+        return "\(file) sets env \(key) to a path the extra lock cannot allow (it must be an absolute path outside the session folder and every folder a session can write); change it, then start again"
+      }
+    }
+    return nil
+  }
+
+  /// Every folder whose project or local settings a session in `folder` loads: the folder, its git root and, when `.git` is a file pointing at
+  /// another checkout, the checkout Claude Code then loads from (`linked`). The owner's home is never one (a bare repo kept there leads to it; its
+  /// `.claude/settings.json` is user settings, checked on its own). A `.git` that cannot be followed is a `problem`, in words that never tell the
+  /// owner to remove the file.
+  static func loadedRoots(_ folder: String, userHome: String?) -> (dirs: [String], linked: [String], problem: String?) {
+    let g = OsSandboxMcp.gitRoots(folder)
+    if let p = g.problem {
+      let tail = ": " + OsSandboxMcp.fix
+      let why = p.hasSuffix(tail) ? String(p.dropLast(tail.count)) : p
+      return ([], [], "\(folder) is a linked checkout Talos can't follow (\(why)); use a normal checkout or turn the extra lock off.")
+    }
+    let given = userHome ?? NSHomeDirectory()
+    var own: [String] = []
+    for d in [folder, gitRoot(folder)] where !own.contains(d) { own.append(d) }
+    let ownReal = own.map { realOf($0) }
+    var linked: [String] = []
+    for r in g.roots where !own.contains(r) && !ownReal.contains(realOf(r)) && r != given && realOf(r) != realOf(given) && !linked.contains(r) {
+      linked.append(r)
+    }
+    return (own + linked, linked, nil)
+  }
+
+  /// The refusal for a file reached through a `.git` file: it names the linked checkout and the ways out, never "remove the .git file".
+  static func linkedWording(_ why: String, folder: String, linked: [String]) -> String {
+    guard linked.contains(where: { why.hasPrefix($0 + "/") }) else { return why }
+    let head = why.replacingOccurrences(
+      of: #"[;.]?\s*(?:remove it|move it[^,]*|change it),? then start again\.?$"#, with: "", options: .regularExpression)
+    return "\(head). \(folder) is a linked checkout, and the setting is in its main checkout; change it there, use a normal checkout, or turn the extra lock off."
+  }
+
+  /// Said once per run when stored Always allow rules are left out because the extra lock is on.
+  static let pathEditOffLine =
+    "While the extra lock is on, Always allow rules that name a file path for Edit, Write, MultiEdit or NotebookEdit are off (each of them would open that path to the sandbox); the session asks instead."
+
+  /// The stored rules a session gets: with the lock on, the edit rules that name a path are left out; with it off, all of them.
+  static func lockedAlwaysRules(_ rules: [String], lockOn: Bool) -> [String] {
+    guard lockOn else { return rules }
+    return rules.filter { writeRule?.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) == nil }
   }
 
   /// Main's launch arguments with `--add-dir` (before any `--`): the same as `additionalDirectories`, on the command line.
@@ -703,9 +815,9 @@ enum OsSandboxFolder {
     _ folder: String, claudeDir: String, loadsProject: Bool, kitDir: String, userHome: String? = nil, talosHome: String = "", trusted: Trusted? = nil,
     writableRoots: [String]? = nil
   ) -> String? {
-    (loadsProject ? kitProblem(folder) : nil) ?? settingsProblem(folder, claudeDir: claudeDir, loadsProject: loadsProject)
+    (loadsProject ? kitProblem(folder) : nil) ?? settingsProblem(folder, claudeDir: claudeDir, loadsProject: loadsProject, userHome: userHome)
       ?? linkProblem(folder, kitDir: kitDir, userHome: userHome)
-      ?? commandProblem(folder, claudeDir: claudeDir, loadsProject: loadsProject, kitDir: kitDir, talosHome: talosHome, trusted: trusted, writableRoots: writableRoots)
+      ?? commandProblem(folder, claudeDir: claudeDir, loadsProject: loadsProject, kitDir: kitDir, talosHome: talosHome, trusted: trusted, writableRoots: writableRoots, userHome: userHome)
       ?? cloneFenceProblem(folder, trusted)
   }
 

@@ -91,6 +91,7 @@ describe('AGENT_TOOLS', () => {
       'pages',
       'sessions',
       'screen',
+      'browser',
     ])
     expect(mainGroups([...AGENT_TOOL_GROUPS, 'brand_new']) as string[]).toContain('brand_new')
     const listed = new Set(toolsFor({ scheduler: 'auto' }).map((t) => t.name))

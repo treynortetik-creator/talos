@@ -14,6 +14,15 @@ export const FAILURE_WORDS: Record<string, string> = {
   missed: 'no session was running in its window',
 }
 
+/**
+ * Chronos records a run the plan's usage limit stopped as `launch_stalled` (the one status every reader knows; a new status would break an
+ * older Talos) and says so in the run's `summary`, which begins with these words. It has already told the owner itself, in its own words,
+ * and it blocks nothing: the bridge must not add "it never started (macOS may be waiting for permission)" or wake Main to repair it.
+ */
+export const USAGE_LIMIT_SUMMARY = "The plan's usage limit was reached"
+export const isUsageLimitRun = (r: { summary?: string | undefined } | null | undefined): boolean =>
+  r?.summary?.startsWith(USAGE_LIMIT_SUMMARY) === true
+
 export const FAILURE_STATUSES = new Set(['failed', 'timed_out', 'launch_stalled', 'session_ended'])
 /** One notice per cause: the run id when Chronos has one, and the job's day, so the two paths can't both fire. */
 export const failKeys = (id: string, runId: string | undefined, ds: string, status: string) => [
@@ -21,8 +30,8 @@ export const failKeys = (id: string, runId: string | undefined, ds: string, stat
   `fail|${id}|${ds}|${status}`,
 ]
 
-/** Set beside the day's missed key when that miss was kept quiet (the job off or paused, its thread's session parked). */
-export const quietMissKey = (id: string, ds: string) => `quiet-miss|${id}|${ds}`
+/** Set for the slot of a miss that was kept quiet (the job off or paused, its thread's session parked); the day's key is not. */
+export const quietMissKey = (id: string, slot: string) => `quiet-miss|${id}|${slot}`
 
 export const SKIP_WORDS: Record<string, string> = {
   already_done: 'already done',

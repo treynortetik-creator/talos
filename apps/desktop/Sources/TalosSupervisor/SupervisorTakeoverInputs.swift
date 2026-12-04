@@ -27,7 +27,11 @@ extension Supervisor {
     for e in agents ?? [] where e.isInteractive {
       if let pid = e.pid, processes[pid] == nil { processes[pid] = probe.snapshot(pid) }
     }
+    let ours = ownedGroupsLocked.union(options.siblingGroups?() ?? [])
+    let folder = gatherFolderAgents(ourPgids: ours)
     return TakeoverCheck.Inputs(
-      ourPgids: ownedGroupsLocked.union(options.siblingGroups?() ?? []), botPid: bot, bridgePid: bridge, agents: agents, processes: processes)
+      ourPgids: ours, botPid: bot, bridgePid: bridge, agents: agents, processes: processes, folderAgents: folder ?? [],
+      folderAgentsUnknown: folder == nil,
+      known: doubt.foreignPane.map { [TakeoverCheck.Blocker(resource: .strangeSession, holderPid: $0, sessionPid: $0, folder: doubt.foreignCwd)] } ?? [])
   }
 }

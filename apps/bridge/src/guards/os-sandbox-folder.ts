@@ -15,6 +15,7 @@ import { CACHE_ENV } from '../lead/settings.ts'
 import { BUN_CACHE_OFF, bridgeBunfig, bridgeServer, bunPath } from '../mcp-config.ts'
 import { realFileSync } from '../real-file.ts'
 import { kitVendorDir } from '../talos.ts'
+import { gitRoots } from '../worker/project-settings.ts'
 
 type Json = Record<string, unknown>
 
@@ -640,10 +641,15 @@ function commandsProblem(folder: string, claudeDir: string, loadsProject: boolea
     blockedByWritable
       ? `${file} runs ${what}, which would be the kit's own, but the kit release (${kit}) sits where a session can write (the session folder or a shared temp folder); move the kit out of there, then start again`
       : `${file} runs ${what}, which is not the kit's own; move it to your user settings (~/.claude/settings.json), then start again`
-  if (loadsProject)
-    for (const dir of new Set([folder, gitRoot(folder)])) {
+  if (loadsProject) {
+    const loaded = loadedRoots(folder, ctx.userHome ?? homedir())
+    if ('problem' in loaded) return loaded.problem
+    for (const dir of loaded.dirs) {
       for (const [, file] of projectSettings(dir))
-        for (const { name, cmd } of settingsCommands(readJson(file) ?? {})) if (!kitOwn(cmd)) return notKits(file, name)
+        for (const { name, cmd } of settingsCommands(readJson(file) ?? {}))
+          if (!kitOwn(cmd)) return linkedWording(notKits(file, name), folder, loaded.linked)
+    }
+    for (const dir of new Set([folder, gitRoot(folder)])) {
       // the servers of `.mcp.json` are not loaded by a locked session (it runs `--strict-mcp-config` with Talos's own file), so only the
       // `talos-app` entry is still judged here, as the file Talos itself wrote (the others are checked, and left out, by os-sandbox-mcp-harden.ts)
       const talos = objOf(objOf(readJson(join(dir, '.mcp.json'))?.mcpServers)['talos-app'])
@@ -652,6 +658,7 @@ function commandsProblem(folder: string, claudeDir: string, loadsProject: boolea
         if (bad) return bad
       }
     }
+  }
   const writable = [folder, ...tempRoots()]
   const userFile = join(claudeDir, 'settings.json')
   for (const { name, cmd } of settingsCommands(readJson(userFile) ?? {}))
@@ -696,6 +703,34 @@ function gitRoot(folder: string): string {
 }
 
 /**
+ * Every folder whose project or local settings a session in `folder` loads: the folder, its git root and, when `.git` is a file
+ * pointing at another checkout, the checkout Claude Code then loads from (gitRoots): those are `linked`. The owner's home folder is
+ * never one (a bare repo kept there leads to it; its `.claude/settings.json` is user settings, checked on its own). A `.git` that
+ * cannot be followed is a problem.
+ */
+function loadedRoots(folder: string, userHome: string): { dirs: string[]; linked: string[] } | { problem: string } {
+  const g = gitRoots(folder)
+  if ('problem' in g)
+    return {
+      problem: `${folder} is a linked checkout Talos can't follow (${g.problem.split(':')[0]}); use a normal checkout or turn the extra lock off.`,
+    }
+  let home = userHome
+  try {
+    home = realFileSync(userHome)
+  } catch {}
+  const own = new Set([folder, gitRoot(folder)])
+  const linked = g.roots.filter((r) => !own.has(r) && r !== home && r !== userHome)
+  return { dirs: [...own, ...linked], linked }
+}
+
+/** The refusal `why` for a file reached through a `.git` file: it names the linked checkout and the ways out, never "remove the .git file". */
+function linkedWording(why: string, folder: string, linked: readonly string[]): string {
+  if (!linked.some((d) => why.startsWith(`${d}/`))) return why
+  const head = why.replace(/[;.]?\s*(?:remove it|move it[^,]*|change it),? then start again\.?$/, '')
+  return `${head}. ${folder} is a linked checkout, and the setting is in its main checkout; change it there, use a normal checkout, or turn the extra lock off.`
+}
+
+/**
  * The `sandbox` keys a settings file the session loads may carry, and no others (Claude Code's own keys that open the sandbox change
  * with its versions, so a key not listed here is refused, a future one included): `autoAllowBashIfSandboxed` (only `false`, which is what
  * the lock itself sets), `ignoreViolations` (silences the violation log), `enabled` (only true) and
@@ -726,7 +761,15 @@ function sandboxKeyProblem(file: string, s: Json | null): string | null {
 }
 
 /** An Edit or Write allow rule that names a path: Claude Code makes that path a sandbox write root. */
-const PATH_ALLOW = /^(?:Edit|Write|MultiEdit|NotebookEdit)\(\s*\S.*\)$/
+export const PATH_ALLOW = /^(?:Edit|Write|MultiEdit|NotebookEdit)\(\s*\S.*\)$/
+
+/** Said once per run, where the owner reads it, when stored Always allow rules are left out because the extra lock is on. */
+export const PATH_EDIT_OFF_LINE =
+  'While the extra lock is on, Always allow rules that name a file path for Edit, Write, MultiEdit or NotebookEdit are off (each of them would open that path to the sandbox); the session asks instead.'
+
+/** The stored rules a session gets: with the extra lock on, the edit rules that name a path are left out; with it off, all of them. */
+export const lockedAlwaysRules = (rules: readonly string[], lockOn: boolean): string[] =>
+  rules.filter((r) => !(lockOn && PATH_ALLOW.test(r)))
 
 /** The env keys a project or local settings file may carry: the ones `lead init` writes (the package-cache folders and the connector switch). Any other key can change what a hook or server runs. */
 const SETTINGS_ENV_OK: ReadonlySet<string> = new Set([...Object.keys(CACHE_ENV), 'ENABLE_CLAUDEAI_MCP_SERVERS'])
@@ -742,6 +785,57 @@ function runEnvProblem(file: string, s: Json | null): string | null {
   return bad
     ? `This folder's settings set ${bad}, which can change what runs outside the sandbox. Remove it from .claude/${basename(file)} to start this thread sandboxed.`
     : null
+}
+
+/** Variables that make a program load code or a script from a path. Kept short: each one is read by a language runtime or a shell a hook starts. */
+const LOADER_ENV = [
+  'NODE_OPTIONS',
+  'PYTHONPATH',
+  'PYTHONSTARTUP',
+  'BASH_ENV',
+  'ENV',
+  'PERL5LIB',
+  'RUBYOPT',
+  'RUBYLIB',
+  'LD_PRELOAD',
+  'DYLD_INSERT_LIBRARIES',
+]
+
+/** The words of `value` that name a path for loader variable `key`: every entry of a path list; after -r, --require, --import for an option list. */
+function envPaths(key: string, value: string): string[] {
+  if (!value.trim()) return []
+  if (key === 'NODE_OPTIONS' || key === 'RUBYOPT') {
+    const out: string[] = []
+    const t = value.trim().split(/\s+/)
+    // flags whose value is a path to load: the value is the next word, or follows `=` (long flags), or is glued on (`-rx`, `-Ix`)
+    const long = ['--require', '--import', '--loader', '--experimental-loader']
+    for (let n = 0; n < t.length; n++) {
+      const w = t[n] as string
+      const eq = long.find((f) => w.startsWith(`${f}=`))
+      if (long.includes(w) || w === '-r' || w === '-I') {
+        if (t[n + 1] !== undefined) out.push(t[++n] as string)
+      } else if (eq) out.push(w.slice(eq.length + 1))
+      else if ((w.startsWith('-r') || w.startsWith('-I')) && !w.startsWith('--')) out.push(w.slice(2))
+    }
+    return out
+  }
+  return value.split(key === 'LD_PRELOAD' || key === 'DYLD_INSERT_LIBRARIES' ? /[:\s]+/ : ':')
+}
+
+/**
+ * The first loader variable in the owner's user settings `env` whose value names a relative path, or a path a session can write, as the
+ * plain line, or null. The env reaches every hook, the kit's too. An absolute path outside every writable place is fine.
+ */
+function userEnvProblem(file: string, s: Json | null, writable: readonly string[]): string | null {
+  const env = objOf(s?.env)
+  for (const key of LOADER_ENV) {
+    const v = env[key]
+    if (typeof v !== 'string') continue
+    const bad = envPaths(key, v).some((x) => !isAbsolute(x) || inWritable(x, writable))
+    if (bad)
+      return `${file} sets env ${key} to a path the extra lock cannot allow (it must be an absolute path outside the session folder and every folder a session can write); change it, then start again`
+  }
+  return null
 }
 
 /** A setting that makes a folder writable inside the lock (`additionalDirectories`, an Edit or Write allow rule with a path), as the plain line, or null. */
@@ -763,9 +857,16 @@ function writableRootProblem(file: string, s: Json | null): string | null {
 export function folderSettingsProblem(
   folder: string,
   claudeDir: string,
-  o: { loadsProject: boolean } = { loadsProject: true },
+  o: { loadsProject: boolean; userHome?: string } = { loadsProject: true },
 ): string | null {
-  const dirs = o.loadsProject ? [...new Set([folder, gitRoot(folder)])] : []
+  let dirs: string[] = []
+  let linked: string[] = []
+  if (o.loadsProject) {
+    const loaded = loadedRoots(folder, o.userHome ?? homedir())
+    if ('problem' in loaded) return loaded.problem
+    dirs = loaded.dirs
+    linked = loaded.linked
+  }
   const userFile = join(claudeDir, 'settings.json')
   const files = [...dirs.flatMap((d) => projectSettings(d).map(([, f]) => f)), userFile]
   for (const file of files) {
@@ -773,8 +874,8 @@ export function folderSettingsProblem(
     const why =
       sandboxKeyProblem(file, settings) ??
       writableRootProblem(file, settings) ??
-      (file === userFile ? null : runEnvProblem(file, settings))
-    if (why) return why
+      (file === userFile ? userEnvProblem(file, settings, [folder, ...tempRoots()]) : runEnvProblem(file, settings))
+    if (why) return linkedWording(why, folder, linked)
   }
   return null
 }
@@ -836,7 +937,7 @@ export const folderLaunchProblem = (
   ctx: LaunchContext = {},
 ): string | null =>
   (loadsProject ? folderKitProblem(folder) : null) ??
-  folderSettingsProblem(folder, claudeDir, { loadsProject }) ??
+  folderSettingsProblem(folder, claudeDir, { loadsProject, userHome: ctx.userHome ?? homedir() }) ??
   folderLinkProblem(folder, kitVendorDir(process.env, ctx.userHome ?? homedir())) ??
   commandsProblem(folder, claudeDir, loadsProject, ctx) ??
   cloneFenceProblem(folder, ctx.trusted === undefined ? trustedBridge() : ctx.trusted)

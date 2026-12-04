@@ -16,7 +16,6 @@ final class AgentFolderFlow: ObservableObject {
     case confirmRepoint(dir: String, why: String)
     /// A kit 1.x folder: the update path, shown and run (as a preview) only on yes.
     case offerUpgrade(dir: String, version: String, command: String, note: String)
-    case upgradePreview(text: String, command: String, note: String)
     /// A prebuilt app's recorded clone that the owner has not said yes to: shown with its path; Use this clone or Cancel. The yes
     /// binds this path: if the record names another one by then, nothing runs.
     case confirmClone(clone: String, then: CloneAction)
@@ -26,6 +25,9 @@ final class AgentFolderFlow: ObservableObject {
     case provisionFailed([ProvisionLine], message: String)
     case done(String)
     case failed(String)
+    /// Setup stopped for a reason that has its own words and buttons (`SetupFailure`): the folder needs updating, the folder was refused,
+    /// the version check failed. The raw words of the installer went to the setup log.
+    case stopped(SetupFailure)
   }
 
   struct ProvisionLine: Equatable, Sendable {
@@ -47,6 +49,14 @@ final class AgentFolderFlow: ObservableObject {
     var recordedRoot: @Sendable () -> String? = { AgentFolderSetup.recordedCheckout(in: AutoSetup.recordFolders(home: NSHomeDirectory()))?.clone }
     /// The record file to hold to the ownership rule. nil: the one `recordedRoot` read (the new folder's, else the old one's).
     var recordFile: String? = nil
+    /// The commit this Talos was released from (stamped in the signed app). nil in a development build: then no commit is held against.
+    var expectedCommit: @Sendable () -> String? = { Bundle.main.object(forInfoDictionaryKey: "TalosSourceCommit") as? String }
+    /// Moves an unusable clone out of the way (never deletes it) so a fresh copy can take its place: the new path, nil when it did not move.
+    var moveAside: @Sendable (String, String) -> String? = { from, to in
+      (try? FileManager.default.moveItem(atPath: from, toPath: to)) == nil ? nil : to
+    }
+    /// The repair's own check that an updated folder's entry launches (`talos-app repair-agent-folder <dir> --json`). nil: the clone's CLI through bun.
+    var verifyRepair: (@Sendable (_ repo: String, _ dir: String, _ env: [String: String]) -> RepairReport?)? = nil
     /// What fetches the Talos code when there is no stamped clone and no record. nil config: nothing can be fetched.
     var provision: @Sendable () -> CloneProvisioner.Config? = {
       let home = NSHomeDirectory()
@@ -74,6 +84,33 @@ final class AgentFolderFlow: ObservableObject {
       -> (result: CloneProvisioner.Result, madeHere: Bool) = { config, progress in
         CloneProvisioner(config).runReportingOrigin(progress: progress)
       }
+    /// The Claude Code check for the agent this app will launch (`ClaudeUpgrader`), run before ANY use of a clone: a fresh fetch, the
+    /// stamped clone and a recorded one alike. nil: not checked (a test that does not care).
+    var makeUpgrader: (@Sendable () -> ClaudeUpgrader)? = nil
+    /// The app's own: the upgrader built from the supervisor's start environment and config, the bundled installer, the log.
+    static func live(_ model: SupervisorController) -> Deps {
+      var d = Deps()
+      let sup = model.supervisor
+      let home = NSHomeDirectory()
+      d.makeUpgrader = {
+        let ctx = sup.mainClaudeContext()
+        let log: @Sendable (String) -> Void = { DesktopLog.setup($0) }
+        var installer = ClaudeInstaller(
+          env: ctx.env, home: home, workDir: AutoSetup.appFolder(home: home), scriptPath: Bundle.main.path(forResource: "claude-install", ofType: "sh"))
+        installer.log = log
+        return ClaudeUpgrader(
+          env: ctx.env, claudePath: sup.currentConfig().claudePath, home: ctx.env["HOME"] ?? home, installer: installer, log: log)
+      }
+      // install.sh asks `command -v claude`: it must see the claude the agent will launch (nothing else about the PATH changes)
+      let base = d.environment
+      d.environment = {
+        let e = base()
+        let claude = MainClaude.find(
+          claudePath: sup.currentConfig().claudePath, home: home, env: e, isExecutable: { FileManager.default.isExecutableFile(atPath: $0) })
+        return ClaudeShim.apply(to: e, claude: claude, dir: AutoSetup.appFolder(home: home) + "/claude-shim")
+      }
+      return d
+    }
     /// The owner's home: where the app's own folder and its own clone are.
     var home: String = NSHomeDirectory()
     /// The recorded clone the owner said yes to.
@@ -122,9 +159,9 @@ final class AgentFolderFlow: ObservableObject {
   private let model: SupervisorController
   private let deps: Deps
 
-  init(model: SupervisorController, deps: Deps = Deps()) {
+  init(model: SupervisorController, deps: Deps? = nil) {
     self.model = model
-    self.deps = deps
+    self.deps = deps ?? Deps.live(model)
     path = model.supervisor.currentConfig().agentDir
   }
 
@@ -140,11 +177,58 @@ final class AgentFolderFlow: ObservableObject {
     let env = deps.environment
     let home = deps.home
     // ONE installer run does everything, the scheduler included; the app never runs it a second time
-    let result = await Task.detached { Self.runInstall(repo: repo, dir: dir, env: env(), home: home) }.value
+    let result = await Task.detached {
+      AgentFolderInstaller.create(repo: repo, dir: dir, env: env(), home: home, log: { DesktopLog.setup($0) })
+    }.value
     switch result.outcome {
     case .done: finish(dir, repo: repo, schedulerLater: result.schedulerLater)
-    case .failed(let why), .needsConfirm(let why): step = .failed(why)
+    case .failed, .needsConfirm, .needsUpdate, .wouldChange:
+      let failure = result.failure ?? .needsChoice(log: "installer stopped")
+      step = .stopped(await withPlan(failure, repo: repo))
     }
+  }
+
+  /// The Update card lists what the repair itself would do (`repair-agent-folder --json`, nothing written), not what the installer printed.
+  private func withPlan(_ f: SetupFailure, repo: String) async -> SetupFailure {
+    guard f.kind == .folderNeedsUpdate, let dir = f.update?.dir ?? f.dir, !dir.isEmpty else { return f }
+    let env = deps.environment
+    let home = NSHomeDirectory()
+    let plan = await Task.detached { () -> FolderUpdate in
+      let e = env()
+      guard let bun = TalosAppLocator.findProgram("bun", searchPath: e["PATH"], home: home, isExecutable: FileManager.default.isExecutableFile)
+      else { return FolderUpdate(dir: dir, unreadable: true) }
+      return AgentFolderInstaller.updatePlan(bun: bun, repo: repo, dir: dir, env: e)
+    }.value
+    return .folderNeedsUpdate(plan, log: f.log)
+  }
+
+  /// "Update it": the installer's own `--apply --yes` (no terminal), then the repair's check that the agent's entry really launches.
+  /// Only a verified run names the folder in `desktop.json`; a failure goes back to a categorised card. true: updated and set up.
+  @discardableResult
+  func updateFolder(dir given: String? = nil) async -> Bool {
+    let dir: String
+    if let given { dir = given } else if case .stopped(let f) = step, let d = f.update?.dir ?? f.dir, !d.isEmpty { dir = d } else { return false }
+    guard let repo = cloneRoot(for: .create) else { return false }
+    step = .working("Updating \(dir)\u{2026} This can take a minute.")
+    let env = deps.environment
+    let home = NSHomeDirectory()
+    let check = deps.verifyRepair
+    let run = await Task.detached { () -> AgentFolderInstaller.UpdateRun in
+      let e = env()
+      let bun = TalosAppLocator.findProgram("bun", searchPath: e["PATH"], home: home, isExecutable: FileManager.default.isExecutableFile)
+      return AgentFolderInstaller.update(
+        repo: repo, dir: dir, env: e, log: { DesktopLog.setup($0) },
+        verify: { env in
+          if let check { return check(repo, dir, env) }
+          return bun.flatMap { AgentFolderInstaller.verifyWithCLI(bun: $0, repo: repo, dir: dir, env: env) }
+        })
+    }.value
+    guard run.ok else {
+      step = .stopped(run.failure ?? .updateFailed(dir: dir, why: nil, log: "no answer"))
+      return false
+    }
+    finish(dir, repo: repo)
+    return model.configured
   }
 
   /// Connect a Claude Code folder you already use: `talos-app adopt`, run through the pty human-only commands need. First the
@@ -154,10 +238,23 @@ final class AgentFolderFlow: ObservableObject {
     guard let (dir, repo) = target(mustExist: true, for: .adopt) else { return }
     step = .working("Reading \(dir)…")
     switch await runAdopt(repo: repo, dir: dir, mode: .dryRun) {
-    case .done(let text): step = .confirmAdopt(dir: dir, plan: text, repoint: false)
-    case .needsConfirm(let why): step = .confirmRepoint(dir: dir, why: why)
-    case .failed(let why): step = .failed(why)
+    case .done(let text), .wouldChange(let text): step = .confirmAdopt(dir: dir, plan: text, repoint: false)
+    case .needsConfirm(let why): step = .confirmRepoint(dir: dir, why: await withPairingNote(why, repo: repo, dir: dir))
+    case .failed(let why): step = .stopped(.needsChoice(log: why))
     }
+  }
+
+  /// The card that replaces another Talos's server in the folder says what that drops before the owner answers: the plain dry run stops
+  /// at "another clone" without printing the plan, so the plan of the replacement is read (`--repoint --dry-run`, nothing written) for the
+  /// sentence about the phone pairing. Nothing to say, or no answer: the card is as it was.
+  private func withPairingNote(_ why: String, repo: String, dir: String) async -> String {
+    var note: String?
+    switch await runAdopt(repo: repo, dir: dir, mode: .dryRunRepoint) {
+    case .done(let text), .wouldChange(let text): note = FolderUpdate.pairingSentence(in: text) == nil ? nil : FolderUpdate.pairingLine
+    case .needsConfirm, .failed: note = nil
+    }
+    guard let note, !why.contains(note) else { return why }
+    return why + "\n" + note
   }
 
   /// A Talos agent folder that is already set up. Nothing is written to it. A folder wired to another clone or another home is
@@ -172,8 +269,10 @@ final class AgentFolderFlow: ObservableObject {
       step = .working("Checking \(dir)…")
       switch await runAdopt(repo: repo, dir: dir, mode: .dryRun) {
       case .done: finish(dir, repo: repo)
-      case .needsConfirm(let why): step = .failed("\(why)\nUse Adopt for this folder: it asks before pointing it at this Talos.")
-      case .failed(let why): step = .failed(why)
+      // a folder that adopting would change is never "fine": the same card Adopt shows, with the plan, asks first
+      case .wouldChange(let text): step = .confirmAdopt(dir: dir, plan: text, repoint: false)
+      case .needsConfirm(let why): step = .confirmRepoint(dir: dir, why: await withPairingNote(why, repo: repo, dir: dir))
+      case .failed(let why): step = .stopped(.needsChoice(log: why))
       }
     }
   }
@@ -182,6 +281,7 @@ final class AgentFolderFlow: ObservableObject {
 
   /// Connect (Adopt's card) or Replace (the other-clone card).
   func confirm() async {
+    let step0 = step
     let dir: String
     let repoint: Bool
     switch step {
@@ -191,10 +291,26 @@ final class AgentFolderFlow: ObservableObject {
     }
     guard let repo = cloneRoot(for: .adopt) else { return }
     step = .working("Connecting \(dir)…")
+    // `adopt --yes` never removes a stale hook, and one that cannot run keeps every tool call blocked: the repair removes the ones Talos wrote
+    if case .confirmAdopt(_, let plan, _) = step0, AgentFolderSetup.connectNeedsRepair(plan: plan) {
+      let env = deps.environment
+      let home = NSHomeDirectory()
+      let report = await Task.detached { () -> RepairReport? in
+        let e = env()
+        guard let bun = TalosAppLocator.findProgram("bun", searchPath: e["PATH"], home: home, isExecutable: FileManager.default.isExecutableFile)
+        else { return nil }
+        return AgentFolderInstaller.removeStaleHooks(bun: bun, repo: repo, dir: dir, env: e)
+      }.value
+      guard let report, report.ok else {
+        step = .stopped(.updateFailed(dir: dir, why: report?.why, log: "repair-agent-folder before connect: \(report.map { "ok=\($0.ok) \($0.why)" } ?? "no answer")"))
+        return
+      }
+    }
     switch await runAdopt(repo: repo, dir: dir, mode: repoint ? .repoint : .connect) {
     case .done: finish(dir, repo: repo, kitUpdate: true)
-    case .needsConfirm(let why): step = .confirmRepoint(dir: dir, why: why)
-    case .failed(let why): step = .failed(why)
+    case .needsConfirm(let why): step = .confirmRepoint(dir: dir, why: await withPairingNote(why, repo: repo, dir: dir))
+    case .wouldChange: step = .stopped(.needsChoice(log: "adopt --yes answered with a plan (exit 10)"))
+    case .failed(let why): step = .stopped(.needsChoice(log: why))
     }
   }
 
@@ -219,18 +335,25 @@ final class AgentFolderFlow: ObservableObject {
   func ensureCheckout(then action: CloneAction? = nil, progress: (@Sendable (CloneProvisioner.Step, CloneProvisioner.State) -> Void)? = nil)
     async -> Bool
   {
-    if let s = deps.repoRoot(), !s.isEmpty { return true }
-    if let r = deps.recordedRoot(), !r.isEmpty { return true }
     pending = action
+    // a clone that is already there (stamped in this app, or recorded) still gets the Claude Code check: install.sh would otherwise stop on
+    // an old one with a fix meant for a terminal
+    // ...but only a clone that is really usable: an old install's record that points at a moved, partial or older tree is ignored (and logged),
+    // and a fresh copy is fetched
+    if let s = usableStamped() { return await claudeReady(clone: s, progress: progress) }
+    if let r = usableRecorded() { return await claudeReady(clone: r, progress: progress) }
+    setAsideOldRecord()
     var lines = CloneProvisioner.Step.allCases.map { ProvisionLine(step: $0, state: nil) }
     step = .provisioning(lines)
     if !fetch.isRunning { fetchSteps = LinesBox() }
     let box = fetchSteps
     let make = deps.provision
+    let upgrader = deps.makeUpgrader
     let run = deps.runProvisioner
     let outcome = await fetch.run {
       await Task.detached { () -> Provisioned? in
-        guard let config = make() else { return nil }
+        guard var config = make() else { return nil }
+        config.claudeUpgrader = upgrader?()
         let report: @Sendable (CloneProvisioner.Step, CloneProvisioner.State) -> Void = { s, st in
           progress?(s, st)
           let snapshot = box.set(s, st)
@@ -262,6 +385,66 @@ final class AgentFolderFlow: ObservableObject {
       step = .provisionFailed(lines, message: message)
       return false
     }
+  }
+
+  /// The clone this app was built from, when it is there and whole; else nil (and the reason in the setup log).
+  private func usableStamped() -> String? {
+    guard let s = deps.repoRoot(), !s.isEmpty else { return nil }
+    if let why = AgentFolderSetup.cloneProblem(s) {
+      DesktopLog.setup("ignoring the clone this Talos was built from (\(s)): \(why)")
+      return nil
+    }
+    return s
+  }
+
+  /// The recorded clone, when it is checked and usable (`AgentFolderSetup.recordedCloneStale`); else nil, with the reason in the setup log.
+  private func usableRecorded() -> String? {
+    guard let r = deps.recordedRoot(), !r.isEmpty else { return nil }
+    if let why = AgentFolderSetup.recordedCloneStale(r, expectedCommit: deps.expectedCommit()) {
+      DesktopLog.setup("ignoring the recorded clone (\(r)): \(why)")
+      return nil
+    }
+    return r
+  }
+
+  /// A stale copy at the app's own fixed place (whatever the record names) would make the fresh download refuse ("already exists"): that
+  /// copy is moved aside, never deleted.
+  private func setAsideOldRecord() {
+    guard let stale = AgentFolderSetup.staleFixedCopy(home: deps.home, expectedCommit: deps.expectedCommit()),
+      let to = AgentFolderSetup.moveAsideTarget(clone: stale, home: deps.home)
+    else { return }
+    if let moved = deps.moveAside(stale, to) {
+      DesktopLog.setup("moved the old copy of Talos at \(stale) to \(moved)")
+    } else {
+      DesktopLog.setup("could not move the old copy of Talos at \(stale) aside")
+    }
+  }
+
+  /// The Claude Code check before a clone that was already there is used. It says what it is doing on the card and in `progress`; a
+  /// failure stays on the card with Retry (`retryProvision`), which runs it again.
+  private func claudeReady(clone: String, progress: (@Sendable (CloneProvisioner.Step, CloneProvisioner.State) -> Void)?) async -> Bool {
+    guard let make = deps.makeUpgrader else { return true }
+    var shown = false
+    let say: @Sendable (String) -> Void = { text in
+      progress?(.claude, .waiting(text))
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          self.step = .provisioning([ProvisionLine(step: .claude, state: .waiting(text))])
+        }
+      }
+    }
+    let why = await Task.detached { () -> String? in
+      make().ensure(minimum: ClaudeCodeUpgrade.minimum(cloneRoot: clone), say: say)
+    }.value
+    if case .provisioning = step { shown = true }
+    if let why {
+      progress?(.claude, .failed(why))
+      step = .provisionFailed([ProvisionLine(step: .claude, state: .failed(why))], message: why)
+      return false
+    }
+    progress?(.claude, .done)
+    if shown { step = .idle }
+    return true
   }
 
   /// The clone this app just made counts as accepted (no click) only when THIS run cloned or downloaded and verified the tree
@@ -306,19 +489,6 @@ final class AgentFolderFlow: ObservableObject {
     return model.configured
   }
 
-  /// Yes to the kit update card: run the update as a preview. It changes nothing; the real update is a command for Terminal.
-  func showUpgrade() async {
-    guard case .offerUpgrade(let dir, _, let command, let note) = step, let repo = cloneRoot(for: .adopt) else { return }
-    step = .working("Reading what the update would change…")
-    let env = deps.environment
-    let text = await Task.detached { () -> String in
-      let r = ProcessRunner.run(
-        ["/bin/bash"] + AgentFolderSetup.upgradeArguments(repo: repo, dir: dir), env: env(), timeout: 120)
-      return (r.out + r.err).replacingOccurrences(of: "\u{1B}\\[[0-9;]*m", with: "", options: .regularExpression)
-    }.value
-    step = .upgradePreview(text: String(text.split(separator: "\n").suffix(40).joined(separator: "\n")), command: command, note: note)
-  }
-
   func declineUpgrade() {
     if case .offerUpgrade(_, _, _, let note) = step { step = .done(note) }
   }
@@ -329,16 +499,10 @@ final class AgentFolderFlow: ObservableObject {
   /// stamped clone is part of the signed app. A recorded one must pass the session-folder and ownership rules, and must be the one
   /// the owner said yes to; another puts the clone card up instead (and `useClone` runs `action` after the yes).
   private func cloneRoot(for action: CloneAction) -> String? {
-    if let stamped = deps.repoRoot(), !stamped.isEmpty {
-      if let why = AgentFolderSetup.cloneProblem(stamped) {
-        step = .failed(why)
-        return nil
-      }
-      return stamped
-    }
+    if let stamped = usableStamped() { return stamped }
     let recorded = deps.recordedRoot() ?? ""
     if let why = recordedProblem(recorded) {
-      step = .failed(why)
+      step = .stopped(.needsChoice(log: why))
       return nil
     }
     if deps.acceptance.accepted() != recorded {
@@ -375,7 +539,7 @@ final class AgentFolderFlow: ObservableObject {
       return
     }
     if let why = recordedProblem(shown) {
-      step = .failed(why)
+      step = .stopped(.needsChoice(log: why))
       return
     }
     guard deps.acceptance.accept(shown) else {
@@ -449,33 +613,14 @@ final class AgentFolderFlow: ObservableObject {
 
   // MARK: running things (off the main thread)
 
-  /// The one installer run. The marker is looked for in the environment this very child gets (same HOME, same XDG_CONFIG_HOME).
-  nonisolated static func runInstall(repo: String, dir: String, env: [String: String], home: String)
-    -> (outcome: AgentFolderSetup.Outcome, schedulerLater: Bool)
-  {
-    let existed = AgentFolderSetup.agentExisted(dir: dir, repo: repo)
-    let r = ProcessRunner.run(
-      ["/bin/bash"] + AgentFolderSetup.installArguments(repo: repo, dir: dir), env: env, cwd: repo, timeout: 1800)
-    if r.timedOut {
-      return (.failed("The installer took too long and was stopped. \(dir) may hold a partial copy: move it aside, then press Create again."), false)
-    }
-    let marker = AgentFolderSetup.chronosMarkerPresent(at: AgentFolderSetup.chronosMarkerPath(env: env, fallbackHome: home))
-    let res = AgentFolderSetup.installResult(
-      status: r.status, stderr: r.err, agentExisted: existed, markerPresent: marker,
-      connected: AgentFolderSetup.connectedToTalos(dir))
-    return (res.outcome, res.schedulerLater)
-  }
-
-  enum AdoptMode { case dryRun, connect, repoint }
-  enum AdoptResult { case done(String), needsConfirm(String), failed(String) }
+  enum AdoptMode { case dryRun, dryRunRepoint, connect, repoint }
+  enum AdoptResult { case done(String), needsConfirm(String), wouldChange(String), failed(String) }
 
   /// `talos-app adopt` through the pty (`TalosAppCLI.run`): it refuses without a terminal, and this is how the checklist gives
   /// it one. The clone's own bridge runs, the one that Create and `install.sh` register.
   private func runAdopt(repo: String, dir: String, mode: AdoptMode) async -> AdoptResult {
     let env = deps.environment
-    let args =
-      ["adopt", "--agent-dir", dir]
-      + (mode == .dryRun ? ["--dry-run"] : ["--yes"]) + (mode == .repoint ? ["--repoint"] : [])
+    let args = AgentFolderSetup.adoptArguments(dir: dir, dryRun: mode == .dryRun || mode == .dryRunRepoint, repoint: mode == .repoint || mode == .dryRunRepoint)
     let out = await Task.detached { () -> TalosAppCLI.Output? in
       let e = env()
       let home = NSHomeDirectory()
@@ -485,11 +630,13 @@ final class AgentFolderFlow: ObservableObject {
         .init(command: [bun, "--no-env-file", "run", repo + "/apps/bridge/src/cli.ts"], env: e), args, timeout: 120)
     }.value
     let text = out?.text ?? ""
-    switch AgentFolderSetup.adoptOutcome(status: out?.status, output: text) {
+    switch AgentFolderSetup.adoptOutcome(status: out?.status, output: text, dir: dir) {
     case .done: return .done(text.trimmingCharacters(in: .whitespacesAndNewlines))
     case .needsConfirm(let why): return .needsConfirm(why)
+    case .wouldChange(let plan): return .wouldChange(plan)
+    case .needsUpdate: return .failed("talos-app adopt answered like the installer (exit 10 with an update)")
     case .failed(let why):
-      return .failed(out == nil ? "Talos couldn't run talos-app. Is bun installed? Run ./install.sh in the clone Talos was built from." : why)
+      return .failed(out == nil ? "talos-app could not run (bun was not found, or it did not start)" : why)
     }
   }
 }

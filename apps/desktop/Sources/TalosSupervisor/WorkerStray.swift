@@ -8,7 +8,12 @@ import TalosDesktopCore
 extension WorkerManager {
   /// The pane's process is this thread's worker: the leader of its own group, started with `--name talos-<id>`, and not main.
   func isThreadsWorker(_ id: String, _ snap: ProcessSnapshot, pid: Int32) -> Bool {
-    snap.pgid == pid && !WorkerSpec.argvLooksLikeMain(snap.argv)
+    snap.pgid == pid && namesThread(id, snap)
+  }
+
+  /// The command line alone: not main's, and started with `--name talos-<id>`. Proves nothing by itself (any process can carry it).
+  func namesThread(_ id: String, _ snap: ProcessSnapshot) -> Bool {
+    !WorkerSpec.argvLooksLikeMain(snap.argv)
       && zip(snap.argv, snap.argv.dropFirst()).contains { $0 == "--name" && $1 == WorkerSpec.sessionName(id) }
   }
 
@@ -37,5 +42,23 @@ extension WorkerManager {
     stopNow(id, why: "restart")  // stopped so this start can go on: the first half of a restart
     audit("worker_stray_stopped thread=\(id)")
     return true
+  }
+
+  /// What's in the tmux session name this thread would use. A read that fails is `.unknown`, never "free".
+  /// `unknown` carries what the failed read said, for the audit line of the hold it causes.
+  enum SessionName { case free, deadLeftover, running, unknown(String) }
+
+  func sessionName(_ id: String) -> SessionName {
+    let t = tmux(id).withPane(nil)
+    let session = run(t.hasSession())
+    guard session.ok else {
+      return goneForSure(session, group: rt[id]?.pgid)
+        ? .free : .unknown("has-session status=\(session.status) timed_out=\(session.timedOut) err=\"\(WorkerNotice.logValue(String(session.err.prefix(160))))\"")
+    }
+    let read = run(t.paneState())
+    guard read.ok, let old = TmuxCommands.parsePaneState(read.out) else {
+      return .unknown("pane_state status=\(read.status) timed_out=\(read.timedOut) out=\"\(WorkerNotice.logValue(String(read.out.prefix(160))))\" err=\"\(WorkerNotice.logValue(String(read.err.prefix(160))))\"")
+    }
+    return old.dead ? .deadLeftover : .running
   }
 }

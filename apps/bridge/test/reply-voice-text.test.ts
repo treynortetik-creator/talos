@@ -67,7 +67,7 @@ describe('reply with voice_text', () => {
   ] as const)(
     'spoken replies %s but no TTS command: the agent is told, and the reply still goes out',
     async (_n, config) => {
-      h = await startHarness(config ? { config } : {})
+      h = await startHarness({ ...(config ? { config } : {}), bridge: { voice: { mac: false } } })
       const res = await h.bridge.callTool('reply', {
         thread_id: 'general',
         text: 'full text',
@@ -83,6 +83,7 @@ describe('reply with voice_text', () => {
   test('the TTS command fails: the agent is told the reason', async () => {
     h = await startHarness({
       env: { TALOS_APP_TTS_CMD: JSON.stringify(['/usr/bin/false', '{out}', '{text}']), TALOS_APP_TTS_EXT: 'mp3' },
+      bridge: { voice: { mac: false } }, // a Mac would read it with its built-in voice instead (test/voice-route.test.ts)
     })
     const res = await h.bridge.callTool('reply', {
       thread_id: 'general',
@@ -111,6 +112,47 @@ describe('reply with voice_text', () => {
     expect(res.isError).toBeFalsy()
     expect(text(res)).toContain('voice_text made no audio: upload failed')
     expect((await delivered('full text')).attachments).toHaveLength(0)
+  })
+
+  const tenFiles = () => {
+    const dir = tempHome('talos-ten-files-')
+    return Array.from({ length: 10 }, (_, i) => {
+      const p = join(dir, `f${i}.txt`)
+      writeFileSync(p, `file ${i}`)
+      return p
+    })
+  }
+
+  test('ten files plus voice_text: text and files arrive, and the audio follows as its own message', async () => {
+    h = await startHarness({ env: ttsOk })
+    const res = await h.bridge.callTool('reply', {
+      thread_id: 'general',
+      text: 'full text',
+      voice_text: 'short spoken',
+      files: tenFiles(),
+    })
+    expect(res.isError).toBeFalsy()
+    const m = await delivered('full text')
+    expect(m.attachments).toHaveLength(10)
+    expect(m.attachments.some((a) => a.role === 'voice_reply')).toBe(false)
+    const follow = await h.relay.expectFrame(
+      'reply',
+      (r) => r.message.attachments.some((a) => a.role === 'voice_reply'),
+      {
+        direction: 'from_bridge',
+      },
+    )
+    expect(follow.message.reply_to).toBe(m.id)
+    expect(follow.message.attachments).toHaveLength(1)
+  })
+
+  test('eleven files are refused up front, before anything is uploaded', async () => {
+    h = await startHarness({ env: ttsOk })
+    const files = [...tenFiles(), tenFiles()[0] as string]
+    const res = await h.bridge.callTool('reply', { thread_id: 'general', text: 'full text', files })
+    expect(res.isError).toBe(true)
+    expect(text(res)).toContain('at most 10 files')
+    expect(h.relay.media.size).toBe(0)
   })
 
   test('no voice_text and spoken replies never: no audio, and the result is the plain status', async () => {
@@ -224,6 +266,53 @@ describe('reply with voice_text and a slow TTS command', () => {
     await advanceSteps(clock, 5000, 5000, h.bridge.client)
     await p
     expect((await delivered('full text')).attachments).toHaveLength(0)
+  })
+
+  /** An owner message; the fake clock steps past the inbound settle wait so it reaches the agent. */
+  const ownerSays = async (clock: { advance(ms: number): void }, body: string, notes: number) => {
+    await h.app.sendMessage('general', body)
+    await waitFor(
+      () => h.relay.frames.some((r) => r.direction === 'to_bridge' && JSON.stringify(r.raw).includes(body)),
+      5000,
+      'the message to reach the bridge',
+    )
+    await advanceSteps(clock, 3000, 1000, h.bridge.client)
+    await h.waitNotes(notes)
+  }
+  const unanswered = () => Object.keys(JSON.parse(h.bridge.ctx.store.kvGet('unanswered_v1') ?? '{}'))
+
+  test('late audio for answer A leaves a newer message B, sent before the audio finished, still unanswered', async () => {
+    const g = gated()
+    const { clock } = await start(g)
+    await ownerSays(clock, 'question A', 1)
+    const idA = h.notes[0]?.meta.message_id as string
+    const p = call()
+    await waitFor(() => g.started() === 1, 5000, 'the synthesis to start')
+    await advanceSteps(clock, 20_000, 20_000, h.bridge.client)
+    await p
+    expect(unanswered()).not.toContain(idA) // the text answer settled A
+    await ownerSays(clock, 'question B', 2)
+    const idB = h.notes[1]?.meta.message_id as string
+    expect(unanswered()).toEqual([idB])
+    g.finish(g.audio())
+    await waitFor(() => voiceFrames().length === 1, 5000, 'the audio follow-up')
+    expect(unanswered()).toEqual([idB])
+  })
+
+  test('a reply that settled several messages leaves none unanswered, with or without its audio', async () => {
+    const g = gated()
+    const { clock } = await start(g)
+    await ownerSays(clock, 'one', 1)
+    await ownerSays(clock, 'two', 2)
+    await waitFor(() => unanswered().length === 2, 5000, 'both tracked')
+    const p = call()
+    await waitFor(() => g.started() === 1, 5000, 'the synthesis to start')
+    await advanceSteps(clock, 20_000, 20_000, h.bridge.client)
+    await p
+    expect(unanswered()).toEqual([])
+    g.finish(g.audio())
+    await waitFor(() => voiceFrames().length === 1, 5000, 'the audio follow-up')
+    expect(unanswered()).toEqual([])
   })
 
   test('reply syntheses share the read-aloud limit: with one slot the second waits for the first', async () => {

@@ -2,7 +2,7 @@
 // menus list Browser only when the Mac lists it), the states in words, the bar's controls, the page's pointer and keys, the phone's
 // hidden input, and that nothing is stored. The canvas has no pixels in a test DOM; the real picture, letterbox and CSP are
 // test/browser/browser-panel.spec.ts.
-import { BROWSER_VIEW_FEATURE } from '@talos-app/protocol'
+import { BROWSER_CLICK_MODS_FEATURE, BROWSER_VIEW_FEATURE, BrowserEvent } from '@talos-app/protocol'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -19,6 +19,11 @@ let client: FakeClient
 beforeEach(() => {
   client = setup()
   // the stage is 400x400 at (10, 20); the made-up page is 160x96, so it is drawn 400x240 with bars of 80 above and below
+  // a test DOM has no decoder and no canvas: a picture "draws" (a frame that is not drawn moves nothing the owner sees)
+  vi.stubGlobal('createImageBitmap', () => Promise.resolve({ close() {} }))
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+    () => ({ drawImage() {} }) as unknown as CanvasRenderingContext2D,
+  )
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
     () => ({ left: 10, top: 20, width: 400, height: 400, right: 410, bottom: 420, x: 10, y: 20 }) as DOMRect,
   )
@@ -119,6 +124,39 @@ describe('the states, in words', () => {
     c.store.setState((s) => ({ ...s, readySeq: 5 }))
     mount(c)
     expect((await screen.findByTestId('browser-state-words')).textContent).toBe(BROWSER_WORDS.relayNeedsUpdate)
+  })
+  it('does not open while the connection is down, and opens by itself once it is back', async () => {
+    client.store.setState((s) => ({ ...s, connection: 'offline' }))
+    mount()
+    await settle()
+    expect(client.fakeBrowser.sent).toEqual([])
+    expect(screen.getByTestId('browser-panel').getAttribute('data-phase')).toBe('idle')
+    expect(screen.queryByText(/offline|dropped|did not answer/i)).toBeNull()
+    act(() => client.store.setState((s) => ({ ...s, connection: 'online' })))
+    await screen.findByTestId('browser-bar')
+    expect(client.fakeBrowser.sent.filter((f) => f.type === 'browser.open')).toHaveLength(1)
+  })
+  it('a view that was still opening when the connection dropped is opened again on reconnect, with no stale end', async () => {
+    // the first open never gets an answer, as when the socket dies under it
+    vi.spyOn(client.browser as NonNullable<typeof client.browser>, 'open').mockImplementationOnce(
+      () => new Promise<void>(() => {}),
+    )
+    mount()
+    await settle()
+    expect(screen.getByTestId('browser-panel').getAttribute('data-phase')).toBe('opening')
+    act(() => client.store.setState((s) => ({ ...s, connection: 'offline' })))
+    await settle()
+    act(() => client.store.setState((s) => ({ ...s, connection: 'online' })))
+    await screen.findByTestId('browser-bar')
+    expect(client.fakeBrowser.sent.filter((f) => f.type === 'browser.open')).toHaveLength(1)
+    expect(screen.queryByText(BROWSER_WORDS.openAgain)).toBeNull()
+  })
+  it('says why it cannot open now, over the words of a view that ended', async () => {
+    client.fakeBrowser.refuseNext('refused', 'Chrome ended.')
+    mount()
+    await screen.findByTestId('browser-state-words')
+    client.setMacOnline(false)
+    expect((await screen.findByTestId('browser-state-words')).textContent).toBe(BROWSER_WORDS.macAway)
   })
   it('says the browser is not running on your Mac, and Open again is a new view', async () => {
     client.fakeBrowser.refuseNext('refused', 'Chrome ended.')
@@ -228,6 +266,55 @@ describe('the page', () => {
       { type: 'click', x: 80, y: 48, button: 'right', count: 1 },
     ])
   })
+  describe('a click made with a modifier held', () => {
+    const wholeFrame = (evs: unknown[]) => evs.map((e) => BrowserEvent.safeParse(e).success)
+    it('Cmd-click, Shift-click and Ctrl+Alt-click carry the modifiers, on a double, a right and a middle click too', async () => {
+      await live()
+      const stage = screen.getByTestId('browser-stage')
+      const p = { clientX: 210, clientY: 220 }
+      fireEvent.click(stage, { ...p, metaKey: true })
+      fireEvent.click(stage, { ...p, shiftKey: true, detail: 2 })
+      fireEvent.contextMenu(stage, { ...p, ctrlKey: true, altKey: true })
+      fireEvent(stage, new MouseEvent('auxclick', { ...p, button: 1, shiftKey: true, bubbles: true, cancelable: true }))
+      await settle()
+      await settle()
+      expect(inputs()).toEqual([
+        { type: 'click', x: 80, y: 48, button: 'left', count: 1, mods: ['meta'] },
+        { type: 'click', x: 80, y: 48, button: 'left', count: 2, mods: ['shift'] },
+        { type: 'click', x: 80, y: 48, button: 'right', count: 1, mods: ['alt', 'ctrl'] },
+        { type: 'click', x: 80, y: 48, button: 'middle', count: 1, mods: ['shift'] },
+      ])
+      expect(wholeFrame(inputs())).toEqual([true, true, true, true])
+    })
+    it('a click with no modifier has no mods field at all', async () => {
+      await live()
+      fireEvent.click(screen.getByTestId('browser-stage'), { clientX: 210, clientY: 220 })
+      await settle()
+      expect(inputs()).toHaveLength(1)
+      expect('mods' in (inputs()[0] ?? {})).toBe(false)
+    })
+    it('a relay that does not list browser-click-mods/1 gets a plain click too (its strict schema would refuse the field)', async () => {
+      const c = setup()
+      c.store.setState((s) => ({
+        ...s,
+        relayFeatures: s.relayFeatures.filter((f) => f !== BROWSER_CLICK_MODS_FEATURE),
+      }))
+      await live(c)
+      fireEvent.click(screen.getByTestId('browser-stage'), { clientX: 210, clientY: 220, metaKey: true })
+      await settle()
+      expect(c.fakeBrowser.inputs.map((i) => i.ev)).toEqual([{ type: 'click', x: 80, y: 48, button: 'left', count: 1 }])
+    })
+    it('a bridge that does not list browser-click-mods/1 gets a plain click (its strict schema would refuse the field)', async () => {
+      const old = oldMac(BROWSER_CLICK_MODS_FEATURE)
+      await live(old)
+      fireEvent.click(screen.getByTestId('browser-stage'), { clientX: 210, clientY: 220, metaKey: true })
+      await settle()
+      expect(old.fakeBrowser.inputs.map((i) => i.ev)).toEqual([
+        { type: 'click', x: 80, y: 48, button: 'left', count: 1 },
+      ])
+      expect('mods' in (old.fakeBrowser.inputs[0]?.ev ?? {})).toBe(false)
+    })
+  })
   describe('the mouse button', () => {
     beforeEach(() => {
       // a test DOM has no PointerEvent: this one carries the mouse's coordinates and the pointer's kind
@@ -262,6 +349,17 @@ describe('the page', () => {
         { type: 'up', x: 96, y: 56, button: 'left' },
       ])
     })
+    it('moving the mouse over the page with no button held sends moves, so hover menus work', async () => {
+      await live()
+      const stage = screen.getByTestId('browser-stage')
+      fireEvent.pointerMove(stage, at(210, 220))
+      fireEvent.pointerMove(stage, at(230, 220))
+      await settle()
+      await settle()
+      const moves = inputs().filter((e) => e.type === 'move')
+      expect(moves.length).toBeGreaterThan(0)
+      expect(moves.at(-1)).toEqual({ type: 'move', x: 88, y: 48 })
+    })
     it('a press and release without movement is one click and no down or up', async () => {
       await live()
       const stage = screen.getByTestId('browser-stage')
@@ -289,7 +387,7 @@ describe('the page', () => {
     expect(e.defaultPrevented).toBe(true)
     expect(inputs()).toEqual([{ type: 'wheel', x: 80, y: 48, dx: 0, dy: 40 }])
   })
-  it('typing on a computer: printable keys are text, Enter is a key down and up, Escape leaves and is not sent', async () => {
+  it('typing on a computer: every key is a real key down and up, Escape goes to the page, Shift+Escape leaves', async () => {
     await live()
     const stage = screen.getByTestId('browser-stage')
     stage.focus()
@@ -300,13 +398,21 @@ describe('the page', () => {
     fireEvent.keyDown(stage, { key: 'Enter', code: 'Enter' })
     fireEvent.keyUp(stage, { key: 'Enter', code: 'Enter' })
     fireEvent.keyDown(stage, { key: 'Escape', code: 'Escape' })
+    fireEvent.keyUp(stage, { key: 'Escape', code: 'Escape' })
+    expect(document.activeElement).toBe(stage)
+    fireEvent.keyDown(stage, { key: 'Escape', code: 'Escape', shiftKey: true })
+    await settle()
     await settle()
     await settle()
     expect(inputs()).toEqual([
-      { type: 'text', s: 'h' },
-      { type: 'text', s: 'i' },
+      { type: 'key', key: 'h', code: 'KeyH', mods: [], down: true },
+      { type: 'key', key: 'h', code: 'KeyH', mods: [], down: false },
+      { type: 'key', key: 'i', code: 'KeyI', mods: [], down: true },
+      { type: 'key', key: 'i', code: 'KeyI', mods: [], down: false },
       { type: 'key', key: 'Enter', code: 'Enter', mods: [], down: true },
       { type: 'key', key: 'Enter', code: 'Enter', mods: [], down: false },
+      { type: 'key', key: 'Escape', code: 'Escape', mods: [], down: true },
+      { type: 'key', key: 'Escape', code: 'Escape', mods: [], down: false },
     ])
     expect(document.activeElement).not.toBe(stage)
   })

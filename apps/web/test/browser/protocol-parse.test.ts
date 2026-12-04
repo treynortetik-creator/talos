@@ -72,7 +72,10 @@ describe('the page under the real schemas', () => {
     }
     session.close()
     const sent = client.fakeBrowser.sent
-    expect(sent.filter((f) => f.type === 'browser.input')).toHaveLength(evs.length)
+    const inputs = sent.filter((f) => f.type === 'browser.input')
+    // the close lets go of the Enter still held down: one key-up after the fourteen
+    expect(inputs).toHaveLength(evs.length + 1)
+    expect(inputs.at(-1)).toMatchObject({ ev: { type: 'key', key: 'Enter', code: 'Enter', down: false } })
     for (const f of sent) {
       const signed = f.type !== 'browser.ack'
       const frame = { v: 1, id: newUlid(), ts: new Date().toISOString(), ...(signed ? SIGNED : {}), ...f }

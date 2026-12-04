@@ -98,10 +98,9 @@ async function point(folder: string, turn = 'm_1') {
   const points = new UndoPoints(new Database(':memory:'))
   const undoDir = fresh('store')
   const s = await snapshotFolder({ folder, thread: 'main', turn, undoDir, env })
-  points.record({ message_id: turn, thread_id: 'main', turn, snapshot: s, at: Date.now() })
+  points.record({ message_id: turn, thread_id: 'main', turn, snapshot: s, at: 1 })
   const row = points.get(turn)
   if (row?.state !== 'ready') throw new Error(`no ready point: ${JSON.stringify(s)}`)
-  await Bun.sleep(20) // a file the test writes next is born clearly after the point, on a coarse file-system clock too
   return { row, undoDir }
 }
 
@@ -686,10 +685,9 @@ describe('restore: a git folder', () => {
     if (s.state !== 'ready' || s.kind !== 'git') throw new Error('no git point')
     expect(s.ignoredIncomplete).toBeUndefined()
     expect(s.ignoredSkipped).toEqual(['cache/'])
-    points.record({ message_id: 'm_9', thread_id: 'main', turn: 'm_9', snapshot: s, at: Date.now() })
+    points.record({ message_id: 'm_9', thread_id: 'main', turn: 'm_9', snapshot: s, at: 1 })
     const row = points.get('m_9')
     if (row?.state !== 'ready') throw new Error('no point')
-    await Bun.sleep(20)
     writeFileSync(join(r, 'made.txt'), 'new\n')
     const plan = await planRestore(row, { ...trusted(), undoDir, env })
     if (!plan.ok) throw new Error(plan.why)
@@ -743,10 +741,9 @@ describe('restore: a git folder', () => {
   async function twoPoints(r: string, between: () => void, first?: (j: string | null) => string | null) {
     const points = new UndoPoints(new Database(':memory:'))
     const undoDir = fresh('store')
-    const at = Date.now()
+    const at = 1
     const s1 = await snapshotFolder({ folder: r, thread: 'main', turn: 'm_1', undoDir, env })
     points.record({ message_id: 'm_1', thread_id: 'main', turn: 'm_1', snapshot: s1, at })
-    await Bun.sleep(20)
     between()
     const s2 = await snapshotFolder({ folder: r, thread: 'main', turn: 'm_2', undoDir, env })
     points.record({ message_id: 'm_2', thread_id: 'main', turn: 'm_2', snapshot: s2, at: at + 1 })
@@ -803,10 +800,9 @@ describe('restore: a git folder', () => {
     const s = await snapshotFolder({ folder: r, thread: 'main', turn: 'm_9', undoDir, env })
     if (s.state !== 'ready' || s.kind !== 'git') throw new Error('no git point')
     const points = new UndoPoints(new Database(':memory:'))
-    points.record({ message_id: 'm_9', thread_id: 'main', turn: 'm_9', snapshot: s, at: Date.now() })
+    points.record({ message_id: 'm_9', thread_id: 'main', turn: 'm_9', snapshot: s, at: 1 })
     const row = points.get('m_9')
     if (!row) throw new Error('no row')
-    await Bun.sleep(20)
     writeFileSync(join(r, 'made.txt'), 'new\n')
     const plan = await planRestore(row, { ...trusted(), undoDir, env })
     if (!plan.ok) throw new Error(plan.why)
@@ -855,11 +851,10 @@ describe('restore: a git folder', () => {
     if (s.state !== 'ready' || s.kind !== 'git') throw new Error('no git point')
     expect(s.ignoredIncomplete).toBeUndefined()
     expect(s.ignored?.length).toBe(IGNORED_MAX_PATHS)
-    points.record({ message_id: 'm_8', thread_id: 'main', turn: 'm_8', snapshot: s, at: Date.now() })
+    points.record({ message_id: 'm_8', thread_id: 'main', turn: 'm_8', snapshot: s, at: 1 })
     const row = points.get('m_8')
     if (!row) throw new Error('no row')
     expect(Buffer.byteLength(row.ignored_json ?? '')).toBeLessThanOrEqual(IGNORED_MAX_BYTES) // under both caps
-    await Bun.sleep(20)
     writeFileSync(join(r, 'made.txt'), 'new\n')
     const plan = await planRestore(row, { ...trusted(), undoDir, env })
     if (!plan.ok) throw new Error(plan.why)

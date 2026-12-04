@@ -24,7 +24,7 @@ import {
   signNativeGrantRevoke,
   signOwnerFrame,
 } from '@talos-app/protocol'
-import { type FakeClock, fakeClock, sleep, t as testMs, waitFor } from '@talos-app/testkit'
+import { type FakeClock, fakeClock, mkFrame, sleep, t as testMs, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEVICE_USE_INTERVAL_MS } from '../../src/auth/core.ts'
 import { actDevice } from '../../src/core/act-device-store.ts'
@@ -495,6 +495,39 @@ describe('Reply from a notification', () => {
     const got = await bridge.expectFrame('native.act', (f) => f.id === frame.id, { direction: 'in' })
     expect(Date.parse(got.relay!.received_at)).toBe(tappedAt)
   })
+  it('a reply typed in a notification is in relay-served history with the Mac offline (its id is a real 26-character action id)', async () => {
+    const w = await world()
+    const grant = await registerGrant(w)
+    const frame = await tapBody(w, grant, { a: 'reply', thread_id: 'general', text: 'on my way' })
+    expect((await sendTap(w, frame)).status).toBe(200)
+    const app = await w.k.connectedApp({ deviceKey: w.dev as DeviceKey })
+    const req = await app.sign({
+      ...mkFrame('history.request'),
+      request_id: newUlid(),
+      thread_id: 'general',
+      limit: 50,
+    })
+    app.send(req)
+    const page = await app.expectFrame('history.page', (f) => f.request_id === req.request_id)
+    const rows = page.messages as Array<Record<string, any>>
+    expect(rows.filter((m) => m.text === 'on my way').map((m) => m.id)).toEqual([`m_${frame.id}`])
+  })
+  it('the saved owner copy of a message typed in the app is not a second history row', async () => {
+    const w = await world()
+    const app = await w.k.connectedApp({ deviceKey: w.dev as DeviceKey })
+    const sent = await app.sendMessage('general', 'typed in the app')
+    await app.expectFrame('message.stored', (f) => f.message?.text === 'typed in the app')
+    const req = await app.sign({
+      ...mkFrame('history.request'),
+      request_id: newUlid(),
+      thread_id: 'general',
+      limit: 50,
+    })
+    app.send(req)
+    const page = await app.expectFrame('history.page', (f) => f.request_id === req.request_id)
+    const rows = (page.messages as Array<Record<string, any>>).filter((m) => m.text === 'typed in the app')
+    expect(rows.map((m) => m.id)).toEqual([sent.client_msg_id])
+  })
   it('a really signed frame with a malformed action body keeps its own 400, distinct from the unsigned 401', async () => {
     const w = await world()
     const grant = await registerGrant(w)
@@ -907,6 +940,46 @@ describe('Approve from a notification', () => {
       expect(last.rawBody).not.toContain('too late') // the Mac's words never ride in the alert
     }
   })
+
+  it(
+    'a refusal sent again after the link dropped adds no second row and no second push, and is still heard',
+    async () => {
+      const w = await world()
+      await registerToken(w)
+      const grant = await registerGrant(w)
+      const bridge = await bridgeFor(w)
+      const tapFrame = await tapBody(w, grant, { a: 'reply', thread_id: 'general', text: 'hello' })
+      expect((await sendTap(w, tapFrame)).status).toBe(200)
+      await bridge.expectFrame('native.act', (f) => f.id === tapFrame.id, { direction: 'in' })
+      const notices = () =>
+        (
+          w.r.relay.services.db
+            .prepare("select body from core_events where type = 'message.stored' and thread_id = 'general'")
+            .all() as unknown[]
+        ).length
+      const rowsBefore = notices()
+      const pushesBefore = w.fake.requests.length
+      bridge.send({ type: 'error', ref: tapFrame.id, code: 'stale', message: 'too late' })
+      await waitFor(() => w.fake.requests.length > pushesBefore, 8000, 'the failure push')
+      await waitFor(() => notices() > rowsBefore, 5000, 'the notice row')
+      // the link drops before the consumed ack; on reconnect the Mac sends the refusal again
+      await bridge.close()
+      const again = await bridgeFor(w)
+      again.send({ type: 'error', ref: tapFrame.id, code: 'stale', message: 'too late' })
+      // A different tap refused on the same link afterwards: frames on one socket are handled in order, so once its
+      // notice is here the resent one has been handled too (a dropped frame cannot pass for a swallowed one).
+      const other = await tapBody(w, grant, { a: 'reply', thread_id: 'general', text: 'again' })
+      expect((await sendTap(w, other)).status).toBe(200)
+      const rowsMid = notices() // the other tap's own reply row is in this count
+      again.send({ type: 'error', ref: other.id, code: 'stale', message: 'too late' })
+      await waitFor(() => notices() > rowsMid, 5000, 'the second tap notice')
+      await waitFor(() => w.fake.requests.length > pushesBefore + 1, 8000, 'the second tap push')
+      await sleep(testMs(300)) // timing-ok: nothing more should arrive; a late extra row or push would be the bug
+      expect(notices()).toBe(rowsMid + 1)
+      expect(w.fake.requests.length).toBe(pushesBefore + 2)
+    },
+    testMs(100_000),
+  )
 
   it('the failed-tap push is not swallowed by an app socket that is connected and visible', async () => {
     const w = await world()

@@ -24,6 +24,7 @@ import { AUTO_CONTINUE_AT_LIMIT_DEFAULT, SPEC_HASH_PATTERN } from '@talos-app/pr
 import { trustedBridge } from '../../src/guards/os-sandbox-folder.ts'
 import { leadSettings } from '../../src/lead/settings.ts'
 import { mcpEntry } from '../../src/mcp-config.ts'
+import { onceTold } from '../../src/supervisor/launch-notes.ts'
 import { osSandboxForStart } from '../../src/supervisor/plan-wiring.ts'
 import { KIT_MARKETPLACE, MANAGED_SETTINGS, ROOTED_KIT } from '../../src/supervisor/rooted-kit.ts'
 import { classifyUpdate } from '../../src/supervisor/update-check.ts'
@@ -50,6 +51,7 @@ import {
   mainSettingsRefusal,
   workerPlanner,
 } from '../../src/supervisor/workers-wiring.ts'
+import { grantToolRules, recordedWrite } from '../../src/tripwire.ts'
 import type { WorkerThread } from '../../src/worker-lifecycle/worker-types.ts'
 import { cleanupReleases, sealedRelease } from './kit-release-fixture.ts'
 
@@ -303,15 +305,67 @@ describe('the developer thread fence (owner ruling 2026-11-15)', () => {
       baseEnv: { PATH: '/usr/bin', HOME: userHome, TALOS_APP_BRIDGE: '1' },
     })
     if ('refused' in p) throw new Error(p.refused.detail)
-    const perms = (
-      JSON.parse(readFileSync(join(talosHome, 'workers', 'trip', 'settings.json'), 'utf8')) as {
-        permissions: { deny: string[]; ask?: string[] }
-      }
-    ).permissions
+    const settings = JSON.parse(readFileSync(join(talosHome, 'workers', 'trip', 'settings.json'), 'utf8')) as {
+      permissions: { deny: string[]; ask?: string[] }
+      autoMemoryDirectory?: string
+      autoMemoryEnabled?: boolean
+    }
+    const perms = settings.permissions
     const deny = perms.deny
     const ask = perms.ask ?? []
-    return { deny, ask, talosHome, userHome, leadDeny, events, specHash: p.specHash }
+    return { deny, ask, talosHome, userHome, agentDir, leadDeny, events, specHash: p.specHash, settings }
   }
+  onCaseExactTmp('the worker carries Main’s auto-memory folder: the default one for the agent folder', () => {
+    const w = planWith()
+    expect(w.settings.autoMemoryDirectory).toBe(
+      join(w.userHome, '.claude', 'projects', realpathSync(w.agentDir).replace(/[^A-Za-z0-9]/g, '-'), 'memory'),
+    )
+    expect(w.settings.autoMemoryEnabled).toBe(true)
+    expect(w.events).not.toContain('worker_memory_dir_unknown')
+    // the folder has no MEMORY.md yet: one line says so, and the start goes on
+    expect(w.events.filter((e) => e === 'worker_memory_dir_empty')).toHaveLength(1)
+  })
+  onCaseExactTmp('Main’s own autoMemoryDirectory wins, and ~/ is the owner’s home', () => {
+    const w = planWith(undefined, false, (userHome) => {
+      mkdirSync(join(userHome, 'agent', '.claude'), { recursive: true })
+      writeFileSync(
+        join(userHome, 'agent', '.claude', 'settings.local.json'),
+        JSON.stringify({ autoMemoryDirectory: '~/shared-memory' }),
+      )
+    })
+    expect(w.settings.autoMemoryDirectory).toBe(join(w.userHome, 'shared-memory'))
+  })
+  onCaseExactTmp('Main off (the kit default): workers are off too and carry no folder', () => {
+    const w = planWith(undefined, false, (userHome) => {
+      mkdirSync(join(userHome, 'agent', '.claude'), { recursive: true })
+      writeFileSync(join(userHome, 'agent', '.claude', 'settings.json'), JSON.stringify({ autoMemoryEnabled: false }))
+    })
+    expect(w.settings.autoMemoryEnabled).toBe(false)
+    expect(Object.hasOwn(w.settings, 'autoMemoryDirectory')).toBe(false)
+  })
+  onCaseExactTmp('Main’s settings.local.json outranks the kit file: on there, the worker has the folder', () => {
+    const w = planWith(undefined, false, (userHome) => {
+      mkdirSync(join(userHome, 'agent', '.claude'), { recursive: true })
+      writeFileSync(join(userHome, 'agent', '.claude', 'settings.json'), JSON.stringify({ autoMemoryEnabled: false }))
+      writeFileSync(
+        join(userHome, 'agent', '.claude', 'settings.local.json'),
+        JSON.stringify({ autoMemoryEnabled: true }),
+      )
+    })
+    expect(w.settings.autoMemoryEnabled).toBe(true)
+    expect(w.settings.autoMemoryDirectory).toContain('/projects/')
+  })
+  onCaseExactTmp('a folder that cannot be told: the key is left out and one line is logged', () => {
+    const w = planWith(undefined, false, (userHome) => {
+      mkdirSync(join(userHome, 'agent', '.claude'), { recursive: true })
+      writeFileSync(
+        join(userHome, 'agent', '.claude', 'settings.local.json'),
+        JSON.stringify({ autoMemoryDirectory: 'relative/dir' }),
+      )
+    })
+    expect(Object.hasOwn(w.settings, 'autoMemoryDirectory')).toBe(false)
+    expect(w.events.filter((e) => e === 'worker_memory_dir_unknown')).toHaveLength(1)
+  })
   onCaseExactTmp('a hook script in a skills folder stays denied with the fence on or off', () => {
     const setup = (userHome: string) => {
       const c = join(userHome, '.claude')
@@ -628,7 +682,9 @@ describe('a start’s plan', () => {
     // a thread folder: the preamble is in the worker's own file (with the folder's instruction files after it)
     const file = join(w.talosHome, 'workers', 'trip', 'system-prompt.md')
     expect(p.launch.argv).toContain(`--append-system-prompt-file=${file}`)
-    expect(readFileSync(file, 'utf8')).toStartWith(defaultPreamble('trip'))
+    expect(readFileSync(file, 'utf8')).toStartWith(
+      defaultPreamble('trip', join(w.agentDir, 'threads', 'trip.state.md')),
+    )
     mkdirSync(join(w.agentDir, 'threads', 'trip'), { recursive: true })
     writeFileSync(join(w.agentDir, 'threads', 'trip', 'WORKER.md'), 'Plan the trip.\n')
     const q = w.plan(w.trip)
@@ -1287,8 +1343,13 @@ describe('a start whose permission hook cannot run (refused and told, never a si
       expect(w.plan.launch.argv).toContain(`--append-system-prompt-file=${file}`)
       expect(w.plan.launch.argv.some((a) => a.startsWith('--append-system-prompt='))).toBe(false)
       const text = readFileSync(file, 'utf8')
-      expect(text).toContain(defaultPreamble('trip'))
-      expect(text.indexOf('ROOT-CODEWORD')).toBeGreaterThan(text.indexOf(defaultPreamble('trip')))
+      // outside the agent folder a relative threads/ path names nothing: the preamble gives the file seeded under the agent folder
+      const preamble = defaultPreamble('trip', join(w.agentDir, 'threads', 'trip.state.md'))
+      expect(text).toContain(preamble)
+      expect(text).toContain(`Keep ${join(w.agentDir, 'threads', 'trip.state.md')} current`)
+      expect(text).not.toContain('Keep threads/trip.state.md')
+      expect(existsSync(join(w.agentDir, 'threads', 'trip.state.md'))).toBe(true)
+      expect(text.indexOf('ROOT-CODEWORD')).toBeGreaterThan(text.indexOf(preamble))
       expect(text.indexOf('ROOT-CODEWORD')).toBeLessThan(text.indexOf('SUB-CODEWORD'))
     },
   )
@@ -2010,7 +2071,7 @@ describe('the ceiling’s .claude.json is Main’s own, from the environment Mai
 })
 
 describe('the extra lock’s check runs again right before the session starts', () => {
-  function plan(osSandbox: boolean | 'kept_on') {
+  function plan(osSandbox: boolean | 'kept_on', storedRules: unknown[] = []) {
     const root = tmp()
     const userHome = join(root, 'home')
     const agentDir = join(userHome, 'agent')
@@ -2024,6 +2085,13 @@ describe('the extra lock’s check runs again right before the session starts', 
       JSON.stringify({ mcpServers: { 'talos-app': mcpEntry(trusted.bridgeDir, talosHome, agentDir, trusted.bun) } }),
     )
     writeFileSync(join(talosHome, 'devices.json'), '{}', { mode: 0o600 })
+    if (storedRules.length > 0) {
+      const file = join(talosHome, 'config.json')
+      recordedWrite(file, 'config', () =>
+        writeFileSync(file, JSON.stringify({ version: 1, always_allow_tools: storedRules })),
+      )
+      grantToolRules(talosHome, storedRules as { tool: string; content: string; scope: string }[])
+    }
     const p = workerPlanner({
       threadFolders: () => [],
       kitVendor: sealedRelease(),
@@ -2044,7 +2112,7 @@ describe('the extra lock’s check runs again right before the session starts', 
       baseEnv: { PATH: '/usr/bin', HOME: userHome, TALOS_APP_BRIDGE: '1' },
     })
     if ('refused' in p) throw new Error(p.refused.detail)
-    return { launch: p.launch, talosHome, root, lockNote: p.lockNote }
+    return { launch: p.launch, talosHome, root, lockNote: p.lockNote, settingsJSON: p.settingsJSON }
   }
   onCaseExactTmp('a link made after the plan and before the start is refused; clear before it', () => {
     const { launch, talosHome, root } = plan(true)
@@ -2086,6 +2154,24 @@ describe('the extra lock’s check runs again right before the session starts', 
       }
     },
   )
+  onCaseExactTmp('stored path edit rules: left out with the lock on and the owner told once; kept with it off', () => {
+    const at = '2026-11-29T10:00:00.000Z'
+    const rules = [
+      { tool: 'Edit', content: '~/**', scope: 'trip', added_at: at },
+      { tool: 'Bash', content: 'git status', scope: 'trip', added_at: at },
+    ]
+    onceTold.clear()
+    const allow = (j: string) => (JSON.parse(j).permissions as { allow: string[] }).allow
+    const on = plan(true, rules)
+    expect(allow(on.settingsJSON)).toContain('Bash(git status)')
+    expect(allow(on.settingsJSON)).not.toContain('Edit(~/**)')
+    expect(on.lockNote).toContain('Always allow rules that name a file path')
+    expect(plan(true, rules).lockNote).toBeUndefined() // once per run
+    onceTold.clear()
+    const off = plan(false, rules)
+    expect(allow(off.settingsJSON)).toContain('Edit(~/**)')
+    expect(off.lockNote).toBeUndefined()
+  })
   onCaseExactTmp('with the switch off the launch carries no re-check', () => {
     expect(plan(false).launch.beforeStart).toBeUndefined()
   })

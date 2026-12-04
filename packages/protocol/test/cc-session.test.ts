@@ -10,8 +10,12 @@ import {
   DEFAULT_SESSION_MODELS,
   effectiveModelList,
   effortKeepsCache,
+  FIXED_BUILTINS,
+  fixedBuiltinCommands,
   inventoryCommandsFromEngine,
   isClaudeAiUrl,
+  isFixedBuiltin,
+  isInteractiveBuiltin,
   isModToolName,
   isStoppedAtMacReason,
   MOD_TOOLS,
@@ -34,6 +38,7 @@ import {
   type SessionStateT,
   sessionStateFromEngine,
   threadsExplainer,
+  typedCommandLine,
 } from '../src/index.ts'
 
 const AT = '2026-10-29T12:00:00.000Z'
@@ -220,30 +225,33 @@ describe('planPaletteRun: what the phone sends for a picked command', () => {
       kind: 'control',
       action: 'clear',
     })
-    expect(planPaletteRun({ source: 'builtin', name: 'clear', args: 'x' }, ctx)).toMatchObject({
-      ok: false,
-      code: 'args_invalid',
+    // more than the mod's grammar takes: the session's own prompt gets it
+    expect(planPaletteRun({ source: 'builtin', name: 'clear', args: 'x' }, ctx)).toEqual({
+      ok: true,
+      kind: 'control',
+      action: 'type_command',
+      command: 'clear',
+      args: 'x',
     })
   })
   it('argument grammar: mcp takes none; reload-plugins refuses --force; fast is on|off', () => {
     expect(planPaletteRun({ source: 'builtin', name: 'mcp', args: '' }, ctx)).toMatchObject({ ok: true })
-    expect(planPaletteRun({ source: 'builtin', name: 'mcp', args: 'disable talos-app' }, ctx)).toMatchObject({
-      ok: false,
-      code: 'args_invalid',
+    const typed = (command: string, args: string) => ({
+      ok: true,
+      kind: 'control',
+      action: 'type_command',
+      command,
+      args,
     })
-    expect(planPaletteRun({ source: 'builtin', name: 'reload-plugins', args: '--force' }, ctx)).toMatchObject({
-      ok: false,
-      code: 'args_invalid',
-    })
-    expect(planPaletteRun({ source: 'builtin', name: 'fast', args: 'on' }, ctx)).toMatchObject({ ok: true })
-    expect(planPaletteRun({ source: 'builtin', name: 'fast', args: 'turbo' }, ctx)).toMatchObject({
-      ok: false,
-      code: 'args_invalid',
-    })
-    expect(planPaletteRun({ source: 'builtin', name: 'context', args: 'all' }, ctx)).toMatchObject({
-      ok: false,
-      code: 'args_invalid',
-    })
+    expect(planPaletteRun({ source: 'builtin', name: 'mcp', args: 'disable talos-app' }, ctx)).toEqual(
+      typed('mcp', 'disable talos-app'),
+    )
+    expect(planPaletteRun({ source: 'builtin', name: 'reload-plugins', args: '--force' }, ctx)).toEqual(
+      typed('reload-plugins', '--force'),
+    )
+    expect(planPaletteRun({ source: 'builtin', name: 'fast', args: 'on' }, ctx)).toMatchObject({ action: 'command' })
+    expect(planPaletteRun({ source: 'builtin', name: 'fast', args: 'turbo' }, ctx)).toEqual(typed('fast', 'turbo'))
+    expect(planPaletteRun({ source: 'builtin', name: 'context', args: 'all' }, ctx)).toEqual(typed('context', 'all'))
   })
   it('model: only from the configured list (model_not_allowed otherwise)', () => {
     expect(planPaletteRun({ source: 'builtin', name: 'model', args: 'sonnet' }, ctx)).toEqual({
@@ -270,11 +278,63 @@ describe('planPaletteRun: what the phone sends for a picked command', () => {
       code: 'args_invalid',
     })
   })
-  it('a local_only built-in is refused', () => {
-    expect(planPaletteRun({ source: 'builtin', name: 'permissions', args: '' }, ctx)).toMatchObject({
-      ok: false,
-      code: 'command_not_allowed',
+  it('a built-in the mod does not run is typed into the session, never refused', () => {
+    expect(planPaletteRun({ source: 'builtin', name: 'permissions', args: '' }, ctx)).toEqual({
+      ok: true,
+      kind: 'control',
+      action: 'type_command',
+      command: 'permissions',
     })
+  })
+  it('with the mod offline every built-in is typed, /compact included', () => {
+    const offline = { ...ctx, modOnline: false }
+    for (const name of ['compact', 'clear', 'context', 'model', 'permissions'])
+      expect(planPaletteRun({ source: 'builtin', name, args: '' }, offline)).toEqual({
+        ok: true,
+        kind: 'control',
+        action: 'type_command',
+        command: name,
+      })
+    expect(planPaletteRun({ source: 'builtin', name: 'model', args: 'any thing' }, offline)).toMatchObject({
+      action: 'type_command',
+      args: 'any thing',
+    })
+  })
+  it('skills and plugin commands stay messages with the mod offline', () => {
+    expect(planPaletteRun({ source: 'user', name: 'code-review', args: '' }, { ...ctx, modOnline: false })).toEqual({
+      ok: true,
+      kind: 'message',
+      text: '/code-review',
+    })
+  })
+  it('a name that is not a built-in in the inventory is never typed', () => {
+    expect(planPaletteRun({ source: 'builtin', name: 'rm', args: '' }, { ...ctx, modOnline: false })).toMatchObject({
+      ok: false,
+      code: 'command_changed',
+    })
+    expect(planPaletteRun({ source: 'builtin', name: 'code-review', args: '' }, ctx)).toMatchObject({
+      ok: false,
+      code: 'command_changed',
+    })
+  })
+  it('typed arguments with a newline, a control character or over 500 characters are refused', () => {
+    for (const args of ['a\nb', 'a\r', 'a\u001b[2J', 'x'.repeat(501)])
+      expect(planPaletteRun({ source: 'builtin', name: 'compact', args }, { ...ctx, modOnline: false })).toMatchObject({
+        ok: false,
+        code: 'args_invalid',
+      })
+  })
+  it('typedCommandLine is one line: control characters become spaces, nothing ends the line', () => {
+    expect(typedCommandLine('compact', undefined)).toBe('/compact')
+    expect(typedCommandLine('compact', '  keep   the plan ')).toBe('/compact keep the plan')
+    expect(typedCommandLine('compact', 'a\nb\rc\u001bd')).toBe('/compact a b c d')
+  })
+  it('interactive built-ins are the ones that open a menu; /model is one only without an argument', () => {
+    expect(isInteractiveBuiltin('config', '')).toBe(true)
+    expect(isInteractiveBuiltin('model', '')).toBe(true)
+    expect(isInteractiveBuiltin('model', 'sonnet')).toBe(false)
+    expect(isInteractiveBuiltin('compact', '')).toBe(false)
+    expect(isInteractiveBuiltin('mcp', 'disable x')).toBe(false)
   })
   it('a command the inventory does not list under that source is command_changed', () => {
     expect(planPaletteRun({ source: 'builtin', name: 'usage', args: '' }, ctx)).toMatchObject({
@@ -302,6 +362,66 @@ const control = (over: Record<string, unknown> = {}) => ({
   turn_id: 't_live',
   ts: AT,
   ...over,
+})
+
+describe('the fixed list of built-ins stands in when no inventory has arrived', () => {
+  const none: PaletteContext = { inventory: undefined, allowedModels: DEFAULT_SESSION_MODELS }
+  it('lists /compact and /model among its names, as inventory rows with their routes', () => {
+    expect(isFixedBuiltin('compact')).toBe(true)
+    expect(isFixedBuiltin('rm')).toBe(false)
+    expect(new Set(FIXED_BUILTINS.map((c) => c.name)).size).toBe(FIXED_BUILTINS.length)
+    const rows = fixedBuiltinCommands()
+    expect(rows.find((c) => c.name === 'compact')).toMatchObject({ source: 'builtin', route: 'control' })
+    expect(rows.find((c) => c.name === 'doctor')).toMatchObject({ source: 'builtin', route: 'local_only' })
+    expect(() => SessionInventory.parse({ ...inventory, commands: rows })).not.toThrow()
+  })
+  it('a built-in on the list is typed; a name off it, or a skill, is command_changed', () => {
+    expect(planPaletteRun({ source: 'builtin', name: 'doctor', args: '' }, none)).toMatchObject({
+      action: 'type_command',
+      command: 'doctor',
+    })
+    for (const source of ['builtin', 'user'])
+      expect(planPaletteRun({ source, name: 'rm', args: '' }, none)).toMatchObject({ code: 'command_changed' })
+    expect(planPaletteRun({ source: 'user', name: 'doctor', args: '' }, none)).toMatchObject({
+      code: 'command_changed',
+    })
+  })
+  it('checkSessionControl takes a typed built-in with no inventory, and keeps arguments to one line', () => {
+    const ctx = { now: NOW, state: undefined, inventory: undefined, allowedModels: DEFAULT_SESSION_MODELS }
+    const typed = (over: Record<string, unknown>) => ({
+      action: 'type_command' as const,
+      ts: AT,
+      source: 'builtin',
+      command: 'compact',
+      ...over,
+    })
+    expect(checkSessionControl(typed({}), ctx)).toEqual({ ok: true })
+    expect(checkSessionControl(typed({ command: 'rm' }), ctx)).toMatchObject({ ok: false, code: 'command_changed' })
+    expect(checkSessionControl(typed({ args: 'a\nb' }), ctx)).toMatchObject({ ok: false, code: 'args_invalid' })
+  })
+})
+
+describe('checkSessionControl: type_command (no mod needed)', () => {
+  const noMod = { now: NOW, state: undefined, inventory, allowedModels: DEFAULT_SESSION_MODELS }
+  const typed = (over: Record<string, unknown> = {}) =>
+    control({ action: 'type_command', turn_id: undefined, command: 'compact', source: 'builtin', ...over })
+  it('passes with no mod state at all, for a built-in in the inventory', () => {
+    expect(checkSessionControl(typed(), noMod)).toEqual({ ok: true })
+    expect(checkSessionControl(typed({ command: 'permissions', args: 'x' }), noMod)).toEqual({ ok: true })
+  })
+  it('refuses a stale control, a name outside the inventory, a skill, no source, no inventory', () => {
+    const ts = new Date(NOW - CONTROL_STALE_MS - 1).toISOString()
+    expect(checkSessionControl(typed({ ts }), noMod)).toMatchObject({ ok: false, code: 'control_stale' })
+    expect(checkSessionControl(typed({ command: 'rm' }), noMod)).toMatchObject({ ok: false, code: 'command_changed' })
+    expect(checkSessionControl(typed({ command: 'code-review' }), noMod)).toMatchObject({ ok: false })
+    expect(checkSessionControl(typed({ source: undefined }), noMod)).toMatchObject({ ok: false })
+  })
+  it('refuses arguments over one line or 500 characters, and a turn or an agent', () => {
+    for (const args of ['a\nb', 'x'.repeat(501)])
+      expect(checkSessionControl(typed({ args }), noMod)).toMatchObject({ ok: false, code: 'args_invalid' })
+    expect(checkSessionControl(typed({ turn_id: 't1' }), noMod)).toMatchObject({ ok: false })
+    expect(checkSessionControl(typed({ agent_id: 'a1' }), noMod)).toMatchObject({ ok: false })
+  })
 })
 
 describe('checkSessionControl: the bridge re-check before queuing (C2.3 "the boundary is the bridge")', () => {

@@ -11,7 +11,7 @@ import TalosSupervisor
 /// viewers; `-L talos` and the owner's workers are never reached.
 extension GuiSerial {
 @MainActor
-@Suite("Session switcher window", .serialized, .enabled(if: guiTestsEnabled && FileManager.default.isExecutableFile(atPath: TmuxWorld.realTmux)))
+@Suite("Session switcher window", .serialized, .scratchWorld, .enabled(if: guiTestsEnabled && FileManager.default.isExecutableFile(atPath: TmuxWorld.realTmux)))
 struct SessionSwitcherGuiTests {
   func file(_ states: [String: String], errors: [String: String] = [:]) -> WorkersFile {
     var f = WorkersFile(supervisor: .init(pid: 1, heartbeat_at: "2026-11-05T00:00:00Z", workers_supported: true, main_pane_pid: 2))

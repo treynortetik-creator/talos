@@ -9,6 +9,9 @@ public enum PostOutcome: Equatable, Sendable { case sent, failed, unknown }
 /// writes are `post` (a headless signed bridge call) and the signals in `GroupSignaller`.
 public protocol SystemProbe: AnyObject, Sendable {
   func snapshot(_ pid: Int32) -> ProcessSnapshot?
+  /// Every process of one process group, each as `snapshot` reads it (the repair look reads the group's environment through this, never
+  /// the whole table). nil = could not be read; the default reads nothing.
+  func groupSnapshots(_ pgid: Int32) -> [ProcessSnapshot]?
   func psInfo(_ pid: Int32) -> PsInfo?
   func readFile(_ path: String) -> Data?
   func modifiedAt(_ path: String) -> Double?
@@ -28,9 +31,21 @@ public protocol SystemProbe: AnyObject, Sendable {
   func send(_ request: URLRequest) -> PostOutcome
   /// `talos-app guards refresh` (GuardsRefresh), blocking, bounded by `GuardsRefresh.timeout`. The default runs `command`.
   func guardsRefresh(command: [String], env: [String: String]) -> RunResult
+  /// Every process of this user, each as `snapshot` reads it. nil = could not be read (never "none"). The default is an empty table, for a probe that stands in for the machine; only `LiveSystem` reads it.
+  func processTable() -> [ProcessSnapshot]?
+  /// The panes of every tmux server this user has, on any socket (`tmux -S <socket> list-panes -a`). nil = could not be read.
+  func tmuxPanes(tmux: String) -> [TmuxPane]?
+  /// Signals what the card showed (`OtherTarget`): one process, the processes of a claude's own tree, or the group it leads when its leader is
+  /// the claude or the old kit's launcher. Each process must still be the one that was looked at (same start time), and a group still the same
+  /// group; anything else is refused. false: none signalled. The default sends nothing.
+  func signalOther(_ target: OtherTarget, _ sig: Int32) -> Bool
+  /// Removes a pid file that names no live process, only if it still holds what was read. Whether it is gone.
+  func removeFileIfUnchanged(_ path: String, expected: Data) -> Bool
 }
 
 extension SystemProbe {
+  public func groupSnapshots(_ pgid: Int32) -> [ProcessSnapshot]? { nil }
+
   public func guardsRefresh(command: [String], env: [String: String]) -> RunResult {
     ProcessRunner.run(command + GuardsRefresh.args, env: env, timeout: GuardsRefresh.timeout)
   }
@@ -38,6 +53,11 @@ extension SystemProbe {
   public func postOutcome(command: [String], thread: String, text: String, env: [String: String]) -> PostOutcome {
     post(command: command, thread: thread, text: text, env: env) ? .sent : .failed
   }
+
+  public func processTable() -> [ProcessSnapshot]? { [] }
+  public func tmuxPanes(tmux: String) -> [TmuxPane]? { [] }
+  public func signalOther(_ target: OtherTarget, _ sig: Int32) -> Bool { false }
+  public func removeFileIfUnchanged(_ path: String, expected: Data) -> Bool { false }
 }
 
 /// The answer of one `send`, written by URLSession's queue and read after the wait.
@@ -58,6 +78,8 @@ public final class LiveSystem: SystemProbe, @unchecked Sendable {
 
   public func snapshot(_ pid: Int32) -> ProcessSnapshot? { ProcessInspect.snapshot(pid) }
 
+  public func groupSnapshots(_ pgid: Int32) -> [ProcessSnapshot]? { ProcessInspect.groupPids(pgid)?.compactMap { ProcessInspect.snapshot($0) } }
+
   public func psInfo(_ pid: Int32) -> PsInfo? {
     guard pid > 0 else { return nil }
     var env = ProcessInfo.processInfo.environment
@@ -68,6 +90,94 @@ public final class LiveSystem: SystemProbe, @unchecked Sendable {
   }
 
   public func readFile(_ path: String) -> Data? { FileManager.default.contents(atPath: path) }
+
+  /// Only processes whose program name could be a claude or an interpreter are read further (arguments and folder).
+  public func processTable() -> [ProcessSnapshot]? {
+    ProcessInspect.sameUserProcs()?.filter { FolderAgents.mayBeClaude(comm: $0.comm) }.compactMap { ProcessInspect.snapshot($0.pid) }
+  }
+
+  /// Every socket file in the folders tmux keeps them in (`$TMUX_TMPDIR` or /tmp, then `tmux-<uid>`), each asked with its own `-S`.
+  public func tmuxPanes(tmux: String) -> [TmuxPane]? {
+    var roots = ["/private/tmp/tmux-\(getuid())", "/tmp/tmux-\(getuid())"]
+    if let t = ProcessInfo.processInfo.environment["TMUX_TMPDIR"], !t.isEmpty { roots.insert(t + "/tmux-\(getuid())", at: 0) }
+    var seen = Set<String>()
+    var panes: [TmuxPane] = []
+    for root in roots {
+      for name in ((try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []).sorted() {
+        let path = root + "/" + name
+        var st = stat()
+        guard lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFSOCK, st.st_uid == getuid(),
+          seen.insert(((path as NSString).resolvingSymlinksInPath)).inserted
+        else { continue }
+        // no -f and no environment of the owner's: only the list is asked, and a server that does not answer says nothing
+        let r = ProcessRunner.run([tmux, "-S", path, "list-panes", "-a", "-F", TmuxPane.format], env: ["PATH": "/usr/bin:/bin"], timeout: 3)
+        switch Self.paneListing(socket: path, status: r.status, timedOut: r.timedOut, stdout: r.out, talosServerRuns: { Self.talosServerRuns() }) {
+        case .panes(let p): panes += p
+        case .noServer: break
+        case .unknown: return nil
+        }
+      }
+    }
+    return panes
+  }
+
+  public enum PaneListing: Equatable {
+    case panes([TmuxPane])
+    /// No server behind that socket.
+    case noServer
+    /// The server did not answer, so who runs under it is not known.
+    case unknown
+  }
+
+  /// One socket's answer to `list-panes -a`. A timeout is unknown. A refusal ("no server running", exit 1) on any socket but Talos's own is a
+  /// socket file with nobody behind it. On Talos's own socket (`talos`) it is only that when no server process for it runs: a busy live server
+  /// refuses too, and Talos's thread sessions hide behind it.
+  static func paneListing(socket: String, status: Int32, timedOut: Bool, stdout: String, talosServerRuns: () -> Bool) -> PaneListing {
+    if timedOut { return .unknown }
+    if status == 0 { return .panes(TmuxPane.parse(socket: socket, output: stdout)) }
+    if (socket as NSString).lastPathComponent == TmuxCommands.defaultSocket { return talosServerRuns() ? .unknown : .noServer }
+    return .noServer
+  }
+
+  /// Whether a tmux server process for Talos's own socket runs (the server keeps its argv while it refuses connections). Unreadable: yes.
+  static func talosServerRuns() -> Bool {
+    let r = ProcessRunner.run(["/bin/ps", "-u", "\(getuid())", "-o", "command="], env: ["PATH": "/usr/bin:/bin"], timeout: 5)
+    guard r.ok else { return true }
+    return TmuxPtyHost.listsServer(r.out, socket: TmuxCommands.defaultSocket)
+  }
+
+  public func signalOther(_ target: OtherTarget, _ sig: Int32) -> Bool {
+    guard sig == SIGTERM || sig == SIGKILL, target.pid > 1 else { return false }
+    func still(_ pid: Int32, _ start: Double) -> ProcessSnapshot? {
+      guard pid > 1, pid != getpid(), let now = ProcessInspect.snapshot(pid), abs(now.startTime - start) <= 1 else { return nil }
+      return now
+    }
+    switch target.mode {
+    case .pid:
+      return still(target.pid, target.startTime) != nil && kill(target.pid, sig) == 0
+    case .group:
+      guard let now = still(target.pid, target.startTime), now.pgid == target.pgid, target.pgid > 1, target.pgid != getpgrp(), target.pgid != getpid()
+      else { return false }
+      return killpg(target.pgid, sig) == 0
+    case .tree:
+      // only the processes that were shown; the claude itself must still be the one looked at, or nothing is sent
+      guard still(target.pid, target.startTime) != nil else { return false }
+      var any = false
+      for m in target.members where still(m.pid, m.startTime) != nil { any = kill(m.pid, sig) == 0 || any }
+      return any
+    }
+  }
+
+  /// Moves the file aside first, reads what was moved, and deletes it only if it is what was read before; a file that changed is put back.
+  public func removeFileIfUnchanged(_ path: String, expected: Data) -> Bool {
+    let fm = FileManager.default
+    guard fm.fileExists(atPath: path) else { return true }
+    let aside = path + ".clearing-\(getpid())"
+    guard (try? fm.moveItem(atPath: path, toPath: aside)) != nil else { return false }
+    if fm.contents(atPath: aside) == expected { return (try? fm.removeItem(atPath: aside)) != nil }
+    if fm.fileExists(atPath: path) { try? fm.removeItem(atPath: aside) } else { try? fm.moveItem(atPath: aside, toPath: path) }
+    return false
+  }
 
   public func modifiedAt(_ path: String) -> Double? {
     guard let a = try? FileManager.default.attributesOfItem(atPath: path), let d = a[.modificationDate] as? Date

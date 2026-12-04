@@ -88,6 +88,19 @@ public struct BridgeStatus: Equatable, Sendable {
   }
 }
 
+extension BridgeStatus {
+  /// A pid that answers a null signal, or that exists and is another user's (EPERM): the one meaning of "alive" the menu and setup share.
+  public static func processAlive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 || errno == EPERM }
+
+  /// The one way `status.json` is read for health: nil when it cannot be read (no file, torn, unknown shape), else the bridge's health now.
+  /// `notBefore`: a status whose `started_at` is earlier belongs to a bridge from before this start, and reads as `.stale`.
+  public static func readHealth(_ data: Data?, now: Date, notBefore: Date? = nil, pidAlive: (Int32) -> Bool = processAlive) -> Health? {
+    guard let data, let status = decode(data) else { return nil }
+    if let notBefore, let began = status.startedAt, began < notBefore { return .stale }
+    return status.health(now: now, pidAlive: pidAlive)
+  }
+}
+
 /// `GET <relay>/healthz` → `{ok: true}` (60 s poll).
 public enum RelayHealth {
   public static func ok(status: Int, body: Data) -> Bool {

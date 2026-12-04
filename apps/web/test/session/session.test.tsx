@@ -135,7 +135,9 @@ describe('usage rows and the header chip', () => {
   it('says "No reading yet" for a missing window, not 0%', async () => {
     const client = mount()
     await screen.findByTestId('meter-week')
-    client.session.patch({ rate_limits: [{ kind: 'spend_limit', percent: 90 }] })
+    // a window this build does not show leaves the weekly meter with no reading (a spend_limit reading now shows the company
+    // limit instead of it: spend-meter.test.tsx)
+    client.session.patch({ rate_limits: [{ kind: 'five_hour', percent: 90 }] })
     await waitFor(() => expect(screen.getByTestId('meter-week')).toHaveTextContent('No reading yet'))
     expect(screen.getByTestId('meter-week')).not.toHaveTextContent('0%')
     expect(screen.queryByText(/spend/i)).toBeNull()
@@ -428,8 +430,10 @@ describe('composer / picker', () => {
     const list = await screen.findByRole('listbox', { name: 'Commands' })
     expect(within(list).getAllByRole('option').length).toBeGreaterThan(8)
     const perms = within(list).getByText('/permissions').closest('[role=option]') as HTMLElement
-    expect(perms).toHaveAttribute('aria-disabled', 'true')
-    expect(perms).toHaveTextContent('Run this at the Mac')
+    expect(perms).not.toHaveAttribute('aria-disabled')
+    expect(perms).toHaveTextContent('Typed into the session')
+    const usage = within(list).getByText('/usage').closest('[role=option]') as HTMLElement
+    expect(usage).toHaveTextContent('Runs here')
     const deploy = within(list).getByText('/deploy').closest('[role=option]') as HTMLElement
     expect(deploy).toHaveAttribute('aria-disabled', 'true')
     await userEvent.type(box(), 'rel')
@@ -460,13 +464,47 @@ describe('composer / picker', () => {
     await userEvent.keyboard('{Escape}')
     expect(screen.queryByRole('listbox')).toBeNull()
   })
-  it('picking a greyed built-in does nothing but say so', async () => {
+  it('picking a built-in the mod does not run types it into the session (a signed type_command), never a refusal', async () => {
     const client = composer()
     await wait()
     await userEvent.type(box(), '/perm')
     await userEvent.click(await screen.findByText('/permissions'))
-    expect(await screen.findByTestId('composer-note')).toHaveTextContent('Run this at the Mac.')
+    await waitFor(() => expect(sentControls(client)).toHaveLength(1))
+    expect(sentControls(client)[0]).toMatchObject({
+      action: 'type_command',
+      command: 'permissions',
+      source: 'builtin',
+    })
+    expect(client.sent.filter((f) => f.type === 'message')).toHaveLength(0)
+  })
+  it('a skill the engine marks at-the-Mac-only is still greyed and picks nothing', async () => {
+    const client = composer()
+    await wait()
+    await userEvent.type(box(), '/depl')
+    await userEvent.click(await screen.findByText('/deploy'))
+    expect(await screen.findByTestId('composer-note')).toHaveTextContent('At the Mac only.')
     expect(client.sent.filter((f) => f.type === 'message' || f.type === 'session.control')).toHaveLength(0)
+  })
+  it('with the mod offline /compact is typed, and says so', async () => {
+    const client = composer({ mod: 'offline' })
+    await wait()
+    await userEvent.type(box(), '/comp')
+    expect(await screen.findByText('/compact')).toBeInTheDocument()
+    const opt = screen.getByText('/compact').closest('[role=option]') as HTMLElement
+    expect(opt).toHaveTextContent('Typed into the session')
+    expect(opt).not.toHaveAttribute('aria-disabled')
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => expect(sentControls(client)).toHaveLength(1))
+    expect(sentControls(client)[0]).toMatchObject({ action: 'type_command', command: 'compact' })
+  })
+  it('"/comp" lists /compact, then /autocompact, and nothing the name does not hold; Tab completes the first into the box', async () => {
+    composer()
+    await wait()
+    await userEvent.type(box(), '/comp')
+    expect(screen.getAllByRole('option').map((o) => o.getAttribute('data-name'))).toEqual(['compact', 'autocompact'])
+    await userEvent.keyboard('{Tab}')
+    expect(box()).toHaveValue('/compact ')
+    expect(screen.queryByRole('listbox')).toBeNull()
   })
   it('picking /compact runs the own action; typing /clear maps to it too', async () => {
     const client = composer()
@@ -491,14 +529,17 @@ describe('composer / picker', () => {
     await waitFor(() => expect(sentControls(client)).toHaveLength(1))
     expect(sentControls(client)[0]).toMatchObject({ action: 'command', command: 'model', args: 'sonnet' })
   })
-  it('with no inventory: one install hint, the composer still sends normally', async () => {
+  it('with no inventory yet the fixed list of built-ins is listed, and a built-in typed in the box is typed into the session', async () => {
     const client = composer({ mod: 'absent' })
     await wait()
     await userEvent.type(box(), '/')
-    expect(await screen.findByTestId('slash-hint')).toHaveTextContent(INSTALL_HINT)
+    const list = await screen.findByRole('listbox', { name: 'Commands' })
+    expect(within(list).getByText('/compact')).toBeInTheDocument()
+    expect(within(list).getByText('/doctor')).toBeInTheDocument()
+    expect(screen.queryByTestId('slash-hint')).toBeNull()
     await userEvent.type(box(), 'compact{Enter}')
-    await waitFor(() => expect(client.sent.some((f) => f.type === 'message')).toBe(true))
-    expect((client.sent.find((f) => f.type === 'message') as Record<string, unknown>).text).toBe('/compact')
+    await waitFor(() => expect(sentControls(client)).toHaveLength(1))
+    expect(sentControls(client)[0]).toMatchObject({ action: 'type_command', command: 'compact' })
   })
   it('a skill with a typed argument goes out as an ordinary message', async () => {
     const client = composer()
@@ -522,7 +563,7 @@ describe('filter', () => {
       { name: 'x-review', description: 'a', source: 'user', route: 'message' },
       { name: 'review', description: 'b', source: 'user', route: 'message' },
     ] as never
-    expect((filterCommands(cmds, 'rev') as { name: string }[]).map((c) => c.name)).toEqual(['review', 'x-review'])
+    expect((filterCommands(cmds, '/rev') as { name: string }[]).map((c) => c.name)).toEqual(['review', 'x-review'])
   })
 })
 

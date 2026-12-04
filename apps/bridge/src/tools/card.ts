@@ -96,7 +96,7 @@ export const card: ToolRecord = {
         type: 'array',
         items: { type: 'array', items: { type: 'string' } },
         description:
-          'Optional. talos-app commands for Talos itself to run when the owner approves this card in the app, each as a list of words, e.g. [["peer","remove","work"],["peer","list"]]. Only peer accept|list|remove|secret-forget and devices list|revoke: a command that makes a code or a secret (peer link, create, rotate) or needs a secret file (add) cannot run from a card, and is refused. The card shows the owner what will happen in plain words, with the exact commands under Details. Talos runs them in order, once, and posts what they printed; you do not run them and are not told to.',
+          'Optional. talos-app commands for Talos itself to run when the owner approves this card in the app, each as a list of words, e.g. [["peer","remove","work"],["peer","list"]]. Only peer accept|link|list|remove|secret-forget and devices list|revoke: a command that makes a secret (peer create, rotate) or needs a secret file (add) cannot run from a card, and is refused. peer link (a one-time pairing code) must be the only command on its card: the owner is shown the code once in the app, you never see it, and the thread only says "Pairing code created". The card shows the owner what will happen in plain words, with the exact commands under Details. Talos runs them in order, once, and posts a short summary to the thread (never a pairing code); you do not run them and are not told to.',
       },
       related_event_id: { type: 'string' },
       supersedes: { type: 'string', description: 'Card id this one replaces (after a revise).' },

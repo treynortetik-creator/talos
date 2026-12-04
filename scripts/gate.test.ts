@@ -261,19 +261,23 @@ describe('gate.sh picks the suites from the changed paths', () => {
     expect(factor(null)).toBe('1') // no performance levels: nproc's 8
   })
 
-  // The factor follows the load measured at the start (scripts/talos-machine.sh, talos_time_factor): max(core floor, clamp(ceil(load /
-  // cores), 1, 4)), the load being the larger of the 1- and 5-minute averages. GATE_LOAD stands in for the reading: no test loads
-  // the machine.
+  // The factor follows the load measured at the start (scripts/talos-machine.sh, talos_time_factor): max(core floor, clamp(n, 1,
+  // 4)), n being ceil(load / cores), and at least 2 once load / cores passes 0.5; the load is the larger of the 1- and 5-minute
+  // averages. The suites' run inside the heavy lock samples again and takes the higher of the two. GATE_LOAD stands in for the
+  // reading: no test loads the machine.
   describe('the time factor follows the load', () => {
     let made: ReturnType<typeof repo> | undefined
     const rr = () => (made ??= repo())
-    const plan = (cores: number, load: string | undefined, set?: string) => {
+    // inLock: as the suites' run inside the heavy lock, with what the run outside exported (source: TALOS_TIME_FACTOR_SOURCE)
+    const plan = (cores: number, load: string | undefined, set?: string, inLock?: { source?: string }) => {
       const e: Record<string, string | undefined> = { ...env, GATE_CORES: String(cores) }
       if (load === undefined) delete e.GATE_LOAD
       else e.GATE_LOAD = load
       delete e.TALOS_TEST_TIME_FACTOR
       if (set !== undefined) e.TALOS_TEST_TIME_FACTOR = set
-      const out = spawnSync('bash', ['scripts/gate.sh', '--plan', '--base', rr().base], {
+      if (inLock?.source !== undefined) e.TALOS_TIME_FACTOR_SOURCE = inLock.source
+      const lockArg = inLock ? ['--in-heavy-lock'] : []
+      const out = spawnSync('bash', ['scripts/gate.sh', ...lockArg, '--plan', '--base', rr().base], {
         cwd: rr().T,
         env: e,
         encoding: 'utf8',
@@ -283,8 +287,12 @@ describe('gate.sh picks the suites from the changed paths', () => {
     it.each([
       // [cores, load, factor, why]
       [18, '0', '1', 'idle'],
-      [18, '17.9', '1', 'under one per core'],
-      [18, '18', '1', 'exactly one per core'],
+      [18, '9', '1', 'exactly half a process per core'],
+      [18, '9.01', '2', 'just over half a process per core: x2'],
+      [18, '17.9', '2', 'under one per core, over half'],
+      [18, '18', '2', 'exactly one per core'],
+      [8, '4.01', '2', '8 cores just over half'],
+      [18, '9 9.5', '2', 'the larger figure passes half'],
       [18, '18.1', '2', 'just over one per core'],
       [18, '36', '2', 'two per core'],
       [18, '40', '3', 'the 11-25 loads on this Mac (40 to 140) at 18 cores'],
@@ -315,6 +323,91 @@ describe('gate.sh picks the suites from the changed paths', () => {
       expect(low.factor).toBe('1')
       expect(low.err).toContain('already set')
       expect(plan(18, '0', '5').factor).toBe('5')
+    })
+    it('inside the heavy lock, a factor the gate worked out is sampled again: a higher load raises it, both named', () => {
+      const p = plan(18, '40', '1', { source: 'gate' })
+      expect(p.factor, p.err).toBe('3')
+      expect(p.err).toContain('load 40 on 18 cores')
+      expect(p.err).toContain('sampled again in the heavy lock (was 1 at the start): x3')
+    })
+    it('inside the heavy lock, a lower load never lowers the factor the gate worked out at the start', () => {
+      const p = plan(18, '0', '2', { source: 'gate' })
+      expect(p.factor, p.err).toBe('2')
+      expect(p.err).toContain('(was 2 at the start): x2')
+    })
+    it('inside the heavy lock, a TALOS_TEST_TIME_FACTOR set by hand (no gate mark) still wins unchanged', () => {
+      const p = plan(18, '500', '1', {})
+      expect(p.factor, p.err).toBe('1')
+      expect(p.err).toContain('already set')
+      const other = plan(18, '500', '1', { source: 'ci' }) // only the gate's own mark counts
+      expect(other.factor, other.err).toBe('1')
+    })
+    it('the run outside hands its own factor to the run inside the heavy lock, and to nothing else (no test, no CI record)', () => {
+      const r = repo()
+      for (const f of ['check-no-personal.sh', 'denylist.generic.txt']) cpSync(join(here, f), join(r.T, 'scripts', f))
+      r.put('node_modules/.bin/biome', '#!/bin/sh\nexit 0\n')
+      chmodSync(join(r.T, 'node_modules/.bin/biome'), 0o755)
+      const bin = join(r.T, 'bin')
+      mkdirSync(bin)
+      writeFileSync(join(bin, 'pnpm'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+      // the suites' bun: says whether the mark reached it
+      writeFileSync(
+        join(bin, 'bun'),
+        '#!/bin/sh\ncase "$1" in --version) echo 1.4.4 ;; -e) echo 3.99.1 ;; *) echo "suites-mark=${TALOS_TIME_FACTOR_SOURCE-none}" >> "$0.log" ;; esac\nexit 0\n',
+        { mode: 0o755 },
+      )
+      // the lock: says whether the mark reached it, then runs the command it was given, as the real one does once it holds a slot
+      r.put(
+        'scripts/heavy-lock.sh',
+        'echo "lock-mark=${TALOS_TIME_FACTOR_SOURCE-none}" >> "$(dirname "$0")/../lock.log"\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n',
+      )
+      r.commit({ '.gitignore': 'node_modules\nbin\nlock.log\ncache\n' })
+      const base = r.git('rev-parse', 'HEAD')
+      r.commit({ 'apps/bridge/src/notify.ts': 'export const n = 2\n' }) // the whole bridge suite, under the lock
+      const sha = r.git('rev-parse', 'HEAD')
+      const cache = join(r.T, 'cache')
+      const run = (set?: string, strayMark?: string) => {
+        rmSync(join(bin, 'bun.log'), { force: true })
+        rmSync(join(r.T, 'lock.log'), { force: true })
+        const e: Record<string, string | undefined> = {
+          ...env,
+          PATH: `${bin}:${env.PATH}`,
+          GATE_CORES: '18',
+          GATE_LOAD: '0',
+          TALOS_CI_CACHE: cache,
+        }
+        if (set !== undefined) e.TALOS_TEST_TIME_FACTOR = set
+        if (strayMark !== undefined) e.TALOS_TIME_FACTOR_SOURCE = strayMark
+        const out = spawnSync(...groupLimited(scaled(240_000) / 1000, ['bash', 'scripts/gate.sh', '--base', base]), {
+          cwd: r.T,
+          env: e,
+          encoding: 'utf8',
+        })
+        expect(out.status, out.stderr).toBe(0)
+        return {
+          err: out.stderr,
+          lock: readFileSync(join(r.T, 'lock.log'), 'utf8'),
+          suites: readFileSync(join(bin, 'bun.log'), 'utf8'),
+          record: readFileSync(join(cache, 'gate-results', sha, 'bun-all'), 'utf8'),
+        }
+      }
+      const own = run()
+      expect(own.err).toContain('sampled again in the heavy lock (was 1 at the start): x1') // the mark arrived inside
+      expect(own.lock).toBe('lock-mark=none\n') // given to the inner command only, not to the lock
+      expect(own.suites).toBe('suites-mark=none\n')
+      expect(own.record).toContain('env.TALOS_TEST_TIME_FACTOR=')
+      expect(own.record).not.toContain('TALOS_TIME_FACTOR_SOURCE')
+      const byHand = run('1')
+      expect(byHand.err).not.toContain('sampled again')
+      expect(byHand.err).toContain('TALOS_TEST_TIME_FACTOR was already set')
+      expect(byHand.suites).toBe('suites-mark=none\n')
+      // a mark inherited from somewhere else is dropped: a factor set by hand is never sampled again under it
+      const stray = run('1', 'gate')
+      expect(stray.err).not.toContain('sampled again')
+      expect(stray.err).toContain('TALOS_TEST_TIME_FACTOR was already set')
+      expect(stray.lock).toBe('lock-mark=none\n')
+      expect(stray.suites).toBe('suites-mark=none\n')
+      expect(stray.record).not.toContain('TALOS_TIME_FACTOR_SOURCE')
     })
     it('says the factor and its reason in the gate line', () => {
       const p = plan(18, '40')

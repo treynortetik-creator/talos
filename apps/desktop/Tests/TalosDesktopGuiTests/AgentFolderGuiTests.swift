@@ -19,6 +19,14 @@ private final class Counter: @unchecked Sendable {
   var count: Int { lock.withLock { n } }
 }
 
+private func stepText(_ step: AgentFolderFlow.Step) -> String? {
+  switch step {
+  case .failed(let t): return t
+  case .stopped(let f): return f.log + "\n" + f.allText.joined(separator: "\n")
+  default: return nil
+  }
+}
+
 private func sha(_ url: URL) -> String { SHA256.hash(data: (try? Data(contentsOf: url)) ?? Data()).map { String(format: "%02x", $0) }.joined() }
 
 /// Every file under `dir` with its hash, so "nothing else changed" is a comparison.
@@ -43,6 +51,7 @@ private let stubInstall = """
   #!/bin/bash
   echo "$@" > "$(dirname "$0")/args.log"
   echo "run" >> "$(dirname "$0")/runs.log"
+  all=" $* "  # the loop below shifts every argument away: what the case reads is kept first
   dir=""; while [ $# -gt 0 ]; do [ "$1" = --agent-dir ] && dir="$2"; shift; done
   marker="${XDG_CONFIG_HOME:-$HOME/.config}/talos/chronos-not-added.json"
   case "${STUB_MODE:-ok}" in
@@ -53,6 +62,11 @@ private let stubInstall = """
     rerun12) echo "The scheduler step failed (exit 12)." >&2; exit 12 ;;
     ok) mkdir -p "$dir/memory"; echo "2.0.0" > "$dir/.talos-version"; echo "# default" > "$dir/CLAUDE.md"
         echo '{"mcpServers":{"talos-app":{"command":"bun","args":["run","--cwd","/x","--silent","start"]}}}' > "$dir/.mcp.json"; exit 0 ;;
+    old) case "$all" in
+           *" --apply "*) echo "$all" > "$(dirname "$0")/apply.log"; mkdir -p "$dir/memory"; echo "2.0.0" > "$dir/.talos-version"; echo "# default" > "$dir/CLAUDE.md"
+              echo '{"mcpServers":{"talos-app":{"command":"bun","args":["run","--cwd","/x","--silent","start"]}}}' > "$dir/.mcp.json"; exit 0 ;;
+         esac
+         echo "Your agent folder $dir is from an older Talos and has to be updated to start. Nothing was changed. To update it, run: ./install.sh --agent-dir $dir --apply --yes" >&2; exit 10 ;;
     notempty) echo "FAILED at \\"2/7 Agent folder\\": $dir exists, is not empty and is not a Talos agent. Nothing was touched." >&2; exit 1 ;;
     synced) echo "refusing: $dir looks like cloud-synced storage. Two processes editing memory/ mid-sync corrupts it." >&2
             echo "FAILED at \\"4/7\\": the kit installer failed before copying anything (its output is above)." >&2; exit 1 ;;
@@ -94,9 +108,10 @@ final class World {
       write(clone + "/install.sh", stubInstall)
       write(clone + "/apps/bridge/src/cli.ts", "")
       write(clone + "/plugins/talos-app-mod/plugin.json", "{}")
+      write(clone + "/packages/protocol/src/session.ts", "export const CLAUDE_CODE_MIN_VERSION = '2.1.304'\n")
     }
     try FileManager.default.createDirectory(atPath: home + "/agents", withIntermediateDirectories: true)
-    model = SupervisorController(store: store)
+    model = SupervisorController(store: store, socket: guiTestSocket)
     let started = self.started
     model.beginSession = { _ in started.bump(); return true }
     let (clone, appHome, modeBox, cfg, real) = (self.clone, self.appHome, mode, cfgHome, realClone)
@@ -134,12 +149,15 @@ final class World {
     #"{"mcpServers":{"talos-app":{"command":"bun","args":["run","--cwd","\#(clone)/apps/bridge","--silent","start"],"env":{"TALOS_APP_HOME":"\#(appHome)"}}}}"#
   }
   var disk: DesktopConfig? { (try? ConfigFile.load(SupervisorController.configPath)) ?? nil }
-  var failedText: String? { if case .failed(let t) = flow.step { return t } else { return nil } }
+  /// The failure card's text; for a categorised stop the installer's raw words (its log) come first, then what the screen shows.
+  var failedText: String? { stepText(flow.step) }
+  /// Only what the owner reads on a categorised stop.
+  var screenText: String? { if case .stopped(let f) = flow.step { return f.allText.joined(separator: "\n") } else { return nil } }
   var doneText: String? { if case .done(let t) = flow.step { return t } else { return nil } }
 }
 
 @MainActor
-@Suite("Agent folder: Create", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
+@Suite("Agent folder: Create", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
 struct AgentFolderCreateGuiTests {
   @Test func createRunsTheInstallerThenWritesDesktopJsonThenStarts() async throws {
     let w = try World()
@@ -171,7 +189,8 @@ struct AgentFolderCreateGuiTests {
       await w.flow.create()
       let why = try #require(w.failedText, "\(mode): a failure card")
       #expect(why.contains(words), "\(mode): \(why)")
-      #expect(!why.contains("run ./install.sh again"), "\(mode): says this app's button")
+      let shown = try #require(w.screenText, "\(mode): a categorised stop")
+      for dev in ["./install.sh", "press Create again", ".partial", "--agent-dir", "Adopt"] { #expect(!shown.contains(dev), "\(mode): \(dev) on screen") }
       #expect(!w.model.configured && w.disk == nil, "\(mode): desktop.json is not written")
       #expect(w.started.count == 0, "\(mode): nothing started")
       if mode != "partway" { #expect(tree(dir) == before, "\(mode): the folder is as it was") }
@@ -202,12 +221,15 @@ struct AgentFolderCreateGuiTests {
     let gone = AgentFolderFlow(model: w.model, deps: .init(repoRoot: { w.clone + "/gone" }, environment: { [:] }))
     gone.path = w.agent("x")
     await gone.create()
-    guard case .failed(let why) = gone.step else { Issue.record("a failure"); return }
-    #expect(why.contains("built from"))
+    // A stamped clone that isn't there is not used (the record check); the app then fetches its own copy, and a build with no release
+    // number has nothing to fetch: the fetch step says so, plainly, and nothing is set up or started.
+    guard case .provisionFailed(let lines, _) = gone.step else { Issue.record("the fetch step's stop: \(gone.step)"); return }
+    #expect(lines.contains { if case .failed = $0.state { return true }; return false })
     #expect(!w.model.configured && w.started.count == 0)
-    gone.path = ""
-    await gone.create()
-    guard case .failed(let empty) = gone.step else { Issue.record("a failure"); return }
+    // an empty folder is said plainly too (with a clone there: a missing one stops at the fetch step first, above)
+    w.flow.path = ""
+    await w.flow.create()
+    guard case .failed(let empty) = w.flow.step else { Issue.record("a failure: \(w.flow.step)"); return }
     #expect(empty.contains("full path"))
   }
 
@@ -230,7 +252,7 @@ struct AgentFolderCreateGuiTests {
     await w.flow.create()
     let half = tree(w.agent("half"))
     // the relaunch: a new controller over the same scratch HOME and store
-    let again = SupervisorController(store: store)
+    let again = SupervisorController(store: store, socket: guiTestSocket)
     #expect(!again.configured, "no desktop.json, so the checklist starts over at the Agent folder row")
     #expect(FirstRun.rows(.init(home: w.home, setupDone: again.configured)).first?.id == "agentfolder")
     #expect(tree(w.agent("half")) == half, "the partial copy is untouched, for the owner to move aside")
@@ -247,7 +269,7 @@ struct AgentFolderCreateGuiTests {
 }
 
 @MainActor
-@Suite("Agent folder: Adopt", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
+@Suite("Agent folder: Adopt", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
 struct AgentFolderAdoptGuiTests {
   /// A Claude Code folder the owner uses, with files in every Yours place.
   private func ownerFolder(_ w: World, _ name: String = "mine", extra: [String: String] = [:]) -> String {
@@ -335,7 +357,7 @@ struct AgentFolderAdoptGuiTests {
   @Test func aKit1xFolderGetsTheUpdateCardWhichRunsOnlyOnYes() async throws {
     let w = try World(realClone: true)
     defer { w.cleanUp() }
-    let dir = ownerFolder(w, extra: [".talos-version": "1.1.0\n"])
+    let dir = ownerFolder(w, extra: ["VERSION": "1.1.0\n", "SETUP-INTERVIEW.md": "x", "hooks/a.py": "x", "memory/a.md": "x", "scripts/a.sh": "x"])
     w.flow.path = dir
     await w.flow.adopt()
     await w.flow.confirm()
@@ -344,13 +366,6 @@ struct AgentFolderAdoptGuiTests {
     let afterAdopt = tree(dir)
     w.flow.declineUpgrade()
     #expect(w.doneText != nil && tree(dir) == afterAdopt, "not now runs nothing")
-    // yes: the preview runs, and it writes nothing
-    await w.flow.adopt()
-    await w.flow.confirm()
-    await w.flow.showUpgrade()
-    guard case .upgradePreview(let text, _, _) = w.flow.step else { Issue.record("a preview, got \(w.flow.step)"); return }
-    #expect(text.contains("DRY RUN") && !text.contains("\u{1B}["))
-    #expect(tree(dir) == afterAdopt, "the preview changes nothing")
   }
 
   @Test func aFolderThatIsNotAKit1xGetsNoUpdateCard() async throws {
@@ -393,7 +408,7 @@ struct AgentFolderAdoptGuiTests {
     let r = TalosAppCLIProbe.adoptNow(clone: w.clone, dir: dir, appHome: w.appHome)
     #expect(r == 0)
     let connected = tree(dir)
-    let again = SupervisorController(store: store)
+    let again = SupervisorController(store: store, socket: guiTestSocket)
     #expect(!again.configured, "desktop.json is the last step, so a relaunch is back at the Agent folder row")
     again.beginSession = { _ in w.started.bump(); return true }
     let f = AgentFolderFlow(
@@ -426,7 +441,7 @@ private enum TalosAppLocatorForTests {
 }
 
 @MainActor
-@Suite("Agent folder: Choose", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
+@Suite("Agent folder: Choose", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
 struct AgentFolderChooseGuiTests {
   @Test func chooseNamesTheFolderStartsAndNeedsNoInstaller() async throws {
     let w = try World(realClone: true)
@@ -511,7 +526,11 @@ struct AgentFolderChooseGuiTests {
       let before = tree(w.agent(name))
       w.flow.path = w.agent(name)
       await w.flow.choose()
-      #expect(w.failedText?.contains("Use Adopt") == true, "\(name): \(w.flow.step)")
+      // a card that asks first (the plan, or the replace question), never "fine" and never the older-Talos Update card
+      switch w.flow.step {
+      case .confirmRepoint, .confirmAdopt: break
+      default: Issue.record("\(name): \(w.flow.step)")
+      }
       #expect(!w.model.configured && w.disk == nil && w.started.count == 0 && tree(w.agent(name)) == before, "\(name)")
     }
   }
@@ -539,7 +558,7 @@ struct AgentFolderChooseGuiTests {
 }
 
 @MainActor
-@Suite("Agent folder: the clone and what setup keeps", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
+@Suite("Agent folder: the clone and what setup keeps", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
 struct AgentFolderCloneAndKeepGuiTests {
   private func flow(_ w: World, repo: String) -> AgentFolderFlow {
     let f = AgentFolderFlow(
@@ -627,7 +646,7 @@ struct AgentFolderCloneAndKeepGuiTests {
 }
 
 @MainActor
-@Suite("Agent folder: Import starts the session", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
+@Suite("Agent folder: Import starts the session", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
 struct ImportStartsGuiTests {
   @Test func importThatStartsSaysSoAndStartsOnce() throws {
     let w = try World()
@@ -662,7 +681,7 @@ struct ImportStartsGuiTests {
 /// A record a session wrote is refused when it names a folder sessions work in, and a good one is used only after the owner's yes on
 /// the clone card, bound to the path the card showed.
 @MainActor
-@Suite("Agent folder: a prebuilt app's recorded clone", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
+@Suite("Agent folder: a prebuilt app's recorded clone", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
 struct AgentFolderRecordedCloneGuiTests {
   /// The path with every link resolved (the scratch folder is reached through /var, a link): what install.sh records (pwd -P).
   static func real(_ p: String) -> String {
@@ -720,7 +739,10 @@ struct AgentFolderRecordedCloneGuiTests {
     #expect(!ran(w) && !w.model.configured && w.started.count == 0)
     // a clone inside the agent folder
     let inAgent = Self.real(w.home) + "/agents/mine/clone"
-    for (p, t) in ["install.sh": "#!/bin/bash\n", "apps/bridge/src/cli.ts": "", "plugins/talos-app-mod/plugin.json": "{}"] {
+    for (p, t) in [
+      "install.sh": "#!/bin/bash\n", "apps/bridge/src/cli.ts": "", "plugins/talos-app-mod/plugin.json": "{}",
+      "packages/protocol/src/session.ts": "export const CLAUDE_CODE_MIN_VERSION = '2.1.304'\n",
+    ] {
       write(inAgent + "/" + p, t)
     }
     let g = flow(w, recorded: Box(inAgent), acceptance: MemoryCloneAcceptance(), unsafe: [Self.real(w.home) + "/agents/mine"])
@@ -733,6 +755,43 @@ struct AgentFolderRecordedCloneGuiTests {
     h.path = w.agent("new")
     await h.adopt()
     #expect(w.failedText(h) != nil && !w.model.configured)
+  }
+
+  /// The beta Mac had a recorded clone: the Claude Code check must run for it too, before any script, with a plain failure and Retry.
+  @Test func aRecordedCloneGetsTheClaudeCheckBeforeAnyScriptRuns() async throws {
+    let w = try World()
+    defer { w.cleanUp() }
+    let checks = Counter()
+    let clone = Self.real(w.clone)
+    func fake(version: String?) -> @Sendable () -> ClaudeUpgrader {
+      {
+        checks.bump()
+        var u = ClaudeUpgrader(env: [:], claudePath: "auto", home: "/h", installer: nil)
+        u.findClaude = { version == nil ? nil : "/x/claude" }
+        u.versionOf = { _ in version }
+        return u
+      }
+    }
+    // no readable minimum in the recorded clone: a failure on the card, install.sh never ran
+    let f = flow(w, recorded: Box(clone), acceptance: MemoryCloneAcceptance(clone), unsafe: [Self.real(w.home) + "/agents"], adjust: { $0.makeUpgrader = fake(version: "2.1.246") })
+    f.path = w.agent("new")
+    await f.create()
+    #expect(checks.count == 1)
+    guard case .provisionFailed(_, let message) = f.step else { Issue.record("expected the card with Retry: \(f.step)"); return }
+    #expect(message == ClaudeCodeUpgrade.minimumUnreadable)
+    #expect(!ran(w) && !w.model.configured)
+    // the clone names its minimum and the Claude Code there is too old, with no installer: still a plain failure, still nothing ran
+    write(w.clone + "/packages/protocol/src/session.ts", "export const CLAUDE_CODE_MIN_VERSION = '2.1.304'\n")
+    let g = flow(w, recorded: Box(clone), acceptance: MemoryCloneAcceptance(clone), unsafe: [Self.real(w.home) + "/agents"], adjust: { $0.makeUpgrader = fake(version: "2.1.246") })
+    g.path = w.agent("second")
+    await g.create()
+    guard case .provisionFailed(_, let message2) = g.step else { Issue.record("expected the card: \(g.step)"); return }
+    #expect(message2 == ClaudeCodeUpgrade.failed && !ran(w))
+    // new enough: setup goes on and install.sh runs
+    let h = flow(w, recorded: Box(clone), acceptance: MemoryCloneAcceptance(clone), unsafe: [Self.real(w.home) + "/agents"], adjust: { $0.makeUpgrader = fake(version: "2.1.400") })
+    h.path = w.agent("third")
+    await h.create()
+    #expect(ran(w) && w.model.configured, "\(h.step)")
   }
 
   @Test func aGoodRecordIsUsedOnlyAfterTheOwnersYesOnTheCard() async throws {
@@ -873,5 +932,61 @@ struct AgentFolderRecordedCloneGuiTests {
 }
 
 extension World {
-  fileprivate func failedText(_ f: AgentFolderFlow) -> String? { if case .failed(let t) = f.step { return t } else { return nil } }
+  fileprivate func failedText(_ f: AgentFolderFlow) -> String? { stepText(f.step) }
+}
+
+private final class FlagBox: @unchecked Sendable {
+  private let lock = NSLock()
+  private var v = false
+  var value: Bool { get { lock.withLock { v } } set { lock.withLock { v = newValue } } }
+}
+
+@MainActor
+@Suite("Agent folder: Update it", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
+struct AgentFolderUpdateGuiTests {
+  private func flow(_ w: World, verified: FlagBox) -> AgentFolderFlow {
+    var d = AgentFolderFlow.Deps(repoRoot: { w.clone })
+    let appHome = w.appHome
+    d.environment = { var e = ProcessInfo.processInfo.environment; e["TALOS_APP_HOME"] = appHome; e["STUB_MODE"] = "old"; return e }
+    d.verifyRepair = { _, _, _ in RepairReport(ok: verified.value, verified: verified.value, why: "The agent's entry did not start.") }
+    let f = AgentFolderFlow(model: w.model, deps: d)
+    f.signedIn = true
+    f.holdStart = true
+    return f
+  }
+
+  @Test func anOlderFolderIsTheUpdateCardAndNothingIsNamedUntilUpdateItIsVerified() async throws {
+    let w = try World(mode: "old")
+    defer { w.cleanUp() }
+    let ok = FlagBox()
+    let f = flow(w, verified: ok)
+    f.path = w.agent("older")
+    await f.create()
+    guard case .stopped(let card) = f.step, card.kind == .folderNeedsUpdate else { Issue.record("\(f.step)"); return }
+    #expect(card.dir == f.path && card.offersAnotherFolder && !w.model.configured)
+    #expect(!FileManager.default.fileExists(atPath: w.clone + "/apply.log"), "nothing ran with --apply before the yes")
+    // exit 0 but the entry does not launch: not a success
+    #expect(await f.updateFolder() == false)
+    guard case .stopped(let failed) = f.step, failed.kind == .updateFailed else { Issue.record("\(f.step)"); return }
+    #expect(!w.model.configured && w.disk == nil)
+    // verified: success, and only then is the folder named
+    ok.value = true
+    #expect(await f.updateFolder(dir: f.path) == true)
+    #expect(w.model.configured && w.disk?.agentDir.hasSuffix("/older") == true)
+    let args = try String(contentsOfFile: w.clone + "/apply.log", encoding: .utf8)
+    #expect(args.contains("--apply") && args.contains("--yes"))
+  }
+
+  @Test func aRecordThatPointsAtNothingIsIgnoredAndAFreshCopyIsAskedFor() async throws {
+    let w = try World()
+    defer { w.cleanUp() }
+    var d = AgentFolderFlow.Deps(repoRoot: { nil })
+    d.recordedRoot = { "/nonexistent/old/clone" }
+    d.provision = { nil }
+    let f = AgentFolderFlow(model: w.model, deps: d)
+    #expect(await f.ensureCheckout() == false)
+    guard case .failed(let why) = f.step else { Issue.record("\(f.step)"); return }
+    #expect(why.contains("no way to download"), "it went to fetch a fresh copy: \(why)")
+    #expect(!why.contains("Terminal") && !why.contains("cd to"), "the old record's advice is not shown")
+  }
 }

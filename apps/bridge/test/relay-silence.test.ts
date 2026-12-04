@@ -206,21 +206,28 @@ describe('the bridge wires it', () => {
   test('a bridge that loses the relay for the threshold posts to the topic from bridge.env, once', async () => {
     const got: string[] = []
     const srv = Bun.serve({
+      hostname: '127.0.0.1',
       port: 0,
       fetch: async (req) => {
         got.push(await req.text())
         return new Response('ok')
       },
     })
+    // The watch runs on a clock this test drives: a tick that real time delays reads as "the Mac slept" and restarts the count,
+    // which a starved machine does without end. The relay really goes away; the ten minutes are the clock's.
+    const clock = fakeClock()
     const h = await startHarness({
       env: { TALOS_APP_ALERT_NTFY_URL: `http://127.0.0.1:${srv.port}/topic` },
-      bridge: { relaySilence: { tickMs: 40, silenceMs: 250 } },
+      bridge: { relaySilence: { tickMs: 40, silenceMs: 250, clock } },
     })
     try {
       expect(got).toEqual([])
       await stopRelay(h.relay) // the relay is gone; the Mac is awake
+      await waitFor(() => h.bridge.client?.connected === false, 8000, 'the bridge to see the relay gone')
+      for (let i = 0; i < 10; i++) clock.advance(40)
       await waitFor(() => got.length >= 1, 8000, 'the ntfy post')
-      await new Promise((r) => setTimeout(r, 600))
+      for (let i = 0; i < 30; i++) clock.advance(40) // far past the threshold again
+      await new Promise((r) => setTimeout(r, 50))
       expect(got).toEqual([ALERT_TEXT])
     } finally {
       await h.bridge.stop()
@@ -232,6 +239,7 @@ describe('the bridge wires it', () => {
   test('with no topic set the same outage posts nothing', async () => {
     const got: string[] = []
     const srv = Bun.serve({
+      hostname: '127.0.0.1',
       port: 0,
       fetch: async (req) => {
         got.push(await req.text())

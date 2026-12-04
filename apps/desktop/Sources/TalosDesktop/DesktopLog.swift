@@ -37,6 +37,12 @@ enum DesktopLog {
     lock.withLock { append("\(ISO8601DateFormatter().string(from: Date())) \(line)\n") }
   }
 
+  /// One line of the setup's own: what an installer or updater said, for finding out why a step failed. Never shown to the owner.
+  static func setup(_ line: String) {
+    let oneLine = line.split(whereSeparator: \.isNewline).joined(separator: " | ")
+    lock.withLock { append("\(ISO8601DateFormatter().string(from: Date())) setup: \(String(oneLine.prefix(600)))\n") }
+  }
+
   static func resetForTest() {
     lock.withLock {
       lastTabs = nil

@@ -4,7 +4,7 @@
 // the shell validates what it receives from the page. Shells cannot do passkeys in a web view; they sign in with the
 // one-time setup code (`POST /api/auth/enroll/session`, docs/SPEC.md 5.3).
 //
-//   web -> native   ready · notify · badge · open_external · haptic · threads · pair_status · companion_state · companion_reply · terminal_view · terminal_resume · terminal_leave · pick_folder · shell_pane · shell_pane_close · run_witness · capture_ack
+//   web -> native   ready · notify · badge · open_external · haptic · threads · pair_status · companion_state · companion_reply · terminal_view · terminal_resume · terminal_leave · pick_folder · shell_pane · shell_pane_close · run_witness · capture_ack · new_pair_code
 //   native -> web   navigate · compose · enroll_code · companion_reply_request · notify_permission · terminal_sessions · terminal_resume_result · terminal_select · run_result · folder_picked · capture_drop
 import { z } from 'zod'
 import { normalizeEnrollCode } from './enroll.ts'
@@ -165,6 +165,15 @@ export const NativeTerminalResume = msg('terminal_resume', { thread_id: ThreadId
  */
 export const NativeTerminalLeave = msg('terminal_leave', {})
 
+// ---- a new pairing code for this Mac's own window ----
+/** The feature the Mac app lists in its user agent (`TalosFeatures/…,new-pair-code`) when it answers `new_pair_code`. An older app drops the message. */
+export const SHELL_FEATURE_NEW_PAIR_CODE = 'new-pair-code'
+/**
+ * The page's pairing screen ran out (expired, said no, not confirmed in time) and the owner pressed Start again: the Mac app makes a
+ * fresh one-use code for this window and sends it back as `enroll_code`. It carries nothing: the page never names a code or a device.
+ */
+export const NativeNewPairCode = msg('new_pair_code', {})
+
 // ---- the folder picker (Mac app): the Mac's own open panel for a thread's folder ----
 /** The feature the Mac app lists in its user agent (`TalosFeatures/pick-folder`) when it can answer `pick_folder`. */
 export const SHELL_FEATURE_PICK_FOLDER = 'pick-folder'
@@ -237,6 +246,7 @@ export const WEB_TO_NATIVE = {
   shell_pane_close: NativeShellPaneClose,
   run_witness: NativeRunWitness,
   capture_ack: NativeCaptureAck,
+  new_pair_code: NativeNewPairCode,
 } as const
 export const WebToNative = z.discriminatedUnion('type', [
   NativeReady,
@@ -256,6 +266,7 @@ export const WebToNative = z.discriminatedUnion('type', [
   NativeShellPaneClose,
   NativeRunWitness,
   NativeCaptureAck,
+  NativeNewPairCode,
 ])
 export type WebToNativeT = z.infer<typeof WebToNative>
 

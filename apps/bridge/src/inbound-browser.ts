@@ -42,7 +42,8 @@ export const browserFrames = {
         }
         // after the signature, so only a valid one learns whether an id was used; a failed one is never remembered
         if (this.refuseReplay(id, 'browser frame')) return
-        ctx.store.markSeen(id, ctx.clock.now(), 'ok')
+        // an input is dropped by its number in the view (view.ts), so it is not stored: up to 50 a second would be 50 writes
+        if (f.type !== 'browser.input') ctx.store.markSeen(id, ctx.clock.now(), 'ok')
         const browser = ctx.browser
         if (!browser) {
           if (f.type === 'browser.open')

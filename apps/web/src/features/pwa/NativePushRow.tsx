@@ -106,7 +106,7 @@ export function NativePushRow({
           {lastPush}
         </p>
       )}
-      {view.kind === 'on' && pendingRevoke && (
+      {(view.kind === 'on' || view.kind === 'off') && pendingRevoke && (
         <p role="status" className="m-0 text-sm text-text-2" data-testid="native-push-pending">
           Message text is off on this phone, but your Talos server has not confirmed it yet. Talos asks again each time
           you open the app. Until then your server can still seal text for this phone; the phone no longer holds the key

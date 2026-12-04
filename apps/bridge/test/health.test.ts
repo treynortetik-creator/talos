@@ -50,16 +50,23 @@ describe('V2.2 health.beat', () => {
     expect(text).not.toContain('/')
     expect(text).not.toMatch(/General|Inbox|thread/i)
     expect(Object.keys(b?.beat ?? {}).sort()).toEqual(
-      ['bridge', 'disk_free_bytes', 'mod', 'sqlite', 'stt', 'tts'].sort(),
+      ['bridge', 'disk_free_bytes', 'mod', 'sqlite', 'stt', 'tts', 'tts_engine'].sort(),
     )
     // free disk is a bare number: a whole, non-negative count of bytes, never a path (the no-'/' check above covers the text)
     expect(Number.isSafeInteger(b?.beat.disk_free_bytes)).toBe(true)
     expect(b?.beat.disk_free_bytes).toBeGreaterThan(0)
     expect(b?.beat.tts).toBe(true)
+    expect(b?.beat.tts_engine).toBe('command')
     expect(b?.beat.stt).toBe(false)
     expect(b?.beat.mod).toEqual({ state: 'absent', last_seen: null, expected: false })
     expect(typeof b?.beat.sqlite.fts5).toBe('boolean')
     expect(b?.beat.bridge.version.length).toBeGreaterThan(0)
+  })
+
+  test('a Mac with no voice command still reads aloud: the beat says tts true and the built-in voice', async () => {
+    h = await startHarness({ bridge: { voice: { mac: true } } })
+    await waitFor(() => beats(h as Harness).length >= 1, 4000, 'first beat')
+    expect(beats(h)[0]?.beat).toMatchObject({ tts: true, tts_engine: 'say' })
   })
 
   test('hello advertises health/1', async () => {

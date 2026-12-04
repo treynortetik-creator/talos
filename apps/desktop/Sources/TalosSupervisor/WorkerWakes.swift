@@ -8,6 +8,8 @@ extension WorkerManager {
   /// `wakes.apply.park`, `wakes.retryHeld`, ...). Step names are fixed words, never an id, a path or text from a file.
   func wakesRound(settings: DedicatedSettings?, fresh: Bool, now t: Double) {
     guard let settings else { return }
+    wakeStep("freeFolderClaims")
+    freeFolderClaims(settings, now: t)  // before a pointer owed to a failed thread is dropped for it
     wakeStep("reviveOwed")
     reviveOwed(settings: settings, now: t)
     takeWakes(settings: settings, now: t)
@@ -40,9 +42,17 @@ extension WorkerManager {
     wakeStep("look")
     let base = options.talosHome + "/workers"
     guard let ids = try? FileManager.default.contentsOfDirectory(atPath: base) else { return }
-    // a thread whose saved entry could not be read is never started under a new id: its wake waits for the file to be fixed
-    for id in ids.sorted() where WorkerSpec.isThreadId(id) && rt[id]?.adoptPending != true && unreadableKept[id] == nil {
+    for id in ids.sorted() where WorkerSpec.isThreadId(id) {
+      // the hub's nudge carries nothing: taken once and deleted whatever the thread is, and only a look follows, when the thread may be touched
+      let nudged = takeLookFile(id)
+      // a thread whose saved entry could not be read is never started under a new id: its wake waits for the file to be fixed
+      guard rt[id]?.adoptPending != true else { continue }
+      if unreadableKept[id] != nil {
+        if FileManager.default.fileExists(atPath: base + "/" + id + "/wake") { refuseSetAside(id) }
+        continue
+      }
       wakeStep("look")
+      if nudged { lookAtPane(id, settings, why: .nudge, now: t) }
       let wake = base + "/" + id + "/wake"
       let taken = wake + ".taken"
       guard rename(wake, taken) == 0 else { continue }  // taken atomically: a rewrite by the hub lands in a new file
@@ -60,6 +70,14 @@ extension WorkerManager {
     _ action: String, reason: String, _ id: String, _ s: ThreadSessionSettings, _ settings: DedicatedSettings, _ t: Double,
     wakeAt: Double? = nil
   ) {
+    // before anything else is done with the thread: a pane that is its own live session is taken as it is, so a start never stops it
+    // and a failed entry does not drop the pointer (WorkerLook.swift)
+    if action != "park" {
+      lookedInPerform = id
+      lookAtPane(id, settings, why: .wake, now: t)
+    }
+    defer { lookedInPerform = nil }
+    if action == "pointer" { freeFolderClaim(id, settings, now: t) }  // a pointer for a failed thread asks first whether its folder is free
     let state = rt[id]?.entry.state ?? "off"
     let resting = state == "off" || state == "parked"
     let leaving = state == "parking" || state == "stopping"
@@ -80,7 +98,12 @@ extension WorkerManager {
         armStopLimit(id)  // a tap can rescue a governor's stop
       }
     case "resume":
-      if leaving { rt[id]?.afterPark = action } else if resting { requestStart(id, s, resume: resume, settings, t) }
+      if leaving {
+        rt[id]?.afterPark = action
+      } else if resting {
+        requestStart(id, s, resume: resume, settings, t)
+        noteHeldControl(id, action)
+      }
     case "restart", "fresh":
       // "park, then resume" (spec 6.4): never through a running turn
       if WorkersFile.liveStates.contains(state) {
@@ -100,6 +123,7 @@ extension WorkerManager {
         rt[id]?.entry.error = nil
         if rt[id]?.entry.state == "failed" { rt[id]?.entry.state = "parked" }
         requestStart(id, s, resume: action == "restart" && resume, settings, t)
+        noteHeldControl(id, action)
       }
     default:
       return

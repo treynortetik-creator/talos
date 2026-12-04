@@ -6,6 +6,7 @@ import { useState } from 'react'
 import { canPickNative, pickFolderNative } from '../../lib/native/folderPick.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { Button, Input } from '../../ui/index.ts'
+import { isImeKey } from '../../ui/keys.ts'
 import { FolderBrowser } from './FolderBrowser.tsx'
 import { expandTilde, FOLDER_TEXT, loadRecent, saveRecent, tildePath, useFolderInfo, withRecent } from './folders.ts'
 
@@ -45,7 +46,7 @@ export function FolderField({ id, cwd, locked, save, problem }: Props) {
     return ok
   }
   const commit = async () => {
-    const v = (typed ?? shown).trim()
+    const v = (typed ?? shown).trim() // only the spaces around it: a folder's own name may hold quotes or « »
     if (v === shown) return setTyped(null)
     // saved or refused, the box goes back to the saved value (the Mac's words for a refusal show under the controls)
     if (v === '') {
@@ -91,7 +92,7 @@ export function FolderField({ id, cwd, locked, save, problem }: Props) {
           }}
           onBlur={() => void commit()}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') void commit()
+            if (e.key === 'Enter' && !isImeKey(e.nativeEvent) && !isImeKey(e)) void commit()
           }}
         />
         {(listed || native) && (

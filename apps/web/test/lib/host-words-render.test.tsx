@@ -65,8 +65,11 @@ describe('rendered for each host', () => {
       // off a Mac: Chronos runs jobs in a Talos thread only; the PC's Setup installs it, so there it is a Setup to finish
       if (host === 'windows') expect(empty).toBe('Run Talos Setup again to set up scheduled jobs.')
       if (host === 'linux') {
-        expect(empty).toContain('Install Chronos to schedule jobs here: jobs that run in a Talos thread work on Linux.')
-        expect(empty).toContain('&& cd chronos && ./install.sh')
+        expect(empty).toContain(
+          'Run the Talos installer again to set up scheduled jobs here: jobs that run in a Talos thread work on Linux.',
+        )
+        expect(empty).toContain('./install.sh')
+        expect(empty).not.toContain('git clone')
         expect(empty).toContain('Then run talos-app schedules adopt.')
       }
       // nothing on the PC says a job "works" until the after-sign-in check passes (Pantheon)
@@ -91,7 +94,7 @@ describe('rendered for each host', () => {
       cleanup()
       if (host === 'mac') {
         expect(t).toContain(
-          "Waiting for your Mac to confirm this device.If your Mac isn't asking: run talos-app enroll on it, open the new link here, and answer y at the prompt. Your Mac needs to be on.",
+          "Waiting for your Mac to confirm this device.If your Mac isn't asking: in the Talos menu on your Mac, choose Connect a phone… to start again, open the new link here, and confirm the four words on your Mac. Your Mac needs to be on.",
         )
         continue
       }

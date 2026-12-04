@@ -1,6 +1,6 @@
 // What to tell the owner when an attachment upload fails: the real reason when the server or bridge gave one
 // (a full disk, a size cap, a rate limit), else a plain "Couldn't upload".
-import type { Host } from '@talos-app/protocol'
+import { type Host, MAX_MESSAGE_ATTACHMENTS } from '@talos-app/protocol'
 import { TalosClientError } from '../../lib/client.ts'
 import { placeWords } from '../../lib/hostWords.ts'
 import { HttpError } from '../../lib/http.ts'
@@ -105,3 +105,18 @@ export function droppedFiles(dt: DataTransfer): File[] {
   }
   return Array.from(dt.files ?? [])
 }
+
+/** Files past what one message carries were not added (picked, pasted, dropped, or the text file). */
+export const notAddedWords = (left: number): string =>
+  `Only ${MAX_MESSAGE_ATTACHMENTS} files fit in one message. ${left} ${left === 1 ? 'was' : 'were'} not added.`
+
+/** More files in the box than one message carries (files taken back with Edit, on top of those added): Send says how many to remove. */
+export const removeToSendWords = (over: number): string =>
+  `Only ${MAX_MESSAGE_ATTACHMENTS} files fit in one message. Remove ${over} to send.`
+
+/** The words of a long message could not be kept aside, so nothing was moved out of the box. */
+export const COULDNT_SAVE_WORDS = "Couldn't save your message. Try again."
+
+/** True for the two lines above: they describe the files in the box, so removing a file takes them away. */
+export const isFileLimitWords = (e: string): boolean =>
+  e.startsWith(`Only ${MAX_MESSAGE_ATTACHMENTS} files fit in one message.`)

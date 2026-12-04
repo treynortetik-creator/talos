@@ -23,6 +23,9 @@ export const IDLE_END_MS = 2 * 3600_000
 /** Messages with no relay seq (local ones) count as new if created this close to activation or later. */
 const LIVE_SLACK_MS = 5_000
 
+/** Turning driving off, link up: the waits before each of the 3 tries after a failed Exit (never a loop). */
+export const OFF_BACKOFF_MS = [5_000, 15_000, 45_000] as const
+
 export type DriveStatus = 'ready' | 'speaking'
 
 export type DriveState = {
@@ -33,6 +36,8 @@ export type DriveState = {
   thread: string
   cardsWaiting: number
   error: string | null
+  /** Exit could not turn driving off: 'retrying' while tries are left (or the link is down), 'stuck' once they are used up. */
+  offNotice: 'retrying' | 'stuck' | null
 }
 
 export type DriveDeps = {
@@ -93,6 +98,11 @@ export class DriveController {
   private offTried = false
   /** The drive window the wish is about: a new window (driving turned on again, here or on another device) ends it. */
   private offFor: string | null = null
+  /** The pending back-off timer, and how many back-off tries this wish has had. */
+  private offTimer: unknown = null
+  private offStep = 0
+  /** Raised when the link drops or the wish ends: a try that began before it must not go on to schedule more. */
+  private offGen = 0
 
   constructor(private readonly d: DriveDeps) {
     this.store = createStore<DriveState>(() => ({
@@ -102,6 +112,7 @@ export class DriveController {
       thread: d.loadThread() ?? 'general',
       cardsWaiting: 0,
       error: null,
+      offNotice: null,
     }))
   }
 
@@ -133,7 +144,7 @@ export class DriveController {
   // ---- which device reads aloud ---------------------------------------------------------------------------------------
   /** A tap on this device turned driving on (Settings, the thread menu, Start driving). */
   claim(): void {
-    this.offWish = false // a turn-on tap ends any earlier wish to turn it off
+    this.endOffWish() // a turn-on tap ends any earlier wish to turn it off
     this.claimed = true
     this.becomeLocal()
   }
@@ -156,6 +167,70 @@ export class DriveController {
     const st = this.d.client.store.getState()
     this.offFor = st.config?.voice_notes.driving_until ?? null
     this.offTried = st.connection === 'online'
+    this.offStep = 0
+    this.set({ offNotice: 'retrying' })
+    if (st.connection === 'online') this.scheduleOff()
+  }
+  /** The wish is over (driving is off, or a new window began): no timer, no notice. */
+  private endOffWish() {
+    this.offWish = false
+    this.offGen += 1
+    this.clearOffTimer()
+    this.offStep = 0
+    if (this.store.getState().offNotice !== null) this.set({ offNotice: null })
+  }
+  private clearOffTimer() {
+    if (this.offTimer) this.d.clearTimeout(this.offTimer)
+    this.offTimer = null
+  }
+  /** The next back-off try, or the notice that they are used up. Only while the link stays up. */
+  private scheduleOff() {
+    if (!this.offWish || this.offTimer) return
+    const wait = OFF_BACKOFF_MS[this.offStep]
+    if (wait === undefined) {
+      this.set({ offNotice: 'stuck' })
+      return
+    }
+    this.offTimer = this.d.setTimeout(() => {
+      this.offTimer = null
+      this.offStep += 1
+      this.tryOff(false)
+    }, wait)
+  }
+  /** One try at turning driving off. A failure goes on to the next back-off (link up) or the reconnect try (link down). */
+  private tryOff(reconnect: boolean) {
+    const now = this.d.client.store.getState()
+    if (!this.offWish || !this.active || now.connection !== 'online' || !this.d.turnOff) return
+    if ((now.config?.voice_notes.driving_until ?? null) !== this.offFor) {
+      this.endOffWish() // a new drive window: not the one the owner left
+      return
+    }
+    const gen = this.offGen
+    const failed = () => {
+      if (!this.offWish || gen !== this.offGen) return
+      if (reconnect) {
+        this.set({ offNotice: 'stuck' }) // the per-reconnect try is one try: no back-off starts again
+        return
+      }
+      if (this.d.client.store.getState().connection === 'online') this.scheduleOff()
+    }
+    void this.d.turnOff().then(
+      (r) => (r.ok ? this.endOffWish() : failed()),
+      failed, // a chunk that did not load
+    )
+  }
+  /** The Try again button: one try at once, and the three back-off tries start over after it if it fails. */
+  tryOffAgain(): void {
+    if (!this.offWish) return
+    this.clearOffTimer()
+    this.offStep = 0
+    this.set({ offNotice: 'retrying' })
+    const st = this.d.client.store.getState()
+    if (st.connection !== 'online') {
+      this.offTried = false // the reconnect try takes over
+      return
+    }
+    this.tryOff(false)
   }
   /** A turn-on tap that did not go through. */
   unclaim(): void {
@@ -208,7 +283,7 @@ export class DriveController {
     if (act && !this.active) this.activate(s)
     else if (!act && this.active) this.deactivate()
     if (!this.active) {
-      this.offWish = false
+      this.endOffWish()
       return
     }
     this.retryOff(s)
@@ -223,35 +298,24 @@ export class DriveController {
     this.scanCards(s)
   }
 
-  /** The wish to turn driving off: one try each time the link comes up, never a loop. */
+  /** The wish to turn driving off: one try each time the link comes up, never a loop (the back-off tries run only while it stays up). */
   private retryOff(s: ClientState) {
     if (!this.offWish) return
     if ((s.config?.voice_notes.driving_until ?? null) !== this.offFor) {
-      this.offWish = false // a new drive window: not the one the owner left
+      this.endOffWish() // a new drive window: not the one the owner left
       return
     }
     if (s.connection !== 'online') {
       this.offTried = false
+      this.offGen += 1 // a try still in flight stops there
+      this.clearOffTimer() // the reconnect try takes over
       return
     }
     if (this.offTried || !this.d.turnOff) return
     this.offTried = true
     // The client says online before it applies the ready frame's config (socket-connection.ts), so the window is
     // checked again on the next tick, when a drive started elsewhere meanwhile has arrived.
-    this.d.setTimeout(() => {
-      const now = this.d.client.store.getState()
-      if (!this.offWish || !this.active || now.connection !== 'online') return
-      if ((now.config?.voice_notes.driving_until ?? null) !== this.offFor) {
-        this.offWish = false
-        return
-      }
-      void this.d.turnOff?.().then(
-        (r) => {
-          if (r.ok) this.offWish = false
-        },
-        () => {}, // a chunk that did not load: the next reconnect tries again
-      )
-    }, 0)
+    this.d.setTimeout(() => this.tryOff(true), 0)
   }
 
   private activate(s: ClientState) {

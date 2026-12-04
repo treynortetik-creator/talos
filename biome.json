@@ -68,7 +68,7 @@
   },
   "overrides": [
     {
-      "includes": ["CHANGELOG.md"],
+      "includes": ["CHANGELOG.md", "docs/FOLLOWUPS.md"],
       "formatter": {
         "enabled": false
       }

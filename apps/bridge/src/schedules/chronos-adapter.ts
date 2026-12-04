@@ -242,7 +242,7 @@ export function headlessOffMac(change: ChronosChangeT, host = ownerHost(), tickA
   if (set?.permissions === 'restricted')
     return `A job limited to the tools it lists can't run on ${where} yet. Give it full permissions: it then runs by itself, unattended, or in a Talos thread.`
   if (set?.runner === 'headless' && !tickAlive)
-    return `This job would run by itself in the background, which needs the scheduler's background timer, and it isn't running on ${where}. Reinstall Chronos (its installer starts the timer), or set the job to run in a Talos thread instead.`
+    return `This job would run by itself in the background, which needs the scheduler's background timer, and it isn't running on ${where}. Run the Talos installer again to start it (${where === 'this PC' ? 'on this PC, run Talos Setup again' : './install.sh in your Talos folder'}), or set the job to run in a Talos thread instead.`
   return null
 }
 
@@ -843,7 +843,7 @@ export class ChronosAdapter implements SchedulerAdapter {
             mac: '',
             linux: beating
               ? "Give them full permissions: a job limited to the tools it lists can't run on this computer yet."
-              : 'Reinstall Chronos so its background timer runs, or set them to run in a Talos thread with full permissions.',
+              : 'Run the Talos installer again so its background timer runs, or set them to run in a Talos thread with full permissions.',
           }),
           schedule_id: stuck.length === 1 ? (stuck[0] as string) : null,
           since,

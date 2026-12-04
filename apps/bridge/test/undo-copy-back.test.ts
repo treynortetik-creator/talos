@@ -40,10 +40,9 @@ async function point(folder: string) {
   const points = new UndoPoints(new Database(':memory:'))
   const undoDir = fresh('store')
   const s = await snapshotFolder({ folder, thread: 'main', turn: 'm_1', undoDir, env })
-  points.record({ message_id: 'm_1', thread_id: 'main', turn: 'm_1', snapshot: s, at: Date.now() })
+  points.record({ message_id: 'm_1', thread_id: 'main', turn: 'm_1', snapshot: s, at: 1 })
   const row = points.get('m_1')
   if (row?.state !== 'ready') throw new Error(`no ready point: ${JSON.stringify(s)}`)
-  await Bun.sleep(20)
   return { row, undoDir }
 }
 
@@ -143,10 +142,9 @@ describe('restore: a temp file a crash left behind', () => {
     const s = await snapshotFolder({ folder: r, thread: 'main', turn: 'm_1', undoDir, env: gitEnv })
     if (s.state !== 'ready' || s.kind !== 'git') throw new Error('no git point')
     expect(git(r, 'ls-tree', '-r', '--name-only', s.commit)).not.toContain('.talos-restore-')
-    points.record({ message_id: 'm_1', thread_id: 'main', turn: 'm_1', snapshot: s, at: Date.now() })
+    points.record({ message_id: 'm_1', thread_id: 'main', turn: 'm_1', snapshot: s, at: 1 })
     const row = points.get('m_1')
     if (row?.state !== 'ready') throw new Error('no point')
-    await Bun.sleep(20)
     writeFileSync(join(r, 'made.txt'), 'new\n')
     const plan = await planRestore(row, { ...trusted(), undoDir, env: gitEnv })
     if (!plan.ok) throw new Error(plan.why)

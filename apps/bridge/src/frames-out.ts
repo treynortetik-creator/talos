@@ -52,6 +52,15 @@ export const turnPushFrame = (
   ...(outcome ? { outcome } : {}),
 })
 
+/** A `peer link` card's pairing code, once, to the app socket that approved the card (`ref` is the id of its card.resolve). Never durable. */
+export const cardCodeFrame = (now: number, a: { ref: string; card_id: string; code: string }): Of<'card.code'> => ({
+  ...env(now),
+  type: 'card.code',
+  ref: a.ref,
+  card_id: a.card_id,
+  code: a.code,
+})
+
 export const ackFrame = (now: number, ref: string, stage: 'delivered' | 'consumed'): Of<'ack'> => ({
   ...env(now),
   type: 'ack',
@@ -215,6 +224,7 @@ type ReadAnswer =
   | 'files.put_result'
   | 'files.sent_list'
   | 'memory.folders_result'
+  | 'voice.local_result'
 export const readAnswerFrame = <T extends ReadAnswer>(
   now: number,
   type: T,

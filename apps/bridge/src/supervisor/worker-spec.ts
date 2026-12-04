@@ -38,8 +38,30 @@ import {
   TERMINAL_ONLY,
 } from './launch-env.ts'
 import { preToolInto } from './pretool-hook.ts'
+import { SHELL_STEERING_ENV, SHELL_STEERING_PREFIXES, shellSteeringKey } from './shell-steering.ts'
+import {
+  HOOK_LANG,
+  rootedStateScript,
+  STATE_HOOK_CLEAN_LINE,
+  shq,
+  threadStateHookCommand,
+  threadStateHookEntries,
+} from './thread-state-hook.ts'
+import { leadBoardPath } from './thread-state-seed.ts'
 import { addAlwaysAllow, allowProblem, guardsAllowRules, workerAllowRules } from './worker-allow.ts'
 import { STATE_HOOK, workerHookDir } from './worker-hook.ts'
+
+export {
+  HOOK_LANG,
+  rootedStateScript,
+  SHELL_STEERING_ENV,
+  SHELL_STEERING_PREFIXES,
+  STATE_HOOK_CLEAN_LINE,
+  shellSteeringKey,
+  threadStateHookCommand,
+  threadStateHookEntries,
+}
+
 import type { WorkerMcpPlan } from './worker-mcp.ts'
 import { checkMcpArgs, checkMcpSettings, connectorsOff, mcpArgs } from './worker-mcp-spec.ts'
 
@@ -58,6 +80,7 @@ export const WORKER_EXTRA_DENY: readonly string[] = [
   'EnterWorktree',
 ]
 
+import { pluginSwitchesRefused, workerPluginSwitches } from './worker-plugins.ts'
 import {
   addingDeny,
   anchoring,
@@ -89,8 +112,7 @@ export const FORBIDDEN_ARGS = WORKER_FORBIDDEN_ARGS
 /** Stripped from a worker's environment, on top of every TELEGRAM_* and IMESSAGE_* key. */
 export const STRIPPED_ENV = new Set(['TALOS_APP_BRIDGE', 'MCP_PROTOCOL_NEGOTIATION', 'TELEGRAM_BOT_TOKEN'])
 export const STRIPPED_PREFIXES = ['TELEGRAM_', 'IMESSAGE_']
-export const TELEGRAM_PLUGIN = 'telegram@claude-plugins-official'
-export const IMESSAGE_PLUGIN = 'imessage@claude-plugins-official'
+export { IMESSAGE_PLUGIN, TELEGRAM_PLUGIN } from './worker-plugins.ts'
 
 /** The protocol's ThreadId (`all` is a view, not a thread). */
 export const isThreadId = (s: string) => ThreadId.safeParse(s).success
@@ -159,7 +181,7 @@ export type WorkerInputs = {
   agentDir: string
   /**
    * The PermissionRequest hook the session's settings run: its script and the python3 that runs it, both absolute (worker-hook.ts).
-   * `state` (HookPlace.state): the thread-state hook was staged beside it, so the settings run it (never on a Talos distro).
+   * `state` (HookPlace.state): the thread-state hook is there (staged beside it, or in root's release on a Talos distro), so the settings run it.
    */
   permissionHook: { script: string; python: string; state?: unknown }
   /** The thread's folder; null = the agent folder. */
@@ -170,6 +192,8 @@ export type WorkerInputs = {
   model: string
   effort: string | null
   compactWindow?: number | null
+  /** The thread's own plugins (<name>@<marketplace>), already checked installed: on for this launch only (worker-plugins.ts). */
+  threadPlugins?: readonly string[]
   nonce: string
   /** The owner's permission flag (e.g. --dangerously-skip-permissions), when Main uses it. */
   permissionFlag: string | null
@@ -206,6 +230,7 @@ export type WorkerInputs = {
   autoContinueAtLimit?: boolean
   /** The thread's stored "Always allow" rules as Claude Code rule strings (always-rules.ts), read for this start; written into `permissions.allow`. */
   alwaysAllow?: readonly string[]
+  autoMemory?: { autoMemoryEnabled: boolean; autoMemoryDirectory?: string } // Main's auto-memory, mirrored; absent: Claude Code's default
 }
 
 export type WorkerSpec = {
@@ -253,7 +278,14 @@ export type Trusted = {
    */
   rootedHookDir?: string | null
   /** With rootedHookDir: the hook's script and the whole command the supervisor built for it (workerHookFixed). */
-  rootedHook?: { script: string; command: string; statusLine: string } | null
+  /** The thread-state script the settings must run (a Talos distro: root's, in its release). Absent: the copy staged in the Talos home. */
+  stateScript?: string
+  rootedHook?: {
+    script: string
+    command: string
+    statusLine: string
+    state?: { python: string; fixed: HookFixed; agentDir: string; board?: string | null } | null
+  } | null
 }
 
 /** The only permission flags a worker may carry: the ones Main's own launch can have, each one argv element. */
@@ -275,8 +307,6 @@ const WORKER_KEYS = new Set([
 export const argvLooksLikeMain = (argv: string[]) =>
   argv.some((a) => FORBIDDEN_ARGS.slice(0, 2).some((f) => a === f || a.startsWith(`${f}=`))) ||
   argv.includes('server:talos-app')
-
-const shq = (v: string) => `'${v.replaceAll("'", "'\\''")}'`
 
 /** What the hook is started with, fixed by the supervisor at the start: never read from the session's own environment. */
 export type HookFixed = {
@@ -366,8 +396,6 @@ export const HOOK_CLEAN_LINE_ROOTED = `[ -f "$0" ] || { printf '%s\\n' ${shq(ROO
 
 /** The line the clean second shell runs: `$0` the copy, `$1` the interpreter (the Mac's WorkerHook.cleanLine, word for word). */
 export const HOOK_CLEAN_LINE = '[ -f "$0" ] || exit 0; exec "$1" -I -S "$0"'
-/** The hook's locale: the Mac names en_US.UTF-8; a Linux box may have no such locale, and C.UTF-8 is always there. */
-export const HOOK_LANG = 'C.UTF-8'
 
 /**
  * Rooted mode (Fable R2-3, R3-1): the settings' hooks are exactly one PermissionRequest entry running exactly `command`, the one
@@ -376,7 +404,14 @@ export const HOOK_LANG = 'C.UTF-8'
  */
 export function rootedHookOnly(
   settings: Json,
-  r: { dir: string; script: string; command: string; statusLine: string },
+  r: {
+    dir: string
+    script: string
+    command: string
+    statusLine: string
+    /** The active verified release has the thread-state files: what the validator derives the state hooks from. Null or absent: none. */
+    state?: { python: string; fixed: HookFixed; agentDir: string; board?: string | null } | null
+  },
 ): void {
   const no = (code: WorkerSpecError, detail: string): never => {
     throw new WorkerSpecRefused(code, detail)
@@ -398,7 +433,19 @@ export function rootedHookOnly(
   const line = { type: 'command', command: r.statusLine, padding: 0 }
   if (JSON.stringify(sortKeys(settings.statusLine ?? null)) !== JSON.stringify(sortKeys(line)))
     no('forbidden_env', 'the status line is not the one Talos built')
-  const want = { PermissionRequest: [{ hooks: [{ type: 'command', timeout: 3600, command: r.command }] }] }
+  const want: Json = { PermissionRequest: [{ hooks: [{ type: 'command', timeout: 3600, command: r.command }] }] }
+  // the whole table, matchers and timeouts too: the state hooks only when the active release has them, from root's own file
+  if (r.state)
+    Object.assign(
+      want,
+      threadStateHookEntries(
+        rootedStateScript(r.script),
+        r.state.python,
+        r.state.fixed,
+        r.state.agentDir,
+        r.state.board ?? undefined,
+      ),
+    )
   if (JSON.stringify(sortKeys(settings.hooks ?? null)) !== JSON.stringify(sortKeys(want)))
     bad('settings run hooks other than the one Talos built')
   const p = settings.permissions
@@ -408,64 +455,22 @@ export function rootedHookOnly(
   if ((p as Json | undefined)?.disableAutoMode !== 'disable') no('forbidden_env', 'permissions.disableAutoMode')
 }
 
-/** The line the thread-state hook's clean shell runs: `$0` the copy, `$1` the interpreter, `$2` the mode, `$3` the agent folder, `$4` the bytecode prefix. */
-export const STATE_HOOK_CLEAN_LINE = '[ -f "$0" ] || exit 0; exec "$1" -B -X "pycache_prefix=$4" -I -S "$0" "$2" "$3"'
-/** Where the thread-state hook's bytecode would go: nowhere (-B writes none, and none is read from workers/_hook beside the script). */
-const STATE_HOOK_PYCACHE = '/nonexistent'
-
-/**
- * The thread-state hook's command (kit/hooks/thread-state.py), built like the permission hook's: a copy from the verified release
- * run by the resolved python3, isolated, in a clean environment where the role, the thread, the agent folder and the home are fixed
- * here and never the session's own (a thread folder's settings `env` cannot change whose state it reads). Only XDG_STATE_HOME
- * passes through, as it picks where the thread's compaction carry is kept, the same folder Main's hooks use.
- */
-export function threadStateHookCommand(
-  script: string,
-  python: string,
-  mode: 'inject' | 'save',
-  fixed: HookFixed,
-  agentDir: string,
-): string {
-  const set = [
-    `HOME=${shq(fixed.home)}`,
-    'PATH=/usr/bin:/bin',
-    `LANG=${HOOK_LANG}`,
-    'TALOS_SESSION_ROLE=worker',
-    `TALOS_APP_WORKER_THREAD=${shq(fixed.thread)}`,
-    `CLAUDE_PROJECT_DIR=${shq(agentDir)}`,
-    `XDG_STATE_HOME="\${XDG_STATE_HOME-}"`,
-  ]
-  return `f=${shq(script)}; exec /usr/bin/env -i ${set.join(' ')} /bin/sh -c ${shq(STATE_HOOK_CLEAN_LINE)} "$f" ${shq(python)} ${mode} ${shq(agentDir)} ${shq(STATE_HOOK_PYCACHE)}`
-}
-
 /** `settings` with the thread-state hook under hooks.SessionStart and hooks.PreCompact, next to the hooks already there. */
 export function withThreadStateHooks(settings: Json, i: WorkerInputs, script: string): Json | null {
   const hooks = settings.hooks
   if (hooks !== undefined && (hooks === null || typeof hooks !== 'object' || Array.isArray(hooks))) return null
   const out: Json = { ...((hooks as Json | undefined) ?? {}) }
-  const fixed = workerHookFixed(i)
-  const add = (event: string, mode: 'inject' | 'save', matcher?: string) => {
+  const mine = threadStateHookEntries(
+    script,
+    i.permissionHook.python,
+    workerHookFixed(i),
+    i.agentDir,
+    leadBoardPath(i.cwd) ?? undefined,
+  )
+  for (const event of ['SessionStart', 'PreCompact'] as const) {
     const had = out[event]
-    if (had !== undefined && !Array.isArray(had)) throw new Error(event)
-    out[event] = [
-      ...((had as unknown[] | undefined) ?? []),
-      {
-        ...(matcher ? { matcher } : {}),
-        hooks: [
-          {
-            type: 'command',
-            timeout: 5,
-            command: threadStateHookCommand(script, i.permissionHook.python, mode, fixed, i.agentDir),
-          },
-        ],
-      },
-    ]
-  }
-  try {
-    add('SessionStart', 'inject', 'startup|resume|clear|compact|fork')
-    add('PreCompact', 'save')
-  } catch {
-    return null
+    if (had !== undefined && !Array.isArray(had)) return null
+    out[event] = [...((had as unknown[] | undefined) ?? []), ...mine[event]]
   }
   return { ...settings, hooks: out }
 }
@@ -474,6 +479,8 @@ export function withThreadStateHooks(settings: Json, i: WorkerInputs, script: st
 function addThreadState(base: Json, perms: Json, i: WorkerInputs, script: string): Json | string {
   const hooked = withThreadStateHooks(base, i, script)
   if (!hooked) return 'the settings hooks cannot take the thread-state hook'
+  // a lead's fence denies Edit on the state file, so it has none and no rule for it: its BOARD.md is its state
+  if (leadBoardPath(i.cwd)) return { ...hooked, permissions: perms }
   const allow = perms.allow
   if (allow !== undefined && (!Array.isArray(allow) || !allow.every((r) => typeof r === 'string')))
     return 'the settings permissions.allow is not a list of rules'
@@ -526,8 +533,9 @@ const WORKER_SETTINGS_KEYS = new Set([
   'disableSkillShellExecution',
   'statusLine',
   'sandbox',
-  // Claude Code's own wait-then-continue at a usage limit: a boolean, held to the supervisor's reading by validateSpec
   'autoContinueAtUsageLimit',
+  'autoMemoryDirectory',
+  'autoMemoryEnabled',
 ])
 
 /**
@@ -554,26 +562,6 @@ export function withPermissionHook(settings: Json, script: string, python: strin
 
 const strippedKey = (k: string) =>
   STRIPPED_ENV.has(k) || STRIPPED_PREFIXES.some((p) => k.startsWith(p)) || shellSteeringKey(k)
-
-/**
- * What steers the shell Claude Code runs a hook's command in before that command runs (startup files, imported functions,
- * xtrace and its prompt, the loader, a charset module, a prefix Claude Code wraps every command in): never in a worker's
- * environment, whatever the login shell had.
- */
-export const SHELL_STEERING_ENV = new Set([
-  'SHELLOPTS',
-  'BASHOPTS',
-  'PS4',
-  'ENV',
-  'BASH_ENV',
-  // what loads code into that shell, or wraps every hook and command Claude Code runs
-  'GCONV_PATH',
-  'CLAUDE_CODE_SHELL_PREFIX',
-])
-/** The prefixes of what steers that shell (imported functions, the loader). */
-export const SHELL_STEERING_PREFIXES = ['BASH_FUNC_', 'LD_', 'DYLD_'] as const
-export const shellSteeringKey = (k: string) =>
-  SHELL_STEERING_ENV.has(k) || SHELL_STEERING_PREFIXES.some((p) => k.startsWith(p))
 
 /**
  * The rule a thread session's environment is stripped by, as data (built from the very lists strippedKey and
@@ -657,7 +645,7 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
   env.TALOS_SESSION_ROLE = 'worker'
   // the kit's session-start and compaction-guard leave Main's state to Main only for a session whose own state hook is registered
   // (addThreadState below): a worker without it (a Talos distro, the Mac app) keeps today's behaviour exactly
-  if (i.permissionHook.state && !i.rooted) env[THREAD_STATE_ENV] = '1'
+  if (i.permissionHook.state) env[THREAD_STATE_ENV] = '1'
   env.TALOS_APP_HOME = i.talosHome
   env.TALOS_APP_WORKER_NONCE = i.nonce
   // after the strip above: a login environment that had them never carries them in; only a resume of a cut turn does
@@ -695,17 +683,15 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
 
   // both channel plugins off for this session only (never the owner's user settings)
   // the settings' own env points the channel state dirs at the empty folder too: --settings outranks project and user env
-  const plugins: Record<string, boolean> = { [TELEGRAM_PLUGIN]: false, [IMESSAGE_PLUGIN]: false }
-  // with a list, every installed plugin that is not on it is off too
-  for (const key of mcp?.disabledPlugins ?? []) if (!isInstructionPlugin(key)) plugins[key] = false
+  // channel plugins off; with a list every installed plugin not on it is off too; the thread's own plugins on (worker-plugins.ts)
+  const plugins = workerPluginSwitches(i.threadPlugins, mcp?.disabledPlugins, isInstructionPlugin)
   let settings: Json = withInstructionFiles({
     enabledPlugins: plugins,
     env: { TELEGRAM_STATE_DIR: noChannel, IMESSAGE_STATE_DIR: noChannel, ...compactWindowEnv(i.compactWindow) },
   })
   if (i.effort !== null) settings.effortLevel = i.effort
-  // Claude Code's own wait-then-continue at a usage limit: it only ever waits for the reset (never usage credits or an upgrade) and
-  // goes on with the task. Always written, true or false: a missing key is read as on.
-  settings.autoContinueAtUsageLimit = i.autoContinueAtLimit ?? AUTO_CONTINUE_AT_LIMIT_DEFAULT
+  settings.autoContinueAtUsageLimit = i.autoContinueAtLimit ?? AUTO_CONTINUE_AT_LIMIT_DEFAULT // always written: a missing key reads as on
+  if (i.autoMemory) Object.assign(settings, i.autoMemory)
   // Claude Code's own computer use is off for every session; a list also turns off the browser server
   settings.deniedMcpServers = (connectorsOff(mcp) ? MCP_NEVER_OPEN : MCP_ALWAYS_DENIED).map((serverName) => ({
     serverName,
@@ -764,9 +750,14 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
     const added = addThreadState(withState, perms, i, join(workerHookDir(i.talosHome), STATE_HOOK))
     if (typeof added === 'string') return no('fence_unmergeable', added)
     withState = added
+  } else if (i.permissionHook.state && i.rooted) {
+    // a Talos distro: the same two hooks from root's release, and nothing else (no allow rule: rooted settings only narrow)
+    const hooked = withThreadStateHooks(withState, i, rootedStateScript(i.permissionHook.script))
+    if (!hooked) return no('fence_unmergeable', 'the settings hooks cannot take the thread-state hook')
+    withState = hooked
   }
   // the thread's stored Always allow rules, as Claude Code's own rule strings: its engine decides what they cover (never on a Talos distro)
-  const alwaysWhy = i.rooted ? null : addAlwaysAllow(perms, i.alwaysAllow ?? [])
+  const alwaysWhy = i.rooted ? null : addAlwaysAllow(perms, i) // the extra lock filters the stored rules inside
   if (alwaysWhy) return no('fence_unmergeable', alwaysWhy)
   // the status line records the session's plan-usage reading for the hub (protocol usage-readings.ts), run by the hook's python3;
   // it takes the place of any other status line, which a thread session outside the agent folder does not load anyway
@@ -803,6 +794,7 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
     settingSources: i.settingSources ?? null,
     outsideAgentFolder: i.cwd !== null && i.settingSources !== undefined,
     osSandbox: i.osSandbox ?? null,
+    ...(i.rooted ? { stateScript: rootedStateScript(i.permissionHook.script) } : {}),
     ...(i.autoContinueAtLimit === undefined ? {} : { autoContinueAtLimit: i.autoContinueAtLimit }),
     allow: workerAllowRules(i),
   })
@@ -913,7 +905,7 @@ export function validateSpec(spec: WorkerSpec, trusted: Trusted): void {
   // leave Main's state to Main only then): neither without the other
   const stateCmd = (event: string, mode: string) => {
     const list = (settings.hooks as Json | undefined)?.[event]
-    const script = join(workerHookDir(home), STATE_HOOK)
+    const script = trusted.stateScript ?? join(workerHookDir(home), STATE_HOOK)
     return (
       Array.isArray(list) &&
       list.some((e) =>
@@ -934,12 +926,13 @@ export function validateSpec(spec: WorkerSpec, trusted: Trusted): void {
     rootedHookOnly(settings, {
       dir: trusted.rootedHookDir,
       ...(trusted.rootedHook as { script: string; command: string; statusLine: string }),
+      state: trusted.rootedHook?.state ?? null,
     })
   }
   // a setting that switches every hook off drops the guards' hook and the permission relay: wider than Main
   if (settings.disableAllHooks !== undefined && settings.disableAllHooks !== false) no('escalation', 'disableAllHooks')
   const plugins = (settings.enabledPlugins ?? {}) as Json
-  if (plugins[TELEGRAM_PLUGIN] !== false || plugins[IMESSAGE_PLUGIN] !== false) no('forbidden_env', 'enabledPlugins')
+  if (pluginSwitchesRefused(plugins)) no('forbidden_env', 'enabledPlugins')
   const deniedServers = Array.isArray(settings.deniedMcpServers) ? (settings.deniedMcpServers as unknown[]) : []
   for (const n of MCP_ALWAYS_DENIED)
     if (!deniedServers.some((d) => (d as Json | null)?.serverName === n)) no('forbidden_env', 'deniedMcpServers')

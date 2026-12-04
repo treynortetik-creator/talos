@@ -1,4 +1,5 @@
 import CryptoKit
+import TalosDesktopCore
 import Foundation
 
 /// Installs Claude Code with Anthropic's own installer script, only when `claude` is missing. The script is the exact copy this Talos was
@@ -18,10 +19,12 @@ public struct ClaudeInstaller: Sendable {
   public var version: String
   public var env: [String: String]
   public var bash = "/bin/bash"
-  public var timeout: Double = 900
+  public var timeout: Double = 600
   /// Where Claude Code lands (`~/.local/bin/claude`); checked after the script ran.
   public var expectedBinary: String
   public var workDir: String
+  /// What the script said and why a step failed goes here (the app's log), never to the owner's screen.
+  public var log: @Sendable (String) -> Void = { _ in }
 
   public init(
     env: [String: String], home: String, workDir: String, scriptPath: String?, sha256: String = ClaudeInstaller.pinnedScriptSHA256,
@@ -35,29 +38,40 @@ public struct ClaudeInstaller: Sendable {
     expectedBinary = home + "/.local/bin/claude"
   }
 
-  /// nil: installed. Otherwise what to tell the owner.
+  /// nil: installed. Otherwise what to tell the owner: plain words and Retry, never the script's own output (that is logged).
   public func run() -> String? {
+    let last = ClaudeCodeUpgrade.lastResort
     guard version.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil else {
-      return "The Claude Code version this Talos asks for (\(version)) is not a plain version number."
+      log("claude installer: the version this Talos asks for (\(version)) is not a plain version number")
+      return "Talos can't install Claude Code with this build. Press Retry. \(last)"
     }
     guard let scriptPath, let data = FileManager.default.contents(atPath: scriptPath) else {
-      return "This build of Talos has no Claude Code installer inside it. Install Claude Code yourself (https://claude.ai/code), then press Retry."
+      log("claude installer: no script inside this build")
+      return "This build of Talos has no Claude Code installer inside it. Press Retry. \(last)"
     }
     let got = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     guard got == sha256 else {
-      return "The Claude Code installer inside this Talos is not the one it was released with (its checksum differs), so Talos did not run it. "
-        + "Reinstall Talos, or install Claude Code yourself (https://claude.ai/code), then press Retry."
+      log("claude installer: checksum \(got) is not the pinned one")
+      return "The Claude Code installer inside this Talos is not the one it was released with, so Talos did not run it. Reinstall Talos, then press Retry."
     }
     let dir = workDir + "/.talos-claude-" + UUID().uuidString
     do { try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) } catch {
-      return "Talos couldn't make a folder to run Claude Code's installer in: \(error.localizedDescription)"
+      log("claude installer: could not make \(dir): \(error.localizedDescription)")
+      return "Talos couldn't make a folder to run the Claude Code installer in. Press Retry. \(last)"
     }
     defer { try? FileManager.default.removeItem(atPath: dir) }
-    let r = ProcessRunner.run([bash, scriptPath, version], env: Self.minimalEnv(env), cwd: dir, timeout: timeout)
-    if r.timedOut { return "Installing Claude Code took too long and was stopped. Press Retry." }
-    guard r.ok else { return "Installing Claude Code failed.\n\(CloneProvisioner.said(r))\nPress Retry." }
+    let r = ProcessRunner.run([bash, scriptPath, version], env: Self.minimalEnv(env), cwd: dir, timeout: timeout, killGroup: true)
+    if r.timedOut {
+      log("claude installer: stopped after \(Int(timeout)) s")
+      return "Installing Claude Code took too long and was stopped. Press Retry. \(last)"
+    }
+    guard r.ok else {
+      log("claude installer: exit \(r.status): \(CloneProvisioner.said(r))")
+      return "Installing Claude Code failed. Press Retry. \(last)"
+    }
     guard FileManager.default.isExecutableFile(atPath: expectedBinary) else {
-      return "The Claude Code installer finished, but \(expectedBinary) is not there. Press Retry."
+      log("claude installer: finished but \(expectedBinary) is not there")
+      return "The Claude Code installer finished, but Claude Code is not where it should be. Press Retry. \(last)"
     }
     return nil
   }

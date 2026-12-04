@@ -1,0 +1,96 @@
+// The join lock (`<home>/join.lock`): one join at a time, shared by join, --undo, --discard-unfinished and rotate. No key is read or
+// written here. The file holds `<pid>.<token>`; see `takeLock` for who may take it over and how.
+import { randomBytes } from 'node:crypto'
+import { closeSync, openSync, readFileSync, writeSync } from 'node:fs'
+import { join } from 'node:path'
+import type { BridgePaths } from './config.ts'
+import { ensureDir, mtimeMs, removeFile } from './fsutil.ts'
+
+const LOCK_STALE_MS = 5 * 60_000
+
+export type Lock = { release: () => void; held: () => boolean }
+
+/** True only when the process is certainly gone (`kill(pid, 0)` says ESRCH). Alive, not ours to signal (EPERM), or no pid at all: false. */
+function pidIsGone(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return false
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ESRCH'
+  }
+}
+
+/**
+ * One join at a time. The lock file holds `<pid>.<token>`: the owner checks the token is still its own before every risky step, and
+ * releases only its own. Null when another join holds it:
+ * - a holder whose pid is alive (or of another user, EPERM) is never taken over, whatever the age of the file;
+ * - a lock whose pid is gone (SIGKILL) is taken over at once, and one that names no pid after five minutes;
+ * - a takeover is done under a gate file, one taker at a time: the taker judges the lock again inside the gate, removes it and makes its
+ *   own with an exclusive create, so two takers can never both end up holding it (a taker that finds the lock changed gives way).
+ */
+export function takeLock(p: BridgePaths): Lock | null {
+  const path = join(p.home, 'join.lock')
+  const gate = join(p.home, 'join.lock.takeover')
+  ensureDir(p.home)
+  const token = `${process.pid}.${randomBytes(8).toString('hex')}`
+  const read = (f = path) => {
+    try {
+      return readFileSync(f, 'utf8').trim()
+    } catch {
+      return undefined
+    }
+  }
+  const mine = (): Lock => ({
+    held: () => read() === token,
+    release: () => (read() === token ? removeFile(path) : undefined),
+  })
+  /** An exclusive create: our lock, null when it was not ours after all, or 'exists'. */
+  const create = (): Lock | null | 'exists' => {
+    try {
+      const fd = openSync(path, 'wx', 0o600)
+      writeSync(fd, `${token}\n`)
+      closeSync(fd)
+      return read() === token ? mine() : null
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+      return 'exists'
+    }
+  }
+  const made = create()
+  if (made !== 'exists') return made
+  const judged = read()
+  if (judged === undefined) {
+    const again = create() // it vanished between the two looks
+    return again === 'exists' ? null : again
+  }
+  const owner = Number(judged.split('.')[0])
+  const known = Number.isInteger(owner) && owner > 0
+  if (known && !pidIsGone(owner)) return null // alive: never taken over on age alone
+  if (!known && Date.now() - mtimeMs(path) < LOCK_STALE_MS) return null // names no pid: by its age
+  // take over, one taker at a time
+  let gateFd: number
+  try {
+    gateFd = openSync(gate, 'wx', 0o600)
+    writeSync(gateFd, `${process.pid}\n`)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+    // another taker is in the gate; one that died there (or sat for ten seconds) is cleared for the next try, not now
+    const holder = Number(read(gate))
+    if (pidIsGone(holder) || Date.now() - mtimeMs(gate) > 10_000) removeFile(gate)
+    return null
+  }
+  try {
+    if (read() !== judged) return null // it changed under us (another taker got there first): give way
+    lockTestSeam.beforeRemove?.()
+    removeFile(path)
+    const r = create()
+    return r === 'exists' ? null : r
+  } finally {
+    closeSync(gateFd)
+    removeFile(gate)
+  }
+}
+
+/** TESTS ONLY: runs inside a takeover, after its last check and before it removes the dead lock, where a second taker could get in. */
+export const lockTestSeam: { beforeRemove?: () => void } = {}

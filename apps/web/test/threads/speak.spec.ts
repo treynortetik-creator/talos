@@ -143,7 +143,7 @@ test('a long message read in pieces: the first plays at once, then each next pie
       w.__elements.add(a)
       const parts = w.__talosAudio.state().item?.parts
       if (parts && parts.length >= w.__order.length) w.__order = parts.map((p) => p.mediaId)
-      const id = /md_[0-9A-Z]{26}/.exec(a.currentSrc)?.[0] ?? ''
+      const id = a.dataset.piece ?? '' // the piece, not its src: the next piece may play from a blob URL
       if (w.__played[w.__played.length - 1] !== id) w.__played.push(id)
     })
   })

@@ -1,16 +1,24 @@
 // `/enroll#code` (spec 8.2, 5.3). Two halves: passkey, then the device key bound to the code. The code lives in the URL
 // fragment only. On iOS outside the Home Screen app the code is NOT consumed: the page offers [Copy setup link].
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
-import { PC_PAIR, useHost } from '../../lib/hostWords.ts'
+import {
+  LINUX_CONFIRM_STEP,
+  LINUX_PAIR,
+  MAC_APP_CONNECT,
+  MAC_PHONE_LINK,
+  PAIR_WAYS,
+  PC_PAIR,
+  useHost,
+} from '../../lib/hostWords.ts'
 import { createHttp } from '../../lib/http.ts'
-import { inShell } from '../../lib/native/shell.ts'
+import { getShell, inShell } from '../../lib/native/shell.ts'
 import { getPlatform } from '../../lib/platform.ts'
 import type { SocketClient } from '../../lib/socketClient.ts'
 import { Button, Input } from '../../ui/index.ts'
-import { Mascot, type MascotState } from '../../ui/Mascot.tsx'
 import { markFirstRun } from '../agent-config/firstRun.ts'
+import { Card, EnrollDeadEnd } from './EnrollCards.tsx'
 import { EnrollError, parseSetupLink, runEnrollment } from './passkeys.ts'
 import { useSession } from './session.ts'
 import { useLeaveIfPaired } from './stillPaired.ts'
@@ -30,22 +38,11 @@ type Step =
 const http = createHttp()
 
 /**
- * How long the phone waits for the Mac's y/N before it says so (audit D56). The setup link itself lives 10 minutes; this
- * is the point where "still waiting" stops being a good answer and the person needs to know what to check.
+ * How long the page waits for the computer's y/N before it says so (audit D56). One deadline for every screen, and never longer
+ * than the Mac app offers the four words for (`PairingSession.defaultPinWait`, 55 s; the page's clock starts a little earlier than
+ * the Mac's, so the page is the first to say so). A test holds the two together.
  */
-export const CONFIRM_WAIT_MS = 90_000
-
-function Card({ mascot, title, children }: { mascot: MascotState; title: string; children?: React.ReactNode }) {
-  return (
-    <main className="grid min-h-dvh place-items-center bg-bg p-4">
-      <div className="flex w-full max-w-[420px] flex-col items-center gap-4 incised rounded-card bg-surface p-7 text-center">
-        <Mascot state={mascot} size={112} decorative />
-        <h1 className="m-0 font-display text-2xl font-semibold">{title}</h1>
-        {children}
-      </div>
-    </main>
-  )
-}
+export const CONFIRM_WAIT_MS = 50_000
 
 export function EnrollPage() {
   const nav = useNavigate()
@@ -56,6 +53,7 @@ export function EnrollPage() {
   const ios = platform.isIos()
   const installed = platform.installState() === 'installed'
   const shell = inShell()
+  const macApp = getShell() !== null
   const [code, setCode] = useState<string | null>(() => parseSetupLink(location.hash))
   const [pasted, setPasted] = useState('')
   const [copied, setCopied] = useState(false)
@@ -64,17 +62,39 @@ export function EnrollPage() {
     return parseSetupLink(location.hash) ? { kind: 'ready' } : { kind: 'paste' }
   })
 
+  const run = useRef(0) // which attempt is current: a new code makes an older attempt's answer stale
+  const codeNow = useRef(code)
+  codeNow.current = code
+
+  // A new code can arrive while this page is open (the Mac's "Make a new code", or Start again): only the address fragment changes,
+  // so the page is not reloaded. Follow it, and drop whatever the old code was doing.
+  useEffect(() => {
+    const onHash = () => {
+      const c = parseSetupLink(location.hash)
+      if (!c || c === codeNow.current) return
+      run.current++
+      setCode(c)
+      setPasted('')
+      setStep(ios && !installed ? { kind: 'ios-install' } : { kind: 'ready' })
+    }
+    addEventListener('hashchange', onHash)
+    return () => removeEventListener('hashchange', onHash)
+  }, [ios, installed])
+
   // Not with a link in hand: pairing again with a new link is something the owner asked for.
   useLeaveIfPaired(step.kind === 'paste' && !code, client.deviceKey, () => nav('/', { replace: true }))
 
   const start = async (c: string) => {
     if (!client.ensureDevice) return setStep({ kind: 'error', message: 'This build cannot enroll.' })
     setStep({ kind: 'running' })
+    const mine = ++run.current
     try {
       const { words, deviceId } = await runEnrollment(c, client as SocketClient)
+      if (run.current !== mine) return
       setStep({ kind: 'confirm', words, deviceId })
       void (client as SocketClient).start({ pinned: false })
     } catch (e) {
+      if (run.current !== mine) return
       if (e instanceof EnrollError) {
         if (e.kind === 'expired') return setStep({ kind: 'expired' })
         if (e.kind === 'cancelled') return setStep({ kind: 'ready' })
@@ -86,7 +106,8 @@ export function EnrollPage() {
   }
 
   // After the device key is registered, wait for the Mac's y/N (device.pinned) with /api/me as a fallback. After
-  // CONFIRM_WAIT_MS the screen turns into the timeout state, but we keep listening: a late "y" still finishes setup.
+  // CONFIRM_WAIT_MS the screen turns into the timeout state, which says nothing was connected. The listening goes on only because the Mac
+  // offers the words a few seconds longer than this page waits: a "y" already on its way still finishes setup, and nothing promises it.
   const deviceId = step.kind === 'confirm' || step.kind === 'timeout' ? step.deviceId : null
   const timedOut = step.kind === 'timeout'
   useEffect(() => {
@@ -160,24 +181,17 @@ export function EnrollPage() {
     case 'paste':
       return (
         <Card mascot="pleased" title={`Set up ${agent} on this device`}>
-          {host === 'windows' ? (
+          {macApp ? (
+            <p className="m-0 text-text-2">{MAC_APP_CONNECT}</p>
+          ) : host === 'windows' ? (
             <p className="m-0 text-text-2">{PC_PAIR}</p>
           ) : host === 'linux' ? (
-            <p className="m-0 text-text-2">
-              Start pairing on your computer (<code>talos-app enroll</code> in a terminal there), copy the link it gives
-              you, then paste it here.
-            </p>
+            <p className="m-0 text-text-2">{LINUX_PAIR}</p>
           ) : host === 'mac' ? (
-            // a Mac has no pairing menu item (the old sentence named the PC tray's): Terminal is its way
-            <p className="m-0 text-text-2">
-              Start pairing on your Mac: run <code>talos-app enroll</code> in Terminal, copy the link it gives you, then
-              paste it here.
-            </p>
+            <p className="m-0 text-text-2">{MAC_PHONE_LINK}</p>
           ) : (
             <p className="m-0 text-text-2">
-              Start pairing on your computer: on a Mac or Linux, run <code>talos-app enroll</code> in Terminal; on a
-              Windows PC, click the Talos icon by the clock and choose <strong>Pair a phone…</strong>. Copy the link it
-              gives you, then paste it here.
+              Start pairing on your computer: {PAIR_WAYS}. Copy the link it gives you, then paste it here.
             </p>
           )}
           <Button className="w-full" onClick={async () => paste(await platform.clipboard.read())}>
@@ -236,7 +250,7 @@ export function EnrollPage() {
     case 'confirm':
       return (
         <Card mascot="pleased" title="Check your computer">
-          <p className="m-0 text-text-2">Confirm these four words at the prompt in your terminal:</p>
+          <p className="m-0 text-text-2">Check that your computer shows these four words, and confirm them there:</p>
           <p className="m-0 font-mono text-lg font-semibold" data-testid="fingerprint">
             {step.words.join(' ')}
           </p>
@@ -247,36 +261,13 @@ export function EnrollPage() {
       )
     case 'timeout':
       return (
-        <Card mascot="worried" title="Your computer has not answered">
-          <p className="m-0 text-text-2">
-            Nothing on your computer has confirmed the words{' '}
-            <span className="font-mono font-semibold" data-testid="fingerprint">
-              {step.words.join(' ')}
-            </span>{' '}
-            yet. This device is already waiting on your computer, so the link you scanned is used up; only your computer
-            saying yes finishes it from here.
-          </p>
-          <ol className="m-0 w-full list-decimal pl-6 text-left text-text-2">
-            <li>
-              Look at your computer: it shows the same four words. If they match, answer <strong>Yes</strong> (in a
-              terminal, type <strong>y</strong>).
-            </li>
-            <li>
-              If that window or terminal is closed, answer from a terminal with <code>talos-app enroll --confirm</code>,
-              or start pairing again for a new link.
-            </li>
-            <li>
-              If your computer is asleep or Talos is not running there, wake it and start Talos (on Windows: open Talos
-              from its icon by the clock and choose <strong>Start Talos</strong>), then pair again for a new link.
-            </li>
-          </ol>
-          <p role="status" className="m-0 text-sm text-text-2">
-            This page keeps listening and finishes by itself once your computer says yes.
-          </p>
-          <Button variant="outline" className="w-full" onClick={() => setStep({ kind: 'paste' })}>
-            Start over with a new link
-          </Button>
-        </Card>
+        <EnrollDeadEnd
+          kind="timeout"
+          words={step.words}
+          host={host}
+          macApp={macApp}
+          onPaste={() => setStep({ kind: 'paste' })}
+        />
       )
     case 'done':
       return (
@@ -287,21 +278,9 @@ export function EnrollPage() {
         </Card>
       )
     case 'denied':
-      return (
-        <Card mascot="worried" title="Your computer said no to this device">
-          <p role="alert" className="m-0 text-text-2">
-            If this was a mistake, start pairing again on your computer.
-          </p>
-        </Card>
-      )
+      return <EnrollDeadEnd kind="denied" host={host} macApp={macApp} onPaste={() => setStep({ kind: 'paste' })} />
     case 'expired':
-      return (
-        <Card mascot="worried" title="This link expired">
-          <p role="alert" className="m-0 text-text-2">
-            This link expired. Start pairing again on your computer for a fresh one.
-          </p>
-        </Card>
-      )
+      return <EnrollDeadEnd kind="expired" host={host} macApp={macApp} onPaste={() => setStep({ kind: 'paste' })} />
     case 'error':
       return (
         <Card mascot="worried" title="Something went wrong">

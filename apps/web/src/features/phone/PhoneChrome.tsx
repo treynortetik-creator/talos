@@ -8,19 +8,8 @@ import { useTalos } from '../../lib/client.ts'
 import { useThreadStatus } from '../../lib/threadStatus.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { cn } from '../../ui/cn.ts'
-import {
-  IconBell,
-  IconBook,
-  IconBrowser,
-  IconBug,
-  IconClock,
-  IconClose,
-  IconFile,
-  IconMic,
-  IconSettings,
-  IconTerminal,
-  IconThreads,
-} from '../../ui/icons.tsx'
+import { GreekIcon } from '../../ui/GreekIcon.tsx'
+import { IconBrowser, IconClock, IconClose, IconMic, IconThreads } from '../../ui/icons.tsx'
 import { keepEscapeInBox, Sheet, SheetClose, SheetContent, SheetTitle } from '../../ui/index.ts'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { Wordmark } from '../../ui/Wordmark.tsx'
@@ -242,7 +231,7 @@ function MenuBody({ onClose, onEditThread }: { onClose: () => void; onEditThread
         {!search.searching && (
           <>
             <NavLink to="/" end className={link} onClick={onClose}>
-              <IconBell width={20} height={20} />
+              <GreekIcon name="needs" />
               Needs you
               {needs > 0 && count(needs, `${needs} need you`)}
             </NavLink>
@@ -341,19 +330,19 @@ function MenuBody({ onClose, onEditThread }: { onClose: () => void; onEditThread
       </nav>
       <div className="mt-auto border-t border-chrome-line p-2">
         <NavLink to="/memory" className={link} onClick={onClose}>
-          <IconBook width={20} height={20} />
+          <GreekIcon name="nyx" />
           Nyx
         </NavLink>
         {filesOn && (
           <NavLink to="/files" className={link} onClick={onClose}>
-            <IconFile width={20} height={20} />
+            <GreekIcon name="files" />
             {THREAD_FILES_TITLE}
           </NavLink>
         )}
         {/* the remote terminal (watch, type, or a shell on the Mac), once the Mac lists it: as in the computer's sidebar */}
         {termViewListed && (
           <NavLink to="/terminal" className={link} onClick={onClose} data-testid="menu-terminal">
-            <IconTerminal width={20} height={20} />
+            <GreekIcon name="terminal" />
             Terminal
           </NavLink>
         )}
@@ -365,7 +354,7 @@ function MenuBody({ onClose, onEditThread }: { onClose: () => void; onEditThread
           </NavLink>
         )}
         <NavLink to="/settings" className={link} onClick={onClose}>
-          <IconSettings width={20} height={20} />
+          <GreekIcon name="settings" />
           Settings
         </NavLink>
         <button
@@ -378,7 +367,7 @@ function MenuBody({ onClose, onEditThread }: { onClose: () => void; onEditThread
             void whenGone('[data-testid="phone-menu"]').then(openBugReport)
           }}
         >
-          <IconBug width={20} height={20} />
+          <GreekIcon name="bug" />
           Report a bug
         </button>
       </div>

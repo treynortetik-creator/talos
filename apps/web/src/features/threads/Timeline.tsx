@@ -11,6 +11,7 @@ import { Mascot } from '../../ui/Mascot.tsx'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
 import { needsOwnerNow, placedAt } from '../cards/logic.ts'
 import { useNow } from '../cards/util.ts'
+import { isCovered, whenUncovered } from '../look/idle/cover.ts'
 import { ImageViewer, useVoiceOrder, VoiceOrderContext } from './Attachments.tsx'
 import { shownChoicesId } from './ChoiceButtons.tsx'
 import {
@@ -233,6 +234,8 @@ export function Timeline({
   useEffect(() => {
     const mark = () => {
       if (document.hidden) return
+      // The idle scene hides this thread: what arrives behind it is not read until it is uncovered and painted (see below)
+      if (isCovered(threadId)) return
       // Nothing on screen yet while the Mac may hold unread messages: they have not been seen, so they stay unread. This
       // sits here, not around the first call, so a tab switch cannot clear them either.
       const shown = lastSeq > 0 || messages.length > 0 || !hasMore
@@ -241,7 +244,12 @@ export function Timeline({
     }
     mark()
     document.addEventListener('visibilitychange', mark)
-    return () => document.removeEventListener('visibilitychange', mark)
+    // once the idle scene has gone and the thread has painted, the normal check runs again; a thread left behind drops its own
+    const offUncovered = whenUncovered(threadId, mark)
+    return () => {
+      document.removeEventListener('visibilitychange', mark)
+      offUncovered()
+    }
   }, [client, threadId, lastSeq, inboxSeq, hasMore, messages.length, paging])
 
   // Older rows were prepended: keep the owner on the message they were reading, not at the top of the new page.

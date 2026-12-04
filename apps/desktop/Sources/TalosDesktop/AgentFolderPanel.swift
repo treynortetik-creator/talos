@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
+import TalosDesktopCore
 import TalosSupervisor
 
-/// The Agent folder row's controls: the folder box and the three ways, then whatever card the flow is showing. All the
+/// The Agent folder row's controls: the chosen folder with its picker, and the three ways, then whatever card the flow is showing. All the
 /// decisions are the flow's; this only draws them.
 struct AgentFolderPanel: View {
   @ObservedObject var flow: AgentFolderFlow
@@ -10,8 +11,10 @@ struct AgentFolderPanel: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
       HStack {
-        TextField("~/talos-agent", text: $flow.path).textFieldStyle(.roundedBorder).accessibilityIdentifier("agent-folder-path")
-        Button("Browse…") { browse() }
+        // A folder is picked, never typed or pasted: a pasted path carries smart quotes and stray spaces that made a valid folder "not exist".
+        Text(flow.path).font(.system(size: 12, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+          .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled).accessibilityIdentifier("agent-folder-path")
+        Button("Choose folder…") { browse() }
       }
       HStack {
         Button("Create") { Task { await flow.create() } }
@@ -37,12 +40,14 @@ struct AgentFolderPanel: View {
       progressList(lines)
     case .provisionFailed(let lines, let message):
       progressList(lines)
-      note(message).foregroundStyle(.red)
+      note("Talos couldn\u{2019}t finish getting ready. Nothing was deleted.").foregroundStyle(.red)
+      DisclosureGroup(OnboardingCopy.details) { note(message) }.font(.caption)
       Button(lines.contains { $0.step == .developerTools && { if case .failed = $0.state { return true } else { return false } }($0) } ? "Try again" : "Retry") {
         Task { await flow.retryProvision() }
       }
     case .confirmAdopt(_, let plan, _):
-      note(plan)
+      ForEach(AdoptPlanText.sentences(plan), id: \.self) { note($0) }
+      DisclosureGroup(OnboardingCopy.details) { note(plan) }.font(.caption)
       HStack {
         Button("Connect") { Task { await flow.confirm() } }
         Button("Cancel") { flow.cancel() }
@@ -53,17 +58,13 @@ struct AgentFolderPanel: View {
         Button("Replace") { Task { await flow.confirm() } }
         Button("Leave it") { flow.cancel() }
       }
-    case .offerUpgrade(_, let version, let command, let note):
+    case .offerUpgrade(let dir, _, _, let note):
       self.note(note).foregroundStyle(.green)
-      self.note("This is a kit \(version) folder. To see what an update would change (it changes nothing), Talos can run:\n\(command)")
+      self.note("This folder is from an older Talos. Update it to bring it up to date. Your notes and memory are kept.")
       HStack {
-        Button("Show what it would change") { Task { await flow.showUpgrade() } }
+        Button(SetupFailure.updateItLabel) { Task { await flow.updateFolder(dir: dir) } }
         Button("Not now") { flow.declineUpgrade() }
       }
-    case .upgradePreview(let text, let command, let note):
-      self.note(note).foregroundStyle(.green)
-      self.note(text)
-      self.note("To apply the update, run this in Terminal without --dry-run:\n\(command.replacingOccurrences(of: " --dry-run", with: ""))")
     case .confirmClone(let clone, _):
       note(
         "Talos will run this clone's install.sh and start your agent with its Talos mod:\n\(clone)\n"
@@ -76,6 +77,24 @@ struct AgentFolderPanel: View {
       }
     case .done(let m): note(m).foregroundStyle(.green)
     case .failed(let m): note(m).foregroundStyle(.red)
+    case .stopped(let failure):
+      note(failure.heading).font(.caption.bold()).foregroundStyle(.red)
+      note(failure.sentence).foregroundStyle(.red)
+      ForEach(failure.lines, id: \.self) { note($0) }
+      HStack {
+        if let label = failure.primaryLabel {
+          Button(label) {
+            Task {
+              if failure.primary == .updateIt { await flow.updateFolder() } else { await flow.create() }
+            }
+          }
+        }
+        if failure.offersAnotherFolder { Button(SetupFailure.chooseAnotherFolderLabel) { browse() } }
+        Button(SetupFailure.reportBugLabel) {
+          SetupReportSheet.present(talosWindow: WebController.shared.hasRelay, openTalos: { WebController.shared.show() })
+        }
+      }
+      .accessibilityIdentifier("agent-folder-stopped")
     }
   }
 
@@ -98,10 +117,6 @@ struct AgentFolderPanel: View {
   }
 
   private func browse() {
-    let p = NSOpenPanel()
-    p.canChooseFiles = false
-    p.canChooseDirectories = true
-    p.canCreateDirectories = true
-    if p.runModal() == .OK, let u = p.url { flow.path = u.path }
+    if let chosen = FolderPicker.choose(startingAt: flow.path) { flow.path = chosen }
   }
 }

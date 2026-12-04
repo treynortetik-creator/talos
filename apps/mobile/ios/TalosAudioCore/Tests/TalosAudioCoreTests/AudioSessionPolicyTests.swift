@@ -70,7 +70,8 @@ final class AudioSessionPolicyTests: XCTestCase {
         let p = AudioSessionPolicy(driver: s)
         try p.configureAtLaunch()
         try p.set(.idle)
-        XCTAssertEqual(s.events, [.apply(.parked), .apply(.parked)])
+        // parked once at launch; the repeat idle neither deactivates nor re-applies the category
+        XCTAssertEqual(s.events, [.apply(.parked)])
     }
 
     func testFailureKeepsTheOldModeAndThrows() throws {
@@ -155,5 +156,108 @@ final class AudioSessionPolicyTests: XCTestCase {
         XCTAssertNil(AudioMode(rawValue: "PLAYBACK"))
         XCTAssertNil(AudioMode(rawValue: "auto"))
         XCTAssertNil(AudioMode(rawValue: "record"))  // an old page: refused cleanly
+    }
+}
+
+/// One listen logged nine interruptions: every set() re-applied the category. A set to the mode already applied does nothing.
+final class AudioSessionNoOpTests: XCTestCase {
+    func testSameModeAgainDoesNotTouchTheSession() throws {
+        let s = FakeSession()
+        let p = AudioSessionPolicy(driver: s)
+        try p.configureAtLaunch()
+        try p.set(.playback)
+        s.events.removeAll()
+        try p.set(.playback)
+        try p.set(.playback)
+        XCTAssertEqual(s.events, [])
+        try p.set(.paused)
+        s.events.removeAll()
+        try p.set(.paused)
+        XCTAssertEqual(s.events, [])
+    }
+
+    func testIdleAgainAfterLaunchOrIdleDoesNotTouchTheSession() throws {
+        let s = FakeSession()
+        let p = AudioSessionPolicy(driver: s)
+        try p.configureAtLaunch()
+        s.events.removeAll()
+        try p.set(.idle)
+        XCTAssertEqual(s.events, [])
+    }
+
+    func testAChangedModeIsApplied() throws {
+        let s = FakeSession()
+        let p = AudioSessionPolicy(driver: s)
+        try p.configureAtLaunch()
+        try p.set(.playback)
+        s.events.removeAll()
+        try p.set(.idle)
+        XCTAssertEqual(s.events, [.active(false, true), .apply(.parked)])
+        s.events.removeAll()
+        try p.set(.playback)
+        XCTAssertEqual(s.events, [.apply(.playing), .active(true, false)])
+    }
+
+    func testAPendingInterruptionMakesTheSameModeApplyAgain() throws {
+        let s = FakeSession()
+        let p = AudioSessionPolicy(driver: s)
+        try p.configureAtLaunch()
+        try p.set(.playback)
+        p.handle(.began)
+        s.events.removeAll()
+        try p.set(.playback)
+        XCTAssertEqual(s.events, [.apply(.playing), .active(true, false)])
+        // applying cleared the pending interruption: the next same-mode call is a no-op again
+        s.events.removeAll()
+        try p.set(.playback)
+        XCTAssertEqual(s.events, [])
+    }
+
+    func testAnInterruptionThatEndsWithoutResumingMakesTheSameModeApplyAgain() throws {
+        // iOS deactivated the session for the call; Play after it must activate again, not be skipped as "unchanged"
+        let s = FakeSession()
+        let p = AudioSessionPolicy(driver: s)
+        try p.configureAtLaunch()
+        try p.set(.playback)
+        p.handle(.began)
+        try p.interruptionEnded(shouldResume: false)
+        s.events.removeAll()
+        try p.set(.playback)
+        XCTAssertEqual(s.events, [.apply(.playing), .active(true, false)])
+    }
+
+    func testAMediaServicesResetMakesTheSameModeApplyAgain() throws {
+        let s = FakeSession()
+        let p = AudioSessionPolicy(driver: s)
+        try p.configureAtLaunch()
+        try p.set(.playback)
+        p.mediaServicesWereReset()
+        s.events.removeAll()
+        try p.set(.playback)
+        XCTAssertEqual(s.events, [.apply(.playing), .active(true, false)])
+    }
+
+    func testAFailedApplyIsRetriedNotRemembered() throws {
+        let s = FakeSession()
+        let p = AudioSessionPolicy(driver: s)
+        try p.configureAtLaunch()
+        s.failNext = true
+        XCTAssertThrowsError(try p.set(.playback))
+        s.events.removeAll()
+        try p.set(.playback)
+        XCTAssertEqual(s.events, [.apply(.playing), .active(true, false)])
+    }
+
+    func testARefusedReleaseIsStillRetriedByIdle() throws {
+        let s = FakeSession()
+        let p = AudioSessionPolicy(driver: s)
+        try p.configureAtLaunch()
+        try p.set(.playback)
+        s.failDeactivate = true
+        try p.set(.idle)
+        s.failDeactivate = false
+        s.events.removeAll()
+        try p.set(.idle)
+        XCTAssertEqual(s.events, [.active(false, true), .apply(.parked)])
     }
 }

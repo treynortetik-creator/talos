@@ -20,11 +20,21 @@ type Body<
     | 'memory.file'
     | 'memory.results'
     | 'memory.graph_result'
-    | 'speak.result',
+    | 'speak.result'
+    | 'voice.local_result',
 > = Omit<FrameOf<T>, 'v' | 'id' | 'ts' | 'type' | 'relay' | 'request_id'>
 
 /** The answer the read-aloud service builds; inbound adds the envelope and `request_id`. */
 export type SpeakBody = Body<'speak.result'>
+
+/** The answer the local-voice service builds (src/voice/service.ts). */
+export type VoiceLocalBody = Body<'voice.local_result'>
+
+/** Settings, Voice on this Mac (src/voice/**). */
+export interface VoiceLocalSeam {
+  readonly available: boolean
+  request(f: FrameOf<'voice.local'>): Promise<VoiceLocalBody>
+}
 
 /** WP-V2 (src/search/**). */
 export interface SearchService {
@@ -69,6 +79,8 @@ export interface SpeakServiceSeam {
   readonly replyWaitMs: number
   /** Shutdown: stops a voice command kept running between pieces. */
   stop?(): void
+  /** The voice read aloud uses now: the first step in line ('command', 'local' or 'say'); null when there is none (not a Mac, no command). */
+  engine?(): 'command' | 'local' | 'say' | null
 }
 
 /** The folder picker (src/folders/**): folder names under the owner's home, for the signed device only. */

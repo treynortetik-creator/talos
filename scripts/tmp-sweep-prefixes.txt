@@ -235,3 +235,26 @@ talos-pane-swap-park-
 talos-generic-swap-
 talos-pane-swap-blink-
 shot-
+# Leak-guard canary step of desktop guards-test.sh (the canary run's output, a file; removed at the end of the step)
+talos-leak-canary-
+# Desktop WorkersFileReadTests (a folder per test for the per-thread look file)
+workers-look-
+
+# Mac app Claude Code setup and upgrade tests (bundled tools, the upgrader, setup wiring)
+talos-fakehome-
+talos-nobrew-
+talos-req-
+talos-same-
+talos-straggler-
+talos-shim-
+talos-group-
+talos-bin-
+
+# repair-agent-folder: a private scratch copy of an agent folder's settings.json, for the kit hook merge (removed by the merge itself)
+talos-repair-merge-
+talos-adopt-real-
+talos-ai-
+talos-ai-slow-
+talos-marker-
+talos-pidfile-
+talos-repair-

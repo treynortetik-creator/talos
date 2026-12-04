@@ -1,6 +1,7 @@
 // ThreadBanner reads the companion flag: while the Mac companion delivers replies, a reply in another thread is HELD (not
 // toasted); when he stops, the page toasts what he did not show. This fails if ThreadBanner stops reading the flag or
 // stops reporting the thread on screen (a card page counts as its thread).
+import { newId } from '@talos-app/protocol'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -98,6 +99,42 @@ describe('ThreadBanner and the Mac companion', () => {
     shell(client, '/t/general')
     land(client, 'research', 'Found three venues')
     expect((await screen.findByTestId('thread-banner')).textContent).toMatch(/Found three venues/)
+  })
+
+  it('shows a reply in the same thread while its history is open', () => {
+    const client = setup()
+    shell(client, `/t/general?m=${newId('m')}`)
+    land(client, 'general', 'A reply arrived during history')
+    expect(screen.getByTestId('thread-banner').textContent).toContain('A reply arrived during history')
+  })
+
+  it('keeps a reply quiet while the live thread is open', () => {
+    const client = setup()
+    shell(client, '/t/general')
+    land(client, 'general', 'A reply arrived in the live thread')
+    expect(screen.queryByTestId('thread-banner')).toBeNull()
+  })
+
+  it('treats an invalid history anchor as the live thread', () => {
+    const client = setup()
+    shell(client, '/t/general?m=invalid')
+    act(() => setCompanionReplies(true))
+    land(client, 'general', 'A reply in the live thread')
+    expect(viewingThread()).toBe('general')
+    expect(heldReplies()).toEqual([])
+    expect(screen.queryByTestId('thread-banner')).toBeNull()
+  })
+
+  it('lets the companion deliver replies in the thread whose history is open', async () => {
+    const client = setup()
+    shell(client, `/t/general?m=${newId('m')}`)
+    act(() => setCompanionReplies(true))
+    land(client, 'general', 'A reply for the companion')
+    expect(screen.queryByTestId('thread-banner')).toBeNull()
+    expect(heldReplies().map((h) => h.thread_id)).toEqual(['general'])
+    expect(viewingThread()).toBeNull()
+    act(() => setCompanionReplies(false))
+    expect((await screen.findByTestId('thread-banner')).textContent).toContain('A reply for the companion')
   })
 
   it('toasts the held reply when he stops delivering', async () => {

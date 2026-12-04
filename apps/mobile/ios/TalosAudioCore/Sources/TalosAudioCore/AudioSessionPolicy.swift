@@ -42,10 +42,42 @@ public enum AudioInterruption: Equatable, Sendable {
     public static let eventName = "interruption"
 
     /// What the page receives: `{phase: "began"}` or `{phase: "ended", shouldResume: Bool}`.
-    public var payload: [String: Any] {
+    public var payload: [String: Any] { payload(reason: nil) }
+
+    /// The same, plus `reason` (a name from `AudioInterruptionReason`) on a "began" when iOS gave one. A page that does not
+    /// know the field ignores it.
+    public func payload(reason: AudioInterruptionReason?) -> [String: Any] {
         switch self {
-        case .began: return ["phase": "began"]
+        case .began:
+            var d: [String: Any] = ["phase": "began"]
+            if let reason { d["reason"] = reason.name }
+            return d
         case .ended(let shouldResume): return ["phase": "ended", "shouldResume": shouldResume]
+        }
+    }
+}
+
+/// Why iOS interrupted (AVAudioSession.InterruptionReason, iOS 17.2+), without the framework. Raw codes are the SDK's.
+public enum AudioInterruptionReason: Equatable, Sendable {
+    case `default`, appWasSuspended, builtInMicMuted, routeDisconnected
+
+    /// Nil for a code this build does not know.
+    public init?(code: UInt) {
+        switch code {
+        case 0: self = .default
+        case 1: self = .appWasSuspended
+        case 2: self = .builtInMicMuted
+        case 4: self = .routeDisconnected
+        default: return nil
+        }
+    }
+
+    public var name: String {
+        switch self {
+        case .default: return "default"
+        case .appWasSuspended: return "appWasSuspended"
+        case .builtInMicMuted: return "builtInMicMuted"
+        case .routeDisconnected: return "routeDisconnected"
         }
     }
 }
@@ -66,12 +98,18 @@ public final class AudioSessionPolicy: @unchecked Sendable {
     private let driver: AudioSessionDriving
     private var _mode: AudioMode = .idle
     private var interrupted = false
+    /// True until the current mode's session setup has succeeded; set again by a media-services reset. While false, `set` must
+    /// apply. While true-applied (false here) and nothing is pending, a repeat `set` is a no-op: re-applying the category on
+    /// every call is what produced nine interruptions in one listen.
+    private var needsApply = true
     /// A deactivate that iOS refused ("busy" while something was still playing). Retried by the next call.
     private var releasePending = false
     /// Called with a short, secret-free description when a deactivate fails. The app logs it.
     public var onWarning: (@Sendable (String) -> Void)?
     /// Called after each interruption's route step, outside the lock. The plugin forwards it to the page.
     public var onInterruption: (@Sendable (AudioInterruption) -> Void)?
+    /// Same moment as `onInterruption`, with iOS's reason when it gave one. The plugin forwards this one.
+    public var onInterruptionWithReason: (@Sendable (AudioInterruption, AudioInterruptionReason?) -> Void)?
 
     public init(driver: AudioSessionDriving) { self.driver = driver }
 
@@ -83,11 +121,22 @@ public final class AudioSessionPolicy: @unchecked Sendable {
             try driver.apply(.parked)
             _mode = .idle
             interrupted = false
+            needsApply = false
         }
     }
 
     public func set(_ new: AudioMode) throws {
-        try lock.withLock { try setLocked(new) }
+        try lock.withLock {
+            // Nothing changed and nothing is pending: leave the session alone.
+            if !needsApply, _mode == new, !interrupted, !releasePending { return }
+            try setLocked(new)
+        }
+    }
+
+    /// AVAudioSession.mediaServicesWereResetNotification: iOS dropped the session's setup, so forget what was applied and let
+    /// the next `set` apply it again.
+    public func mediaServicesWereReset() {
+        lock.withLock { needsApply = true }
     }
 
     /// The page went away (reload, navigation, web process death): give the route back whatever it asked for last.
@@ -96,6 +145,7 @@ public final class AudioSessionPolicy: @unchecked Sendable {
     }
 
     private func setLocked(_ new: AudioMode) throws {
+        needsApply = true
         switch new {
         case .playback:
             try driver.apply(.playing)
@@ -121,16 +171,18 @@ public final class AudioSessionPolicy: @unchecked Sendable {
             _mode = .idle
             interrupted = false
             try driver.apply(.parked)
+            needsApply = false
             return
         }
         _mode = new
         interrupted = false
+        needsApply = false
     }
 
     /// One interruption from iOS: the route rule first, then the page is told. On `ended` the route is back before the page
     /// hears it, so its play() finds it taken. A route that cannot be taken back is logged, and the page is still told: its
     /// play() then fails where the owner sees it.
-    public func handle(_ interruption: AudioInterruption) {
+    public func handle(_ interruption: AudioInterruption, reason: AudioInterruptionReason? = nil) {
         switch interruption {
         case .began:
             interruptionBegan()
@@ -142,6 +194,7 @@ public final class AudioSessionPolicy: @unchecked Sendable {
             }
         }
         onInterruption?(interruption)
+        onInterruptionWithReason?(interruption, reason)
     }
 
     /// A phone call or Siri took the route. Web audio is paused by the system; remember that a reply was in progress.
@@ -154,8 +207,12 @@ public final class AudioSessionPolicy: @unchecked Sendable {
     public func interruptionEnded(shouldResume: Bool) throws {
         try lock.withLock {
             defer { interrupted = false }
-            // A paused clip does not take the route back on its own; Play does, through `set(.playback)`.
-            guard interrupted, shouldResume, _mode == .playback else { return }
+            // A paused clip does not take the route back on its own; Play does, through `set(.playback)`. iOS deactivated
+            // the session for the interruption, so that next `set` must apply even for the same mode.
+            guard interrupted, shouldResume, _mode == .playback else {
+                if interrupted { needsApply = true }
+                return
+            }
             try setLocked(_mode)
         }
     }

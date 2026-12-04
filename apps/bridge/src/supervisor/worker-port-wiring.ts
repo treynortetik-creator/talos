@@ -10,6 +10,7 @@ import { buildLaunchEnv, processEnv } from './launch-env.ts'
 import type { LoginEnvCache } from './login-env.ts'
 import type { MainSupervisor } from './main.ts'
 import { supervisorPlan } from './plan-wiring.ts'
+import { paneIsLaunch } from './proc-reap.ts'
 import type { SignInCardState } from './signin-desk.ts'
 import { TmuxPtyHost } from './tmux-host.ts'
 import type { workerConfigReaders } from './worker-config.ts'
@@ -62,6 +63,7 @@ export function workerPortFor(a: WorkerPortPieces): WorkerPort {
           identity: a.tmux.identity,
           launchDir: a.tmux.launchDir,
         }),
+      processes: { launchedHere: (pid, nonce) => paneIsLaunch(pid, nonce) },
     },
     config: {
       ...a.configReaders,

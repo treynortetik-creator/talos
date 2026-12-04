@@ -88,7 +88,8 @@ describe.skipIf(!have)('a real Chrome for Testing', () => {
     let got: unknown
     const end = Date.now() + t(20_000)
     while (Date.now() < end) {
-      got = await evaluate(expression)
+      // a read that lands as the page navigates is refused (its context is gone): read again
+      got = await evaluate(expression).catch(() => undefined)
       if (got === want) return
       draw()
       await new Promise((r) => setTimeout(r, 50))

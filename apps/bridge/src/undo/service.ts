@@ -156,6 +156,7 @@ export class UndoService {
           undoDir: this.deps.undoDir,
           env,
           signal: o.signal,
+          warn: (msg, fields) => this.deps.log.warn(msg, fields),
         })
       } catch (e) {
         s = { state: 'not_saved', kind: 'copy', root: t.folder, why: (e as Error).message }

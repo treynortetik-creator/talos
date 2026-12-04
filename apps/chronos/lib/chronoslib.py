@@ -1186,10 +1186,45 @@ def due_jobs(cfg, at=None):
     return out
 
 
+def limit_hold_path(cfg, jid):
+    return os.path.join(cfg["state_dir"], "limited-%s" % jid)
+
+
+def write_limit_hold(cfg, jid, until):
+    """The plan's usage limit stopped this job's run: the TICK leaves the job alone until `until` (unix seconds). It is no run claim, so Run now
+    still works and an update does not count the job as busy. Atomic (a temp file, then a rename)."""
+    os.makedirs(cfg["state_dir"], exist_ok=True)
+    p = limit_hold_path(cfg, jid)
+    tmp = "%s.tmp.%d" % (p, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write("%d\n" % int(until))
+    os.replace(tmp, p)
+
+
+def limit_hold_left(cfg, jid):
+    """Seconds the tick must still leave the job alone, or 0. An ended hold's file is removed; a file that cannot be read holds nothing."""
+    p = limit_hold_path(cfg, jid)
+    try:
+        with open(p, encoding="utf-8") as fh:
+            until = float(fh.read().strip())
+    except (OSError, ValueError):
+        return 0
+    left = until - time.time()
+    if left <= 0:
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+        return 0
+    return left
+
+
 def _due_ds(cfg, j, jid, ds, at=None):
     """The per-(job, ds) gates of due_jobs."""
     if is_paused(cfg, jid) or os.path.exists(ran_path(cfg, jid, ds)) or os.path.exists(failed_path(cfg, jid, ds)):
         return False
+    if limit_hold_left(cfg, jid) > 0:
+        return False            # the plan's usage limit stopped this job: it rests until the reset (a hold, not a block: other jobs run)
     if prior_form_done(cfg, j, ds):
         return False
     if is_times(j) and not j.get("once"):
@@ -1301,7 +1336,7 @@ def mark_done(cfg, jid, ds=None):
 
 # --------------------------------------------------------------------------- event runs (triggers)
 PRUNE_DAYS = 15              # longer than the UI's 14-day strip (ui/server.py STRIP_DAYS), so a ran slot never turns into a red "missed" day
-_SLOT_MARKER_RE = re.compile(r"^(ran|failed|stalled|waitnotified|run)-([a-z0-9-]{2,40}?)-(\d{4}-\d{2}-\d{2})(T\d{4})?(\.json)?\Z")
+_SLOT_MARKER_RE = re.compile(r"^(ran|failed|stalled|usagelimit|waitnotified|run)-([a-z0-9-]{2,40}?)-(\d{4}-\d{2}-\d{2})(T\d{4})?(\.json)?\Z")
 
 
 def prune_markers(cfg, at=None):
@@ -2136,6 +2171,16 @@ def stalled_path(cfg, jid, ds):
     return os.path.join(cfg["state_dir"], "stalled-%s-%s" % (jid, ds))
 
 
+def limited_day_path(cfg, jid, ds):
+    """A run of this (job, day or slot) was stopped by the plan's usage limit (written by `runlog record`). It is no run state of its own: it only
+    makes a day whose window has closed read `stalled` (it did not start; the run row says why) instead of `missed` (nobody was there to run it)."""
+    return os.path.join(cfg["state_dir"], "usagelimit-%s-%s" % (jid, ds))
+
+
+def _closed_without_running(cfg, jid, ds):
+    return "stalled" if os.path.exists(limited_day_path(cfg, jid, ds)) else "missed"
+
+
 def window_minutes(job):
     try:
         return int(job.get("catchup_min", 180))
@@ -2180,7 +2225,7 @@ def day_state(cfg, job, d, at=None):
         return "pending"
     if at < f + datetime.timedelta(minutes=window_minutes(job)):
         return "waiting"
-    return "missed"
+    return _closed_without_running(cfg, jid, ds)
 
 
 SLOT_PRECEDENCE = ("running", "waiting", "held", "pending", "stalled", "failed", "missed", "ran")
@@ -2212,9 +2257,9 @@ def slot_state(cfg, job, d, ds, f, at):
     elif at < f + datetime.timedelta(minutes=window_minutes(job)):
         st = "waiting"
         if newer_slot_started(job, ds, at):
-            st = "missed"            # superseded by a later slot that has started
+            st = _closed_without_running(cfg, jid, ds)            # superseded by a later slot that has started
     else:
-        st = "missed"
+        st = _closed_without_running(cfg, jid, ds)
     if st in ("pending", "waiting") and is_held(cfg, job):
         return "held"                # only a slot that could still run is held; a past one is just missed, not "held" on yesterday's key
     return st

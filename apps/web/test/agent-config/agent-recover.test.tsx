@@ -13,7 +13,7 @@ afterEach(cleanup)
 const recoverFrames = (c: ReturnType<typeof setup>) => c.sent.filter((f) => f.type === 'agent.recover')
 
 describe('recover buttons', () => {
-  it('Restart agent sends one signed frame and shows the Mac’s answer; there is no restore button, only the line pointing to the Mac menu', async () => {
+  it('Restart agent sends one signed frame and shows the Mac’s answer; there is no restore button and no line naming a Mac menu item that does not exist', async () => {
     const c = setup()
     renderWith(<AgentSettingsSection readOnly={false} />, c)
     await userEvent.click(await screen.findByRole('button', { name: 'Restart agent' }))
@@ -23,9 +23,9 @@ describe('recover buttons', () => {
     expect(f).toMatchObject({ action: 'restart' })
     expect(f?.stepup_token).toBeUndefined()
     expect(screen.queryByRole('button', { name: /restore/i })).toBeNull()
-    expect(screen.getByTestId('agent-recover-restore-note').textContent).toBe(
-      'To put back the last good setup, use the Talos menu on your Mac: Restore last good setup.',
-    )
+    // the Mac has no such menu item, so nothing names one
+    expect(screen.queryByTestId('agent-recover-restore-note')).toBeNull()
+    expect(screen.queryByText(/Restore last good setup/)).toBeNull()
     expect(recoverFrames(c)).toHaveLength(1)
   })
 

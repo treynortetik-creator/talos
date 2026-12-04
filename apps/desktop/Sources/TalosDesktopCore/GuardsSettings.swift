@@ -61,6 +61,18 @@ public enum GuardsSettings {
   public static let notDeniedPhoneLine =
     "Talos couldn't add the rule that turns off Claude Code's own computer use to Main's start. If Claude Code asks for screen access, say no; Talos's screen tools work without it."
 
+  /// Said once per run when the extra lock leaves stored Always allow path edit rules out (the supervisor tells it; OsSandboxFolder holds the words).
+  public static var pathEditOffLine: String { OsSandboxFolder.pathEditOffLine }
+
+  /// What the owner is told, once per run, when Main's own `--settings` leaves the extra lock off for Main.
+  public static let lockNotAppliedToMainLine =
+    "The extra lock isn't applied to Main while its launch arguments include --settings; remove --settings from them, then restart Main."
+
+  /// The stored rules a locked session gets: the edit rules that name a path are left out (they would make that path a sandbox write root).
+  public static func lockedAlwaysRules(_ rules: [String], lockOn: Bool) -> [String] {
+    OsSandboxFolder.lockedAlwaysRules(rules, lockOn: lockOn)
+  }
+
   /// The deny as command-line permission rules: Claude Code adds `--disallowedTools` to every settings source (a tool denied at
   /// any level stays denied), and `mcp__<server>` covers every tool of that server and takes them out of the agent's context.
   public static var disallowedToolsArgs: [String] { ["--disallowedTools"] + WorkerMcp.alwaysDenied.map { "mcp__" + $0 } }
@@ -101,6 +113,7 @@ public enum GuardsSettings {
     to args: [String], talosHome: String, cwd: String? = nil,
     sandbox: (() -> OsSandbox.Prepared)? = nil,
     mcp: ((_ ownerArgs: [String]) -> McpLaunch)? = nil,
+    notice: ((String) -> Void)? = nil,
     read: (String) -> Data? = { FileManager.default.contents(atPath: $0) },
     write: (Data, String) throws -> Void = { try AtomicFile.write($0, to: $1) }
   ) -> (args: [String], warnings: [String], refusal: String?) {
@@ -118,6 +131,8 @@ public enum GuardsSettings {
       var w: [String] = []
       if guards != nil { w.append("guards installed (\(file)) but the launch args already include --settings: the guards are NOT active") }
       if sandbox != nil { w.append("the launch args already include --settings: \(sandboxNotOn)") }
+      // Main still starts as it does today; with the lock on the owner is told the lock is not applied to it (told once per run by the caller)
+      if sandbox != nil { notice?(lockNotAppliedToMainLine) }
       // right before their --settings, so the next word is an option and the rule list ends there
       var out = args
       out.insert(contentsOf: allowFlags() + disallowedToolsArgs, at: i)
@@ -158,7 +173,10 @@ public enum GuardsSettings {
       guard let withDeny = WorkerFence.adding(deny: lockDeny, to: obj) else { return (args, [], "the guards' file cannot take the extra lock's edit rules; and \(sandboxNotOn), so Main is not started") }
       obj = withDeny
     }
-    let always = WorkerAlwaysRules.mainRules(talosHome: talosHome)
+    // with the lock on, an edit rule that names a path is not passed on: it would make that path a sandbox write root
+    let alwaysAll = WorkerAlwaysRules.mainRules(talosHome: talosHome)
+    let always = lockedAlwaysRules(alwaysAll, lockOn: pieces != nil)
+    let pathRulesOff = always.count < alwaysAll.count
     var settings = carrying(denyingComputerUse(obj))
     var warnings: [String] = []
     if !always.isEmpty {
@@ -182,6 +200,7 @@ public enum GuardsSettings {
       if pieces != nil { return (args, [], "\(why); and \(sandboxNotOn), so Main is not started") }
       return (allowFlags() + ["--settings", file] + args, [why], nil)
     }
+    if pathRulesOff { notice?(pathEditOffLine) }
     return (["--settings", launch] + mcpFlags + launchArgs, warnings, nil)
   }
 

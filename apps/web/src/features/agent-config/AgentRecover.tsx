@@ -119,9 +119,11 @@ export function AgentRecover() {
           </Button>
         )}
       </div>
-      <p data-testid="agent-recover-restore-note" className="m-0 text-sm text-text-2">
-        {words.restore}
-      </p>
+      {words.restore ? (
+        <p data-testid="agent-recover-restore-note" className="m-0 text-sm text-text-2">
+          {words.restore}
+        </p>
+      ) : null}
       {block === 'mac' ? (
         <p data-testid="agent-recover-offline" className="m-0 text-sm text-text-2">
           {recoverOfflineText(words)}

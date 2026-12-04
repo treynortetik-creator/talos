@@ -1,6 +1,10 @@
 // Plan usage from every session (usage-readings.ts): the newest reading per kind, a reset window dropped, a worker's usage file
 // read for its own session only, and `as_of` on the wire without breaking a peer that predates it.
-import { describe, expect, it } from 'vitest'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import {
   IsoTs,
@@ -11,7 +15,9 @@ import {
   SessionStateFrame,
   USAGE_RECORDER_PY,
   usageRecorderCommand,
+  windowFromContextFile,
   withoutAsOf,
+  workerContextPath,
 } from '../src/index.ts'
 
 const NOW = Date.parse('2026-11-12T18:00:00.000Z')
@@ -129,7 +135,7 @@ describe('a worker’s usage file', () => {
       ok: true,
       readings: [
         { kind: 'seven_day', resets_at: LATER, as_of: ago(1) },
-        { kind: 'spend_limit', as_of: ago(1) },
+        { kind: 'spend_limit', percent: 100, as_of: ago(1) }, // past the limit reads as full, not as no reading
         { kind: 'weekly_new_kind', percent: 3, as_of: ago(1) },
       ],
     })
@@ -204,5 +210,242 @@ describe('the recorder program', () => {
       c.startsWith("exec /usr/bin/env -i PATH=/usr/bin:/bin LANG=en_US.UTF-8 '/opt/py'\\''s/python3' -I -c '"),
     ).toBe(true)
     expect(c.endsWith(" '/home/alex/.talos/workers/trip/usage.json'")).toBe(true)
+  })
+})
+
+// The recorder, run by a real python3 the way Claude Code runs it (`python3 -I -c <program> <usage file>`, the status-line JSON on
+// stdin). The context window is written to a file of its own, because usage.json is written only with rate limits.
+describe('the recorder keeps the true context window and the spend limit', () => {
+  const dirs: string[] = []
+  afterEach(() => {
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
+  })
+  const run = (input: unknown, existing?: { usage?: string; context?: string }) => {
+    const dir = mkdtempSync(join(tmpdir(), 'recorder-'))
+    dirs.push(dir)
+    mkdirSync(join(dir, 'workers', 'trip'), { recursive: true })
+    const usage = join(dir, 'workers', 'trip', 'usage.json')
+    const context = workerContextPath(dir, 'trip')
+    if (existing?.usage !== undefined) writeFileSync(usage, existing.usage)
+    if (existing?.context !== undefined) writeFileSync(context, existing.context)
+    const r = spawnSync('python3', ['-I', '-c', USAGE_RECORDER_PY, usage], {
+      input: typeof input === 'string' ? input : JSON.stringify(input),
+      encoding: 'utf8',
+      env: { PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8' },
+    })
+    const read = (f: string) => {
+      try {
+        return readFileSync(f, 'utf8')
+      } catch {
+        return undefined
+      }
+    }
+    return { status: r.status, out: r.stdout, usage: read(usage), context: read(context) }
+  }
+  const status = (window: unknown, extra: Record<string, unknown> = {}) => ({
+    session_id: SID,
+    model: { display_name: 'Opus' },
+    context_window: { context_window_size: window },
+    ...extra,
+  })
+
+  it('writes context.json beside usage.json from a status line with a 1M window and no rate limits, and leaves usage.json alone', () => {
+    const before = '{"v":1,"session_id":"x","at":1,"rate_limits":{"seven_day":{"used_percentage":9}}}'
+    const r = run(status(1_000_000), { usage: before })
+    expect(r.status).toBe(0)
+    expect(r.usage).toBe(before) // byte for byte
+    const c = JSON.parse(r.context as string)
+    expect(c).toEqual({ v: 1, session_id: SID, window: 1_000_000, at: expect.any(Number) })
+    expect(Math.abs(c.at - Date.now() / 1000)).toBeLessThan(60)
+  })
+
+  it('writes both files when the status line has both, and the usage file has the shape it always had', () => {
+    const r = run(status(200_000, { rate_limits: { seven_day: { used_percentage: 35.2, resets_at: 1763164800 } } }))
+    expect(JSON.parse(r.usage as string)).toEqual({
+      v: 1,
+      session_id: SID,
+      at: expect.any(Number),
+      rate_limits: { seven_day: { used_percentage: 35.2, resets_at: 1763164800 } },
+    })
+    expect(JSON.parse(r.context as string).window).toBe(200_000)
+  })
+
+  it.each([
+    ['a bool', true],
+    ['a float', 1_000_000.5],
+    ['a whole float', '1000000.0'],
+    ['a string', '1000000'],
+    ['zero', 0],
+    ['below the floor', 999],
+    ['a negative', -1_000_000],
+    ['a huge number', 20_000_001],
+    ['null (an early status line)', null],
+    ['an object', {}],
+  ])('%s as the window writes nothing and leaves the last good file', (_n, w) => {
+    const good = '{"v":1,"session_id":"x","window":1000000,"at":1}'
+    const body =
+      typeof w === 'string' && w.includes('.')
+        ? `{"session_id":"${SID}","context_window":{"context_window_size":${w}}}`
+        : status(w)
+    const r = run(body, { context: good })
+    expect(r.status).toBe(0)
+    expect(r.context).toBe(good)
+    expect(run(body).context).toBeUndefined()
+  })
+
+  it('no session id, or a context_window that is not an object, writes nothing', () => {
+    expect(run({ context_window: { context_window_size: 1_000_000 } }).context).toBeUndefined()
+    expect(run({ session_id: '', context_window: { context_window_size: 1_000_000 } }).context).toBeUndefined()
+    expect(run({ session_id: SID, context_window: 1_000_000 }).context).toBeUndefined()
+    expect(run({ session_id: SID, context_window: [1_000_000] }).context).toBeUndefined()
+  })
+
+  it('the bounds themselves are kept', () => {
+    expect(JSON.parse(run(status(1000)).context as string).window).toBe(1000)
+    expect(JSON.parse(run(status(20_000_000)).context as string).window).toBe(20_000_000)
+  })
+
+  it('keeps used_usd, limit_usd and a known period for spend_limit, and nothing else new', () => {
+    const r = run(
+      status(null, {
+        rate_limits: {
+          spend_limit: {
+            used_percentage: 41,
+            resets_at: 1763164800,
+            used_usd: 412.5,
+            limit_usd: 1000,
+            period: 'monthly',
+            note: 'x',
+          },
+          five_hour: { used_percentage: 3, used_usd: 5, limit_usd: 9, period: 'daily' },
+        },
+      }),
+    )
+    expect(JSON.parse(r.usage as string).rate_limits).toEqual({
+      spend_limit: { used_percentage: 41, resets_at: 1763164800, used_usd: 412.5, limit_usd: 1000, period: 'monthly' },
+      five_hour: { used_percentage: 3 },
+    })
+  })
+
+  it.each(['daily', 'weekly', 'monthly'])('period %s is kept', (p) => {
+    const r = run(status(null, { rate_limits: { spend_limit: { used_percentage: 1, period: p } } }))
+    expect(JSON.parse(r.usage as string).rate_limits.spend_limit.period).toBe(p)
+  })
+
+  it('a string or bool dollar figure, or an unknown period, is dropped (that field only)', () => {
+    const r = run(
+      status(null, {
+        rate_limits: { spend_limit: { used_percentage: 41, used_usd: '412', limit_usd: true, period: 'yearly' } },
+      }),
+    )
+    expect(JSON.parse(r.usage as string).rate_limits).toEqual({ spend_limit: { used_percentage: 41 } })
+    const q = run(status(null, { rate_limits: { spend_limit: { used_percentage: 41, period: ['daily'] } } }))
+    expect(JSON.parse(q.usage as string).rate_limits).toEqual({ spend_limit: { used_percentage: 41 } })
+  })
+
+  // json.dump writes NaN and Infinity as bare words, which is not JSON: one such figure would have replaced a good usage.json
+  // with a file the bridge cannot parse, and every window would have been lost. Python's own parser accepts those words and 1e999.
+  it('a NaN or infinite figure loses itself only: the file stays valid JSON and the other windows survive', () => {
+    const good = '{"v":1,"session_id":"x","at":1,"rate_limits":{"seven_day":{"used_percentage":9}}}'
+    const raw = `{"session_id":"${SID}","model":{"display_name":"Opus"},"rate_limits":{"seven_day":{"used_percentage":NaN,"resets_at":1763164800},"five_hour":{"used_percentage":Infinity,"resets_at":-Infinity},"spend_limit":{"used_percentage":41,"used_usd":1e999,"limit_usd":-1e999,"period":"daily"},"weekly":{"used_percentage":12}}}`
+    const r = run(raw, { usage: good })
+    expect(r.status).toBe(0)
+    expect(JSON.parse(r.usage as string).rate_limits).toEqual({
+      seven_day: { resets_at: 1763164800 },
+      five_hour: {},
+      spend_limit: { used_percentage: 41, period: 'daily' },
+      weekly: { used_percentage: 12 },
+    })
+    expect(r.out).toBe('Talos: Opus\n')
+    const ok = `{"session_id":"${SID}","rate_limits":{"seven_day":{"used_percentage":35,"resets_at":1763164800},"five_hour":{"used_percentage":1e999}}}`
+    expect(JSON.parse(run(ok).usage as string).rate_limits).toEqual({
+      seven_day: { used_percentage: 35, resets_at: 1763164800 },
+      five_hour: {},
+    })
+  })
+
+  it('a figure at or past 1e15 is dropped, one just under it is kept', () => {
+    const raw = `{"session_id":"${SID}","rate_limits":{"seven_day":{"used_percentage":999999999999999,"resets_at":1e15},"five_hour":{"used_percentage":-999999999999999,"resets_at":-1e15}}}`
+    expect(JSON.parse(run(raw).usage as string).rate_limits).toEqual({
+      seven_day: { used_percentage: 999999999999999 },
+      five_hour: { used_percentage: -999999999999999 },
+    })
+  })
+
+  it('a NaN window writes nothing', () => {
+    const raw = `{"session_id":"${SID}","context_window":{"context_window_size":NaN}}`
+    expect(run(raw).context).toBeUndefined()
+  })
+
+  // The printed row is what the key guard matches (box-frame.ts, BoxFrame.swift): every case below printed these exact rows before.
+  it('the printed row is unchanged, with and without a window and dollars', () => {
+    const rl = (pct: number) => ({ rate_limits: { seven_day: { used_percentage: pct } } })
+    const cases: [unknown, string][] = [
+      [{ model: { display_name: 'Opus' }, ...rl(35.2) }, 'Talos: Opus | 7d: 35%\n'],
+      [status(1_000_000, rl(35.2)), 'Talos: Opus | 7d: 35%\n'],
+      [status(1_000_000, rl(150)), 'Talos: Opus | 7d: 100%\n'],
+      [status(1_000_000, rl(-1)), 'Talos: Opus | 7d: 0%\n'],
+      [status(1_000_000), 'Talos: Opus\n'],
+      [{ model: { display_name: '' }, context_window: { context_window_size: 1_000_000 }, session_id: SID }, 'Talos\n'],
+      [
+        status(null, {
+          rate_limits: { spend_limit: { used_percentage: 41, used_usd: 1, limit_usd: 2, period: 'daily' } },
+        }),
+        'Talos: Opus\n',
+      ],
+      [
+        status(null, { model: { display_name: 'Sonnet 4.5' }, rate_limits: { seven_day: { used_percentage: 100 } } }),
+        'Talos: Sonnet 4 | 7d: 100%\n',
+      ],
+      ['not json', 'Talos\n'],
+    ]
+    for (const [input, row] of cases) expect(run(input).out).toBe(row)
+  })
+})
+
+describe('windowFromContextFile', () => {
+  const MTIME = NOW - 60_000
+  const file = (over: Record<string, unknown> = {}) => ({
+    v: 1,
+    session_id: SID,
+    window: 1_000_000,
+    at: MTIME / 1000,
+    ...over,
+  })
+  const o = { sessionId: SID, nowMs: NOW, mtimeMs: MTIME }
+
+  it('gives the reported window for this session', () => {
+    expect(windowFromContextFile(file(), o)).toEqual({ ok: true, window: 1_000_000 })
+    expect(windowFromContextFile(file({ session_id: SID.toUpperCase() }), o)).toEqual({ ok: true, window: 1_000_000 })
+  })
+  it('refuses another session, a missing one, a missing time and a non-object', () => {
+    expect(windowFromContextFile(file({ session_id: 'other' }), o)).toEqual({ ok: false, reason: 'another session' })
+    expect(windowFromContextFile(file({ session_id: undefined }), o).ok).toBe(false)
+    expect(windowFromContextFile(file({ at: undefined }), o)).toEqual({ ok: false, reason: 'no time' })
+    expect(windowFromContextFile([1], o).ok).toBe(false)
+    expect(windowFromContextFile(null, o).ok).toBe(false)
+  })
+  it('refuses a time ahead of the clock, by the file or by its modification time, but not within the skew', () => {
+    expect(windowFromContextFile(file({ at: (NOW + 3_600_000) / 1000 }), { ...o, mtimeMs: undefined }).ok).toBe(false)
+    expect(windowFromContextFile(file({ at: (NOW + 3_600_000) / 1000 }), { ...o, mtimeMs: NOW + 3_600_000 }).ok).toBe(
+      false,
+    )
+    expect(windowFromContextFile(file({ at: (NOW + 30_000) / 1000 }), { ...o, mtimeMs: NOW + 30_000 }).ok).toBe(true)
+    // the earlier of the two times counts: a file stamped far ahead but really written now is not from the future
+    expect(windowFromContextFile(file({ at: (NOW + 3_600_000) / 1000 }), o).ok).toBe(true)
+  })
+  it.each([
+    ['a bool', true],
+    ['a float', 1_000_000.5],
+    ['a string', '1000000'],
+    ['zero', 0],
+    ['below the floor', 999],
+    ['above the cap', 20_000_001],
+    ['missing', undefined],
+  ])('%s as the window is refused', (_n, w) => {
+    expect(windowFromContextFile(file({ window: w }), o).ok).toBe(false)
+  })
+  it('the path sits beside the usage file', () => {
+    expect(workerContextPath('/home/alex/.talos', 'trip')).toBe('/home/alex/.talos/workers/trip/context.json')
   })
 })

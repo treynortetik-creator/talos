@@ -106,11 +106,20 @@ struct FirstStartPanel: View {
       HStack(alignment: .firstTextBaseline, spacing: 8) {
         switch state {
         case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-        case .failed, .stopped, .blocked, .terminalDialog, .signIn, .apiKeyQuestion, .safetyQuestion: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+        case .failed, .stopped, .blocked, .windowUnanswered, .terminalDialog, .signIn, .apiKeyQuestion, .safetyQuestion: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
         case .notStarted: Image(systemName: "questionmark.circle").foregroundStyle(.secondary)
-        case .warning, .waitingForBridge: ProgressView().controlSize(.small)
+        case .warning, .waitingForBridge, .waitingForWindow: ProgressView().controlSize(.small)
         }
         Text(model.configured ? state.message : OnboardingText.firstStartIdle).fixedSize(horizontal: false, vertical: true)
+      }
+      if case .blocked(let blockers) = model.status.phase, BlockedText.offersStopIt(blockers) {
+        HStack {
+          Button(BlockedText.stopItButton) { model.stopOthersAndContinue() }
+          Button(BlockedText.cancelButton) { model.cancelBlocked() }
+        }
+      }
+      if case .blocked(let blockers) = model.status.phase, BlockedText.offersStartAnyway(blockers), !BlockedText.offersStopIt(blockers) {
+        Button(BlockedText.startAnywayButton) { model.startAnyway() }
       }
       Text(OnboardingText.permissionNote).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }

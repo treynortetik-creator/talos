@@ -1,4 +1,4 @@
-import { buildPushPayload, PUSH_TEMPLATES, withPushWords } from '@talos-app/protocol'
+import { buildPushPayload, newId, PUSH_TEMPLATES, withPushWords } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
 import {
   notificationForPush,
@@ -91,6 +91,8 @@ describe('push logic', () => {
     })
     const win = (url: string, visibilityState = 'visible', focused = true) => ({ url, visibilityState, focused })
     expect(viewingPushThread(push('general'), [win(`${o}/t/general`)], o)).toBe(true)
+    expect(viewingPushThread(push('general'), [win(`${o}/t/general?m=${newId('m')}`)], o)).toBe(false)
+    expect(viewingPushThread(push('general'), [win(`${o}/t/general?m=invalid`)], o)).toBe(true)
     expect(viewingPushThread(push('general'), [win(`${o}/t/other`)], o)).toBe(false)
     expect(viewingPushThread(push('general'), [win(`${o}/t/general`, 'hidden')], o)).toBe(false)
     expect(viewingPushThread(push('general'), [win(`${o}/t/general`, 'visible', false)], o)).toBe(false)

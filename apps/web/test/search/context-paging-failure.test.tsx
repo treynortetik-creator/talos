@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ContextView } from '../../src/features/search/ContextView.tsx'
-import { ClientProvider, TalosClientError } from '../../src/lib/client.ts'
+import { ClientProvider, SearchFallbackError, TalosClientError } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
 
 afterEach(cleanup)
@@ -43,10 +43,18 @@ function mount(second: Error) {
 }
 
 describe('context view paging failures', () => {
-  it('a timeout on Older says so, keeps both buttons, and the next press asks again', async () => {
-    const context = mount(new TalosClientError('internal', 'timed out'))
+  it.each([
+    ['timeout', new SearchFallbackError('timeout', 'timed out'), "Your Mac didn't answer in time. Try again."],
+    [
+      'socket drop',
+      new SearchFallbackError('socket_offline', 'connection lost'),
+      "You're offline. Try again when you're back online.",
+    ],
+    ['internal error', new TalosClientError('internal', 'history request failed'), 'Could not load. Try again'],
+  ] as const)('a paging failure (%s) says why, keeps both buttons, and can be retried', async (_, error, note) => {
+    const context = mount(error)
     await userEvent.click(await screen.findByRole('button', { name: 'Older' }))
-    expect((await screen.findByTestId('context-page-note')).textContent).toBe('Could not load. Try again')
+    expect((await screen.findByTestId('context-page-note')).textContent).toBe(note)
     expect(screen.getByRole('button', { name: 'Older' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Newer' })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Older' }))

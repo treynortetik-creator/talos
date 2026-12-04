@@ -33,9 +33,10 @@ export function onReply(ctx: FrameContext, frame: FrameOf<'reply'>, isCatchup: b
   const { upsertMessage, withSeq, bumpSeq, bumpUnread, noteUnreadSeq } = ctx
   upsertMessage(withSeq(frame.message, frame))
   bumpSeq(frame)
-  // Catch-up replays are already counted in `ready.unread`; only live replies bump it. Either way the row is remembered
+  // Same rule as the relay's `countsUnread`: any reply that is not silent counts, an agent's or a system notice meant to be
+  // seen. Catch-up replays are already counted in `ready.unread`; only live replies bump it. Either way the row is remembered
   // by seq, so a read mark from another device that stops below it leaves it unread.
-  if (frame.message.author === 'agent' && !frame.silent) {
+  if (!frame.silent) {
     if (isCatchup) noteUnreadSeq(frame.message.thread_id, frame.relay?.seq)
     else bumpUnread(frame.message.thread_id, frame.relay?.seq)
   }

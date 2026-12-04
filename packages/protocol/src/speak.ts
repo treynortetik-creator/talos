@@ -82,7 +82,7 @@ export function speakableText(md: string): Speakable {
     .replace(/`+/g, '')
     .replace(/^(\s*)- \[[ xX]\]\s+/gm, '$1- ') // task list boxes
     .replace(/^(\s*)- /gm, '$1') // bullets are line breaks when spoken
-    .replace(/ · /g, ', ') // table cells
+    .replace(/ \u00b7 /g, ', ') // table cells
     .replace(CONTROL, ' ')
     .replace(/[ \t]+/g, ' ')
     .replace(/ *\n */g, '\n')

@@ -38,6 +38,10 @@ set -uo pipefail
 # test is the folder the gate is run in. Normally the two are the same checkout (GS is its scripts/); the land broker runs the gate from
 # its pinned checkout of main against a ref's tree, so a ref cannot change the gate that gates it (docs/CI-MACHINES.md).
 GS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# the run outside's mark on the factor it hands over (see "how long a test may take", below): read once, then gone, before
+# anything is spawned, so no step, test or CI record ever sees it
+TF_SOURCE="${TALOS_TIME_FACTOR_SOURCE:-}"
+unset TALOS_TIME_FACTOR_SOURCE
 # GATE_GIT (set by the land broker): git is always this file, never whatever PATH finds first (a test may have planted one)
 if [ -n "${GATE_GIT:-}" ]; then git() { "$GATE_GIT" "$@"; }; export -f git; fi
 cd "$(git rev-parse --show-toplevel)" || exit 2
@@ -123,12 +127,27 @@ trap 'say "stopped"; exit 130' INT TERM
 # ---- how long a test may take here ------------------------------------------------------------------------------------------
 # Every test budget is multiplied by TALOS_TEST_TIME_FACTOR (vitest.config.ts, apps/bridge/scripts/test-parallel.ts, the testkit's
 # t(ms)). One set already wins; else the rule in scripts/talos-machine.sh (talos_time_factor: the core floor, 3 on 4 cores or
-# fewer, and the load measured now). GATE_CORES is a test's own core count, never set otherwise. CORES_RAW is what was read (the
-# small-machine notice below takes only a real count, 1 to 4); CORES is that as a number for the factor.
+# fewer, and the load measured now: x2 past half a process per core, then ceil(load / cores), cap 4). GATE_CORES is a test's
+# own core count, never set otherwise. CORES_RAW is what was read (the small-machine notice below takes only a real count, 1 to
+# 4); CORES is that as a number for the factor.
+# The suites' run inside the heavy lock (--in-heavy-lock) may start long after (a wait of 100 minutes and more), under another
+# load. When this gate worked out the factor itself (TF_MINE), it says so on that run's command alone
+# (TALOS_TIME_FACTOR_SOURCE=gate, never exported), and that run samples the load again and keeps the higher of the two, never
+# lower than the start's. A factor set by hand, or by CI, carries no mark and still wins unchanged.
 CORES_RAW="${GATE_CORES:-$(cores_here)}"
 CORES="$CORES_RAW"
 case "$CORES" in '' | *[!0-9]* | 0) CORES=1 ;; esac
-talos_time_factor "$CORES"
+TF_MINE=0
+if [ "$IN_LOCK" = 1 ] && [ "$TF_SOURCE" = gate ] && [ -n "${TALOS_TEST_TIME_FACTOR:-}" ]; then
+  TF_START="$TALOS_TEST_TIME_FACTOR"
+  TALOS_TEST_TIME_FACTOR=""
+  talos_time_factor "$CORES"
+  TALOS_TEST_TIME_FACTOR="$(awk -v a="$TF_START" -v b="$TALOS_TEST_TIME_FACTOR" 'BEGIN { print (a + 0 > b + 0 ? a : b) }')"
+  TIME_FACTOR_WHY="${TIME_FACTOR_WHY%, sampled at the start}, sampled again in the heavy lock (was $TF_START at the start): x$TALOS_TEST_TIME_FACTOR"
+else
+  [ -n "${TALOS_TEST_TIME_FACTOR:-}" ] || TF_MINE=1
+  talos_time_factor "$CORES" # one set already is kept ("already set")
+fi
 export TALOS_TEST_TIME_FACTOR
 refuse() {
   say "REFUSED: $*"
@@ -575,7 +594,9 @@ if [ "$FAST" = 1 ] && [ "${#WEB[@]}${#WEBKIT[@]}${#E2E[@]}" = 000 ]; then
 elif [ "$IN_LOCK" = 0 ] && [ "$VIT_ALL$BUN_ALL$E2E_ALL$OLD$WEB_ALL${#VIT[@]}${#BUN[@]}${#E2E[@]}${#VPROJ[@]}${#WEB[@]}${#WEBKIT[@]}" != 00000000000 ] && [ ! -f "$GS/heavy-lock.sh" ]; then
   say "no heavy-lock.sh here, suites run unlocked" # a copy of the gate alone (its own tests); the checkout always has it
 elif [ "$IN_LOCK" = 0 ] && [ "$VIT_ALL$BUN_ALL$E2E_ALL$OLD$WEB_ALL${#VIT[@]}${#BUN[@]}${#E2E[@]}${#VPROJ[@]}${#WEB[@]}${#WEBKIT[@]}" != 00000000000 ]; then
-  bash "$GS/heavy-lock.sh" run "gate ($(basename "$PWD"))" -- bash "$GS/gate.sh" --in-heavy-lock "${ARGS[@]+"${ARGS[@]}"}"
+  TF_PASS=() # the mark, on the inner command only (the factor above)
+  [ "$TF_MINE" = 0 ] || TF_PASS=(env TALOS_TIME_FACTOR_SOURCE=gate)
+  bash "$GS/heavy-lock.sh" run "gate ($(basename "$PWD"))" -- "${TF_PASS[@]+"${TF_PASS[@]}"}" bash "$GS/gate.sh" --in-heavy-lock "${ARGS[@]+"${ARGS[@]}"}"
   rc=$?
   [ "$rc" = 75 ] && refuse "the tests could not get the heavy lock (scripts/heavy-lock.sh status shows who has it)"
   [ "$rc" = 0 ] || exit "$rc" # the run inside said why

@@ -14,6 +14,7 @@ import {
   spokenText,
   wantVoiceReply,
 } from '@talos-app/protocol'
+import { detachedCall } from '../call-note.ts'
 import { BridgeRefusedError } from '../cli-link.ts'
 import type { BridgeContext } from '../context.ts'
 import { replyFrame } from '../frames-out.ts'
@@ -22,7 +23,13 @@ import { kindFor } from '../media.ts'
 import { say } from '../owner-words.ts'
 import { RelayHttpError } from '../relay-http.ts'
 import { VOICE_ATTACH_WAIT_MS } from '../speak/service.ts'
-import { assertFrameFits, BridgeNotRunningError, RelayRejectedError } from '../transport.ts'
+import {
+  assertFrameFits,
+  BridgeNotRunningError,
+  MainNotAnsweringError,
+  RelayRejectedError,
+  SendCancelledError,
+} from '../transport.ts'
 import { synthesize, type TtsResult } from '../tts.ts'
 import { hubVoice } from '../worker/hub-files.ts'
 import { ALWAYS_LOAD, fail, needStr, ok, postThreadArg, str, ToolError, threadProps } from './common.ts'
@@ -71,7 +78,13 @@ export async function uploadAll(ctx: BridgeContext, paths: string[]): Promise<At
  * else may have landed too.
  */
 function neverDelivered(e: unknown): boolean {
-  if (e instanceof RelayRejectedError || e instanceof BridgeNotRunningError || e instanceof BridgeRefusedError)
+  if (
+    e instanceof RelayRejectedError ||
+    e instanceof BridgeNotRunningError ||
+    e instanceof MainNotAnsweringError ||
+    e instanceof SendCancelledError ||
+    e instanceof BridgeRefusedError
+  )
     return true
   return e instanceof RelayHttpError && (e.status === 400 || e.status === 413)
 }
@@ -80,7 +93,7 @@ function neverDelivered(e: unknown): boolean {
 export async function deliverAgentMessage(
   ctx: BridgeContext,
   message: MessageT,
-  extra: { silent?: boolean },
+  extra: { silent?: boolean; settles?: false },
 ): Promise<string> {
   const frame = replyFrame(ctx.clock.now(), message, extra)
   assertFrameFits(frame) // before the local history takes a message that could never be delivered
@@ -96,7 +109,9 @@ export async function deliverAgentMessage(
     throw e
   }
   if (r.state === 'acked' && r.seq !== undefined) ctx.store.setSeq(message.id, r.seq)
-  ctx.seen.answered(message.thread_id) // D39: only a post in the thread settles what the owner sent; a read or a status line does not
+  // D39: only a post in the thread settles what the owner sent; a read or a status line does not. A voice follow-up settles nothing: its
+  // text went out first and settled what came before it; whatever the owner sent since is still waiting for an answer.
+  if (extra.settles !== false) ctx.seen.answered(message.thread_id)
   return r.state === 'acked'
     ? `sent (id: ${message.id})`
     : `queued (id: ${message.id}); the relay is unreachable, will retry`
@@ -202,6 +217,8 @@ export const reply: ToolRecord = {
         const got = await Promise.race([voiceP, cutoff.promise])
         cutoff.cancel()
         if (got === LATE) lateVoice = voiceP
+        // the files may already fill the message's attachment cap: the audio then follows as its own message
+        else if (got.ok && attachments.length >= MAX_FILES) lateVoice = Promise.resolve(got)
         else if (got.ok) attachments.push(got.ref)
         else {
           ctx.log.info('voice reply skipped', { reason: got.reason })
@@ -227,7 +244,7 @@ export const reply: ToolRecord = {
       })
       // never awaited: a slow TTS holds neither the reply nor this tool call (driving mode, or audio that missed the wait)
       if (wantVoice && driving) void sendVoiceFollowUp(ctx, message, spoken)
-      else if (lateVoice) void deliverVoiceFollowUp(ctx, message, lateVoice)
+      else if (lateVoice) void detachedCall(() => deliverVoiceFollowUp(ctx, message, lateVoice))
       // after the send, so a failed one never carries it; the message itself is not touched
       const inline = inlineCommandNote(text)
       const notes = [
@@ -285,7 +302,7 @@ export async function voiceAttachment(ctx: BridgeContext, spoken: string): Promi
  * attachment. Sent `silent` so a driving reply pushes once, not twice (review note B). Failures only log.
  */
 export const sendVoiceFollowUp = (ctx: BridgeContext, replyTo: MessageT, spoken: string): Promise<void> =>
-  deliverVoiceFollowUp(ctx, replyTo, voiceAttachment(ctx, spoken))
+  detachedCall(() => deliverVoiceFollowUp(ctx, replyTo, voiceAttachment(ctx, spoken)))
 
 /** The audio that comes after its text (driving mode, or a reply whose audio missed the wait): one silent message. Failures only log. */
 export async function deliverVoiceFollowUp(
@@ -310,7 +327,7 @@ export async function deliverVoiceFollowUp(
       via: replyTo.via,
       created_at: new Date(ctx.clock.now()).toISOString(),
     }
-    await deliverAgentMessage(ctx, message, { silent: true })
+    await deliverAgentMessage(ctx, message, { silent: true, settles: false })
   } catch (e) {
     ctx.log.warn('voice follow-up failed', { error: (e as Error).message })
   }

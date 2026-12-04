@@ -46,6 +46,9 @@ export type RouteAuth =
   // The bug inbox on the Talos team's relay: no cookie; a Standard Webhooks signature with one install's BUG_INBOX_SECRETS
   // entry is the credential. One route.
   | 'bug-inbox'
+  // POST /bridge/join: no cookie and no bridge signature (the Mac has no trusted key yet). The credential is a one-time join
+  // code plus the new key's own signature over it (talos-join/1|<relay host>|<code>). One route.
+  | 'join-code'
 export type RouteOwner = 'WP-N0' | 'WP1' | 'WP2' | 'WP3' | 'WP4' | 'WP8' | 'WP-V1' | 'WP-V4' | 'ORG-PAGES' | 'BYOR'
 
 // ---- shared pieces ----------------------------------------------------------------------------------------------
@@ -647,6 +650,28 @@ export const routes = {
     }),
     res: z.object({ ok: z.literal(true), key_id: z.string() }),
     note: 'sig_new signs "talos-rotate/v1\\n" + new_pubkey + "\\n" + ts with the NEW key; ts is carried in the body',
+  },
+  bridgeJoin: {
+    id: 'bridgeJoin',
+    method: 'POST',
+    path: '/bridge/join',
+    auth: 'join-code',
+    owner: 'WP2',
+    req: z.object({
+      v: z.literal(1),
+      host: z.string().min(1).max(260), // the relay host the joiner typed (the one `sig` names); a mismatch with this relay is wrong_host
+      code: z.string().regex(/^[A-Za-z0-9_-]{16,128}$/),
+      pubkey: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+      sig: z.string().regex(/^[A-Za-z0-9_-]{86}$/),
+    }),
+    res: z.union([
+      z.object({ ok: z.literal(true), fp: z.string() }),
+      z.object({
+        ok: z.literal(false),
+        reason: z.enum(['used', 'expired', 'invalid', 'has_mac', 'wrong_host', 'revoked']),
+      }),
+    ]),
+    note: 'unsigned, rate limited; sig = Ed25519 by pubkey over "talos-join/1|<host>|<code>". One transaction burns the code and stores pubkey as the active bridge key; the same key again is answered ok again. 4xx ok:false carries the reason; has_mac = a Mac is already enrolled.',
   },
   bridgeDeviceRevoke: {
     id: 'bridgeDeviceRevoke',

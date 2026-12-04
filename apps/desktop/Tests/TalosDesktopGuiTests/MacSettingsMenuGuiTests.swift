@@ -3,6 +3,7 @@ import Foundation
 import SwiftUI
 import Testing
 import TalosDesktopCore
+import TalosTestSupport
 
 @testable import TalosDesktop
 
@@ -214,6 +215,8 @@ struct TopMenuGuiTests {
     defer { std.removeObject(forKey: CompanionController.Key.enabled) }
     let c = CompanionController(defaults: std)
     c.host = CompanionController.Host(screens: { [CompanionScreen(uuid: "T", frame: CompanionFixture.realVisible, visibleFrame: CompanionFixture.realVisible, isPrimary: true)] })
+    let savedArtDir = SavedEnv("TALOS_COMPANION_DIR")
+    defer { savedArtDir.restore() }
     setenv("TALOS_COMPANION_DIR", companionFixtures, 1)
     c.start(inputs: { CompanionInputs() }, host: c.host)
     defer { c.shutdown() }
@@ -277,6 +280,7 @@ struct WindowPolicyGuiTests {
     _ = NSApplication.shared
     let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 80, height: 60), styleMask: [.titled, .closable], backing: .buffered, defer: false)
     let p = MainablePanel(contentRect: NSRect(x: 0, y: 0, width: 80, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
+    w.isReleasedWhenClosed = false; p.isReleasedWhenClosed = false // close() would release them under ARC: a later run loop spin then crashed (SIGSEGV)
     defer { w.close(); p.close() }
     #expect(!ActivationPolicyController.counts(w), "not on screen yet")
     w.orderFrontRegardless(); p.orderFrontRegardless()
@@ -288,7 +292,7 @@ struct WindowPolicyGuiTests {
 /// Not an assertion suite: renders the Settings window's tabs, the setup screen and Help to PNG files so a person can look at
 /// them. Runs only with TALOS_GUI_TESTS=1 and TALOS_SHOT_DIR (a folder). The controller is the safe scratch-HOME one.
 @MainActor
-@Suite("Screens to PNG", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled && ProcessInfo.processInfo.environment["TALOS_SHOT_DIR"] != nil))
+@Suite("Screens to PNG", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled && ProcessInfo.processInfo.environment["TALOS_SHOT_DIR"] != nil))
 struct ScreenShotTests {
   func shoot<V: View>(_ v: V, size: NSSize, to path: String) throws {
     _ = NSApplication.shared

@@ -23,7 +23,7 @@ import {
   BrowserOpenFrame,
   BrowserTabsFrame,
 } from './frames-browser.ts'
-import { CardCreateFrame, CardResolveFrame, CardUpdateFrame } from './frames-cards.ts'
+import { CARD_CODE_FEATURE, CardCodeFrame, CardCreateFrame, CardResolveFrame, CardUpdateFrame } from './frames-cards.ts'
 import { FilesPutFrame, FilesPutResultFrame } from './frames-files-put.ts'
 import { FilesSentFrame, FilesSentListFrame } from './frames-files-sent.ts'
 import { MemoryGraphFrame, MemoryGraphResultFrame } from './frames-memory-graph.ts'
@@ -41,6 +41,7 @@ import {
   TermResizeFrame,
   TermResumeFrame,
 } from './frames-term.ts'
+import { VoiceLocalFrame, VoiceLocalResultFrame } from './frames-voice-local.ts'
 import { MAX_QUERY_CHARS, MAX_QUERY_TERMS } from './fts-query.ts'
 import { HealthBeat } from './health.ts'
 import {
@@ -67,6 +68,7 @@ import {
   FeatureList,
   InboxItem,
   JwkP256,
+  MAX_MESSAGE_ATTACHMENTS,
   Message,
   NormalizedEvent,
   OwnerAttachmentRef,
@@ -117,6 +119,8 @@ export {
   AgentsMdFileFrame,
   AgentsMdReadFrame,
   AgentsMdWriteFrame,
+  CARD_CODE_FEATURE,
+  CardCodeFrame,
   CardCreateFrame,
   CardResolveFrame,
   CardUpdateFrame,
@@ -124,6 +128,8 @@ export {
   FilesPutResultFrame,
   FilesSentFrame,
   FilesSentListFrame,
+  VoiceLocalFrame,
+  VoiceLocalResultFrame,
 }
 
 // ---- connection ------------------------------------------------------------------------------------------------
@@ -271,7 +277,7 @@ export const MessageFrame = ownerFrame('message', {
   client_msg_id: MsgId,
   text: z.string().max(32_000),
   reply_to: MsgId.optional(),
-  attachments: z.array(OwnerAttachmentRef).max(10),
+  attachments: z.array(OwnerAttachmentRef).max(MAX_MESSAGE_ATTACHMENTS),
   /** `run` is the owner's tap on a Run button (see `run.ts`); only a Mac that lists `run/1` accepts it. */
   intent: z.enum(['what_did_i_miss', 'run']).optional(),
   /** The block a Run is for (`run.ts`); the Mac refuses a Run without it. */
@@ -650,11 +656,12 @@ export const SessionControlFrame = ownerFrame('session.control', {
     ctx.addIssue({ code: 'custom', path: ['turn_id'], message: 'stop needs the turn_id the phone showed' })
   if (f.action !== 'stop' && f.turn_id !== undefined)
     ctx.addIssue({ code: 'custom', path: ['turn_id'], message: 'only stop takes turn_id' })
-  if (f.action === 'command' && f.command === undefined)
+  const named = f.action === 'command' || f.action === 'type_command'
+  if (named && f.command === undefined)
     ctx.addIssue({ code: 'custom', path: ['command'], message: 'command needs a command' })
-  if (f.action !== 'command' && f.command !== undefined)
+  if (!named && f.command !== undefined)
     ctx.addIssue({ code: 'custom', path: ['command'], message: 'only command takes command' })
-  if ((f.action === 'command') !== (f.source !== undefined))
+  if (named !== (f.source !== undefined))
     ctx.addIssue({ code: 'custom', path: ['source'], message: "command takes source 'builtin'; other actions none" })
 })
 export const SessionControlResultFrame = frame('session.control.result', {
@@ -1080,6 +1087,7 @@ export const V2_READ_RESPONSE_FOR = {
   'agents_md.write': 'agents_md.file',
   'files.put': 'files.put_result',
   'files.sent': 'files.sent_list',
+  'voice.local': 'voice.local_result',
   'memory.folders': 'memory.folders_result',
   'memory.roots_set': 'memory.folders_result',
 } as const satisfies Record<(typeof V2_READ_OWNER_FRAME_TYPES)[number], (typeof V2_READ_RESPONSE_FRAME_TYPES)[number]>
@@ -1106,6 +1114,7 @@ export const frameSchemas = {
   'card.create': CardCreateFrame,
   'card.resolve': CardResolveFrame,
   'card.update': CardUpdateFrame,
+  'card.code': CardCodeFrame,
   'hook.event': HookEventFrame,
   'hook.digest': HookDigestFrame,
   'inbox.item': InboxItemFrame,
@@ -1188,6 +1197,8 @@ export const frameSchemas = {
   'memory.roots_set': MemoryRootsSetFrame,
   'memory.folders_result': MemoryFoldersResultFrame,
   'files.sent_list': FilesSentListFrame,
+  'voice.local': VoiceLocalFrame,
+  'voice.local_result': VoiceLocalResultFrame,
   'share.item': ShareItemFrame,
   'problem.item': ProblemItemFrame,
   'peer.message': PeerMessageFrame,

@@ -77,6 +77,8 @@ export type WorkerThread = {
   mcpAllow?: string[]
   /** The plugins switched on at the owner's user scope now (`<name>@<marketplace>`): a change restarts the session after its turn. */
   plugins?: string[]
+  /** The thread's own `plugins` list in config.json (`<name>@<marketplace>`), as written: switched on for this thread's launch only, when installed. Absent: none. */
+  threadPlugins?: string[]
   /** Session options that are there but cannot be read: each such field is its default, never a reason to restart. */
   optsUnread?: WorkerUnreadOpt[]
   /** A sub-thread (a parent_id): what its start needs beyond its effective options. */
@@ -160,6 +162,8 @@ export interface WorkerPort {
       bootMs?(): number | null
       /** Ends what a launch left running, found by its nonce. */
       reap?(nonce: string, notBeforeBootMs?: number): Promise<{ found: number; killed: number[] } | undefined>
+      /** Does this pid lead its own process group, with a process in it holding this launch's nonce? (a pane that is this thread's own). */
+      launchedHere?(pid: number, nonce: string): boolean
     }
   }
   /** What config.json, the supervisor and Main say now: read each pass, a null meaning "could not be read, keep the last". */

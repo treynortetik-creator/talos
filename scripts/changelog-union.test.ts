@@ -97,6 +97,39 @@ describe('CHANGELOG.md and docs/FOLLOWUPS.md merge as a union', () => {
     expect(text).not.toMatch(/^(<<<<<<<|=======|>>>>>>>)/m)
   })
 
+  it('a row wider than its table on one side, one on the other: the union keeps each once and the lint takes it as written', () => {
+    const d = mkdtempSync(join(tmpdir(), 'talos-followups-wide-'))
+    dirs.push(d)
+    git(d, 'init', '-q', '-b', 'main')
+    copyFileSync(join(repoRoot, '.gitattributes'), join(d, '.gitattributes'))
+    copyFileSync(join(repoRoot, 'biome.json'), join(d, 'biome.json'))
+    mkdirSync(join(d, 'docs'))
+    const head = '# Follow-ups\n\n| From | Item |\n| ---- | ---- |\n'
+    const row = (title: string, item = `${title} changed`) => `| ${title} | ${item} |\n`
+    const wide = row('Wide', 'a row much wider than every row above it, which a formatter would pad the whole table to')
+    writeFileSync(join(d, 'docs/FOLLOWUPS.md'), `${head}${row('Older')}`)
+    git(d, 'add', '-A')
+    git(d, 'commit', '-qm', 'base')
+    git(d, 'checkout', '-qb', 'mine')
+    writeFileSync(join(d, 'docs/FOLLOWUPS.md'), `${head}${row('Older')}${row('Mine')}`)
+    git(d, 'commit', '-qam', 'mine')
+    git(d, 'checkout', '-q', 'main')
+    writeFileSync(join(d, 'docs/FOLLOWUPS.md'), `${head}${row('Older')}${wide}`)
+    git(d, 'commit', '-qam', 'theirs')
+    git(d, 'checkout', '-q', 'mine')
+    const r = git(d, 'rebase', 'main')
+    expect(r.status, r.out).toBe(0)
+    const text = readFileSync(join(d, 'docs/FOLLOWUPS.md'), 'utf8')
+    expect(text).toBe(`${head}${row('Older')}${wide}${row('Mine')}`)
+    // the gate's lint must not want the table padded, or every wide row would rewrite the whole table and the next union
+    // would keep both alignments
+    const lint = spawnSync(join(repoRoot, 'node_modules/.bin/biome'), ['check', 'docs/FOLLOWUPS.md'], {
+      cwd: d,
+      encoding: 'utf8',
+    })
+    expect(lint.status, `${lint.stdout}${lint.stderr}`).toBe(0)
+  })
+
   it('only CHANGELOG.md and docs/FOLLOWUPS.md are unions: any other file still conflicts', () => {
     const attrs = readFileSync(join(repoRoot, '.gitattributes'), 'utf8')
     expect(attrs).toMatch(/^CHANGELOG\.md merge=union$/m)

@@ -3,16 +3,15 @@
 Your playbook says "Trigger: Fridays, 3pm." Here is how Friday at 3pm actually happens, and how
 you find out that it did.
 
-**Scheduling in Talos is Chronos.** Chronos is a small scheduler for Claude Code on macOS
-(<https://github.com/treynortetik-creator/chronos>). `./install.sh` installs it and registers ten
-Talos jobs. You do not have to use it: with `--no-chronos` the agent works exactly the same and
-simply has no timers.
+**Scheduling in Talos is Chronos.** Chronos is a small scheduler for Claude Code on macOS and Linux. It comes with
+Talos (it is `apps/chronos` in the Talos folder), and `./install.sh` installs it and registers ten Talos jobs, with the
+Claude jobs off until you turn them on. You never have to turn a job on: the agent works the same with no jobs enabled.
 
 ---
 
 ## How a scheduled run works
 
-1. launchd wakes Chronos every five minutes. If a job is due (and has not run today), Chronos claims it
+1. launchd (a Mac) or a systemd timer (Linux) wakes Chronos every five minutes. If a job is due (and has not run today), Chronos claims it
    with an atomic `mkdir` so nothing else can run it twice.
 2. Chronos starts **`claude -p`** headless, in a one-shot print-mode run, from **its configured workspace
    folder** (a fresh Chronos install is set up with your agent folder as the workspace, so `CLAUDE.md` and

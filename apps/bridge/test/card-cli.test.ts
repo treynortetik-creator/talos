@@ -92,10 +92,14 @@ describe('what a card may carry, and what it shows', () => {
       ], // one bad command spoils the card
       [['peer', 'link', 'work bob']],
       [['peer', 'link', 5]],
+      [
+        ['peer', 'link', 'work'],
+        ['peer', 'list'],
+      ], // a pairing code is alone on its card
       [[]],
       [],
       'peer link work',
-      Array.from({ length: 9 }, (_, i) => ['peer', 'link', `p${i}`]),
+      Array.from({ length: 9 }, (_, i) => ['peer', 'list', `p${i}`]),
       [['peer', 'add', 'work', '--secret-file', 'secret.txt']],
       [['peer', 'add', 'work', '--secret-file=secret.txt']],
       [['peer', 'add', 'work', '--url', 'file:///etc/passwd']],
@@ -420,17 +424,9 @@ describe("what the owner's signed PRIMARY runs", () => {
 const CODE = 'talos-link:relay.example.com/cn_abcdefghijklmnopqrstuv/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
 
 describe('nothing that makes a code or a secret runs from a card', () => {
-  test('peer link, create, rotate and add are refused when the card is made, with a plain reason', async () => {
+  test('peer create, rotate and add are refused when the card is made, with a plain reason; peer link is on the list', async () => {
     h = await startHarness()
     const why: [string[], string][] = [
-      [
-        ['peer', 'link', 'work'],
-        "talos-app peer link makes a one-time code, so it can't run from a card yet. Run it in Terminal.",
-      ],
-      [
-        ['peer', 'link', 'work', '--cap', '20'],
-        "talos-app peer link makes a one-time code, so it can't run from a card yet. Run it in Terminal.",
-      ],
       [
         ['peer', 'create', 'work'],
         "talos-app peer create makes a secret, so it can't run from a card yet. Run it in Terminal.",
@@ -449,26 +445,39 @@ describe('nothing that makes a code or a secret runs from a card', () => {
       expect(r.isError, argv.join(' ')).toBe(true)
       expect(r.content[0]?.text ?? '', argv.join(' ')).toContain(text)
     }
-    // one of them among allowed ones spoils the whole card
-    expect(
-      (
-        await h.bridge.callTool(
-          'card',
-          args([
-            ['peer', 'list'],
-            ['peer', 'link', 'work'],
-          ]),
-        )
-      ).isError,
-    ).toBe(true)
+    // a pairing code is shown to the owner alone: it never shares a card with another command
+    const both = await h.bridge.callTool(
+      'card',
+      args([
+        ['peer', 'list'],
+        ['peer', 'link', 'work'],
+      ]),
+    )
+    expect(both.isError).toBe(true)
+    expect(both.content[0]?.text ?? '').toContain('alone')
     expect(CARD_CLI_ALLOWED).toEqual([
       'peer accept',
+      'peer link',
       'peer list',
       'peer remove',
       'peer secret-forget',
       'devices list',
       'devices revoke',
     ])
+  })
+
+  test('peer link alone makes a card that says what it will do and that the code is shown once', async () => {
+    h = await startHarness()
+    const card = await makeCard([['peer', 'link', 'work', '--cap', '20']])
+    expect(card.fields[0]?.value).toBe(
+      '1. Makes a one-time pairing code for work, up to 20 messages a day, and shows it to you once.',
+    )
+    expect(cliOfBinding(bindingFrom(card))).toEqual([['peer', 'link', 'work', '--cap', '20']])
+    // the same card, with another command added to its stored details, no longer checks out
+    const sneaky = bindingFrom(card)
+    const details = sneaky.fields.find((f) => f.key === 'talos_cli')
+    if (details) details.value += '\ntalos-app peer list'
+    expect(cliOfBinding(sneaky)).toBeUndefined()
   })
 
   test('the commands that remain work from a card: accept (fails here, no network), list, remove, secret-forget, devices list', async () => {
@@ -529,6 +538,132 @@ describe('nothing that makes a code or a secret runs from a card', () => {
     expect(JSON.stringify(r)).not.toContain('SECRETTOKEN')
     expect(JSON.stringify(r)).not.toContain('whsec_')
     expect(r.owner).toContain('(hidden)')
+  })
+})
+
+describe('a pairing code from a card goes to the approving app and nowhere else in the run', () => {
+  const NAME = 'work'
+  const sink = (ready = true) => {
+    const given: string[] = []
+    return { ready, give: (c: string) => (given.push(c), true), given }
+  }
+  const runnerOf = (code: string) => async (_a: string[], io: CliIO) => {
+    io.out(code)
+    io.out('Give this code to your other Talos; it works once, for 15 minutes.')
+    return 0
+  }
+  async function approved() {
+    h = await startHarness()
+    const card = await makeCard([['peer', 'link', NAME]])
+    await h.app.resolveCard(card, 'primary', card.payload_hash)
+    await eventually(() => expect(h.bridge.ctx.ledger.get(card.id)?.resolution?.action).toBe('primary'))
+    return h.bridge.ctx.ledger.get(card.id) as NonNullable<ReturnType<typeof h.bridge.ctx.ledger.get>>
+  }
+
+  test('the code goes to the sink once; the result and the thread line say only "Pairing code created"', async () => {
+    const row = await approved()
+    const s = sink()
+    const r = await runCardCli(h.bridge.ctx, row, runnerOf(CODE), s)
+    expect(s.given).toEqual([CODE])
+    expect(r).toMatchObject({ ok: true, ran: 1, text: 'Pairing code created', owner: 'Pairing code created' })
+    expect(JSON.stringify(r)).not.toContain('talos-link:')
+    expect(JSON.stringify(r)).not.toContain('AAAAAAAAAAAA')
+  })
+
+  test('without a sink that can reach an app that shows it, nothing runs and the words say what to update', async () => {
+    const row = await approved()
+    for (const s of [undefined, sink(false)]) {
+      let ran = 0
+      const r = await runCardCli(
+        h.bridge.ctx,
+        row,
+        async (a, io) => {
+          ran++
+          return runnerOf(CODE)(a, io)
+        },
+        s,
+      )
+      expect(ran).toBe(0)
+      expect(r).toMatchObject({ ok: false, ran: 0 })
+      expect(r.text).toContain('app or relay needs updating')
+      expect(r.text).toContain('nothing was run')
+    }
+  })
+
+  test('a code the sink could not take is cancelled by the bridge itself, and is still not in the result', async () => {
+    const row = await approved()
+    const ran: string[][] = []
+    const r = await runCardCli(
+      h.bridge.ctx,
+      row,
+      async (a, io) => {
+        ran.push(a)
+        return a[1] === 'link' ? runnerOf(CODE)(a, io) : 0
+      },
+      { ready: true, give: () => false },
+    )
+    expect(ran).toEqual([
+      ['peer', 'link', NAME],
+      ['peer', 'remove', NAME],
+    ])
+    expect(r.ok).toBe(false)
+    expect(r.text).toBe("The code couldn't reach your device, so it was cancelled.")
+    expect(JSON.stringify(r)).not.toContain('talos-link:')
+  })
+
+  test('if the cancel fails too, the words keep the manual step', async () => {
+    const row = await approved()
+    const r = await runCardCli(
+      h.bridge.ctx,
+      row,
+      async (a, io) => {
+        if (a[1] === 'link') return runnerOf(CODE)(a, io)
+        io.err('talos-app: no such inbox')
+        return 1
+      },
+      { ready: true, give: () => false },
+    )
+    expect(r.ok).toBe(false)
+    expect(r.text).toContain('could not be sent to the app')
+    expect(r.text).toContain(`talos-app peer remove ${NAME}`)
+    expect(JSON.stringify(r)).not.toContain('talos-link:')
+  })
+
+  test('a command that printed no code is cancelled and says so; if the cancel fails the words keep the manual step', async () => {
+    const row = await approved()
+    const s = sink()
+    const ran: string[][] = []
+    const r = await runCardCli(
+      h.bridge.ctx,
+      row,
+      async (a, io) => {
+        ran.push(a)
+        if (a[1] === 'link') io.out('done')
+        return 0
+      },
+      s,
+    )
+    expect(s.given).toEqual([])
+    expect(ran.map((a) => a[1])).toEqual(['link', 'remove'])
+    expect(r).toMatchObject({ ok: false, text: "The code couldn't be read, so it was cancelled." })
+    const stuck = await runCardCli(h.bridge.ctx, row, async (a, io) => (a[1] === 'link' ? (io.out('done'), 0) : 1), s)
+    expect(stuck.text).toContain('could not be read')
+    expect(stuck.text).toContain(`talos-app peer remove ${NAME}`)
+  })
+
+  test('a failure line from the command is shown, with any code in it redacted', async () => {
+    const row = await approved()
+    const s = sink()
+    const r = await runCardCli(
+      h.bridge.ctx,
+      row,
+      async (_a, io) => (io.err(`talos-app: already waiting ${CODE}`), 1),
+      s,
+    )
+    expect(s.given).toEqual([])
+    expect(r.ok).toBe(false)
+    expect(r.text).toContain('Stopped at talos-app peer link work')
+    expect(JSON.stringify(r)).not.toContain('talos-link:')
   })
 })
 

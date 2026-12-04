@@ -30,11 +30,11 @@ It interviews you and builds its own config.
 
 *The Chronos dashboard that comes with Talos: your scheduled jobs, 14 days of history each. Demo data.*
 
-- **macOS**, **Claude Code CLI**, Python 3.9+ and git. The core needs no pip and no npm; every dependency is
+- **macOS** or **Linux**, **Claude Code CLI**, Python 3.9+ and git. The core needs no pip and no npm; every dependency is
   an opt-in flag (semantic search needs Python 3.10+, the Talos app needs Bun on the Mac).
 - Scheduling is done by Chronos, which lives in this repository (`apps/chronos`; nothing is cloned or fetched). The root
-  `./install.sh` sets it up on every Mac install, and the kit's own `kit/install.sh` installs it unless you pass `--no-chronos`.
-  A Chronos you made yourself is never taken over without `--reinstall-chronos`. It is **optional**: `--no-chronos` skips it.
+  `./install.sh` sets it up on every install (Mac and Linux), and the kit's own `kit/install.sh` does too.
+  A Chronos you made yourself is never taken over without `--reinstall-chronos`. `--no-chronos` is a switch for the tests.
 - The config is a **hot file**: one-line triggers keyed `[R-nn]`, a ledger for the stories, a length lint, and
   hooks that enforce what prose could not.
 - MIT licensed. Read [the Security model](#security-model) before you connect it to anything.

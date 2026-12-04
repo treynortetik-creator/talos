@@ -23,7 +23,9 @@ talos_machine() {
 # ---- how long a test may take on this machine ---------------------------------------------------------------------------------
 # Shared by scripts/gate.sh and scripts/ci-local.sh, so the gate and CI pick a factor by one rule. Every test budget is multiplied
 # by TALOS_TEST_TIME_FACTOR (vitest.config.ts, apps/bridge/scripts/test-parallel.ts, the testkit's t(ms)); one set already wins.
-#   factor = max(core floor, clamp(ceil(load / cores), 1, 4))
+#   factor = max(core floor, clamp(n, 1, 4)), n = ceil(load / cores), raised to 2 once load / cores passes 0.5
+#   half    the lead's choice (2026-12-03): past half a process per core the budgets double. A false refusal costs ~40 min of gate
+#           and a requeue; a longer budget only lets a real hang fail a few minutes later.
 #   core floor  3 on 4 cores or fewer, else 1 (the rule from before the load term: a factor is never lower than that was).
 #   load        the larger of the 1- and 5-minute load averages, read once when the gate or the CI job starts. A load average counts
 #               the processes wanting a core, so load / cores is about how many times slower than idle a CPU-bound test runs. The
@@ -74,7 +76,7 @@ talos_time_factor() {
     TIME_FACTOR_WHY="$cores cores, load unreadable: the core floor $floor"
     return 0
   fi
-  f="$(awk -v l="$load" -v c="$cores" -v fl="$floor" 'BEGIN { n = int(l / c); if (n < l / c) n++; if (n < 1) n = 1; if (n > 4) n = 4; print (n > fl ? n : fl) }')"
+  f="$(awk -v l="$load" -v c="$cores" -v fl="$floor" 'BEGIN { n = int(l / c); if (n < l / c) n++; if (l / c > 0.5 && n < 2) n = 2; if (n < 1) n = 1; if (n > 4) n = 4; print (n > fl ? n : fl) }')"
   TALOS_TEST_TIME_FACTOR="$f"
   TIME_FACTOR_WHY="load $load on $cores cores (core floor $floor, cap 4), sampled at the start"
 }

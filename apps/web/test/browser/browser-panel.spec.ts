@@ -14,7 +14,16 @@ import { proxyFailures, proxyWithCsp } from '../helpers/csp-route.ts'
 import { openPhoneMenu } from '../helpers/phone.ts'
 
 type Sent = Array<{ type: string; upto?: number }>
-type Ev = { type: string; x?: number; y?: number; s?: string; key?: string; down?: boolean; dy?: number }
+type Ev = {
+  type: string
+  x?: number
+  y?: number
+  s?: string
+  key?: string
+  down?: boolean
+  dy?: number
+  mods?: string[]
+}
 const fake = <T>(page: Page, pick: 'inputs' | 'sent' | 'tabs'): Promise<T> =>
   page.evaluate(
     (k) =>
@@ -173,9 +182,11 @@ test('the Browser panel: open it, see the live page, click, type, nav, back, tab
   const px = Math.round(r.left + r.width * 0.25)
   const py = Math.round(r.top + r.height * 0.75)
   await tap(px, py)
-  await expect.poll(async () => (await inputs(page)).length).toBe(1)
-  expect((await inputs(page))[0]).toEqual({
-    n: 1,
+  // a mouse also sends buttonless moves (hover) before the click: the click is the first input that is not a move
+  const notMoves = async () => (await inputs(page)).filter((i) => i.ev.type !== 'move')
+  await expect.poll(async () => (await notMoves()).length).toBe(1)
+  expect((await notMoves())[0]).toEqual({
+    n: expect.any(Number),
     ev: {
       type: 'click',
       x: Math.floor(((px - r.left) / r.width) * r.fw),
@@ -250,10 +261,11 @@ test('the Browser panel: open it, see the live page, click, type, nav, back, tab
     .poll(async () =>
       (await inputs(page))
         .slice(afterScroll)
+        .filter((i) => i.ev.type === 'text' || i.ev.type === 'key')
         .map((i) => (i.ev.type === 'text' ? i.ev.s : `${i.ev.key}:${i.ev.down}`))
         .join(','),
     )
-    .toBe('h,i,Enter:true,Enter:false')
+    .toBe(phone ? 'h,i,Enter:true,Enter:false' : 'h:true,h:false,i:true,i:false,Enter:true,Enter:false')
   const all = await inputs(page)
   expect(all.map((i) => i.n)).toEqual(all.map((_, i) => i + 1)) // n is 1, 2, 3, ... with nothing skipped or repeated
   if (phone) {
@@ -318,5 +330,37 @@ test('the Mac says it ended the view: the words, and a new view to open again', 
   await expect(page.getByTestId('browser-state-words')).toHaveText('Your Mac is offline.')
   await expectAxeClean(page)
   await expect(page.getByTestId('browser-open')).toHaveText('Open again')
+  await page.waitForLoadState('networkidle')
+})
+
+// A computer's keyboard (not run on the touch projects): a key the page takes does not also run a Talos shortcut, and a Shift that went
+// down is let go when Shift+Escape gives the keyboard back. Written for the desktop project; the touch projects skip it.
+test('the keyboard: Cmd+K goes to the page only, and Shift+Escape lets go of Shift', async ({ page, hasTouch }) => {
+  test.skip(hasTouch, 'a phone types through its own hidden input')
+  await page.goto('/browser')
+  await expect.poll(() => page.evaluate(() => Boolean((window as unknown as { __talos?: unknown }).__talos))).toBe(true)
+  await expect(page.getByTestId('browser-panel')).toHaveAttribute('data-phase', 'watching')
+  const stage = page.getByTestId('browser-stage')
+  await stage.focus()
+  const keys = async () => (await inputs(page)).map((i) => i.ev).filter((e) => e.type === 'key')
+
+  await page.keyboard.press('ControlOrMeta+k')
+  await expect.poll(async () => (await keys()).map((e) => `${e.key}:${e.down}`).join(',')).toContain('k:true,k:false')
+  await expect(page.getByRole('dialog', { name: 'Command palette' })).toHaveCount(0)
+
+  const before = (await keys()).length
+  await page.keyboard.down('Shift')
+  await page.keyboard.press('Escape')
+  await expect(stage).not.toBeFocused()
+  await expect
+    .poll(async () =>
+      (await keys())
+        .slice(before)
+        .filter((e) => e.key === 'Shift')
+        .map((e) => `${e.down}:${(e.mods ?? []).join('+')}`),
+    )
+    .toEqual(['true:shift', 'false:'])
+  await page.keyboard.up('Shift')
+  expect((await keys()).slice(before).filter((e) => e.key === 'Shift')).toHaveLength(2)
   await page.waitForLoadState('networkidle')
 })

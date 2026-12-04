@@ -150,7 +150,11 @@ describe('a wake through the real bridge', () => {
       await waitFor(() => store().wake === null, 20_000, 'the first wake to be closed as killed')
       expect(store().items['news|a']).toMatchObject({ state: 'new', attempts: 1 })
       expect(rows().filter((r) => r.message.text?.includes('Call back the vendor'))).toEqual([])
-      await h.advance(2 * 3600_000 + 40 * 60_000)
+      // To one minute past the 12:15 slot, no further. The slot is claimed wherever the real-time tick meets the stepping clock,
+      // and the run times out 40 min after its claim: the old jump to 13:11 killed the second wake before its record was read
+      // whenever the claim landed before 12:31. Stopping at 12:16 keeps it open whatever the load; the next 41 min kill it.
+      // timing-ok: the slot and the 40 min run limit are times of the fake clock, stepped so each timer on the way fires
+      await h.advance(3600_000 + 45 * 60_000)
       await waitFor(() => h.notesOf('schedule_run').length === 2, 30_000, 'the second wake')
       await waitFor(() => store().wake?.run_id === h.notesOf('schedule_run')[1]?.meta.run_id, 10_000, 'second record')
       expect(store().items['news|a'].attempts).toBe(2)

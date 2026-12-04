@@ -693,6 +693,26 @@ describe('guards refresh through the real CLI: no rule input from the environmen
     ).toBeUndefined()
     expect(JSON.parse(readFileSync(x.settings, 'utf8')).permissions.deny).toContain('Bash(talos-app guards:*)')
   })
+
+  test('a session cannot run `join` either: the hook and a deny rule keep it to the app', () => {
+    const x = world({ checkout: CHECKOUT })
+    install(x)
+    const cfg = loadGuardConfig(rulesFile(x), hookSha(x))
+    for (const cmd of [
+      'talos-app join --link https://relay.example.com/join#c=AbCdEfGhIjKlMnOpQrSt_-',
+      'TALOS_APP_HOME=/tmp/x talos-app join --host relay.example.com --code abc',
+      `bun run ${CLI} join --link x`,
+      'bash -c "talos-app join --link x"',
+    ]) {
+      const d = guardDecision({ tool_name: 'Bash', tool_input: { command: cmd } }, cfg)
+      expect(d?.deny, cmd).toContain('talos-app join')
+      expect(d?.deny, cmd).toContain('never by a session')
+    }
+    expect(
+      guardDecision({ tool_name: 'Bash', tool_input: { command: 'grep -rn "talos-app join" docs' } }, cfg),
+    ).toBeUndefined()
+    expect(JSON.parse(readFileSync(x.settings, 'utf8')).permissions.deny).toContain('Bash(talos-app join:*)')
+  })
 })
 
 describe('Fable R2', () => {

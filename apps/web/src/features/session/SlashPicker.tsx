@@ -1,14 +1,21 @@
 // The composer `/` picker (docs/CLAUDE-CODE.md C4.3). Typing "/" at the start of the box lists the inventory's
 // commands, skills and plugin commands; choosing one goes through planPaletteRun (via the controller): a skill becomes
 // the ordinary text message "/name", a built-in control becomes a signed session.control.
-import type { InventoryCommandT } from '@talos-app/protocol'
+import { fixedBuiltinCommands, type InventoryCommandT } from '@talos-app/protocol'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 import { cn } from '../../ui/cn.ts'
-import { commandBlock, filterCommands, GROUPS, INSTALL_HINT, routeBadge } from './logic.ts'
+import { commandBlock, filterCommands, GROUPS } from './logic.ts'
 import { type Outcome, useSessionController } from './store.ts'
 
-export type PickerItem = { cmd: InventoryCommandT; disabled: boolean; reason: string; id: string }
+export type PickerItem = {
+  cmd: InventoryCommandT
+  disabled: boolean
+  reason: string
+  badge: string
+  warning: string
+  id: string
+}
 export type PickResult = { clearText: boolean; fillText?: string; note?: Outcome }
 
 const SLASH = /^\/([^\s]*)$/
@@ -16,7 +23,10 @@ const SLASH = /^\/([^\s]*)$/
 export function useSlashPicker(text: string, threadId: string) {
   const ctl = useSessionController()
   const inventory = useStore(ctl.store, (s) => s.inventory)
-  const modOnline = useStore(ctl.store, (s) => s.modOnline)
+  // the mod is Main's: a thread with its own session types its commands (the badge says so)
+  const modOnline = useStore(ctl.store, (s) => s.modOnline) && !ctl.ownSession(threadId)
+  // with no inventory yet the fixed list of Claude Code's built-ins stands in for it
+  const commands = useMemo(() => inventory?.commands ?? fixedBuiltinCommands(), [inventory])
   const [dismissedFor, setDismissedFor] = useState<string | null>(null)
   const [active, setActive] = useState(0)
   const m = SLASH.exec(text)
@@ -24,15 +34,15 @@ export function useSlashPicker(text: string, threadId: string) {
   const query = m?.[1] ?? ''
 
   const items: PickerItem[] = useMemo(() => {
-    if (!open || !inventory) return []
-    const found = filterCommands(inventory.commands, query)
-    // Keep the group order stable so the arrow keys walk the screen top to bottom.
+    if (!open) return []
+    const found = filterCommands(commands, `/${query}`)
+    // An empty query lists everything by group, so the arrow keys walk the screen top to bottom. A typed query keeps the
+    // match order (names that start with it first), whatever the group.
     const order = new Map(GROUPS.map((g, i) => [g.source, i]))
-    const sorted = [...found].sort((a, b) => (order.get(a.source) ?? 9) - (order.get(b.source) ?? 9))
-    return sorted.map((cmd, i) => {
-      return { cmd, id: `slash-opt-${i}`, ...commandBlock(cmd, modOnline) }
-    })
-  }, [open, inventory, query, modOnline])
+    const listed =
+      query === '' ? [...found].sort((a, b) => (order.get(a.source) ?? 9) - (order.get(b.source) ?? 9)) : found
+    return listed.map((cmd, i) => ({ cmd, id: `slash-opt-${i}`, ...commandBlock(cmd, modOnline, commands) }))
+  }, [open, commands, query, modOnline])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new query starts at the top
   useEffect(() => setActive(0), [query])
@@ -51,9 +61,9 @@ export function useSlashPicker(text: string, threadId: string) {
     [ctl, threadId],
   )
 
-  /** Handles a key while the list is open; true = consumed. */
+  /** Handles a key while the list is open; true = consumed. Tab completes the highlighted row into the box (`complete`); Enter runs it. */
   const onKey = useCallback(
-    (key: string, choose: (item: PickerItem) => void): boolean => {
+    (key: string, choose: (item: PickerItem) => void, complete?: (item: PickerItem) => void): boolean => {
       if (!open) return false
       if (key === 'Escape') {
         setDismissedFor(text)
@@ -73,30 +83,29 @@ export function useSlashPicker(text: string, threadId: string) {
         if (it) choose(it)
         return true
       }
+      if (key === 'Tab' && complete) {
+        const it = items[active]
+        if (it) complete(it)
+        return true
+      }
       return false
     },
     [open, items, active, text],
   )
 
-  return { open, hasInventory: Boolean(inventory), items, active, setActive, pick, onKey, query }
+  return { open, items, active, setActive, pick, onKey, query }
 }
 
 export type SlashPickerState = ReturnType<typeof useSlashPicker>
 
 export function SlashPicker({ picker, onChoose }: { picker: SlashPickerState; onChoose: (item: PickerItem) => void }) {
-  const { open, items, active, hasInventory } = picker
+  const { open, items, active } = picker
   useEffect(() => {
     document.getElementById(items[active]?.id ?? '')?.scrollIntoView?.({ block: 'nearest' })
   }, [items, active])
   if (!open) return null
   const shell =
     'incised absolute inset-x-2 bottom-full z-10 mb-1 max-h-[45dvh] overflow-y-auto rounded-card border border-line bg-surface p-1'
-  if (!hasInventory)
-    return (
-      <div role="status" data-testid="slash-hint" className={cn(shell, 'px-3 py-3 text-sm text-text-2')}>
-        {INSTALL_HINT}
-      </div>
-    )
   if (items.length === 0)
     return (
       <div role="status" className={cn(shell, 'px-3 py-3 text-sm text-text-2')}>
@@ -104,14 +113,14 @@ export function SlashPicker({ picker, onChoose }: { picker: SlashPickerState; on
       </div>
     )
   let lastGroup = ''
+  const grouped = picker.query === ''
   return (
     <div className={shell} data-testid="slash-picker">
       <div role="listbox" id="slash-list" aria-label="Commands">
         {items.map((it, i) => {
           const g = GROUPS.find((x) => x.source === it.cmd.source)?.label ?? ''
-          const header = g !== lastGroup
+          const header = grouped && g !== lastGroup
           lastGroup = g
-          const b = routeBadge(it.cmd)
           return (
             <div key={`${it.cmd.source}:${it.cmd.name}`}>
               {header && (
@@ -142,11 +151,11 @@ export function SlashPicker({ picker, onChoose }: { picker: SlashPickerState; on
               >
                 <span className="min-w-0">
                   <span className="block truncate font-mono text-sm">/{it.cmd.name}</span>
-                  <span className="block truncate text-xs text-text-2">
-                    {it.disabled ? it.reason : it.cmd.description}
-                  </span>
+                  <span className="block truncate text-xs text-text-2">{it.warning || it.cmd.description}</span>
                 </span>
-                <span className="shrink-0 text-xs text-text-2">{it.disabled ? '' : b.text}</span>
+                <span data-testid="slash-badge" className="shrink-0 text-xs text-text-2">
+                  {it.disabled ? '' : it.badge}
+                </span>
               </div>
             </div>
           )

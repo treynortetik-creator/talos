@@ -286,7 +286,8 @@ export type SocketCtx = {
       | 'agents_md.file'
       | 'files.put_result'
       | 'files.sent_list'
-      | 'memory.folders_result',
+      | 'memory.folders_result'
+      | 'voice.local_result',
     timeoutMs?: number,
   ) => Promise<Record<string, unknown>>
   // socket-upload.ts

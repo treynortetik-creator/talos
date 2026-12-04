@@ -1,7 +1,7 @@
 // Request and answer over the socket: signed history reads, media fetches, and the signed frames that wait for an ack or an answer.
 
 import { type FrameOf, newUlid, signOwnerFrame } from '@talos-app/protocol'
-import { NoAnswerError, NotSentError, TalosClientError } from './client.ts'
+import { NotSentError, RequestTimeoutError, TalosClientError } from './client.ts'
 import { holdReload } from './reloadHold.ts'
 import { REQUEST_TIMEOUT_MS } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
@@ -31,7 +31,7 @@ export function createSocketRequests(c: SocketCtx) {
     timeoutText: string,
     keepOutOfTimeline: boolean,
   ): Promise<FrameOf<'history.page'>> {
-    if (!c.canSend()) throw new TalosClientError('internal', "You're offline.")
+    if (!c.canSend()) throw new NotSentError('internal', "You're offline.")
     const k = await c.ensureKey()
     const id = newUlid()
     const rid = String(fields.request_id)
@@ -60,7 +60,7 @@ export function createSocketRequests(c: SocketCtx) {
       }
       const timer = setTimeout(() => {
         done()
-        reject(new TalosClientError('internal', timeoutText))
+        reject(new RequestTimeoutError('internal', timeoutText))
       }, timeoutMs)
       historyWaiters.set(rid, (p) => {
         clearTimeout(timer)
@@ -75,7 +75,7 @@ export function createSocketRequests(c: SocketCtx) {
       if (!c.canSend()) {
         clearTimeout(timer)
         done()
-        reject(new TalosClientError('internal', "You're offline."))
+        reject(new NotSentError('internal', "You're offline."))
         return
       }
       c.ws?.send(JSON.stringify(signed))
@@ -149,7 +149,7 @@ export function createSocketRequests(c: SocketCtx) {
       return await new Promise<number | undefined>((resolve, reject) => {
         const timer = setTimeout(() => {
           pending.delete(id)
-          reject(new NoAnswerError('internal', 'Talos did not answer. Try again.'))
+          reject(new RequestTimeoutError('internal', 'Talos did not answer. Try again.'))
         }, timeoutMs)
         pending.set(id, { resolve, reject, timer })
         c.ws?.send(JSON.stringify(signed))
@@ -178,7 +178,8 @@ export function createSocketRequests(c: SocketCtx) {
       | 'agents_md.file'
       | 'files.put_result'
       | 'files.sent_list'
-      | 'memory.folders_result',
+      | 'memory.folders_result'
+      | 'voice.local_result',
     timeoutMs = 20_000,
   ): Promise<Record<string, unknown>> {
     if (!c.canSend()) throw new TalosClientError('mac_offline', "You're offline.")

@@ -2,23 +2,50 @@
 // the rules it should: the state file's own two (worker-spec.ts addThreadState) and the thread's stored rules, nothing else. The rules
 // are Claude Code's own rule strings, so Claude Code's engine alone decides which call they cover (always-allow-tools.ts).
 
-import { stateFileAllowRules, withGuards } from './worker-policy.ts'
+import { lockedAlwaysRules } from '../guards/os-sandbox-folder.ts'
+import { leadBoardPath } from './thread-state-seed.ts'
+import { spellings, stateFileAllowRules, withGuards } from './worker-policy.ts'
 import type { WorkerInputs } from './worker-spec.ts'
 
 type Json = Record<string, unknown>
 
+export { lockedAlwaysRules }
+
+/**
+ * The rules that let a thread session working in a folder of its own edit the shared memory in the agent folder without a card: the
+ * wiki notes, the learnings and the daily logs (`memory/YYYY-MM-DD.md`). Built like the state file's rules (as given and as it really
+ * is; a folder name with a rule metacharacter gets none and the session asks). Nothing is listed for `memory/STATE.md`, `memory/dream/`
+ * or `memory/personal/`: they stay unlisted, so the owner's card still decides them.
+ */
+export function sharedMemoryAllowRules(agentDir: string): string[] {
+  const forms = spellings(agentDir.length > 1 ? agentDir.replace(/\/+$/, '') : agentDir)
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused
+    .filter((f) => f.startsWith('/') && !/[*?[\]{}()!\\"'`\0-\x1f\x7f]/.test(f))
+  return forms.flatMap((f) => [`wiki/**`, `.learnings/**`, `memory/????-??-??.md`].map((t) => `Edit(/${f}/${t})`))
+}
+
+/** The shared-memory Edit rules a session in a folder of its own carries (none in the agent folder, which loads Main's settings). */
+export const ownFolderMemoryRules = (i: Pick<WorkerInputs, 'cwd' | 'agentDir'>): string[] =>
+  i.cwd !== null ? sharedMemoryAllowRules(i.agentDir) : []
+
 /** What a worker's `permissions.allow` is to hold: the thread-state file's rules (when that hook is registered) and the thread's stored rules. */
 export function workerAllowRules(
-  i: Pick<WorkerInputs, 'permissionHook' | 'rooted' | 'agentDir' | 'threadId' | 'alwaysAllow'>,
+  i: Pick<WorkerInputs, 'permissionHook' | 'rooted' | 'agentDir' | 'cwd' | 'threadId' | 'alwaysAllow' | 'osSandbox'>,
 ): string[] {
   // a Talos distro's settings only narrow (rootedHookOnly): no allow rule is ever written there
   if (i.rooted) return []
-  const state = i.permissionHook.state ? stateFileAllowRules(i.agentDir, i.threadId) : []
-  return [...new Set([...state, ...(i.alwaysAllow ?? [])])]
+  const state = i.permissionHook.state && !leadBoardPath(i.cwd) ? stateFileAllowRules(i.agentDir, i.threadId) : []
+  // a session in a folder of its own writes the shared memory in the agent folder; one in the agent folder loads Main's settings
+  const memory = ownFolderMemoryRules(i)
+  return [...new Set([...state, ...memory, ...lockedAlwaysRules(i.alwaysAllow ?? [], !!i.osSandbox)])]
 }
 
-/** `perms.allow` with the stored rules added (a union); a reason when `allow` is not a list of rules. */
-export function addAlwaysAllow(perms: Json, rules: readonly string[]): string | null {
+/** `perms.allow` with the shared-memory rules (a folder of its own) and the stored Always allow rules, filtered by the extra lock, added (a union); a reason when `allow` is not a list of rules. */
+export function addAlwaysAllow(
+  perms: Json,
+  i: Pick<WorkerInputs, 'cwd' | 'agentDir' | 'alwaysAllow' | 'osSandbox'>,
+): string | null {
+  const rules = [...ownFolderMemoryRules(i), ...lockedAlwaysRules(i.alwaysAllow ?? [], !!i.osSandbox)]
   if (rules.length === 0) return null
   const had = perms.allow
   if (had !== undefined && (!Array.isArray(had) || !had.every((r) => typeof r === 'string')))

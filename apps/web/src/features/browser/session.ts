@@ -5,8 +5,16 @@
 //
 // The Mac has no separate "opened" frame: the view is open when its first `browser.frame` or `browser.tabs` arrives. A view that
 // ends (`browser.closed`, a dropped connection, a refused input) is over; opening again is a new tap and a new view_id.
-import { BROWSER_JPEG_MAX_BYTES, BROWSER_SIZE_MAX, b64urlDecode, type FrameOf, newUlid } from '@talos-app/protocol'
+import {
+  BROWSER_JPEG_MAX_BYTES,
+  BROWSER_SIZE_MAX,
+  BROWSER_WINDOW_FRAMES,
+  b64urlDecode,
+  type FrameOf,
+  newUlid,
+} from '@talos-app/protocol'
 import { type TalosClient, TalosClientError } from '../../lib/client.ts'
+import { HeldKeys, keyId } from './heldKeys.ts'
 import { BrowserInput, type BrowserInputState } from './input.ts'
 import type { BrowserEv, BrowserTab } from './types.ts'
 import { BROWSER_WORDS, closedWords, notSentWords } from './words.ts'
@@ -32,6 +40,11 @@ export type BrowserViewState =
 
 type FrameIn = FrameOf<'browser.frame'>
 
+/** How long a frame that failed to draw waits before it is tried again. */
+export const REDRAW_MS = 1000
+/** The longest a close waits for the keyups that go before it. */
+const KEYS_WAIT_MS = 2000
+
 /** The area an open asks for: whole pixels, at least 1, at most what the protocol takes. */
 const openSize = (n: number) => Math.min(BROWSER_SIZE_MAX, Math.max(1, Math.round(n)))
 
@@ -41,6 +54,9 @@ export type BrowserSessionDeps = {
   onView(v: BrowserViewState): void
   onInput?(s: BrowserInputState): void
   now?: () => number
+  /** The timers (injected so a test can move them); default setTimeout and clearTimeout. */
+  setTimer?: (fn: () => void, ms: number) => unknown
+  clearTimer?: (t: unknown) => void
 }
 
 export class BrowserSession {
@@ -55,6 +71,18 @@ export class BrowserSession {
   private waiting: FrameIn | null = null
   private drawing = false
   private openingLost = 0
+  /** The keys sent down and not yet up. */
+  private held = new HeldKeys()
+  /** The newest frame that could not be decoded, tried again every REDRAW_MS until it is drawn, replaced or the view ends. */
+  private failed: FrameIn | null = null
+  private redraw: unknown = null
+  /** The closes of views the owner ended that are still letting go of their keys: an open waits for every one of them. */
+  private leaving = new Set<Promise<void>>()
+  /** Frames in a row that were empty or too big (never tried again): the credit they hold is never given back. */
+  private unusable = 0
+  /** The tab of the picture last drawn, and the tab strip as the Mac last said it. */
+  private drawnTab: string | null = null
+  private strip: BrowserTab[] = []
 
   constructor(private d: BrowserSessionDeps) {}
 
@@ -93,6 +121,10 @@ export class BrowserSession {
       client.onFrame('browser.closed', (f) => f.view_id === viewId && this.onClosed(f.why, f.reason)),
     ]
     try {
+      if (this.leaving.size > 0) {
+        await Promise.all(this.leaving)
+        if (gen !== this.gen) return
+      }
       await browser.open({ viewId, maxW: openSize(maxW), maxH: openSize(maxH) })
     } catch (e) {
       if (gen !== this.gen) return
@@ -104,10 +136,8 @@ export class BrowserSession {
   close(): void {
     const id = this.viewId
     this.gen++
-    this.input?.stop()
-    this.input = null
+    this.finish(id, true)
     this.teardown()
-    if (id) void this.d.client.browser?.close(id).catch(() => {})
     this.viewId = null
     this.set({ phase: 'idle' })
   }
@@ -117,11 +147,66 @@ export class BrowserSession {
     const id = this.viewId
     const live = this.view.phase === 'watching' || this.view.phase === 'opening'
     this.gen++
-    this.input?.stop()
-    this.input = null
+    this.finish(id, live)
     this.teardown()
-    if (id && live) void this.d.client.browser?.close(id).catch(() => {})
     this.viewId = null
+  }
+
+  /**
+   * The owner ends the view (Close, or leaving the screen): the keys still down are let go first, and the Mac is told after they
+   * have gone out, so the close cannot overtake them. A close the keys do not wait for (nothing down, or a quiet link) goes at once.
+   */
+  private finish(id: string | null, tell: boolean) {
+    const input = this.input
+    this.input = null
+    if (this.view.phase === 'watching' && input) {
+      // what waited before the close is not replayed: only waiting keyups stay, then the keys still down come up, ahead of them
+      for (const ev of input.dropWaiting((ev) => ev.type === 'key' && !ev.down))
+        if (ev.type === 'key') this.held.unsent(keyId(ev)) // a keydown that never left is not down at the Mac
+      input.pushFirst(this.held.release())
+    }
+    this.held.clear()
+    // a new view waits for this one's close to be sent, so the relay has its place back when the open arrives
+    // each close is its own wait, kept until its close is sent: a later close never lets an earlier one's wait go
+    let leaveDone = () => {}
+    const leaving = new Promise<void>((resolve) => {
+      leaveDone = resolve
+    })
+    this.leaving.add(leaving)
+    const bye = () => {
+      input?.stop()
+      if (id && tell) void this.d.client.browser?.close(id).catch(() => {})
+      this.leaving.delete(leaving)
+      leaveDone()
+    }
+    if (!input || input.isIdle()) return bye()
+    let done = false
+    const once = () => {
+      if (done) return
+      done = true
+      this.clear(limit)
+      bye()
+    }
+    // a link that never answers must not keep the view open for good
+    const limit = this.timer(once, KEYS_WAIT_MS)
+    void input.settled().then(once)
+  }
+
+  private timer(fn: () => void, ms: number): unknown {
+    return (this.d.setTimer ?? setTimeout)(fn, ms)
+  }
+  private clear(t: unknown) {
+    if (t !== null) (this.d.clearTimer ?? ((x) => clearTimeout(x as ReturnType<typeof setTimeout>)))(t)
+  }
+
+  /** The page lost the keyboard (the stage blurred, the window did): every key still down comes up, once. */
+  releaseKeys(): void {
+    const input = this.input
+    if (this.view.phase !== 'watching' || !input) {
+      this.held.clear()
+      return
+    }
+    for (const up of this.held.release()) input.push(up, 'over-cap')
   }
 
   /** The page's connection went away: the relay closed the view with it. */
@@ -137,7 +222,24 @@ export class BrowserSession {
       this.setInput({ ...this.inputState, notSent: this.openingLost })
       return false
     }
-    return this.view.phase === 'watching' ? (this.input?.push(ev) ?? false) : false
+    if (this.view.phase !== 'watching' || !this.input) return false
+    return ev.type === 'key' ? this.key(ev, this.input) : this.input.push(ev)
+  }
+
+  /** A key goes down and comes up once each: a keyup for a key not sent down (or already let go) is dropped. */
+  private key(ev: Extract<BrowserEv, { type: 'key' }>, input: BrowserInput): boolean {
+    const id = keyId(ev)
+    if (ev.down) {
+      const sent = input.push(ev)
+      if (sent) this.held.press(ev)
+      return sent
+    }
+    if (!this.held.has(id)) return false
+    // a Mac swallows the keyups of other keys while Cmd is held: when Cmd comes up, the other keys (not a modifier still held) come up first
+    if (ev.key === 'Meta') for (const up of this.held.release({ keep: id, plainOnly: true })) input.push(up, 'over-cap')
+    const sent = input.push(ev)
+    if (sent) this.held.lift(id)
+    return sent
   }
 
   // ---- frames --------------------------------------------------------------------------------------------------------
@@ -152,8 +254,25 @@ export class BrowserSession {
     this.onAnswered()
     const v = this.view
     if (v.phase !== 'watching') return
+    this.strip = tabs
     const active = tabs.find((t) => t.active)
-    this.set({ ...v, tabs, url: active?.url ?? v.url, title: active ? active.title : v.title })
+    // The address and title follow the picture drawn, never ahead of it: a tab the Mac moved to but whose picture is not drawn yet
+    // changes neither (the owner's clicks are aimed at the drawn one). The strip's active mark follows the drawn tab the same way.
+    const ahead = active !== undefined && this.drawnTab !== null && active.tab_id !== this.drawnTab
+    this.set({
+      ...v,
+      tabs: this.marked(),
+      url: active && !ahead ? active.url : v.url,
+      title: active && !ahead ? active.title : v.title,
+    })
+  }
+
+  /** The strip with its active mark on the tab of the picture drawn (the Mac's own mark until one is drawn). */
+  private marked(): BrowserTab[] {
+    const at = this.drawnTab
+    return at === null || !this.strip.some((t) => t.tab_id === at)
+      ? this.strip
+      : this.strip.map((t) => ({ ...t, active: t.tab_id === at }))
   }
 
   private onFrame(f: FrameIn) {
@@ -164,25 +283,70 @@ export class BrowserSession {
     void this.drawLoop()
   }
 
+  /** Draws `f`: 'drawn' once it is on screen, 'unusable' when it is empty or too big (trying again cannot help), else 'failed'. */
+  private async draw(f: FrameIn): Promise<'drawn' | 'unusable' | 'failed'> {
+    const bytes = f.jpeg ? b64urlDecode(f.jpeg) : new Uint8Array(0)
+    if (bytes.length === 0 || bytes.length > BROWSER_JPEG_MAX_BYTES) return 'unusable'
+    return this.d.sink.draw(bytes, f.w, f.h).then(
+      () => 'drawn' as const,
+      () => 'failed' as const,
+    )
+  }
+
   private async drawLoop() {
     if (this.drawing) return
     this.drawing = true
     const gen = this.gen
+    const over = () => gen !== this.gen || !this.viewId || this.view.phase !== 'watching'
     try {
       for (let f = this.waiting; f; f = this.waiting) {
         this.waiting = null
-        const bytes = f.jpeg ? b64urlDecode(f.jpeg) : new Uint8Array(0)
-        const ok = bytes.length > 0 && bytes.length <= BROWSER_JPEG_MAX_BYTES
-        if (ok) await this.d.sink.draw(bytes, f.w, f.h).catch(() => {})
-        if (gen !== this.gen || !this.viewId || this.view.phase !== 'watching') return
-        const v = this.view
-        this.set({ ...v, url: f.url, title: f.title, ...(ok ? { w: f.w, h: f.h } : {}) })
-        // the credit: this frame (and any older one that was skipped) is done with
-        this.d.client.browser?.ack(this.viewId, f.seq)
+        this.dropRedraw()
+        let got = await this.draw(f)
+        if (over()) return
+        // once more at once, when nothing newer is waiting (a newer frame is the one worth drawing)
+        if (got === 'failed' && this.waiting === null) {
+          got = await this.draw(f)
+          if (over()) return
+        }
+        if (got === 'drawn') {
+          this.unusable = 0
+          this.drawnTab = f.tab_id
+          const v = this.view as Extract<BrowserViewState, { phase: 'watching' }>
+          this.set({ ...v, url: f.url, title: f.title, w: f.w, h: f.h, tabs: this.marked() })
+          // the credit: this frame (and any older one that was skipped or not drawn) is done with
+          this.d.client.browser?.ack(this.viewId as string, f.seq)
+          continue
+        }
+        // A frame that was not drawn moves nothing the owner sees (the size clicks are scaled by, the address, the title) and is NOT
+        // acked: the bridge aims clicks by the pictures it knows were drawn, so an ack here would make it aim by one that was not.
+        if (got === 'unusable') {
+          // never tried again, and its credit is never given back: three in a row would freeze the picture, so the view ends
+          if (++this.unusable >= BROWSER_WINDOW_FRAMES) return this.onBroken(BROWSER_WORDS.unusable)
+          continue
+        }
+        // a decoder that failed (twice): the newest such frame is tried again until it draws, a newer frame replaces it, or the view ends
+        if (this.waiting === null) {
+          this.failed = f
+          this.redraw = this.timer(() => {
+            this.redraw = null
+            const again = this.failed
+            this.failed = null
+            if (!again || this.waiting || this.view.phase !== 'watching') return
+            this.waiting = again
+            void this.drawLoop()
+          }, REDRAW_MS)
+        }
       }
     } finally {
       this.drawing = false
     }
+  }
+
+  private dropRedraw() {
+    this.clear(this.redraw)
+    this.redraw = null
+    this.failed = null
   }
 
   private onClosed(why: string, reason?: string) {
@@ -207,17 +371,33 @@ export class BrowserSession {
     const browser = this.d.client.browser
     const viewId = this.viewId
     if (!browser || !viewId) return
-    this.input = new BrowserInput(
+    // what an old input says after its view was closed (and another opened) is nobody's: only the current input is heard
+    const input: BrowserInput = new BrowserInput(
       {
         send: (n, ev, hooks) => browser.input(viewId, n, ev, hooks),
-        onState: (s) => this.setInput(s),
-        onBroken: (code) => this.onBroken(code === 'rate_limited' ? BROWSER_WORDS.tooFast : BROWSER_WORDS.outOfStep),
+        onState: (s) => {
+          if (this.input === input) this.setInput(s)
+        },
+        onBroken: (code) => {
+          if (this.input === input)
+            this.onBroken(code === 'rate_limited' ? BROWSER_WORDS.tooFast : BROWSER_WORDS.outOfStep)
+        },
+        onDropped: (evs) => {
+          if (this.input !== input) return
+          // a key that never left is not down at the Mac (a down) or still down there (an up)
+          for (const ev of evs)
+            if (ev.type === 'key') {
+              if (ev.down) this.held.unsent(keyId(ev))
+              else this.held.press(ev)
+            }
+        },
         now: () => (this.d.now ?? Date.now)(),
         setTimer: (f, ms) => setTimeout(f, ms),
         clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
       },
       this.openingLost,
     )
+    this.input = input
   }
 
   /** A refused input that cannot go again: the view is out of step with the Mac, so it ends and the Mac is told. */
@@ -225,10 +405,10 @@ export class BrowserSession {
     const id = this.viewId
     this.gen++
     const lost = this.inputState
+    // through the same end as a Close: the keys still down come up, what waited is dropped, and the Mac is told after
+    this.finish(id, true)
     this.teardown()
-    if (id) void this.d.client.browser?.close(id).catch(() => {})
     this.viewId = null
-    this.input = null
     this.set({ phase: 'ended', words: [words, notSentWords(lost.notSent)].filter(Boolean).join(' ') })
   }
 
@@ -242,6 +422,11 @@ export class BrowserSession {
     for (const o of this.offs) o()
     this.offs = []
     this.waiting = null
+    this.dropRedraw()
+    this.unusable = 0
+    this.drawnTab = null
+    this.strip = []
+    this.held.clear()
   }
 }
 

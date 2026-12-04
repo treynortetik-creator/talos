@@ -26,14 +26,16 @@ extension WorkerManager {
 
   private func updateCheckLocked(loginEnvKnown: Bool) -> UpdateCheckOutcome {
     precondition(timer == nil && lockFd < 0, "the update check runs on a manager of its own, never the app's running one")
-    var st = stat()
-    let data = FileManager.default.contents(atPath: workersJson)
-    if data == nil, lstat(workersJson, &st) == 0 { return .unreadable }  // there, and not a file this user can read
     let file: WorkersFileRead
-    switch WorkersFileRead.read(data) {
-    case .none: return .rows([])
-    case .refused: return .unreadable
-    case .read(let f): file = f
+    switch WorkersFileRead.look(atPath: workersJson) {
+    case .missing, .empty: return .rows([])
+    case .unreadable: return .unreadable  // there, and not a file this user can read
+    case .bytes(let d):
+      switch WorkersFileRead.read(d) {
+      case .none: return .rows([])
+      case .refused: return .unreadable
+      case .read(let f): file = f
+      }
     }
     let saved = rt
     defer { rt = saved }  // nothing of this look stays in the manager

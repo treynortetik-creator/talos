@@ -15,7 +15,7 @@ CTL_OUT="$(mktemp)"
 STAMP="$(bash scripts/tests-green-stamp.sh || true)"
 if [ -n "$STAMP" ] && [ "${TALOS_DESKTOP_TESTS_GREEN:-}" = "$STAMP" ]; then ok "control: test.sh green with the canary off (ci.sh's run on this tree)"
 elif bash ../../scripts/ci-swift-retry.sh bash scripts/test.sh >"$CTL_OUT" 2>&1; then ok "control: test.sh green with the canary off"
-else bad "control: test.sh is red with the canary off"; grep -E '✘|error:|Expectation failed|^↳' "$CTL_OUT" | grep -vE '^↳ (Testing Library|Target Platform)' | head -40; fi
+else bad "control: test.sh is red with the canary off"; grep -E '✘|error:|Expectation failed|LEAK GUARD|^↳' "$CTL_OUT" | grep -vE '^↳ (Testing Library|Target Platform)' | head -40; fi
 rm -f "$CTL_OUT"
 # 0b. a clean build passes (selftest included)
 CTL="$(mktemp -d)"
@@ -70,6 +70,14 @@ rm -rf "$QR"
 
 # 1. a deliberately failing swift-testing case must make test.sh exit non-zero
 if TALOS_CANARY_FAIL=1 bash scripts/test.sh >/dev/null 2>&1; then bad "canary: test.sh stayed green with a failing test"; else ok "canary: failing test turns test.sh red"; fi
+
+# 1b. the run's leak guard (Tests/TalosTestSupport/LeakGuard.swift): a test that leaves the env and the umask changed makes test.sh exit 1,
+#     the output names the key and says LEAK GUARD, and the env value is nowhere in it. The test is skipped unless the flag is set.
+LG_OUT="$(mktemp "${TMPDIR:-/tmp}/talos-leak-canary-XXXXXX")"
+TALOS_LEAK_CANARY=1 bash scripts/test.sh --filter LeakGuardCanary >"$LG_OUT" 2>&1; LGRC=$?
+if [ "$LGRC" = 1 ] && grep -q 'LEAK GUARD' "$LG_OUT" && grep -q 'env TALOS_LEAK_CANARY_KEY added' "$LG_OUT" && grep -q 'umask changed' "$LG_OUT"; then ok "leak guard: a test that leaves env and umask changed turns test.sh red (exit 1), naming both"; else bad "leak guard: exit $LGRC, or the leak is not named"; tail -8 "$LG_OUT"; fi
+if grep -q 'leak-canary-secret-value' "$LG_OUT"; then bad "leak guard: the env value is in the output"; else ok "leak guard: the env value never reaches the output"; fi
+rm -f "$LG_OUT"
 
 # 2. build-app.sh must fail when --selftest fails
 OUT="$(mktemp -d)"

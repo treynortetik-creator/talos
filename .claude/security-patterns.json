@@ -1,0 +1,28 @@
+{
+  "patterns": [
+    {
+      "rule_name": "mac_home_path",
+      "regex": "/Users/(?!(?:alex|you|user|name|example)(?![A-Za-z0-9._-]))[A-Za-z][A-Za-z0-9._-]*",
+      "exclude_paths": ["**/.claude/security-patterns.json", "**/scripts/security-patterns.test.ts"],
+      "reminder": "A literal /Users/<name> path. Code, tests and docs never carry a real user's home: derive it (os.homedir(), HOME, FileManager) or write the placeholder /Users/<name>; a test uses a made-up name under a temp folder."
+    },
+    {
+      "rule_name": "approval_binds_what_was_shown",
+      "regex": "(?i)(approv\\w*|always[-_ ]?allow\\w*|decision\\w*|step[-_ ]?up)\\b",
+      "paths": [
+        "**/apps/bridge/src/permission/**",
+        "**/apps/web/src/features/cards/**",
+        "**/apps/relay/src/core/**",
+        "**/apps/relay/src/auth/**",
+        "**/apps/desktop/Sources/**",
+        "**/kit/hooks/**",
+        "**/*approv*",
+        "**/*Approv*",
+        "**/*always-allow*",
+        "**/*AlwaysAllow*",
+        "**/*QuickAct*"
+      ],
+      "reminder": "Approval code (CODING_STANDARDS.md, Wrong identity and Trust): an approval binds exactly what was shown, by proven identity, never a name, a client-sent id, a reusable number or a null match. A value and the digest or signature that vouches for it, both arriving through an untrusted carrier, prove nothing until the receiver recomputes the digest from that value; a shape check is not a check."
+    }
+  ]
+}

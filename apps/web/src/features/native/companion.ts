@@ -139,7 +139,7 @@ export function buildCompanionFrame(i: CompanionInputs): CompanionFrame {
     link: s.connection,
     mac_online: s.presence.bridge_online,
     busy: i.busy,
-    needs: count(awaiting.length + flagged.length),
+    needs: count(cardThreads.size + flagged.length), // threads, not cards (flagged leaves out a thread that has a card)
     working: count(inState('working')),
     queued: count(inState('queued')),
     on_call: count(inState('on_call')),

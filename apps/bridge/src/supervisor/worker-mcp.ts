@@ -41,6 +41,7 @@ import { inWritable } from '../guards/os-sandbox-folder.ts'
 import { canonicalJson, type HardenCtx, hardenMcpEntry } from '../guards/os-sandbox-mcp-harden.ts'
 import { gitRoots } from '../worker/project-settings.ts'
 import { pluginDeclaresServers, pluginServerDefs, pluginSource } from './plugin-hooks.ts'
+import { isChannelPluginKey } from './worker-plugins.ts'
 import { INSTRUCTION_PLUGINS, managedSettingsDir } from './worker-policy.ts'
 import { cleanMcpEntry, IMESSAGE_PLUGIN, TELEGRAM_PLUGIN } from './worker-spec.ts'
 
@@ -128,7 +129,13 @@ export function claudeJsonHome(env: Record<string, string | undefined>, userHome
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
 
 /** Every server a session started in `cwd` could use, by name. Holds credentials: never log it. */
-export function mcpEntries(cwd: string, home: string, claudeDir: string): Map<string, McpEntry> {
+export function mcpEntries(
+  cwd: string,
+  home: string,
+  claudeDir: string,
+  /** The thread's own plugins: counted as switched on, as its launch switches them on. */
+  also: readonly string[] = [],
+): Map<string, McpEntry> {
   const out = new Map<string, McpEntry>()
   const project = object(join(cwd, '.mcp.json'))
   if (project) for (const [k, v] of tableOrSelf(project)) out.set(k, { def: v, scope: 'project', unfillable: false })
@@ -141,7 +148,7 @@ export function mcpEntries(cwd: string, home: string, claudeDir: string): Map<st
     for (const key of folderKeys(cwd)) for (const [k, v] of table(childOf(projects, key)?.mcpServers)) local.set(k, v)
   }
   for (const [k, v] of local) out.set(k, { def: v, scope: 'local', unfillable: false })
-  for (const [k, v] of pluginServers(claudeDir, cwd)) out.set(k, v)
+  for (const [k, v] of pluginServers(claudeDir, cwd, also)) out.set(k, v)
   return out
 }
 
@@ -232,6 +239,8 @@ export function ownerMcpCatalog(o: {
   managedDir?: string
   extra?: ReadonlyMap<string, Json>
   writable?: readonly string[]
+  /** The thread's own plugins: counted as switched on (see mcpEntries). */
+  also?: readonly string[]
 }): OwnerCatalog | { problem: string } {
   const k = projectKeys(o.cwd, o.writable)
   if ('problem' in k) return k
@@ -274,7 +283,7 @@ export function ownerMcpCatalog(o: {
     }
   }
   for (const [n, v] of local) out.set(n, { def: v, scope: 'local', unfillable: false })
-  for (const [n, v] of pluginServers(o.claudeDir, o.cwd)) out.set(n, v)
+  for (const [n, v] of pluginServers(o.claudeDir, o.cwd, o.also)) out.set(n, v)
   for (const [n, v] of o.extra ?? []) out.set(n, { def: v, scope: 'user', unfillable: false })
   take(object(join(o.claudeDir, 'settings.json')))
   if (o.loadsProject) for (const root of k.keys) take(object(join(root, '.claude', 'settings.local.json')))
@@ -335,8 +344,10 @@ export function projectApproved(name: string, cwd: string, home: string, claudeD
 export type InstalledPlugin = { key: string; name: string; root: string; enabled: boolean }
 
 /** The installed plugins (`<name>@<marketplace>`), from both layouts of installed_plugins.json, and whether each is on. */
-export function installedPlugins(claudeDir: string): InstalledPlugin[] {
-  return readInstalledPlugins(claudeDir) ?? []
+/** `also`: plugin keys that count as on (the thread's own list: its launch switches them on). */
+export function installedPlugins(claudeDir: string, also: readonly string[] = []): InstalledPlugin[] {
+  const list = readInstalledPlugins(claudeDir) ?? []
+  return also.length === 0 ? list : list.map((p) => (also.includes(p.key) ? { ...p, enabled: true } : p))
 }
 
 /** A JSON file: its object, undefined when it is not there, null when it is there and is not a JSON object. */
@@ -409,10 +420,14 @@ function hasPlaceholder(v: unknown): boolean {
  * (`.mcp.json`, or `mcpServers` in `.claude-plugin/plugin.json`). `${CLAUDE_PLUGIN_ROOT}` and `${CLAUDE_PROJECT_DIR}` are
  * filled in and CLAUDE_PLUGIN_ROOT is set in a stdio server's environment; any other plugin placeholder is unfillable.
  */
-export function pluginServers(claudeDir: string, projectDir: string): Map<string, McpEntry> {
+export function pluginServers(
+  claudeDir: string,
+  projectDir: string,
+  also: readonly string[] = [],
+): Map<string, McpEntry> {
   const out = new Map<string, McpEntry>()
   const memo = new Map<string, unknown>()
-  for (const plugin of installedPlugins(claudeDir)) {
+  for (const plugin of installedPlugins(claudeDir, also)) {
     if (!plugin.enabled) continue
     // the servers Claude Code starts: .mcp.json, plugin.json mcpServers (object, path, array), the marketplace entry's only with strict: false;
     // read from where it loads the plugin from (the source folder of a local-folder marketplace)
@@ -447,6 +462,23 @@ export function enabledPluginKeys(claudeDir: string): string[] | null {
       .map((p) => p.key)
       .sort() ?? null
   )
+}
+
+/**
+ * A thread's own plugin list (`threads.<id>.plugins`) against Main's config folder: `use` are the listed plugins that are installed there and are not a
+ * messaging channel (sorted, no repeats), `missing` the listed ones that are not installed (skipped, and said so). Whether a plugin is switched on at user scope
+ * does not matter: the list switches it on for this thread. Null: the plugin files are there and cannot be read (not known: never read as "none").
+ */
+export function threadPluginSplit(
+  claudeDir: string,
+  own: readonly string[] | undefined,
+): { use: string[]; missing: string[] } | null {
+  if (!own || own.length === 0) return { use: [], missing: [] }
+  const list = readInstalledPlugins(claudeDir)
+  if (list === null) return null
+  const have = new Set(list.map((p) => p.key))
+  const wanted = [...new Set(own)].filter((k) => !isChannelPluginKey(k))
+  return { use: wanted.filter((k) => have.has(k)).sort(), missing: wanted.filter((k) => !have.has(k)).sort() }
 }
 
 /** The plugins that carry a messaging channel into a session: never on a thread session's list. */
@@ -531,13 +563,15 @@ export function planWorkerMcp(o: {
   claudeDir: string
   talosHome: string
   threadId: string
+  /** The thread's own plugins (installed ones): counted as switched on, so a list can name their servers and the list's own rules apply to them. */
+  ownPlugins?: readonly string[]
 }): WorkerMcpPlan | null {
   const agent = object(join(o.agentDir, '.mcp.json'))
   const talos = agent ? table(agent.mcpServers).get(WORKER_MCP_APP) : undefined
   const lock = o.lock
   if (!talos && !lock?.optionalTalos) return null
   const fatal = (talos && lock?.talosEntryProblem(talos)) || undefined
-  const cat = lock ? lock.catalog.entries : mcpEntries(o.cwd, o.home, o.claudeDir)
+  const cat = lock ? lock.catalog.entries : mcpEntries(o.cwd, o.home, o.claudeDir, o.ownPlugins)
   const names = o.allow === 'all' ? [...cat.keys()].sort() : o.allow
   const leftOut: Array<{ name: string; why: string }> = []
   const servers = new Map<string, Json>(talos ? [[WORKER_MCP_APP, cleanMcpEntry(talos)]] : [])
@@ -595,7 +629,7 @@ export function planWorkerMcp(o: {
   }
   // the servers that exist for Main or for this folder, less the ones the list opens
   const everything = o.allow === 'all'
-  const known = new Set([...cat.keys(), ...mcpEntries(o.agentDir, o.home, o.claudeDir).keys()])
+  const known = new Set([...cat.keys(), ...mcpEntries(o.agentDir, o.home, o.claudeDir, o.ownPlugins).keys()])
   for (const a of allowed) known.delete(a)
   known.delete(WORKER_MCP_APP)
   const rules = everything
@@ -615,10 +649,10 @@ export function planWorkerMcp(o: {
   // ...except a plugin that is on and has no MCP server at all (skills, commands, agents, hooks): a list is about servers, so there is nothing to list
   // and it stays on, as in Main (an approval hook included: the owner was told on the card)
   // fail closed: a plugin is without servers only when it declares none in ANY form (.mcp.json, plugin.json mcpServers of any type, its marketplace entry)
-  const installed = installedPlugins(o.claudeDir)
+  const installed = installedPlugins(o.claudeDir, o.ownPlugins)
   const marketplaceFiles = new Map<string, unknown>() // each marketplace file is read once for this plan
   const withServers = new Set([
-    ...[...pluginServers(o.claudeDir, o.cwd).keys()].map((k) => k.split(':')[1]),
+    ...[...pluginServers(o.claudeDir, o.cwd, o.ownPlugins).keys()].map((k) => k.split(':')[1]),
     ...installed
       .filter((p) => {
         const src = pluginSource(o.claudeDir, p.key, p.name, p.root, marketplaceFiles)

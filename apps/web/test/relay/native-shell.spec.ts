@@ -1,6 +1,6 @@
 // A Mac app hosts the page: no passkeys, the setup code makes an unpinned session (POST /api/auth/enroll/session), and the
 // page talks to the shell through window.webkit.messageHandlers.talos. The shell is faked in the page before it loads.
-import { fingerprintWords } from '@talos-app/protocol'
+import { fingerprintWords, newEnrollCode } from '@talos-app/protocol'
 import { expect, test } from '../helpers/fixtures.ts'
 import { waitUntil } from '../helpers/util.ts'
 
@@ -50,6 +50,36 @@ test.describe('desktop shell', () => {
     harness.pinDevice(deviceId, true)
     await expect(page.getByRole('heading', { name: 'This device is ready' })).toBeVisible()
     expect(harness.failedAuthCalls).toBe(0)
+  })
+
+  test.describe('a Mac app that makes new codes', () => {
+    test.use({ userAgent: `${DESKTOP_UA} TalosFeatures/pick-folder,new-pair-code` })
+
+    test('an expired code ends in Start again; the Mac answers with a new code and the same page moves on (S6, S7)', async ({
+      page,
+      harness,
+    }) => {
+      await page.goto(`${harness.url}/enroll#${newEnrollCode()}`) // well-formed, never registered: expired
+      await page.getByRole('button', { name: 'Continue', exact: true }).click()
+      await expect(page.getByRole('heading', { name: 'This link expired' })).toBeVisible()
+      await page.getByRole('button', { name: 'Start again' }).click()
+      const posts = () =>
+        page.evaluate(() => (window as unknown as { __shellPosts: Array<Record<string, unknown>> }).__shellPosts)
+      expect((await posts()).filter((m) => m.type === 'new_pair_code')).toHaveLength(1)
+      // the Mac makes a code: only the address fragment changes, the page is not reloaded
+      const { code } = harness.armEnroll()
+      await page.evaluate((c) => {
+        ;(window as unknown as { __stay: boolean }).__stay = true
+        ;(window as unknown as { talosNative: { receive(m: unknown): boolean } }).talosNative.receive({
+          type: 'enroll_code',
+          code: c,
+        })
+      }, code)
+      await expect(page.getByRole('heading', { name: 'This link expired' })).toHaveCount(0)
+      await page.getByRole('button', { name: 'Continue', exact: true }).click()
+      await expect(page.getByTestId('fingerprint')).toBeVisible()
+      expect(await page.evaluate(() => (window as unknown as { __stay?: boolean }).__stay)).toBe(true)
+    })
   })
 
   test('the page exposes talosNative.receive to the shell, and not to an iframe', async ({ page, harness }) => {

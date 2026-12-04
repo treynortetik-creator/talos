@@ -7,6 +7,7 @@ import {
   type ActDeviceCertT,
   actCertAppOnly,
   type CardT,
+  CLI_FIELD_KEY,
   cardNotice,
   dialogAnswersFit,
   dialogOf,
@@ -105,6 +106,15 @@ export const cardsFrames = {
       if (check.expired) this.expireCard(check.expired)
       return
     }
+    // A `peer link` card shows its one-time code on the page that approved it (feature card-code/1). A page that cannot draw it is
+    // refused HERE, before anything is queued: the Mac would otherwise make a code nobody sees, and block a new one for 15 minutes.
+    // The card stays pending, so the owner can approve it from an updated page. Kill and Ask for changes run nothing, so any page may send them.
+    if (
+      frame.action === 'primary' &&
+      !a.cardCode &&
+      check.card.fields.some((f) => f.key === CLI_FIELD_KEY && /^talos-app peer link /m.test(f.value))
+    )
+      return this.appError(a, 'app_update_needed', 'Update the app on this device to approve this card.', frame.id)
     // A dialog card's `answers` must fit its own questions, and a card with one question takes none. Refused here, the card stays
     // pending; the bridge and the Mac check again.
     const dialog = dialogOf(check.card)

@@ -65,6 +65,85 @@ struct WorkerUsageTests {
     #expect(abs(at - Date().timeIntervalSince1970) < 30)
   }
 
+  /// The true context window: the same recorder writes `context.json` beside the usage file for a status line with a window, even with no
+  /// rate limits (the usage file is then left alone), and writes nothing for a bool, a float, 0, a huge number or no session id. The row it
+  /// prints is the same either way. The spend limit keeps its dollars and a known period only. (Written with the TS twin in
+  /// packages/protocol/test/usage-readings.test.ts, which runs the same program; this Swift is unbuilt on the machine that wrote it.)
+  @Test func theContextWindowAndTheSpendLimitAreKeptAndNothingElseNew() throws {
+    let python = ["/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"].first {
+      FileManager.default.isExecutableFile(atPath: $0)
+    }
+    let py = try #require(python, "no python3 on this Mac")
+    let sid = "6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41"
+    func run(_ input: String, existingUsage: String? = nil) throws -> (out: String, usage: String?, context: String?) {
+      let dir = TestTemp.base + "worker-usage-\(UUID().uuidString)"
+      try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+      defer { try? FileManager.default.removeItem(atPath: dir) }
+      if let existingUsage { try existingUsage.write(toFile: dir + "/usage.json", atomically: true, encoding: .utf8) }
+      let p = Process()
+      p.executableURL = URL(fileURLWithPath: "/bin/sh")
+      p.arguments = ["-c", WorkerUsage.command(python: py, usageFile: dir + "/usage.json")]
+      let stdin = Pipe(), stdout = Pipe()
+      p.standardInput = stdin
+      p.standardOutput = stdout
+      try p.run()
+      stdin.fileHandleForWriting.write(Data(input.utf8))
+      try stdin.fileHandleForWriting.close()
+      p.waitUntilExit()
+      #expect(p.terminationStatus == 0)
+      let out = String(decoding: stdout.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+      let read = { (f: String) in try? String(contentsOfFile: dir + "/" + f, encoding: .utf8) }
+      return (out, read("usage.json"), read("context.json"))
+    }
+    #expect(WorkerUsage.contextPath(talosHome: "/home/alex/.talos", threadId: "trip") == "/home/alex/.talos/workers/trip/context.json")
+    func status(_ window: String, extra: String = "") -> String {
+      #"{"session_id":"\#(sid)","model":{"display_name":"Opus"},"context_window":{"context_window_size":\#(window)}\#(extra)}"#
+    }
+    // a window and no rate limits: context.json is written, usage.json is left byte for byte, the row is the plain one
+    let before = #"{"v":1,"session_id":"x","at":1,"rate_limits":{"seven_day":{"used_percentage":9}}}"#
+    let one = try run(status("1000000"), existingUsage: before)
+    #expect(one.out == "Talos: Opus\n")
+    #expect(one.usage == before)
+    let oneContext = try #require(one.context)
+    let written = try #require(jsonObject(oneContext))
+    #expect(written["session_id"] as? String == sid)
+    #expect(written["window"] as? Int == 1_000_000)
+    #expect(abs((written["at"] as? Double ?? 0) - Date().timeIntervalSince1970) < 60)
+    // a window and rate limits: both files, and the printed row is unchanged
+    let both = try run(status("200000", extra: #","rate_limits":{"seven_day":{"used_percentage":35.2}}"#))
+    #expect(both.out == "Talos: Opus | 7d: 35%\n")
+    #expect(both.usage != nil && both.context != nil)
+    // a window that is not a whole number in 1,000...20,000,000, or no session id, writes nothing
+    for bad in ["true", "1000000.0", "1000000.5", "\"1000000\"", "0", "999", "-5", "20000001", "null", "{}"] {
+      #expect(try run(status(bad)).context == nil, "window \(bad)")
+    }
+    #expect(try run(#"{"context_window":{"context_window_size":1000000}}"#).context == nil)
+    #expect(try run(#"{"session_id":"","context_window":{"context_window_size":1000000}}"#).context == nil)
+    #expect(try run(#"{"session_id":"\#(sid)","context_window":1000000}"#).context == nil)
+    // the spend limit keeps its dollars and a known period; every other window keeps only its two names
+    let spend = try run(status("null", extra: #","rate_limits":{"spend_limit":{"used_percentage":41,"used_usd":412.5,"limit_usd":1000,"period":"monthly","note":"x"},"five_hour":{"used_percentage":3,"used_usd":5,"period":"daily"}}"#))
+    let spendUsage = try #require(spend.usage)
+    let limits = try #require(jsonObject(spendUsage)?["rate_limits"] as? [String: Any])
+    let sp = try #require(limits["spend_limit"] as? [String: Any])
+    #expect(Set(sp.keys) == ["used_percentage", "used_usd", "limit_usd", "period"])
+    #expect(sp["period"] as? String == "monthly")
+    let fiveHour = try #require(limits["five_hour"] as? [String: Any])
+    #expect(Set(fiveHour.keys) == ["used_percentage"])
+    let junk = try run(status("null", extra: #","rate_limits":{"spend_limit":{"used_percentage":41,"used_usd":"412","limit_usd":true,"period":"yearly"}}"#))
+    let junkUsage = try #require(junk.usage)
+    let junkLimits = try #require(jsonObject(junkUsage)?["rate_limits"] as? [String: Any])
+    let junkSpend = try #require(junkLimits["spend_limit"] as? [String: Any])
+    #expect(Set(junkSpend.keys) == ["used_percentage"])
+    // NaN and Infinity are not JSON: one such figure loses itself only, and the file stays valid with the other windows in it
+    let nan = try run(#"{"session_id":"\#(sid)","rate_limits":{"seven_day":{"used_percentage":NaN,"resets_at":1763164800},"five_hour":{"used_percentage":1e999},"weekly":{"used_percentage":12}}}"#)
+    let nanUsage = try #require(nan.usage)
+    let nanLimits = try #require(jsonObject(nanUsage)?["rate_limits"] as? [String: Any])
+    let sevenDay = try #require(nanLimits["seven_day"] as? [String: Any])
+    #expect(Set(sevenDay.keys) == ["resets_at"])
+    #expect(try #require(nanLimits["five_hour"] as? [String: Any]).isEmpty)
+    #expect(Set(try #require(nanLimits["weekly"] as? [String: Any]).keys) == ["used_percentage"])
+  }
+
   /// What the real recorder prints for each of `inputs` (the program as built here, `WorkerUsage.recorderSource`), all in ONE python3
   /// process: a small driver runs the program's text once per input with that input on stdin and the usage file as its argument, as
   /// `python3 -I -c <program> <file>` does. One process, not one per case (`runForRealItWritesTheReadingAndPrintsTheLine` runs the

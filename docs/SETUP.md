@@ -340,6 +340,16 @@ webhook that anything can send to. Each one opens a short guided setup. Your age
 
 ## Voice
 
+**On a Mac you need nothing to start.** Read aloud (the Speak button, replies with a spoken version, driving mode) uses the
+built-in macOS voice when no voice command is set, and falls back to it whenever another voice fails, so it never errors. For
+a better voice that costs nothing and needs no account: Settings, Voice, **Voice on this Mac (free, private)**, Download. That
+fetches Kokoro-82M into `~/.config/talos/app/voice/` (about 600 MB on disk once done, 1 GB free needed while it runs): a pinned
+`uv` (Apple Silicon or Intel build), its own Python 3.12 and a hashed set of wheels (no system Python, nothing installed system-wide), plus the model files, each
+checked against a pinned sha256. It shows Ready only after the voice has really spoken. Pick one of six voices and press Play
+sample. Remove deletes the whole folder. Speech is made on the Mac; the finished audio still travels to your phone through
+your Talos server like any reply. If you also set `TALOS_APP_TTS_CMD` (below, for example an OpenAI voice), your command is used
+first (Automatic); choose "This Mac only" in the same pane to use the local voice instead. `bridge.env` is never changed by it.
+
 The app has no voice input: dictation, voice notes and live calls are archived (2026-11-19), with how to bring them back in
 [`docs/archived/voice.md`](archived/voice.md). What stays is **spoken replies**: the agent's replies can be read aloud, and the
 Speak button on a message and driving mode play them. For that, give the bridge a text-to-speech command. Put it in

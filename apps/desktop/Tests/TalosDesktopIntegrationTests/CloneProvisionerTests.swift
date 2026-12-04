@@ -422,7 +422,7 @@ struct CloneProvisionerTests {
     guard case .failed(.claude, let why) = w.provisioner({ c in c.claudeFound = { false }; c.claudeInstaller = inst }).run() else {
       Issue.record("expected a claude failure"); return
     }
-    #expect(why.contains("not the one it was released with") && why.contains("claude.ai/code"), "\(why)")
+    #expect(why.contains("not the one it was released with") && !why.contains("claude.ai"), "no page that leads to a terminal: \(why)")
     #expect(!FileManager.default.fileExists(atPath: w.home + "/claude-install.log"), "the script was not run")
     #expect(!FileManager.default.fileExists(atPath: AutoSetup.appFolder(home: w.home) + "/checkout"))
   }
@@ -434,12 +434,13 @@ struct CloneProvisionerTests {
     guard case .failed(.claude, let why) = w.provisioner({ c in c.claudeFound = { false }; c.claudeInstaller = inst }).run() else {
       Issue.record("expected a claude failure"); return
     }
-    #expect(why.contains("Installing Claude Code failed") && why.contains("simulated installer failure") && why.contains("Retry"), "\(why)")
+    #expect(why.contains("Installing Claude Code failed") && why.contains("Retry") && why.contains("Report a bug"), "\(why)")
+    #expect(!why.contains("simulated installer failure"), "the script's own words are logged, never shown: \(why)")
     // no installer configured at all: said, not skipped
     guard case .failed(.claude, let why2) = w.provisioner({ c in c.claudeFound = { false }; c.claudeInstaller = nil }).run() else {
       Issue.record("expected a claude failure"); return
     }
-    #expect(why2.contains("Install it from https://claude.ai/code"), "\(why2)")
+    #expect(why2.contains("no way to install it here") && why2.contains("Report a bug") && !why2.contains("claude.ai"), "\(why2)")
     // a build with no bundled script (a development build) says so and runs nothing
     #expect(ClaudeInstaller(env: [:], home: w.home, workDir: w.home, scriptPath: nil).run()?.contains("no Claude Code installer inside") == true)
     #expect(ClaudeInstaller.pinnedScriptSHA256.count == 64)

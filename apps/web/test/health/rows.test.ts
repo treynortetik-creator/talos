@@ -55,6 +55,29 @@ describe('healthNotes', () => {
   })
 })
 
+describe('read aloud on a Mac that always has a voice', () => {
+  const beat = (tts_engine?: string) => ({
+    mod: { state: 'alive' as const, last_seen: null, expected: true },
+    tts: true,
+    ...(tts_engine ? { tts_engine } : {}),
+    sqlite: { fts5: true },
+  })
+  it('says which voice reads aloud, and has no "needs a TTS command" note', () => {
+    for (const [engine, words] of [
+      ['command', 'your own voice command'],
+      ['local', 'Voice on this Mac'],
+      ['say', 'the built-in Mac voice'],
+    ] as const) {
+      const s = statusOf({ beat: beat(engine) })
+      expect(healthRows(s, { scheduler: undefined }).find((x) => x.id === 'voice')?.detail).toBe(words)
+      expect(healthNotes(s)).toEqual([])
+    }
+  })
+  it('an older bridge that reports no engine gets no voice row', () => {
+    expect(healthRows(statusOf({ beat: beat() }), { scheduler: undefined }).some((x) => x.id === 'voice')).toBe(false)
+  })
+})
+
 describe('bannerFor', () => {
   it('mod_quiet always; bridge_offline only outside the quiet window', () => {
     expect(bannerFor(statusOf({ mac_problems: ['mod_quiet'] }), quiet(true))).toEqual({

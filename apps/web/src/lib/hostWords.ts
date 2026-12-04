@@ -2,6 +2,7 @@
 // computer" when the host is not known: an older bridge, or a device not pinned yet (it gets no presence features).
 import { type Host, hostOf } from '@talos-app/protocol'
 import { useTalos } from './client.ts'
+import { getShell } from './native/shell.ts'
 
 export type HostWords = {
   /** "your Mac", "your PC", "your computer" */
@@ -10,8 +11,8 @@ export type HostWords = {
   offline: string
   /** The running session needs a restart for a change to take effect. */
   restart: string
-  /** Where the owner puts back the last good setup: it is never done from the phone. */
-  restore: string
+  /** Where the owner puts back the last good setup: it is never done from the phone. Null where the host has no such action to name (a Mac has no menu item for it). */
+  restore: string | null
   /** What runs the agent there: "the Mac app", "Talos". */
   app: string
   /**
@@ -27,10 +28,9 @@ export function hostWords(host: Host | null): HostWords {
       computer: 'your Mac',
       app: 'the Mac app',
       offline: 'Your Mac is offline.',
-      restart:
-        'On your Mac, choose Restart your agent in the Talos menu bar, or quit and restart Claude Code in your terminal.',
+      restart: 'On your Mac, choose Restart your agent in the Talos menu bar.',
       signin: null,
-      restore: 'To put back the last good setup, use the Talos menu on your Mac: Restore last good setup.',
+      restore: null,
     }
   if (host === 'windows')
     return {
@@ -78,7 +78,9 @@ export function rememberedHost(): Host | null {
 /** The agent's computer: from the bridge's live features, else the last one this device heard, else unknown. */
 export const hostFrom = (features: readonly string[] | undefined): Host | null => hostOf(features) ?? rememberedHost()
 export function useHost(): Host | null {
-  return hostFrom(useTalos((s) => s.presence.features))
+  const heard = hostFrom(useTalos((s) => s.presence.features))
+  // inside the Mac app's own window the computer is a Mac, even on a fresh install that has heard no features yet
+  return getShell() !== null ? 'mac' : heard
 }
 
 /**
@@ -127,31 +129,43 @@ export type HostSteps = {
   dialogExpired: string
 }
 
+/** Marks the one place a command may still stand for a Mac: the person who runs the server, until the app can do it. */
+const ADVANCED_STEP = 'An Advanced step for whoever runs your server:'
+
 const MAC_STEPS: HostSteps = {
-  keyFix:
-    'On the Mac, run talos-app doctor. It prints the key line your server needs: paste it into your server settings and deploy again. The setup guide has the steps.',
-  superseded:
-    'Talos on the older computer reconnects on its own within a minute or two. If it does not, restart your agent on your Mac. If you did not start Talos on a second computer, run talos-app rotate on the Mac.',
+  keyFix: `Your server turned away this Mac’s key. ${ADVANCED_STEP} on this Mac, run talos-app doctor, copy the key line it prints into your server settings, and deploy again. The setup guide has the steps.`,
+  superseded: `Talos on the older computer reconnects on its own within a minute or two. If it does not, this Mac’s key is probably in use elsewhere, so it needs a new one. ${ADVANCED_STEP} on this Mac, run talos-app rotate.`,
   asleep: (days) =>
-    `Wake the Mac and check that Claude is still running in its terminal. Your messages wait on the server for up to ${days}.`,
+    `Wake the Mac and open Talos on it: if your agent has stopped, choose Start your agent in the Talos menu bar. Your messages wait on the server for up to ${days}.`,
   modQuiet: 'Check that Claude is still running on your Mac with the Talos mod loaded.',
-  loginProof: "This device couldn't prove its key. Run talos-app enroll on your Mac to set it up again.",
+  loginProof: "This device couldn't prove its key. Open Talos on your Mac and connect this device again.",
   answerThere:
     'It stopped at a question only the Mac can answer. In the Talos menu bar, choose Advanced, then Show my agent’s screen…. In Talos Terminal, pick this thread under Thread agents, and answer it there. Then press Restart here to start it again',
   lookThere:
     "It stopped for a reason this version doesn't know. In the Talos menu bar, choose Advanced, then Show my agent’s screen…, to see what happened",
-  rotate: 'If you did not start Talos on a second computer on purpose, run talos-app rotate on your Mac.',
+  rotate: `If you did not start Talos on a second computer on purpose, this Mac needs a new key. ${ADVANCED_STEP} on this Mac, run talos-app rotate.`,
   dialogHere: "This prompt can't be shown here. Answer it at the Mac.",
   dialogExpired: 'Expired. Nobody answered in time; your agent is still waiting at the Mac.',
 }
 
 const PC_TRAY = 'click the Talos icon by the clock'
 /**
- * Every way to pair, for a computer not known yet (every first pairing: an unpinned device gets no features). A Mac has no
- * pairing menu item: talos-app enroll in Terminal is its way, as Talos Help says; only the PC's tray has Pair a phone….
+ * Every way to pair, for a computer not known yet (every first pairing: an unpinned device gets no features). A Mac never
+ * needs a command: its app shows the code. Linux has no app yet, so it is the one place a command is named, and it says so.
  */
 export const PAIR_WAYS =
-  'on a Mac or Linux, run talos-app enroll in Terminal; on a Windows PC, click the Talos icon by the clock and choose Pair a phone…'
+  'on a Mac, open the Talos app and use the code it shows; on a Windows PC, click the Talos icon by the clock and choose Pair a phone…; on Linux, which has no app yet, run talos-app enroll in a terminal there'
+
+/** What the Mac app's own window does to sign in: the menu item connects it, no command and no link to copy. The item is MacWords.connectThisMac. */
+export const MAC_APP_CONNECT = 'In the Talos menu bar item on this Mac, choose Connect this Mac…'
+/** A phone or another browser, for a Mac: the Mac makes the link. */
+export const CONNECT_A_PHONE = 'Connect a phone…'
+/** Where a Mac makes a phone's setup link after setup, in a sentence's middle ("…, in the Talos menu on your Mac, choose…"). */
+export const PHONE_LINK_STEP = `in the Talos menu on your Mac, choose ${CONNECT_A_PHONE}`
+export const MAC_PHONE_LINK = `${PHONE_LINK_STEP.replace(/^in/, 'In')}, which shows a code to scan with this phone or a link to paste here.`
+/** Linux has no Talos app: said plainly, with the one command that still exists. */
+export const LINUX_PAIR =
+  'Linux has no Talos app yet. On your computer, run talos-app enroll in a terminal there, copy the link it gives you, then paste it here.'
 
 /** Pairing on the PC (Titan's tray, apps/windows/tray.ps1): Pair a phone… shows a code and a link to open on the phone. */
 export const PC_PAIR = `On the PC, ${PC_TRAY}, choose Pair a phone…, and open the link it shows on this device (or copy it and paste it here).`
@@ -201,9 +215,34 @@ export function hostSteps(host: Host | null): HostSteps {
     ? linux
     : {
         ...linux,
+        // a computer not known yet may be a Mac or a PC: no command, the app's own way
+        keyFix: `Your server turned away this computer’s key. ${ADVANCED_STEP} on that computer, run talos-app doctor, copy the key line it prints into your server settings, and deploy again. The setup guide has the steps.`,
+        superseded: `Talos on the older computer reconnects on its own within a minute or two. If it does not, that computer’s key is probably in use elsewhere, so it needs a new one. ${ADVANCED_STEP} on that computer, run talos-app rotate.`,
         loginProof: `This device couldn't prove its key. Set it up again: ${PAIR_WAYS}.`,
+        answerThere:
+          'It stopped at a question only your computer can show. Open Talos on your computer, show the agent’s screen and answer it there. Then press Restart here to start it again',
+        lookThere:
+          "It stopped for a reason this version doesn't know. Open Talos on your computer and show the agent’s screen to see what happened",
+        rotate: `If you did not start Talos on a second computer on purpose, that computer needs a new key. ${ADVANCED_STEP} on that computer, run talos-app rotate.`,
       }
 }
+
+/**
+ * The one step for a computer the server has never heard from: start Talos there. The menu items are the ones each app's
+ * menu shows (a Mac's Start your agent, the PC tray's Start Talos).
+ */
+export function startStep(host: Host | null): string {
+  if (host === 'mac')
+    return 'Open the Talos menu on your Mac and choose Start your agent (or Restart your agent, if it says it is running).'
+  if (host === 'windows') return 'On the PC, click the Talos icon by the clock and choose Start Talos.'
+  return 'On your computer, open Talos and start it.'
+}
+
+/** Linux only: a pairing that nobody answered, and the confirm step. Linux has no app, so these name commands, plainly. */
+export const LINUX_PIN_WAIT =
+  "If your computer isn't asking: Linux has no Talos app yet, so run talos-app enroll on it, open the new link here, and answer y at the prompt. Your computer needs to be on."
+export const LINUX_CONFIRM_STEP =
+  'Linux has no Talos app yet: if the prompt is closed, run talos-app enroll --confirm on your computer, or start pairing again for a new link.'
 
 /** What the agent's computer is called on a label: "Mac", "PC", "Computer". */
 export const computerLabel = (host: Host | null): string =>

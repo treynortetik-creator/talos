@@ -46,10 +46,9 @@ describe('restore: more ignored files than the record keeps', () => {
       if (s.state !== 'ready' || s.kind !== 'git') throw new Error('no git point')
       expect(s.ignoredIncomplete).toBeUndefined() // the big folder is left out; the rest keeps its stats
       expect(s.ignoredSkipped).toEqual(['cache/'])
-      points.record({ message_id: 'm_1', thread_id: 'main', turn: 'm_1', snapshot: s, at: Date.now() })
+      points.record({ message_id: 'm_1', thread_id: 'main', turn: 'm_1', snapshot: s, at: 1 }) // at 1: a file made after is born after the point, with no wait for the file system's clock
       const row = points.get('m_1')
       if (row?.state !== 'ready') throw new Error('no point')
-      await Bun.sleep(20)
       writeFileSync(join(r, 'made.txt'), 'new\n')
       const trusted = { probe: async () => true, fsTypeOf: async () => 'apfs', trustCache: new Map() as TrustCache }
       const plan = await planRestore(row, { ...trusted, undoDir, env: gitEnv })

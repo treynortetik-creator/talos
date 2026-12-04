@@ -310,6 +310,8 @@ export type BridgeContext = {
   health?: HealthService
   /** Read aloud on request (the play button): set by a live bridge; absent = the read answers a fixed error. */
   speak?: SpeakServiceSeam
+  /** Settings, Voice on this Mac (src/voice/**): set by a live main bridge on a Mac; absent = `voice.local` answers a fixed error. */
+  voiceLocal?: import('./v2-seams.ts').VoiceLocalSeam
   /** Whether the Mac app's run channel is connected (`run-pane/1`; pane-run.ts): live main bridge only. */
   paneRun?: import('./pane-run.ts').PaneChannel
   /** The folder picker's lister (live main bridge only); absent = `fs.list` answers a fixed error. */
@@ -328,8 +330,12 @@ export type BridgeContext = {
   bugContext?: BugContextSeam
   /** The remote terminal's read-only view of the agent's pane (src/term): the live main bridge with tmux. Absent elsewhere. */
   term?: import('./term/service.ts').TermService
+  /** The session's pane, for a built-in typed into it (session/typed-command.ts): the live main bridge with tmux. Absent elsewhere. */
+  panes?: import('./session/typed-command.ts').PaneIO
   /** The browser panel (src/browser): the live main bridge that runs the browser. Absent elsewhere. */
   browser?: import('./browser/view.ts').BrowserService
+  /** The card that offers to import the owner's Chrome logins into that browser. Live main bridge with a browser only. */
+  chromeImport?: import('./browser/import-cards.ts').ChromeImportCards
   /** MCP apps (docs/APPS.md): present on a live bridge; it answers app requests with a fixed refusal while the feature is off. */
   apps?: AppService
   /** Problem reports (docs/ERRORS.md): the live main bridge files them; absent elsewhere. */
@@ -345,6 +351,8 @@ export type BridgeContext = {
   }
   /** Live bridge only: reaches thread leads for the `handoff` tool (router.ts). */
   leads?: { unreachable(thread: string): string | undefined; deliver(): Promise<void> }
+  /** Live bridge only: a thread's session said hello and the hub verified it; the router reads the supervisor's file again (router.ts). */
+  workerHello?: (thread: string) => void
   /** Undo points (undo/service.ts): the live main bridge only. Absent elsewhere, and no point is taken. */
   undo?: import('./undo/route-point.ts').UndoSeam
   /** The undo card (undo/card.ts): the live main bridge only. */

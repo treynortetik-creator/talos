@@ -182,8 +182,8 @@ export function osSandboxSettings(i: OsSandboxInput): OsSandboxPieces {
       enableWeakerNetworkIsolation: false,
       filesystem: {
         // nothing is added to what Claude Code lets a session write by default (its folder and tmp): the Talos home is NOT writable
-        // (the one stated exception to Edit allow rules is a thread session's own state file, `threads/<id>.state.md`, in its generated settings)
-        // from a session. The agent's Talos work goes through the talos-app MCP server, which runs outside the sandbox.
+        // from a session; a thread session's generated settings only let it Edit a few files without a card (its own state file, say).
+        // The agent's Talos work goes through the talos-app MCP server, which runs outside the sandbox.
         allowWrite: [],
         // the home's protected names, and the files in the session's own folder that Claude Code runs outside the sandbox
         denyWrite: [

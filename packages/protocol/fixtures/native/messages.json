@@ -837,6 +837,25 @@
         ],
         "additionalProperties": false
       }
+    },
+    "new_pair_code": {
+      "sample": {
+        "type": "new_pair_code"
+      },
+      "json_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "new_pair_code"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "native_to_web": {

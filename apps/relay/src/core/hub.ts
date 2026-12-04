@@ -58,6 +58,7 @@ import {
   HISTORY_FRAME_ID_MS,
   HISTORY_REQ_TTL_MS,
   type HubDeps,
+  noteRef,
   PAIRING_OUT,
   PING_MS,
   PRESENCE_WINDOW_MS,
@@ -742,7 +743,7 @@ export class Hub implements Bus {
 
   private rememberRef(frameId: string, a: AppConn, threadId: string | null, volatile = false): void {
     const now = this.d.clock.now()
-    this.refs.set(frameId, { socketId: a.id, threadId, at: now, ...(volatile ? { volatile } : {}) })
+    noteRef(this.refs, frameId, { socketId: a.id, threadId, at: now, ...(volatile ? { volatile } : {}) }, now)
     if (this.refs.size > 2000) for (const [k, v] of this.refs) if (now - v.at > REF_TTL_MS) this.refs.delete(k)
   }
 
@@ -955,8 +956,7 @@ export class Hub implements Bus {
   }
 
   // ---- frame families ------------------------------------------------------------------------------------------
-  // The handlers live in hub-*.ts, one file per family, and run on a small context object (see `this.*Ctx`). Each
-  // method here forwards to its handler with the same arguments.
+  // Handlers live in hub-*.ts, one file per family, on a small context object (`this.*Ctx`); each method forwards to its handler.
 
   acceptNativeAct(...args: Parameters<typeof cardsFrames.acceptNativeAct>) {
     return cardsFrames.acceptNativeAct.apply(this.cardsCtx, args)

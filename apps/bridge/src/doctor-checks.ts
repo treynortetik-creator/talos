@@ -147,7 +147,7 @@ export async function runDoctorChecks(
     add(
       'FAIL',
       '.mcp.json entry',
-      `no talos-app server in ${join(agentDir, '.mcp.json')} (run apps/bridge/scripts/install.sh)`,
+      `no talos-app server in ${join(agentDir, '.mcp.json')}. Fix it with: talos-app repair-agent-folder ${agentDir} --yes`,
     )
   else {
     const absolute = typeof entry.command === 'string' && isAbsolute(entry.command)

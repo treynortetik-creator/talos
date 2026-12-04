@@ -11,7 +11,13 @@ import { turnEndedSince } from './update-resend.ts'
 /** The words for a line (stop-reason-words.ts). */
 export function stopLineText(name: string, l: StopLine): string {
   if (l.kind === 'question') return l.how === 'ask' ? STOP_LINE.ask(name) : STOP_LINE.text(name)
-  if (l.how === 'tool') return l.exited ? STOP_LINE.toolExited(name) : STOP_LINE.tool(name)
+  if (l.how === 'tool') return l.exited ? STOP_LINE.toolExited(name) : STOP_LINE.tool(name, l.windowMs)
+  if (l.how === 'no_reply_notice') return l.exited ? STOP_LINE.noReplyNoticeExited(name) : STOP_LINE.noReplyNotice(name)
+  if (l.how === 'no_reply_stream') return STOP_LINE.noReplyStream(name)
+  if (l.how === 'no_reply_tool' || l.how === 'no_reply_prompt') {
+    if (l.exited) return STOP_LINE.noReplyExited(name)
+    return l.how === 'no_reply_tool' ? STOP_LINE.noReplyTool(name) : STOP_LINE.noReplyPrompt(name)
+  }
   return l.how === 'repeat' ? STOP_LINE.repeat(name, l.count ?? 0) : STOP_LINE.cut(name)
 }
 
@@ -111,6 +117,23 @@ export function wireStopWatch(
         actions: [{ kind: 'open_terminal', thread }],
         ...(silent ? { silent: true } : {}),
       })
+      // The card beside the line (Clear session, Retry or Dismiss) only where its buttons can work: not for a question (answered in the
+      // thread), and not for a stall on a busy session (which refuses both buttons; the line's Open terminal is the remedy). The line has
+      // told the owner, so a card that cannot be made is only logged.
+      const cardWorks = line.kind === 'stuck' && (!at.busy || line.exited === true || line.how === 'cut')
+      if (line.session && cardWorks) {
+        const started = Date.parse(workers().read()?.threads[thread]?.started_at ?? '')
+        try {
+          await ctx.sessionErrors?.raiseStop({
+            thread,
+            session: line.session,
+            line,
+            ...(Number.isFinite(started) ? { startedAt: started } : {}),
+          })
+        } catch (err) {
+          ctx.log.warn('stop card not made', { thread, error: (err as Error).message })
+        }
+      }
     },
     warn: (msg, f) => ctx.log.warn(msg, f),
   })

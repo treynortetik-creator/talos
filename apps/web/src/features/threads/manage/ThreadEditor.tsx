@@ -1,10 +1,11 @@
 // The thread settings sheet (docs/THREADS.md): create or edit one thread. Name, icon, color, "what goes here" (the
 // topic the agent routes by), notifications, default thread, archive. One owner-signed config.patch per Save.
 
-import { THREAD_COLORS, THREAD_TOPIC_MAX, type ThreadT } from '@talos-app/protocol'
+import { GREEK_THREAD_ICONS, THREAD_COLORS, THREAD_TOPIC_MAX, type ThreadT } from '@talos-app/protocol'
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { cn } from '../../../ui/cn.ts'
+import { GreekIcon } from '../../../ui/GreekIcon.tsx'
 import { IconCheck, IconSearch } from '../../../ui/icons.tsx'
 import {
   Button,
@@ -32,6 +33,7 @@ import { UnderPicker } from './UnderPicker.tsx'
 import { useThreadPatch } from './useThreadPatch.ts'
 
 const MAX_THREADS = 40
+const figureLabel = (n: string) => n.charAt(0).toUpperCase() + n.slice(1)
 type Notify = ThreadT['notify']
 
 export function ThreadEditor({
@@ -166,6 +168,7 @@ function EditorBody({
   const archiveBlocked = !live?.archived && (isDefault || activeCount <= 1)
 
   const glyphs = searchIcons(q)
+  const figures = GREEK_THREAD_ICONS.filter((n) => !q.trim() || n.includes(q.trim().toLowerCase()))
   const arts = ART_ICONS.filter((a) => !q.trim() || ART_LABEL[a].toLowerCase().includes(q.trim().toLowerCase()))
   const tile = (selected: boolean) =>
     cn(
@@ -275,6 +278,20 @@ function EditorBody({
                   <ThreadIcon id={previewId} size={32} framed />
                 </button>
               )}
+              {figures.map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  aria-label={`${figureLabel(n)} figure icon`}
+                  title={figureLabel(n)}
+                  aria-pressed={icon === n}
+                  data-testid={`greek-pick-${n}`}
+                  onClick={() => setIcon(n)}
+                  className={tile(icon === n)}
+                >
+                  <GreekIcon name={n} size={32} />
+                </button>
+              ))}
               {glyphs.map((g) => (
                 <button
                   key={g.key}
@@ -301,7 +318,7 @@ function EditorBody({
                   <ThreadIcon id={a} icon={`art-${a}`} size={30} framed />
                 </button>
               ))}
-              {glyphs.length === 0 && arts.length === 0 && (
+              {glyphs.length === 0 && arts.length === 0 && figures.length === 0 && (
                 <p className="col-span-full m-0 p-2 text-sm text-text-2">No icon matches “{q.trim()}”.</p>
               )}
             </div>

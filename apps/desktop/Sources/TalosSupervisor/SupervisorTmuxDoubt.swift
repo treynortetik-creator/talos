@@ -31,6 +31,18 @@ struct TmuxDoubt {
     let closeHost: Bool
   }
   var stopRequest: StopRequest?
+  /// When (the awake clock, `Options.awake`: it stops while the Mac sleeps) a start or a stop first began to wait on tmux; the deadline counts from it.
+  /// Cleared when tmux answers or Talos gives up.
+  var startWaitSince: Double?
+  var stopWaitSince: Double?
+  /// Unanswered looks since the window began: the deadline needs several of them as well as the time.
+  var windowLooks = 0
+  /// The last tick's monotonic and awake clocks: a gap between them is a sleep.
+  var lastTick: (mono: Double, awake: Double)?
+  /// The owner's reset of the background window is under way.
+  var resetting = false
+  /// After Talos gave up: when tmux is looked at next, slowly, so an agent that kept running is found again.
+  var nextSilentLook: Double = 0
 
   var pendingAdopt: PendingAdopt?
   /// An attach at launch tmux did not answer; the value is whether a cold start was allowed once it is known that nothing runs.
@@ -38,6 +50,17 @@ struct TmuxDoubt {
   /// Set by `attachLocked` when tmux gave no answer about whether the agent runs.
   var attachUnknown = false
   var unreachable = Unreachable()
+  /// A session at Talos's own socket that Talos found and would not attach to (no launch marker, or another folder): its pane's pid.
+  var foreignPane: Int32?
+  var foreignCwd: String?
+  /// Ending the agents that block a start, in progress (`SupervisorOthers`).
+  var stopOthers: StopOthers?
+  /// Talos ended another agent during this run of the app: one that appears again is said to be started again.
+  var stoppedOthers = false
+  /// The owner chose Start anyway on an earlier session: the next attach takes it as ours.
+  var attachAnyway = false
+  /// The set of the owner's own Claudes open in the folder that was already told.
+  var alsoOpenTold: String?
 }
 
 extension Supervisor {
@@ -54,15 +77,39 @@ extension Supervisor {
     case .running: break
     }
     guard let pid = host.childPid else { return false }
-    passiveReattach = false
     let snap = probe.snapshot(pid)
+    // A session at our socket is ours only when Talos started it for this folder: its launch marker is there and its pane runs in the agent
+    // folder. An old kit's session on the same socket has neither; attaching to it would put two agents in one folder. A marker tmux did not
+    // answer for is neither: it waits like any unanswered look (never read as "not ours": one slow read must not drop Talos's own agent).
+    let realDir = Self.realPath(config.expandedAgentDir(home: options.home)) ?? config.expandedAgentDir(home: options.home)
+    let markerLaunch = host.markerRead("talos_launch")
+    let paneCwd = snap?.cwd.map { Self.realPath($0) ?? $0 }
+    var verdict = AttachOwnership.verdict(marker: markerLaunch, paneCwd: paneCwd, agentDir: realDir)
+    if doubt.attachAnyway {
+      doubt.attachAnyway = false
+      if verdict == .noMarker { verdict = .ours } else if case .otherFolder = verdict { verdict = .ours }
+    }
+    switch verdict {
+    case .unknown:
+      doubt.attachUnknown = true
+      return false
+    case .noMarker:
+      refuseAttach(pid: pid, why: "no_marker", cwd: paneCwd)
+      return false
+    case .otherFolder:
+      refuseAttach(pid: pid, why: "other_folder", cwd: paneCwd)
+      return false
+    case .ours: break
+    }
+    doubt.foreignPane = nil
+    passiveReattach = false
     // Without the lock this supervisor only watches (passive): it owns no group, so it can never signal one.
     let owner = tryLock()
     if owner { signaller.own(pid, leaderStart: snap?.startTime ?? 0) }
     previousChild = nil
     let claude = resolveClaude(env: launchEnv())
     let fp = launchFingerprint(config, claude ?? config.claudePath)
-    let markerFp = host.marker("talos_launch")
+    let markerFp: String? = { if case .set(let v) = markerLaunch { return v } else { return nil } }()
     let markerSession = host.marker("talos_session")
     // A pane launched with another command or conversation keeps running, but its next restart is cold.
     if markerFp != fp || markerSession == nil || markerSession != config.session.id { nextRestartIsCold = true }
@@ -107,6 +154,7 @@ extension Supervisor {
   /// One unanswered look. Only after `unreachableReads` of them over `unreachableAfter` seconds is anything said.
   func noteUnreachable(_ now: Double) {
     doubt.unreachable.reads += 1
+    doubt.windowLooks += 1
     if doubt.unreachable.since == nil { doubt.unreachable.since = now }
     guard !doubt.unreachable.told, doubt.unreachable.reads >= Self.unreachableReads, now - (doubt.unreachable.since ?? now) >= timings.unreachableAfter else { return }
     doubt.unreachable.told = true
@@ -121,6 +169,8 @@ extension Supervisor {
       _ = postToPhone { SupervisorNotice.agentReachable(name: $0) }
     }
     doubt.unreachable = TmuxDoubt.Unreachable()
+    doubt.startWaitSince = nil
+    doubt.windowLooks = 0
     publish()
   }
 
@@ -180,6 +230,7 @@ extension Supervisor {
     }
     if doubt.attachUnknown {
       doubt.stopRequest = TmuxDoubt.StopRequest(reason: reason, closeHost: closeHost)
+      if doubt.stopWaitSince == nil { doubt.stopWaitSince = options.awake() }
       phase = .stopping
       audit("stop_waiting_unanswered", [:])
       publish()
@@ -192,10 +243,15 @@ extension Supervisor {
   }
 
   /// A stop that waited for tmux: asked again each tick.
-  func stopRequestTick() {
+  func stopRequestTick(_ now: Double) {
     guard let req = doubt.stopRequest else { return }
     doubt.stopRequest = nil
+    noteUnreachable(now)
     beginStop(reason: req.reason, closeHost: req.closeHost)
+    if doubt.stopRequest == nil {
+      doubt.stopWaitSince = nil
+      doubt.windowLooks = 0
+    }  // the stop went on or ended: nothing waits any more
   }
 
   /// The looks the poll and the supervisor's own reads make while the agent runs: unanswered ones count toward the same line.
@@ -229,6 +285,7 @@ extension Supervisor {
         },
         startedAt: clock.now())
       doubt.unreachable = TmuxDoubt.Unreachable()
+      if doubt.startWaitSince == nil { doubt.startWaitSince = options.awake() }
       phase = .starting
       audit("start_pane_unreadable", ["kind": kind.rawValue, "launched": launched ? "yes" : "no"])
       publish()
@@ -238,6 +295,7 @@ extension Supervisor {
       if attachLocked() { return true }
       if doubt.attachUnknown {
         doubt.attachRetry = false
+        doubt.startWaitSince = doubt.startWaitSince ?? options.awake()
         doubt.unreachable = TmuxDoubt.Unreachable()
         phase = .idle
         audit("attach_unanswered", [:])
@@ -259,6 +317,7 @@ extension Supervisor {
     }
     if doubt.attachUnknown {
       doubt.unreachable.ownerAsked = true
+      if doubt.startWaitSince == nil { doubt.startWaitSince = options.awake() }
       audit("start_waiting_unanswered", [:])
       publish()
       return true
@@ -269,6 +328,7 @@ extension Supervisor {
   /// kill-session got no answer: the session may still run. Stay stopping and ask again; never publish stopped over it.
   func waitForKill(_ reason: StopReason, _ closeHost: Bool) {
     doubt.stopRequest = TmuxDoubt.StopRequest(reason: reason, closeHost: closeHost)
+    if doubt.stopWaitSince == nil { doubt.stopWaitSince = options.awake() }
     phase = .stopping
     audit("stop_unconfirmed", [:])
     publish()

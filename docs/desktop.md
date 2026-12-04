@@ -437,6 +437,13 @@ that) and answers `folder_picked` with the absolute path or `null` for Cancel. O
 then saves the path through the same owner-signed thread patch as a typed one; the bridge checks it. The Mac app lists `TalosFeatures/pick-folder` in its
 user agent, so a page never asks an older app that would drop the message; the page then uses its in-app folder browser instead.
 
+**Start again on the pairing page.** `/enroll` in the Talos window ends in one of three dead ends: the code expired, the Mac said no, or the four
+words were not confirmed in time (the page gives up at 50 s; the Mac offers the words for 55 s, `PairingSession.defaultPinWait`, and a test holds the
+two together). Each now has a **Start again** button that sends `new_pair_code` (it carries nothing). The Mac ends a try that is still waiting (a no, if
+the words are up), makes a fresh code for this window and sends it back as `enroll_code`, which only changes the address fragment: the page follows
+`hashchange` and drops whatever the old code was doing. Only a signed-out page is answered. The Mac app lists `new-pair-code` in `TalosFeatures`; an older
+app gets no button and the page names the menu item instead.
+
 The messages behind it are in `packages/protocol/src/native.ts`: `terminal_view` carries `session`, the page sends `terminal_resume`,
 the page sends `terminal_leave` when the screen is closed (a null room only means "no terminal to show right now", so the list keeps
 following the sessions), and the Mac sends `terminal_sessions`, `terminal_resume_result` and `terminal_select` (a tab it switched itself). The page lists `terminal-tabs/1` in `ready`; the Mac sends the

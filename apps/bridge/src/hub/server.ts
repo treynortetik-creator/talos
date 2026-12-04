@@ -44,6 +44,7 @@ import {
 import type { WorkerStore } from '../worker/store.ts'
 import { noteStatusSent } from '../worker/working-row.ts'
 import { cliParityRefusal } from './cli-parity.ts'
+import { LookNudges } from './look-nudge.ts'
 import { peerPidField } from './peer-pid.ts'
 import { type FenceDeps, workerFrameProblem } from './worker-fence.ts'
 import { dropPage, FILE_TOOLS, type PageUp, runFileTool } from './worker-files.ts'
@@ -111,6 +112,7 @@ export class HubServer {
   private conns = new Set<Conn>()
   private readonly workers: WorkersReader
   private readonly pgid: (pid: number) => number | undefined
+  private readonly looks: LookNudges
 
   constructor(
     private readonly ctx: BridgeContext,
@@ -119,6 +121,7 @@ export class HubServer {
     this.workers = o.workers ?? new WorkersReader(ctx.paths.home)
     ctx.needsYou ??= new NeedsYouNotices(ctx)
     this.pgid = o.pgidOf ?? pgidOf
+    this.looks = new LookNudges(ctx)
   }
 
   get path(): string {
@@ -265,7 +268,13 @@ export class HubServer {
         this.ctx.log.warn('hub: ready file not written', { error: (e as Error).message })
       }
       this.ctx.log.info('hub: thread session connected', { thread: msg.thread_id })
-      return this.write(c, { t: 'welcome', thread_id: msg.thread_id })
+      this.write(c, { t: 'welcome', thread_id: msg.thread_id })
+      try {
+        this.ctx.workerHello?.(msg.thread_id)
+      } catch (e) {
+        this.ctx.log.warn('hub: hello not passed on to the router', { error: (e as Error).message })
+      }
+      return
     }
     if (!c.thread) return this.refuse(c, 'unauthorized', 'say hello first')
     // P1 (WP-OC5): the worker's mod state; forwarded per scope once OC5 lands, ignored until then
@@ -273,7 +282,8 @@ export class HubServer {
     if (msg.t === 'rpc') return this.onRpc(c, c.thread, msg)
     const frameId = typeof msg.frame.id === 'string' ? msg.frame.id.slice(0, 64) : ''
     const r = await this.onOut(c.thread, msg.frame)
-    if (DURABLE.has(String(msg.frame.type)) || !r.ok)
+    // a status is answered either way: the worker's set_status waits for it to say "not sent" when the app is away
+    if (DURABLE.has(String(msg.frame.type)) || msg.frame.type === 'status' || !r.ok)
       this.write(c, {
         t: 'ack',
         frame_id: frameId,
@@ -716,7 +726,9 @@ export class HubServer {
 
   /** null when the hello is good, else why not. */
   checkHello(h: { thread_id: string; pid: number; nonce: string }): { code: string; message: string } | null {
-    return this.checkWorkerProof(h, false)
+    const why = this.checkWorkerProof(h, false)
+    if (why) this.looks.maybe(h, this.workers.read()) // a session the record cannot place: the supervisor is asked to look, never told
+    return why
   }
 
   /**
@@ -772,6 +784,8 @@ export class HubServer {
       const sent = ctx.transport.sendEphemeral(f)
       // what the session last said about the thread: a `working` it never took back is cleared when its session is gone (working-row.ts)
       if (sent && f.type === 'status') noteStatusSent(ctx, f.thread_id, f.state)
+      // an ephemeral frame is never replayed: with no app connection it went nowhere, and the worker must not be told it did
+      if (!sent) return { ok: false, code: 'not_sent', message: 'the app connection is down; the update was not sent' }
       return { ok: true, state: 'sent' }
     }
     // a dedicated thread's agent reply goes out with `push: false` while the relay takes turn pushes: its turn pushes once, at its end

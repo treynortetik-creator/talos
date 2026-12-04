@@ -2,7 +2,7 @@
 // row that must reach the relay after a reconnect, and a socket that goes silent without closing.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { bindingFrom, type MessageT, newId, newUlid, payloadHash } from '@talos-app/protocol'
-import { fakeClock, t } from '@talos-app/testkit'
+import { fakeClock, mkFrame, t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { cardUpdateFrame, replyFrame } from '../src/frames-out.ts'
 import { nullLogger } from '../src/log.ts'
@@ -470,6 +470,127 @@ describe('a backlog keeps what each message carried', () => {
     const c = (h.notes[0] as Notification).content
     expect(c).toContain('2 messages arrived meanwhile')
     expect(c.indexOf('one')).toBeLessThan(c.indexOf('two'))
+  })
+})
+
+// A replay after a long gap tells the agent in the relay's sequence order. Stale messages are folded into one backlog note,
+// but only those next to each other: a card decision between two messages the owner sent is told where it was sent.
+describe('a replay after a long gap keeps the order the owner acted in', () => {
+  const hookEvent = (summary: string) => ({
+    type: 'hook.event',
+    id: newUlid(),
+    delivery: 'live',
+    event: {
+      id: newId('e'),
+      source: 'github',
+      connection: 'cn_8fK2aBcDeFgHiJkLmNoPqR',
+      kind: 'github.review_requested',
+      title: 'Review requested',
+      summary,
+      actor: { name: 'octocat' },
+      ts: new Date().toISOString(),
+      thread: 'inbox',
+      work: false,
+      priority: 'high',
+      dedup_key: `github:${summary}`,
+    },
+  })
+  async function replayed(
+    layout: Array<'card' | 'hook' | string>,
+    notes: number,
+    mutate?: (b: Bridge, cardId: string) => void,
+  ) {
+    const clock = fakeClock(new Date().toISOString())
+    h = await startHarness({ clock })
+    const t0 = clock.now()
+    const card = await makeCard({ expires_in_s: 24 * 3600 })
+    await h.bridge.stop()
+    clock.set(t0 + 25 * 60_000) // a long jump: no timer runs in it
+    const stamp = new Date(t0 + 5 * 60_000).toISOString() // 20 minutes before the Mac is back
+    const b = await Bridge.create({ env: h.bridge.ctx.env, logger: nullLogger, clock })
+    const told: Notification[] = []
+    b.setEmit(async (n) => {
+      told.push(n)
+    })
+    mutate?.(b, card.id)
+    const ids: string[] = []
+    for (const [i, item] of layout.entries()) {
+      const f =
+        item === 'hook'
+          ? hookEvent(`event ${i}`)
+          : item === 'card'
+            ? await h.app.sign({
+                ...mkFrame('card.resolve'),
+                card_id: card.id,
+                action: 'revise',
+                note: 'change the title',
+                payload_hash: card.payload_hash,
+              })
+            : await h.app.buildMessage('general', item)
+      ids.push(f.id as string)
+      h.relay.sendToBridge({ ...f, relay: { seq: i + 1, received_at: stamp } }, { durable: true })
+    }
+    b.start()
+    await waitFor(() => b.client?.connected === true, 10_000, 'the second bridge to connect')
+    for (const id of ids)
+      await h.relay.expectFrame('ack', (a) => a.ref === id && a.stage === 'delivered', { direction: 'from_bridge' })
+    clock.advance(1000) // past the settle window
+    await b.inbound?.idle()
+    await waitFor(() => told.length >= notes, 10_000, `${notes} notes`)
+    return { b, told }
+  }
+  const what = (n: Notification) => (n.meta.card_action ? `card:${n.meta.card_action}` : String(n.meta.kind))
+
+  test('a card decision made before two later messages is told first, then the backlog of the messages', async () => {
+    const { b, told } = await replayed(['card', 'later one', 'later two'], 2)
+    try {
+      expect(told.map(what)).toEqual(['card:revise', 'backlog'])
+      expect(told[1]?.content).toContain('later one')
+      expect(told[1]?.content).toContain('later two')
+    } finally {
+      await b.stop()
+    }
+  })
+
+  test('messages alternating with integration events stay one backlog note; the events come after it', async () => {
+    const { b, told } = await replayed(['one', 'hook', 'two', 'hook', 'three'], 3)
+    try {
+      expect(told.filter((n) => n.meta.kind === 'backlog')).toHaveLength(1)
+      const note = told.find((n) => n.meta.kind === 'backlog')
+      for (const w of ['one', 'two', 'three']) expect(note?.content).toContain(w)
+      expect(told.map(what)).toEqual(['backlog', 'hook_event', 'hook_event'])
+    } finally {
+      await b.stop()
+    }
+  })
+
+  test('a card row the lane plan cannot read strands neither that frame nor the rest of the replay', async () => {
+    const { b, told } = await replayed(['card', 'after it'], 1, (br, cardId) => {
+      const real = br.ctx.ledger.get.bind(br.ctx.ledger)
+      br.ctx.ledger.get = (id: string) => {
+        if (id === cardId) throw new Error('unreadable card row')
+        return real(id)
+      }
+    })
+    try {
+      expect(told.map(what)).toEqual(['text'])
+      expect(told[0]?.content).toContain('after it')
+    } finally {
+      await b.stop()
+    }
+  })
+
+  test('messages before a card decision stay one backlog note and come first; the one after it comes after', async () => {
+    const { b, told } = await replayed(['early one', 'early two', 'card', 'late one'], 3)
+    try {
+      expect(told.map(what)).toEqual(['backlog', 'card:revise', 'text'])
+      expect(told[0]?.content).toContain('early one')
+      expect(told[0]?.content).toContain('early two')
+      expect(told[0]?.content).not.toContain('late one')
+      expect(told[2]?.content).toContain('late one')
+    } finally {
+      await b.stop()
+    }
   })
 })
 

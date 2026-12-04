@@ -542,8 +542,13 @@ test('E15. switched off while a view is open: requests are refused, the view is 
   await stack.stopBridge()
   await apps.start({ TALOS_APP_APPS: '' })
   await tapView(page, NOTES)
-  const r = await viewRequest(frame, 'tools/call', { name: 'read_note', arguments: { id: 'off' } })
-  expect(talosCode(r)).toBe('view_closed')
+  // the page may remove the view before the request runs in its frame: a detached frame is the same answer as view_closed
+  const r = await viewRequest(frame, 'tools/call', { name: 'read_note', arguments: { id: 'off' } }).catch(
+    (e: Error) => e,
+  )
+  if (r instanceof Error) expect(r.message).toMatch(/detached/i)
+  else expect(talosCode(r)).toBe('view_closed')
+  await expect(page.getByTestId('app-poster')).toContainText('Removed from your approved apps')
   expect(apps.notes('app_tool_call')).toHaveLength(0)
   const shown = await stack.claude
     .callTool('app_show', { thread_id: 'general', capture_id: 'toolu_x' })

@@ -28,7 +28,8 @@
 # Then `install.sh --copy --quiet` with those options, and one line. It ALWAYS exits 0: a Chronos that was not refreshed never fails the update.
 #
 # Environment: HOME, XDG_CONFIG_HOME, CHRONOS_CONFIG, CHRONOS_LAUNCHAGENTS_DIR and CHRONOS_SYSTEMD_DIR as the installer reads them. With
-# CHRONOS_TEST_MODE=1 only: CHRONOS_REFRESH_OS (a stand-in OS), CHRONOS_LAUNCHCTL, CHRONOS_SYSTEMCTL, CHRONOS_REFRESH_DEADLINE_S.
+# CHRONOS_TEST_MODE=1 only: CHRONOS_REFRESH_OS (a stand-in OS), CHRONOS_LAUNCHCTL, CHRONOS_SYSTEMCTL, CHRONOS_REFRESH_DEADLINE_S,
+# and CHRONOS_REFRESH_INSTALL_DEADLINE_S.
 # macOS bash 3.2 safe: no GNU-only tools, no readlink -f, no mapfile, no timeout.
 set -u
 
@@ -37,6 +38,9 @@ LIVE="$HOME/.local/share/chronos"
 CFG="${CHRONOS_CONFIG:-$HOME/.config/chronos/config.json}"
 OS="$(uname -s)"
 LCTL=launchctl; SCTL=systemctl; DL=20
+# The kit updater limits the whole refresh to 300 seconds. Leave room for four 20-second checks
+# (stale unhold, hold, busy, final unhold), the two-second tick wait and two seconds for installer rollback.
+INSTALL_DL=210
 LOG="${XDG_CONFIG_HOME:-$HOME/.config}/talos/chronos-refresh.log"
 log() { mkdir -p "$(dirname "$LOG")" 2>/dev/null; printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG" 2>/dev/null; }
 detail() { log "$@"; printf 'chronos refresh: %s\n' "$*" >&2; }                  # the log, and stderr where the agent reads it
@@ -45,6 +49,7 @@ lineB() { echo "The scheduler wasn't updated this time ($1). It'll try again on 
 lineC() { echo "The scheduler didn't finish updating ($1). Your Talos update is fine. Details: $LOG."; }
 if [ "${CHRONOS_TEST_MODE:-}" = 1 ]; then
   OS="${CHRONOS_REFRESH_OS:-$OS}"; LCTL="${CHRONOS_LAUNCHCTL:-launchctl}"; SCTL="${CHRONOS_SYSTEMCTL:-systemctl}"; DL="${CHRONOS_REFRESH_DEADLINE_S:-20}"
+  INSTALL_DL="${CHRONOS_REFRESH_INSTALL_DEADLINE_S:-$INSTALL_DL}"
 fi
 
 # A hold left by a refresh that was killed before it could lift it (its note, minutes old) is lifted FIRST, whatever else this run finds
@@ -151,7 +156,11 @@ if [ -n "$BUSY" ]; then
   exit 0
 fi
 
-out="$(bash "$SRC/install.sh" --copy --quiet ${OPTS[@]+"${OPTS[@]}"} 2>&1 </dev/null)"
+out="$(
+  # Keep the capture shell alive until the watchdog finishes, so rollback runs while the hold and lock are still in place.
+  trap ':' HUP INT TERM
+  ch_step --group "$INSTALL_DL" install bash "$SRC/install.sh" --copy --quiet ${OPTS[@]+"${OPTS[@]}"} 2>&1 </dev/null
+)"
 rc=$?
 if [ "$rc" = 0 ]; then
   log "refreshed: install.sh --copy --quiet finished (exit 0)"
@@ -160,6 +169,10 @@ if [ "$rc" = 0 ]; then
 fi
 # install.sh copies the runtime FIRST, then writes the config and plists and loads: after 11, 12, 14 and 15 the files are already the new ones
 case "$rc" in
+  137)
+    unit=seconds; [ "$INSTALL_DL" = 1 ] && unit=second
+    why="its installer was stopped after $INSTALL_DL $unit"
+    ;;
   11) why="its config, jobs or token step failed" ;;
   12) why="a launchd file could not be written" ;;
   14) why="launchctl refused to load it" ;;
@@ -172,9 +185,10 @@ esac
 case "$rc" in
   11|12|14|15) did="the files were refreshed to this version, but the installer stopped afterwards" ;;
   2|10|13) did="the files were NOT refreshed" ;;
+  137) did="the files may be only partly refreshed" ;;
   *) did="the installer stopped, so the files may be only partly refreshed" ;;
 esac
 detail "installer exit $rc${why:+ ($why)}: $did. Your Talos update itself is fine and was not undone. By hand: $BYHAND"
 printf '%s\n' "$out" | tail -n 3 | while IFS= read -r l; do log "  installer said: $l"; done
-lineC "its installer stopped"
+if [ "$rc" = 137 ]; then lineC "$why"; else lineC "its installer stopped"; fi
 exit 0

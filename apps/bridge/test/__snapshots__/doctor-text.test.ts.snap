@@ -36,7 +36,7 @@ exports[`talos-app doctor text prints these lines, and exits 1, when the relay i
 "ok    bun version: <bun> (needs 1.4.4 or newer)
 ok    MCP SDK version: <sdk> (must be 1.x, never 2.x)
 FAIL  Talos kit: This folder has no Talos kit: run <repo>/install.sh --agent-dir <a new folder> for an agent with the full Talos kit, or start with --no-kit to connect <agent> as a plain Claude Code folder
-FAIL  .mcp.json entry: no talos-app server in <agent>/.mcp.json (run apps/bridge/scripts/install.sh)
+FAIL  .mcp.json entry: no talos-app server in <agent>/.mcp.json. Fix it with: talos-app repair-agent-folder <agent> --yes
 ok    OS sandbox: off (the extra lock on protected files is not turned on)
 ok    home dir mode: 700 (want 700)
 FAIL  bridge.key mode: missing

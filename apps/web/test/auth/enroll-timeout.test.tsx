@@ -1,7 +1,7 @@
 // D56: the phone no longer waits forever on "Check your computer". After CONFIRM_WAIT_MS it says what to check, and it keeps
 // listening, so a late "y" on the Mac still finishes setup. The real EnrollPage and parser; only the passkey call and the
 // network are stubbed.
-import { newEnrollCode } from '@talos-app/protocol'
+import { HOST_LINUX_FEATURE, newEnrollCode } from '@talos-app/protocol'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -88,13 +88,25 @@ describe('enroll waits for the Mac, then says what to do', () => {
     expect(screen.getByRole('heading', { name: 'Your computer has not answered' })).toBeTruthy()
     expect(screen.getByTestId('fingerprint').textContent).toBe('amber birch cedar dune')
     const text = document.body.textContent ?? ''
-    expect(text).toContain('talos-app enroll --confirm')
+    expect(text).not.toMatch(/talos-app|terminal/i) // no command for an unknown computer; Linux's is in the Linux case below
     // the link was spent when the device registered: the page must not promise it still works
     expect(text).not.toContain('link still works')
-    expect(text).toContain('only your computer saying yes finishes it')
+    expect(text).toContain('nothing was connected')
+    expect(text).not.toMatch(/keeps listening|finishes by itself/i)
     expect(text).toContain('wake it and start Talos')
     expect(text).not.toContain('Mac') // before pairing the app cannot tell Mac from PC: "your computer" throughout
     expect(screen.getByRole('button', { name: 'Start over with a new link' })).toBeTruthy()
+  })
+
+  it('Linux, which has no app, still gets its one command, said plainly', async () => {
+    const { client } = await toConfirm()
+    client.store.setState((s) => ({ presence: { ...s.presence, features: [HOST_LINUX_FEATURE] } }))
+    await act(async () => {
+      vi.advanceTimersByTime(CONFIRM_WAIT_MS + 500)
+    })
+    const text = document.body.textContent ?? ''
+    expect(text).toContain('Linux has no Talos app yet')
+    expect(text).toContain('talos-app enroll --confirm')
   })
 
   it('a late yes from the Mac still finishes setup from the timeout state', async () => {

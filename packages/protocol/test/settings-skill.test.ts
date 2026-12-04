@@ -108,6 +108,7 @@ describe('talos-settings skill', () => {
       model: 'opus',
       mcp_allow: ['github'],
       'session_opts.cwd': '/Users/example/Code/site/docs',
+      plugins: ['notes@market'],
     }
     for (const f of THREAD_FIELDS) {
       const r = resolveConfigChanges([{ path: `threads.site.${f}`, value: sample[f] }], cfg, { thread: 'site', roots })

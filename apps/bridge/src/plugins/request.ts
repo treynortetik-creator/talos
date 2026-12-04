@@ -75,7 +75,7 @@ export async function onPluginAddRequest(
   let r: { ok: boolean; text: string; cardId?: string }
   try {
     r = ctx.agentPlugins
-      ? await ctx.agentPlugins.request(f.plugin, f.marketplace)
+      ? await ctx.agentPlugins.request(f.plugin, f.marketplace, f.target)
       : { ok: false, text: W.failed('plugins cannot be added from this bridge.') }
   } catch (e) {
     ctx.log.warn('plugin add request failed', { error: (e as Error).message })

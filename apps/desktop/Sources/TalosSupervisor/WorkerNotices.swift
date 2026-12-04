@@ -233,24 +233,42 @@ extension WorkerManager {
     return rec.at <= t + 60 && t - rec.at < window  // a clock set back does not hold a notice for ever
   }
 
-  /// One line into the thread, once per episode (`state`), through `postNotice`. A clear failure is retried (three tries, then
-  /// the Mac says so); a timeout is not (it may have been sent); a repeat of the same kind inside the debounce window is not sent.
+  /// Where one kind of notice keeps its state: a worker's slot (`rt[id]`'s `state`), or the manager's own (the frozen workers.json line).
+  struct NoticeSlot {
+    var read: (WorkerManager) -> NoticeState?
+    var write: (WorkerManager, NoticeState) -> Void
+  }
+
+  /// One line into the thread, once per episode (`state`), through `postNotice`. A clear failure is retried (three tries, then the Mac
+  /// says so); a timeout is not (it may have been sent); a repeat of the same kind inside the debounce window is not sent.
   func sendNotice(_ id: String, _ state: WritableKeyPath<Runtime, NoticeState>, kind: String, text: String) {
-    guard let r = rt[id], !r[keyPath: state].sent, !r[keyPath: state].inFlight, awake() >= r[keyPath: state].retryAt else { return }
+    deliverNotice(
+      thread: id, kind: kind, text: text,
+      slot: NoticeSlot(read: { $0.rt[id]?[keyPath: state] }, write: { $0.rt[id]?[keyPath: state] = $1 }))
+  }
+
+  /// The one way a line reaches a thread (every notice, the frozen-file line included): its record is written before the post, so a crash
+  /// or relaunch in the middle can't make a second one; the post runs off the queue; a clear failure gives the record back and is tried
+  /// again `noticeRetry` later, three tries, then `worker_notice_failed` and the event.
+  func deliverNotice(thread id: String, kind: String, text: String, slot: NoticeSlot) {
+    guard var s = slot.read(self), !s.sent, !s.inFlight, awake() >= s.retryAt else { return }
     if noticeSuppressed(id, kind: kind, at: now()) {
-      rt[id]?[keyPath: state].sent = true
+      s.sent = true
+      slot.write(self, s)
       return
     }
     guard let post = postNotice else {
-      rt[id]?[keyPath: state].sent = true
+      s.sent = true
+      slot.write(self, s)
       return
     }
-    rt[id]?[keyPath: state].inFlight = true
+    s.inFlight = true
+    slot.write(self, s)
     // written before the post: a crash or relaunch in the middle can't make a second one
     var m = readNotices(id)
     m[kind] = NoticeRecord(at: now(), open: true)
     writeNotices(id, m)
-    let episode = r[keyPath: state].episode
+    let episode = s.episode
     // an own thread: a post is a child process that can take a while, and a busy dispatch pool (every blocked read holds one
     // of its threads) has been measured to hold a notice back for seconds
     Thread.detachNewThread { [weak self] in
@@ -265,22 +283,23 @@ extension WorkerManager {
           m[kind] = nil
           self.writeNotices(id, m)
         }
-        guard self.rt[id]?[keyPath: state].episode == episode else { return }  // answered or replaced meanwhile: nothing to track
-        self.rt[id]?[keyPath: state].inFlight = false
+        guard var cur = slot.read(self), cur.episode == episode else { return }  // answered or replaced meanwhile: nothing to track
+        cur.inFlight = false
         switch outcome {
         case .sent, .unknown:
           // a timeout may have been sent: not retried, so it can't go twice
-          self.rt[id]?[keyPath: state].sent = true
+          cur.sent = true
         case .failed:
-          let n = (self.rt[id]?[keyPath: state].attempts ?? 0) + 1
-          self.rt[id]?[keyPath: state].attempts = n
-          if n >= 3 {
-            self.rt[id]?[keyPath: state].sent = true
+          cur.attempts += 1
+          if cur.attempts >= 3 {
+            cur.sent = true
+            self.audit("worker_notice_failed thread=\(id) kind=\"\(WorkerNotice.logValue(kind))\"")
             self.emit(.noticeFailed(thread: id))
           } else {
-            self.rt[id]?[keyPath: state].retryAt = self.awake() + self.options.noticeRetry
+            cur.retryAt = self.awake() + self.options.noticeRetry
           }
         }
+        slot.write(self, cur)
       }
     }
   }

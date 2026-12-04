@@ -12,6 +12,7 @@ import {
   TERM_SHELL_FEATURE,
   TERM_TYPE_FEATURE,
   TERM_VIEW_FEATURE,
+  VOICE_LOCAL_FEATURE,
   verifyOwnerFrame,
 } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'
@@ -73,7 +74,8 @@ describe('the Mac lists the shell', () => {
     expect(f).toContain(TERM_SHELL_FEATURE)
     expect(f.indexOf(TERM_SHELL_FEATURE)).toBeGreaterThan(f.indexOf(TERM_TYPE_FEATURE))
     expect(f.indexOf(TERM_TYPE_FEATURE)).toBeGreaterThan(f.indexOf(TERM_VIEW_FEATURE))
-    expect(f.at(-1)).toBe(TERM_SHELL_FEATURE)
+    // the features added after it (the browser panel, Voice on this Mac) come later still
+    expect(f.filter((x) => x !== VOICE_LOCAL_FEATURE).at(-1)).toBe(TERM_SHELL_FEATURE)
   })
 
   test('a computer that is not a Mac does not list it, and a shell open is answered unsupported', async () => {

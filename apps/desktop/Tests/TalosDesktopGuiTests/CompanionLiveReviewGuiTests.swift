@@ -38,7 +38,7 @@ private struct Lcg: RandomNumberGenerator {
 }
 
 @MainActor
-@Suite("Companion LIVE review panels", .serialized, .enabled(if: guiTestsEnabled))
+@Suite("Companion LIVE review panels", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
 struct CompanionLiveReviewGuiTests {
   private func mouse(_ type: NSEvent.EventType, at p: NSPoint, in panel: NSPanel) -> NSEvent {
     NSEvent.mouseEvent(

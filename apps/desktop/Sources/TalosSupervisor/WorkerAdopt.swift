@@ -7,16 +7,16 @@ extension WorkerManager {
   /// the whole file cannot be read: then nothing is adopted and nothing is saved over it, and the next tick reads it again.
   func adopt(now t: Double) -> Bool {
     let f: WorkersFile
-    switch WorkersFileRead.read(FileManager.default.contents(atPath: workersJson)) {
+    switch readWorkersFile() {
     case .none:
-      fileRefused = false  // removed (or emptied) after a refusal: a fresh start, and saves again
+      fileReadsAgain()  // removed (or emptied) after a refusal: a fresh start, and saves again
+      unreadableKept = [:]
       return true
     case .refused:
-      if !fileRefused { emit(.fileUnreadable) }
-      fileRefused = true
+      freezeOnUnreadableFile()
       return false
     case .read(let r):
-      fileRefused = false
+      fileReadsAgain()
       unreadableKept = r.unreadable
       if !r.unreadable.isEmpty { emit(.recordsUnreadable(threads: r.unreadableThreadIds, others: r.unnamedCount)) }
       f = r.file
@@ -28,7 +28,7 @@ extension WorkerManager {
       r.adoptPending = !WorkersFile.restingStates.contains(e.state)
       rt[id] = r
       restoreDeaf(id)  // a thread told it cannot be typed into keeps its run (WorkerDeaf.swift)
-      if r.adoptPending { adoptOne(id, now: t) }
+      if r.adoptPending { adoptOne(id, now: t) } else if e.state != "off" { lookAtStart.append(id) }  // parked or failed: one look, once settings are known
     }
     dirty = true
     return true
@@ -75,6 +75,15 @@ extension WorkerManager {
     // or between `new-session` and the write after it) that is this thread's own worker: taken back, never left running unowned.
     let named = pid == e.pane_pid && e.pane_pid > 1 && snap.pgid == e.pane_pid
     guard named || isThreadsWorker(id, snap, pid: pid) else { return notRunning() }
+    claimRunningPane(id, ps: ps, snap: snap, pid: pid, named: named, now: t)
+  }
+
+  /// The part of taking a pane that adoption and the repair look (WorkerLook.swift) share, once the pane is known to be this thread's
+  /// own: owned, its group, its pid in the entry, the clocks and the guard of a re-run. Adoption keeps the file's clocks; the look sets
+  /// its own after this (a repaired session is active as of now). `named`: the file named this very pid.
+  func claimRunningPane(_ id: String, ps: TmuxCommands.PaneState, snap: ProcessSnapshot, pid: Int32, named: Bool, now t: Double) {
+    guard var r = rt[id] else { return }
+    let e = r.entry
     signaller.own(pid, leaderStart: snap.startTime)
     r.adoptPending = false
     r.pgid = pid

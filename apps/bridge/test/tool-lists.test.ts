@@ -61,6 +61,7 @@ describe('which tools each kind of session lists, in order', () => {
       'screen_scroll',
       'screen_apps',
       'screen_open_app',
+      'browser_import_logins',
     ])
     expect(names(WORKER_TOOLS)).toEqual([
       'reply',
@@ -112,6 +113,7 @@ describe('which tools each kind of session lists, in order', () => {
       'screen_scroll',
       'screen_apps',
       'screen_open_app',
+      'browser_import_logins',
     ]
     const off = [
       ...CORE,
@@ -132,6 +134,7 @@ describe('which tools each kind of session lists, in order', () => {
       'screen_scroll',
       'screen_apps',
       'screen_open_app',
+      'browser_import_logins',
     ]
     expect(names(toolsFor({ scheduler: 'auto' }))).toEqual(on)
     expect(names(toolsFor({ scheduler: 'chronos' }))).toEqual(on)

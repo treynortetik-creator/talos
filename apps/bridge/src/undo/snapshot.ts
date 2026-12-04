@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { ensureDir } from '../fsutil.ts'
 import { type AsyncRunResult, type RunAsync, runCommandAsync } from '../run-command.ts'
+import { digestKey, type IgnoredStat, type Key, newBudget, statOf } from './ignored-digest.ts'
 
 export type UndoState = 'ready' | 'not_saved' | 'too_large'
 export type Snapshot =
@@ -34,8 +35,8 @@ export type Snapshot =
       ref: string
       commit: string
       ignored?: string[]
-      /** Each ignored file's [mtimeMs, size] then: one changed since may have left its old content in a new file. */
-      ignoredStats?: Record<string, [number, number]>
+      /** Each ignored file's [size, keyed content digest] then (ignored-digest.ts): one changed since may have left its old content in a new file. */
+      ignoredStats?: Record<string, IgnoredStat>
       /** More ignored files than a point keeps, or a larger record: it is incomplete, so a restore offers no deletions. */
       ignoredIncomplete?: true
       /** Whole ignored folders the record left out to fit (no stats for their files): a restore warns, and never offers their files. */
@@ -60,11 +61,7 @@ const IGNORED_LIST_MAX_BYTES = 64 * 1024 * 1024
  * The ignored record as history.sqlite stores it (points.ts). Past the size cap, counted in UTF-8 bytes as stored, it
  * keeps no file and says so: never stored whole.
  */
-export function ignoredJson(
-  stats: Record<string, [number, number]>,
-  incomplete: boolean,
-  skipped: string[] = [],
-): string {
+export function ignoredJson(stats: Record<string, IgnoredStat>, incomplete: boolean, skipped: string[] = []): string {
   const whole = JSON.stringify({
     stats,
     ...(incomplete ? { incomplete: true } : {}),
@@ -90,6 +87,8 @@ export type SnapshotOpts = {
   run?: RunAsync
   /** Tests: their own memory of roots past the ignored cap, and clock (default the bridge's, and Date.now). */
   ignoredCache?: IgnoredCache
+  /** Where trouble with the digest key is said (the bridge's log); default nowhere. */
+  warn?: (msg: string, fields?: Record<string, unknown>) => void
   now?: () => number
 }
 
@@ -273,7 +272,7 @@ export const IGNORED_RELIST_MS = 60 * 60 * 1000
 
 type IgnoredRecord = {
   paths: string[]
-  stats: Record<string, [number, number]>
+  stats: Record<string, IgnoredStat>
   incomplete: boolean
   /** Whole ignored folders left out of the record because it would not fit (their files have no stats). */
   skipped?: string[]
@@ -285,22 +284,23 @@ const ownNames = (p: string) => {
   return !!p && !name.startsWith(PROBE_PREFIX) && !name.startsWith(RESTORE_TMP_PREFIX)
 }
 
-/** [mtimeMs, size] of each file now. `gone`: one was gone while listed, so its state then is not known. */
-async function statAll(root: string, paths: string[], signal: AbortSignal) {
-  const stats: Record<string, [number, number]> = Object.create(null) // a file named __proto__ is a key too
+/** [size, digest] of each file now (the digest only within ignored-digest.ts's bounds). `gone`: one was gone while listed, so its state then is not known. */
+async function statAll(root: string, paths: string[], signal: AbortSignal, key: Key | undefined) {
+  const stats: Record<string, IgnoredStat> = Object.create(null) // a file named __proto__ is a key too
+  const budget = newBudget()
   let gone = false
   for (let i = 0; i < paths.length && !gone; i += 256)
     await Promise.all(
       paths.slice(i, i + 256).map(async (p) => {
         const st = await lstat(join(root, p)).catch(() => undefined)
-        if (st) stats[p] = [st.mtimeMs, st.size]
+        if (st) stats[p] = await statOf(key, join(root, p), st, budget)
         else gone = true
       }),
     )
   return { stats, gone: gone || signal.aborted }
 }
 
-const recordBytes = (stats: Record<string, [number, number]>, skipped: string[]) =>
+const recordBytes = (stats: Record<string, IgnoredStat>, skipped: string[]) =>
   Buffer.byteLength(JSON.stringify({ stats, skipped }))
 
 /**
@@ -343,7 +343,7 @@ async function listIgnored(
     return await pastCap(o, root, env, signal, remember, listed)
   cache.delete(root)
   if (listed.some((p) => p.endsWith('/'))) return incomplete
-  const { stats, gone } = await statAll(root, listed, signal)
+  const { stats, gone } = await statAll(root, listed, signal, await digestKey(o.undoDir, true, o.warn))
   if (signal.aborted) return undefined
   if (gone) return incomplete
   // the record as it is stored: past the size cap, the biggest folders go
@@ -408,7 +408,7 @@ async function pastCap(
     } else skipped.push(d)
   }
   const paths = [...files, ...kept.flatMap((d) => inside.get(d) ?? [])]
-  const { stats, gone } = await statAll(root, paths, signal)
+  const { stats, gone } = await statAll(root, paths, signal, await digestKey(o.undoDir, true, o.warn))
   if (signal.aborted) return undefined
   if (gone) return await remember(entries)
   // still past the size cap: the biggest kept folder goes too, until it fits

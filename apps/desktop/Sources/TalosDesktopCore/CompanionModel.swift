@@ -51,7 +51,7 @@ public struct CompanionInputs: Equatable, Sendable {
   public var session: CompanionSession = .notConfigured
   /// The session itself needs the owner at the Mac (a dialog, stuck, a cold-start confirm).
   public var sessionNeedsYou = false
-  /// The page's Needs-you count (`WebController.needsYou`).
+  /// The page's Needs-you count (`WebController.needsYou`): threads with a pending card, not cards (the page counts them that way).
   public var needs = 0
   /// The relay poll has failed twice running (counted in `StatusCoordinator`).
   public var relayDown = false

@@ -19,7 +19,11 @@ extension Supervisor {
 
   /// The needs-you label of the question on screen (`DialogMatcher.Screen.label`): what the menu line and the setup screen name it by.
   static func safetyLabel(_ kind: DialogReader.Kind) -> String {
-    kind == .bypass ? DialogMatcher.Screen.bypassDisclaimer.label : DialogMatcher.Screen.mcpConsent.label
+    switch kind {
+    case .bypass: return DialogMatcher.Screen.bypassDisclaimer.label
+    case .trust: return DialogMatcher.Screen.trust.label
+    default: return DialogMatcher.Screen.mcpConsent.label
+    }
   }
 
   static func isSafetyLabel(_ label: String) -> Bool {
@@ -41,7 +45,7 @@ extension Supervisor {
       l.safetyUnsentScreen = nil
     }
     guard let d = DialogReader.read(rows: rows, mcpNames: WorkerMcp.projectNames(cwd: l.agentDir)),
-      d.kind == .bypass || (d.kind == .mcpConsent && d.subject != nil)
+      d.kind == .bypass || d.kind == .trust || (d.kind == .mcpConsent && d.subject != nil)
     else { return endSafetyOffer(&l) }
     let seen = options.wallClock() / 1000
     if let o = l.safetyOffer, o.kind == d.kind, ExactText.equal(o.subject, d.subject), ExactText.equal(o.options, d.options),
@@ -83,7 +87,7 @@ extension Supervisor {
   /// A click on button `choiceIndex` of Main's safety popup, after the popup layer has checked it was the owner's own hand. One key per sighting:
   /// the arrow toward the chosen row from a fresh read, then Enter once it is the highlighted row; anything else sends nothing more.
   func safetyClick(_ choiceIndex: Int, label: String, offer: DialogOffer, launch l: inout Launch) -> PopupAnswerResult {
-    guard offer.kind == .bypass || offer.kind == .mcpConsent, let intent = KeyGuard.intent(for: offer.kind),
+    guard offer.kind == .bypass || offer.kind == .mcpConsent || offer.kind == .trust, let intent = KeyGuard.intent(for: offer.kind),
       offer.options.indices.contains(choiceIndex), ExactText.equal(offer.options[choiceIndex], label)
     else { return .nothing(.screenChanged) }
     guard l.safetyPressedFor != offer.id else { return .nothing(.alreadyAnswered(by: nil)) }
@@ -110,7 +114,7 @@ extension Supervisor {
         l.safetyPressedFor = offer.id
         if sent == .sent {
           // "No, exit" ends the process: the owner's own stop, not a crash (`stopsForOwnerExit`)
-          if offer.kind == .bypass, !label.hasPrefix("Yes") { l.safetyOwnerExit = true }
+          if offer.kind == .bypass || offer.kind == .trust, !label.hasPrefix("Yes") { l.safetyOwnerExit = true }
           l.safetyAnsweredScreen = lastRows.joined(separator: "\n")
         } else {
           // delivery unknown (a timeout): neither answered for good nor an owner exit. Remembered only briefly, so a key that never arrived is asked again

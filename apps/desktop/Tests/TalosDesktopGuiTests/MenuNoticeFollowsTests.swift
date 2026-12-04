@@ -19,10 +19,10 @@ struct MenuNoticeFollowsTests {
 
   @Test func theFolderTrustLineBecomesTheColdStartQuestionWhenItIsRestoredQuietly() {
     let trust = eventNotice(.dialog("folder trust"))
-    #expect(trust.contains("folder trust"))
+    #expect(trust.contains("trust this folder"))
     let text = shown(trust, sentBy: trust, now: .confirmColdStart)
     #expect(text == eventNotice(.confirmColdStart))
-    #expect(text.contains("dev-channel") && !text.contains("folder trust"))
+    #expect(text.contains("dev-channel") && !text.contains("trust this folder"))
   }
 
   @Test func theTrustToDevChannelHandOverWithoutAnEventShowsTheDevChannelQuestion() {

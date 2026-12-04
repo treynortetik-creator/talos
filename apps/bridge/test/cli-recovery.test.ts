@@ -327,7 +327,7 @@ describe('D54 talos-app start', () => {
     )
   })
 
-  test('no .mcp.json entry: says to run install.sh and starts nothing', async () => {
+  test('no .mcp.json entry: says to run repair-agent-folder and starts nothing', async () => {
     const dir = agent()
     rmSync(join(dir, '.mcp.json')) // a kit, but no bridge entry
     const c = cliIO()
@@ -341,7 +341,7 @@ describe('D54 talos-app start', () => {
     })
     expect(code).toBe(1)
     expect(spawned).toBe(false)
-    expect(c.err.join('\n')).toContain('install.sh')
+    expect(c.err.join('\n')).toContain('repair-agent-folder')
   })
 
   test('claude not installed: a plain message, nothing spawned; --dry-run only prints', async () => {

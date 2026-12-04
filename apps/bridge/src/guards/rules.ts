@@ -3,11 +3,13 @@
 import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
-import { SIGNIN_FILES, WORKER_FILES } from '@talos-app/protocol'
+import { MAIN_DIALOG_CARD_FILE, MAIN_DIALOG_RESULT_FILE, SIGNIN_FILES, WORKER_FILES } from '@talos-app/protocol'
 import { realFileSync, walkLinks } from '../real-file.ts'
 import { appOnly, COMMANDS, kitVendorDir, terminalOnly, terminalOnlyNames } from '../talos.ts'
+import { installerRefused } from './installer-words.ts'
 import {
   copySpec,
+  globMatch,
   headOf,
   type Parsed,
   parseCommands,
@@ -113,6 +115,7 @@ export function denyRules(cfg: GuardConfig): string[] {
   const edit = cfg.writeDenied.flatMap((p) => [`Edit(/${p})`, `Edit(/${p}/**)`])
   const keys = [
     ...KEY_FILES.map((f) => `Read(/${join(cfg.home, f)})`),
+    ...KEY_DIRS.flatMap((d) => [`Read(/${join(cfg.home, d)})`, `Read(/${join(cfg.home, d)}/**)`]),
     // the secret store's folder (a keyring-less computer's file_0600 backend): no read through the tools either
     `Read(/${join(cfg.home, 'secrets')})`,
     `Read(/${join(cfg.home, 'secrets')}/**)`,
@@ -123,6 +126,8 @@ export function denyRules(cfg: GuardConfig): string[] {
     ...terminalOnlyNames('talos').map((n) => `Bash(talos ${n}:*)`),
     // app-only (talos.ts appOnly): the Mac app runs it, never a session
     'Bash(talos-app guards:*)',
+    'Bash(talos-app join:*)',
+    'Bash(talos-app repair-agent-folder:*)',
   ]
   // needs-you prompts: the files the Mac and the bridge pass an answer through, in every thread's folder
   const dialog = DIALOG_FILE_NAMES.flatMap((n) => [`Edit(/${cfg.home}/workers/**/${n})`, `Bash(*${n}*)`])
@@ -191,12 +196,22 @@ export const SIGNIN_NEVER: string[] = [...Object.values(SIGNIN_FILES), `${SIGNIN
 
 /** Files and folders inside the Talos home that no command may name at all. */
 /** The bridge's signing keys: a session that read one could sign as the bridge. */
-export const KEY_FILES = ['bridge.key', 'bridge.key.next', 'bridge.key.prev']
+export const KEY_FILES = [
+  'bridge.key',
+  'bridge.key.next',
+  'bridge.key.prev',
+  // `talos-app join` (join-cli.ts): the key a --replace left (the old relay still trusts it) and the key an --undo set aside.
+  'bridge.key.replaced',
+  'bridge.key.undone',
+]
+/** Folders of private keys, whose files a name list cannot spell: `talos-app join`'s keys for servers that have not accepted them yet, one file per server. */
+export const KEY_DIRS = ['join-keys']
 export const HOME_NEVER = [
   // the key the bridge and the mod share (mod/link.ts): a session that read it could sign as the mod
   'mod.key',
   // the file tools and the cat path refuse them; a script that opens one is the light lead profile's open gap (docs/OPTION-C.md)
   ...KEY_FILES,
+  ...KEY_DIRS,
   // the bridge's own socket: it signs and sends for whoever connects, so no command may name it (R0754)
   'run/hub.sock',
   // the Mac app's shell socket and its record of the owner's signed opens already used (the remote terminal's shell tier): a
@@ -227,6 +242,8 @@ export const HOME_NEVER = [
  */
 const DIALOG_FILE_NAMES: string[] = [
   WORKER_FILES.dialogCard,
+  MAIN_DIALOG_CARD_FILE,
+  MAIN_DIALOG_RESULT_FILE,
   WORKER_FILES.dialogAnswer,
   WORKER_FILES.mainDialogAnswer,
   WORKER_FILES.dialogResult,
@@ -254,6 +271,9 @@ export const HOME_READ_ONLY = [
   // which relay service is redeployed, the auto-update switch and the one attempt being followed (no secret in either)
   'relay-connect.json',
   'relay-auto.json',
+  // `talos-app join`'s swap marker and lock: readable (a doctor or a person may look), never written by a command
+  'join.swap',
+  'join.lock',
   'last-good',
   'config-history',
   'screen',
@@ -281,6 +301,7 @@ export const HOME_WRITE_DENIED = [
   'auto-update',
   'enroll-pending',
   ...KEY_FILES,
+  ...KEY_DIRS,
   'guards',
   'tripwire.json',
   'tripwire.writing',
@@ -297,6 +318,9 @@ export const HOME_WRITE_DENIED = [
   'relay-auto.json',
   'relay-redeploy-request.json',
   'relay-redeploy-result.json',
+  // `talos-app join`'s swap marker and lock: a repair acts on them, so a session must not plant or remove them
+  'join.swap',
+  'join.lock',
   // the Mac app's shell socket and its record of used opens: deleting the record would let a captured open be used again, and a
   // file put where the socket goes would squat the app's door (the app writes both from outside the sandbox)
   'run/shell.sock',
@@ -330,6 +354,8 @@ const BARE_STEMS = [
 
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh'])
 const RUNNERS = new Set(['bun', 'bunx', 'node', 'deno', 'tsx', 'npx'])
+// more programs that start another command from their arguments (the shared WRAPPERS has env, nohup, sudo and the like)
+const EXTRA_WRAPPERS = new Set(['setsid', 'arch', 'time', 'ionice', 'caffeinate'])
 // (and the other ways to hand a command a terminal: tmux, screen, systemd-run --pty, ssh -t, a pty module however imported;
 // SECURITY.md names the routes left, a renamed link among them)
 const FAKE_TTY =
@@ -362,7 +388,7 @@ function gatedIn(cmd: string, depth = 0): string | undefined {
       if (w === undefined) break
       const base = basename(w)
       if (/^[A-Za-z_]\w*=/.test(w)) i++
-      else if (WRAPPERS.has(base)) {
+      else if (WRAPPERS.has(base) || EXTRA_WRAPPERS.has(base)) {
         i++
         while (words[i] !== undefined && /^(-|\d+$|\/dev\/|[A-Za-z_]\w*=)/.test(words[i] as string)) {
           // an option that takes the next word as its value (`env -u NAME`, `sudo -u user`, `env -C dir`): both are skipped
@@ -613,37 +639,6 @@ function pluginChange(cmd: string, userHome: string): boolean {
 /** Writers that reach into a folder named as a word (`tar -C <home>`, `git --work-tree=<home>`, `find <home> … -delete`). */
 const DIR_WRITERS = /\btar\b|\bunzip\b|\s-delete\b|--work-tree\b|\bfind\b[^;|&]*-exec\b|\bbsdtar\b|\bcpio\b/
 
-/** A glob over one file name (`*`, `?`, `[...]`, `{a,b}`), lower-cased. */
-function globMatch(pattern: string, name: string): boolean {
-  const open = /\{([^{}]*)\}/.exec(pattern)
-  if (open)
-    return open[1]
-      .split(',')
-      .some((alt) => globMatch(pattern.slice(0, open.index) + alt + pattern.slice(open.index + open[0].length), name))
-  let re = ''
-  for (let k = 0; k < pattern.length; k++) {
-    const c = pattern[k] as string
-    if (c === '*') re += '[^/]*'
-    else if (c === '?') re += '[^/]'
-    else if (c === '[') {
-      const end = pattern.indexOf(']', k + 2)
-      if (end < 0) re += '\\['
-      else {
-        re += `[${pattern
-          .slice(k + 1, end)
-          .replace(/^!/, '^')
-          .replace(/\\/g, '\\\\')}]`
-        k = end
-      }
-    } else re += c.replace(/[.+^${}()|\\\]]/g, '\\$&')
-  }
-  try {
-    return new RegExp(`^${re}$`, 'i').test(name)
-  } catch {
-    return true
-  }
-}
-
 const HAS_GLOB = /[*?[{]/
 
 /**
@@ -704,14 +699,21 @@ function touchesReadOnly(r: Ran, cfg: GuardConfig, candidates: (r: Ran, w: strin
 // cost for a session acting through Claude Code's tools; they are not a boundary against code running as the same user. That
 // boundary is a root-owned control path and marker on a managed install (the P3c2 design note).
 function bashDecision(cmd: string, cfg: GuardConfig, cwd?: string): GuardDeny | undefined {
-  const gated = gatedIn(cmd)
+  // install.sh: any command whose text names it (or a glob or brace that could build its name) is refused, bar its plan (installer-words.ts)
+  const gated = installerRefused(cmd) ? 'install.sh --apply' : gatedIn(cmd)
   if (gated || (FAKE_TTY.test(cmd) && LOOSE_GATED.test(cmd)))
     return {
       deny: FAKE_TTY.test(cmd)
         ? 'Talos guard: this fakes a terminal to run a human-only talos-app command. Only the owner runs those, in Terminal.'
-        : gated && gated === appOnly(gated.split(' '))
-          ? `Talos guard: \`talos-app ${gated}\` is run by the Talos app at each start of Main, never by a session.`
-          : `Talos guard: \`talos-app ${gated}\` is human-only. Ask the owner to run it in Terminal.`,
+        : gated === 'join'
+          ? 'Talos guard: `talos-app join` is run by the Talos app when the owner pastes an invite, never by a session.'
+          : gated === 'install.sh --apply'
+            ? 'Talos guard: a Talos agent session may not run, search or build the name of install.sh in Bash; only `./install.sh` or `bash install.sh` followed by --dry-run, --no-app, --no-tmux, --no-chronos, --help or --agent-dir <path> is allowed. To read install.sh, use the Read tool; Talos runs the installer itself.'
+            : gated && gated === appOnly(gated.split(' '))
+              ? gated === 'repair-agent-folder'
+                ? 'Talos guard: `talos-app repair-agent-folder` is run by the Talos app and the installer, never by a session.'
+                : `Talos guard: \`talos-app ${gated}\` is run by the Talos app at each start of Main, never by a session.`
+              : `Talos guard: \`talos-app ${gated}\` is human-only. Ask the owner to run it in Terminal.`,
     }
   // `claude plugin list` only reads; every other `claude plugin` word (install, enable, marketplace, none at all) is a change
   if (pluginChange(cmd, cfg.userHome))
@@ -748,7 +750,8 @@ function bashDecision(cmd: string, cfg: GuardConfig, cwd?: string): GuardDeny | 
   // ../talos/secrets/x`), and any command run inside secrets/ is refused. There is no exemption for the command or the word's place
   // in the line: from the home, `echo secrets` is refused like `cat secrets/x` (a text guard cannot tell them apart; safe beats clever).
   // A word with a wildcard is judged by its stem: `cat secr*/a` and `cat bridge.k*` reach the same files.
-  const secretsDirs = spellings(join(cfg.home, 'secrets'))
+  // folders no command may reach by any spelling: the secret store and the folders of private keys (KEY_DIRS)
+  const secretsDirs = ['secrets', ...KEY_DIRS].flatMap((d) => spellings(join(cfg.home, d)))
   const keyPaths = KEY_FILES.flatMap((f) => spellings(join(cfg.home, f)))
   const homePaths = spellings(cfg.home)
   /** Where the word may point: one path, or two when the folder is only "maybe the home". */

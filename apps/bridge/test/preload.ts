@@ -47,6 +47,10 @@ process.env.TALOS_TEST_CHANNEL = 'unknown'
 // tests give it a fake CLI by path.
 process.env.TALOS_EXPLAINER = 'off'
 
+// Nor does a test bridge ask the owner's Claude Code for the company spend figure (usage/spend-wiring.ts); the meter's own tests
+// give it a fake CLI by path.
+process.env.TALOS_APP_NO_SPEND_METER = '1'
+
 // Nor the owner's Claude folder: the hub reads each thread session's transcript from `<CLAUDE_CONFIG_DIR>/projects`, and the
 // fake relay lists thread-sessions/1, so without this a test would look in the real ~/.claude/projects.
 process.env.CLAUDE_CONFIG_DIR = mkdtempSync(join(tmpdir(), 'talos-test-claude-'))

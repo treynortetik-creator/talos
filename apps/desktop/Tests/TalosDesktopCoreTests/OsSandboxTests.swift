@@ -179,7 +179,7 @@ struct OsSandboxParityTests {
       cases[try #require(c["name"] as? String)] = refusal(ct, c["launchArgs"] as? [String] ?? [], bridge, writable: c["writableRoots"] as? [String] ?? [], folder: c["folder"] as? String ?? "Agent", loadsProject: c["loadsProject"] as? Bool ?? true)
     }
     let names: [String: Any] = [
-      "denyWrite": OsSandbox.denyWriteNames, "denyRead": OsSandbox.denyReadNames, "workerFiles": Array(OsSandbox.workerControlNames.prefix(13)),
+      "denyWrite": OsSandbox.denyWriteNames, "denyRead": OsSandbox.denyReadNames, "workerFiles": Array(OsSandbox.workerControlNames.prefix(14)),
       "cacheEnv": Dictionary(uniqueKeysWithValues: OsSandbox.cacheEnv),
       // the names the locked MCP file is built from
       "ownerCacheKeys": OsSandboxMcpHarden.ownerCacheKeys, "mcpJson": OsSandboxMcpHarden.jsonFormat, "mcpLauncher": OsSandboxMcpHarden.launcherText,
@@ -1310,8 +1310,9 @@ struct OsSandboxEnvTests {
     #expect(OsSandbox.kitDir(userHome: "/home/alex", env: ["XDG_DATA_HOME": "/home/alex/data"]) == "/home/alex/data/talos/kit")
     #expect(OsSandbox.kitDir(userHome: "/home/alex", env: ["TALOS_KIT_HOME": "/home/alex/k"]) == "/home/alex/k")
     // the app's own variable does not count: the function takes the env it is given
+    let savedKitHome = SavedEnv("TALOS_KIT_HOME")
+    defer { savedKitHome.restore() }
     setenv("TALOS_KIT_HOME", "/home/alex/from-the-app", 1)
-    defer { unsetenv("TALOS_KIT_HOME") }
     #expect(OsSandbox.kitDir(userHome: "/home/alex", env: [:]) == "/home/alex/.local/share/talos/kit")
   }
 

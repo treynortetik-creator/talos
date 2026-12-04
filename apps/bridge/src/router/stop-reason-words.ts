@@ -1,6 +1,12 @@
 // What the owner reads when a thread session's agent stopped to ask him something or got stuck (router/stop-watch.ts), in ONE place.
 // A refusal or an API error keeps its own card and words (session-error-words.ts). Fixed phrases only: nothing from the transcript's
 // text is ever put in a line. `agent` is the thread's name, as the app shows it. The "Open terminal" button's label is the app's own.
+/** A window as the owner reads it: "2 hours", "30 minutes". */
+const windowWords = (ms: number): string => {
+  const [n, unit] = ms >= 3_600_000 ? [Math.round(ms / 3_600_000), 'hour'] : [Math.round(ms / 60_000), 'minute']
+  return `${n} ${unit}${n === 1 ? '' : 's'}`
+}
+
 export const STOP_LINE = {
   /** An open AskUserQuestion that no card on the phone shows (tool-prompt cards off): it waits at the terminal. */
   ask: (agent: string) => `${agent} is asking you something at its terminal. Open it to answer.`,
@@ -10,13 +16,67 @@ export const STOP_LINE = {
   /** The same call again and again. */
   repeat: (agent: string, count: number) =>
     `${agent} looks stuck: it ran the same step with the same result ${count} times in a row. Open its terminal to check on it.`,
-  /** A step with no result for longer than any step should take. */
-  tool: (agent: string) =>
-    `${agent} looks stuck: one step has had no result for over 30 minutes. Open its terminal to check on it.`,
+  /** A step with no result for the window of its kind (stop-reason.ts): 2 hours for a subagent, else 30 minutes. */
+  tool: (agent: string, windowMs = 30 * 60_000) =>
+    `${agent} looks stuck: one step has had no result for over ${windowWords(windowMs)}. Open its terminal to check on it.`,
   /** The session ended in the middle of a step. */
   toolExited: (agent: string) =>
     `${agent}'s session ended in the middle of a step. Send your message again to carry on.`,
+  /** A step finished and nothing came after it. */
+  noReplyTool: (agent: string) =>
+    `${agent} looks stuck: a step finished, but nothing has happened since for over 30 minutes. Open its terminal to check on it.`,
+  /** A background task finished and the agent did not go on (the notice is not a message of yours). */
+  noReplyNotice: (agent: string) =>
+    `${agent} looks stuck: a background task finished, but it has not carried on for over 30 minutes. Open its terminal to check on it.`,
+  /** A reply that stopped partway while the pane kept drawing. */
+  noReplyStream: (agent: string) =>
+    `${agent} looks stuck: it stopped partway through a reply and nothing has happened for over 30 minutes. Open its terminal to check on it.`,
+  /** The session ended after a background task finished, before the agent went on. */
+  noReplyNoticeExited: (agent: string) =>
+    `${agent}'s session ended before it carried on after a background task finished. Send a message to have it carry on.`,
+  /** Your message arrived and no answer started. */
+  noReplyPrompt: (agent: string) =>
+    `${agent} looks stuck: it has not answered your last message for over 30 minutes. Open its terminal to check on it.`,
+  /** The session ended before it answered (after a step, or after your message). */
+  noReplyExited: (agent: string) => `${agent}'s session ended before it answered. Send your message again to carry on.`,
   /** The reply was cut off partway. */
   cut: (agent: string) =>
     `${agent} stopped partway through its reply. Send "go on" to have it carry on, or open its terminal.`,
+} as const
+
+/**
+ * The card beside a stop line (session-error-cards.ts `raiseStop`), made only when its buttons can work: the session is not busy,
+ * or it exited, or the reply was cut. A live stall gets the line alone (a busy session refuses Clear session and Retry). A question
+ * gets no card at all: the owner answers in the thread, and a card's first button would drop the conversation. Buttons are Clear
+ * session and Retry or Dismiss (session-error-words.ts); "Open terminal" stays on the line, because a card has two buttons only.
+ * A cut has no Retry: it would redo the whole turn, and the line already says to send "go on". Fixed phrases only, as above.
+ */
+export const STOP_CARD = {
+  title: (agent: string, kind: 'stuck' | 'cut') =>
+    kind === 'cut' ? `${agent} stopped partway` : `${agent} looks stuck`,
+  summary: {
+    stuck: 'The agent stopped partway through its work.',
+    cut: 'The agent stopped partway through its reply.',
+  },
+  body: {
+    stuck: 'Retry sends your last message again. Clear session starts a fresh conversation; the old one is kept.',
+    stuckNoMessage: 'Clear session starts a fresh conversation; the old one is kept.',
+    cut: 'Send "go on" in this thread to have it carry on. Clear session starts a fresh conversation instead; the old one is kept.',
+  },
+} as const
+
+/**
+ * The main session's stop line (router/main-stop.ts). A question (only an open AskUserQuestion), a repeat and a stalled step use STOP_LINE above with `MAIN_AGENT` as
+ * the name. A refusal or an API error has no card for Main, so its line says what happened. Fixed phrases only. Signed out has no line.
+ */
+export const MAIN_AGENT = 'The main agent'
+export const MAIN_ERROR_LINE = {
+  refusal: `${MAIN_AGENT} stopped: Claude's safety filter refused its last reply. Asking again will usually stop the same way. Open its terminal to look.`,
+  too_big: `${MAIN_AGENT} stopped: the conversation or a file in it is too big for Claude to take. Open its terminal to start fresh.`,
+  servers: `${MAIN_AGENT} stopped: Claude's servers had a problem. That is usually temporary. Send it a message here to carry on, or open its terminal.`,
+  rate: `${MAIN_AGENT} stopped: Claude wants a short pause. Send it a message in a minute to try again.`,
+  other: (what: string) =>
+    what === 'unknown'
+      ? `${MAIN_AGENT} stopped: its last request failed. Open its terminal to check on it.`
+      : `${MAIN_AGENT} stopped: its last request failed (${what}). Open its terminal to check on it.`,
 } as const

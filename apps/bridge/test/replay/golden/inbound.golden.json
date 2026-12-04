@@ -182,6 +182,7 @@
               "problems-install/1",
               "peer/1",
               "plugin-add/1",
+              "plugin-add/2",
               "themes/2",
               "always-allow/2",
               "always-allow-tools/1",
@@ -189,11 +190,15 @@
               "turn-push/1",
               "ask-tabs/1",
               "generic-select/1",
+              "usage-spend/1",
               "native_act_device/1",
+              "card-code/1",
               "attest/1",
+              "session-type-command/1",
               "term-view/1",
               "term-type/1",
-              "term-shell/1"
+              "term-shell/1",
+              "voice-local/1"
             ]
           },
           "agent_config_rev": 0
@@ -245,6 +250,7 @@
               "problems-install/1",
               "peer/1",
               "plugin-add/1",
+              "plugin-add/2",
               "themes/2",
               "always-allow/2",
               "always-allow-tools/1",
@@ -252,11 +258,15 @@
               "turn-push/1",
               "ask-tabs/1",
               "generic-select/1",
+              "usage-spend/1",
               "native_act_device/1",
+              "card-code/1",
               "attest/1",
+              "session-type-command/1",
               "term-view/1",
               "term-type/1",
-              "term-shell/1"
+              "term-shell/1",
+              "voice-local/1"
             ]
           },
           "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
@@ -301,6 +311,7 @@
             "problems-install/1",
             "peer/1",
             "plugin-add/1",
+            "plugin-add/2",
             "themes/2",
             "always-allow/2",
             "always-allow-tools/1",
@@ -308,11 +319,15 @@
             "turn-push/1",
             "ask-tabs/1",
             "generic-select/1",
+            "usage-spend/1",
             "native_act_device/1",
+            "card-code/1",
             "attest/1",
+            "session-type-command/1",
             "term-view/1",
             "term-type/1",
-            "term-shell/1"
+            "term-shell/1",
+            "voice-local/1"
           ]
         }
       },
@@ -500,7 +515,8 @@
               "last_seen": null,
               "expected": false
             },
-            "tts": false,
+            "tts": true,
+            "tts_engine": "say",
             "stt": false,
             "sqlite": {
               "fts5": true
@@ -781,6 +797,7 @@
               "problems-install/1",
               "peer/1",
               "plugin-add/1",
+              "plugin-add/2",
               "themes/2",
               "always-allow/2",
               "always-allow-tools/1",
@@ -788,11 +805,15 @@
               "turn-push/1",
               "ask-tabs/1",
               "generic-select/1",
+              "usage-spend/1",
               "native_act_device/1",
+              "card-code/1",
               "attest/1",
+              "session-type-command/1",
               "term-view/1",
               "term-type/1",
-              "term-shell/1"
+              "term-shell/1",
+              "voice-local/1"
             ]
           },
           "agent_config_rev": 0
@@ -844,6 +865,7 @@
               "problems-install/1",
               "peer/1",
               "plugin-add/1",
+              "plugin-add/2",
               "themes/2",
               "always-allow/2",
               "always-allow-tools/1",
@@ -851,11 +873,15 @@
               "turn-push/1",
               "ask-tabs/1",
               "generic-select/1",
+              "usage-spend/1",
               "native_act_device/1",
+              "card-code/1",
               "attest/1",
+              "session-type-command/1",
               "term-view/1",
               "term-type/1",
-              "term-shell/1"
+              "term-shell/1",
+              "voice-local/1"
             ]
           },
           "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
@@ -900,6 +926,7 @@
             "problems-install/1",
             "peer/1",
             "plugin-add/1",
+            "plugin-add/2",
             "themes/2",
             "always-allow/2",
             "always-allow-tools/1",
@@ -907,11 +934,15 @@
             "turn-push/1",
             "ask-tabs/1",
             "generic-select/1",
+            "usage-spend/1",
             "native_act_device/1",
+            "card-code/1",
             "attest/1",
+            "session-type-command/1",
             "term-view/1",
             "term-type/1",
-            "term-shell/1"
+            "term-shell/1",
+            "voice-local/1"
           ]
         }
       },
@@ -1099,7 +1130,8 @@
               "last_seen": null,
               "expected": false
             },
-            "tts": false,
+            "tts": true,
+            "tts_engine": "say",
             "stt": false,
             "sqlite": {
               "fts5": true
@@ -1662,6 +1694,7 @@
               "problems-install/1",
               "peer/1",
               "plugin-add/1",
+              "plugin-add/2",
               "themes/2",
               "always-allow/2",
               "always-allow-tools/1",
@@ -1669,11 +1702,15 @@
               "turn-push/1",
               "ask-tabs/1",
               "generic-select/1",
+              "usage-spend/1",
               "native_act_device/1",
+              "card-code/1",
               "attest/1",
+              "session-type-command/1",
               "term-view/1",
               "term-type/1",
-              "term-shell/1"
+              "term-shell/1",
+              "voice-local/1"
             ]
           },
           "agent_config_rev": 0
@@ -1725,6 +1762,7 @@
               "problems-install/1",
               "peer/1",
               "plugin-add/1",
+              "plugin-add/2",
               "themes/2",
               "always-allow/2",
               "always-allow-tools/1",
@@ -1732,11 +1770,15 @@
               "turn-push/1",
               "ask-tabs/1",
               "generic-select/1",
+              "usage-spend/1",
               "native_act_device/1",
+              "card-code/1",
               "attest/1",
+              "session-type-command/1",
               "term-view/1",
               "term-type/1",
-              "term-shell/1"
+              "term-shell/1",
+              "voice-local/1"
             ]
           },
           "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
@@ -1781,6 +1823,7 @@
             "problems-install/1",
             "peer/1",
             "plugin-add/1",
+            "plugin-add/2",
             "themes/2",
             "always-allow/2",
             "always-allow-tools/1",
@@ -1788,11 +1831,15 @@
             "turn-push/1",
             "ask-tabs/1",
             "generic-select/1",
+            "usage-spend/1",
             "native_act_device/1",
+            "card-code/1",
             "attest/1",
+            "session-type-command/1",
             "term-view/1",
             "term-type/1",
-            "term-shell/1"
+            "term-shell/1",
+            "voice-local/1"
           ]
         }
       },
@@ -1980,7 +2027,8 @@
               "last_seen": null,
               "expected": false
             },
-            "tts": false,
+            "tts": true,
+            "tts_engine": "say",
             "stt": false,
             "sqlite": {
               "fts5": true
@@ -2554,6 +2602,7 @@
               "problems-install/1",
               "peer/1",
               "plugin-add/1",
+              "plugin-add/2",
               "themes/2",
               "always-allow/2",
               "always-allow-tools/1",
@@ -2561,11 +2610,15 @@
               "turn-push/1",
               "ask-tabs/1",
               "generic-select/1",
+              "usage-spend/1",
               "native_act_device/1",
+              "card-code/1",
               "attest/1",
+              "session-type-command/1",
               "term-view/1",
               "term-type/1",
-              "term-shell/1"
+              "term-shell/1",
+              "voice-local/1"
             ]
           },
           "agent_config_rev": 0
@@ -2617,6 +2670,7 @@
               "problems-install/1",
               "peer/1",
               "plugin-add/1",
+              "plugin-add/2",
               "themes/2",
               "always-allow/2",
               "always-allow-tools/1",
@@ -2624,11 +2678,15 @@
               "turn-push/1",
               "ask-tabs/1",
               "generic-select/1",
+              "usage-spend/1",
               "native_act_device/1",
+              "card-code/1",
               "attest/1",
+              "session-type-command/1",
               "term-view/1",
               "term-type/1",
-              "term-shell/1"
+              "term-shell/1",
+              "voice-local/1"
             ]
           },
           "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
@@ -2673,6 +2731,7 @@
             "problems-install/1",
             "peer/1",
             "plugin-add/1",
+            "plugin-add/2",
             "themes/2",
             "always-allow/2",
             "always-allow-tools/1",
@@ -2680,11 +2739,15 @@
             "turn-push/1",
             "ask-tabs/1",
             "generic-select/1",
+            "usage-spend/1",
             "native_act_device/1",
+            "card-code/1",
             "attest/1",
+            "session-type-command/1",
             "term-view/1",
             "term-type/1",
-            "term-shell/1"
+            "term-shell/1",
+            "voice-local/1"
           ]
         }
       },
@@ -2872,7 +2935,8 @@
               "last_seen": null,
               "expected": false
             },
-            "tts": false,
+            "tts": true,
+            "tts_engine": "say",
             "stt": false,
             "sqlite": {
               "fts5": true
@@ -3282,6 +3346,7 @@
               "problems-install/1",
               "peer/1",
               "plugin-add/1",
+              "plugin-add/2",
               "themes/2",
               "always-allow/2",
               "always-allow-tools/1",
@@ -3289,11 +3354,15 @@
               "turn-push/1",
               "ask-tabs/1",
               "generic-select/1",
+              "usage-spend/1",
               "native_act_device/1",
+              "card-code/1",
               "attest/1",
+              "session-type-command/1",
               "term-view/1",
               "term-type/1",
-              "term-shell/1"
+              "term-shell/1",
+              "voice-local/1"
             ]
           },
           "agent_config_rev": 0
@@ -3345,6 +3414,7 @@
               "problems-install/1",
               "peer/1",
               "plugin-add/1",
+              "plugin-add/2",
               "themes/2",
               "always-allow/2",
               "always-allow-tools/1",
@@ -3352,11 +3422,15 @@
               "turn-push/1",
               "ask-tabs/1",
               "generic-select/1",
+              "usage-spend/1",
               "native_act_device/1",
+              "card-code/1",
               "attest/1",
+              "session-type-command/1",
               "term-view/1",
               "term-type/1",
-              "term-shell/1"
+              "term-shell/1",
+              "voice-local/1"
             ]
           },
           "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
@@ -3401,6 +3475,7 @@
             "problems-install/1",
             "peer/1",
             "plugin-add/1",
+            "plugin-add/2",
             "themes/2",
             "always-allow/2",
             "always-allow-tools/1",
@@ -3408,11 +3483,15 @@
             "turn-push/1",
             "ask-tabs/1",
             "generic-select/1",
+            "usage-spend/1",
             "native_act_device/1",
+            "card-code/1",
             "attest/1",
+            "session-type-command/1",
             "term-view/1",
             "term-type/1",
-            "term-shell/1"
+            "term-shell/1",
+            "voice-local/1"
           ]
         }
       },
@@ -3600,7 +3679,8 @@
               "last_seen": null,
               "expected": false
             },
-            "tts": false,
+            "tts": true,
+            "tts_engine": "say",
             "stt": false,
             "sqlite": {
               "fts5": true
@@ -3953,6 +4033,7 @@
               "problems-install/1",
               "peer/1",
               "plugin-add/1",
+              "plugin-add/2",
               "themes/2",
               "always-allow/2",
               "always-allow-tools/1",
@@ -3960,11 +4041,15 @@
               "turn-push/1",
               "ask-tabs/1",
               "generic-select/1",
+              "usage-spend/1",
               "native_act_device/1",
+              "card-code/1",
               "attest/1",
+              "session-type-command/1",
               "term-view/1",
               "term-type/1",
-              "term-shell/1"
+              "term-shell/1",
+              "voice-local/1"
             ]
           },
           "agent_config_rev": 0
@@ -4016,6 +4101,7 @@
               "problems-install/1",
               "peer/1",
               "plugin-add/1",
+              "plugin-add/2",
               "themes/2",
               "always-allow/2",
               "always-allow-tools/1",
@@ -4023,11 +4109,15 @@
               "turn-push/1",
               "ask-tabs/1",
               "generic-select/1",
+              "usage-spend/1",
               "native_act_device/1",
+              "card-code/1",
               "attest/1",
+              "session-type-command/1",
               "term-view/1",
               "term-type/1",
-              "term-shell/1"
+              "term-shell/1",
+              "voice-local/1"
             ]
           },
           "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
@@ -4072,6 +4162,7 @@
             "problems-install/1",
             "peer/1",
             "plugin-add/1",
+            "plugin-add/2",
             "themes/2",
             "always-allow/2",
             "always-allow-tools/1",
@@ -4079,11 +4170,15 @@
             "turn-push/1",
             "ask-tabs/1",
             "generic-select/1",
+            "usage-spend/1",
             "native_act_device/1",
+            "card-code/1",
             "attest/1",
+            "session-type-command/1",
             "term-view/1",
             "term-type/1",
-            "term-shell/1"
+            "term-shell/1",
+            "voice-local/1"
           ]
         }
       },
@@ -4271,7 +4366,8 @@
               "last_seen": null,
               "expected": false
             },
-            "tts": false,
+            "tts": true,
+            "tts_engine": "say",
             "stt": false,
             "sqlite": {
               "fts5": true
@@ -4585,6 +4681,7 @@
               "problems-install/1",
               "peer/1",
               "plugin-add/1",
+              "plugin-add/2",
               "themes/2",
               "always-allow/2",
               "always-allow-tools/1",
@@ -4592,11 +4689,15 @@
               "turn-push/1",
               "ask-tabs/1",
               "generic-select/1",
+              "usage-spend/1",
               "native_act_device/1",
+              "card-code/1",
               "attest/1",
+              "session-type-command/1",
               "term-view/1",
               "term-type/1",
-              "term-shell/1"
+              "term-shell/1",
+              "voice-local/1"
             ]
           },
           "agent_config_rev": 0
@@ -4648,6 +4749,7 @@
               "problems-install/1",
               "peer/1",
               "plugin-add/1",
+              "plugin-add/2",
               "themes/2",
               "always-allow/2",
               "always-allow-tools/1",
@@ -4655,11 +4757,15 @@
               "turn-push/1",
               "ask-tabs/1",
               "generic-select/1",
+              "usage-spend/1",
               "native_act_device/1",
+              "card-code/1",
               "attest/1",
+              "session-type-command/1",
               "term-view/1",
               "term-type/1",
-              "term-shell/1"
+              "term-shell/1",
+              "voice-local/1"
             ]
           },
           "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
@@ -4704,6 +4810,7 @@
             "problems-install/1",
             "peer/1",
             "plugin-add/1",
+            "plugin-add/2",
             "themes/2",
             "always-allow/2",
             "always-allow-tools/1",
@@ -4711,11 +4818,15 @@
             "turn-push/1",
             "ask-tabs/1",
             "generic-select/1",
+            "usage-spend/1",
             "native_act_device/1",
+            "card-code/1",
             "attest/1",
+            "session-type-command/1",
             "term-view/1",
             "term-type/1",
-            "term-shell/1"
+            "term-shell/1",
+            "voice-local/1"
           ]
         }
       },
@@ -4903,7 +5014,8 @@
               "last_seen": null,
               "expected": false
             },
-            "tts": false,
+            "tts": true,
+            "tts_engine": "say",
             "stt": false,
             "sqlite": {
               "fts5": true
@@ -5204,6 +5316,7 @@
               "problems-install/1",
               "peer/1",
               "plugin-add/1",
+              "plugin-add/2",
               "themes/2",
               "always-allow/2",
               "always-allow-tools/1",
@@ -5211,11 +5324,15 @@
               "turn-push/1",
               "ask-tabs/1",
               "generic-select/1",
+              "usage-spend/1",
               "native_act_device/1",
+              "card-code/1",
               "attest/1",
+              "session-type-command/1",
               "term-view/1",
               "term-type/1",
-              "term-shell/1"
+              "term-shell/1",
+              "voice-local/1"
             ]
           },
           "agent_config_rev": 0
@@ -5267,6 +5384,7 @@
               "problems-install/1",
               "peer/1",
               "plugin-add/1",
+              "plugin-add/2",
               "themes/2",
               "always-allow/2",
               "always-allow-tools/1",
@@ -5274,11 +5392,15 @@
               "turn-push/1",
               "ask-tabs/1",
               "generic-select/1",
+              "usage-spend/1",
               "native_act_device/1",
+              "card-code/1",
               "attest/1",
+              "session-type-command/1",
               "term-view/1",
               "term-type/1",
-              "term-shell/1"
+              "term-shell/1",
+              "voice-local/1"
             ]
           },
           "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
@@ -5323,6 +5445,7 @@
             "problems-install/1",
             "peer/1",
             "plugin-add/1",
+            "plugin-add/2",
             "themes/2",
             "always-allow/2",
             "always-allow-tools/1",
@@ -5330,11 +5453,15 @@
             "turn-push/1",
             "ask-tabs/1",
             "generic-select/1",
+            "usage-spend/1",
             "native_act_device/1",
+            "card-code/1",
             "attest/1",
+            "session-type-command/1",
             "term-view/1",
             "term-type/1",
-            "term-shell/1"
+            "term-shell/1",
+            "voice-local/1"
           ]
         }
       },
@@ -5522,7 +5649,8 @@
               "last_seen": null,
               "expected": false
             },
-            "tts": false,
+            "tts": true,
+            "tts_engine": "say",
             "stt": false,
             "sqlite": {
               "fts5": true
@@ -5793,7 +5921,8 @@
               "last_seen": null,
               "expected": false
             },
-            "tts": false,
+            "tts": true,
+            "tts_engine": "say",
             "stt": false,
             "sqlite": {
               "fts5": true
@@ -6073,6 +6202,7 @@
               "problems-install/1",
               "peer/1",
               "plugin-add/1",
+              "plugin-add/2",
               "themes/2",
               "always-allow/2",
               "always-allow-tools/1",
@@ -6080,11 +6210,15 @@
               "turn-push/1",
               "ask-tabs/1",
               "generic-select/1",
+              "usage-spend/1",
               "native_act_device/1",
+              "card-code/1",
               "attest/1",
+              "session-type-command/1",
               "term-view/1",
               "term-type/1",
-              "term-shell/1"
+              "term-shell/1",
+              "voice-local/1"
             ]
           },
           "agent_config_rev": 0
@@ -6136,6 +6270,7 @@
               "problems-install/1",
               "peer/1",
               "plugin-add/1",
+              "plugin-add/2",
               "themes/2",
               "always-allow/2",
               "always-allow-tools/1",
@@ -6143,11 +6278,15 @@
               "turn-push/1",
               "ask-tabs/1",
               "generic-select/1",
+              "usage-spend/1",
               "native_act_device/1",
+              "card-code/1",
               "attest/1",
+              "session-type-command/1",
               "term-view/1",
               "term-type/1",
-              "term-shell/1"
+              "term-shell/1",
+              "voice-local/1"
             ]
           },
           "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
@@ -6192,6 +6331,7 @@
             "problems-install/1",
             "peer/1",
             "plugin-add/1",
+            "plugin-add/2",
             "themes/2",
             "always-allow/2",
             "always-allow-tools/1",
@@ -6199,11 +6339,15 @@
             "turn-push/1",
             "ask-tabs/1",
             "generic-select/1",
+            "usage-spend/1",
             "native_act_device/1",
+            "card-code/1",
             "attest/1",
+            "session-type-command/1",
             "term-view/1",
             "term-type/1",
-            "term-shell/1"
+            "term-shell/1",
+            "voice-local/1"
           ]
         }
       },
@@ -6391,7 +6535,8 @@
               "last_seen": null,
               "expected": false
             },
-            "tts": false,
+            "tts": true,
+            "tts_engine": "say",
             "stt": false,
             "sqlite": {
               "fts5": true
@@ -6717,6 +6862,7 @@
               "problems-install/1",
               "peer/1",
               "plugin-add/1",
+              "plugin-add/2",
               "themes/2",
               "always-allow/2",
               "always-allow-tools/1",
@@ -6724,11 +6870,15 @@
               "turn-push/1",
               "ask-tabs/1",
               "generic-select/1",
+              "usage-spend/1",
               "native_act_device/1",
+              "card-code/1",
               "attest/1",
+              "session-type-command/1",
               "term-view/1",
               "term-type/1",
-              "term-shell/1"
+              "term-shell/1",
+              "voice-local/1"
             ]
           },
           "agent_config_rev": 0
@@ -6780,6 +6930,7 @@
               "problems-install/1",
               "peer/1",
               "plugin-add/1",
+              "plugin-add/2",
               "themes/2",
               "always-allow/2",
               "always-allow-tools/1",
@@ -6787,11 +6938,15 @@
               "turn-push/1",
               "ask-tabs/1",
               "generic-select/1",
+              "usage-spend/1",
               "native_act_device/1",
+              "card-code/1",
               "attest/1",
+              "session-type-command/1",
               "term-view/1",
               "term-type/1",
-              "term-shell/1"
+              "term-shell/1",
+              "voice-local/1"
             ]
           },
           "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
@@ -6836,6 +6991,7 @@
             "problems-install/1",
             "peer/1",
             "plugin-add/1",
+            "plugin-add/2",
             "themes/2",
             "always-allow/2",
             "always-allow-tools/1",
@@ -6843,11 +6999,15 @@
             "turn-push/1",
             "ask-tabs/1",
             "generic-select/1",
+            "usage-spend/1",
             "native_act_device/1",
+            "card-code/1",
             "attest/1",
+            "session-type-command/1",
             "term-view/1",
             "term-type/1",
-            "term-shell/1"
+            "term-shell/1",
+            "voice-local/1"
           ]
         }
       },
@@ -7035,7 +7195,8 @@
               "last_seen": null,
               "expected": false
             },
-            "tts": false,
+            "tts": true,
+            "tts_engine": "say",
             "stt": false,
             "sqlite": {
               "fts5": true
@@ -7433,6 +7594,7 @@
               "problems-install/1",
               "peer/1",
               "plugin-add/1",
+              "plugin-add/2",
               "themes/2",
               "always-allow/2",
               "always-allow-tools/1",
@@ -7440,11 +7602,15 @@
               "turn-push/1",
               "ask-tabs/1",
               "generic-select/1",
+              "usage-spend/1",
               "native_act_device/1",
+              "card-code/1",
               "attest/1",
+              "session-type-command/1",
               "term-view/1",
               "term-type/1",
-              "term-shell/1"
+              "term-shell/1",
+              "voice-local/1"
             ]
           },
           "agent_config_rev": 0
@@ -7496,6 +7662,7 @@
               "problems-install/1",
               "peer/1",
               "plugin-add/1",
+              "plugin-add/2",
               "themes/2",
               "always-allow/2",
               "always-allow-tools/1",
@@ -7503,11 +7670,15 @@
               "turn-push/1",
               "ask-tabs/1",
               "generic-select/1",
+              "usage-spend/1",
               "native_act_device/1",
+              "card-code/1",
               "attest/1",
+              "session-type-command/1",
               "term-view/1",
               "term-type/1",
-              "term-shell/1"
+              "term-shell/1",
+              "voice-local/1"
             ]
           },
           "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
@@ -7552,6 +7723,7 @@
             "problems-install/1",
             "peer/1",
             "plugin-add/1",
+            "plugin-add/2",
             "themes/2",
             "always-allow/2",
             "always-allow-tools/1",
@@ -7559,11 +7731,15 @@
             "turn-push/1",
             "ask-tabs/1",
             "generic-select/1",
+            "usage-spend/1",
             "native_act_device/1",
+            "card-code/1",
             "attest/1",
+            "session-type-command/1",
             "term-view/1",
             "term-type/1",
-            "term-shell/1"
+            "term-shell/1",
+            "voice-local/1"
           ]
         }
       },
@@ -7751,7 +7927,8 @@
               "last_seen": null,
               "expected": false
             },
-            "tts": false,
+            "tts": true,
+            "tts_engine": "say",
             "stt": false,
             "sqlite": {
               "fts5": true
@@ -8123,6 +8300,917 @@
           "expires_at": "<wall-time>",
           "resolved_at": null,
           "resolution": null,
+          "actor": "agent"
+        }
+      },
+      "approved": []
+    }
+  },
+  "peer_link_card": {
+    "steps": [
+      {
+        "dir": "from_app",
+        "frame": {
+          "v": 1,
+          "type": "hello",
+          "id": "<id1>",
+          "ts": "<wall-time>",
+          "role": "app",
+          "device_id": "<device>",
+          "last_seq": 0,
+          "visible": true,
+          "client": {
+            "version": "<secret>",
+            "standalone": true,
+            "platform": "test"
+          }
+        }
+      },
+      {
+        "dir": "to_app",
+        "frame": {
+          "v": 1,
+          "type": "ready",
+          "id": "<id2>",
+          "ts": "<wall-time>",
+          "session_id": "<secret>",
+          "policy": {
+            "max_frame_bytes": 262144,
+            "ping_ms": 25000
+          },
+          "server_seq": 0,
+          "presence": {
+            "bridge_online": false,
+            "last_seen": "<wall-time>",
+            "queue_depth": 0
+          },
+          "agent_config": {
+            "version": 1,
+            "rev": 0,
+            "agent": {
+              "name": "Talos"
+            },
+            "owner": {
+              "display_name": "You"
+            },
+            "threads": [
+              {
+                "id": "general",
+                "name": "General",
+                "icon": "💬",
+                "kind": "fixed",
+                "order": 0,
+                "notify": "all",
+                "archived": false,
+                "created_at": "2026-10-28T00:00:00.000Z"
+              },
+              {
+                "id": "inbox",
+                "name": "Inbox",
+                "icon": "📥",
+                "kind": "system",
+                "order": 1,
+                "notify": "all",
+                "archived": false,
+                "created_at": "2026-10-28T00:00:00.000Z"
+              }
+            ],
+            "default_thread": "general",
+            "timezone": "UTC",
+            "quiet_window": null,
+            "notifications": {
+              "master": true,
+              "show_thread_names": "fixed_only",
+              "web_message_text": true
+            },
+            "work": {
+              "label": "Work systems",
+              "ask_note": "Ask your IT team before connecting these.",
+              "enabled": [],
+              "retention": "passthrough"
+            },
+            "voice_notes": {
+              "reply_with_voice": "never",
+              "driving_until": null
+            },
+            "permission_relay": true,
+            "session_models": ["default", "opus", "sonnet", "haiku"],
+            "media_keep_days": null,
+            "memory": {},
+            "dev": {
+              "thread_fence": true,
+              "note_lookup": true
+            },
+            "settings_lock": false,
+            "auto_continue_at_limit": true,
+            "always_allow": [],
+            "memory_browser": true,
+            "peers": []
+          },
+          "threads": [
+            {
+              "id": "general",
+              "name": "General",
+              "icon": "💬",
+              "kind": "fixed",
+              "order": 0,
+              "notify": "all",
+              "archived": false,
+              "created_at": "2026-10-28T00:00:00.000Z"
+            },
+            {
+              "id": "inbox",
+              "name": "Inbox",
+              "icon": "📥",
+              "kind": "system",
+              "order": 1,
+              "notify": "all",
+              "archived": false,
+              "created_at": "2026-10-28T00:00:00.000Z"
+            }
+          ],
+          "open_cards": [],
+          "unread": {},
+          "statuses": []
+        }
+      },
+      {
+        "dir": "to_bridge",
+        "frame": {
+          "v": 1,
+          "type": "challenge",
+          "id": "<id3>",
+          "ts": "<wall-time>",
+          "nonce": "<challenge-nonce>",
+          "server_time": "<number>",
+          "relay_host": "relay.example.com",
+          "protocol": 1
+        }
+      },
+      {
+        "dir": "from_bridge",
+        "frame": {
+          "v": 1,
+          "type": "hello",
+          "id": "<id4>",
+          "ts": "2026-10-28T15:00:00.000Z",
+          "role": "bridge",
+          "key_id": "<bridge-key>",
+          "sig": "<secret>",
+          "client": {
+            "name": "talos-app-bridge",
+            "version": "<secret>",
+            "features": [
+              "<host>",
+              "threads/2",
+              "thread-sessions/1",
+              "session/1",
+              "run/1",
+              "original-ts/1",
+              "driving/1",
+              "schedules/1",
+              "schedules/2",
+              "heartbeat/1",
+              "native_act/1",
+              "search/1",
+              "memory/1",
+              "memory-graph/1",
+              "health/1",
+              "speak/1",
+              "problems/1",
+              "folders/1",
+              "files/1",
+              "agents-md/1",
+              "files-put/1",
+              "files-sent/1",
+              "memory-roots/1",
+              "settings-lock/1",
+              "always-allow/1",
+              "problems-install/1",
+              "peer/1",
+              "plugin-add/1",
+              "plugin-add/2",
+              "themes/2",
+              "always-allow/2",
+              "always-allow-tools/1",
+              "problems-own/1",
+              "turn-push/1",
+              "ask-tabs/1",
+              "generic-select/1",
+              "usage-spend/1",
+              "native_act_device/1",
+              "card-code/1",
+              "attest/1",
+              "session-type-command/1",
+              "term-view/1",
+              "term-type/1",
+              "term-shell/1",
+              "voice-local/1"
+            ]
+          },
+          "agent_config_rev": 0
+        }
+      },
+      {
+        "dir": "to_bridge",
+        "frame": {
+          "v": 1,
+          "type": "ready",
+          "id": "<id5>",
+          "ts": "<wall-time>",
+          "session_id": "<secret>",
+          "policy": {
+            "max_frame_bytes": 262144,
+            "ping_ms": 25000
+          },
+          "server_seq": 0,
+          "presence": {
+            "bridge_online": true,
+            "last_seen": "<wall-time>",
+            "queue_depth": 0,
+            "features": [
+              "<host>",
+              "threads/2",
+              "thread-sessions/1",
+              "session/1",
+              "run/1",
+              "original-ts/1",
+              "driving/1",
+              "schedules/1",
+              "schedules/2",
+              "heartbeat/1",
+              "native_act/1",
+              "search/1",
+              "memory/1",
+              "memory-graph/1",
+              "health/1",
+              "speak/1",
+              "problems/1",
+              "folders/1",
+              "files/1",
+              "agents-md/1",
+              "files-put/1",
+              "files-sent/1",
+              "memory-roots/1",
+              "settings-lock/1",
+              "always-allow/1",
+              "problems-install/1",
+              "peer/1",
+              "plugin-add/1",
+              "plugin-add/2",
+              "themes/2",
+              "always-allow/2",
+              "always-allow-tools/1",
+              "problems-own/1",
+              "turn-push/1",
+              "ask-tabs/1",
+              "generic-select/1",
+              "usage-spend/1",
+              "native_act_device/1",
+              "card-code/1",
+              "attest/1",
+              "session-type-command/1",
+              "term-view/1",
+              "term-type/1",
+              "term-shell/1",
+              "voice-local/1"
+            ]
+          },
+          "features": ["schedules/1", "card-code/1"]
+        }
+      },
+      {
+        "dir": "to_app",
+        "frame": {
+          "v": 1,
+          "type": "presence",
+          "id": "<id6>",
+          "ts": "<wall-time>",
+          "bridge_online": true,
+          "last_seen": "<wall-time>",
+          "queue_depth": 0,
+          "features": [
+            "<host>",
+            "threads/2",
+            "thread-sessions/1",
+            "session/1",
+            "run/1",
+            "original-ts/1",
+            "driving/1",
+            "schedules/1",
+            "schedules/2",
+            "heartbeat/1",
+            "native_act/1",
+            "search/1",
+            "memory/1",
+            "memory-graph/1",
+            "health/1",
+            "speak/1",
+            "problems/1",
+            "folders/1",
+            "files/1",
+            "agents-md/1",
+            "files-put/1",
+            "files-sent/1",
+            "memory-roots/1",
+            "settings-lock/1",
+            "always-allow/1",
+            "problems-install/1",
+            "peer/1",
+            "plugin-add/1",
+            "plugin-add/2",
+            "themes/2",
+            "always-allow/2",
+            "always-allow-tools/1",
+            "problems-own/1",
+            "turn-push/1",
+            "ask-tabs/1",
+            "generic-select/1",
+            "usage-spend/1",
+            "native_act_device/1",
+            "card-code/1",
+            "attest/1",
+            "session-type-command/1",
+            "term-view/1",
+            "term-type/1",
+            "term-shell/1",
+            "voice-local/1"
+          ]
+        }
+      },
+      {
+        "dir": "from_bridge",
+        "frame": {
+          "v": 1,
+          "id": "<id7>",
+          "ts": "2026-10-28T15:00:00.000Z",
+          "type": "config.sync",
+          "config": {
+            "version": 1,
+            "rev": 0,
+            "agent": {
+              "name": "Talos"
+            },
+            "owner": {
+              "display_name": "You"
+            },
+            "threads": [
+              {
+                "id": "general",
+                "name": "General",
+                "icon": "💬",
+                "kind": "fixed",
+                "order": 0,
+                "notify": "all",
+                "archived": false,
+                "created_at": "2026-10-28T00:00:00.000Z"
+              },
+              {
+                "id": "inbox",
+                "name": "Inbox",
+                "icon": "📥",
+                "kind": "system",
+                "order": 1,
+                "notify": "all",
+                "archived": false,
+                "created_at": "2026-10-28T00:00:00.000Z"
+              }
+            ],
+            "default_thread": "general",
+            "timezone": "UTC",
+            "quiet_window": null,
+            "notifications": {
+              "master": true,
+              "show_thread_names": "fixed_only",
+              "web_message_text": true
+            },
+            "memory": {},
+            "work": {
+              "label": "Work systems",
+              "ask_note": "Ask your IT team before connecting these.",
+              "enabled": [],
+              "retention": "passthrough"
+            },
+            "voice_notes": {
+              "reply_with_voice": "never",
+              "driving_until": null
+            },
+            "permission_relay": true,
+            "session_models": ["default", "opus", "sonnet", "haiku"],
+            "memory_browser": true,
+            "media_keep_days": null,
+            "settings_lock": false,
+            "dev": {
+              "thread_fence": true,
+              "note_lookup": true
+            },
+            "always_allow": [],
+            "auto_continue_at_limit": true,
+            "peers": [],
+            "mirror": {
+              "telegram": "off"
+            }
+          },
+          "rev": 0
+        }
+      },
+      {
+        "dir": "to_bridge",
+        "frame": {
+          "v": 1,
+          "type": "ack",
+          "id": "<id8>",
+          "ts": "<wall-time>",
+          "ref": "<id7>",
+          "seq": 1
+        }
+      },
+      {
+        "dir": "to_app",
+        "frame": {
+          "v": 1,
+          "id": "<id7>",
+          "ts": "2026-10-28T15:00:00.000Z",
+          "type": "config.sync",
+          "config": {
+            "version": 1,
+            "rev": 0,
+            "agent": {
+              "name": "Talos"
+            },
+            "owner": {
+              "display_name": "You"
+            },
+            "threads": [
+              {
+                "id": "general",
+                "name": "General",
+                "icon": "💬",
+                "kind": "fixed",
+                "order": 0,
+                "notify": "all",
+                "archived": false,
+                "created_at": "2026-10-28T00:00:00.000Z"
+              },
+              {
+                "id": "inbox",
+                "name": "Inbox",
+                "icon": "📥",
+                "kind": "system",
+                "order": 1,
+                "notify": "all",
+                "archived": false,
+                "created_at": "2026-10-28T00:00:00.000Z"
+              }
+            ],
+            "default_thread": "general",
+            "timezone": "UTC",
+            "quiet_window": null,
+            "notifications": {
+              "master": true,
+              "show_thread_names": "fixed_only",
+              "web_message_text": true
+            },
+            "memory": {},
+            "work": {
+              "label": "Work systems",
+              "ask_note": "Ask your IT team before connecting these.",
+              "enabled": [],
+              "retention": "passthrough"
+            },
+            "voice_notes": {
+              "reply_with_voice": "never",
+              "driving_until": null
+            },
+            "permission_relay": true,
+            "session_models": ["default", "opus", "sonnet", "haiku"],
+            "memory_browser": true,
+            "media_keep_days": null,
+            "settings_lock": false,
+            "dev": {
+              "thread_fence": true,
+              "note_lookup": true
+            },
+            "always_allow": [],
+            "auto_continue_at_limit": true,
+            "peers": [],
+            "mirror": {
+              "telegram": "off"
+            }
+          },
+          "rev": 0,
+          "relay": {
+            "seq": 1,
+            "received_at": "<wall-time>"
+          }
+        }
+      },
+      {
+        "dir": "from_bridge",
+        "frame": {
+          "v": 1,
+          "id": "<id9>",
+          "ts": "2026-10-28T15:00:00.000Z",
+          "type": "health.beat",
+          "beat": {
+            "bridge": {
+              "version": "<secret>",
+              "started_at": "2026-10-28T15:00:00.000Z"
+            },
+            "mod": {
+              "state": "absent",
+              "last_seen": null,
+              "expected": false
+            },
+            "tts": true,
+            "tts_engine": "say",
+            "stt": false,
+            "sqlite": {
+              "fts5": true
+            },
+            "disk_free_bytes": "<number>"
+          }
+        }
+      },
+      {
+        "dir": "from_bridge",
+        "frame": {
+          "v": 1,
+          "id": "<id10>",
+          "ts": "2026-10-28T15:00:00.000Z",
+          "type": "card.create",
+          "card": {
+            "id": "c_<id11>",
+            "thread_id": "general",
+            "kind": "decision",
+            "title": "Link the other Talos",
+            "destination": [],
+            "body_format": "plain",
+            "fields": [
+              {
+                "key": "talos_cli_plain",
+                "label": "What will happen",
+                "value": "1. Makes a one-time pairing code for work, and shows it to you once.",
+                "editable": false,
+                "multiline": true
+              },
+              {
+                "key": "talos_cli",
+                "label": "Details",
+                "value": "talos-app peer link work",
+                "editable": false,
+                "multiline": true
+              },
+              {
+                "key": "talos_cli_hash",
+                "label": "Commands check",
+                "value": "<hash12>",
+                "editable": false,
+                "multiline": true
+              }
+            ],
+            "attachments": [],
+            "primary_label": "Make a code",
+            "kill_label": "Not now",
+            "allow_edit": false,
+            "allow_revise": true,
+            "risk": "low",
+            "origin": "chat",
+            "payload_hash": "<hash13>",
+            "state": "pending",
+            "created_at": "2026-10-28T15:00:00.000Z",
+            "expires_at": "2026-10-29T15:00:00.000Z"
+          }
+        }
+      },
+      {
+        "dir": "to_bridge",
+        "frame": {
+          "v": 1,
+          "type": "ack",
+          "id": "<id14>",
+          "ts": "<wall-time>",
+          "ref": "<id10>",
+          "seq": 2
+        }
+      },
+      {
+        "dir": "to_app",
+        "frame": {
+          "v": 1,
+          "id": "<id10>",
+          "ts": "2026-10-28T15:00:00.000Z",
+          "type": "card.create",
+          "card": {
+            "id": "c_<id11>",
+            "thread_id": "general",
+            "kind": "decision",
+            "title": "Link the other Talos",
+            "destination": [],
+            "body_format": "plain",
+            "fields": [
+              {
+                "key": "talos_cli_plain",
+                "label": "What will happen",
+                "value": "1. Makes a one-time pairing code for work, and shows it to you once.",
+                "editable": false,
+                "multiline": true
+              },
+              {
+                "key": "talos_cli",
+                "label": "Details",
+                "value": "talos-app peer link work",
+                "editable": false,
+                "multiline": true
+              },
+              {
+                "key": "talos_cli_hash",
+                "label": "Commands check",
+                "value": "<hash12>",
+                "editable": false,
+                "multiline": true
+              }
+            ],
+            "attachments": [],
+            "primary_label": "Make a code",
+            "kill_label": "Not now",
+            "allow_edit": false,
+            "allow_revise": true,
+            "risk": "low",
+            "origin": "chat",
+            "payload_hash": "<hash13>",
+            "state": "pending",
+            "created_at": "2026-10-28T15:00:00.000Z",
+            "expires_at": "2026-10-29T15:00:00.000Z"
+          },
+          "relay": {
+            "seq": 2,
+            "received_at": "<wall-time>"
+          }
+        }
+      },
+      {
+        "note": "the owner approves: the card and the thread say a code was made; the code itself is never recorded"
+      },
+      {
+        "dir": "to_bridge",
+        "frame": {
+          "v": 1,
+          "type": "card.resolve",
+          "id": "<id15>",
+          "ts": "2026-10-28T15:00:00.000Z",
+          "card_id": "c_<id11>",
+          "action": "primary",
+          "payload_hash": "<hash13>",
+          "device_id": "<device>",
+          "osig": "<secret>",
+          "relay": {
+            "seq": 3,
+            "received_at": "<wall-time>"
+          }
+        }
+      },
+      {
+        "dir": "from_bridge",
+        "frame": {
+          "v": 1,
+          "id": "<id16>",
+          "ts": "2026-10-28T15:00:00.300Z",
+          "type": "ack",
+          "ref": "<id15>",
+          "stage": "delivered"
+        }
+      },
+      {
+        "dir": "from_bridge",
+        "frame": {
+          "v": 1,
+          "id": "<id17>",
+          "ts": "2026-10-28T15:00:00.300Z",
+          "type": "card.update",
+          "card_id": "c_<id11>",
+          "state": "resolved",
+          "resolution": {
+            "action": "primary",
+            "at": "2026-10-28T15:00:00.000Z",
+            "edited": false,
+            "payload_hash": "<hash13>",
+            "taken_at": "2026-10-28T15:00:00.300Z"
+          }
+        }
+      },
+      {
+        "dir": "to_bridge",
+        "frame": {
+          "v": 1,
+          "type": "ack",
+          "id": "<id18>",
+          "ts": "<wall-time>",
+          "ref": "<id17>",
+          "seq": 4
+        }
+      },
+      {
+        "dir": "to_app",
+        "frame": {
+          "v": 1,
+          "id": "<id17>",
+          "ts": "2026-10-28T15:00:00.300Z",
+          "type": "card.update",
+          "card_id": "c_<id11>",
+          "state": "resolved",
+          "resolution": {
+            "action": "primary",
+            "at": "2026-10-28T15:00:00.000Z",
+            "edited": false,
+            "payload_hash": "<hash13>",
+            "taken_at": "2026-10-28T15:00:00.300Z"
+          },
+          "relay": {
+            "seq": 4,
+            "received_at": "<wall-time>"
+          }
+        }
+      },
+      {
+        "dir": "from_bridge",
+        "frame": {
+          "v": 1,
+          "id": "<id19>",
+          "ts": "2026-10-28T15:00:00.300Z",
+          "type": "card.update",
+          "card_id": "c_<id11>",
+          "state": "done",
+          "result": {
+            "ok": true,
+            "text": "Pairing code created",
+            "at": "2026-10-28T15:00:00.300Z",
+            "ran": true
+          }
+        }
+      },
+      {
+        "dir": "to_bridge",
+        "frame": {
+          "v": 1,
+          "type": "ack",
+          "id": "<id20>",
+          "ts": "<wall-time>",
+          "ref": "<id19>",
+          "seq": 5
+        }
+      },
+      {
+        "dir": "to_app",
+        "frame": {
+          "v": 1,
+          "id": "<id19>",
+          "ts": "2026-10-28T15:00:00.300Z",
+          "type": "card.update",
+          "card_id": "c_<id11>",
+          "state": "done",
+          "result": {
+            "ok": true,
+            "text": "Pairing code created",
+            "at": "2026-10-28T15:00:00.300Z",
+            "ran": true
+          },
+          "relay": {
+            "seq": 5,
+            "received_at": "<wall-time>"
+          }
+        }
+      },
+      {
+        "dir": "from_bridge",
+        "frame": {
+          "v": 1,
+          "id": "<id21>",
+          "ts": "2026-10-28T15:00:00.300Z",
+          "type": "reply",
+          "message": {
+            "id": "m_<id22>",
+            "thread_id": "general",
+            "author": "system",
+            "kind": "text",
+            "text": "\"Link the other Talos\": Pairing code created",
+            "format": "plain",
+            "attachments": [],
+            "via": "app",
+            "created_at": "2026-10-28T15:00:00.300Z"
+          }
+        }
+      },
+      {
+        "dir": "to_bridge",
+        "frame": {
+          "v": 1,
+          "type": "ack",
+          "id": "<id23>",
+          "ts": "<wall-time>",
+          "ref": "<id21>",
+          "seq": 6
+        }
+      },
+      {
+        "dir": "to_app",
+        "frame": {
+          "v": 1,
+          "id": "<id21>",
+          "ts": "2026-10-28T15:00:00.300Z",
+          "type": "reply",
+          "message": {
+            "id": "m_<id22>",
+            "thread_id": "general",
+            "author": "system",
+            "kind": "text",
+            "text": "\"Link the other Talos\": Pairing code created",
+            "format": "plain",
+            "attachments": [],
+            "via": "app",
+            "created_at": "2026-10-28T15:00:00.300Z"
+          },
+          "relay": {
+            "seq": 6,
+            "received_at": "<wall-time>"
+          }
+        }
+      },
+      {
+        "dir": "from_bridge",
+        "frame": {
+          "v": 1,
+          "id": "<id24>",
+          "ts": "2026-10-28T15:00:00.300Z",
+          "type": "ack",
+          "ref": "<id15>",
+          "stage": "consumed"
+        }
+      }
+    ],
+    "state": {
+      "notifications": [],
+      "outbox": 0,
+      "seen": {
+        "card.resolve:<id1>": true
+      },
+      "cards": {
+        "c_<id2>": {
+          "id": "c_<id2>",
+          "thread_id": "general",
+          "binding": {
+            "id": "c_<id2>",
+            "thread_id": "general",
+            "kind": "decision",
+            "title": "Link the other Talos",
+            "destination": [],
+            "body_format": "plain",
+            "primary_label": "Make a code",
+            "kill_label": "Not now",
+            "risk": "low",
+            "origin": "chat",
+            "allow_edit": false,
+            "allow_revise": true,
+            "expires_at": "2026-10-29T15:00:00.000Z",
+            "fields": [
+              {
+                "key": "talos_cli_plain",
+                "label": "What will happen",
+                "value": "1. Makes a one-time pairing code for work, and shows it to you once.",
+                "editable": false,
+                "multiline": true
+              },
+              {
+                "key": "talos_cli",
+                "label": "Details",
+                "value": "talos-app peer link work",
+                "editable": false,
+                "multiline": true
+              },
+              {
+                "key": "talos_cli_hash",
+                "label": "Commands check",
+                "value": "<hash3>",
+                "editable": false,
+                "multiline": true
+              }
+            ],
+            "attachments": []
+          },
+          "payload_hash": "<hash4>",
+          "state": "done",
+          "origin": "chat",
+          "risk": "low",
+          "created_at": "2026-10-28T15:00:00.000Z",
+          "expires_at": "2026-10-29T15:00:00.000Z",
+          "resolved_at": "2026-10-28T15:00:00.300Z",
+          "resolution": {
+            "action": "primary",
+            "at": "2026-10-28T15:00:00.000Z",
+            "edited": false,
+            "payload_hash": "<hash4>",
+            "taken_at": "2026-10-28T15:00:00.300Z"
+          },
           "actor": "agent"
         }
       },

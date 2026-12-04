@@ -1,6 +1,7 @@
 // The Cmd+K palette (and the Cmd+J Needs-you list, which is the same box with another list). One component for the desktop dialog and the
 // phone's full-screen sheet. It only ever OPENS things: a Needs-you card opens at /card/:id, and the answer is that card's own buttons.
 
+import { fixedBuiltinCommands } from '@talos-app/protocol'
 import { useEffect, useId, useMemo, useState } from 'react'
 import { useLocation, useMatch, useNavigate } from 'react-router'
 import { useStore } from 'zustand'
@@ -58,6 +59,7 @@ export function Palette({
   const ctl = useSessionController()
   const inventory = useStore(ctl.store, (s) => s.inventory)
   const modOnline = useStore(ctl.store, (s) => s.modOnline)
+  const ownSession = onThread !== null && ctl.ownSession(onThread)
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
   const [note, setNote] = useState('')
@@ -76,13 +78,13 @@ export function Palette({
   // Commands are listed for a query that starts with `/` only; the blocked rule is the composer picker's own (commandBlock).
   const commands = useMemo(
     () =>
-      inventory && query.trim().startsWith('/')
-        ? filterCommands(inventory.commands, query.trim().slice(1), 8).map((cmd) => ({
+      query.trim().startsWith('/')
+        ? filterCommands(inventory?.commands ?? fixedBuiltinCommands(), query.trim(), 8).map((cmd) => ({
             cmd,
-            ...commandBlock(cmd, modOnline),
+            ...commandBlock(cmd, modOnline && !ownSession, inventory?.commands ?? fixedBuiltinCommands()),
           }))
         : [],
-    [inventory, query, modOnline],
+    [inventory, query, modOnline, ownSession],
   )
   const items = useMemo(
     () =>

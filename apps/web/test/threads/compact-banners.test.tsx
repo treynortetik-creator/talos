@@ -52,7 +52,7 @@ const statuses = () => screen.queryAllByRole('status')
 const CAUSE = /Your Mac is offline \(last seen/
 const NEXT = /comes back on its own/
 const PIN_CAUSE = 'Waiting for your Mac to confirm this device.'
-const PIN_NEXT = /talos-app enroll/
+const PIN_NEXT = /choose Connect a phone… to start again/
 
 describe('the compact banner line', () => {
   it('shows nothing when no banner has anything to say', async () => {

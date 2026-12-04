@@ -32,6 +32,7 @@ struct PairingConfirmGuiTests {
     #expect(await pumpUntil(4) { web.pageReady })
     writeScript(dir + "/talos-app", """
       #!/bin/bash
+      echo run >> '\(dir)/runs'
       echo 'Open this link on the device you want to add (it works once, for 10 minutes):'
       echo '\(relay.origin)/enroll#0123456789ABCDEFGHJKMNPQRS'
       sleep 0.2
@@ -131,6 +132,40 @@ struct PairingConfirmGuiTests {
     #expect(await pumpUntil(5) { !p.isRunning }, "child still running")
     #expect(!answer(w).hasPrefix("y"))
     p.cancel()
+  }
+
+  /// The page's Start again: the try that still waits is answered no and ended, and a second run makes a fresh code with its own words. (A no is written and the child ended at once, as for "They don't match": what it read is a race, so only "never yes" is checked.)
+  @Test func startAgainEndsTheWaitingTryAndMakesAFreshCode() async throws {
+    let w = try await world(prompt: whole)
+    defer { w.relay.stop() }
+    let p = PairingController.shared
+    armed(p)
+    p.start(config: w.cfg, web: w.web)
+    #expect(await pumpUntil(8) { p.confirmEnabled })
+    p.restart(config: w.cfg, web: w.web)
+    #expect(p.phase == .idle, "the old words are gone at once")
+    #expect(!answer(w).hasPrefix("y"), "the old try was never answered yes")
+    #expect(await pumpUntil(10) { p.phase == .confirm(["aardvark", "adroitness", "absurd", "adviser"]) }, "a second run shows its own words")
+    p.cancel()
+    #expect(await pumpUntil(5) { !p.isRunning })
+  }
+
+  func runs(_ w: World) -> Int { ((try? String(contentsOfFile: w.dir + "/runs", encoding: .utf8)) ?? "").split(separator: "\n").count }
+
+  /// A Start again that was cancelled within its wait for the old child to end must not launch afterwards: no new code, no window, no panel.
+  @Test func aCancelledStartAgainNeverLaunchesLater() async throws {
+    let w = try await world(prompt: whole)
+    defer { w.relay.stop() }
+    let p = PairingController.shared
+    armed(p)
+    p.start(config: w.cfg, web: w.web)
+    #expect(await pumpUntil(8) { p.confirmEnabled })
+    #expect(runs(w) == 1)
+    p.restart(config: w.cfg, web: w.web)
+    p.cancel()
+    await pump(1.5)
+    #expect(runs(w) == 1, "the cancelled restart started a second enroll")
+    #expect(p.phase == .idle && !p.isRunning && p.panelForTest == nil)
   }
 
   @Test func cancelEndsTheChildAndCleansUp() async throws {

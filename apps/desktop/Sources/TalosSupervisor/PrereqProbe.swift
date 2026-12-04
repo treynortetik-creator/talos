@@ -36,7 +36,7 @@ public enum PrereqProbe {
     }
     let local = ["\(home)/.local/bin"]
     return Found(
-      claude: tool("claude", find(claudeName, extra: local), ["--version"]),
+      claude: tool("claude", MainClaude.find(claudePath: claudeName, home: home, env: env, isExecutable: isExecutable) ?? find(claudeName, extra: local), ["--version"]),
       bun: tool("bun", find("bun", extra: ["\(home)/.bun/bin"]), ["--version"]),
       tmux: tool("tmux", find("tmux", extra: TalosAppLocator.tmuxFolders(home: home)), ["-V"]),
       brew: ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].first(where: isExecutable)

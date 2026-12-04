@@ -8,9 +8,13 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { bindingFrom, type CardT, editedHash, payloadHash, UNDO_FEATURE, UndoCardPayload } from '@talos-app/protocol'
+import { t, waitScale } from '@talos-app/testkit'
 import { UndoPoints } from '../src/undo/points.ts'
 import { snapshotFolder } from '../src/undo/snapshot.ts'
-import { type Harness, pushCardResolvePastRelay, sleep, startHarness, waitFor } from './helpers.ts'
+import { HARNESS_START_MS, type Harness, pushCardResolvePastRelay, sleep, startHarness, waitFor } from './helpers.ts'
+
+/** A test's whole budget: the harness start (23 s of waits) and 30 s more, x3 as waitFor scales its waits, then t() for the time factor. */
+const TEST_MS = t(23_000 + 30_000) * 3
 
 let h: Harness | undefined
 afterEach(async () => {
@@ -148,8 +152,15 @@ const finished = (hh: Harness, cardId: string) =>
   )?.raw
 
 describe('the undo card', () => {
-  // longer than every wait a test makes in turn, so one that fails says which, never just "timed out"
-  setDefaultTimeout(30_000)
+  // longer than every wait a test makes in turn, so one that fails says which, never just "timed out": the harness start
+  // (up to 23 s before the waits' x3 scale; the first test below pins that to helpers.ts) and 30 s for the waits in setup and propose.
+  // A flat 30 s was shorter than that chain, so a loaded CI machine could run a test out of time. Written as one scaled
+  // number (not HARNESS_START_MS + ...) because scripts/timing-lint.ts cannot read an imported constant.
+  // Not a fix for a slow stop(): that can still hang past any ceiling (Bridge.stop awaits are uncapped).
+  setDefaultTimeout(TEST_MS)
+  test('the timeout covers the harness start and the waits that follow it', () => {
+    expect(TEST_MS).toBeGreaterThanOrEqual(HARNESS_START_MS + 30_000 * waitScale())
+  })
   test('kind undo, risk high; says what comes back, that ignored files stay, that it is the whole repo, and what goes', async () => {
     const { hh, r, id } = await setup()
     const card = await propose(hh, id)
@@ -465,35 +476,39 @@ describe('the undo card', () => {
 
   // the lanes: the card's answer holds MAIN_LANE (main can write in that folder), so main's next message waits behind
   // it; the guard on hand-overs (RestoringRoots) is covered by the scheduled-run test below
-  test("an undo of main's folder holds main's next messages on their lane, whichever thread the card is in", async () => {
-    const { hh, r, id } = await setup({ dedicated: true, mainIsRepo: true })
-    workers(hh, 'failed', join(r, 'elsewhere'))
-    modIdle(hh)
-    scheduleRunning(hh, 'headless', 'not_due')
-    const card = await propose(hh, id)
-    const undo = hh.bridge.ctx.undo
-    if (!undo) throw new Error('no undo seam')
-    let open = () => {}
-    const gate = new Promise<void>((res) => {
-      open = res
-    })
-    const real = undo.exclusive.bind(undo)
-    let entered = false
-    undo.exclusive = async (threads, fn) =>
-      real(threads, async () => {
-        entered = true
-        await gate
-        return fn()
+  test(
+    "an undo of main's folder holds main's next messages on their lane, whichever thread the card is in",
+    async () => {
+      const { hh, r, id } = await setup({ dedicated: true, mainIsRepo: true })
+      workers(hh, 'failed', join(r, 'elsewhere'))
+      modIdle(hh)
+      scheduleRunning(hh, 'headless', 'not_due')
+      const card = await propose(hh, id)
+      const undo = hh.bridge.ctx.undo
+      if (!undo) throw new Error('no undo seam')
+      let open = () => {}
+      const gate = new Promise<void>((res) => {
+        open = res
       })
-    const before = hh.notes.length
-    await pushCardResolvePastRelay(hh, card, card.payload_hash, 'primary')
-    await waitFor(() => entered, 4000, 'the restore to start')
-    await hh.app.sendMessage('general', 'sent while the undo runs')
-    await sleep(400)
-    expect(hh.notes.slice(before).some((n) => n.content.includes('sent while the undo runs'))).toBe(false)
-    open()
-    await waitFor(() => hh.notes.some((n) => n.content.includes('sent while the undo runs')), 6000, 'the message')
-  }, 30_000)
+      const real = undo.exclusive.bind(undo)
+      let entered = false
+      undo.exclusive = async (threads, fn) =>
+        real(threads, async () => {
+          entered = true
+          await gate
+          return fn()
+        })
+      const before = hh.notes.length
+      await pushCardResolvePastRelay(hh, card, card.payload_hash, 'primary')
+      await waitFor(() => entered, 4000, 'the restore to start')
+      await hh.app.sendMessage('general', 'sent while the undo runs')
+      await sleep(t(400)) // timing-ok: negative window, from the held lane: nothing may reach the agent while the undo runs
+      expect(hh.notes.slice(before).some((n) => n.content.includes('sent while the undo runs'))).toBe(false)
+      open()
+      await waitFor(() => hh.notes.some((n) => n.content.includes('sent while the undo runs')), 6000, 'the message')
+    },
+    TEST_MS,
+  )
 
   test('a scheduled run that fires during a restore of its folder starts only after the restore ends', async () => {
     const { hh, r } = await setup({ mainIsRepo: true })

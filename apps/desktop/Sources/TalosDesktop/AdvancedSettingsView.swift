@@ -60,8 +60,9 @@ extension SettingsView {
       VStack(alignment: .leading, spacing: 6) {
         HStack(spacing: 12) {
           Text("Agent's folder").font(OB.body(14)).foregroundStyle(SP.ink)
-          TextField("~/talos-agent", text: $drafts.dir).settingsField().onSubmit { commitDrafts() }
-            .font(.system(size: 12, design: .monospaced))
+          // picked with the button, never typed or pasted
+          Text(drafts.dir).font(.system(size: 12, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+            .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
             .accessibilityLabel("Agent folder")
           Button("Change\u{2026}") { chooseFolder() }.buttonStyle(SettingsLinkStyle())
         }
@@ -246,8 +247,14 @@ struct SessionView: View {
       ForEach(Array(BlockedText.lines(blockers).enumerated()), id: \.offset) { _, line in
         Text(line).fixedSize(horizontal: false, vertical: true)
       }
+      if BlockedText.offersStopIt(blockers) {
+        HStack {
+          Button(BlockedText.stopItButton) { model.stopOthersAndContinue() }
+          Button(BlockedText.cancelButton) { model.cancelBlocked() }
+        }
+      }
       if BlockedText.offersStartAnyway(blockers) {
-        Text(BlockedText.startAnywayWarning).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        Text(BlockedText.startAnywayWarning(blockers)).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         Button(BlockedText.startAnywayButton) { model.startAnyway() }
       }
       if model.failedStop {

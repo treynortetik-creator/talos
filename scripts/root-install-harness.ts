@@ -168,12 +168,14 @@ export function run(
   sb: Sandbox,
   args: string[],
   env: Record<string, string> = {},
-  opts: { groupTimeoutMs?: number; chronos?: boolean } = {},
+  opts: { groupTimeoutMs?: number; chronos?: boolean; keepChronos?: boolean } = {},
 ) {
   const limit = opts.groupTimeoutMs
   // Chronos installs by default on a Mac (and this harness is one: TALOS_INSTALL_OS). A test about something else runs without it
   // (the hidden --no-chronos test switch); a test that names Chronos, or passes `chronos: true`, gets it.
-  const aboutChronos = opts.chronos || args.some((a) => a === '--with-chronos' || a === '--no-chronos')
+  // (keepChronos: the same, for a test that is not about the Mac's launchd, so it stays off the macOS-only list)
+  const aboutChronos =
+    opts.chronos || opts.keepChronos || args.some((a) => a === '--with-chronos' || a === '--no-chronos')
   const all = aboutChronos ? args : [...args, '--no-chronos']
   const [cmd, argv] = limit
     ? ['perl', ['-e', GROUP_LIMIT, String(Math.ceil(limit / 1000)), 'bash', SCRIPT, ...all]]

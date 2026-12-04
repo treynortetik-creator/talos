@@ -6,11 +6,21 @@ docker_up() {
     # Linux (Titan, phase B): rootless Docker, the runner user's own service
     command -v systemctl >/dev/null 2>&1 && systemctl --user start docker >/dev/null 2>&1
   elif command -v colima >/dev/null 2>&1; then
-    # The marker stays only if this is cut off part way (a cancelled run): ci_end_run then stops the half-started VM.
-    [ -z "$RUN_DIR" ] || : > "$RUN_DIR/colima-start"
+    # Docker talks to the VM of its current context: `colima-<p>` is colima's profile <p>, so that is the one to start (a plain
+    # `colima start` starts the default profile, a different VM). Any other context (colima, default, none) is the default profile.
+    local ctx prof=""
+    ctx="$(docker context show 2>/dev/null)"
+    case "$ctx" in colima-?*) prof="${ctx#colima-}" ;; esac
+    # The marker stays only if this is cut off part way (a cancelled run): ci_end_run then stops the half-started VM. It holds the
+    # profile (empty for the default one), so that stop hits the same VM.
+    [ -z "$RUN_DIR" ] || printf '%s' "$prof" > "$RUN_DIR/colima-start"
     # The runner kills every process that carries its job's RUNNER_TRACKING_ID when the job ends (its log: "Terminate orphan
     # process ... (colima)"). The VM's daemon must outlive this run: Docker is the owner's too. So it starts without the id.
-    env -u RUNNER_TRACKING_ID colima start >/dev/null 2>&1
+    if [ -n "$prof" ]; then
+      env -u RUNNER_TRACKING_ID colima start --profile "$prof" >/dev/null 2>&1
+    else
+      env -u RUNNER_TRACKING_ID colima start >/dev/null 2>&1
+    fi
     [ -z "$RUN_DIR" ] || rm -f "$RUN_DIR/colima-start"
   fi
   for i in $(seq 1 30); do docker info >/dev/null 2>&1 && return 0; sleep 2; done

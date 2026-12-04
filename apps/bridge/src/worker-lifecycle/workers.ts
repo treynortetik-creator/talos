@@ -6,11 +6,10 @@
 // A quiet session is parked after its thread's idle time (worker-idle.ts), at most max_live run at once (worker-cap.ts), and the
 // governor's park waits for the turn to end; worker-slots.ts applies those rules here. Its types are worker-types.ts.
 
-import { readFileSync } from 'node:fs'
 import type { PtyExit, WakeFileT } from '@talos-app/protocol'
 import {
-  parseWorkersFile,
   WORKER_TIMING,
+  WORKERS_UNREADABLE_NOTICE,
   type WorkerEntryT,
   type WorkerFailureT,
   type WorkerStateT,
@@ -19,22 +18,22 @@ import { detectPrompt } from '../supervisor/dialog-reader.ts'
 import { auditPointerLook } from '../supervisor/enter-check.ts'
 import { liveScreen, type Screen } from '../supervisor/screen.ts'
 import { USAGE_LIMIT_KIND } from '../supervisor/usage-limit.ts'
-import { type CeilingAxis, folderKey, subThreadCheck } from '../supervisor/worker-policy.ts'
-import { workersJsonPath } from '../worker/files.ts'
+import { type CeilingAxis, subThreadCheck } from '../supervisor/worker-policy.ts'
+import { takeLook, workersJsonPath } from '../worker/files.ts'
 import { CutTurns } from './cut-turn-wiring.ts'
 import type { WorkerAsked } from './interface.ts'
-import { NOTHING_OWED, owe, persisted, restored, typeOwedPointer, wakeTooOld } from './owed-pointer.ts'
+import { owe, persisted, restored, typeOwedPointer, wakeTooOld } from './owed-pointer.ts'
 import { enterAt, legalMove, moveTo } from './transitions.ts'
 import { UpdateRestarts } from './update-restart.ts'
 import { WakeReader } from './wake-reader.ts'
 import { blankWorker } from './worker-blank.ts'
 import { declinedTrustText, forgetDeclined, type OfferTarget, WorkerDialogs } from './worker-dialogs.ts'
 import { askedOf, exitedEvent, turnEndedEvent } from './worker-events.ts'
-import { activeNow, monoOf, NEW_BUSY_WATCH, noteScreen, seedLastActive } from './worker-idle.ts'
+import { folderHeldBy, freedClaims } from './worker-folder.ts'
+import { activeNow, NEW_BUSY_WATCH, noteScreen } from './worker-idle.ts'
 import {
   folderMoved,
   folderOf,
-  inOneFamily,
   lastFolder,
   launchCheck,
   launchedRecord,
@@ -46,6 +45,9 @@ import {
 } from './worker-launch.ts'
 import { promptName, stateAfterSignin, WorkerNotices } from './worker-notices.ts'
 import { offerTargetOf } from './worker-offer-target.ts'
+import { MISSING, readRegistry, refuseSetAside } from './worker-registry.ts'
+import { type LookWhy, lookAtPane, seedAttached } from './worker-repair.ts'
+import { reviveOwed } from './worker-revive.ts'
 import { WorkerSlots } from './worker-slots.ts'
 import * as status from './worker-status.ts'
 import type { WorkerDeps, WorkerHost, WorkerRuntime, WorkerThread } from './worker-types.ts'
@@ -74,6 +76,8 @@ export class WorkerManager {
   private halted = false
   /** The last supervisor's workers.json, read once; the sessions it had running, until each is adopted or found gone. */
   adoptPending: Map<string, WorkerEntryT> | null = null
+  /** The parked and failed entries the last supervisor left: each is looked at once, after adoption (worker-repair.ts). */
+  private lookAtStart: string[] = []
   private needsPublished = '' // `needs_you` as last published (worker-status.ts needsYouSignature)
   /** This supervisor's own fields per thread, as the last supervisor's workers.json had them (read once, at adoption). */
   private rawPrev: Record<string, Record<string, unknown>> = {}
@@ -81,6 +85,12 @@ export class WorkerManager {
   haveList = false
   /** The last workers.json was there but unreadable: nothing starts and nothing is written over it (the owner looks first). */
   frozen = false
+  private emptyBeats = 0 // beats in a row workers.json read as zero bytes
+  private frozenThread: string | null = null // the thread the owner was told in, while frozen (worker-notices.ts workersUnreadable)
+  /** The `threads` entries of threads also listed as set aside: not adopted or touched, written back as read. */
+  private kept: Record<string, unknown> = {}
+  /** Threads the Mac set aside as unreadable in the file read at start (`unreadable_threads`): written back as read, never started. */
+  private aside: Record<string, unknown> = {}
 
   readonly notices: WorkerNotices // lifecycle testing hooks read when its posts are answered (testing.ts)
   private readonly wakes: WakeReader
@@ -192,9 +202,11 @@ export class WorkerManager {
       await this.adopt()
       if (this.frozen) return
       const pending = (id: string) => this.adoptPending?.has(id) === true
-      await this.reviveOwed(pending)
+      this.freeClaims(this.workers.values(), pending) // before a pointer owed to a failed thread is dropped for it
+      await reviveOwed(this, pending)
       for (const t of this.known) {
         if (pending(t.id)) continue // a wake waits until the session is adopted or found gone
+        if (takeLook(this.d.home, t.id)) await this.look(this.workers.get(t.id), 'nudge') // the hub refused a hello: only a look
         const act = (w: WakeFileT) => this.onWake(t.id, w.action, Date.parse(w.at), w.reason)
         await this.wakes.take(t.id, () => this.workers.get(t.id), act) // wake-reader.ts decides, has it done, says what was
       }
@@ -240,31 +252,31 @@ export class WorkerManager {
    */
   private async adopt(): Promise<void> {
     if (this.adoptPending === null) {
+      // only a file confirmed missing begins an empty list; one that cannot be read is not guessed at: frozen, read again next beat
+      let reg = readRegistry(this.d.home)
+      // zero bytes is no file, as in the shared contract; once frozen it must read empty on 2 beats in a row (an editor that
+      // truncates and then writes is empty for a moment, and an empty list written then would replace the fix being saved)
+      this.emptyBeats = !reg.ok && reg.empty ? this.emptyBeats + 1 : 0
+      if (!reg.ok && reg.empty && (!this.frozen || this.emptyBeats >= 2)) reg = MISSING
+      if (!reg.ok) return this.freeze()
+      // every good read forgets the owner line's record, a freeze of an earlier process included, so the next one is told
+      this.notices.workersReadable(
+        this.frozenThread ?? this.d.defaultThread?.() ?? null,
+        WORKERS_UNREADABLE_NOTICE.file.id,
+      )
+      this.frozenThread = null
+      if (this.frozen) this.d.audit('workers_file_readable', { path: workersJsonPath(this.d.home) })
+      this.frozen = false
       this.adoptPending = new Map()
-      let prev: ReturnType<typeof parseWorkersFile> = null
-      let text: string | null = null
-      try {
-        text = readFileSync(workersJsonPath(this.d.home), 'utf8')
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== 'ENOENT') text = ''
-      }
-      if (text !== null) {
-        prev = parseWorkersFile(text)
-        if (!prev) {
-          // there but unreadable (torn, a newer schema): its session ids and running panes are not lost by a guess
-          this.frozen = true
-          this.d.audit('workers_file_unreadable', { path: workersJsonPath(this.d.home) })
-          return
-        }
-      }
-      let rawThreads: typeof this.rawPrev = {}
-      try {
-        rawThreads = (JSON.parse(text ?? '{}') as { threads?: typeof rawThreads }).threads ?? {}
-      } catch {
-        rawThreads = {}
-      }
+      this.aside = reg.aside
+      this.kept = {}
+      const rawThreads = reg.rawThreads
       this.rawPrev = rawThreads
-      for (const [id, e] of Object.entries(prev?.threads ?? {})) {
+      for (const [id, e] of Object.entries(reg.prev?.threads ?? {})) {
+        if (Object.hasOwn(this.aside, id)) {
+          this.kept[id] = rawThreads[id] ?? e // the hub reads it as unavailable: never probed, parked, re-checked or started
+          continue
+        }
         if (this.workers.has(id)) continue
         const resting = e.state === 'off' || e.state === 'parked' || e.state === 'failed'
         this.workers.set(id, blankWorker(id, enterAt(e.state, resting ? { ...e, pane_pid: 0 } : e)))
@@ -275,6 +287,7 @@ export class WorkerManager {
           this.cuts.restore(w0, rawThreads[id] ?? {}) // and the cut turn it kept (cut-turn-wiring.ts)
         }
         if (!resting) this.adoptPending.set(id, e)
+        else if (e.state !== 'off') this.lookAtStart.push(id)
       }
     }
     for (const [id, e] of [...this.adoptPending]) {
@@ -289,19 +302,7 @@ export class WorkerManager {
       if (p.kind === 'unknown') continue
       this.adoptPending.delete(id)
       if (p.kind === 'running' && p.pid === e.pane_pid && (await host.attachIfRunning(e.tmux)) === p.pid) {
-        host.onExit((exit) => void this.serial(async () => this.onExit(w, p.pid, exit)))
-        w.startedAt = this.d.now() // a start still waiting for its ready gets a full ready_s from here
-        // the idle clock carries on from the file (a restart buys no idle time); the pane's output time as it is now is seen, not
-        // a change, so a worker quiet before the restart is not busy for a window after it
-        const seeded = seedLastActive({
-          saved: e.last_active_at,
-          lastTurn: e.last_turn_at,
-          started: e.started_at,
-          nowMs: this.d.wallMs(),
-        })
-        w.idle = { lastActiveMs: seeded, activeMono: monoOf(seeded, this.d.wallMs(), this.d.now()), body: null }
-        w.busyWatch = { seen: await host.lastOutputAt(), changedAt: null }
-        w.turnSeenBusy = Boolean(e.turn_started_at) // a turn the last supervisor saw begin: quiet now ends it
+        await seedAttached(this.d, w, host, e, this.followExit(w, p.pid))
         this.d.audit('worker_adopted', { thread: id, pid: String(p.pid), state: e.state })
         const s = w.entry.state
         if (s === 'stopping') {
@@ -353,6 +354,47 @@ export class WorkerManager {
       const after = ending && raw.turn_wait_end !== 'off' ? restartAfter(raw) : null
       if (after) w.held = { since: this.d.now(), fresh: after.fresh, victim: null, forPointer: false }
     }
+    for (const id of this.haveList ? this.lookAtStart.splice(0) : []) await this.look(this.workers.get(id), 'adopt')
+  }
+
+  private followExit(w: WorkerRuntime, pid: number): (exit: PtyExit) => void {
+    return (exit) => void this.serial(async () => this.onExit(w, pid, exit))
+  }
+
+  /** workers.json is there and cannot be read: said once to the owner (the update line's way), audited once; the read is tried again each beat. */
+  private freeze(): void {
+    if (!this.frozen) this.d.audit('workers_file_unreadable', { path: workersJsonPath(this.d.home) })
+    this.frozen = true
+    this.frozenThread ??= this.d.defaultThread?.() ?? null
+    if (this.frozenThread)
+      this.notices.workersUnreadable(
+        this.frozenThread,
+        WORKERS_UNREADABLE_NOTICE.file.id,
+        WORKERS_UNREADABLE_NOTICE.file.text,
+      )
+  }
+
+  /** One look at a thread's pane when the record says nothing runs there (worker-repair.ts); true when the record was made true. */
+  private look(w: WorkerRuntime | undefined, why: LookWhy): Promise<boolean> {
+    return lookAtPane(
+      {
+        d: this.d,
+        usable: (id) => !this.frozen && this.adoptPending?.has(id) !== true,
+        thread: (id) => this.known.find((t) => t.id === id),
+        move: (x, to) => this.move(x, to),
+        follow: (x, pid) => this.followExit(x, pid),
+        folderHeldBy: (x) => {
+          const t = this.known.find((k) => k.id === x.id)
+          return t ? folderHeldBy(this, t, x) : undefined
+        },
+        changed: () => {
+          this.dirty = true
+          this.publish() // at once: the hub matches the hello's process group against pane_pid
+        },
+      },
+      w,
+      why,
+    )
   }
 
   // ---- the moves -------------------------------------------------------------------------------------------------------
@@ -389,6 +431,12 @@ export class WorkerManager {
     return w
   }
 
+  /** Threads refused folder_claimed whose folder is free now are parked again, error cleared (worker-folder.ts). */
+  private freeClaims(among: Iterable<WorkerRuntime>, skip: (id: string) => boolean): void {
+    for (const id of freedClaims(this, among, skip, (w, to) => this.move(w, to)))
+      this.d.audit('worker_folder_free', { thread: id })
+  }
+
   private fail(w: WorkerRuntime, code: WorkerFailureT, detail: string, axis?: CeilingAxis): void {
     // a start refused before anything ran is still a start that failed: off/parked -> starting -> failed, as the state machine
     // has it; a worker that is failed already only gets the new reason
@@ -414,11 +462,14 @@ export class WorkerManager {
     if (this.frozen)
       return this.d.audit('worker_start_refused', { thread: threadId, why: 'workers.json is unreadable' })
     if (this.adoptPending?.has(threadId)) return // its old session is still being looked for
+    if (Object.hasOwn(this.aside, threadId)) return refuseSetAside(this.d, threadId)
     const t = this.known.find((x) => x.id === threadId)
     if (!t) return this.d.audit('worker_start_refused', { thread: threadId, why: 'not a dedicated thread' })
     const w = this.worker(t)
     const s = w.entry.state
     if (s !== 'off' && s !== 'parked' && s !== 'failed') return // starting, live or on its way down: nothing to do
+    // a pane that is this thread's own session is taken as it is, before a start could clear it (worker-repair.ts)
+    if (await this.look(w, 'start')) return opts.fresh ? this.restartNow(threadId, opts) : undefined
     // a sub-thread that cannot start says so before it is asked about folders (it never shares its parent's, and the parent's
     // own folder is not a subfolder: never a wait for it), as the Mac's requestStart
     if (t.sub?.refusal) return this.fail(w, 'start_failed', t.sub.refusal)
@@ -443,20 +494,8 @@ export class WorkerManager {
         `the thread's ${what} cannot be read, so its folder is not known; fix it in config.json`,
       )
     }
-    // one session per folder: another worker there would edit the same files; except the agent folder (Main's own: sessions
-    // there do not touch git, OPTION-C 7.2), as on the Mac
-    const agentDir = this.d.agentDir?.() ?? null
-    const shared = agentDir !== null && folderKey(t.cwd) === folderKey(agentDir)
-    const other = shared
-      ? undefined
-      : [...this.workers.values()].find(
-          (o) =>
-            o.id !== w.id &&
-            folderKey(o.entry.cwd) === folderKey(t.cwd) &&
-            ['starting', 'live', 'busy', 'parking', 'stopping'].includes(o.entry.state) &&
-            !inOneFamily(t, this.known, o.id), // a parent and its folder-sharing sub-threads are one family
-        )
-    if (other) return this.fail(w, 'folder_claimed', `the session of ${other.id} works in ${t.cwd}`)
+    const other = folderHeldBy(this, t, w)
+    if (other) return this.fail(w, 'folder_claimed', `the session of ${other} works in ${t.cwd}`)
     // a fresh start someone asked for and the cap held stays fresh, whoever asks for the start that finally runs (the pointer's)
     const asked = Boolean(opts.fresh) || w.held?.fresh === true
     const fresh = asked || moved
@@ -640,8 +679,10 @@ export class WorkerManager {
     reason: 'message' | 'card_action' | 'control' | 'governor' = 'control',
   ): Promise<void> {
     this.d.audit('worker_wake', { thread: threadId, action, reason })
+    if (Object.hasOwn(this.aside, threadId)) return refuseSetAside(this.d, threadId) // nothing is done for it, whatever was asked
     const w0 = this.workers.get(threadId)
     if (action !== 'park' && action !== 'pointer' && this.slots.staleWake(w0, wakeAtMs)) return
+    if (action !== 'park') await this.look(w0, 'wake') // before a start, and before a failed entry drops a pointer
     const leaving = w0?.entry.state === 'parking' || w0?.entry.state === 'stopping'
     switch (action) {
       case 'park':
@@ -671,6 +712,7 @@ export class WorkerManager {
         const t = this.known.find((x) => x.id === threadId)
         if (!t) return
         const w = this.worker(t)
+        this.freeClaims([w], () => false) // a folder conflict that is over is no failure to answer nothing for
         const s = stateAfterSignin(w.entry, this.d.mainSignedIn, () => this.move(w, 'off'))
         const nowMs = this.d.wallMs()
         // a failed worker answers nothing (Main does); a wake older than the longest claim names messages Main already has
@@ -731,7 +773,10 @@ export class WorkerManager {
       case 'busy': {
         const seen = await this.lookAt(w)
         const rows = w.rows
-        if (rows) w.idle = noteScreen(w.idle, rows, this.d.wallMs(), this.d.now())
+        if (rows) {
+          w.idle = noteScreen(w.idle, rows, this.d.wallMs(), this.d.now())
+          await this.slots.noteFooter(w)
+        }
         if (rows) this.slots.noteLimitWait(w, rows) // Claude Code's own wait at a usage limit: the park skip
         const busy = await this.slots.isBusy(w)
         this.move(w, busy ? 'busy' : 'live')
@@ -823,33 +868,6 @@ export class WorkerManager {
     const c = await host.clientActivities()
     if (!c || c.length === 0) return false
     return this.d.wallMs() - Math.max(...c) < WORKER_TIMING.dialog_client_quiet_s * 1000
-  }
-
-  /**
-   * A pointer read back from workers.json for a worker with no pane: asleep, it is started (once) if the message is still wanted;
-   * failed, or past its deadline, it is dropped. A worker with a pane is settled by typePointer, which has the screen.
-   */
-  private async reviveOwed(pending: (id: string) => boolean): Promise<void> {
-    const nowMs = this.d.wallMs()
-    for (const w of this.workers.values()) {
-      // any owed pointer on a worker with no pane: read back from workers.json, or owed by a wake that came while the session
-      // was on its way down, or whose start was held (no login environment yet): it is started once, while still wanted
-      if (!w.owed.pending || pending(w.id)) continue
-      const s = w.entry.state
-      if (s === 'starting' || s === 'live' || s === 'busy' || s === 'parking' || s === 'stopping') continue
-      if (s === 'failed' || nowMs > (w.owed.until ?? 0) || !this.known.some((t) => t.id === w.id)) {
-        w.owed = NOTHING_OWED
-        // a start held for a slot only to type this pointer has nothing to do any more; one someone asked for still waits
-        if (w.held?.forPointer) w.held = null
-        this.dirty = true
-        continue
-      }
-      if ((s === 'off' || s === 'parked') && !w.owed.revived) {
-        await this.startNow(w.id, { forPointer: true })
-        // only a start that happened counts: a held one is asked again next tick, until the deadline
-        if (w.entry.state === 'starting') w.owed = { ...w.owed, revived: true }
-      }
-    }
   }
 
   /** One tick of the owed pointer on a live session (owed-pointer.ts): typed, held, or settled when late. True: tick used up. */
@@ -969,6 +987,8 @@ export class WorkerManager {
       mainPanePid: this.d.mainPanePid(),
       threads,
       own,
+      aside: this.aside,
+      kept: this.kept,
     })
     writeWorkersFile(this.d.home, file)
     this.d.onPublish?.(file, this.ownedPgids())

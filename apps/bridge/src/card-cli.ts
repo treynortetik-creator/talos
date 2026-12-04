@@ -15,6 +15,7 @@ import { parseArgs } from 'node:util'
 import {
   type CardBinding,
   CLI_FIELD_KEY,
+  cleanPastedLinkCode,
   clipUnits,
   DeviceId,
   PEER_DAILY_CAP_MAX,
@@ -43,12 +44,14 @@ const MAX_COMMANDS = 8
 const MAX_WORDS = 8
 
 /**
- * The only commands a card may carry. Nothing that prints or writes a one-time code or a secret is on it (`peer link`, `peer create`,
- * `peer rotate`), and neither is `peer add`, which cannot succeed without a secret file a card is not allowed to name: a code shown on a
- * card is copied into the web app's and the Mac app's stores and the relay's log, which a card cannot keep it out of yet.
+ * The only commands a card may carry. `peer link` is on it, alone on its card, because its one-time code never becomes text: the run
+ * keeps it in a variable and hands it once to the app that approved the card (`CodeSink`), which shows it and keeps it nowhere. Nothing
+ * that prints a secret that lasts is on it (`peer create`, `peer rotate`), and neither is `peer add`, which cannot succeed without a
+ * secret file a card is not allowed to name.
  */
 export const CARD_CLI_ALLOWED = [
   'peer accept',
+  'peer link',
   'peer list',
   'peer remove',
   'peer secret-forget',
@@ -57,7 +60,6 @@ export const CARD_CLI_ALLOWED = [
 ] as const
 /** Commands that exist for the agent but not on a card, and the plain reason a card is refused for them. */
 const NOT_ON_A_CARD: Record<string, string> = {
-  'peer link': 'makes a one-time code',
   'peer create': 'makes a secret',
   'peer rotate': 'makes a secret',
   'peer add': 'needs a secret file',
@@ -119,10 +121,16 @@ export function parseCliArg(v: unknown): { ok: true; argvs: string[][] } | { ok:
     if (argvs.some((x) => x.join(' ') === argv.join(' '))) continue
     argvs.push(argv)
   }
+  if (argvs.length > 1 && argvs.some(isPeerLink))
+    return {
+      ok: false,
+      error: 'a pairing code is shown to the owner alone: `peer link` must be the only command on its card',
+    }
   return { ok: true, argvs }
 }
 
 const argvLine = (a: readonly string[]) => `${LINE_START}${a.join(' ')}`
+const isPeerLink = (a: readonly string[]): boolean => agentUnlessLocked(a) === 'peer link'
 
 /** The check code of a list of commands. */
 export function argvHash(argvs: readonly (readonly string[])[]): string {
@@ -134,6 +142,7 @@ const REVOKE_PREFIX = 'Removes access for '
 type Parsed = { name?: string; host?: string; cap?: number }
 const OPTION_SETS: Record<string, { opts: readonly string[]; positionals: number; need?: string }> = {
   'peer accept': { opts: ['name', 'cap'], positionals: 1, need: 'name' },
+  'peer link': { opts: ['cap'], positionals: 1 },
   'peer list': { opts: [], positionals: 0 },
   'peer remove': { opts: [], positionals: 1 },
   'peer secret-forget': { opts: [], positionals: 1 },
@@ -204,6 +213,8 @@ export function plainSentence(argv: readonly string[], deviceNote?: string): str
   switch (agentUnlessLocked(argv)) {
     case 'peer accept':
       return `Connects to the agent at ${host} and calls it ${name}${perDay}.`
+    case 'peer link':
+      return `Makes a one-time pairing code for ${name}${perDay}, and shows it to you once.`
     case 'peer list':
       return 'Lists the agents you have linked.'
     case 'peer remove':
@@ -276,6 +287,17 @@ export type RunCli = (
  */
 export type CardCliResult = { ok: boolean; ran: number; text: string; owner: string }
 
+/**
+ * Where a pairing code goes: once, to the app that approved the card (card-code.ts). `ready` is false when this relay or app cannot show
+ * one, and then a `peer link` card runs nothing. `give` is false when the code could not be sent; the run never keeps it either way.
+ */
+export type CodeSink = { readonly ready: boolean; give(code: string): boolean }
+export const CODE_NEEDS_UPDATE =
+  'To show a pairing code, the app or relay needs updating, so nothing was run. Update them, then ask your agent for a new card.'
+export const CODE_CREATED = 'Pairing code created'
+export const CODE_CANCELLED = "The code couldn't reach your device, so it was cancelled."
+export const CODE_UNREAD_CANCELLED = "The code couldn't be read, so it was cancelled."
+
 const hide = (s: string) => s.replace(/talos-link:\S+|whsec_\S+/g, '(hidden)')
 const RESULT_MAX = 500
 
@@ -285,12 +307,18 @@ const RESULT_MAX = 500
  * than ten minutes. A `devices revoke` still never takes the last approved device nor the one his latest message came from.
  * They run with the AGENT profile of the CLI (no secret is printed or read) in a fresh 0700 folder removed afterwards. (An agent session reaches none of this: the only caller is the owner's signed card.resolve in inbound-cards.ts.)
  */
-export async function runCardCli(ctx: BridgeContext, row: LedgerRow, run: RunCli): Promise<CardCliResult> {
+export async function runCardCli(
+  ctx: BridgeContext,
+  row: LedgerRow,
+  run: RunCli,
+  sink?: CodeSink,
+): Promise<CardCliResult> {
   const stop = (text: string): CardCliResult => ({ ok: false, ran: 0, text, owner: text })
   if (payloadHash(row.binding) !== row.payload_hash)
     return stop('The card no longer matches what you approved, so nothing was run.')
   const argvs = cliOfBinding(row.binding)
   if (!argvs || argvs.length === 0) return stop('The commands on this card could not be checked, so nothing was run.')
+  if (argvs.some(isPeerLink) && !sink?.ready) return stop(CODE_NEEDS_UPDATE)
   const tap = Date.parse(row.resolution?.at ?? '')
   if (row.resolution?.action !== 'primary' || !Number.isFinite(tap))
     return stop('This card was not approved, so nothing was run.')
@@ -312,6 +340,23 @@ export async function runCardCli(ctx: BridgeContext, row: LedgerRow, run: RunCli
       owner: clipUnits([t, ...(shown.length ? [shown.join('\n')] : [])].join('\n\n'), RESULT_MAX),
     }
   }
+  // `peer remove <name>`, run here with the same authority and folder as the card's own commands; its words are never shown
+  const cancelLink = async (name: string): Promise<number> => {
+    const quiet: CliIO = {
+      isTerminal: true,
+      out: () => {},
+      err: () => {},
+      prompt: async () => '',
+      readSecret: async () => '',
+      sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+      now: () => ctx.clock.now(),
+    }
+    try {
+      return await run(['peer', 'remove', name], quiet, raw, { cwd, peerAgentProfile: true, bridgeCaller: true })
+    } catch {
+      return 1
+    }
+  }
   try {
     for (const [i, argv] of argvs.entries()) {
       const line = argvLine(argv)
@@ -327,9 +372,16 @@ export async function runCardCli(ctx: BridgeContext, row: LedgerRow, run: RunCli
         return { ...summary(`${i ? `Ran ${i} of ${argvs.length}. ` : ''}Stopped at ${line}: ${no}`), ran: i }
       }
       const lines: string[] = []
+      // `peer link` prints its one-time code on a line of its own: that line goes into this variable and into no list of lines, so
+      // it can reach no result, notice or log. The only way out is `sink.give`, once, below.
+      let secret: string | undefined
+      const keep = isPeerLink(argv)
       const io: CliIO = {
         isTerminal: true,
-        out: (l) => lines.push(l),
+        out: (l) => {
+          if (keep && parsePeerLinkCode(cleanPastedLinkCode(l)).ok) secret = cleanPastedLinkCode(l)
+          else lines.push(l)
+        },
         err: (l) => lines.push(l),
         prompt: async () => {
           throw new Error('this command needs something typed in a terminal, so it cannot run from a card')
@@ -347,7 +399,26 @@ export async function runCardCli(ctx: BridgeContext, row: LedgerRow, run: RunCli
         lines.push((e as Error).message)
         code = 1
       }
-      shown.push(hide(`${line}${lines.length ? `\n${lines.join('\n')}` : ''}`))
+      shown.push(hide(keep && code === 0 ? line : `${line}${lines.length ? `\n${lines.join('\n')}` : ''}`))
+      if (keep && code === 0) {
+        const read = secret !== undefined
+        const given = read && sink?.give(secret as string) === true
+        secret = undefined
+        if (given) return { ok: true, ran: argvs.length, text: CODE_CREATED, owner: CODE_CREATED }
+        // the code never left this Mac, so cancelling the link is safe: run `peer remove` ourselves, and say so
+        const name = argv[2] ?? ''
+        if ((await cancelLink(name)) === 0) {
+          const text = read ? CODE_CANCELLED : CODE_UNREAD_CANCELLED
+          return { ok: false, ran: i + 1, text, owner: text }
+        }
+        const why = read ? 'could not be sent to the app' : 'could not be read'
+        return {
+          ...summary(
+            `A pairing code was made but ${why}, so you were not shown it. Run talos-app peer remove ${name} and ask your agent for a new card.`,
+          ),
+          ran: i + 1,
+        }
+      }
       if (code !== 0) {
         const why = lines[lines.length - 1] ?? `it exited with ${code}`
         return { ...summary(`Stopped at ${line}: ${why}`), ran: i + 1 }

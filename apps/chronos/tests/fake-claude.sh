@@ -33,6 +33,14 @@ case "${FAKE_MODE:-ok}" in
   alldenied) denied_stream 2 2; exit 0 ;;
   somedenied) denied_stream 3 1; exit 0 ;;
   hang) exec sleep 120 ;;
+  # a stall with the plan's limit hit: a fresh rate-limit record is written (status rejected, resets in $FAKE_RESETS_IN seconds), no output
+  hang_limited) now=$(date +%s)
+    seven=null; [ -n "${FAKE_SEVEN_RESETS_IN:-}" ] && seven="{\"utilization\": 0.5, \"resetsAt\": $((now + FAKE_SEVEN_RESETS_IN))}"
+    typ=""; [ -n "${FAKE_RATE_TYPE:-}" ] && typ=", \"rate_limit_type\": \"$FAKE_RATE_TYPE\""
+    printf '{"captured_ts": %s, "job": "other", "status": "%s"%s, "seven_day": %s, "five_hour": {"utilization": %s, "resetsAt": %s}}' \
+      "${FAKE_CAPTURED:-$now}" "${FAKE_RATE_STATUS:-rejected}" "$typ" "$seven" "${FAKE_UTIL:-1.0}" "$((now + ${FAKE_RESETS_IN:-7200}))" > "$FAKE_RATE_FILE"
+    exec sleep 120 ;;
+  hang_text) echo "${FAKE_ERR_TEXT:-Claude usage limit reached. Your limit will reset at 9pm.}" >&2; exec sleep 120 ;;
   fail) echo "simulated failure"; exit 1 ;;
   iserror) say "the model reported an error" true; exit 0 ;;
   nomarker) say "did the thing but forgot the marker"; [ -n "$report" ] && echo "report" > "$report"; exit 0 ;;

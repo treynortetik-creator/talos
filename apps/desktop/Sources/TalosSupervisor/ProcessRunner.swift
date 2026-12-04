@@ -19,8 +19,9 @@ public enum ProcessRunner {
   /// waits on (WorkerTickWatch.swift).
   public static func run(
     _ argv: [String], env: [String: String]? = nil, cwd: String? = nil, timeout: Double = 10,
-    started: ((Int32) -> Void)? = nil, exited: (@Sendable () -> Void)? = nil
+    started: ((Int32) -> Void)? = nil, exited: (@Sendable () -> Void)? = nil, killGroup: Bool = false
   ) -> RunResult {
+    if killGroup { return runInOwnGroup(argv, env: env, cwd: cwd, timeout: timeout, started: started, exited: exited) }
     guard let exe = argv.first else { return RunResult(status: 127, stdout: Data(), stderr: Data(), timedOut: false) }
     let p = Process()
     p.executableURL = URL(fileURLWithPath: exe)
@@ -73,6 +74,96 @@ public enum ProcessRunner {
     let status = p.isRunning ? -1 : p.terminationStatus
     let (o, e) = box.get()
     return RunResult(status: status, stdout: o, stderr: e, timedOut: timedOut)
+  }
+}
+
+extension ProcessRunner {
+  /// `run` for a command that starts others (an installer, an updater): the command leads its own process group (`POSIX_SPAWN_SETPGROUP`,
+  /// as the updater's helpers do), so the time limit ends the command AND everything it started, and so does a normal exit (a straggler
+  /// that outlived its leader and holds the pipes is ended too). Output is read to its end like `run`.
+  static func runInOwnGroup(
+    _ argv: [String], env: [String: String]?, cwd: String?, timeout: Double, started: ((Int32) -> Void)?, exited: (@Sendable () -> Void)?
+  ) -> RunResult {
+    func failed(_ why: String) -> RunResult { RunResult(status: 127, stdout: Data(), stderr: Data(why.utf8), timedOut: false) }
+    guard let exe = argv.first else { return failed("") }
+    var outFds: [Int32] = [0, 0]
+    var errFds: [Int32] = [0, 0]
+    guard pipe(&outFds) == 0 else { return failed("pipe failed") }
+    guard pipe(&errFds) == 0 else {
+      close(outFds[0]); close(outFds[1])
+      return failed("pipe failed")
+    }
+    var attr: posix_spawnattr_t?
+    posix_spawnattr_init(&attr)
+    defer { posix_spawnattr_destroy(&attr) }
+    posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT))
+    posix_spawnattr_setpgroup(&attr, 0)  // a new group led by the child
+    var fa: posix_spawn_file_actions_t?
+    posix_spawn_file_actions_init(&fa)
+    defer { posix_spawn_file_actions_destroy(&fa) }
+    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0)
+    posix_spawn_file_actions_adddup2(&fa, outFds[1], 1)
+    posix_spawn_file_actions_adddup2(&fa, errFds[1], 2)
+    if let cwd { posix_spawn_file_actions_addchdir_np(&fa, cwd) }
+    let cArgs = argv.map { strdup($0) } + [nil]
+    let environment = env ?? ProcessInfo.processInfo.environment
+    let cEnv = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+    defer { (cArgs + cEnv).forEach { free($0) } }
+    var pid: pid_t = 0
+    let rc = posix_spawn(&pid, exe, &fa, &attr, cArgs, cEnv)
+    close(outFds[1]); close(errFds[1])
+    guard rc == 0 else {
+      close(outFds[0]); close(errFds[0])
+      return failed("could not start \(exe) (error \(rc))")
+    }
+    started?(pid)
+    let box = OutputBox()
+    let readers = DispatchGroup()
+    for (fd, isOut) in [(outFds[0], true), (errFds[0], false)] {
+      readers.enter()
+      DispatchQueue.global(qos: .userInitiated).async {
+        var data = Data()
+        var buf = [UInt8](repeating: 0, count: 8192)
+        while true {
+          let n = read(fd, &buf, buf.count)
+          if n > 0 { data.append(buf, count: n) } else if n < 0 && errno == EINTR { continue } else { break }
+        }
+        close(fd)
+        box.set(data, isOut: isOut)
+        readers.leave()
+      }
+    }
+    var status: Int32 = 0
+    func reaped() -> Bool { waitpid(pid, &status, WNOHANG) == pid }
+    var timedOut = false
+    var done = reaped()
+    let deadline = Date().addingTimeInterval(timeout)
+    while !done {
+      if Date() >= deadline {
+        timedOut = true
+        killpg(pid, SIGTERM)
+        let grace = Date().addingTimeInterval(2)
+        while !done, Date() < grace { usleep(20_000); done = reaped() }
+        if !done {
+          killpg(pid, SIGKILL)
+          let last = Date().addingTimeInterval(2)
+          while !done, Date() < last { usleep(20_000); done = reaped() }
+        }
+        break
+      }
+      usleep(20_000)
+      done = reaped()
+    }
+    exited?()
+    // the leader is gone (or ended): whatever it left in its group goes too, so no pipe stays open and nothing keeps running
+    killpg(pid, SIGTERM)
+    usleep(50_000)
+    killpg(pid, SIGKILL)
+    _ = readers.wait(timeout: .now() + 3)
+    let (o, e) = box.get()
+    let code: Int32
+    if !done { code = -1 } else if (status & 0x7f) == 0 { code = (status >> 8) & 0xff } else { code = 128 + (status & 0x7f) }
+    return RunResult(status: code, stdout: o, stderr: e, timedOut: timedOut)
   }
 }
 

@@ -1,9 +1,10 @@
 // The three card frames. Split out of frames.ts, which re-exports them.
 import { z } from 'zod'
 import { DIALOG_MAX_OPTIONS, DIALOG_MAX_QUESTIONS } from './dialog-files.ts'
-import { frame, ownerFrame } from './frame-base.ts'
-import { CardId, Sha256Ref } from './ids.ts'
+import { frame, ownerFrame, strictFrame } from './frame-base.ts'
+import { CardId, Sha256Ref, Ulid } from './ids.ts'
 import { Card } from './models.ts'
+import { PEER_LINK_CODE_MAX, parsePeerLinkCode } from './peer-link.ts'
 import { PermissionExplain } from './permission-explain.ts'
 
 export const CardCreateFrame = frame('card.create', { card: Card })
@@ -90,4 +91,26 @@ export const CardUpdateFrame = frame('card.update', {
   reason: z.string().max(80).optional(), // expired, mac_offline_too_long, hash_mismatch, ...
   /** A permission card's explanation (permission-explain.ts); the update leaves the card's state alone. Older readers ignore it. */
   explain: PermissionExplain.optional().catch(undefined),
+})
+
+/**
+ * The bridge's hello and the relay's `ready` list this: the Mac can show the owner a `peer link` card's pairing code through
+ * `card.code`, and this relay carries it to the one app socket that approved the card. The app lists it in its own hello when this
+ * build draws the code.
+ */
+export const CARD_CODE_FEATURE = 'card-code/1'
+
+/**
+ * The one-time pairing code of an approved `peer link` card (feature card-code/1), sent ONCE by the Mac to the app socket that sent the
+ * owner's `card.resolve` (`ref` is that frame's id; the relay finds the socket by it, the way it finds the asker of a request). It is
+ * never stored, queued, replayed, pushed or given a `relay.seq`, in the relay or the Mac, and it is not part of the card's result or
+ * thread: the page shows it from memory, once. Strict, no defaults; the code must be exactly a link code, with no space around it.
+ */
+export const CardCodeFrame = strictFrame('card.code', {
+  ref: Ulid,
+  card_id: CardId,
+  code: z
+    .string()
+    .max(PEER_LINK_CODE_MAX)
+    .refine((s) => s === s.trim() && parsePeerLinkCode(s).ok, 'not a link code'),
 })

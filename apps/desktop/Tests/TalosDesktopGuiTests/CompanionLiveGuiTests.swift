@@ -77,7 +77,7 @@ final class LiveFixture {
 }
 
 @MainActor
-@Suite("Companion LIVE panels", .serialized, .enabled(if: guiTestsEnabled))
+@Suite("Companion LIVE panels", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
 struct CompanionLiveGuiTests {
   @Test func theTrayAndTheReplyCardStayOutOfCapturesAndSharesWhenOpened() throws {
     let t = LiveFixture()

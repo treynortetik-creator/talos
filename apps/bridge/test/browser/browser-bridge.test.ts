@@ -4,6 +4,7 @@
 // that does as it likes could. "Nothing happened" is proved by a good frame sent LAST: once it lands, those before it were handled.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import {
+  BROWSER_CLICK_MODS_FEATURE,
   BROWSER_VIEW_FEATURE,
   type BrowserEventT,
   createDeviceKey,
@@ -164,6 +165,25 @@ describe('the browser through the bridge', () => {
     expect(fromBridge(x, 'browser.closed')).toEqual([])
   })
 
+  test('only an open and a close are remembered as seen: an input is dropped by its number, not stored', async () => {
+    const { x, cdp: c } = await start()
+    const id = vid()
+    const open = await openFrame(x, id)
+    push(x, open)
+    await waitFor(() => c.casting().length === 1, t(5000), 'the screencast')
+    c.paint(fakeJpeg(640, 400))
+    await waitFor(() => fromBridge(x, 'browser.frame').length === 1, t(5000), 'the picture')
+    push(x, { ...mkFrame('browser.ack'), view_id: id, upto: 1 })
+    const first = await inputFrame(x, id, 1, text('once'))
+    push(x, first)
+    await waitFor(() => typed(c).length === 1, t(5000), 'the input')
+    expect(x.bridge.ctx.store.hasSeen(open.id as string)).toBe(true)
+    expect(x.bridge.ctx.store.hasSeen(first.id as string)).toBe(false)
+    push(x, first) // the same bytes again: the number is behind, so nothing is typed twice
+    await barrier(x, c, id, 2)
+    expect(typed(c)).toEqual(['once', 'GOOD'])
+  })
+
   test('another PINNED device cannot type into or close a view it did not open', async () => {
     const { x, cdp: c } = await start()
     const other = await createDeviceKey()
@@ -234,11 +254,19 @@ describe('the browser through the bridge', () => {
     expect(answered(x, changed.id)).toBe(true)
   })
 
+  test('browser-click-mods/1 is listed with the view, last of all (an older page goes without it first), and never without a browser', () => {
+    const all = bridgeFeatures({ browser: {} })
+    expect(all.at(-1)).toBe(BROWSER_CLICK_MODS_FEATURE)
+    expect(all.at(-2)).toBe(BROWSER_VIEW_FEATURE)
+    expect(bridgeFeatures({})).not.toContain(BROWSER_CLICK_MODS_FEATURE)
+  })
+
   test('browser-view/1 is listed with the browser down, and an open is refused with the reason', async () => {
     const { x, cdp: c, keeper } = await start(false)
     expect(keeper.started).toBe(1)
     expect(bridgeFeatures(x.bridge.ctx)).toContain(BROWSER_VIEW_FEATURE)
     expect(hellos(x).at(-1)).toContain(BROWSER_VIEW_FEATURE)
+    expect(hellos(x).at(-1)).toContain(BROWSER_CLICK_MODS_FEATURE)
     keeper.reason = 'Chrome for Testing is not installed on this computer.'
     const id = vid()
     push(x, await openFrame(x, id))

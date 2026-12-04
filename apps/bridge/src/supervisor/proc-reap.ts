@@ -144,6 +144,15 @@ function scan(nonce: string, d: ReapDeps, notBeforeBootMs?: number): Scan {
   return out
 }
 
+/**
+ * Is this pid the leader of its own process group, with a process in that group holding exactly this launch's nonce? The pane of a
+ * thread session's own launch; a pane of any other name, launch or program is not (worker-repair.ts).
+ */
+export function paneIsLaunch(pid: number, nonce: string, d: ReapDeps = systemReapDeps()): boolean {
+  if (!Number.isInteger(pid) || pid <= 1 || d.pgid(pid) !== pid) return false
+  return findLaunchProcs(nonce, d).some((f) => f.pgid === pid)
+}
+
 export type ReapResult = { found: number; killed: number[] }
 
 /**

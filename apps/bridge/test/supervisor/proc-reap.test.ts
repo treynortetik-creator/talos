@@ -7,6 +7,7 @@ import { t } from '@talos-app/testkit'
 import {
   bootMsNow,
   findLaunchProcs,
+  paneIsLaunch,
   REAP_GRACE_MS,
   REAP_START_SLACK_MS,
   type ReapDeps,
@@ -54,6 +55,38 @@ function world(procs: Fake[], o: { immune?: number[]; reuse?: number[]; self?: {
   return { d, kills, table }
 }
 const env = (nonce: string) => ['PATH=/usr/bin', `TALOS_APP_WORKER_NONCE=${nonce}`, 'HOME=/home/alex']
+
+describe('a pane that is a thread session’s own launch (paneIsLaunch)', () => {
+  it('leads its own process group, with a process in that group holding exactly the launch nonce', () => {
+    const w = world([
+      { pid: 300, pgid: 300, env: ['PATH=/usr/bin'], start: 'a' }, // the pane's shell
+      { pid: 301, pgid: 300, env: env(NONCE), start: 'b' }, // the agent in it
+    ])
+    expect(paneIsLaunch(300, NONCE, w.d)).toBe(true)
+  })
+  it('is not a pane whose group holds another launch’s nonce, even when the nonce runs elsewhere', () => {
+    const w = world([
+      { pid: 300, pgid: 300, env: env(OTHER), start: 'a' },
+      { pid: 310, pgid: 310, env: env(NONCE), start: 'b' }, // another group
+    ])
+    expect(paneIsLaunch(300, NONCE, w.d)).toBe(false)
+  })
+  it('is not a pid that left the group it once led, though the nonce still runs in that group', () => {
+    const w = world([
+      { pid: 300, pgid: 500, env: ['PATH=/usr/bin'], start: 'a' }, // moved to another group
+      { pid: 301, pgid: 300, env: env(NONCE), start: 'b' }, // still in the group 300 named
+    ])
+    expect(paneIsLaunch(300, NONCE, w.d)).toBe(false)
+  })
+  it('is not a pid that merely sits in the group (it must lead it), nor pid 1 or a bad pid', () => {
+    const w = world([
+      { pid: 300, pgid: 300, env: ['PATH=/usr/bin'], start: 'a' },
+      { pid: 301, pgid: 300, env: env(NONCE), start: 'b' },
+    ])
+    expect(paneIsLaunch(301, NONCE, w.d)).toBe(false)
+    for (const pid of [1, 0, -5, 1.5]) expect(paneIsLaunch(pid, NONCE, w.d)).toBe(false)
+  })
+})
 
 describe('finding what a launch left (by its nonce)', () => {
   it('finds exactly the processes whose environment holds the whole entry', () => {

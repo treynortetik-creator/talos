@@ -6,7 +6,9 @@ import {
   ALWAYS_ALLOW_TOOLS_FEATURE,
   ASK_TABS_FEATURE,
   ATTEST_FEATURE,
+  BROWSER_CLICK_MODS_FEATURE,
   BROWSER_VIEW_FEATURE,
+  CARD_CODE_FEATURE,
   DRIVING_FEATURE,
   FILES_FEATURE,
   FILES_PUT_FEATURE,
@@ -29,6 +31,7 @@ import {
   ORIGINAL_TS_FEATURE,
   PEER_FEATURE,
   PLUGIN_ADD_FEATURE,
+  PLUGIN_ADD_TARGET_FEATURE,
   PROBLEMS_FEATURE,
   PROBLEMS_INSTALL_FEATURE,
   PROBLEMS_OWN_ATTACHED_FEATURE,
@@ -38,6 +41,7 @@ import {
   SCHEDULES_FEATURE_V2,
   SEARCH_FEATURE,
   SESSION_FEATURE,
+  SESSION_TYPE_COMMAND_FEATURE,
   SETTINGS_LOCK_FEATURE,
   SPEAK_FEATURE,
   SUBTHREADS_FEATURE,
@@ -49,6 +53,8 @@ import {
   THREAD_SESSIONS_FEATURE,
   THREADS_FEATURE,
   TURN_PUSH_FEATURE,
+  USAGE_SPEND_FEATURE,
+  VOICE_LOCAL_FEATURE,
 } from '@talos-app/protocol'
 import { isLoopbackUrl } from './config.ts'
 
@@ -73,6 +79,8 @@ export function bridgeFeatures(svc: {
   memory?: { available: boolean } | undefined
   health?: { available: boolean } | undefined
   speak?: { available: boolean } | undefined
+  /** Voice on this Mac (src/voice): a live main bridge on a Mac, the one that answers `voice.local`. */
+  voiceLocal?: { available: boolean } | undefined
   /** The folder picker (src/folders): present on a live main bridge, which is the one that answers `fs.list`. */
   folders?: { available: boolean } | undefined
   /** The Files pane (src/files): present on a live main bridge, which is the one that answers `files.*`. */
@@ -97,6 +105,8 @@ export function bridgeFeatures(svc: {
   browser?: object | undefined
   /** "Add plugin to agent" (src/plugins): present on a live main bridge, which is the one that answers `plugin.add.request`. */
   agentPlugins?: unknown
+  /** A session's pane the bridge can type a built-in into (src/session/typed-command.ts): a live main bridge with tmux. */
+  panes?: unknown
   /** Sub-threads: advertised only while the Mac app reports it checks a sub-thread's folder (workers.json). */
   config?: { subthreadsSupported?(): boolean }
 }): string[] {
@@ -136,6 +146,8 @@ export function bridgeFeatures(svc: {
     ...(svc.peers ? [PEER_FEATURE] : []),
     // the form in Settings > Plugins is shown only to a bridge that lists it (an older one would ignore the frame); before attest/1
     ...(svc.agentPlugins ? [PLUGIN_ADD_FEATURE] : []),
+    // the same service takes `target: {thread}` on that frame (one thread only): an app sends a thread target only to a bridge that lists this
+    ...(svc.agentPlugins ? [PLUGIN_ADD_TARGET_FEATURE] : []),
     // the config takes every stock theme id (iris, harbor): always on, last, where an older page goes without it
     THEMES_V2_FEATURE,
     // reads the newer Always allow kinds (generic, schedule, undo, config); before attest/1, which a test pins last
@@ -152,12 +164,19 @@ export function bridgeFeatures(svc: {
     ASK_TABS_FEATURE,
     // the same for the generic menu card (dialog-card.ts); before attest/1, which a test pins last
     GENERIC_SELECT_FEATURE,
+    // asks the relay whether it reads the company spend meter's dollars (`rate_limits[].used_usd`, `limit_usd`, `period`) and reads its answer
+    // past 20; only the relay answers it; before attest/1, which a test pins last
+    USAGE_SPEND_FEATURE,
     // checks a native.act signed by a phone's certified act-device key; only the relay reads it. Before attest/1, which a test pins last
     NATIVE_ACT_DEVICE_FEATURE,
+    // a `peer link` card's pairing code goes to the approving app through the relay (card-code.ts); before attest/1, which a test pins last
+    CARD_CODE_FEATURE,
     // answers a phone's attest.request (BYOR phase 4): last, where an older page goes without it
     ATTEST_FEATURE,
     // last: an older page goes without it. Only while the Mac app's run channel is connected
     ...(svc.paneRun?.available ? [RUN_PANE_FEATURE] : []),
+    // reads `session.control {action:'type_command'}`; before the terminal view, whose features the tests pin last
+    ...(svc.panes ? [SESSION_TYPE_COMMAND_FEATURE] : []),
     // after everything else: a page that reads only the first 20 goes without it, as it goes without the view
     ...(svc.term?.available ? [TERM_VIEW_FEATURE] : []),
     // typing into the pane (piece 2): only when the Mac can write keys; it follows the view, so an older page goes without it too
@@ -166,6 +185,11 @@ export function bridgeFeatures(svc: {
     ...(svc.term?.available && svc.term.canShell ? [TERM_SHELL_FEATURE] : []),
     // the browser panel, whether or not Chrome answers just now: newest, so an older page goes without it first
     ...(svc.browser ? [BROWSER_VIEW_FEATURE] : []),
+    // a click's `mods` (Cmd-click opens a link in a new tab): a page sends them only to a bridge that lists this, since an older
+    // bridge's strict schema refuses a click that has them. Near the end, so an older page goes without it first
+    ...(svc.browser ? [BROWSER_CLICK_MODS_FEATURE] : []),
+    // Settings > Voice shows its download, picker and sample only to a bridge that lists this (an older one would refuse the frame)
+    ...(svc.voiceLocal?.available ? [VOICE_LOCAL_FEATURE] : []),
   ]
 }
 

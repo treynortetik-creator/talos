@@ -24,6 +24,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
+import { t } from '../packages/testkit/src/time-factor.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
@@ -42,13 +43,14 @@ const TMP = realpathSync(tmpdir())
 const dirs: string[] = []
 // Each test's folders go as soon as it ends: two tests build 10,000 and 20,000 names to hit kit.py's limits, and removing every
 // test's tree in one afterAll ran past the hook budget on a loaded machine. Only the sealed vendor copy (0555 folders) needs
-// write access back first, so chmod walks that one folder, not the big trees.
+// write access back first, so chmod walks that one folder, not the big trees. Even so, removing 10,000 folders ran past the
+// project hook limit (10 s x the time factor) in a gate that ran at factor 1 on a loaded machine, so this hook gets 60 s x the factor.
 afterEach(() => {
   for (const d of dirs.splice(0)) {
     spawnSync('chmod', ['-R', 'u+w', join(d, 'opt')])
     rmSync(d, { recursive: true, force: true })
   }
-})
+}, t(60_000))
 
 /** A scratch box: a Talos distro's marker, talos's home, and a stand-in for `talos-wsl.sh isolation`. */
 function box(o: { isolated?: boolean } = {}) {

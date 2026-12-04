@@ -208,6 +208,10 @@ export function paths(home: string, inboxRoot: string = join(homedir(), '.talos-
     bridgeKey: join(home, 'bridge.key'),
     bridgeKeyNext: join(home, 'bridge.key.next'),
     bridgeKeyPrev: join(home, 'bridge.key.prev'),
+    /** `talos-app join`: a folder of keys made for servers that have not yet accepted them (one file per server), then the key a --replace left and the key an --undo set aside. All private keys, all 0600. */
+    bridgeKeyJoinDir: join(home, 'join-keys'),
+    bridgeKeyReplaced: join(home, 'bridge.key.replaced'),
+    bridgeKeyUndone: join(home, 'bridge.key.undone'),
     /** The rotation certificates the OLD key signed (attest.ts): 0600, a JSON array, appended by `rotate`. */
     bridgeRotations: join(home, 'bridge.rotations.json'),
     devicesJson: join(home, 'devices.json'),

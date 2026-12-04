@@ -42,6 +42,18 @@ describe('the preamble', () => {
     expect(defaultPreamble('trip')).toBe(swiftDefault('trip'))
     expect(workerPreamble(agent(), 'trip')).toBe(swiftDefault('trip'))
   })
+  it('for a worker outside the agent folder it names the absolute state file; a WORKER.md is left as written', () => {
+    const d = agent()
+    const file = join(d, 'threads', 'trip.state.md')
+    const t = workerPreamble(d, 'trip', join(d, 'elsewhere'))
+    expect(t).toContain(`Keep ${file} current the same turn`)
+    expect(t).not.toContain('Keep threads/trip.state.md')
+    expect(t).toBe(defaultPreamble('trip', file))
+    // inside the agent folder the relative path is right, and the Mac's text stays word for word
+    expect(workerPreamble(d, 'trip', null)).toBe(swiftDefault('trip'))
+    expect(workerPreamble(d, 'trip')).toBe(swiftDefault('trip'))
+    expect(workerPreamble(agent('Work on the trip.\n'), 'trip', '/x')).toBe('Work on the trip.\n')
+  })
   it('names the thread’s live state file, not the old thread file', () => {
     const t = defaultPreamble('trip')
     expect(t).toContain(

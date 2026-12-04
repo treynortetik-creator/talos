@@ -13,10 +13,50 @@ struct OnboardingFlowTests {
   }
 
   private let toSignIn: [OnboardingFlow.Event] = [.getStarted, .downloadProgress(pct: 50), .downloadDone(signedIn: false)]
-  private let toPhone: [OnboardingFlow.Event] = [.getStarted, .downloadDone(signedIn: false), .signInPressed, .signInEnded(success: true, message: nil)]
+  private let toPhone: [OnboardingFlow.Event] = [.getStarted, .downloadDone(signedIn: false), .signInPressed, .signInEnded(success: true, message: nil), .agentUp(hasServer: false, thisMacPinned: true)]
   private let toConfirm: [OnboardingFlow.Event] = [
-    .getStarted, .downloadDone(signedIn: true), .phoneLinkKnown(true), .choosePhone, .pairLink("https://r.example/enroll#abc"), .pairWords(["amber", "falcon", "river", "stone"]),
+    .getStarted, .downloadDone(signedIn: true), .agentUp(hasServer: true, thisMacPinned: true), .phoneLinkKnown(true), .choosePhone, .pairLink("https://r.example/enroll#abc"), .pairWords(["amber", "falcon", "river", "stone"]),
   ]
+
+  // MARK: closing the window on the phone step
+
+  /// Closing setup ends the enrollment and clears its link; the coordinator is reused when setup opens again in the same run, so the flow
+  /// must be back at the phone choice, or it would draw the cancelled code again with nothing waiting to confirm it.
+  @Test(arguments: [0, 1])
+  func closingSetupOnTheCodeOrTheWordsGoesBackToThePhoneChoice(upTo: Int) {
+    var f = at(Array(toConfirm.prefix(toConfirm.count - 2 + upTo + 1)))  // upTo 0: the code is showing; 1: the four words are
+    #expect(f.step == .pair)
+    #expect(f.closedMidPairing() == [.cancelPairing])
+    #expect(f.step == .phone && f.pair == .starting)
+    // opening it again and choosing the phone starts a fresh enrollment, never the old code
+    #expect(f.apply(.choosePhone) == [.startPairing])
+    #expect(f.pair == .starting)
+    #expect(f.apply(.pairLink("https://r.example/enroll#new")).isEmpty)
+    #expect(f.pair == .scan(link: "https://r.example/enroll#new"))
+  }
+
+  @Test func closingSetupWhileACodeIsStillBeingMadeOrAfterAFailureAlsoGoesBack() {
+    var making = at(Array(toConfirm.prefix(5)))  // choosePhone sent, no link yet
+    #expect(making.pair == .starting)
+    #expect(making.closedMidPairing() == [.cancelPairing] && making.step == .phone)
+    var failed = at(Array(toConfirm.prefix(5)) + [.pairFailed("no")])
+    #expect(failed.closedMidPairing() == [.cancelPairing] && failed.step == .phone)
+  }
+
+  /// The owner said the words match: the connection is finishing and the enroll child must not be cancelled (it has the answer to write),
+  /// so the flow stays where the connection's end will find it.
+  @Test func closingSetupAfterTheWordsWereConfirmedLeavesTheConnectionToFinish() {
+    var f = at(toConfirm + [.wordsMatch])
+    #expect(f.pair == .connecting)
+    #expect(f.closedMidPairing() == [.cancelPairing])
+    #expect(f.step == .pair && f.pair == .connecting)
+    #expect(f.apply(.pairConnected) == [.finish] && f.phoneConnected)
+  }
+
+  @Test func closingSetupAnywhereElseDoesNothingHere() {
+    var f = at(toPhone)
+    #expect(f.closedMidPairing().isEmpty && f.step == .phone)
+  }
 
   @Test func startsOnWelcomeWithNoBar() {
     let f = OnboardingFlow()
@@ -61,7 +101,9 @@ struct OnboardingFlowTests {
   }
 
   @Test func alreadySignedInSkipsStepThree() {
-    let f = at([.getStarted, .downloadDone(signedIn: true)])
+    var f = at([.getStarted, .downloadDone(signedIn: true)])
+    #expect(f.step == .startTalos, "signed in already: straight on to starting Talos")
+    f.apply(.agentUp(hasServer: false, thisMacPinned: true))
     #expect(f.step == .phone)
     #expect(f.segments == [.done, .done, .current])
   }
@@ -115,7 +157,7 @@ struct OnboardingFlowTests {
     #expect(f.apply(.downloadDone(signedIn: true)) == [.holdReady])
     #expect(f.step == .ready, "signed in already, still shows the finished screen first")
     f.apply(.continuePressed)
-    #expect(f.step == .phone)
+    #expect(f.step == .startTalos)
   }
 
   @Test func withoutAppleToolsThereIsNoHoldAndTheOldOrderStands() {
@@ -127,7 +169,7 @@ struct OnboardingFlowTests {
   @Test func theAppleStepIgnoresEventsFromOtherSteps() {
     var f = at([.getStarted, .downloadDone(signedIn: true)])
     f.apply(.toolsAsked)
-    #expect(f.step == .phone)  // a late message from the download never pulls the owner back
+    #expect(f.step == .startTalos)  // a late message from the download never pulls the owner back
   }
 
   @Test func justThisMacSkipsPairingAndFinishes() {
@@ -163,8 +205,8 @@ struct OnboardingFlowTests {
     #expect(f.apply(.signInPressed) == [.startSignIn])
     #expect(f.signIn == .waiting)
     #expect(f.apply(.signInPressed).isEmpty)  // never a second login
-    f.apply(.signInEnded(success: true, message: nil))
-    #expect(f.step == .phone)
+    #expect(f.apply(.signInEnded(success: true, message: nil)) == [.startAgent])
+    #expect(f.step == .startTalos)
     #expect(f.signedIn)
   }
 
@@ -180,8 +222,8 @@ struct OnboardingFlowTests {
   @Test func talosNoticingTheSignInByItselfMovesOnAndStopsTheLogin() {
     var f = at(toSignIn)
     f.apply(.signInPressed)
-    #expect(f.apply(.signedInNoticed) == [.cancelSignIn])
-    #expect(f.step == .phone)
+    #expect(f.apply(.signedInNoticed) == [.cancelSignIn, .startAgent])
+    #expect(f.step == .startTalos)
   }
 
   @Test func backFromSignInCancelsAWaitingLogin() {
@@ -211,8 +253,8 @@ struct OnboardingFlowTests {
   }
 
   @Test func anotherStopHasTheSameOneButton() {
-    var f = at([.getStarted, .downloadProgress(pct: 30), .downloadFailed("x")])
-    #expect(f.download == .failed(pct: 30, message: "x"))
+    var f = at([.getStarted, .downloadProgress(pct: 30), .downloadFailed(.download(log: "x"))])
+    #expect(f.download == .failed(pct: 30, failure: .download(log: "x")))
     #expect(f.apply(.tryAgain) == [.startDownload])
   }
 
@@ -222,13 +264,13 @@ struct OnboardingFlowTests {
     f.apply(.toolsAsked)
     #expect(f.download == .offline(pct: 40))
     #expect(f.step == .ready)
-    var g = at([.getStarted, .downloadFailed("x")])
+    var g = at([.getStarted, .downloadFailed(.download(log: "x"))])
     g.apply(.downloadProgress(pct: 90))
     if case .failed = g.download {} else { Issue.record("a late report flipped a failure back to running") }
     var h = at([.getStarted, .downloadDone(signedIn: true)])
     h.apply(.downloadProgress(pct: 10))
     h.apply(.toolsAsked)
-    #expect(h.step == .phone)
+    #expect(h.step == .startTalos)
   }
 
   @Test func offlineDuringAppleInstallReturnsToTheDownloadScreen() {
@@ -313,8 +355,8 @@ struct OnboardingFlowTests {
     #expect(f.step == .ready)
     #expect(f.continueLit)
     f.apply(.continuePressed)
-    #expect(f.step == .phone)  // Continue goes forward again, past the finished sign-in
-    var g = at([.getStarted, .downloadDone(signedIn: true)])  // sign-in was skipped
+    #expect(f.step == .startTalos)  // Continue goes forward again, past the finished sign-in
+    var g = at([.getStarted, .downloadDone(signedIn: true), .agentUp(hasServer: false, thisMacPinned: true)])  // sign-in was skipped
     g.apply(.back)
     #expect(g.step == .ready)
   }
@@ -474,7 +516,7 @@ struct OnboardingFlowTests {
     f.apply(.downloadOffline)
     #expect(f.isActive)  // waiting for the internet, going on by itself
     f.apply(.tryAgain)
-    f.apply(.downloadFailed("x"))
+    f.apply(.downloadFailed(.download(log: "x")))
     #expect(!f.isActive)  // stopped on a failure
     #expect(!OnboardingFlow().isActive)
     #expect(at([.getStarted, .toolsAsked]).isActive)
@@ -509,5 +551,36 @@ struct OnboardingFlowTests {
     // the scheduler is added by that one run (kit/install.sh), never by a second run with --with-chronos
     #expect(AgentFolderSetup.installArguments(repo: "/home/alex/talos", dir: "/home/alex/talos-agent")
       == ["/home/alex/talos/install.sh", "--agent-dir", "/home/alex/talos-agent", "--no-app", "--yes"])
+  }
+
+  // MARK: a stop that needs the owner's choice
+
+  @Test func anOlderFolderStopOffersUpdateItWhichRunsTheUpdateOnce() {
+    let u = FolderUpdate(dir: "/h/agent-a")
+    var f = at([.getStarted, .downloadProgress(pct: 80), .downloadFailed(.folderNeedsUpdate(u, log: ""))])
+    #expect(!f.isActive, "a stop that needs a choice is not work going on")
+    #expect(f.apply(.updateFolderPressed) == [.updateFolder(dir: "/h/agent-a")])
+    #expect(f.download == .running(pct: 80))
+    #expect(f.apply(.updateFolderPressed).isEmpty, "pressed again while it runs: nothing starts twice")
+    f.apply(.downloadFailed(.updateFailed(dir: "/h/agent-a", why: nil, log: "")))
+    guard case .failed(let pct, let failure) = f.download else { Issue.record("not back on a categorised stop"); return }
+    #expect(pct == 80 && failure.kind == .updateFailed)
+    f.apply(.downloadDone(signedIn: true))
+    #expect(f.download == .done)
+  }
+
+  @Test func updateItDoesNothingOnAStopThatIsNotAnOlderFolder() {
+    for failure in [SetupFailure.download(log: ""), .versionCheck(log: ""), .folderRefused(dir: "/h/a", log: ""), .needsChoice(log: "")] {
+      var f = at([.getStarted, .downloadFailed(failure)])
+      #expect(f.apply(.updateFolderPressed).isEmpty, Comment(rawValue: "\(failure.kind)"))
+    }
+    var running = at([.getStarted])
+    #expect(running.apply(.updateFolderPressed).isEmpty)
+  }
+
+  @Test func aStopThatNeedsAChoiceTriesAgainOnlyWhenTheOwnerPressesIt() {
+    var f = at([.getStarted, .downloadProgress(pct: 50), .downloadFailed(.folderRefused(dir: "/h/a", log: ""))])
+    #expect(f.apply(.tryAgain) == [.startDownload])
+    #expect(f.download == .running(pct: 50))
   }
 }

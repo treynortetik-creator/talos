@@ -13,17 +13,62 @@ public enum BlockedText {
 
   /// The one-shot button on the Blocked screen, and what it risks.
   public static let startAnywayButton = "Start anyway"
+  /// What Start anyway does for this card: for an earlier session it takes that session over as this agent's; otherwise it runs a second agent.
+  public static func startAnywayWarning(_ blockers: [TakeoverCheck.Blocker]) -> String {
+    blockers.contains { $0.resource == .strangeSession }
+      ? "Start anyway uses that agent as this one. Do this only if it is the one you started."
+      : startAnywayWarning
+  }
   public static let startAnywayWarning =
     "Starting anyway runs a second agent beside it. Both may answer the same messages, and the wrong one may end up connected."
 
-  /// Whether the Blocked screen offers "Start anyway": only when something blocks, and never when Telegram is a holder (that
-  /// ban stands: two pollers on one bot is what breaks the live chat).
-  public static func offersStartAnyway(_ blockers: [TakeoverCheck.Blocker]) -> Bool {
-    !blockers.isEmpty && !blockers.contains { $0.resource == .telegram }
+  /// Another agent in this very folder: a plain card with two buttons. Starting beside it is never offered.
+  public static let folderAgentBase = "Another Talos agent is already running in this folder."
+  public static let stopItButton = "Stop it and continue"
+  public static let cancelButton = "Cancel"
+  static let againTail = " It was started again after Talos stopped it."
+  public static func folderAgentLine(runsIn: String? = nil, startedAgain: Bool = false) -> String {
+    folderAgentBase + (runsIn.map { " It runs in \($0)." } ?? "") + (startedAgain ? againTail : "")
+  }
+  /// An agent at Talos's own terminal socket that has no launch marker: most likely an earlier Talos one. Never offered for Stop.
+  public static func strangeSessionLine(folder: String?) -> String {
+    "An earlier Talos agent is still running in the background\(folder.map { " in \($0)" } ?? ""), and Talos can\u{2019}t tell whether it is this one\u{2019}s."
+  }
+  /// Claude is open in the agent folder with no sign that it is an old kit's agent: it is the owner's own, and the start goes on.
+  public static let alsoOpenLine = "Claude is also open in this folder."
+  public static let folderUnknownLine = "Talos couldn\u{2019}t check whether another agent is already running in this folder."
+  /// A leftover Telegram connector: named by its own pid and what it is, in plain words.
+  public static func telegramHolderLine(pid: Int32, command: String?) -> String {
+    "A leftover Telegram connector (pid \(pid), \(command.map { "a \($0) program" } ?? "a program")) is still running and holds your Telegram bot."
   }
 
-  /// One line per other session, naming everything it holds.
+  /// Whether the Blocked screen offers "Start anyway": only when something blocks, and never when Telegram is a holder (that
+  /// ban stands: two pollers on one bot is what breaks the live chat) or another agent runs in this folder or in the terminal.
+  public static func offersStartAnyway(_ blockers: [TakeoverCheck.Blocker]) -> Bool {
+    !blockers.isEmpty && !blockers.contains { $0.resource == .telegram || $0.resource == .folderAgent }
+  }
+
+  /// "Stop it and continue" is offered for what Talos may end: an agent in this folder or the terminal, a leftover Telegram connector.
+  public static func offersStopIt(_ blockers: [TakeoverCheck.Blocker]) -> Bool { blockers.contains { $0.isStoppable } }
+
+  /// What the menu offers for a blocked start, the one place it is decided: "Stop it and continue" wins over "Start anyway", and nil
+  /// means the not-running card's own button (Try again) is the answer. Only one of the three ever shows.
+  public enum MenuOffer: Equatable, Sendable { case stopIt, startAnyway }
+
+  public static func menuOffer(_ blockers: [TakeoverCheck.Blocker]) -> MenuOffer? {
+    if offersStopIt(blockers) { return .stopIt }
+    if offersStartAnyway(blockers) { return .startAnyway }
+    return nil
+  }
+
+  /// One line per other session, naming everything it holds. An agent in this folder or the terminal and a leftover Telegram connector
+  /// (no session behind it to name) have a sentence of their own.
   public static func lines(_ blockers: [TakeoverCheck.Blocker]) -> [String] {
+    let own = blockers.filter(\.hasOwnSentence)
+    return own.map(\.message) + linesForOthers(blockers.filter { !$0.hasOwnSentence })
+  }
+
+  static func linesForOthers(_ blockers: [TakeoverCheck.Blocker]) -> [String] {
     var order: [Int32] = []
     var held: [Int32: [String]] = [:]
     var folder: [Int32: String] = [:]

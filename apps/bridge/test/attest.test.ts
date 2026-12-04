@@ -595,9 +595,13 @@ describe('a real bridge behind the fake relay', () => {
     const hello = h.relay.frames.find((r) => r.direction === 'from_bridge' && r.frame.type === 'hello')?.frame as {
       client: { features: string[] }
     }
-    // attest/1 is last of the always-on features; the optional terminal view and typing (term-view/1, term-type/1, term-shell/1) follow it, after everything else
+    // attest/1 is last of the always-on features; the optional terminal view and typing (term-view/1, term-type/1, term-shell/1, session-type-command/1) and Voice on this Mac follow it, after everything else
     expect(
-      hello.client.features.filter((f) => f !== 'term-view/1' && f !== 'term-type/1' && f !== 'term-shell/1').at(-1),
+      hello.client.features
+        .filter(
+          (f) => !['term-view/1', 'term-type/1', 'term-shell/1', 'session-type-command/1', 'voice-local/1'].includes(f),
+        )
+        .at(-1),
     ).toBe(ATTEST_FEATURE)
     const sent = h.relay.sendToBridge({ type: 'attest.request', nonce: NONCE }, { durable: false })
     await waitFor(

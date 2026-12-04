@@ -17,6 +17,7 @@ import { z } from 'zod'
 import { recordLiveVersion } from './apps/live-version.ts'
 import { agentInstructions, Bridge } from './bridge.ts'
 import { reportOldBun } from './bun-floor.ts'
+import { progressNotify, runCall } from './call-note.ts'
 import { loadEnv, paths } from './config.ts'
 import { recordHealthyStart } from './good-starts.ts'
 import { agentDirFromEnv, saveLastGood } from './last-good.ts'
@@ -28,6 +29,8 @@ import { trackWrites } from './stopping.ts'
 import { APP_INSTRUCTIONS } from './tools/apps.ts'
 import { listedTools } from './tools/common.ts'
 import { toolTableProblems } from './tools/index.ts'
+import { LiveTransport } from './transport.ts'
+import { createSpendMeterFromEnv } from './usage/spend-wiring.ts'
 import {
   BRIDGE_COMMIT,
   BRIDGE_DIRTY,
@@ -131,6 +134,12 @@ async function main() {
     })
     bridge.ctx.permission.setExplainer(explainer)
     log.info('permission explainer', { on: explainer !== undefined })
+    // the company spend figure, asked of the owner's own claude (usage/); only a live bridge has a usage pool to hold it
+    // (only while the relay is connected: with no app able to see the figure there is nothing to ask for)
+    const relayLink = bridge.ctx.transport
+    bridge.ctx.usage?.attachSpend(
+      createSpendMeterFromEnv(process.env, log, () => relayLink instanceof LiveTransport && relayLink.connected),
+    )
   }
   const mcp = new Server(
     { name: MCP_SERVER_NAME, version: BRIDGE_VERSION },
@@ -140,6 +149,7 @@ async function main() {
         worker: Boolean(worker),
         appInstructions: env.apps ? APP_INSTRUCTIONS : undefined,
         trust: trustOn(bridge.ctx.config.config),
+        env: process.env,
         // the relay reports no version in hello or ready (only /healthz), so none is passed and the line is left out
         self: { bridgeDir: REPO_DIR, commit: BRIDGE_COMMIT, dirty: BRIDGE_DIRTY },
       }),
@@ -179,7 +189,14 @@ async function main() {
       bridge.resultPending(extra.requestId)
       extra.signal.addEventListener('abort', () => bridge.resultCancelled(extra.requestId), { once: true })
     }
-    return bridge.callTool(req.params.name, args)
+    // the call's progress channel, cancel signal and wait budget (call-note.ts): a send waiting for Main stops when the call does
+    return runCall(
+      {
+        notify: progressNotify(req.params._meta?.progressToken, (n) => extra.sendNotification(n as never)),
+        signal: extra.signal,
+      },
+      () => bridge.callTool(req.params.name, args),
+    )
   })
   bridge.setEmit(async (n) => {
     await mcp.notification({
@@ -191,6 +208,7 @@ async function main() {
   installLifecycle({
     log,
     shutdown: async () => {
+      bridge.ctx.usage?.close()
       await bridge.stop()
       if (instance) removePidFileIfOurs(p, instance)
       await mcp.close().catch(() => {})

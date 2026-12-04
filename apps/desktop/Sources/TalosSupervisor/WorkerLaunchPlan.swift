@@ -141,6 +141,18 @@ extension WorkerManager {
     }
   }
 
+  /// With the extra lock on, a thread's stored Always allow rules that name a path for Edit, Write, MultiEdit or NotebookEdit are left out of its
+  /// settings (WorkerSpec): the owner is told once per run (shared with Main's), audited each time.
+  func noteLockedPathEditRules(_ id: String, locked: Bool) {
+    guard locked else { return }
+    let stored = WorkerAlwaysRules.rules(talosHome: options.talosHome, threadId: id)
+    guard GuardsSettings.lockedAlwaysRules(stored, lockOn: true).count < stored.count else { return }
+    audit("path_edit_rules_off thread=\(id)")
+    if OsSandboxLaunch.firstTold(talosHome: options.talosHome, line: GuardsSettings.pathEditOffLine) {
+      tell(id, slot: \.lockNote, kind: "path edit rules off", GuardsSettings.pathEditOffLine)
+    }
+  }
+
   /// Writes the plan's file: a locked one 0600 in the Talos home's `guards` folder (no link on the way), and the readable copy an earlier start
   /// without the lock may have left is removed; any other by `WorkerMcp.write`.
   func writeMcpPlan(_ plan: WorkerMcp.Plan, _ id: String) throws {

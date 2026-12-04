@@ -69,6 +69,26 @@ describe('which message offers buttons', () => {
     expect(answerableChoicesId([asked, msg({ author: 'owner', choices: undefined })])).toBeUndefined()
   })
 
+  it("the question's own spoken audio does not retire its buttons, any other later message does", () => {
+    const asked = msg()
+    const voice = (replyTo: string) =>
+      msg({
+        kind: 'file',
+        text: undefined,
+        choices: undefined,
+        reply_to: replyTo,
+        attachments: [
+          { media_id: 'x_1', kind: 'voice_note', name: 'reply.mp3', mime: 'audio/mpeg', size: 10, role: 'voice_reply' },
+        ] as unknown as MessageT['attachments'],
+      })
+    expect(answerableChoicesId([asked, voice(asked.id)])).toBe(asked.id)
+    // audio for some other message still counts as a later message
+    expect(answerableChoicesId([asked, voice(msg().id)])).toBeUndefined()
+    // a plain file or a later text message retires them as before
+    expect(answerableChoicesId([asked, msg({ kind: 'file', choices: undefined, reply_to: asked.id })])).toBeUndefined()
+    expect(answerableChoicesId([asked, voice(asked.id), msg({ choices: undefined })])).toBeUndefined()
+  })
+
   it('a system row after the question does not take them away; nothing else does', () => {
     const asked = msg()
     expect(answerableChoicesId([asked, msg({ author: 'system', choices: undefined })])).toBe(asked.id)

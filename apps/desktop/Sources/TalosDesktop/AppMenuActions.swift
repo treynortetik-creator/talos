@@ -45,6 +45,21 @@ enum HelpRouter {
   }
 }
 
+/// The Voice row in General opens the shared Voice pane in the Talos window (`VoiceSettingsPage`).
+@MainActor
+enum VoiceSettingsRouter {
+  static func open(model: SupervisorController, via open: (String) -> Void, web: WebController = .shared) {
+    switch VoiceSettingsPage.plan(hasRelay: web.hasRelay) {
+    case .showPage(let path):
+      web.show()
+      web.sendWhenReady(.navigate(path: path), reveal: false)
+    case .needsRelay(let notice):
+      model.notice = notice
+      SettingsRouter.open(.advanced, via: open)
+    }
+  }
+}
+
 /// What each top-menu item does.
 @MainActor
 enum AppMenuActions {

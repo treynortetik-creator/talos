@@ -56,6 +56,8 @@ export type SetupOptions = {
   procTable?: () => WorkerProc[] | null
   reapFails?: boolean
   mayRun?: () => boolean
+  /** Is this pid the pane of a launch with this nonce (none: the port offers no proof, nothing is taken). */
+  paneProof?: (pid: number, nonce: string) => boolean
   transcript?: (cwd: string, sessionId: string) => string | null
   /** How many events the stream keeps (default 200). */
   eventBuffer?: number
@@ -92,6 +94,7 @@ export function setup(o: SetupOptions = {}) {
     ...(o.procTable ? { procTable: o.procTable } : {}),
     ...(o.reapFails ? { reapFails: o.reapFails } : {}),
     ...(o.mayRun ? { mayRun: o.mayRun } : {}),
+    ...(o.paneProof ? { paneProof: o.paneProof } : {}),
     ...(o.transcript ? { transcript: o.transcript } : {}),
     trace: (e) => rec.add(e),
   })
@@ -128,7 +131,12 @@ export function setup(o: SetupOptions = {}) {
     await passDone(lifecycle)
     await new Promise((r) => setTimeout(r, 0)) // the login env read answers
     await noticesSettled(lifecycle)
-    rec.tick(existsSync(workersJsonPath(home)) ? readFileSync(workersJsonPath(home), 'utf8') : null)
+    // a file the supervisor cannot read (registry-read.test.ts) is one the trace cannot read either: no change to record
+    let text: string | null = null
+    try {
+      if (existsSync(workersJsonPath(home))) text = readFileSync(workersJsonPath(home), 'utf8')
+    } catch {}
+    rec.tick(text)
   }
   return {
     m,

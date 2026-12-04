@@ -44,6 +44,9 @@ public enum WebToNative: Equatable, Sendable {
   /// The page's answer to `capture_drop` (the screenshot hotkey): ok = the image is in a composer as a pending attachment, not
   /// sent; not ok = why (`not_signed_in`, `bad_image`, `no_thread`), and the shell discards the image.
   case captureAck(req: String, ok: Bool, reason: String?)
+  /// The page's pairing screen ended without a connection and the owner pressed Start again (`new_pair_code`): this window gets a fresh
+  /// code. It carries nothing: no code, no device, no name.
+  case newPairCode
 
   /// Decodes what `WKScriptMessage.body` carries (a JSON object). nil = refuse.
   public static func decode(_ body: Any) -> WebToNative? {
@@ -109,6 +112,8 @@ public enum WebToNative: Equatable, Sendable {
       return CompanionReply.decode(o).map(WebToNative.companionReply)
     case "terminal_leave":
       return only([]) ? .terminalLeave : nil
+    case "new_pair_code":
+      return only([]) ? .newPairCode : nil
     case "pick_folder":
       guard allowed(required: ["req"], optional: ["start"]), let req = o["req"] as? String, CompanionReq.isValid(req) else { return nil }
       var start: String?

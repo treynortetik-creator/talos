@@ -14,6 +14,11 @@ export interface Transport {
   sendDurable(frame: Frame): Promise<DurableResult>
   /** ack, error, receipt, status, history.page. Dropped when there is no socket. */
   sendEphemeral(frame: Frame): boolean
+  /**
+   * Like sendEphemeral, but waits for the answer where there is one to wait for (a thread session: the hub says whether the
+   * app connection took the frame). False is a true "not sent"; a missing answer reads as sent, as an older hub never gives one.
+   */
+  sendEphemeralChecked?(frame: Frame): Promise<boolean>
 }
 
 /** What the transport needs from the socket (RelayClient implements it). */
@@ -80,6 +85,33 @@ export class BridgeNotRunningError extends Error {
   }
 }
 
+/**
+ * What a thread session says when the main bridge is not there for its send. Talos IS running (the session is its own), so
+ * these name what is not answering, and neither says Main IS restarting. `down`: nothing says Main is on its way, or a wait
+ * already ran out, so it failed at once. `cap`: it waited and Main did not answer in time. Both mean nothing was sent; where
+ * it may have been, the session gets ANSWER_LOST instead.
+ */
+export const MAIN_NOT_ANSWERING =
+  "Talos's main session on this computer isn't answering, so nothing was sent. Try again in a minute or two."
+export const mainNotBack = (heldMs: number) =>
+  `Talos's main session on this computer did not answer within ${Math.max(1, Math.round(heldMs / 1000))} seconds, so nothing was sent. Try again in a few minutes.`
+export class MainNotAnsweringError extends Error {
+  constructor(
+    readonly why: 'down' | 'cap',
+    heldMs: number,
+  ) {
+    super(why === 'cap' ? mainNotBack(heldMs) : MAIN_NOT_ANSWERING)
+  }
+}
+
+/** The tool call ended (cancelled, or its time ran out) while the send was waiting for Main: nothing was sent. */
+export const SEND_CANCELLED = 'This call ended before Talos could send it, so nothing was sent.'
+export class SendCancelledError extends Error {
+  constructor() {
+    super(SEND_CANCELLED)
+  }
+}
+
 /** The relay answered a durable frame with error{ref}: it will never accept it, so it is not retried. */
 export class RelayRejectedError extends Error {
   constructor(
@@ -117,6 +149,10 @@ type Settled = { seq: number | undefined } | { rejected: RelayRejectedError }
 
 export class LiveTransport implements Transport {
   readonly live = true
+  /** Whether the relay socket is up and signed in. */
+  get connected(): boolean {
+    return this.client.connected
+  }
   private waiters = new Map<string, (r: Settled) => void>()
 
   constructor(

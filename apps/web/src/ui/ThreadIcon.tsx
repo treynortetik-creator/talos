@@ -2,6 +2,7 @@
 // behind it in black ink. `framed` sets the icon in a cream roundel when uncoloured, for black grounds (the sidebar
 // frieze) where black ink would vanish. Decorative: the thread name is always next to it.
 import { cn } from './cn.ts'
+import { GreekIcon } from './GreekIcon.tsx'
 import { INK, resolveThreadIcon, threadColorHex } from './threadIcons.ts'
 
 export function ThreadIcon({
@@ -20,6 +21,24 @@ export function ThreadIcon({
   framed?: boolean
 }) {
   const r = resolveThreadIcon(id, icon)
+  // a black-figure tile is its own picture: no roundel, no ink, and it follows the tile setting
+  if (r.kind === 'greek') {
+    const ring = threadColorHex(color)
+    const tile = <GreekIcon name={r.name} size={size} className={ring ? undefined : className} />
+    if (!ring) return tile
+    // the thread's colour stays visible as a thin ring around the tile (a shadow: it takes no room and nothing shifts)
+    return (
+      <span
+        aria-hidden="true"
+        data-thread-color={color}
+        data-greek-ring=""
+        style={{ width: size, height: size, boxShadow: `0 0 0 2px ${ring}` }}
+        className={cn('inline-block shrink-0 rounded-[22%]', className)}
+      >
+        {tile}
+      </span>
+    )
+  }
   const fill = threadColorHex(color)
   const roundel = framed || fill !== undefined || r.kind === 'glyph'
   const inner = roundel ? Math.round(size * (r.kind === 'glyph' ? 0.58 : 0.72)) : size

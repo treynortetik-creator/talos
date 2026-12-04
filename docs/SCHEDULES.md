@@ -14,9 +14,9 @@ an **approve card**. The owner can also tell the agent "every weekday at 07:30, 
 General"; the agent proposes a card, and one tap writes the job. At fire time the job is delivered into the **live
 Claude Code session** through the Talos channel. The agent hands the work to a sub-agent and posts the result.
 
-The scheduler itself stays a separate program. v1 ships one adapter, **Chronos** (open source, macOS launchd). Its
-install URL is one constant, `CHRONOS_INSTALL_URL` in `apps/web/src/features/schedules/constants.ts`, so forks can
-change it. The bridge talks to Chronos through a narrow adapter interface (S3.1).
+The scheduler itself stays a separate program, but it ships inside Talos: **Chronos** (macOS launchd; Linux systemd) is
+`apps/chronos` in this repository, and every Talos install sets it up from there, with the Claude jobs off. Nothing is
+downloaded. The bridge talks to Chronos through a narrow adapter interface (S3.1).
 
 ### S1.2 Goals
 
@@ -1120,18 +1120,18 @@ One banner shows the worst issue first, with the mascot `worried` at 24 px, plai
 
 ### S5.6 Empty, error and offline states (adds to SPEC 8.7)
 
-| State               | Copy / behaviour                                                                                                                                                                                                                                                      |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| No scheduler        | Mascot `pleased`. "No scheduler on your Mac yet. {agent} uses Chronos to run jobs on a schedule." A code block `git clone <CHRONOS_INSTALL_URL> ~/chronos && ~/chronos/install.sh` with [Copy], then "Then run `talos-app schedules adopt` and restart your session." |
-| Old Chronos         | "Chronos <v> is installed. Schedules need 0.3 or newer." `git pull && ./install.sh` with [Copy]                                                                                                                                                                       |
-| Bridge too old      | "Update Talos on your Mac to use Schedules."                                                                                                                                                                                                                          |
-| Turned off          | "Schedules are turned off on your Mac (`TALOS_APP_SCHEDULER=off`)."                                                                                                                                                                                                   |
-| No jobs             | Mascot `pleased`. "No scheduled jobs yet. Tell {agent} what to do and when." [Tell {agent}]                                                                                                                                                                           |
-| Mac offline         | Cached list, read-only. Banner: "Your Mac is offline. This list is from 8:12 AM. Changes and Run now need your Mac." Every action is disabled.                                                                                                                        |
-| Registry unreadable | Mascot `worried`. "Your scheduler's job file can't be read: <safe reason>."[How to fix]                                                                                                                                                                               |
-| Card conflict       | Collapsed card: "⚠ The job changed on your Mac before you approved. Nothing was saved." [Review again]                                                                                                                                                                |
-| Run now refused     | A toast with the bridge's message: "Already running", "Background runs are off", "On hold: review the change first"                                                                                                                                                   |
-| No answer in 20 s   | "Your Mac didn't answer. Try again."                                                                                                                                                                                                                                  |
+| State               | Copy / behaviour                                                                                                                                                                                                                           |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| No scheduler        | Mascot `pleased`. "No scheduler on your Mac yet. {agent} uses Chronos to run jobs on a schedule." A code block `./install.sh` (run in the Talos folder) with [Copy], then "Then run `talos-app schedules adopt` and restart your session." |
+| Old Chronos         | "Chronos <v> is installed. Schedules need 0.3 or newer." `git pull && ./install.sh` with [Copy]                                                                                                                                            |
+| Bridge too old      | "Update Talos on your Mac to use Schedules."                                                                                                                                                                                               |
+| Turned off          | "Schedules are turned off on your Mac (`TALOS_APP_SCHEDULER=off`)."                                                                                                                                                                        |
+| No jobs             | Mascot `pleased`. "No scheduled jobs yet. Tell {agent} what to do and when." [Tell {agent}]                                                                                                                                                |
+| Mac offline         | Cached list, read-only. Banner: "Your Mac is offline. This list is from 8:12 AM. Changes and Run now need your Mac." Every action is disabled.                                                                                             |
+| Registry unreadable | Mascot `worried`. "Your scheduler's job file can't be read: <safe reason>."[How to fix]                                                                                                                                                    |
+| Card conflict       | Collapsed card: "⚠ The job changed on your Mac before you approved. Nothing was saved." [Review again]                                                                                                                                     |
+| Run now refused     | A toast with the bridge's message: "Already running", "Background runs are off", "On hold: review the change first"                                                                                                                        |
+| No answer in 20 s   | "Your Mac didn't answer. Try again."                                                                                                                                                                                                       |
 
 Accessibility follows SPEC 8.9:
 
@@ -1278,6 +1278,15 @@ How severity maps to `health.state`:
 | `headless_blocked` or `tcc_suspected` alone                                                                   | `degraded` (session jobs unaffected) |
 | `paused_all`                                                                                                  | `paused`                             |
 
+**Telling the owner, and the usage limit.** When `headless.blocked` is made, the run script and then every later tick send one plain
+line through the `notify` command with no job named (so it posts to the owner's own thread, not the stalled job's) until a send
+succeeds; `headless.blocked.notified` holds the `since` of the block that was told, written only after success, and a block keeps its
+first `since`, so one block is one line. A stall is not a block when it is really the plan's usage limit: a rate-limit record written
+since the run began with status `rejected`, or Claude Code's own limit wording in the run's output or error stream. The run keeps the
+status `launch_stalled` (its summary says why), nothing is blocked, and the job rests until the rejected window resets (capped at
+6 hours, or 8 days for the weekly window; an hour when no reset is known) without holding a run claim, so Run now still works.
+Anything less (a warning, an older record, another tool's rate-limit text) is no evidence and blocks as before.
+
 **Retry background runs** (`retry_headless`, 6/hour) calls `chronos api probe`:
 
 1. It clears `headless.blocked`.
@@ -1346,11 +1355,11 @@ Why this and not the alternatives:
    again in its window" when the session answered the offer with SKIP; "the session was asked to run it and never started
    it" when an offer went out and no `schedule_run_start` claimed it.
    **No row** (and nothing for the heartbeat's schedule failures) when nobody expected the run: the job is off or paused
-   (the app's row switch is a pause) or everything is paused. Nor when the thread's own session is at rest and was not
-   left owing the run: `workers.json` has it `parked` with `stopped_why` `idle` or `owner`, the supervisor's heartbeat is
+   (the app's row switch is a pause) or everything is paused. Nor when the owner stopped the thread's own session and it was not
+   left owing the run: `workers.json` has it `parked` with `stopped_why` `owner`, the supervisor's heartbeat is
    fresh with `workers_supported`, and no clock offer of that slot is still outstanding (one given back with SKIP is
    not). Chronos still calls such a day `missed`; the bridge marks it as handled, so it is not announced later, after a
-   resume or a wake. Every other miss is reported: a crash or restart park, a stale supervisor, a `failed` wake, an
+   resume or a wake. Every other miss is reported: an idle park (it looks the same when Main was down or the Mac asleep), a crash or restart park, a stale supervisor, a `failed` wake, an
    offer nobody started.
 5. **An offer that ends in SKIP is given back.** When `schedule_run_start` answers SKIP before anything was claimed (the
    job was paused, on hold, not due), the offer is marked released in the sidecar. If Chronos lists the job as due again
@@ -1360,7 +1369,9 @@ Why this and not the alternatives:
    the owner gets one system row, the run list shows a failed entry and `schedule.status` carries the alert.
 6. **A background job whose result thread is archived.** Its run posts to the default thread (an archived thread is in
    no list and no badge). The live bridge pauses the job once and says so in the default thread; if the owner resumes it
-   without changing the thread, it runs and keeps posting to the default thread.
+   without changing the thread, it runs and keeps posting to the default thread. The job counts as handled only once the pause went in: a pause the scheduler refused is tried again
+   after a wait that doubles from a minute to four hours (a timeout, or Chronos failing to run), a refusal that cannot pass
+   is not tried again until the bridge restarts, and the owner is told of that failure once.
 
 ### S7.5 State machine per `(job, ds)`
 

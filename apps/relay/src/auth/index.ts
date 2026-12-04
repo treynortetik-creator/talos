@@ -31,6 +31,7 @@ import { RELEASE, VERSION } from '../version.ts'
 import { isTestAuthInstalled, setAuthImplementation } from './contract.ts'
 import { enrollSessionRoutes } from './enroll-session.ts'
 import { implFor, sessionFor } from './impl.ts'
+import { joinRoutes } from './join.ts'
 import { authState } from './state.ts'
 import { clearedCookie, ENROLL_CODE_MAX_TTL_MS, enrollIpKey, newToken, sessionCookie, sessionTtlMs } from './util.ts'
 
@@ -39,6 +40,7 @@ export const routes = new Hono<AppEnv>()
 // is registered BEFORE the routes below, because Hono runs middleware in registration order.
 routes.use('/api/auth/*', smallBodyGuard())
 routes.route('/', enrollSessionRoutes) // WP-N0
+routes.route('/', joinRoutes) // POST /bridge/join (an invite)
 
 /** The optional proof in a sign-in body: the login challenge and the device's signature over it. Anything else counts as no proof. */
 const DeviceLoginProof = z.object({ nonce: z.string().regex(DEVICE_PROOF_NONCE_RE), sig: z.string().length(86) })

@@ -330,12 +330,12 @@ const FOLDER_ONLY: Record<string, string[]> = {
   // the agent folder (TALOS_AGENT_DIR), to name the kit's state folder the way the kit does (from the real path): a folder only
   'action-rule-asks.ts': ["import { readFileSync, realpathSync } from 'node:fs'", 'real = realpathSync(dir)'],
   'cli-main.ts': [
-    "import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'",
+    "import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'",
     'return realpathSync(p)',
   ],
   'files/wiring.ts': ["import { realpathSync } from 'node:fs'", 'return foldPath(realpathSync(p))'],
   // the agent folder a plain-folder record names (start --no-kit, adopt): a folder only
-  'kit-marker.ts': ["import { realpathSync, statSync } from 'node:fs'", 'return realpathSync(dir)'],
+  'kit-marker.ts': ["import { readFileSync, realpathSync, statSync } from 'node:fs'", 'return realpathSync(dir)'],
   'folders/service.ts': [
     "import { promises as fsp, realpathSync } from 'node:fs'",
     "export type FolderFs = Pick<typeof fsp, 'opendir' | 'lstat' | 'realpath' | 'stat'>",
@@ -344,6 +344,10 @@ const FOLDER_ONLY: Record<string, string[]> = {
     'return realpathSync(p)',
   ],
   'good-starts.ts': ["import { realpathSync } from 'node:fs'", 'const repo = realpathSync(top.out)'],
+  'join-cli.ts': [
+    "import { existsSync, readFileSync, realpathSync, renameSync } from 'node:fs'",
+    'return realpathSync(p.home)', // the Talos home: a folder (the join marker is signed over it)
+  ],
   'last-good.ts': ['realpathSync,', 'return realpathSync(p)'],
   'mcp-config.ts': [
     "import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'",
@@ -363,6 +367,15 @@ const FOLDER_ONLY: Record<string, string[]> = {
   ],
   // the agent folder Settings > Memory folders lists (memory/roots.ts realDir): a folder only, checked to be one
   'memory/roots.ts': ["import { realpathSync, statSync } from 'node:fs'", 'const r = realpathSync(p)'],
+  // the clone and the agent folder named in start-talos.sh, compared as folders
+  'repair-agent-folder.ts': [
+    'realpathSync,',
+    'return realpathSync(p)',
+    "symlinkSync(realpathSync(join(dir, 'hooks')), join(scratch, 'hooks'))",
+  ],
+  // the folders compared: a hook's clone against this clone, desktop.json's agent_dir against the folder
+  'safe-settings.ts': ['realpathSync,', 'r = realpathSync(root)'],
+  'app-managed.ts': ["import { existsSync, readFileSync, realpathSync } from 'node:fs'", 'return realpathSync(p)'],
   'rollback.ts': ["import { existsSync, realpathSync } from 'node:fs'", 'return realpathSync(p)'],
   // a checkout folder (a folder has one name)
   'updater-git.ts': [
@@ -393,6 +406,12 @@ const FOLDER_ONLY: Record<string, string[]> = {
     "import { lstatSync, mkdirSync, realpathSync, statSync } from 'node:fs'",
     'return realpathSync(p)',
   ],
+  // Main's agent folder and its git root (main-auto-memory.ts): the folder Claude Code names Main's auto-memory folder after
+  'supervisor/main-auto-memory.ts': [
+    "import { existsSync, readFileSync, realpathSync } from 'node:fs'",
+    'folder = realpathSync(agentDir)',
+    'project = realpathSync(project)',
+  ],
   // a thread's own FOLDER (folder-trust.ts, owner-folders.ts): the key Claude Code's per-project trust is stored under, and the
   // owner's recorded choice it is matched against
   'supervisor/folder-trust.ts': ['realpathSync,', 'return trim(realpathSync(p))'],
@@ -414,7 +433,7 @@ const FOLDER_ONLY: Record<string, string[]> = {
   // the same thread and parent FOLDERS as workers-wiring.ts (its plan helpers moved here unchanged)
   'supervisor/worker-thread-plan.ts': ["import { realpathSync, rmSync } from 'node:fs'", 'return realpathSync(p)'],
   'supervisor/workers-wiring.ts': [
-    "import { accessSync, constants, lstatSync, readFileSync, realpathSync } from 'node:fs'",
+    "import { accessSync, constants, existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'",
     'return realpathSync(p)',
   ],
   'undo/busy.ts': ["import { realpathSync } from 'node:fs'", 'return realpathSync(p)'],

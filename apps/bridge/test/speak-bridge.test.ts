@@ -6,7 +6,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type MessageT, newId, newUlid } from '@talos-app/protocol'
-import { FakeApp, mkFrame } from '@talos-app/testkit'
+import { FakeApp, mkFrame, t } from '@talos-app/testkit'
 import { type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 
 let h: Harness | undefined
@@ -77,15 +77,24 @@ describe('speak.request through the real Bridge', () => {
     expect(x.relay.media.has(raw.media.media_id)).toBe(true)
   })
 
-  test('a Mac with no voice command says so in words (no_tts), not "ready"', async () => {
-    const x = await start({})
-    const m = agentMsg(x, 'The report is finished and saved in your notes folder.')
-    const f = await askAs(x.app, m)
-    await waitFor(() => results(x, f.request_id as string).length > 0, 5000, 'speak.result')
-    const raw = (results(x, f.request_id as string)[0] as { raw: Record<string, unknown> }).raw
-    expect(raw).toMatchObject({ state: 'failed', reason: 'no_tts' })
-    expect(String(raw.message)).toContain('TALOS_APP_TTS_CMD')
-  })
+  test(
+    'no voice command: a Mac reads with its built-in voice (ready, never an error); another computer says so in words (no_tts)',
+    async () => {
+      const x = await start({})
+      const m = agentMsg(x, 'The report is finished and saved in your notes folder.')
+      const f = await askAs(x.app, m)
+      await waitFor(() => results(x, f.request_id as string).length > 0, 15000, 'speak.result')
+      const raw = (results(x, f.request_id as string)[0] as { raw: Record<string, unknown> }).raw
+      if (process.platform === 'darwin') {
+        expect(raw).toMatchObject({ state: 'ready' })
+        expect(raw.media).toBeDefined()
+      } else {
+        expect(raw).toMatchObject({ state: 'failed', reason: 'no_tts' })
+        expect(String(raw.message)).toContain('TALOS_APP_TTS_CMD')
+      }
+    },
+    t(60_000),
+  )
 
   test("another thread's message id with the wrong thread is not found, and nothing is uploaded", async () => {
     const x = await start()

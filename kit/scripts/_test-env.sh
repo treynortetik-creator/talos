@@ -63,6 +63,10 @@ echo "install.sh --workspace $ws noload=$noload quiet=$quiet" >> "$HOME/.chronos
 # like the real installer: write the tick plist. Talos reads the version from the runtime this plist names, never from its own clone.
 DIR="$(cd "$(dirname "$0")" && pwd)"; AGENTS="${CHRONOS_LAUNCHAGENTS_DIR:-$HOME/Library/LaunchAgents}"; mkdir -p "$AGENTS"
 printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>Label</key><string>io.github.chronos.tick</string><key>ProgramArguments</key><array><string>/bin/bash</string><string>%s/bin/chronos-tick.sh</string></array></dict></plist>\n' "$DIR" > "$AGENTS/io.github.chronos.tick.plist"
+# like the real installer on Linux: the runtime always runs from its copy in ~/.local/share/chronos
+if [ "$(uname -s)" = Linux ] && [ "$(cd "$HOME/.local/share/chronos" 2>/dev/null && pwd -P)" != "$(cd "$DIR" && pwd -P)" ]; then
+  mkdir -p "$HOME/.local/share/chronos"; cp -R "$DIR/." "$HOME/.local/share/chronos/"
+fi
 if [ "$quiet" = 1 ]; then echo "chronos 0.2.2 installed: fake"
 else echo "no jobs yet: created an empty jobs.json"; echo "Chronos is installed."; fi
 FAKE

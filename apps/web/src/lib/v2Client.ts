@@ -203,6 +203,34 @@ export type AgentsMdFile = {
   saved: boolean
 }
 
+/** What the Mac answered to one `voice.local`: the state of "Voice on this Mac (free, private)". An unknown phase or `using` from a newer Mac is shown as is. */
+export type VoiceLocalStatus = {
+  phase: string
+  step?: string
+  percent?: number
+  engine: 'auto' | 'local' | 'openai'
+  voice: string
+  /** What read aloud uses right now: 'local' (the downloaded voice), 'say' (the macOS voice) or 'command' (the owner's own). */
+  using: string
+  /** The owner has a voice command of their own (an OpenAI key script). */
+  hasCommand: boolean
+  needMb: number
+  freeMb: number
+  message?: string
+  /** For a sample: the audio. */
+  media?: AttachmentRefT
+}
+export interface VoiceLocalClient {
+  /** `voice.local` -> `voice.local_result`. All reject with `TalosClientError` (`mac_offline`, `bad_frame`, ...). */
+  status(): Promise<VoiceLocalStatus>
+  /** Starts the one-time download; answers at once, poll `status` for progress. */
+  install(): Promise<VoiceLocalStatus>
+  remove(): Promise<VoiceLocalStatus>
+  /** A few words in `voice` (the downloaded voice when there, else the macOS voice): `media` is the audio. */
+  sample(voice: string): Promise<VoiceLocalStatus>
+  set(pick: { engine?: 'auto' | 'local' | 'openai'; voice?: string }): Promise<VoiceLocalStatus>
+}
+
 /** The thread's instructions in its settings. Both reject with `TalosClientError` (the Mac's sentence, `mac_offline`, ...). */
 /** Which folders Memory's Notes show (`memory.folders` / `memory.roots_set` -> `memory.folders_result`). */
 export type MemoryFolders = {

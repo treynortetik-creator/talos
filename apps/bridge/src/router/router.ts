@@ -14,7 +14,6 @@ import {
   supervisorFresh,
   THREAD_SESSIONS_FEATURE,
   threadSessionMode,
-  trustOn,
   WAKE_STATUS_MAX,
   WORKER_LIVE_STATES,
   type WorkerEntryT,
@@ -22,7 +21,6 @@ import {
   type WorkersFileT,
   type WorkersStatusT,
 } from '@talos-app/protocol'
-import { claudeConfigDir } from '../claude-dir.ts'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import type { Notification } from '../notify.ts'
 import { BridgeStopping, isStopping } from '../stopping.ts'
@@ -46,9 +44,10 @@ import { placeFilesInInbox } from '../worker/inbox.ts'
 import { type RouteRow, SupersededByMain, WorkerStore } from '../worker/store.ts'
 import { settleWorkingRows, startRow } from '../worker/working-row.ts'
 import { deafStatus, noteMainHandled } from './deaf.ts'
-import { allowsStart, type GovernorReading, governorNow } from './governor.ts'
+import { type GovernorReading, governorNow } from './governor.ts'
 import { tellOldSupervisor } from './old-supervisor-notice.ts'
 import { unansweredLine, wireQuiet } from './quiet-wiring.ts'
+import { type Decision, HubLiveNotes, reachThread } from './reach.ts'
 import { failureReason, REASON_TEXT, runEnded, wakeDropReason } from './reasons.ts'
 import { GoneWatch } from './rewake.ts'
 import { mainNeedsYou, statusLine } from './status-line.ts'
@@ -61,17 +60,14 @@ import {
   UpdateResendCards,
 } from './update-resend.ts'
 import { writeThreadWake } from './wake-file.ts'
-import { WorkerContextFeed } from './worker-context.ts'
+import { safeClaudeDir, WorkerContextFeed } from './worker-context.ts'
 
 export type Emit = (n: Notification) => Promise<void>
 
 /** Owner notification kinds a worker can take. Hooks, digests, shares and backlog stay with main. */
 const WORKER_KINDS = new Set(['text', 'file'])
 
-export type Decision =
-  | { to: 'main' }
-  | { to: 'fallback'; thread: string; reason: ErrorCodeT }
-  | { to: 'worker'; thread: string; cold: boolean }
+export type { Decision }
 
 /**
  * How long a live thread may stay live after the governor's park wake before the bridge writes another. Well past the reader's
@@ -108,6 +104,7 @@ export class ThreadRouter {
    */
   private parkSentAt = new Map<string, number>()
   private relayListsFeature = false
+  private readonly hubLive = new HubLiveNotes()
   private readonly contextFeed: WorkerContextFeed
   readonly sessionErrors: ReturnType<typeof wireQuiet>
   /** Each thread's session as last seen (id, start time, pane), so a session that started since is noticed once. */
@@ -133,6 +130,7 @@ export class ThreadRouter {
     } = {},
   ) {
     this.startedAt = ctx.clock.now()
+    ctx.workerHello = () => this.workers.refresh() // a verified hello (hub/server.ts): the supervisor's file is read again, whatever its time and size say
     ctx.updateResend = new UpdateResendCards(ctx, {
       held: (id) => this.store.route(id)?.notification,
       route: (n) => this.route(n),
@@ -151,13 +149,8 @@ export class ThreadRouter {
     this.handoffs = new HandoffLedger(ctx.store.db)
     this.wakes = new WakeMeStore(ctx.store.db)
     this.contextFeed = new WorkerContextFeed({
-      claudeDir: () => {
-        try {
-          return claudeConfigDir(ctx.env.userHome, ctx.env.claudeConfigDir)
-        } catch {
-          return undefined // a CLAUDE_CONFIG_DIR that is not absolute: Claude Code itself is unusable, nothing to read
-        }
-      },
+      talosHome: ctx.paths.home,
+      claudeDir: () => safeClaudeDir(ctx.env.userHome, ctx.env.claudeConfigDir),
     })
   }
 
@@ -323,23 +316,13 @@ export class ThreadRouter {
     return this.reach(lead)
   }
 
-  /** Can the thread's session take something now? Not-reachable becomes a fallback to main; a cold one is started by the wake. */
+  /** Can the thread's session take something now? Not-reachable becomes a fallback to main; a cold one is started by the wake (reach.ts). */
   private reach(thread: string): Decision {
-    const { ctx } = this
-    const file = this.workers.read()
-    if (!supervisorFresh(file, ctx.clock.now()) || !file?.supervisor.workers_supported)
-      return { to: 'fallback', thread, reason: 'worker_unavailable' }
-    // an entry the Mac set aside or this build cannot read: never "off", never started on a guess (protocol audit O3)
-    if (file.unavailable.includes(thread)) return { to: 'fallback', thread, reason: 'worker_unavailable' }
-    const entry = file.threads[thread]
-    const state = entry?.state ?? 'off'
-    if (state === 'failed' && entry) return { to: 'fallback', thread, reason: failureReason(entry) }
-    if (state === 'stopping') return { to: 'fallback', thread, reason: 'worker_unavailable' }
-    // live/busy workers keep getting pointers under the governor; anything that would need a start or resume does not
-    const warm = state === 'live' || state === 'busy'
-    if (!warm && !allowsStart(this.governor(), { trust: trustOn(ctx.config.config) }))
-      return { to: 'fallback', thread, reason: 'usage_governor' }
-    return { to: 'worker', thread, cold: !warm }
+    const hears = this.workerFeatures(thread) !== undefined
+    return reachThread(
+      { ctx: this.ctx, file: this.workers.read(), hears, governor: () => this.governor(), notes: this.hubLive },
+      thread,
+    )
   }
 
   /** The emit the bridge installs (after driving-mode meta). */

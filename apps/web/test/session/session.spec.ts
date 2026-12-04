@@ -119,14 +119,15 @@ test('picker: choosing a skill sends the ordinary message', async ({ page }) => 
   expect(await controls(page)).toHaveLength(0)
 })
 
-test('picker: a Mac-only built-in is greyed and does nothing', async ({ page }) => {
+test('picker: a built-in the mod does not run is typed into the session, not refused', async ({ page }) => {
   await openThread(page)
   await page.getByLabel('Message', { exact: true }).fill('/perm')
   const opt = page.getByRole('option', { name: /permissions/ })
-  await expect(opt).toHaveAttribute('aria-disabled', 'true')
-  await expect(opt).toContainText('Run this at the Mac')
-  await opt.click({ force: true }) // aria-disabled: a person can still tap it
-  await expect(page.getByTestId('composer-note')).toContainText('Run this at the Mac.')
+  await expect(opt).not.toHaveAttribute('aria-disabled', 'true')
+  await expect(opt).toContainText('Typed into the session')
+  await opt.click()
+  await expect.poll(async () => (await controls(page)).length).toBe(1)
+  expect((await controls(page))[0]).toMatchObject({ action: 'type_command', command: 'permissions' })
 })
 
 test('picker: keyboard picks /compact as a control', async ({ page, isMobile }) => {
@@ -173,7 +174,7 @@ test('mod absent: nothing breaks, one hint, two "No reading yet"', async ({ page
   await expect(page.getByTestId('session-controls')).toHaveCount(0)
   await page.keyboard.press('Escape')
   await page.getByLabel('Message', { exact: true }).fill('/')
-  await expect(page.getByTestId('slash-hint')).toContainText('Controls need the Talos mod')
+  await expect(page.getByRole('option', { name: /compact/ })).toBeVisible() // the fixed list of built-ins stands in
 })
 
 test('Settings -> Session shows the same panel', async ({ page }) => {

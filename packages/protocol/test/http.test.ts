@@ -58,6 +58,7 @@ const SPEC_ROUTES = [
   'GET /bridge/digest',
   'POST /bridge/enroll',
   'POST /bridge/rotate',
+  'POST /bridge/join', // join an invite: unsigned, the one-time code is the credential
   'POST /bridge/bug-reports/:id/requeue',
   'POST /bridge/devices/:id/revoke',
   'GET /.well-known/talos-relay',
@@ -111,7 +112,8 @@ describe('http route table', () => {
   })
   it('every /bridge route uses bridge-sig; every /api route (except auth bootstrap) needs a session', () => {
     for (const r of ROUTE_LIST) {
-      if (r.path.startsWith('/bridge/')) expect(r.auth, r.path).toBe('bridge-sig')
+      if (r.path === '/bridge/join') expect(r.auth, r.path).toBe('join-code')
+      else if (r.path.startsWith('/bridge/')) expect(r.auth, r.path).toBe('bridge-sig')
     }
     const open = new Set([
       '/api/auth/enroll/options',
@@ -137,6 +139,9 @@ describe('http route table', () => {
     ])
     expect(ROUTE_LIST.filter((r) => r.auth === 'native-act').map((r) => `${r.method} ${r.path}`)).toEqual([
       'POST /api/native/act',
+    ])
+    expect(ROUTE_LIST.filter((r) => r.auth === 'join-code').map((r) => `${r.method} ${r.path}`)).toEqual([
+      'POST /bridge/join',
     ])
     expect(ROUTE_LIST.filter((r) => r.auth === 'bug-inbox').map((r) => `${r.method} ${r.path}`)).toEqual([
       'POST /api/bug-inbox',

@@ -35,6 +35,7 @@ import {
   resolveConfigChanges,
   subThreadPatchIssue,
   subThreadWarnings,
+  threadSessionMode,
   undoText,
   validateCard,
   verifyConfigPayload,
@@ -56,9 +57,11 @@ import { cardActionNotification, systemNotification } from '../notify.ts'
 import { say } from '../owner-words.ts'
 import { isPeerAddressCard } from '../peer/address-ask.ts'
 import { isPermissionModeCard } from '../permission-mode.ts'
+import { PLUGIN_WORDS } from '../plugins/plugin-words.ts'
 import { isSessionErrorCard } from '../router/session-error-cards.ts'
 import { isUpdateResendCard } from '../router/update-resend.ts'
 import { isScreenAllowCard } from '../screen-consent.ts'
+import { isChannelPluginKey } from '../supervisor/worker-plugins.ts'
 import { assertFrameFits } from '../transport.ts'
 import { OWNER_SPOKE_MS, ownerAskedAt, quietSince, SETTINGS_LOCKED } from '../trust.ts'
 import { keptInboxThreadIds, removeGoneInboxes } from '../worker/inbox.ts'
@@ -183,6 +186,36 @@ export class ConfigProposals {
     // the folder on disk (exists, a folder, not a refused root even through a link; a thread session's inside its parent's)
     const onDisk = folderIssue(ctx.config.config, preview, ctx.config.folderRoots, opts.scope !== undefined)
     if (onDisk) return fail(`Nothing was proposed: ${onDisk}`)
+    // A thread's plugin list: a channel plugin, or a thread with no session of its own (Main never reads its list), is refused in words. A thread
+    // session that ADDS a key (a plugin's hooks run as the owner) always goes to the owner as a card, whatever the lock or the trust state;
+    // taking one off may be direct.
+    const pluginAdds = resolved.changes.flatMap((c) => {
+      const m = /^threads\.([a-z][a-z0-9_]{0,31})\.plugins$/.exec(c.path)
+      if (!m || !Array.isArray(c.new)) return []
+      const had = Array.isArray(c.old) ? (c.old as string[]) : []
+      return (c.new as string[]).filter((k) => !had.includes(k)).map((key) => ({ id: m[1] as string, key }))
+    })
+    for (const a of pluginAdds) {
+      if (isChannelPluginKey(a.key)) {
+        ctx.log.warn('channel plugin refused for a thread list', { plugin: a.key, thread: a.id })
+        return fail(`Nothing was proposed: ${PLUGIN_WORDS.channelPlugin(a.key)}`)
+      }
+      if (threadSessionMode(preview, a.id) !== 'dedicated') {
+        const name = preview.threads.find((t) => t.id === a.id)?.name ?? a.id
+        return fail(`Nothing was proposed: ${PLUGIN_WORDS.noSession(name)}`)
+      }
+    }
+    const addsPlugin = opts.scope !== undefined && pluginAdds.length > 0
+    // each plugin the change adds: its hooks line, and whether any can approve tool calls (hooks that cannot be read or are malformed, or a plugin that
+    // is not installed, count as approving: fail closed). Main adding is direct only when none can; otherwise a card with the same lines.
+    const addKeys = pluginAdds.map((a) => a.key)
+    const addInfo =
+      addKeys.length === 0
+        ? undefined
+        : ctx.agentPlugins
+          ? await ctx.agentPlugins.hookInfo(addKeys)
+          : { lines: addKeys.map((k) => `${k}: ${PLUGIN_WORDS.hooksUnreadable}`), approves: true }
+    const mainNeedsCard = opts.scope === undefined && addInfo?.approves === true
     // A relay and web build from before K9c would carry the card but the app could not preview it.
     if (resolved.changes.some((c) => c.path === 'theme') && !this.relayFeatures.includes(CUSTOM_THEMES_FEATURE))
       return fail(
@@ -217,10 +250,16 @@ export class ConfigProposals {
     // (never a trust key, a never-pass change, or a row that the value or the config makes high: configChangesOfferAlways with the current config), and never while the lock is on. He is told at once, as for any direct change.
     const granted =
       !locked && alwaysAllowedNow(ctx, 'config') && configChangesOfferAlways(resolved.changes, ctx.config.config)
-    const direct = granted || ((!setup || quiet) && (!hasOther || otherOk))
+    const direct = !addsPlugin && !mainNeedsCard && (granted || ((!setup || quiet) && (!hasOther || otherOk)))
     const now = ctx.clock.now()
     this.proposalAt = this.proposalAt.filter((t) => now - t < 3600_000)
     const warnings = [...(resolved.warnings ?? [])]
+    // a thread's plugin list names plugins that must be installed already: one that is not is left out of the launch (audit line there), and the agent is told now
+    const listedPlugins = resolved.changes.flatMap((c) =>
+      /^threads\.[a-z][a-z0-9_]{0,31}\.plugins$/.test(c.path) && Array.isArray(c.new) ? (c.new as string[]) : [],
+    )
+    const notInstalled = listedPlugins.length > 0 ? ((await ctx.agentPlugins?.notInstalled(listedPlugins)) ?? []) : []
+    if (notInstalled.length > 0) warnings.push(PLUGIN_WORDS.notInstalledYet(notInstalled))
     // what the change newly does to a sub-thread's folder (it keeps its own, so no instructions from its parent)
     const had = new Set(subThreadWarnings(ctx.config.config))
     for (const w of subThreadWarnings(preview)) if (!had.has(w)) warnings.push(w)
@@ -235,13 +274,17 @@ export class ConfigProposals {
       return warned(await this.applyDirect(threadId, reason, resolved.changes, opts.scope, setup))
     }
     const lockedNote =
-      (asked || setup) && locked
-        ? `${SETTINGS_LOCKED} It went to the owner as a card instead. `
-        : setup && !quiet && addsAlways.length === 0
-          ? 'Something from outside reached the agent since the owner last spoke, so it went to him as a card instead. '
-          : setup && hasOther && !otherOk
-            ? 'The owner has not asked for the other changes in this proposal (in this thread, in the last two hours, with nothing from outside since), so it went to him as a card. '
-            : ''
+      addsPlugin && !locked
+        ? 'Adding a plugin always goes to the owner as a card. '
+        : mainNeedsCard && !locked
+          ? 'A plugin added here can approve tool calls, or could not be checked, so it went to the owner as a card. '
+          : (asked || setup) && locked
+            ? `${SETTINGS_LOCKED} It went to the owner as a card instead. `
+            : setup && !quiet && addsAlways.length === 0
+              ? 'Something from outside reached the agent since the owner last spoke, so it went to him as a card instead. '
+              : setup && hasOther && !otherOk
+                ? 'The owner has not asked for the other changes in this proposal (in this thread, in the last two hours, with nothing from outside since), so it went to him as a card. '
+                : ''
     const pending = ctx.ledger
       .list('pending')
       .filter(
@@ -272,16 +315,25 @@ export class ConfigProposals {
     // An always-allow add: the button says what the tap grants ("Always allow emails"; with several kinds "Always allow 2 kinds",
     // the body lists them old → new), within the card's 32-character button. And it is high risk, so it is approved on the card
     // in the app, never from a notification where only the agent's reason shows (Delphi's review of 79f646aa).
+    // each plugin the change adds: its hooks line, and the plain warning when it can approve tool calls (fail closed), as on the add-plugin card
+    let withHooks = drawn
+    if (addInfo) {
+      withHooks = {
+        ...drawn,
+        body: clipUnits(`${drawn.body}\n${addInfo.lines.join('\n')}`, 20_000),
+        ...(addInfo.approves ? { warning: PLUGIN_WORDS.approves } : {}),
+      }
+    }
     const candidate = addsAlways.length
       ? {
-          ...drawn,
+          ...withHooks,
           primary_label:
             addsAlways.length === 1
               ? `Always allow ${kindPlural(addsAlways[0] as AlwaysKind)}`
               : `Always allow ${addsAlways.length} kinds`,
           risk: 'high' as const,
         }
-      : drawn
+      : withHooks
     const parsed = Card.safeParse(candidate)
     if (!parsed.success) return fail(`The card could not be drawn: ${parsed.error.issues[0]?.path.join('.')}`)
     const card: CardT = parsed.data

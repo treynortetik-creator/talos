@@ -21,6 +21,7 @@ import { listVersions } from '../src/last-good.ts'
 import {
   ATTACHMENT_BRIDGE_TOOLS,
   BRIDGE_TOOLS,
+  BROWSER_BRIDGE_TOOLS,
   CONFIG_BRIDGE_TOOLS,
   MOD_BRIDGE_TOOLS,
   PAGE_BRIDGE_TOOLS,
@@ -28,6 +29,10 @@ import {
   SCREEN_BRIDGE_TOOLS,
 } from '../src/tools/table.ts'
 import { stopRelay, tempHome } from './helpers.ts'
+
+/** A real `bun run src/server.ts` start, up to its first `ready` (scaled by waitScale like every wait). The 3 s default lost the
+ * race under the gate's own parallel bridge workers; the start itself is not slower (main and this change both take about 48 s alone). */
+const BRIDGE_UP_MS = 15_000
 
 // the waits of one test (the process start, the relay, the exit) add up past bun's 5 s default
 setDefaultTimeout(t(30_000))
@@ -173,7 +178,7 @@ describe('stdio server', () => {
     'relay turned on after start: status says configured true / declared false, and the owner gets one notice',
     async () => {
       const r = await rig({ permissionRelay: false })
-      await r.relay.expectFrame('ready', () => true, { direction: 'to_bridge' })
+      await r.relay.expectFrame('ready', () => true, { direction: 'to_bridge', timeoutMs: BRIDGE_UP_MS })
       await waitFor(() => existsSync(join(r.home, 'status.json')), 5000, 'status file')
       expect(statusOf(r).permission_relay_declared).toBe(false)
       expect(noticeCount(r)).toBe(0)
@@ -198,7 +203,7 @@ describe('stdio server', () => {
     'relay on at start: declared true, no notice; turned off live it is off at once',
     async () => {
       const r = await rig({ permissionRelay: true })
-      await r.relay.expectFrame('ready', () => true, { direction: 'to_bridge' })
+      await r.relay.expectFrame('ready', () => true, { direction: 'to_bridge', timeoutMs: BRIDGE_UP_MS })
       await waitFor(() => existsSync(join(r.home, 'status.json')), 5000, 'status file')
       expect(statusOf(r).permission_relay).toBe(true)
       expect(statusOf(r).permission_relay_declared).toBe(true)
@@ -245,6 +250,7 @@ describe('stdio server', () => {
         'restart_main',
         'permission_mode',
         ...SCREEN_BRIDGE_TOOLS,
+        ...BROWSER_BRIDGE_TOOLS,
       ].sort(),
     )
     for (const t of tools) expect(t.inputSchema.type).toBe('object')
@@ -326,7 +332,7 @@ describe('stdio server', () => {
     'round trip: a signed message becomes a channel notification, reply goes back, and meta passes ChannelMeta',
     async () => {
       const r = await rig({ autoReply: true })
-      await r.relay.expectFrame('ready', () => true, { direction: 'to_bridge' })
+      await r.relay.expectFrame('ready', () => true, { direction: 'to_bridge', timeoutMs: BRIDGE_UP_MS })
       await r.app.sendMessage('general', 'hello over stdio')
       const n = await r.claude.waitForNotification((x) => x.meta.kind === 'text')
       expect(n.content).toBe('hello over stdio')
@@ -345,7 +351,7 @@ describe('stdio server', () => {
     'writes a PID file in live mode and removes it, plus exits, when stdin closes',
     async () => {
       const r = await rig()
-      await r.relay.expectFrame('ready', () => true, { direction: 'to_bridge' })
+      await r.relay.expectFrame('ready', () => true, { direction: 'to_bridge', timeoutMs: BRIDGE_UP_MS })
       const pidFile = join(r.home, 'bridge.pid')
       const rec = JSON.parse(readFileSync(pidFile, 'utf8'))
       expect(rec.instance).toMatch(/^[0-9a-f]{16}$/)
@@ -374,7 +380,7 @@ describe('stdio server', () => {
     'a second live bridge started in another home with the same key supersedes the first, which asks back in as a standby and does not flap',
     async () => {
       const r = await rig({ autoReply: false })
-      await r.relay.expectFrame('ready', () => true, { direction: 'to_bridge' })
+      await r.relay.expectFrame('ready', () => true, { direction: 'to_bridge', timeoutMs: BRIDGE_UP_MS })
       // another home, so the PID-file takeover does not stop the first process: this is the "same key somewhere else" case
       const home2 = tempHome('talos-server-')
       for (const f of ['config.json', 'bridge.key', 'devices.json'])
@@ -405,7 +411,7 @@ describe('stdio server', () => {
     'a second live bridge in the SAME home stops the first one through the PID file',
     async () => {
       const r = await rig({ autoReply: false })
-      await r.relay.expectFrame('ready', () => true, { direction: 'to_bridge' })
+      await r.relay.expectFrame('ready', () => true, { direction: 'to_bridge', timeoutMs: BRIDGE_UP_MS })
       const first = JSON.parse(readFileSync(join(r.home, 'bridge.pid'), 'utf8'))
       const second = await new FakeClaude({
         command: 'bun',
@@ -468,7 +474,7 @@ describe('stdio server', () => {
     'stdout carries only MCP JSON-RPC: logs go to bridge.log, and the log holds no message text',
     async () => {
       const r = await rig()
-      await r.relay.expectFrame('ready', () => true, { direction: 'to_bridge' })
+      await r.relay.expectFrame('ready', () => true, { direction: 'to_bridge', timeoutMs: BRIDGE_UP_MS })
       await r.app.sendMessage('general', 'SECRET-MESSAGE-TEXT')
       await r.claude.waitForNotification((x) => x.meta.kind === 'text')
       await r.claude.callTool('reply', { thread_id: 'general', text: 'SECRET-REPLY-TEXT' })

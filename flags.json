@@ -181,6 +181,26 @@
       "owner": "bridge",
       "added": "2026-11-29",
       "removeBy": null
+    },
+    {
+      "name": "TALOS_APP_NO_SPEND_METER",
+      "surface": "bridge",
+      "default": "off",
+      "readers": ["apps/bridge/src/usage/spend-wiring.ts"],
+      "test": "flag:TALOS_APP_NO_SPEND_METER",
+      "owner": "bridge",
+      "added": "2026-12-01",
+      "removeBy": null
+    },
+    {
+      "name": "TALOS_APP_JOIN_DEV",
+      "surface": "bridge",
+      "default": "off",
+      "readers": ["apps/bridge/src/cli-main.ts"],
+      "test": "flag:TALOS_APP_JOIN_DEV",
+      "owner": "bridge",
+      "added": "2026-12-03",
+      "removeBy": null
     }
   ]
 }

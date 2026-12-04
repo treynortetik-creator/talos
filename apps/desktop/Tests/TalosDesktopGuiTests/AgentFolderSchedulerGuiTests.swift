@@ -36,7 +36,7 @@ private func plant(_ kind: Kind, at path: String) {
 }
 
 @MainActor
-@Suite("Agent folder: one installer run, the scheduler line", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
+@Suite("Agent folder: one installer run, the scheduler line", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
 struct AgentFolderSchedulerGuiTests {
   func marker(_ w: World) -> String { w.cfgHome + "/.config/talos/chronos-not-added.json" }
 

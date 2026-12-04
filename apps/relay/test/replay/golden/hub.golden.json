@@ -94,7 +94,9 @@
             "agents/1",
             "thread-sessions/1",
             "usage-as-of/1",
-            "undo/1"
+            "undo/1",
+            "browser-view/1",
+            "browser-click-mods/1"
           ],
           "agent_config": {
             "version": 1,
@@ -400,7 +402,9 @@
             "agents/1",
             "thread-sessions/1",
             "usage-as-of/1",
-            "undo/1"
+            "undo/1",
+            "browser-view/1",
+            "browser-click-mods/1"
           ],
           "agent_config": {
             "version": 1,
@@ -846,7 +850,9 @@
             "agents/1",
             "thread-sessions/1",
             "usage-as-of/1",
-            "undo/1"
+            "undo/1",
+            "browser-view/1",
+            "browser-click-mods/1"
           ],
           "agent_config": {
             "version": 1,
@@ -1252,7 +1258,9 @@
             "agents/1",
             "thread-sessions/1",
             "usage-as-of/1",
-            "undo/1"
+            "undo/1",
+            "browser-view/1",
+            "browser-click-mods/1"
           ],
           "agent_config": {
             "version": 1,
@@ -1730,7 +1738,9 @@
             "agents/1",
             "thread-sessions/1",
             "usage-as-of/1",
-            "undo/1"
+            "undo/1",
+            "browser-view/1",
+            "browser-click-mods/1"
           ],
           "agent_config": {
             "version": 1,
@@ -2058,7 +2068,9 @@
             "agents/1",
             "thread-sessions/1",
             "usage-as-of/1",
-            "undo/1"
+            "undo/1",
+            "browser-view/1",
+            "browser-click-mods/1"
           ],
           "agent_config": {
             "version": 1,
@@ -2299,7 +2311,9 @@
             "agents/1",
             "thread-sessions/1",
             "usage-as-of/1",
-            "undo/1"
+            "undo/1",
+            "browser-view/1",
+            "browser-click-mods/1"
           ],
           "agent_config": {
             "version": 1,
@@ -2496,7 +2510,9 @@
             "agents/1",
             "thread-sessions/1",
             "usage-as-of/1",
-            "undo/1"
+            "undo/1",
+            "browser-view/1",
+            "browser-click-mods/1"
           ],
           "agent_config": {
             "version": 1,
@@ -3033,7 +3049,9 @@
             "agents/1",
             "thread-sessions/1",
             "usage-as-of/1",
-            "undo/1"
+            "undo/1",
+            "browser-view/1",
+            "browser-click-mods/1"
           ],
           "agent_config": {
             "version": 1,
@@ -3435,7 +3453,9 @@
             "agents/1",
             "thread-sessions/1",
             "usage-as-of/1",
-            "undo/1"
+            "undo/1",
+            "browser-view/1",
+            "browser-click-mods/1"
           ],
           "agent_config": {
             "version": 1,
@@ -3757,7 +3777,9 @@
             "agents/1",
             "thread-sessions/1",
             "usage-as-of/1",
-            "undo/1"
+            "undo/1",
+            "browser-view/1",
+            "browser-click-mods/1"
           ],
           "agent_config": {
             "version": 1,

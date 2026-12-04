@@ -27,6 +27,8 @@ PYBIN="$(command -v python3 || echo /usr/bin/python3)"
 ENVOUT="$(ch_step 60 env "$PYBIN" "$DIR/chronos" env)" || { echo "chronos: cannot read config" >&2; exit 0; }
 eval "$ENVOUT"
 mkdir -p "$CH_STATE" "$CH_LOGS" "$CH_HOME"
+# a tick that systemd started proves the timer is on (the installer's "deferred" marker meant it could not turn it on): the marker goes
+[ -z "${INVOCATION_ID:-}" ] || rm -f "$HOME/.chronos/timer-deferred" 2>/dev/null
 DRY="${CHRONOS_DRYRUN:-}"
 PREV_BEAT=""; [ -f "$CH_HOME/chronos.beat" ] && PREV_BEAT="$(head -c 40 "$CH_HOME/chronos.beat" | tr -d '\n')"
 [ -z "$DRY" ] && { if [ -n "${CHRONOS_NOW:-}" ]; then echo "$CHRONOS_NOW" > "$CH_HOME/chronos.beat"; else date "+%Y-%m-%dT%H:%M:%S" > "$CH_HOME/chronos.beat"; fi; }
@@ -62,6 +64,10 @@ if [ -z "$DRY" ]; then
     ( CHRONOS_JOB="$wid" CHRONOS_EVENT=session_wait ch_step "$CH_STEP_DEADLINE_S" notify "$DIR/chronos-notify" "$wmsg" ) >/dev/null 2>&1 &
   done <<< "$WAITS"
 fi
+
+# ---- a headless block the owner has not been told about yet (the run's own send failed, or hit a hub restart): tried again every tick until it goes out once.
+# With no block it only clears the old block's marker.
+[ -z "$DRY" ] && ( ch_block_notice ) >/dev/null 2>&1 &
 
 # ---- housekeeping: slot markers of a job with `times` are pruned after 15 days (a plain job's markers are never touched)
 [ -z "$DRY" ] && ch_step "$CH_STEP_DEADLINE_S" prune "$PYBIN" "$DIR/chronos" prune >/dev/null 2>>"$CH_LOGS/chronos.log"

@@ -540,6 +540,7 @@ describe('the thread-state hook is the Mac’s', () => {
   const spec = swift('TalosDesktopCore/WorkerSpec.swift')
   const macTest = readFileSync(join(SRC, '../Tests/TalosDesktopCoreTests/ThreadStateHookTests.swift'), 'utf8')
   const specTs = readFileSync(join(import.meta.dir, '../../src/supervisor/worker-spec.ts'), 'utf8')
+  const hookTs = readFileSync(join(import.meta.dir, '../../src/supervisor/thread-state-hook.ts'), 'utf8')
 
   it('the files, the flag and the line the clean shell runs', () => {
     expect(STATE_FILES).toEqual(['thread-state.py', 'compaction-guard.py'])
@@ -570,18 +571,18 @@ describe('the thread-state hook is the Mac’s', () => {
     ).toBe(mac.replace('LANG=en_US.UTF-8', `LANG=${HOOK_LANG}`))
   })
   it('the settings: the same events, matcher, timeout and both modes', () => {
-    for (const text of [specTs, state]) {
+    for (const text of [hookTs, state]) {
       expect(text).toContain('startup|resume|clear|compact|fork')
       expect(text).toContain('SessionStart')
       expect(text).toContain('PreCompact')
       expect(text).toContain('timeout')
     }
-    expect(specTs).toContain("add('SessionStart', 'inject', 'startup|resume|clear|compact|fork')")
-    expect(specTs).toContain("add('PreCompact', 'save')")
+    expect(hookTs).toContain("entry('inject', 'startup|resume|clear|compact|fork')")
+    expect(hookTs).toContain("entry('save')")
     expect(state).toContain('add("SessionStart", mode: "inject", matcher: "startup|resume|clear|compact|fork")')
     expect(state).toContain('add("PreCompact", mode: "save", matcher: nil)')
     expect(state).toContain('"timeout": 5')
-    expect(specTs).toContain('timeout: 5')
+    expect(hookTs).toContain('timeout: 5')
     // the flag only with the hook, never inherited, and held by validate on both sides
     expect(spec).toContain('k != WorkerHook.threadStateEnv')
     expect(spec).toContain('if i.permissionHook.stateBytes != nil { env[WorkerHook.threadStateEnv] = "1" }')

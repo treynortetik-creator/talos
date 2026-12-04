@@ -36,11 +36,22 @@ export class FakeCdp {
   hang = new Set<string>()
   /** Methods answered this many times more, and never after that. */
   hangAfter = new Map<string, number>()
+  /** Methods whose answer is held back until `release()`: a Chrome that is slow, not gone. */
+  holding = new Set<string>()
+  private held: Array<() => void> = []
+  /** Lets the held commands through, in the order they came. */
+  release(): void {
+    for (const go of this.held.splice(0)) go()
+  }
   /**
    * As with the agent's browser library attached: it has every page believe it is in front, so no screencast says one went out
    * of sight. Only the tab strip (`Target.getTargets` of type `tab`) tells which one is.
    */
   quiet = false
+  /** The cookies set through Storage.setCookies, in order. */
+  cookies: Array<Record<string, unknown>> = []
+  /** A cookie of this name makes Storage.setCookies refuse its whole call, as Chrome does for a cookie it will not take. */
+  refuseCookie: string | null = null
   private casts = new Map<string, Cast>()
   private sessions = new Map<string, string>()
   private sockets = new Set<Socket>()
@@ -180,9 +191,16 @@ export class FakeCdp {
     for (const s of this.sockets) s.send(JSON.stringify({ method, params, ...(sessionId ? { sessionId } : {}) }))
   }
 
-  private handle(ws: Socket, m: { id: number; method: string; params?: Record<string, unknown>; sessionId?: string }) {
+  private handle(
+    ws: Socket,
+    m: { id: number; method: string; params?: Record<string, unknown>; sessionId?: string },
+    again = false,
+  ) {
     const params = m.params ?? {}
-    this.calls.push({ method: m.method, params, ...(m.sessionId ? { sessionId: m.sessionId } : {}) })
+    if (!again) {
+      this.calls.push({ method: m.method, params, ...(m.sessionId ? { sessionId: m.sessionId } : {}) })
+      if (this.holding.has(m.method)) return void this.held.push(() => this.handle(ws, m, true))
+    }
     const reply = (result: unknown) => void ws.send(JSON.stringify({ id: m.id, result, sessionId: m.sessionId }))
     const fail = (message: string) =>
       void ws.send(JSON.stringify({ id: m.id, error: { code: -32000, message }, sessionId: m.sessionId }))
@@ -284,13 +302,24 @@ export class FakeCdp {
       }
       case 'Page.getNavigationHistory':
         return reply(this.history)
+      case 'Page.navigateToHistoryEntry': {
+        const at = this.history.entries.findIndex((e) => e.id === params.entryId)
+        if (at >= 0) this.history.currentIndex = at
+        return reply({})
+      }
       case 'Page.navigate':
-      case 'Page.navigateToHistoryEntry':
       case 'Page.reload':
       case 'Input.dispatchMouseEvent':
       case 'Input.dispatchKeyEvent':
       case 'Input.insertText':
         return reply({})
+      case 'Storage.setCookies': {
+        const list = (params.cookies ?? []) as Array<Record<string, unknown>>
+        if (this.refuseCookie !== null && list.some((c) => c.name === this.refuseCookie))
+          return fail('Invalid cookie fields')
+        this.cookies.push(...list)
+        return reply({})
+      }
       case 'Browser.close':
         reply({})
         return this.onBrowserClose?.()

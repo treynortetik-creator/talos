@@ -1,6 +1,6 @@
 // The input queue (features/browser/input.ts): order, n, at most once, the 50 a second cap, rate_limited, move and wheel coalescing, and what is Not
 // sent. The clock is a variable the test moves; a timer is a function the test calls.
-import { BROWSER_INPUT_PER_S } from '@talos-app/protocol'
+import { BROWSER_INPUT_PER_S, BROWSER_WHEEL_MAX } from '@talos-app/protocol'
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   BROWSER_PAGE_INPUT_PER_S,
@@ -264,6 +264,18 @@ describe('coalescing', () => {
       { type: 'wheel', x: 6, y: 6, dx: 3, dy: 30 },
     ])
   })
+  it('keeps a merged wheel inside the protocol limit, so a fast fling never ends the view', async () => {
+    auto = false
+    const q = make()
+    q.push(click(0))
+    await tick()
+    for (let i = 0; i < 4; i++) q.push({ type: 'wheel', x: 5, y: 5, dx: -BROWSER_WHEEL_MAX, dy: BROWSER_WHEEL_MAX })
+    settle[0]?.ok()
+    await tick()
+    settle[1]?.ok()
+    await tick()
+    expect(sent[1]?.ev).toEqual({ type: 'wheel', x: 5, y: 5, dx: -BROWSER_WHEEL_MAX, dy: BROWSER_WHEEL_MAX })
+  })
   it('never merges keys or text', async () => {
     auto = false
     const q = make()
@@ -271,5 +283,24 @@ describe('coalescing', () => {
     q.push({ type: 'text', s: 'a' })
     q.push({ type: 'text', s: 'b' })
     expect(last().waiting).toBe(3)
+  })
+})
+
+describe('settled()', () => {
+  it('resolves when the rate timer fires on an empty queue', async () => {
+    const input = make(1)
+    input.push(click(1))
+    input.push(click(2)) // over the cap: waits for the timer
+    await tick()
+    input.dropWaiting(() => false)
+    let done = false
+    void input.settled().then(() => {
+      done = true
+    })
+    await tick()
+    expect(done).toBe(false)
+    await advance(1000)
+    await tick()
+    expect(done).toBe(true)
   })
 })

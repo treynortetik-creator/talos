@@ -10,6 +10,7 @@ import {
   type AttachmentRefT,
   applyCardEdits,
   applyMergePatch,
+  BROWSER_CLICK_MODS_FEATURE,
   BROWSER_VIEW_FEATURE,
   BUG_WEBHOOK_URL_RULE,
   type BugReportBodyT,
@@ -17,6 +18,7 @@ import {
   bugWebhookUrlOk,
   Card,
   type CardT,
+  CLI_FIELD_KEY,
   checkConfigPatch,
   checkEditAllowed,
   clearUnswitchedSessions,
@@ -42,6 +44,7 @@ import {
   RECOVER_SENT_TEXT,
   type RouteRes,
   resolveThreadsPatch,
+  SESSION_TYPE_COMMAND_FEATURE,
   SETTINGS_LOCK_FEATURE,
   sessionFieldsIssue,
   shownWebhookHost,
@@ -90,6 +93,7 @@ import {
   type FakeFolders,
   type FakeFolderTree,
 } from './fakeV2.ts'
+import { createFakeVoiceLocal, type FakeVoiceLocal } from './fakeVoiceLocal.ts'
 import { HttpError } from './http.ts'
 import type {
   AgentsMdClient,
@@ -110,6 +114,8 @@ export type FakeClientOptions = {
   ready?: boolean
   /** Which computer the fake agent runs on (lib/hostWords.ts): a Mac by default; 'none' plays an older bridge. */
   host?: 'mac' | 'windows' | 'linux' | 'none'
+  /** An older Mac that does not list voice-local/1 (Settings > Voice hides the local-voice controls). */
+  noVoiceLocal?: boolean
   now?: () => number
   /** CC-C3: the scripted Claude Code session. 'live' (default), 'offline' (mod lapsed) or 'absent' (no mod ever). */
   mod?: FakeModMode
@@ -156,6 +162,7 @@ export function seedState(): ClientState {
         'schedules/2',
         'heartbeat/1',
         'session/1',
+        SESSION_TYPE_COMMAND_FEATURE, // the fake Mac types a built-in into its session
         'driving/1',
         'search/1',
         'memory/1',
@@ -168,12 +175,14 @@ export function seedState(): ClientState {
         'files-put/1',
         'files-sent/1',
         'memory-roots/1',
+        'voice-local/1',
         'run/1',
         'themes/2',
         TERM_VIEW_FEATURE, // the fake Mac shows its pane (lib/fakeTerm.ts)
         TERM_TYPE_FEATURE, // and takes keys into it
         TERM_SHELL_FEATURE, // and opens a shell on the Mac app
         BROWSER_VIEW_FEATURE, // and shows its browser (lib/fakeBrowser.ts)
+        BROWSER_CLICK_MODS_FEATURE, // and takes a click's modifiers
       ],
       features_at: '2026-10-28T15:00:00.000Z',
     },
@@ -184,6 +193,7 @@ export function seedState(): ClientState {
       'health/1',
       'share/1',
       BROWSER_VIEW_FEATURE,
+      BROWSER_CLICK_MODS_FEATURE,
       TERM_VIEW_FEATURE,
       TERM_TYPE_FEATURE,
       TERM_SHELL_FEATURE,
@@ -200,6 +210,9 @@ export function seedState(): ClientState {
 }
 
 /** The made-up thread folder the fake client's Files pane shows (VITE_FAKE=1 and the web tests). Generic made-up files only. */
+/** The made-up Mac's pairing code for an approved `peer link` card (a neutral example host, a made-up token). */
+export const FAKE_LINK_CODE = `talos-link:relay.example.com/cn_${'Zq7fake'.padEnd(22, 'A')}/${'fake-code-'.padEnd(43, 'A')}`
+
 export const DEMO_FILES: FakeFilesTree = {
   root: '/Users/alex/talos-agent',
   roots: { work: '/Users/alex/Projects/atlas', daily: '/Users/alex/Projects/atlas/daily' },
@@ -276,6 +289,7 @@ export type FakeClient = TalosClient & {
   readonly bugReports: Array<{ report: BugReportBodyT; picture: { type: string; bytes: Uint8Array } }>
   /** The fake Mac's folders: fail the next listing, change a folder's contents. */
   readonly fakeFolders: FakeFolders
+  readonly fakeVoiceLocal: FakeVoiceLocal
   /** CC-C3: scripted Claude Code session (state, inventory, control answers). */
   readonly session: FakeSession
   /** The made-up tmux pane behind the terminal view: print into it, make the relay drop output, end the view. */
@@ -291,6 +305,11 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
   const now = opts.now ?? Date.now
   const state = seedState()
   if (opts.ready) state.readySeq = 1
+  if (opts.noVoiceLocal)
+    state.presence = {
+      ...state.presence,
+      features: (state.presence.features ?? []).filter((f) => f !== 'voice-local/1'),
+    }
   if (opts.macOffline) state.presence = { ...state.presence, bridge_online: false }
   if (opts.host && opts.host !== 'mac') {
     const other = { windows: HOST_WINDOWS_FEATURE, linux: HOST_LINUX_FEATURE, none: null }[opts.host]
@@ -298,6 +317,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
     state.presence = { ...state.presence, features: other ? [other, ...rest] : rest }
   }
   const store = createStore<ClientState>(() => state)
+  const fakeVoiceLocal = createFakeVoiceLocal({ macOnline: () => store.getState().presence.bridge_online })
   // Like the real client: a send is 'sent' while the socket to the relay is up, whether or not the Mac is online, and
   // 'queued' only when the socket is down.
   const sendState = (): SendResult['state'] => {
@@ -514,6 +534,22 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
     ...(opts.mod ? { initial: opts.mod } : {}),
     ...(opts.agents ? { agents: opts.agents } : {}),
     allowedModels: () => store.getState().config?.session_models ?? ['default', 'opus', 'sonnet', 'haiku'],
+    say(threadId, text) {
+      const row: MessageT = {
+        id: newId('m'),
+        thread_id: threadId,
+        seq: ++seq,
+        author: 'system',
+        kind: 'text',
+        text,
+        format: 'plain',
+        attachments: [],
+        via: 'app',
+        created_at: iso(),
+      }
+      append(row)
+      emit('reply', { message: row })
+    },
   })
 
   const client: FakeClient = {
@@ -578,6 +614,8 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
     agentsMd: fakeAgentsMd,
     fakeAgentsMd,
     memoryFolders: createFakeMemoryFolders({ macOnline: () => store.getState().presence.bridge_online }),
+    voiceLocal: fakeVoiceLocal,
+    fakeVoiceLocal,
     bugs,
     bugReports,
     raisePermissionCard: alwaysTools.raise,
@@ -736,6 +774,8 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
       // Like the real Mac: a killed or revised card is finished at once (nothing runs, so no result follows); only an
       // approved one stays `resolved` for the agent to report on. Fake mode skips that wait and finishes it.
       const done = input.action === 'primary'
+      const makesCode =
+        done && card.fields.some((f) => f.key === CLI_FIELD_KEY && /^talos-app peer link /m.test(f.value))
       const next: CardT = {
         ...card,
         state: 'done',
@@ -746,7 +786,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
           payload_hash: input.payloadHash,
           ...(input.note ? { note: input.note } : {}),
         },
-        ...(done ? { result: { ok: true, text: 'Done', at } } : {}),
+        ...(done ? { result: { ok: true, text: makesCode ? 'Pairing code created' : 'Done', at } } : {}),
       }
       set((s) => ({ cards: s.cards.map((c) => (c.id === cardId ? next : c)) }))
       emit('card.update', {
@@ -755,6 +795,8 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
         resolution: next.resolution,
         ...(next.result ? { result: next.result } : {}),
       })
+      // like the real Mac: an approved `peer link` card's code goes to the tapping page ONCE, as a frame of its own (card-cli.ts)
+      if (makesCode) emit('card.code', { ref: newUlid(), card_id: cardId, code: FAKE_LINK_CODE })
     },
     async patchConfig(patch) {
       const shown = store.getState().config

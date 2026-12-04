@@ -70,6 +70,17 @@ export function capVictims(staying: Live[], maxLive: number): string[] {
 /** A dialog or a prompt on the screen as it is now, flagged yet or not (the Mac's `guardShape(rows) != .none`). */
 export const onScreenAsk = (rows: string[]): boolean => liveDialog(rows).kind !== 'none' || detectPrompt(rows) !== null
 
+/**
+ * The owner's unsent text in the input box (by its colours: the dim placeholder is none, our own pointer line is not theirs): a
+ * park would lose it. A read that fails, or a pane that cannot show colours, says yes.
+ */
+export async function draftHeld(pane: { visibleRowsEscaped?(): Promise<string[] | null> }): Promise<boolean> {
+  if (!pane.visibleRowsEscaped) return true
+  const escaped = await pane.visibleRowsEscaped()
+  if (!escaped) return true
+  return draftPresent(escaped) === true && boxText(escaped.map(stripEscapes)) !== WORKER_POINTER_TEXT
+}
+
 export async function waitsOnOwner(
   flagged: boolean,
   pane: {
@@ -82,12 +93,7 @@ export async function waitsOnOwner(
   if (flagged || !pane) return true
   const rows = await pane.visibleRows()
   if (!rows || onScreenAsk(rows)) return true
-  // the owner's unsent text in the box (by its colours: the dim placeholder is none, our own pointer line is not theirs): a park
-  // would lose it. A read that fails, or a pane that cannot show colours, says yes.
-  if (!pane.visibleRowsEscaped) return true
-  const escaped = await pane.visibleRowsEscaped()
-  if (!escaped) return true
-  if (draftPresent(escaped) === true && boxText(escaped.map(stripEscapes)) !== WORKER_POINTER_TEXT) return true
+  if (await draftHeld(pane)) return true
   const c = await pane.clientActivities()
   return !c || c.some((t) => nowMs - t < WORKER_TIMING.dialog_client_quiet_s * 1000)
 }

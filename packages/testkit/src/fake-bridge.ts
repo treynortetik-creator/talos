@@ -103,6 +103,15 @@ export type FakeReadAnswer = Record<string, unknown> | { error: string; message?
 
 const EMPTY_READ: Record<FakeReadType, (f: Record<string, unknown>) => Record<string, unknown>> = {
   'search.query': () => ({ hits: [], next_cursor: null, total_estimate: 0, took_ms: 1, index: 'ready' }),
+  'voice.local': () => ({
+    phase: 'not_installed',
+    engine: 'auto',
+    voice: 'af_heart',
+    using: 'say',
+    has_command: false,
+    need_mb: 1500,
+    free_mb: 100000,
+  }),
   'files.sent': () => ({ files: [], next_cursor: null, days: 90 }),
   'memory.folders': () => ({ folders: [], chosen: [], enabled: false }),
   'memory.roots_set': () => ({ folders: [], chosen: [], enabled: false, saved: true }),

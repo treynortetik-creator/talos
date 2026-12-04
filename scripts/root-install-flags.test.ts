@@ -62,7 +62,16 @@ describe('root install.sh', () => {
         expect(r.code, flag.join(' ')).toBe(2)
         expect(r.out).toContain('only does something with Chronos')
       }
-      expect(run(sb, ['--dry-run', '--no-app', '--with-chronos', '--no-chronos']).code).toBe(2)
+      // --with-chronos does nothing now (Chronos always installs), so it cannot contradict anything
+      expect(run(sb, ['--dry-run', '--no-app', '--with-chronos', '--no-chronos']).code).toBe(0)
+    })
+
+    it('--with-chronos does nothing now: one line says Chronos always installs, and the install is the same', () => {
+      const sb = sandbox()
+      const r = run(sb, ['--no-app', '--yes', '--no-load', '--with-chronos'])
+      expect(r.code, r.out).toBe(0)
+      expect(r.out.match(/Chronos always installs now/g)).toHaveLength(1)
+      expect(existsSync(join(sb.home, '.config', 'chronos', 'config.json'))).toBe(true)
     })
 
     it('a flag that needs a value says so instead of eating the next flag', () => {

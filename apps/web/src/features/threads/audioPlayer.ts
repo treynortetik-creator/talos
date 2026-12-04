@@ -123,9 +123,10 @@ const pieces = new Pieces({
   item: () => state.item,
   setItem: (item) => set({ item }),
   setDuration: (duration) => set({ duration }),
-  load: (src, local, cur, play) => {
+  load: (src, local, cur, play, gapless) => {
     if (!el) return
     finished = false
+    if (play && gapless) return advanceGapless(el, src, local, cur)
     loadSource(el, src, local, { cur, buffering: false, duration: pieces.total() })
     if (play) startPlayback(undefined, true)
   },
@@ -139,6 +140,17 @@ const pieces = new Pieces({
     stop()
   },
 })
+/** The next piece of a listen (or a skip within one): element, route and playing state kept, play() in this tick, no route call. */
+function advanceGapless(a: HTMLAudioElement, src: string, local: number, cur: number): void {
+  cancelRouteWait()
+  endedBySleep = false
+  nudges = 0
+  loadSource(a, src, local, { cur, buffering: false, playing: true, duration: pieces.total() })
+  wanted = true
+  armStallWatch(true)
+  playNow(a, startGen) // a refusal still ends in Resume
+}
+
 const whole = (local: number): number => pieces.whole(local)
 /** Where the clip is now (the lock screen can ask between two timeupdate events: read the element, not the last stored value). */
 function spotNow(): number {
@@ -152,6 +164,15 @@ export const endParts = (key: string): void => pieces.end(key)
 export const partSrcChanged = (key: string, mediaId: string, src: string): void => pieces.srcChanged(key, mediaId, src)
 export const currentPartId = (): string | undefined => pieces.currentId()
 
+/** `load()` of the element; jsdom has none. */
+function reloadElement(a: HTMLAudioElement): void {
+  try {
+    a.load?.()
+  } catch {
+    /* jsdom */
+  }
+}
+
 /** Loads `src` into the element at `at` seconds, paused (the store says so too: a play() that then does nothing is no system pause). */
 function loadSource(a: HTMLAudioElement, src: string, at: number, patch: Partial<AudioState>): void {
   startGen++
@@ -160,12 +181,9 @@ function loadSource(a: HTMLAudioElement, src: string, at: number, patch: Partial
   fixResume = false
   set({ src, failed: false, playing: false, ...patch })
   a.src = src
+  a.dataset.piece = pieces.currentId() ?? '' // which piece, for the specs: the src may be a blob URL
   applySpeed()
-  try {
-    a.load?.()
-  } catch {
-    /* jsdom */
-  }
+  reloadElement(a)
 }
 
 /** Same cache-buster `useMediaSrc` puts on every media URL (a bare 410 is cached forever by old Chromium). */
@@ -199,6 +217,8 @@ function audio(): HTMLAudioElement {
   a.addEventListener('pause', () => {
     const asked = askedPause
     askedPause = false
+    // a piece's end pauses the element just before 'ended' (WebKit): the listen goes on, so that is no stop (a shell "began" is no pause)
+    if (a.ended && !asked && wanted && pieces.continues()) return void calls.paused(state.item?.key)
     if (nudgePausePending) {
       nudgePausePending = false
       return // the one pause our own restart caused, not a stop
@@ -628,11 +648,7 @@ function reloadSource(a: HTMLAudioElement, detail?: string, takeRoute = true): v
     lock.route = 'none'
   }
   a.src = state.src
-  try {
-    a.load?.()
-  } catch {
-    /* jsdom */
-  }
+  reloadElement(a)
   applySpeed() // a load can start the element over at 1x: put the speed back before play()
 }
 
@@ -770,14 +786,12 @@ export function open(
   const load = pieces.parts?.[spot.idx]?.src ?? src
   if (pieces.parts) set({ src: load, cur: pieces.offset(spot.idx) + spot.local, duration: pieces.total() })
   a.src = load
+  a.dataset.piece = pieces.currentId() ?? ''
   applySpeed()
-  try {
-    a.load?.()
-  } catch {
-    /* jsdom */
-  }
+  reloadElement(a)
   if (opts.play) startPlayback(opts.onRefused)
   else if (state.item) applySession(false)
+  if (pieces.parts) pieces.prefetch(spot.idx + 1) // the next piece comes while this one plays
 }
 
 export function resume(): void {
@@ -840,7 +854,8 @@ export function seek(t: number): void {
   if (!(next > 1)) storePosition(it.mediaId, null) // back at the top: the old spot is no longer where he is
   // in pieces: over the whole clip; a spot past what is made so far stops at its end (and waits there for the next piece)
   const spot = pieces.parts ? pieces.locate(next) : { idx: pieces.part, local: next }
-  if (spot.idx !== pieces.part || pieces.awaiting) pieces.load(spot.idx, spot.local, wanted)
+  if (spot.idx !== pieces.part || pieces.awaiting)
+    pieces.load(spot.idx, spot.local, wanted, wanted && lock.route === 'playing')
   else if (pendingSeek !== null || a.readyState === 0) pendingSeek = spot.local
   else {
     try {
@@ -858,13 +873,9 @@ export function seek(t: number): void {
  * A seek on a row whose clip is not the one loaded: it moves that row's saved spot and leaves the playing clip alone
  * (taking over the player would stop the report he is listening to).
  */
-export function seekSaved(mediaId: string, t: number): void {
-  storePosition(mediaId, t > 1 ? t : null)
-}
+export const seekSaved = (mediaId: string, t: number): void => storePosition(mediaId, t > 1 ? t : null)
 
-export function seekBy(delta: number): void {
-  seek(spotNow() + delta)
-}
+export const seekBy = (delta: number): void => seek(spotNow() + delta)
 
 export function setSpeed(s: Speed): void {
   saveSpeed(s)
@@ -900,20 +911,13 @@ export function stop(): void {
   set({ item: null, src: '', playing: false, cur: 0, duration: 0, failed: false, refused: false, buffering: false })
   if (a) {
     a.removeAttribute('src')
-    try {
-      a.load?.()
-    } catch {
-      /* jsdom */
-    }
+    reloadElement(a)
   }
   releaseSession()
 }
 
 /** Sign-out: stop at once and forget what was listened to. */
-export function resetForSignOut(): void {
-  stop()
-  clearSavedPositions()
-}
+export const resetForSignOut = (): void => (stop(), clearSavedPositions())
 
 // ---- rows ----------------------------------------------------------------------------------------------------------------
 /**
@@ -947,9 +951,7 @@ export function rowSrcChanged(key: string, src: string): void {
  * give-up, so a start still being tried counts and a pause counts at once. Whatever else makes sound (a video, read aloud) asks
  * this, not `state.playing`, so it cannot start over a start that is about to be heard.
  */
-function active(): boolean {
-  return wanted
-}
+const active = (): boolean => wanted
 
 /** What the rest of the app calls (and a test hook). */
 export const audioPlayer = {

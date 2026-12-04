@@ -33,8 +33,11 @@ export const setStatus: ToolRecord = {
       if (label && label.length > 80) throw new ToolError('label is over 80 characters')
       if (!ctx.transport.live) return ok('status ignored: there is no live session in headless mode')
       // sendEphemeral is false when the socket is not ready, and an ephemeral frame is never replayed
-      if (!ctx.transport.sendEphemeral(statusFrame(ctx.clock.now(), id, state, label)))
-        return ok(`status ${state} not sent: the app connection is down. Set it again once it is back.`)
+      const frame = statusFrame(ctx.clock.now(), id, state, label)
+      const sent = ctx.transport.sendEphemeralChecked
+        ? await ctx.transport.sendEphemeralChecked(frame)
+        : ctx.transport.sendEphemeral(frame)
+      if (!sent) return ok(`status ${state} not sent: the app connection is down. Set it again once it is back.`)
       // Main's own word replaces ours: the idle sweep (working-row.ts) must not wipe what Main just said
       if (!ctx.worker) forgetWorking(ctx, id)
       return ok(`status ${state}`)

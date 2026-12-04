@@ -10,6 +10,9 @@ public enum SupervisorNotice {
     "Talos can't check on \(name ?? "your agent") right now. It's leaving it as it is and will keep trying."
   }
   public static func agentReachable(name: String?) -> String { "Talos can check on \(name ?? "your agent") again." }
+  /// Told to the phone once per spell when Main sits at Claude's sign-in screen (`Supervisor.tellSignedOut`).
+  public static let mainSignedOutLine =
+    "Main is signed out of Claude and waiting at its sign-in screen, so it can't read your messages. Open Talos on the Mac and choose Sign in to Claude again. Talos typed nothing into it."
   public static let restarted = "Your agent stopped and was restarted. It carried on."
   public static let stoppedRestarting = "Your agent keeps stopping, so Talos paused it. Open Talos to look."
   public static let resumeFailed = "The last conversation can't be resumed"
@@ -176,12 +179,15 @@ public enum SupervisorNotice {
 
   /// What the menu's needs-you line says about a dialog on Main's pane, by its label (`DialogMatcher.Screen.label`). A dialog that is never
   /// to be answered (`answerless`) gets the one key that is safe there, never "answer".
-  public static func mainDialog(_ label: String) -> String {
+  public static func mainDialog(_ label: String, popup: Bool = false) -> String {
     if label == "sign in" || label == DialogMatcher.Screen.loginExpired.label {
       return "Claude is signed out. Choose Sign in to Claude again in the menu bar item"
     }
     if label == "api key" { return "Claude found an API key in your environment and is asking whether to use it. Answer in the Talos popup" }
     if label == DialogMatcher.Screen.mcpConsent.label { return "Claude is asking whether to trust this project's connected tools. Answer in the Talos popup" }
+    if label == DialogMatcher.Screen.trust.label {
+      return "Claude is asking whether to trust this folder. " + (popup ? "Answer in the Talos popup" : "Answer on the agent's screen")
+    }
     if label == DialogMatcher.Screen.bypassDisclaimer.label { return "Claude is asking whether to run with permission checks off. Answer in the Talos popup" }
     guard DialogMatcher.Screen.answerless(label: label) else { return "\(label) on screen" }
     if label == UsageLimitScreen.kind { return UsageLimitScreen.menuLine }

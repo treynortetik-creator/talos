@@ -79,6 +79,9 @@ public struct CloneProvisioner: Sendable {
     /// Whether Claude Code is on this Mac; false runs `claudeInstaller`. nil: not checked (a test).
     public var claudeFound: (@Sendable () -> Bool)?
     public var claudeInstaller: ClaudeInstaller?
+    /// Present: Claude Code is checked against the clone's minimum version and updated or installed when missing or too old
+    /// (`ClaudeUpgrader`). Takes the place of `claudeFound`/`claudeInstaller`, which only install a missing one (and tests).
+    public var claudeUpgrader: ClaudeUpgrader?
     /// pnpm's full path, nil when not found.
     public var pnpm: String?
     /// The environment the tools run in (the login shell's PATH and proxy settings). Git gets only the parts it needs.
@@ -312,9 +315,13 @@ public struct CloneProvisioner: Sendable {
     // 4. Claude Code, only when it is missing (Anthropic's installer, pinned; no terminal)
     progress(.claude, .running)
     var env = config.env
-    if let found = config.claudeFound, !found() {
+    if let up = config.claudeUpgrader {
+      if let why = up.ensure(minimum: ClaudeCodeUpgrade.minimum(cloneRoot: dest), say: { progress(.claude, .waiting($0)) }) { return fail(.claude, why) }
+      // the scripts below ask `command -v claude`: they must see the one the agent will launch, and nothing else about the PATH changes
+      env = ClaudeShim.apply(to: env, claude: up.findClaude(), dir: (config.recordFile as NSString).deletingLastPathComponent + "/claude-shim")
+    } else if let found = config.claudeFound, !found() {
       guard let inst = config.claudeInstaller else {
-        return fail(.claude, "Claude Code is not installed on this Mac, and Talos has no way to install it here. Install it from https://claude.ai/code, then press Retry.")
+        return fail(.claude, "Claude Code is not installed on this Mac, and Talos has no way to install it here. Press Retry. \(ClaudeCodeUpgrade.lastResort)")
       }
       if let why = inst.run() { return fail(.claude, why) }
     }
@@ -332,6 +339,10 @@ public struct CloneProvisioner: Sendable {
       timeout: 300)
     switch AgentFolderSetup.createOutcome(status: check.timedOut ? nil : check.status, stderr: check.err) {
     case .done: progress(.prerequisites, .done)
+    case .needsUpdate:
+      return fail(.prerequisites, "The installer answered something Talos did not expect while checking this Mac (it wanted an update of a folder that is not there).")
+    case .wouldChange:
+      return fail(.prerequisites, "The installer answered something Talos did not expect while checking this Mac.")
     case .failed(let why), .needsConfirm(let why):
       return fail(.prerequisites, check.timedOut ? "Checking this Mac took too long. Press Retry." : why.replacingOccurrences(of: "Nothing was changed.", with: "Then press Retry. The download is kept."))
     }

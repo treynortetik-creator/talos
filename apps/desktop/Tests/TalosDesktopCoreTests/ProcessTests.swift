@@ -57,6 +57,26 @@ struct ProcessInspectTests {
     #expect(!ProcessInspect.groupAlive(0) && !ProcessInspect.groupAlive(1))
   }
 
+  /// The environment the kernel shows for a process is the one it was started with: this test runner's own (a variable it was given), read
+  /// through the same call the repair look uses. (`setenv` in a running process does not change what the kernel shows.)
+  @Test func readsTheEnvironmentOfARunningProcess() throws {
+    let started = ProcessInfo.processInfo.environment
+    let me = try #require(ProcessInspect.snapshot(getpid()))
+    let name = try #require(["HOME", "PATH", "USER"].first { started[$0] != nil }, "the runner has none of the usual variables")
+    #expect(!me.env.isEmpty, "the kernel showed nothing of the runner's own environment")
+    #expect(me.env[name] == started[name])
+    #expect(ProcessInspect.snapshot(0)?.env.isEmpty ?? true)
+  }
+
+  /// One process group alone, never the whole table: ours has us in it, and a group nobody leads has nothing.
+  @Test func listsOneProcessGroupOnly() throws {
+    let mine = try #require(ProcessInspect.groupPids(getpgrp()))
+    #expect(mine.contains(getpid()))
+    #expect(!mine.contains(1))
+    #expect(ProcessInspect.groupPids(0) == nil && ProcessInspect.groupPids(1) == nil)
+    #expect((ProcessInspect.groupPids(2_000_000) ?? []).isEmpty)
+  }
+
   @Test func psInfoSplitsLikeTheBridge() {
     let p = PsInfo.parse("Thu Oct 29 10:00:00 2026     bun apps/bridge/src/server.ts\n")
     #expect(p == PsInfo(lstart: "Thu Oct 29 10:00:00 2026", command: "bun apps/bridge/src/server.ts"))
@@ -148,7 +168,7 @@ struct TmuxCommandsTests {
     for argv in [
       t.hasSession(), t.newSession(argv: ["claude"], cwd: "/a"), t.respawnPane(argv: ["c"], cwd: "/a"),
       t.paneState(), t.capturePane(), t.sendBytes([13]), t.killSession(), t.attach(), t.setOption("k", "v"),
-      t.showOption("k"), t.clearHistory(), t.captureRecent(lines: 10),
+      t.showOption("k"), t.clearHistory(), t.captureRecent(lines: 10), t.captureWithActivity(),
     ] {
       #expect(Array(argv.prefix(5)) == ["/opt/tmux", "-L", "talos", "-f", "/app/tmux.conf"])
     }
@@ -158,6 +178,22 @@ struct TmuxCommandsTests {
     // One tmux invocation (one `;` list): a later call could wipe the line a child that exits at once has printed.
     let a = t.withPane("%7").respawnPane(argv: ["c", "--resume", "id"], cwd: "/a")
     #expect(a.suffix(8) == ["--", "c", "--resume", "id", ";", "clear-history", "-t", "%7"])
+  }
+
+  @Test func theScreenAndItsOutputTimeAreReadInOneInvocation() {
+    // One `;` list: an output time read by a second call could belong to a repaint the capture did not show, or miss one it did.
+    let a = t.withPane("%7").captureWithActivity()
+    #expect(a.filter { $0 == "/opt/tmux" }.count == 1)
+    #expect(Array(a.dropFirst(5)) == ["capture-pane", "-p", "-J", "-t", "%7", ";", "display-message", "-p", "-t", "%7", "#{window_activity}"])
+  }
+
+  @Test func theOutputTimeIsTheLastLineAndTheCaptureIsLeftAsCapturePrintsIt() {
+    let got = TmuxCommands.parseCaptureWithActivity("row one\n\nrow 3\n1793368655\n")
+    #expect(got?.text == "row one\n\nrow 3\n")
+    #expect(got?.activity == 1_793_368_655)
+    #expect(TmuxCommands.parseCaptureWithActivity("row one\n\n") == nil, "a capture with no time after it is no look")
+    #expect(TmuxCommands.parseCaptureWithActivity("1793368655\n") == nil, "a time with no screen before it is no look")
+    #expect(TmuxCommands.parseCaptureWithActivity("") == nil)
   }
 
   @Test func argvNotAShellString() {
@@ -176,7 +212,7 @@ struct TmuxCommandsTests {
     // Once the pane exists, every pane command names it by id, never "the active pane".
     let p = t.withPane("%7")
     for argv in [p.paneState(), p.capturePane(), p.sendBytes([13]), p.respawnPane(argv: ["c"], cwd: "/"),
-      p.clearHistory(), p.captureRecent(lines: 5)]
+      p.clearHistory(), p.captureRecent(lines: 5), p.captureWithActivity()]
     {
       #expect(argv.contains("%7") && !argv.contains("=agent:"), "\(argv)")
     }

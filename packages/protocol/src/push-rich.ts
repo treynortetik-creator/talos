@@ -333,9 +333,12 @@ export function nativeReplyMessageId(actId: string): string {
   return `m_${actId}`
 }
 
-/** The id is a native reply's (`m_` + a 22-character action id), never an app message's (`m_` + a 26-character ULID). */
+/**
+ * The id has a native reply's shape: `m_` + the action id, a 26-character ULID (a 22-character id is an older action's).
+ * An app message's id has the same shape, so this cannot tell the two apart: it only says a row MAY be a native reply.
+ */
 export function isNativeReplyMessageId(id: string): boolean {
-  return /^m_[A-Za-z0-9_-]{22}$/.test(id)
+  return /^m_(?:[A-Za-z0-9_-]{22}|[A-Za-z0-9_-]{26})$/.test(id)
 }
 
 /** Test and reference signer (a phone does this in Swift). */

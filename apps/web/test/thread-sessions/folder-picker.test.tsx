@@ -9,10 +9,10 @@ import {
   type ThreadT,
   type WorkersStatusT,
 } from '@talos-app/protocol'
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OwnSession } from '../../src/features/thread-sessions/OwnSession.tsx'
 import { ClientProvider, useTalos } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
@@ -131,6 +131,38 @@ describe('the field shows the real folder', () => {
     await userEvent.type(input, '~/Documents{Enter}')
     await waitFor(() => expect(savedCwd(c)).toBe(`${HOME}/Documents`))
   })
+
+  it.each([
+    ['« »', `${HOME}/«Notes»`],
+    ['a trailing quote', `${HOME}/Alex's"`],
+    ['curly quotes', `${HOME}/\u201CDrafts\u201D`],
+  ])('a folder name with %s is sent as typed: only the spaces around it go', async (_label, path) => {
+    const c = await mount()
+    await waitFor(() => expect(screen.getByTestId('folder-current').textContent).toContain('~/agents/main'))
+    const input = screen.getByLabelText('Folder')
+    fireEvent.change(input, { target: { value: `  ${path}  ` } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(patches(c).length).toBeGreaterThan(0))
+    expect(JSON.stringify(patches(c).at(-1))).toContain(JSON.stringify(path).slice(1, -1))
+  })
+
+  it.each([{ isComposing: true }, { keyCode: 229 }])(
+    'Enter during an input-method choice (%j) does not save',
+    async (ime) => {
+      const c = await mount()
+      const save = vi.spyOn(c, 'patchConfig')
+      await waitFor(() => expect(screen.getByTestId('folder-current').textContent).toContain('~/agents/main'))
+      const input = screen.getByLabelText('Folder')
+      await userEvent.type(input, '~/Documents')
+      await act(async () => {
+        fireEvent.keyDown(input, { key: 'Enter', ...ime })
+      })
+      expect(save).not.toHaveBeenCalled()
+      await userEvent.keyboard('{Enter}')
+      await waitFor(() => expect(savedCwd(c)).toBe(`${HOME}/Documents`))
+      expect(save).toHaveBeenCalledTimes(1)
+    },
+  )
 })
 
 describe('Choose… opens the browser', () => {

@@ -438,6 +438,12 @@ def state_dir():
     return os.path.join(base, "talos", slug())
 
 
+def drop_thread_sent(tid):
+    """Forget a thread session's list of notes already pointed at (reflex-sessions/thread-<id>.json in the state folder): they may be shown again."""
+    if isinstance(tid, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,31}", tid):
+        drop(os.path.join(state_dir(), "reflex-sessions", "thread-" + tid + ".json"))
+
+
 def chronos_switch_dir():
     """Where Chronos's Control Room writes <name>.off files. Best effort; the default is ~/.chronos/switches."""
     default = os.path.expanduser("~/.chronos/switches")

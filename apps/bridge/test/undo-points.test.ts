@@ -426,7 +426,7 @@ describe('UndoPoints', () => {
     const s = await snapshotFolder({ folder: repo(), thread: 'main', turn: 'm_1', undoDir: fresh('store'), env })
     if (s.state !== 'ready' || s.kind !== 'git') throw new Error('no git point')
     const ignored = Array.from({ length: 1500 }, (_, i) => `${'n'.repeat(200)}${i}`)
-    const ignoredStats = Object.fromEntries(ignored.map((p) => [p, [1, 2] as [number, number]]))
+    const ignoredStats = Object.fromEntries(ignored.map((p) => [p, [2] as [number]]))
     pts.record({ message_id: 'm_1', thread_id: 'main', turn: 'm_1', snapshot: { ...s, ignored, ignoredStats }, at: 1 })
     expect(JSON.parse(pts.get('m_1')?.ignored_json ?? 'null')).toEqual({ stats: {}, incomplete: true })
   })

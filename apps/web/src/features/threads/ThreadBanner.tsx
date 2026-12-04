@@ -1,8 +1,9 @@
 // D18: a tap-to-jump banner when a reply lands in a thread other than the one on screen. Pushes are skipped while the
 // owner is active on a screen, so this is the only signal. It reads the client store (a higher unread count, then the
 // newest fresh agent message in that thread, in a thread that notifies), never socketClient.
+import { MsgId } from '@talos-app/protocol'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useMatch, useNavigate } from 'react-router'
+import { useMatch, useNavigate, useSearchParams } from 'react-router'
 import { useApprovalOpen } from '../../lib/approvalOpen.ts'
 import { type ClientState, useTalosClient } from '../../lib/client.ts'
 import { holdReply, onHeldToast, setViewingThread } from '../../lib/native/companionReplies.ts'
@@ -15,10 +16,12 @@ export function ThreadBanner() {
   const nav = useNavigate()
   const onThread = useMatch('/t/:thread')
   const onCard = useMatch('/card/:id')
-  // the thread on screen: /t/:thread, or the thread of the card on /card/:id (CardScreen renders that thread's view)
+  const [params] = useSearchParams()
+  const onScreenThread = MsgId.safeParse(params.get('m')).success ? null : (onThread?.params.thread ?? null)
+  // the thread on screen: /t/:thread (not its history at ?m=), or the thread of the card on /card/:id (CardScreen renders that thread's view)
   const viewing = useRef<string | null>(null)
   const cardId = onCard?.params.id ?? null
-  viewing.current = onThread?.params.thread ?? null
+  viewing.current = onScreenThread
   const viewingCard = useRef<string | null>(null)
   viewingCard.current = cardId
   const [banner, setBanner] = useState<Banner | null>(null)
@@ -34,20 +37,18 @@ export function ThreadBanner() {
   // The Mac companion is told which thread is on screen (and drops what it holds for it); a reply it held and did not show
   // comes back here as a toast when he stops or the shell is lost.
   useEffect(() => onHeldToast(setBanner), [])
-  const threadParam = onThread?.params.thread
   useEffect(() => {
     const push = () =>
-      setViewingThread(threadParam ?? client.store.getState().cards.find((c) => c.id === cardId)?.thread_id ?? null)
+      setViewingThread(onScreenThread ?? client.store.getState().cards.find((c) => c.id === cardId)?.thread_id ?? null)
     push()
     const off = client.store.subscribe(push)
     return () => {
       off()
       setViewingThread(null)
     }
-  }, [client, threadParam, cardId])
+  }, [client, onScreenThread, cardId])
 
   // the owner arrived at the thread the banner points to (by the banner or any other way): it has done its job
-  const onScreenThread = onThread?.params.thread ?? null
   useEffect(() => {
     if (onScreenThread !== null) setBanner((b) => (b?.threadId === onScreenThread ? null : b))
   }, [onScreenThread])

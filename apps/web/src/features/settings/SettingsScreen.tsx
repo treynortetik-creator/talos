@@ -112,12 +112,15 @@ export function SettingsScreen({ children }: { children?: React.ReactNode }) {
   const list = (
     <nav
       aria-label="Settings sections"
-      className={cn('flex flex-col', wide ? 'w-64 shrink-0 gap-0.5 border-r border-line p-2' : 'min-w-0 flex-1 p-4')}
+      className={cn(
+        'flex flex-col',
+        wide ? 'w-64 shrink-0 gap-0.5 border-r border-line p-2' : 'min-h-0 min-w-0 flex-1 overflow-y-auto p-4',
+      )}
     >
       <div
         className={cn(
           'flex flex-col',
-          !wide && 'incised divide-y divide-line overflow-hidden rounded-card bg-surface p-1',
+          !wide && 'incised shrink-0 divide-y divide-line overflow-hidden rounded-card bg-surface p-1',
         )}
       >
         {sections.map((s) => {

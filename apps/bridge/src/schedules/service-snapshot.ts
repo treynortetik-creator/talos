@@ -17,21 +17,34 @@ import { defaultThreadRef, postSystemNotice } from '../context.ts'
 import { scheduleStatusFrame } from '../frames-out.ts'
 import { scheduleHeldNotification } from '../notify.ts'
 import { say } from '../owner-words.ts'
-import { type AdapterError, healthState, issueFor } from './chronos-adapter.ts'
+import { AdapterError, healthState, issueFor } from './chronos-adapter.ts'
 import { hostLabel, localZone } from './discovery.ts'
 import { syncBackgroundMemory } from './job-memory-background.ts'
 import type { ScheduleService } from './service.ts'
-import { FAILURE_STATUSES, FAILURE_WORDS, failKeys, NOTICE_MAX_AGE_MS, quietMissKey } from './service-shared.ts'
+import {
+  FAILURE_STATUSES,
+  FAILURE_WORDS,
+  failKeys,
+  isUsageLimitRun,
+  NOTICE_MAX_AGE_MS,
+  quietMissKey,
+} from './service-shared.ts'
 import { withMainMark } from './sidecar.ts'
 
 /** Never throws: a hung or unreadable scheduler is a snapshot with a health issue, from the last good one when we have it. */
 export async function safeSnapshot(this: ScheduleService): Promise<ScheduleSnapshotT> {
   const d = await this.ensure()
   try {
-    const snap = this.overlay(await d.adapter.snapshot())
+    const source = await d.adapter.snapshot()
+    const snap = this.overlay(source)
     if (this.problem && (this.problem.code === 'adapter_timeout' || this.problem.code === 'registry_unreadable'))
       this.problem = null
     if (d.state === 'ready') {
+      // Chronos may share one read across callers. The overlay makes a new object even for that same read.
+      if (source !== this.lastGoodSource) {
+        this.previousGood = this.lastGoodSource
+        this.lastGoodSource = source
+      }
       this.lastGood = snap
       this.saveThreadMap(snap)
     }
@@ -44,16 +57,25 @@ export async function safeSnapshot(this: ScheduleService): Promise<ScheduleSnaps
 }
 
 export function degraded(this: ScheduleService, err: AdapterError): ScheduleSnapshotT {
+  // A program that would not start or exited with an error is neither a time-out nor an unreadable answer: what onProblem last saw
+  // (a stale time-out, say) does not describe it, and the jobs.json fix does not help. Its own message is the text.
+  const unrunnable = err.kind === 'spawn' || err.kind === 'exit'
   const p = this.problem ?? { code: 'registry_unreadable' as const, text: err.message, at: this.now() }
   const base = this.lastGood
   const at = this.iso()
-  const code = p.code
-  const text =
-    code === 'adapter_timeout'
+  const code = unrunnable ? ('registry_unreadable' as const) : p.code
+  const text = unrunnable
+    ? `The scheduler couldn't be run: ${err.message}`
+    : code === 'adapter_timeout'
       ? "The scheduler didn't answer in time."
       : `The scheduler's answer couldn't be read${err.path ? ` (at ${err.path})` : ''}.`
-  const fix =
-    code === 'adapter_timeout'
+  const fix = unrunnable
+    ? say({
+        mac: 'At the Mac run `chronos doctor` to see why.',
+        linux: 'On this computer run `chronos doctor` to see why.',
+        windows: 'On the PC, run Talos Setup again; it repairs the scheduler.',
+      })
+    : code === 'adapter_timeout'
       ? "The scheduler's files may be in a protected or cloud-synced folder that isn't available."
       : say({
           mac: "Fix jobs.json at the Mac or restore it from the scheduler's history.",
@@ -84,8 +106,12 @@ export function overlay(this: ScheduleService, snap: ScheduleSnapshotT): Schedul
     schedules: snap.schedules.map((s) => {
       const r = s.last_run
       if (!r) return s
-      const n = (r.run_id ? this.sidecar.note(r.run_id) : undefined) ?? this.noteByDay(s.id, r.ds)
+      // A run with an id has its own note or none: the day's first note is another run's (a failed rerun would read as that
+      // run's ok). The day's note is for a run Chronos gave no id, and even then it never turns a failure into a success.
+      const n = r.run_id ? this.sidecar.note(r.run_id) : this.noteByDay(s.id, r.ds)
       if (!n) return s
+      const borrowed = !r.run_id
+      const keepFailure = borrowed && r.status !== 'ok' && n.status === 'ok'
       return {
         ...s,
         last_run: {
@@ -94,6 +120,7 @@ export function overlay(this: ScheduleService, snap: ScheduleSnapshotT): Schedul
           // (a run Chronos closed as timed_out that the agent then finished fine is ok here)
           ...(n.status &&
           n.status !== 'running' &&
+          !keepFailure &&
           (r.status === 'failed' || r.status === 'ok' || (r.status === 'timed_out' && n.status === 'ok'))
             ? { status: n.status }
             : {}),
@@ -131,6 +158,7 @@ export async function syncJobMemory(this: ScheduleService, snap: ScheduleSnapsho
 }
 
 export function sendStatus(this: ScheduleService, snap: ScheduleSnapshotT) {
+  this.statusHealth = snap.health
   const sig = new Map(snap.schedules.map((s) => [s.id, `${s.etag}|${s.state_rev}`]))
   const healthSig = JSON.stringify([
     snap.health.state,
@@ -167,7 +195,21 @@ export function sendStatus(this: ScheduleService, snap: ScheduleSnapshotT) {
       alert,
     }),
   )
-  if (this.pendingAlerts.length) void this.enqueue(async () => this.sendStatus(snap))
+  if (this.pendingAlerts.length) void this.enqueue(async () => sendQueuedAlert.call(this))
+}
+
+/**
+ * The next waiting alert, alone: no signatures, no stuck state. The call that queued it may be older than a refresh that has
+ * run since, and replaying its snapshot would put that refresh's signatures back. The health is the one the last status told
+ * the app (a degraded one while the scheduler is down): the last good snapshot's would clear the app's banner.
+ */
+function sendQueuedAlert(this: ScheduleService) {
+  const health = this.statusHealth
+  if (!health || !this.gate()) return
+  const alert = this.pendingAlerts.shift()
+  if (!alert) return
+  this.ctx.transport.sendEphemeral(scheduleStatusFrame(this.now(), { health, changed: [], removed: [], alert }))
+  if (this.pendingAlerts.length) void this.enqueue(async () => sendQueuedAlert.call(this))
 }
 
 /** Failures and holds the bridge has not yet reported (S3.6, S6.3). Each is reported once per cause. */
@@ -176,20 +218,29 @@ export async function noticesFor(this: ScheduleService, snap: ScheduleSnapshotT)
   for (const s of snap.schedules) {
     const r = s.last_run
     // `ds` is a run key (a date, or a slot like 2026-10-05T0945): its DATE is what ages out, never the whole string
-    if (r && FAILURE_STATUSES.has(r.status) && dateOfRunKey(r.ds) >= cutoff) {
-      // While Main's repair of this job is waiting, a failed rerun is a new failure: it is told by its run id alone, because the
-      // day's key was marked by the failure that woke Main.
+    if (r && FAILURE_STATUSES.has(r.status) && !isUsageLimitRun(r) && dateOfRunKey(r.ds) >= cutoff) {
+      // A run with an id is told by that id alone: the day's key was marked by an earlier failure of the day (the one that woke
+      // Main, or one before a repair), and a later failed run is a new failure. Without an id the day's key is all there is.
       const all = failKeys(s.id, r.run_id, r.ds, r.status)
-      const keys = r.run_id && this.sidecar.waitingRepairOf(s.id) ? all.slice(0, 1) : all
+      const keys = r.run_id ? all.slice(0, 1) : all
       if (!keys.some((k) => this.sidecar.wasNotified(k))) await this.reportFailure(s, r.status, r.ds, keys)
     }
     if (s.today === 'missed') {
       // One notice per job per DAY: with several fire times, each slot a closed session misses would otherwise say it again.
-      const ds = this.missedDay(s.id)
+      const slot = this.missedSlot(s.id)
+      const ds = dateOfRunKey(slot)
       const keys = failKeys(s.id, undefined, ds, 'missed')
-      if (ds >= cutoff && !keys.some((k) => this.sidecar.wasNotified(k))) {
-        // A quiet miss is marked as told, so it is not announced later, when the job is switched on or the session wakes.
-        if (this.quietMiss(s, snap.health)) this.markAll([...keys, quietMissKey(s.id, ds)])
+      // a slot the plan's usage limit stopped (its own slot, not its day) is not one nobody was there for: an older Chronos still calls it missed once its window closes
+      const limitedDay = !!r && isUsageLimitRun(r) && r.ds === slot
+      if (
+        ds >= cutoff &&
+        !limitedDay &&
+        !keys.some((k) => this.sidecar.wasNotified(k)) &&
+        !this.sidecar.wasNotified(quietMissKey(s.id, slot))
+      ) {
+        // A quiet miss is marked as told, so it is not announced later, when the job is switched on or the session wakes. The
+        // mark is of its slot alone: the day's key is for told misses, so a later slot the same day still gets its notice.
+        if (this.quietMiss(s, snap.health)) this.markAll([quietMissKey(s.id, slot)])
         else await this.reportFailure(s, 'missed', ds, keys)
       }
     }
@@ -207,8 +258,11 @@ export function missedDay(this: ScheduleService, jobId: string): string {
   return dateOfRunKey(this.missedSlot(jobId))
 }
 
-/** The parks that are a session at rest. A crash, a restart or any other end is something the owner may have to act on. */
-const RESTING: ReadonlySet<WorkerStoppedWhyT> = new Set<WorkerStoppedWhyT>(['idle', 'owner'])
+/**
+ * The parks that are a session at rest: only the owner's own stop. An idle park looks the same whether the session was just
+ * unused or Main was down or the Mac asleep at the slot, so the owner is told; a crash, a restart or any other end likewise.
+ */
+const RESTING: ReadonlySet<WorkerStoppedWhyT> = new Set<WorkerStoppedWhyT>(['owner'])
 
 /**
  * Is the thread's own session at rest? Only a running supervisor's word counts: a dead one leaves `parked` in workers.json for
@@ -225,7 +279,7 @@ export function sessionResting(this: ScheduleService, threadId: string): boolean
 
 /**
  * A miss the owner is not told about: nobody expected the run (the job is off or paused, which is what the app's off switch
- * does, or everything is paused: Chronos still calls such a slot missed), or the session of the job's thread is at rest and
+ * does, or everything is paused: Chronos still calls such a slot missed), or the owner stopped the job's thread session and it
  * holds no offer of that slot. An offer it was sent and never started (or gave back with SKIP) decides: only the latter is quiet.
  */
 export function quietMiss(this: ScheduleService, s: ScheduleT, health: SchedulerHealthT): boolean {
@@ -243,16 +297,17 @@ export function missedJobs(this: ScheduleService): Array<{ id: string; name: str
   if (!snap) return []
   return snap.schedules.flatMap((s) => {
     if (s.today !== 'missed') return []
-    const ds = this.missedDay(s.id)
-    if (this.quietMiss(s, snap.health) || this.sidecar.wasNotified(quietMissKey(s.id, ds))) return []
-    return [{ id: s.id, name: s.name, ds }]
+    const slot = this.missedSlot(s.id)
+    // the day-keyed mark is the one this code wrote before quiet misses were told apart by slot: marks already on disk still hide
+    const marked = [slot, dateOfRunKey(slot)].some((k) => this.sidecar.wasNotified(quietMissKey(s.id, k)))
+    if (this.quietMiss(s, snap.health) || marked) return []
+    return [{ id: s.id, name: s.name, ds: this.missedDay(s.id) }]
   })
 }
 
-/** Marks every key; false (and stop) on the first refused save, so the caller does not post a notice that noticesFor will repeat. */
+/** Marks every key in one save; false when it is refused, so the caller does not post a notice that noticesFor will repeat. */
 export function markAll(this: ScheduleService, keys: string[]): boolean {
-  for (const k of keys) if (!this.sidecar.markNotified(k, this.now())) return false
-  return true
+  return this.sidecar.markAllNotified(keys, this.now())
 }
 
 export async function reportFailure(this: ScheduleService, s: ScheduleT, status: string, ds: string, keys: string[]) {
@@ -270,6 +325,23 @@ export async function reportFailure(this: ScheduleService, s: ScheduleT, status:
 /** How long a "paused because its thread is archived" mark may sit before it is renewed, so the sidecar's 8-day prune never drops it. */
 const ARCHIVED_MARK_RENEW_MS = 24 * 3600_000
 
+/** The wait after a first failed pause, doubled with each failure up to the ceiling: a pause that keeps failing spawns Chronos each time. */
+const PAUSE_RETRY_FIRST_MS = 60_000
+const PAUSE_RETRY_MAX_MS = 4 * 3600_000
+
+/** Per job and thread, in memory: how many pauses failed, when the next try is due, and whether the refusal is one a retry cannot mend. */
+type PauseRetry = { failures: number; nextAt: number; lasting: boolean }
+const pauseRetries = new WeakMap<ScheduleService, Map<string, PauseRetry>>()
+
+/** Pauses in flight, per service: two overlapping refreshes must not both pause the job and both say so (the mark comes after). */
+const pausing = new WeakMap<ScheduleService, Set<string>>()
+
+/** Puts a mark's date forward once it is a day old, so the sidecar's 8-day prune never drops a mark that is still needed. */
+function renewMark(svc: ScheduleService, key: string) {
+  const at = svc.sidecar.all.notified[key]
+  if (at !== undefined && svc.now() - at > ARCHIVED_MARK_RENEW_MS) svc.sidecar.markNotified(key, svc.now())
+}
+
 /**
  * A background job (one that does not run in the session) whose result thread is archived has nowhere the owner would
  * look: pause it and say so in the default thread. Once per job and thread: if the owner resumes it as it is, that is
@@ -281,28 +353,75 @@ export async function pauseJobsOfArchivedThreads(this: ScheduleService, snap: Sc
   for (const s of snap.schedules) {
     const t = this.sidecar.threadOf(s.id)
     const thread = t ? this.ctx.config.thread(t) : undefined
-    if (!thread?.archived || runsInSession(s)) continue
+    if (!thread?.archived || runsInSession(s)) {
+      if (thread) pauseRetries.get(this)?.delete(`archived-thread|${s.id}|${thread.id}`) // unarchived: a later archive starts afresh
+      continue
+    }
     const key = `archived-thread|${s.id}|${thread.id}`
     const at = this.sidecar.all.notified[key]
     if (at !== undefined) {
-      if (this.now() - at > ARCHIVED_MARK_RENEW_MS) this.sidecar.markNotified(key, this.now())
+      renewMark(this, key)
       continue
     }
     if (s.paused || !s.enabled) continue // nothing will run; if it is turned back on later it is handled then
-    if (!this.sidecar.markNotified(key, this.now())) continue
-    const fallback = defaultThreadRef(this.ctx)
-    const job = `Scheduled job "${safeLine(s.name)}" posts its results to "${safeLine(thread.name)}", which is archived`
-    let text: string
-    try {
-      await this.adapter.setPaused({ id: s.id }, true)
-      text = `${job}, so it is paused. Unarchive the thread or give the job another thread in Schedules, then resume it. If you resume it as it is, its results go to "${safeLine(fallback.name)}".`
-    } catch (e) {
-      this.log('job of an archived thread could not be paused', { job: s.id, error: (e as Error).message })
-      text = `${job}, and it could not be paused. Until you unarchive the thread or give the job another thread in Schedules, its results go to "${safeLine(fallback.name)}".`
+    const retry = pauseRetries.get(this)?.get(key)
+    if (retry && (retry.lasting || this.now() < retry.nextAt)) {
+      renewMark(this, `archived-thread-failed|${s.id}|${thread.id}`)
+      continue
     }
-    await postSystemNotice(this.ctx, text, { thread: fallback })
-    this.chronos()?.invalidate()
+    const busy = pausing.get(this) ?? new Set<string>()
+    pausing.set(this, busy)
+    if (busy.has(key)) continue
+    busy.add(key)
+    try {
+      await pauseOne.call(this, s, key, thread)
+    } finally {
+      busy.delete(key)
+    }
   }
+}
+
+async function pauseOne(this: ScheduleService, s: ScheduleT, key: string, thread: { id: string; name: string }) {
+  const fallback = defaultThreadRef(this.ctx)
+  const job = `Scheduled job "${safeLine(s.name)}" posts its results to "${safeLine(thread.name)}", which is archived`
+  try {
+    await this.adapter.setPaused({ id: s.id }, true)
+  } catch (e) {
+    this.log('job of an archived thread could not be paused', { job: s.id, error: (e as Error).message })
+    // Not marked as handled: it is tried again, later each time. Only a timeout or a Chronos that would not run or exited with
+    // an error can pass; any other refusal is final until the bridge restarts. The owner hears of the failure once.
+    const retries = pauseRetries.get(this) ?? new Map<string, PauseRetry>()
+    pauseRetries.set(this, retries)
+    const failures = (retries.get(key)?.failures ?? 0) + 1
+    const mayPass = e instanceof AdapterError && (e.kind === 'timeout' || e.kind === 'spawn' || e.kind === 'exit')
+    retries.set(key, {
+      failures,
+      nextAt: this.now() + Math.min(PAUSE_RETRY_FIRST_MS * 2 ** (failures - 1), PAUSE_RETRY_MAX_MS),
+      lasting: !mayPass,
+    })
+    const failed = `archived-thread-failed|${s.id}|${thread.id}`
+    if (this.sidecar.wasNotified(failed)) {
+      renewMark(this, failed)
+      return
+    }
+    if (!this.sidecar.markNotified(failed, this.now())) return
+    await postSystemNotice(
+      this.ctx,
+      `${job}, and it could not be paused. Until you unarchive the thread or give the job another thread in Schedules, its results go to "${safeLine(fallback.name)}".`,
+      { thread: fallback },
+    )
+    return
+  }
+  pauseRetries.get(this)?.delete(key)
+  // Marked only once the pause is in: the mark is what stops the job from being paused again after the owner resumes it. A
+  // refused save is not repeated, as the job now reads paused and is skipped by the caller.
+  this.sidecar.markNotified(key, this.now())
+  await postSystemNotice(
+    this.ctx,
+    `${job}, so it is paused. Unarchive the thread or give the job another thread in Schedules, then resume it. If you resume it as it is, its results go to "${safeLine(fallback.name)}".`,
+    { thread: fallback },
+  )
+  this.chronos()?.invalidate()
 }
 
 /**
@@ -310,7 +429,9 @@ export async function pauseJobsOfArchivedThreads(this: ScheduleService, snap: Sc
  * never offered; an offer the session answered with SKIP, or never started, is said as that.
  */
 export function missedWhy(this: ScheduleService, jobId: string, day: string | undefined): string {
-  const offers = day ? this.sidecar.offersOfDay(jobId, day).filter((o) => o.trigger === 'clock') : []
+  // only the missed slot's own offers speak: an earlier slot that was offered and ran says nothing of this one
+  const slot = this.missedSlot(jobId)
+  const offers = day ? this.sidecar.offersOfDay(jobId, day).filter((o) => o.trigger === 'clock' && o.ds === slot) : []
   const last = offers.sort((a, b) => a.at - b.at)[offers.length - 1]
   if (!last) return FAILURE_WORDS.missed as string
   if (last.released)

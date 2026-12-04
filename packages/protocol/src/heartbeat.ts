@@ -50,7 +50,7 @@ function capEscape(s: string, max: number): string {
 /** Write side: untrusted text in, capped and escaped (once). */
 const Untrusted = (max: number) => z.string().transform((s) => capEscape(s, max))
 
-const ESCAPE_TOKEN = /⟦U\+([0-9A-F]{4,6})⟧/g
+const ESCAPE_TOKEN = /\u27e6U\+([0-9A-F]{4,6})\u27e7/g
 /** True when `s` holds no raw hidden character and no escape token that visibleMetaText would not itself have made. */
 function isEscaped(s: string): boolean {
   const rest = s.replace(ESCAPE_TOKEN, (token, hex: string) => {

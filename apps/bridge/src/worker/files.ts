@@ -1,6 +1,7 @@
 // The files the hub and the desktop supervisor share under $TALOS_APP_HOME (docs/OPTION-C.md "Files"). The supervisor
 // writes workers.json and each worker's nonce; the hub writes wake, control and ready. All 0600 in 0700 folders.
-import { readFileSync, statSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+import { readFileSync, renameSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   readWorkersFile,
@@ -32,6 +33,12 @@ export class WorkersReader {
   private key = ''
   private cached: WorkersReadT | null = null
   constructor(private readonly home: string) {}
+
+  /** Forgets what was read: the next `read` reads the file again, whatever its time and size say (a verified hello, router.workerHello). */
+  refresh(): void {
+    this.key = ''
+    this.cached = null
+  }
 
   read(): WorkersReadT | null {
     const path = workersJsonPath(this.home)
@@ -157,6 +164,26 @@ export function readWake(home: string, threadId: string): WakeFileT | undefined 
   const raw = readJsonFile(join(workerDir(home, threadId), WORKER_FILES.wake))
   const r = WakeFile.safeParse(raw)
   return r.success ? r.data : undefined
+}
+
+/** The hub's nudge: "look at this thread's pane". No content: the file's presence is all there is (the supervisor reads nothing from it). */
+export function writeLook(home: string, threadId: string): void {
+  const dir = workerDir(home, threadId)
+  ensureDir(join(home, 'workers'))
+  ensureDir(dir)
+  writeFileAtomic(join(dir, WORKER_FILES.look), '{"v":1}\n', 0o600)
+}
+
+/** Takes the nudge once (renamed aside, then deleted): true when there was one. */
+export function takeLook(home: string, threadId: string): boolean {
+  const taken = join(workerDir(home, threadId), `${WORKER_FILES.look}.taken.${randomBytes(8).toString('hex')}`)
+  try {
+    renameSync(join(workerDir(home, threadId), WORKER_FILES.look), taken)
+  } catch {
+    return false
+  }
+  rmSync(taken, { recursive: true, force: true })
+  return true
 }
 
 export function readNonce(home: string, threadId: string): string | undefined {

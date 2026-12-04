@@ -646,6 +646,20 @@ case "$1" in start) echo "$$" > "$HOME/starting"; sleep 120 ;; *) exit 0 ;; esac
     expect(await run.done).toBe(130)
     expect(readFileSync(r.env.CALLS as string, 'utf8')).toContain('colima stop --force')
 
+    // Under a colima-<profile> docker context the start, and so the stop, name that profile.
+    const prof = repo('', {
+      docker: `echo "docker $*" >> "$CALLS"; case "$1" in context) echo "$CTX"; exit 0 ;; *) [ -f "$HOME/up" ]; exit ;; esac`,
+      colima,
+      uname,
+    })
+    const cut = prof.start(['--no-status', '--ref', 'HEAD', '--jobs', 'image'], { CTX: 'colima-talos-ci' })
+    await started(join(prof.home, 'starting'))
+    cut.child.kill('SIGTERM')
+    expect(await cut.done).toBe(130)
+    const profCalls = readFileSync(prof.env.CALLS as string, 'utf8')
+    expect(profCalls).toContain('colima start --profile talos-ci')
+    expect(profCalls).toContain('colima stop --force --profile talos-ci')
+
     // The same job when the start completes: nothing stops it.
     const ok = repo('', {
       docker: `echo "docker $*" >> "$CALLS"; case "$1" in info) [ -f "$HOME/up" ]; exit ;; build) cat > /dev/null; exit 1 ;; *) exit 0 ;; esac`,

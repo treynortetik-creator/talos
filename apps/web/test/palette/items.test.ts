@@ -18,8 +18,15 @@ const base = (query: string): ItemInput => ({
   cards: [],
   currentThreadId: 'general',
   commands: [
-    { cmd: cmd('deploy', { at_mac_only: true }), disabled: true, reason: 'At the Mac only' },
-    { cmd: cmd('release-notes'), disabled: false, reason: '' },
+    { cmd: cmd('deploy', { at_mac_only: true }), disabled: true, reason: 'At the Mac only', badge: '', warning: '' },
+    { cmd: cmd('release-notes'), disabled: false, reason: '', badge: 'Sends as message', warning: '' },
+    {
+      cmd: cmd('context', { source: 'builtin', route: 'local_only' }),
+      disabled: false,
+      reason: '',
+      badge: 'Typed into the session',
+      warning: 'Runs the built-in /context',
+    },
   ],
   hasSession: false,
   hasSidebar: true,
@@ -37,9 +44,13 @@ describe('buildItems and slash commands', () => {
   it('a query starting with / lists them: blocked ones say why and are marked disabled', () => {
     const items = buildItems(base('/'))
     const slash = items.filter((i) => i.run.type === 'slash')
-    expect(slash.map((i) => i.label)).toEqual(['/deploy', '/release-notes'])
+    expect(slash.map((i) => i.label)).toEqual(['/deploy', '/release-notes', '/context'])
     expect(slash[0]).toMatchObject({ disabled: true, hint: 'At the Mac only' })
+    expect(slash[1]).toMatchObject({ hint: 'Sends as message' })
     expect(slash[1]?.disabled).toBeUndefined()
+    // a built-in is never blocked; a shadowed one carries its warning
+    expect(slash[2]).toMatchObject({ hint: 'Runs the built-in /context' })
+    expect(slash[2]?.disabled).toBeUndefined()
   })
   it('Search messages is the last item either way', () => {
     expect(buildItems(base('deploy')).at(-1)?.id).toBe('searchMessages')

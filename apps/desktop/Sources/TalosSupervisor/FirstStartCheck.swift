@@ -17,6 +17,10 @@ public enum FirstStartCheck {
     /// Claude asks whether to use an API key from the environment: the Talos popup answers it.
     case apiKeyQuestion
     case blocked
+    /// A start or a stop waits on Talos's background window, inside the deadline.
+    case waitingForWindow
+    /// The background window did not answer: Reset and start in the menu.
+    case windowUnanswered
     case waitingForBridge
     case done
     case failed(String)
@@ -33,6 +37,8 @@ public enum FirstStartCheck {
       case .signIn: return OnboardingText.firstStartSignIn
       case .apiKeyQuestion: return OnboardingText.firstStartApiKey
       case .blocked: return OnboardingText.firstStartBlocked
+      case .waitingForWindow: return TmuxUnansweredText.setupWaiting
+      case .windowUnanswered: return TmuxUnansweredText.setupUnanswered
       case .waitingForBridge: return OnboardingText.firstStartWaiting
       case .done: return OnboardingText.firstStartDone
       case .failed(let why): return why
@@ -41,13 +47,20 @@ public enum FirstStartCheck {
     }
   }
 
-  public static func state(_ s: Supervisor.Status) -> State { state(phase: s.phase, needsYou: s.needsYou, bridgeLive: s.bridgeLive) }
+  public static func state(_ s: Supervisor.Status) -> State {
+    if s.tmuxWait != .none { return .waitingForWindow }
+    if case .dialog(let l)? = s.needsYou, l == DialogMatcher.Screen.trust.label, s.safetyDialog != nil { return .safetyQuestion }  // the popup is there
+    if case .stopped(let r) = s.phase, r == .tmuxUnanswered || r == .tmuxResetFailed { return .windowUnanswered }
+    return state(phase: s.phase, needsYou: s.needsYou, bridgeLive: s.bridgeLive)
+  }
 
   public static func state(phase: Supervisor.Phase, needsYou: Supervisor.NeedsYou?, bridgeLive: Bool) -> State {
     if case .bridgeNotLive(let why)? = needsYou { return .failed(SupervisorNotice.bridgeNotLive(why)) }
     switch phase {
     case .idle: return .notStarted
-    case .blocked: return .blocked
+    case .blocked(let b):
+      if BlockedText.offersStopIt(b) { return .failed(OnboardingText.firstStartBusy(b)) }
+      return b.contains { $0.resource == .strangeSession } ? .failed(OnboardingText.firstStartEarlierSession) : .blocked
     case .stopped, .stopping: return .stopped
     case .starting, .running, .cleaningUp, .waitingToRestart:
       if phase == .running, bridgeLive { return .done }

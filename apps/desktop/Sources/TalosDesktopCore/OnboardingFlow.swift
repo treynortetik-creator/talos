@@ -1,22 +1,26 @@
 import Foundation
 
 /// The new first-run screens as a state machine: Welcome, Getting Talos ready (with its Apple-tools and offline variants), Sign in,
-/// Use Talos on your phone, Scan and check the words, then the app's own hello. Pure: it holds no process and no window. Every event
+/// Starting Talos, this Mac's own chat window, Use Talos on your phone, Scan and check the words, then the app's own hello. Pure: it holds no process and no window. Every event
 /// is a fact the app learned or a button the owner pressed; `apply` answers with the things the app must now do (`Effect`), so a test
 /// can say "this press starts that and nothing else". The real work (fetching Talos, Claude's sign-in, the phone pairing) is the
 /// existing machinery, driven by `OnboardingCoordinator`.
 ///
+/// The agent starts BEFORE any pairing is offered and the flow waits for it (and, with a server, for its connection); then this Mac's own
+/// chat window is signed in; only then is the phone offered, and the chat window opens last.
+///
 /// Skips, all decided here: Apple's tools present means the Apple step never shows; Claude already signed in skips the sign-in step;
-/// "Just this Mac for now" skips the pairing step. An Mac that is already set up never starts this (`isNeeded`).
+/// a chat window that is already signed in skips this Mac's step; "Just this Mac for now" skips the phone's pairing step. An Mac that is already set up never starts this (`isNeeded`).
 public struct OnboardingFlow: Equatable, Sendable {
-  public enum Step: Equatable, Sendable { case welcome, ready, appleTools, signIn, phone, pair, hello }
+  public enum Step: Equatable, Sendable { case welcome, ready, appleTools, signIn, startTalos, thisMac, phone, pair, hello }
 
   public enum Download: Equatable, Sendable {
     case running(pct: Int)
     /// No internet: paused where it was, one button (Try again now). Talos also tries again by itself.
     case offline(pct: Int)
-    /// Stopped for another reason (the message is plain words); the same one button.
-    case failed(pct: Int, message: String)
+    /// Stopped for another reason: `SetupFailure` has the heading, the plain sentence and which buttons fit. Only the offline stop (above)
+    /// goes on by itself; this one waits for the owner.
+    case failed(pct: Int, failure: SetupFailure)
     /// Finished. Going back to this screen shows Continue lit.
     case done
   }
@@ -34,6 +38,19 @@ public struct OnboardingFlow: Equatable, Sendable {
     case idle
     case waiting
     /// The last try did not end signed in (plain words); the one button is Sign in again.
+    case failed(String)
+  }
+
+  public enum Start: Equatable, Sendable {
+    /// Talos is starting (or already runs and the connection to the server is being waited for).
+    case starting
+    /// It did not come up (plain words, the supervisor's own reason when it gave one): Start again, or Report a bug.
+    case failed(String)
+  }
+
+  public enum Mac: Equatable, Sendable {
+    /// This Mac's own chat window is being signed in (the four words are answered in the small Talos window).
+    case working
     case failed(String)
   }
 
@@ -57,7 +74,9 @@ public struct OnboardingFlow: Equatable, Sendable {
     case toolsDone
     case downloadProgress(pct: Int)
     case downloadOffline
-    case downloadFailed(String)
+    case downloadFailed(SetupFailure)
+    /// "Update it" on the update card.
+    case updateFolderPressed
     case tryAgain
     /// The download and setup finished. `signedIn`: Claude is signed in on this Mac (nil: could not tell, which asks for sign-in).
     case downloadDone(signedIn: Bool?)
@@ -70,6 +89,16 @@ public struct OnboardingFlow: Equatable, Sendable {
     case back
     /// Whether a phone link can be made now (the Mac already has a place to connect phones through). Said before `choosePhone`.
     case phoneLinkKnown(Bool)
+    /// Talos runs, and with a server it is connected to it. `hasServer`: there is somewhere to connect through (a phone link can be made);
+    /// `thisMacPinned`: this Mac's own chat window is already signed in.
+    case agentUp(hasServer: Bool, thisMacPinned: Bool)
+    /// Talos did not come up (the plain reason).
+    case agentFailed(String)
+    case startAgainPressed
+    /// This Mac's own chat window is signed in (the page itself said so), or it could not be.
+    case macPaired
+    case macFailed(String)
+    case macTryAgain
     case choosePhone
     case chooseThisMacOnly
     case pairLink(String)
@@ -83,11 +112,18 @@ public struct OnboardingFlow: Equatable, Sendable {
   /// What the app must do now. The coordinator is the only place that does any of it.
   public enum Effect: Equatable, Sendable {
     case startDownload
+    /// Update the older agent folder `dir` (the installer's own apply), then go on as a finished download does.
+    case updateFolder(dir: String)
     /// The setup finished while the owner was on Apple's step: "Getting Talos ready" shows with its ticks done and Continue lit, and
     /// goes on by itself after a short hold (the owner can press Continue sooner). It never skips straight to sign-in.
     case holdReady
     case startSignIn
     case cancelSignIn
+    /// Start the agent and wait for it (never from anywhere but the start step, and always before any pairing is offered).
+    case startAgent
+    /// Sign this Mac's own chat window in (its four words are answered in the small Talos window).
+    case startMacPairing
+    case cancelMacPairing
     case startPairing
     case cancelPairing
     /// The owner's yes to the four words. Only ever from `wordsMatch` on a screen that showed them.
@@ -105,6 +141,8 @@ public struct OnboardingFlow: Equatable, Sendable {
   /// Apple's step was shown in this run (the download then finished behind it, and the owner has not yet seen the finished screen).
   public private(set) var toolsShown = false
   public private(set) var pair: Pair = .starting
+  public private(set) var start: Start = .starting
+  public private(set) var mac: Mac = .working
   /// Claude is signed in on this Mac (set when the download finishes).
   public private(set) var signedIn = false
   /// A phone was connected in this run. "They don't match" and "Just this Mac" never set it.
@@ -124,7 +162,7 @@ public struct OnboardingFlow: Equatable, Sendable {
     case .welcome, .hello: return nil
     case .ready, .appleTools: return 1
     case .signIn: return 2
-    case .phone, .pair: return 3
+    case .startTalos, .thisMac, .phone, .pair: return 3
     }
   }
 
@@ -140,7 +178,7 @@ public struct OnboardingFlow: Equatable, Sendable {
   public var isActive: Bool {
     switch step {
     case .welcome, .hello: return false
-    case .appleTools, .signIn, .phone, .pair: return true
+    case .appleTools, .signIn, .startTalos, .thisMac, .phone, .pair: return true
     case .ready:
       switch download {
       case .running, .offline: return true
@@ -199,11 +237,17 @@ public struct OnboardingFlow: Equatable, Sendable {
       download = .offline(pct: pctNow)
       return []
 
-    case .downloadFailed(let message):
+    case .downloadFailed(let failure):
       guard step == .ready || step == .appleTools else { return [] }
       step = .ready
-      download = .failed(pct: pctNow, message: message)
+      download = .failed(pct: pctNow, failure: failure)
       return []
+
+    case .updateFolderPressed:
+      guard step == .ready, case .failed(let p, let f) = download, f.kind == .folderNeedsUpdate, let dir = f.update?.dir ?? f.dir, !dir.isEmpty
+      else { return [] }
+      download = .running(pct: p)
+      return [.updateFolder(dir: dir)]
 
     case .tryAgain:
       switch (step, download) {
@@ -239,7 +283,7 @@ public struct OnboardingFlow: Equatable, Sendable {
       if ok {
         signedIn = true
         signIn = .idle
-        step = .phone
+        return enterStart()
       } else {
         signIn = .failed(message ?? "Claude isn't signed in yet. Press Sign in with Claude to try again.")
       }
@@ -249,8 +293,7 @@ public struct OnboardingFlow: Equatable, Sendable {
       guard step == .signIn else { return [] }
       signedIn = true
       signIn = .idle
-      step = .phone
-      return [.cancelSignIn]
+      return [.cancelSignIn] + enterStart()
 
     case .back:
       switch step {
@@ -274,6 +317,42 @@ public struct OnboardingFlow: Equatable, Sendable {
     case .phoneLinkKnown(let known):
       phoneLinkAvailable = known
       return []
+
+    case .agentUp(let hasServer, let pinned):
+      guard step == .startTalos else { return [] }
+      phoneLinkAvailable = hasServer
+      if hasServer, !pinned {
+        step = .thisMac
+        mac = .working
+        return [.startMacPairing]
+      }
+      step = .phone
+      return []
+
+    case .agentFailed(let message):
+      guard step == .startTalos else { return [] }
+      start = .failed(message)
+      return []
+
+    case .startAgainPressed:
+      guard step == .startTalos, case .failed = start else { return [] }
+      start = .starting
+      return [.startAgent]
+
+    case .macPaired:
+      guard step == .thisMac else { return [] }
+      step = .phone
+      return []
+
+    case .macFailed(let message):
+      guard step == .thisMac else { return [] }
+      mac = .failed(message)
+      return []
+
+    case .macTryAgain:
+      guard step == .thisMac, case .failed = mac else { return [] }
+      mac = .working
+      return [.startMacPairing]
 
     case .choosePhone:
       guard step == .phone else { return [] }
@@ -328,6 +407,18 @@ public struct OnboardingFlow: Equatable, Sendable {
     }
   }
 
+  /// The setup window was closed on the phone step. Before the owner confirmed the four words, closing ends the enrollment and clears its
+  /// link, so the flow goes back to the phone choice with it (`.back`): this flow is reused when setup opens again in the same run, and it
+  /// would draw the cancelled code with nothing waiting to confirm it. After they were confirmed the connection is finishing and the
+  /// enrollment must not be cancelled (it has the answer to write): the flow stays, and only the window goes. `.cancelPairing` is safe
+  /// there because `PairingController.cancel()` only hides the window once the words were answered (it ends nothing).
+  @discardableResult
+  public mutating func closedMidPairing() -> [Effect] {
+    guard step == .pair else { return [] }
+    if pair == .connecting { return [.cancelPairing] }
+    return apply(.back)
+  }
+
   /// "Try again" after a pairing failure: a new code.
   @discardableResult
   public mutating func retryPairing() -> [Effect] {
@@ -369,9 +460,16 @@ public struct OnboardingFlow: Equatable, Sendable {
     }
   }
 
+  /// Sign-in is behind us: Talos starts now, before any pairing is offered.
+  private mutating func enterStart() -> [Effect] {
+    step = .startTalos
+    start = .starting
+    return [.startAgent]
+  }
+
   private mutating func advanceFromReady() -> [Effect] {
     if signedIn {
-      step = .phone
+      return enterStart()
     } else {
       step = .signIn
       signIn = .idle

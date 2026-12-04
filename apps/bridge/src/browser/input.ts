@@ -91,11 +91,12 @@ function keyCode(key: string, code: string): number | undefined {
 
 /** CDP's modifier bits. */
 const MOD_BITS = { alt: 1, ctrl: 2, meta: 4, shift: 8 } as const
+const modBits = (mods: readonly (keyof typeof MOD_BITS)[]): number => mods.reduce((bits, m) => bits | MOD_BITS[m], 0)
 /** Headless Chrome on a Mac does no editing from a shortcut by itself: the command is named. */
 const EDITING: Record<string, string> = { a: 'selectAll', c: 'copy', x: 'cut', v: 'paste', z: 'undo' }
 
 function keyParams(ev: Extract<BrowserEventT, { type: 'key' }>): Record<string, unknown> {
-  const modifiers = ev.mods.reduce((bits, m) => bits | MOD_BITS[m], 0)
+  const modifiers = modBits(ev.mods)
   const shortcut = ev.mods.includes('ctrl') || ev.mods.includes('meta')
   const text =
     !ev.down || shortcut ? undefined : ev.key === 'Enter' ? '\r' : [...ev.key].length === 1 ? ev.key : undefined
@@ -125,7 +126,9 @@ export async function applyInput(cdp: Cdp, at: InputTarget, ev: BrowserEventT): 
   switch (ev.type) {
     case 'click': {
       if (!seen) return {}
-      const more = { button: ev.button, clickCount: ev.count }
+      // the modifiers held (Cmd-click, Shift-click) go on the press and the release; none held, no field
+      const modifiers = modBits(ev.mods ?? [])
+      const more = { button: ev.button, clickCount: ev.count, ...(modifiers ? { modifiers } : {}) }
       await Promise.all([mouse('mousePressed', ev.x, ev.y, more), mouse('mouseReleased', ev.x, ev.y, more)])
       return {}
     }

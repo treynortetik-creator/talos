@@ -10,6 +10,7 @@ import {
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { quietLinesFrame, turnPushFrame } from '../frames-out.ts'
 import type { WorkerStore } from '../worker/store.ts'
+import { wireMainStop } from './main-stop-wiring.ts'
 import { QuietWatch, quietKey } from './quiet-watch.ts'
 import { QUIET } from './quiet-words.ts'
 import { wireSessionErrors } from './session-error-wiring.ts'
@@ -60,6 +61,8 @@ export function wireQuiet(
   ctx.turnPush = turn
   // a stop line whose push is the turn push's (owed at its turn end, or about a stop the paid turn push already told) is posted silent
   const stop = wireStopWatch(ctx, errors, errorDeps.workers, (thread, at) => turn.quietsLine(thread, at))
+  // the main session's own stop line (main-stop.ts), read on the same poll
+  const mainStop = wireMainStop(ctx)
   // the supervisor's worker events (worker-events.jsonl), read at each tick: a turn that ended or a session that exited is looked at now
   const events = new WorkerEventsFeed({
     home: ctx.paths.home,
@@ -102,6 +105,7 @@ export function wireQuiet(
     tick: (file, dedicated) => {
       errors.tick(file, dedicated)
       stop.tick(file, dedicated)
+      mainStop.tick(stop.awakeFrom()) // after the stop watch: it keeps the awake clock
       quiet.tick(file, dedicated)
       events.tick() // last, and it never throws: a store or log it cannot read never keeps the watches above from their look
       turn.tick() // after the events: a turn_ended read this tick pays with its outcome before any fallback looks

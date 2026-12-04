@@ -118,13 +118,14 @@ tuned, never deletes anything in an agent folder, and a second run only does wha
 - **Coming from version 1.x?** The old default folder was `~/my-agent`. With no `--agent-dir`, if `~/my-agent` exists and
   `~/talos-agent` does not, the installers stop and ask instead of creating a second agent. Keep the old one with
   `--agent-dir ~/my-agent`, or `mv ~/my-agent ~/talos-agent` and run `./install.sh --repoint`.
-- **A 1.x folder with no `.talos-version`** (made before versions were stamped): `./install.sh --agent-dir <folder>` prints
-  what `kit/scripts/upgrade.sh --dry-run`, `kit/scripts/settings-merge.py` and `talos-app adopt --dry-run` would each do,
-  and changes nothing. [YOU] add **`--apply`** to do it, typed in Terminal: it checks all three first, then upgrade.sh takes
-  a full backup, the kit self-test runs as the gate, settings-merge.py backs up `settings.json`, adopt runs (only
-  when you typed the command; from an agent it is printed for you), and last comes semantic memory search, as a new install
-  gets it (it can fail without failing the carry; `talos-app doctor` then gives the one command; `--no-memory-search` and
-  `--no-reranker` apply). CLAUDE.md, `memory/`, `wiki/`, `.learnings/` and `.env`
+- **A 1.x folder with no `.talos-version`**, or an old kit folder with a `VERSION` file and `hooks/` (made before versions were
+  stamped): `./install.sh --agent-dir <folder>` prints what `kit/scripts/upgrade.sh --dry-run`,
+  `kit/scripts/settings-merge.py` and `talos-app adopt --dry-run` would each do, changes nothing, and **exits 10** ("needs your
+  OK") with one line naming the flags. [YOU] add **`--apply --yes`** to do it: it checks all three first, then upgrade.sh takes
+  a full backup, the kit self-test runs as the gate, settings-merge.py backs up `settings.json`, then
+  `talos-app repair-agent-folder` and adopt run (with or without a terminal), and last comes semantic memory search, as a new
+  install gets it (it can fail without failing the carry; `talos-app doctor` then gives the one command; `--no-memory-search`
+  and `--no-reranker` apply). CLAUDE.md, `memory/`, `wiki/`, `.learnings/` and `.env`
   are never written. A carry that stopped is finished by the same command. Then run `./install.sh --agent-dir <folder>`
   again for the rest. The full walk-through is [`docs/MAC-SECOND-USER-RUN-SHEET.md`](docs/MAC-SECOND-USER-RUN-SHEET.md).
 - **`--no-tmux`**: install the Mac app without tmux. The agent then stops when the app quits, and thread sessions are off.
@@ -140,8 +141,8 @@ tuned, never deletes anything in an agent folder, and a second run only does wha
   model (about 571 MB) comes with the search by default too, except on a computer with under 3 GiB of memory; `--no-reranker`
   skips it. An agent
   that already exists is not changed. See [`kit/README.md`](kit/README.md), "Optional extras".
-- The scheduler (Chronos) comes with Talos: on a Mac the installer sets it up from `apps/chronos` in this clone, with its
-  Claude jobs off until you enable them (step 9.1).
+- The scheduler (Chronos) comes with Talos: on a Mac and on Linux the installer sets it up from `apps/chronos` in this clone,
+  with its Claude jobs off until you enable them (step 9.1). `--with-chronos` still parses and does nothing.
 - **If you already have the relay address** (a re-install, or step 4 is done), add `--relay-url https://relay.example.com` to
   the command to run the bridge step now. Otherwise leave it out: step 5 does it, and the installer prints the exact command.
 
@@ -211,7 +212,7 @@ Three different things are called "the Talos plugin". They do different jobs, an
 ~/talos-agent/start-talos.sh
 ```
 
-Extra arguments go to `claude`. The agent asks you first before it starts itself. It is the same as `talos-app start --agent-dir ~/talos-agent -- --plugin-dir <this clone>/plugins/talos-app-mod`.
+Extra arguments go to `claude`. While the Mac app is running the agent in that folder, it refuses (a second start would stop the app's agent): start it from the app, or run `TALOS_EVEN_WITH_APP=1 ~/talos-agent/start-talos.sh` (`talos-app start --even-with-app`) to start anyway. The agent asks you first before it starts itself. It is the same as `talos-app start --agent-dir ~/talos-agent -- --plugin-dir <this clone>/plugins/talos-app-mod`.
 `./install.sh` wrote it; do not hand-assemble the `claude` command unless you know why.
 
 The Mac app is the other way, and the one that keeps the agent running unattended: it starts `claude` in tmux, restarts it if it
@@ -271,8 +272,10 @@ Each is independent and off until you switch it on. Do them in any order.
 
 ### 9.1 Scheduled jobs (Chronos)
 
-Needs macOS and the agent from step 3. Chronos lives in this repository (`apps/chronos`), and step 3's install already set it
-up: nothing is fetched, and there is no flag. An agent made before Chronos came with Talos gets it the next time you run
+Needs the agent from step 3. Chronos lives in this repository (`apps/chronos`), and step 3's install already set it
+up, on a Mac and on Linux: nothing is fetched, and there is no flag. On Linux the background timer is a systemd user timer; on
+a box with no user systemd (WSL with systemd off, a container) Chronos still installs, and the installer says what the timer
+needs (on WSL: `systemd=true` under `[boot]` in `/etc/wsl.conf`, then `wsl --shutdown`). Jobs that run in a Talos thread work either way. An agent made before Chronos came with Talos gets it the next time you run
 `./install.sh`. A Chronos you set up yourself (a config in `~/.config/chronos` that Talos did not make) or run from a folder of your
 own is never taken over: the installer leaves it alone, adds no jobs or hook to it, and tells you that `./install.sh --reinstall-chronos`
 moves it to this clone's copy (its config and jobs are kept). To have job reports arrive in the app, and to choose your jobs:
@@ -432,7 +435,7 @@ Order matters: fork first (the relay builds from it), then the Mac, then the age
 
    It backs the folder up first, never deletes anything and never writes your `memory/`, wiki or `CLAUDE.md`. Reconcile the hooks and
    run the gate as [`kit/UPGRADE.md`](kit/UPGRADE.md) says; it has a rollback.
-4. [YOU] (the agent asks you first) Restart the agent (stop it, then `~/talos-agent/start-talos.sh`, or Restart your agent in the Mac app). `talos-app update` never
+4. [YOU] (the agent asks you first) Restart the agent (stop it, then `~/talos-agent/start-talos.sh`, or Restart your agent in the Mac app; with the Mac app running the agent, use the app). `talos-app update` never
    restarts it for you, because that would end the live conversation.
 5. [YOU] Check the relay deployed in Railway.
 6. Rebuild the Mac app if you use it: `bash apps/desktop/scripts/build-app.sh`, then `bash apps/desktop/scripts/install.sh`.

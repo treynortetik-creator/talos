@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { t } from '@talos-app/testkit'
 import { runCli } from '../src/cli.ts'
 import { releaseFeedTestSeam } from '../src/release-feed.ts'
 import { tempHome } from './helpers.ts'
@@ -16,6 +17,7 @@ const FEED = [rel('mac-v0.1.6'), rel('mac-v0.1.7'), rel('mac-v0.1.8'), rel('mac-
 let servers: Array<ReturnType<typeof Bun.serve>> = []
 afterEach(() => {
   releaseFeedTestSeam.url = undefined
+  releaseFeedTestSeam.timeoutMs = undefined
   for (const s of servers) s.stop(true)
   servers = []
 })
@@ -24,6 +26,7 @@ afterEach(() => {
 function world(health: Record<string, unknown>, feed: unknown = FEED) {
   const feedHits = { n: 0 }
   const feedSrv = Bun.serve({
+    hostname: '127.0.0.1',
     port: 0,
     fetch() {
       feedHits.n++
@@ -31,6 +34,7 @@ function world(health: Record<string, unknown>, feed: unknown = FEED) {
     },
   })
   const relaySrv = Bun.serve({
+    hostname: '127.0.0.1',
     port: 0,
     fetch: (req) =>
       new URL(req.url).pathname === '/healthz'
@@ -40,6 +44,8 @@ function world(health: Record<string, unknown>, feed: unknown = FEED) {
   servers.push(feedSrv, relaySrv)
   const home = tempHome()
   releaseFeedTestSeam.url = `http://127.0.0.1:${feedSrv.port}/releases`
+  // a loopback answer on a starved machine must not lose to the 10 s feed timer and read as "offline"
+  releaseFeedTestSeam.timeoutMs = t(120_000)
   return {
     feedHits,
     home,
@@ -125,7 +131,7 @@ describe('doctor: relay release', () => {
   })
   test('unknown names the reason: rate limit, an empty list, offline', async () => {
     const reason = async (answer: () => Response) => {
-      const feed = Bun.serve({ port: 0, fetch: answer })
+      const feed = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: answer })
       servers.push(feed)
       const w = world({ version: 'abc1234', release: '0.1.8' })
       releaseFeedTestSeam.url = `http://127.0.0.1:${feed.port}/x`

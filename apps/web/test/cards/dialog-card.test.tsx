@@ -217,6 +217,39 @@ describe('after the tap', () => {
     )
   })
 
+  it.each([
+    ['trust, No, exit', trustDialog(), 'No, exit'],
+    [
+      'bypass, exit',
+      trustDialog({ id: 'Bq4Pq9ZtLm2Xw7RvNa5KdB', kind: 'bypass', subject: null }),
+      'Exited: the session was stopped',
+    ],
+    ['dev_channels, Exit', trustDialog({ id: 'Dv4Pq9ZtLm2Xw7RvNa5KdB', kind: 'dev_channels' }), 'Exit'],
+  ])('answered %s: it does not say the agent is starting', (_n, d, text) => {
+    show(dialogCard(d, answered(text, "Alex's iPhone")))
+    expect(screen.getByTestId('dialog-meta').textContent).not.toContain('agent is starting')
+  })
+
+  it('answered mcp_consent, Continue without using this MCP server: the session still starts, so it says so', () => {
+    show(dialogCard(mcpDialog(), answered('Continue without using this MCP server', "Alex's iPhone")))
+    expect(screen.getByTestId('dialog-meta').textContent).toContain('your agent is starting')
+  })
+
+  it('answered on a session that is already running (a tool permission): it does not say the agent is starting', () => {
+    show(
+      dialogCard(
+        trustDialog({
+          id: 'Tp4Pq9ZtLm2Xw7RvNa5KdB',
+          kind: 'tool_permission',
+          subject: 'Bash command · ls',
+          options: ['Allow once', 'Deny'],
+        }),
+        answered('Allowed once', "Alex's iPhone"),
+      ),
+    )
+    expect(screen.getByTestId('dialog-meta').textContent).not.toContain('agent is starting')
+  })
+
   it('answered with the plain option label when there is no natural past tense', () => {
     show(dialogCard(mcpDialog(), answered('Use this MCP server', 'this Mac')))
     expect(screen.getByTestId('dialog-result').textContent).toBe('Use this MCP server')

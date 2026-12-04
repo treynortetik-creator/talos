@@ -4,6 +4,9 @@
     ~/.local/share/talos/venv/bin/python scripts/voice/kokoro_tts.py out.wav "text to speak" [voice]
     ~/.local/share/talos/venv/bin/python scripts/voice/kokoro_tts.py --serve [voice]
 
+Either form also takes `--models DIR` (where kokoro-v1.0.onnx and voices-v1.0.bin are; the app's own download uses it) and
+`--voice NAME` (the same as the trailing voice argument), in any position.
+
 `--serve` loads the model once and stays running (Talos read aloud, TALOS_APP_TTS_SERVE=1, through `tts.sh file --serve`):
 it prints `ready`, then for each JSON line on stdin, {"id": "<id>", "out": "<file>", "text": "<words>"}, writes that file
 (.wav or .aiff directly; .m4a with afconvert or ffmpeg; .mp3 with ffmpeg) and answers one line, `ok <id>` or
@@ -18,7 +21,12 @@ import os
 import sys
 
 
+MODELS_OVERRIDE = None
+
+
 def models_dir():
+    if MODELS_OVERRIDE:
+        return MODELS_OVERRIDE
     base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
     return os.path.join(base, "talos", "models", "kokoro")
 
@@ -75,14 +83,33 @@ def serve(voice):
             print("error " + rid + " " + (" ".join(str(e).split())[:200] or "failed"), flush=True)
 
 
+def take_flag(args, name):
+    """Removes `name VALUE` from args and returns VALUE (None when absent)."""
+    if name in args:
+        i = args.index(name)
+        if i + 1 < len(args):
+            value = args[i + 1]
+            del args[i:i + 2]
+            return value
+    return None
+
+
 def main():
-    if len(sys.argv) >= 2 and sys.argv[1] == "--serve":
-        serve(sys.argv[2] if len(sys.argv) > 2 else "af_heart")
+    global MODELS_OVERRIDE
+    args = sys.argv[1:]
+    MODELS_OVERRIDE = take_flag(args, "--models")
+    flag_voice = take_flag(args, "--voice")
+    if args and args[0] == "--serve":
+        serve(flag_voice or (args[1] if len(args) > 1 else "af_heart"))
         return
-    if len(sys.argv) < 3:
+    if "--serve" in args:  # the app puts --serve last, after its own flags
+        args.remove("--serve")
+        serve(flag_voice or (args[0] if args else "af_heart"))
+        return
+    if len(args) < 2:
         sys.exit('usage: kokoro_tts.py out.wav "text" [voice]')
-    out, text = sys.argv[1], sys.argv[2]
-    voice = sys.argv[3] if len(sys.argv) > 3 else "af_heart"
+    out, text = args[0], args[1]
+    voice = flag_voice or (args[2] if len(args) > 2 else "af_heart")
     import soundfile as sf
     k = load()
     samples, rate = k.create(text, voice=voice, speed=1.0, lang="en-us")

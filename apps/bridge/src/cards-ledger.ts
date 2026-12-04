@@ -7,6 +7,7 @@ import {
   type CardActionT,
   type CardBinding,
   type CardT,
+  cardHistoryRow,
   checkEditAllowed,
   type ErrorCodeT,
   editedHash,
@@ -165,19 +166,8 @@ export class CardLedger {
     created_at: string
   }) {
     try {
-      this.store.addMessage({
-        // Derived from the card id, so writing the row twice (a retry, a backfill racing a create) is one row, not two.
-        id: `m_${c.id.slice(2)}`,
-        thread_id: c.thread_id,
-        author: 'agent', // a schedule card's words are the agent's proposal: never a `system` row
-        kind: 'card',
-        text: [c.title, c.summary].filter(Boolean).join('\n'),
-        format: 'plain',
-        attachments: [],
-        card_id: c.id,
-        via: 'app',
-        created_at: c.created_at,
-      })
+      // Derived from the card id, so writing the row twice (a retry, a backfill racing a create) is one row, not two.
+      this.store.addMessage(cardHistoryRow(c))
       return true
     } catch {
       // the card itself is stored; it is only missing from search and from other devices' history

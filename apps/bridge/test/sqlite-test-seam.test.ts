@@ -139,6 +139,7 @@ describe('every SQLite open under src/ that can write uses the product value', (
     }
     walk(src)
     expect(opens.sort()).toEqual([
+      'browser/chrome-import.ts read-only',
       'doctor-checks.ts in-memory',
       'facts-parts.ts read-only',
       'history-recover.ts durable',

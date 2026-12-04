@@ -125,6 +125,7 @@ export class ModLink {
   private readonly clock: Clock
   private readonly log: Logger
   private readonly sink: ModEventSink
+  private readonly eventListeners: ((e: ModEventT) => void)[] = []
   private readonly random: (n: number) => Uint8Array
   private badKeys = 0
   private readonly approving: () => string[]
@@ -259,6 +260,11 @@ export class ModLink {
       ...(this.state ? { state: this.state } : {}),
       ...(this.inventory ? { inventory: this.inventory } : {}),
     }
+  }
+
+  /** Another reader of the event feed (the main stop watch reads prompt open and closed): called for every event, and never breaks the link. */
+  onEvent(fn: (e: ModEventT) => void): void {
+    this.eventListeners.push(fn)
   }
 
   /** Turns started so far: a hand-over's turn has run once this has grown and the session is idle (undo/busy.ts). */
@@ -423,6 +429,13 @@ export class ModLink {
       }
       if (next) stateTouched = this.applyEvent(next, e) || stateTouched
       this.sink.event?.(e)
+      for (const fn of this.eventListeners) {
+        try {
+          fn(e)
+        } catch (err) {
+          this.log.warn('mod event listener failed', { error: (err as Error).message })
+        }
+      }
     }
     if (dropped > 0) this.log.warn('mod sync: events dropped', { count: dropped })
     if (stateTouched && next) {

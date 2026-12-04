@@ -55,7 +55,7 @@ describe('Settings: trust mode switch', () => {
     renderWith(<TrustModeSwitch />, client, '/settings/account')
     fireEvent.click(sw())
     expect((await screen.findByRole('alert')).textContent).toMatch(/older than this setting/)
-    expect(screen.getByRole('alert').textContent).toMatch(/talos-app trust on/)
+    expect(screen.getByRole('alert').textContent).toMatch(/redeploy your Talos server/)
     expect(sw().getAttribute('aria-checked')).toBe('false')
   })
 

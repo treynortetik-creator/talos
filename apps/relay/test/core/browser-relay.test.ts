@@ -4,6 +4,7 @@
 // fakes on a fake clock. The input rate limit is the router's own and is driven on the router alone (the hub's per-socket bucket
 // delays frames before they get here).
 import {
+  BROWSER_CLICK_MODS_FEATURE,
   BROWSER_INPUT_PER_S,
   BROWSER_MAX_OPEN,
   BROWSER_OPEN_MAX_AGE_MS,
@@ -63,9 +64,9 @@ const click = (r: Replay, id: string, n: number) =>
 const views = (x: Rig) => x.r.relay.runtime.hub.browser.count()
 
 describe('the relay lists the feature', () => {
-  // The relay's own list is at the old bridges' cap, so the word goes only to a Mac whose hello lists it, and to an app while its
-  // Mac lists it.
-  it('ready names browser-view/1 to a Mac that lists it and to an app whose Mac does, and to no other socket', async () => {
+  // The relay's own list is at the old bridges' cap, so the word goes only to a Mac whose hello lists it, and to every app (what the
+  // Mac itself lists is in presence.features, and can change while the app stays connected).
+  it('ready names browser-view/1 to a Mac that lists it and to an app, and to no other socket', async () => {
     const { r } = await setup()
     const ready = (who: string) => sent(r, who).find((f) => f.type === 'ready') as { features: string[] }
     expect(ready('bridge').features).toContain(BROWSER_VIEW_FEATURE)
@@ -75,10 +76,21 @@ describe('the relay lists the feature', () => {
     expect(ready('plain').features).not.toContain(BROWSER_VIEW_FEATURE)
   })
 
-  it('an app whose Mac does not list it is not told it', async () => {
+  it('ready names browser-click-mods/1 the same way: to an app, to a Mac that lists it, to no other socket', async () => {
+    const { r } = await setup({ features: [BROWSER_VIEW_FEATURE, BROWSER_CLICK_MODS_FEATURE] })
+    const ready = (who: string) => sent(r, who).find((f) => f.type === 'ready') as { features: string[] }
+    expect(ready('bridge').features).toContain(BROWSER_CLICK_MODS_FEATURE)
+    expect(ready('app').features).toContain(BROWSER_CLICK_MODS_FEATURE)
+    await r.bridge('old', { features: [BROWSER_VIEW_FEATURE] })
+    expect(ready('old').features).not.toContain(BROWSER_CLICK_MODS_FEATURE)
+    await r.bridge('plain', { features: [] })
+    expect(ready('plain').features).not.toContain(BROWSER_CLICK_MODS_FEATURE)
+  })
+
+  it('an app is told it even while its Mac does not list it, so a Mac that gains it later needs no new connection', async () => {
     const { r } = await setup({ features: [] })
     const ready = sent(r, 'app').find((f) => f.type === 'ready') as { features: string[] }
-    expect(ready.features).not.toContain(BROWSER_VIEW_FEATURE)
+    expect(ready.features).toContain(BROWSER_VIEW_FEATURE)
   })
 })
 
@@ -129,6 +141,19 @@ describe('a view through the relay is never stored, queued or pushed', () => {
     await r.appSend(app, await click(r, id, 1))
     expect(browserFrames(r, 'bridge2')).toEqual([])
     expect(again.conn.closed).toBeNull()
+  })
+})
+
+describe("the socket's general frame budget does not hold back the browser", () => {
+  it('a long run of credits and inputs is passed on at once, not paced at the 30 a second of every other frame', async () => {
+    const x = await setup()
+    const { r, app } = x
+    const id = viewId()
+    await r.appSend(app, await open(r, id))
+    const at = r.log.length
+    const total = 150 // past the burst of 60 that paces every other frame
+    for (let i = 1; i <= total; i++) app.at.onMessage(JSON.stringify(frame('browser.ack', { view_id: id, upto: i })))
+    await vi.waitFor(() => expect(ofType(r, 'bridge', 'browser.ack', at)).toHaveLength(total))
   })
 })
 

@@ -1,5 +1,5 @@
 // Replay, dedup, fan-out, error forwarding, history and config storage (spec 9 WP1 acceptance).
-import { type JwkP256T, newUlid, verifyOwnerFrame } from '@talos-app/protocol'
+import { type JwkP256T, newId, newUlid, verifyOwnerFrame } from '@talos-app/protocol'
 import { type FakeApp, type FakeBridge, mkFrame, sleep, t, waitFor } from '@talos-app/testkit'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { startTestRelay, type TestRelay } from './harness.ts'
@@ -370,6 +370,33 @@ describe('core messaging', () => {
     const c2 = await k.connectedApp()
     expect(c2.rec.of('ready', 'in')[0]?.unread).toEqual({})
     expect(c2.rec.of('ready', 'in')[0]?.read_upto).toEqual({ general: seq })
+  })
+
+  it('a non-silent system notice counts as unread in the next ready, a silent one does not', async () => {
+    const k = kit(relay)
+    const a = await k.connectedApp()
+    const bridge = await k.bridge().connect()
+    const notice = (text: string, silent: boolean) =>
+      bridge.send({
+        type: 'reply',
+        silent,
+        message: {
+          id: newId('m'),
+          thread_id: 'general',
+          author: 'system',
+          kind: 'text',
+          text,
+          format: 'plain',
+          attachments: [],
+          via: 'app',
+          created_at: new Date().toISOString(),
+        },
+      })
+    notice('quiet note', true)
+    notice('loud note', false)
+    await a.expectFrame('reply', (f) => f.message.text === 'loud note')
+    const c = await k.connectedApp()
+    expect(c.rec.of('ready', 'in')[0]?.unread).toEqual({ general: 1 })
   })
 
   it('refuses a hello for a different device than the session is bound to (4401)', async () => {

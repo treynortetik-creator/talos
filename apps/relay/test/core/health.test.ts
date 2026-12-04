@@ -351,6 +351,21 @@ describe('V2.3 status', () => {
     expect(HealthStatus.parse(older).limits).toBeUndefined()
   })
 
+  it('tts_engine rides the beat through to the status; an older bridge leaves it out', async () => {
+    const { r, bridge } = await world()
+    sendBeat(bridge, beatOf())
+    await waitFor(() => r.runtime.store.getState('health_beat') !== null, 3000, 'beat stored')
+    expect(HealthStatus.parse((await status(r)).json).beat).not.toHaveProperty('tts_engine')
+    sendBeat(bridge, beatOf({ tts_engine: 'say' }))
+    // waitFor takes a plain boolean: wait on the stored beat, then read the status once
+    await waitFor(
+      () => (r.runtime.store.getState('health_beat') ?? '').includes('"tts_engine":"say"'),
+      3000,
+      'second beat stored',
+    )
+    expect(HealthStatus.parse((await status(r)).json).beat?.tts_engine).toBe('say')
+  })
+
   it('permission_relay_declared rides the beat through to the status; an older bridge leaves it out; junk degrades that field only', async () => {
     const { r, bridge } = await world()
     sendBeat(bridge, beatOf())

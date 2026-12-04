@@ -2,34 +2,64 @@
 // captured (packages/testkit/fixtures/captured/search). `replay.ts` runs the real createSocketSearch over those frames.
 
 import type { MessageT } from '@talos-app/protocol'
-import { foldForSearch } from '@talos-app/protocol'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { foldForSearch, newId, SEARCH_LIMITS } from '@talos-app/protocol'
+import { mkFrame } from '@talos-app/testkit'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
-import { afterEach, describe, expect, it } from 'vitest'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { resetComposer } from '../../src/features/composer/composerStore.ts'
 import { ContextView } from '../../src/features/search/ContextView.tsx'
-import { searchCached, segments } from '../../src/features/search/logic.ts'
+import { DEBOUNCE_MS, searchCached, segments } from '../../src/features/search/logic.ts'
 import { SearchScreen } from '../../src/features/search/SearchScreen.tsx'
-import { ClientProvider } from '../../src/lib/client.ts'
+import { resetSearchEntries } from '../../src/features/search/searchEntry.ts'
+import { ThreadScreen } from '../../src/features/threads/ThreadScreen.tsx'
+import {
+  ClientProvider,
+  NoAnswerError,
+  NotSentError,
+  type TalosClient,
+  TalosClientError,
+} from '../../src/lib/client.ts'
+import { createMetaStore, MetaProvider } from '../../src/lib/connectionMeta.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
+import { createSocketClient } from '../../src/lib/socketClient.ts'
+import { createMemoryStorage } from '../../src/lib/storage.ts'
+import { scriptedSockets } from '../helpers/scripted-socket.ts'
 import { pageOf, resultsOf, SCENARIOS } from './captured.ts'
 import { replayClient } from './replay.ts'
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   localStorage.clear()
+  resetComposer()
+  resetSearchEntries()
 })
 
 function Where() {
   const l = useLocation()
-  return <p data-testid="where">{l.pathname + l.search}</p>
+  const nav = useNavigate()
+  return (
+    <>
+      <p data-testid="where">{l.pathname + l.search}</p>
+      <button type="button" onClick={() => nav(-1)}>
+        Browser Back
+      </button>
+    </>
+  )
 }
 
-function mountSearch(opts: { offline?: boolean; prefer?: string; macMessages?: MessageT[] } = {}) {
-  const replay = replayClient()
+function mountSearch(opts: { offline?: boolean; prefer?: string; socketError?: TalosClientError } = {}) {
+  const replay = replayClient(opts.socketError)
   replay.offline = Boolean(opts.offline)
   if (opts.prefer) replay.prefer = opts.prefer
   const client = Object.assign(createFakeClient({ macOffline: opts.offline ?? false }), { search: replay })
+  renderSearch(client)
+  return { replay, client }
+}
+
+function renderSearch(client: TalosClient) {
   render(
     <ClientProvider client={client}>
       <MemoryRouter initialEntries={['/search']}>
@@ -41,7 +71,6 @@ function mountSearch(opts: { offline?: boolean; prefer?: string; macMessages?: M
       </MemoryRouter>
     </ClientProvider>,
   )
-  return { replay, client }
 }
 function ContextOrThread() {
   const l = useLocation()
@@ -166,12 +195,59 @@ describe('search screen on the captured frames', () => {
     await waitFor(() => expect(screen.getAllByTestId('hit-row').length).toBeGreaterThan(first))
   })
 
+  it.each([
+    { mode: 'Mac offline', offline: true },
+    { mode: 'socket dropped', socketError: new NoAnswerError('internal', 'Connection lost') },
+  ])('pages all cached matches when $mode', async (options) => {
+    const { client, replay } = mountSearch(options)
+    const messages: MessageT[] = Array.from({ length: 51 }, (_, i) => ({
+      id: `m_${String(i).padStart(26, '0')}`,
+      thread_id: 'general',
+      author: 'owner',
+      kind: 'text',
+      text: `meeting note ${i}`,
+      format: 'plain',
+      attachments: [],
+      via: 'app',
+      created_at: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(),
+    }))
+    act(() => client.store.setState({ messages: { general: messages } }))
+    await type('meeting')
+    const first = await screen.findAllByTestId('hit-row')
+    expect(first).toHaveLength(50)
+    expect(first[0]?.textContent).toContain('note 50')
+    expect(screen.getByText('51 matches')).toBeTruthy()
+    const requests = replay.asked.length
+    await userEvent.click(screen.getByRole('button', { name: 'Show more' }))
+    const all = screen.getAllByTestId('hit-row')
+    expect(all).toHaveLength(51)
+    expect(all.slice(0, 50)).toEqual(first)
+    expect(all[50]?.textContent).toContain('note 0')
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull()
+    expect(replay.asked).toHaveLength(requests)
+  })
+
   it('clicking a hit opens its message in the context view route', async () => {
     mountSearch()
     await type('release')
     const rows = await screen.findAllByTestId('hit-row', undefined, { timeout: 3000 })
     await userEvent.click(rows[0] as HTMLElement)
     await waitFor(() => expect(screen.getByTestId('where').textContent).toMatch(/^\/t\/projects\?m=m_/))
+  })
+
+  it('restores the query and thread after opening a hit and going Back', async () => {
+    const { client } = mountSearch({ offline: true })
+    await client.sendMessage({ threadId: 'general', text: 'Pick up the release balloons' })
+    await type('balloons')
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Thread' }), 'general')
+    await userEvent.click(await screen.findByTestId('hit-row'))
+    expect(screen.getByTestId('where').textContent).toMatch(/^\/t\/general\?m=/)
+    await userEvent.click(screen.getByRole('button', { name: 'Browser Back' }))
+    expect((screen.getByRole('searchbox') as HTMLInputElement).value).toBe('balloons')
+    expect((screen.getByRole('combobox', { name: 'Thread' }) as HTMLSelectElement).value).toBe('general')
+    expect(await screen.findByTestId('hit-row')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Browser Back' }))
+    expect(screen.getByTestId('where').textContent).toBe('/search')
   })
 
   it('remembers the last queries on this device', async () => {
@@ -182,6 +258,84 @@ describe('search screen on the captured frames', () => {
     cleanup()
     mountSearch()
     expect(await screen.findByText('release', { selector: 'button' })).toBeTruthy()
+  })
+
+  it.each([new NotSentError('internal', "You're offline."), new NoAnswerError('internal', 'Connection lost')])(
+    'searches this device when the socket reports $message despite Mac presence',
+    async (socketError) => {
+      const { client, replay } = mountSearch({ socketError })
+      await client.sendMessage({ threadId: 'general', text: 'Pick up the release balloons' })
+      expect(client.store.getState().presence.bridge_online).toBe(true)
+      await type('balloons')
+      await waitFor(() => expect(replay.asked).toHaveLength(1))
+      expect(await screen.findByText("You're offline. Showing matches from messages on this device.")).toBeTruthy()
+      const results = within(screen.getByTestId('search-results'))
+      expect(results.getAllByText('balloons', { selector: 'mark' }).length).toBeGreaterThan(0)
+    },
+  )
+
+  it('searches the Mac again when the socket reconnects', async () => {
+    const { client, replay } = mountSearch()
+    vi.spyOn(replay, 'search').mockRejectedValueOnce(new TalosClientError('mac_offline'))
+    await type('release')
+    await screen.findByText(/Showing matches from messages on this device\./)
+    act(() => client.store.setState({ connection: 'offline' }))
+    expect(client.store.getState().presence.bridge_online).toBe(true)
+    act(() => client.store.setState({ connection: 'online' }))
+    expect(await screen.findAllByTestId('hit-row')).toHaveLength(resultsOf('01-relevance', 0).hits.length)
+    expect(screen.queryByText(/Showing matches from messages on this device\./)).toBeNull()
+  })
+
+  it('explains that the Mac timed out while showing matches from this device', async () => {
+    const { client } = mountSearch()
+    await client.sendMessage({ threadId: 'general', text: 'Pick up the release balloons' })
+    vi.useFakeTimers()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'balloons' } })
+    await act(() => vi.advanceTimersByTimeAsync(DEBOUNCE_MS + SEARCH_LIMITS.appTimeoutMs))
+    expect(screen.getByText("Your Mac didn't answer in time, so these are only from this device.")).toBeTruthy()
+    expect(screen.getAllByText('balloons', { selector: 'mark' }).length).toBeGreaterThan(0)
+  })
+
+  it('shows a rate limit from the Mac even when this device has matching messages', async () => {
+    const rig = scriptedSockets()
+    const client = createSocketClient({
+      storage: createMemoryStorage(),
+      wsUrl: 'ws://scripted.invalid/ws',
+      WebSocketImpl: rig.Impl,
+      isOnline: () => true,
+    })
+    try {
+      await client.ensureDevice()
+      await client.start({ pinned: true })
+      await waitFor(() => expect(client.store.getState().connection).toBe('online'))
+      client.store.setState({
+        messages: {
+          general: [
+            {
+              id: newId('m'),
+              thread_id: 'general',
+              author: 'agent',
+              kind: 'text',
+              text: 'Pick up the release balloons',
+              format: 'plain',
+              attachments: [],
+              via: 'app',
+              created_at: new Date().toISOString(),
+            },
+          ],
+        },
+      })
+      renderSearch(client)
+      await type('balloons')
+      await waitFor(() => expect(rig.sent('search.query')).toHaveLength(1))
+      const ref = rig.sent('search.query')[0]?.id
+      act(() => rig.push(mkFrame('error', { ref, code: 'rate_limited', message: 'Search rate exceeded' })))
+      expect((await screen.findByRole('alert')).textContent).toBe('Too many searches at once. Give it a few seconds.')
+      expect(screen.queryByText(/Showing matches from messages on this device/)).toBeNull()
+      expect(screen.queryByTestId('hit-row')).toBeNull()
+    } finally {
+      client.close()
+    }
   })
 
   it('Mac offline: searches the messages cached on this device and says so', async () => {
@@ -199,7 +353,59 @@ describe('search screen on the captured frames', () => {
 })
 
 describe('context view on the captured pages', () => {
-  function mountContext(thread: string, id: string) {
+  it.each([
+    ['dropped socket', true, "You're offline. Showing messages from this device."],
+    ['dropped socket', false, "You're offline. Try again when you're back online."],
+    ['timeout', true, "Your Mac didn't answer in time. Showing messages from this device."],
+    ['timeout', false, "Couldn't load that conversation."],
+    ['internal refusal', true, "Couldn't load that conversation."],
+  ] as const)('handles a history request ending in %s (cached: %s)', async (ending, cached, note) => {
+    const rig = scriptedSockets()
+    const client = createSocketClient({
+      storage: createMemoryStorage(),
+      wsUrl: 'ws://scripted.invalid/ws',
+      WebSocketImpl: rig.Impl,
+      isOnline: () => true,
+    })
+    try {
+      await client.ensureDevice()
+      await client.start({ pinned: true })
+      await waitFor(() => expect(client.store.getState().connection).toBe('online'))
+      const page = pageOf('06-context', 1)
+      const anchor = page.messages.find((m) => m.id === page.anchor_id)
+      if (!anchor) throw new Error('Missing captured history anchor')
+      if (cached) client.store.setState({ messages: { general: [anchor] } })
+      if (ending === 'timeout') vi.useFakeTimers()
+      render(
+        <ClientProvider client={client}>
+          <MemoryRouter initialEntries={[`/t/general?m=${anchor.id}`]}>
+            <ContextOrThread />
+          </MemoryRouter>
+        </ClientProvider>,
+      )
+      await vi.waitFor(() => expect(rig.sent('history.request')).toHaveLength(1))
+      if (ending === 'timeout') await act(() => vi.advanceTimersByTimeAsync(SEARCH_LIMITS.appTimeoutMs))
+      else if (ending === 'dropped socket') await act(async () => rig.drop())
+      else {
+        const ref = rig.sent('history.request')[0]?.id
+        await act(async () => rig.push(mkFrame('error', { ref, code: 'internal', message: "Your Mac didn't answer." })))
+      }
+      expect(screen.getByText(note)).toBeTruthy()
+      if (cached && ending !== 'internal refusal')
+        expect(screen.getByText('The needle is in this message.')).toBeTruthy()
+      else expect(screen.queryByText('The needle is in this message.')).toBeNull()
+      if (ending === 'timeout' && !cached) {
+        expect(screen.getByRole('alert').textContent).toBe(note)
+        fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+        await vi.waitFor(() => expect(rig.sent('history.request')).toHaveLength(2))
+        expect(rig.sent('history.request')[1]).toMatchObject({ thread_id: 'general', around_id: anchor.id })
+      }
+    } finally {
+      client.close()
+    }
+  })
+
+  function mountContext(thread: string, id: string, threadRoute = <ContextOrThread />) {
     const replay = replayClient()
     const client = Object.assign(createFakeClient(), { search: replay })
     const before = JSON.stringify(client.store.getState().messages)
@@ -207,7 +413,7 @@ describe('context view on the captured pages', () => {
       <ClientProvider client={client}>
         <MemoryRouter initialEntries={[`/t/${thread}?m=${id}`]}>
           <Routes>
-            <Route path="t/:thread" element={<ContextOrThread />} />
+            <Route path="t/:thread" element={threadRoute} />
           </Routes>
           <Where />
         </MemoryRouter>
@@ -235,12 +441,126 @@ describe('context view on the captured pages', () => {
     expect(screen.queryByRole('textbox')).toBeNull() // no composer
   })
 
+  it('centres the hit once and keeps the reading position on both history pages', async () => {
+    const scrollIntoView = vi.fn()
+    const original = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollIntoView
+    try {
+      mountContext('general', pageOf('06-context', 1).anchor_id ?? '')
+      await screen.findByText('The needle is in this message.')
+      expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: 'center' })
+      const list = screen.getByTestId('context-list')
+      expect(list.classList.contains('[overflow-anchor:none]')).toBe(false)
+      const rows = () => Array.from(list.querySelectorAll('[id^="ctx-"]'))
+      const first = rows()[0] as HTMLElement
+      const firstCount = rows().length
+      list.scrollTop = 60
+      vi.spyOn(first, 'getBoundingClientRect').mockImplementation(
+        () => new DOMRect(0, 120 + rows().indexOf(first) * 40 - list.scrollTop, 200, 40),
+      )
+      const readingTop = first.getBoundingClientRect().top
+      await userEvent.click(screen.getByRole('button', { name: 'Older' }))
+      await waitFor(() => expect(rows().length).toBeGreaterThan(firstCount))
+      expect(first.getBoundingClientRect().top).toBe(readingTop)
+      const afterOlder = rows().length
+      const scrollTop = list.scrollTop
+      await userEvent.click(screen.getByRole('button', { name: 'Newer' }))
+      await waitFor(() => expect(rows().length).toBeGreaterThan(afterOlder))
+      expect(list.scrollTop).toBe(scrollTop)
+      expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    } finally {
+      Element.prototype.scrollIntoView = original
+    }
+  })
+
   it('at the end: "You\'re up to date" and Jump to latest is primary; it returns to the live thread', async () => {
     const anchor = (pageOf('06-context', 0).anchor_id ?? '') as string
     mountContext('projects', anchor)
     expect(await screen.findByText("You're up to date", undefined, { timeout: 3000 })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Jump to latest' }))
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/t/projects'))
+  })
+
+  it.each(['send', 'cancel'] as const)('quotes the opened message and clears the quote on %s', async (action) => {
+    const anchor = pageOf('06-context', 1).anchor_id ?? ''
+    const { client } = mountContext('general', anchor, <ThreadScreen />)
+    const send = vi.spyOn(client, 'sendMessage')
+    await userEvent.click(await screen.findByRole('button', { name: 'Reply in thread' }))
+    expect((await screen.findByTestId('reply-bar')).textContent).toContain('The needle is in this message.')
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Message' }))
+    if (action === 'cancel') await userEvent.click(screen.getByRole('button', { name: 'Cancel reply' }))
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'yes' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    expect(send.mock.calls[0]?.[0]).toMatchObject({ threadId: 'general', text: 'yes' })
+    expect(send.mock.calls[0]?.[0].replyTo).toBe(action === 'send' ? anchor : undefined)
+    await waitFor(() => expect(screen.queryByTestId('reply-bar')).toBeNull())
+  })
+
+  it.each([
+    'sending',
+    'still being signed',
+    'failed',
+    'not delivered',
+    'token share',
+    'shared page',
+    'deleted',
+    'removed from cache',
+  ] as const)('offers no history reply while the message is %s', async (reason) => {
+    const id = newId('m')
+    const message: MessageT = {
+      id,
+      thread_id: 'general',
+      author: 'owner',
+      kind: 'text',
+      text: 'The history message',
+      format: 'plain',
+      attachments: [],
+      via: reason === 'token share' ? 'share' : 'app',
+      ...(reason === 'shared page' ? { share_content: { title: 'Example page' } } : {}),
+      ...(reason === 'not delivered' ? { receipt: 'not_delivered' as const } : {}),
+      ...(reason === 'sending' || reason === 'failed' || reason === 'removed from cache'
+        ? { receipt: 'sent' as const }
+        : {}),
+      created_at: new Date().toISOString(),
+    }
+    const meta = createMetaStore()
+    if (reason === 'sending') meta.setState({ queuedIds: [id] })
+    if (reason === 'failed') meta.setState({ failed: { [id]: 'final' } })
+    const search = replayClient()
+    const offline =
+      reason === 'sending' || reason === 'still being signed' || reason === 'failed' || reason === 'removed from cache'
+    if (offline) {
+      search.context = async () => {
+        throw new TalosClientError('mac_offline', 'Your Mac is offline.')
+      }
+    } else {
+      search.context = async () => ({
+        messages: reason === 'deleted' ? [{ ...message, id: newId('m') }] : [message],
+        hasMore: false,
+        hasNewer: false,
+      })
+    }
+    const client = Object.assign(createFakeClient(), { search })
+    client.store.setState({ messages: { general: [message] } })
+    render(
+      <ClientProvider client={client}>
+        <MetaProvider store={meta}>
+          <MemoryRouter initialEntries={[`/t/general?m=${id}`]}>
+            <Routes>
+              <Route path="t/:thread" element={<ThreadScreen />} />
+            </Routes>
+          </MemoryRouter>
+        </MetaProvider>
+      </ClientProvider>,
+    )
+    if (offline) await screen.findByText('Your Mac is offline. Showing messages from this device.')
+    else await screen.findByText("You're up to date")
+    if (reason === 'removed from cache') {
+      expect(screen.getByRole('button', { name: 'Reply in thread' })).toBeTruthy()
+      act(() => client.store.setState({ messages: {} }))
+    }
+    expect(screen.queryByRole('button', { name: 'Reply in thread' })).toBeNull()
   })
 
   it('a message that is no longer on the Mac says so', async () => {

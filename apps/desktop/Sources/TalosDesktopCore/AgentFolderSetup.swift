@@ -17,6 +17,37 @@ public enum AgentFolderSetup {
     ["\(repo)/install.sh", "--agent-dir", dir, "--no-app", "--yes"]
   }
 
+  /// "Update it": the same installer with its own `--apply` (it repairs, adopts and installs without a terminal; `--yes` is already in
+  /// `installArguments`). Run with the app's scrubbed environment: it refuses inside an agent session.
+  public static func updateArguments(repo: String, dir: String) -> [String] {
+    installArguments(repo: repo, dir: dir) + ["--apply"]
+  }
+
+  /// What a finished kit 1.x update says to do next: "Next: ./install.sh …". The plain install then runs once more (`installArguments`).
+  public static func updateNeedsPlainInstall(stdout: String) -> Bool { stdout.contains("Next: ./install.sh") }
+
+  /// The repair's plan, read before the Update card is shown (no `--yes`: it changes nothing; `--json` is its one-line report).
+  public static func repairPlanArguments(repo: String, dir: String) -> [String] {
+    ["--no-env-file", "run", repo + "/apps/bridge/src/cli.ts", "repair-agent-folder", dir, "--json"]
+  }
+
+  /// The repair itself, for a folder the Connect card is about to connect whose plan lists stale hooks Talos wrote: `adopt --yes` never
+  /// removes a hook, so the repair runs first (`--no-layout`: only the hooks and entries, never the file layout).
+  public static func repairArguments(repo: String, dir: String) -> [String] {
+    ["--no-env-file", "run", repo + "/apps/bridge/src/cli.ts", "repair-agent-folder", dir, "--yes", "--no-layout", "--json"]
+  }
+
+  /// Whether connecting this plan has to remove a stale hook first: the adopt dry run listed one that Talos wrote (`removable`).
+  public static func connectNeedsRepair(plan: String) -> Bool {
+    FolderUpdate.parse(output: plan, dir: "").staleHooks.contains { $0.removable }
+  }
+
+  /// `talos-app adopt` for the flow's three modes. The dry run passes `--exit-plan`: without it the command answers 0 for a plan, and an
+  /// older folder would look fine; with it, "would change something" is exit 10 (the Update card).
+  public static func adoptArguments(dir: String, dryRun: Bool, repoint: Bool) -> [String] {
+    ["adopt", "--agent-dir", dir] + (dryRun ? ["--dry-run", "--exit-plan"] : ["--yes"]) + (repoint ? ["--repoint"] : [])
+  }
+
   /// The scheduler (Chronos) is added by that same installer run, never by a second one. A scheduler that could not be added never fails
   /// the run: the installer exits 0 and leaves a marker (docs/SETUP.md, "When the scheduler could not be added"). The app only reads it.
   /// Where it is: the installer's own rule, `${XDG_CONFIG_HOME:-$HOME/.config}/talos/chronos-not-added.json`, worked out from the very
@@ -84,11 +115,29 @@ public enum AgentFolderSetup {
     ["\(repo)/kit/scripts/upgrade.sh", "--into", dir, "--dry-run"]
   }
 
-  /// The stamped version of a kit 1.x install (`.talos-version` starting "1."), else nil.
+  /// The version of a kit 1.x install, else nil. A stamped folder (`.talos-version`) is kit 1.x when it starts "1.". With no stamp at all it is
+  /// the installer's own rule (scripts/install-old-kit.sh `is_v1_kit`): the full copy (CLAUDE.md, memory/, hooks/, scripts/), or a VERSION file
+  /// and a hooks/ folder with one of SETUP-INTERVIEW.md, APPLE-NOTES.md or hooks/_talos_common.py. The answer is the VERSION text ("1" when
+  /// the folder has none). A VERSION file and a hooks/ folder alone are any project's.
   public static func kit1Version(in dir: String) -> String? {
-    guard let d = FileManager.default.contents(atPath: dir + "/.talos-version") else { return nil }
-    let v = String(decoding: d, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-    return v.hasPrefix("1.") ? v : nil
+    let fm = FileManager.default
+    func read(_ name: String) -> String? {
+      fm.contents(atPath: dir + "/" + name).map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+    func isDir(_ name: String) -> Bool {
+      var d: ObjCBool = false
+      return fm.fileExists(atPath: dir + "/" + name, isDirectory: &d) && d.boolValue
+    }
+    func isFile(_ name: String) -> Bool {
+      var d: ObjCBool = false
+      return fm.fileExists(atPath: dir + "/" + name, isDirectory: &d) && !d.boolValue
+    }
+    // any stamp that leads somewhere means the folder is installed (the installer's `[ ! -e .talos-version ]`); a link that leads nowhere is no stamp
+    if fm.fileExists(atPath: dir + "/.talos-version") { return nil }
+    let full = isFile("CLAUDE.md") && isDir("memory") && isDir("hooks") && isDir("scripts")
+    let thin = isFile("VERSION") && isDir("hooks") && (isFile("SETUP-INTERVIEW.md") || isFile("APPLE-NOTES.md") || isFile("hooks/_talos_common.py"))
+    guard full || thin else { return nil }
+    return read("VERSION").flatMap { $0.isEmpty ? nil : $0 } ?? "1"
   }
 
   /// Whether the folder's `.mcp.json` has a `talos-app` server, which is what the channel flag in `launchArgs` needs.
@@ -142,6 +191,62 @@ public enum AgentFolderSetup {
       if let why = ownedProblem(f, uid: uid) { return "\(lead) \(f) \(why). \(tail)" }
     }
     return nil
+  }
+
+  // MARK: an old install's record, checked before it is used
+
+  /// The commit a clone is at, read without running anything: the archive route's `.talos-commit` marker, else git's own HEAD (a detached
+  /// commit, or a branch read from its ref file or `packed-refs`). nil when neither can be read.
+  public static func cloneCommit(_ clone: String) -> String? {
+    func read(_ p: String) -> String? {
+      (try? String(contentsOfFile: p, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    func isSha(_ t: String) -> Bool { t.range(of: "^[0-9a-f]{40}$", options: .regularExpression) != nil }
+    if let m = read(clone + "/.talos-commit"), isSha(m) { return m }
+    guard let head = read(clone + "/.git/HEAD") else { return nil }
+    if isSha(head) { return head }
+    guard head.hasPrefix("ref: ") else { return nil }
+    let ref = String(head.dropFirst(5))
+    if let direct = read(clone + "/.git/" + ref), isSha(direct) { return direct }
+    for line in (read(clone + "/.git/packed-refs") ?? "").split(separator: "\n") where line.hasSuffix(" " + ref) {
+      let sha = String(line.prefix(40))
+      if isSha(sha) { return sha }
+    }
+    return nil
+  }
+
+  /// Why a clone that an earlier install recorded (or this app was built from) can't be used as it is; nil when it can. It must be there,
+  /// a whole Talos source tree (install.sh, the bridge, the mod), readable with the Claude Code minimum in it, and, when the app knows
+  /// the commit it was released from (`expectedCommit`), at that commit. The answer is for the setup log; the owner is told nothing
+  /// and a fresh copy is fetched.
+  public static func recordedCloneStale(_ clone: String, expectedCommit: String?) -> String? {
+    if clone.isEmpty { return "the record is empty" }
+    if let why = cloneProblem(clone) { return why }
+    guard FileManager.default.isReadableFile(atPath: clone + "/packages/protocol/src/session.ts"),
+      ClaudeCodeUpgrade.minimum(cloneRoot: clone) != nil
+    else { return "the Claude Code minimum can't be read from it" }
+    if let want = expectedCommit, !want.isEmpty {
+      guard let have = cloneCommit(clone) else { return "its version can't be read" }
+      if have != want { return "it is at \(have.prefix(12)), but this Talos was released from \(want.prefix(12))" }
+    }
+    return nil
+  }
+
+  /// The app's own fixed-place copy when it sits there but is stale (whatever the record names): the fresh download would refuse to go
+  /// into the same folder. nil: nothing there, or it is fine.
+  public static func staleFixedCopy(home: String, expectedCommit: String?) -> String? {
+    let fixed = AutoSetup.cloneFolder(home: home)
+    guard moveAsideTarget(clone: fixed, home: home) != nil else { return nil }
+    return recordedCloneStale(fixed, expectedCommit: expectedCommit) == nil ? nil : fixed
+  }
+
+  /// Where an unusable recorded clone may be moved to (never deleted), so a fresh copy can take its place: only the app's own
+  /// fixed-place clone (`AutoSetup.cloneFolder`), only a real folder (not a link), named with the time. nil: leave it alone.
+  public static func moveAsideTarget(clone: String, home: String, now: Date = Date()) -> String? {
+    guard clone == AutoSetup.cloneFolder(home: home) else { return nil }
+    var st = stat()
+    guard lstat(clone, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else { return nil }
+    return clone + ".old-" + String(Int(now.timeIntervalSince1970))
   }
 
   /// The clone the updater may move and run: the one stamped in the app (a local build), else the recorded one, but only when the owner
@@ -260,7 +365,22 @@ public enum AgentFolderSetup {
     case done
     /// Adopt found a talos-app server that runs another clone. The owner decides; the text says which.
     case needsConfirm(String)
+    /// The installer exited 10: the folder is from an older Talos and needs the owner's yes. Nothing was changed. Only `install.sh` says this.
+    case needsUpdate(FolderUpdate)
+    /// `talos-app adopt --dry-run --exit-plan` exited 10: adopting would change something (every first Adopt of a plain Claude Code folder).
+    /// The text is the plan; the owner confirms it.
+    case wouldChange(String)
     case failed(String)
+  }
+
+  /// The folder the installer's exit-10 line names: "Your agent folder <dir> is from an older Talos". Empty when the line is not there.
+  static func updateDir(fromStderr text: String) -> String {
+    for line in text.split(separator: "\n").reversed() {
+      guard let a = line.range(of: "Your agent folder "), let b = line.range(of: " is from an older Talos") else { continue }
+      let raw = String(line[a.upperBound..<b.lowerBound])
+      return raw.replacingOccurrences(of: "\\(.)", with: "$1", options: .regularExpression)
+    }
+    return ""
   }
 
   /// What the installer's exit means. Its own words are passed on (it says what it did and what to do), with its advice to run
@@ -268,6 +388,7 @@ public enum AgentFolderSetup {
   public static func createOutcome(status: Int32?, stderr: String) -> Outcome {
     guard let status else { return .failed("Talos couldn't run the installer.") }
     if status == 0 { return .done }
+    if status == 10 { return .needsUpdate(FolderUpdate(dir: updateDir(fromStderr: stderr))) }
     let lines = stderr.split(separator: "\n").map(String.init).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
     if status == 3 {
       let missing = lines.filter { $0.hasPrefix("  - ") }.map { $0.dropFirst(4) }
@@ -292,13 +413,18 @@ public enum AgentFolderSetup {
 
   /// What `talos-app adopt` exit means: 0 done, 3 a talos-app server that runs another clone, anything else a refusal. The
   /// output is a terminal's, so its refusal is the line that starts "talos-app:".
-  public static func adoptOutcome(status: Int32?, output: String) -> Outcome {
+  public static func adoptOutcome(status: Int32?, output: String, dir: String = "") -> Outcome {
     guard let status else { return .failed("Talos couldn't run talos-app adopt.") }
     if status == 0 { return .done }
+    if status == 10 { return .wouldChange(output.trimmingCharacters(in: .whitespacesAndNewlines)) }
     let said =
       output.split(separator: "\n").map(String.init).last { $0.hasPrefix("talos-app: ") }?.dropFirst("talos-app: ".count)
       ?? Substring(output.trimmingCharacters(in: .whitespacesAndNewlines))
-    if status == 3 { return .needsConfirm(said.replacingOccurrences(of: " Run again with --repoint to point it here.", with: "")) }
+    if status == 3 {
+      // the card that replaces the folder's server shows what that drops, before the owner says yes
+      let why = said.replacingOccurrences(of: " Run again with --repoint to point it here.", with: "")
+      return .needsConfirm([why, FolderUpdate.pairingSentence(in: output) == nil ? nil : FolderUpdate.pairingLine].compactMap { $0 }.joined(separator: "\n"))
+    }
     return .failed(said.isEmpty ? "talos-app adopt stopped (exit \(status)) without saying why." : String(said))
   }
 }

@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   AppToRelay,
+  BROWSER_CLICK_MODS_FEATURE,
   BROWSER_CLOSED_WHY,
   BROWSER_FRAME_TYPES,
   BROWSER_INPUT_PER_S,
@@ -136,6 +137,8 @@ describe('browser.input events', () => {
   const GOOD: Record<string, unknown>[] = [
     { type: 'click', x: 10, y: 20, button: 'left', count: 1 },
     { type: 'click', x: 0, y: 0, button: 'right', count: 3 },
+    { type: 'click', x: 10, y: 20, button: 'left', count: 1, mods: ['meta'] },
+    { type: 'click', x: 10, y: 20, button: 'middle', count: 1, mods: ['alt', 'ctrl', 'meta', 'shift'] },
     { type: 'move', x: 4096, y: 4096 },
     { type: 'down', x: 5, y: 6, button: 'left' },
     { type: 'up', x: 5, y: 6, button: 'middle' },
@@ -171,6 +174,14 @@ describe('browser.input events', () => {
     ['a click count of 4', { type: 'click', x: 1, y: 2, button: 'left', count: 4 }],
     ['a fractional count', { type: 'click', x: 1, y: 2, button: 'left', count: 1.5 }],
     ['an unknown button', { type: 'click', x: 1, y: 2, button: 'back', count: 1 }],
+    ['a click with an unknown modifier', { type: 'click', x: 1, y: 2, button: 'left', count: 1, mods: ['super'] }],
+    ['a click with a modifier twice', { type: 'click', x: 1, y: 2, button: 'left', count: 1, mods: ['meta', 'meta'] }],
+    [
+      'a click with five modifiers',
+      { type: 'click', x: 1, y: 2, button: 'left', count: 1, mods: ['alt', 'ctrl', 'meta', 'shift', 'alt'] },
+    ],
+    ['a click with mods that are not a list', { type: 'click', x: 1, y: 2, button: 'left', count: 1, mods: 'meta' }],
+    ['a down with modifiers', { type: 'down', x: 1, y: 2, button: 'left', mods: ['meta'] }],
     ['a down without a button', { type: 'down', x: 1, y: 2 }],
     ['an up with an unknown button', { type: 'up', x: 1, y: 2, button: 'back' }],
     ['a down with a count', { type: 'down', x: 1, y: 2, button: 'left', count: 1 }],
@@ -227,6 +238,10 @@ describe('browser.input events', () => {
       true,
     )
     expect(parseFrame(input({ type: 'tab', op: 'select', tab_id: 'a'.repeat(64) })).ok).toBe(true)
+  })
+  it('a click without mods still parses, and the new feature has its own name', () => {
+    expect(parseFrame(input({ type: 'click', x: 1, y: 2, button: 'left', count: 1 })).ok).toBe(true)
+    expect(BROWSER_CLICK_MODS_FEATURE).toBe('browser-click-mods/1')
   })
   it('n counts from 1: the first and a large one parse, zero does not', () => {
     const f = clone(fixtures['browser.input'])
@@ -333,6 +348,14 @@ const MUST_REJECT: Record<(typeof BROWSER_FRAME_TYPES)[number], Case[]> = {
     without('ev'),
     set('an event that is not an object', 'ev', 'click'),
     set('a null event', 'ev', null),
+    set('a click with a modifier twice', 'ev', {
+      type: 'click',
+      x: 1,
+      y: 2,
+      button: 'left',
+      count: 1,
+      mods: ['shift', 'shift'],
+    }),
   ],
   'browser.ack': [
     ...COMMON,

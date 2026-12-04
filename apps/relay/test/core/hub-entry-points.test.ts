@@ -194,6 +194,7 @@ describe('hub entry points, app socket', () => {
         'term.resume',
         'thread.session.control',
         'undo.request',
+        'voice.local',
       ].filter((t) => (signedTypes as string[]).includes(t)),
     )
     untouched(rp, seq)

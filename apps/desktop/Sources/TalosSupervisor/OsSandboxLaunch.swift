@@ -169,8 +169,15 @@ extension Supervisor {
             told = (names, notes)
             return .ready(flags: flags, args: rest, deny: deny)
           }
-        } : nil)
+        } : nil,
+      notice: { line in
+        // told once per run, whichever start says it first (Main and the threads share the claim)
+        if OsSandboxLaunch.firstTold(talosHome: self.talosAppHome, line: line) { _ = self.postToPhone { _ in line } }
+      })
     if let why = guarded.refusal { return why }
+    // the bridge reads whether this launch carries the lock (only the owner's own `--settings` leaves it off)
+    OsSandboxLaunch.recordMainLock(
+      talosHome: talosAppHome, unlocked: on && given.prefix(while: { $0 != "--" }).contains { $0 == "--settings" || $0.hasPrefix("--settings=") })
     args = guarded.args
     mcpPlanned = written
     if let told { tellMcp(told.names, notes: told.notes) }
@@ -243,5 +250,30 @@ extension Supervisor {
     let why = mcp.flatMap { OsSandboxMcp.recheck(file: $0.file, bytes: $0.bytes, talosHome: talosAppHome) }
     if let why { audit("os_sandbox_refused", ["why": why, "at": "spawn"]) }
     return why
+  }
+}
+
+extension OsSandboxLaunch {
+  /// `guards/main-lock.json`: what the bridge reads to know whether the extra lock was applied to Main's current launch (its permission cards keep the
+  /// session offer for an unlocked Main). Written only when the lock is on and Main runs with the owner's own `--settings`; every other start removes it.
+  static func mainLockPath(talosHome: String) -> String { talosHome + "/guards/main-lock.json" }
+
+  static func recordMainLock(talosHome: String, unlocked: Bool) {
+    let file = mainLockPath(talosHome: talosHome)
+    guard unlocked else {
+      unlink(file)
+      return
+    }
+    try? FileManager.default.createDirectory(atPath: talosHome + "/guards", withIntermediateDirectories: true)
+    try? AtomicFile.write(Data(#"{"applied":false}"#.utf8), to: file)
+  }
+
+  private static let toldLineLock = NSLock()
+  nonisolated(unsafe) private static var toldLines: Set<String> = []
+  /// True once per run of the app for one Talos home and one line (Main and every thread share it, as the bridge's `claimOnce` does).
+  static func firstTold(talosHome: String, line: String) -> Bool {
+    toldLineLock.lock()
+    defer { toldLineLock.unlock() }
+    return toldLines.insert(talosHome + "\n" + line).inserted
   }
 }

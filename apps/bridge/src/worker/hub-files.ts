@@ -1,5 +1,5 @@
 // The thread session's side of its files and pages (R0754 step 1b): it holds no key, so it asks the main bridge over its own hub
-// connection (hub/worker-files.ts has the other end). Hub down reads as "Talos isn't running"; an answer that never came reads as
+// connection (hub/worker-files.ts has the other end). Hub down reads as "the main session isn't answering" (after waiting out a restart of Main); an answer that never came reads as
 // the existing "may or may not have gone" line; a main bridge too old to know the ops says so and asks for a restart.
 import { createHash } from 'node:crypto'
 import { statSync } from 'node:fs'
@@ -7,7 +7,7 @@ import type { AttachmentRefT } from '@talos-app/protocol'
 import type { HubClient } from '../hub/client.ts'
 import { say } from '../owner-words.ts'
 import { notWhole, type PagePost } from '../pages-relay.ts'
-import { AnswerLostError, BridgeNotRunningError } from '../transport.ts'
+import { AnswerLostError } from '../transport.ts'
 
 /** Raw bytes per page piece: 160 KiB is about 214 KB as base64, under the hub's 300 KiB line. */
 export const PAGE_PIECE_BYTES = 160 * 1024
@@ -21,8 +21,8 @@ export const oldHubText = () =>
 
 /** The answer's text. Throws the owner's words for hub down, an answer lost, an old hub, or the bridge's own refusal. */
 async function ask(hub: HubClient, tool: string, args: Record<string, unknown>, timeoutMs: number): Promise<string> {
-  if (!hub.connected) throw new BridgeNotRunningError()
-  const r = await hub.rpc(tool, args, timeoutMs)
+  // a restart of Main is waited out (hub-hold.ts); nothing has been asked yet, so a hub that is not back means nothing was done
+  const r = await hub.turn(() => hub.rpc(tool, args, timeoutMs), timeoutMs)
   if (r.lost) throw new AnswerLostError()
   if (r.ok) return r.text
   if (/^unknown tool /.test(r.text)) throw new Error(oldHubText())

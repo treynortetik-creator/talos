@@ -7,7 +7,7 @@ import { open, sentFrames } from '../cards/e2e.ts'
 test.use({ viewport: { width: 375, height: 667 } })
 
 const BUTTONS = ['Restart agent']
-const NOTE = 'To put back the last good setup, use the Talos menu on your Mac: Restore last good setup.'
+const NOTE = 'Restore last good setup'
 
 async function expectTappable(page: Page) {
   for (const name of BUTTONS) {
@@ -21,7 +21,7 @@ async function expectTappable(page: Page) {
     expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(375)
   }
   await expect(page.getByRole('button', { name: /restore/i })).toHaveCount(0)
-  await expect(page.getByText(NOTE)).toBeVisible()
+  await expect(page.getByText(NOTE)).toHaveCount(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 }
 

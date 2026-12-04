@@ -14,6 +14,7 @@ extension Supervisor {
     let unread = read == nil
     let screen = DialogMatcher.classify(rows)
     if case .devChannels(let d) = screen { l.devDialogSeen = d }
+    if !unread { mainSignInWatch(rows, now: options.awake()) }
     if !unread { mainFirstStart(rows, launch: &l) }
     if !unread { mainSafetyQuestions(rows, launch: &l) }
     if !unread { mainPaneSelect(rows, launch: &l, now: now) }
@@ -190,7 +191,9 @@ extension Supervisor {
     }
     audit("needs_you", ["why": key])
     emit(.needsYou(n))
-    if config.openTerminalOnDialog, Self.opensTerminal(for: n) { emit(.openTerminal) }
+    // a folder trust the Mac offered as a popup is answered there; one it could not read exactly still goes to the agent's screen
+    let trustPopup = n == .dialog(DialogMatcher.Screen.trust.label) && l.safetyOffer != nil
+    if config.openTerminalOnDialog, Self.opensTerminal(for: n), !trustPopup { emit(.openTerminal) }
     // the sign-in card shows only for the real auth screen (the login hint under a live box, or a first-start sign-in screen), never for
     // the words "Run /login" somewhere on a conversation (`signInIsLive`)
     if case .dialog(let label) = n, Self.isSignIn(label: label), signInIsLive() { emit(.openSignIn) }

@@ -16,4 +16,9 @@ describe('hostWords', () => {
       expect(`${w.offline} ${w.restart}`).not.toMatch(/Mac|PC\b|Windows/)
     }
   })
+
+  it('a Mac names no menu item for restoring the last good setup, because it has none', () => {
+    expect(hostWords('mac').restore).toBeNull()
+    expect(hostWords('windows').restore).toMatch(/Restore last good setup/)
+  })
 })

@@ -158,6 +158,27 @@ also reads as absent. The agent sets it through `reply`'s `choices` argument; no
   the text too. Absent means nothing is claimed; an older reader treats `"unknown"` as absent.
 - Both are optional and an unreadable value reads as absent, so an older peer on either side is unaffected.
 
+## A pairing code from a card (`card.code`, `card-code/1`)
+
+A `peer link` card (alone on its card; `apps/bridge/src/card-cli.ts`) makes a one-time pairing code when the owner approves it. The
+code is a bearer credential for 15 minutes, so it never becomes text: the card's result and the thread line say only "Pairing code
+created". The Mac sends the code once, as `card.code { ref, card_id, code }`, to the app socket that sent the owner's signed
+`card.resolve`:
+
+- `ref` is the id of that `card.resolve`. The relay finds the socket from it, the same table that returns an `error{ref}` to the
+  socket that sent a frame, checks the stored frame is that card's `card.resolve`, and sends the frame to that socket and no other: not
+  another socket of the same device, not another device. A socket that is gone, or a `ref` older than ten minutes, drops the frame.
+- It is transient: no `relay.seq`, no events row, no card row, no outbox row (the Mac sends it with `sendEphemeral`, never
+  `sendDurable`), no push, no catch-up, no `ready.open_cards`, no replay when the Mac says hello again. The relay keeps nothing and
+  never turns a refusal of it into a thread message.
+- `card.code` is strict: `code` must be exactly a link code, with no space around it. The frame has no signature; the Mac sends it only
+  after it ran the approved card, and a relay never makes one.
+- Feature `card-code/1`: the Mac lists it in its hello, the relay in its `ready` (to a Mac that listed it), and an app in its own hello
+  (`client.features`) when its build draws the code; the relay sends the frame only to a socket whose hello listed it. A `peer link`
+  card on a relay without the feature runs nothing and says the app or relay needs updating.
+- The page shows the code at once with Copy and Dismiss, from component state only: never in the store snapshot, IndexedDB or
+  localStorage, and never in a bug report's capture (`data-no-capture`).
+
 ## Approve from a notification (`native.act` with `cert`)
 
 Code: `packages/protocol/src/act-device.ts` and `push-rich.ts`; vectors `packages/protocol/fixtures/act-device/`
@@ -402,19 +423,19 @@ reused.
 
 The envelope's own `id` and `ts` are the frame's id and time; the signed three also carry `device_id` and `osig`, like every owner frame.
 
-- **Input.** `ev` is an object with a `type` field, and each type refuses any field not listed: `click{x,y,button,count}` (`button`
-  `left`, `middle` or `right`; `count` 1 to 3), `down{x,y,button}` and `up{x,y,button}` (a press and a release; `click` stays for taps), `move{x,y}`, `wheel{x,y,dx,dy}` (`dx` and `dy` whole numbers from -10000 to 10000),
+- **Input.** `ev` is an object with a `type` field, and each type refuses any field not listed: `click{x,y,button,count,mods?}` (`button`
+  `left`, `middle` or `right`; `count` 1 to 3; `mods` as in `key`, the modifiers held, sent only when some are held), `down{x,y,button}` and `up{x,y,button}` (a press and a release; `click` stays for taps), `move{x,y}`, `wheel{x,y,dx,dy}` (`dx` and `dy` whole numbers from -10000 to 10000),
   `key{key,code,mods,down}` (`key` and `code` 1 to 32 characters; `mods` a list of `alt`, `ctrl`, `meta`, `shift`, none twice), `text{s}`
   (1 to 1024 characters), `nav{url}`, `back`, `forward`, `reload`, `tab{op,tab_id?}` (`op` `select`, `new` or `close`; `tab_id` required
   for select and close and absent for new). `x` and `y` are whole numbers in FRAME pixels, 0 to 4096; the Mac scales them to the page's
   CSS pixels. A `nav` address is at most 8 KiB, `http:` or `https:` with a host, or exactly `about:blank`, with no whitespace or control
-  character. A `tab_id` is 1 to 64 letters, digits, `_` or `-`.
+  character. A `tab_id` is 1 to 64 letters, digits, `_` or `-`. The schema is strict, so a bridge from before `mods` refuses a click that has them: the relay's schema is strict too. The page sends `mods` only when BOTH list `browser-click-mods/1`: the relay in `ready.features` (to every app, and to a Mac whose hello lists it, the way it lists `browser-view/1`) and the Mac in its hello (after `browser-view/1`, whenever it runs a browser); otherwise it sends the plain click. The Mac puts the modifier bits on both the press and the release. A page keeps the keys it sent down (by `code`, or `key` when the code is empty; left and right modifiers are separate keys) until their keyup is sent, and when it loses the keyboard (the stage or the window loses focus, the owner closes the view or leaves the screen) it sends one `key{down:false}` for each, the other keys first and the modifier keys last, each with the modifiers then held; when `Meta` comes up it first lets go of the other keys still down (not a modifier still held) (a Mac swallows their keyups while Cmd is held). It sends no keyup for a key it did not send down, and nothing once the view has ended.
 - **Pictures.** `jpeg` is the JPEG's own bytes, base64url without padding. At most **180 KiB** raw (`BROWSER_JPEG_MAX_BYTES`): the spec's
   192 KiB becomes exactly 256 KiB once encoded, which is the relay's whole frame cap, so the schema stops lower and a test proves the
   biggest frame (a full picture, a 2 KiB `url` and a 512-character `title`, every character escaped to six bytes) is under it. `url` (at
   most 2048 characters) and `title` (at most 512) are only shown, never followed, and may be any text (`chrome-error://...` is fine).
 - **Flow control.** Per view, at most 3 frames or 512 KiB of pictures not yet acked. The Mac sends only within the window (it drops, it
-  does not queue) and the page sends `browser.ack{upto}` for each frame it draws. The relay stops sending to a socket with more than 1 MiB
+  does not queue) and the page sends `browser.ack{upto}` for each frame it draws. A frame the page could not draw is not acked (the Mac aims clicks by the pictures it knows were drawn) and moves nothing the owner sees (the size clicks are scaled by, the address, the title). One that cannot be decoded is tried again at once and then about once a second, the newest such frame only, until it draws (then it is shown and acked), a newer frame replaces it, or the view ends; a later frame that is drawn covers older unacked ones with its own ack. A frame that is empty or too big is never tried again, and its credit never comes back: three in a row end the view with the page's words and a `browser.close`. A last frame left unacked on a still page ends the view `lag` after the Mac's two minutes without an ack, never silently. The relay stops sending to a socket with more than 1 MiB
   waiting: the page gets `browser.closed{why:'lag'}` and the Mac is told the view ended.
 - **Limits.** 2 views open at once on the relay. An open the Mac does not answer within 30 s (a picture, `browser.tabs`, `browser.closed` or `error{ref}`) frees its place: the page hears `browser.closed{why:'refused'}` and the Mac `browser.closed{why:'refused'}` too; an `error{ref}` for the open frees it at once. Input at most 60 frames a second from one socket; above that the relay answers the usual
   `error{rate_limited}`. A signed `browser.open` or `browser.input` older than two minutes (or that far ahead) writes and opens nothing:

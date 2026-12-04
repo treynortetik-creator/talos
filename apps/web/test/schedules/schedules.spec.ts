@@ -609,15 +609,15 @@ test.describe('empty and error states', () => {
       await expect(page.getByTestId(id)).toContainText(text)
     })
 
-  test('no scheduler shows the install line with Copy, then the adopt step', async ({ page, context }) => {
-    await context.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {})
+  test('no scheduler on a Mac says it did not finish installing and how to report it, with no command', async ({
+    page,
+  }) => {
     await open(page, '/schedules', { variant: 'notInstalled' })
-    await expect(page.getByTestId('install-cmd')).toContainText('git clone https://github.com/')
-    await expect(page.getByTestId('install-cmd')).toContainText('~/chronos/install.sh')
+    await expect(page.getByTestId('install-cmd')).toHaveCount(0)
     await expect(page.getByTestId('empty-not_installed')).toContainText(
-      'Then run talos-app schedules adopt and restart your agent.',
+      'The scheduler did not finish installing on your Mac. Choose Report a bug in Talos so it can be fixed.',
     )
-    await expect(page.getByRole('button', { name: 'Copy' })).toBeVisible()
+    await expect(page.getByTestId('empty-not_installed')).not.toContainText(/talos-app|install\.sh|Terminal/)
   })
 
   test('an empty list offers Tell the agent', async ({ page }) => {

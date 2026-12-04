@@ -22,7 +22,7 @@ import { grantToolRules } from '../tripwire.ts'
 const STOP = 'To stop: Settings → Always allowed (a running session keeps it until it ends).'
 
 /** The parent of a pid, or undefined when `ps` cannot say. */
-function ppidViaPs(pid: number): number | undefined {
+export function ppidViaPs(pid: number): number | undefined {
   try {
     const r = spawnSync('ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8', timeout: 3000 })
     const n = Number((r.stdout ?? '').trim())

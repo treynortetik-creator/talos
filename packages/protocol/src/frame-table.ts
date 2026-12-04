@@ -59,7 +59,7 @@ export type FrameRow = {
   durable: boolean
   consume: 'none' | 'delivery' | 'result'
   pairing: 'none' | 'in' | 'out' | 'both'
-  ephemeral: null | 'schedule' | 'read' | 'term' | 'browser' | 'app'
+  ephemeral: null | 'schedule' | 'read' | 'term' | 'browser' | 'app' | 'card_code'
   family: null | FrameFamily
   live: boolean
   toApps: boolean
@@ -114,8 +114,17 @@ export const FRAME_TABLE = {
   status: row({ dirs: [R2A, B2R], toApps: true }),
   presence: row({ dirs: [R2A], pairing: 'out' }),
   'card.create': row({ dirs: [R2A, B2R], durable: true, toApps: true }),
-  'card.resolve': row({ dirs: [A2R, R2B], signed: 'owner', durable: true, consume: 'delivery', showsPerson: true }),
+  'card.resolve': row({
+    dirs: [A2R, R2B],
+    signed: 'owner',
+    durable: true,
+    consume: 'delivery',
+    showsPerson: true,
+    mustHearNo: true,
+  }),
   'card.update': row({ dirs: [R2A, B2R], durable: true, toApps: true }),
+  // a pairing code, once, to the one app socket that approved the card (core/hub-bridge-frames.ts): never stored, replayed or pushed
+  'card.code': row({ dirs: [R2A, B2R], ephemeral: 'card_code' }),
   'hook.event': row({ dirs: [R2B], durable: true, consume: 'delivery' }),
   'hook.digest': row({ dirs: [R2B], durable: true, consume: 'delivery' }),
   'inbox.item': row({ dirs: [R2A], durable: true }),
@@ -224,6 +233,8 @@ export const FRAME_TABLE = {
   'memory.folders': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
   'memory.roots_set': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
   'memory.folders_result': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
+  'voice.local': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
+  'voice.local_result': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
   'files.sent_list': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
   'share.item': row({ dirs: [R2B], durable: true, consume: 'delivery' }),
   'problem.item': row({ dirs: [R2B], durable: true, consume: 'delivery' }),

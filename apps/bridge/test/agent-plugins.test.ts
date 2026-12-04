@@ -4,12 +4,21 @@
 // list. Real bridge and ledger, a fake `claude` and a temp config folder. No real claude.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { CardT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
-import { AgentPlugins, approvingPlugins, commandOf, installEnv, type PluginDeps } from '../src/plugins/agent-plugins.ts'
+import type { ExecResult } from '../src/exec.ts'
+import {
+  AgentPlugins,
+  approvingPlugins,
+  commandOf,
+  installEnv,
+  type PluginDeps,
+  withTilde,
+} from '../src/plugins/agent-plugins.ts'
 import { PLUGIN_WORDS as W } from '../src/plugins/plugin-words.ts'
+import { enabledPluginKeys, readInstalledPlugins } from '../src/supervisor/worker-mcp.ts'
 import { eventually, type Harness, sleep, startHarness } from './helpers.ts'
 
 setDefaultTimeout(t(60_000))
@@ -41,6 +50,7 @@ async function start(over: Partial<PluginDeps> = {}, threads: unknown[] = []) {
   h = await startHarness({
     config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
       ...c,
+      dedicated: { enabled: true },
       threads: [...c.threads, ...threads],
     })) as never,
   })
@@ -125,6 +135,26 @@ describe('the request', () => {
     expect(c.warning).toBeUndefined() // no approval hook: no warning
     expect(c.primary_label).toBe('Add plugin')
     expect(calls).toHaveLength(0)
+  })
+
+  test('the card names the folder the plugin installs into, home as ~, and says every thread gets it too', async () => {
+    const { x, svc, claudeDir } = await start({ home: () => dirname(claudeDir) })
+    await svc.request('notes', 'market')
+    await eventually(() => expect(cards(x)).toHaveLength(1))
+    const body = (cards(x)[0] as CardT).body ?? ''
+    const folder = `~/${claudeDir.slice(dirname(claudeDir).length + 1)}`
+    expect(W.installsInto(folder)).toBe(
+      `Installs into ${folder} (this agent’s Claude settings). Every thread here gets it too.`,
+    )
+    expect(body).toContain(W.installsInto(folder))
+    expect(body.split('\n').indexOf(W.installsInto(folder))).toBe(1) // right under the plugin line
+  })
+
+  test('a folder outside home is shown as it is', async () => {
+    const { x, svc, claudeDir } = await start({ home: () => '/home/alex' })
+    await svc.request('notes', 'market')
+    await eventually(() => expect(cards(x)).toHaveLength(1))
+    expect((cards(x)[0] as CardT).body).toContain(W.installsInto(claudeDir))
   })
 
   test('a plugin with a PermissionRequest or PreToolUse hook: the plain warning, one tick (the normal tap), no second box', async () => {
@@ -327,6 +357,323 @@ describe('the signed plugin.add.request frame', () => {
   })
 })
 
+describe('the request target', () => {
+  const results = (x: Harness) =>
+    x.relay.frames
+      .filter((f) => f.direction === 'from_bridge' && f.frame.type === 'plugin.add.result')
+      .map((f) => f.frame as { control_id: string; ok: boolean; text: string; card_id?: string })
+
+  test('target absent and target "main" are the same request: one card that installs into Main', async () => {
+    for (const target of [undefined, 'main' as const]) {
+      const { x, claudeDir } = await start()
+      marketplace(claudeDir, 'market', 'notes', { hooks: { Stop: entry } })
+      await x.app.sendPluginAddRequest('notes', 'market', target === undefined ? {} : { target })
+      await eventually(() => expect(results(x)).toHaveLength(1))
+      expect(results(x)[0]).toMatchObject({ ok: true, text: W.asked('notes@market') })
+      expect(cards(x)).toHaveLength(1)
+      expect((cards(x)[0] as CardT).body).toContain('Runs: /usr/bin/claude plugin install notes@market --scope user')
+      await h?.stop()
+      h = undefined
+    }
+  })
+
+  test('a request for a thread that is not there is never turned into an install for Main: refused in words, no card, nothing run', async () => {
+    const { x, svc, claudeDir, calls } = await start()
+    marketplace(claudeDir, 'market', 'notes', { hooks: { Stop: entry } })
+    expect(await svc.request('notes', 'market', { thread: 'trip' })).toEqual({
+      ok: false,
+      text: W.failed(W.noSuchThread('trip')),
+    })
+    await x.app.sendPluginAddRequest('notes', 'market', { target: { thread: 'trip' } })
+    await eventually(() => expect(results(x)).toHaveLength(1))
+    expect(results(x)[0]).toMatchObject({ ok: false, text: W.failed(W.noSuchThread('trip')) })
+    await sleep(t(150)) // timing-ok: negative window
+    expect(cards(x)).toHaveLength(0)
+    expect(calls).toHaveLength(0)
+  })
+})
+
+describe('one thread only', () => {
+  const trip = {
+    id: 'trip',
+    name: 'Trip planning',
+    kind: 'agent',
+    order: 5,
+    notify: 'all',
+    archived: false,
+    created_at: '2026-10-28T00:00:00.000Z',
+    session: 'dedicated',
+  }
+  const work = { ...trip, id: 'work', name: 'Work' }
+  const listOf = (x: Harness, id: string) =>
+    (x.bridge.ctx.config.config.threads.find((y) => y.id === id) as { plugins?: string[] } | undefined)?.plugins
+  /** A fake `claude` that does what 2.1.332 did: install writes the files and switches the plugin on; disable switches it off. */
+  const fake =
+    (claudeDir: string, calls: Calls, over: { installOn?: boolean; disableWorks?: boolean; codes?: boolean } = {}) =>
+    async (argv: string[], env: Record<string, string>): Promise<ExecResult> => {
+      calls.push({ argv, env })
+      const key = argv[3] as string
+      const answer: ExecResult = over.codes ? { ok: false, reason: 'exit', code: 1 } : { ok: true, stdout: '', code: 0 }
+      if (argv[2] === 'install') {
+        installed(claudeDir, key)
+        if (over.installOn === false) put(join(claudeDir, 'settings.json'), { enabledPlugins: {} })
+        return answer
+      }
+      if (argv[2] === 'disable') {
+        if (over.disableWorks !== false) put(join(claudeDir, 'settings.json'), { enabledPlugins: { [key]: false } })
+        return answer
+      }
+      return answer
+    }
+  const onKeys = (claudeDir: string) => enabledPluginKeys(claudeDir)
+  async function ask(over: Parameters<typeof fake>[2] = {}, threads: unknown[] = [trip, work]) {
+    const calls: Calls = []
+    // the service reads these at each call, so a test can change them after it has started
+    const deps = { rooted: false, run: undefined as unknown as PluginDeps['run'] }
+    const s = await start({ rooted: () => deps.rooted, run: (argv, env, ms) => deps.run(argv, env, ms) }, threads)
+    deps.run = fake(s.claudeDir, calls, over)
+    marketplace(s.claudeDir, 'market', 'notes', { hooks: { Stop: entry } })
+    return { ...s, calls, deps }
+  }
+
+  test('the card says it is for that thread only, names the folder, and shows both commands; nothing runs yet', async () => {
+    const { x, svc, claudeDir, calls } = await ask()
+    const r = await svc.request('notes', 'market', { thread: 'trip' })
+    expect(r).toMatchObject({ ok: true, text: W.asked('notes@market') })
+    await eventually(() => expect(cards(x)).toHaveLength(1))
+    const c = cards(x)[0] as CardT
+    expect(c.title).toBe('Add the notes plugin to Trip planning only?')
+    expect(c.body).toContain(
+      `Installs for Trip planning only. Its files go in ${withTilde(claudeDir, homedir())}; other threads and Main don’t load it.`,
+    )
+    expect(c.body).not.toContain('Every thread here gets it too')
+    expect(c.body).toContain('Runs: /usr/bin/claude plugin install notes@market --scope user')
+    expect(c.body).toContain('then runs: /usr/bin/claude plugin disable notes@market --scope user')
+    expect(c.body).toContain('Hooks: Stop')
+    expect(c.primary_label).toBe('Add plugin')
+    expect(calls).toHaveLength(0)
+    expect(listOf(x, 'trip')).toBeUndefined()
+  })
+
+  test('the tap installs, switches it off at user scope, and adds it to that thread’s list: Main and the other thread are unchanged', async () => {
+    const { x, svc, claudeDir, calls } = await ask()
+    const mainBefore = onKeys(claudeDir)
+    await svc.request('notes', 'market', { thread: 'trip' })
+    await eventually(() => expect(cards(x)).toHaveLength(1))
+    const c = cards(x)[0] as CardT
+    await x.app.resolveCard(c, 'primary', c.payload_hash)
+    await eventually(() => expect(updates(x, c.id).some((u) => u.state === 'done')).toBe(true))
+    expect(calls.map((k) => k.argv.slice(1).join(' '))).toEqual([
+      'plugin install notes@market --scope user',
+      'plugin disable notes@market --scope user',
+    ])
+    expect(calls[1]?.env.CLAUDE_CONFIG_DIR).toBe(claudeDir)
+    // its files are in Main's folder, and Main's user scope is as it was
+    expect(readInstalledPlugins(claudeDir)?.map((p) => p.key)).toEqual(['notes@market'])
+    expect(onKeys(claudeDir)).toEqual(mainBefore)
+    expect(listOf(x, 'trip')).toEqual(['notes@market'])
+    expect(listOf(x, 'work')).toBeUndefined()
+    expect(updates(x, c.id).find((u) => u.state === 'done')?.result?.text).toContain(
+      W.addedThread('notes@market', 'Trip planning'),
+    )
+  })
+
+  test('the files decide, never the exit codes: an install that exits 1 but left the files, and a disable that exits 1 but switched it off', async () => {
+    const { x, svc, claudeDir } = await ask({ codes: true })
+    await svc.request('notes', 'market', { thread: 'trip' })
+    await eventually(() => expect(cards(x)).toHaveLength(1))
+    const c = cards(x)[0] as CardT
+    await x.app.resolveCard(c, 'primary', c.payload_hash)
+    await eventually(() => expect(updates(x, c.id).some((u) => u.state === 'done')).toBe(true))
+    expect(onKeys(claudeDir)).toEqual([])
+    expect(listOf(x, 'trip')).toEqual(['notes@market'])
+  })
+
+  test('an install that did not switch it on at user scope gets no disable call', async () => {
+    const { x, svc, calls } = await ask({ installOn: false })
+    await svc.request('notes', 'market', { thread: 'trip' })
+    await eventually(() => expect(cards(x)).toHaveLength(1))
+    const c = cards(x)[0] as CardT
+    await x.app.resolveCard(c, 'primary', c.payload_hash)
+    await eventually(() => expect(updates(x, c.id).some((u) => u.state === 'done')).toBe(true))
+    expect(calls.map((k) => k.argv[2])).toEqual(['install'])
+    expect(listOf(x, 'trip')).toEqual(['notes@market'])
+  })
+
+  test('a disable that did not take: it says so, and the plugin is NOT put on the thread’s list (it is on for everyone, which is not what was asked)', async () => {
+    const { x, svc } = await ask({ disableWorks: false })
+    await svc.request('notes', 'market', { thread: 'trip' })
+    await eventually(() => expect(cards(x)).toHaveLength(1))
+    const c = cards(x)[0] as CardT
+    await x.app.resolveCard(c, 'primary', c.payload_hash)
+    await eventually(() => expect(updates(x, c.id).some((u) => u.state === 'failed')).toBe(true))
+    expect(updates(x, c.id).find((u) => u.state === 'failed')?.result?.text).toContain(W.stillOn('notes@market'))
+    expect(listOf(x, 'trip')).toBeUndefined()
+  })
+
+  test('switched on for everyone between the card and the tap: nothing is switched off, and it says so', async () => {
+    const { x, svc, claudeDir, calls } = await ask()
+    await svc.request('notes', 'market', { thread: 'trip' })
+    await eventually(() => expect(cards(x)).toHaveLength(1))
+    const c = cards(x)[0] as CardT
+    installed(claudeDir, 'notes@market') // the owner installed it for everyone meanwhile
+    await x.app.resolveCard(c, 'primary', c.payload_hash)
+    await eventually(() => expect(updates(x, c.id).some((u) => u.state === 'failed')).toBe(true))
+    expect(calls).toHaveLength(0)
+    expect(onKeys(claudeDir)).toEqual(['notes@market'])
+    expect(listOf(x, 'trip')).toBeUndefined()
+    expect(updates(x, c.id).at(-1)?.result?.text).toContain(W.already('notes@market'))
+  })
+
+  test('a plugin that is installed but off is only switched on for the thread: no command runs, and the card says its files are already there', async () => {
+    const { x, svc, claudeDir, calls } = await ask()
+    installed(claudeDir, 'quiet@market')
+    put(join(claudeDir, 'settings.json'), { enabledPlugins: { 'quiet@market': false } })
+    await svc.request('quiet', 'market', { thread: 'trip' })
+    await eventually(() => expect(cards(x)).toHaveLength(1))
+    const c = cards(x)[0] as CardT
+    expect(c.body).toContain('Switches it on for Trip planning only. Its files are already in')
+    expect(c.body).not.toContain('Runs:')
+    await x.app.resolveCard(c, 'primary', c.payload_hash)
+    await eventually(() => expect(updates(x, c.id).some((u) => u.state === 'done')).toBe(true))
+    expect(calls).toHaveLength(0)
+    expect(listOf(x, 'trip')).toEqual(['quiet@market'])
+    expect(onKeys(claudeDir)).toEqual([])
+  })
+
+  test('refused with plain words and no card: a plugin already on for everyone, one the thread already has, a thread that is not there or is archived', async () => {
+    const { x, svc, claudeDir } = await ask({}, [trip, { ...work, archived: true }])
+    installed(claudeDir, 'there@market')
+    expect(await svc.request('there', 'market', { thread: 'trip' })).toEqual({
+      ok: false,
+      text: W.already('there@market'),
+    })
+    expect(await svc.request('notes', 'market', { thread: 'nope' })).toEqual({
+      ok: false,
+      text: W.failed(W.noSuchThread('nope')),
+    })
+    expect(await svc.request('notes', 'market', { thread: 'work' })).toEqual({
+      ok: false,
+      text: W.failed(W.noSuchThread('work')),
+    })
+    expect(cards(x)).toHaveLength(0)
+    // trip takes notes, and then already has it
+    await svc.request('notes', 'market', { thread: 'trip' })
+    await eventually(() => expect(cards(x)).toHaveLength(1))
+    const c = cards(x)[0] as CardT
+    await x.app.resolveCard(c, 'primary', c.payload_hash)
+    await eventually(() => expect(listOf(x, 'trip')).toEqual(['notes@market']))
+    await eventually(() => expect(updates(x, c.id).some((u) => u.state === 'done')).toBe(true))
+    expect(await svc.request('notes', 'market', { thread: 'trip' })).toEqual({
+      ok: false,
+      text: W.alreadyThread('notes@market', 'Trip planning'),
+    })
+    expect(cards(x)).toHaveLength(1)
+  })
+
+  test('the guards stay: nothing on a Talos distro, the approve-tool-calls warning, and the same plugin is not asked twice', async () => {
+    const r = await ask()
+    r.deps.rooted = true
+    expect(await r.svc.request('notes', 'market', { thread: 'trip' })).toEqual({ ok: false, text: W.rooted })
+    r.deps.rooted = false
+    marketplace(r.claudeDir, 'market', 'approver', { hooks: { PreToolUse: entry } })
+    expect(await r.svc.request('approver', 'market', { thread: 'trip' })).toMatchObject({ ok: true })
+    expect(await r.svc.request('approver', 'market', { thread: 'trip' })).toEqual({
+      ok: false,
+      text: W.pending('approver@market'),
+    })
+    await eventually(() => expect(cards(r.x)).toHaveLength(1))
+    expect((cards(r.x)[0] as CardT).warning).toBe(W.approves)
+  })
+
+  test('the plugin’s servers are offered to that thread’s MCP list only, not to another thread that has one', async () => {
+    const withList = (base: typeof trip, mcp: string[]) => ({ ...base, session_opts: { mcp_allow: mcp } })
+    const { x, svc } = await ask({}, [withList(trip, ['github']), withList(work, ['github'])])
+    const proposals: Array<Record<string, unknown>> = []
+    x.bridge.ctx.configProposals = {
+      propose: async (a: Record<string, unknown>) => {
+        proposals.push(a)
+        return { ok: true, text: 'ok' }
+      },
+    } as never
+    await svc.request('notes', 'market', { thread: 'trip' })
+    await eventually(() => expect(cards(x)).toHaveLength(1))
+    const c = cards(x)[0] as CardT
+    await x.app.resolveCard(c, 'primary', c.payload_hash)
+    await eventually(() => expect(updates(x, c.id).some((u) => u.state === 'done')).toBe(true))
+    expect(proposals).toHaveLength(1)
+    expect(proposals[0]).toMatchObject({
+      thread_id: 'trip',
+      changes: [{ path: 'threads.trip.session_opts.mcp_allow', new: ['github', 'plugin:notes:notes-srv'] }],
+    })
+  })
+
+  test('the thread went away between the card and the tap: the plugin is installed, nothing is listed, and it says so', async () => {
+    const { x, svc } = await ask()
+    await svc.request('notes', 'market', { thread: 'trip' })
+    await eventually(() => expect(cards(x)).toHaveLength(1))
+    const c = cards(x)[0] as CardT
+    const cur = x.bridge.ctx.config.config
+    x.bridge.ctx.config.applyPatch(cur.rev, { threads: cur.threads.filter((y) => y.id !== 'trip') }, Date.now(), {
+      agent: true,
+    })
+    await x.app.resolveCard(c, 'primary', c.payload_hash)
+    await eventually(() => expect(updates(x, c.id).some((u) => u.state === 'failed')).toBe(true))
+    expect(updates(x, c.id).find((u) => u.state === 'failed')?.result?.text).toContain(W.threadGone('Trip planning'))
+  })
+
+  test('a thread with no session of its own is refused in plain words: nothing would ever load it', async () => {
+    const shared = { ...trip, id: 'plain', name: 'Plain chat', session: undefined }
+    const { x, svc, calls } = await ask({}, [trip, shared])
+    expect(await svc.request('notes', 'market', { thread: 'plain' })).toEqual({
+      ok: false,
+      text: W.failed(W.noSession('Plain chat')),
+    })
+    expect(W.noSession('Plain chat')).toContain('has no session of its own')
+    expect(W.noSession('Plain chat')).toContain(
+      'Add it to this agent instead, or give Plain chat its own session first.',
+    )
+    expect(cards(x)).toHaveLength(0)
+    expect(calls).toHaveLength(0)
+  })
+
+  test('channel plugins (Telegram, iMessage, by name from any marketplace) are refused at the request for a thread, not installed and dropped', async () => {
+    const { x, svc, claudeDir, calls } = await ask()
+    addMarketplace(claudeDir, 'claude-plugins-official')
+    for (const [p, m] of [
+      ['telegram', 'claude-plugins-official'],
+      ['imessage', 'claude-plugins-official'],
+      ['telegram', 'market'],
+    ] as const)
+      expect(await svc.request(p, m, { thread: 'trip' }), p + m).toEqual({
+        ok: false,
+        text: W.failed(W.channelPlugin(`${p}@${m}`)),
+      })
+    expect(cards(x)).toHaveLength(0)
+    expect(calls).toHaveLength(0)
+  })
+
+  test('the card’s end says it loads the next time the thread starts, and that a running session restarts: true with or without a session running', () => {
+    expect(W.addedThread('notes@market', 'Trip planning')).toBe(
+      'Added notes@market for Trip planning only. It loads the next time Trip planning starts; a session that is running restarts after its turn. Main and the other threads do not load it.',
+    )
+  })
+
+  test('a plugin that could not be switched off says what to do plainly, without a command typed from the phone as the only way', () => {
+    const s = W.stillOn('notes@market')
+    expect(s).toContain('Nothing was added to any thread.')
+    expect(s).toContain('on the computer where Talos runs')
+    expect(s).toContain('the app cannot do that yet')
+  })
+
+  test('the signed frame with a thread target gets that thread’s card', async () => {
+    const { x } = await ask()
+    await x.app.sendPluginAddRequest('notes', 'market', { target: { thread: 'trip' } })
+    await eventually(() => expect(cards(x)).toHaveLength(1))
+    expect((cards(x)[0] as CardT).body).toContain('Installs for Trip planning only.')
+  })
+})
+
 describe('Main’s folder, not the bridge’s', () => {
   test('the install, its after-check and the card all use the folder the resolver names; CLAUDE_CONFIG_DIR is passed ONLY when Main sets it', async () => {
     const main = mkdtempSync(join(tmpdir(), 'main'))
@@ -523,6 +870,8 @@ describe('plugin-add/1 is the bridge’s feature', () => {
   test('listed by a bridge that has the service, not by one without it', async () => {
     const { bridgeFeatures } = await import('../src/handshake.ts')
     expect(bridgeFeatures({ agentPlugins: {} })).toContain('plugin-add/1')
+    expect(bridgeFeatures({ agentPlugins: {} })).toContain('plugin-add/2') // the thread target
+    expect(bridgeFeatures({})).not.toContain('plugin-add/2')
     expect(bridgeFeatures({})).not.toContain('plugin-add/1')
   })
 })

@@ -14,16 +14,16 @@ describe('root install.sh', () => {
       const st = join(sb.agent, 'start-talos.sh')
       writeFileSync(st, readFileSync(st, 'utf8').split(REPO).join('/home/alex/old-clone'))
     }
-    it('refuses without --repoint, names both clones, and changes nothing', () => {
+    it('needs your OK (exit 10) without --repoint, names both clones, and changes nothing', () => {
       const sb = sandbox()
       expect(run(sb, ['--no-app', '--yes']).code).toBe(0)
       point(sb)
       const before = snapshot(sb.agent)
       const r = run(sb, ['--no-app', '--yes'])
-      expect(r.code).toBe(1)
+      expect(r.code).toBe(10)
       expect(r.out).toContain('/home/alex/old-clone')
       expect(r.out).toContain(REPO)
-      expect(r.out).toContain('--repoint')
+      expect(r.out).toContain('--apply --yes')
       expect(snapshot(sb.agent)).toEqual(before)
     }, 120_000)
 
@@ -40,7 +40,7 @@ describe('root install.sh', () => {
       const orig = readFileSync(st, 'utf8')
       writeFileSync(st, orig.replace(`# talos-clone: ${REPO}`, '# talos-clone: /home/alex/my clones/talos app'))
       const r = run(sb, ['--no-app', '--yes'])
-      expect(r.code).toBe(1)
+      expect(r.code).toBe(10)
       expect(r.out).toContain('/home/alex/my clones/talos app')
       writeFileSync(st, orig)
       expect(run(sb, ['--no-app', '--yes']).code).toBe(0)
@@ -77,15 +77,15 @@ describe('root install.sh', () => {
         },
       ],
     ])(
-      'fails closed on %s: refused without --repoint, nothing changed',
+      'fails closed on %s: needs your OK (exit 10) without --repoint, nothing changed',
       (_n, edit) => {
         const sb = sandbox()
         expect(run(sb, ['--no-app', '--yes']).code).toBe(0)
         edit(sb)
         const before = treeHash(sb.agent)
         const r = run(sb, ['--no-app', '--yes'])
-        expect(r.code, r.out).toBe(1)
-        expect(r.out).toContain('--repoint')
+        expect(r.code, r.out).toBe(10)
+        expect(r.out).toContain('--apply --yes')
         expect(treeHash(sb.agent)).toBe(before)
       },
       120_000,

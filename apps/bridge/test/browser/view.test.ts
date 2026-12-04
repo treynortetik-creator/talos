@@ -351,6 +351,47 @@ describe('the credit window and the frame rate', () => {
     expect(r.closed(id)).toEqual(['lag'])
   })
 
+  // The page leaves a frame it could not draw unacked (docs/PROTOCOL.md): what the bridge does with a last picture never acked.
+  test('the last picture of a still page, never acked, ends the view with its reason at the stall limit; nothing else is sent meanwhile', async () => {
+    r = rig()
+    const id = await r.open()
+    await paintSent(id)
+    r.service.ack(id, 1)
+    await paintSent(id, 64, 0x22) // seq 2: the page could not draw it, so it never acks it
+    const sent = r.sent.length
+    r.clock.advance(BROWSER_STALL_MS - 1000)
+    expect(r.closed(id)).toEqual([])
+    expect(r.frames(id)).toHaveLength(2)
+    r.clock.advance(1000)
+    expect(r.closed(id)).toEqual(['lag'])
+    expect(r.sent.length).toBe(sent + 1) // the one closed frame, nothing silent
+  })
+
+  test('the next picture that is drawn recovers a view: its ack covers the one never acked, and the stall clock stops', async () => {
+    r = rig()
+    const id = await r.open()
+    await paintSent(id) // seq 1: never acked
+    await paintSent(id, 64, 0x22) // seq 2
+    r.service.ack(id, 2)
+    r.clock.advance(BROWSER_STALL_MS * 3)
+    expect(r.closed(id)).toEqual([])
+    await paintSent(id, 64, 0x33) // and the credit is whole again: a third picture goes out at once
+    expect(r.frames(id)).toHaveLength(3)
+  })
+
+  test('three pictures never acked use the whole credit: the next one is held, and the view ends with its reason, never silently', async () => {
+    r = rig()
+    const id = await r.open()
+    for (const fill of [1, 2, 3]) await paintSent(id, 64, fill)
+    r.clock.advance(100)
+    r.cdp.paint(fakeJpeg(640, 400, 64, 4))
+    await drained(1) // the fourth is held for credit (Chrome has its answer withheld until it is sent or dropped)
+    r.clock.advance(5000)
+    expect(r.frames(id)).toHaveLength(3)
+    r.clock.advance(BROWSER_STALL_MS)
+    expect(r.closed(id)).toEqual(['lag'])
+  })
+
   test('a still page with everything acked stays open', async () => {
     r = rig()
     const id = await r.open()
@@ -537,7 +578,7 @@ describe('ending a view', () => {
     r.service.close(id, OTHER)
     expect(r.service.viewCount()).toBe(1)
     r.service.close(id, DEVICE)
-    expect(r.service.viewCount()).toBe(0)
+    await until(() => r.service.viewCount() === 0, 'the view ended') // after the inputs received before it, which are none here
     await until(() => r.cdp.casting().length === 0 && r.cdp.connections === 0, 'Chrome let go')
     expect(r.closed(id)).toEqual(['ended'])
   })

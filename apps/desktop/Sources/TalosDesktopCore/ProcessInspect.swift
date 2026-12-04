@@ -13,11 +13,17 @@ public struct ProcessSnapshot: Equatable, Sendable {
   public var argv: [String]
   public var env: [String: String]
   public var cwd: String?
+  /// Dead, waiting for its parent to collect it: nothing of it runs.
+  public var zombie: Bool
+  /// Has a controlling terminal (`e_tdev` is not NODEV): a Claude the owner types into, not one run by a program (an SDK or Desktop session).
+  public var hasTerminal: Bool
 
   public init(
     pid: Int32, ppid: Int32, pgid: Int32, startTime: Double, argv: [String], env: [String: String] = [:],
-    cwd: String? = nil
+    cwd: String? = nil, zombie: Bool = false, hasTerminal: Bool = true
   ) {
+    self.zombie = zombie
+    self.hasTerminal = hasTerminal
     self.pid = pid
     self.ppid = ppid
     self.pgid = pgid
@@ -94,7 +100,8 @@ public enum ProcessInspect {
     let tv = info.kp_proc.p_un.__p_starttime
     let start = Double(tv.tv_sec) + Double(tv.tv_usec) / 1_000_000
     return ProcessSnapshot(
-      pid: pid, ppid: info.kp_eproc.e_ppid, pgid: info.kp_eproc.e_pgid, startTime: start, argv: [])
+      pid: pid, ppid: info.kp_eproc.e_ppid, pgid: info.kp_eproc.e_pgid, startTime: start, argv: [], zombie: info.kp_proc.p_stat == SZOMB,
+      hasTerminal: info.kp_eproc.e_tdev != -1)
   }
 
   /// Adds argv, environment (same-user processes only) and cwd. Fields that can't be read stay empty.
@@ -129,10 +136,40 @@ public enum ProcessInspect {
     }
   }
 
+  /// Every process this user runs, with the program name the kernel keeps (`p_comm`, 16 characters) so a caller can skip most of them before
+  /// reading arguments; nil when the kernel does not answer. Other users' processes are not here: Talos could not read their folder or signal them.
+  public static func sameUserProcs() -> [(pid: Int32, comm: String)]? {
+    var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_UID, Int32(bitPattern: getuid())]
+    var size = 0
+    guard sysctl(&mib, 4, nil, &size, nil, 0) == 0 else { return nil }
+    size += size / 4 + MemoryLayout<kinfo_proc>.stride
+    var procs = [kinfo_proc](repeating: kinfo_proc(), count: size / MemoryLayout<kinfo_proc>.stride)
+    guard sysctl(&mib, 4, &procs, &size, nil, 0) == 0 else { return nil }
+    return procs.prefix(size / MemoryLayout<kinfo_proc>.stride).compactMap { p in
+      guard p.kp_proc.p_pid > 0 else { return nil }
+      let comm = withUnsafePointer(to: p.kp_proc.p_comm) {
+        $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXCOMLEN) + 1) { String(cString: $0) }
+      }
+      return (p.kp_proc.p_pid, comm)
+    }
+  }
+
   /// `kill(pid, 0)`: alive (or alive but not ours, EPERM).
   public static func alive(_ pid: Int32) -> Bool {
     guard pid > 0 else { return false }
     return kill(pid, 0) == 0 || errno == EPERM
+  }
+
+  /// The pids of one process group (`KERN_PROC_PGRP`: that group alone, never the whole table); nil when the kernel does not answer.
+  public static func groupPids(_ pgid: Int32) -> [Int32]? {
+    guard pgid > 1 else { return nil }
+    var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PGRP, pgid]
+    var size = 0
+    guard sysctl(&mib, 4, nil, &size, nil, 0) == 0 else { return nil }
+    size += size / 4 + MemoryLayout<kinfo_proc>.stride
+    var procs = [kinfo_proc](repeating: kinfo_proc(), count: size / MemoryLayout<kinfo_proc>.stride)
+    guard sysctl(&mib, 4, &procs, &size, nil, 0) == 0 else { return nil }
+    return procs.prefix(size / MemoryLayout<kinfo_proc>.stride).map { $0.kp_proc.p_pid }.filter { $0 > 0 }
   }
 
   /// `killpg(pgid, 0)`: some member of the group is alive.

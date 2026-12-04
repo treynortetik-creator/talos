@@ -60,7 +60,7 @@ struct AgentFolderSetupTests {
 
   @Test func aKit1xFolderIsRecognizedByItsVersionStamp() {
     let s = Scratch()
-    #expect(AgentFolderSetup.kit1Version(in: s.folder("a", files: [".talos-version": "1.2.0-cli\n"])) == "1.2.0-cli")
+    #expect(AgentFolderSetup.kit1Version(in: s.folder("a", files: [".talos-version": "1.2.0-cli\n"])) == nil, "a stamped folder is installed, whatever the number")
     #expect(AgentFolderSetup.kit1Version(in: s.folder("b", files: [".talos-version": "2.0.0\n"])) == nil)
     #expect(AgentFolderSetup.kit1Version(in: s.folder("c")) == nil)
     #expect(AgentFolderSetup.kit1Version(in: s.root + "/gone") == nil)
@@ -335,7 +335,7 @@ struct AgentFolderSetupTests {
     let root = try String(contentsOfFile: repo + "/install.sh", encoding: .utf8)
     #expect(kit.contains("looks like cloud-synced storage. Two processes editing memory/ mid-sync corrupts it."))
     #expect(kit.contains("Pick a plain folder in your home directory (the default ~/talos-agent), or pass --allow-synced-folder if you know why."))
-    #expect(root.contains("To point the agent at this clone, run ./install.sh --repoint; otherwise run the install.sh in the clone it points at."))
+    // (the "different clone" refusal that said "run ./install.sh --repoint" is exit 10 now: the Update card, not this swap)
     #expect(root.contains("Pick a new folder with --agent-dir."))
   }
 

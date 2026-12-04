@@ -5,6 +5,7 @@ import type { JwkP256T } from '@talos-app/protocol'
 import { b64urlDecode, bridgeKeyId, enrollCodeId, randomBytes } from '@talos-app/protocol'
 import type Database from 'better-sqlite3'
 import type { RelayServices } from '../services.ts'
+import { type JoinOutcome, redeemJoinCode, revokeOtherJoinCodes, seedJoinCode } from './join-store.ts'
 import {
   BRIDGE_NONCE_TTL_MS,
   BRIDGE_PREVIOUS_KEY_MS,
@@ -75,6 +76,10 @@ export class AuthCore {
     this.idleMs = sessionIdleMs(services.env)
     this.db = services.db
     this.adoptForcedEnvKey()
+    const { JOIN_CODE, JOIN_CODE_EXPIRES_AT } = services.env
+    revokeOtherJoinCodes(this.db, JOIN_CODE, this.now()) // an invite the owner replaced or removed is cancelled
+    if (JOIN_CODE)
+      seedJoinCode(this.db, JOIN_CODE, this.now(), JOIN_CODE_EXPIRES_AT ? Date.parse(JOIN_CODE_EXPIRES_AT) : undefined)
   }
 
   /**
@@ -784,6 +789,18 @@ export class AuthCore {
     })()
     this.activeIdCache = undefined
     return newId
+  }
+
+  /** Whether a Mac is already enrolled: an active key row, or the BRIDGE_PUBKEY seed. */
+  hasBridgeKey(): boolean {
+    return this.activeKey() !== null
+  }
+
+  /** Burns a join code and makes `pubkeyB64` the active bridge key, in one transaction (join-store.ts). The caller has checked the signature. */
+  redeemJoin(codeHash: string, pubkeyB64: string): JoinOutcome {
+    const r = redeemJoinCode(this.db, { codeHash, pubkeyB64, now: this.now(), hasBridgeKey: () => this.hasBridgeKey() })
+    this.activeIdCache = undefined
+    return r
   }
 
   /** Records a nonce for 10 minutes. False if it was already seen (a replay). */

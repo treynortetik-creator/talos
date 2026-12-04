@@ -1,12 +1,13 @@
 # Chronos
 
-A durable scheduler for [Claude Code](https://claude.com/claude-code) on macOS. launchd wakes it every
+A durable scheduler for [Claude Code](https://claude.com/claude-code) on macOS and Linux. It ships inside Talos (this folder, `apps/chronos`),
+and every Talos install sets it up. launchd (a Mac) or a systemd timer (Linux) wakes it every
 five minutes; any job that is due runs headless through `claude -p`, exactly once, even if your laptop
 was asleep at the scheduled time. Jobs can also start on **events** (a new file, an email, a GitHub
 release, a webhook), and every run is metered. A small local web UI lets you see, edit, run and pause
 jobs, watch usage against your weekly limit, and look after the agents, skills and hooks around them.
 
-Standard library only (bash and Python 3.9+), no pip, no npm. macOS.
+Standard library only (bash and Python 3.9+), no pip, no npm. macOS and Linux.
 
 ![Dashboard](docs/screenshots/dashboard.png)
 
@@ -48,13 +49,13 @@ The list is the `disable_plugins` config key. Delivery from Chronos itself is a 
 
 ## First job in 10 minutes
 
-You need macOS and a Claude Code CLI that is already logged in (run `claude` once by hand).
+You need macOS or Linux and a Claude Code CLI that is already logged in (run `claude` once by hand).
 
-1. Install. This loads the scheduler and the web UI and creates an empty `~/.config/chronos/jobs.json`:
+1. Install. Talos's own `./install.sh` already did this for you. To install this Chronos by itself from a Talos clone, run its
+   installer: it loads the scheduler and the web UI and creates an empty `~/.config/chronos/jobs.json`:
 
    ```bash
-   git clone https://github.com/treynortetik-creator/chronos.git
-   cd chronos
+   cd apps/chronos
    ./install.sh --workspace ~/code
    ```
 
@@ -142,8 +143,7 @@ real runs: `python3 tools/demo.py /tmp/chronos-demo`, then follow the two lines 
 ## Install
 
 ```bash
-git clone https://github.com/treynortetik-creator/chronos.git
-cd chronos
+cd apps/chronos      # in your Talos clone; Talos's own ./install.sh already runs this for you
 ./install.sh --workspace ~/code --with-examples
 ```
 

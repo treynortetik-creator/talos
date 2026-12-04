@@ -55,8 +55,9 @@ export const FEED_FAILURE_MEMORY_MS = 15 * 60_000
 /**
  * TESTS ONLY: another feed address, set from test code. Never read from the environment or a file: a caller that can set an
  * environment variable (an agent's shell) must not be able to point this at a server of its own.
+ * `timeoutMs` is the fetch's time limit in place of the 10 s default, for a test on a machine that may stall that long.
  */
-export const releaseFeedTestSeam: { url?: string | undefined } = {}
+export const releaseFeedTestSeam: { url?: string | undefined; timeoutMs?: number | undefined } = {}
 
 export type ReleaseFeedDeps = {
   /** The Talos home: the cache is `release-feed.json` in it. */
@@ -298,5 +299,11 @@ export async function relayReleaseReport(
 /** The feed's inputs from the bridge's environment and clock. */
 export function feedDeps(env: { home: string }, now: () => number, testUrl?: string): ReleaseFeedDeps {
   // `testUrl` is TESTS ONLY too, handed in with one run's deps: it stays that run's own, where the seam is the whole process's
-  return { home: env.home, now, url: testUrl ?? releaseFeedTestSeam.url }
+  const timeoutMs = releaseFeedTestSeam.timeoutMs
+  return {
+    home: env.home,
+    now,
+    url: testUrl ?? releaseFeedTestSeam.url,
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
+  }
 }

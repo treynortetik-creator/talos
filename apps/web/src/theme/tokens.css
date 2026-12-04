@@ -52,12 +52,15 @@
   --accent: var(--talos-terracotta); /* primary fill: buttons, live states, both modes */
   --on-accent: var(--talos-black); /* 5.37:1 on terracotta */
   --glow: var(--talos-ichor); /* alive states only; 10.5:1 on black */
-  --pattern-meander: url("/brand/talos/meander.svg"); /* Greek key mask; at most once per screen (8.10) */
+  --pattern-meander: url("/brand/talos/meander.svg"); /* Greek key mask; the sidebar edge + at most one more per screen (8.10; owner 2026-12-01: more Greek flair) */
+  /* the same key turned to run down an 8px edge (the sidebar's right edge, .frieze-edge); one inline tile, repeats on y */
+  --pattern-meander-v: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8' fill='none' stroke='%23000' shape-rendering='crispEdges'%3E%3Cpath d='M7.5 0V8M7.5 .5H1.5V5.5H5.5V3'/%3E%3C/svg%3E");
 
   /* the black frieze: desktop sidebar + phone bottom bar, black-figure ink with cream line work, both modes */
   --on-chrome: var(--talos-cream); /* 15.2:1 */
   --on-chrome-2: #b8a68e; /* 8.0:1 */
   --chrome-line: #3a3128;
+  --chrome-edge: #b5a78f; /* the meander on the sidebar's right edge: muted marble cream, decorative, so no text contrast owed */
   --chrome-hover: #241e19;
   --chrome-active: #2e261f; /* on-chrome 12.6:1 on it */
   --chrome-accent-text: #ec8a52; /* terracotta lifted for text on black, 7.1:1 */

@@ -17,6 +17,7 @@ export const AGENT_TOOL_GROUPS = [
   'pages',
   'sessions',
   'screen',
+  'browser',
 ] as const
 export type AgentToolGroup = (typeof AGENT_TOOL_GROUPS)[number]
 

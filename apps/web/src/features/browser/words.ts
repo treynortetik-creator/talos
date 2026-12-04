@@ -18,7 +18,7 @@ export const BROWSER_WORDS = {
   closeTab: (title: string) => `Close tab ${title}`,
   tabs: 'Tabs',
   untitled: 'New tab',
-  view: 'The page, live. Click it to type. Press Escape to leave it.',
+  view: 'The page, live. Click it to type. Press Shift+Escape to leave it.',
   viewLabel: 'Live browser page',
   typeButton: 'Keyboard',
   typeInputLabel: 'Type into the page',
@@ -35,6 +35,7 @@ export const BROWSER_WORDS = {
   refusedUrl: 'Only web addresses (http or https) can be opened here.',
   notSentLabel: 'Not sent',
   tooFast: 'Too fast for the connection. Slow down a little.',
+  unusable: 'Your Mac sent pictures this page cannot show, so the browser view closed.',
   outOfStep: 'Your clicks and your Mac got out of step, so the browser view closed.',
 } as const
 

@@ -2,7 +2,7 @@
 // system line in the thread, with an Open terminal action, and the quiet notice does not repeat it. Real hub and bridge, a throwaway
 // home, workers.json as the supervisor writes it. No real claude.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { appendFileSync, mkdirSync, readFileSync, realpathSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { MessageT } from '@talos-app/protocol'
@@ -12,6 +12,7 @@ import { NeedsYouNotices } from '../src/permission/needs-you-notice.ts'
 import { NEEDS_YOU_NOTICE } from '../src/permission/needs-you-words.ts'
 import * as Q from '../src/router/quiet-words.ts'
 import { AUTH_LINE } from '../src/router/session-error-words.ts'
+import { CUT_QUIET_MS } from '../src/router/stop-reason.ts'
 import { STOP_LINE } from '../src/router/stop-reason-words.ts'
 import { transcriptPath } from '../src/router/worker-context.ts'
 import { WORKER_EVENTS_CURSOR_KEY } from '../src/router/worker-events-feed.ts'
@@ -34,7 +35,10 @@ const fresh = (name: string): string[] =>
     })
 
 let h: Harness | undefined
+/** Every transcript a test wrote: the Claude folder outlives the harness within one bun process, so a later file's thread watch (permission-hook.test.ts, thread trip) would read them. */
+const written: string[] = []
 afterEach(async () => {
+  for (const p of written.splice(0)) rmSync(p, { force: true })
   await h?.stop()
   h = undefined
 })
@@ -92,6 +96,7 @@ function putTranscript(claude: string, lines: string[], ageMs = 60_000) {
   const path = transcriptPath(claude, '/home/alex/project', SESSION)
   mkdirSync(join(path, '..'), { recursive: true })
   writeFileSync(path, `${lines.join('\n')}\n`)
+  written.push(path)
   const at = new Date(Date.now() - ageMs)
   utimesSync(path, at, at)
 }
@@ -120,7 +125,7 @@ describe('the stop line, through the bridge', () => {
   test('the port: a turn_ended event posts at once, and the poll after it does not repeat it', async () => {
     const { x, claude } = await start()
     writeWorkers(x, { state: 'busy' })
-    putTranscript(claude, fresh('turn-cut'), 0)
+    putTranscript(claude, fresh('turn-cut'), CUT_QUIET_MS + 1_000)
     x.bridge.router?.sessionErrors.stop.onWorkerStopped({
       kind: 'turn_ended',
       at: new Date().toISOString(),
@@ -138,7 +143,7 @@ describe('the stop line, through the bridge', () => {
   test('the event log: a turn_ended line in worker-events.jsonl posts at the next tick, once', async () => {
     const { x, claude } = await start()
     writeWorkers(x, { state: 'busy' })
-    putTranscript(claude, fresh('turn-cut'), 0)
+    putTranscript(claude, fresh('turn-cut'), CUT_QUIET_MS + 1_000)
     tick(x) // the first look: the cursor at the log's (empty) end
     const evt = {
       kind: 'turn_ended',

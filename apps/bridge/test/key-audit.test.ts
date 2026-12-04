@@ -68,6 +68,8 @@ describe('who may load the private key', () => {
         'the live bridge loads its own key (create, loadKeyCandidates, checkKeyFile); a thread session does not (keyless)',
       'cli-main.ts':
         'enroll (before any agent exists) and rotate (the owner in a terminal), and init making the first key',
+      'join-cli.ts':
+        'join (app-only, refused in agent sessions) makes the first key if none and signs the one-time join with it',
       'system-post.ts':
         'the supervisor speaks when the bridge is down: kept until step 2 moves the key (decided by Pantheon)',
     }
@@ -76,7 +78,14 @@ describe('who may load the private key', () => {
 
   test('the key file path is read only by these files, and nothing else names its private half', () => {
     const PATHS = /\.(bridgeKey|bridgeKeyNext|bridgeKeyPrev)\b/
-    expect(filesMatching(PATHS)).toEqual(['bridge.ts', 'cli-main.ts', 'doctor-checks.ts', 'keys.ts', 'media.ts']) // media.ts only stats the key files, to refuse an upload of a hard link to one
+    expect(filesMatching(PATHS)).toEqual([
+      'bridge.ts',
+      'cli-main.ts',
+      'doctor-checks.ts',
+      'join-cli.ts',
+      'keys.ts',
+      'media.ts',
+    ]) // media.ts only stats the key files, to refuse an upload of a hard link to one; join-cli.ts loads the key to sign the join
     // the private half's field name: only keys.ts handles it (doctor, status and the hint read `public` and `key_id`)
     expect(filesMatching(/\bpkcs8\b/i)).toEqual(['keys.ts'])
     // and no file but these imports keys.ts at all, whatever it takes from it
@@ -88,6 +97,7 @@ describe('who may load the private key', () => {
       'doctor-checks.ts',
       'handshake.ts',
       'hub/server.ts',
+      'join-cli.ts',
       'relay-client.ts',
       'relay-http.ts',
       'system-post.ts',

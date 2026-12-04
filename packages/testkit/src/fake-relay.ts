@@ -8,8 +8,7 @@
 //   HTTP     the bridge-signed routes (/bridge/post, /bridge/media/:id, ...), checked with the real signature scheme,
 //            and /api/media for uploads.
 // Step-up: none since 2026-11-14 (the owner's "zero Face ID approvals"). `mintStepup(purpose)` still hands out a token for
-// tests that model an older app, which sends one; like the real relay it is never checked, and it is stripped before the
-// frame goes to the bridge.
+// tests that model an older app; like the real relay it is never checked, and it is stripped before the frame goes on.
 // Two-stage ack: a bridge-bound consumable frame stays in the replay buffer until the bridge acks it with stage
 // 'consumed'. On every bridge `hello` the relay re-sends all unconsumed frames in `relay.seq` order (delivered or not),
 // so a crash never reorders messages; `replay.request` is an optional hint that re-sends the named ids in the same order.
@@ -120,21 +119,15 @@ export class FakeRelay {
   private scheduleSeen = new Set<string>()
   private scheduleRefs = new Map<string, WebSocket>() // owner schedule frame id -> sending socket (acks, errors)
   private scheduleReqs = new Map<string, WebSocket>() // request_id -> asking socket (snapshot, detail)
-  /** v2 reads (docs/V2-FEATURES.md V1.3): request_id -> asking socket and the one answer type it takes. */
-  private readReqs = new Map<string, { ws: WebSocket; want: string; frameId: string }>()
+  private readReqs = new Map<string, { ws: WebSocket; want: string; frameId: string }>() // v2 reads: request_id -> asker, answer type
   private readRefs = new Map<string, WebSocket>()
-  /** The socket that asked for each history page, by request id: the Mac's answer goes to it alone (hub-bridge-frames.ts). */
-  private historyAskers = new Map<string, WebSocket>()
-  /** MCP apps: request_id -> the socket that asked; `app.response` goes only there (MCP-APPS-SPEC M3.4). Not stored, not replayed. */
-  private appReqs = new Map<string, WebSocket>()
-  /** The terminal views (core/term.ts): term_id -> the one app socket it is bound to. Never stored or replayed. */
-  private termViews = new Map<string, WebSocket>()
+  private historyAskers = new Map<string, WebSocket>() // history page asker by request_id; the Mac's answer goes to it alone
+  private appReqs = new Map<string, WebSocket>() // MCP apps: request_id -> asker; `app.response` goes only there, never stored
+  private termViews = new Map<string, WebSocket>() // terminal views: term_id -> the one app socket it is bound to
   private browser: FakeBrowserViews // the browser views (core/browser.ts): never stored or replayed
   bridgeFeatures: string[] = [] // what the Mac's hello listed
-  /** A replaced bridge was seen alive (its standby hello was turned away) and no hello has found the slot empty since (presence.superseded). */
-  private superseded = false
-  /** docs/SUBAGENTS.md: the last session.agents snapshot, memory only, handed out in `ready.session_agents`. */
-  private lastAgents: Record<string, unknown> | undefined
+  private superseded = false // a replaced bridge was seen alive and no hello has found the slot empty since
+  private lastAgents: Record<string, unknown> | undefined // the last session.agents snapshot, in `ready.session_agents`
   private opts: FakeRelayOptions
   private port = 0
 
@@ -533,6 +526,7 @@ export class FakeRelay {
       case 'bug.context_result':
       case 'agents_md.file':
       case 'files.put_result':
+      case 'voice.local_result':
       case 'files.sent_list': {
         const p = this.readReqs.get(frame.request_id)
         if (!p || p.want !== frame.type) return // unknown, expired or the wrong answer type: dropped
@@ -577,6 +571,12 @@ export class FakeRelay {
         if (!sock) return // an id nobody opened: dropped
         if (frame.type === 'term.closed') this.termViews.delete(frame.term_id)
         return this.sendTo(sock, 'to_app', raw)
+      }
+      case 'card.code': {
+        // like the real relay (core/hub-bridge-frames.ts): to the one socket that sent that card.resolve, and nothing is stored
+        const sock = this.refSockets.get(frame.ref)
+        if (sock) this.sendTo(sock, 'to_app', raw)
+        return
       }
       case 'turn.push':
         // the real relay pushes it as a reply and keeps nothing for the apps (core/hub-bridge-frames.ts): acked, never sent on

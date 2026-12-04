@@ -3,8 +3,8 @@
 import type { SearchFiltersT, SearchHitT } from '@talos-app/protocol'
 import { MATCH_IN_LABEL } from '@talos-app/protocol'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router'
-import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
+import { useLocation, useNavigate, useNavigationType } from 'react-router'
+import { SearchFallbackError, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { clockTime, dayLabel } from '../../lib/format.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { IconClose, IconSearch } from '../../ui/icons.tsx'
@@ -24,12 +24,18 @@ import {
   searchCached,
   type TimeRange,
 } from './logic.ts'
+import { useSearchEntry } from './searchEntry.ts'
 
-type Sort = 'relevance' | 'newest'
+const PAGE_SIZE = 50
+
+type CacheReason = SearchFallbackError['reason'] | 'mac_offline'
+type NextPage =
+  | { kind: 'remote'; cursor: string }
+  | { kind: 'cached'; rows: SearchHitT[]; shown: number; reason: CacheReason }
 type Status =
   | { kind: 'idle' }
   | { kind: 'loading' }
-  | { kind: 'done'; offline: boolean }
+  | { kind: 'done'; cached: CacheReason | null }
   | { kind: 'error'; message: string }
 
 const select =
@@ -47,25 +53,29 @@ function errorText(e: unknown): string {
 }
 
 export function SearchScreen() {
+  const location = useLocation()
+  const navigation = useNavigationType()
+  const [entry, setEntry] = useState(() => ({ location, mountKey: 0 }))
+  if (location !== entry.location) {
+    // Back and Forward reopen a saved entry. Links within search reuse the form.
+    setEntry({ location, mountKey: navigation === 'POP' ? entry.mountKey + 1 : entry.mountKey })
+  }
+  return <SearchEntry key={entry.mountKey} />
+}
+
+function SearchEntry() {
   const client = useTalosClient()
   const nav = useNavigate()
   const agent = useAgentName()
   const feature = useFeature('search/1')
+  const socketOnline = useTalos((s) => s.connection === 'online')
   const macOnline = useTalos((s) => s.presence.bridge_online)
   const threads = useTalos((s) => s.threads)
-  const cached = useTalos((s) => s.messages)
-  // `?q=` and `?thread=` start a search from elsewhere (Home's "Search all messages", a thread's "Search this thread").
-  const [params] = useSearchParams()
-  const qParam = (params.get('q') ?? '').slice(0, 200)
-  const threadParam = params.get('thread') ?? ''
-  const [text, setText] = useState(qParam)
-  const [threadId, setThreadId] = useState(threadParam)
-  const [from, setFrom] = useState<SearchFiltersT['from']>('any')
-  const [hasFile, setHasFile] = useState(false)
-  const [range, setRange] = useState<TimeRange>('any')
-  const [sort, setSort] = useState<Sort>('relevance')
+  const [{ q: text, thread, from, hasFile, range, sort }, setFields] = useSearchEntry()
+  const threadId = threads.length === 0 || threads.some((t) => t.id === thread) ? thread : ''
+  const setText = (q: string) => setFields((fields) => ({ ...fields, q: q.slice(0, 200) }))
   const [hits, setHits] = useState<SearchHitT[]>([])
-  const [cursor, setCursor] = useState<string | null>(null)
+  const [nextPage, setNextPage] = useState<NextPage | null>(null)
   const [total, setTotal] = useState(0)
   const [index, setIndex] = useState<'ready' | 'indexing' | 'dirty'>('ready')
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
@@ -76,19 +86,9 @@ export function SearchScreen() {
   const inputRef = useRef<HTMLInputElement>(null)
   const q = text.trim()
   const ready = q.length >= MIN_CHARS
-  const offline = !macOnline || feature === 'needs_mac'
+  const fallback = !socketOnline ? 'socket_offline' : !macOnline || feature === 'needs_mac' ? 'mac_offline' : null
 
   useEffect(() => inputRef.current?.focus(), [])
-  // The address can change while this screen stays mounted (a second link into /search): follow it.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only a new address resets the box and the thread filter
-  useEffect(() => {
-    setText(qParam)
-    setThreadId(threadParam)
-  }, [qParam, threadParam])
-  // A thread id that is not one of his threads would filter on something the picker cannot show: drop it.
-  useEffect(() => {
-    if (threadId && threads.length > 0 && !threads.some((t) => t.id === threadId)) setThreadId('')
-  }, [threadId, threads])
 
   const run = useCallback(
     async (more: boolean) => {
@@ -97,69 +97,55 @@ export function SearchScreen() {
         more && frozen.current ? frozen.current : filtersFor({ threadId, from, hasFile, range }, Date.now())
       if (!more) frozen.current = filters
       setStatus({ kind: 'loading' })
+      const showCached = (rows: SearchHitT[], reason: CacheReason, shown = PAGE_SIZE) => {
+        setHits(rows.slice(0, shown))
+        setNextPage(shown < rows.length ? { kind: 'cached', rows, shown, reason } : null)
+        setTotal(rows.length)
+        setStatus({ kind: 'done', cached: reason })
+      }
+      const searchDevice = (reason: CacheReason) =>
+        showCached(searchCached(client.store.getState().messages, q, filters, sort, Infinity), reason)
       try {
-        if (offline) {
-          const rows = searchCached(cached, q, filters, sort)
-          if (mine !== gen.current) return
-          setHits(rows)
-          setCursor(null)
-          setTotal(rows.length)
-          setStatus({ kind: 'done', offline: true })
-          return
-        }
+        if (more && nextPage?.kind === 'cached')
+          return showCached(nextPage.rows, nextPage.reason, nextPage.shown + PAGE_SIZE)
+        if (fallback) return searchDevice(fallback)
         if (!client.search) throw new TalosClientError('search_unavailable', 'Search is not available in this build.')
-        const r = await client.search.search({ q, filters, sort, cursor: more ? cursor : null, limit: 50 })
+        const cursor = more && nextPage?.kind === 'remote' ? nextPage.cursor : null
+        const r = await client.search.search({ q, filters, sort, cursor, limit: PAGE_SIZE })
         if (mine !== gen.current) return
         setHits((prev) => (more ? [...prev, ...r.hits] : r.hits))
-        setCursor(r.nextCursor)
+        setNextPage(r.nextCursor ? { kind: 'remote', cursor: r.nextCursor } : null)
         setTotal(r.totalEstimate)
         setIndex(r.index)
-        setStatus({ kind: 'done', offline: false })
+        setStatus({ kind: 'done', cached: null })
         if (!more) setRecent(pushRecent(q))
       } catch (e) {
         if (mine !== gen.current) return
-        if (e instanceof TalosClientError && e.code === 'mac_offline') {
-          const rows = searchCached(cached, q, filters, sort)
-          setHits(rows)
-          setCursor(null)
-          setTotal(rows.length)
-          setStatus({ kind: 'done', offline: true })
-          return
-        }
+        if (e instanceof SearchFallbackError) return searchDevice(e.reason)
+        if (e instanceof TalosClientError && e.code === 'mac_offline') return searchDevice('mac_offline')
         setHits([])
         setStatus({ kind: 'error', message: errorText(e) })
       }
     },
-    [client, cached, cursor, from, hasFile, offline, q, range, sort, threadId],
+    [client, fallback, from, hasFile, nextPage, q, range, sort, threadId],
   )
 
-  // 300 ms debounce; filters and sort re-run at once (they are choices, not typing).
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `run` changes with `cursor`/`cached`; only the inputs below start a search
+  // biome-ignore lint/correctness/useExhaustiveDependencies: query, filters and connectivity start a fresh search; pagination alone only updates Show more
   useEffect(() => {
+    setNextPage(null)
     if (!ready) {
-      gen.current++
       setHits([])
-      setCursor(null)
       setStatus({ kind: 'idle' })
       return
     }
     const t = setTimeout(() => void run(false), DEBOUNCE_MS)
-    return () => clearTimeout(t)
-  }, [q, ready, threadId, from, hasFile, range, sort, offline])
+    return () => {
+      clearTimeout(t)
+      gen.current++
+    }
+  }, [q, ready, threadId, from, hasFile, range, sort, fallback])
 
   const threadName = useMemo(() => new Map(threads.map((t) => [t.id, t.name])), [threads])
-  const who = (h: SearchHitT) =>
-    h.heartbeat
-      ? 'Heartbeat'
-      : h.via === 'share'
-        ? 'Shared'
-        : h.author === 'owner'
-          ? 'You'
-          : h.author === 'agent'
-            ? agent
-            : h.author === 'hook'
-              ? 'Integration'
-              : 'System'
 
   return (
     <section
@@ -208,7 +194,15 @@ export function SearchScreen() {
         </div>
         {/* biome-ignore lint/a11y/useSemanticElements: a fieldset would add a border and legend; this is a toolbar of filters */}
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filters">
-          <select aria-label="Thread" className={select} value={threadId} onChange={(e) => setThreadId(e.target.value)}>
+          <select
+            aria-label="Thread"
+            className={select}
+            value={threadId}
+            onChange={(e) => {
+              const thread = e.target.value
+              setFields((fields) => ({ ...fields, thread }))
+            }}
+          >
             <option value="">All threads</option>
             {threads.map((t) => (
               <option key={t.id} value={t.id}>
@@ -220,7 +214,10 @@ export function SearchScreen() {
             aria-label="From"
             className={select}
             value={from}
-            onChange={(e) => setFrom(e.target.value as SearchFiltersT['from'])}
+            onChange={(e) => {
+              const from = e.target.value as SearchFiltersT['from']
+              setFields((fields) => ({ ...fields, from }))
+            }}
           >
             <option value="any">Anyone</option>
             <option value="owner">You</option>
@@ -229,7 +226,7 @@ export function SearchScreen() {
           <button
             type="button"
             aria-pressed={hasFile}
-            onClick={() => setHasFile((v) => !v)}
+            onClick={() => setFields((fields) => ({ ...fields, hasFile: !fields.hasFile }))}
             className={`${select} ${hasFile ? 'border-accent bg-accent/15 font-semibold' : ''}`}
           >
             Has file
@@ -238,7 +235,10 @@ export function SearchScreen() {
             aria-label="Time"
             className={select}
             value={range}
-            onChange={(e) => setRange(e.target.value as TimeRange)}
+            onChange={(e) => {
+              const range = e.target.value as TimeRange
+              setFields((fields) => ({ ...fields, range }))
+            }}
           >
             {(Object.keys(RANGE_LABEL) as TimeRange[]).map((r) => (
               <option key={r} value={r}>
@@ -250,7 +250,7 @@ export function SearchScreen() {
             type="button"
             className={`${select} ml-auto`}
             aria-label={`Sorted by ${sort === 'relevance' ? 'best match' : 'newest'}. Switch.`}
-            onClick={() => setSort((s) => (s === 'relevance' ? 'newest' : 'relevance'))}
+            onClick={() => setFields((f) => ({ ...f, sort: f.sort === 'relevance' ? 'newest' : 'relevance' }))}
           >
             {sort === 'relevance' ? 'Best match ⇅' : 'Newest ⇅'}
           </button>
@@ -258,18 +258,13 @@ export function SearchScreen() {
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto" data-testid="search-results">
-        {offline && status.kind !== 'done' && (
-          <Note>Needs your Mac for full search. Messages on this device can still be searched.</Note>
-        )}
-        {status.kind === 'done' && status.offline && (
-          <Note>
-            {macOnline ? 'Your Mac is catching up.' : 'Your Mac is offline.'} Showing matches from messages on this
-            device.
-          </Note>
-        )}
-        {status.kind === 'done' && !status.offline && index !== 'ready' && (
-          <Note testid="search-indexing">Building the search index on your Mac… some results may be missing.</Note>
-        )}
+        <SearchNotice
+          status={status}
+          offline={fallback !== null}
+          macOnline={macOnline}
+          catchingUp={feature === 'needs_mac'}
+          indexing={index !== 'ready'}
+        />
         {status.kind === 'error' && (
           <p role="alert" className="m-0 px-4 py-6 text-text-2">
             {status.message}
@@ -334,7 +329,7 @@ export function SearchScreen() {
               {hits.map((h) => (
                 <li key={`${h.message_id}`}>
                   <HitRow
-                    title={`# ${threadName.get(h.thread_id) ?? h.thread_id} · ${who(h)} · ${dayLabel(h.created_at)} ${clockTime(h.created_at)}`}
+                    title={`# ${threadName.get(h.thread_id) ?? h.thread_id} · ${hitAuthor(h, agent)} · ${dayLabel(h.created_at)} ${clockTime(h.created_at)}`}
                     snippet={h.snippet}
                     marks={h.marks}
                     badge={
@@ -346,7 +341,7 @@ export function SearchScreen() {
                 </li>
               ))}
             </ul>
-            {cursor && (
+            {nextPage && (
               <div className="flex justify-center py-3">
                 <Button variant="outline" onClick={() => void run(true)} disabled={status.kind === 'loading'}>
                   Show more
@@ -358,6 +353,51 @@ export function SearchScreen() {
       </div>
     </section>
   )
+}
+
+function hitAuthor(hit: SearchHitT, agent: string): string {
+  if (hit.heartbeat) return 'Heartbeat'
+  if (hit.via === 'share') return 'Shared'
+  if (hit.author === 'owner') return 'You'
+  if (hit.author === 'agent') return agent
+  if (hit.author === 'hook') return 'Integration'
+  return 'System'
+}
+
+function SearchNotice({
+  status,
+  offline,
+  macOnline,
+  catchingUp,
+  indexing,
+}: {
+  status: Status
+  offline: boolean
+  macOnline: boolean
+  catchingUp: boolean
+  indexing: boolean
+}) {
+  if (status.kind !== 'done') {
+    return offline ? <Note>Needs your Mac for full search. Messages on this device can still be searched.</Note> : null
+  }
+  switch (status.cached) {
+    case 'timeout':
+      return <Note>Your Mac didn't answer in time, so these are only from this device.</Note>
+    case 'socket_offline':
+      return <Note>You're offline. Showing matches from messages on this device.</Note>
+    case 'mac_offline':
+      return (
+        <Note>
+          {!macOnline && 'Your Mac is offline. '}
+          {macOnline && catchingUp && 'Your Mac is catching up. '}
+          Showing matches from messages on this device.
+        </Note>
+      )
+    case null:
+      return indexing ? (
+        <Note testid="search-indexing">Building the search index on your Mac… some results may be missing.</Note>
+      ) : null
+  }
 }
 
 function Note({ children, testid }: { children: ReactNode; testid?: string }) {

@@ -3,9 +3,10 @@
 // the image (it may still be uploading), or why not, so the Mac app can tell the owner and drop the image.
 
 import type { NativeToWebT, WebToNativeT } from '@talos-app/protocol'
-import { ownValue } from '@talos-app/protocol'
+import { MAX_MESSAGE_ATTACHMENTS, ownValue } from '@talos-app/protocol'
 import type { TalosClient } from '../../lib/client.ts'
 import { composerResets, useComposerStore } from '../composer/composerStore.ts'
+import { notAddedWords } from '../composer/uploadError.ts'
 
 type CaptureDrop = Extract<NativeToWebT, { type: 'capture_drop' }>
 type Ack = Extract<WebToNativeT, { type: 'capture_ack' }>
@@ -105,6 +106,16 @@ export function handleCaptureDrop(
   const thread = captureThread(o.client, m.thread_id)
   if (!thread) return Promise.resolve(ack(false, 'no_thread'))
   const store = useComposerStore
+  // A thread that already holds what one message carries would take the image out of the queue and leave it out. The Mac app
+  // has no reason for that, so it is answered ok (the image was received) and the thread's composer says why it is not there.
+  const waiting =
+    (ownValue(store.getState().chips, thread) ?? []).length + (ownValue(store.getState().dropped, thread) ?? []).length
+  if (waiting >= MAX_MESSAGE_ATTACHMENTS) {
+    store.getState().setNotice(thread, notAddedWords(1))
+    const path = `/t/${encodeURIComponent(thread)}`
+    if (typeof location === 'undefined' || location.pathname !== path) o.nav(path)
+    return Promise.resolve(ack(true))
+  }
   const resetsAtStart = composerResets()
   store.getState().dropFiles(thread, [file], { focus: true })
   const path = `/t/${encodeURIComponent(thread)}`

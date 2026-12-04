@@ -44,6 +44,11 @@ export type IdleClock = {
   body: string | null
   /** The last rows above the input box as of the latest look (pane-lines.ts), for workers.json `quiet_lines` after a quiet wait. */
   tail?: string[] | undefined
+  /** The whole screen as of the latest look, and whether that look found only the footer changed (screenBody the same, rows not). */
+  full?: string | undefined
+  footerOnly?: boolean | undefined
+  /** The output time seen with the latest look that found only the footer changed (worker-slots.ts noteFooter); busy masks that one. */
+  footerOut?: number | null | undefined
 }
 
 /** A wall time (a tmux client's key, a time from workers.json) on the monotonic clock as the clock reads now; never in the future. */
@@ -61,11 +66,16 @@ export const activeNow = (c: IdleClock, nowMs: number, nowMono: number): IdleClo
 export function noteScreen(c: IdleClock, rows: string[], nowMs: number, nowMono: number): IdleClock {
   const body = screenBody(rows)
   const changed = c.body !== null && c.body !== body
-  return { ...(changed ? activeNow(c, nowMs, nowMono) : c), body, tail: paneLines(rows) }
+  const full = rows.join('\n')
+  const footerOnly = c.body !== null && !changed && c.full !== undefined && c.full !== full
+  return { ...(changed ? activeNow(c, nowMs, nowMono) : c), body, tail: paneLines(rows), full, footerOnly }
 }
 
 /** What busy last read: the pane's output time as last seen, and when (monotonic s) it was seen to change. */
-export type BusyWatch = { seen: number | null; changedAt: number | null }
+export type BusyWatch = {
+  seen: number | null
+  changedAt: number | null
+}
 export const NEW_BUSY_WATCH: BusyWatch = { seen: null, changedAt: null }
 
 /**
@@ -84,6 +94,16 @@ export function readsBusy(
   const win = WORKER_TIMING.busy_window_s
   const busy = nowMs - outputMs < win * 1000 || (watch.changedAt !== null && mono - watch.changedAt < win)
   return { busy, watch }
+}
+
+/**
+ * The output time busy is read from: tmux's output time moves with every repaint of the footer or status line. `footerOut` is the
+ * exact output time a look that found only the footer changed saw (the idle clock draws the same line); that time and no newer one
+ * is a repaint, and busy keeps the time it already held (`seen`). Any other output time, newer ones included, counts as it is.
+ */
+export function outputForBusy(w: BusyWatch, out: number | null, footerOut: number | null | undefined): number | null {
+  if (out !== null && out === footerOut && w.seen !== null) return w.seen
+  return out
 }
 
 /**

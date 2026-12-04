@@ -50,6 +50,8 @@ import {
   type ErrorCodeT,
   type Frame,
   GENERIC_SELECT_FEATURE,
+  MAIN_DIALOG_CARD_FILE,
+  MAIN_DIALOG_RESULT_FILE,
   NEEDS_YOU_FEATURE,
   newId,
   parseDialogFile,
@@ -307,8 +309,14 @@ export class DialogCards {
   private removeOwn(thread: string, name: string): void {
     if (this.folder(thread, false)) removeFile(this.path(thread, name))
   }
-  /** The card file the Mac reads. Best effort: a failed write is logged, the card itself stands. */
-  private writeCardFile(thread: string, dialogId: string, cardId: string, patch: Partial<DialogCardFileT> = {}): void {
+  /** The card file the Mac reads (Main's also in the shared one for an older Mac). Best effort: a failed write is logged, the card itself stands. */
+  private writeCardFile(
+    thread: string,
+    dialogId: string,
+    cardId: string,
+    patch: Partial<DialogCardFileT> = {},
+    main?: boolean,
+  ): void {
     try {
       const body: DialogCardFileT = DialogCardFile.parse({
         v: 1,
@@ -319,13 +327,40 @@ export class DialogCards {
         at: new Date(this.ctx.clock.now()).toISOString(),
         ...patch,
       })
-      this.writeFile(thread, WORKER_FILES.dialogCard, body)
+      if (!main) {
+        this.writeFile(thread, WORKER_FILES.dialogCard, body)
+        return
+      }
+      this.writeFile(thread, MAIN_DIALOG_CARD_FILE, body)
+      // A Mac that predates the split reads Main's card state in the shared file (it decides from it whether to post its own
+      // line), so Main's card goes there too, unless the shared file holds a worker's card that still waits.
+      const there = this.readFile<DialogCardFileT>(
+        thread,
+        WORKER_FILES.dialogCard,
+        DialogCardFile,
+        DIALOG_FILE_MAX_BYTES,
+      )
+      if (!(there && there.dialog_id !== dialogId && there.status === 'waiting'))
+        this.writeFile(thread, WORKER_FILES.dialogCard, body)
     } catch (e) {
       this.ctx.log.warn('dialog card file not written', { thread, error: (e as Error).message })
     }
   }
-  private readResult(thread: string): DialogResultT | null {
-    return this.readFile<DialogResultT>(thread, WORKER_FILES.dialogResult, DialogResult, DIALOG_FILE_MAX_BYTES)
+  /**
+   * The Mac's result for this dialog. Main's own is `main-dialog-result.json`; until the Mac app writes that name it still
+   * writes the shared `dialog-result.json`, so Main also looks there. A file naming another dialog is never taken (it may be
+   * a worker's on the same default thread), so it is neither returned nor removed.
+   */
+  private readResult(
+    thread: string,
+    dialogId: string,
+    main: boolean | undefined,
+  ): { r: DialogResultT; name: string } | null {
+    for (const name of main ? [MAIN_DIALOG_RESULT_FILE, WORKER_FILES.dialogResult] : [WORKER_FILES.dialogResult]) {
+      const r = this.readFile<DialogResultT>(thread, name, DialogResult, DIALOG_FILE_MAX_BYTES)
+      if (r && r.dialog_id === dialogId) return { r, name }
+    }
+    return null
   }
 
   // ---- the diff ------------------------------------------------------------------------------------------------
@@ -507,7 +542,7 @@ export class DialogCards {
     // Only while the card still waits: the dialog may have gone, been answered or expired while the create was in flight, and
     // the file already says so. Writing "waiting" over that would show the Mac a card that is gone.
     if (this.rec(d.id)?.phase === 'waiting' && ctx.ledger.get(card.id)?.state === 'pending')
-      this.writeCardFile(thread, d.id, card.id)
+      this.writeCardFile(thread, d.id, card.id, {}, isMain)
     emitEvent(ctx.log, DIALOG_CARD_POSTED_EVENT, { dialog_kind: d.kind, thread_id: thread, card_id: card.id })
     this.watch(true)
   }
@@ -529,7 +564,7 @@ export class DialogCards {
       )
     }
     this.save(id, { ...rec, phase: 'closed' })
-    this.writeCardFile(rec.thread, id, rec.card_id, { status: 'closed' })
+    this.writeCardFile(rec.thread, id, rec.card_id, { status: 'closed' }, rec.main)
   }
 
   private send(frame: Of<'card.update'>): void {
@@ -681,7 +716,7 @@ export class DialogCards {
       this.fail(row, NOT_HANDED_OVER())
       return
     }
-    this.writeCardFile(d.thread, d.dialog_id, row.id, { status: 'answered', by: answer?.by, label })
+    this.writeCardFile(d.thread, d.dialog_id, row.id, { status: 'answered', by: answer?.by, label }, found.main)
     emitEvent(ctx.log, DIALOG_CARD_ANSWERED_EVENT, {
       dialog_kind: d.dialog_kind,
       thread_id: d.thread,
@@ -711,9 +746,10 @@ export class DialogCards {
    * once a fresh workers.json shows the dialog gone (`finishByMac`). Label and index must be one of the card's own buttons.
    */
   private takeMacResult(id: string, rec: Rec): void {
-    const r = this.readResult(rec.thread)
-    if (!r || r.dialog_id !== id || r.source !== 'mac') return
-    this.removeOwn(rec.thread, WORKER_FILES.dialogResult)
+    const got = this.readResult(rec.thread, id, rec.main)
+    if (!got || got.r.source !== 'mac') return
+    const r = got.r
+    this.removeOwn(rec.thread, got.name)
     const row = this.ctx.ledger.get(rec.card_id)
     const d = row ? dialogOf(row.binding) : null
     if (!d || !dialogFileFresh(r.at, this.ctx.clock.now())) return
@@ -758,21 +794,28 @@ export class DialogCards {
       }),
     )
     this.save(id, { ...rec, phase: 'done' })
-    this.writeCardFile(rec.thread, id, row.id, {
-      status: 'answered',
-      by: PRESSED_BY(),
-      ...(rec.mac.label ? { label: rec.mac.label } : {}),
-    })
+    this.writeCardFile(
+      rec.thread,
+      id,
+      row.id,
+      {
+        status: 'answered',
+        by: PRESSED_BY(),
+        ...(rec.mac.label ? { label: rec.mac.label } : {}),
+      },
+      rec.main,
+    )
   }
 
   private progressAnswering(id: string, rec: Rec, now: number): void {
-    const r = this.readResult(rec.thread)
-    if (r && r.dialog_id === id) {
+    const got = this.readResult(rec.thread, id, rec.main)
+    if (got) {
+      const { r, name } = got
       if (r.source === 'mac') {
         // a popup press that beat this answer: remembered for the card, taken off the disk
-        this.removeOwn(rec.thread, WORKER_FILES.dialogResult)
+        this.removeOwn(rec.thread, name)
       } else if (r.control_id === rec.control_id && this.resultIsFresh(r, rec, now)) {
-        this.removeOwn(rec.thread, WORKER_FILES.dialogResult)
+        this.removeOwn(rec.thread, name)
         this.finish(id, rec, r)
         return
       }
@@ -870,7 +913,7 @@ export class DialogCards {
     // gone before its time was up (a tap that waited too long for the Mac): the question may still be on the pane with no card
     const early = Date.parse(row.expires_at) - ctx.clock.now() > REOFFER_GRACE_MS
     this.save(id, { ...rec, phase: 'expired', ...(early && !rec.again ? { redo: true as const } : {}) })
-    this.writeCardFile(rec.thread, id, rec.card_id, { status: 'expired' })
+    this.writeCardFile(rec.thread, id, rec.card_id, { status: 'expired' }, rec.main)
     // the line itself is the poll's to post, once REOFFER_GRACE_MS has passed (`tick`): it is in the record, so a bridge restart in between loses nothing
     this.watch(true)
   }

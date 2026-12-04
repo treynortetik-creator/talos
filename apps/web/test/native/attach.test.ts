@@ -1,5 +1,6 @@
 import { AgentConfig } from '@talos-app/protocol'
 import readyFixture from '@talos-app/protocol/fixtures/frames/ready.json'
+import { buildCard } from '@talos-app/testkit'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import { useSession } from '../../src/features/auth/session.ts'
@@ -63,6 +64,15 @@ describe('attachShell', () => {
     useSession.setState({ status: 'anon' })
     expect(threadsMsgs().at(-1)).toMatchObject({ items: [] })
     expect(t.posted.filter((m) => m.type === 'badge').at(-1)).toMatchObject({ count: 0 })
+  })
+  it('the dock badge counts threads with a pending card, the same as the companion’s Needs you (two cards on a thread are one)', () => {
+    const t = setup(true)
+    useSession.setState({ status: 'authed' })
+    const ids = config.threads.slice(0, 3).map((x) => x.id)
+    const cards = ids.flatMap((id) => [buildCard({ thread_id: id }), buildCard({ thread_id: id })])
+    t.client.store.setState({ cards })
+    attachShell(t.shell, t.client)
+    expect(t.posted.filter((m) => m.type === 'badge').at(-1)).toMatchObject({ count: ids.length })
   })
   it('ready is sent again with signed_in true once the Mac pins the device', () => {
     const t = setup(false)

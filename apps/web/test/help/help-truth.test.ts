@@ -251,7 +251,7 @@ describe('Help names only what exists, on the screen it says', () => {
 
   it('every {{command}} is talos-app or a talos-app subcommand the CLI has', () => {
     const cmds = marked(/\{\{(.+?)\}\}/g)
-    expect(cmds.length).toBeGreaterThan(5)
+    // Help sends a Mac to its menu, not to Terminal (test/lib/no-terminal-for-mac.test.ts): any command left must still be real
     for (const c of cmds) {
       const [bin, sub] = c.split(' ')
       expect(bin, c).toBe('talos-app')
@@ -536,9 +536,15 @@ const CLAIMS: Record<string, Proof[]> = {
     has('apps/desktop/Sources/TalosDesktopCore/DevicesPage.swift', '/settings/account#devices'),
     has('apps/desktop/Sources/TalosDesktop/SettingsPhoneTab.swift', 'DevicesPage'),
   ],
-  'Run it on your Mac.': [has(S, 'Run <code>talos-app enroll</code> on your Mac')],
-  'On a phone or computer browser, open the link it prints on that device.': [
-    has(S, 'open the link on the new device'),
+  'In the Talos menu on your Mac, choose Connect a phone… to get the link.': [
+    has(
+      'apps/web/src/lib/hostWords.ts',
+      'PHONE_LINK_STEP = `in the Talos menu on your Mac, choose ${CONNECT_A_PHONE}`',
+    ),
+    has(S, 'PHONE_LINK_STEP'),
+  ],
+  'On a phone or computer browser, open that link on that device.': [
+    has(S, 'then open the link it shows on the new device'),
     has('docs/SETUP.md', 'Open the link on the phone'),
   ],
   'For the iPhone app, copy the link and paste it into the app (Paste a setup link, on its sign-in screen): opening the link on the iPhone opens Safari, which sets up a Home Screen copy instead.':

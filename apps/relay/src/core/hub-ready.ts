@@ -3,7 +3,9 @@
 import {
   ASK_TABS_FEATURE,
   BRIDGE_STANDBY_FEATURE,
+  BROWSER_CLICK_MODS_FEATURE,
   BROWSER_VIEW_FEATURE,
+  CARD_CODE_FEATURE,
   CONFIG_PROPOSE_FEATURE,
   CUSTOM_THEMES_FEATURE,
   FEATURES_IMPLIED_FEATURE,
@@ -21,6 +23,7 @@ import {
   stripDeviceHidden,
   type ThreadT,
   TURN_PUSH_FEATURE,
+  USAGE_SPEND_FEATURE,
   WIDE_FEATURES_FEATURE,
   withLegacyMirror,
 } from '@talos-app/protocol'
@@ -72,13 +75,17 @@ export const readyFrames = {
         .concat(!forApp && bridgeFeatures.includes(ASK_TABS_FEATURE) ? [ASK_TABS_FEATURE] : [])
         // and for the generic menu card: this relay takes the kind and ships a page that draws it
         .concat(!forApp && bridgeFeatures.includes(GENERIC_SELECT_FEATURE) ? [GENERIC_SELECT_FEATURE] : [])
-        // and for the browser panel's stream (core/browser.ts): past the cap, so only to the Mac whose hello lists it, and to an app
-        // while its Mac lists it
-        .concat(
-          (forApp ? this.bridgeHas(BROWSER_VIEW_FEATURE) : bridgeFeatures.includes(BROWSER_VIEW_FEATURE))
-            ? [BROWSER_VIEW_FEATURE]
-            : [],
-        ),
+        // and for the company spend meter's dollars: this relay's schema and the page it ships read them, so that bridge may send them
+        .concat(!forApp && bridgeFeatures.includes(USAGE_SPEND_FEATURE) ? [USAGE_SPEND_FEATURE] : [])
+        // and for the browser panel's stream (core/browser.ts): past the cap, so only to the Mac whose hello lists it, and to every
+        // app (this relay routes it; whether the Mac has it is that Mac's own presence.features, which can change while the app
+        // stays connected)
+        .concat(forApp || bridgeFeatures.includes(BROWSER_VIEW_FEATURE) ? [BROWSER_VIEW_FEATURE] : [])
+        // and for a click's `mods` (the schema is strict, so a relay from before it refuses such a click): the same way. A page sends
+        // them only when this relay lists it AND its Mac does
+        .concat(forApp || bridgeFeatures.includes(BROWSER_CLICK_MODS_FEATURE) ? [BROWSER_CLICK_MODS_FEATURE] : [])
+        // and for a pairing code's frame (card.code, hub-bridge-frames.ts): only the Mac reads this, to know the relay carries it
+        .concat(!forApp && bridgeFeatures.includes(CARD_CODE_FEATURE) ? [CARD_CODE_FEATURE] : []),
     })
     if (!forApp) return base
     const cfg = this.cfg()

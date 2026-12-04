@@ -166,6 +166,13 @@ public struct ReplyLedger: Sendable {
     return fx
   }
 
+  /// The page was replaced (a hung web view swapped for a new one) and is ready again. Its sessionStorage is empty, so it numbers its
+  /// replies from 1 again: what he acknowledged before is the old page's, and a new reply 1 must not be dropped as already shown. What
+  /// is waiting or in flight is kept: the next frame, listing nothing, forgets it as it does for any reply the page no longer holds.
+  public mutating func pageRestarted() {
+    acked = [:]
+  }
+
   /// Teardown (off, hidden, snoozed, quit): the flag goes off now, by the same rules.
   public mutating func stop(windowIsKey: Bool, quiet: Bool) -> Effects {
     var fx = Effects()

@@ -25,6 +25,8 @@ import type { WorkersReader } from '../worker/files.ts'
 import { controlThreadSession } from './session-control.ts'
 import type { Episode, Found } from './session-error-watch.ts'
 import * as W from './session-error-words.ts'
+import { STOP_CARD } from './stop-reason-words.ts'
+import type { StopLine } from './stop-watch.ts'
 import { fieldsFor, offerable, shownLine } from './update-resend.ts'
 
 /** How long the offer stays on the owner's screen. */
@@ -38,10 +40,24 @@ export function isSessionErrorCard(binding: Pick<CardBinding, 'kind' | 'payload'
   return typeof p === 'object' && p !== null && typeof p.session_error === 'object' && p.session_error !== null
 }
 
+/** A stop of the agent that is not an error (stop-watch.ts): the same card, other words, and no Retry for a cut. */
+export type StopFound = {
+  kind: 'stuck' | 'cut'
+  /** The stop's own key: a repeat's first call, else the record the stop is about. One card per stop. */
+  uuid: string
+  at: number | undefined
+  prevAt?: number
+  /** The transcript's last record at the stop: the card is stale once the session has gone past it (a repeat's key is older than that). */
+  last?: string
+}
+const isStop = (f: Found | StopFound): f is StopFound => f.kind === 'stuck' || f.kind === 'cut'
+
 type Payload = {
   thread: string
   session: string
   record: string
+  /** The transcript's last record when the card was made, when that is not `record` (a stop). */
+  last?: string
   reason: string
   primary: Act
   other: Act
@@ -69,6 +85,7 @@ function payloadOf(row: LedgerRow): Payload | undefined {
     reason: p.reason,
     primary,
     other,
+    ...(typeof p.last === 'string' ? { last: p.last } : {}),
     ...(typeof p.message === 'string' ? { message: p.message } : {}),
   }
 }
@@ -115,6 +132,29 @@ export class SessionErrorCards {
     if (!ok) await plain(W.plainLine(ref.name, kind, this.bodyOf(e.found)))
   }
 
+  /**
+   * A card for a stop that is no error (stop-watch.ts posts the line, with its Open terminal button, first). One card per stop: the
+   * watch marks the stop before it posts, so a retried, cleared or told stop is never offered again. Nothing is said when the card
+   * cannot be shown: the line already told the owner.
+   */
+  async raiseStop(a: { thread: string; session: string; line: StopLine; startedAt?: number }): Promise<void> {
+    if (a.line.kind !== 'stuck') return // a question gets no card (stop-reason-words.ts)
+    const ref = threadRef(this.ctx, a.thread)
+    await this.offer({
+      thread: a.thread,
+      name: ref.name,
+      session: a.session,
+      found: {
+        kind: a.line.how === 'cut' ? ('cut' as const) : ('stuck' as const),
+        uuid: a.line.uuid,
+        at: a.line.at,
+        ...(a.line.prevAt !== undefined ? { prevAt: a.line.prevAt } : {}),
+        ...(a.line.last !== undefined ? { last: a.line.last } : {}),
+      },
+      ...(a.startedAt !== undefined ? { startedAt: a.startedAt } : {}),
+    })
+  }
+
   private bodyOf(f: Found): string {
     switch (f.kind) {
       case 'refusal':
@@ -135,11 +175,13 @@ export class SessionErrorCards {
     thread: string
     name: string
     session: string
-    found: Found
+    found: Found | StopFound
     startedAt?: number
   }): Promise<boolean> {
     const { ctx } = this
-    if (a.found.kind === 'auth' || !ThreadId.safeParse(a.thread).success) return false
+    const found = a.found
+    if (found.kind === 'auth' || !ThreadId.safeParse(a.thread).success) return false
+    const stop = isStop(found) ? found : undefined
     const now = ctx.clock.now()
     // Retry only for the message that started the turn that failed: the NEWEST thing handed to the thread, an owner message of the
     // thread's own, sent after the last good answer and no later than the failure. A message sent again is named by its original.
@@ -147,12 +189,15 @@ export class SessionErrorCards {
     const orig = last ? (last.id.includes('~retry') ? last.id.slice(0, last.id.indexOf('~retry')) : last.id) : undefined
     const held = last && orig ? (orig === last.id ? last.n : this.deps.held(orig)) : undefined
     // with no good answer in the part of the file that was read, only a message of this session, sent within the hour, can be the failed one
-    const floor = Math.max(a.startedAt ?? 0, now - 3600_000)
+    // (a stop can come hours after its message: a step may run that long, so only this session's start bounds it)
+    const floor = stop ? (a.startedAt ?? 0) : Math.max(a.startedAt ?? 0, now - 3600_000)
     const fits =
-      last !== undefined && last.at <= (a.found.at ?? Number.POSITIVE_INFINITY) && last.at > (a.found.prevAt ?? floor)
-    const msg = fits && offerable(held) && held.meta.thread_id === a.thread ? held : undefined
+      last !== undefined && last.at <= (found.at ?? Number.POSITIVE_INFINITY) && last.at > (found.prevAt ?? floor)
+    // a cut is carried on with "go on", not sent again (that would redo the whole turn): no Retry for it
+    const msg = fits && stop?.kind !== 'cut' && offerable(held) && held.meta.thread_id === a.thread ? held : undefined
     const msgId = msg ? orig : undefined
-    const retryFirst = a.found.kind === 'servers' || a.found.kind === 'rate' || a.found.kind === 'other'
+    const retryFirst =
+      stop?.kind === 'stuck' || found.kind === 'servers' || found.kind === 'rate' || found.kind === 'other'
     let primary: Act
     let other: Act
     if (msgId) [primary, other] = retryFirst ? ['retry', 'clear'] : ['clear', 'retry']
@@ -162,10 +207,16 @@ export class SessionErrorCards {
       id: newId('c'),
       thread_id: a.thread,
       kind: 'config' as const,
-      title: clipUnits(W.title(a.name, a.found.kind), 120),
-      summary: W.SUMMARY,
+      title: clipUnits(stop ? STOP_CARD.title(a.name, stop.kind) : W.title(a.name, found.kind as never), 120),
+      summary: stop ? STOP_CARD.summary[stop.kind] : W.SUMMARY,
       destination: [{ label: 'Thread', value: clipUnits(a.name, 80) }],
-      body: this.bodyOf(a.found),
+      body: stop
+        ? stop.kind === 'cut'
+          ? STOP_CARD.body.cut
+          : msgId
+            ? STOP_CARD.body.stuck
+            : STOP_CARD.body.stuckNoMessage
+        : this.bodyOf(found as Found),
       body_format: 'plain' as const,
       fields: msgId ? fieldsFor(this.deps.held, [msgId]) : [],
       attachments: [],
@@ -181,8 +232,9 @@ export class SessionErrorCards {
         session_error: {
           thread: a.thread,
           session: a.session,
-          record: a.found.uuid,
-          reason: a.found.kind,
+          record: found.uuid,
+          ...(stop?.last !== undefined && stop.last !== found.uuid ? { last: stop.last } : {}),
+          reason: found.kind,
           primary,
           other,
           ...(msgId ? { message: msgId } : {}),
@@ -236,7 +288,8 @@ export class SessionErrorCards {
     const entry = file?.threads[p.thread]
     if (!entry || entry.session_id !== p.session) return this.end(row, false, W.RESULT.stale, true)
     // the thread must still be where the failure left it: a later turn (or an unreadable transcript) means nothing is done
-    if (this.deps.lastRecord(entry.cwd, p.session) !== p.record) return this.end(row, false, W.RESULT.movedOn, true)
+    if (this.deps.lastRecord(entry.cwd, p.session) !== (p.last ?? p.record))
+      return this.end(row, false, W.RESULT.movedOn, true)
     if (act === 'clear') {
       const r = controlThreadSession(ctx, { thread_id: p.thread, action: 'fresh', by: 'owner' }, this.deps.workers())
       ctx.log.info('session error: clear tapped', { card: row.id, ok: r.ok })

@@ -160,7 +160,8 @@ describe('without perm_over everything is as it was', () => {
     await x.bridge.ctx.permission.onRequest(relayParams(PREVIEW))
     call.close()
     await eventually(() => expect(relayCards(x)).toHaveLength(1))
-    expect(expired(x, card.id)?.reason).toBe('hook_gone')
+    // closeCard sends the channel card first, then the hook card's expiry as a separate frame: the poll can land between them
+    await eventually(() => expect(expired(x, card.id)?.reason).toBe('hook_gone'))
   })
 })
 

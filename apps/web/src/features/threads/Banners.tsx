@@ -4,7 +4,16 @@
 import { useEffect, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { useConnectionMeta } from '../../lib/connectionMeta.ts'
-import { hostSteps, PAIR_WAYS, PC_PAIR, placeWords, useHost, useHostWords } from '../../lib/hostWords.ts'
+import {
+  hostSteps,
+  LINUX_PIN_WAIT,
+  PAIR_WAYS,
+  PC_PAIR,
+  PHONE_LINK_STEP,
+  placeWords,
+  useHost,
+  useHostWords,
+} from '../../lib/hostWords.ts'
 import { useShownConnection, useShownMacOnline } from '../../lib/linkShown.ts'
 import { Button } from '../../ui/index.ts'
 import { HealthLink, useHealthBannerInfo } from '../health/HealthBanner.tsx'
@@ -72,14 +81,15 @@ export function Banners() {
           <>If your PC isn't asking: {PC_PAIR} Your PC needs to be on.</>
         ) : host === null ? (
           <>
-            If your computer isn't asking: {PAIR_WAYS}. Open the new link here, and answer y at the prompt. Your
+            If your computer isn't asking: start pairing on it again ({PAIR_WAYS}), then open the new link here. Your
             computer needs to be on.
           </>
+        ) : host === 'linux' ? (
+          <>{LINUX_PIN_WAIT}</>
         ) : (
           <>
-            {placeWords("If your Mac isn't asking: run ", host)}
-            <code>talos-app enroll</code>
-            {placeWords(' on it, open the new link here, and answer y at the prompt. Your Mac needs to be on.', host)}
+            If your Mac isn't asking: {PHONE_LINK_STEP} to start again, open the new link here, and confirm the four
+            words on your Mac. Your Mac needs to be on.
           </>
         ),
     })

@@ -67,6 +67,8 @@ public enum OnboardingCopy {
   public static let spaceHow = "How to free up space"
   public static let spaceFooter = "Talos asks Apple for its tools once there is room. Try anyway lets Apple\u{2019}s own installer decide."
   public static let details = "Details"
+  public static let updatingTitle = "Updating your agent folder"
+  public static let updatingBody = "Your notes and memory are kept. This takes about a minute."
 
   // 3 Sign in
   public static let signInTitle = "Sign in to Claude"
@@ -90,6 +92,30 @@ public enum OnboardingCopy {
     }
   }
 
+  // 3b Starting Talos (the agent starts before any pairing is offered)
+  public static let startTitle = "Starting Talos"
+  public static let startBody = "Talos is starting your agent on this Mac. This takes a moment."
+  public static let startConnecting = "Starting up\u{2026}"
+  public static let startFailedTitle = "Talos couldn't start"
+  public static let startAgain = "Start again"
+  public static let copyDetails = "Copy details"
+  public static let copiedDetails = "Copied"
+  public static let sendThis = "Send this to whoever gave you Talos."
+  public static let startStopped = "Talos stopped before it was ready."
+  public static let startSlow = "Talos is taking too long to start."
+  public static let startNoServer = "Talos started, but it can't reach your Talos server."
+  public static let startNoStatus = "Talos started, but it can\u{2019}t tell yet whether it is connected."
+  public static let startNotStarted = "Talos couldn't be started."
+  public static let startClosed = "Setup was closed before Talos finished starting."
+
+  // 3c This Mac's own chat window
+  public static let macTitle = "Connect this Mac"
+  public static let macBody = "Talos is signing this Mac's chat window in. Check that the four words in the small Talos window are the same as the ones in the chat window, then press The words match."
+  public static let macWorking = "Connecting this Mac\u{2026}"
+  public static let macFailed = "Talos couldn't connect this Mac this time. Nothing was connected."
+  public static let macClosed = "Setup was closed before this Mac was connected."
+  public static let macNotSignedIn = "This Mac was confirmed, but its chat window didn't sign in. Try again."
+
   // 4a Phone
   public static let phoneTitle = "Use Talos on your phone?"
   public static let phoneBody = "Talk to your agent from anywhere, and answer it when it needs you."
@@ -112,6 +138,7 @@ public enum OnboardingCopy {
   public static let pairMaking = "Making a code for your phone\u{2026}"
   public static let pairConnecting = "Connecting your phone\u{2026}"
   public static let pairNoCode = "No code yet. Try again makes a new one."
+  public static let pairNoAgent = "Talos isn't running on this Mac yet, so your phone can't be connected. Start it, then try again."
   public static let pairFailed = "Talos couldn't connect your phone this time. Nothing was connected."
 
   // Offline
@@ -145,6 +172,11 @@ public enum OnboardingCopy {
   /// With no phone connected the first suggested reply is the phone.
   public static let helloChipsNoPhone = ["Connect my phone"] + helloChips
 
+  // 5b The end with no server to open a chat through yet
+  public static let doneNoServerTitle = "Talos is running"
+  public static let openSettings = "Open settings"
+  public static let doneButton = "Done"
+
   // Advanced and the menu
   public static let menuSetUp = "Set up Talos\u{2026}"
   public static let menuUseFolder = "Use a folder I already have\u{2026}"
@@ -157,9 +189,12 @@ public enum OnboardingCopy {
       readyFooter, continueButton, appleTitle, appleAsking, appleClick, appleClickRest, appleNoWindow, appleInstalling,
       appleInstallingLabel, appleWorking, appleWindowTitle, appleWindowText, appleWindowAgree, appleFooter, appleClosed, tryAgain, spaceTitle, spaceBody(have: 19_160_000_000), spaceHow, spaceAnyway, spaceFooter, signInTitle, signInBody,
       details, signInButton, signInNotYet, signInCouldNot, signInCodeSend, signInWaiting, signInNoBrowser, signInFooter, back, phoneTitle, phoneBody, phoneYes, phoneYesBody, phoneNo,
-      phoneNoBody, pairTitle, pairScanLabel, pairPoint, pairMatch, pairNoMatch, pairFooter, pairMaking, pairConnecting, pairNoCode, pairFailed,
-      offlineTitle, offlineBody, offlineSafe, offlineNote, offlineButton, downloadStopped, helloAsk, menuSetUp, menuUseFolder,
+      phoneNoBody, pairTitle, pairScanLabel, pairPoint, pairMatch, pairNoMatch, pairFooter, pairMaking, pairConnecting, pairNoCode, pairNoAgent, pairFailed,
+      updatingTitle, updatingBody, offlineTitle, offlineBody, offlineSafe, offlineNote, offlineButton, downloadStopped, helloAsk, menuSetUp, menuUseFolder,
       advancedTitle, stepLabel(1), stepLabel(2), stepLabel(3), offlinePaused(pct: 62), appleLeft(minutes: 1), appleLeft(minutes: 3),
+      startTitle, startBody, startConnecting, startFailedTitle, startAgain, copyDetails, copiedDetails, sendThis, startStopped, startSlow, startNoServer, startNoStatus,
+      startNotStarted, startClosed, macTitle, macBody, macWorking, macFailed, macClosed, macNotSignedIn, doneNoServerTitle, openSettings, doneButton,
+      MacSettingsText.noRelayYet,
       helloGreetingNoPhone, helloStatusConnected, helloStatusNoPhone, readyDetail(pct: 62, secondsLeft: 70), readyDetail(pct: 62, secondsLeft: nil),
     ]
     s += welcomeSteps + appleWindowButtons + pairSteps + helloGreeting + helloOffers + helloChips + helloChipsNoPhone

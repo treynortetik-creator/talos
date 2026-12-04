@@ -14,12 +14,13 @@
 #                     the kit code with a backup, merge the new hooks into .claude/settings.json, add memory search). Without --apply that folder
 #                     only gets the plan, and nothing changes. CLAUDE.md, memory/, wiki/, .learnings and .env are never written.
 #   --yes             no confirmation prompt (required when there is no terminal to ask on)
-#   --repoint         an agent whose .mcp.json or start-talos.sh points at ANOTHER clone of this repo is refused unless you
-#                     pass this; it then points both at this clone
-#   Chronos, the scheduler, comes with every Mac install, from apps/chronos in this clone (nothing is fetched), with its Claude
-#                     jobs off until you enable them; an agent that exists gets it added (kit/install.sh --add-to-existing).
+#   --repoint         an agent whose .mcp.json or start-talos.sh points at ANOTHER clone of this repo needs your OK (exit 10; --apply --yes
+#                     repairs it with repair-agent-folder) unless you pass this; it then points both at this clone
+#   Chronos, the scheduler, comes with every install (Mac and Linux), from apps/chronos in this clone (nothing is fetched), with
+#                     its Claude jobs off until you enable them; an agent that exists gets it added (kit/install.sh --add-to-existing).
 #                     A Chronos you made yourself (or run from a folder of your own) is never taken over: --reinstall-chronos moves it here.
-#   --with-chronos    kept for older callers (the Mac app passed it): it adds nothing on a Mac, and never takes over a Chronos of yours.
+#   --with-chronos    does nothing now (Chronos always installs); kept so older callers still work. It prints one line saying so.
+#   --no-chronos      for the tests only: an install without Chronos. Nothing else should use it.
 #   --no-memory-search, --no-reranker: see scripts/install-memory.sh.
 #   --relay-url URL   also set up the bridge (its key and settings) for your relay: a bare https origin, https://<host>, no path, query or user name. Without it
 #                     the installer prints the exact command to run once the relay exists (docs: SETUP.md).
@@ -37,23 +38,24 @@
 # The installer never deletes anything inside an agent folder. A failed kit copy is left for you to move aside.
 # Run it twice and the second run changes nothing and says so. A failed step stops and says what was already done.
 #
-# Exit codes: 0 ok (for a kit 1.x folder without --apply: the plan was printed), 1 a step failed or the folder was refused,
-# 2 bad usage or app not possible here, 3 missing or too-old prerequisites (each named with the no-admin way to get it).
+# Exit codes: 0 ok, 1 a step failed or the folder was refused, 2 bad usage or app not possible here, 3 missing or too-old
+# prerequisites (each named with the no-admin way to get it), 10 NEEDS YOUR OK: an agent folder from an older Talos was only
+# planned and nothing was changed (one plain line on stderr names the flags that consent: --apply --yes). Never 0 for a plan.
 # Test hooks (not for normal use): TALOS_INSTALL_OS overrides `uname -s`; TALOS_INSTALL_DESKTOP_SCRIPTS overrides
 # apps/desktop/scripts.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-KIT="$REPO/kit"; . "$REPO/scripts/install-memory.sh"; . "$REPO/scripts/install-js.sh"   # a new agent's memory defaults; how the packages are installed
+KIT="$REPO/kit"; . "$REPO/scripts/install-memory.sh"; . "$REPO/scripts/install-js.sh"; . "$REPO/scripts/install-old-kit.sh"   # a new agent's memory defaults; how the packages are installed
 MOD="$REPO/plugins/talos-app-mod"
 CLI=(bun --no-env-file run "$REPO/apps/bridge/src/cli.ts")
 DESKTOP="${TALOS_INSTALL_DESKTOP_SCRIPTS:-$REPO/apps/desktop/scripts}"
 OS="${TALOS_INSTALL_OS:-$(uname -s)}"
 
-AGENT_DIR="$HOME/talos-agent"; AGENT_DIR_GIVEN=0; VAULT_RAW=""; WANT_APP=1; DRY=0; YES=0; APPLY=0; NO_TMUX=0; CHRONOS=0; NO_CHRONOS=0; REPOINT=0; RELAY_URL=""; NO_MEMSEARCH=0; NO_RERANKER=0
+AGENT_DIR="$HOME/talos-agent"; AGENT_DIR_GIVEN=0; VAULT_RAW=""; WANT_APP=1; DRY=0; YES=0; APPLY=0; NO_TMUX=0; CHRONOS=1; NO_CHRONOS=0; REPOINT=0; RELAY_URL=""; NO_MEMSEARCH=0; NO_RERANKER=0
 APP_RELAY_FLAG=""     # --no-relay-wait when given here: passed to apps/desktop/scripts/install.sh
 KIT_ARGS=()          # kit/install.sh flags given on our command line, passed through unchanged
-KIT_CHRONOS_ONLY=()  # the subset that means nothing without Chronos (refused without --with-chronos, never silently dropped)
+KIT_CHRONOS_ONLY=()  # the subset that means nothing without Chronos (refused with --no-chronos, never silently dropped)
 usage() { awk 'NR>1 { if ($0 ~ /^#/) print; else exit }' "$0" | sed 's/^# \{0,1\}//'; }
 # A flag's value is never the next flag: `--with-vault --dry-run` must not make "--dry-run" a folder name.
 need_value() { { [ $# -ge 2 ] && [ -n "$2" ] && [ "${2#--}" = "$2" ]; } || { echo "$1 needs a value (got '${2-}')" >&2; exit 2; }; }
@@ -66,8 +68,8 @@ while [ $# -gt 0 ]; do
     --apply) APPLY=1; shift ;;
     --no-tmux) NO_TMUX=1; shift ;;
     --yes|-y) YES=1; shift ;;
-    --with-chronos) CHRONOS=1; CHRONOS_ASKED=1; shift ;;
-    --no-chronos) NO_CHRONOS=1; shift ;;  --no-memory-search) NO_MEMSEARCH=1; shift ;;  --no-reranker) NO_RERANKER=1; shift ;;
+    --with-chronos) echo "Chronos always installs now; --with-chronos does nothing."; shift ;;
+    --no-chronos) NO_CHRONOS=1; CHRONOS=0; shift ;;  --no-memory-search) NO_MEMSEARCH=1; shift ;;  --no-reranker) NO_RERANKER=1; shift ;;
     --repoint) REPOINT=1; shift ;;
     --relay-url) need_value "$@"; RELAY_URL="$2"; shift 2 ;;
     # kit/install.sh flags that take a value
@@ -85,11 +87,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 if [ "$APPLY" = 1 ] && [ "$DRY" = 1 ]; then echo "--apply and --dry-run contradict each other; pick one." >&2; exit 2; fi; memsearch_flags_ok
-if [ "$CHRONOS" = 1 ] && [ "$NO_CHRONOS" = 1 ]; then echo "--with-chronos and --no-chronos contradict each other; pick one." >&2; exit 2; fi
-# Chronos comes with every Mac install; --no-chronos (not in the help) is the tests' switch for an install without it
-[ "$NO_CHRONOS" = 1 ] || [ "${TALOS_INSTALL_OS:-$(uname -s)}" != Darwin ] || CHRONOS=1
 if [ "$CHRONOS" != 1 ] && [ ${#KIT_CHRONOS_ONLY[@]} -gt 0 ]; then
-  echo "${KIT_CHRONOS_ONLY[*]} only does something with Chronos, which this install leaves out (--no-chronos, or not macOS, where --with-chronos adds it). Drop the flag. Nothing was changed." >&2
+  echo "${KIT_CHRONOS_ONLY[*]} only does something with Chronos, which this install leaves out (--no-chronos, for tests). Drop the flag. Nothing was changed." >&2
   exit 2
 fi
 if [ -n "$RELAY_URL" ]; then
@@ -130,6 +129,7 @@ CHANGED=0
 CURRENT="starting"
 say()  { printf '%s\n' "$*"; }
 step() { CURRENT="$1"; printf '\n== %s\n' "$1"; }
+needs_ok() { echo "Your agent folder $AGENT_DIR is from an older Talos and has to be updated to start. Nothing was changed. To update it, run: ./install.sh --agent-dir $(printf '%q' "$AGENT_DIR") --apply --yes" >&2; exit 10; }
 plan() { printf '   would: %s\n' "$*"; }
 skip() { printf '   ok, already done: %s\n' "$*"; }
 did()  { CHANGED=1; DONE+=("$1"); }
@@ -344,9 +344,6 @@ carry_get() { sed -n "s/^$1=//p" "$CARRY_FILE" 2>/dev/null | tail -1; }
 # A kit 1.x agent from before versions were stamped: the kit's own files (CLAUDE.md, memory/, hooks/, scripts/) and no
 # .talos-version that leads anywhere. A link (hooks/ or scripts/ into somewhere else, a .talos-version link that leads nowhere)
 # still counts, so the carry step below can name it and refuse: it never writes through a link.
-is_v1_kit() {
-  [ ! -e "$1/.talos-version" ] && [ -f "$1/CLAUDE.md" ] && [ -d "$1/memory" ] && [ -d "$1/hooks" ] && [ -d "$1/scripts" ]
-}
 if [ -e "$AGENT_DIR" ]; then
   [ -d "$AGENT_DIR" ] || fail 1 "$AGENT_DIR exists and is not a folder."
   # An install that stopped after the kit stamped .talos-version but before the default CLAUDE.md was rendered is not an
@@ -415,25 +412,20 @@ PYEOF
 )"
   if [ -n "$OTHER" ]; then
     printf '%s\n' "$OTHER" >&2
-    fail 1 "this agent is set up from a different clone of the repo, or this installer cannot tell which (listed above). This clone is $REPO. Nothing was changed. To point the agent at this clone, run ./install.sh --repoint; otherwise run the install.sh in the clone it points at."
+    # a stamped old folder (the 11-03 installer stamped before it wrote start-talos.sh): the owner's yes repoints it, else it needs that yes
+    if [ "$APPLY$YES$DRY" = 110 ]; then old_repair; else old_plan; needs_ok; fi
   fi
 fi
 
 # ---------------------------------------------------------------- 2b. a kit 1.x agent with no .talos-version
-# Carried onto this kit with the tools that already exist for it: kit/scripts/upgrade.sh (the kit code, after a full backup,
-# with its own check that no protected file moved, and its gate; it stamps .talos-version), kit/scripts/settings-merge.py (adds
-# missing hook registrations to .claude/settings.json, after its own backup), and talos-app adopt (the talos-app server in
-# .mcp.json, and the MCP-apps hooks in .claude/settings.local.json when a catalog exists).
-# Everything that can be checked is checked before anything is written: the folder's place (the kit's Desktop, Documents,
-# Downloads and synced-folder rules), links on any path a step writes, upgrade.sh's own dry run, settings-merge.py's dry run (it
-# fails on a settings.json that is not valid JSON) and .mcp.json. upgrade.sh runs first so its backup holds the folder as it
-# was; .mcp.json and .claude/settings.json are then added to its receipt before they are written, so its --rollback puts them
-# back too. .talos-carry marks the carry as under way from before the first write to after the last (v1_unfinished above).
-# The gate (the kit's self-test in the upgraded folder, as upgrade.sh would run it) is run by this installer, after upgrade.sh
-# --no-gate, so its result is recorded in .talos-carry: a carry is not done until it passes, and a run that finds a carry whose
-# gate did not pass runs it again before anything else.
-# Without --apply this prints each tool's own plan and changes nothing. Test hooks (not for normal use): TALOS_INSTALL_GATE_CMD is
-# run in the folder instead of the self-test (the output says so); TALOS_INSTALL_MEMSEARCH_CMD instead of setup.sh.
+# Carried onto this kit with the tools that already exist for it: kit/scripts/upgrade.sh (kit code, after a full backup, with its
+# own protected-file check and gate; it stamps .talos-version), kit/scripts/settings-merge.py (adds missing hook registrations)
+# and talos-app repair-agent-folder + adopt (the talos-app server in .mcp.json, other servers kept). Everything checkable is
+# checked first (the folder's place, links on any path a step writes, upgrade.sh's and settings-merge.py's dry runs, .mcp.json).
+# .mcp.json and settings.json go into upgrade.sh's receipt before they are written, so its --rollback puts them back too.
+# .talos-carry marks a carry as under way (v1_unfinished above); the gate result is recorded in it, and a carry whose gate did
+# not pass runs it again first. Without --apply: each tool's plan, nothing changed, exit 10. Test hooks (not for normal use):
+# TALOS_INSTALL_GATE_CMD runs in the folder instead of the self-test; TALOS_INSTALL_MEMSEARCH_CMD instead of setup.sh.
 if [ "$V1" = 1 ]; then
   step "2b/7 Carry this kit 1.x agent onto this kit"
   # no .pyc files in the clone's kit/: upgrade.sh would copy them into the agent as kit files
@@ -514,6 +506,7 @@ if [ "$V1" = 1 ]; then
   # they are installed first, into this clone only, so adopt's own checks run before anything in the folder is written.
   DEPS=0; { [ -f "$REPO/node_modules/.modules.yaml" ] && [ -d "$REPO/apps/bridge/node_modules" ]; } && DEPS=1
   if [ "$APPLY" = 1 ]; then  # every --apply, a rerun too (KIT-8: a pulled fix must not run adopt on old packages)
+    no_session   # before the first write: a session run would stop halfway and leave .talos-carry behind
     CURRENT="2b/7 dependencies of this clone"
     js_install || fail 1 "$JS_INSTALL_WORDS failed in $REPO. Nothing in $AGENT_DIR was changed."
     did "installed dependencies"; DEPS=1
@@ -523,7 +516,11 @@ if [ "$V1" = 1 ]; then
   AD_OUT=""
   if [ "$DEPS" = 1 ]; then
     # (bun's transpiler cache off: a plan writes nothing, in the home folder either)
-    AD_OUT="$(BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 "${CLI[@]}" "${ADOPT[@]}" --dry-run 2>&1)" || { printf '%s\n' "$AD_OUT" | sed 's/^/      /' >&2; fail 1 "talos-app adopt would refuse this folder (its line is above), so nothing was done. Fix what it names${RP:-, or pass --repoint if it names another clone and this is the clone to use}, then run this again. Nothing was changed."; }
+    AD_OUT="$(BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 "${CLI[@]}" "${ADOPT[@]}" --dry-run --exit-plan 2>&1)" || { AD_RC=$?; [ "$AD_RC" = 10 ] || printf '%s\n' "$AD_OUT" | sed 's/^/      /' >&2
+      # its server points at ANOTHER clone (code 3): repair-agent-folder repoints it, so that is a plan needing your OK, never a refusal
+      if [ "$AD_RC" = 3 ]; then AD_OUT="(repair-agent-folder points the talos-app server at this clone)"   # the plan goes on to its end, and the end is exit 10
+      elif [ "$AD_RC" = 10 ]; then :   # the plan would change something: that is what a plan is, shown below
+      else fail 1 "talos-app adopt would refuse this folder (its line is above), so nothing was done. Fix what it names${RP:-, or pass --repoint if it names another clone and this is the clone to use}, then run this again. Nothing was changed."; fi; }
   fi
   if [ -e "$AGENT_DIR/.mcp.json" ]; then
     python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert isinstance(d, dict)' "$AGENT_DIR/.mcp.json" 2>/dev/null \
@@ -540,21 +537,27 @@ if [ "$V1" = 1 ]; then
       say ""
       say "   a) the kit code: kit/scripts/upgrade.sh --dry-run (this installer then runs the gate itself and records it)"
       printf '%s\n' "$UP_OUT" | sed 's/^/      /'
+      for _n in APPLE-NOTES.md UPGRADE.md; do   # the kit's own notes: replaced by this kit's copy, the old one goes into the backup
+        case "
+$WRITES
+" in *"
+$_n
+"*) say "      $_n is replaced by this kit's copy; the old copy is kept in the backup folder" ;; esac
+      done
     fi
     say ""
     say "   b) the hook registrations in .claude/settings.json: kit/scripts/settings-merge.py (dry run)"
     printf '%s\n' "$MG_SHOW" | sed 's/^/      /'
     say ""
-    say "   c) connect the folder: talos-app adopt (the talos-app server in .mcp.json; other servers are kept)"
+    say "   c) connect the folder: talos-app repair-agent-folder, then adopt (the talos-app server in .mcp.json; other servers are kept): $ADOPT_TYPED"
     if [ "$DEPS" != 1 ]; then say "      not checked yet: this clone has no node_modules (--apply installs them first and checks it then): $ADOPT_TYPED"
     else
       printf '%s\n' "$AD_OUT" | sed 's/^/      /'
-      [ "$TTY" = 1 ] || say "      (with --apply it runs only when you type it in Terminal; from here it is printed for you: $ADOPT_TYPED)"
     fi
     carry_memsearch_step; printf '\n== Plan only\n'
     say "Nothing was changed. To do it (upgrade.sh takes a full backup first, and .mcp.json and settings.json go into it):"
     say "  ./install.sh --agent-dir $Q_AGENT --apply"
-    exit 0
+    needs_ok
   fi
   if [ "$YES" != 1 ]; then
     if [ "$TTY" = 1 ]; then
@@ -562,11 +565,9 @@ if [ "$V1" = 1 ]; then
       read -r reply || reply=n
       case "$reply" in y|Y|yes|YES) ;; *) echo "Stopped. Nothing was changed."; exit 1 ;; esac
     else
-      echo "There is no terminal to ask on, so this will not go ahead silently. Run ./install.sh --agent-dir $Q_AGENT --apply --yes to confirm. Nothing was changed." >&2
-      exit 2
+      needs_ok
     fi
   fi
-  ADOPT_LEFT=0
   BACKUP=""
   if [ "$V1_FINISH" != 1 ]; then
     # first write: the carry is under way until this file is removed at the end
@@ -615,20 +616,16 @@ if [ "$V1" = 1 ]; then
   UNDO=""; [ -z "$BACKUP" ] || UNDO=" To go back instead: bash $(printf '%q' "$KIT/scripts/upgrade.sh") --rollback $(printf '%q' "$BACKUP") --into $Q_AGENT"
   "${MERGE[@]}" --apply || fail 1 "kit/scripts/settings-merge.py --apply failed (its output is above). Run ./install.sh --agent-dir $Q_AGENT --apply again: it finishes the merge.$UNDO"
   did "merged the new hook registrations into $AGENT_DIR/.claude/settings.json"
-  CURRENT="2b/7 c) talos-app adopt"
-  if [ "$TTY" = 1 ]; then
-    "${CLI[@]}" "${ADOPT[@]}" --yes || fail 1 "talos-app adopt failed (its line is above)."
-    did "connected $AGENT_DIR (talos-app adopt)"
-  else
-    ADOPT_LEFT=1
-    say "   c) left for you: adopt runs only when you type it in Terminal. Run: $ADOPT_TYPED"
-  fi
+  CURRENT="2b/7 c) talos-app repair-agent-folder, adopt"
+  # --no-layout: the plugin move is not part of a carry (upgrade.sh's rollback below does not cover it)
+  "${CLI[@]}" repair-agent-folder "$AGENT_DIR" --yes --no-layout || fail 1 "talos-app repair-agent-folder failed (its line is above)."
+  "${CLI[@]}" "${ADOPT[@]}" --yes || fail 1 "talos-app adopt failed (its line is above)."
+  did "connected $AGENT_DIR (repair-agent-folder, talos-app adopt)"
   # last write: the carry is done
   rm -f "$CARRY_FILE" || fail 1 "everything is done, but $CARRY_FILE could not be removed; delete it, or the next run tries to finish again."
   printf '\n== Carried onto this kit\n'
   say "Done: $(IFS=';'; echo "${DONE[*]}")"
   [ -z "$BACKUP" ] || say "Undo all of it: bash $(printf '%q' "$KIT/scripts/upgrade.sh") --rollback $(printf '%q' "$BACKUP") --into $Q_AGENT"
-  [ "$ADOPT_LEFT" = 0 ] || say "Still to do, typed by you in Terminal: $ADOPT_TYPED"
   carry_memsearch_step   # the carry is done and its summary printed: a slow or failed search changes neither
   say "Next: ./install.sh --agent-dir $Q_AGENT   (it now finds a Talos agent and adds the launch script, the MCP server and the Mac app)"; exit 0
 fi
@@ -672,7 +669,8 @@ if [ "$ALREADY" = 1 ]; then
       # Run the kit's own dry run so its refusals (a bad --notify, a vault that is not empty) fail this dry run too.
       bash "$KIT/install.sh" "${KARGS[@]}" "${DRYARGS[@]}" || fail 1 "the kit refused this combination in its dry run (its message is above). Nothing was changed."
     else
-      bash "$KIT/install.sh" "${KARGS[@]}" || fail 1 "kit/install.sh --add-to-existing failed (its output is above). It does not copy or overwrite anything in the agent folder; fix the problem and run ./install.sh again with the same flags."
+      did "started adding to the existing agent (the scheduler's move may be part-way)"
+      bash "$KIT/install.sh" "${KARGS[@]}" || fail 1 "kit/install.sh --add-to-existing failed (its output is above). It does not copy or overwrite anything in the agent folder. Anything it already did is kept, and a scheduler move that stopped part-way finishes when you run ./install.sh again with the same flags."
       did "added to the existing agent: ${KIT_ARGS[*]-} $([ "$CHRONOS_ADD" = 1 ] && echo 'Chronos')"
     fi
   else skip "the kit is installed in $AGENT_DIR"; fi
@@ -701,7 +699,8 @@ elif [ "$UNFINISHED" = 1 ]; then
       plan "bash kit/install.sh ${KARGS[*]}   (adds what you asked for)"
       bash "$KIT/install.sh" "${KARGS[@]}" "${DRYARGS[@]}" || fail 1 "the kit refused this combination in its dry run (its message is above). Nothing was changed."
     else
-      bash "$KIT/install.sh" "${KARGS[@]}" || fail 1 "kit/install.sh --add-to-existing failed (its output is above). Fix the problem and run ./install.sh again with the same flags."
+      did "started adding to the agent (the scheduler's move may be part-way)"
+      bash "$KIT/install.sh" "${KARGS[@]}" || fail 1 "kit/install.sh --add-to-existing failed (its output is above). Anything it already did is kept, and a scheduler move that stopped part-way finishes when you run ./install.sh again with the same flags."
       did "added to the agent: ${KIT_ARGS[*]-} $([ "$CHRONOS_ADD" = 1 ] && echo 'Chronos')"
     fi
   fi
@@ -732,7 +731,7 @@ if [ "$RECOMMIT" = 1 ]; then
   GIT_ID=()
   [ -n "$(git -C "$AGENT_DIR" config user.name 2>/dev/null)" ] || GIT_ID+=(-c user.name=Talos)
   [ -n "$(git -C "$AGENT_DIR" config user.email 2>/dev/null)" ] || GIT_ID+=(-c user.email=talos@example.com)
-  ( cd "$AGENT_DIR" && git add memory wiki .claude CLAUDE.md && { git diff --cached --quiet || git ${GIT_ID[@]+"${GIT_ID[@]}"} commit -qm "day zero: the default CLAUDE.md and memory files"; } ) \
+  ( cd "$AGENT_DIR" && git add $(ls -d memory wiki .claude CLAUDE.md 2>/dev/null) && { git diff --cached --quiet || git ${GIT_ID[@]+"${GIT_ID[@]}"} commit -qm "day zero: the default CLAUDE.md and memory files"; } ) \
     || fail 1 "committing the rendered CLAUDE.md failed in $AGENT_DIR. Fix git, then commit them yourself (git add -A && git commit)."
   did "committed the rendered CLAUDE.md and memory files in $AGENT_DIR"
 elif [ "$HAS_COMMIT" = 1 ]; then skip "git repository with a first commit in the agent folder"
@@ -746,7 +745,7 @@ else
   GIT_ID=()
   [ -n "$(git -C "$AGENT_DIR" config user.name 2>/dev/null)" ] || GIT_ID+=(-c user.name=Talos)
   [ -n "$(git -C "$AGENT_DIR" config user.email 2>/dev/null)" ] || GIT_ID+=(-c user.email=talos@example.com)
-  ( cd "$AGENT_DIR" && git add memory wiki .claude CLAUDE.md && git ${GIT_ID[@]+"${GIT_ID[@]}"} commit -qm "day zero" ) \
+  ( cd "$AGENT_DIR" && git add $(ls -d memory wiki .claude CLAUDE.md 2>/dev/null) && git ${GIT_ID[@]+"${GIT_ID[@]}"} commit -qm "day zero" ) \
     || fail 1 "the first commit failed in $AGENT_DIR (git init had already run there; the folder has no commits yet). Fix git, then run ./install.sh again: it retries the commit."
   did "first git commit in $AGENT_DIR"
 fi
@@ -983,7 +982,7 @@ if [ "${VERIFY_WARNED:-0}" -gt 0 ] 2>/dev/null; then say "Also: $([ "$VERIFY_WAR
 cat <<EOF
 
 What next:
-  Start:     $LAUNCH      (the way to start it: it loads the Talos mod and the channel)
+  Start:     $LAUNCH      (it loads the Talos mod and the channel; while the Mac app runs the agent, start it from the app, or run TALOS_EVEN_WITH_APP=1 $LAUNCH)
 EOF
 if [ "$WANT_APP" = 1 ]; then
   printf '  Mac app:   open ~/Applications/Talos.app   (the same agent; it keeps it running and can start at login)\n'

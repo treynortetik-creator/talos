@@ -42,6 +42,8 @@ function setup(
     heard?: { seq: number; until: number }
     remote?: boolean
     offFails?: number
+    /** turnOff waits (and then fails) until the test lets it go: a try that is in flight. */
+    hold?: boolean
   } = {},
 ) {
   const client: FakeClient = createFakeClient({ now: () => NOW })
@@ -51,6 +53,7 @@ function setup(
   let h = 0
   const spoken: string[] = []
   const offCalls: number[] = []
+  const held: Array<() => void> = []
   let cancelCount = 0
   const audio = new Audio()
   let drive!: DriveController
@@ -85,6 +88,7 @@ function setup(
     },
     turnOff: async () => {
       offCalls.push(1)
+      if (opts.hold) await new Promise<void>((r) => held.push(r))
       return { ok: offCalls.length > (opts.offFails ?? 0) }
     },
     fallbackEnabled: () => opts.fallback ?? true,
@@ -128,6 +132,8 @@ function setup(
     drive,
     queue,
     spoken,
+    store: () => drive.store.getState(),
+    held,
     offCalls,
     cancels: () => cancelCount,
     advance,
@@ -422,6 +428,116 @@ describe('DriveController', () => {
       await Promise.resolve()
       expect(t.offCalls).toHaveLength(2)
     })
+    // A failure while the link stays up (a relay 5xx): retried 3 times, at 5 s, 15 s and 45 s, then the owner is told.
+    const flush = async () => {
+      for (let i = 0; i < 5; i++) await Promise.resolve()
+    }
+    const exitWhileOnline = (t: ReturnType<typeof setup>) => {
+      t.drive.watch()
+      t.drivingOn()
+      t.drive.release() // the exit's own try failed; the link is up
+    }
+
+    it('a 5xx with the link up is retried after 5 s and stops at the first success', async () => {
+      const t = setup({ offFails: 1 }) // the 1st try after the exit fails, the 2nd succeeds
+      exitWhileOnline(t)
+      expect(t.store().offNotice).toBe('retrying')
+      t.advance(4_999)
+      await flush()
+      expect(t.offCalls).toHaveLength(0)
+      t.advance(1)
+      await flush()
+      expect(t.offCalls).toHaveLength(1) // fails
+      t.advance(15_000)
+      await flush()
+      expect(t.offCalls).toHaveLength(2) // succeeds
+      t.advance(60_000)
+      await flush()
+      expect(t.offCalls).toHaveLength(2) // no third try
+      expect(t.store().offNotice).toBeNull()
+    })
+
+    it('when every try fails the notice says driving is still on, after exactly 3 tries', async () => {
+      const t = setup({ offFails: 99 })
+      exitWhileOnline(t)
+      for (const ms of [5_000, 15_000, 45_000]) {
+        expect(t.store().offNotice).toBe('retrying')
+        t.advance(ms)
+        await flush()
+      }
+      expect(t.offCalls).toHaveLength(3)
+      expect(t.store().offNotice).toBe('stuck')
+      t.advance(600_000)
+      await flush()
+      expect(t.offCalls).toHaveLength(3) // never a loop
+    })
+
+    it('Try again makes one more try at once and, on success, clears the notice', async () => {
+      const t = setup({ offFails: 3 })
+      exitWhileOnline(t)
+      for (const ms of [5_000, 15_000, 45_000]) {
+        t.advance(ms)
+        await flush()
+      }
+      expect(t.store().offNotice).toBe('stuck')
+      t.drive.tryOffAgain()
+      await flush()
+      expect(t.offCalls).toHaveLength(4)
+      expect(t.store().offNotice).toBeNull()
+    })
+
+    it('a link that drops and returns before the first retry clears its timer; the reconnect try is the only call', async () => {
+      const t = setup({ offFails: 99 })
+      exitWhileOnline(t)
+      t.advance(4_000) // the 5 s timer is still pending
+      offline(t)
+      online(t)
+      t.advance(0)
+      await flush()
+      expect(t.offCalls).toHaveLength(1) // the per-reconnect try, once
+      t.advance(600_000) // a surviving 5 s timer would fire here
+      await flush()
+      expect(t.offCalls).toHaveLength(1)
+      expect(t.store().offNotice).toBe('stuck')
+    })
+
+    it('a try in flight when the link drops and returns does not keep the back-off going', async () => {
+      const t = setup({ hold: true, offFails: 99 })
+      exitWhileOnline(t)
+      t.advance(5_000) // back-off try in flight
+      await flush()
+      offline(t)
+      online(t)
+      t.advance(0) // the reconnect try, also in flight
+      await flush()
+      expect(t.offCalls).toHaveLength(2)
+      for (const release of t.held.splice(0)) release() // both fail
+      await flush()
+      expect(t.store().offNotice).toBe('stuck')
+      t.advance(600_000)
+      await flush()
+      expect(t.offCalls).toHaveLength(2) // nothing scheduled afterwards
+    })
+
+    it('driving turned on again cancels the retries and the notice', async () => {
+      const t = setup({ offFails: 99 })
+      exitWhileOnline(t)
+      t.drive.claim()
+      t.advance(600_000)
+      await flush()
+      expect(t.offCalls).toHaveLength(0)
+      expect(t.store().offNotice).toBeNull()
+    })
+
+    it('a success on the first try shows no notice', async () => {
+      const t = setup()
+      exitWhileOnline(t)
+      t.advance(5_000)
+      await flush()
+      expect(t.offCalls).toHaveLength(1)
+      expect(t.store().offNotice).toBeNull()
+    })
+
     const newWindow = (t: ReturnType<typeof setup>) =>
       t.client.store.setState((s) => ({
         ...s,

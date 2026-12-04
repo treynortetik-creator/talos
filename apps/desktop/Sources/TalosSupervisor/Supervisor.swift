@@ -90,7 +90,7 @@ public final class Supervisor: @unchecked Sendable {
   private var lastExit: ExitInfo?
   var nextRestartIsCold = false
   /// Set by `startAnyway()` for the one cold launch that follows it; spent by that launch (or cleared right after it).
-  private var skipTakeoverOnce = false
+  var skipTakeoverOnce = false
   /// Restart and restore requests, and the automatic restore (SupervisorRecovery.swift).
   var recovery = RecoveryState()
   var lastAgentsPollAt: Double = -.infinity
@@ -180,6 +180,7 @@ public final class Supervisor: @unchecked Sendable {
       // tmux did not answer: nothing is running that we know of, and nothing is started over one that may be
       if self.doubt.attachUnknown {
         self.doubt.attachRetry = allowColdStart
+        if allowColdStart { self.doubt.startWaitSince = self.options.awake() }
         self.audit("attach_unanswered", [:])
         self.publish()
         return
@@ -190,30 +191,6 @@ public final class Supervisor: @unchecked Sendable {
 
   /// Manual Start, Adopt's Continue: a cold start.
   public func start() { q.async { self.detached = false; self.startColdLocked() } }
-
-  /// The one-shot answer to a Blocked screen: start anyway, skipping the takeover check for this launch only. A cold start
-  /// only (a crash restart never gets it), and never while Telegram is among the holders: that ban stands. The flag is
-  /// spent by the next launch attempt of any kind, so a later start is checked again.
-  public func startAnyway() {
-    q.async {
-      // The owner's way out while tmux does not answer: one start goes ahead over the unknown session.
-      if self.doubt.attachRetry != nil {
-        self.doubt.attachRetry = nil
-        self.host.allowStartOverUnknown()
-        self.audit("start_anyway_unanswered", [:])
-        self.startColdLocked()
-        return
-      }
-      guard case .blocked(let blockers) = self.phase, !blockers.contains(where: { $0.resource == .telegram }) else {
-        self.audit("start_anyway_refused", ["phase": "\(self.phase)"])
-        return
-      }
-      self.skipTakeoverOnce = true
-      self.audit("start_anyway", ["holders": blockers.map { "\($0.resource.rawValue):\($0.sessionPid)" }.joined(separator: ",")])
-      self.startColdLocked()
-      self.skipTakeoverOnce = false // whatever happened above (the lock was refused, say), the answer is spent
-    }
-  }
 
   /// [Start a new conversation] after a resume failure: the old id moves to `previous_ids`, then a cold start.
   public func startNewConversation() {
@@ -266,7 +243,7 @@ public final class Supervisor: @unchecked Sendable {
   /// supervisor of the same session (a dev build next to the installed app, `open -n`) stays passive: it watches and
   /// re-attaches after the active one restarts the pane, so a crash gets one restart and at most one Enter.
   private var lockFd: Int32 = -1
-  private var detached = false
+  var detached = false
   var passiveReattach = false
   public var holdsSessionLock: Bool { statusLock.withLock { _holdsLock } }
   private var _holdsLock = false
@@ -466,13 +443,11 @@ public final class Supervisor: @unchecked Sendable {
     let skipCheck = skipTakeoverOnce && kind == .cold
     skipTakeoverOnce = false
     if options.takeoverCheck && !skipCheck {
+      clearDeadBotPid()  // a pid file that names no one is not a holder: removed, not read as one
       let blockers = TakeoverCheck.check(gatherTakeover(env: env, claude: claude))
       if !blockers.isEmpty {
         if retriesRestart(.channelsHeld) { return }
-        phase = .blocked(blockers)
-        audit("blocked", ["holders": blockers.map { "\($0.resource.rawValue):\($0.sessionPid)" }.joined(separator: ",")])
-        emit(.blocked(blockers))
-        publish()
+        enterBlocked(blockers)
         return
       }
     }
@@ -528,8 +503,7 @@ public final class Supervisor: @unchecked Sendable {
       signaller.own(pid, leaderStart: snap?.startTime ?? 0)
       migrateChannelsFlagSeal(claude: claude)
       let fp = launchFingerprint(config, claude)
-      host.setMarker("talos_launch", fp)
-      host.setMarker("talos_session", sessionId)
+      storeLaunchMarkers(fp: fp, sessionId: sessionId)
       let expects = MainChannelFlag.passes(args)
       launch = Launch(
         kind: kind, resumeId: { if case .resume(let id) = mode { return id } else { return nil } }(),
@@ -560,6 +534,7 @@ public final class Supervisor: @unchecked Sendable {
       if restartingAfterCrash { return crashedWithoutChild(String(describing: error)) }
       return fail(.startFailed("\(error)"))
     }
+    host.setPendingMarkers(["talos_launch": launchFingerprint(config, claude), "talos_session": sessionId])  // stored by the very command that makes the pane
     do {
       // A cold start refuses a live pane; a restart replaces the dead one in place (tmux respawn-pane).
       if kind == .cold {
@@ -661,7 +636,7 @@ public final class Supervisor: @unchecked Sendable {
   func launchEnv() -> [String: String] {
     if let e = cachedLaunchEnv { return e }
     let login = probe.loginShellEnv()
-    let e = LoginShellEnv.build(shellEnv: login ?? ProcessInfo.processInfo.environment, overrides: config.env)
+    let e = Self.launchEnvironment(login: login, overrides: config.env)
     // An unreadable login shell (it timed out) leaves the app's own environment, often the bare launchd PATH. desktop.json's `env` is on top
     // either way (PATH included), the fallback is not remembered (the next start tries the login shell again), and the log says so.
     if login == nil { audit("login_env_unreadable", ["path_from": config.env["PATH"] == nil ? "app" : "desktop.json"]); return e }
@@ -677,8 +652,7 @@ public final class Supervisor: @unchecked Sendable {
 
   /// Where `claude` is for this config and env, as a start would find it; remembers nothing (the restart check asks every 5 s).
   func whichClaude(env: [String: String]) -> String? {
-    let raw = config.claudePath == "auto" ? "claude" : PathUtil.expandTilde(config.claudePath, home: options.home)
-    return LoginShellEnv.which(raw, path: env["PATH"], isExecutable: probe.isExecutable)
+    MainClaude.find(claudePath: config.claudePath, home: options.home, env: env, isExecutable: probe.isExecutable)
   }
 
   var talosAppHome: String {
@@ -717,6 +691,9 @@ public final class Supervisor: @unchecked Sendable {
 
   private func tick() {
     let now = clock.now()
+    if doubt.resetting { return }  // the owner's reset is under way (SupervisorTmuxDeadline.swift): nothing is looked at or started under it
+    restartWindowAfterSleep(now)
+    silentTmuxLook(now)
     switch phase {
     case .starting where doubt.pendingAdopt != nil: adoptPendingTick(now)
     case .starting, .running:
@@ -728,13 +705,16 @@ public final class Supervisor: @unchecked Sendable {
         restartAt = nil
         doRestart(now)
       }
+    case .blocked:
+      stopOthersTick(now)
     case .stopping:
-      if doubt.stopRequest != nil { stopRequestTick() } else { continueStop(now) }
+      if doubt.stopRequest != nil { stopRequestTick(now) } else { continueStop(now) }
     case .idle:
       if let allow = doubt.attachRetry { attachRetryTick(allow, now) }
       if passiveReattach { _ = attachLocked() }
     default: break
     }
+    if giveUpIfTmuxStaysSilent() { return }  // after the looks above: a tmux that answers this tick is never given up on
     recoveryTick(now)
     restartCheckTick(now)
     guardHookTick(now)
@@ -972,7 +952,7 @@ public final class Supervisor: @unchecked Sendable {
       ownedGroups: ownedGroupsLocked, agentActivity: phase == .running ? agentActivity : nil, devDialog: launch?.devCard.offer, paneDialog: launch?.paneOffer,
       apiKeyDialog: launch?.apiKeyOffer, safetyDialog: launch?.safetyOffer, safetyPhoneTold: launch?.safetyPhoneTold ?? false,
       devPhoneTold: launch?.devCard.phoneTold ?? false, bridgeLive: launch?.bridgeSeenLive ?? false,
-      configUnreadable: configUnreadable, mainNarrowed: launch?.narrowed, launchPending: launchPendingNow, agentUnreachable: doubt.unreachable.told || doubt.unreachable.ownerAsked,
+      configUnreadable: configUnreadable, mainNarrowed: launch?.narrowed, launchPending: launchPendingNow, agentUnreachable: doubt.unreachable.told || doubt.unreachable.ownerAsked, tmuxWait: tmuxWaitNow,
       runningArgs: recovery.confirmedArgs, devStartMode: launchStartMode)
     statusLock.withLock { _status = s }
   }

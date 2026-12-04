@@ -122,6 +122,7 @@ public class TalosAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         return c
     }()
     private var observer: NSObjectProtocol?
+    private var resetObserver: NSObjectProtocol?
 
     /// The page went away (reload, navigation, web content process death): give the audio route back.
     static func resetSession() {
@@ -137,10 +138,11 @@ public class TalosAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             self?.notifyListeners("remoteCommand", data: data)
         }
         // Every interruption reaches the page (item 6b): it restarts the clip iOS paused when the call is over.
-        TalosAudioPlugin.policy.onInterruption = { [weak self] event in
-            self?.notifyListeners(AudioInterruption.eventName, data: event.payload)
+        TalosAudioPlugin.policy.onInterruptionWithReason = { [weak self] event, reason in
+            self?.notifyListeners(AudioInterruption.eventName, data: event.payload(reason: reason))
         }
         observer = TalosAudioPlugin.observeInterruptions()
+        resetObserver = TalosAudioPlugin.observeMediaServicesReset()
     }
 
     /// iOS's interruption notice as the policy's type. Nil for anything it cannot read: never guessed as a resume.
@@ -159,6 +161,24 @@ public class TalosAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /// iOS's reason for a "began" (the key exists since iOS 14.5, below our 17.0 floor; absent on an `ended`). Nil for a code
+    /// this build does not know.
+    static func interruptionReason(from userInfo: [AnyHashable: Any]?) -> AudioInterruptionReason? {
+        guard let raw = userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt else { return nil }
+        return AudioInterruptionReason(code: raw)
+    }
+
+    /// A media-services reset drops the session's setup: the policy forgets what it applied, so the next set() applies again.
+    static func observeMediaServicesReset(
+        center: NotificationCenter = .default,
+        policy: AudioSessionPolicy = TalosAudioPlugin.policy,
+        queue: DispatchQueue = TalosAudioPlugin.queue
+    ) -> NSObjectProtocol {
+        center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: nil) { _ in
+            queue.async { policy.mediaServicesWereReset() }
+        }
+    }
+
     /// Watches for interruptions and hands each to the policy on its queue: the route step, then the page is told. On `ended`
     /// the route is taken back only when the system says to; otherwise his music resumes on its own.
     static func observeInterruptions(
@@ -168,11 +188,15 @@ public class TalosAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     ) -> NSObjectProtocol {
         center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { note in
             guard let event = interruption(from: note.userInfo) else { return }
-            queue.async { policy.handle(event) }
+            let reason = interruptionReason(from: note.userInfo)
+            queue.async { policy.handle(event, reason: reason) }
         }
     }
 
-    deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
+    deinit {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        if let resetObserver { NotificationCenter.default.removeObserver(resetObserver) }
+    }
 
     @objc func setMode(_ call: CAPPluginCall) {
         guard TalosPluginGate.allows(bridge) else { return call.reject("not allowed from this page") }

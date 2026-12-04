@@ -10,6 +10,9 @@ export const PLUGIN_WORDS = {
     'It is installed for your agent: thread sessions load it (a running one restarts after its turn) and Main loads it after its next restart or reload. Plugin code runs with your agent’s rights.',
   marketplace: 'Marketplace',
   plugin: (key: string) => `Plugin: ${key}`,
+  /** Under the plugin line: the folder an install into Main goes in (home as ~), and who gets it. */
+  installsInto: (folder: string) =>
+    `Installs into ${folder} (this agent’s Claude settings). Every thread here gets it too.`,
   hooks: (events: readonly string[]) => (events.length === 0 ? 'Hooks: none' : `Hooks: ${events.join(', ')}`),
   hooksUnknown: 'Hooks: not checked (the plugin is not on this computer yet)',
   hooksUnreadable: 'Hooks: could not be read, so it may approve tool calls',
@@ -42,6 +45,36 @@ export const PLUGIN_WORDS = {
   failed: (why: string) => `Nothing was added: ${why}`,
   installFailed: (code: string) => `claude plugin install did not finish (${code}).`,
   notThere: 'it did not appear in the installed plugins after the install.',
+  // ----- one thread only (plugin-add/2) -----
+  titleThread: (plugin: string, thread: string) => `Add the ${plugin} plugin to ${thread} only?`,
+  summaryThread:
+    'It is installed for one thread only: that thread loads it (a running session restarts after its turn); Main and the other threads do not. Plugin code runs with your agent’s rights.',
+  thread: 'Thread',
+  /** Under the plugin line of a card for one thread, when the plugin has to be installed. */
+  installsFor: (thread: string, folder: string) =>
+    `Installs for ${thread} only. Its files go in ${folder}; other threads and Main don’t load it.`,
+  /** When the plugin is installed already and only needs switching on for the thread. */
+  switchesOnFor: (thread: string, folder: string) =>
+    `Switches it on for ${thread} only. Its files are already in ${folder}; other threads and Main don’t load it.`,
+  /** The second command of a thread-only install: the install may switch it on for everyone, and this takes that off. */
+  thenOff: (argv: readonly string[]) => `If that switches it on for everyone, it then runs: ${argv.join(' ')}`,
+  noSuchThread: (id: string) => `there is no open thread "${id}" to add it to.`,
+  alreadyThread: (key: string, thread: string) => `${key} is already on for ${thread}.`,
+  addedThread: (key: string, thread: string) =>
+    `Added ${key} for ${thread} only. It loads the next time ${thread} starts; a session that is running restarts after its turn. Main and the other threads do not load it.`,
+  noSession: (thread: string) =>
+    `${thread} has no session of its own, so it would not load it. Add it to this agent instead, or give ${thread} its own session first.`,
+  channelPlugin: (key: string) =>
+    `${key} is a messaging channel plugin, and a thread never loads those, so it was not added.`,
+  stillOn: (key: string) =>
+    `${key} was installed, but it is still switched on for every thread and could not be switched off, so it was not limited to one thread. Nothing was added to any thread. Switch it off in Claude Code on the computer where Talos runs (claude plugin disable ${key} --scope user); the app cannot do that yet.`,
+  threadGone: (thread: string) =>
+    `${thread} is not there any more. The plugin was installed but not added to any thread.`,
+  /** In the answer to a proposal for a thread's plugin list: some listed plugins are not installed. No full stop: it goes after 'Warning:' in a list. */
+  notInstalledYet: (keys: readonly string[]) =>
+    keys.length === 1
+      ? `${keys[0]} is not installed on this computer yet, so it is left out of the launch until it is`
+      : `${keys.join(', ')} are not installed on this computer yet, so they are left out of the launch until they are`,
   notSigned: 'This approval was not signed by your device.',
   restarted:
     'The bridge restarted while this was running, so it is not known whether the plugin was added. Look in Settings > Session > Plugins, and ask again if it is not there.',

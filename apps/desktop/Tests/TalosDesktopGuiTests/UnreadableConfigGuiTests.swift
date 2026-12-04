@@ -9,7 +9,7 @@ import TalosDesktopCore
 // windows use saves or starts. Runs only with TALOS_GUI_TESTS=1, on the scratch HOME `TmuxWorld.root` sets; nothing activates the app.
 
 @MainActor
-@Suite("Mac: an unreadable desktop.json", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
+@Suite("Mac: an unreadable desktop.json", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
 struct UnreadableConfigGuiTests {
   @Test func theMenuSaysWhyAndNoDoorSavesOrStarts() async throws {
     cannotTakeTheKeyboard()
@@ -27,7 +27,7 @@ struct UnreadableConfigGuiTests {
 
     let store = MemoryStore()
     PreSetup.record(.defaults, in: store)
-    let m = SupervisorController(store: store)
+    let m = SupervisorController(store: store, socket: guiTestSocket)
     var begun = 0
     m.beginSession = { _ in begun += 1; return false }
 
@@ -71,7 +71,7 @@ struct UnreadableConfigGuiTests {
     try #require(path.hasPrefix(TmuxWorld.root), "refusing to build a controller on the real config")
     try? FileManager.default.removeItem(atPath: path)
     defer { try? FileManager.default.removeItem(atPath: path) }
-    let m = SupervisorController(store: MemoryStore())
+    let m = SupervisorController(store: MemoryStore(), socket: guiTestSocket)
     m.beginSession = { _ in false }
     #expect(!m.status.configUnreadable && !m.configured && m.statusLine == SupervisorNotice.notSetUp)
     #expect(m.importCommand("claude --one") == nil)

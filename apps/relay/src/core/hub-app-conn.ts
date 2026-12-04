@@ -2,6 +2,7 @@
 // checks every frame passes before a handler sees it (session alive, device pinned, "last used" noted).
 // Handlers of the Hub class (hub.ts), which forwards to them. The frame-by-frame work is in hub-app-frames.ts.
 import {
+  CARD_CODE_FEATURE,
   type Frame,
   type FrameOf,
   MAX_FRAME_BYTES,
@@ -80,6 +81,7 @@ export const appConnFrames = {
       helloSeq: 0,
       wideFeatures: false,
       quietLines: false,
+      cardCode: false,
     }
     this.apps.set(a.id, a)
     a.handshake = this.timers.later(() => {
@@ -165,6 +167,9 @@ export const appConnFrames = {
     // ping, a pong, a hidden report and the relay's own session checks do not: a tab left open overnight is not in use.
     if (SHOWS_A_PERSON.has(frame.type) && (frame.type !== 'visibility' || frame.state === 'visible'))
       noteDeviceUse(a.session?.deviceId ?? null)
+    // The browser's inputs and credits are paced by the browser router's own limit (60 a second a socket), so they give back the
+    // token this bucket took: it would otherwise hold back a picture's credit behind the inputs
+    if (frame.type === 'browser.input' || frame.type === 'browser.ack') a.tokens = Math.min(BURST, a.tokens + 1)
     await this.onAppFrameBuiltin(a, frame, raw)
     if (!HANDLERS_RUN_BEFORE_ACK.has(frame.type)) await this.runAppHandlers(a, frame, raw)
   },
@@ -183,6 +188,7 @@ export const appConnFrames = {
     a.limited = !sessionPinned(a.session)
     a.wideFeatures = frame.client.features?.includes(WIDE_FEATURES_FEATURE) === true
     a.quietLines = frame.client.features?.includes(QUIET_LINES_FEATURE) === true
+    a.cardCode = frame.client.features?.includes(CARD_CODE_FEATURE) === true
     this.sendApp(a, this.ready(!a.limited))
     if (!a.limited && frame.last_seq > 0) this.sendCatchup(a, frame.last_seq)
   },

@@ -179,9 +179,29 @@ struct MainBridgeHealthTests {
     r.start()
     r.answeredAndSettled()
     try r.writeBridgeStatus()
+    // the supervisor sees the fresh status before the clock jumps, as it does within a tick of the bridge's first write on a real Mac
+    r.sup.tickNow()
     r.clock.advance(70)
+    // the background ticker can land here, before the bridge's next write: the status on disk is then 70 s old. Ticked on purpose so
+    // that order is the one tested every run (CI 174ac391e hit it by chance under load); a bridge already seen live is not asked again
+    r.sup.tickNow()
     try r.writeBridgeStatus()
     for _ in 0..<3 { r.sup.tickNow() }
+    #expect(isRunning(r.phase()) && r.sup.status.needsYou == nil, "\(r.phase()) \(String(describing: r.sup.status.needsYou))")
+    #expect(!r.audit.contains("why=bridge"), "audit: \(r.audit)")
+  }
+
+  /// The supervisor's first look at the bridge comes after `bridgeWait` and finds it live: no alarm. No background ticker here, so the
+  /// only ticks are the test's own and none falls between the jump and the fresh write.
+  @Test(arguments: bothHosts)
+  func aBridgeFirstSeenLiveAfterTheWaitIsNoNeedsYou(kind: HostKind) throws {
+    let r = try Rig(kind, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
+    defer { r.teardown() }
+    r.sup.start()
+    r.answeredAndSettled()
+    r.clock.advance(70)
+    try r.writeBridgeStatus()
+    r.sup.tickNow()
     #expect(isRunning(r.phase()) && r.sup.status.needsYou == nil, "\(r.phase()) \(String(describing: r.sup.status.needsYou))")
     #expect(!r.audit.contains("why=bridge"), "audit: \(r.audit)")
   }

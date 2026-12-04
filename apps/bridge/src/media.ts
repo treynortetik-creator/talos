@@ -5,6 +5,7 @@ import {
   constants,
   existsSync,
   fstatSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   statSync,
@@ -154,7 +155,22 @@ export class MediaStore {
 
   /** True when `st` (a stat of a name or of an open handle) is one of the key files: the same device and inode. */
   private isKeyFile(st: { dev: number; ino: number }): boolean {
-    for (const k of [this.p.bridgeKey, this.p.bridgeKeyNext, this.p.bridgeKeyPrev, this.p.modKey]) {
+    const candidates = (() => {
+      try {
+        return readdirSync(this.p.bridgeKeyJoinDir).map((n) => join(this.p.bridgeKeyJoinDir, n))
+      } catch {
+        return [] // no such folder
+      }
+    })()
+    for (const k of [
+      ...candidates,
+      this.p.bridgeKey,
+      this.p.bridgeKeyNext,
+      this.p.bridgeKeyPrev,
+      this.p.bridgeKeyReplaced,
+      this.p.bridgeKeyUndone,
+      this.p.modKey,
+    ]) {
       try {
         const ks = statSync(k)
         if (ks.dev === st.dev && ks.ino === st.ino) return true

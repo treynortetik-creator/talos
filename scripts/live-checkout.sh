@@ -16,8 +16,13 @@ case "${1:-}" in
     [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "live-checkout: the live clone has local changes; refusing" >&2; exit 3; }
     GIT_TERMINAL_PROMPT=0 git fetch -q origin
     full="$(git rev-parse --verify "$sha^{commit}")"
-    TALOS_LIVE_DEPLOY=1 git checkout -q --detach "$full"
+    TALOS_LIVE_DEPLOY=1 git checkout -q --no-overwrite-ignore --detach "$full" ||
+      { echo "live-checkout: git refused to move the live clone (above); nothing was deployed" >&2; exit 5; }   # an ignored file the new tree would write over stays
     echo "$full" > "$marker"   # before the install: a failed install must not leave the marker on the old commit
+    # git exits 0 even when it could not write some files: success only when the tree is really the commit's
+    [ "$(git rev-parse HEAD)" = "$full" ] && [ -z "$(git status --porcelain --untracked-files=no)" ] || {
+      echo "live-checkout: the checkout is not complete; these files differ from ${full:0:12}:" >&2
+      git status --porcelain --untracked-files=no | head -20 >&2; exit 4; }
     pnpm install --frozen-lockfile >/dev/null
     echo "live-checkout: live clone now on ${full:0:12}" ;;
   *) echo "usage: live-checkout.sh mark | status | deploy <sha>" >&2; exit 64 ;;

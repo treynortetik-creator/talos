@@ -19,6 +19,7 @@ import {
   SWITCH_UNREADABLE_NOTE,
   withOsSandbox,
 } from './os-sandbox.ts'
+import { lockedAlwaysRules, PATH_EDIT_OFF_LINE } from './os-sandbox-folder.ts'
 import {
   foldMcpFlags,
   mcpConfigFiles,
@@ -139,6 +140,10 @@ export type MainLaunch = {
   recheck?: () => string | null
   /** The plain line for the owner when config.json could not be read and the lock was therefore kept on (it was on at the last good reading) (audit it, tell the owner). */
   note?: string
+  /** Plain lines for the owner, told once per run (launch-notes.ts sayLaunch). */
+  once?: string[]
+  /** The lock is on but not applied to this launch (the owner's own `--settings`). */
+  unlocked?: true
   /** config.json could not be read: why, and which way the lock was kept (audited either way; only a lock kept on has a `note`). */
   unreadable?: { why: string; keptOn: boolean }
   /** With the lock on: what Talos's own MCP file for Main holds. `leftOut`: names of servers that did not pass the check (never a command or a value). */
@@ -169,14 +174,12 @@ export function mainLaunchArgs(args: string[], talosHome: string, given: LaunchI
   const launch = mainLaunchPath(talosHome)
   const guards = read(file)
   // Main's stored Always allow rules (scope `main`), read now; Claude Code's own engine decides what each one covers
-  const always = alwaysAllowRules(talosHome, 'main', io.read)
+  const alwaysAll = alwaysAllowRules(talosHome, 'main', io.read)
   // on the command line a single-`/` file rule means the project, as Claude Code reads a session's rule: those go in there too
-  const alwaysFlags = alwaysAllowRules(talosHome, 'main', io.read, undefined, 'flags')
+  const alwaysFlagsAll = alwaysAllowRules(talosHome, 'main', io.read, undefined, 'flags')
   // as flags, where the owner's own settings (or an unreadable guards file) leave no file of ours to write them into. Claude Code's
   // flag parser ends a rule at the first `)` and ignores backslashes, then splits on spaces and commas, so a rule whose content holds a
   // bracket could become a bare tool allow the owner never signed: such a rule is left out here (that session asks for it instead)
-  const flagSafe = alwaysFlags.filter(flagSafeRule)
-  const allowFlags = flagSafe.length > 0 ? ['--allowedTools', ...flagSafe] : []
   // only the owner's flags count: past the first `--` every word is the prompt (review R3-4)
   const end = args.indexOf('--')
   const i = args.findIndex((a, n) => (end < 0 || n < end) && (a === '--settings' || a.startsWith('--settings=')))
@@ -195,6 +198,13 @@ export function mainLaunchArgs(args: string[], talosHome: string, given: LaunchI
       notRecorded = true
     },
   )
+  // with the lock on (and Main launched with it: not with the owner's own `--settings`), an edit rule that names a path is not passed on:
+  // it would make that path a sandbox write root
+  const locked = sandboxOn && i < 0
+  const flagSafe = alwaysFlagsAll.filter(flagSafeRule)
+  const allowFlags = flagSafe.length > 0 ? ['--allowedTools', ...flagSafe] : []
+  const always = lockedAlwaysRules(alwaysAll, locked)
+  const pathRulesOff = always.length < alwaysAll.length
   if (i >= 0) {
     // theirs stays exactly where and what it is (a copy would change what its relative paths mean, and later edits would stop
     // reaching Main); the deny goes in as --disallowedTools right before it, so the next word is an option and ends the list
@@ -206,6 +216,14 @@ export function mainLaunchArgs(args: string[], talosHome: string, given: LaunchI
     return {
       args: [...args.slice(0, i), ...allowFlags, ...DISALLOWED_TOOLS_ARGS, ...args.slice(i)],
       warnings: w,
+      ...(sandboxOn
+        ? {
+            unlocked: true as const,
+            once: [
+              "The extra lock isn't applied to Main while its launch arguments include --settings; remove --settings from them, then restart Main.",
+            ],
+          }
+        : {}),
       ...(unreadable ? { unreadable } : {}),
       ...(notRecorded ? { notRecorded: true as const } : {}),
     }
@@ -299,6 +317,7 @@ export function mainLaunchArgs(args: string[], talosHome: string, given: LaunchI
       : {}),
     ...(mcp ? { mcp: { leftOut: mcp.leftOut, notes: mcp.notes } } : {}),
     ...(note ? { note } : {}),
+    ...(pathRulesOff ? { once: [PATH_EDIT_OFF_LINE] } : {}),
     ...(unreadable ? { unreadable } : {}),
     ...(notRecorded ? { notRecorded: true as const } : {}),
   }

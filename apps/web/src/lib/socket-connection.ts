@@ -1,7 +1,15 @@
 // The WebSocket: connect, hello/ready, ping and pong, reconnect backoff, the session probe, and the wire send
 // helper.
-import { newId, newUlid, parseFrame, QUIET_LINES_FEATURE, WIDE_FEATURES_FEATURE, WS_CLOSE } from '@talos-app/protocol'
-import { NoAnswerError, TalosClientError } from './client.ts'
+import {
+  CARD_CODE_FEATURE,
+  newId,
+  newUlid,
+  parseFrame,
+  QUIET_LINES_FEATURE,
+  WIDE_FEATURES_FEATURE,
+  WS_CLOSE,
+} from '@talos-app/protocol'
+import { NoAnswerError } from './client.ts'
 import { endReasonOf, HttpError } from './http.ts'
 import { releaseAllAcks } from './reloadHold.ts'
 import { MAX_CLOCK_OFFSET_MS } from './socket-constants.ts'
@@ -79,8 +87,9 @@ export function createSocketConnection(c: SocketCtx) {
           device_id: c.key?.deviceId,
           last_seq: store.getState().lastSeq,
           visible: isVisible(),
-          // this build reads a features list of up to FEATURES_MAX: the relay then sends the bridge's whole list
-          client: { ...info, features: [WIDE_FEATURES_FEATURE, QUIET_LINES_FEATURE] },
+          // this build reads a features list of up to FEATURES_MAX: the relay then sends the bridge's whole list; and it draws a pairing code
+          // (CardCodeSheet), so the relay may send this socket a `card.code` after its own tap
+          client: { ...info, features: [WIDE_FEATURES_FEATURE, QUIET_LINES_FEATURE, CARD_CODE_FEATURE] },
         }),
       )
     }
@@ -286,10 +295,11 @@ export function createSocketConnection(c: SocketCtx) {
     stopPing()
     clearLinkTimers()
     c.inboxSocketGone(sock)
-    rejectAllPending(new NoAnswerError('internal', 'Connection lost'))
+    const error = new NoAnswerError('internal', 'Connection lost')
+    rejectAllPending(error)
     // A history page is sent back to the socket that asked for it: with that socket gone it will not come. Failing the
     // request also clears what it left behind (the `latestRequests` entry a newest-page request holds until it ends).
-    for (const fail of [...c.historyErrors.values()]) fail(new TalosClientError('internal', 'Connection lost'))
+    for (const fail of [...c.historyErrors.values()]) fail(error)
   }
 
   function rejectAllPending(err: Error) {

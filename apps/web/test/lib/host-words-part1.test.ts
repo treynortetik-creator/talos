@@ -41,17 +41,17 @@ describe("hostSteps: commands and controls in each host's words", () => {
   it("a Mac's sentences are the app's sentences as they were, byte for byte", () => {
     const m = hostSteps('mac')
     expect(m.keyFix).toBe(
-      'On the Mac, run talos-app doctor. It prints the key line your server needs: paste it into your server settings and deploy again. The setup guide has the steps.',
+      'Your server turned away this Mac’s key. An Advanced step for whoever runs your server: on this Mac, run talos-app doctor, copy the key line it prints into your server settings, and deploy again. The setup guide has the steps.',
     )
     expect(m.superseded).toBe(
-      'Talos on the older computer reconnects on its own within a minute or two. If it does not, restart your agent on your Mac. If you did not start Talos on a second computer, run talos-app rotate on the Mac.',
+      'Talos on the older computer reconnects on its own within a minute or two. If it does not, this Mac’s key is probably in use elsewhere, so it needs a new one. An Advanced step for whoever runs your server: on this Mac, run talos-app rotate.',
     )
     expect(m.asleep('7 days')).toBe(
-      'Wake the Mac and check that Claude is still running in its terminal. Your messages wait on the server for up to 7 days.',
+      'Wake the Mac and open Talos on it: if your agent has stopped, choose Start your agent in the Talos menu bar. Your messages wait on the server for up to 7 days.',
     )
     expect(m.modQuiet).toBe('Check that Claude is still running on your Mac with the Talos mod loaded.')
     expect(m.loginProof).toBe(
-      "This device couldn't prove its key. Run talos-app enroll on your Mac to set it up again.",
+      "This device couldn't prove its key. Open Talos on your Mac and connect this device again.",
     )
     expect(m.answerThere).toBe(
       'It stopped at a question only the Mac can answer. In the Talos menu bar, choose Advanced, then Show my agent’s screen…. In Talos Terminal, pick this thread under Thread agents, and answer it there. Then press Restart here to start it again',
@@ -60,7 +60,7 @@ describe("hostSteps: commands and controls in each host's words", () => {
       "It stopped for a reason this version doesn't know. In the Talos menu bar, choose Advanced, then Show my agent’s screen…, to see what happened",
     )
     expect(m.rotate).toBe(
-      'If you did not start Talos on a second computer on purpose, run talos-app rotate on your Mac.',
+      'If you did not start Talos on a second computer on purpose, this Mac needs a new key. An Advanced step for whoever runs your server: on this Mac, run talos-app rotate.',
     )
     expect(m.dialogHere).toBe("This prompt can't be shown here. Answer it at the Mac.")
     expect(m.dialogExpired).toBe('Expired. Nobody answered in time; your agent is still waiting at the Mac.')

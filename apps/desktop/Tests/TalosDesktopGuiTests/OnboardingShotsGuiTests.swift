@@ -88,17 +88,23 @@ struct OnboardingShotsGuiTests {
     try await shot("apple-tools-need-space", flow([.getStarted, .toolsNeedSpace(have: 19_160_000_000)]))
     try await shot("sign-in", flow([.getStarted, .downloadDone(signedIn: false)]))
     try await shot("sign-in-waiting", flow([.getStarted, .downloadDone(signedIn: false), .signInPressed]), .init(signInLink: "https://claude.ai/x"))
-    try await shot("phone", flow([.getStarted, .downloadDone(signedIn: true)]))
-    // the same step with the pair screen's outlined pills, and its failure
-    try await shot("pair-failed", flow([.getStarted, .downloadDone(signedIn: true), .phoneLinkKnown(true), .choosePhone, .pairFailed(OnboardingCopy.pairFailed)]))
-    try await shot("pair-waiting", flow([.getStarted, .downloadDone(signedIn: true), .phoneLinkKnown(true), .choosePhone, .pairLink(link)]))
+    try await shot("start", flow([.getStarted, .downloadDone(signedIn: true)]))
+    try await shot("start-failed", flow([.getStarted, .downloadDone(signedIn: true), .agentFailed("Another agent is already using this account.")]))
+    try await shot("this-mac", flow([.getStarted, .downloadDone(signedIn: true), .agentUp(hasServer: true, thisMacPinned: false)]))
+    try await shot("this-mac-failed", flow([.getStarted, .downloadDone(signedIn: true), .agentUp(hasServer: true, thisMacPinned: false), .macFailed(OnboardingCopy.macFailed)]))
     try await shot(
-      "pair", flow([.getStarted, .downloadDone(signedIn: true), .phoneLinkKnown(true), .choosePhone, .pairLink(link), .pairWords(["amber", "falcon", "river", "stone"])]))
+      "no-server", flow([.getStarted, .downloadDone(signedIn: true), .agentUp(hasServer: false, thisMacPinned: true), .chooseThisMacOnly]), .init(finalNoServer: true))
+    try await shot("phone", flow([.getStarted, .downloadDone(signedIn: true), .agentUp(hasServer: true, thisMacPinned: true)]))
+    // the same step with the pair screen's outlined pills, and its failure
+    try await shot("pair-failed", flow([.getStarted, .downloadDone(signedIn: true), .agentUp(hasServer: true, thisMacPinned: true), .phoneLinkKnown(true), .choosePhone, .pairFailed(OnboardingCopy.pairFailed)]))
+    try await shot("pair-waiting", flow([.getStarted, .downloadDone(signedIn: true), .agentUp(hasServer: true, thisMacPinned: true), .phoneLinkKnown(true), .choosePhone, .pairLink(link)]))
+    try await shot(
+      "pair", flow([.getStarted, .downloadDone(signedIn: true), .agentUp(hasServer: true, thisMacPinned: true), .phoneLinkKnown(true), .choosePhone, .pairLink(link), .pairWords(["amber", "falcon", "river", "stone"])]))
     try await shot("offline", flow([.getStarted, .downloadProgress(pct: 62), .downloadOffline]))
     try await render(HelloPreview(phoneConnected: true), size: OB.helloSize, to: dir + "/hello.png")
     try await render(HelloPreview(phoneConnected: false), size: OB.helloSize, to: dir + "/hello-no-phone.png")
 
-    for n in ["main", "ready", "ready-after-apple-tools", "apple-tools-asking", "apple-tools-installing", "apple-tools-need-space", "sign-in", "sign-in-waiting", "phone", "pair", "offline", "hello", "hello-no-phone", "pair-failed"] {
+    for n in ["main", "ready", "ready-after-apple-tools", "start", "start-failed", "this-mac", "this-mac-failed", "no-server", "apple-tools-asking", "apple-tools-installing", "apple-tools-need-space", "sign-in", "sign-in-waiting", "phone", "pair", "offline", "hello", "hello-no-phone", "pair-failed"] {
       #expect(FileManager.default.fileExists(atPath: dir + "/\(n).png"))
     }
   }

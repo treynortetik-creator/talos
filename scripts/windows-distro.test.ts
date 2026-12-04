@@ -1117,7 +1117,7 @@ describe('setup-user.sh: the checkout becomes the release, keeping what it had o
 describe('setup-user.sh: what it downloads (R1-6)', () => {
   const sh = readFileSync(join(ROOT, 'apps', 'windows', 'distro', 'setup-user.sh'), 'utf8')
   it('pins every download to a SHA-256 written in the script, and runs no script from the network', () => {
-    for (const tool of ['NODE', 'BUN', 'PNPM', 'CLAUDE', 'CHRONOS'])
+    for (const tool of ['NODE', 'BUN', 'PNPM', 'CLAUDE'])
       expect(sh, tool).toMatch(new RegExp(`^${tool}_SHA256=[0-9a-f]{64} `, 'm'))
     expect(sh).not.toMatch(/curl[^\n]*\|\s*(ba)?sh/)
     expect(sh).not.toMatch(/SHASUMS|^\s*(run )?npm /m)
@@ -1191,186 +1191,470 @@ describe('setup-user.sh: a kept supervisor.json moves to the newly pinned Claude
   })
 })
 
-// Chronos in the distro (setup-user.sh install_chronos), run on its own: the download is a stand-in tarball, its install.sh
-// and bin/chronos stand-ins that write down how they were run. Real tar, real files.
-describe("setup-user.sh: Chronos, pinned, with a fresh install's jobs Talos's to run", () => {
+// Chronos in the distro (setup-user.sh chronos_before and chronos_after), run on their own. The install between them is the
+// root installer's (the kit installs apps/chronos from this repo; nothing is downloaded), so a stand-in plays it: it makes what
+// Chronos's installer makes, and writes down that it ran. The switch is a stand-in bin/chronos that writes down how it was run.
+describe("setup-user.sh: Chronos from this repo, with a fresh install's jobs Talos's to run", () => {
   const sh = readFileSync(join(ROOT, 'apps', 'windows', 'distro', 'setup-user.sh'), 'utf8')
   const fn = sh.slice(sh.indexOf('# >>> install_chronos'), sh.indexOf('# <<< install_chronos'))
-  const commit = /^CHRONOS_COMMIT=([0-9a-f]{40}) /m.exec(sh)?.[1] ?? ''
+  const scope = join(ROOT, 'kit', 'scripts', 'install-chronos-scope.sh')
   const made: string[] = []
   afterEach(() => {
     for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true })
   })
-  /** a home, and a tarball laid out as codeload's: chronos-<commit>/install.sh, whose stand-in makes what install.sh makes */
   function world() {
     const t = mkdtempSync(join(tmpdir(), 'chronos-'))
     made.push(t)
     const home = join(t, 'home')
     mkdirSync(home)
-    const src = join(t, 'src', `chronos-${commit}`)
-    mkdirSync(join(src, 'bin'), { recursive: true })
-    writeFileSync(
-      join(src, 'install.sh'),
-      '#!/bin/sh\necho "install.sh $*" >> "$HOME/.ran"\nmkdir -p "$HOME/.local/share/chronos/bin" "$HOME/.config/chronos"\n' +
-        '[ -f "$HOME/.config/chronos/jobs.json" ] || echo "[]" > "$HOME/.config/chronos/jobs.json"\n' +
-        'cp "$(dirname "$0")/bin/chronos" "$HOME/.local/share/chronos/bin/chronos"\n',
-      { mode: 0o755 },
-    )
-    writeFileSync(
-      join(src, 'bin', 'chronos'),
-      '#!/bin/sh\necho "chronos $*" >> "$HOME/.ran"\necho \'{"ok": true}\'\n',
-      {
-        mode: 0o755,
-      },
-    )
-    const tgz = join(t, 'chronos.tgz')
-    expect(spawnSync('tar', ['-czf', tgz, '-C', join(t, 'src'), `chronos-${commit}`]).status).toBe(0)
-    return { t, home, tgz }
+    return { t, home }
   }
-  const install = (w: ReturnType<typeof world>, dry = '0') =>
-    spawnSync(
-      'bash',
-      [
-        '-c',
-        `set -euo pipefail\nrun() { if [ "$DRY" = 1 ]; then echo "would run: $1"; else "$@"; fi; }\n` +
-          `fetch_pinned() { echo "fetch $1 $2" >> "$HOME/.ran"; cp "$TGZ" "$3"; }\n` +
-          `DRY="$1" CHRONOS_COMMIT=${commit} CHRONOS_SHA256=abc\n${fn}\ninstall_chronos`,
-        'x',
-        dry,
-      ],
-      { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', HOME: w.home, TGZ: w.tgz } },
-    )
-  const ran = (w: ReturnType<typeof world>) => {
+  type W = ReturnType<typeof world>
+  /** what the root installer leaves: a config, empty jobs and the runtime's bin/chronos, unless they are there */
+  const FAKE_INSTALL = [
+    'fake_install() {',
+    '  echo "install" >> "$HOME/.ran"',
+    '  mkdir -p "$HOME/.local/share/chronos/bin" "$HOME/.config/chronos"',
+    '  [ -f "$HOME/.config/chronos/config.json" ] || echo "{}" > "$HOME/.config/chronos/config.json"',
+    '  [ -f "$HOME/.config/chronos/jobs.json" ] || echo "[]" > "$HOME/.config/chronos/jobs.json"',
+    // the kit records whose Chronos it is before it runs Chronos's installer
+    '  mkdir -p "$HOME/.config/talos"; echo "/the/repo/apps/chronos" > "$HOME/.config/talos/chronos-dir"',
+    '  cat > "$HOME/.local/share/chronos/bin/chronos" <<\'STUB\'',
+    '#!/bin/sh',
+    'echo "chronos $*" >> "$HOME/.ran"',
+    '[ -e "$HOME/.fail-once" ] && { rm "$HOME/.fail-once"; exit 1; }',
+    'if [ -e "$HOME/.refuse" ]; then echo \'{"error": {"code": "bad_request"}}\'; else echo \'{"ok": true}\'; fi',
+    'STUB',
+    '  chmod +x "$HOME/.local/share/chronos/bin/chronos"',
+    '}',
+    'not_added() { echo "not_added" >> "$HOME/.ran"; }',
+    '',
+  ].join('\n')
+  /** one Setup pass: `steps` are run in order (before, an install, after); the first failing one stops it, as set -e does */
+  const pass = (w: W, steps: string[] = ['chronos_before', 'fake_install', 'chronos_after'], dry = '0') =>
+    spawnSync('bash', ['-c', `set -euo pipefail\nDRY="$1"\n${fn}\n${FAKE_INSTALL}\n${steps.join('\n')}`, 'x', dry], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH ?? '', HOME: w.home },
+    })
+  const ran = (w: W) => {
     const p = join(w.home, '.ran')
     return existsSync(p) ? readFileSync(p, 'utf8') : ''
   }
   const SWITCH = 'chronos api config set session_runner talos approval_required true\n'
+  const cfg = (w: W, f: string) => join(w.home, '.config', 'chronos', f)
 
-  it('a fresh install: the pinned tarball from codeload, its install.sh as on a Mac, then its jobs handed to Talos', () => {
+  it("downloads nothing: no pinned tarball, no commit, no codeload, and the install is the root installer's", () => {
+    expect(sh).not.toMatch(/CHRONOS_COMMIT|CHRONOS_SHA256|codeload|chronos\.tgz/)
+    expect(sh.match(/\bcurl /g)).toHaveLength(1) // only fetch_pinned's, for the toolchain
+    // the mark is made before ./install.sh and the switch after it
+    const i = sh.indexOf('(cd "$REPO" && ./install.sh')
+    expect(sh.indexOf('\nchronos_before\n')).toBeGreaterThan(0)
+    expect(sh.indexOf('\nchronos_before\n')).toBeLessThan(i)
+    expect(sh.indexOf('\nchronos_after\n')).toBeGreaterThan(i)
+  })
+
+  it('a fresh install: the root installer puts Chronos in, then its jobs are handed to Talos', () => {
     const w = world()
-    const r = install(w)
+    const r = pass(w)
     expect(r.status, r.stderr).toBe(0)
-    expect(ran(w)).toBe(
-      `fetch https://codeload.github.com/treynortetik-creator/chronos/tar.gz/${commit} abc\n` +
-        `install.sh --quiet --no-ui --workspace ${w.home}/chronos-workspace\n` +
-        SWITCH,
-    )
+    expect(ran(w)).toBe(`install\n${SWITCH}`)
     expect(r.stdout).toBe('Chronos: set up for Talos\n')
+    expect(existsSync(cfg(w, '.talos-adopt'))).toBe(false)
   })
 
   it('a second run changes nothing', () => {
     const w = world()
-    expect(install(w).status).toBe(0)
-    const before = ran(w)
-    const r = install(w)
+    expect(pass(w).status).toBe(0)
+    const r = pass(w)
     expect(r.status, r.stderr).toBe(0)
-    expect(ran(w)).toBe(before)
+    expect(ran(w).split(SWITCH)).toHaveLength(2) // the switch was made once
     expect(r.stdout).toBe('')
   })
 
-  it('jobs the owner already had are left as they are: installed, but never switched', () => {
+  it('a Chronos the owner made (a config and jobs, no pin) is left as it is: no mark, no switch, no record', () => {
     const w = world()
     mkdirSync(join(w.home, '.config', 'chronos'), { recursive: true })
-    writeFileSync(join(w.home, '.config', 'chronos', 'jobs.json'), '[{"id":"mine"}]\n')
-    expect(install(w).status).toBe(0)
-    expect(ran(w)).toContain('install.sh ')
+    writeFileSync(cfg(w, 'config.json'), '{}\n')
+    writeFileSync(cfg(w, 'jobs.json'), '[{"id":"mine"}]\n')
+    expect(pass(w, ['chronos_before', 'chronos_after']).status).toBe(0)
     expect(ran(w)).not.toContain('config set')
+    expect(existsSync(cfg(w, '.talos-adopt'))).toBe(false)
+    expect(existsSync(join(w.home, '.config', 'talos', 'chronos-dir'))).toBe(false)
+  })
+
+  it("a config with no jobs file is the owner's too: never switched", () => {
+    const w = world()
+    mkdirSync(join(w.home, '.config', 'chronos'), { recursive: true })
+    writeFileSync(cfg(w, 'config.json'), '{}\n')
+    expect(pass(w, ['chronos_before', 'chronos_after']).status).toBe(0)
+    expect(existsSync(cfg(w, '.talos-adopt'))).toBe(false)
+    expect(ran(w)).toBe('')
   })
 
   it('a run stopped between the install and the switch makes the switch on the next run', () => {
     const w = world()
-    // the switch fails once: Setup stops there (set -e), the install done and pinned
     writeFileSync(join(w.home, '.fail-once'), '')
-    const failing = install({
-      ...w,
-      tgz: (() => {
-        const src = join(w.t, 'src', `chronos-${commit}`)
-        writeFileSync(
-          join(src, 'bin', 'chronos'),
-          '#!/bin/sh\necho "chronos $*" >> "$HOME/.ran"\n[ -e "$HOME/.fail-once" ] && { rm "$HOME/.fail-once"; exit 1; }\necho \'{"ok": true}\'\n',
-          { mode: 0o755 },
-        )
-        const tgz = join(w.t, 'failing.tgz')
-        spawnSync('tar', ['-czf', tgz, '-C', join(w.t, 'src'), `chronos-${commit}`])
-        return tgz
-      })(),
-    })
-    expect(failing.status).not.toBe(0)
-    const r = install(w)
+    // the switch fails once: Setup stops there (set -e), the install done
+    expect(pass(w).status).not.toBe(0)
+    expect(existsSync(cfg(w, '.talos-adopt'))).toBe(true)
+    const r = pass(w)
     expect(r.status, r.stderr).toBe(0)
     expect(ran(w).split(SWITCH)).toHaveLength(3) // tried, failed; made on the second run
-    expect(ran(w).match(/install\.sh /g)).toHaveLength(1)
+    expect(r.stdout).toBe('Chronos: set up for Talos\n')
   })
 
   it("a refusal in Chronos's answer (exit 0, no ok) fails Setup and keeps the mark, so the next run switches", () => {
     const w = world()
-    const src = join(w.t, 'src', `chronos-${commit}`)
-    writeFileSync(
-      join(src, 'bin', 'chronos'),
-      '#!/bin/sh\necho "chronos $*" >> "$HOME/.ran"\n' +
-        'if [ -e "$HOME/.refuse" ]; then echo \'{"error": {"code": "bad_request"}}\'; else echo \'{"ok": true}\'; fi\n',
-      { mode: 0o755 },
-    )
-    spawnSync('tar', ['-czf', w.tgz, '-C', join(w.t, 'src'), `chronos-${commit}`])
     writeFileSync(join(w.home, '.refuse'), '')
-    const r = install(w)
+    const r = pass(w)
     expect(r.status).not.toBe(0)
     expect(r.stderr).toContain('Chronos did not take the switch to Talos')
     rmSync(join(w.home, '.refuse'))
-    expect(install(w).stdout).toBe('Chronos: set up for Talos\n')
+    expect(pass(w).stdout).toBe('Chronos: set up for Talos\n')
     expect(ran(w).split(SWITCH)).toHaveLength(3)
   })
 
   it('a dry run after a stopped run says it would switch, and keeps the mark for the real run', () => {
     const w = world()
     writeFileSync(join(w.home, '.fail-once'), '')
-    const src = join(w.t, 'src', `chronos-${commit}`)
-    writeFileSync(
-      join(src, 'bin', 'chronos'),
-      '#!/bin/sh\necho "chronos $*" >> "$HOME/.ran"\n[ -e "$HOME/.fail-once" ] && { rm "$HOME/.fail-once"; exit 1; }\necho \'{"ok": true}\'\n',
-      { mode: 0o755 },
-    )
-    spawnSync('tar', ['-czf', w.tgz, '-C', join(w.t, 'src'), `chronos-${commit}`])
-    expect(install(w).status).not.toBe(0)
-    const dry = install(w, '1')
+    expect(pass(w).status).not.toBe(0)
+    const dry = pass(w, ['chronos_before', 'chronos_after'], '1')
     expect(dry.status, dry.stderr).toBe(0)
     expect(dry.stdout).toContain('would hand')
-    expect(existsSync(join(w.home, '.config', 'chronos', '.talos-adopt'))).toBe(true)
-    expect(install(w).stdout).toBe('Chronos: set up for Talos\n')
+    expect(existsSync(cfg(w, '.talos-adopt'))).toBe(true)
+    expect(pass(w).stdout).toBe('Chronos: set up for Talos\n')
   })
 
   it('the config folder gone (the runtime kept) is a fresh install again: installed and switched', () => {
     const w = world()
-    expect(install(w).status).toBe(0)
+    expect(pass(w).status).toBe(0)
     rmSync(join(w.home, '.config', 'chronos'), { recursive: true })
-    const r = install(w)
+    const r = pass(w)
     expect(r.status, r.stderr).toBe(0)
-    expect(ran(w).match(/install\.sh /g)).toHaveLength(2)
     expect(ran(w).split(SWITCH)).toHaveLength(3)
   })
 
-  it('a download that is not the pinned file installs nothing and fails', () => {
+  it('Chronos not in place (its install said "not added") is said plainly, never fails Setup, and the next run finishes it', () => {
     const w = world()
-    const r = spawnSync(
+    const r = pass(w, ['chronos_before', 'not_added', 'chronos_after'])
+    expect(r.status, r.stderr).toBe(0)
+    expect(r.stdout).toContain('not in place yet')
+    expect(existsSync(cfg(w, '.talos-adopt'))).toBe(true)
+    expect(pass(w).stdout).toBe('Chronos: set up for Talos\n')
+  })
+
+  it("a Chronos an earlier Setup downloaded (the .talos-pin) is Talos's own: recorded so the install moves it, jobs kept, no mark", () => {
+    const w = world()
+    const rt = join(w.home, '.local', 'share', 'chronos')
+    mkdirSync(rt, { recursive: true })
+    writeFileSync(join(rt, '.talos-pin'), '670c94c1e51dd7680209f7dae52d31a8c5147be2\n')
+    mkdirSync(join(w.home, '.config', 'chronos'), { recursive: true })
+    writeFileSync(cfg(w, 'config.json'), '{}\n')
+    writeFileSync(cfg(w, 'jobs.json'), '[{"id":"theirs"}]\n')
+    expect(pass(w, ['chronos_before']).status).toBe(0)
+    const rec = readFileSync(join(w.home, '.config', 'talos', 'chronos-dir'), 'utf8').trim()
+    expect(existsSync(join(rt, '.talos-pin'))).toBe(false)
+    expect(existsSync(cfg(w, '.talos-adopt'))).toBe(false)
+    expect(readFileSync(cfg(w, 'jobs.json'), 'utf8')).toBe('[{"id":"theirs"}]\n')
+    // and the kit's own rule calls that record Talos's (the older clone's place), so the install moves it onto apps/chronos
+    const rule = spawnSync(
       'bash',
       [
         '-c',
-        `set -euo pipefail\nrun() { "$@"; }\nfetch_pinned() { return 1; }\nDRY=0 CHRONOS_COMMIT=${commit} CHRONOS_SHA256=abc\n${fn}\ninstall_chronos`,
+        `. "${scope}"; chronos_record_is_ours "${rec}" "/the/repo/apps/chronos" "$HOME/.local/share/talos/chronos"`,
       ],
       { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', HOME: w.home } },
     )
-    expect(r.status).not.toBe(0)
-    expect(ran(w)).toBe('')
-    expect(existsSync(join(w.home, '.local', 'share', 'chronos', '.talos-pin'))).toBe(false)
+    expect(rule.status, rule.stderr).toBe(0)
   })
 
   it('a dry run says what it would do and changes nothing', () => {
     const w = world()
-    const r = install(w, '1')
+    const r = pass(w, ['chronos_before', 'chronos_after'], '1')
     expect(r.status, r.stderr).toBe(0)
-    expect(r.stdout).toContain('would run: fetch_pinned')
     expect(ran(w)).toBe('')
+    expect(existsSync(join(w.home, '.config'))).toBe(false)
     expect(existsSync(join(w.home, '.local'))).toBe(false)
+  })
+})
+
+// The same two steps against the REAL Chronos (apps/chronos, copied into a temp home as the install leaves it): what a job's
+// state really is after Setup. The install between them is still a stand-in; the folder it makes is ~/talos-agent.
+describe('setup-user.sh: a Chronos that moved over, and the plain jobs, with the real Chronos', () => {
+  const sh = readFileSync(join(ROOT, 'apps', 'windows', 'distro', 'setup-user.sh'), 'utf8')
+  const fn = sh.slice(sh.indexOf('# >>> install_chronos'), sh.indexOf('# <<< install_chronos'))
+  const made: string[] = []
+  afterEach(() => {
+    for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true })
+  })
+  const job = (id: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    name: id,
+    time: '07:00',
+    days: 'daily',
+    catchup_min: 1440,
+    enabled: true,
+    in_session: false,
+    notify: 'always',
+    once: null,
+    created: '2026-10-01T00:00:00',
+    updated: '2026-10-01T00:00:00',
+    ...extra,
+  })
+  const PLAIN = job('talos-weekly-snapshot', { kind: 'command', command: 'echo hi' })
+  function world(opts: { config?: boolean; jobs?: unknown[]; pin?: boolean; mark?: boolean; record?: boolean }) {
+    const t = mkdtempSync(join(tmpdir(), 'chronos-real-'))
+    made.push(t)
+    const home = join(t, 'home')
+    const rt = join(home, '.local', 'share', 'chronos')
+    mkdirSync(rt, { recursive: true })
+    mkdirSync(join(home, 'talos-agent'))
+    mkdirSync(join(home, 'chronos-workspace'))
+    writeFileSync(join(home, 'chronos-workspace', 'old.txt'), 'the old workspace stays\n')
+    for (const d of ['bin', 'lib'])
+      expect(spawnSync('cp', ['-R', join(ROOT, 'apps', 'chronos', d), join(rt, d)]).status).toBe(0)
+    const cd = join(home, '.config', 'chronos')
+    mkdirSync(cd, { recursive: true })
+    if (opts.config !== false)
+      writeFileSync(
+        join(cd, 'config.json'),
+        `${JSON.stringify({ workspace: join(home, 'chronos-workspace'), approval_required: true, session_runner: 'talos' })}\n`,
+      )
+    if (opts.jobs) {
+      writeFileSync(join(cd, 'jobs.json'), `${JSON.stringify(opts.jobs, null, 2)}\n`)
+      for (const j of opts.jobs as { id: string; kind?: string }[]) {
+        if (j.kind === 'command') continue
+        mkdirSync(join(cd, 'jobs', j.id), { recursive: true })
+        writeFileSync(join(cd, 'jobs', j.id, 'prompt.md'), 'Say hello.\n')
+      }
+    }
+    if (opts.pin) writeFileSync(join(rt, '.talos-pin'), '670c94c1e51dd7680209f7dae52d31a8c5147be2\n')
+    if (opts.mark) writeFileSync(join(cd, '.talos-adopt'), '')
+    if (opts.record) {
+      mkdirSync(join(home, '.config', 'talos'), { recursive: true })
+      writeFileSync(join(home, '.config', 'talos', 'chronos-dir'), `${join(ROOT, 'apps', 'chronos')}\n`)
+    }
+    return { t, home, rt, cd }
+  }
+  type W = ReturnType<typeof world>
+  // a fixed clock (noon, after every test job's 07:00 and inside its day-long catch-up window), so "due" never depends on the hour
+  const CLOCK = { CHRONOS_TEST_MODE: '1', CHRONOS_NOW: '2026-12-02T12:00' }
+  const pass = (w: W, steps = ['chronos_before', 'chronos_after'], dry = '0') =>
+    spawnSync('bash', ['-c', ['set -euo pipefail', 'DRY="$1"', fn, ...steps].join('\n'), 'x', dry], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH ?? '', HOME: w.home },
+    })
+  /** the owner's jobs were approved when he adopted them on the old distro: write those records, so a due job is due, not held */
+  const approveAll = (w: W) =>
+    expect(
+      spawnSync(
+        'python3',
+        [
+          '-I',
+          '-c',
+          "import sys; sys.path.insert(0, sys.argv[1]); import chronoslib as C, chronos_write as W; cfg = C.load_config(); [W.approve_on_disk(cfg, j['id'], 'adopt') for j in W.read_jobs(cfg)]",
+          join(w.rt, 'lib'),
+        ],
+        { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', HOME: w.home } },
+      ).status,
+    ).toBe(0)
+  /** what the tick would start now: `chronos due`, as the tick asks it */
+  const due = (w: W) => {
+    const r = spawnSync(join(w.rt, 'bin', 'chronos'), ['due'], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH ?? '', HOME: w.home, ...CLOCK },
+    })
+    expect(r.status, r.stderr).toBe(0)
+    return r.stdout
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => l.split('|')[0])
+      .sort()
+  }
+  const snap = (w: W) => {
+    const r = spawnSync(join(w.rt, 'bin', 'chronos'), ['api', 'snapshot'], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH ?? '', HOME: w.home, ...CLOCK },
+    })
+    expect(r.status, r.stderr).toBe(0)
+    const by: Record<string, { paused: boolean; enabled: boolean; today: string }> = {}
+    for (const s of JSON.parse(r.stdout).schedules) by[s.id] = s
+    return by
+  }
+  const unpause = (w: W, id: string) =>
+    spawnSync(join(w.rt, 'bin', 'chronos'), ['api', 'pause'], {
+      encoding: 'utf8',
+      input: JSON.stringify({ scope: { id }, paused: false }),
+      env: { PATH: process.env.PATH ?? '', HOME: w.home },
+    })
+  const cfgOf = (w: W) => JSON.parse(readFileSync(join(w.cd, 'config.json'), 'utf8'))
+  const MOVED =
+    'Your scheduled Claude job moved over and is paused: resume it in the Schedules tab when you want it to run. It now runs in your agent folder.\n'
+
+  it("an old Setup's Chronos moves over: its Claude job is paused, its plain job runs, the workspace is the agent folder, and one line says so", () => {
+    const w = world({
+      pin: true,
+      jobs: [job('owner-brief'), job('owner-plain', { kind: 'command', command: 'echo x' })],
+    })
+    const before = readFileSync(join(w.cd, 'jobs.json'), 'utf8')
+    const r = pass(w)
+    expect(r.status, r.stderr).toBe(0)
+    expect(r.stdout).toBe(MOVED)
+    const s = snap(w)
+    expect(s['owner-brief']?.paused).toBe(true)
+    expect(s['owner-plain']?.paused).toBe(false)
+    // the job's definition is untouched, so turning it back on restores it exactly
+    expect(readFileSync(join(w.cd, 'jobs.json'), 'utf8')).toBe(before)
+    expect(cfgOf(w).workspace).toBe(join(w.home, 'talos-agent'))
+    expect(readFileSync(join(w.home, 'chronos-workspace', 'old.txt'), 'utf8')).toBe('the old workspace stays\n')
+    expect(existsSync(join(w.cd, '.talos-migrate'))).toBe(false)
+  })
+
+  it('a second run does not pause a job the owner turned back on', () => {
+    const w = world({ pin: true, jobs: [job('owner-brief')] })
+    expect(pass(w).stdout).toBe(MOVED)
+    expect(unpause(w, 'owner-brief').status).toBe(0)
+    const r = pass(w)
+    expect(r.status, r.stderr).toBe(0)
+    expect(r.stdout).toBe('')
+    expect(snap(w)['owner-brief']?.paused).toBe(false)
+  })
+
+  it('several jobs are counted, a disabled one is not, and none moved means no line', () => {
+    const w = world({ pin: true, jobs: [job('a-one'), job('a-two'), job('a-off', { enabled: false })] })
+    expect(pass(w).stdout).toBe(
+      'Your 2 scheduled Claude jobs moved over and are paused: resume them in the Schedules tab when you want them to run. They now run in your agent folder.\n',
+    )
+    const none = world({ pin: true, jobs: [job('owner-plain', { kind: 'command', command: 'echo x' })] })
+    expect(pass(none).stdout).toBe('')
+    expect(cfgOf(none).workspace).toBe(join(none.home, 'talos-agent'))
+  })
+
+  it('a fresh distro prints no moved-over line, and its workspace is left to the install', () => {
+    const w = world({ config: false })
+    const r = pass(w, ['chronos_before', 'chronos_after'])
+    expect(r.stdout).not.toContain('moved over')
+    expect(existsSync(join(w.cd, '.talos-migrate'))).toBe(false)
+  })
+
+  it("a Setup that stopped inside the old installer (the mark and a config, no pin, no record) is Talos's too: recorded, and migrated", () => {
+    const w = world({ mark: true, jobs: [job('owner-brief')] })
+    const b = pass(w, ['chronos_before'])
+    expect(b.status, b.stderr).toBe(0)
+    expect(existsSync(join(w.home, '.config', 'talos', 'chronos-dir'))).toBe(true)
+    expect(existsSync(join(w.cd, '.talos-migrate'))).toBe(true)
+    const a = pass(w, ['chronos_after'])
+    expect(a.status, a.stderr).toBe(0)
+    expect(a.stdout).toContain('Chronos: set up for Talos\n')
+    expect(a.stdout).toContain('moved over and is paused')
+    expect(snap(w)['owner-brief']?.paused).toBe(true)
+  })
+
+  it('a mark with no config is a fresh install, not a move', () => {
+    const w = world({ config: false, mark: true })
+    pass(w, ['chronos_before'])
+    expect(existsSync(join(w.home, '.config', 'talos', 'chronos-dir'))).toBe(false)
+    expect(existsSync(join(w.cd, '.talos-migrate'))).toBe(false)
+  })
+
+  it('Talos\'s plain jobs are approved, so "on" means they run: not held, while an owner\'s job without a record stays held', () => {
+    const w = world({ record: true, jobs: [PLAIN, job('owner-plain', { kind: 'command', command: 'echo x' })] })
+    const r = pass(w, ['chronos_after'])
+    expect(r.status, r.stderr).toBe(0)
+    const s = snap(w)
+    expect(s['talos-weekly-snapshot']?.today).not.toBe('held')
+    expect(s['owner-plain']?.today).toBe('held')
+    // and a second pass changes nothing
+    expect(pass(w, ['chronos_after']).stdout).toBe('')
+  })
+
+  it('no Claude job can start between the install and the pause: the move holds every start, and lifts the hold at the end', () => {
+    const w = world({ pin: true, jobs: [job('owner-brief')] })
+    approveAll(w)
+    expect(due(w)).toEqual(['owner-brief']) // control: with nothing held, the tick would start it
+    expect(pass(w, ['chronos_before']).status).toBe(0)
+    // the install (which turns the timer on) happens here: the job is due, and nothing may start it
+    expect(due(w)).toEqual([])
+    const r = pass(w, ['chronos_after'])
+    expect(r.status, r.stderr).toBe(0)
+    expect(r.stdout).toBe(MOVED)
+    expect(existsSync(join(w.home, '.chronos', 'PAUSED'))).toBe(false) // the hold is lifted ...
+    expect(due(w)).toEqual([]) // ... and the job itself is paused
+  })
+
+  it('a Setup that dies between the install and the pause leaves the hold on, and the next run finishes the move', () => {
+    const w = world({ pin: true, jobs: [job('owner-brief')] })
+    approveAll(w)
+    expect(pass(w, ['chronos_before']).status).toBe(0)
+    // the run dies here; Setup starts again from the top
+    expect(due(w)).toEqual([])
+    const r = pass(w)
+    expect(r.status, r.stderr).toBe(0)
+    expect(r.stdout).toBe(MOVED)
+    expect(existsSync(join(w.home, '.chronos', 'PAUSED'))).toBe(false)
+    expect(snap(w)['owner-brief']?.paused).toBe(true)
+  })
+
+  it("an owner's own pause-all is never lifted by the move", () => {
+    const w = world({ pin: true, jobs: [job('owner-brief')] })
+    mkdirSync(join(w.home, '.chronos'), { recursive: true })
+    writeFileSync(join(w.home, '.chronos', 'PAUSED'), '')
+    expect(pass(w).stdout).toBe(MOVED)
+    expect(existsSync(join(w.home, '.chronos', 'PAUSED'))).toBe(true)
+  })
+
+  it('only jobs that run in the background are paused: one that runs in a Talos thread stays as it was, and is not counted', () => {
+    const w = world({
+      pin: true,
+      jobs: [job('in-thread', { in_session: true, headless: false }), job('both-ways', { in_session: true })],
+    })
+    // a background-and-thread ("both") job can run in the background too, so it is paused
+    expect(pass(w).stdout).toBe(MOVED)
+    const s = snap(w)
+    expect(s['in-thread']?.paused).toBe(false)
+    expect(s['both-ways']?.paused).toBe(true)
+  })
+
+  it('the agent folder is the one the kit recorded, not a guess', () => {
+    const w = world({ pin: true, jobs: [job('owner-brief')] })
+    const mine = join(w.t, 'my-agent')
+    mkdirSync(mine)
+    mkdirSync(join(w.home, '.config', 'talos'), { recursive: true })
+    writeFileSync(join(w.home, '.config', 'talos', 'agent-dir'), `${mine}\n`)
+    expect(pass(w).stdout).toBe(MOVED)
+    expect(cfgOf(w).workspace).toBe(mine)
+  })
+
+  it('a Setup that fails while its hold is on says the scheduler is held, and how it ends; one that succeeds says nothing of it', () => {
+    const w = world({ pin: true, jobs: [job('owner-brief')] })
+    const failed = pass(w, ['chronos_before', 'false'])
+    expect(failed.status).not.toBe(0)
+    expect(failed.stderr).toContain(
+      'Chronos: the scheduler is held (nothing starts) until Setup is run again, or you tap Resume in the Schedules tab.',
+    )
+    const ok = pass(w)
+    expect(ok.status, ok.stderr).toBe(0)
+    expect(ok.stderr).not.toContain('is held')
+    // a failure after the hold is lifted does not say it
+    const w2 = world({ pin: true, jobs: [job('owner-brief')] })
+    expect(pass(w2).status).toBe(0)
+    const later = pass(w2, ['false'])
+    expect(later.stderr).not.toContain('is held')
+  })
+
+  it('the move mark is written before the hold, so a kill between them never leaves a hold nothing lifts', () => {
+    const text = sh.slice(sh.indexOf('chronos_before() {'), sh.indexOf('# chronos_migrated:'))
+    expect(text.indexOf('echo made >')).toBeGreaterThan(0)
+    expect(text.indexOf('echo made >')).toBeLessThan(text.indexOf('>"$hd/PAUSED"'))
+  })
+
+  it('a dry run of a move says what it would do and changes nothing', () => {
+    const w = world({ pin: true, jobs: [job('owner-brief')] })
+    const r = pass(w, ['chronos_before', 'chronos_after'], '1')
+    expect(r.status, r.stderr).toBe(0)
+    expect(existsSync(join(w.rt, '.talos-pin'))).toBe(true)
+    expect(existsSync(join(w.cd, '.talos-migrate'))).toBe(false)
+    expect(snap(w)['owner-brief']?.paused).toBe(false)
   })
 })
 

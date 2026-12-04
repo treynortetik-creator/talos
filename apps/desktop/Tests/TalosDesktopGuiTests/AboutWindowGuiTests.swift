@@ -10,7 +10,7 @@ import TalosTestSupport
 // The Talos About window. Runs only with TALOS_GUI_TESTS=1. Screenshots go to TALOS_ALLOW_SHOTS_DIR (else a scratch folder) as about-<state>-<light|dark>.png.
 
 @MainActor
-@Suite("About Talos window (real AppKit)", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
+@Suite("About Talos window (real AppKit)", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
 struct AboutWindowGuiTests {
   func controller(_ s: UpdateStatus) -> UpdateController {
     let uc = UpdateController()
@@ -52,7 +52,7 @@ struct AboutWindowGuiTests {
     _ = TmuxWorld.root
     TmuxWorld.hookBundle()
     try #require(SupervisorController.configPath.hasPrefix(TmuxWorld.root), "refusing to build a controller on the real config")
-    let model = SupervisorController(store: MemoryStore())
+    let model = SupervisorController(store: MemoryStore(), socket: guiTestSocket)
     var opened: [String] = []
     AppMenuActions.perform(.about, model: model, open: { opened.append($0) })
     #expect(opened == ["about"])
@@ -63,7 +63,7 @@ struct AboutWindowGuiTests {
     _ = TmuxWorld.root
     TmuxWorld.hookBundle()
     try #require(SupervisorController.configPath.hasPrefix(TmuxWorld.root), "refusing to build a controller on the real config")
-    let model = SupervisorController(store: MemoryStore())
+    let model = SupervisorController(store: MemoryStore(), socket: guiTestSocket)
     #expect(!model.configured, "this is the app before sign-in")
     #expect(model.autoUpdater != nil, "the updater is built from the first launch (its timer stays off until Talos is set up)")
   }

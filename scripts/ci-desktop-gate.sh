@@ -24,7 +24,7 @@ paths=(
   packages/protocol/fixtures/
   packages/protocol/src/dialog-files.ts packages/protocol/src/main-restart.ts packages/protocol/src/pgp-words.ts
   packages/protocol/src/release-manifest.ts packages/protocol/src/run.ts packages/protocol/src/supervisor.ts
-  packages/protocol/src/thread-sessions.ts packages/protocol/src/workers-unreadable.ts
+  packages/protocol/src/thread-sessions.ts packages/protocol/src/workers-unreadable.ts packages/protocol/src/session.ts
   apps/bridge/src/apps/direct-oauth.ts apps/bridge/src/pane-run.ts apps/bridge/src/worker/handoff.ts
   apps/web/src/lib/keymap.ts
   kit/.claude/ kit/hooks/ kit/templates/lead/ kit/scripts/frontmatter-cases.json kit/install.sh install.sh

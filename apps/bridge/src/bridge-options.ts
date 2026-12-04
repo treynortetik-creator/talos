@@ -40,6 +40,8 @@ export type BridgeOptions = {
   peers?: import('./peer/service.ts').PeerServiceOptions
   /** Tests: swap the read-aloud synthesis or its timing. */
   speak?: SpeakOptions
+  /** Tests: stand in for a computer that is not a Mac (no macOS voice to fall back on), or point at another renderer. */
+  voice?: import('./voice/install.ts').VoiceOptions
   /** Tests: the folders the picker may list (a temp home). Production passes nothing: the owner's real home. */
   folders?: Partial<import('./folders/service.ts').FolderDeps>
   /** The tests' stand-ins for the Files pane's folder rule, refused roots and limits. */
@@ -48,8 +50,8 @@ export type BridgeOptions = {
   agentsMd?: Partial<import('./files/agents-md.ts').AgentsMdDeps>
   /** The upload service's deps over the live ones (tests: a fake fetch of the media). */
   filesPut?: Partial<import('./files/put.ts').FilesPutDeps>
-  /** Test seam (O6): the relay-silence watch's tick, threshold and fetch. Production passes nothing. */
-  relaySilence?: { tickMs?: number; silenceMs?: number; fetchFn?: typeof fetch }
+  /** Test seam (O6): the relay-silence watch's tick, threshold, fetch and clock. Production passes nothing. */
+  relaySilence?: { tickMs?: number; silenceMs?: number; fetchFn?: typeof fetch; clock?: Clock }
   /** Test seam: how long discovery waits for `chronos api version` (ms). */
   discoveryTimeoutMs?: number
   /** Test seams for the heartbeat runner (wake, work gate, time scale, crash hooks, the `gh` path). Production passes nothing. */

@@ -71,6 +71,24 @@ public enum ClaudeSignInPlan {
     return outcome.isSuccess != auth
   }
 
+  /// What the sign-in card does when a refresh of the setup check ends and the owner's click is waiting for it (`startWhenReady`).
+  public enum CardStart: Equatable, Sendable {
+    /// Start the login now, with this Claude.
+    case start(claude: String)
+    /// Claude is not found yet: the click stays waiting for a later refresh.
+    case keepWaiting
+    /// Nothing to start (already signed in, or a login already running): the click is used up.
+    case drop
+  }
+
+  /// Called when a refresh ends. Signed in already, or a login running: nothing to start, and the click is used up. A status that could
+  /// not be read is not "signed in". No Claude found yet: the click waits for the next refresh.
+  public static func cardStart(claudePath: String?, signedIn: Bool?, running: Bool) -> CardStart {
+    if running || signedIn == true { return .drop }
+    guard let claudePath else { return .keepWaiting }
+    return .start(claude: claudePath)
+  }
+
   /// What the poll ends with when the time is up: a status that never answered is its own message.
   public static func timeoutOutcome(everAnswered: Bool) -> Outcome { everAnswered ? .timedOut : .statusUnknown }
 }

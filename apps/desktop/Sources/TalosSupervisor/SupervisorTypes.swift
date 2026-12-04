@@ -16,6 +16,10 @@ extension Supervisor {
     /// How long a start may stay in `.starting` (neither the dev-channel dialog nor the registration notice recognised on
     /// screen) before the owner is told. Far longer than a slow start needs; it only ends a wait that would never end.
     public var startWait: Double = 120
+    /// Main's sign-in screen must be on the pane this long (awake seconds) before the phone is told: an owner signing in at the Mac in the
+    /// next minute or two is not pinged. A failed post is tried again after `signInRetry`.
+    public var signInTellWait: Double = 120
+    public var signInRetry: Double = 60
     public var dialogStall: Double = 60
     /// A prompt of the CLI's that Talos has no name for counts after its region of the screen has held still this long.
     public var promptSettle: Double = 5
@@ -49,6 +53,8 @@ extension Supervisor {
     public var resumeMissingWindow: Double = MainRestartContract.resumeErrorWithinS
     /// How long tmux must stay unanswered (and for `Supervisor.unreachableReads` looks) before the owner is told once.
     public var unreachableAfter: Double = 60
+    /// A start or a stop that waits on a tmux that does not answer gives up after this many seconds and says why.
+    public var tmuxUnansweredDeadline: Double = 30
     /// The contract's `MAIN_RESTART.cannot_launch_tries`: tries of a restart after a crash that cannot launch at all, before it gives up.
     public var cannotLaunchTries: Int = MainRestartContract.cannotLaunchTries
     /// The contract's `MAIN_RESTART.clean_exits_per_hour` (packages/protocol/src/supervisor.ts; `ConfigFileReadTests.theCleanExitCapIsTheContractsNumber` reads the
@@ -95,10 +101,19 @@ extension Supervisor {
     /// The app already found `desktop.json` unreadable (it chose the host from the defaults then): this supervisor starts and saves
     /// nothing, even if the file reads fine a moment later. The supervisor also checks for itself.
     public var configKnownUnreadable = false
+    /// Told `true` when the owner's reset of the background window begins and `false` when it ends: whatever else keeps a tmux server busy
+    /// (the thread sessions' manager) holds still in between, so nothing starts on a server that is being ended.
+    public var resetHold: (@Sendable (Bool) -> Void)?
     /// Where the guards' refresh looks for bun (nil: `GuardsRefresh.bunCandidates`); a test points it at its own.
     public var guardsBunCandidates: [String]?
     /// Temp folders a bun or a checkout is never pinned in (`GuardsRefresh.tmpRoots`); a test whose fixtures live in one empties it.
     public var guardsTmpRoots: [String] = GuardsRefresh.tmpRoots
+    /// The tmux the app found: the takeover check asks every tmux server of this user which panes run in the agent folder. nil: none asked.
+    public var tmuxPath: String?
+    /// The app's own process: a claude below it is Talos's own (a direct-pty session). A test whose fake agents are children of the test process sets another.
+    public var appPid: Int32 = getpid()
+    /// A Claude counts as the owner's only with a controlling terminal. A test whose fake agents have none turns this off.
+    public var requireTerminal = true
     public init(name: String, configPath: String, home: String, talosAppHome: String? = nil, auditLogPath: String? = nil) {
       self.name = name
       self.configPath = configPath
@@ -118,6 +133,10 @@ extension Supervisor {
     /// (nothing is restored), but nothing restarts it either.
     case cleanExitLoop
     case startFailed(String)
+    /// tmux stayed silent for `Timings.tmuxUnansweredDeadline` while a start or a stop waited on it.
+    case tmuxUnanswered
+    /// The owner's reset of the background window did not work.
+    case tmuxResetFailed
   }
 
   public enum Phase: Equatable, Sendable {
@@ -131,6 +150,16 @@ extension Supervisor {
     case waitingToRestart
     case stopping
     case stopped(StopReason)
+  }
+
+  public enum TmuxWait: Equatable, Sendable {
+    case none
+    /// A start waits; `canStartAnyway`: nothing is known to run, so one start over the unknown is the owner's to choose.
+    case starting(canStartAnyway: Bool)
+    /// Talos opened on a tmux that does not answer, and nobody has asked for a start: an agent may be running.
+    case checking
+    case stopping
+    case resetting
   }
 
   public enum NeedsYou: Equatable, Sendable {
@@ -232,6 +261,8 @@ extension Supervisor {
     /// tmux has not answered about the agent's pane for `Supervisor.unreachableReads` looks over `Timings.unreachableAfter` seconds: the agent is left as
     /// it is (never stopped or started on an unanswered question) and the looks go on. Cleared on the first answer.
     public var agentUnreachable = false
+    /// What a start, a stop or a reset is waiting on while tmux does not answer, inside the deadline (the menu says so at once).
+    public var tmuxWait: TmuxWait = .none
     /// The saved arguments the running agent was started from, nil when not known (a pane found running with another command). Thread
     /// sessions are held to these, never to a saved command the agent has not started with (`LaunchPending.argsForThreads`).
     public var runningArgs: [String]?

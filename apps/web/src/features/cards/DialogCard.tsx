@@ -54,6 +54,10 @@ export type DialogCardProps = {
   onAnswers: (answers: DialogTabAnswerT[]) => void
 }
 
+const STARTUP_KINDS: readonly string[] = ['trust', 'mcp_consent', 'dev_channels', 'bypass']
+/** The answered text of an exit: the option's own label ("No, exit", "Exit") or the bypass line ("Exited: ..."). */
+const EXIT_ANSWER = /^\s*(no\b|exit)/i
+
 type Phase = 'waiting' | 'pressing' | 'answered' | 'nothing' | 'failed' | 'closed' | 'expired'
 
 function phaseOf(card: CardT, expired: boolean, decided: boolean): Phase {
@@ -176,8 +180,9 @@ export function DialogCard({
           {[
             by ? `Answered on ${dialogVisibleText(by)}` : 'Answered',
             when,
-            // a sign-in, a usage-limit answer and a pick on a menu say nothing about the agent starting: none of them starts it
-            ['login', 'usage_limit', 'generic_select'].includes(d.dialog_kind) ? '' : 'your agent is starting',
+            // only a startup question that was not answered Exit or No says the agent is starting: a sign-in, a usage-limit answer,
+            // a menu pick, a tool or question on a session already running, and an exit start nothing
+            STARTUP_KINDS.includes(d.dialog_kind) && !EXIT_ANSWER.test(result ?? '') ? 'your agent is starting' : '',
           ]
             .filter(Boolean)
             .join(' · ')}

@@ -33,6 +33,7 @@ import type { BridgeContext } from '../context.ts'
 import { cardCreateFrame, cardUpdateFrame } from '../frames-out.ts'
 import { agentDirFromEnv } from '../last-good.ts'
 import { say } from '../owner-words.ts'
+import { mainLockApplied } from '../supervisor/launch-notes.ts'
 import { assertFrameFits, type DurableResult } from '../transport.ts'
 import { peerIsMainSession, roomFor, storeFromOwnerTap, toolScope } from './always-tools.ts'
 import { askRuleFiles, askRulesIn } from './ask-rules.ts'
@@ -40,6 +41,7 @@ import { askRuleMatches, BYPASS_MODE } from './ask-why.ts'
 import { type Explainer, type ExplainRequest, explainRequestOf, explainToCard } from './explainer.ts'
 import { agentFileWarning } from './frontmatter-risk.ts'
 import { renderHookCall } from './hook-render.ts'
+import { noteMainHook } from './main-hook-note.ts'
 import { parseQuestions } from './question.ts'
 import type {
   ChannelRequest,
@@ -99,6 +101,9 @@ const normPreview = (s: string): string => {
   }
   return t.replace(/\s+/g, ' ').trim()
 }
+
+/** The tools whose allow rules name a path: with the extra lock on they are allowed once only. */
+const PATH_EDIT_TOOLS: ReadonlySet<string> = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 
 export class PermissionRelay {
   private readonly ids = new OpenPermissionIds()
@@ -705,6 +710,17 @@ export class PermissionRelay {
    * Every request gets its own card and its own answer: one Allow releases exactly one hook.
    */
   async onHookRequest(req: HookRequest, signal: AbortSignal): Promise<HookDecision> {
+    const r = await this.decideHook(req, signal)
+    noteMainHook(this.ctx, req, r, [...this.sessionPids])
+    return r
+  }
+
+  /** The claude process this bridge is the channel of (the first of `sessionPids`), or undefined before they are known. */
+  mainPid(): number | undefined {
+    return [...this.sessionPids][0]
+  }
+
+  private async decideHook(req: HookRequest, signal: AbortSignal): Promise<HookDecision> {
     if (!this.hookEnabled) return { decision: 'none', reason: 'relay_off' }
     if (signal.aborted) return { decision: 'none', reason: 'hook_gone' }
     if (this.hookInFlight >= HOOK_MAX_OPEN) return { decision: 'none', reason: 'busy' }
@@ -782,7 +798,15 @@ export class PermissionRelay {
       ...(ctx.env.claudeConfigDir ? [ctx.env.claudeConfigDir] : []),
       join(ctx.env.userHome, '.claude'),
     ])
-    const careful = found.length > 0 ? `Careful: ${found.join('; ')}. ` : ''
+    // the extra lock is on: a session or Always rule for a path would make that path a sandbox write root, so a path edit is allowed once only
+    // (not Main when it runs with the owner's own --settings: the lock is not applied to it)
+    const onceOnly =
+      ctx.config.config.os_sandbox === true &&
+      PATH_EDIT_TOOLS.has(req.tool_name) &&
+      !(mainSession && !mainLockApplied(ctx.env.home))
+    const careful = `${onceOnly ? 'The extra lock is on, so this can only be allowed once. ' : ''}${
+      found.length > 0 ? `Careful: ${found.join('; ')}. ` : ''
+    }`
     const shown = [call.description, who].filter(Boolean).join(' ')
     const request = {
       request_id: requestId,
@@ -806,7 +830,7 @@ export class PermissionRelay {
       client_version: PERMISSION_MIN_CLIENT_VERSION,
       deny_note: true, // this card's Deny goes to the hook, whose deny answer can carry the owner's words
       // a rule Claude Code offered, plain enough to show: the card offers "for this session" too (permission.ts refuses an offer it cannot show whole)
-      ...(req.suggest ? { session_allow: req.suggest } : {}),
+      ...(req.suggest && !onceOnly ? { session_allow: req.suggest } : {}),
       ...(this.askedWhy(req, mainSession) ? { asked_why: 'your_rule' as const } : {}),
       ...(this.explainer ? { explain: true } : {}),
       // the relay may be asking the same thing in a card of its own (its preview did not match exactly): say so, keep Allow

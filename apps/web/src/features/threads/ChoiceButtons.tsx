@@ -8,11 +8,28 @@ import { useTalosClient } from '../../lib/client.ts'
 import { Button } from '../../ui/button.tsx'
 import { useComposerStore } from '../composer/composerStore.ts'
 
-/** The message whose choices may be shown: the newest one that is not a system row, when the agent wrote it and it offers some. */
+/** The agent's spoken copy of a message: a file message, `reply_to` that message, carrying only voice-reply audio. */
+const isVoiceCopy = (m: MessageT): boolean =>
+  m.author === 'agent' &&
+  m.kind === 'file' &&
+  m.reply_to !== undefined &&
+  m.attachments.length > 0 &&
+  m.attachments.every((a) => a.role === 'voice_reply')
+
+/**
+ * The message whose choices may be shown: the newest one that is not a system row, when the agent wrote it and it offers some.
+ * The question's own spoken copy (sent after it) is skipped; audio for any other message still counts as a later message.
+ */
 export function answerableChoicesId(messages: readonly MessageT[]): string | undefined {
+  const spokenFor: string[] = []
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i] as MessageT
     if (m.author === 'system') continue
+    if (isVoiceCopy(m)) {
+      spokenFor.push(m.reply_to as string)
+      continue
+    }
+    if (spokenFor.some((id) => id !== m.id)) return undefined
     return m.author === 'agent' && m.kind === 'text' && m.choices && m.choices.length > 0 ? m.id : undefined
   }
   return undefined

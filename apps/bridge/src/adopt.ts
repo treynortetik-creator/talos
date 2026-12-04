@@ -11,8 +11,10 @@ import { cmdInstallAppHooks, homeAsAgentDir } from './apps/cli.ts'
 import { appPaths } from './apps/paths.ts'
 import type { CliIO } from './cli-main.ts'
 import { type BridgeEnv, defaultHome } from './config.ts'
-import { hasTalosKit, recordPlainFolder } from './kit-marker.ts'
+import { hasTalosKit, oldKitVersion, recordPlainFolder } from './kit-marker.ts'
 import { installMcp, mcpEntry, mcpProtectedRoots } from './mcp-config.ts'
+import { entryStale, pairingDrop } from './repair-agent-folder.ts'
+import { redactCommand, staleHooks } from './stale-hooks.ts'
 
 const BRIDGE_DIR = resolve(import.meta.dir, '..')
 const REPO = resolve(BRIDGE_DIR, '..', '..')
@@ -127,10 +129,11 @@ function refusal(env: BridgeEnv, dir: string, repoint: boolean, hooks: boolean):
 function kitVersion(dir: string): string | undefined {
   try {
     const v = readFileSync(join(dir, '.talos-version'), 'utf8').trim()
-    return v.startsWith('1.') ? v : undefined
+    if (v.startsWith('1.')) return v
   } catch {
-    return undefined
+    // no stamp: an old kit may still have a VERSION file
   }
+  return oldKitVersion(dir)
 }
 
 export async function cmdAdopt(env: BridgeEnv, argv: string[], io: CliIO): Promise<number> {
@@ -141,11 +144,12 @@ export async function cmdAdopt(env: BridgeEnv, argv: string[], io: CliIO): Promi
       'dry-run': { type: 'boolean' },
       yes: { type: 'boolean' },
       repoint: { type: 'boolean' },
+      'exit-plan': { type: 'boolean' },
     },
     strict: true,
   })
   if (!values['agent-dir']) {
-    io.err('talos-app: usage: talos-app adopt --agent-dir <dir> [--dry-run] [--yes] [--repoint]')
+    io.err('talos-app: usage: talos-app adopt --agent-dir <dir> [--dry-run [--exit-plan]] [--yes] [--repoint]')
     return 1
   }
   const dir = resolve(values['agent-dir'])
@@ -174,12 +178,28 @@ export async function cmdAdopt(env: BridgeEnv, argv: string[], io: CliIO): Promi
       : 'no MCP-apps catalog yet, so no hooks are written',
   )
   io.out('CLAUDE.md, memory/, wiki/ and your skills are not touched.')
+  // what in the folder is stale: a talos-app server that cannot start, hooks that cannot run, a phone pairing that would be dropped
+  const stale = entryStale(dir, env.userHome)
+  if (stale) io.out(`the talos-app server in ${plan.path} is stale: ${stale}`)
+  const hooksGone = staleHooks(dir, env.home)
+  const removable = hooksGone.filter((h) => h.removable)
+  for (const h of hooksGone)
+    io.out(
+      h.removable
+        ? `stale hook in ${h.file} (${h.event}): ${redactCommand(h.command)}`
+        : `hook in ${h.file} (${h.event}) that cannot run: ${redactCommand(h.command)} (${h.note})`,
+    )
+  if (removable.length) io.out('talos-app repair-agent-folder removes the stale ones (a copy of each file is kept).')
+  const pairing = pairingDrop(dir, env.home)
+  if (pairing) io.out(pairing)
   const kit = kitVersion(dir)
   if (kit) {
     io.out(`kit 1.x install (${kit}). To see what an update would change, run:`)
     io.out(`  bash ${join(REPO, 'kit', 'scripts', 'upgrade.sh')} --into ${dir} --dry-run`)
   }
-  if (values['dry-run']) return 0
+  // --exit-plan (install.sh passes it, and the app once its side lands): 10 = this would change something, the code install.sh uses
+  // for "needs your OK". Without it a dry run exits 0, as it always did (the app before that change reads only 0 and 3).
+  if (values['dry-run']) return values['exit-plan'] && (plan.changed || removable.length > 0) ? 10 : 0
   if (!values.yes) {
     const a = await io.prompt(`Connect ${dir}? [y/N] `)
     if (!/^y(es)?$/i.test(a.trim())) {

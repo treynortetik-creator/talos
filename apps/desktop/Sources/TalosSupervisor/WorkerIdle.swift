@@ -14,6 +14,7 @@ extension WorkerManager.Runtime {
   /// not been on screen for as long as the old screen was.
   mutating func forgetScreen() {
     body = nil
+    fullScreen = nil
     screenText = nil
     screenSameSince = 0
   }
@@ -31,10 +32,27 @@ extension WorkerManager {
   /// The screen above the input box's lower rule is not what it was at the last tick: the session drew something (a turn, a typed
   /// key). Output that leaves it as it was, such as the status line repainting, is not activity. The first look at a pane counts for
   /// nothing: it is the baseline.
-  func noteScreen(_ r: inout Runtime, rows: [String], now t: Double) {
+  /// `output` is tmux's last output time as read for this tick: when only the footer changed since the last look, it is a repaint's,
+  /// and `outputForBusy` leaves it out of busy.
+  func noteScreen(_ r: inout Runtime, rows: [String], now t: Double, output: Double? = nil) {
     let body = WorkerActivity.body(rows: rows)
-    if let before = r.body, before != body { r.markActive(wall: t, awake: awake()) }
+    let full = rows.joined(separator: "\n")
+    if let before = r.body, before != body {
+      r.markActive(wall: t, awake: awake())
+      r.footerOut = nil  // the screen itself moved: an output at the same second is not known to be a repaint
+    } else if r.body != nil, let was = r.fullScreen, was != full {
+      r.footerOut = output  // only the footer moved
+    }
     r.body = body
+    r.fullScreen = full
+  }
+
+  /// The output time busy is read from: tmux's output time moves with every repaint of the footer or status line. `footerOut` is the
+  /// output time a look that found only the footer changed saw; that time, and no newer one, is a repaint, and busy keeps the time it
+  /// already held. Any other output time, a newer one included, counts as it is. The first sighting (nothing held yet) counts.
+  func outputForBusy(_ held: Double?, _ out: Double, footerOut: Double?) -> Double {
+    if let held, let footerOut, out == footerOut { return held }
+    return out
   }
 
   /// Each tick, and again where the clients' keys are read. Idle time is measured on the awake clock, so a wall clock that is set

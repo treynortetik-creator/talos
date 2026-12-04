@@ -2,12 +2,15 @@
 # chronos-notify "message"  -  send a message through the configured `notify` command.
 # Silent no-op when no notify command is configured. The command is run as:  <notify> "<message>"
 # with CHRONOS_JOB / CHRONOS_EVENT / CHRONOS_LOG / CHRONOS_REPORT in the environment when known.
+# CHRONOS_NOTIFY_STRICT=1 (the block notice sets it) says what the silent exits would hide: exit 3 when the config cannot be read, exit 4 when no
+# notify command is set. Without it both stay exit 0, as every other caller expects.
 set -u
 DIR="$(cd "$(dirname "$0")" && pwd)"
 PYBIN="$(command -v python3 || echo /usr/bin/python3)"
-ENVOUT="$("$PYBIN" "$DIR/chronos" env)" || exit 0
+STRICT="${CHRONOS_NOTIFY_STRICT:-}"
+ENVOUT="$("$PYBIN" "$DIR/chronos" env)" || { [ -n "$STRICT" ] && exit 3; exit 0; }
 eval "$ENVOUT"
-[ -n "${CH_NOTIFY:-}" ] || exit 0
+[ -n "${CH_NOTIFY:-}" ] || { [ -n "$STRICT" ] && exit 4; exit 0; }
 msg="${1:-}"; [ -n "$msg" ] || exit 0
 export CHRONOS_MESSAGE="$msg"
 /bin/bash -c "$CH_NOTIFY \"\$1\"" chronos-notify "$msg"

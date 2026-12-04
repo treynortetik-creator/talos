@@ -159,6 +159,9 @@ final class CompanionReplyBubble {
     apply(fx)
   }
 
+  /// The page was replaced and is ready: its reply numbers start at 1 again, so what he acknowledged before no longer stands.
+  func pageRestarted() { ledger.pageRestarted() }
+
   private func apply(_ fx: ReplyLedger.Effects) {
     for b in fx.banners { hooks.banner(b.thread, names[b.thread] ?? "A thread") }
     if fx.send { hooks.flag(ledger.flagOn, fx.ack, ledger.epoch) }

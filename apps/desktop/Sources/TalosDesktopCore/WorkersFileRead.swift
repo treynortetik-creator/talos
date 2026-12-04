@@ -41,6 +41,33 @@ public struct WorkersFileRead: Equatable, Sendable {
     return entriesNoticeText.replacingOccurrences(of: "{threads}", with: names.joined(separator: ", "))
   }
 
+  /// What is at the path, by the system's own answer. Only a file confirmed missing (ENOENT) is `missing` (a link that leads nowhere is not); a file that reads as zero bytes
+  /// is `empty`; every other failure (no permission, a folder, a part of the path that is a file, an I/O error) is `unreadable`, because
+  /// the file is there and what it says is not known.
+  public enum Look: Equatable, Sendable {
+    case missing, empty, unreadable
+    case bytes(Data)
+  }
+
+  public static func look(atPath path: String) -> Look {
+    let fd = open(path, O_RDONLY | O_CLOEXEC)
+    guard fd >= 0 else {
+      // a link that leads nowhere is there: only a path with nothing at all on it is missing
+      var st = stat()
+      return errno == ENOENT && lstat(path, &st) != 0 ? .missing : .unreadable
+    }
+    defer { close(fd) }
+    var out = Data()
+    var buf = [UInt8](repeating: 0, count: 64 * 1024)
+    while true {
+      let n = buf.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+      if n < 0 { if errno == EINTR { continue } else { return .unreadable } }
+      if n == 0 { break }
+      out.append(buf, count: n)
+    }
+    return out.isEmpty ? .empty : .bytes(out)
+  }
+
   public static func read(_ data: Data?) -> Outcome {
     guard let data, !data.isEmpty else { return .none }
     guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],

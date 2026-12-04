@@ -126,8 +126,8 @@ function writeWorkers(x: Harness, dialogs: Record<string, unknown>, opts: { stal
 const file = (x: Harness, id: string, name: string) => join(x.home, 'workers', id, name)
 const readJson = (path: string) => JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
 /** The card file the Mac reads: written after the card is sent, so a test waits for it rather than reading it at once. */
-async function cardFile(x: Harness, want: Record<string, unknown>, thread = 'trip') {
-  const path = file(x, thread, 'dialog-card.json')
+async function cardFile(x: Harness, want: Record<string, unknown>, thread = 'trip', name = 'dialog-card.json') {
+  const path = file(x, thread, name)
   const says = () => {
     try {
       const j = readJson(path)
@@ -1250,7 +1250,7 @@ describe("Main's development-channels dialog", () => {
       options: ['I am using this for local development', 'Exit'],
     })
     // written once the card's send is done, after the relay has it: waited for, never read at once
-    const ack = DialogCardFile.parse(await cardFile(x, { card_id: card.id }, mainThread(x)))
+    const ack = DialogCardFile.parse(await cardFile(x, { card_id: card.id }, mainThread(x), 'main-dialog-card.json'))
     expect(ack).toMatchObject({ dialog_id: DEV_ID, card_id: card.id, status: 'waiting' })
   })
 
@@ -1412,6 +1412,136 @@ describe("Main's development-channels dialog", () => {
     await tap(x, card, 0)
     await waitFor(() => existsSync(file(x, main, 'main-dialog-answer.json')), 4000, 'the answer file')
     expect(existsSync(file(x, main, 'dialog-answer.json'))).toBe(false)
+  })
+
+  describe("Main's card and result files are its own, apart from a worker's on the default thread", () => {
+    async function both(x: Harness) {
+      const main = mainThread(x)
+      writeFileSync(
+        join(x.home, 'workers.json'),
+        JSON.stringify({
+          v: 1,
+          supervisor: { pid: 1, heartbeat_at: iso(now(x)), workers_supported: true, main_dialog: dev(x) },
+          threads: {
+            [main]: {
+              state: 'live',
+              session_id: '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41',
+              tmux: 't-main',
+              pane_pid: 0,
+              cwd: x.home,
+              error: null,
+              dialog: trust(x),
+            },
+          },
+        }),
+      )
+      x.bridge.optionCTick()
+      await waitFor(() => dialogCards(x).length === 2, 4000, 'both cards')
+      const mainCard = dialogCards(x).find((c) => dialogOf(c)?.dialog_kind === 'dev_channels') as CardT
+      const workerCard = dialogCards(x).find((c) => dialogOf(c)?.dialog_kind === 'trust') as CardT
+      return { main, mainCard, workerCard }
+    }
+    const report = (x: Harness, thread: string, name: string, dialogId: string, controlId: string) =>
+      writeMacFile(x, thread, name, {
+        v: 1,
+        dialog_id: dialogId,
+        control_id: controlId,
+        source: 'card',
+        outcome: 'pressed',
+        choice: 0,
+        label: 'I am using this for local development',
+        at: iso(now(x)),
+      })
+
+    test('each dialog has its own card file, so neither overwrites the other', async () => {
+      await start()
+      const x = h as Harness
+      const { main, mainCard, workerCard } = await both(x)
+      const m = await cardFile(x, { card_id: mainCard.id }, main, 'main-dialog-card.json')
+      const w = await cardFile(x, { card_id: workerCard.id }, main)
+      expect(m).toMatchObject({ dialog_id: DEV_ID, status: 'waiting' })
+      expect(w).toMatchObject({ dialog_id: TRIP_ID, status: 'waiting' })
+    })
+
+    test("an older Mac sees Main's card in the shared file when no worker card waits there", async () => {
+      await start()
+      const x = h as Harness
+      const card = await showMain(x, dev(x))
+      const m = await cardFile(x, { card_id: card.id }, mainThread(x), 'main-dialog-card.json')
+      expect(m).toMatchObject({ dialog_id: DEV_ID, status: 'waiting' })
+      expect(await cardFile(x, { card_id: card.id }, mainThread(x))).toMatchObject({
+        dialog_id: DEV_ID,
+        status: 'waiting',
+      })
+    })
+
+    test("a worker's waiting card in the shared file is never overwritten by Main's, at the post or at a later state", async () => {
+      await start()
+      const x = h as Harness
+      const main = mainThread(x)
+      // the worker's dialog first, so its card holds the shared file; then Main's dialog appears
+      writeFileSync(
+        join(x.home, 'workers.json'),
+        JSON.stringify({
+          v: 1,
+          supervisor: { pid: 1, heartbeat_at: iso(now(x)), workers_supported: true },
+          threads: {
+            [main]: {
+              state: 'live',
+              session_id: '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41',
+              tmux: 't-main',
+              pane_pid: 0,
+              cwd: x.home,
+              error: null,
+              dialog: trust(x),
+            },
+          },
+        }),
+      )
+      x.bridge.optionCTick()
+      await waitFor(() => dialogCards(x).length === 1, 4000, 'the worker card')
+      const workerCard = dialogCards(x)[0] as CardT
+      await cardFile(x, { card_id: workerCard.id }, main)
+      const { mainCard } = await both(x)
+      await cardFile(x, { card_id: mainCard.id }, main, 'main-dialog-card.json')
+      expect(readJson(file(x, main, 'dialog-card.json'))).toMatchObject({ dialog_id: TRIP_ID, status: 'waiting' })
+      // Main's card moves on (answered): still the worker's card in the shared file
+      await tap(x, mainCard, 0)
+      await waitFor(
+        () => readJson(file(x, main, 'main-dialog-card.json')).status === 'answered',
+        4000,
+        "Main's card answered",
+      )
+      expect(readJson(file(x, main, 'dialog-card.json'))).toMatchObject({ dialog_id: TRIP_ID, status: 'waiting' })
+    })
+
+    test("Main's result is read from its own file, and a worker's result in the shared one is left alone", async () => {
+      await start()
+      const x = h as Harness
+      const { main, mainCard } = await both(x)
+      await tap(x, mainCard, 0)
+      await waitFor(() => existsSync(file(x, main, 'main-dialog-answer.json')), 4000, 'the answer file')
+      const a = DialogAnswer.parse(readJson(file(x, main, 'main-dialog-answer.json')))
+      report(x, main, 'dialog-result.json', TRIP_ID, 'dc_worker') // a worker's, on the shared name
+      report(x, main, 'main-dialog-result.json', DEV_ID, a.control_id)
+      x.bridge.optionCTick()
+      await waitFor(() => lastUpdate(x, mainCard.id)?.state === 'done', 4000, 'done')
+      expect(existsSync(file(x, main, 'main-dialog-result.json'))).toBe(false)
+      expect(existsSync(file(x, main, 'dialog-result.json'))).toBe(true) // not Main's: not taken
+    })
+
+    test("a Mac that still writes Main's result on the shared name finishes the card too", async () => {
+      await start()
+      const x = h as Harness
+      const { main, mainCard } = await both(x)
+      await tap(x, mainCard, 0)
+      await waitFor(() => existsSync(file(x, main, 'main-dialog-answer.json')), 4000, 'the answer file')
+      const a = DialogAnswer.parse(readJson(file(x, main, 'main-dialog-answer.json')))
+      report(x, main, 'dialog-result.json', DEV_ID, a.control_id)
+      x.bridge.optionCTick()
+      await waitFor(() => lastUpdate(x, mainCard.id)?.state === 'done', 4000, 'done')
+      expect(existsSync(file(x, main, 'dialog-result.json'))).toBe(false)
+    })
   })
 })
 

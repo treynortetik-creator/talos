@@ -351,6 +351,27 @@ describe('talos-app adopt: refusals and the terminal gate', () => {
     expect(tree(dir2)).toEqual(before2)
   })
 
+  it('--dry-run --exit-plan exits 10 when the adopt would change something, and 0 when it would not', async () => {
+    const dir = ownerFolder()
+    const home = tmp('adopt-home-')
+    const userHome = tmp('adopt-user-')
+    const plan = await run(['adopt', '--agent-dir', dir, '--dry-run', '--exit-plan'], {
+      terminal: false,
+      home,
+      userHome,
+    })
+    expect(plan.code, plan.err).toBe(10)
+    expect(plan.out).toContain('would write the talos-app server')
+    const done = await run(['adopt', '--agent-dir', dir, '--yes'], { home, userHome })
+    expect(done.code, done.err).toBe(0)
+    const again = await run(['adopt', '--agent-dir', dir, '--dry-run', '--exit-plan'], {
+      terminal: false,
+      home,
+      userHome,
+    })
+    expect(again.code, again.err).toBe(0)
+  })
+
   it('--dry-run runs without a terminal (it writes nothing and asks nothing), so an installer can check adopt first', async () => {
     for (const extra of [['--dry-run'], ['--dry-run', '--yes']]) {
       const dir = ownerFolder()

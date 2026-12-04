@@ -242,7 +242,7 @@ async function renewNativeGrant(d: Deps, stillOn: () => boolean): Promise<void> 
 async function denyLocally(d: Deps): Promise<void> {
   setTextChoice('off')
   if (nativeGrantSupported(d.scope ?? globalThis)) {
-    await clearNativeGrant(d.scope ?? globalThis).catch(() => {})
+    await clearNativeGrant(d.scope ?? globalThis) // logs a failed wipe itself; ending the text choice does not wait on it
     setGrantStored(false)
   }
 }
@@ -284,6 +284,9 @@ export async function refreshNativePush(d: Deps): Promise<NativePushView> {
   textPref() // classify an older page before anything below records a choice on it
   const scope = d.scope ?? globalThis
   const started = epoch
+  // One token for the whole read: a tap (epoch) or a sign-out (choice generation) that lands while it is out owns the state.
+  const gen = choiceGeneration()
+  const stale = () => epoch !== started || gen !== choiceGeneration()
   let view: NativePushView
   let deniedRegistered: boolean | null = null
   let last: ApnsStatusT['last']
@@ -312,22 +315,28 @@ export async function refreshNativePush(d: Deps): Promise<NativePushView> {
       if (view.kind === 'error') view = { kind: 'error', message: "Couldn't check notifications. Try again." }
     }
   }
+  if (stale()) return view
   // A note belongs to the view it was written under ("Notifications are on." must not sit under Blocked).
   useNativePush.setState((s) => ({ view, ...(s.view.kind !== view.kind ? { note: null } : {}) }))
   // Blocked: the text choice ends here too, not only on an open (a block seen only by this row must still end it).
   if (deniedRegistered !== null) await enforceDenied(d, deniedRegistered, started)
+  if (stale()) return view
   // Text in the notification needs a grant at the relay; whether it has one is a separate fact from "push is on".
   if (view.kind === 'on' && nativeGrantSupported(scope)) {
     const st = await (d.http ?? defaultHttp).get<GrantStatus>('/api/push/grant').catch(() => null)
-    if (!st) set({ rich: null, pendingRevoke: false })
+    if (stale()) return view
+    // A read that failed, or a view that is not on, says nothing about a revoke still owed: only a successful revoke clears it.
+    if (!st) set({ rich: null })
     else {
       const wanted = textChoice() === 'on' && grantStored()
       // Both sides must agree before the row says text is on; if the owner said no and the server still has one, say so.
       set({ rich: wanted && st.registered, pendingRevoke: !wanted && st.registered })
     }
-  } else set({ rich: null, pendingRevoke: false })
+  } else set({ rich: null })
   // The line about the last push: the relay's answer, plus the phone's own reason if this build of the app can give one.
-  set({ lastPush: view.kind === 'on' ? lastPushLine(last, await nativeLastPlainReason(scope)) : null })
+  const plain = view.kind === 'on' ? await nativeLastPlainReason(scope) : null
+  if (stale()) return view
+  set({ lastPush: view.kind === 'on' ? lastPushLine(last, plain) : null })
   const s = useNativePush.getState()
   set({
     wordsOffer: view.kind === 'on' && s.rich === false && wordsOfferWanted(),
@@ -342,7 +351,7 @@ async function dropGrantForTurnOn(d: Deps): Promise<void> {
   if (!nativeGrantSupported(scope)) return
   const st = await (d.http ?? defaultHttp).get<GrantStatus>('/api/push/grant').catch(() => null)
   if (grantStored() || st === null || st.registered) await revokeNativeGrant(d)
-  else await clearNativeGrant(scope).catch(() => {})
+  else await clearNativeGrant(scope)
 }
 
 /** Tap handler for "Turn on". The only place that can show the iOS permission dialog. */

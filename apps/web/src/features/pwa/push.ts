@@ -67,15 +67,20 @@ export async function enablePush(): Promise<void> {
       return
     }
     const sub = await getPlatform().push.subscribe(key)
-    if (sub) setPushOff(false) // only a real subscription clears the switch-off
-    st.getState().refresh()
     if (!sub) {
+      st.getState().refresh()
       st.setState({ message: 'Notifications are off for this app.' })
       return
     }
     await http.json('POST', '/api/push/subscribe', sub)
+    setPushOff(false) // only a subscription the relay accepted clears the switch-off
+    st.getState().refresh()
     st.setState({ message: 'Notifications are on.' })
   } catch {
+    // The browser or the relay refused: the row stays Off with Turn on, even though the browser may now hold permission,
+    // and the next open does not quietly subscribe.
+    setPushOff(true)
+    st.getState().refresh()
     st.setState({ message: "Couldn't turn notifications on." })
   } finally {
     st.setState({ busy: false })

@@ -3,10 +3,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const eng = vi.hoisted(() => ({
-  built: [] as { dispose: ReturnType<typeof vi.fn>; begin: ReturnType<typeof vi.fn>; onLost: () => void }[],
+  built: [] as {
+    dispose: ReturnType<typeof vi.fn>
+    begin: ReturnType<typeof vi.fn>
+    prepareIdle: ReturnType<typeof vi.fn>
+    onLost: () => void
+  }[],
   failBuild: false,
   buildGate: null as Promise<void> | null,
   lostDuringBuild: false,
+  idleError: null as unknown,
 }))
 vi.mock('../../src/features/look/engine.ts', () => ({
   prefetchTextures: vi.fn(),
@@ -21,6 +27,9 @@ vi.mock('../../src/features/look/engine.ts', () => ({
       canvas: document.createElement('canvas'),
       dispose: vi.fn(),
       begin: vi.fn(async () => ({ canvas: document.createElement('canvas'), frame() {}, dispose() {} })),
+      prepareIdle: vi.fn(async () => {
+        if (eng.idleError) throw eng.idleError
+      }),
       onLost: o.onLost,
     }
     eng.built.push(w)
@@ -32,7 +41,9 @@ import * as engine from '../../src/features/look/engine.ts'
 import {
   lastWarmMs,
   loadStage,
+  onStageGone,
   prefetchEngine,
+  prepareIdleStage,
   quietListening,
   releaseStage,
   stageReady,
@@ -54,6 +65,7 @@ beforeEach(() => {
   eng.failBuild = false
   eng.buildGate = null
   eng.lostDuringBuild = false
+  eng.idleError = null
   resetLookMemory()
 })
 afterEach(() => {
@@ -289,5 +301,38 @@ describe('the kept stage', () => {
     const builds = eng.built.length
     await vi.advanceTimersByTimeAsync(5000)
     expect(eng.built).toHaveLength(builds) // and no more builds
+  })
+})
+
+describe('the idle scene on the kept stage', () => {
+  it('a lost context, like any release, tells what stands on the stage (the idle scene) that it is gone', async () => {
+    await warmStage()
+    const gone = vi.fn()
+    const off = onStageGone(gone)
+    eng.built[0]?.onLost()
+    expect(gone).toHaveBeenCalledTimes(1)
+    expect(stageReady()).toBe(false)
+    off()
+    releaseStage()
+    expect(gone).toHaveBeenCalledTimes(1) // a cancelled listener is not called again
+  })
+
+  it('prepares the art on the kept stage and says so', async () => {
+    await expect(prepareIdleStage()).resolves.toBe(true)
+    expect(eng.built[0]?.prepareIdle).toHaveBeenCalledTimes(1)
+    expect(lookMemory.broken).toBe(false)
+  })
+
+  it('shaders too slow to build hold the device back, so the next idle does not retry them every three minutes', async () => {
+    eng.idleError = Object.assign(new Error('the idle shaders took longer than 10000 ms'), { code: 'slow' })
+    await expect(prepareIdleStage()).resolves.toBe(false)
+    expect(lookMemory.broken).toBe(true)
+    expect(lookMemory.why).toBe('slow')
+  })
+
+  it('any other failure to prepare is just a no for now, not held against the device', async () => {
+    eng.idleError = new Error('the idle art is missing')
+    await expect(prepareIdleStage()).resolves.toBe(false)
+    expect(lookMemory.broken).toBe(false)
   })
 })

@@ -155,7 +155,15 @@ describe('R2: documented field names, real-shaped payloads', () => {
     expect(s.rate_limits).toEqual([
       { kind: 'five_hour', percent: 23.5, resets_at: new Date(1738425600 * 1000).toISOString() },
       { kind: 'seven_day', percent: 41.2, resets_at: new Date(1738857600 * 1000).toISOString() },
-      { kind: 'spend_limit', percent: 62.8, resets_at: new Date(1740787200 * 1000).toISOString() },
+      // the docs sample carries the company limit's dollars and period: the spend meter keeps them
+      {
+        kind: 'spend_limit',
+        percent: 62.8,
+        resets_at: new Date(1740787200 * 1000).toISOString(),
+        used_usd: 314.12,
+        limit_usd: 500,
+        period: 'monthly',
+      },
     ])
   })
   it('toIsoTs: ISO, epoch ms and epoch seconds; junk dropped', () => {
@@ -198,10 +206,12 @@ describe('R3: controls are keyed on (source, name)', () => {
     expect(inventory.commands.find((c) => c.name === 'context' && c.source === 'builtin')?.route).toBe('local_only')
     expect(inventory.commands.find((c) => c.name === 'usage')?.route).toBe('control')
   })
-  it('the palette refuses the shadowed built-in and still sends the skill as a message', () => {
-    expect(planPaletteRun({ source: 'builtin', name: 'context', args: '' }, ctx)).toMatchObject({
-      ok: false,
-      code: 'command_not_allowed',
+  it('the palette types the shadowed built-in (never the mod) and still sends the skill as a message', () => {
+    expect(planPaletteRun({ source: 'builtin', name: 'context', args: '' }, ctx)).toEqual({
+      ok: true,
+      kind: 'control',
+      action: 'type_command',
+      command: 'context',
     })
     expect(planPaletteRun({ source: 'user', name: 'context', args: '' }, ctx)).toEqual({
       ok: true,

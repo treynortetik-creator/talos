@@ -19,11 +19,14 @@ import {
   type SessionStateT,
   USAGE_AS_OF_FEATURE,
   USAGE_FILE_MAX_BYTES,
+  USAGE_SPEND_FEATURE,
   type WorkersFileT,
   withoutAsOf,
+  withoutSpend,
   workerUsagePath,
 } from '@talos-app/protocol'
 import type { Logger } from '../log.ts'
+import type { SpendMeter } from '../usage/spend-meter.ts'
 
 type MainTrack = { session: string; key: string; busy: boolean; asOf: string | undefined }
 type ThreadTrack = { fileKey: string; readings: RateLimitT[]; problem?: string }
@@ -36,12 +39,33 @@ export class UsagePool {
   private mainKept: RateLimitT[] = []
   private readonly threads = new Map<string, ThreadTrack>()
   private asOfOk = false
+  private spendOk = false
 
-  constructor(private readonly log?: Logger) {}
+  /** `spend`: the company spend meter's schedule and reading (usage/spend-meter.ts); none, and the pool is what it always was. */
+  constructor(
+    private readonly log?: Logger,
+    private spend?: SpendMeter,
+  ) {}
+
+  /** The live server hands over the meter once it knows a `claude` it may run (server.ts). */
+  attachSpend(spend: SpendMeter | undefined): void {
+    this.spend = spend
+  }
+
+  /** A phone opened the app: the spend meter may ask again. */
+  onAppOpen(nowMs: number): void {
+    this.spend?.onOpen(nowMs)
+  }
+
+  /** Stop the spend meter (the bridge is stopping). */
+  close(): void {
+    this.spend?.close()
+  }
 
   /** From `ready.features`: `as_of` goes to the app only through a relay that lists USAGE_AS_OF_FEATURE. */
   setRelayFeatures(features: readonly string[]): void {
     this.asOfOk = features.includes(USAGE_AS_OF_FEATURE)
+    this.spendOk = features.includes(USAGE_SPEND_FEATURE)
   }
 
   /** Main's readings with their times. `state` is main's LIVE state (undefined when the mod is not live). */
@@ -68,6 +92,7 @@ export class UsagePool {
 
   /** Reads each thread session's usage file (the hub's poll). */
   readThreads(talosHome: string, file: WorkersFileT | null, nowMs: number): void {
+    this.spend?.tick(nowMs) // the poll is the meter's clock
     if (!file) return
     const seen = new Set<string>()
     for (const [thread, e] of Object.entries(file.threads)) {
@@ -120,13 +145,19 @@ export class UsagePool {
 
   /** The newest reading per kind across main (live state) and every thread session, with `as_of`. */
   readings(mainState: SessionStateT | undefined, nowMs: number, opts: { maxAgeMs?: number } = {}): RateLimitT[] {
-    const sources = [this.mainReadings(mainState, nowMs), ...[...this.threads.values()].map((t) => t.readings)]
+    const company = this.spend?.reading()
+    const sources = [
+      this.mainReadings(mainState, nowMs),
+      ...[...this.threads.values()].map((t) => t.readings),
+      ...(company ? [[company]] : []),
+    ]
     return newestReadings(sources, nowMs, opts)
   }
 
   /** Main's state as the app gets it: the pooled readings, `as_of` only when the relay passes it. */
   forApp(state: SessionStateT, nowMs: number): SessionStateT {
     const pooled = this.readings(state, nowMs)
-    return { ...state, rate_limits: this.asOfOk ? pooled : withoutAsOf(pooled) }
+    const timed = this.asOfOk ? pooled : withoutAsOf(pooled)
+    return { ...state, rate_limits: this.spendOk ? timed : withoutSpend(timed) }
   }
 }

@@ -7,6 +7,7 @@ import {
   type Frame,
   type FrameOf,
   isShellOpenedText,
+  MAX_FRAME_BYTES,
   type MessageT,
   markdownToPlain,
   NATIVE_ACT_TYPE,
@@ -86,6 +87,9 @@ export const bridgeFrames = {
       }
       case 'app.response':
         return this.appRouter.onResponse(frame, raw)
+      // a pairing code, once, to the one socket that sent the approving card.resolve: never stored, queued, pushed or answered
+      case 'card.code':
+        return bridgeFrames.onCardCode.call(this, frame, raw)
       // the terminal stream (core/term.ts): only to the socket the view is bound to, never stored
       case 'term.opened':
       case 'term.key':
@@ -156,6 +160,7 @@ export const bridgeFrames = {
       case 'files.put_result':
       case 'files.sent_list':
       case 'memory.folders_result':
+      case 'voice.local_result':
         return this.ephemeral.onResponse(frame, raw)
       case 'health.beat':
         // WP-V1 (core/health.ts) reads it through a bridge handler; the relay keeps the last one (V2.3, rule 1)
@@ -167,7 +172,37 @@ export const bridgeFrames = {
         const ref = this.historyReqs.get(frame.request_id)
         this.historyReqs.delete(frame.request_id)
         const a = ref ? this.apps.get(ref.socketId) : undefined
-        if (a?.authed) a.conn.send(JSON.stringify(raw))
+        // The Mac keeps no receipts: each row gets the one this relay stores for it, by message id, and nothing else changes.
+        const rows = Array.isArray(raw.messages) ? (raw.messages as Array<Record<string, unknown>>) : []
+        const messages = rows.map((m) => {
+          const receipt = typeof m.id === 'string' ? this.d.store.getMeta(m.id).receipt : undefined
+          return receipt ? { ...m, receipt } : m
+        })
+        const page: Record<string, unknown> = { ...raw, messages }
+        // The receipts can push a page the Mac cut to the cap over it, and the relay refuses an oversize frame: rows go from the
+        // end away from where the client started, as the Mac's own cut does (it keeps the newest end; `after_id` keeps the
+        // oldest; a context view keeps its anchor and the rows nearest it), and `has_more` / `has_newer` say so.
+        const anchor = typeof raw.anchor_id === 'string' ? raw.anchor_id : undefined
+        while (messages.length > 1 && Buffer.byteLength(JSON.stringify(page)) > MAX_FRAME_BYTES) {
+          const at = anchor ? messages.findIndex((m) => m.id === anchor) : -1
+          const newer = at >= 0 ? at < messages.length - 1 - at : ref?.forward === true
+          if (newer) {
+            messages.pop()
+            page.has_newer = true
+          } else if (
+            ref?.scrollBack &&
+            messages[0]?.seq !== undefined &&
+            !messages.slice(1).some((m) => m.seq !== undefined)
+          ) {
+            // the app's cursor is the lowest seq it is shown: the last numbered row stays, and the oldest row after it goes
+            // (the Mac's own cut keeps its cursor row the same way)
+            messages.splice(1, 1)
+          } else {
+            messages.shift()
+            page.has_more = true
+          }
+        }
+        if (a?.authed) a.conn.send(JSON.stringify(page))
         return
       }
       case 'reply':
@@ -193,6 +228,23 @@ export const bridgeFrames = {
       default:
         return
     }
+  },
+
+  /**
+   * `card.code`: the Mac's pairing code for a `peer link` card (protocol frames-cards.ts, feature card-code/1). It goes to the socket that
+   * sent the card's own `card.resolve` (`ref` is that frame's id, found in the table that returns an `error{ref}` to its asker), only
+   * while that socket is alive and its page listed the feature, and only when `ref` is the stored tap of THIS card, within the tap's
+   * ten minutes. Anything else drops it. Nothing is written or remembered, nothing is sent back (an error here could be shown as a thread
+   * message and would carry nothing useful), and `raw` goes out untouched: no `relay.seq`, no events row, no card row, no push.
+   */
+  onCardCode(this: BridgeFramesCtx, frame: FrameOf<'card.code'>, raw: Record<string, unknown>): void {
+    const ref = this.refs.get(frame.ref)
+    if (!ref || ref.volatile || this.d.clock.now() - ref.at > REF_TTL_MS) return
+    const a = this.apps.get(ref.socketId)
+    if (!a?.authed || a.limited || !a.cardCode) return
+    const tap = this.d.store.getEventByFrameId(frame.ref) as { type?: unknown; card_id?: unknown } | null
+    if (tap?.type !== 'card.resolve' || tap.card_id !== frame.card_id) return
+    a.conn.send(JSON.stringify(raw))
   },
 
   /** The bridge acked a frame it received (`delivered`) or pushed into Claude (`consumed`). */
@@ -499,6 +551,8 @@ export const bridgeFrames = {
     if (a?.authed) return void a.conn.send(JSON.stringify(raw))
     // A schedule error is never stored or turned into a thread message: nobody asked for it any more.
     if (ref?.volatile || this.d.store.seen(`sf:${frame.ref}`) !== undefined) return
+    // The Mac sends a refusal again when the link dropped before its consumed ack: one tap gets one notice and one push.
+    if (this.d.store.seen(`ef:${frame.ref}`) !== undefined) return
     const ev = this.d.store.getEventByFrameId(frame.ref)
     const threadId = ref?.threadId ?? ev?._thread ?? this.cfg().default_thread
     const message: MessageT = {
@@ -513,6 +567,7 @@ export const bridgeFrames = {
       created_at: new Date(this.d.clock.now()).toISOString(),
     }
     const stamped = this.stampForApps(mkFrame(this.d.clock, 'message.stored', { client_msg_id: message.id, message }))
+    this.d.store.remember(`ef:${frame.ref}`, stamped.relay.seq)
     this.fanOut(stamped)
     // The relay told the phone "ok" when it queued a notification tap. The Mac has now refused it, and the owner may be
     // away from the app: a row in the thread alone would leave them thinking it went through. Say so with a push.

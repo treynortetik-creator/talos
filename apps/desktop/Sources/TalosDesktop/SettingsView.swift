@@ -58,6 +58,7 @@ struct SettingsView: View {
   @State var modeNote = ""
   @State var threads = ThreadChoices.Listing.unreadable
   @State var generalNote = ""
+  @Environment(\.openWindow) var openWindow
   @AppStorage("showDockIcon") var showDock = false
   @AppStorage(CompanionController.Key.replyBanners) var replyBanners = false
   /// A test seam: type this into the start-up command box and press Return when the window appears, to look at the error state.
@@ -219,17 +220,8 @@ struct SettingsView: View {
   }
 
   func chooseFolder() {
-    let panel = NSOpenPanel()
-    panel.canChooseDirectories = true
-    panel.canChooseFiles = false
-    panel.canCreateDirectories = true
-    panel.allowsMultipleSelection = false
-    panel.prompt = "Choose"
-    panel.message = "Choose the agent's folder"
-    let start = PathUtil.expandTilde(drafts.dir, home: NSHomeDirectory())
-    if FileManager.default.fileExists(atPath: start) { panel.directoryURL = URL(fileURLWithPath: start) }
-    guard panel.runModal() == .OK, let url = panel.url else { return }
-    drafts.dir = url.path
+    guard let chosen = FolderPicker.choose(startingAt: drafts.dir) else { return }
+    drafts.dir = chosen
     commitDrafts()
   }
 }

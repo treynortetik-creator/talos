@@ -335,6 +335,52 @@ struct TmuxUnknownTests {
     #expect(r.wait(10) { kill(live, 0) != 0 }, "the agent was not stopped")
   }
 
+  /// A Stop that meets a tmux that never answers ends after 30 seconds as stopped with its own reason, never stopping forever.
+  @Test func aStopThatTmuxNeverAnswersEndsAfterThirtySecondsWithItsOwnReason() throws {
+    let r = try make()
+    defer { r.teardown() }
+    r.start()
+    #expect(r.wait(20) { isRunning(r.phase()) }, "\(r.phase())")
+    r.sup.detach()
+    let shim = try Shim(r, armOn: "never", refusal: .refused)
+    FileManager.default.createFile(atPath: shim.armed, contents: Data())
+    r.tmuxBin = shim.path
+    let s2 = r.makeSupervisor()
+    s2.attachOrStart(allowColdStart: false)
+    #expect(r.wait(10) { r.audit.contains("attach_unanswered") }, Comment(rawValue: r.audit))
+    s2.stop()
+    #expect(r.wait(10) { r.audit.contains("stop_waiting_unanswered") }, Comment(rawValue: r.audit))
+    r.clock.advance(20)
+    s2.tickNow()
+    #expect(s2.status.phase == .stopping, "not yet: \(s2.status.phase)")
+    r.clock.advance(15)
+    for _ in 0..<(Supervisor.unreachableReads + 1) { s2.tickNow() }  // the time, and several unanswered looks
+    #expect("\(s2.status.phase)".contains("tmuxUnanswered"), "still \(s2.status.phase) audit: \(r.audit)")
+    s2.tickNow()
+    #expect("\(s2.status.phase)".contains("tmuxUnanswered"), "stays stopped: \(s2.status.phase)")
+  }
+
+  /// A start held on an unanswered attach ends the same way after 30 seconds, never "starting" or "not started" with no reason.
+  @Test func aStartHeldOnAnUnansweredAttachEndsAfterThirtySecondsWithTheSameReason() throws {
+    let r = try make()
+    defer { r.teardown() }
+    r.start()
+    #expect(r.wait(20) { isRunning(r.phase()) }, "\(r.phase())")
+    r.sup.detach()
+    let shim = try Shim(r, armOn: "never", refusal: .noServer)
+    FileManager.default.createFile(atPath: shim.armed, contents: Data())
+    r.tmuxBin = shim.path
+    let s2 = r.makeSupervisor()
+    s2.attachOrStart(allowColdStart: false)
+    #expect(r.wait(10) { r.audit.contains("attach_unanswered") }, Comment(rawValue: r.audit))
+    s2.start()  // the owner presses Start
+    #expect(r.wait(10) { s2.status.agentUnreachable }, "no visible change")
+    r.clock.advance(35)
+    for _ in 0..<(Supervisor.unreachableReads + 1) { s2.tickNow() }  // the time, and several unanswered looks
+    #expect("\(s2.status.phase)".contains("tmuxUnanswered"), "still \(s2.status.phase) audit: \(r.audit)")
+    #expect(r.starts.count == 1 && shim.count("new-session") == 0, "nothing was started over the unknown agent")
+  }
+
   /// R1-7: unanswered reads of a RUNNING agent count toward the same line (60 s, here shortened to 1 s, never 0).
   @Test func unansweredReadsOfARunningAgentCountTowardTheLine() throws {
     let r = try make(after: 1)

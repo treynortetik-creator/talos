@@ -513,11 +513,13 @@ export class WorkerDialogs {
           t.offer.enterUnsentFor = offer.id
           t.offer.enterUnsentUntil = this.d.now() + DIALOG_UNSENT_MEMORY_S
         }
+        // a timeout is not a press: the owner is told it is unconfirmed (the same word the pane cards use), never "pressed"
+        if (sent !== 'sent') return nothing('unconfirmed')
         // only a delivery the pane confirmed makes the exit that follows the owner's "No"; a timeout may or may not have landed
-        if (offer.kind === 'trust' && !chosen.startsWith('Yes') && sent === 'sent') t.offer.declinedTrust = true
+        if (offer.kind === 'trust' && !chosen.startsWith('Yes')) t.offer.declinedTrust = true
         // the other two questions whose "no" ends the session on its own: the disclaimer's "No, exit" and the channel's "Exit"
-        if (sent === 'sent' && offer.kind === 'bypass' && !chosen.startsWith('Yes')) t.offer.declinedExit = 'bypass'
-        if (sent === 'sent' && offer.kind === 'dev_channels' && chosen === 'Exit') t.offer.declinedExit = 'dev_channels'
+        if (offer.kind === 'bypass' && !chosen.startsWith('Yes')) t.offer.declinedExit = 'bypass'
+        if (offer.kind === 'dev_channels' && chosen === 'Exit') t.offer.declinedExit = 'dev_channels'
         return { outcome: 'pressed', choice, label: chosen }
       }
       if (keyNotSent(await pane.sendDialogKey(key, offer.kind as DialogKeyKind))) return nothing()

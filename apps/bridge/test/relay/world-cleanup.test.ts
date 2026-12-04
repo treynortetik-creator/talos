@@ -12,11 +12,13 @@ test('closing the worlds refuses new connections to every fake and clears both s
   const w = world()
   const urls = [w.railway.url, w.relay.url, w.feed.url]
   expect(railwayTestSeam.url).toBe(w.railway.url)
+  releaseFeedTestSeam.timeoutMs = 60_000
   for (const u of urls) expect((await ask(u))?.status).toBeDefined()
   await closeWorlds()
   for (const u of urls) expect(await ask(u)).toBeUndefined()
   expect(railwayTestSeam.url).toBeUndefined()
   expect(releaseFeedTestSeam.url).toBeUndefined()
+  expect(releaseFeedTestSeam.timeoutMs).toBeUndefined()
 })
 
 // a fake that listens on every address shares its port with any 127.0.0.1 listener, which then gets all its calls ("Railway isn't

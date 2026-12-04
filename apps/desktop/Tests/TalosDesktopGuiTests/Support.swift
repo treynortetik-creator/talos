@@ -1,7 +1,11 @@
 import AppKit
 import Foundation
 import Testing
+import TalosTestSupport
 
+/// The tmux socket every `SupervisorController` a GUI test builds is given. "Reset and start" signals the server of its controller's socket, and a
+/// controller left on the default one would aim at `talos`, the owner's live agent (`ControllerSocketGuardTests` scans for it).
+let guiTestSocket = "talos-test-gui-\(getpid())"
 let guiTestsEnabled = ProcessInfo.processInfo.environment["TALOS_GUI_TESTS"] == "1"
 
 /// One lock for the whole GUI test process. These suites share things a process has only one of: the environment
@@ -23,13 +27,39 @@ actor GuiLock {
   }
 }
 
+/// The keys a Talos session puts in the env of what it starts (its Talos home, worker nonce and thread, role, thread-state file ...),
+/// as they are set now, each to be unset. A test run started from inside a session has them, and no window test is written for them.
+func sessionEnvScrub() -> [String: String?] {
+  var out: [String: String?] = [:]
+  for k in ProcessInfo.processInfo.environment.keys where k.hasPrefix("TALOS_APP_") || k == "TALOS_SESSION_ROLE" { out[k] = .some(nil) }
+  return out
+}
+
+/// Takes the GUI lock and, while it is held, hides the session's own env keys (`sessionEnvScrub`) and puts them back at the end.
 struct GuiExclusive: SuiteTrait, TestScoping {
   var isRecursive: Bool { false }
   func provideScope(for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void) async throws {
     await GuiLock.shared.acquire()
-    do { try await function() } catch { await GuiLock.shared.release(); throw error }
+    let hold = EnvScope.process.enter { _ in sessionEnvScrub() }
+    do { try await function() } catch { EnvScope.process.leave(hold); await GuiLock.shared.release(); throw error }
+    EnvScope.process.leave(hold)
     await GuiLock.shared.release()
   }
+}
+
+/// The scratch HOME, CFFIXED_USER_HOME and PATH of `TmuxWorld` for the length of a suite, put back when it ends (the run's leak guard has
+/// no allowlist). Every suite that touches `TmuxWorld` takes it; `TmuxWorld.root` stops the test that forgot.
+struct ScratchWorld: SuiteTrait, TestScoping {
+  var isRecursive: Bool { false }
+  func provideScope(for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void) async throws {
+    let hold = TmuxWorld.enterScratchEnv()
+    defer { EnvScope.process.leave(hold) }
+    try await function()
+  }
+}
+
+extension SuiteTrait where Self == ScratchWorld {
+  static var scratchWorld: ScratchWorld { ScratchWorld() }
 }
 
 extension SuiteTrait where Self == GuiExclusive {

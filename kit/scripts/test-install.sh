@@ -295,6 +295,7 @@ out="$(bash "$SB/repo2/kit/install.sh" --agent-dir "$A" --add-to-existing 2>&1)"
 
 # ---- 3h. a move from a checkout under Desktop repoints the hook that points at the runtime COPY launchd ran
 if [ "$SHIPPED" = 1 ]; then skip "a move from a Desktop checkout to this clone's apps/chronos (a shipped kit has no apps/chronos to move to)"
+elif [ "$(uname -s)" = Linux ]; then skip "a move from a Desktop checkout (macOS only: on Linux Chronos always runs from ~/.local/share/chronos, so the hook already points at the right copy)"
 else
 fresh_home h3h; A="$HOME/agent"
 bash "$KIT/install.sh" --agent-dir "$A" --no-chronos >/dev/null 2>&1 || no "(setup) 3h agent install failed"
@@ -364,6 +365,8 @@ if [ "$SHIPPED" = 1 ]; then
   fresh_home h5b; A="$HOME/agent"
   bash "$KIT/install.sh" --agent-dir "$A" --no-chronos >/dev/null 2>&1 || no "(setup) h5b agent install failed"
   mkdir -p "$HOME/clone-x/kit" "$HOME/clone-x/apps" "$HOME/.config/chronos" "$HOME/.config/talos"; : > "$HOME/clone-x/kit/install.sh"; talos_fake_chronos "$HOME/clone-x/apps/chronos"
+  # (on Linux an installed Chronos runs from its copy in ~/.local/share/chronos, which its installer made when it ran before)
+  [ "$(uname -s)" != Linux ] || { mkdir -p "$HOME/.local/share"; cp -R "$HOME/clone-x/apps/chronos" "$HOME/.local/share/chronos"; }
   printf '{"workspace": "%s", "notify": ""}\n' "$A" > "$CHRONOS_CONFIG"; printf '%s\n' "$HOME/clone-x/apps/chronos" > "$HOME/.config/talos/chronos-dir"
   out="$(bash "$KIT/install.sh" --agent-dir "$A" --add-to-existing 2>&1)"; rc=$?
   b_jobs="$(cat "$HOME/.config/chronos/jobs.json" 2>/dev/null)"; b_set="$(cat "$A/.claude/settings.json")"

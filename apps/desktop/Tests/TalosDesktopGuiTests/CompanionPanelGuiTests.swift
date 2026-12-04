@@ -32,6 +32,9 @@ final class CompanionFixture {
 
   static var realVisible: CGRect { NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 40, width: 1440, height: 840) }
 
+  /// The art folder variable as it was before this fixture changed it; `done()` puts it back.
+  private let savedArtDir = SavedEnv("TALOS_COMPANION_DIR")
+
   init(art: String? = companionFixtures, enabled: Bool = false, mini: Bool = false, start: Bool = true) {
     if let art { setenv("TALOS_COMPANION_DIR", art, 1) } else { unsetenv("TALOS_COMPANION_DIR") }
     defaults = UserDefaults(suiteName: suite)!
@@ -65,6 +68,7 @@ final class CompanionFixture {
   func done() {
     controller.shutdown()
     defaults.removePersistentDomain(forName: suite)
+    savedArtDir.restore()
   }
 
   func spin(_ s: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
@@ -149,6 +153,8 @@ struct CompanionPanelGuiTests {
     defer { std.removeObject(forKey: CompanionController.Key.enabled) }
     let c = CompanionController(defaults: std)
     c.host = CompanionController.Host(screens: { [CompanionScreen(uuid: "T", frame: CompanionFixture.realVisible, visibleFrame: CompanionFixture.realVisible, isPrimary: true)] })
+    let savedArtDir = SavedEnv("TALOS_COMPANION_DIR")
+    defer { savedArtDir.restore() }
     setenv("TALOS_COMPANION_DIR", companionFixtures, 1)
     c.start(inputs: { CompanionInputs() }, host: c.host)
     defer { c.shutdown() }

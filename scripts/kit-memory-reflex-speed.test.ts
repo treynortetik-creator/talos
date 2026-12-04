@@ -31,6 +31,15 @@ async function speedLine(env: Record<string, string>): Promise<string> {
 describe('test-memory-reflex.sh speed bound', () => {
   // three runs of a script that takes about 9 s alone: side by side
   const loaded = { GATE_LOAD: '1000 1000' }
+  // three quarters of a process per core: past the half where the rule doubles the budget, under one per core
+  const cores = Number(
+    execFileSync('bash', ['-c', '. scripts/talos-machine.sh; all_cores'], {
+      cwd: ROOT,
+      env: { PATH: process.env.PATH ?? '' },
+      encoding: 'utf8',
+    }),
+  )
+  const threeQuarters = String(cores * 0.75)
   let runs: string[] = []
   beforeAll(async () => {
     runs = await Promise.all([
@@ -38,6 +47,7 @@ describe('test-memory-reflex.sh speed bound', () => {
       speedLine({ ...loaded, TALOS_TEST_TIME_FACTOR: '3' }),
       speedLine(loaded),
       speedLine({ GATE_LOAD: '0 0' }),
+      speedLine({ GATE_LOAD: threeQuarters }),
     ])
   }, scaled(150_000))
   it('fails 199 ms against the 150 ms limit when the factor is set to 1, whatever the load says', () => {
@@ -49,7 +59,7 @@ describe('test-memory-reflex.sh speed bound', () => {
   it('with no factor set, takes the load rule: any machine at load 1000 is at the cap, 4, so 600 ms', () => {
     expect(runs[2]).toMatch(/ok\s+speed: median under 600 ms/)
   })
-  it("takes the same factor as scripts/talos-machine.sh's talos_time_factor, at no load and at the cap", () => {
+  it("takes the same factor as scripts/talos-machine.sh's talos_time_factor, at no load, past half a process per core and at the cap", () => {
     const bash = (load: string) =>
       Number(
         execFileSync(
@@ -61,5 +71,6 @@ describe('test-memory-reflex.sh speed bound', () => {
     const limit = (line: string) => Number(line.match(/median under (\d+) ms/)?.[1])
     expect(limit(runs[3])).toBe(150 * bash('0 0'))
     expect(limit(runs[2])).toBe(150 * bash('1000 1000'))
+    expect(limit(runs[4])).toBe(150 * bash(threeQuarters))
   })
 })

@@ -42,8 +42,11 @@ except Exception:
 }
 
 # chronos_record_is_ours REC BUNDLED VENDOR: 0 when REC names a Chronos Talos set up: this clone's apps/chronos (BUNDLED), the older
-# Talos clone (VENDOR), or the apps/chronos of another Talos checkout (its kit/install.sh is there). A folder that is gone
-# (an unplugged disk) says nothing about whose it was, so it is left alone. An empty record, and a record naming any other folder, are not Talos's.
+# Talos clone (VENDOR, matched by NAME: the folder need not exist), or the apps/chronos of another Talos checkout (its kit/install.sh
+# is there). The Windows PC's Setup (apps/windows/distro/setup-user.sh chronos_before) relies on the VENDOR match: it writes that name
+# as the record for a Chronos an earlier Setup downloaded, so the install moves it onto apps/chronos. Do not make the match need the
+# folder (scripts/windows-distro.test.ts pins it). For any other record, a folder that is gone (an unplugged disk) says nothing
+# about whose it was, so it is left alone. An empty record, and a record naming any other folder, are not Talos's.
 chronos_record_is_ours() {
   local r="$1" p
   [ -n "$r" ] || return 1
@@ -51,6 +54,26 @@ chronos_record_is_ours() {
   case "$r" in
     */apps/chronos) p="${r%/apps/chronos}"; if [ -f "$p/kit/install.sh" ]; then return 0; fi ;;
   esac
+  return 1
+}
+
+# chronos_timer_needs_enable: 0 on Linux when Chronos's installer left its "deferred" marker (~/.chronos/timer-deferred: it could not
+# turn the timer on for want of a user session, and was not told --no-load), the timer files are written, the timer is not enabled,
+# and systemd's user session answers now. Chronos's installer then turns it on: a plain rerun of ./install.sh. Without the marker
+# nothing here ever touches the timer, so one the owner switched off or masked stays as he left it.
+chronos_timer_needs_enable() {
+  [ "$(uname -s)" = Linux ] || return 1
+  [ -f "$HOME/.chronos/timer-deferred" ] || return 1
+  [ -f "${CHRONOS_SYSTEMD_DIR:-$HOME/.config/systemd/user}/chronos-tick.timer" ] || return 1
+  command -v systemctl >/dev/null 2>&1 || return 1
+  systemctl --user show-environment >/dev/null 2>&1 || return 1
+  # already on (the owner turned it on by hand, as the installer's words say): the marker has done its job
+  if systemctl --user is-enabled chronos-tick.timer >/dev/null 2>&1; then rm -f "$HOME/.chronos/timer-deferred"; return 1; fi
+}
+# chronos_no_load_asked: 0 when --no-load is among the kit flags given (the owner wants the files written and nothing started)
+chronos_no_load_asked() {
+  local _a
+  for _a in ${KIT_ARGS[@]+"${KIT_ARGS[@]}"}; do [ "$_a" != --no-load ] || return 0; done
   return 1
 }
 
@@ -63,6 +86,7 @@ chronos_scope() {
   if [ "$CHRONOS" = 1 ] && [ -f "${CHRONOS_CONFIG:-$HOME/.config/chronos/config.json}" ]; then
     if [ "$_rec" = "$REPO/apps/chronos" ]; then
       if chronos_marker_present; then :   # Talos's own, not finished: its installer runs again
+      elif chronos_timer_needs_enable && ! chronos_no_load_asked; then :   # Linux: the timer's files are written and systemd answers now: it runs again, and turns it on
       else CHRONOS_ADD=0; fi   # a rerun changes nothing
     elif chronos_record_is_ours "$_rec" "$REPO/apps/chronos" "${TALOS_VENDOR_DIR:-$HOME/.local/share/talos}/chronos"; then :   # moves to this copy
     elif [ "$_explicit" != 1 ]; then CHRONOS_ADD=0; CHRONOS_FOREIGN=1; fi
@@ -71,17 +95,17 @@ chronos_scope() {
   [ "$CHRONOS" = 1 ] && [ "$CHRONOS_FOREIGN" != 1 ] || KARGS+=(--no-chronos)
   [ "$CHRONOS_FOREIGN" = 1 ] || return 0
   if [ -z "$_rec" ]; then _whose="was set up by hand"; else _whose="runs from $_rec"; fi
-  [ ${#KIT_CHRONOS_ONLY[@]} -gt 0 ] && fail 2 "this Mac's Chronos $_whose, so Talos leaves it alone and ${KIT_CHRONOS_ONLY[*]} would change it. To let Talos take it over (it moves to this clone's copy; its config and jobs are kept), add --reinstall-chronos. Nothing was changed."
-  say "   Chronos: this Mac's Chronos $_whose, so Talos left it alone (no jobs registered, none turned on, no session hook)."
+  [ ${#KIT_CHRONOS_ONLY[@]} -gt 0 ] && fail 2 "this computer's Chronos $_whose, so Talos leaves it alone and ${KIT_CHRONOS_ONLY[*]} would change it. To let Talos take it over (it moves to this clone's copy; its config and jobs are kept), add --reinstall-chronos. Nothing was changed."
+  say "   Chronos: this computer's Chronos $_whose, so Talos left it alone (no jobs registered, none turned on, no session hook)."
   say "   To let Talos take it over (it moves to this clone's copy; its config and jobs are kept): ./install.sh --reinstall-chronos"
 }
 
 # The closing "Chronos:" line of the install's summary.
 chronos_closing_line() {
-  if [ "$CHRONOS_FOREIGN" = 1 ]; then echo "left alone: this Mac's Chronos is not Talos's, so no jobs were added to it. ./install.sh --reinstall-chronos moves it to this clone's copy (config and jobs kept)"
+  if [ "$CHRONOS_FOREIGN" = 1 ]; then echo "left alone: this computer's Chronos is not Talos's, so no jobs were added to it. ./install.sh --reinstall-chronos moves it to this clone's copy (config and jobs kept)"
   elif [ "$CHRONOS" = 1 ] && chronos_marker_present; then echo "not added: the agent is complete but the scheduler is not in place yet. ./install.sh (the same command, again) finishes it; $(chronos_log_path) says what stopped it (SETUP.md, step 9.1)"
   elif [ "$CHRONOS" = 1 ]; then echo 'installed; its jobs are off until you enable them (SETUP.md, step 9.1)'
-  else echo 'not with this install (--no-chronos), or not on macOS; ./install.sh on a Mac adds it (SETUP.md, step 9.1)'; fi
+  else echo 'not with this install (--no-chronos, a switch for the tests); ./install.sh adds it (SETUP.md, step 9.1)'; fi
 }
 
 # kit/install.sh, when no apps/chronos sits beside the kit (a kit copy inside an agent folder or a plugin release): which Chronos to use, decided

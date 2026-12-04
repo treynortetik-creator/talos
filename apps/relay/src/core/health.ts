@@ -347,6 +347,7 @@ export class HealthWatch {
             beat: {
               mod: beat.mod,
               tts: beat.tts,
+              ...(beat.tts_engine ? { tts_engine: beat.tts_engine } : {}),
               sqlite: beat.sqlite,
               ...(beat.disk_free_bytes !== undefined ? { disk_free_bytes: beat.disk_free_bytes } : {}),
               // only from a beat on this bridge connection: the previous process's answer says nothing about the running session

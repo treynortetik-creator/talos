@@ -25,7 +25,7 @@ import { pgidOf } from '../src/hub/server.ts'
 import { newStoredKey } from '../src/keys.ts'
 import { nullLogger } from '../src/log.ts'
 import { openSeam } from '../src/safe-open.ts'
-import { ANSWER_LOST, NOT_RUNNING } from '../src/transport.ts'
+import { ANSWER_LOST, MAIN_NOT_ANSWERING } from '../src/transport.ts'
 import { eventually, fixture, type Harness, sleep, startHarness } from './helpers.ts'
 
 setDefaultTimeout(t(120_000))
@@ -259,10 +259,11 @@ describe('files from a thread session', () => {
     )
   })
 
-  test('voice_text with no TTS command anywhere says why, as before', async () => {
+  test('voice_text with no TTS command anywhere: a Mac reads it with its built-in voice; another computer says why', async () => {
     const { w } = await start()
     const r = await w.callTool('reply', { thread_id: 'trip', text: 'plain', voice_text: 'spoken' })
-    expect(text(r)).toContain('voice_text made no audio: no TTS command configured')
+    if (process.platform === 'darwin') expect(text(r)).not.toContain('voice_text made no audio')
+    else expect(text(r)).toContain('voice_text made no audio: no TTS command configured')
   })
 
   test('voice_put refuses an empty or long text', async () => {
@@ -485,9 +486,18 @@ describe('the proof, on every op', () => {
   })
 })
 
-describe('Talos not running', () => {
-  test('files, voice and pages answer the one line, and the relay hears nothing', async () => {
+describe('the main session is not answering', () => {
+  test('files, voice and pages answer the one line at once, and the relay hears nothing', async () => {
     const { h, w, inboxRoot } = await start({ env: TTS, hub: false })
+    // the Talos app's own heartbeat is gone, so nothing says Main is restarting: no wait
+    writeFileSync(
+      join(h.home, 'workers.json'),
+      JSON.stringify({
+        v: 1,
+        supervisor: { pid: 1, heartbeat_at: '2020-01-01T00:00:00.000Z', workers_supported: true },
+        threads: {},
+      }),
+    )
     writeFileSync(join(inboxRoot, 'trip', 'a.txt'), 'hello')
     const sent = await w.callTool('reply', {
       thread_id: 'trip',
@@ -495,13 +505,15 @@ describe('Talos not running', () => {
       files: [join(inboxRoot, 'trip', 'a.txt')],
     })
     expect(sent.isError).toBe(true)
-    expect(text(sent)).toBe(NOT_RUNNING)
+    expect(text(sent)).toBe(MAIN_NOT_ANSWERING)
     const att = await w.callTool('attach', { thread_id: 'trip', path: join(inboxRoot, 'trip', 'a.txt') })
-    expect(text(att)).toBe(NOT_RUNNING)
+    expect(text(att)).toBe(MAIN_NOT_ANSWERING)
     const page = await w.callTool('publish_page', { thread_id: 'trip', title: 'T', html: '<p>x</p>' })
     expect(page.isError).toBe(true)
-    expect(text(page)).toBe(NOT_RUNNING)
-    expect(NOT_RUNNING).toBe("Talos isn't running on this computer, so nothing was sent. Start Talos and try again.")
+    expect(text(page)).toBe(MAIN_NOT_ANSWERING)
+    expect(MAIN_NOT_ANSWERING).toBe(
+      "Talos's main session on this computer isn't answering, so nothing was sent. Try again in a minute or two.",
+    )
     expect(puts(h)).toHaveLength(0)
     expect(pageCalls(h)).toHaveLength(0)
   })

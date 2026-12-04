@@ -199,6 +199,45 @@ struct CompanionTotalTests {
   }
 }
 
+@Suite("Companion LIVE review: the overflow counts threads once")
+struct CompanionOverflowTests {
+  private func inputs(_ f: CompanionFeed) -> CompanionInputs {
+    var i = CompanionInputs()
+    i.pageStatus = .ready
+    i.feed = f
+    return i
+  }
+
+  /// A control, not a regression: 12 threads waiting on the owner (the page sends 12 rows and `needs` 12, threads not their cards) hide 4,
+  /// and it passes on the old overflow too. The report's case was fixed by the page counting threads.
+  @Test func twelveThreadsWaitingOnTheOwnerHideFour() {
+    let rows = (0..<12).map { ["thread_id": "t\($0)", "state": "needs_you"] }
+    let t = CompanionTray.build(inputs: inputs(frame(needs: 12, rows: rows)))
+    #expect(t.rows.count == 8 && t.more == 4, "+\(t.more) more")
+  }
+
+  /// The sum of the counts left out a ready thread: 10 ready and 2 waiting threads in the rows, 5 more threads working that the page's
+  /// 12-row limit cut off. 17 threads, 8 shown: 9 more. The sum (2 + 5) read 7 and the rows' own 12 won: 4.
+  @Test func hiddenWorkingThreadsAreCountedOnTopOfTheReadyRowsTheCountsDoNotMention() {
+    let rows = (0..<10).map { ["thread_id": "r\($0)", "state": "ready"] } + (0..<2).map { ["thread_id": "n\($0)", "state": "needs_you"] }
+    let t = CompanionTray.build(inputs: inputs(frame(needs: 2, working: 5, rows: rows)))
+    #expect(t.more == 9, "+\(t.more) more")
+  }
+
+  /// A visible row is never counted a second time through its state's count: 6 waiting and 6 working rows, 3 more working hidden.
+  @Test func aRowThatIsShownIsNotCountedAgainByItsStatesCount() {
+    let rows = (0..<6).map { ["thread_id": "n\($0)", "state": "needs_you"] } + (0..<6).map { ["thread_id": "w\($0)", "state": "working"] }
+    let t = CompanionTray.build(inputs: inputs(frame(needs: 6, working: 9, rows: rows)))
+    #expect(t.more == 7, "15 threads, 8 shown: +\(t.more) more")
+  }
+
+  /// Under the page's row limit the rows are every thread there is, whatever the counts say.
+  @Test func underTheRowLimitTheRowsAreTheWholeList() {
+    let rows = (0..<5).map { ["thread_id": "t\($0)", "state": "working"] }
+    #expect(CompanionTray.build(inputs: inputs(frame(working: 5, rows: rows))).more == 0)
+  }
+}
+
 @Suite("Companion LIVE review: banners")
 struct CompanionBannerReviewTests {
   @Test func aReplyMidTurnKeepsItsBannerBecauseHisBubbleIsDeferred() {

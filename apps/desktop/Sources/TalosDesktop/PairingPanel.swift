@@ -23,7 +23,7 @@ final class PairingPanel: NSPanel, NSWindowDelegate {
     super.init(
       contentRect: NSRect(x: 0, y: 0, width: 440, height: 240), styleMask: [.titled, .closable, .nonactivatingPanel],
       backing: .buffered, defer: false)
-    title = "Sign this Mac in"
+    title = controller.purpose == .phone ? "Connect a phone" : "Sign this Mac in"
     isFloatingPanel = true
     becomesKeyOnlyIfNeeded = true
     level = .floating
@@ -38,6 +38,7 @@ final class PairingPanel: NSPanel, NSWindowDelegate {
     center()
     // A new phase redraws; the 0.7 s enable only flips the button in place, so a click already in flight is not lost to a rebuild.
     controller.$phase.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.render() }.store(in: &bag)
+    controller.$link.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.render() }.store(in: &bag)
     controller.$confirmEnabled.removeDuplicates().receive(on: DispatchQueue.main)
       .sink { [weak self] on in self?.approveButton?.isEnabled = on }.store(in: &bag)
     render()
@@ -120,11 +121,26 @@ final class PairingPanel: NSPanel, NSWindowDelegate {
     case .idle, .starting:
       stack.addArrangedSubview(label("Starting the sign-in\u{2026}", secondary: true))
       stack.addArrangedSubview(row([button("Cancel", action: #selector(cancelTapped)), button("Show details", action: #selector(detailsTapped))]))
+    case .waiting where c.purpose == .phone:
+      stack.addArrangedSubview(label("Point your phone's camera at this code, or open the link on your phone.", size: 14, weight: .semibold))
+      if let link = c.link, let img = QRImage.make(for: link) {
+        let v = NSImageView(image: img)
+        v.imageScaling = .scaleProportionallyUpOrDown
+        v.translatesAutoresizingMaskIntoConstraints = false
+        v.widthAnchor.constraint(equalToConstant: 200).isActive = true
+        v.heightAnchor.constraint(equalToConstant: 200).isActive = true
+        v.setAccessibilityLabel(OnboardingCopy.pairScanLabel)
+        stack.addArrangedSubview(v)
+        let l = label(link, size: 11, secondary: true)
+        l.isSelectable = true
+        stack.addArrangedSubview(l)
+      }
+      stack.addArrangedSubview(row([button("Cancel", action: #selector(cancelTapped)), button("Show details", action: #selector(detailsTapped))]))
     case .waiting:
       stack.addArrangedSubview(label("Sent to the Talos window. Waiting for it to show four words\u{2026}"))
       stack.addArrangedSubview(row([button("Cancel", action: #selector(cancelTapped)), button("Show details", action: #selector(detailsTapped))]))
     case .confirm(let words):
-      stack.addArrangedSubview(label("Check that the Talos window shows these words:", size: 14, weight: .semibold))
+      stack.addArrangedSubview(label(c.purpose == .phone ? "Check that your phone shows these words:" : "Check that the Talos window shows these words:", size: 14, weight: .semibold))
       let chips = words.map { w -> NSTextField in
         let t = NSTextField(labelWithString: w)
         t.font = .systemFont(ofSize: 15, weight: .semibold)
@@ -145,6 +161,18 @@ final class PairingPanel: NSPanel, NSWindowDelegate {
       declineButton = no
       approveButton = yes
       stack.addArrangedSubview(row([button("Show details", action: #selector(detailsTapped)), no, yes]))
+    case .blocked(let decision):
+      if let m = PairingBlock.message(for: decision) {
+        stack.addArrangedSubview(label(m.title, size: 14, weight: .semibold))
+        stack.addArrangedSubview(label(m.body, secondary: true))
+      }
+      let fix: NSButton
+      if case .notRunning = decision, c.canStartAgent {
+        fix = button(SignInHelp.startTalos, action: #selector(startAgentTapped))
+      } else {
+        fix = button(SignInHelp.tryAgain, action: #selector(newCodeTapped))
+      }
+      stack.addArrangedSubview(row([button("Close", action: #selector(closeTapped)), fix]))
     case .mismatch:
       stack.addArrangedSubview(label("Nothing was connected. Make a new code and try again."))
       stack.addArrangedSubview(row([button("Close", action: #selector(closeTapped)), button("Make a new code", action: #selector(newCodeTapped))]))
@@ -166,6 +194,7 @@ final class PairingPanel: NSPanel, NSWindowDelegate {
   @objc private func declineTapped() { controller?.mismatch() }
   @objc private func cancelTapped() { controller?.cancel() }
   @objc private func closeTapped() { controller?.closeWindow() }
+  @objc private func startAgentTapped() { controller?.startAgentAndRetry() }
   @objc private func newCodeTapped() { controller?.newCode() }
   @objc private func detailsTapped() { controller?.showDetails() }
 }

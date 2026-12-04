@@ -5,6 +5,7 @@ import { AGENT_CARD_KINDS, EXTERNAL_START, newUlid, parseFrame, sha256Hex } from
 import {
   ATTACHMENT_BRIDGE_TOOLS,
   BRIDGE_TOOLS,
+  BROWSER_BRIDGE_TOOLS,
   CONFIG_BRIDGE_TOOLS,
   MOD_BRIDGE_TOOLS,
   PAGE_BRIDGE_TOOLS,
@@ -35,6 +36,7 @@ describe('tools', () => {
         'restart_main',
         'permission_mode',
         ...SCREEN_BRIDGE_TOOLS,
+        ...BROWSER_BRIDGE_TOOLS,
       ].sort(),
     )
     for (const t of h.bridge.tools) expect(t.inputSchema.type).toBe('object')

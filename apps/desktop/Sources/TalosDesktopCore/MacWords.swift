@@ -38,6 +38,8 @@ public enum MacWords {
   public static let quickMessageShortcut = "Quick message shortcut\u{2026}"
   public static let privacyAndAccess = "Privacy & access\u{2026}"
   public static let connectThisMac = "Connect this Mac\u{2026}"
+  /// Status menu, once setup is done: pairs a phone in its own window (the same pairing as the setup screen's phone step).
+  public static let connectAPhone = "Connect a phone\u{2026}"
   public static let disconnectThisMac = "Disconnect this Mac\u{2026}"
   /// Signing out of the Talos window on this Mac is not the Claude account (Phone & Mac, "Switch account\u{2026}").
   public static let signOutWindow = "Sign out of the Talos window\u{2026}"
@@ -88,14 +90,14 @@ public enum MacWords {
     [
       MacSettingsText.windowTitle, MacSettingsText.companionName, MacSettingsText.companionHint, ThreadChoices.note(.unreadable), tabAgent, tabPhone, tabAccess, tabGeneral, tabAdvanced,
       startAgent, stopAgent, restartAgent, advancedMenu, signOutWindow, signOutTitle, signOutBody, signOutButton, thisMacSignedIn, thisMacSignedOut, needsServerAddress, shortcutNotSet, setShortcut, changeShortcut, screenRowTitle, appsItMayUse(3), agentScreenPath, finishSetup, SetupText.launchNeedsSetup, BlockedText.notSetUpLine, SupervisorNotice.noLogNotice(path: "/x/y"), anotherAgentRunning, quitKeepsAgent, quitStopsAgent, quitAndStop,
-      threadAgentsTab, threadAgentsEmpty, quickMessage, quickMessageShortcut, privacyAndAccess, connectThisMac, disconnectThisMac,
+      threadAgentsTab, threadAgentsEmpty, quickMessage, quickMessageShortcut, privacyAndAccess, connectThisMac, connectAPhone, disconnectThisMac,
       MacSettingsText.noRelayYet, MacSettingsText.autoUpdateTitle, MacSettingsText.autoUpdateHelp, MacSettingsText.loginPending,
       MacSettingsText.startOnOpenTitle, MacSettingsText.startOnOpenHelp, MacSettingsText.changesApply, MacSettingsText.restartNow,
       MacSettingsText.keepWorkingTitle, MacSettingsText.restartIfStopsTitle, MacSettingsText.problemsInTitle,
       SupervisorNotice.blocked, SupervisorNotice.restarted, SupervisorNotice.stoppedRestarting,
       SupervisorNotice.startStalledLine(agentName: nil, waited: 120), SupervisorNotice.resumeFailedLine(agentName: nil), SupervisorNotice.couldNotStartLine(agentName: nil), OnboardingText.firstStartStalled,
       SupervisorNotice.bridgeNotLive(nil), SupervisorNotice.relayUnreachable(closeCode: nil), SupervisorNotice.relayUnreachable(closeCode: 1006),
-      HelpPage.noRelay, OnboardingText.firstStartBlocked, DevicesPage.rowTitle, DevicesPage.rowButton, DevicesPage.needsServer,
+      HelpPage.noRelay, OnboardingText.firstStartBlocked, OnboardingText.firstStartFolderBusy, OnboardingText.firstStartEarlierSession, BlockedText.folderAgentLine(runsIn: "a background window named \u{201C}x\u{201D}", startedAgain: true), BlockedText.strangeSessionLine(folder: "/x"), BlockedText.folderUnknownLine, BlockedText.alsoOpenLine, BlockedText.telegramHolderLine(pid: 1, command: "bun"), OnboardingText.firstStartTelegramBusy, AgentFolderHooks.line([StaleFolderHook(file: ".claude/settings.local.json", event: "PreToolUse", command: "x", missing: "the program at /x/bun")]), DevicesPage.rowTitle, DevicesPage.rowButton, DevicesPage.needsServer,
       AutoUpdate.relayBehindLine(version: "0.1.9", relay: "abc", app: "def"),
       UpdateStatus.relayBehind(version: "0.1.9", relay: "abc", app: "def").words.headline,
       UpdateStatus.relayBehind(version: "0.1.9", relay: "abc", app: "def").words.detail,
@@ -104,6 +106,7 @@ public enum MacWords {
       + [CapturePage.connecting, .signedOut, .tooOld].compactMap(\.problem)
       + PermissionMode.allCases.flatMap { [$0.settingsName, $0.settingsBlurb] }
       + PermissionModeSetting.settingsTexts
+      + TmuxUnansweredText.all
       + PermissionsModel.table.flatMap { [$0.1, $0.2] } + [PermissionsModel.notificationsWhy, PermissionsModel.reopenNote]
       + PermissionsModel.allStateNotes
   }

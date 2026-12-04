@@ -4,7 +4,7 @@
 import { b64urlEncode } from '@talos-app/protocol'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RATE_PAUSE_MS } from '../../src/features/browser/input.ts'
-import { BrowserSession, type BrowserViewState } from '../../src/features/browser/session.ts'
+import { BrowserSession, type BrowserViewState, REDRAW_MS } from '../../src/features/browser/session.ts'
 import { BROWSER_WORDS, closedWords } from '../../src/features/browser/words.ts'
 import { FAKE_FRAME, FAKE_HOME } from '../../src/lib/fakeBrowser.ts'
 import { createFakeClient, type FakeClient } from '../../src/lib/fakeClient.ts'
@@ -122,22 +122,188 @@ describe('frames and the credit', () => {
     await flush()
     expect(drawn).toHaveLength(n)
   })
-  it('acks a frame it could not draw, so the credit goes on', async () => {
-    session.dispose()
-    session = new BrowserSession({
-      client,
-      sink: { draw: () => Promise.reject(new Error('bad jpeg')) },
-      onView: (v) => void views.push(v),
+  describe('a frame that was not drawn', () => {
+    /** A session whose sink fails the next `fail.n` draws (a decode error). */
+    const failing = (fail: { n: number }) => {
+      session.dispose()
+      session = new BrowserSession({
+        client,
+        sink: {
+          draw: (jpeg, w, h) => {
+            drawn.push({ bytes: jpeg.length, w, h })
+            if (fail.n > 0) {
+              fail.n--
+              return Promise.reject(new Error('bad jpeg'))
+            }
+            return Promise.resolve()
+          },
+        },
+        onView: (v) => void views.push(v),
+      })
+    }
+    const shows = () => {
+      const { url, title, w, h } = watchingView()
+      return { url, title, w, h }
+    }
+    const first = { url: FAKE_HOME, title: 'example.com', w: FAKE_FRAME.w, h: FAKE_FRAME.h }
+    const bad = { w: 32, h: 16, url: 'https://example.com/undrawn', title: 'Undrawn' }
+    const four = { w: 20, h: 10, url: 'https://example.com/four', title: 'Four' }
+
+    it('is not acked and does not move the size, address or title; it is tried once more, then left unacked', async () => {
+      const fail = { n: 0 }
+      failing(fail)
+      await watching()
+      expect(sentOf('browser.ack').map((a) => a.upto)).toEqual([1, 2])
+      const before = drawn.length
+      fail.n = 2
+      frame(3, bad)
+      await flush()
+      expect(drawn.length - before).toBe(2)
+      expect(sentOf('browser.ack').map((a) => a.upto)).toEqual([1, 2])
+      expect(shows()).toEqual(first)
+      // the next frame that is drawn covers it with its own credit
+      frame(4, four)
+      await flush()
+      expect(sentOf('browser.ack').map((a) => a.upto)).toEqual([1, 2, 4])
+      expect(shows()).toEqual({ url: four.url, title: four.title, w: 20, h: 10 })
     })
-    await watching()
-    expect(sentOf('browser.ack').map((a) => a.upto)).toEqual([1, 2])
-  })
-  it('refuses a frame over the size limit without drawing it', async () => {
-    await watching()
-    const n = drawn.length
-    frame(5, { jpeg: b64urlEncode(new Uint8Array(180 * 1024 + 1)) })
-    await flush()
-    expect(drawn).toHaveLength(n)
+    it('is drawn, acked and shown when the second try works', async () => {
+      const fail = { n: 0 }
+      failing(fail)
+      await watching()
+      fail.n = 1
+      frame(3, bad)
+      await flush()
+      expect(sentOf('browser.ack').map((a) => a.upto)).toEqual([1, 2, 3])
+      expect(shows()).toEqual({ url: bad.url, title: bad.title, w: 32, h: 16 })
+    })
+    it('is not tried again when a newer frame is waiting: that one is drawn next', async () => {
+      session.dispose()
+      const gates: Array<{ fail(): void; ok(): void }> = []
+      session = new BrowserSession({
+        client,
+        sink: {
+          draw: (jpeg, w, h) => {
+            drawn.push({ bytes: jpeg.length, w, h })
+            if (drawn.length < 3) return Promise.resolve()
+            return new Promise<void>((resolve, reject) =>
+              gates.push({ ok: resolve, fail: () => reject(new Error('bad jpeg')) }),
+            )
+          },
+        },
+        onView: (v) => void views.push(v),
+      })
+      await watching()
+      frame(3, bad) // its draw is held open
+      await flush()
+      frame(4, four) // waits behind it
+      gates.shift()?.fail()
+      await flush()
+      expect(drawn.map((d) => d.w).slice(2)).toEqual([32, 20]) // 3, then 4: never 3 twice
+      gates.shift()?.ok()
+      await flush()
+      expect(sentOf('browser.ack').map((a) => a.upto)).toEqual([1, 2, 4])
+      expect(shows()).toEqual({ url: four.url, title: four.title, w: 20, h: 10 })
+    })
+    it('a decoder that fails for a while: the newest frame is tried again every second until it draws, then shown and acked', async () => {
+      const fail = { n: 0 }
+      failing(fail)
+      await watching()
+      fail.n = 4 // both tries at once, and both tries of the first second's retry
+      frame(3, bad)
+      await flush()
+      expect(sentOf('browser.ack').map((a) => a.upto)).toEqual([1, 2])
+      await vi.advanceTimersByTimeAsync(REDRAW_MS)
+      expect(sentOf('browser.ack').map((a) => a.upto)).toEqual([1, 2])
+      expect(shows()).toEqual(first)
+      await vi.advanceTimersByTimeAsync(REDRAW_MS)
+      expect(sentOf('browser.ack').map((a) => a.upto)).toEqual([1, 2, 3])
+      expect(shows()).toEqual({ url: bad.url, title: bad.title, w: 32, h: 16 })
+      const n = drawn.length
+      await vi.advanceTimersByTimeAsync(REDRAW_MS * 5)
+      expect(drawn).toHaveLength(n) // drawn: nothing is tried again
+    })
+    it('a still page whose only frame fails twice then draws, with no newer frame to help', async () => {
+      const fail = { n: 0 }
+      failing(fail)
+      await watching()
+      fail.n = 2
+      frame(3, bad)
+      await flush()
+      expect(sentOf('browser.ack').map((a) => a.upto)).toEqual([1, 2])
+      await vi.advanceTimersByTimeAsync(REDRAW_MS)
+      expect(sentOf('browser.ack').map((a) => a.upto)).toEqual([1, 2, 3])
+      expect(shows()).toEqual({ url: bad.url, title: bad.title, w: 32, h: 16 })
+    })
+    it('a frame waiting for its retry is replaced by a newer one, and is not tried again', async () => {
+      const fail = { n: 0 }
+      failing(fail)
+      await watching()
+      fail.n = 2
+      frame(3, bad)
+      await flush()
+      frame(4, four)
+      await flush()
+      const n = drawn.length
+      await vi.advanceTimersByTimeAsync(REDRAW_MS * 5)
+      expect(drawn).toHaveLength(n)
+      expect(sentOf('browser.ack').map((a) => a.upto)).toEqual([1, 2, 4])
+    })
+    it('no retry runs after the view ends, by the Mac or by the owner', async () => {
+      for (const end of [() => client.fakeBrowser.end('ended'), () => session.close()]) {
+        const fail = { n: 0 }
+        failing(fail)
+        drawn.length = 0
+        await watching()
+        fail.n = 2
+        frame(3, bad)
+        await flush()
+        const n = drawn.length
+        end()
+        await vi.advanceTimersByTimeAsync(REDRAW_MS * 5)
+        expect(drawn).toHaveLength(n)
+      }
+    })
+    it('three unusable frames in a row end the view at once with its words (their credit never comes back), and tell the Mac', async () => {
+      await watching()
+      const big = b64urlEncode(new Uint8Array(180 * 1024 + 1))
+      frame(3, { ...bad, jpeg: big })
+      await flush()
+      frame(4, { ...bad, jpeg: big })
+      await flush()
+      expect(view().phase).toBe('watching')
+      frame(5, { ...bad, jpeg: big })
+      await flush()
+      expect(view()).toEqual({ phase: 'ended', words: BROWSER_WORDS.unusable })
+      expect(sentOf('browser.close')).toHaveLength(1)
+    })
+    it('a good frame between unusable ones starts the count again', async () => {
+      await watching()
+      const big = b64urlEncode(new Uint8Array(180 * 1024 + 1))
+      frame(3, { ...bad, jpeg: big })
+      await flush()
+      frame(4, { ...bad, jpeg: big })
+      await flush()
+      frame(5, four)
+      await flush()
+      frame(6, { ...bad, jpeg: big })
+      await flush()
+      frame(7, { ...bad, jpeg: big })
+      await flush()
+      expect(view().phase).toBe('watching')
+      expect(sentOf('browser.ack').map((a) => a.upto)).toEqual([1, 2, 5])
+    })
+    it('an empty picture or one over the size limit is not drawn, not acked and not shown', async () => {
+      await watching()
+      const n = drawn.length
+      frame(3, { ...bad, jpeg: b64urlEncode(new Uint8Array(180 * 1024 + 1)) })
+      await flush()
+      frame(4, { ...bad, jpeg: '' })
+      await flush()
+      expect(drawn).toHaveLength(n)
+      expect(sentOf('browser.ack').map((a) => a.upto)).toEqual([1, 2])
+      expect(shows()).toEqual(first)
+    })
   })
   it('keeps no picture: the view holds sizes and words only, and nothing is put in storage', async () => {
     await watching()
@@ -166,6 +332,34 @@ describe('tabs', () => {
     session.act({ type: 'tab', op: 'close', tab_id: 'tab_2' })
     await flush()
     expect(watchingView().tabs).toHaveLength(1)
+  })
+  it('a tab the Mac moved to but has not drawn yet changes neither the address, the title nor the active mark; its picture does', async () => {
+    await watching()
+    const strip = (active: string) => [
+      { tab_id: 'tab_1', url: FAKE_HOME, title: 'example.com', active: active === 'tab_1' },
+      { tab_id: 'tab_2', url: 'https://example.com/two', title: 'Two', active: active === 'tab_2' },
+    ]
+    client.emit('browser.tabs', { view_id: session.id as string, tabs: strip('tab_2') })
+    await flush()
+    expect(watchingView()).toMatchObject({ url: FAKE_HOME, title: 'example.com' })
+    expect(watchingView().tabs.map((t) => [t.tab_id, t.active])).toEqual([
+      ['tab_1', true],
+      ['tab_2', false],
+    ])
+    frame(9, { tab_id: 'tab_2', url: 'https://example.com/two', title: 'Two' })
+    await flush()
+    expect(watchingView()).toMatchObject({ url: 'https://example.com/two', title: 'Two' })
+    expect(watchingView().tabs.map((t) => [t.tab_id, t.active])).toEqual([
+      ['tab_1', false],
+      ['tab_2', true],
+    ])
+    // a still page's new title (the same tab) comes in the strip and shows at once
+    client.emit('browser.tabs', {
+      view_id: session.id as string,
+      tabs: strip('tab_2').map((t) => (t.tab_id === 'tab_2' ? { ...t, title: 'Two, renamed' } : t)),
+    })
+    await flush()
+    expect(watchingView().title).toBe('Two, renamed')
   })
   it('shows the address of the page after a nav, back and forward', async () => {
     await watching()

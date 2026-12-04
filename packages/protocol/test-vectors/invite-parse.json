@@ -1,0 +1,564 @@
+{
+  "v": 1,
+  "about": "Shared by the TypeScript parser (packages/protocol/src/invite.ts) and the Swift twin. ok:true cases give host, origin, code (null when the text named a server only) and dev_only (plain http or a loopback host: the parser reads it, `talos-app join` refuses it without --dev).",
+  "cases": [
+    {
+      "name": "full link",
+      "input": "https://relay.example.com/join#c=AbCdEfGhIjKlMnOpQrSt_-",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": false
+    },
+    {
+      "name": "surrounding spaces and newline",
+      "input": "  \n https://relay.example.com/join#c=AbCdEfGhIjKlMnOpQrSt_-\t\n",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": false
+    },
+    {
+      "name": "straight double quotes",
+      "input": "\"https://relay.example.com/join#c=AbCdEfGhIjKlMnOpQrSt_-\"",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": false
+    },
+    {
+      "name": "straight single quotes",
+      "input": "'https://relay.example.com/join#c=AbCdEfGhIjKlMnOpQrSt_-'",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": false
+    },
+    {
+      "name": "smart double quotes",
+      "input": "\u201chttps://relay.example.com/join#c=AbCdEfGhIjKlMnOpQrSt_-\u201d",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": false
+    },
+    {
+      "name": "smart single quotes",
+      "input": "\u2018https://relay.example.com/join#c=AbCdEfGhIjKlMnOpQrSt_-\u2019",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": false
+    },
+    {
+      "name": "angle brackets",
+      "input": "<https://relay.example.com/join#c=AbCdEfGhIjKlMnOpQrSt_->",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": false
+    },
+    {
+      "name": "angle brackets then a full stop",
+      "input": "<https://relay.example.com/join#c=AbCdEfGhIjKlMnOpQrSt_->.",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": false
+    },
+    {
+      "name": "parentheses and a comma",
+      "input": "(https://relay.example.com/join#c=AbCdEfGhIjKlMnOpQrSt_-),",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": false
+    },
+    {
+      "name": "smart quotes and a full stop",
+      "input": "\u201chttps://relay.example.com/join#c=AbCdEfGhIjKlMnOpQrSt_-\u201d.",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": false
+    },
+    {
+      "name": "trailing full stop",
+      "input": "https://relay.example.com/join#c=AbCdEfGhIjKlMnOpQrSt_-.",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": false
+    },
+    {
+      "name": "trailing comma",
+      "input": "https://relay.example.com/join#c=AbCdEfGhIjKlMnOpQrSt_-,",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": false
+    },
+    {
+      "name": "trailing semicolon",
+      "input": "https://relay.example.com/join#c=AbCdEfGhIjKlMnOpQrSt_-;",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": false
+    },
+    {
+      "name": "trailing colon",
+      "input": "https://relay.example.com/join#c=AbCdEfGhIjKlMnOpQrSt_-:",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": false
+    },
+    {
+      "name": "trailing closing parenthesis",
+      "input": "https://relay.example.com/join#c=AbCdEfGhIjKlMnOpQrSt_-)",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": false
+    },
+    {
+      "name": "trailing exclamation and question marks",
+      "input": "https://relay.example.com/join#c=AbCdEfGhIjKlMnOpQrSt_-!?",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": false
+    },
+    {
+      "name": "code keeps its dash and underscore at the end",
+      "input": "https://relay.example.com/join#c=AbCdEfGhIjKlMnOpQrSt_-",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": false
+    },
+    {
+      "name": "zero-width space and no-break space around it",
+      "input": "\u200b\u00a0https://relay.example.com/join#c=AbCdEfGhIjKlMnOpQrSt_-\u00a0\u200b",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": false
+    },
+    {
+      "name": "uppercase scheme and host are lowered, the code is not",
+      "input": "HTTPS://Relay.Example.COM/Join#c=AbCdEfGhIjKlMnOpQrSt_-",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": false
+    },
+    {
+      "name": "no scheme, with the join path",
+      "input": "relay.example.com/join#c=AbCdEfGhIjKlMnOpQrSt_-",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": false
+    },
+    {
+      "name": "no scheme, no path",
+      "input": "relay.example.com#c=AbCdEfGhIjKlMnOpQrSt_-",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": false
+    },
+    {
+      "name": "trailing slash on the join path",
+      "input": "https://relay.example.com/join/#c=AbCdEfGhIjKlMnOpQrSt_-",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": false
+    },
+    {
+      "name": "root path",
+      "input": "https://relay.example.com/#c=AbCdEfGhIjKlMnOpQrSt_-",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": false
+    },
+    {
+      "name": "host with a port",
+      "input": "https://relay.example.com:8443/join#c=AbCdEfGhIjKlMnOpQrSt_-",
+      "ok": true,
+      "host": "relay.example.com:8443",
+      "origin": "https://relay.example.com:8443",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": false
+    },
+    {
+      "name": "default https port is dropped",
+      "input": "https://relay.example.com:443/join#c=AbCdEfGhIjKlMnOpQrSt_-",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": false
+    },
+    {
+      "name": "loopback over plain http",
+      "input": "http://localhost:8080/join#c=AbCdEfGhIjKlMnOpQrSt_-",
+      "ok": true,
+      "host": "localhost:8080",
+      "origin": "http://localhost:8080",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": true
+    },
+    {
+      "name": "loopback IPv4 over plain http",
+      "input": "http://127.0.0.1:3000/join#c=AbCdEfGhIjKlMnOpQrSt_-",
+      "ok": true,
+      "host": "127.0.0.1:3000",
+      "origin": "http://127.0.0.1:3000",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": true
+    },
+    {
+      "name": "loopback IPv6 over plain http",
+      "input": "http://[::1]:3000/join#c=AbCdEfGhIjKlMnOpQrSt_-",
+      "ok": true,
+      "host": "[::1]:3000",
+      "origin": "http://[::1]:3000",
+      "code": "AbCdEfGhIjKlMnOpQrSt_-",
+      "dev_only": true
+    },
+    {
+      "name": "a 128-character code",
+      "input": "https://relay.example.com/join#c=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "dev_only": false
+    },
+    {
+      "name": "bare host",
+      "input": "relay.example.com",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": null,
+      "dev_only": false
+    },
+    {
+      "name": "bare host with trailing punctuation",
+      "input": "relay.example.com.",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": null,
+      "dev_only": false
+    },
+    {
+      "name": "bare host in quotes",
+      "input": "\u201crelay.example.com\u201d",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": null,
+      "dev_only": false
+    },
+    {
+      "name": "bare host with a port",
+      "input": "relay.example.com:8443",
+      "ok": true,
+      "host": "relay.example.com:8443",
+      "origin": "https://relay.example.com:8443",
+      "code": null,
+      "dev_only": false
+    },
+    {
+      "name": "bare host with a scheme",
+      "input": "https://relay.example.com",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": null,
+      "dev_only": false
+    },
+    {
+      "name": "bare host with a scheme and a slash",
+      "input": "https://relay.example.com/",
+      "ok": true,
+      "host": "relay.example.com",
+      "origin": "https://relay.example.com",
+      "code": null,
+      "dev_only": false
+    },
+    {
+      "name": "a railway style host",
+      "input": "relay.up.railway.app",
+      "ok": true,
+      "host": "relay.up.railway.app",
+      "origin": "https://relay.up.railway.app",
+      "code": null,
+      "dev_only": false
+    },
+    {
+      "name": "bare loopback with a port",
+      "input": "localhost:8080",
+      "ok": true,
+      "host": "localhost:8080",
+      "origin": "https://localhost:8080",
+      "code": null,
+      "dev_only": true
+    },
+    {
+      "name": "empty",
+      "input": "",
+      "ok": false
+    },
+    {
+      "name": "only whitespace",
+      "input": "  \n\t ",
+      "ok": false
+    },
+    {
+      "name": "only quotes",
+      "input": "\u201c\u201d",
+      "ok": false
+    },
+    {
+      "name": "a sentence",
+      "input": "please join my server",
+      "ok": false
+    },
+    {
+      "name": "link with words around it",
+      "input": "Join here: https://relay.example.com/join#c=AbCdEfGhIjKlMnOpQrSt_- thanks",
+      "ok": false
+    },
+    {
+      "name": "two links",
+      "input": "https://a.example.com/join#c=AbCdEfGhIjKlMnOpQrSt_- https://b.example.com/join#c=AbCdEfGhIjKlMnOpQrSt_-",
+      "ok": false
+    },
+    {
+      "name": "plain http to a real host",
+      "input": "http://relay.example.com/join#c=AbCdEfGhIjKlMnOpQrSt_-",
+      "ok": false
+    },
+    {
+      "name": "other scheme",
+      "input": "ftp://relay.example.com/join#c=AbCdEfGhIjKlMnOpQrSt_-",
+      "ok": false
+    },
+    {
+      "name": "javascript scheme",
+      "input": "javascript:alert(1)",
+      "ok": false
+    },
+    {
+      "name": "a file path",
+      "input": "/Users/alex/agent",
+      "ok": false
+    },
+    {
+      "name": "another path on the host",
+      "input": "https://relay.example.com/login#c=AbCdEfGhIjKlMnOpQrSt_-",
+      "ok": false
+    },
+    {
+      "name": "a deeper path",
+      "input": "https://relay.example.com/join/x#c=AbCdEfGhIjKlMnOpQrSt_-",
+      "ok": false
+    },
+    {
+      "name": "a query string",
+      "input": "https://relay.example.com/join?c=AbCdEfGhIjKlMnOpQrSt_-",
+      "ok": false
+    },
+    {
+      "name": "code in a query and the fragment",
+      "input": "https://relay.example.com/join?x=1#c=AbCdEfGhIjKlMnOpQrSt_-",
+      "ok": false
+    },
+    {
+      "name": "an empty code",
+      "input": "https://relay.example.com/join#c=",
+      "ok": false
+    },
+    {
+      "name": "a code that is too short",
+      "input": "https://relay.example.com/join#c=abc123",
+      "ok": false
+    },
+    {
+      "name": "a code with a bad character",
+      "input": "https://relay.example.com/join#c=aaaaaaaaaaaaaaa!!",
+      "ok": false
+    },
+    {
+      "name": "a code that is too long",
+      "input": "https://relay.example.com/join#c=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "ok": false
+    },
+    {
+      "name": "another fragment",
+      "input": "https://relay.example.com/join#x=AbCdEfGhIjKlMnOpQrSt_-",
+      "ok": false
+    },
+    {
+      "name": "a bare hash",
+      "input": "https://relay.example.com/join#",
+      "ok": false
+    },
+    {
+      "name": "userinfo in the host",
+      "input": "https://alex@example.com/join#c=AbCdEfGhIjKlMnOpQrSt_-",
+      "ok": false
+    },
+    {
+      "name": "userinfo with a password",
+      "input": "https://alex:pw@example.com/join#c=AbCdEfGhIjKlMnOpQrSt_-",
+      "ok": false
+    },
+    {
+      "name": "a host with a space",
+      "input": "relay example.com",
+      "ok": false
+    },
+    {
+      "name": "a host with an underscore",
+      "input": "relay_x.example.com",
+      "ok": false
+    },
+    {
+      "name": "a host label that starts with a dash",
+      "input": "-relay.example.com",
+      "ok": false
+    },
+    {
+      "name": "a single-label host",
+      "input": "relay",
+      "ok": false
+    },
+    {
+      "name": "an IPv4 address that is not one",
+      "input": "999.1.1.1",
+      "ok": false
+    },
+    {
+      "name": "a public IPv6 literal",
+      "input": "[2001:db8::1]",
+      "ok": false
+    },
+    {
+      "name": "a port out of range",
+      "input": "relay.example.com:99999",
+      "ok": false
+    },
+    {
+      "name": "a port that is not a number",
+      "input": "relay.example.com:abc",
+      "ok": false
+    },
+    {
+      "name": "a host with two dots in a row",
+      "input": "relay..example.com",
+      "ok": false
+    },
+    {
+      "name": "a host that starts with a dot",
+      "input": ".example.com",
+      "ok": false
+    },
+    {
+      "name": "a look-alike letter in the host",
+      "input": "r\u00e9lay.example.com",
+      "ok": false
+    },
+    {
+      "name": "a non-Latin host",
+      "input": "\u4e2d\u6587.example.com",
+      "ok": false
+    },
+    {
+      "name": "a percent escape in the host",
+      "input": "relay%2eexample.com",
+      "ok": false
+    },
+    {
+      "name": "a zero-width space inside the host",
+      "input": "relay\u200b.example.com",
+      "ok": false
+    },
+    {
+      "name": "a zero-width joiner inside the code",
+      "input": "https://relay.example.com/join#c=AbCdEfGhIjKl\u200dMnOpQrSt_-",
+      "ok": false
+    },
+    {
+      "name": "an IPv4 address in hex",
+      "input": "0x7f.0.0.1",
+      "ok": false
+    },
+    {
+      "name": "an IPv4 address with a missing octet",
+      "input": "127.1",
+      "ok": false
+    },
+    {
+      "name": "an IPv4 address as one number",
+      "input": "2130706433",
+      "ok": false
+    },
+    {
+      "name": "an IPv4 address with a leading zero",
+      "input": "010.0.0.1",
+      "ok": false
+    },
+    {
+      "name": "a public IPv4 address",
+      "input": "192.0.2.10",
+      "ok": false
+    },
+    {
+      "name": "port zero",
+      "input": "relay.example.com:0",
+      "ok": false
+    },
+    {
+      "name": "an uppercase fragment key",
+      "input": "https://relay.example.com/join#C=AbCdEfGhIjKlMnOpQrSt_-",
+      "ok": false
+    },
+    {
+      "name": "a percent escape in the code",
+      "input": "https://relay.example.com/join#c=aaaaaaaaaaaaaa%41%42",
+      "ok": false
+    }
+  ]
+}

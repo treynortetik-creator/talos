@@ -49,8 +49,15 @@ export function useComposerKeyboard(o: {
     setNote(r.note && r.note.text !== 'Sent.' ? r.note : null)
   }
 
+  const fill = (text: string) => {
+    setText(text)
+    taRef.current?.focus()
+  }
+
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (!e.nativeEvent.isComposing && picker.onKey(e.key, (it) => void choose(it))) {
+    // Tab completes the highlighted row into the box (Shift+Tab leaves the box, as it always did)
+    const complete = e.shiftKey ? undefined : (it: PickerItem) => fill(`/${it.cmd.name} `)
+    if (!e.nativeEvent.isComposing && picker.onKey(e.key, (it) => void choose(it), complete)) {
       e.preventDefault()
       return
     }

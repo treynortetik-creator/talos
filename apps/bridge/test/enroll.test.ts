@@ -163,6 +163,30 @@ describe('enrollment (Mac side)', () => {
         pokes++
         return realPoke.call(this)
       }
+      // On a loaded Mac fseventsd lags: a watch can still be settling when the answer lands (that write's event is then never
+      // seen) and the events of earlier writes can arrive in a late burst. A file the poll ignores is touched now and then;
+      // a watch that is live reports that change.
+      const pending = paths(h.home).enrollPending
+      let touches = 0
+      let touchedAt = 0
+      const touch = () => {
+        if (Date.now() - touchedAt < 500) return // no count cap: each wait's own (scaled) budget bounds the touching
+        touchedAt = Date.now()
+        writeFileSync(join(pending, 'touch.tmp'), String(++touches))
+      }
+      // First prove the watch on enroll-pending/ is live, BEFORE the answer lands: an answer written while the watch is
+      // still settling is never reported, and only the 10 s poll (which this clock never reaches) could then pin. With a
+      // bloated fseventsd that settling took seconds (main failed here 2 times in 4 on 12-02); untested against one since.
+      await waitFor(
+        () => {
+          touch()
+          return (h.bridge.watchHits[pending] ?? 0) > 0
+        },
+        t(8000),
+        'the watch on enroll-pending/ to be live before the answer lands',
+      )
+      touches = 0
+      touchedAt = 0
       const c = cli()
       const e = await startEnroll(h, c)
       const { dev, frame } = await enrolled(e.code, e.codeId)
@@ -170,19 +194,11 @@ describe('enrollment (Mac side)', () => {
       await e.done
       // Each watcher event arms the debounce on the fake clock; moving the clock 200 ms is what lets that one poll run.
       // Nothing here calls enrollment.poll(). The wait is a cap on a hang (a watcher that never fires), not a speed claim.
-      // On a loaded Mac fseventsd lags: a watch can still be settling when the answer lands (that write's event is then never
-      // seen) and the events of earlier writes can arrive in a late burst. So while nothing has pinned, the test touches
-      // the folder again now and then: a watch that is live reports that new change, and it is the bridge's own 10 s poll
-      // (which this clock never reaches) that would otherwise be the only way to the pin. The touch is a file the poll ignores.
-      const pending = paths(h.home).enrollPending
-      let touches = 0
-      let touchedAt = Date.now()
-      const touch = () => {
-        if (touches >= 20 || Date.now() - touchedAt < 500) return
-        touchedAt = Date.now()
-        writeFileSync(join(pending, 'touch.tmp'), String(++touches))
-      }
-      let stepped = 0
+      // While nothing has pinned the folder is still touched now and then, for a late burst.
+      // The proof above left a debounce armed by a touch: the clock moves only for a watch event seen AFTER the answer was
+      // written, so the pin needs the watch to report after y, not just before it.
+      const pokesAtAnswer = pokes
+      let stepped = pokes
       let advanced = 0
       await waitFor(
         () => {
@@ -195,26 +211,15 @@ describe('enrollment (Mac side)', () => {
           touch()
           return false
         },
-        8000,
+        t(8000),
         'the pin from the file watch',
       )
-      expect(pokes).toBeGreaterThan(0)
+      expect(pokes).toBeGreaterThan(pokesAtAnswer)
       expect(advanced).toBeLessThan(10_000) // never reached POLL_MS: the pin did not come from the fallback poll
-      // The owner's answer lands in enroll-pending/, which a watch on the home folder does not see on every platform (and
-      // on a Mac, late home-folder events for other files can stand in for it). Only that folder's own watch is the proof:
-      // it must report too. It may be late (the pin can come from a home-folder event first), so wait for it; a bridge with
-      // no watch on enroll-pending/ never gets here.
-      touches = 0
-      await waitFor(
-        () => {
-          touch()
-          return (h.bridge.watchHits[pending] ?? 0) > 0
-        },
-        8000,
-        'the watch on enroll-pending/ to report a change in that folder',
-      )
+      // The watch on enroll-pending/ itself was proven live above (a home-folder watch does not see that folder on every
+      // platform), so a bridge with no watch on enroll-pending/ never got this far.
     },
-    t(60_000),
+    t(90_000), // startEnroll 3 s and two 8 s waits, each scaled by waitScale, with room for the harness start
   )
 
   test('N does not pin: device.pinned{ok:false, reason:declined}', async () => {

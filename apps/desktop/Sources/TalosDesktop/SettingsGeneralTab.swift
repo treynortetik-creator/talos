@@ -39,6 +39,14 @@ extension SettingsView {
           title: MacSettingsText.autoUpdateTitle,
           isOn: Binding(get: { cfg.autoUpdate }, set: { on in save { $0.autoUpdate = on } }))
       }
+      SettingsCard {
+        SettingsRow(title: VoiceSettingsPage.title) {
+          Button("Open") { VoiceSettingsRouter.open(model: model) { openWindow(id: $0) } }
+            .buttonStyle(SettingsPillStyle())
+            .accessibilityIdentifier("voice-settings-open")
+        }
+        SettingsCaption(VoiceSettingsPage.caption, size: 12).padding(.horizontal, 18).padding(.bottom, 10)
+      }
       HStack(alignment: .top, spacing: 18) {
         CompanionCard().frame(maxWidth: .infinity)
         VStack(spacing: 18) {

@@ -5,7 +5,7 @@ import type { Plan } from './controller.ts'
 import type { Viewport } from './framing.ts'
 import { lookMemory, MAX_LOSSES } from './memory.ts'
 import { QuietWatch } from './quiet.ts'
-import type { Stage, WarmStage } from './types.ts'
+import type { IdleStage, Stage, WarmStage } from './types.ts'
 
 /** Near-black, as in the approved clip. (The app's own dark background, #141110, is a visible step lighter on a screen.) */
 export const BACKDROP = '#0b0b0c'
@@ -144,9 +144,17 @@ function rebuildSoon(): void {
   whenIdle(() => void warmStage(), 500)
 }
 
+const gone = new Set<() => void>()
+/** `fn` runs whenever the kept stage is given back (the page hid, the context was lost, Plain): whatever stands on it must end. */
+export function onStageGone(fn: () => void): () => void {
+  gone.add(fn)
+  return () => void gone.delete(fn)
+}
+
 /** Gives back the kept stage's GPU objects and context, and stops a build in progress. The next idle slot builds it again. */
 export function releaseStage(): void {
   epoch++
+  for (const f of [...gone]) f()
   stopBuild?.abort(Object.assign(new Error('the build was released'), { code: 'released' }))
   stopBuild = null
   warming = null
@@ -213,5 +221,56 @@ export function prefetchEngine(): () => void {
     cancelled = true
     cancel1()
     cancel2()
+  }
+}
+
+let idlePrep: Promise<boolean> | null = null
+/**
+ * Makes the idle scene ready: the kept stage (built, paced by owner input, if it is cold), then the scene's own art in short
+ * steps after the same wait. Resolves true when the scene can be put up; false when this device has no 3D. Never throws. A call
+ * while one is under way shares it.
+ */
+export function prepareIdleStage(): Promise<boolean> {
+  if (idlePrep) return idlePrep
+  const mine = epoch
+  const p = (async () => {
+    try {
+      await warmStage()
+      if (!warm || mine !== epoch) return false
+      const w = warm
+      const stop = new AbortController()
+      stopBuild = stop
+      const watch = quietWatch()
+      const release = watch.hold()
+      try {
+        await w.prepareIdle(() => watch.wait(stop.signal), stop.signal)
+      } finally {
+        release()
+        if (stopBuild === stop) stopBuild = null
+      }
+      return warm === w && mine === epoch
+    } catch (e) {
+      // shaders too slow to build are held against the device, as the kept stage's own are: not retried every three minutes
+      if (mine === epoch && (e as { code?: unknown } | null)?.code === 'slow') {
+        lookMemory.broken = true
+        lookMemory.why = 'slow'
+      }
+      return false
+    }
+  })()
+  idlePrep = p
+  void p.finally(() => {
+    if (idlePrep === p) idlePrep = null
+  })
+  return p
+}
+
+/** The idle scene on the kept jar, or null when the stage is not there or its art was not prepared. */
+export function idleStageNow(vp: Viewport): IdleStage | null {
+  if (!warm) return null
+  try {
+    return warm.idle({ viewport: vp, pixelRatio: typeof devicePixelRatio === 'number' ? devicePixelRatio : 1 })
+  } catch {
+    return null
   }
 }

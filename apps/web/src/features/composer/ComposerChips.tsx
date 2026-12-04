@@ -2,7 +2,7 @@
 import { type Dispatch, type MutableRefObject, type RefObject, type SetStateAction, useEffect, useState } from 'react'
 import type { TalosClient } from '../../lib/client.ts'
 import { IconClose } from '../../ui/icons.tsx'
-import { type Chip, removeChip, uploadChip } from './composerStore.ts'
+import { type Chip, uploadChip } from './composerStore.ts'
 import { isTooBigNote } from './uploadError.ts'
 import type { Note } from './useComposerSend.ts'
 
@@ -68,13 +68,15 @@ export function ChipList({
   chipsRef,
   client,
   threadId,
-  clearIfUnchanged,
+  keepAndClear,
+  removeFileChip,
 }: {
   chips: Chip[]
   chipsRef: RefObject<HTMLUListElement | null>
   client: TalosClient
   threadId: string
-  clearIfUnchanged: (body: string) => void
+  keepAndClear: (key: string, body: string) => Promise<void>
+  removeFileChip: (c: Chip) => void
 }) {
   return (
     <ul ref={chipsRef} className="composer-chips m-0 mb-2 flex list-none flex-wrap gap-2 p-0">
@@ -105,7 +107,7 @@ export function ChipList({
               onClick={async () => {
                 const from = c.fromText
                 if ((await uploadChip(client, threadId, c.file as File, c.key, from)) && from !== undefined)
-                  clearIfUnchanged(from)
+                  await keepAndClear(c.key, from)
               }}
             >
               Retry
@@ -115,7 +117,7 @@ export function ChipList({
             type="button"
             aria-label={c.state === 'uploading' ? `Cancel upload of ${c.name}` : `Remove ${c.name}`}
             className="grid size-8 place-items-center"
-            onClick={() => removeChip(threadId, c.key)}
+            onClick={() => removeFileChip(c)}
           >
             <IconClose width={16} height={16} />
           </button>

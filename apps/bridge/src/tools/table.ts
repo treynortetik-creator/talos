@@ -5,6 +5,7 @@
 // (toolTableProblems), so the owner finds it in bridge.log.
 import { APP_TOOL_RECORDS } from './apps.ts'
 import { retryAttachmentTool } from './attachments.ts'
+import { browserImportLogins } from './browser-import.ts'
 import { card, cardResult } from './card.ts'
 import { configPropose, settingsRead } from './config.ts'
 import { type AgentToolGroup, READ_THREAD_TOOLS, type ToolRecord } from './define.ts'
@@ -60,6 +61,7 @@ export const TOOL_RECORDS: readonly ToolRecord[] = [
   restartMain,
   permissionMode,
   ...SCREEN_TOOL_RECORDS,
+  browserImportLogins,
 ]
 
 /** The records by name, in table order. */
@@ -87,6 +89,8 @@ export const MOD_BRIDGE_TOOLS = inGroup('mod')
 export const PAGE_BRIDGE_TOOLS = inGroup('pages')
 /** The screen tools: Talos.app's screen helper on the Mac (main and thread sessions, never headless). */
 export const SCREEN_BRIDGE_TOOLS = inGroup('screen')
+/** The offer to import the owner's Chrome logins into the browser panel (main session of a live bridge). */
+export const BROWSER_BRIDGE_TOOLS = inGroup('browser')
 /** Tools a scheduled headless job may call. */
 export const HEADLESS_BRIDGE_TOOLS = where((t) => t.headless)
 /** Tools a worker-mode `talos-app` server lists. */

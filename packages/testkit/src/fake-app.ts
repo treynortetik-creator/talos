@@ -268,12 +268,17 @@ export class FakeApp {
   }
 
   /** Signs and sends a `plugin.add.request` ("Add plugin to agent"). */
-  async sendPluginAddRequest(plugin: string, marketplace: string, extra: { control_id?: string } = {}) {
+  async sendPluginAddRequest(
+    plugin: string,
+    marketplace: string,
+    extra: { control_id?: string; target?: 'main' | { thread: string } } = {},
+  ) {
     const f = await this.sign({
       ...mkFrame('plugin.add.request'),
       control_id: extra.control_id ?? newUlid(),
       plugin,
       marketplace,
+      ...(extra.target !== undefined ? { target: extra.target } : {}),
     })
     this.send(f)
     return f

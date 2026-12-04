@@ -30,11 +30,14 @@ import {
   SENT_TTL_MS,
   scopeFor,
 } from '../src/memory/reflex.ts'
+import { foldsCase } from '../src/supervisor/worker-policy.ts'
+import { workerPlanner } from '../src/supervisor/workers-wiring.ts'
 import { ALL_TOOLS, WORKER_TOOLS } from '../src/tools/index.ts'
 import { memoryNoteReadTool, NOTE_READ_BYTES } from '../src/tools/memory-note-read.ts'
 import { readInbound } from '../src/tools/read-inbound.ts'
 import { AGENT_TOOLS } from '../src/tools/table.ts'
 import { type Harness, startHarness } from './helpers.ts'
+import { cleanupReleases, sealedRelease } from './supervisor/kit-release-fixture.ts'
 
 const REPO = join(import.meta.dir, '..', '..', '..')
 const KIT = join(REPO, 'kit')
@@ -138,6 +141,7 @@ beforeAll(async () => {
   ctx = h.bridge.ctx
 })
 afterAll(async () => {
+  cleanupReleases()
   await h?.stop()
   for (const k of KEYS)
     if (saved[k] === undefined) delete process.env[k]
@@ -237,6 +241,101 @@ describe('read_inbound: pointers to the notes an owner message names', () => {
     expect(one().notes).toHaveLength(2)
     expect(one().notes).toBeUndefined()
   })
+  // skip: a Mac's temp folder folds case and the planner refuses a thread folder there (as attach-worker-lock.test.ts)
+  describe.skipIf(foldsCase(realpathSync(tmpdir())))(
+    "the worker's own SessionStart hook resets the thread list after a compaction or a clear, from outside the agent folder",
+    () => {
+      // the hook the planner really generates for thread `trip` in a folder of its own, run as Claude Code would: from that folder,
+      // in a clean shell, with only XDG_STATE_HOME passed through
+      const py = spawnSync('/bin/sh', ['-c', 'command -v python3'], { encoding: 'utf8' }).stdout.trim()
+      let planned: { command: string; outside: string; userHome: string } | undefined
+      const generatedInject = () => {
+        if (planned) return planned
+        const userHome = join(tmp, 'home')
+        mkdirSync(join(userHome, '.talos'), { recursive: true })
+        const outside = join(userHome, 'trip')
+        mkdirSync(join(userHome, '.claude'), { recursive: true })
+        mkdirSync(outside, { recursive: true })
+        writeFileSync(join(agent, '.mcp.json'), JSON.stringify({ mcpServers: { 'talos-app': {} } }))
+        const planner = workerPlanner({
+          threadFolders: () => [],
+          kitVendor: sealedRelease({ fresh: true }),
+          talosHome: join(userHome, '.talos'),
+          userHome,
+          agentDir: agent,
+          claudeDir: join(userHome, '.claude'),
+          resolveClaude: () => '/usr/bin/claude',
+          mainArgs: () => ['--permission-mode=default'],
+          managedDir: join(tmp, 'no-managed-settings'),
+          resolvePython: () => py,
+        })
+        const p = planner({
+          thread: { id: 'trip', cwd: outside, model: 'inherit', effort: null, parentCwd: null, name: 'Trip' },
+          sessionId: '11111111-2222-3333-4444-555555555555',
+          resume: false,
+          nonce: 'ab'.repeat(16),
+          baseEnv: { PATH: '/usr/bin', HOME: userHome },
+        })
+        if ('refused' in p) throw new Error(p.refused.detail)
+        const settings = JSON.parse(p.settingsJSON) as {
+          hooks: { SessionStart: Array<{ hooks: Array<{ command: string }> }> }
+        }
+        planned = { command: settings.hooks.SessionStart[0]?.hooks[0]?.command as string, outside, userHome }
+        return planned
+      }
+      const fire = (source: string, extra: Record<string, string> = {}) => {
+        const g = generatedInject()
+        return spawnSync('/bin/sh', ['-c', g.command], {
+          cwd: g.outside,
+          input: JSON.stringify({ source, session_id: 'x' }),
+          encoding: 'utf8',
+          env: {
+            PATH: '/usr/bin:/bin',
+            HOME: g.userHome,
+            XDG_STATE_HOME: process.env.XDG_STATE_HOME as string,
+            ...extra,
+          },
+        })
+      }
+      const otherList = () => join(gazFile, '..', 'reflex-sessions', 'thread-other.json')
+      for (const source of ['compact', 'clear'])
+        test(`${source}: the thread's list is deleted, so the notes are offered again; a sibling's list is untouched`, () => {
+          expect(one().notes).toHaveLength(2)
+          expect(lookupNotes(ctx, OWNER, 'other')).toHaveLength(2)
+          expect(one().notes).toBeUndefined()
+          const r = fire(source)
+          expect(r.status).toBe(0)
+          expect(() => statSync(listFile())).toThrow()
+          expect(statSync(otherList()).isFile()).toBe(true)
+          expect(one().notes).toHaveLength(2)
+          expect(lookupNotes(ctx, OWNER, 'other')).toHaveLength(0)
+        })
+      for (const source of ['resume', 'startup', 'fork'])
+        test(`${source}: the list stays`, () => {
+          expect(one().notes).toHaveLength(2)
+          expect(fire(source).status).toBe(0)
+          expect(statSync(listFile()).isFile()).toBe(true)
+          expect(one().notes).toBeUndefined()
+        })
+      test('the reset does not depend on the state hook’s kill switch', () => {
+        expect(one().notes).toHaveLength(2)
+        writeFileSync(join(gazFile, '..', 'thread-state.off'), '')
+        try {
+          expect(fire('compact').status).toBe(0)
+        } finally {
+          rmSync(join(gazFile, '..', 'thread-state.off'), { force: true })
+        }
+        expect(() => statSync(listFile())).toThrow()
+      })
+      test('a session that is not this thread (another thread id in the environment) cannot reset it: the command fixes the thread', () => {
+        expect(one().notes).toHaveLength(2)
+        expect(fire('compact', { TALOS_APP_WORKER_THREAD: 'other', TALOS_SESSION_ROLE: 'main' }).status).toBe(0)
+        expect(() => statSync(listFile())).toThrow() // the command's own thread (trip) is the one reset
+        expect(lookupNotes(ctx, OWNER, 'other')).toHaveLength(2)
+        expect(statSync(otherList()).isFile()).toBe(true)
+      })
+    },
+  )
   test('a list not written for 6 hours is forgotten (the clock is faked); a write renews it', () => {
     const clock = fakeClock('2026-11-20T10:00:00.000Z')
     const c2 = Object.create(ctx, { clock: { value: clock } }) as typeof ctx

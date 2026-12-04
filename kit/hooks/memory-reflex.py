@@ -418,14 +418,13 @@ def reset():
     sid = d.get("session_id")
     if isinstance(sid, str) and re.fullmatch(r"[\w\-]{1,128}", sid):
         names.append(sid + ".json")
-    tid = os.environ.get("TALOS_APP_WORKER_THREAD", "")
-    if os.environ.get("TALOS_SESSION_ROLE") == "worker" and re.fullmatch(r"[a-z][a-z0-9_]{0,31}", tid):
-        names.append("thread-" + tid + ".json")
     for n in names:
         try:
             os.remove(os.path.join(SESS_DIR, n))
         except OSError:
             pass
+    if os.environ.get("TALOS_SESSION_ROLE") == "worker":
+        C.drop_thread_sent(os.environ.get("TALOS_APP_WORKER_THREAD", ""))
 
 
 def main():

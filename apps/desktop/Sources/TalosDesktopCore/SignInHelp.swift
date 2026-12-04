@@ -51,6 +51,14 @@ public enum SignInHelp {
     }
   }
 
+  /// Connecting this Mac needs the agent running (it is what pins the new device). Said BEFORE any words are shown, with one button.
+  public static let noAgentTitle = "Talos isn't running on this Mac yet"
+  public static let noAgentBody = "Connecting this Mac needs Talos running. Start it, then connect. Nothing was shown or sent."
+  public static let startTalos = "Start Talos"
+  public static let tryAgain = "Try again"
+  public static let startingTitle = "Talos is still starting"
+  public static let startingBody = "Wait a moment, then try again. Nothing was shown or sent."
+
   /// When the button could not start the command.
   public static func fallback(command: String, why: String) -> String {
     "\(why) You can run it yourself instead: \(command)"

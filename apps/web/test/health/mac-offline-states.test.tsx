@@ -38,7 +38,7 @@ describe('macMessage / presenceMacState', () => {
     expect(presenceMacState(true, iso(10 * 60_000), NOW)).toBeNull()
     expect(presenceMacState(false, iso(60_000), NOW)).toBe('dropped')
     expect(presenceMacState(false, iso(MAC_GONE_MS + 1000), NOW)).toBe('asleep')
-    expect(presenceMacState(false, null, NOW)).toBe('asleep')
+    expect(presenceMacState(false, null, NOW)).toBe('never') // never heard: not asleep (mac-never-connected.test.tsx)
   })
   it('bannerFor: a refused key shows even in the quiet window, only while offline', () => {
     const refused = statusOf({

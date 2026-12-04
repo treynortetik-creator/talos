@@ -284,6 +284,25 @@ describe('colima is not the runner job', () => {
     await run.done
     expect(readFileSync(r.env.CALLS as string, 'utf8')).toContain('colima start tracking=unset')
   })
+  // docker answers `context show` with $CTX; the colima stub is the same as above
+  const dockerCtx = `echo "docker $*" >> "$CALLS"; case "$1" in context) echo "$CTX"; exit 0 ;; info) [ -f "$HOME/up" ]; exit ;; build) cat > /dev/null; exit 1 ;; *) exit 0 ;; esac`
+  it('a colima-<profile> docker context starts that profile, never the default one', async () => {
+    const r = repo('', { docker: dockerCtx, colima, uname: uname('Darwin') })
+    const run = r.start(['--no-status', '--ref', 'HEAD', '--jobs', 'image'], { CTX: 'colima-talos-ci' })
+    await run.done
+    const calls = readFileSync(r.env.CALLS as string, 'utf8')
+    expect(calls).toContain('colima start --profile talos-ci tracking=unset')
+    expect(calls).not.toMatch(/^colima start tracking/m)
+  })
+  for (const ctx of ['colima', 'default'])
+    it(`the ${ctx} docker context starts the default profile, a plain colima start`, async () => {
+      const r = repo('', { docker: dockerCtx, colima, uname: uname('Darwin') })
+      const run = r.start(['--no-status', '--ref', 'HEAD', '--jobs', 'image'], { CTX: ctx })
+      await run.done
+      const calls = readFileSync(r.env.CALLS as string, 'utf8')
+      expect(calls).toMatch(/^colima start tracking=unset$/m)
+      expect(calls).not.toContain('--profile')
+    })
   it('on Linux: the user’s own Docker service is started, never colima', async () => {
     const r = repo('', {
       docker,

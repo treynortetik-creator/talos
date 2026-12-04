@@ -3,7 +3,7 @@
 // showed it (`shown`), and toasted (once, the newest) the moment he stops or the shell is lost. The page never loses one.
 import { AgentConfig, WebToNative } from '@talos-app/protocol'
 import readyFixture from '@talos-app/protocol/fixtures/frames/ready.json'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import { useSession } from '../../src/features/auth/session.ts'
 import { attachShell } from '../../src/features/native/attach.ts'
@@ -340,5 +340,69 @@ describe('the companion_replies message', () => {
     s.detach()
     expect(companionRepliesOn()).toBe(false)
     expect(toasts.map((t) => t.snippet)).toEqual(['news 9'])
+  })
+})
+
+describe('the sequence survives a reload (the Mac keeps the last one it acknowledged per thread)', () => {
+  const fresh = async () => {
+    vi.resetModules()
+    return import('../../src/lib/native/companionReplies.ts')
+  }
+  it('a reloaded page (a new module, the same sessionStorage) goes on from the last number issued, not from 1', async () => {
+    setCompanionReplies(true)
+    holdReply(b('ops', 1))
+    holdReply(b('work', 2))
+    holdReply(b('ops', 3)) // issued 1, 2, 3
+    const page2 = await fresh()
+    page2.setCompanionReplies(true)
+    expect(page2.holdReply(b('ops', 4))).toBe(true)
+    expect(page2.heldReplies()).toEqual([{ thread_id: 'ops', seq: 4 }])
+    page2.resetCompanionRepliesForTest()
+  })
+  it('the increment is saved before the reply is held', () => {
+    setCompanionReplies(true)
+    holdReply(b('ops', 1))
+    expect(sessionStorage.getItem('talos.companionReplySeq')).toBe('1')
+  })
+  it('a throwing setItem leaves the counter where it was: the next good write is the next number', () => {
+    setCompanionReplies(true)
+    holdReply(b('ops', 1))
+    const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+      throw new Error('blocked')
+    })
+    try {
+      expect(holdReply(b('ops', 2))).toBe(false)
+    } finally {
+      set.mockRestore()
+    }
+    expect(holdReply(b('ops', 3))).toBe(true)
+    expect(heldReplies()).toEqual([{ thread_id: 'ops', seq: 2 }])
+  })
+  it('a runtime with no sessionStorage at all holds in memory (the sequence still rises)', () => {
+    vi.stubGlobal('sessionStorage', undefined)
+    try {
+      setCompanionReplies(true)
+      expect(holdReply(b('ops', 1))).toBe(true)
+      expect(holdReply(b('work', 2))).toBe(true)
+      expect(heldReplies().map((h) => h.seq)).toEqual([1, 2])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+  it('storage that throws: the reply is not held, so the page shows its own toast', () => {
+    setCompanionReplies(true)
+    const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('blocked')
+    })
+    const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('blocked')
+    })
+    try {
+      expect(holdReply(b('ops', 1))).toBe(false)
+      expect(heldReplies()).toEqual([])
+    } finally {
+      get.mockRestore()
+      set.mockRestore()
+    }
   })
 })

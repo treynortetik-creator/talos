@@ -1,17 +1,18 @@
 // `talos-app` CLI (spec 4.8). It never opens the bridge's relay socket (4.10): it reads files, or asks the live bridge on hub.sock
 // for a named operation that the bridge signs (cli-link.ts, cli-ops.ts). Only `enroll` and `rotate` load bridge.key.
 
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { DeviceId, type Frame, HookDigestFrame, isIanaZone, signRotation } from '@talos-app/protocol'
+import { appManagedMessage } from './app-managed.ts'
 import { certifyRotation, rotationsProblem } from './attest.ts'
 import { Bridge } from './bridge.ts'
 import { CHANNEL_OFF_TEXT, launchEnv } from './claude-env.ts'
 import { BridgeRelay, proofFromEnv, type RelayCalls } from './cli-link.ts'
 import { LAST_DEVICE } from './cli-ops.ts'
-import { cloneInstallArgv } from './clone-install.ts'
+import { cloneInstallArgv, cloneInstallWords } from './clone-install.ts'
 import { checkCodex, runCodex } from './codex.ts'
 import { assertSecureRelayUrl, type BridgeEnv, defaultHome, loadEnv, paths } from './config.ts'
 import { parseConfig } from './config-file.ts'
@@ -393,6 +394,22 @@ async function cmdDevices(env: BridgeEnv, args: string[], io: CliIO) {
   }
 }
 
+/** `rotate` and a join must not run at once: rotate takes the join lock, and refuses while a join's change is unfinished. */
+async function cmdRotateGuarded(env: BridgeEnv, args: string[], io: CliIO) {
+  if (args.length > 0) return cmdRotate(env, args, io) // its own usage text; nothing is taken for a call that is not `rotate`
+  let release: () => void
+  try {
+    release = await (await import('./join-cli.ts')).rotateGuard(paths(env.home))
+  } catch (e) {
+    throw new CliError(`rotate is not run now: ${(e as Error).message}. bridge.key is unchanged.`)
+  }
+  try {
+    return await cmdRotate(env, args, io)
+  } finally {
+    release()
+  }
+}
+
 async function cmdRotate(env: BridgeEnv, args: string[], io: CliIO) {
   // nothing is written or sent for a call that is not exactly `rotate`: a new key pair is the first thing it makes
   if (args.length > 0) {
@@ -631,6 +648,13 @@ export type CliDeps = {
   peer?: import('./peer/cli.ts').PeerCliDeps
   /** `relay ...`: the key store (default this machine's); tests inject one. */
   relay?: import('./relay/cli.ts').RelayCliDeps
+  /** `join`: the HTTP call (default `fetch`); tests inject it. */
+  join?: {
+    fetch?: typeof fetch
+    readStdin?: () => Promise<string>
+    stdin?: NodeJS.ReadableStream
+    stdinTimeoutMs?: number
+  }
   /** `facts`: the clock, the relay, the key store, `gh` and so on; tests inject them. */
   facts?: import('./facts.ts').FactsDeps
   /** `apps ...` (MCP apps): the status source, Keychain, connector and so on; tests inject all of them. */
@@ -700,18 +724,35 @@ async function cmdDoctor(env: BridgeEnv, args: string[], io: CliIO, deps: CliDep
 
 // ---- start (D54) ------------------------------------------------------------------------------------------------
 
-async function cmdStart(args: string[], io: CliIO, deps: CliDeps, home: string): Promise<number> {
+async function cmdStart(
+  args: string[],
+  io: CliIO,
+  deps: CliDeps,
+  home: string,
+  userHome: string = homedir(),
+): Promise<number> {
   const dd = args.indexOf('--')
   const own = dd < 0 ? args : args.slice(0, dd)
   const claudeFlags = dd < 0 ? [] : args.slice(dd + 1)
   const { values } = parseArgs({
     args: own,
-    options: { 'agent-dir': { type: 'string' }, 'dry-run': { type: 'boolean' }, 'no-kit': { type: 'boolean' } },
+    options: {
+      'agent-dir': { type: 'string' },
+      'dry-run': { type: 'boolean' },
+      'no-kit': { type: 'boolean' },
+      'even-with-app': { type: 'boolean' },
+    },
     strict: true,
   })
   const agentDir = resolve(values['agent-dir'] ?? process.cwd())
-  const usage = 'usage: talos-app start [--agent-dir <dir>] [--no-kit] [--dry-run] [-- <your claude flags>]'
+  const usage =
+    'usage: talos-app start [--agent-dir <dir>] [--no-kit] [--even-with-app] [--dry-run] [-- <your claude flags>]'
   if (!existsSync(agentDir)) throw new CliError(`agent folder does not exist: ${agentDir}\n${usage}`)
+  // the Mac app runs the agent in this folder: a second start takes over the shared bridge.pid and stops the app's bridge
+  // (--even-with-app, or TALOS_EVEN_WITH_APP=1 from start-talos.sh, starts anyway)
+  const appRuns =
+    values['even-with-app'] || process.env.TALOS_EVEN_WITH_APP ? undefined : await appManagedMessage(agentDir, userHome)
+  if (appRuns) throw new CliError(appRuns)
   // Only the bridge in the folder (its own install.sh ran, the root one never did): the agent would start with none of Talos.
   // --no-kit says that is the point: a plain Claude Code folder, connected to the app (SETUP.md step 3). Once said (or once
   // adopt connected it) the bridge home remembers it, so doctor warns instead of failing and the flag is not needed again.
@@ -719,7 +760,7 @@ async function cmdStart(args: string[], io: CliIO, deps: CliDeps, home: string):
   if (!kit && !values['no-kit'] && !isPlainFolder(home, agentDir)) throw new CliError(noKitMessage(agentDir))
   if (!readMcpEntry(agentDir))
     throw new CliError(
-      `no talos-app server in ${join(agentDir, '.mcp.json')}. Run: apps/bridge/scripts/install.sh --agent-dir ${agentDir} --relay-url <url>`,
+      `no talos-app server in ${join(agentDir, '.mcp.json')}. Fix it with: talos-app repair-agent-folder ${agentDir} --yes`,
     )
   if (!kit && values['no-kit'] && !values['dry-run']) {
     // bookkeeping only: a home it cannot write to never stops the start (the next one just needs --no-kit again)
@@ -1160,6 +1201,49 @@ function askAppForUpdate(stamp: SourceStamp, home: string, io: CliIO): void {
   )
 }
 
+/**
+ * One `talos-app update` at a time on a live clone: a folder in the git dir (mkdir is atomic) holding the owner's pid. There is no
+ * shared lock helper in the bridge for a git dir (the config lock in supervisor/folder-trust.ts is Claude Code's own), so this is a
+ * small one: a dead holder's folder is taken over, a living holder's is refused, a folder with no readable pid is refused too.
+ */
+export function takeUpdateLock(gitDir: string, write: typeof writeFileSync = writeFileSync): () => void {
+  const dir = join(gitDir, 'talos-update.lock')
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      mkdirSync(dir)
+      try {
+        write(join(dir, 'pid'), `${process.pid}\n`)
+      } catch (w) {
+        rmSync(dir, { recursive: true, force: true }) // a folder with no pid would block every later update
+        throw w
+      }
+      return () => rmSync(dir, { recursive: true, force: true })
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+      let holder = Number.NaN
+      try {
+        holder = Number(readFileSync(join(dir, 'pid'), 'utf8').trim())
+      } catch {}
+      let alive = !(holder > 0)
+      if (holder > 0) {
+        try {
+          process.kill(holder, 0)
+          alive = true
+        } catch (k) {
+          alive = (k as NodeJS.ErrnoException).code === 'EPERM'
+        }
+      }
+      if (alive) {
+        throw new CliError(
+          `another talos-app update is running in this clone (${dir}), so nothing was changed. Wait for it, then run this again. If none is running, remove that folder.`,
+        )
+      }
+      rmSync(dir, { recursive: true, force: true }) // its holder is gone
+    }
+  }
+  throw new CliError(`could not take the update lock ${dir}, so nothing was changed. Run this again.`)
+}
+
 async function cmdUpdate(
   args: string[],
   io: CliIO,
@@ -1191,106 +1275,180 @@ async function cmdUpdate(
       `this talos-app is not running from its own git checkout (${repo}), so it cannot update itself. Update the folder you cloned it from.`,
     )
   }
-  const branch = git('symbolic-ref', '--quiet', '--short', 'HEAD')
-  if (branch.code !== 0 || !branch.out) {
+  // The owner's live bridge clone (scripts/live-checkout.sh mark): detached at the deployed commit, guarded by .githooks/live-guard.sh,
+  // which puts HEAD back on the marker after any checkout or merge. It has no branch to pull, and a move the marker does not follow is
+  // undone, so it is deployed the way live-checkout.sh deploy does it: fetch, check out origin/main's tip detached, move the marker.
+  const liveMarker = join(repo, '.git', 'talos-live')
+  const isLive = existsSync(liveMarker) && statSync(join(repo, '.git')).isDirectory()
+  const branch = isLive ? { code: 0, out: '' } : git('symbolic-ref', '--quiet', '--short', 'HEAD')
+  if (!isLive && (branch.code !== 0 || !branch.out)) {
     throw new CliError(
       `${repo} is on a detached HEAD (a worktree or a checked-out commit), so there is no branch to pull. Check out a branch first (git switch main), then run this again.`,
     )
   }
-  const dirty = git('status', '--porcelain', '--untracked-files=no', '--ignore-submodules=all')
-  if (dirty.code !== 0) throw new CliError(`could not read the state of ${repo}: ${dirty.out}`)
-  if (dirty.out) {
-    throw new CliError(
-      `${repo} has changes that are not committed, so it was left alone. Commit or stash them (git stash), then run this again.`,
-    )
-  }
-  const upstream = git('rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}')
-  if (upstream.code !== 0) {
-    throw new CliError(`the branch ${branch.out} does not follow a remote branch, so there is nothing to pull from.`)
-  }
-  // commits of its own are not pulled onto (the signed updater refuses them the same way: auto-update-apply.sh, local-commits)
-  const ahead = git('rev-list', '--count', '@{u}..HEAD')
-  if (ahead.code !== 0 || !/^\d+$/.test(ahead.out)) {
-    throw new CliError(`could not tell whether ${repo} has commits of its own: ${ahead.out}`)
-  }
-  if (Number(ahead.out) > 0) {
-    throw new CliError(
-      `${repo} has commits that are not on its remote branch (${ahead.out} ahead of ${upstream.out}), so nothing was pulled. Move them to a branch of their own (git branch my-work), put this branch back on the remote one (git reset --hard ${upstream.out}), then run this again.`,
-    )
-  }
-  const version = () =>
-    resolveVersion(repo, {
-      run: (c, a, cwd, env) => {
-        const r = run([c, ...a], cwd, env ? { env } : undefined)
-        return r.code === 0 ? r.out.trim() || undefined : undefined
-      },
-    })
-  const before = version()
-  const pull = git('pull', '--ff-only')
-  if (pull.code !== 0) {
-    throw new CliError(
-      `git pull --ff-only failed, nothing was changed: ${pull.out.split('\n').slice(-3).join(' ')}\nIf your branch has commits of its own, merge or rebase by hand.`,
-    )
-  }
-  const after = version()
-  const moved = before.commit !== after.commit
-  // Always install: a first run can pull and then fail at pnpm, and the commit has not moved on the second run (or after a hand
-  // `git pull`). pnpm with a frozen lockfile and nothing to do is quick, and it is the only thing that proves node_modules matches.
-  const installArgv = cloneInstallArgv(join(repo, 'apps', 'bridge'))
-  const install = run(installArgv, repo)
-  if (install.code !== 0) {
-    throw new CliError(
-      `the code is now at ${after.version}, but ${installArgv.join(' ')} failed (${install.code === 127 ? 'pnpm is not installed: run corepack enable' : install.out.split('\n').slice(-3).join(' ')}). Fix that and run it in ${repo} before restarting the agent.`,
-    )
-  }
-  // The pulled code's own Bun check, run by this Bun (the one the agent's bridge runs on): a newer floor arrives with the code.
-  const floorCheck = join(repo, 'apps', 'bridge', 'src', 'bun-floor.ts')
-  if (existsSync(floorCheck)) {
-    const bun = run([process.execPath, '--no-env-file', floorCheck], repo)
-    if (bun.code !== 0) {
+  const unlock = isLive ? takeUpdateLock(join(repo, '.git')) : () => {}
+  try {
+    const dirty = git('status', '--porcelain', '--untracked-files=no', '--ignore-submodules=all')
+    if (dirty.code !== 0) throw new CliError(`could not read the state of ${repo}: ${dirty.out}`)
+    if (dirty.out) {
       throw new CliError(
-        bun.out.includes('is older than')
-          ? `the code is now at ${after.version}, but this Bun is too old to run it. Do not restart the agent yet.\n${bun.out}`
-          : `the code is now at ${after.version}, but its Bun check failed (${bun.out}). Run talos-app doctor before restarting the agent.`,
+        `${repo} has changes that are not committed, so it was left alone. Commit or stash them (git stash), then run this again.`,
       )
     }
+    if (!isLive) {
+      const upstream = git('rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}')
+      if (upstream.code !== 0) {
+        throw new CliError(
+          `the branch ${branch.out} does not follow a remote branch, so there is nothing to pull from.`,
+        )
+      }
+      // commits of its own are not pulled onto (the signed updater refuses them the same way: auto-update-apply.sh, local-commits)
+      const ahead = git('rev-list', '--count', '@{u}..HEAD')
+      if (ahead.code !== 0 || !/^\d+$/.test(ahead.out)) {
+        throw new CliError(`could not tell whether ${repo} has commits of its own: ${ahead.out}`)
+      }
+      if (Number(ahead.out) > 0) {
+        throw new CliError(
+          `${repo} has commits that are not on its remote branch (${ahead.out} ahead of ${upstream.out}), so nothing was pulled. Move them to a branch of their own (git branch my-work), put this branch back on the remote one (git reset --hard ${upstream.out}), then run this again.`,
+        )
+      }
+    }
+    const version = () =>
+      resolveVersion(repo, {
+        run: (c, a, cwd, env) => {
+          const r = run([c, ...a], cwd, env ? { env } : undefined)
+          return r.code === 0 ? r.out.trim() || undefined : undefined
+        },
+      })
+    let before: ReturnType<typeof version>
+    if (isLive) {
+      const head = git('rev-parse', 'HEAD')
+      // the one branch asked for, spelled out: `fetch origin` follows the clone's own refspec, which may name another branch or none
+      const fetch = git('fetch', '-q', 'origin', '+refs/heads/main:refs/remotes/origin/main')
+      if (fetch.code !== 0) {
+        throw new CliError(`git fetch failed, nothing was changed: ${fetch.out.split('\n').slice(-3).join(' ')}`)
+      }
+      const tip = git('rev-parse', '--verify', 'refs/remotes/origin/main^{commit}')
+      if (head.code !== 0 || tip.code !== 0) {
+        throw new CliError(`could not read ${repo}'s current commit or origin/main: ${(head.code ? head : tip).out}`)
+      }
+      if (git('merge-base', '--is-ancestor', head.out, tip.out).code !== 0) {
+        throw new CliError(
+          `${repo} has commits that are not on origin/main, so nothing was moved. Put it back on a commit of origin/main with scripts/live-checkout.sh deploy <sha>, then run this again.`,
+        )
+      }
+      before = version()
+      if (head.out !== tip.out) {
+        // the lock above keeps out another update; this look catches anything else that moved HEAD since it was read
+        const again = git('rev-parse', 'HEAD')
+        if (again.code !== 0 || again.out !== head.out) {
+          throw new CliError(
+            `${repo} moved to another commit while this was running, so nothing was changed. Run this again.`,
+          )
+        }
+        // like rollback: --no-overwrite-ignore refuses, before changing anything, when a file of the owner's (ignored by git) sits where the new version has a tracked one
+        const co = git('checkout', '-q', '--no-overwrite-ignore', '--detach', tip.out)
+        if (co.code !== 0) {
+          const inWay = co.out
+            .split('\n')
+            .filter((l) => l.startsWith('\t'))
+            .map((l) => l.trim())
+          throw new CliError(
+            inWay.length
+              ? `the new version tracks ${inWay.slice(0, 3).join(', ')}${inWay.length > 3 ? ` and ${inWay.length - 3} more` : ''}, where you have a file or folder of your own (git ignores it, or it is not tracked here). Moving would overwrite it. Move it aside, then run this again. Nothing was changed.`
+              : `git checkout failed, nothing was changed: ${co.out.split('\n').slice(-3).join(' ')}`,
+          )
+        }
+        // git can exit 0 with some files not written: look before the marker moves or anything is installed
+        const now = git('rev-parse', 'HEAD')
+        const left = git('status', '--porcelain', '--untracked-files=no', '--ignore-submodules=all')
+        if (now.out !== tip.out || left.code !== 0 || left.out) {
+          throw new CliError(
+            `git did not finish the switch (HEAD is at ${now.out.slice(0, 7)}${left.out ? ', with files that differ' : ''}), so the live marker was not moved and nothing was installed. Fix what stopped git (often a folder's permissions), run git stash in ${repo} (it puts the half-written files aside), then run talos-app update again.`,
+          )
+        }
+      }
+      // Always written, also when HEAD is already the tip: a run that stopped between the checkout and this repairs it here. Temp file
+      // and rename, so a link at the marker's name is replaced, never written through. After the verified checkout and before the
+      // install, as live-checkout.sh does: a failed install must not leave the old mark.
+      try {
+        writeFileAtomic(liveMarker, `${tip.out}\n`)
+      } catch (e) {
+        throw new CliError(
+          `the code is now at ${tip.out.slice(0, 7)}, but the live marker (${liveMarker}) could not be written (${(e as Error).message}), so the guard can put the old code back on the next checkout, and nothing was installed. Fix that, run ${cloneInstallWords(join(repo, 'apps', 'bridge'))} in ${repo}, then run talos-app update again before starting Talos.`,
+        )
+      }
+    } else {
+      before = version()
+      const pull = git('pull', '--ff-only')
+      if (pull.code !== 0) {
+        throw new CliError(
+          `git pull --ff-only failed, nothing was changed: ${pull.out.split('\n').slice(-3).join(' ')}\nIf your branch has commits of its own, merge or rebase by hand.`,
+        )
+      }
+    }
+    const after = version()
+    const moved = before.commit !== after.commit
+    // Always install: a first run can pull and then fail at pnpm, and the commit has not moved on the second run (or after a hand
+    // `git pull`). pnpm with a frozen lockfile and nothing to do is quick, and it is the only thing that proves node_modules matches.
+    const installArgv = cloneInstallArgv(join(repo, 'apps', 'bridge'))
+    const install = run(installArgv, repo)
+    if (install.code !== 0) {
+      throw new CliError(
+        `the code is now at ${after.version}, but its packages are not installed: ${installArgv.join(' ')} failed (${install.code === 127 ? 'pnpm is not installed: run corepack enable' : install.out.split('\n').slice(-3).join(' ')}). Fix that and run ${installArgv.join(' ')} in ${repo}, then run talos-app update again before starting Talos (update may not start until the packages are in).`,
+      )
+    }
+    // The pulled code's own Bun check, run by this Bun (the one the agent's bridge runs on): a newer floor arrives with the code.
+    const floorCheck = join(repo, 'apps', 'bridge', 'src', 'bun-floor.ts')
+    if (existsSync(floorCheck)) {
+      const bun = run([process.execPath, '--no-env-file', floorCheck], repo)
+      if (bun.code !== 0) {
+        throw new CliError(
+          bun.out.includes('is older than')
+            ? `the code is now at ${after.version}, but this Bun is too old to run it. Do not restart the agent yet.\n${bun.out}`
+            : `the code is now at ${after.version}, but its Bun check failed (${bun.out}). Run talos-app doctor before restarting the agent.`,
+        )
+      }
+    }
+    io.out(
+      moved
+        ? `updated: ${before.version} -> ${after.version}`
+        : `already up to date: ${after.version} (packages checked)`,
+    )
+    if (appHome && ownerHost() === 'mac') io.out(askMacAppToCheck(appHome))
+    io.out('')
+    io.out('What is left (this command changed the code on disk only; nothing was restarted):')
+    io.out(
+      "  0. Sync your fork first, if you have not: the relay builds from your fork, and this command pulls the branch your clone follows. git fetch upstream, git switch main, git merge --ff-only upstream/main, git push origin main (or GitHub's Sync fork button, then git pull --ff-only), then run this again.",
+    )
+    io.out(
+      '  1. Restart the agent. A bridge that was already running keeps its old code in memory until the agent restarts. Stop it, then run talos-app start --agent-dir <dir> again. talos-app never restarts the agent for you: that would end the live conversation.',
+    )
+    io.out(
+      say({
+        mac: '  2. The relay deploys from Railway, not from this Mac. Check Railway after you push or merge, then run talos-app doctor.',
+        linux:
+          '  2. The relay deploys from Railway, not from this computer. Check Railway after you push or merge, then run talos-app doctor.',
+      }),
+    )
+    // the Mac app is a Mac's; elsewhere the supervisor runs the bridge's code, so it is what restarts for it
+    if (ownerHost() === 'mac')
+      io.out(
+        `  3. Mac app: run ${join(repo, 'apps', 'desktop', 'scripts', 'build-app.sh')}, then ${join(repo, 'apps', 'desktop', 'scripts', 'install.sh')} (it copies the new app to ~/Applications and opens it). build-app.sh alone leaves the old app in place.`,
+      )
+    else
+      io.out(
+        '  3. The supervisor: restart it so it runs the new code: systemctl --user restart talos-supervisor (the thread sessions keep running).',
+      )
+    io.out(
+      `  4. Agent folder (the kit): not changed by this command. An agent on the plugin layout (every new install) updates with ${kitUpdater(procEnv)} update --agent <your agent folder> --dry-run, then the same without --dry-run (the talos update of docs/SETUP.md; the first time, a release signing key is trusted once with talos-update trust-key <public-key-file>): it checks the release's signature, swaps it, runs the migrations and rolls back by itself if the agent does not load it. An older agent (hooks/ is a folder, not a link) uses ${join(repo, 'kit', 'scripts', 'upgrade.sh')} --into <your agent folder> --dry-run, then again without --dry-run; it backs the folder up first and never touches your memory or wiki.`,
+    )
+    io.out(
+      '  5. iPhone: the web app (the Home Screen icon) picks up web changes on its next launch. A native iPhone app is one you built yourself (docs/ios.md): rebuild and install it again after a native change, or if you use TestFlight, upload a new build.',
+    )
+  } finally {
+    unlock()
   }
-  io.out(
-    moved
-      ? `updated: ${before.version} -> ${after.version}`
-      : `already up to date: ${after.version} (packages checked)`,
-  )
-  if (appHome && ownerHost() === 'mac') io.out(askMacAppToCheck(appHome))
-  io.out('')
-  io.out('What is left (this command changed the code on disk only; nothing was restarted):')
-  io.out(
-    "  0. Sync your fork first, if you have not: the relay builds from your fork, and this command pulls the branch your clone follows. git fetch upstream, git switch main, git merge --ff-only upstream/main, git push origin main (or GitHub's Sync fork button, then git pull --ff-only), then run this again.",
-  )
-  io.out(
-    '  1. Restart the agent. A bridge that was already running keeps its old code in memory until the agent restarts. Stop it, then run talos-app start --agent-dir <dir> again. talos-app never restarts the agent for you: that would end the live conversation.',
-  )
-  io.out(
-    say({
-      mac: '  2. The relay deploys from Railway, not from this Mac. Check Railway after you push or merge, then run talos-app doctor.',
-      linux:
-        '  2. The relay deploys from Railway, not from this computer. Check Railway after you push or merge, then run talos-app doctor.',
-    }),
-  )
-  // the Mac app is a Mac's; elsewhere the supervisor runs the bridge's code, so it is what restarts for it
-  if (ownerHost() === 'mac')
-    io.out(
-      `  3. Mac app: run ${join(repo, 'apps', 'desktop', 'scripts', 'build-app.sh')}, then ${join(repo, 'apps', 'desktop', 'scripts', 'install.sh')} (it copies the new app to ~/Applications and opens it). build-app.sh alone leaves the old app in place.`,
-    )
-  else
-    io.out(
-      '  3. The supervisor: restart it so it runs the new code: systemctl --user restart talos-supervisor (the thread sessions keep running).',
-    )
-  io.out(
-    `  4. Agent folder (the kit): not changed by this command. An agent on the plugin layout (every new install) updates with ${kitUpdater(procEnv)} update --agent <your agent folder> --dry-run, then the same without --dry-run (the talos update of docs/SETUP.md; the first time, a release signing key is trusted once with talos-update trust-key <public-key-file>): it checks the release's signature, swaps it, runs the migrations and rolls back by itself if the agent does not load it. An older agent (hooks/ is a folder, not a link) uses ${join(repo, 'kit', 'scripts', 'upgrade.sh')} --into <your agent folder> --dry-run, then again without --dry-run; it backs the folder up first and never touches your memory or wiki.`,
-  )
-  io.out(
-    '  5. iPhone: the web app (the Home Screen icon) picks up web changes on its next launch. A native iPhone app is one you built yourself (docs/ios.md): rebuild and install it again after a native change, or if you use TestFlight, upload a new build.',
-  )
 }
 
 const CODEX_USAGE =
@@ -1361,13 +1519,20 @@ export async function runCli(
       case 'init':
         await cmdInit(env, rest, io)
         break
+      case 'join':
+        return await (await import('./join-cli.ts')).cmdJoin(env, rest, io, {
+          ...deps.join,
+          init: async (relayUrl) => cmdInit(env, ['--relay-url', relayUrl], { ...io, out: () => {} }),
+          fromAgent: Boolean(raw.CLAUDECODE || raw.TALOS_APP_WORKER_NONCE),
+          devAllowed: raw.TALOS_APP_JOIN_DEV === '1',
+        })
       case 'enroll':
         return await cmdEnroll(env, rest, io, enrollCli(env, io, deps))
       case 'devices':
         await cmdDevices(env, rest, io)
         break
       case 'rotate':
-        await cmdRotate(env, rest, io)
+        await cmdRotateGuarded(env, rest, io)
         break
       case 'status':
         await cmdStatus(env, rest, io, deps)
@@ -1375,7 +1540,7 @@ export async function runCli(
       case 'facts':
         return await (await import('./facts.ts')).cmdFacts(env, rest, io, deps.facts)
       case 'start':
-        return await cmdStart(rest, io, deps, env.home)
+        return await cmdStart(rest, io, deps, env.home, env.userHome)
       case 'logs':
         await cmdLogs(env, rest, io, deps, threadOfCaller(raw, deps.cwd))
         break
@@ -1403,6 +1568,8 @@ export async function runCli(
         break
       case 'adopt':
         return await (await import('./adopt.ts')).cmdAdopt(env, rest, io)
+      case 'repair-agent-folder':
+        return await (await import('./repair-agent-folder.ts')).cmdRepairAgentFolder(env, rest, io, raw)
       case 'codex':
         await cmdCodex(env, rest, io, deps)
         break

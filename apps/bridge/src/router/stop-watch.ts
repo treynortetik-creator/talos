@@ -37,6 +37,9 @@ import {
 import { classifyStop, runMayStartEarlier, type StopReason } from './stop-reason.ts'
 import { findTranscript, pathInProjects, transcriptPath } from './worker-context.ts'
 
+/** The stuck kinds that mean "nothing answered the last record". */
+const NO_REPLY = new Set(['no_reply_tool', 'no_reply_prompt', 'no_reply_notice', 'no_reply_stream'])
+
 /** The quiet wait before a question or a stuck agent is told: long enough that the turn's next record has started. */
 export const STOP_QUIET_MS = 3_000
 /** How far the transcript's last write may come after an event's `at` and the event still be about it (clocks and mtimes are coarse). */
@@ -47,7 +50,7 @@ const TAIL_BYTES = 1024 * 1024
 const RUN_MAX_BYTES = 32 * TAIL_BYTES
 
 /** The transcript's end, read further back while a run of identical calls reaches the start of what was read. */
-function readRun(path: string): ReturnType<typeof readEnd> {
+export function readRun(path: string): ReturnType<typeof readEnd> {
   for (let bytes = TAIL_BYTES; ; bytes *= 2) {
     const r = readEnd(path, bytes)
     if (!r || r.whole || bytes >= RUN_MAX_BYTES || !runMayStartEarlier(r.lines)) return r
@@ -57,7 +60,12 @@ function readRun(path: string): ReturnType<typeof readEnd> {
 /** The port the worker engine calls: run the stop check for that thread now. */
 export type StopPort = { onWorkerStopped(evt: WorkerEvent): void }
 
-export type StopLine = Extract<StopReason, { kind: 'question' | 'stuck' }> & { exited?: boolean }
+/** `session` and `last`: the session the stop is in and its transcript's last record then (the card made for the line binds both). */
+export type StopLine = Extract<StopReason, { kind: 'question' | 'stuck' }> & {
+  exited?: boolean
+  session?: string
+  last?: string
+}
 /** What brought a stop line: the supervisor's event, or a look while workers.json says the session is in a turn (`busy`). */
 export type StopAt = { event?: 'turn_ended' | 'exited'; busy: boolean }
 
@@ -124,6 +132,12 @@ export class StopWatch implements StopPort {
     }
     for (const t of [...this.looks.keys()]) if (!live.has(t)) this.looks.delete(t)
     for (const m of [this.found, this.heldAt]) for (const t of [...m.keys()]) if (!live.has(t)) m.delete(t)
+  }
+
+  /** When the bridge's polls last resumed after a gap (now, when this look comes after one): no window counts time before it. The main session's stop watch reads it. */
+  awakeFrom(): number {
+    const now = this.d.clock.now()
+    return this.lastPollAt !== undefined && now - this.lastPollAt > ASLEEP_GAP_MS ? now : this.awakeSince
   }
 
   /** The worker engine's event: the stop check for that thread, now (see the header). */
@@ -258,8 +272,9 @@ export class StopWatch implements StopPort {
       return
     }
     if (reason.kind !== 'question' && reason.kind !== 'stuck') return // a refusal or an error: the error watch's card
-    // a busy session's turn has not ended: only a stuck step or an open question is news then (a cut reply needs the turn over)
-    if (!m.event && e.state === 'busy' && reason.kind === 'stuck' && reason.how === 'cut') return
+    // A tail nobody answered is news only while the pane is working on it (a hung request keeps its spinner going): an idle live
+    // session sitting on one is a resumed session, not a stuck one. An exit event says the session is gone: that is news.
+    if (!m.event && e.state !== 'busy' && reason.kind === 'stuck' && NO_REPLY.has(reason.how)) return
     const key = stopKey(session, reason.uuid)
     const run = reason.kind === 'stuck' ? (reason.uuids ?? []).map((u) => stopKey(session, u)) : []
     const newest = run[0]
@@ -282,7 +297,12 @@ export class StopWatch implements StopPort {
     carry()
     this.d.mark(stopToldKey(thread))
     this.d.told?.(thread, session, last)
-    const line: StopLine = { ...reason, ...(m.event === 'exited' ? { exited: true } : {}) }
+    const line: StopLine = {
+      ...reason,
+      session,
+      ...(last !== undefined ? { last } : {}),
+      ...(m.event === 'exited' ? { exited: true } : {}),
+    }
     void this.d
       .post(thread, line, { ...(m.event ? { event: m.event } : {}), busy: !m.event && e.state === 'busy' })
       .catch((err) => {

@@ -140,12 +140,14 @@ export function unknownSubcommand(argv: readonly string[]): string | undefined {
 }
 
 /**
- * Commands only the Talos app runs, never a session: `guards refresh` (the Mac app, before each start of Main). Not terminal-only
+ * Commands only the Talos app runs, never a session: `guards refresh` (the Mac app, before each start of Main) and `join` (the owner
+ * pasted an invite into the app; it changes which relay this computer talks to). Not terminal-only
  * (the app has no terminal), so they are kept from a session by the guards instead: the hook and a deny rule (guards/rules.ts).
  * The name of the one `argv` runs, or undefined.
  */
 export function appOnly(argv: readonly string[]): string | undefined {
-  return argv[0] === 'guards' ? 'guards refresh' : undefined
+  if (argv[0] === 'join') return 'join'
+  return argv[0] === 'guards' ? 'guards refresh' : argv[0] === 'repair-agent-folder' ? 'repair-agent-folder' : undefined
 }
 
 /** The names that are terminal-only under `prog`, for the permission deny rules. */
@@ -322,8 +324,17 @@ export const COMMANDS: readonly CommandInfo[] = [
     'Let this computer update your online relay: paste a Railway token once (asked for, not shown)',
   ),
   {
+    name: 'join',
+    who: 'internal', // the Talos app runs it when the owner pastes an invite; the guards keep a session from it (appOnly)
+    effects: ['writes_home', 'network'],
+    risk: 'high',
+    args: '--link <invite text, or - to read it from stdin> [--replace] [--json] | --host <host> --code <code> [--replace] [--json] | --undo [--json] | --discard-unfinished [--json]',
+    summary:
+      "Join a server someone invited you to: saves its address, makes this computer's key if needed and redeems the invite (the Talos app runs it)",
+  },
+  {
     name: 'relay',
-    args: 'status | update | auto on|off | disconnect',
+    args: 'status | update | auto on|off | disconnect | invite --host <host> [--json]',
     summary:
       'Your online relay on Railway: update it to the newest release, turn auto-update on, or forget the token (your agent may, unless settings are locked); auto-update off is always allowed',
   },
@@ -402,7 +413,14 @@ export const COMMANDS: readonly CommandInfo[] = [
   {
     name: 'adopt',
     summary: 'Connect a Claude Code folder you already use (.mcp.json and app hooks only)',
-    args: '--agent-dir <dir> [--dry-run] [--yes] [--repoint]',
+    args: '--agent-dir <dir> [--dry-run [--exit-plan]] [--yes] [--repoint]',
+  },
+  {
+    name: 'repair-agent-folder',
+    who: 'internal',
+    summary:
+      'Make an agent folder from an older Talos work with this one (without --yes it only says what it would change)',
+    args: '<dir> [--json] [--yes] [--no-layout]',
   },
   { name: 'install-app-hooks', summary: 'Install the MCP apps hooks' },
   // no longer terminal-only (owner ruling 2026-11-14: what a person could ask the agent to do, it may)

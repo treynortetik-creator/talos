@@ -9,7 +9,7 @@ import TalosTestSupport
 /// reports the failure. Needs TALOS_GUI_TESTS=1.
 extension GuiSerial {
 @MainActor
-@Suite("Mac audit F: unreachable window", .serialized, .enabled(if: guiTestsEnabled))
+@Suite("Mac audit F: unreachable window", .serialized, .scratchWorld, .enabled(if: guiTestsEnabled))
 struct MacAuditPackageFGuiTests {
   func deadPort() -> UInt16 {
     // bind then close: nothing listens here afterwards
@@ -242,7 +242,7 @@ struct MacAuditPackageFGuiTests {
     let w = try TmuxWorld()
     defer { w.close() }
     // TmuxWorld attaches its own model by hand; a model built the way the app builds it must attach itself.
-    let launched = SupervisorController()
+    let launched = SupervisorController(socket: w.sock)
     #expect(TerminalWindowController.shared.isAttached(to: launched), "a tap would open a blank window: nothing attached the model")
   }
 

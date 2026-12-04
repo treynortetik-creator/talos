@@ -88,7 +88,7 @@ describe('limitsLine and the copy that used to hard-code 7 days and 50 MB (M34)'
       ...statusOf(),
       limits: { buffer_days: 4 },
       mac_problems: ['bridge_offline'],
-      bridge: { online: false, last_seen: null, down_since: null },
+      bridge: { online: false, last_seen: '2026-10-29T12:00:00.000Z', down_since: '2026-10-29T12:00:00.000Z' },
     } as unknown as HealthStatusT
     expect(bannerFor(s, false, Date.parse(s.at))?.next).toMatch(/up to 4 days/)
   })

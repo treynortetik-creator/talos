@@ -18,6 +18,7 @@ import {
 import { DeviceKeyUnreadableError, loadDeviceKey } from '../../lib/deviceKey.ts'
 import { createHttp, HttpError } from '../../lib/http.ts'
 import { getShell, inShell } from '../../lib/native/shell.ts'
+import { cleanPasted } from '../../lib/pastedText.ts'
 import type { SocketClient } from '../../lib/socketClient.ts'
 import type { Storage } from '../../lib/storage.ts'
 import { useSession } from './session.ts'
@@ -38,7 +39,7 @@ export class EnrollError extends Error {
 
 export function parseSetupLink(input: string): string | null {
   // A browser pins nothing, so `fp` is read and dropped; but a malformed one fails here too, so a tampered link fails everywhere.
-  const r = parseEnrollFragment(input)
+  const r = parseEnrollFragment(cleanPasted(input))
   return r.ok ? r.code : null
 }
 

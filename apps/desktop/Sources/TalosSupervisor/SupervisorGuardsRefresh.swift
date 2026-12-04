@@ -15,6 +15,9 @@ struct GuardsRefreshState {
   var goneTold = false
   var goneRestarted = false
   var goneCheckedAt: Double?
+  /// The stale guard hooks of the agent folder's own settings the owner was told about (`AgentFolderHooks.key`); a different set is told again.
+  var folderHooksTold: String?
+  var folderHooksCheckedAt: Double?
 }
 
 extension Supervisor {
@@ -26,6 +29,7 @@ extension Supervisor {
   /// and reads its one line (`GuardsRefresh.parse`). Not installed: nothing runs. A change gets an audit row naming what changed, and
   /// a new bun is told to the owner once; a failure gets a row and one phone line per run, and Main starts under the guards as they were.
   func refreshGuards(env _: [String: String]) {
+    checkFolderHooks()  // whether or not the guards are installed: an old install may have left a hook in the folder's own settings
     guard let data = probe.readFile(GuardsSettings.path(talosHome: talosAppHome)) else { return }
     let pinned = GuardsRefresh.pins(settings: data).map { Self.realPath($0.bun) ?? $0.bun }
     let outcome = runGuardsRefresh(data)
@@ -48,6 +52,25 @@ extension Supervisor {
     if report.tellOwner, !guardsRefresh.failureTold, let why = report.fields["why"] {
       guardsRefresh.failureTold = postToPhone { _ in GuardsRefresh.phoneLine(why: why) }
     }
+  }
+
+  /// The agent folder's own `.claude/settings.json` and `settings.local.json` load into Main too. A guard hook an older install left there
+  /// that names a bun or checkout that is gone denies every tool call for good, and nothing else in the app reads those two files.
+  /// Read-only: the hook is named (audit row, one phone line per set of hooks); the update removes it (`talos-app repair-agent-folder`).
+  func checkFolderHooks() {
+    let dir = config.expandedAgentDir(home: options.home)
+    let stale = AgentFolderHooks.stale(
+      agentDir: dir, read: { self.probe.readFile($0) }, isExecutable: { self.probe.isExecutable($0) },
+      exists: { FileManager.default.fileExists(atPath: $0) })
+    guard !stale.isEmpty else {
+      guardsRefresh.folderHooksTold = nil
+      return
+    }
+    let key = AgentFolderHooks.key(stale)
+    guard guardsRefresh.folderHooksTold != key else { return }
+    guardsRefresh.folderHooksTold = key
+    audit("folder_hook_stale", ["files": Array(Set(stale.map(\.file))).sorted().joined(separator: ","), "count": "\(stale.count)"])
+    _ = postToPhone { _ in AgentFolderHooks.line(stale) }
   }
 
   /// The bun a refresh runs with now: the first of the fixed list that is an executable file, by its real path.
@@ -93,6 +116,7 @@ extension Supervisor {
     guard case .running = phase, holdsSessionLock, !ownerStopped else { return }
     if let at = guardsRefresh.goneCheckedAt, now - at < timings.restartCheckEvery { return }
     guardsRefresh.goneCheckedAt = now
+    checkFolderHooks()
     guard let pins = GuardsRefresh.pins(settings: probe.readFile(GuardsSettings.mainLaunchPath(talosHome: talosAppHome))) else { return }
     guard !probe.isExecutable(pins.bun) || !FileManager.default.fileExists(atPath: pins.cli) else { return }
     let pin = pins.bun + "|" + pins.cli

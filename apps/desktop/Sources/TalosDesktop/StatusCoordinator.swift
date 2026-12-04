@@ -145,7 +145,7 @@ final class StatusCoordinator: ObservableObject {
       let cfgData = FileManager.default.contents(atPath: home + "/config.json")
       let name = CrashPost.readAppConfig(cfgData).agentName
       let qw = QuietWindow.read(cfgData)
-      let h = data.flatMap(BridgeStatus.decode)?.health(now: Date(), pidAlive: { kill($0, 0) == 0 || errno == EPERM })
+      let h = BridgeStatus.readHealth(data, now: Date())
       await MainActor.run {
         self.bridge = h
         if let name { self.agentName = name }
@@ -279,6 +279,7 @@ final class StatusCoordinator: ObservableObject {
     case .crashedNoAutoRestart: return "crashed (auto-restart is off)"
     case .cleanExitLoop: return "stopped restarting: it keeps exiting cleanly"
     case .startFailed: return "couldn't start"
+    case .tmuxUnanswered, .tmuxResetFailed: return "couldn't reach its background window"
     }
   }
 }

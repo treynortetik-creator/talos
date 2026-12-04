@@ -50,7 +50,7 @@ describe('cannot_run_here: background jobs off a Mac', () => {
     const i = (await codes(a)).find((x) => x.code === 'cannot_run_here')
     expect(i).toMatchObject({ severity: 'warn', schedule_id: 'bg-job' })
     expect(i?.text).toBe("Some jobs can't run on this computer: bg-job.")
-    expect(i?.fix).toContain('Reinstall Chronos so its background timer runs')
+    expect(i?.fix).toContain('Run the Talos installer again so its background timer runs')
     expect(i?.text).not.toContain('thread-job')
   })
   test('off a Mac with the tick beating: a full-permission background job runs, so no warning for it', async () => {

@@ -153,10 +153,10 @@ enum AlertSpy {
 @MainActor func withScratchHome<T>(_ body: @MainActor (String) async throws -> T) async rethrows -> T {
   let base = (TestTemp.base as NSString).appendingPathComponent("talos-rv-\(UUID().uuidString.prefix(8))")
   try? FileManager.default.createDirectory(atPath: base, withIntermediateDirectories: true)
-  let old = getenv("HOME").map { String(cString: $0) }
+  let savedHome = SavedEnv("HOME")
   setenv("HOME", base, 1)
   defer {
-    if let old { setenv("HOME", old, 1) }
+    savedHome.restore()
     try? FileManager.default.removeItem(atPath: base)
   }
   return try await body(base)

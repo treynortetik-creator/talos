@@ -251,6 +251,8 @@ final class Rig: @unchecked Sendable {
     if let wrap = wrapHost { h = wrap(h) }
     var o = Supervisor.Options(name: "agent", configPath: configPath, home: home, talosAppHome: talosHome, auditLogPath: auditPath)
     o.takeoverCheck = true
+    o.requireTerminal = false  // the fake agents here have no controlling terminal
+    o.appPid = -1  // the fake agents here are children of the test process, which is not "the app" for them
     o.checksBridge = checksBridge
     o.launchTrust = trust
     let jump = clock
@@ -486,6 +488,17 @@ final class RecordingProbe: SystemProbe, @unchecked Sendable {
   }
 
   func snapshot(_ pid: Int32) -> ProcessSnapshot? { base.snapshot(pid) }
+  /// What the machine shows, replaced by a test that needs a table or panes of its own (nil = the real ones).
+  var tableOverride: (@Sendable () -> [ProcessSnapshot]?)?
+  var panesOverride: (@Sendable () -> [TmuxPane]?)?
+  var tableUnreadable = false
+  func processTable() -> [ProcessSnapshot]? {
+    if tableUnreadable { return nil }
+    return tableOverride.map { $0() } ?? base.processTable()
+  }
+  func tmuxPanes(tmux: String) -> [TmuxPane]? { panesOverride.map { $0() } ?? base.tmuxPanes(tmux: tmux) }
+  func signalOther(_ target: OtherTarget, _ sig: Int32) -> Bool { base.signalOther(target, sig) }
+  func removeFileIfUnchanged(_ path: String, expected: Data) -> Bool { base.removeFileIfUnchanged(path, expected: expected) }
   func psInfo(_ pid: Int32) -> PsInfo? { base.psInfo(pid) }
   func readFile(_ path: String) -> Data? { base.readFile(path) }
   func modifiedAt(_ path: String) -> Double? { base.modifiedAt(path) }
@@ -552,12 +565,18 @@ extension LocalProcess {
 
 /// Every `wait` in these tests waits for something that should happen, and returns as soon as it does, so a longer limit only
 /// costs time when a test is failing anyway. CI runs these beside other suites on a loaded Mac, where a worker that parks in
-/// 1 s on a quiet one can take several, so each limit is stretched by this factor. TALOS_TEST_WAIT_SCALE overrides it (1 = as
-/// written). Checks that something does NOT happen use fixed windows (`staysUp`, `usleep`) and are not stretched.
-let waitScale: Double = {
-  guard let s = ProcessInfo.processInfo.environment["TALOS_TEST_WAIT_SCALE"], let v = Double(s), v > 0 else { return 3 }
-  return v
-}()
+/// 1 s on a quiet one can take several, so each limit is stretched by this factor: 3 times the machine's time factor
+/// (TALOS_TEST_TIME_FACTOR, which the gate and CI set by the machine's cores and load; 1 when unset or not a number of 1 or more).
+/// TALOS_TEST_WAIT_SCALE overrides it (1 = as written). Checks that something does NOT happen use fixed windows (`staysUp`,
+/// `usleep`) and are not stretched.
+let waitScale = readWaitScale(ProcessInfo.processInfo.environment)
+
+func readWaitScale(_ env: [String: String]) -> Double {
+  if let s = env["TALOS_TEST_WAIT_SCALE"], let v = Double(s), v > 0 { return v }
+  // the same reading as vitest.config.ts: a factor below 1 never shortens a wait
+  guard let s = env["TALOS_TEST_TIME_FACTOR"], let f = Double(s), f.isFinite, f >= 1 else { return 3 }
+  return 3 * f
+}
 
 /// The manager's awake clock, plus a jump the test makes: a minute of the awake clock passes at once, whatever the load is.
 final class SkewClock: @unchecked Sendable {

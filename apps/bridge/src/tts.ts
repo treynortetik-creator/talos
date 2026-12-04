@@ -19,25 +19,85 @@ export type TtsResult = { ok: true; path: string; mime: string; ext: string } | 
 /** Something that can make one file without a new process (speak/tts-serve.ts); null means "run the command instead". */
 export type TtsWarm = { say(text: string, out: string): Promise<{ ok: true } | { ok: false; reason: string } | null> }
 
+/** One way of making the audio: the owner's command, the downloaded local voice, or the built-in macOS `say`. */
+export type TtsStep = {
+  kind: 'command' | 'local' | 'say'
+  /** argv with `{out}` / `{text}` for command and local; unused for say. */
+  cmd?: string[]
+  /** The extension of the file this step writes. */
+  ext: string
+  warm?: TtsWarm | undefined
+  timeoutS: number
+}
+/** The steps to try in order (src/voice/route.ts), and the macOS voice for the `say` step. */
+export type TtsRoute = {
+  steps(): TtsStep[]
+  say(text: string, out: string, timeoutMs?: number): Promise<{ ok: true } | { ok: false; reason: string }>
+}
+
+/** Tries each step in turn; the first that writes audio wins. Without a route it is the owner's command alone, as before. */
 export async function synthesize(
   env: BridgeEnv,
   p: BridgePaths,
   text: string,
   id: string,
   warm?: TtsWarm,
+  route?: TtsRoute,
 ): Promise<TtsResult> {
-  if (!env.ttsCmd) return { ok: false, reason: 'no TTS command configured' }
-  const out = join(p.media, `tts-${id}.${env.ttsExt}`)
   const said = text.startsWith('-') ? ` ${text}` : text /* never starts with '-': no flag injection */
-  const viaWarm = warm ? await warm.say(said, out) : null
-  if (viaWarm && !viaWarm.ok) return { ok: false, reason: `command failed (${viaWarm.reason})` }
-  if (!viaWarm) {
-    const res = await runArgv(fillArgv(env.ttsCmd, { out, text: said }), env.ttsTimeoutS * 1000)
-    if (!res.ok) return { ok: false, reason: res.reason === 'timeout' ? 'timed out' : `command failed (${res.reason})` }
+  if (!route) {
+    if (!env.ttsCmd) return { ok: false, reason: 'no TTS command configured' }
+    return runStep(
+      env,
+      p,
+      said,
+      id,
+      { kind: 'command', cmd: env.ttsCmd, ext: env.ttsExt, warm, timeoutS: env.ttsTimeoutS },
+      undefined,
+    )
   }
-  if (!existsSync(out) || statSync(out).size === 0) return { ok: false, reason: 'command wrote no audio' }
+  const steps = route.steps()
+  if (steps.length === 0) return { ok: false, reason: 'no TTS command configured' }
+  let first: TtsResult | undefined
+  for (const step of steps) {
+    const res = await runStep(env, p, said, id, step, route)
+    if (res.ok) return res
+    first ??= res // the reason the owner's first choice gave
+  }
+  return first ?? { ok: false, reason: 'no TTS command configured' }
+}
+
+async function runStep(
+  env: BridgeEnv,
+  p: BridgePaths,
+  said: string,
+  id: string,
+  step: TtsStep,
+  route: TtsRoute | undefined,
+): Promise<TtsResult> {
+  const out = join(p.media, `tts-${id}.${step.ext}`)
+  const fail = (reason: string): TtsResult => {
+    try {
+      unlinkSync(out) // a half-written file from a failed step must not be taken for audio
+    } catch {
+      // nothing there
+    }
+    return { ok: false, reason }
+  }
+  if (step.kind === 'say') {
+    const r = await (route as TtsRoute).say(said, out, step.timeoutS * 1000)
+    if (!r.ok) return fail(r.reason)
+  } else {
+    const viaWarm = step.warm ? await step.warm.say(said, out) : null
+    if (viaWarm && !viaWarm.ok) return fail(`command failed (${viaWarm.reason})`)
+    if (!viaWarm) {
+      const res = await runArgv(fillArgv(step.cmd ?? [], { out, text: said }), step.timeoutS * 1000)
+      if (!res.ok) return fail(res.reason === 'timeout' ? 'timed out' : `command failed (${res.reason})`)
+    }
+  }
+  if (!existsSync(out) || statSync(out).size === 0) return fail('command wrote no audio')
   if (!env.ffmpeg)
-    return { ok: true, path: out, ext: env.ttsExt, mime: AUDIO_MIME[env.ttsExt] ?? 'application/octet-stream' }
+    return { ok: true, path: out, ext: step.ext, mime: AUDIO_MIME[step.ext] ?? 'application/octet-stream' }
   const m4a = join(p.media, `tts-${id}.m4a`)
   const tmp = `${m4a}.part.m4a`
   const t = await runArgv(

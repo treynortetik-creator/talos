@@ -34,6 +34,10 @@ export interface Jar {
   textures(): Texture[]
   /** The jar's own textures (the maps and the blank cartouche), uploaded one per slice while the stage is built. */
   baseTextures: Texture[]
+  /** The jar's normal and occlusion/roughness maps, shared with anything lying on the surface (the idle scene's decal). */
+  maps: { normal: Texture | null; orm: Texture | null }
+  /** The most the GPU filters anisotropically. */
+  maxAnisotropy: number
   /** Takes a panel off the jar (the live screen has taken its place). */
   hidePanel(slotIndex: number): void
   /**
@@ -251,6 +255,8 @@ export async function buildJar(gpu: GpuLimits, pace?: () => Promise<void>): Prom
     group,
     panels,
     baseTextures: [atlas, orm, normalMap, blank].filter((t): t is Texture => t !== null), // BASE_TEXTURES at most
+    maps: { normal: normalMap, orm },
+    maxAnisotropy,
     setPanel(i, draw, size, crisp = false) {
       const canvas = canvasOf(draw, size)
       const tex = new CanvasTexture(canvas)

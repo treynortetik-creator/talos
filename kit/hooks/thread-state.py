@@ -9,9 +9,13 @@ runs it from a verified copy of the kit release.
 MODES (argv[1]; argv[2] is the AGENT folder, given by the supervisor: for a thread in a folder of its own CLAUDE_PROJECT_DIR is
 that folder, not the agent's)
   inject  SessionStart (startup, resume, clear, compact, fork): print the thread's state file as additionalContext, and after a
-          compaction the thread's own carry first. Prints nothing when there is nothing to say.
+          compaction the thread's own carry first. Prints nothing when there is nothing to say. After a compaction or a clear it also
+          forgets the thread's once-per-session list of note pointers (the bridge's note lookup keeps it), whatever the kill switch says.
   save    PreCompact: write <state>/threads/<id>.compact.md, the same carry hooks/compaction-guard.py writes for Main (its own
           function), one file per thread so threads never overwrite each other or Main's carry.
+
+A lead (a thread whose folder `lead init` made) has no state file under the agent folder, where its fence denies the edit: the
+supervisor names its own BOARD.md in the command's environment (TALOS_APP_THREAD_BOARD) and that file is injected instead.
 
 ONLY for TALOS_SESSION_ROLE=worker with TALOS_APP_WORKER_THREAD an exact thread id (a lowercase letter, then up to 31 lowercase
 letters, digits or underscores; no stripping, no case folding). Anything else (Main, a bad id, a missing folder) prints nothing.
@@ -72,10 +76,22 @@ def common():
     return C
 
 
-def state_text(C, agent, tid):
+def board_file():
+    """A lead's state file: the BOARD.md the supervisor names in the command's own environment (TALOS_APP_THREAD_BOARD; a lead's
+    fence denies it any edit under the agent folder, where threads/<id>.state.md lives). An absolute path to a file called BOARD.md,
+    or None for every other thread."""
+    path = os.environ.get("TALOS_APP_THREAD_BOARD", "")
+    ok = path and "\0" not in path and os.path.isabs(path) and os.path.basename(path) == "BOARD.md"
+    return path if ok else None
+
+
+def state_text(C, agent, tid, board=None):
     """(warn, text, cut): the over-8,000 line, the state file's text (read cap STATE_MAX), and whether the file was longer than that
-    cap, or ("", "", False) for none."""
-    text = C.read_contained(os.path.join(agent, "threads", tid + ".state.md"), STATE_MAX + 1, root=agent)
+    cap, or ("", "", False) for none. `board`: a lead's BOARD.md instead of the agent folder's threads/<id>.state.md."""
+    if board:
+        text = C.read_contained(board, STATE_MAX + 1, root=os.path.dirname(board))
+    else:
+        text = C.read_contained(os.path.join(agent, "threads", tid + ".state.md"), STATE_MAX + 1, root=agent)
     if not text.strip():
         return "", "", False
     warn = "(This file is over 8,000 characters: move history out.)\n" if len(text) > STATE_WARN else ""
@@ -129,16 +145,21 @@ def inject(argv):
     if not tid or not agent:
         return
     C = common()
+    payload = C.read_stdin()
+    if payload.get("source") in ("compact", "clear"):
+        # the bridge's note lookup keeps a once-per-session list for this thread: forget it, so its notes can be shown again. Not
+        # behind the state kill switch (that is about the state file), and the one reset a worker outside the kit folder gets
+        C.drop_thread_sent(tid)
     if C.killed(KILL_NAME):
         return
-    payload = C.read_stdin()
     carry = read_carry(C, tid) if payload.get("source") == "compact" and same_agent(C, agent) else ""
-    warn, state, state_cut = state_text(C, agent, tid)
+    board = board_file()
+    warn, state, state_cut = state_text(C, agent, tid, board)
     if not state and not carry:
         return
-    rel = "threads/%s.state.md" % tid
+    rel = "BOARD.md" if board else "threads/%s.state.md" % tid
     # above the data block: ours, never file text
-    head = "# LIVE STATE for thread %s (from threads/%s.state.md; keep it current the same turn anything changes)\n" % (tid, tid)
+    head = "# LIVE STATE for thread %s (from %s; keep it current the same turn anything changes)\n" % (tid, rel)
     head += "Main's live state is at memory/STATE.md if you need it.\n"
     wrapper = C.u16(C.data_block(OPEN, CLOSE, ""))
     # the room for the state, carry and their notices: the cap less the fixed text, with the state's own notices (at most two lines) held back

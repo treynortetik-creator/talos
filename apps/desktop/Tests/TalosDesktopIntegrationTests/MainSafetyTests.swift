@@ -122,6 +122,53 @@ struct MainSafetyTests {
     #expect(keys.keys.isEmpty, "never answered by itself: \(keys.keys)")
   }
 
+  /// The first-run folder trust: the setup screen no longer sends the owner to a terminal; it is a popup answered only by a click.
+  @Test func theFolderTrustQuestionIsAPopupAndNoTerminalIsOpened() throws {
+    let (r, keys) = try make("trust")
+    defer { r.teardown(); keys.remove() }
+    r.start()
+    #expect(r.wait(25) { r.sup.safetyPopupItem() != nil }, "audit: \(r.audit)")
+    let item = try #require(r.sup.safetyPopupItem())
+    let c = NeedsYouPopupContent.make(item)
+    #expect(c.title == "Trust this folder?")
+    #expect(c.buttons.map(\.text) == ["No, exit", "Yes, I trust this folder"])
+    #expect(FirstStartCheck.state(r.sup.status) == .safetyQuestion)
+    #expect(!FirstStartCheck.State.safetyQuestion.message.contains("Terminal"))
+    Thread.sleep(forTimeInterval: 2)
+    #expect(keys.keys.isEmpty && !r.allEvents.contains(.openTerminal), "nothing pressed or opened by itself: \(keys.keys)")
+    #expect(click(r, item, 1) == .pressed(choice: 1, label: "Yes, I trust this folder"), "audit: \(r.audit)")
+    _ = r.wait(5) { keys.keys.count >= 2 }
+    #expect(keys.keys == ["DOWN", "ENTER"], "\(keys.keys)")
+  }
+
+  /// Only a click on one of the popup's own buttons answers it: opening it, or a click naming a row it does not have, presses nothing.
+  @Test func theTrustPopupPressesNothingForAnythingButAClickOnItsOwnRows() throws {
+    let (r, keys) = try make("trust")
+    defer { r.teardown(); keys.remove() }
+    r.start()
+    #expect(r.wait(25) { r.sup.safetyPopupItem() != nil }, "audit: \(r.audit)")
+    let item = try #require(r.sup.safetyPopupItem())
+    let box = ResultBox()
+    r.sup.popupAnswerMain(dialogId: item.dialog.id, action: .open) { box.value = $0 }
+    _ = r.wait(10) { box.value != nil }
+    #expect(box.value == .nothing(.notOffered))
+    #expect(click(r, item, 1, label: "Yes, trust everything") == .nothing(.screenChanged))
+    #expect(click(r, item, 7, label: "x") == .nothing(.screenChanged))
+    Thread.sleep(forTimeInterval: 1)
+    #expect(keys.keys.isEmpty, "\(keys.keys)")
+  }
+
+  @Test func exitOnTheFolderTrustStopsMainAsTheOwnersOwnStop() throws {
+    let (r, keys) = try make("trust")
+    defer { r.teardown(); keys.remove() }
+    r.start()
+    #expect(r.wait(25) { r.sup.safetyPopupItem() != nil }, "audit: \(r.audit)")
+    let item = try #require(r.sup.safetyPopupItem())
+    #expect(click(r, item, 0) == .pressed(choice: 0, label: "No, exit"))
+    #expect(r.wait(20) { if case .stopped = r.phase() { return true } else { return false } }, "\(r.phase())")
+    #expect(r.phase() != .stopped(.crashLoop) && !r.audit.contains("restart_failed"), Comment(rawValue: r.audit))
+  }
+
   @Test func acceptIsOneArrowAndOneEnter() throws {
     let (r, keys) = try make("bypass")
     defer { r.teardown(); keys.remove() }

@@ -119,6 +119,8 @@ export type WorkerDeps = {
   onPublish?(file: WorkersFileT, ownedPgids: number[]): void
   /** Ends what a launch left running, found by its nonce (proc-reap.ts reapLaunch when none is given). Tests give a recorder. */
   reap?(nonce: string, notBeforeBootMs?: number): Promise<{ found: number; killed: number[] } | undefined>
+  /** Does this pid lead its own process group, and does a process in that group hold this launch nonce (worker-repair.ts)? None: no pane is ever taken. */
+  paneProof?(pid: number, nonce: string): boolean
 }
 
 /** One thread session as the manager keeps it (worker-slots.ts reads and moves it too). */

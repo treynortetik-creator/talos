@@ -412,11 +412,13 @@ public struct WorkerSpec: Equatable, Sendable {
       fenced = added
     }
     // the thread's stored Always allow rules, as Claude Code's own rule strings: its engine decides what they cover
-    guard let allowed = WorkerAlwaysRules.adding(i.alwaysAllow, to: fenced) else { throw BuildError.fenceUnmergeable }
+    // with the extra lock on, an edit rule that names a path is left out (it would make that path a sandbox write root); the check below expects the same list
+    let always = GuardsSettings.lockedAlwaysRules(i.alwaysAllow, lockOn: i.osSandbox != nil)
+    guard let allowed = WorkerAlwaysRules.adding(always, to: fenced) else { throw BuildError.fenceUnmergeable }
     fenced = allowed
     // the allow rules are the supervisor's own, exactly: the state file's, the thread's stored ones and the guards'
     let stateAllow = i.permissionHook.stateBytes != nil ? WorkerHook.stateAllowRules(agentDir: i.agentDir, threadId: i.threadId) : []
-    let allow = stateAllow + i.alwaysAllow + WorkerAlwaysRules.guardsAllow(talosHome: i.talosHome)
+    let allow = stateAllow + always + WorkerAlwaysRules.guardsAllow(talosHome: i.talosHome)
     // the status line records the session's plan-usage reading for the bridge (WorkerUsage), run by the hook's python3; it takes
     // the place of any other status line, which a session outside the agent folder does not load anyway
     fenced["statusLine"] = WorkerUsage.statusLine(python: i.permissionHook.python, talosHome: i.talosHome, threadId: i.threadId)

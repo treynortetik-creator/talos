@@ -77,6 +77,7 @@ export const readsFrames = {
         // the seen-id check comes AFTER the signature: only a valid signature learns whether an id was used
         if (this.refuseReplay(id, 'history request')) return
         ctx.store.markSeen(id, ctx.clock.now(), 'ok')
+        ctx.usage?.onAppOpen(ctx.clock.now()) // a signed read from a phone: the company spend figure may be stale
         this.onHistoryRequest(it.frame as Of<'history.request'>)
       })
       .catch((e) => {
@@ -245,6 +246,20 @@ export const readsFrames = {
               }),
             )
           out = readAnswerFrame(now(), 'speak.result', f.request_id, await sp.request(f))
+          break
+        }
+        case 'voice.local': {
+          // Settings, Voice on this Mac (src/voice/service.ts): status, download, remove, sample and the owner's pick
+          const vl = ctx.voiceLocal
+          if (!vl?.available)
+            return fail(
+              'internal',
+              say({
+                mac: 'Voice on this Mac is not available right now.',
+                linux: 'Local voice is not available on this computer.',
+              }),
+            )
+          out = readAnswerFrame(now(), 'voice.local_result', f.request_id, await vl.request(f))
           break
         }
         case 'fs.list': {

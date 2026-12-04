@@ -15,7 +15,7 @@ export type Replay = SearchClient & {
   prefer: string | null
 }
 
-export function replayClient(): Replay {
+export function replayClient(socketError?: TalosClientError): Replay {
   const listeners = new Set<(f: FrameOf<'search.results'>) => void>()
   const asked: Array<Record<string, unknown>> = []
   const state = { offline: false, prefer: null as string | null }
@@ -47,6 +47,7 @@ export function replayClient(): Replay {
   const core = createSocketSearch({
     async sendAndWait(frame) {
       asked.push(frame)
+      if (socketError) throw socketError
       const s = stepFor('search.query', frame)
       await new Promise((r) => setTimeout(r, 5))
       const out = s?.sent_by_bridge[0]

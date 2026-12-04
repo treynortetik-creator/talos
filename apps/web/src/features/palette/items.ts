@@ -51,7 +51,7 @@ export type ItemInput = {
   cards: ReadonlyArray<Pick<CardT, 'id' | 'title' | 'thread_id'>>
   currentThreadId: string | null
   /** Only for a query that starts with `/`; each carries the composer picker's own blocked rule. */
-  commands: ReadonlyArray<{ cmd: InventoryCommandT; disabled: boolean; reason: string }>
+  commands: ReadonlyArray<{ cmd: InventoryCommandT; disabled: boolean; reason: string; badge: string; warning: string }>
   /** Whether the Session panel can be toggled here. */
   hasSession: boolean
   /** Whether the sidebar exists at this width. */
@@ -114,10 +114,11 @@ export function buildItems(i: ItemInput): PaletteItem[] {
     // A command is listed only for a query that starts with `/`: a plain word is a search, and Enter must never send a command.
     const cmds: PaletteItem[] =
       i.currentThreadId && q.startsWith('/')
-        ? i.commands.map(({ cmd, disabled, reason }) => ({
+        ? i.commands.map(({ cmd, disabled, reason, badge, warning }) => ({
             id: `slash-${cmd.source}-${cmd.name}`,
             label: `/${cmd.name}`,
-            ...(disabled ? { hint: reason, disabled: true } : {}),
+            hint: disabled ? reason : warning || badge,
+            ...(disabled ? { disabled: true } : {}),
             shortcut: '',
             group: PALETTE_TEXT.commands,
             run: { type: 'slash', cmd },

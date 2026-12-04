@@ -727,6 +727,23 @@ struct AutoUpdaterTests {
     #expect(r.downloads.get() == 2)
   }
 
+  /// The update window offers Install while a version is pending. Giving up the wait deletes the download, so the offer must go with it:
+  /// Install on a download that is gone would do nothing at all.
+  @Test func givingUpTheWaitTakesTheInstallOfferAway() throws {
+    let r = try Rig()
+    try r.publish()
+    r.busy.set(["main busy"])
+    let u = r.updater()
+    u.tick()
+    #expect(u.status.pendingVersion == "1.5.0", "control: while it waits the window offers it: \(u.status)")
+    r.clock.edit { $0 += AutoUpdate.quietCap }
+    u.tick()
+    #expect(r.audit().contains("gave_up_waiting version=1.5.0"), "control: it gave up")
+    #expect(!FileManager.default.fileExists(atPath: r.home + "/auto-update/1.5.0"), "control: the download is gone")
+    #expect(u.status.pendingVersion == nil, "the window still offers an install of a download that is gone: \(u.status)")
+    #expect(u.status == .idle, "\(u.status)")
+  }
+
   @Test func switchedOffWhileWaitingDropsTheRelease() throws {
     let r = try Rig()
     try r.publish()

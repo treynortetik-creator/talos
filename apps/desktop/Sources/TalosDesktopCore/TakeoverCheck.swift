@@ -58,11 +58,20 @@ public enum TakeoverCheck {
     public var agents: [AgentEntry]?
     /// Snapshots by pid: agents entries' argv, and the group leaders named in blockers (for the folder).
     public var processes: [Int32: ProcessSnapshot]
+    /// Claudes that run in the agent folder (or in a terminal session Talos would not attach to) and are not Talos's own: `FolderAgents.find`.
+    public var folderAgents: [FolderAgent]
+    /// The process table (or the terminal servers' panes) could not be read: nobody is not known to be there.
+    public var folderAgentsUnknown: Bool
+    /// Blockers Talos already knows (an earlier session at its own socket that it refused to attach to).
+    public var known: [Blocker]
 
     public init(
       ourPgids: Set<Int32>, botPid: BotPid?, bridgePid: BridgePid?, agents: [AgentEntry]?,
-      processes: [Int32: ProcessSnapshot]
+      processes: [Int32: ProcessSnapshot], folderAgents: [FolderAgent] = [], folderAgentsUnknown: Bool = false, known: [Blocker] = []
     ) {
+      self.known = known
+      self.folderAgents = folderAgents
+      self.folderAgentsUnknown = folderAgentsUnknown
       self.ourPgids = ourPgids
       self.botPid = botPid
       self.bridgePid = bridgePid
@@ -75,6 +84,12 @@ public enum TakeoverCheck {
     case telegram = "Telegram"
     case bridge = "the Talos bridge"
     case channels = "channels"
+    /// A claude already running in this agent folder: two agents in one folder.
+    case folderAgent = "this folder"
+    /// A session at Talos's own terminal socket with no launch marker (or in another folder): most likely an earlier Talos session.
+    case strangeSession = "an old terminal session"
+    /// The look for another agent in this folder could not be made: Start anyway, never "nobody there".
+    case folderUnknown = "the folder check"
   }
 
   public struct Blocker: Equatable, Sendable {
@@ -84,8 +99,38 @@ public enum TakeoverCheck {
     /// The holding session's process group = its claude pid when launched from a shell.
     public var sessionPid: Int32
     public var folder: String?
+    /// What the holder is, when it was read (a leftover Telegram connector is a `bun`, not a Claude).
+    public var holderCommand: String?
+    /// Where an agent in the folder runs, in words ("a background window named ..."), when known.
+    public var runsIn: String?
+    /// What Stop may signal: the processes that were looked at, with their start times. Stop signals these and nothing found later.
+    public var stop: OtherTarget?
+    /// Talos stopped this one and it came back.
+    public var startedAgain = false
 
+    public init(
+      resource: Resource, holderPid: Int32, sessionPid: Int32, folder: String?, holderCommand: String? = nil, runsIn: String? = nil, stop: OtherTarget? = nil
+    ) {
+      (self.resource, self.holderPid, self.sessionPid, self.folder, self.holderCommand, self.runsIn, self.stop) =
+        (resource, holderPid, sessionPid, folder, holderCommand, runsIn, stop)
+    }
+
+    /// A Telegram poller whose session cannot be read any more (its group's leader is gone): nothing to name but the poller itself.
+    public var isLeftoverTelegram: Bool { resource == .telegram && folder == nil }
+    /// What Talos may end for the owner: an old kit's agent in this folder, a leftover Telegram connector. Never a session on Talos's own socket.
+    public var isStoppable: Bool { resource == .folderAgent || isLeftoverTelegram }
+    var hasOwnSentence: Bool { isStoppable || resource == .folderUnknown || resource == .strangeSession }
+
+    /// The plain sentence the card says for this one, naming the holder by its own pid when that is all there is to name.
     public var message: String {
+      switch resource {
+      case .folderAgent: return BlockedText.folderAgentLine(runsIn: runsIn, startedAgain: startedAgain)
+      case .strangeSession: return BlockedText.strangeSessionLine(folder: folder)
+      case .folderUnknown: return BlockedText.folderUnknownLine
+      case .telegram where isLeftoverTelegram:
+        return BlockedText.telegramHolderLine(pid: holderPid, command: holderCommand)
+      default: break
+      }
       let f = folder.map { ", folder \($0)" } ?? ""
       return "Another Claude (pid \(sessionPid)\(f)) is already using \(resource.rawValue). Quit it first, or press \u{201C}\(BlockedText.adoptButton)\u{201D} to take it over."
     }
@@ -105,7 +150,10 @@ public enum TakeoverCheck {
     if let b = i.botPid, let h = b.holder, h.pid == b.pid, h.commandLine.contains(telegramEntry),
       h.startTime <= b.fileModifiedAt + recycledSlackSeconds, !i.ourPgids.contains(h.pgid)
     {
-      out.append(Blocker(resource: .telegram, holderPid: h.pid, sessionPid: h.pgid, folder: folder(h.pgid)))
+      out.append(
+        Blocker(
+          resource: .telegram, holderPid: h.pid, sessionPid: h.pgid, folder: folder(h.pgid),
+          holderCommand: h.argv.first.map { ($0 as NSString).lastPathComponent }, stop: OtherTarget(pid: h.pid, pgid: h.pgid, startTime: h.startTime, mode: .pid)))
     }
 
     if let b = i.bridgePid, let ps = b.ps, ps.lstart == b.record.startedAt, ps.command.contains(bridgeEntry),
@@ -124,6 +172,13 @@ public enum TakeoverCheck {
       if out.contains(where: { $0.sessionPid == pid }) { continue }
       out.append(Blocker(resource: .channels, holderPid: pid, sessionPid: pid, folder: e.cwd ?? snap.cwd))
     }
+    // only a Claude with an old kit's sign is offered for Stop; one without is the owner's own (`alsoOpen`), never a block
+    for a in i.folderAgents where a.oldKitSign && !i.ourPgids.contains(a.pgid) && !out.contains(where: { $0.sessionPid == a.pgid }) {
+      out.append(
+        Blocker(resource: .folderAgent, holderPid: a.pid, sessionPid: a.pgid, folder: a.cwd, runsIn: a.runsIn, stop: a.stop))
+    }
+    out += i.known
+    if i.folderAgentsUnknown { out.append(Blocker(resource: .folderUnknown, holderPid: 0, sessionPid: 0, folder: nil)) }
     return out
   }
 }

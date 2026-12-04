@@ -44,12 +44,12 @@ extension WorkerRig {
   }
 
   /// True when, for `seconds`, the pane was repainted every second or so: the status line is the only thing moving.
-  func paneKeepsRepainting(for seconds: Double) -> Bool {
-    guard let first = paneActivity() else { return false }
+  func paneKeepsRepainting(for seconds: Double, _ id: String = "trip") -> Bool {
+    guard let first = paneActivity(id) else { return false }
     var seen = Set<Double>([first])
     let until = Date().addingTimeInterval(seconds)
     while Date() < until {
-      if let a = paneActivity() { seen.insert(a) }
+      if let a = paneActivity(id) { seen.insert(a) }
       usleep(250_000)
     }
     return seen.count >= Int(seconds) - 1
@@ -140,6 +140,21 @@ struct WorkerIdleActivity {
     r.startIdleLimit(3)
     #expect(r.wait(15) { r.state("trip") == "parked" }, "never parked with only the status row moving: \(r.why("trip"))")
     #expect(r.wait(5) { r.allEvents.contains(.parked(thread: "trip", reason: "idle")) }, "\(r.allEvents)")  // emitted just after the state
+  }
+
+  /// The same bug at the busy window the app runs with: tmux's output time moves with every repaint of the status line, and a window
+  /// longer than the repaint gap kept the thread busy for ever, past any idle limit. The window here (4 s) is longer than the gap (1 s).
+  @Test func aStatusLineRepaintDoesNotKeepAThreadBusyPastTheBusyWindow() throws {
+    let r = try WorkerRig(scenario: scenario, extraEnv: ["FAKE_RV_STATUS": "1"])
+    defer { r.teardown() }
+    r.manager(idle: WorkerRig.noIdleLimit, busyWindow: 4)
+    r.mgr.startTicking()
+    try r.wake("trip")
+    #expect(r.wait(8) { r.up("trip") }, "\(r.why("trip"))")
+    #expect(r.wait(8) { r.typedLines.count == 1 }, "the pointer never went in: \(r.why("trip"))")
+    #expect(r.paneKeepsRepainting(for: 2.5), "precondition: tmux sees the pane move every second, inside the busy window")
+    r.startIdleLimit(3)
+    #expect(r.wait(25) { r.state("trip") == "parked" }, "kept busy by the status line alone: \(r.why("trip"))")
   }
 
   /// Control: a turn is activity. It keeps the worker up while it runs (busy), and its end starts the idle time, so the worker is not
@@ -423,12 +438,17 @@ struct WorkerIdleActivity {
     #expect(!before.isEmpty && before == after, "the key was drawn:\n\(before)\n--\n\(after)")
     client.type()
     r.ticksPass(1)  // the manager has this key before the idle limit starts
-    r.startIdleLimit(3)
-    // Keys every 0.2 s for well past one idle time since the pointer, on the monotonic clock. Each key is followed by a whole tick of
-    // the manager, so every look at the state is one the manager made with that key already in tmux's activity time.
-    let until = ProcessInfo.processInfo.systemUptime + 8
+    // tmux keeps a key's time in whole seconds, so a stall of the limit less one second between a key and the manager's read of it
+    // parks for real: the limit is stretched as every wait is, and the keys go on for well past it.
+    r.startIdleLimit(3 * waitScale)
+    // Keys every 0.2 s for well past one idle time since the pointer, on the monotonic clock. tmux's activity time has reached each
+    // key's second before a whole tick of the manager runs, so every look at the state is one the manager made with that key counted.
+    let until = ProcessInfo.processInfo.systemUptime + 8 * waitScale
     while ProcessInfo.processInfo.systemUptime < until {
+      let keyAt = Date().timeIntervalSince1970
       client.type()
+      let inTmux = waitUntil(timeout: 15, observe: { r.clientActivity() }) { ($0 ?? 0) >= keyAt.rounded(.down) }
+      #expect(inTmux.ok, "control: a key never reached tmux: \(inTmux)")
       r.ticksPass(1)
       #expect(r.up("trip"), "parked while a client was typing: \(r.why("trip"))")
       usleep(200_000)

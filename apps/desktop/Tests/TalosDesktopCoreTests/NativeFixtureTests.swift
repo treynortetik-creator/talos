@@ -25,6 +25,7 @@ struct NativeFixtureTests {
       Set(w.keys) == [
         "ready", "notify", "badge", "open_external", "haptic", "threads", "pair_status", "companion_state", "companion_reply",
         "terminal_view", "terminal_resume", "terminal_leave", "pick_folder", "shell_pane", "shell_pane_close", "run_witness", "capture_ack",
+        "new_pair_code",
       ])
     for (type, entry) in w {
       let sample = try #require((entry as? [String: Any])?["sample"])
@@ -154,6 +155,8 @@ struct NativeFixtureTests {
     #expect(WebToNative.decode(pk) == .pickFolder(req: "r12", start: "/Users/alex/Projects"))
     #expect(WebToNative.decode(["type": "terminal_leave"]) == .terminalLeave)
     #expect(WebToNative.decode(["type": "terminal_leave", "rect": NSNull()]) == nil)
+    #expect(WebToNative.decode(["type": "new_pair_code"]) == .newPairCode)
+    #expect(WebToNative.decode(["type": "new_pair_code", "code": "0123456789ABCDEFGHJKMNPQRS"]) == nil)
     #expect(NativeToWeb.validated(.terminalSelect(session: "=agent")) == nil)
   }
 

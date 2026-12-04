@@ -65,6 +65,7 @@ import {
   Wrench,
   Zap,
 } from 'lucide-react'
+import { threadGreekArt } from './greekIcons.ts'
 
 export type GlyphIcon = { key: string; label: string; words: string; C: LucideIcon }
 
@@ -146,11 +147,16 @@ export const ART_LABEL: Record<ArtName, string> = {
 const ART = new Set<string>(ART_ICONS)
 const GLYPHS = new Map(THREAD_ICONS.map((i) => [i.key, i]))
 
-export type ResolvedIcon = { kind: 'glyph'; icon: GlyphIcon } | { kind: 'art'; name: ArtName }
+export type ResolvedIcon =
+  | { kind: 'glyph'; icon: GlyphIcon }
+  | { kind: 'art'; name: ArtName }
+  | { kind: 'greek'; name: string }
 
-/** What to draw for a thread: a chosen glyph, chosen art (`art-<name>`), else the art for its id (else `general`). */
+/** What to draw for a thread: a chosen black-figure tile, glyph, chosen art (`art-<name>`), else the art for its id (else `general`). */
 export function resolveThreadIcon(id: string, icon?: string): ResolvedIcon {
   if (icon) {
+    const greek = threadGreekArt(icon)
+    if (greek) return { kind: 'greek', name: greek }
     const g = GLYPHS.get(icon)
     if (g) return { kind: 'glyph', icon: g }
     if (icon.startsWith('art-') && ART.has(icon.slice(4))) return { kind: 'art', name: icon.slice(4) as ArtName }

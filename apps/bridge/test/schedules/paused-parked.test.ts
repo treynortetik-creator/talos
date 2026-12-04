@@ -1,8 +1,9 @@
 // The Schedules off switch is a pause, and a job nobody expects to run is not "missed" (owner's report: a job switched
 // off in the app still read "on" in `chronos list`, and its thread kept getting "was missed"). Real bridge, the owner's
 // signed control frames, and the Chronos in THIS checkout (apps/chronos) in a temp HOME: what `chronos list` prints is read
-// from the real command. The same silence holds for a run never asked of a thread whose own session is at rest: parked for
-// being idle, or by the owner, with the supervisor still running. A crash, a dead supervisor or an unstarted offer is told.
+// from the real command. The same silence holds for a run never asked of a thread whose own session is at rest: parked by
+// the owner, with the supervisor still running. An idle park (Main down or the Mac asleep looks the same), a crash, a dead
+// supervisor or an unstarted offer is told.
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -229,7 +230,7 @@ describe('the off switch', () => {
 })
 
 describe("a job whose thread's own session is parked", () => {
-  for (const why of ['idle', 'owner'])
+  for (const why of ['owner'])
     test(
       `parked (${why}) and never asked to run it: nothing is posted, and nothing is saved up for later`,
       async () => {
@@ -245,7 +246,7 @@ describe("a job whose thread's own session is parked", () => {
       SCHED_START_MS + t(90_000),
     )
 
-  for (const why of ['crash', 'restart', 'interrupted', undefined])
+  for (const why of ['idle', 'crash', 'restart', 'interrupted', undefined])
     test(
       `parked (${why ?? 'no reason recorded'}): the miss is reported`,
       async () => {
@@ -288,7 +289,7 @@ describe("a job whose thread's own session is parked", () => {
       await start()
       await h.advance(90_000) // offered at 07:30
       expect(clockOffers()).toHaveLength(1)
-      writeSessions('parked', { why: 'idle' })
+      writeSessions('parked', { why: 'owner' })
       await pastTheWindow()
       expect(row()?.today).toBe('missed')
       expectReported('the session was asked to run it and never started it')
@@ -297,14 +298,14 @@ describe("a job whose thread's own session is parked", () => {
   )
 
   test(
-    'an offer given back with SKIP is not outstanding: parked, the miss stays quiet',
+    'an offer given back with SKIP is not outstanding: parked by the owner, the miss stays quiet',
     async () => {
       const offers = await start()
       await h.advance(90_000)
       offers.held = true
       const [offer] = clockOffers()
       expect(h.bridge.ctx.schedules?.sidecar.releaseOffer(offer?.run_id as string, 'paused', h.clock.now())).toBe(true)
-      writeSessions('parked', { why: 'idle' })
+      writeSessions('parked', { why: 'owner' })
       await pastTheWindow()
       expect(row()?.today).toBe('missed')
       expect(missedRows()).toEqual([])
@@ -318,7 +319,7 @@ describe("a job whose thread's own session is parked", () => {
     async () => {
       const offers = await start()
       offers.held = true
-      writeSessions('parked', { why: 'idle' })
+      writeSessions('parked', { why: 'owner' })
       const reader = h.bridge.ctx.schedules?.workers
       expect(reader).toBeDefined()
       const read = spyOn(reader as NonNullable<typeof reader>, 'read')

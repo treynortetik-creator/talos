@@ -43,7 +43,8 @@ import {
   WARN_USED_PCT,
 } from './logic.ts'
 import { PLUGIN_WEB_WORDS } from './pluginWords.ts'
-import { type Outcome, useSessionController } from './store.ts'
+import { spendAsOf, spendOf, spendWords } from './spend.ts'
+import { type Outcome, useSession, useSessionController } from './store.ts'
 import { useThreadContext } from './threadContext.ts'
 
 // ---- meters -------------------------------------------------------------------------------------------------------
@@ -169,18 +170,33 @@ function Usage({ state, now }: { state: SessionStateT | undefined; now: number }
   // `as_of` is the Mac's time: measured on the relay's clock (as card expiry is), not this device's, which may be minutes off
   const offset = useTalos((s) => s.clockOffset ?? 0)
   const age = usageAge(state, 'seven_day', now + offset)
+  // a company spend limit, when there is a reading, is shown instead of the weekly meter (spend.ts)
+  const spend = spendOf(state)
+  const asOf = spend ? spendAsOf(state, now + offset) : undefined
+  const spendReset = spend?.resetsAt ? resetWords(spend.resetsAt, now) : ''
   return (
     <section aria-labelledby="session-usage-h" className="flex flex-col gap-3" data-testid="session-usage">
       <SectionTitle id="session-usage-h">Usage</SectionTitle>
-      <Meter
-        testId="meter-week"
-        label={`Weekly usage${all}`}
-        value={week}
-        text={week === undefined ? 'No reading yet' : `${week}% used${age.words ? `, ${age.words}` : ''}`}
-        tone={high(week) ? 'warn' : 'accent'}
-        detail={week === undefined ? undefined : resetWords(resetsAt(state, 'seven_day'), now)}
-        {...(week !== undefined && age.dim ? { aged: true } : {})}
-      />
+      {spend ? (
+        <Meter
+          testId="meter-spend"
+          label="Company limit"
+          value={spend.pct}
+          text={`${spendWords(spend)}${asOf ? `, ${asOf}` : ''}`}
+          tone={spend.over || high(spend.pct) ? 'warn' : 'accent'}
+          {...(spendReset ? { detail: spendReset } : {})}
+        />
+      ) : (
+        <Meter
+          testId="meter-week"
+          label={`Weekly usage${all}`}
+          value={week}
+          text={week === undefined ? 'No reading yet' : `${week}% used${age.words ? `, ${age.words}` : ''}`}
+          tone={high(week) ? 'warn' : 'accent'}
+          detail={week === undefined ? undefined : resetWords(resetsAt(state, 'seven_day'), now)}
+          {...(week !== undefined && age.dim ? { aged: true } : {})}
+        />
+      )}
     </section>
   )
 }
@@ -465,6 +481,7 @@ function AgentsSection({ threadId }: { threadId: string }) {
 // ---- tabs ---------------------------------------------------------------------------------------------------------
 
 function CommandsTab({ inventory }: { inventory: SessionInventoryT | undefined }) {
+  const modOnline = useSession((s) => s.modOnline)
   if (!inventory || inventory.commands.length === 0)
     return <p className="m-0 py-3 text-sm text-text-2">Nothing listed yet.</p>
   return (
@@ -476,13 +493,9 @@ function CommandsTab({ inventory }: { inventory: SessionInventoryT | undefined }
           </h4>
           <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
             {g.items.map((c) => {
-              const b = routeBadge(c)
-              const macOnly = b.text === 'At the Mac only'
+              const b = routeBadge(c, modOnline, inventory.commands)
               return (
-                <li
-                  key={`${c.source}:${c.name}`}
-                  className={cn('flex min-h-11 items-start justify-between gap-3 py-2', macOnly && 'italic')}
-                >
+                <li key={`${c.source}:${c.name}`} className="flex min-h-11 items-start justify-between gap-3 py-2">
                   <span className="min-w-0">
                     <span className="block truncate font-mono text-sm">/{c.name}</span>
                     <span className="block text-xs text-text-2">{c.description}</span>

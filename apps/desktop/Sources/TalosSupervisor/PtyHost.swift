@@ -63,6 +63,13 @@ public enum PtyHostError: Error, Equatable, CustomStringConvertible {
 }
 
 /// What `attachState` found: the agent is running (attached), nothing is running (tmux said so), or tmux did not answer, which says nothing.
+public enum TmuxResetOutcome: Equatable, Sendable {
+  case reset, notTmux
+  /// The server was still listed after SIGKILL: only a restart of the Mac clears it.
+  case stillRunning
+  case failed(String)
+}
+
 public enum AttachState: Equatable, Sendable {
   case running, notRunning, unknown
 }
@@ -93,6 +100,8 @@ public protocol PtyHost: AnyObject, Sendable {
   var unansweredStreak: Int { get }
   /// The owner chose Start anyway while tmux does not answer: the next start goes ahead over an unknown session (once).
   func allowStartOverUnknown()
+  /// The owner chose "Reset and start": end THIS user's own server for the host's socket (never another socket or user), bounded. Hosts with no tmux say `.notTmux`.
+  func resetServer() -> TmuxResetOutcome
   /// After a start threw `paneUnreadable`: look at the pane again (one bounded read). Hosts with no such state say gone.
   func adoptPending() -> AdoptOutcome
   @discardableResult
@@ -136,9 +145,22 @@ public protocol PtyHost: AnyObject, Sendable {
   /// Small values that must survive an app restart (tmux session user options; memory for the owned pty).
   func setMarker(_ key: String, _ value: String)
   func marker(_ key: String) -> String?
+  /// `marker`, three-way: set, absent (tmux answered that there is no such value), or unknown (tmux did not answer: never read as absent).
+  func markerRead(_ key: String) -> MarkerRead
+  /// Markers the NEXT start or restart stores in the very command that makes the pane (tmux: the same invocation), so a session never exists
+  /// without them. A host with no session to mark ignores them.
+  func setPendingMarkers(_ markers: [String: String])
+  /// `setMarker`, with whether the value was stored.
+  func setMarkerChecked(_ key: String, _ value: String) -> Bool
 }
 
 extension PtyHost {
+  public func setPendingMarkers(_ markers: [String: String]) {}
+  public func markerRead(_ key: String) -> MarkerRead { marker(key).map { .set($0) } ?? .absent }
+  public func setMarkerChecked(_ key: String, _ value: String) -> Bool {
+    setMarker(key, value)
+    return true
+  }
   public func attachState() -> AttachState { attachIfRunning() ? .running : .notRunning }
   public func closeChecked() -> Bool {
     close()
@@ -146,6 +168,7 @@ extension PtyHost {
   }
   public var unansweredStreak: Int { 0 }
   public func allowStartOverUnknown() {}
+  public func resetServer() -> TmuxResetOutcome { .notTmux }
   public func adoptPending() -> AdoptOutcome { .gone(rows: []) }
   /// An app-owned pty has no key names: Claude's Select runs with application cursor keys (`ESC O A`, `ESC O B`), Enter is a return.
   public func sendDialogKey(_ key: DialogKey) -> SendOutcome {

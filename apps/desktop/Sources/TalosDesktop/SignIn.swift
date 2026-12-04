@@ -6,8 +6,36 @@ import TalosDesktopCore
 @MainActor
 enum SignInAction {
   static func start(model: SupervisorController) {
-    TerminalWindowController.shared.attach(model: model)
+    wire(model: model)
     PairingController.shared.start(config: model.supervisor.currentConfig(), web: WebController.shared)
+  }
+
+  /// The page's Start again: the old try (if one is still waiting) is ended, and this Mac's own window gets a fresh code.
+  static func restart(model: SupervisorController) {
+    restart(
+      controller: .shared, config: model.supervisor.currentConfig(), web: .shared, setupMacActive: OnboardingShared.thisMacStepActive,
+      wire: { wire(model: model) })
+  }
+
+  /// The page's Start again, on its parts so a test drives the real controller: the gate first (`acceptPageRestart`), then the wiring, then the new code.
+  static func restart(controller: PairingController, config: DesktopConfig, web: WebController, setupMacActive: Bool, wire: () -> Void) {
+    guard controller.acceptPageRestart(setupMacActive: setupMacActive) else { return }
+    wire()
+    controller.restart(config: config, web: web)
+  }
+
+  /// The status menu's "Connect a phone…": the same phone pairing as the setup screen's phone step, in its own window.
+  static func startPhone(model: SupervisorController) {
+    wire(model: model)
+    PairingController.shared.start(config: model.supervisor.currentConfig(), web: WebController.shared, purpose: .phone, ownWindow: true)
+  }
+
+  /// What the pairing window asks of the app: the details pane, the supervisor's phase (is the agent running?) and the Start button.
+  static func wire(model: SupervisorController) {
+    TerminalWindowController.shared.attach(model: model)
+    let sup = model.supervisor
+    PairingController.shared.agentState = { sup.status.phase.pairingState }
+    PairingController.shared.startAgent = { [weak model] in _ = model?.start() }
   }
 
   /// Puts text on a pasteboard (the general one unless a test hands in its own).

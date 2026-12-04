@@ -33,6 +33,7 @@ import type {
   MemoryFoldersClient,
   SearchClient,
   SpeakClient,
+  VoiceLocalClient,
 } from './v2Client.ts'
 
 /** Rejections the relay or the Mac would send as `error{code}`; clients and the fake throw this. */
@@ -64,6 +65,18 @@ export type ConnectionState = 'connecting' | 'online' | 'offline' | 'unreachable
 
 /** Thrown when a signed request left the phone and no answer came (a timeout, a dropped socket): it may have run. */
 export class NoAnswerError extends TalosClientError {}
+
+export class RequestTimeoutError extends NoAnswerError {}
+
+/** A search or history read can use device data after the connection fails or the Mac stops responding. */
+export class SearchFallbackError extends TalosClientError {
+  constructor(
+    readonly reason: 'socket_offline' | 'timeout',
+    message: string,
+  ) {
+    super('mac_offline', message)
+  }
+}
 
 export type CatchupSummary = {
   since_seq: number
@@ -236,6 +249,8 @@ export interface TalosClient {
   readonly agentsMd?: AgentsMdClient
   /** Which folders Memory's Notes show, picked in Settings. Absent on a client that cannot ask the Mac. */
   readonly memoryFolders?: MemoryFoldersClient
+  /** Settings > Voice: the local voice's download, picker and sample (the Mac must list `voice-local/1`). */
+  readonly voiceLocal?: VoiceLocalClient
   /** The bug reporter (Mac's versions and logs, and the signed post to the relay). Absent in a fake that does not model it. */
   readonly bugs?: BugReportClient
   /** The read-only terminal view of the agent's pane (piece 1 of the remote terminal). Absent on a client that cannot ask the Mac. */

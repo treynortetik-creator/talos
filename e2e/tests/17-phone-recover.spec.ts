@@ -5,10 +5,11 @@ import { hostOf, RECOVER_SENT_TEXT } from '@talos-app/protocol'
 import { hostFeature } from '../../apps/bridge/src/handshake.ts'
 import { expect, signedIn, test, waitUntil } from '../harness/fixtures.ts'
 
-// Where the phone says the restore is done follows the host the bridge reports (apps/web/src/lib/hostWords.ts): a Mac's
-// menu, the PC's icon by the clock (a bridge in WSL reports a Windows host), or plain "your computer" on other Linux.
+// Where the phone says the restore is done follows the host the bridge reports (apps/web/src/lib/hostWords.ts): the PC's
+// icon by the clock (a bridge in WSL reports a Windows host), or plain "your computer" on other Linux. A Mac has no menu item
+// for it, so the phone names no place there (null) and shows no line.
 const RESTORE_WHERE = {
-  mac: 'use the Talos menu on your Mac: Restore last good setup',
+  mac: null,
   windows: 'use the Talos icon by the clock on your PC: Restore last good setup',
   linux: 'do it on your computer, not from here',
 } as const
@@ -44,7 +45,9 @@ test('17. phone recover: Restart hands a request to the Mac app through agent-re
   // Restoring is done at the Mac: the phone has no button for it, only the line saying where it is.
   await expect(page.getByRole('button', { name: /restore/i })).toHaveCount(0)
   const host = hostOf([hostFeature()]) ?? 'linux'
-  await expect(page.getByText(RESTORE_WHERE[host])).toBeVisible()
+  const where = RESTORE_WHERE[host]
+  if (where) await expect(page.getByText(where)).toBeVisible()
+  else await expect(page.getByTestId('agent-recover-restore-note')).toHaveCount(0)
 
   expect(stack.claude.notifications).toHaveLength(heard)
 })

@@ -2,7 +2,7 @@
 // (apps/bridge/scripts/install.sh) writes only .mcp.json, so a folder can have the bridge and none of Talos. A plain Claude
 // Code folder is still a supported choice (SETUP.md step 3, `talos-app adopt`): `start --no-kit` and adopt record it in the
 // bridge home, never in the folder (adopt promises to change only .mcp.json and the app hooks there).
-import { realpathSync, statSync } from 'node:fs'
+import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { readJsonFile, writeJsonAtomic } from './fsutil.ts'
 
@@ -17,9 +17,30 @@ const isDir = (p: string) => statSync(p, { throwIfNoEntry: false })?.isDirectory
  * scripts/). Links are followed, as install.sh's -f and -d do.
  */
 export function hasTalosKit(agentDir: string): boolean {
+  if (oldKitVersion(agentDir)) return true
   if (!isFile(join(agentDir, 'CLAUDE.md'))) return false
   if (isFile(join(agentDir, '.talos-version'))) return true
   return ['memory', 'hooks', 'scripts'].every((d) => isDir(join(agentDir, d)))
+}
+
+/**
+ * A kit 1.x copy that was never stamped: a VERSION file, hooks/ and one of the kit's own files (SETUP-INTERVIEW.md, APPLE-NOTES.md or
+ * hooks/_talos_common.py). install.sh's is_v1_kit (scripts/install-old-kit.sh) reads exactly this, so a VERSION file and hooks/ alone,
+ * which any project has, are not enough. The version in that file, or undefined.
+ */
+export function oldKitVersion(agentDir: string): string | undefined {
+  const v = join(agentDir, 'VERSION')
+  if (!isFile(v) || !isDir(join(agentDir, 'hooks'))) return undefined
+  const marked =
+    isFile(join(agentDir, 'SETUP-INTERVIEW.md')) ||
+    isFile(join(agentDir, 'APPLE-NOTES.md')) ||
+    isFile(join(agentDir, 'hooks', '_talos_common.py'))
+  if (!marked) return undefined
+  try {
+    return readFileSync(v, 'utf8').trim().split('\n')[0]?.slice(0, 40) || 'unknown'
+  } catch {
+    return undefined
+  }
 }
 
 /** What start refuses with and doctor fails on. ./install.sh refuses a non-empty folder, so the kit means a new folder. */

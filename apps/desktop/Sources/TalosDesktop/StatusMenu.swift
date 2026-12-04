@@ -16,13 +16,20 @@ struct StatusMenuContent: View {
   @Binding var companionOn: Bool
   @Environment(\.openWindow) private var openWindow
 
+  /// What blocks a start, when that is the phase.
+  private var blockedBy: [TakeoverCheck.Blocker]? {
+    if case .blocked(let b) = model.status.phase { return b }
+    return nil
+  }
+
   var body: some View {
     if model.configured {
       ForEach(Array(status.summary.lines.enumerated()), id: \.offset) { _, l in Text(l) }
     } else {
       Text(MacWords.agentLine("not set up"))
     }
-    if !model.liveNotice.isEmpty { Text(model.liveNotice) }
+    let card = model.notRunningCard
+    ForEach(Array(StatusMenuModel.noticeLines(card: card?.reason, liveNotice: model.liveNotice).enumerated()), id: \.offset) { _, l in Text(l) }
     // a thread session's line, apart from Main's: it shows while that thread still waits or is still failed
     if !model.threadNotice.isEmpty { Text(model.threadNotice) }
     Divider()
@@ -41,8 +48,7 @@ struct StatusMenuContent: View {
       case .signedIn: Button(MacWords.signOutWindow) { SignOutAction.run(web: web) }
       case .signedOut:
         Button(MacWords.connectThisMac) {
-          TerminalWindowController.shared.attach(model: model)
-          PairingController.shared.start(config: model.supervisor.currentConfig(), web: web)
+          SignInAction.start(model: model)
         }
       case .unreachable:
         Text(PageState.unreachableLine)
@@ -50,6 +56,16 @@ struct StatusMenuContent: View {
       case .loading: Text("Connecting to Talos…")
       }
       Button(MacWords.disconnectThisMac) { web.forgetThisMac(config: model.supervisor.currentConfig()) }
+    }
+    if let phone = StatusMenuModel.connectPhoneTitle(setupDone: model.configured) {
+      Button(phone) {
+        if web.hasRelay {
+          SignInAction.startPhone(model: model)
+        } else {
+          model.notice = MacSettingsText.noRelayYet
+          SettingsRouter.open(.advanced) { openWindow(id: $0) }
+        }
+      }
     }
     Button(MacWords.quickMessage) { QuickCompose.shared.show(anchor: QuickCompose.shared.anchorProvider?()) }
       .keyboardShortcut("n")
@@ -71,7 +87,25 @@ struct StatusMenuContent: View {
       Button(MacSettingsText.snoozeEntry(until: until.formatted(date: .omitted, time: .shortened))) { companion.endSnooze() }
     }
     Divider()
-    if model.sessionIsUp {
+    // another agent in the folder (or a leftover connector) is what blocks the start: the answer is here too, not only in Advanced.
+    // Every line Stop will act on shows, not only the first; the card's reason above stays one line.
+    let blockers = blockedBy
+    let offer = blockers.flatMap(BlockedText.menuOffer)
+    if let blockers, let offer {
+      ForEach(Array(BlockedText.lines(blockers).enumerated()), id: \.offset) { _, line in Text(line) }
+      switch offer {
+      case .stopIt:
+        Button(BlockedText.stopItButton) { model.stopOthersAndContinue() }
+        Button(BlockedText.cancelButton) { model.cancelBlocked() }
+      case .startAnyway:
+        Button(BlockedText.startAnywayButton) { model.startAnyway() }
+      }
+    }
+    if let card {
+      // ONE reason line above, ONE button here; a bounded wait or a reset shows no button and ends in a stated reason. A blocked start
+      // whose answer the section above gives (Stop it, or Start anyway) adds no second button.
+      if offer == nil, let action = card.action, let title = card.button { Button(title) { model.perform(action) }.disabled(!model.configured) }
+    } else if model.sessionIsUp {
       Button(MacWords.stopAgent) { model.stop() }.disabled(!model.configured || !model.supervisor.holdsSessionLock)
     } else {
       if !model.retryCannotWork {

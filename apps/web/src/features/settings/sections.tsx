@@ -1,9 +1,10 @@
 // Settings sections owned by WP6: Account, Notifications, Appearance (8.5). Connection moved into Health.
-import { PUSH_TEXT_DEFAULT, type RouteRes } from '@talos-app/protocol'
+import { type GreekTile, PUSH_TEXT_DEFAULT, type RouteRes } from '@talos-app/protocol'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { deleteDeviceKey } from '../../lib/deviceKey.ts'
+import { capital, PHONE_LINK_STEP } from '../../lib/hostWords.ts'
 import { createHttp, HttpError } from '../../lib/http.ts'
 import { detectShell } from '../../lib/native/detect.ts'
 import { type MacNotifyPermission, useMacNotifyPermission } from '../../lib/native/notifyPermission.ts'
@@ -12,6 +13,9 @@ import { onIphone } from '../../lib/onIphone.ts'
 import { getPlatform } from '../../lib/platform.ts'
 import { useStorage } from '../../lib/storageContext.tsx'
 import { setTextSize, setTheme, type TextSize, type ThemeChoice, useTextSize, useTheme } from '../../lib/theme.ts'
+import { cn } from '../../ui/cn.ts'
+import { GreekIcon } from '../../ui/GreekIcon.tsx'
+import { setIconTile, useIconTile } from '../../ui/greekIcons.ts'
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle, Input, Switch } from '../../ui/index.ts'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { clearLocalData, useSession } from '../auth/session.ts'
@@ -205,8 +209,8 @@ export function AccountSection(_p: SectionProps) {
       <div>
         <h3 className="m-0 mb-1 text-base font-medium">Add a device</h3>
         <p className="m-0 text-text-2">
-          Run <code>talos-app enroll</code> on your Mac and open the link on the new device. {agent} asks you to confirm
-          the device there (y/N) before it can send anything.
+          {capital(PHONE_LINK_STEP)}, then open the link it shows on the new device. {agent} asks you to confirm the
+          device on your Mac before it can send anything.
         </p>
       </div>
       <div>
@@ -250,23 +254,21 @@ export function AccountSection(_p: SectionProps) {
                 <span className="block">It is signed out and stops getting notifications.</span>
                 {confirm.device.shared_passkey && <span className="block">{SHARED_PASSKEY_BEFORE}</span>}
                 <span className="block">
-                  To use it again, run <code>talos-app enroll</code> on your Mac and open the new link on it.
+                  To use it again, {PHONE_LINK_STEP} to get a new link, and open it on that device.
                 </span>
               </>
             ) : confirm?.kind === 'revoke-self' ? (
               <>
                 <span className="block">You are on this device right now. Removing it signs you out here.</span>
                 {confirm.device.shared_passkey && <span className="block">{SHARED_PASSKEY_BEFORE}</span>}
-                <span className="block">
-                  To use it again, run <code>talos-app enroll</code> on your Mac and open the new link here.
-                </span>
+                <span className="block">To use it again, {PHONE_LINK_STEP} to get a new link, and open it here.</span>
               </>
             ) : confirm?.kind === 'sign-out-here' ? (
               <>
                 <span className="block">This signs this iPhone out and turns off its notifications.</span>
                 <span className="block">
-                  To sign back in you need a new setup link: run <code>talos-app enroll</code> on your Mac. Nothing is
-                  deleted from your Mac.
+                  To sign back in you need a new setup link: {PHONE_LINK_STEP} to get one. Nothing is deleted from your
+                  Mac.
                 </span>
               </>
             ) : (
@@ -275,8 +277,8 @@ export function AccountSection(_p: SectionProps) {
                   This signs out every phone, browser and Mac app you have set up, and turns off their notifications.
                 </span>
                 <span className="block">
-                  Browsers sign back in with your passkey. The iPhone and Mac apps need a new setup link: run{' '}
-                  <code>talos-app enroll</code> on your Mac. Nothing is deleted from your Mac.
+                  Browsers sign back in with your passkey. The iPhone and Mac apps need a new setup link:{' '}
+                  {PHONE_LINK_STEP} to get one. Nothing is deleted from your Mac.
                 </span>
               </>
             )}
@@ -626,9 +628,14 @@ const TEXT_SIZES: Array<{ id: TextSize; label: string }> = [
   { id: 'larger', label: 'Larger' },
   { id: 'largest', label: 'Largest' },
 ]
+const TILES: Array<{ id: GreekTile; label: string }> = [
+  { id: 'terracotta', label: 'Terracotta' },
+  { id: 'cream', label: 'Cream' },
+]
 export function AppearanceSection(p: SectionProps) {
   const theme = useTheme()
   const size = useTextSize()
+  const tile = useIconTile()
   return (
     <section aria-labelledby="appearance" className="flex flex-col gap-3">
       <H>
@@ -663,6 +670,30 @@ export function AppearanceSection(p: SectionProps) {
         ))}
       </div>
       <p className="m-0 text-sm text-text-2">Makes the whole app bigger or smaller on this device only.</p>
+      <h3 className="m-0 mt-2 text-base font-medium">Icon tiles</h3>
+      <div role="radiogroup" aria-label="Icon tiles" className="flex flex-wrap gap-2">
+        {TILES.map((t) => (
+          <Button
+            key={t.id}
+            role="radio"
+            aria-checked={tile === t.id}
+            variant={tile === t.id ? 'primary' : 'outline'}
+            onClick={() => setIconTile(t.id)}
+          >
+            <GreekIcon
+              name="mascot"
+              size={24}
+              tile={t.id}
+              className={cn(
+                'rounded-[22%]',
+                tile === t.id ? 'shadow-[0_0_0_2px_var(--on-accent)]' : 'shadow-[0_0_0_1px_var(--line)]',
+              )}
+            />
+            {t.label}
+          </Button>
+        ))}
+      </div>
+      <p className="m-0 text-sm text-text-2">The colour behind the black-figure icons, on this device only.</p>
       <Suspense fallback={null}>
         <LookRow />
       </Suspense>

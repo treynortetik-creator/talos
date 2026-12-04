@@ -2,7 +2,9 @@
 // page stays the authority. While the companion says he delivers (`companion_replies {on:true}`), a reply the page would
 // have toasted is HELD instead, listed to him in `companion_state.held`, and dropped when he says he showed it (`shown`). The
 // moment he stops, or the shell is lost, the page toasts what is still held (one toast, the newest). A reply it held is
-// never lost. Memory only: a reloaded page, a browser and the phone read as off, with nothing held.
+// never lost. The held list and the on/off word are memory only: a reloaded page, a browser and the phone read as off, with nothing held.
+// The last sequence issued is kept in sessionStorage, so a reload goes on from it: the Mac keeps the last one it acknowledged per
+// thread and drops a lower number.
 import { COMPANION_ROWS_MAX } from '@talos-app/protocol'
 
 /** What a toast would say; the same shape as the jump banner's `Banner`. */
@@ -14,6 +16,7 @@ type Held = HeldBanner & { seq: number }
 let on = false
 let epoch: number | null = null
 let seqCounter = 0
+const SEQ_KEY = 'talos.companionReplySeq'
 let viewing: string | null = null
 let held = new Map<string, Held>() // one per thread: the newest
 let sink: ((b: HeldBanner) => void) | null = null
@@ -39,7 +42,19 @@ export function heldReplies(): HeldRef[] {
 /** True when the companion takes the reply (the page shows no toast); false when it should toast as always. */
 export function holdReply(b: HeldBanner): boolean {
   if (!on) return false
-  seqCounter += 1
+  // the increment is saved before the reply is held; storage that throws means the Mac cannot be told a number it will keep, so the
+  // page shows its own toast. No storage object at all (a runtime without one) is memory only: it cannot survive a reload anyway.
+  let next = seqCounter + 1
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      const stored = Number.parseInt(sessionStorage.getItem(SEQ_KEY) ?? '', 10)
+      next = Math.max(seqCounter, Number.isFinite(stored) ? stored : 0) + 1
+      sessionStorage.setItem(SEQ_KEY, String(next))
+    }
+  } catch {
+    return false
+  }
+  seqCounter = next
   held.set(b.threadId, { ...b, seq: seqCounter })
   changed()
   return true
@@ -105,6 +120,11 @@ export function resetCompanionRepliesForTest() {
   on = false
   epoch = null
   seqCounter = 0
+  try {
+    if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(SEQ_KEY)
+  } catch {
+    // no storage
+  }
   viewing = null
   held = new Map()
   sink = null

@@ -72,6 +72,7 @@ Use these paths in `config_propose`.
 - `threads.<id>.model` (model): one of the models the app offers, or "inherit" for the main session's. Matters more: its card is marked high.
 - `threads.<id>.mcp_allow` (MCP servers): a list of up to 32 server names (the session gets only these, plus talos-app); [] for none. Matters more: its card is marked high.
 - `threads.<id>.session_opts.cwd` (folder): an absolute folder inside the owner's home folder, not in ~/.claude or the Talos data; a sub-thread's must be inside its parent's. Matters more: its card is marked high.
+- `threads.<id>.plugins` (plugins): a list of up to 32 installed plugins, each written name@marketplace; [] for none. Matters more: its card is marked high. A thread agent: its own session may change this on its own thread.
 
 ## Setup fields: own session, folder, model, MCP servers, instructions
 
@@ -108,7 +109,7 @@ Change a thread later with `config_propose` and the `threads.<id>.<field>` paths
 A thread's own session (a thread agent) reaches these tools for its own thread only:
 
 - It may set up only its own sub-threads: `create_thread` with `parent_id` set to its own thread id. A sub-thread cannot make threads (one level deep). The sub-thread's folder must be the agent's own folder or inside it.
-- It may change its own thread's low fields only: name, topic, icon, colour, notify, parking (`idle_park_min`), effort and compact point (`compact_window`). Everything else about its own thread is the owner's or Main's.
+- It may change its own thread's low fields: name, topic, icon, colour, notify, parking (`idle_park_min`), effort and compact point (`compact_window`). It may also name the plugins its thread loads (`plugins`: a list written name@marketplace, of plugins the owner already installed; adding one always goes to the owner as a card to tap, whatever the settings; taking one off is made at once. Its thread needs a session of its own, and Telegram and iMessage are never allowed). Everything else about its own thread is the owner's or Main's.
 - It may change any field of its own sub-threads except moving them under or out of another thread.
 - `set_thread_instructions` writes the AGENTS.md of its own sub-threads only (into a folder inside its own). Its own instructions are the owner's.
 - It changes no global setting and no other thread.

@@ -58,6 +58,12 @@ test('default-deny: every route in the table refuses an anonymous caller, and no
   for (const r of ROUTE_LIST) {
     if (r.path === '/ws' || r.path === '/bridge') continue // upgrades: below
     if (r.auth === 'none' || r.auth === 'code_auth') continue // public by design (healthz, login, enroll)
+    // POST /bridge/join is public by design too: the join code in the body is the credential, so a bad body is 400, not 401.
+    // Its own test is below. Only that one route may skip on this kind; a new join-code route fails here until it is checked.
+    if (r.auth === 'join-code') {
+      expect(r.path, 'the only join-code route').toBe('/bridge/join')
+      continue
+    }
     const res = await fetch(`${stack.origin}${fill(r.path)}`, {
       method: r.method,
       headers,
@@ -78,6 +84,30 @@ test('default-deny: every route in the table refuses an anonymous caller, and no
   }
   const aasa = await fetch(`${stack.origin}/.well-known/apple-app-site-association`)
   expect(aasa.status).toBe(404)
+})
+
+test('POST /bridge/join from an anonymous caller: an empty or bad body is 400 and a made-up code is 403, never 200', async ({
+  stack,
+}) => {
+  const join = (body: string) =>
+    fetch(`${stack.origin}/bridge/join`, { method: 'POST', headers: JSON_HEADERS(stack), body })
+  for (const body of ['', '{}']) {
+    const res = await join(body)
+    expect(res.status, `body ${JSON.stringify(body)}`).toBe(400)
+    expect(await res.json()).toEqual({ ok: false, reason: 'invalid' })
+  }
+  // a body of the right shape with a code this relay never issued: refused at the code check
+  const res = await join(
+    JSON.stringify({
+      v: 1,
+      host: new URL(stack.origin).host,
+      code: 'A'.repeat(32),
+      pubkey: 'A'.repeat(43),
+      sig: 'A'.repeat(86),
+    }),
+  )
+  expect(res.status).toBe(403)
+  expect(await res.json()).toEqual({ ok: false, reason: 'invalid' })
 })
 
 test('the test-auth header does nothing in the built relay', async ({ stack }) => {

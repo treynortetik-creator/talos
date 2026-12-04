@@ -13,7 +13,7 @@ import TalosDesktopCore
 /// with plain buttons (the menu bar's own chrome is macOS's and cannot be drawn offscreen).
 @MainActor
 @Suite(
-  "Settings and menu to PNG", .serialized, .guiExclusive,
+  "Settings and menu to PNG", .serialized, .guiExclusive, .scratchWorld,
   .enabled(if: guiTestsEnabled && ProcessInfo.processInfo.environment["TALOS_SETTINGS_SHOTS"] != nil))
 struct SettingsShotsGuiTests {
   nonisolated(unsafe) static var keep: [NSWindow] = []
@@ -29,7 +29,7 @@ struct SettingsShotsGuiTests {
     TmuxWorld.hookBundle()
     try #require(SupervisorController.configPath.hasPrefix(TmuxWorld.root), "refusing to build a controller on the real config")
     try? FileManager.default.removeItem(atPath: SupervisorController.configPath)
-    let m = SupervisorController(store: MemoryStore())
+    let m = SupervisorController(store: MemoryStore(), socket: guiTestSocket)
     if configured { #expect(m.importCommand("claude --permission-mode auto") == nil) }
     return m
   }

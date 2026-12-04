@@ -15,6 +15,7 @@ import { rm } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { type RunAsync, runCommandAsync } from '../run-command.ts'
 import { overlaps } from './busy.ts'
+import type { IgnoredStat } from './ignored-digest.ts'
 import {
   cleanEnv,
   ignoredJson,
@@ -146,7 +147,7 @@ export class UndoPoints {
       }>
     ).filter((r) => r.root === '' || overlaps(r.root, row.root)) // a folder not known could have been this one
     if (later.some((r) => r.kind !== 'git' || r.state !== 'ready')) return { ...row, ignored_json: null }
-    const stats: Record<string, [number, number]> = Object.create(null)
+    const stats: Record<string, IgnoredStat> = Object.create(null)
     let incomplete = false
     const skipped = new Set<string>()
     for (const r of [{ ignored_json: row.ignored_json }, ...later]) {
@@ -227,13 +228,13 @@ export class UndoPoints {
 }
 
 /**
- * The ignored record a point keeps: `{stats}`, each ignored file with its [mtimeMs, size] then. Older forms (a bare
+ * The ignored record a point keeps: `{stats}`, each ignored file with its [size, digest] then (digest absent: none could be taken). The older [mtimeMs, size] pair is read as a size alone, so it never proves a file unchanged. Older forms (a bare
  * list, or `{paths, dirs}`) have no stats: one that lists a folder (`dir/`) never named the files inside it, so it is
  * incomplete; any other is no record (null), so a later point's stats can never stand in for its own.
  */
 export function readIgnored(
   json: string | null,
-): { paths: string[]; stats: Record<string, [number, number]>; incomplete?: true; skipped?: string[] } | null {
+): { paths: string[]; stats: Record<string, IgnoredStat>; incomplete?: true; skipped?: string[] } | null {
   if (json === null) return null
   try {
     const v = JSON.parse(json) as unknown
@@ -244,12 +245,18 @@ export function readIgnored(
       skipped?: unknown
     } | null
     if (!o || typeof o !== 'object') return null
-    const stats: Record<string, [number, number]> = Object.create(null)
+    const stats: Record<string, IgnoredStat> = Object.create(null)
     if (o.stats && typeof o.stats === 'object')
       for (const [p, st] of Object.entries(o.stats as Record<string, unknown>)) {
         // one entry that is not a pair of numbers: that file's state then is not known, so there is no record
-        if (!Array.isArray(st) || st.length !== 2 || !st.every((n) => typeof n === 'number')) return null
-        stats[p] = [st[0] as number, st[1] as number]
+        if (!Array.isArray(st) || st.length < 1 || st.length > 3 || typeof st[0] !== 'number') return null
+        if (st.length === 1) stats[p] = [st[0]]
+        else if (st.length === 3 && typeof st[1] === 'string' && typeof st[2] === 'string')
+          stats[p] = [st[0], st[1], st[2]]
+        else if (st.length === 2 && typeof st[1] === 'string') stats[p] = [st[0], st[1]]
+        else if (st.length === 2 && typeof st[1] === 'number')
+          stats[p] = [st[1]] // the older [mtimeMs, size]: a size alone
+        else return null
       }
     const paths = Array.isArray(o.paths)
       ? o.paths.filter((p): p is string => typeof p === 'string')

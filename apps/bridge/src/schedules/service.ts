@@ -13,6 +13,7 @@ import {
   SCHEDULES_FEATURE,
   SCHEDULES_FEATURE_V2,
   type SchedulerAdapter,
+  type SchedulerHealthT,
   type ScheduleSnapshotT,
   safeLine,
 } from '@talos-app/protocol'
@@ -154,11 +155,15 @@ export class ScheduleService {
   private pokeTimer: ReturnType<typeof setTimeout> | null = null
   private relayFeatures: string[] = []
   lastGood: ScheduleSnapshotT | null = null
+  lastGoodSource: ScheduleSnapshotT | null = null
+  previousGood: ScheduleSnapshotT | null = null
   problem: Problem | null = null
   statusSig: Map<string, string> | null = null
   healthSig = ''
   pendingAlerts: Array<{ kind: 'job_failed' | 'scheduler_stuck'; key: string }> = []
   wasStuck = false
+  /** The health the app was last told (sendStatus), for an alert queued behind it. */
+  statusHealth: SchedulerHealthT | null = null
   /** Proposal times per lane: 'main', or a thread session's thread id. One looping lane cannot use up another's hour. */
   proposalAt = new Map<string, number[]>()
   probing = false

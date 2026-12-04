@@ -644,7 +644,7 @@ lap "before section 12"
 # ================================================================ 12. app merge, relay skew, retention
 APPT="$SB/app"; rm -rf "$APPT"; mkdir -p "$APPT/up"
 ( cd "$APPT/up" && git init -q -b main . && echo base > file.txt && echo keep > other.txt && git add -A && git commit -q -m base )
-git clone -q "$APPT/up" "$APPT/mine"; ( cd "$APPT/mine" && git checkout -q -b mine && echo "my change" > file.txt && git commit -qam mine )
+git clone -q --no-hardlinks "$APPT/up" "$APPT/mine"; ( cd "$APPT/mine" && git checkout -q -b mine && echo "my change" > file.txt && git commit -qam mine )
 ( cd "$APPT/up" && echo "their change" > file.txt && git commit -qam theirs )
 ( cd "$APPT/mine" && git fetch -q origin main )
 reset_world; MH="$(git -C "$APPT/mine" rev-parse HEAD)"; MS="$(git -C "$APPT/mine" status --porcelain)"; W12="$(hash_any "$V" "$A/.claude/settings.json" "$A/hooks" "$A/scripts" "$A/.talos-version")"
@@ -659,7 +659,7 @@ out="$(upd --app-repo "$APPT/mine" --app-ref origin/main 2>&1)"; rc=$?
 # a release folder that already exists with other content stops the update BEFORE the app moves, so "Nothing was changed" is true
 AP2="$SB/app2"; rm -rf "$AP2"; mkdir -p "$AP2/up"
 ( cd "$AP2/up" && git init -q -b main . && echo base > file.txt && git add -A && git commit -q -m base )
-git clone -q "$AP2/up" "$AP2/mine"; ( cd "$AP2/up" && echo "their change" > file.txt && git commit -qam theirs ); ( cd "$AP2/mine" && git fetch -q origin main )
+git clone -q --no-hardlinks "$AP2/up" "$AP2/mine"; ( cd "$AP2/up" && echo "their change" > file.txt && git commit -qam theirs ); ( cd "$AP2/mine" && git fetch -q origin main )
 reset_world; mkdir -p "$V/releases/$V2/talos-kit"; echo "not the signed content" > "$V/releases/$V2/talos-kit/stray.txt"
 MH2="$(git -C "$AP2/mine" rev-parse HEAD)"
 out="$(upd --app-repo "$AP2/mine" --app-ref origin/main 2>&1)"; rc=$?
@@ -855,7 +855,7 @@ chron_world(){ # chron_world CHANGED(1|0) INSTALLED(1|0) [HANG(1)]: a fresh sand
   for d in $CHD; do cp -R "$RC_DIR/$d" "$CH/up/apps/chronos/$d"; done; find "$CH/up" -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null
   [ "${3:-}" = 1 ] && printf '#!/bin/bash\nsleep 30\n' > "$CH/up/apps/chronos/bin/chronos"
   ( cd "$CH/up" && git init -q -b main . && cp "$RL" apps/chronos/refresh-live.sh && cp "$SB/chron-install.stub" apps/chronos/install.sh && echo a > other.txt && git add -A && git commit -q -m base )
-  git clone -q "$CH/up" "$CH/mine"
+  git clone -q --no-hardlinks "$CH/up" "$CH/mine" # copied, not hardlinked: a hardlinked local clone broke under gate load (12-02)
   if [ "$2" = 1 ]; then
     mkdir -p "$LIVE" "$HOME/.config/chronos" "$XDG_CONFIG_HOME/talos" "$CHRONOS_LAUNCHAGENTS_DIR"
     for d in $CHD; do cp -R "$CH/mine/apps/chronos/$d" "$LIVE/$d"; done

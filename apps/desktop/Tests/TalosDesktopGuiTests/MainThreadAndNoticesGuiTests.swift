@@ -32,7 +32,7 @@ struct ForgetByNameOutcomeTests {
 // The real controller: what holds the main thread, where a thread session's line shows, and what happens when desktop.json names
 // another Talos home. Runs only with TALOS_GUI_TESTS=1, on the scratch HOME `TmuxWorld.root` sets; no session is ever started.
 @MainActor
-@Suite("Mac: main thread and thread-session notices", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
+@Suite("Mac: main thread and thread-session notices", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
 struct MainThreadAndNoticesGuiTests {
   @MainActor private final class World {
     let model: SupervisorController
@@ -44,7 +44,7 @@ struct MainThreadAndNoticesGuiTests {
       TmuxWorld.hookBundle()
       try #require(SupervisorController.configPath.hasPrefix(TmuxWorld.root), "refusing to build a controller on the real config")
       try? FileManager.default.removeItem(atPath: SupervisorController.configPath)
-      model = SupervisorController(store: store)
+      model = SupervisorController(store: store, socket: guiTestSocket)
       model.beginSession = { _ in false }  // no test here starts a session
     }
 
@@ -233,7 +233,7 @@ struct MainThreadAndNoticesGuiTests {
     #expect(failedBanners == ["t_sales|Sales|crash_loop"])
     // Main's own events do not touch it, and it does not touch Main's
     w.model.handle(.needsYou(.dialog("folder trust")))
-    #expect(w.model.notice.contains("folder trust") && w.model.threadNotice.contains("kept stopping"))
+    #expect(w.model.notice.contains("trust this folder") && w.model.threadNotice.contains("kept stopping"))
 
     // the session starts again
     w.model.handleWorker(.started(thread: "t_sales", resume: true))
@@ -287,7 +287,7 @@ struct MainThreadAndNoticesGuiTests {
     w.model.handle(.needsYou(.dialog("folder trust")))
     w.model.refreshNow()
     w.model.refreshNow()
-    #expect(w.model.notice.contains("folder trust"), "the restart line replaced Main's needs-you line: \(w.model.notice)")
+    #expect(w.model.notice.contains("trust this folder"), "the restart line replaced Main's needs-you line: \(w.model.notice)")
     w.model.notice = ""
     w.model.refreshNow()
     await w.settle(15) { w.model.notice == TalosHomeChange.restartNotice(to: home) }

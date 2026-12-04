@@ -5,6 +5,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { CARD_CODE_FEATURE } from '@talos-app/protocol'
 import { fakeClock, mkFrame } from '@talos-app/testkit'
 import { type Harness, startHarness } from '../helpers.ts'
 
@@ -15,7 +16,7 @@ export const START_ISO = '2026-10-28T15:00:00.000Z'
  * Frames the golden does not record. A ping/pong is the harness's own barrier. workers.status is sent by a file watcher
  * poke, not by the inbound pipeline, so whether it appears depends on real fs.watch timing and not on the code under test.
  */
-const UNRECORDED = new Set(['ping', 'pong', 'workers.status'])
+const UNRECORDED = new Set(['ping', 'pong', 'workers.status', 'card.code'])
 const recorded = (f: { raw: { type?: unknown } }) => !UNRECORDED.has(String(f.raw.type))
 
 export type Replay = {
@@ -34,13 +35,35 @@ export type Replay = {
   stop(): Promise<void>
 }
 
-export async function startReplay(opts: { pinApp?: boolean; permissionRelay?: boolean } = {}): Promise<Replay> {
+/** The made-up pairing code the replay's stand-in `peer link` prints (a neutral example host). It must never reach the golden. */
+export const REPLAY_LINK_CODE = `talos-link:relay.example.com/cn_${'Replay'.padEnd(22, 'A')}/${'replay-code-'.padEnd(43, 'A')}`
+
+export async function startReplay(
+  opts: { pinApp?: boolean; permissionRelay?: boolean; peerLink?: boolean } = {},
+): Promise<Replay> {
   const clock = fakeClock(START_ISO)
   const h = await startHarness({
     clock,
     // the shell tier is a Mac's: the golden's feature list must not depend on the machine it was recorded on
-    bridge: { term: { platform: 'darwin' } },
+    // and Voice on this Mac is a Mac's too (voice-local/1): both pinned, so Linux CI records the same golden
+    bridge: { term: { platform: 'darwin' }, voice: { mac: true } },
     ...(opts.pinApp === false ? { pinApp: false } : {}),
+    // a `peer link` card: the relay lists card-code/1 and the command is a stand-in that prints the code (the real one calls the relay's HTTP API)
+    ...(opts.peerLink
+      ? {
+          relay: { relayFeatures: ['schedules/1', CARD_CODE_FEATURE] },
+          bridge: {
+            term: { platform: 'darwin' as const },
+            voice: { mac: true }, // this block replaces the pinned bridge above, so the Voice pin goes here too (Linux recorded tts:false)
+            inbound: {
+              runCli: async (_a: string[], io: { out(l: string): void }) => {
+                if (_a[1] === 'link') io.out(REPLAY_LINK_CODE)
+                return 0
+              },
+            },
+          },
+        }
+      : {}),
     ...(opts.permissionRelay ? { config: (c) => ({ ...c, permission_relay: true }) } : {}),
   })
   const marks: Array<{ frames: number; notes: number; text: string }> = []

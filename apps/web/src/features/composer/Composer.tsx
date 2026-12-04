@@ -66,7 +66,17 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
   const { choose, onKeyDown } = useComposerKeyboard({ picker, storage, threadId, taRef, setText, setNote, send })
   const att = useComposerAttachments({ client, storage, threadId, text, taRef, setText, setError })
 
+  // A line sent to this thread's composer from outside (see handleCaptureDrop): shown as the error line, then forgotten.
+  const notice = useComposerStore((s) => ownValue(s.notices, threadId))
+  useEffect(() => {
+    if (notice === undefined) return
+    const line = useComposerStore.getState().takeNotice(threadId)
+    if (line !== undefined) setError(line)
+  }, [notice, threadId])
   useChipUpkeep({ chips, chipsRef, leftNote, setNote })
+  useEffect(() => {
+    if (useComposerStore.getState().takeReplyFocus(threadId)) taRef.current?.focus()
+  }, [threadId])
   // The "waiting for the upload" line goes once the upload has settled (ready, failed or removed)
   useEffect(() => {
     if (!uploading) setNote((n) => (n?.text.startsWith('Waiting for the upload') ? null : n))
@@ -87,7 +97,8 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
           chipsRef={chipsRef}
           client={client}
           threadId={threadId}
-          clearIfUnchanged={att.clearIfUnchanged}
+          keepAndClear={att.keepAndClear}
+          removeFileChip={att.removeFileChip}
         />
       )}
 

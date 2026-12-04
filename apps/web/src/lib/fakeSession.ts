@@ -71,6 +71,7 @@ export function fakeInventory(at: string): SessionInventoryT {
       { name: 'permissions', description: 'Manage permissions', source: 'builtin', route: 'local_only' },
       { name: 'help', description: 'Show help', source: 'builtin', route: 'local_only' },
       { name: 'release-notes', description: 'Draft release notes from merged PRs', source: 'user', route: 'message' },
+      { name: 'autocompact', description: 'Compact on a schedule', source: 'user', route: 'message' },
       {
         name: 'deploy',
         description: 'Ship it. Only a person at the keyboard may run this.',
@@ -114,6 +115,8 @@ export function fakeInventory(at: string): SessionInventoryT {
 }
 
 const SESSION_ID = 'sess_fake'
+/** What the fake pane prints for a typed built-in. */
+export const TYPED_OUTPUT = 'Done.'
 
 /** The demo roster, times relative to now: what a busy session looks like in the CLI's agent panel. */
 export function fakeAgentRows(nowMs: number): AgentRowT[] {
@@ -250,6 +253,8 @@ export function createFakeSession(deps: {
   initial?: FakeModMode
   agents?: FakeAgentsMode
   allowedModels: () => readonly string[]
+  /** A system row in a thread, as the Mac posts one after it typed a command into the session. */
+  say: (threadId: string, text: string) => void
 }): FakeSession {
   const iso = (ms = deps.now()) => new Date(ms).toISOString()
   let mode: FakeModMode = deps.initial ?? 'live'
@@ -424,7 +429,7 @@ export function createFakeSession(deps: {
           : state
       const check = checkSessionControl(
         {
-          action: frame.action as 'stop' | 'compact' | 'command' | 'clear' | 'agent_stop',
+          action: frame.action as 'stop' | 'compact' | 'command' | 'clear' | 'agent_stop' | 'type_command',
           ts: String(frame.ts),
           ...(typeof frame.turn_id === 'string' ? { turn_id: frame.turn_id } : {}),
           ...(typeof frame.agent_id === 'string' ? { agent_id: frame.agent_id } : {}),
@@ -482,6 +487,16 @@ export function createFakeSession(deps: {
           setState({ context: { tokens: 0, window: 1_000_000, percent: 0 } })
           result(id, true, 'Started a new conversation.')
           return
+        case 'type_command': {
+          // the Mac typed the line into the session's pane, then posts what the pane printed as one row
+          const line = args ? `/${String(frame.command)} ${args}` : `/${String(frame.command)}`
+          result(id, true, `Typed ${line} into the session.`)
+          setTimeout(
+            () => deps.say(String(frame.thread_id), `/${String(frame.command)} ran in the session: ${TYPED_OUTPUT}`),
+            0,
+          )
+          return
+        }
         case 'command': {
           if (frame.command === 'model') {
             if (args === 'haiku') {

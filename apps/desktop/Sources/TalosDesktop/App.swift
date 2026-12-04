@@ -93,6 +93,7 @@ struct TalosApp: App {
           CaptureCoordinator.shared.openAccess = { SettingsRouter.open(.access) { openWindow(id: $0) } }
           AppMenu.shared.install()
           AppMenu.shared.keepInstalled()
+          NewPairCodeRoute.asked = { SignInAction.restart(model: model) }
           model.installQuitHooks()
           // Never from TalosApp.init: NSApp is nil there. `openWindow` is a SwiftUI value, so hand the panel a closure for it.
           companion.start(
@@ -131,6 +132,7 @@ struct TalosApp: App {
               postReplyBanner: { StatusCoordinator.shared.postReplyBanner(thread: $0, name: $1) },
               setRepliesFlag: { WebController.shared.setCompanionReplies($0, shown: $1, epoch: $2) }))
           status.onCompanionChange = { CompanionController.shared.inputsChanged() }
+          WebController.shared.onPageReplaced = { CompanionController.shared.replies.pageRestarted() }
           // A menu-bar-only app has no top menu at all, so the policy follows the windows (Dock icon while one is open).
           ActivationPolicyController.shared.start()
           // a hello still pending is asked for again; then the launch rule decides (configured wins; the marker only matters for a half-done setup)
@@ -214,7 +216,7 @@ extension SupervisorController {
     default: kind = .other
     }
     let logExists = notice.hasPrefix(SupervisorNotice.noLogYet) && FileManager.default.fileExists(atPath: bridgeLogPath)
-    let shown = Self.following(notice, eventNotice: needsYouEventNotice, current: status.needsYou)
+    let shown = Self.following(notice, eventNotice: needsYouEventNotice, current: status.needsYou, popup: status.safetyDialog != nil)
     return SupervisorNotice.isStale(shown, phase: kind, needsYou: status.needsYou != nil, logExists: logExists) ? "" : shown
   }
 

@@ -5,6 +5,7 @@ import { INSTRUCTIONS } from '../../src/bridge.ts'
 import {
   ATTACHMENT_BRIDGE_TOOLS,
   BRIDGE_TOOLS,
+  BROWSER_BRIDGE_TOOLS,
   CONFIG_BRIDGE_TOOLS,
   MOD_BRIDGE_TOOLS,
   PAGE_BRIDGE_TOOLS,
@@ -73,6 +74,7 @@ describe('registration', () => {
       'restart_main',
       'permission_mode',
       ...SCREEN_BRIDGE_TOOLS,
+      ...BROWSER_BRIDGE_TOOLS,
     ])
       expect(names).toContain(t)
     expect(names.length).toBe(
@@ -83,7 +85,8 @@ describe('registration', () => {
         ATTACHMENT_BRIDGE_TOOLS.length +
         PAGE_BRIDGE_TOOLS.length +
         5 + // handoff, peer_send, thread_session, restart_main, permission_mode
-        SCREEN_BRIDGE_TOOLS.length,
+        SCREEN_BRIDGE_TOOLS.length +
+        BROWSER_BRIDGE_TOOLS.length,
     )
   })
 

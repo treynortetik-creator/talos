@@ -10,6 +10,7 @@ import { CompactWindowRead, CompactWindowStrict } from './compact-window.ts'
 import { TABS_WANTED_FILE, WorkerDialog } from './dialog-files.ts'
 import { HubPermOver, HubPermToolUse } from './hub-perm-over.ts'
 import { IsoTs, ThreadId } from './ids.ts'
+import { ThreadPluginList } from './plugin-name.ts'
 import { SpecHash } from './spec-hash.ts'
 import { clipUnits } from './untrusted.ts'
 import { PendingWakes } from './wake-me.ts'
@@ -275,6 +276,9 @@ export function sessionFieldsIssue(merged: { threads?: unknown; dedicated?: unkn
       return `thread "${String(t.id)}": not a session mode`
     if (t.session_opts !== undefined && !ThreadSessionOptsStrict.safeParse(t.session_opts).success)
       return `thread "${String(t.id)}": those session settings are not valid`
+    // read tolerantly (a list this build can't read is none), so a write must refuse it or the owner's plugins silently vanish
+    if (t.plugins !== undefined && !ThreadPluginList.safeParse(t.plugins).success)
+      return `thread "${String(t.id)}": the plugins are not a list of name@marketplace keys`
   }
   return null
 }
@@ -654,6 +658,9 @@ export const WORKER_FILES = {
   control: 'control',
   nonce: 'nonce',
   ready: 'ready',
+  // the hub's word that a session said hello that the record cannot place (a parked or failed entry with no pane): the supervisor only
+  // looks at that thread's pane (worker-repair.ts) and deletes the file. It names nothing and asks for nothing else.
+  look: 'look',
   // Needs-you prompts (dialog-files.ts): the card's state for the Mac, the signed answer to press and the Mac's result
   dialogCard: 'dialog-card.json',
   dialogAnswer: 'dialog-answer.json',

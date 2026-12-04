@@ -1,0 +1,231 @@
+// Settings > Voice > "Voice on this Mac (free, private)": a voice made on the Mac itself, so replies can be read aloud with no
+// account and no key. The Mac does the work (download, remove, sample); this shows its state, polled while a download runs.
+// Until it is downloaded, and whenever it fails, the Mac reads with its built-in voice, so read aloud never errors. A Mac that
+// does not list voice-local/1 gets one plain line and no controls (it would refuse the frames).
+import { VOICE_LOCAL_FEATURE, VOICE_LOCAL_VOICES } from '@talos-app/protocol'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { TalosClientError, useTalosClient } from '../../lib/client.ts'
+import type { SocketClient } from '../../lib/socketClient.ts'
+import type { VoiceLocalStatus } from '../../lib/v2Client.ts'
+import { useFeature } from '../../lib/v2Client.ts'
+import { Button } from '../../ui/index.ts'
+import { mediaUrl } from '../threads/media.ts'
+
+export const VOICE_LOCAL_TEXT = {
+  title: 'Voice on this Mac (free, private)',
+  intro: 'Read replies aloud with a voice made on your Mac. It costs nothing and needs no account.',
+  privacy:
+    'Speech is made on this Mac. The finished audio still travels to your phone through your Talos server, like any reply.',
+  updateMac: 'Update Talos on your Mac to use a voice made on this Mac.',
+  offline: "Your Mac is offline, so this can't be changed now.",
+  say: 'Reading aloud with the built-in Mac voice for now.',
+  partial: 'A download was started and not finished. Try again, or remove what is there.',
+  ready: 'Ready. Speech is made on this Mac.',
+  ownFirst: 'Your own voice command is used first. Choose "This Mac" below to use this voice instead.',
+} as const
+
+const ENGINES: Array<['auto' | 'local' | 'openai', string]> = [
+  ['auto', 'Automatic (my own command first, then this Mac)'],
+  ['local', 'This Mac only'],
+  ['openai', 'My own voice command'],
+]
+
+/** The owner's words for a failed ask. */
+const errorText = (e: unknown): string =>
+  e instanceof TalosClientError && e.code === 'mac_offline' ? VOICE_LOCAL_TEXT.offline : String((e as Error).message)
+
+const gb = (mb: number) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`)
+
+export function VoiceOnThisMac({ readOnly, pollMs = 2000 }: { readOnly: boolean; pollMs?: number }) {
+  const client = useTalosClient()
+  const feature = useFeature(VOICE_LOCAL_FEATURE)
+  const vl = client.voiceLocal
+  const [st, setSt] = useState<VoiceLocalStatus | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
+
+  const run = useCallback(async (f: () => Promise<VoiceLocalStatus>) => {
+    setError(null)
+    setBusy(true)
+    try {
+      const s = await f()
+      if (alive.current) setSt(s)
+      return s
+    } catch (e) {
+      if (alive.current) setError(errorText(e))
+      return undefined
+    } finally {
+      if (alive.current) setBusy(false)
+    }
+  }, [])
+
+  const on = feature === 'on' && Boolean(vl)
+  useEffect(() => {
+    if (!on || !vl) return
+    vl.status().then(
+      (s) => alive.current && setSt(s),
+      (e) => alive.current && setError(errorText(e)),
+    )
+  }, [on, vl])
+
+  // poll while a download runs
+  const installing = st?.phase === 'installing' || st?.phase === 'removing'
+  useEffect(() => {
+    if (!on || !vl || !installing) return
+    const t = setInterval(() => {
+      vl.status().then(
+        (s) => alive.current && setSt(s),
+        () => {},
+      )
+    }, pollMs)
+    return () => clearInterval(t)
+  }, [on, vl, installing, pollMs])
+
+  if (feature === 'off' || !vl) {
+    return (
+      <section className="flex flex-col gap-1" data-testid="voice-local" aria-label={VOICE_LOCAL_TEXT.title}>
+        <h3 className="m-0 text-base font-semibold">{VOICE_LOCAL_TEXT.title}</h3>
+        <p className="m-0 text-sm text-text-2">{VOICE_LOCAL_TEXT.updateMac}</p>
+      </section>
+    )
+  }
+
+  const disabled = readOnly || busy || feature !== 'on'
+  const ready = st?.phase === 'ready'
+  const lowDisk = st !== null && st.freeMb < st.needMb
+  const play = async () => {
+    if (!st) return
+    const s = await run(() => vl.sample(st.voice))
+    const id = s?.media?.media_id
+    if (!id) return
+    const a = new Audio(`${mediaUrl(id)}?c=2`)
+    a.addEventListener?.('error', () => {
+      if ('fetchMedia' in client) (client as SocketClient).fetchMedia(id) // the relay's copy has gone: the Mac sends it again
+    })
+    void a.play().catch(() => setError("The sample couldn't be played here."))
+  }
+
+  return (
+    <section className="flex flex-col gap-3" data-testid="voice-local" aria-label={VOICE_LOCAL_TEXT.title}>
+      <h3 className="m-0 text-base font-semibold">{VOICE_LOCAL_TEXT.title}</h3>
+      <p className="m-0 text-sm text-text-2">{VOICE_LOCAL_TEXT.intro}</p>
+
+      {st && (
+        <p className="m-0 text-sm" data-testid="voice-local-status">
+          {ready
+            ? VOICE_LOCAL_TEXT.ready
+            : installing
+              ? st.phase === 'removing'
+                ? 'Removing…'
+                : `Downloading… ${st.percent ?? 0}%`
+              : st.phase === 'partial'
+                ? VOICE_LOCAL_TEXT.partial
+                : VOICE_LOCAL_TEXT.say}
+        </p>
+      )}
+      {st?.phase === 'installing' && (
+        <div
+          role="progressbar"
+          aria-label="Download progress"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={st.percent ?? 0}
+          className="h-2 w-full overflow-hidden rounded-full bg-surface-2"
+        >
+          <div className="h-full bg-accent" style={{ width: `${st.percent ?? 0}%` }} />
+        </div>
+      )}
+      {st?.phase === 'failed' && st.message && (
+        <p role="alert" className="m-0 text-sm text-danger">
+          {st.message}
+        </p>
+      )}
+
+      {st && !ready && !installing && (
+        <div className="flex flex-col gap-1">
+          <Button
+            onClick={() => void run(() => vl.install())}
+            disabled={disabled || lowDisk}
+            variant="primary"
+            className="self-start"
+          >
+            {st.phase === 'failed' || st.phase === 'partial' ? 'Try again' : `Download (needs ${st.needMb} MB free)`}
+          </Button>
+          {lowDisk && (
+            <p className="m-0 text-sm text-text-2">
+              Not enough room: this needs {st.needMb} MB free and your Mac has {st.freeMb} MB free.
+            </p>
+          )}
+        </div>
+      )}
+
+      {st && (
+        <div className="flex flex-col gap-1">
+          <label htmlFor="voice-local-voice" className="text-sm font-medium">
+            Voice
+          </label>
+          <select
+            id="voice-local-voice"
+            value={st.voice}
+            disabled={disabled}
+            onChange={(e) => void run(() => vl.set({ voice: e.target.value }))}
+            className="min-h-11 rounded-button border border-line bg-surface px-3 text-text disabled:opacity-50"
+          >
+            {VOICE_LOCAL_VOICES.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.label}
+              </option>
+            ))}
+          </select>
+          <Button onClick={() => void play()} disabled={disabled} className="self-start">
+            Play sample
+          </Button>
+          {!ready && (
+            <p className="m-0 text-xs text-text-2">Until the download is done the sample plays in the Mac voice.</p>
+          )}
+        </div>
+      )}
+
+      {st?.hasCommand && (
+        <div className="flex flex-col gap-1">
+          <label htmlFor="voice-local-engine" className="text-sm font-medium">
+            Which voice reads aloud
+          </label>
+          <select
+            id="voice-local-engine"
+            value={st.engine}
+            disabled={disabled}
+            onChange={(e) => void run(() => vl.set({ engine: e.target.value as 'auto' | 'local' | 'openai' }))}
+            className="min-h-11 rounded-button border border-line bg-surface px-3 text-text disabled:opacity-50"
+          >
+            {ENGINES.map(([v, label]) => (
+              <option key={v} value={v}>
+                {label}
+              </option>
+            ))}
+          </select>
+          {ready && st.engine === 'auto' && <p className="m-0 text-xs text-text-2">{VOICE_LOCAL_TEXT.ownFirst}</p>}
+        </div>
+      )}
+
+      {(ready || st?.phase === 'failed' || st?.phase === 'partial') && (
+        <Button onClick={() => void run(() => vl.remove())} disabled={disabled} className="self-start">
+          Remove this voice ({gb(st?.needMb ?? 0)} freed)
+        </Button>
+      )}
+      {error && (
+        <p role="alert" className="m-0 text-sm text-danger">
+          {error}
+        </p>
+      )}
+      <p className="m-0 text-xs text-text-2">{VOICE_LOCAL_TEXT.privacy}</p>
+    </section>
+  )
+}

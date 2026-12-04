@@ -8,7 +8,7 @@ import { postSystemRow } from '../system-post.ts'
 import { processEnv } from './launch-env.ts'
 import { phoneThread, readAppConfig } from './notices.ts'
 import { kitVendor, permissionHookProblem } from './worker-hook.ts'
-import { enabledPluginKeys } from './worker-mcp.ts'
+import { enabledPluginKeys, threadPluginSplit } from './worker-mcp.ts'
 import { mainNarrowedMode, managedSettingsDir, workerFolderProblem } from './worker-policy.ts'
 import {
   dedicatedMaxLive,
@@ -113,9 +113,16 @@ export function workerConfigReaders(
         if (droppedThreadEntries(raw).length === 0 || tell) droppedSaid = tell ? tell.said : ''
         const list = dedicatedThreads(raw, c.agentDir)
         // the plugins switched on in the config folder Main runs under: part of each session's launch (a change restarts it after its turn)
-        const plugins = enabledPluginKeys(mainClaudeDir(mainEnv(), userHome))
+        const claudeDir = mainClaudeDir(mainEnv(), userHome)
+        const plugins = enabledPluginKeys(claudeDir)
         // null: the plugin files are there but cannot be read (a half-written file): the set is not known, so it is no change
-        return list && plugins ? list.map((t) => ({ ...t, plugins })) : list
+        if (!list || !plugins) return list
+        // a thread's own list is on top of Main's set, for that thread's launch only (so its change restarts that thread alone); one that is not
+        // installed is left out here as at the start, and gets there once it is (then the signature changes and the thread restarts)
+        return list.map((t) => {
+          const own = threadPluginSplit(claudeDir, t.threadPlugins)
+          return own ? { ...t, plugins: [...new Set([...plugins, ...own.use])].sort() } : { ...t, plugins }
+        })
       } catch {
         return null // the last good list is kept
       }

@@ -119,4 +119,58 @@ describe('web push Turn off', () => {
     await enablePush()
     expect(isPushOff()).toBe(true)
   })
+
+  it.each([
+    ['a device that was switched off', true],
+    ['a fresh browser that just granted permission', false],
+  ])('a relay that refuses the subscription never reads On: %s', async (_name, wasOff) => {
+    if (wasOff) localStorage.setItem('talos.push.off', '1')
+    else {
+      let granted = false // the prompt is answered by the subscribe call
+      setPlatform({
+        ...platform(),
+        push: {
+          ...platform().push,
+          permission: () => (granted ? 'granted' : 'default'),
+          subscribe: async () => {
+            granted = true
+            return SUB
+          },
+        },
+      })
+    }
+    usePushState.getState().refresh()
+    vi.stubGlobal('fetch', async () => new Response('{}', { status: 503 }))
+    renderWith(<NotificationsSection readOnly={false} />, setup())
+    await userEvent.click(screen.getByRole('button', { name: 'Turn on notifications' }))
+    expect(await screen.findByText(/Couldn't turn notifications on/)).toBeTruthy()
+    expect(screen.getByTestId('push-status').textContent).toBe('Off')
+    expect(isPushOff()).toBe(true)
+    expect(screen.getByRole('button', { name: 'Turn on notifications' })).toBeTruthy()
+  })
+
+  it('a subscribe that throws after permission was granted stays Off, also after the next open', async () => {
+    let granted = false
+    setPlatform({
+      ...platform(),
+      push: {
+        ...platform().push,
+        permission: () => (granted ? 'granted' : 'default'),
+        subscribe: async () => {
+          granted = true // the prompt was answered, then the browser's subscription failed
+          throw new Error('push service unavailable')
+        },
+      },
+    })
+    usePushState.getState().refresh()
+    renderWith(<NotificationsSection readOnly={false} />, setup())
+    await userEvent.click(screen.getByRole('button', { name: 'Turn on notifications' }))
+    expect(await screen.findByText(/Couldn't turn notifications on/)).toBeTruthy()
+    expect(screen.getByTestId('push-status').textContent).toBe('Off')
+    calls.length = 0
+    await resubscribeOnOpen() // the next open must not quietly subscribe and read On
+    expect(calls).not.toContain('resubscribe')
+    expect(screen.getByTestId('push-status').textContent).toBe('Off')
+    expect(isPushOff()).toBe(true)
+  })
 })

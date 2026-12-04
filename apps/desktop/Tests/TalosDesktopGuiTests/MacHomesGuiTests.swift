@@ -17,7 +17,7 @@ private func scratchModel(_ store: SettingsStore = MemoryStore()) throws -> Supe
   TmuxWorld.hookBundle()
   try #require(SupervisorController.configPath.hasPrefix(TmuxWorld.root), "refusing to build a controller on the real config")
   try? FileManager.default.removeItem(atPath: SupervisorController.configPath)
-  return SupervisorController(store: store)
+  return SupervisorController(store: store, socket: guiTestSocket)
 }
 
 @MainActor
@@ -34,7 +34,7 @@ private final class Probe: NSObject, WKScriptMessageHandler {
 }
 
 @MainActor
-@Suite("Mac settings: every door", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
+@Suite("Mac settings: every door", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
 struct MacHomesDoorsGuiTests {
   final class Opened { var ids: [String] = [] }
 
@@ -266,7 +266,7 @@ struct EditMenuGuiTests {
 // MARK: quitting
 
 @MainActor
-@Suite("Every quit is the same safe stop", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
+@Suite("Every quit is the same safe stop", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
 struct QuitGuiTests {
   final class World {
     var stops = 0
@@ -498,7 +498,7 @@ struct QuitGuiTests {
 // MARK: Import, Adopt, pre-setup, launch edit, with the real controller
 
 @MainActor
-@Suite("Mac settings: setup through the real controller", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
+@Suite("Mac settings: setup through the real controller", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
 struct SetupGuiTests {
   func disk() -> DesktopConfig? { (try? ConfigFile.load(SupervisorController.configPath)) ?? nil }
 
@@ -510,7 +510,7 @@ struct SetupGuiTests {
     first.saveSetting { $0.autoRestart = false; $0.host = .direct; $0.notifyThread = "daily"; $0.agentDir = "/home/alex/held" }
     #expect(!FileManager.default.fileExists(atPath: SupervisorController.configPath), "a toggle must never create desktop.json")
     // a quit and a relaunch: a new controller over the same store
-    let second = SupervisorController(store: store)
+    let second = SupervisorController(store: store, socket: guiTestSocket)
     let c = second.supervisor.currentConfig()
     #expect(!second.configured)
     #expect(!c.autoRestart && c.host == .direct && c.notifyThread == "daily" && c.agentDir == "/home/alex/held")
@@ -581,7 +581,7 @@ struct SetupGuiTests {
     PreSetup.record(.defaults, in: store)
     store.setString("ctrl+opt+Space", forKey: PreSetup.hotkeyKey)
     #expect(PreSetup.load(store) != nil)
-    _ = SupervisorController(store: store)  // a relaunch with desktop.json present
+    _ = SupervisorController(store: store, socket: guiTestSocket)  // a relaunch with desktop.json present
     #expect(PreSetup.load(store) == nil)
   }
 
@@ -590,7 +590,7 @@ struct SetupGuiTests {
     defer { removeScratchConfig() }
     #expect(m.importCommand("claude --one") == nil)
     CloneConfirmCenter.shared.unsafe = { [] }  // what an unwired app has
-    let again = SupervisorController(store: MemoryStore())  // a relaunch with desktop.json present
+    let again = SupervisorController(store: MemoryStore(), socket: guiTestSocket)  // a relaunch with desktop.json present
     #expect(again.configured)
     let unsafe = CloneConfirmCenter.shared.unsafe()
     #expect(!unsafe.isEmpty, "the folders no clone may live in are named: \(unsafe)")
@@ -703,7 +703,7 @@ struct SetupGuiTests {
 // MARK: the screens
 
 @MainActor
-@Suite("Mac settings: screens", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
+@Suite("Mac settings: screens", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
 struct MacHomesScreensGuiTests {
   nonisolated(unsafe) static var keep: [NSWindow] = []
 

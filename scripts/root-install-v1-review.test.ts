@@ -56,7 +56,7 @@ describe('R1-5: the kit refuses Desktop, Documents, Downloads and synced folders
     }
     expect(treeHash(dir)).toBe(before)
     const ok = run(sb, ['--agent-dir', dir, '--no-app', '--allow-protected-folder'], NO_GATE)
-    expect(ok.code, ok.out).toBe(0)
+    expect(ok.code, ok.out).toBe(10)
     expect(ok.out).toContain('Plan only')
     expect(treeHash(dir)).toBe(before)
   }, 120_000)
@@ -76,7 +76,7 @@ describe('R1-5: the kit refuses Desktop, Documents, Downloads and synced folders
     expect(r.code, r.out).toBe(1)
     expect(r.stderr).toContain('cloud-synced')
     expect(r.stderr).toContain('--allow-synced-folder')
-    expect(run(sb, ['--agent-dir', dir, '--no-app', '--allow-synced-folder'], NO_GATE).code).toBe(0)
+    expect(run(sb, ['--agent-dir', dir, '--no-app', '--allow-synced-folder'], NO_GATE).code).toBe(10)
   }, 120_000)
 })
 
@@ -84,7 +84,12 @@ describe('R1-5: the kit refuses Desktop, Documents, Downloads and synced folders
 function inTerminal(sb: Sandbox, args: string[], env: Record<string, string> = {}) {
   const devnull = openSync('/dev/null', 'r')
   try {
-    const r = spawnSync('/usr/bin/script', ['-q', '/dev/null', 'bash', join(REPO, 'install.sh'), ...args], {
+    // macOS: `script -q /dev/null cmd args`; util-linux (Linux): `script -q -e -c 'cmd args' /dev/null` (-e passes the command's exit code on)
+    const argv = ['bash', join(REPO, 'install.sh'), ...args]
+    const quoted = argv.map((a) => `'${a.replaceAll("'", "'\\''")}'`).join(' ')
+    const scriptArgs =
+      process.platform === 'darwin' ? ['-q', '/dev/null', ...argv] : ['-q', '-e', '-c', quoted, '/dev/null']
+    const r = spawnSync('/usr/bin/script', scriptArgs, {
       encoding: 'utf8',
       cwd: REPO,
       stdio: [devnull, 'pipe', 'pipe'],
@@ -107,14 +112,16 @@ function inTerminal(sb: Sandbox, args: string[], env: Record<string, string> = {
 }
 
 describe('R1-4: the plan run in a real terminal', () => {
-  it.skipIf(process.platform !== 'darwin')(
-    "shows adopt's own dry run (it runs only in a terminal) and changes nothing",
+  // skip: without /usr/bin/script there is no way to give the installer a real terminal (every Mac and every util-linux Linux has it)
+  it.skipIf(!existsSync('/usr/bin/script'))(
+    "shows adopt's own dry run in a real terminal and changes nothing",
     () => {
       const sb = sandbox()
       const dir = v1Agent(sb)
       const before = treeHash(dir)
       const r = inTerminal(sb, ['--agent-dir', dir, '--no-app'], NO_GATE)
-      expect(r.code, r.out).toBe(0)
+      // the plan is exit 10 ("needs your OK"), as every other plan check in this file expects
+      expect(r.code, r.out).toBe(10)
       expect(r.out).toContain('would write the talos-app server into')
       expect(r.out).not.toContain('only runs in Terminal')
       expect(r.out).toContain('Plan only')
@@ -232,7 +239,7 @@ describe('R1-3: everything is checked before anything is written, and a carry th
     expect(guardRegistered(dir)).toBe(false)
     const backups = readdirSync(sb.home).filter((n) => n.includes('backup'))
     const plan = run(sb, ['--agent-dir', dir, '--no-app'], NO_GATE)
-    expect(plan.code, plan.out).toBe(0)
+    expect(plan.code, plan.out).toBe(10)
     expect(plan.out).toContain('a carry onto this kit that did not finish')
     expect(plan.out).toContain('would add pre-tool-guard.py')
     expect(plan.out).not.toContain('kit/scripts/upgrade.sh --dry-run')
@@ -254,7 +261,8 @@ describe('R1-3: everything is checked before anything is written, and a carry th
     const at = (s: string) => r.out.indexOf(s)
     expect(at('TALOS UPGRADE')).toBeGreaterThan(-1)
     expect(at('TALOS UPGRADE')).toBeLessThan(at('adding pre-tool-guard.py'))
-    expect(at('adding pre-tool-guard.py')).toBeLessThan(at('left for you'))
+    expect(at('adding pre-tool-guard.py')).toBeLessThan(at('connected:'))
+    expect(at('connected:')).toBeGreaterThan(-1)
   }, 180_000)
 })
 
@@ -325,7 +333,7 @@ describe('R2-5: the merge plan does not call a hook stale that the upgrade is ab
     ]
     writeFileSync(p, JSON.stringify(s, null, 2))
     const r = run(sb, ['--agent-dir', dir, '--no-app'], NO_GATE)
-    expect(r.code, r.out).toBe(0)
+    expect(r.code, r.out).toBe(10)
     expect(r.out).toContain('would add pre-tool-guard.py on PreToolUse')
     expect(r.out).not.toContain('STALE: pre-tool-guard.py')
     expect(r.out).toContain('STALE: gone.py on Stop')
@@ -351,22 +359,32 @@ describe("R2-3: adopt's own refusals are checked before anything is written, and
     expect(readdirSync(sb.home).filter((n) => n.includes('backup'))).toEqual([])
   }
 
-  it('a talos-app server from another clone: --apply stops before any write, and says --repoint', () => {
-    const sb = sandbox()
-    const dir = v1Agent(sb)
-    otherClone(sb, dir)
-    const before = treeHash(dir)
-    const r = run(sb, ['--agent-dir', dir, '--no-app', '--apply', '--yes'], NO_GATE)
-    expect(r.code, r.out).toBe(1)
-    expect(r.stderr).toContain(elsewhere(sb))
-    expect(r.stderr).toContain('--repoint')
-    nothingWritten(sb, dir, before)
-    // with --repoint, adopt's dry run agrees, and the plan goes through
-    const ok = run(sb, ['--agent-dir', dir, '--no-app', '--repoint'], NO_GATE)
-    expect(ok.code, ok.out).toBe(0)
-    expect(ok.out).toContain('adopt --agent-dir')
-    expect(ok.out).toContain('--repoint')
-  }, 120_000)
+  it(
+    'a talos-app server from another clone: the plan needs your OK (exit 10, nothing written); --apply --yes points it here',
+    () => {
+      const sb = sandbox()
+      const dir = v1Agent(sb)
+      otherClone(sb, dir)
+      const before = treeHash(dir)
+      const plan = run(sb, ['--agent-dir', dir, '--no-app'], NO_GATE)
+      expect(plan.code, plan.out).toBe(10)
+      expect(plan.stderr).toContain(elsewhere(sb))
+      expect(plan.stderr).toContain('--apply --yes')
+      nothingWritten(sb, dir, before)
+      // with --repoint, adopt's dry run agrees, and the plan goes through
+      const ok = run(sb, ['--agent-dir', dir, '--no-app', '--repoint'], NO_GATE)
+      expect(ok.code, ok.out).toBe(10)
+      expect(ok.out).toContain('adopt --agent-dir')
+      expect(ok.out).toContain('--repoint')
+      // the yes: repair-agent-folder repoints the server, the owner's own server stays
+      const done = run(sb, ['--agent-dir', dir, '--no-app', '--apply', '--yes'], NO_GATE)
+      expect(done.code, done.out).toBe(0)
+      const servers = JSON.parse(readFileSync(join(dir, '.mcp.json'), 'utf8')).mcpServers
+      expect(JSON.stringify(servers['talos-app'])).not.toContain(elsewhere(sb))
+      expect(servers['my-own-server']).toEqual({ command: 'my-server', args: [] })
+    },
+    scaled(180_000),
+  )
 
   it('an .mcp.json whose mcpServers is not an object stops --apply before any write', () => {
     const sb = sandbox()
@@ -478,7 +496,7 @@ describe('R2-1: a carry is not done until its gate passes, and the next run reru
     expect(readFileSync(settings(dir), 'utf8')).not.toContain('pre-tool-guard')
     // the next run is not taken in: the plan says the gate runs again, and a gate that still fails stops it again
     const plan = run(sb, ['--agent-dir', dir, '--no-app'], gate(sb, 1))
-    expect(plan.code, plan.out).toBe(0)
+    expect(plan.code, plan.out).toBe(10)
     expect(plan.out).toContain('the gate runs again first')
     const again = run(sb, ['--agent-dir', dir, '--no-app', '--apply', '--yes'], gate(sb, 1))
     expect(again.code, again.out).toBe(1)
@@ -576,7 +594,7 @@ describe('R2-1: a carry is not done until its gate passes, and the next run reru
     const sb = sandbox()
     const dir = v1Agent(sb)
     const plan = run(sb, ['--agent-dir', dir, '--no-app'], gate(sb, 0))
-    expect(plan.code, plan.out).toBe(0)
+    expect(plan.code, plan.out).toBe(10)
     expect(plan.out).toMatch(
       /covers, in your folder: CLAUDE\.md, memory\/ \(\d+ files\), wiki\/ \(your notes\), \.learnings\/ \(\d+ files\), \.env, \.claude\/ \(your settings\)/,
     )

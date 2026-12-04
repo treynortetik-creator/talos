@@ -10,6 +10,7 @@ import {
   type ErrorCodeT,
   effectiveModelList,
   type Frame,
+  leadThreadFor,
   MODEL_SWITCH_TIMEOUT_MS,
   type ModControlResultT,
   type ModControlT,
@@ -19,6 +20,7 @@ import { sessionControlResultFrame } from '../frames-out.ts'
 import { RESET_REFUSAL, signedBeforeReset } from '../history-recover.ts'
 import { say } from '../owner-words.ts'
 import { noteTurnEnded } from '../router/update-resend.ts'
+import { typeCommand } from './typed-command.ts'
 
 type Of<T extends Frame['type']> = Extract<Frame, { type: T }>
 
@@ -78,7 +80,11 @@ export class SessionControls {
       finish() // a second frame for a control still running
       return
     }
-    const inventory = ctx.mod.liveInventory()
+    // A typed built-in needs no mod, so it is judged against the last list the session sent, even a stale one.
+    // The inventory is Main's (the mod is Main's): a thread with its own session has none, and the fixed list of built-ins stands in.
+    const ownSession = f.action === 'type_command' && leadThreadFor(ctx.config.config, f.thread_id) !== undefined
+    const inventory =
+      f.action === 'type_command' ? (ownSession ? undefined : ctx.mod.snapshot().inventory) : ctx.mod.liveInventory()
     const modelValues = inventory?.models.map((m) => m.value)
     const verdict = checkSessionControl(
       {
@@ -106,6 +112,10 @@ export class SessionControls {
       ctx.log.info('session control refused', { action: f.action, code: verdict.code })
       this.record(f.control_id, { ok: false, code: verdict.code, text: verdict.message })
       finish()
+      return
+    }
+    if (f.action === 'type_command') {
+      this.typed(f, finish)
       return
     }
     const control: ModControlT = {
@@ -152,6 +162,33 @@ export class SessionControls {
       SLOW_ACTIONS.has(f.action) ? CONTROL_NO_ANSWER_MS : QUICK_NO_ANSWER_MS,
     )
     this.pending.set(f.control_id, { timer, finish, action: f.action, thread: f.thread_id })
+  }
+
+  /**
+   * A built-in typed into the session's pane. The dispatch mark is set before anything is typed, so a restart in between reads
+   * as "unknown outcome" and never types it a second time; the result is recorded before the frame is consumed.
+   */
+  private typed(f: Of<'session.control'>, finish: () => void): void {
+    const { ctx } = this
+    ctx.store.kvSet(`ctd:${f.control_id}`, '1')
+    // no backstop timer: typing answers by itself (tmux calls have their own time limits)
+    this.pending.set(f.control_id, { timer: null, finish, action: f.action, thread: f.thread_id })
+    const done = (r: { ok: boolean; code?: ErrorCodeT; text: string }, after?: () => Promise<void>) => {
+      this.pending.delete(f.control_id)
+      this.record(f.control_id, r)
+      finish()
+      if (after) void after()
+    }
+    typeCommand(ctx, {
+      thread_id: f.thread_id,
+      command: f.command ?? '',
+      ...(f.args !== undefined ? { args: f.args } : {}),
+    })
+      .then((o) => done(o.result, o.after))
+      .catch((e) => {
+        ctx.log.warn('typed command failed', { error: (e as Error).message })
+        done({ ok: false, code: 'internal', text: "Couldn't type into the session." })
+      })
   }
 
   /**

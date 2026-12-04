@@ -192,7 +192,7 @@ describe('fs.list through the real Bridge', () => {
 describe('the agent cannot ask', () => {
   test('no tool, for main or for a thread session, lists or picks folders', () => {
     const names = [...ALL_TOOLS, ...WORKER_TOOLS].map((t) => t.name)
-    for (const n of names) expect(n, n).not.toMatch(/folder|browse|list_dir|fs_|directory/i)
+    for (const n of names) expect(n, n).not.toMatch(/folder|browse(?!r_)|list_dir|fs_|directory/i)
   })
 
   test('the agent instructions say nothing about the picker', () => {

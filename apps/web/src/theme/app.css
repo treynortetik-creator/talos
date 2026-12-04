@@ -398,6 +398,19 @@ a {
     background: var(--chrome);
     color: var(--on-chrome);
   }
+  /* The sidebar's right edge: a thin Greek key running down it, drawn inside the box (no layout change). A mask on a
+     pseudo-element, so the colour is the --chrome-edge token and it repeats on y; the rail is a whole pixel wide and
+     crispEdges keeps the tile sharp at 1x, 2x and 3x. It never takes a click. The sidebar is hidden below 768px. */
+  .frieze-edge::after {
+    content: "";
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: 8px;
+    pointer-events: none;
+    background-color: var(--chrome-edge);
+    -webkit-mask: var(--pattern-meander-v) repeat-y 0 0 / 8px 8px;
+    mask: var(--pattern-meander-v) repeat-y 0 0 / 8px 8px;
+  }
 }
 ::selection {
   background: color-mix(in srgb, var(--talos-ichor) 45%, transparent);

@@ -458,6 +458,8 @@ public final class AutoUpdater: @unchecked Sendable {
         audit("gave_up_waiting", ["version": ready.manifest.version, "why": why.isEmpty ? UpdateWaitReason.notQuiet.logToken : why.joined(separator: "; ")])
         draftWatch = DraftWatch()
         dropDownload(ready)
+        // the download is gone, so the window must stop offering to install it (a failure line already shown stays)
+        if status.pendingVersion != nil { setStatus(.idle) }
         phase = .idle(next: nextCheck(hooks.awake()))  // from now: the wait is longer than an interval, so not from the check
       }
     case .notice(let ready, let until, let owner):

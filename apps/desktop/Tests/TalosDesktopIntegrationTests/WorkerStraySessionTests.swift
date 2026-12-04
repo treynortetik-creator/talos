@@ -35,6 +35,8 @@ struct WorkerStraySessionTests {
     defer { r.teardown() }
     let pid = try r.liveWorkerThenAppGone()
     try r.fileSaysParked()
+    // no nonce on disk: the repair look (WorkerLookTests) cannot verify the pane, so the start meets a stray and stops it, as before
+    unlink(r.talosHome + "/workers/trip/nonce")
     r.manager()
     r.firstTick()
     try r.wake("trip")

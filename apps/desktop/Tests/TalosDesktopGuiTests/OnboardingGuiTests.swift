@@ -27,6 +27,16 @@ final class FakePairing: PhonePairing {
   func cancel() { cancels += 1 }
 }
 
+/// This Mac's own chat window sign-in, as the coordinator asks for it. A test answers by hand (`onEvent?(.macPaired)`).
+@MainActor
+final class FakeMacPairing: MacPairing {
+  var onEvent: ((OnboardingFlow.Event) -> Void)?
+  var starts = 0
+  var cancels = 0
+  func start() { starts += 1 }
+  func cancel() { cancels += 1 }
+}
+
 /// Apple's installer helper as the system's running-app list would answer: "running" only from the moment a test says so, and it
 /// records every raise. It refuses (false) to activate an app that is not running, as the real list does.
 final class FakeApps: AppActivating, @unchecked Sendable {
@@ -56,6 +66,16 @@ final class Counts {
   var reinstalls = 0
   var provisions = 0
   var agentStarts = 0
+  var startNeedsServer: [Bool] = []
+  /// What the next starts answer: each is a reason the start failed; empty means the start works.
+  var startReasons: [String] = []
+  /// Held start: the start does not answer until this is set.
+  var startHeld = false
+  var copied: [(String?, String)] = []
+  var settingsOpened = 0
+  let mac = FakeMacPairing()
+  /// The order things happened in, for "before" claims.
+  var log: [String] = []
   var shown = 0
   var closed = 0
   var markerDuringProvision: [Bool] = []
@@ -74,7 +94,7 @@ struct OnboardingCoordinatorGuiTests {
   func make(
     provisions: [ProvisionOutcome], signedIn: Bool? = true, online: @escaping () -> Bool = { true }, signIn: ClaudeSignInCoordinator = .init(),
     claude: String? = nil, tools: [OnboardingCoordinator.ToolsSignal] = [], toolsInstalling: @escaping () -> Bool = { false },
-    gate: (@MainActor () async -> Void)? = nil, relay: Bool = true, apps: FakeApps = FakeApps()
+    gate: (@MainActor () async -> Void)? = nil, relay: Bool = true, apps: FakeApps = FakeApps(), macPinned: Bool = true
   ) -> (OnboardingCoordinator, FakePairing, Counts, String) {
     let c = Counts()
     let h = home()
@@ -96,11 +116,21 @@ struct OnboardingCoordinatorGuiTests {
     d.isOnline = { online() }
     d.checkSignIn = { .init(claude: claude, env: ProcessInfo.processInfo.environment, signedIn: signedIn) }
     d.signIn = signIn
-    d.startAgent = {
+    d.startTalos = { needsServer in
       c.agentStarts += 1
-      return true
+      c.startNeedsServer.append(needsServer)
+      c.log.append("start")
+      while c.startHeld { try? await Task.sleep(nanoseconds: 10_000_000) }
+      return c.startReasons.isEmpty ? nil : c.startReasons.removeFirst()
     }
-    d.showTalos = { c.shown += 1 }
+    d.macPairing = c.mac
+    d.thisMacPinned = { macPinned }
+    d.copyDetails = { c.copied.append(($0, $1)) }
+    d.openSettings = { c.settingsOpened += 1 }
+    d.showTalos = {
+      c.shown += 1
+      c.log.append("show")
+    }
     d.hasRelay = { relay }
     d.requestHello = { c.hellos.append($0) }
     d.closeWindow = { c.closed += 1 }
@@ -164,7 +194,9 @@ struct OnboardingCoordinatorGuiTests {
     defer { try? FileManager.default.removeItem(atPath: h) }
     co.send(.getStarted)
     #expect(await pumpUntil(3) { if case .failed = co.flow.download { return true } else { return false } })
-    #expect(co.extras.failureDetail == "The download failed.")
+    guard case .failed(_, let failure) = co.flow.download else { return }
+    #expect(failure.kind == .download && failure.log == "The download failed." && !failure.retriesByItself)
+    #expect(!failure.allText.joined().contains("The download failed."), "the raw words stay in the log")
     co.actions.tryAgain()
     #expect(await pumpUntil(3) { co.flow.step == .phone })
     #expect(c.provisions == 2)
@@ -345,7 +377,7 @@ struct OnboardingCoordinatorGuiTests {
     #expect(co.flow.step == .pair)
     #expect(co.flow.pair == .starting)
     #expect(!co.flow.phoneConnected)
-    #expect(c.agentStarts == 0)
+    #expect(c.agentStarts == 1, "Talos was started before the phone was offered")
     #expect(!co.performed.contains(.confirmWords))
     pairing.onEvent?(.pairConnected)  // a late connected from the cancelled run
     #expect(co.flow.step == .pair)
@@ -365,7 +397,7 @@ struct OnboardingCoordinatorGuiTests {
     #expect(pairing.approveCalls == 1)
     if case .confirm = co.flow.pair {} else { Issue.record("a refused click must leave the words up") }
     #expect(!co.performed.contains(.confirmWords))
-    #expect(c.agentStarts == 0)
+    #expect(c.agentStarts == 1)
     pairing.approveResult = true
     co.wordsMatch(event: nil, button: NSButton())
     #expect(co.flow.pair == .connecting)
@@ -384,6 +416,10 @@ struct OnboardingCoordinatorGuiTests {
     #expect(pairing.starts == 0)  // no code is attempted, so nothing can spin
     #expect(c.hellos == [false])  // the hello will not claim the phone is connected
     #expect(c.agentStarts == 1)
+    // S4: nothing to open yet, so the window does not vanish: it stays with a screen that says why
+    #expect(c.closed == 0 && co.extras.finalNoServer)
+    co.actions.finishDone()
+    #expect(c.closed == 1)
   }
 
   @Test func yesWithAPlaceToConnectStartsThePairingAndAConnectedPhoneAsksForTheConnectedHello() async throws {
@@ -436,6 +472,135 @@ struct OnboardingCoordinatorGuiTests {
     #expect(pairing.cancels == 1)
   }
 
+  /// Setup opens again in the same run on the same coordinator: a code the owner never scanned was cancelled with the window, so it is
+  /// not drawn again; choosing the phone makes a new enrollment.
+  @Test func reopeningSetupAfterClosingOnTheCodeShowsThePhoneChoiceAndANewEnrollment() async throws {
+    let (co, pairing, _, h) = make(provisions: [.ok], signedIn: true)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    co.send(.getStarted)
+    #expect(await pumpUntil(3) { co.flow.step == .phone })
+    co.actions.choosePhone()
+    pairing.onEvent?(.pairLink("https://r.example/enroll#old"))
+    #expect(co.flow.pair == .scan(link: "https://r.example/enroll#old"))
+    co.windowClosed()
+    #expect(pairing.cancels == 1)
+    #expect(co.flow.step == .phone && co.flow.pair == .starting, "the cancelled code is still on the setup screen")
+    co.actions.choosePhone()  // setup opened again: the phone, chosen again
+    #expect(pairing.starts == 2, "a fresh enrollment")
+    pairing.onEvent?(.pairLink("https://r.example/enroll#new"))
+    #expect(co.flow.pair == .scan(link: "https://r.example/enroll#new"))
+  }
+
+  // MARK: the agent starts before pairing is offered (install review F, S4)
+
+  @Test func talosStartsBeforeThePhoneIsOfferedAndTheStartKnowsWhetherThereIsAServer() async throws {
+    let (co, pairing, c, h) = make(provisions: [.ok], signedIn: true, relay: true)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    co.send(.getStarted)
+    #expect(await pumpUntil(3) { co.flow.step == .phone })
+    #expect(c.agentStarts == 1 && c.startNeedsServer == [true])
+    #expect(pairing.starts == 0, "no code is made until the owner chooses the phone")
+    let (fresh, _, c2, h2) = make(provisions: [.ok], signedIn: true, relay: false)
+    defer { try? FileManager.default.removeItem(atPath: h2) }
+    fresh.send(.getStarted)
+    #expect(await pumpUntil(3) { fresh.flow.step == .phone })
+    #expect(c2.startNeedsServer == [false], "a Mac with no server is not made to wait for one")
+  }
+
+  @Test func whileTalosStartsNeitherThePhoneNorThisMacIsOffered() async throws {
+    let (co, pairing, c, h) = make(provisions: [.ok], signedIn: true, macPinned: false)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    c.startHeld = true
+    co.send(.getStarted)
+    #expect(await pumpUntil(3) { co.flow.step == .startTalos })
+    co.actions.choosePhone()
+    #expect(co.flow.step == .startTalos && pairing.starts == 0 && c.mac.starts == 0)
+    c.startHeld = false
+    #expect(await pumpUntil(3) { co.flow.step == .thisMac })
+    #expect(c.mac.starts == 1 && pairing.starts == 0)
+  }
+
+  @Test func thisMacIsConnectedBeforeThePhoneAndChatOpensOnlyAfterThat() async throws {
+    let (co, pairing, c, h) = make(provisions: [.ok], signedIn: true, macPinned: false)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    co.send(.getStarted)
+    #expect(await pumpUntil(3) { co.flow.step == .thisMac })
+    #expect(c.shown == 0 && pairing.starts == 0)
+    c.mac.onEvent?(.macPaired)
+    #expect(co.flow.step == .phone)
+    co.actions.choosePhone()
+    #expect(pairing.starts == 1)
+    pairing.onEvent?(.pairLink("https://r.example/enroll#abc"))
+    pairing.onEvent?(.pairWords(["amber", "falcon", "river", "stone"]))
+    co.wordsMatch(event: nil, button: NSButton())
+    pairing.onEvent?(.pairConnected)
+    #expect(c.log == ["start", "show"], "the chat window opens last, once Talos runs and this Mac is signed in")
+    #expect(c.closed == 1)
+  }
+
+  @Test func aFailedThisMacTriesAgainAndNeverOpensChat() async throws {
+    let (co, _, c, h) = make(provisions: [.ok], signedIn: true, macPinned: false)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    co.send(.getStarted)
+    #expect(await pumpUntil(3) { co.flow.step == .thisMac })
+    c.mac.onEvent?(.macFailed(OnboardingCopy.macFailed))
+    #expect(co.flow.mac == .failed(OnboardingCopy.macFailed))
+    co.actions.macTryAgain()
+    #expect(c.mac.starts == 2 && co.flow.mac == .working)
+    #expect(c.shown == 0 && c.closed == 0)
+  }
+
+  @Test func closingTheWindowOnThisMacEndsItAndReopeningOffersTryAgain() async throws {
+    let (co, _, c, h) = make(provisions: [.ok], signedIn: true, macPinned: false)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    co.send(.getStarted)
+    #expect(await pumpUntil(3) { co.flow.step == .thisMac })
+    co.windowClosed()
+    #expect(c.mac.cancels == 1)
+    #expect(co.flow.step == .thisMac && co.flow.mac == .failed(OnboardingCopy.macClosed))
+  }
+
+  /// S4: a start that fails keeps its own screen: the reason, Start again, Report a bug. The window is never closed on it.
+  @Test func aFailedStartKeepsTheScreenWithTheReasonAndStartAgainWorks() async throws {
+    let (co, _, c, h) = make(provisions: [.ok], signedIn: true)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    c.startReasons = ["Another agent is already using this account."]
+    co.send(.getStarted)
+    #expect(await pumpUntil(3) { if case .failed = co.flow.start { return true } else { return false } })
+    #expect(co.flow.step == .startTalos && co.flow.start == .failed("Another agent is already using this account."))
+    #expect(c.closed == 0 && c.shown == 0)
+    co.actions.startAgain()
+    #expect(await pumpUntil(3) { co.flow.step == .phone })
+    #expect(c.agentStarts == 2)
+  }
+
+  @Test func copyDetailsHandsOverTheReasonOnScreenAndTheStepsName() async throws {
+    let (co, _, c, h) = make(provisions: [.ok], signedIn: true)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    c.startReasons = ["Talos stopped before it was ready."]
+    co.send(.getStarted)
+    #expect(await pumpUntil(3) { if case .failed = co.flow.start { return true } else { return false } })
+    co.actions.copyDetails()
+    #expect(c.copied.count == 1 && c.copied[0].0 == "Talos stopped before it was ready." && c.copied[0].1 == OnboardingCopy.startTitle)
+    #expect(co.extras.detailsCopied, "the button says it copied")
+    co.actions.startAgain()
+    #expect(!co.extras.detailsCopied, "a new failure starts with a fresh button")
+  }
+
+  @Test func closingTheWindowWhileTalosStartsStopsWaitingAndOffersStartAgain() async throws {
+    let (co, _, c, h) = make(provisions: [.ok], signedIn: true)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    c.startHeld = true
+    co.send(.getStarted)
+    #expect(await pumpUntil(3) { co.flow.step == .startTalos })
+    co.windowClosed()
+    c.startHeld = false
+    await pump(0.3)
+    #expect(co.flow.step == .startTalos && co.flow.start == .failed(OnboardingCopy.startClosed), "a late answer does not move a closed setup on")
+    co.actions.startAgain()
+    #expect(await pumpUntil(3) { co.flow.step == .phone })
+  }
+
   @Test func justThisMacAfterAFailedPairingCancelsTheCode() async throws {
     let (co, pairing, c, h) = make(provisions: [.ok], signedIn: true)
     defer { try? FileManager.default.removeItem(atPath: h) }
@@ -448,6 +613,28 @@ struct OnboardingCoordinatorGuiTests {
     #expect(co.flow.step == .hello)
     #expect(c.agentStarts == 1)
     #expect(!co.flow.phoneConnected)
+  }
+
+  /// A stop that needs a choice is never retried by itself, even though the internet answers; only the owner's press runs it again.
+  @Test func aStopThatNeedsAChoiceNeverRetriesByItself() async throws {
+    let f = SetupFailure.folderRefused(dir: "/h/agent-a", log: "raw")
+    let (co, _, c, h) = make(provisions: [.stopped(f), .ok], signedIn: true, online: { true })
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    co.send(.getStarted)
+    #expect(await pumpUntil(3) { if case .failed = co.flow.download { return true } else { return false } })
+    try await Task.sleep(nanoseconds: 300_000_000)
+    #expect(c.provisions == 1)
+    co.actions.tryAgain()
+    #expect(await pumpUntil(3) { co.flow.step == .phone })
+    #expect(c.provisions == 2)
+  }
+
+  /// A stop that may be the internet goes to the offline screen when the internet does not answer: that one checks again by itself.
+  @Test func aDownloadStopWithNoInternetIsTheOfflineScreen() async throws {
+    let (co, _, _, h) = make(provisions: [.stopped(.download(log: "x"))], signedIn: true, online: { false })
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    co.send(.getStarted)
+    #expect(await pumpUntil(3) { if case .offline = co.flow.download { return true } else { return false } })
   }
 }
 

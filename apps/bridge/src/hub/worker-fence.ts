@@ -36,6 +36,8 @@ const WORKER_REPLY_FIELDS = new Set([
   'created_at',
   // publish_page's row (docs/ORG-PAGES-SPEC.md): which page and version, never a link, and only exactly that shape
   'page',
+  // the reply tool's answer buttons (Message.choices): a text message's 1 to 4 short answers, checked below
+  'choices',
 ])
 export function workerReplyProblem(m: Record<string, unknown>): string | undefined {
   if (!WORKER_REPLY_KINDS.has(String(m.kind))) return 'a thread session sends text and file messages only'
@@ -44,6 +46,8 @@ export function workerReplyProblem(m: Record<string, unknown>): string | undefin
   // the frame schema reads a bad `page` as absent; the fence refuses it outright, so nothing but publish_page's shape gets through
   if (m.page !== undefined && (m.kind !== 'text' || !PageRef.safeParse(m.page).success))
     return "a thread session's page is a text message's { page_id, title, version }"
+  // the frame schema already reads choices on any other row as absent; the fence refuses them outright on a file row
+  if (m.choices !== undefined && m.kind !== 'text') return "a thread session's choices ride on a text message only"
   if (m.via !== undefined && m.via !== 'headless') return 'a thread session\'s message is via "headless"'
   return undefined
 }

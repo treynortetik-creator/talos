@@ -10,6 +10,7 @@ import { cn } from '../../ui/cn.ts'
 import { useMediaQuery } from '../settings/useMedia.ts'
 import { toggleSessionDock, useSessionDockOpen } from './dockPref.ts'
 import { CTX_LAST_KNOWN_TEXT, CTX_NOT_RUNNING_TEXT, chipParts, phaseOf } from './logic.ts'
+import { spendChip, spendWords } from './spend.ts'
 import { useSessionController } from './store.ts'
 import { useThreadContext } from './threadContext.ts'
 
@@ -56,8 +57,15 @@ export function SessionChip({ threadId }: { threadId?: string }) {
           wk {parts.week}%<span className="hidden sm:inline"> used</span>
         </span>
       )}
+      {/* the company spend limit, when there is a reading, instead of the weekly row; over the limit it takes the warning colour */}
+      {parts.spend && (
+        <span data-testid="chip-spend" className={cn(parts.spend.over && 'text-warn')}>
+          {spendChip(parts.spend).text}
+          <span className="hidden sm:inline">{spendChip(parts.spend).more}</span>
+        </span>
+      )}
       {/* a real space between the two rows, so the words read "wk 60% used ctx 31% used" to anything that joins the text */}
-      {parts.week !== undefined && (parts.ctx !== undefined || view.kind === 'off') && ' '}
+      {(parts.week !== undefined || parts.spend) && (parts.ctx !== undefined || view.kind === 'off') && ' '}
       {parts.ctx !== undefined && (
         <span
           className={cn(view.kind === 'last' && 'opacity-60')}
@@ -89,6 +97,7 @@ export function SessionTrigger({ threadId }: { threadId: string }) {
   // What the chip shows, as words, for the name of the button when the mod has lapsed (a dot alone says nothing aloud).
   const reading = [
     parts?.week !== undefined ? `wk ${parts.week}% used` : null,
+    parts?.spend ? spendWords(parts.spend) : null,
     parts?.ctx !== undefined ? `ctx ${parts.ctx}% used` : null,
     view.kind === 'off' ? `ctx ${CTX_NOT_RUNNING_TEXT}` : null,
   ]

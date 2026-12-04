@@ -1,0 +1,4 @@
+#!/bin/bash
+# Stands in for an old kit's claude: a process named claude whose folder is wherever it was started. Sleeps as a child, so this process
+# keeps its argv.
+/bin/sleep "${FAKE_MAX_LIFETIME:-600}"

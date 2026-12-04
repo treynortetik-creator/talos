@@ -1,10 +1,5 @@
-// Strings and limits the Schedules tab shares (docs/SCHEDULES.md S5). The Chronos install URL is the one place a fork
-// changes to point at its own scheduler.
-export const CHRONOS_INSTALL_URL = 'https://github.com/treynortetik-creator/chronos'
-export const CHRONOS_INSTALL_CMD = `git clone ${CHRONOS_INSTALL_URL} ~/chronos && ~/chronos/install.sh`
-/** Linux (Hestia): the same clone, installed from inside it. */
-export const CHRONOS_LINUX_INSTALL_CMD = `git clone ${CHRONOS_INSTALL_URL} && cd chronos && ./install.sh`
-export const CHRONOS_UPDATE_CMD = 'git pull && ./install.sh'
+// Strings and limits the Schedules tab shares (docs/SCHEDULES.md S5). Chronos, the scheduler, ships inside Talos (apps/chronos)
+// and every Talos install sets it up, so there is nothing to download: the owner runs Talos's own installer again.
 
 /** The create form's prompt cap (S2.4). */
 export const PROMPT_CAP_BYTES = 16 * 1024
@@ -44,7 +39,9 @@ export const COPY = {
   title: 'Schedules',
   empty: 'No scheduled jobs yet. Tell {agent} what to do and when.',
   noScheduler: 'No scheduler on your Mac yet. {agent} uses Chronos to run jobs on a schedule.',
-  afterInstall: 'Then run `talos-app schedules adopt` and restart your agent.',
+  schedulerNotFinished:
+    'The scheduler did not finish installing on your Mac. Choose Report a bug in Talos so it can be fixed.',
+  schedulerOld: 'The scheduler on your Mac is out of date. Choose Report a bug in Talos so it can be fixed.',
   oldChronos: 'Schedules need 0.3 or newer.',
   bridgeOld: 'Update Talos on your Mac to use Schedules.',
   updateApp: 'Update the app to use Schedules.',

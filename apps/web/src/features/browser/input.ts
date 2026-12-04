@@ -24,6 +24,8 @@ export type BrowserInputDeps = {
   /** Puts frame `n` on the socket (signed, never queued); rejects when it cannot. See BrowserClient.input for the hooks. */
   send(n: number, ev: BrowserEv, hooks: BrowserInputHooks): Promise<void>
   onState(s: BrowserInputState): void
+  /** Events that never left this page and are gone (a send that could not go on the socket, with what waited behind it). */
+  onDropped?(evs: BrowserEv[]): void
   /** A frame was refused (`code`) and cannot go again: the view is out of step with the Mac and cannot go on. */
   onBroken(code: string): void
   now(): number
@@ -65,12 +67,51 @@ export class BrowserInput {
     this.notSent = startNotSent
   }
 
+  private idle(): boolean {
+    return !this.open || (!this.busy && this.queue.length === 0 && this.timer === null)
+  }
+  private waiters: Array<() => void> = []
+  /** Resolves once everything pushed so far has gone out, or this input is over. */
+  settled(): Promise<void> {
+    return new Promise((resolve) => {
+      if (this.idle()) resolve()
+      else this.waiters.push(resolve)
+    })
+  }
+
   private state() {
+    if (this.idle()) for (const w of this.waiters.splice(0)) w()
     this.d.onState({ waiting: this.queue.length + (this.busy ? 1 : 0), notSent: this.notSent })
   }
 
-  /** The owner did `ev`. False when this input is over: it is Not sent. */
-  push(raw: BrowserEv): boolean {
+  /** Whether nothing is waiting, in flight or paused: everything pushed has gone out (or this input is over). */
+  isIdle(): boolean {
+    return this.idle()
+  }
+
+  /** Drops the waiting events `keep` does not name (they are Not sent) and returns them: what was queued before a close is never replayed. */
+  dropWaiting(keep: (ev: BrowserEv) => boolean): BrowserEv[] {
+    const dropped = this.queue.filter((ev) => !keep(ev))
+    this.queue = this.queue.filter(keep)
+    this.notSent += dropped.length
+    this.state()
+    return dropped
+  }
+
+  /** Puts `evs`, in their order, ahead of everything waiting (key-ups that must go before a close). Not past the rate limit. */
+  pushFirst(evs: BrowserEv[]): void {
+    if (!this.open) return
+    const fit = evs.map(fitEvent).filter((e): e is BrowserEv => e !== null)
+    this.queue.unshift(...fit)
+    this.state()
+    this.pump()
+  }
+
+  /**
+   * The owner did `ev`. False when this input is over: it is Not sent. `how`: 'over-cap' takes it past a full queue (a key-up must
+   * go).
+   */
+  push(raw: BrowserEv, how: 'fifo' | 'over-cap' = 'fifo'): boolean {
     if (!this.open) return false
     // what the protocol would refuse is made to fit, or is Not sent here (never put on the socket to be refused)
     const ev = fitEvent(raw)
@@ -82,8 +123,9 @@ export class BrowserInput {
     const last = this.queue[this.queue.length - 1]
     if (ev.type === 'move' && last?.type === 'move') this.queue[this.queue.length - 1] = ev
     else if (ev.type === 'wheel' && last?.type === 'wheel')
-      this.queue[this.queue.length - 1] = { ...ev, dx: last.dx + ev.dx, dy: last.dy + ev.dy }
-    else if (this.queue.length >= INPUT_QUEUE_MAX) {
+      // the sum of two turns that each fit may not: it is made to fit again, or the relay refuses it and the view ends
+      this.queue[this.queue.length - 1] = fitEvent({ ...ev, dx: last.dx + ev.dx, dy: last.dy + ev.dy }) as BrowserEv
+    else if (this.queue.length >= INPUT_QUEUE_MAX && how === 'fifo') {
       this.notSent++
       this.state()
       return false
@@ -132,8 +174,10 @@ export class BrowserInput {
         this.sentAt.pop()
         this.recent.pop()
         this.notSent += 1 + this.queue.length
+        const dropped = [ev, ...this.queue]
         this.queue = []
         this.state()
+        this.d.onDropped?.(dropped)
       })
   }
 
@@ -142,6 +186,7 @@ export class BrowserInput {
       () => {
         this.timer = null
         this.pump()
+        this.state() // the pause may have been all that was left to wait for
       },
       Math.max(1, ms),
     )

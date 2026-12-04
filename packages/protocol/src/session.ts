@@ -12,6 +12,8 @@ export const CLAUDE_CODE_MIN_VERSION = '2.1.304'
 /** Bridge `hello.client.features` entries (echoed in `presence.features`); the app shows nothing without them. */
 export const SESSION_FEATURE = 'session/1'
 export const PERMISSION_FEATURE = 'permission/1'
+/** The bridge reads `session.control {action:'type_command'}`. An older bridge reads it as a forged frame, so the app sends it only when listed. */
+export const SESSION_TYPE_COMMAND_FEATURE = 'session-type-command/1'
 
 export const CONTROL_STALE_MS = 120_000
 /** A control stamped further in the future than this is stale too (a wrong phone clock must not stretch the window). */
@@ -108,6 +110,13 @@ export const SessionState = z.strictObject({
          * lists USAGE_AS_OF_FEATURE: an app built before it reads this object strictly and refuses the whole state.
          */
         as_of: IsoTs.optional(),
+        /**
+         * The company spend meter (kind `spend_limit`): dollars used and allowed in the period. Sent only to a relay that lists
+         * USAGE_SPEND_FEATURE, for the same reason as `as_of`: an older app refuses the whole state.
+         */
+        used_usd: z.number().min(0).max(1e9).optional(),
+        limit_usd: z.number().min(0).max(1e9).optional(),
+        period: z.enum(['daily', 'weekly', 'monthly']).optional(),
       }),
     )
     .max(6)
@@ -123,6 +132,32 @@ export type RateLimitT = SessionStateT['rate_limits'][number]
  * the field out, so an older relay or app still parses the state.
  */
 export const USAGE_AS_OF_FEATURE = 'usage-as-of/1'
+
+/**
+ * Relay feature: this relay and the app it serves read `rate_limits[].used_usd`, `limit_usd` and `period` (the company spend
+ * meter). Without it the bridge leaves the three fields out.
+ */
+export const USAGE_SPEND_FEATURE = 'usage-spend/1'
+
+/** The kind of the company spend limit's reading: it may pass 100 percent, which reads as 100 (the other kinds drop it). */
+export const SPEND_LIMIT_KIND = 'spend_limit'
+const SPEND_PERIODS = ['daily', 'weekly', 'monthly']
+const dollars = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1e9 ? v : undefined)
+/** The percent of one window: 0..100, and for the spend limit anything above 100 is 100 (the meter must not vanish at the limit). */
+function limitPercent(kind: unknown, v: unknown): number | undefined {
+  const n = num(v)
+  if (n === undefined || n < 0) return undefined
+  return n <= 100 ? n : kind === SPEND_LIMIT_KIND ? 100 : undefined
+}
+/** The spend limit's own extras from a status line window: dollars when they are numbers in range, the period when it is a known one. */
+const spendExtras = (kind: unknown, w: Record<string, unknown>) =>
+  kind === SPEND_LIMIT_KIND
+    ? pickDefined({
+        used_usd: dollars(w.used_usd),
+        limit_usd: dollars(w.limit_usd),
+        period: SPEND_PERIODS.includes(w.period as string) ? (w.period as 'daily') : undefined,
+      })
+    : {}
 
 /** The state as the bridge publishes it in `session.state`: capabilities limited to SESSION_CAPABILITIES_V1. */
 export function wireSessionState(state: SessionStateT): SessionStateT {
@@ -216,7 +251,13 @@ export function sessionStateFromEngine(
   const limits = Array.isArray(usage.rateLimits)
     ? (usage.rateLimits as unknown[])
         .filter(isObj)
-        .map((l) => pickDefined({ kind: str(l.kind, 24), percent: pct(l.percentUsed), resets_at: toIsoTs(l.resetsAt) }))
+        .map((l) =>
+          pickDefined({
+            kind: str(l.kind, 24),
+            percent: limitPercent(l.kind, l.percentUsed),
+            resets_at: toIsoTs(l.resetsAt),
+          }),
+        )
         .filter((l) => typeof l.kind === 'string')
         .slice(0, 6)
     : []
@@ -285,7 +326,12 @@ export function sessionStateFromStatusline(
   const limits = Object.entries(rl)
     .filter((e): e is [string, Record<string, unknown>] => isObj(e[1]))
     .map(([kind, w]) =>
-      pickDefined({ kind: str(kind, 24), percent: pct(w.used_percentage), resets_at: toIsoTs(w.resets_at) }),
+      pickDefined({
+        kind: str(kind, 24),
+        percent: limitPercent(kind, w.used_percentage),
+        resets_at: toIsoTs(w.resets_at),
+        ...spendExtras(kind, w),
+      }),
     )
     .filter((l) => typeof l.kind === 'string')
     .slice(0, 6)
@@ -334,7 +380,8 @@ export function inventoryCommandsFromEngine(raw: unknown): { commands: Inventory
     else dropped++
   }
   // A built-in whose name a skill, plugin command or MCP prompt also uses can't be run from the phone: `$.command.run`
-  // takes a name only, so which one runs is the engine's choice (review R3, SMOKE S5). Fail closed: local_only.
+  // takes a name only, so which one runs is the engine's choice (review R3, SMOKE S5). Such a row is never run by the mod:
+  // it is typed into the session's pane instead, and the app warns first.
   for (const c of commands) if (c.source === 'builtin' && isShadowedBuiltin(commands, c.name)) c.route = 'local_only'
   return { commands, dropped }
 }
@@ -348,7 +395,10 @@ export function isShadowedBuiltin(commands: readonly { name: string; source: str
 
 type Grammar = 'none' | 'on_off' | 'model' | 'effort' | 'instructions'
 
-/** The built-ins the phone may run, with each one's argument grammar. Everything else built-in is local_only. */
+/**
+ * The built-ins the mod runs for the phone, with each one's argument grammar. Every other built-in (route `local_only`) is
+ * typed into the session's pane by the bridge (`type_command`): it is never refused.
+ */
 export const BUILTIN_CONTROL_COMMANDS: Readonly<Record<string, Grammar>> = Object.freeze({
   context: 'none',
   usage: 'none',
@@ -383,6 +433,8 @@ export function argsWellFormed(args: string | undefined): boolean {
 }
 
 export type PaletteContext = {
+  /** Whether the mod is online. False sends every built-in down the typed path. Absent means online (the bridge's re-check). */
+  modOnline?: boolean
   inventory: SessionInventoryT | undefined
   /** effectiveModelList(config.session_models, options of the /config model row). */
   allowedModels: readonly string[]
@@ -393,6 +445,7 @@ export type PalettePlan =
   | { ok: true; kind: 'control'; action: 'compact'; args?: string }
   | { ok: true; kind: 'control'; action: 'clear' }
   | { ok: true; kind: 'control'; action: 'command'; command: string; args?: string }
+  | { ok: true; kind: 'control'; action: 'type_command'; command: string; args?: string }
   | Fail
 
 const fail = (code: ErrorCodeT, message: string): Fail => ({ ok: false, code, message })
@@ -404,20 +457,30 @@ const fail = (code: ErrorCodeT, message: string): Fail => ({ ok: false, code, me
 export function planPaletteRun(pick: { source: string; name: string; args: string }, ctx: PaletteContext): PalettePlan {
   if (!argsWellFormed(pick.args)) return fail('args_invalid', 'Arguments must be one line of up to 500 characters.')
   const args = pick.args.trim()
-  const listed = ctx.inventory?.commands.find((c) => c.name === pick.name && c.source === pick.source)
+  // With no inventory (a session that has not sent one yet, or a thread's own session, which has no mod) the fixed list of
+  // Claude Code's built-ins stands in for it.
+  const listed = ctx.inventory
+    ? ctx.inventory.commands.find((c) => c.name === pick.name && c.source === pick.source)
+    : pick.source === 'builtin' && isFixedBuiltin(pick.name)
   if (!listed) return fail('command_changed', 'This command changed since the list was loaded. Reload it.')
   const route = routeFor(pick)
-  if (route === 'local_only') return fail('command_not_allowed', 'Run this at the Mac.')
-  if (route === 'control' && isShadowedBuiltin(ctx.inventory?.commands ?? [], pick.name))
-    return fail('command_not_allowed', 'A skill or plugin uses this name too. Run it at the Mac.')
   if (route === 'message') return { ok: true, kind: 'message', text: args ? `/${pick.name} ${args}` : `/${pick.name}` }
+  if (pick.source !== 'builtin') return fail('command_not_allowed', 'This command can not be run from here.')
+  const typed = (): PalettePlan =>
+    args
+      ? { ok: true, kind: 'control', action: 'type_command', command: pick.name, args }
+      : { ok: true, kind: 'control', action: 'type_command', command: pick.name }
+  // The mod runs only the names it has a grammar for, and never one a skill or plugin shares (which one runs would be the
+  // engine's choice); anything else, or a mod that is offline, is typed into the session's pane.
+  if (route !== 'control' || ctx.modOnline === false || isShadowedBuiltin(ctx.inventory?.commands ?? [], pick.name))
+    return typed()
   const grammar = BUILTIN_CONTROL_COMMANDS[pick.name] as Grammar
   switch (grammar) {
     case 'none':
-      if (args !== '') return fail('args_invalid', `/${pick.name} takes no arguments here.`)
+      if (args !== '') return typed() // `/mcp disable x`: more than the mod runs, so the session's own prompt gets it
       break
     case 'on_off':
-      if (args !== 'on' && args !== 'off') return fail('args_invalid', `/${pick.name} takes on or off.`)
+      if (args !== 'on' && args !== 'off') return typed()
       break
     case 'model':
       if (!ModelValue.safeParse(args).success) return fail('args_invalid', 'Pick a model.')
@@ -441,7 +504,8 @@ export function planPaletteRun(pick: { source: string; name: string; args: strin
     : { ok: true, kind: 'control', action: 'command', command: pick.name }
 }
 
-export const SessionControlAction = z.enum(['stop', 'compact', 'command', 'clear', 'agent_stop'])
+/** `type_command` is a built-in the bridge types into the session's pane (no mod needed); the mod never receives it. */
+export const SessionControlAction = z.enum(['stop', 'compact', 'command', 'clear', 'agent_stop', 'type_command'])
 export type SessionControlActionT = z.infer<typeof SessionControlAction>
 
 export type SessionControlCheckInput = {
@@ -464,7 +528,7 @@ export type SessionControlCheckContext = {
   agents?: AgentsSnapshotT | undefined
 }
 
-const NEEDS: Record<SessionControlActionT, SessionCapabilityT> = {
+const NEEDS: Record<Exclude<SessionControlActionT, 'type_command'>, SessionCapabilityT> = {
   stop: 'stop',
   compact: 'compact',
   command: 'command',
@@ -482,6 +546,7 @@ export function checkSessionControl(c: SessionControlCheckInput, ctx: SessionCon
   if (!Number.isFinite(ts) || ctx.now - ts > CONTROL_STALE_MS || ts - ctx.now > CONTROL_CLOCK_SKEW_MS)
     return fail('control_stale', 'That tap is more than 2 minutes old. Try again.')
   const s = ctx.state
+  if (c.action === 'type_command') return checkTyped(c, ctx)
   if (s?.source !== 'mod') return fail('capability_missing', 'Session controls need the Talos mod.')
   if (s.stopped_at_mac) return fail('stopped_at_mac', 'Stopped at the Mac. Send a message to continue.')
   if (!s.capabilities.includes(NEEDS[c.action])) return fail('capability_missing', 'This Claude Code cannot do that.')
@@ -522,6 +587,115 @@ export function checkSessionControl(c: SessionControlCheckInput, ctx: SessionCon
         : fail('command_not_allowed', 'Run this at the Mac.')
     }
   }
+}
+
+/**
+ * The check of a signed `type_command`: only a name in the CURRENT inventory's built-ins, args on one line. It needs no mod
+ * (the whole point is a session the mod is not in), so it reads no mod state. The bridge's own limit checks (a running
+ * session, a turn in progress) follow it.
+ */
+function checkTyped(c: SessionControlCheckInput, ctx: SessionControlCheckContext): { ok: true } | Fail {
+  if (c.source !== 'builtin' || !c.command) return fail('command_not_allowed', 'Only built-in commands are typed.')
+  if (c.turn_id !== undefined || c.agent_id !== undefined) return fail('args_invalid', 'That does not take a turn.')
+  const plan = planPaletteRun({ source: 'builtin', name: c.command, args: c.args ?? '' }, { ...ctx, modOnline: false })
+  if (!plan.ok) return plan
+  return plan.kind === 'control' && plan.action === 'type_command'
+    ? { ok: true }
+    : fail('command_not_allowed', 'Only built-in commands are typed.')
+}
+
+/**
+ * Claude Code's built-in commands, fixed: what the `/` list shows before a session has sent its own inventory, and what a
+ * typed built-in is checked against then (a bridge that restarted, or a thread's own session, which has no mod). The names
+ * are the interactive commands' set plus the mod's; the real list always wins when there is one.
+ */
+export const FIXED_BUILTINS: ReadonlyArray<{ name: string; description: string }> = [
+  { name: 'add-dir', description: 'Add a working folder' },
+  { name: 'agents', description: 'Manage agents' },
+  { name: 'bug', description: 'Report a problem' },
+  { name: 'clear', description: 'Start a new conversation' },
+  { name: 'compact', description: 'Compact the conversation' },
+  { name: 'config', description: 'Open the settings' },
+  { name: 'context', description: 'Show context usage' },
+  { name: 'cost', description: 'Show cost' },
+  { name: 'doctor', description: 'Check the installation' },
+  { name: 'effort', description: 'Set effort' },
+  { name: 'export', description: 'Export the conversation' },
+  { name: 'fast', description: 'Fast mode' },
+  { name: 'help', description: 'Show help' },
+  { name: 'hooks', description: 'Manage hooks' },
+  { name: 'ide', description: 'Connect an editor' },
+  { name: 'init', description: 'Write a CLAUDE.md' },
+  { name: 'login', description: 'Sign in' },
+  { name: 'logout', description: 'Sign out' },
+  { name: 'mcp', description: 'Tool servers' },
+  { name: 'memory', description: 'Edit memory files' },
+  { name: 'model', description: 'Switch model' },
+  { name: 'output-style', description: 'Pick an output style' },
+  { name: 'permissions', description: 'Manage permissions' },
+  { name: 'plugin', description: 'Manage plugins' },
+  { name: 'recap', description: 'Recap the conversation' },
+  { name: 'release-notes', description: 'Show release notes' },
+  { name: 'reload-plugins', description: 'Reload plugins' },
+  { name: 'resume', description: 'Resume a conversation' },
+  { name: 'rewind', description: 'Rewind the conversation' },
+  { name: 'status', description: 'Show status' },
+  { name: 'statusline', description: 'Set up the status line' },
+  { name: 'terminal-setup', description: 'Set up the terminal' },
+  { name: 'theme', description: 'Pick a theme' },
+  { name: 'usage', description: 'Show plan usage' },
+  { name: 'vim', description: 'Toggle vim keys' },
+]
+export const isFixedBuiltin = (name: string): boolean => FIXED_BUILTINS.some((c) => c.name === name)
+/** The fixed list as inventory rows (route as routeFor says), for a `/` list with no inventory yet. */
+export const fixedBuiltinCommands = (): InventoryCommandT[] =>
+  FIXED_BUILTINS.map((c) => ({
+    ...c,
+    source: 'builtin' as const,
+    route: routeFor({ source: 'builtin', name: c.name }),
+  }))
+
+/**
+ * Built-ins that open a menu or a prompt in the terminal, so the answer is not a line of output: the row says to finish
+ * there. `/model` and `/effort` are interactive only without an argument.
+ */
+const INTERACTIVE_BUILTINS = new Set([
+  'config',
+  'login',
+  'logout',
+  'permissions',
+  'agents',
+  'hooks',
+  'memory',
+  'resume',
+  'theme',
+  'terminal-setup',
+  'ide',
+  'add-dir',
+  'bug',
+  'doctor',
+  'help',
+  'install-github-app',
+  'output-style',
+  'plugin',
+  'privacy-settings',
+  'rewind',
+  'status',
+  'statusline',
+  'vim',
+  'export',
+  'mcp',
+])
+export function isInteractiveBuiltin(name: string, args: string): boolean {
+  if ((name === 'model' || name === 'effort') && args.trim() === '') return true
+  if (name === 'mcp' && args.trim() !== '') return false
+  return INTERACTIVE_BUILTINS.has(name)
+}
+
+/** The one line typed into the pane for a built-in: the name, one space, the args, control characters removed. Never a newline. */
+export function typedCommandLine(name: string, args: string | undefined): string {
+  const clean = (args ?? '').replace(new RegExp(BAD_ARG.source, 'g'), ' ').replace(/\s+/g, ' ').trim()
+  return clean ? `/${name} ${clean}` : `/${name}`
 }
 
 // ---- model and effort (C4.4) --------------------------------------------------------------------------------------
@@ -602,7 +776,7 @@ export type ModEventT = z.infer<typeof ModEvent>
 export const ModControl = z
   .strictObject({
     control_id: Ulid,
-    action: SessionControlAction,
+    action: SessionControlAction.exclude(['type_command']),
     turn_id: z.string().max(64).optional(),
     command: z.string().max(64).optional(),
     /** Always 'builtin' with a command: the mod refuses a name its `$.command.list()` also shows under another source. */

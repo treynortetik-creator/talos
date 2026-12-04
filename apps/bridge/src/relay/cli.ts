@@ -28,14 +28,16 @@ import { appDetail, appFailureText, appResult, requestRedeploy } from './redeplo
 
 /** `railway`: tests hand in their stand-in Railway here, so a run never depends on a process-wide setting another test can move. */
 /** `feedUrl`: TESTS ONLY, this run's releases list (release-feed.ts feedDeps). */
-export type RelayCliDeps = { secrets?: SecretStore; railway?: RailwayOptions; feedUrl?: string }
+/** `fetch`: TESTS ONLY, the HTTP call `relay invite` makes to the relay's public descriptor. */
+export type RelayCliDeps = { secrets?: SecretStore; railway?: RailwayOptions; feedUrl?: string; fetch?: typeof fetch }
 
-export const RELAY_USAGE = `usage: talos-app relay connect | status | update | auto on|off | disconnect
+export const RELAY_USAGE = `usage: talos-app relay connect | status | update | auto on|off | disconnect | invite --host <host> [--json]
   connect      let this computer update your online relay (you paste a Railway token; terminal only)
   status       what is connected, whether auto-update is on, and the last update
   update       move your online relay to the newest release now
   auto on|off  update the relay by itself when a new release appears
-  disconnect   forget the token and stop updating the relay`
+  disconnect   forget the token and stop updating the relay
+  invite       make the one-time link that lets someone join your relay (prints the link and JOIN_CODE)`
 
 export const POLL_MS = 10_000
 export const POLL_LIMIT = 60 // ten minutes of ten-second looks
@@ -57,6 +59,8 @@ export async function cmdRelay(env: BridgeEnv, args: string[], io: CliIO, deps: 
     switch (sub) {
       case 'connect':
         return await connect(env, rest, io, secrets, deps.railway)
+      case 'invite':
+        return await (await import('./invite-cli.ts')).cmdRelayInvite(rest, io, deps.fetch)
       case 'status':
         return status(env, io)
       case 'update':

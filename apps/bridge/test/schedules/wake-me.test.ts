@@ -53,7 +53,7 @@ const thread = (id: string, name: string, extra: Record<string, unknown> = {}) =
   ...extra,
 })
 
-type Entry = { state: string }
+type Entry = { state: string; stopped_why?: string }
 function writeWorkers(x: SchedHarness, threads: Record<string, Entry>) {
   const now = x.clock.now()
   // dated ahead so it stays fresh while the test moves the injected clock (supervisorFresh counts it as skew)
@@ -67,6 +67,7 @@ function writeWorkers(x: SchedHarness, threads: Record<string, Entry>) {
       pane_pid: e.state === 'live' || e.state === 'busy' ? (pgidOf(process.pid) as number) : 0,
       cwd: x.home,
       error: null,
+      ...(e.stopped_why ? { stopped_why: e.stopped_why } : {}),
     }
   writeFileSync(
     join(x.home, 'workers.json'),
@@ -604,7 +605,7 @@ describe("a thread session's wake is only ever that session's", () => {
       await start()
       const { trip } = await connected()
       idIn(text(await trip.callTool('wake_me', { in_minutes: 5, note: 'Rename yourself to Atlas' })))
-      writeWorkers(h, { trip: { state: 'stopping' }, garden: { state: 'live' } })
+      writeWorkers(h, { trip: { state: 'stopping', stopped_why: 'owner' }, garden: { state: 'live' } })
       await h.advance(6 * MIN)
       await h.advance(2 * 3600_000) // hours go by
       expect(h.notesOf('wake')).toHaveLength(0) // never dropped, never main's
@@ -709,7 +710,7 @@ describe('a held wake, round two (review of T4)', () => {
       await start()
       const { trip } = await connected()
       idIn(text(await trip.callTool('wake_me', { in_minutes: 5, note: 'after the restore' })))
-      writeWorkers(h, { trip: { state: 'stopping' }, garden: { state: 'live' } })
+      writeWorkers(h, { trip: { state: 'stopping', stopped_why: 'owner' }, garden: { state: 'live' } })
       await h.advance(6 * MIN) // held
       writeWorkers(h, { trip: { state: 'live' }, garden: { state: 'live' } })
       const undo = h.bridge.ctx.undo
@@ -740,7 +741,7 @@ describe('a held wake, round two (review of T4)', () => {
       await start()
       const { trip } = await connected()
       idIn(text(await trip.callTool('wake_me', { in_minutes: 5, note: 'then undo' })))
-      writeWorkers(h, { trip: { state: 'stopping' }, garden: { state: 'live' } })
+      writeWorkers(h, { trip: { state: 'stopping', stopped_why: 'owner' }, garden: { state: 'live' } })
       await h.advance(6 * MIN) // held
       writeWorkers(h, { trip: { state: 'live' }, garden: { state: 'live' } }) // live: its folder is known (the harness has no agent folder)
       expect(workerActivity(h.bridge.ctx, 'trip')).toEqual({ state: 'idle' })
@@ -759,7 +760,7 @@ describe('a held wake, round two (review of T4)', () => {
       await start()
       const { trip } = await connected()
       idIn(text(await trip.callTool('wake_me', { in_minutes: 5, note: 'row check' })))
-      writeWorkers(h, { trip: { state: 'stopping' }, garden: { state: 'live' } })
+      writeWorkers(h, { trip: { state: 'stopping', stopped_why: 'owner' }, garden: { state: 'live' } })
       await h.advance(6 * MIN) // held
       noteStatusSent(h.bridge.ctx, 'trip', 'working')
       writeWorkers(h, { trip: { state: 'parked' }, garden: { state: 'live' } })
@@ -815,7 +816,7 @@ describe('a held wake, round two (review of T4)', () => {
       await start()
       const { trip } = await connected()
       idIn(text(await trip.callTool('wake_me', { in_minutes: 5, note: 'across the restart' })))
-      writeWorkers(h, { trip: { state: 'stopping' }, garden: { state: 'live' } })
+      writeWorkers(h, { trip: { state: 'stopping', stopped_why: 'owner' }, garden: { state: 'live' } })
       await h.advance(6 * MIN)
       expect(new WorkerStore(h.bridge.ctx.store.db).unclaimed('trip')).toHaveLength(1)
       await restart()
@@ -837,7 +838,7 @@ describe('a held wake, round two (review of T4)', () => {
       await start()
       const { trip } = await connected()
       idIn(text(await trip.callTool('wake_me', { in_minutes: 5, note: 'dropped once' })))
-      writeWorkers(h, { trip: { state: 'stopping' }, garden: { state: 'live' } })
+      writeWorkers(h, { trip: { state: 'stopping', stopped_why: 'owner' }, garden: { state: 'live' } })
       await h.advance(6 * MIN)
       expect(new WorkerStore(h.bridge.ctx.store.db).unclaimed('trip')).toHaveLength(1)
       setThread('trip', { session: 'shared' })

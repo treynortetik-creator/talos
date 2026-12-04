@@ -60,7 +60,7 @@ export const HELP_SECTIONS: Section[] = [
       },
       {
         kind: 'p',
-        text: '[[Terminal]] is the Mac’s Terminal app. The {{talos-app}} command does a few jobs from there, such as adding a device or reading the log. Many Settings are saved on your Mac and copied to every device, so those pages are read-only while your Mac is offline.',
+        text: 'Many Settings are saved on your Mac and copied to every device, so those pages are read-only while your Mac is offline.',
       },
     ],
   },
@@ -80,8 +80,8 @@ export const HELP_SECTIONS: Section[] = [
           { q: 'Sign out of every device', where: [w('settings', 'Account', 'Sign out everywhere')] },
           {
             q: 'Add a device',
-            where: [w('terminal', 'talos-app enroll')],
-            note: 'Run it on your Mac. On a phone or computer browser, open the link it prints on that device. For the iPhone app, copy the link and paste it into the app ([[Paste a setup link]], on its sign-in screen): opening the link on the iPhone opens Safari, which sets up a Home Screen copy instead. ((Settings → Account → Add a device)) gives the short version.',
+            where: [w('settings', 'Account', 'Add a device')],
+            note: 'In the Talos menu on your Mac, choose Connect a phone… to get the link. On a phone or computer browser, open that link on that device. For the iPhone app, copy the link and paste it into the app ([[Paste a setup link]], on its sign-in screen): opening the link on the iPhone opens Safari, which sets up a Home Screen copy instead. ((Settings → Account → Add a device)) gives the short version.',
           },
           {
             q: 'Stop chat notifications on every device',
@@ -256,10 +256,10 @@ export const HELP_SECTIONS: Section[] = [
         items: [
           'On a Mac that is not set up yet, Talos opens [[Set up Talos…]] by itself (it is also in the Menu bar). It gets itself ready, you sign in to Claude, and you choose whether to connect your phone. Then your agent starts and says hello. Nothing else is needed here.',
           'To use a folder you already have, choose [[Use a folder I already have…]] in the Menu bar. Type or browse to the folder, then press Create (a new Talos agent in a new or empty folder), Adopt (a Claude Code folder you already use: a card shows what would change, and only its tool settings, plus the hooks of any tool apps you have, change) or Choose (a Talos agent folder you already have). To use your own start-up command instead, open ((Talos Settings → Advanced → Take over or import)), paste the whole command and press Import.',
-          'Connect this Mac: [[Connect this Mac…]] in the Window menu, in the Menu bar, or in ((Talos Settings → Phone & Mac)). Talos shows four words in a small Sign this Mac in window: press The words match when they are the same as the Talos window (They don\u2019t match if they differ). With the button you never type in a terminal. If the button cannot start it, the Set up Talos window shows the exact command with a Copy button. Run it in Terminal, paste the link it prints into the Talos window (not a browser), and type y in Terminal when the four words match.',
+          'Connect this Mac: [[Connect this Mac…]] in the Window menu, in the Menu bar, or in ((Talos Settings → Phone & Mac)). Talos shows four words in a small Sign this Mac in window: press The words match when they are the same as the Talos window (They don\u2019t match if they differ). The button does all of it for you.',
           'Allow the macOS permissions in ((Talos Settings → Privacy & access)).',
           'Start your agent: ((Menu bar → Start your agent)). The first start of an agent folder shows a confirmation in a Talos popup that you answer yourself.',
-          'Add your phone: run {{talos-app enroll}} in Terminal. For a phone browser, open the link it prints on the phone. For the iPhone app, copy the link and paste it into the app with [[Paste a setup link]] on its sign-in screen: opening the link on the iPhone opens Safari, which sets up a Home Screen copy instead.',
+          'Add your phone: in the Talos menu on your Mac, choose Connect a phone… to get a link or code. For a phone browser, open the link on the phone. For the iPhone app, copy the link and paste it into the app with [[Paste a setup link]] on its sign-in screen: opening the link on the iPhone opens Safari, which sets up a Home Screen copy instead.',
         ],
       },
       {
@@ -291,7 +291,7 @@ export const HELP_SECTIONS: Section[] = [
             steps: [
               'Look at the Talos icon in the Mac menu bar. A head with a slash through it means your agent, Talos on your Mac or the Talos server is down. Choose [[Start your agent]] if your agent is stopped.',
               'A Mac that has gone to sleep cannot answer. While it is plugged in, [[Keep my Mac awake while it’s plugged in]] in ((Talos Settings → General)) stops it sleeping on its own. A closed lid or Sleep from the Apple menu still puts it to sleep.',
-              'In Terminal, {{talos-app status}} and {{talos-app doctor}} say what is wrong in plain lines, and {{talos-app logs}} shows the log of Talos on your Mac.',
+              'Choose [[Show problem report]] in the Advanced menu: it opens the log file in Finder.',
               '((Settings → Health)) on your phone shows what the server can see, even while the Mac is off.',
             ],
           },
@@ -299,7 +299,7 @@ export const HELP_SECTIONS: Section[] = [
             id: 'locked-out',
             q: 'I am locked out on my iPhone',
             steps: [
-              'The iPhone app signs in with a setup link from your Mac, not a password. On the Mac, run {{talos-app enroll}} in Terminal.',
+              'The iPhone app signs in with a setup link from your Mac, not a password. In the Talos menu on your Mac, choose Connect a phone… to get a new one.',
               'On the iPhone, press [[Paste a setup link]] on the sign-in screen and paste the link.',
               'Signing out of the iPhone app, or removing it, always needs a new link. Nothing is deleted from your Mac.',
             ],
@@ -317,8 +317,8 @@ export const HELP_SECTIONS: Section[] = [
             q: 'No replies after a restart',
             steps: [
               'The first lines of the Menu bar menu say Agent, Talos server and Your Mac. If Your Mac says checking or not connected while your agent is running, restart your agent once ([[Restart your agent]]) so it runs the current version of Talos on your Mac.',
-              'If Talos says “Another agent is already using this account”, your agent is still running in Terminal. Stop that one first.',
-              'Run {{talos-app doctor}} in Terminal. It lists what does not match, and {{talos-app logs}} shows the end of the log of Talos on your Mac.',
+              'If Talos says “Another agent is already using this account”, your agent is still running in another window. Stop that one first.',
+              'Choose [[Show problem report]] in the Advanced menu: it opens the log file in Finder.',
             ],
           },
         ],
@@ -487,7 +487,7 @@ export const HELP_SECTIONS: Section[] = [
       },
       {
         kind: 'p',
-        text: 'What goes with it: the versions of the app, Talos on your Mac, the Talos server and Claude Code, which thread and screen you were on, the recent errors, and the last 200 log lines. Keys, tokens and your home folder are taken out first, the same way {{talos-app report}} does. The last 5 messages of the thread go along only if you turn that on. [[Preview everything that will be sent]] shows every word of it.',
+        text: 'What goes with it: the versions of the app, Talos on your Mac, the Talos server and Claude Code, which thread and screen you were on, the recent errors, and the last 200 log lines. Keys, tokens and your home folder are taken out first. The last 5 messages of the thread go along only if you turn that on. [[Preview everything that will be sent]] shows every word of it.',
       },
     ],
   },
@@ -497,15 +497,15 @@ export const HELP_SECTIONS: Section[] = [
     blocks: [
       {
         kind: 'p',
-        text: 'Logs. The Mac app writes its log to ~/Library/Logs/Talos/supervisor.log. ((Talos Settings → Advanced)) has [[Show the Mac app’s log]], which opens it in Finder, and [[Show settings file]] for your Talos Settings file. Talos on your Mac writes bridge.log in ~/.config/talos/app (or the folder named by TALOS_APP_HOME). {{talos-app logs}} prints it, and {{talos-app report}} makes one file you can send with a bug report; it has keys, tokens and your home folder removed.',
+        text: 'Logs. The Mac app writes its log to ~/Library/Logs/Talos/supervisor.log. ((Talos Settings → Advanced)) has [[Show the Mac app’s log]], which opens it in Finder, and [[Show settings file]] for your Talos Settings file. Talos on your Mac writes bridge.log in ~/.config/talos/app (or the folder named by TALOS_APP_HOME). [[Show problem report]] in the Advanced menu opens the log file in Finder.',
       },
       {
         kind: 'p',
-        text: 'Updating. The Mac app can update itself. Choose [[Check for Updates…]] in the Talos menu at the top of the screen, or in the Menu bar menu. [[About Talos]] in the same menu opens a small Talos window with the version and a Check for Updates button; the answer (up to date, an update ready, or why it cannot update yet) shows right there, with Update now or Allow updates when one is needed. If Talos asks “Allow Talos to update itself?”, it has found a Talos code folder it has not used before: press Allow updates only if it is the folder you installed from (Not now hides it until the next update or the next time Talos starts, and [[Allow updates…]] in the Menu bar menu brings it back). A small window shows what is happening: downloading, waiting for the Talos server, waiting for a quiet moment, restarting your agent, done. If something goes wrong it says so in one line and where the log is. When an update has been downloaded and checked, the item reads Update to, with a version and a dot. Click Update now to install it as soon as your agent is not in the middle of a turn (the Return key never presses it, and it never installs while you are typing), or Later to keep it for a quiet moment (Talos then installs it by itself when no agent is working, and waits up to 2 hours for that). One update moves the app, the Talos folder and your agent together; your agent restarts and carries on its conversation. The Talos server does not follow releases by itself: if the window says it is behind, redeploy it in Railway. If you use Terminal instead, run {{talos-app update}} from your Talos folder, then restart the agent: it keeps running the old code until you do. If you build the Mac app yourself, run apps/desktop/scripts/build-app.sh and then apps/desktop/scripts/install.sh from the Talos folder; with tmux the agent keeps running through it. The iPhone app updates through TestFlight.',
+        text: 'Updating. The Mac app can update itself. Choose [[Check for Updates…]] in the Talos menu at the top of the screen, or in the Menu bar menu. [[About Talos]] in the same menu opens a small Talos window with the version and a Check for Updates button; the answer (up to date, an update ready, or why it cannot update yet) shows right there, with Update now or Allow updates when one is needed. If Talos asks “Allow Talos to update itself?”, it has found a Talos code folder it has not used before: press Allow updates only if it is the folder you installed from (Not now hides it until the next update or the next time Talos starts, and [[Allow updates…]] in the Menu bar menu brings it back). A small window shows what is happening: downloading, waiting for the Talos server, waiting for a quiet moment, restarting your agent, done. If something goes wrong it says so in one line and where the log is. When an update has been downloaded and checked, the item reads Update to, with a version and a dot. Click Update now to install it as soon as your agent is not in the middle of a turn (the Return key never presses it, and it never installs while you are typing), or Later to keep it for a quiet moment (Talos then installs it by itself when no agent is working, and waits up to 2 hours for that). One update moves the app, the Talos folder and your agent together; your agent restarts and carries on its conversation. The Talos server does not follow releases by itself: if the window says it is behind, redeploy it in Railway. After an update, choose [[Restart your agent]] so it runs the new code: it keeps running the old code until you do. If you build the Mac app yourself, run apps/desktop/scripts/build-app.sh and then apps/desktop/scripts/install.sh from the Talos folder; with tmux the agent keeps running through it. The iPhone app updates through TestFlight.',
       },
       {
         kind: 'p',
-        text: 'Uninstalling. Turn off [[Open Talos when I log in]] in ((Talos Settings → General)), choose [[Disconnect this Mac…]] in ((Talos Settings → Phone & Mac)), then quit Talos and delete Talos.app from the Applications folder inside your home folder. Your settings are in ~/Library/Application Support/Talos and your logs in ~/Library/Logs/Talos; delete them if you want them gone. To remove the rest, follow “Uninstalling” in docs/SETUP.md. It lists the talos-app entry in the agent folder’s .mcp.json, the ~/.config/talos/app folder (your message history is in there) and the Railway project.',
+        text: 'Uninstalling. Turn off [[Open Talos when I log in]] in ((Talos Settings → General)), choose [[Disconnect this Mac…]] in ((Talos Settings → Phone & Mac)), then quit Talos and delete Talos.app from the Applications folder inside your home folder. Your settings are in ~/Library/Application Support/Talos and your logs in ~/Library/Logs/Talos; delete them if you want them gone. To remove the rest, follow “Uninstalling” in docs/SETUP.md. It lists the Talos entry in the agent folder’s .mcp.json, the ~/.config/talos/app folder (your message history is in there) and the Railway project.',
       },
     ],
   },

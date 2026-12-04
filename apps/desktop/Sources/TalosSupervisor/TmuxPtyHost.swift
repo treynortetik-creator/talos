@@ -8,7 +8,7 @@ import TalosDesktopCore
 /// in the server's or the session's environment, which tmux would hand to other panes.
 public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
   public let kind = HostKind.tmux
-  private let baseCommands: TmuxCommands
+  let baseCommands: TmuxCommands
   /// The supervised pane's id (`%N`), remembered in the session option `@talos_pane` across app restarts.
   private var paneId: String?
   static let paneOption = "talos_pane"
@@ -32,15 +32,15 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
   private var _onExit: (@Sendable (ExitInfo) -> Void)?
   /// Environment for tmux itself, never a launch's: a server takes its global environment from the client that starts it, so
   /// only the plain basics (`LaunchFile.serverBasics`). TMUX/TMUX_TMPDIR are not among them, so every call finds the same socket.
-  private let tmuxEnv: [String: String]
+  let tmuxEnv: [String: String]
   private var lastRows: [String] = []
   /// Where each launch's file is written (`LaunchFile`): a 0700 folder under the Talos home.
   let launchDir: String
   /// How tmux is run, and how a signal is sent to the server. The real ones unless a test swaps them (a fake tmux that races).
   typealias Runner = @Sendable ([String], [String: String]?, Double) -> RunResult
   typealias ServerSignaller = @Sendable (Int32, Int32) -> Void
-  private let runner: Runner
-  private let sendSignal: ServerSignaller
+  let runner: Runner
+  let sendSignal: ServerSignaller
   /// Polls in a row that found the pane dead with neither an exit status nor a signal yet. Under `lock`: start, restart and attach reset it while the poll counts.
   private var deadUnread = 0
   /// Polls a dead pane may show no exit status yet before the exit is reported as it is.
@@ -77,6 +77,20 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
   }
 
   public var childPid: Int32? { lock.withLock { _childPid } }
+
+  /// The tmux socket this host runs on (`-L <name>`).
+  public var socketName: String { baseCommands.socket }
+
+  /// The server this host knew is gone (the owner's reset): the pane and the agent it remembered are of the old server.
+  func forgetServerState() {
+    lock.withLock {
+      paneId = nil
+      _childPid = nil
+      _childStart = nil
+      unansweredReads = 0
+      startOverUnknown = false
+    }
+  }
 
   /// Records the agent's pid together with its start time, so a later refusal is judged against THIS process.
   func recordChild(_ pid: Int32, start: Double? = nil) {
@@ -289,6 +303,9 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
       let t = line.split(separator: " ").map(String.init)
       guard let first = t.first, URL(fileURLWithPath: first).lastPathComponent == "tmux" else { return false }
       guard let i = t.firstIndex(of: "-L"), t.indices.contains(i + 1), t[i + 1] == socket else { return false }
+      // the server keeps the argv of the client that made it: a `new-session` with the launch markers chained after it (`; set-option …`) is
+      // still the server, whatever else follows the `;`
+      if t.contains("new-session") { return true }
       return !t.contains { clientCommands.contains($0) }
     }
   }
@@ -401,7 +418,7 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
       _childStart = nil
     }
     try launching(executable, args, env) { file in
-      let create = baseCommands.newSession(argv: LaunchFile.tmuxArgv(file), cwd: cwd)
+      let create = baseCommands.newSession(argv: LaunchFile.tmuxArgv(file), cwd: cwd, markers: markersForLaunch)
       var r = tmux(create)
       // A server that was shutting down (the last session had just been killed) creates nothing; ask again (bounded).
       for _ in 0..<3 where TmuxCommands.saysServerWentAway(status: r.status, stderr: r.err, timedOut: r.timedOut) {
@@ -482,7 +499,7 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
     try launching(executable, args, env) { file in
       if paneGone {
         // Our pane is gone but the session lives on (someone else's pane in it): a new window, never their pane.
-        let r = tmux(baseCommands.newWindow(argv: LaunchFile.tmuxArgv(file), cwd: cwd))
+        let r = tmux(baseCommands.newWindow(argv: LaunchFile.tmuxArgv(file), cwd: cwd, markers: markersForLaunch))
         if Self.launchUnknown(r) {
           lock.withLock {
             paneId = nil
@@ -500,7 +517,7 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
       // A fresh screen and history: a notice or dialog from the previous run must never be read as this run's. The second
       // clear is part of the respawn command itself (see `respawnPane`), never a later call.
       tmux(commands.clearHistory())
-      let r = tmux(commands.respawnPane(argv: LaunchFile.tmuxArgv(file), cwd: cwd))
+      let r = tmux(commands.respawnPane(argv: LaunchFile.tmuxArgv(file), cwd: cwd, markers: markersForLaunch))
       if Self.launchUnknown(r) { throw PtyHostError.paneUnreadable(launched: true) }
       guard r.ok else { throw PtyHostError.startFailed(r.err.trimmingCharacters(in: .whitespacesAndNewlines)) }
       try adoptPane()
@@ -802,7 +819,19 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
     }
   }
 
-  public func setMarker(_ key: String, _ value: String) { tmux(baseCommands.setOption(key, value)) }
+  public func setMarker(_ key: String, _ value: String) { _ = setMarkerChecked(key, value) }
+
+  public func setPendingMarkers(_ markers: [String: String]) { lock.withLock { pendingMarkers = markers } }
+  private var pendingMarkers: [String: String] = [:]
+  private var markersForLaunch: [String: String] { lock.withLock { pendingMarkers } }
+
+  public func setMarkerChecked(_ key: String, _ value: String) -> Bool { tmux(baseCommands.setOption(key, value)).ok }
+
+  /// An unset option is tmux's `invalid option` (exit 1); a timeout, a refused socket or a session that is not there says nothing about it.
+  public func markerRead(_ key: String) -> MarkerRead {
+    let r = tmux(baseCommands.showOption(key))
+    return AttachOwnership.read(status: r.status, timedOut: r.timedOut, stdout: r.out, stderr: r.err)
+  }
 
   public func marker(_ key: String) -> String? {
     let r = tmux(baseCommands.showOption(key))

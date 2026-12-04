@@ -296,6 +296,21 @@ public enum WorkerNotice {
     return "This thread's session was stopped in the middle of a turn: Talos restarted while it was stopping, and the turn was still running \(min) min after the stop was asked for. The conversation is kept."
   }
 
+  /// An owner's control (Restart, Start fresh, Resume) held for a session slot that never came: the record kind, and the thread's one line.
+  /// The Linux supervisor's `wakeHeldDroppedText`, with the reason added.
+  public static func controlDroppedKind(action: String) -> String { "control dropped: \(action)" }
+
+  public static func controlDroppedLine(action: String) -> String? {
+    let what: String
+    switch action {
+    case "restart": what = "restart this thread's session"
+    case "fresh": what = "start a fresh conversation for this thread"
+    case "resume": what = "resume this thread's session"
+    default: return nil
+    }
+    return "Talos did not \(what): every session slot stayed busy, so it was dropped before it could start. Nothing was changed."
+  }
+
   /// The computer-use permission dialog left on a thread's pane (the hourly limit of Escapes, or an Escape that did not take). It invites
   /// no answer: Enter on its first row opens System Settings, so the one thing the owner is told to do is the one key Talos sends.
   public static let computerUseLine =

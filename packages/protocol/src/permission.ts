@@ -289,7 +289,7 @@ export function permissionHiddenReasons(r: PermissionRequestT): PermissionHidden
   const both = `${r.description}\n${r.input_preview}`
   if (both.includes('⋯')) out.push('elided')
   if (both.includes('(value unserializable)')) out.push('unserializable')
-  if (/…\s*$/.test(r.input_preview)) out.push('truncated')
+  if (/\u2026\s*$/.test(r.input_preview)) out.push('truncated')
   // The mask also hits key names, so a displayed key may not be the real one (channels reference): a hidden part.
   if (r.description.includes('[REDACTED]') || r.input_preview.includes('[REDACTED]')) out.push('redacted')
   if (

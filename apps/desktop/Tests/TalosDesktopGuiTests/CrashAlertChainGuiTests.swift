@@ -10,7 +10,7 @@ import TalosSupervisor
 /// `SupervisorController.handle` -> `notice` -> `StatusCoordinator.start`'s subscription -> the quiet window -> `Notifier.show`.
 /// Runs only with TALOS_GUI_TESTS=1, on the scratch HOME that `TmuxWorld.root` sets.
 @MainActor
-@Suite("Crash alert chain", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
+@Suite("Crash alert chain", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
 struct CrashAlertChainGuiTests {
   @MainActor private final class World {
     let model: SupervisorController
@@ -25,7 +25,7 @@ struct CrashAlertChainGuiTests {
       TmuxWorld.hookBundle()
       try #require(SupervisorController.configPath.hasPrefix(TmuxWorld.root), "refusing to build a controller on the real config")
       try? FileManager.default.removeItem(atPath: SupervisorController.configPath)
-      model = SupervisorController(store: MemoryStore())
+      model = SupervisorController(store: MemoryStore(), socket: guiTestSocket)
       Notifier.shared.resetRateLimitForTest()
       Notifier.shared.observer = { [unowned self] in banners.append($0) }
       coordinator.start(model: model)

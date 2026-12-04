@@ -2,6 +2,24 @@
 
 ## Next release
 
+- **A headless block tells the owner once.** When `headless.blocked` is made, one plain line (what is paused, since when, what to do)
+  goes through the `notify` command with no job named, so it reaches the owner's own thread and not the stalled job's. The send is
+  bounded (`ch_step`); `headless.blocked.notified` records the block that was told, only after the send succeeded, so a failed send is
+  tried again by every later tick until it goes out once. A block keeps its first `since` while it lasts (a later stall or a failed
+  Retry probe does not move it, and the first of two runs that stall together makes the file), so one block is one line; a new block
+  after a Retry is told again. `chronos-notify` with `CHRONOS_NOTIFY_STRICT=1` exits 3 (config unreadable) or 4 (no command set), and
+  neither counts as sent; a marker that cannot be written, or a missing command, is logged once and not retried for an hour.
+
+- **A stall that is the plan's usage limit does not block headless.** If a run stalls and a rate-limit record written since the run
+  started says rejected, or Claude Code's own limit wording ("usage limit reached", "you've hit your limit", "5-hour limit reached")
+  is in its output or error stream, no block or `stalled-` marker is made. The row keeps status `launch_stalled` (an older Talos
+  rejects an unknown status and an unknown field) with `reason: usage_limited` in runs.jsonl, and the run's `summary` says why. The
+  job rests in `state/limited-<id>` (unix seconds) until a minute after the reset of the window that was rejected, capped at 6 hours
+  (5-hour window) or 8 days (weekly), an hour when no reset is known. It is not a run claim: Run now works and an update does not
+  count the job as busy. What the owner is told depends on the job: it runs again by itself only when the rest ends inside its
+  catch-up window; otherwise (and always for a one-time job) it says Run now is the way. A rate-limit line from gh or an MCP server
+  is not evidence.
+
 - **`chronos list` shows a paused job as `paused`.** A pause (one job, or everything) leaves `enabled` alone, so the list said `on`
   with a next fire time for a job that nothing would start. It now says `paused` with no next time; `disabled` is unchanged.
   `health` no longer reports a paused job under `missed_recently`, nor any job while everything is paused.

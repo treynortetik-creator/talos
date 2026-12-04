@@ -30,6 +30,23 @@ const base = z.object({
     .string()
     .regex(/^[A-Za-z0-9_-]{43}$/)
     .optional(),
+  /**
+   * A one-time invite code for a Mac that has no key here yet (POST /bridge/join), made by `talos-app relay invite`: base64url, 16 to 128
+   * characters. Only its sha256 is stored, at first boot, with a 7-day life. Unset: nothing can join.
+   */
+  JOIN_CODE: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{16,128}$/)
+    .optional(),
+  /**
+   * When JOIN_CODE stops working: `2026-12-09T10:00:00.000Z` (`talos-app relay invite` prints it, seven days after it made the
+   * code). Required whenever JOIN_CODE is set. A code already past it is stored as expired, so a wiped data folder cannot re-arm it.
+   */
+  JOIN_CODE_EXPIRES_AT: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/, { message: 'must be an ISO time ending in Z' })
+    .refine((v) => !Number.isNaN(Date.parse(v)), { message: 'must be a real time' })
+    .optional(),
   /** 1 = the env key wins over rotated keys in the database (recovery). */
   BRIDGE_PUBKEY_FORCE: flag01,
   /** 32 random bytes, base64 (`openssl rand -base64 32`). AES-256-GCM key for data at rest. */
@@ -162,6 +179,12 @@ export const RelayEnvSchema = base.superRefine((env, ctx) => {
       code: 'custom',
       path: ['SESSION_IDLE_DAYS'],
       message: 'must not be longer than SESSION_TTL_DAYS (a sign-in cannot idle past its own end)',
+    })
+  if (env.JOIN_CODE && !env.JOIN_CODE_EXPIRES_AT)
+    ctx.addIssue({
+      code: 'custom',
+      path: ['JOIN_CODE_EXPIRES_AT'],
+      message: 'required with JOIN_CODE (talos-app relay invite prints both)',
     })
   const origin = new URL(env.PUBLIC_ORIGIN)
   if (env.NODE_ENV === 'production') {

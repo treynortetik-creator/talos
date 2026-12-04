@@ -1,6 +1,8 @@
 // What Main's launch says about itself, where the launch is made (worker-policy.ts mainArgsWithGuards): the audit line for what the
 // guards missed, and, when config.json could not be read, one audit line (which way the extra lock was kept) and, only when it was kept
 // on, one plain notice.
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { MainLaunch } from '../guards/main-launch.ts'
 import type { MainEvent } from './notices.ts'
 
@@ -19,10 +21,38 @@ export function claimLeftOut(names: readonly string[]): boolean {
 export const mcpLeftOutLine = (names: readonly string[]): string =>
   `The extra lock left out ${names.length === 1 ? 'this MCP server' : 'these MCP servers'} because ${names.length === 1 ? 'it' : 'they'} didn't pass its check: ${names.join(', ')}`
 
+/** Whether the extra lock is applied to Main's current launch: false while it runs with the owner's own `--settings` (sayLaunch sets it). */
+export const mainLock = { applied: true }
+
+/**
+ * Whether the extra lock is applied to Main's current launch. Linux/WSL: `sayLaunch` sets `mainLock`. Mac: the app starts Main, so it writes
+ * `guards/main-lock.json` (`{"applied":false}`) when Main runs with the owner's own `--settings` and removes it at any other start.
+ */
+export function mainLockApplied(home: string): boolean {
+  if (!mainLock.applied) return false
+  try {
+    const j = JSON.parse(readFileSync(join(home, 'guards', 'main-lock.json'), 'utf8')) as { applied?: unknown }
+    return j.applied !== false
+  } catch {
+    return true
+  }
+}
+
+/** The plain lines the owner was told once in this run (a launch's `once` lines): each line once. */
+export const onceTold = new Set<string>()
+
+/** True the first time this run hears this line. */
+export function claimOnce(line: string): boolean {
+  if (onceTold.has(line)) return false
+  onceTold.add(line)
+  return true
+}
+
 export function sayLaunch(
   r: MainLaunch,
   d: { audit: (e: string, f?: Record<string, string>) => void; tell?: (e: MainEvent) => void },
 ): void {
+  mainLock.applied = !r.unlocked
   if (r.warnings.length) d.audit('guards_not_applied', { why: r.warnings.join('; ') })
   if (r.unreadable)
     d.audit('os_sandbox_config_unreadable', {
@@ -34,6 +64,7 @@ export function sayLaunch(
       why: 'the lock is on but could not be written down as the last good reading',
     })
   if (r.note) d.tell?.({ kind: 'lock_note', text: r.note })
+  for (const line of r.once ?? []) if (claimOnce(line)) d.tell?.({ kind: 'lock_note', text: line })
   const out = r.mcp?.leftOut ?? []
   if (out.length > 0) {
     d.audit('mcp_left_out', { servers: out.join(', ') })

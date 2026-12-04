@@ -80,8 +80,9 @@ struct ThreadSessionsPaneGuiTests {
       if read -t 1 line; then echo "typed=$line" >> '\(out)'; else echo "typed=nothing" >> '\(out)'; fi
       """.write(toFile: fake, atomically: true, encoding: .utf8)
     chmod(fake, 0o755)
+    let savedBridge = SavedEnv("TALOS_APP_BRIDGE")
+    defer { savedBridge.restore() }
     setenv("TALOS_APP_BRIDGE", "1", 1)
-    defer { unsetenv("TALOS_APP_BRIDGE") }
     let pane = ThreadSessionsPane()
     let rows = [row("trip", state: "failed", code: "needs_mac", label: "trust", cwd: folder)]
     pane.source = .init(rows: { rows }, attachArgv: { _ in nil }, claudePath: { fake })

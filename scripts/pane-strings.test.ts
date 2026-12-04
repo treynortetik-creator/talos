@@ -63,12 +63,6 @@ const ALLOWED: Allowed[] = [
   // developer commands the owner types in the Mac's Terminal app (talos-app enroll, install-guards, doctor), the Run in Terminal button, and the
   // Advanced menu: no Claude Code prompt is answered there
   {
-    file: 'apps/desktop/Sources/TalosDesktop/AgentFolderPanel.swift',
-    line: 'run this in Terminal without --dry-run',
-    why: 'a developer command typed in the Mac Terminal app, not a Claude Code prompt',
-    row: 'cli',
-  },
-  {
     file: 'apps/desktop/Sources/TalosDesktop/SignIn.swift',
     line: 'Or run it yourself in Terminal:',
     why: 'a developer command typed in the Mac Terminal app, not a Claude Code prompt',
@@ -189,46 +183,10 @@ const ALLOWED: Allowed[] = [
     row: 'advanced',
   },
   {
-    file: 'apps/web/src/features/auth/EnrollPage.tsx',
-    line: 'run <code>talos-app enroll</code> in Terminal, copy the link',
-    why: 'a developer command typed in the Mac Terminal app, not a Claude Code prompt',
-    row: 'cli',
-  },
-  {
-    file: 'apps/web/src/features/auth/EnrollPage.tsx',
-    line: 'run <code>talos-app enroll</code> in Terminal; on a',
-    why: 'a developer command typed in the Mac Terminal app, not a Claude Code prompt',
-    row: 'cli',
-  },
-  {
-    file: 'apps/web/src/features/help/content.ts',
-    line: 'Run it in Terminal, paste the link it prints',
-    why: 'a developer command typed in the Mac Terminal app, not a Claude Code prompt',
-    row: 'cli',
-  },
-  {
-    file: 'apps/web/src/features/help/content.ts',
-    line: 'run {{talos-app enroll}} in Terminal.',
-    why: 'a developer command typed in the Mac Terminal app, not a Claude Code prompt',
-    row: 'cli',
-  },
-  {
     file: 'apps/web/src/features/help/content.ts',
     line: 'and answer the dialog in the pane yourself.',
     why: 'Help for the Advanced menu item Show my agent’s screen',
     row: 'advanced',
-  },
-  {
-    file: 'apps/web/src/features/help/content.ts',
-    line: 'your agent is still running in Terminal.',
-    why: 'a developer command typed in the Mac Terminal app, not a Claude Code prompt',
-    row: 'cli',
-  },
-  {
-    file: 'apps/web/src/features/help/content.ts',
-    line: 'Run {{talos-app doctor}} in Terminal.',
-    why: 'a developer command typed in the Mac Terminal app, not a Claude Code prompt',
-    row: 'cli',
   },
   {
     file: 'apps/web/src/features/threads/RunButton.tsx',
@@ -259,12 +217,6 @@ const ALLOWED: Allowed[] = [
     line: "'Run in Terminal'",
     why: 'the Run in Terminal button',
     row: 'advanced',
-  },
-  {
-    file: 'apps/web/src/lib/hostWords.ts',
-    line: 'run talos-app enroll in Terminal; on a Windows PC',
-    why: 'a developer command typed in the Mac Terminal app, not a Claude Code prompt',
-    row: 'cli',
   },
   { file: SWIFT_NOTICE, line: 'press Esc there to close it', why: 'the computer-use line for Main', row: '10' },
   // rows not converted yet
@@ -303,12 +255,6 @@ const ALLOWED: Allowed[] = [
     line: 'Press Esc in ${pane} to close the menu; if the limit is one model',
     why: "the Linux supervisor's usage-limit line: the card is Mac-only so far (FOLLOWUPS)",
     row: '7 on Linux',
-  },
-  {
-    file: 'apps/desktop/Sources/TalosDesktopCore/OnboardingText.swift',
-    line: 'only you can answer (a folder trust). Open Terminals',
-    why: 'the setup screen line for the folder-trust question',
-    row: '1',
   },
   {
     file: SESSION_SWITCHER,

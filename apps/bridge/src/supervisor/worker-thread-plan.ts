@@ -35,6 +35,8 @@ export function threadMcp(
   folder: string,
   isAgentFolder: boolean,
   others: string[],
+  /** The thread's own plugins that are installed: switched on for this thread, so its MCP list judges their servers like any other plugin's. */
+  ownPlugins: readonly string[] = [],
 ): { mcp: WorkerMcpPlan | null } | { refusal: string } {
   let mcp: WorkerMcpPlan | null = null
   if (locked) {
@@ -47,6 +49,7 @@ export function threadMcp(
         folder,
         loadsProject: isAgentFolder,
         dry: p.dry === true,
+        ownPlugins,
       },
     )
     if ('refusal' in l) return { refusal: l.refusal }
@@ -65,6 +68,7 @@ export function threadMcp(
       claudeDir: i.claudeDir,
       talosHome: i.talosHome,
       threadId: p.thread.id,
+      ownPlugins,
     })
     if (!mcp) return { refusal: "the MCP list needs a talos-app server in the agent folder's .mcp.json" }
   }
@@ -95,7 +99,8 @@ export function threadSystemPrompt(
       ...loaded.flatMap((l) => projectSettingsFiles(l.folder)),
     ]),
   )
-  const preamble = workerPreamble(i.agentDir, p.thread.id) ?? ''
+  // this file is only made outside the agent folder: the preamble names the state file by its absolute path
+  const preamble = workerPreamble(i.agentDir, p.thread.id, folder) ?? ''
   const systemPrompt = [preamble, instructions.text].filter((x) => x !== '').join('\n\n')
   if (!p.dry) writeFileAtomic(workerSystemPromptPath(i.talosHome, p.thread.id), systemPrompt, 0o600)
   return systemPrompt

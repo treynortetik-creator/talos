@@ -1,6 +1,6 @@
 // Frame dispatch: one parsed relay frame goes to its handler (socket-frames-*.ts), then to the listeners. Also the
 // system rows and the stored-owner-frame helper those handlers reach.
-import { type AttachmentRefT, type Frame, type MessageT, parseFrame } from '@talos-app/protocol'
+import { type Frame, type MessageT, ownerMessageFromFrame, parseFrame } from '@talos-app/protocol'
 import type { SocketCtx } from './socket-ctx.ts'
 import { onAppUpdate, onCardCreate, onCardUpdate, onInboxItem, onInboxUpdate } from './socket-frames-cards.ts'
 import { onCatchupBatch, onCatchupReset, onCatchupSummary, onHistoryPage, onReady } from './socket-frames-catchup.ts'
@@ -135,19 +135,12 @@ export function createSocketDispatch(c: SocketCtx) {
       if (seq !== undefined) c.patchMessage(id, (m) => ({ ...m, seq }))
       return
     }
-    c.upsertMessage({
-      id,
-      thread_id: String(raw.thread_id),
-      ...(seq !== undefined ? { seq } : {}),
-      author: 'owner',
-      kind: 'text',
-      text: String(raw.text ?? ''),
-      format: 'plain',
-      attachments: parsed.frame.attachments as AttachmentRefT[],
-      via: 'app',
-      created_at: typeof raw.ts === 'string' ? raw.ts : new Date(now()).toISOString(),
-      receipt: 'sent',
-    })
+    // The relay's own stamp is the time a live copy carries; the frame's signed `ts` is the fallback for a frame without a
+    // readable one, and now the last resort. A stamp that is not a time is never shown as one.
+    const readable = (v: unknown): v is string => typeof v === 'string' && Number.isFinite(Date.parse(v))
+    const receivedAt = (raw.relay as { received_at?: unknown } | undefined)?.received_at
+    const created_at = readable(receivedAt) ? receivedAt : readable(raw.ts) ? raw.ts : new Date(now()).toISOString()
+    c.upsertMessage(ownerMessageFromFrame(parsed.frame, { ...(seq !== undefined ? { seq } : {}), created_at }))
     if (seq !== undefined) set((s) => ({ lastSeq: Math.max(s.lastSeq, seq) }))
   }
 

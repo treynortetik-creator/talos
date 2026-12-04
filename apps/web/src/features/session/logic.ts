@@ -1,7 +1,8 @@
 // Pure helpers for the session sheet, the header chip and the `/` picker (docs/CLAUDE-CODE.md C4.5). No policy lives here:
 // routes, grammars and model rules come from @talos-app/protocol.
-import type { InventoryCommandT, SessionStateT } from '@talos-app/protocol'
+import { type InventoryCommandT, isShadowedBuiltin, type SessionStateT } from '@talos-app/protocol'
 import { dayForm } from '../../lib/format.ts'
+import { type Spend, spendOf, spendSpoken } from './spend.ts'
 import type { ContextKind, ThreadContext } from './threadContext.ts'
 
 /** Fresh = the bridge heartbeats every 10 s; three missed beats and the mod counts as gone. */
@@ -43,34 +44,7 @@ export function resetsAt(state: SessionStateT | undefined, kind: 'seven_day'): s
   return state?.rate_limits.find((r) => r.kind === kind)?.resets_at
 }
 
-/** A reading older than this says how old it is; one older than USAGE_DIM_AFTER_MS is dimmed too. */
-export const USAGE_AGE_AFTER_MS = 2 * 60_000
-export const USAGE_DIM_AFTER_MS = 15 * 60_000
-
-/**
- * How old the weekly reading is (`as_of`, the Mac's time; `nowMs` should be the relay's clock, as for card expiry). `words` is
- * "as of 3 min ago" once older than two minutes, undefined before; `dim` past fifteen. No `as_of` (an older Mac): neither. A time
- * ahead of `nowMs` (clocks a little apart) is fresh.
- */
-export function usageAge(
-  state: SessionStateT | undefined,
-  kind: 'seven_day',
-  nowMs: number,
-): { words?: string; dim: boolean } {
-  const iso = state?.rate_limits.find((r) => r.kind === kind)?.as_of
-  const t = iso === undefined ? Number.NaN : Date.parse(iso)
-  if (!Number.isFinite(t)) return { dim: false }
-  const age = Math.max(0, nowMs - t)
-  if (age <= USAGE_AGE_AFTER_MS) return { dim: false }
-  const min = Math.floor(age / 60_000)
-  const words =
-    min < 60
-      ? `as of ${min} min ago`
-      : min < 48 * 60
-        ? `as of ${Math.floor(min / 60)} h ago`
-        : `as of ${Math.floor(min / 1440)} d ago`
-  return { words, dim: age > USAGE_DIM_AFTER_MS }
-}
+export { USAGE_AGE_AFTER_MS, USAGE_DIM_AFTER_MS, usageAge } from './usageAge.ts'
 
 export function contextUsed(
   state: SessionStateT | undefined,
@@ -120,14 +94,17 @@ export const CTX_LAST_KNOWN_TEXT = 'last known'
 export function chipParts(
   state: SessionStateT | undefined,
   view?: ThreadContext,
-): { week?: number; ctx?: number; kind?: ContextKind } | undefined {
+): { week?: number; spend?: Spend; ctx?: number; kind?: ContextKind } | undefined {
   const kind = view?.kind
   if (!state && !view?.ctx && kind !== 'off') return undefined
-  const week = usedPct(state, 'seven_day')
+  // a company spend limit, when there is a reading, is shown instead of the weekly figure (spend.ts)
+  const spend = spendOf(state)
+  const week = spend ? undefined : usedPct(state, 'seven_day')
   const ctx = (view ? view.ctx : contextUsed(state))?.used
-  if (week === undefined && ctx === undefined && kind !== 'off') return undefined
+  if (week === undefined && spend === undefined && ctx === undefined && kind !== 'off') return undefined
   return {
     ...(week !== undefined ? { week } : {}),
+    ...(spend ? { spend } : {}),
     ...(ctx !== undefined ? { ctx } : {}),
     ...(kind ? { kind } : {}),
   }
@@ -137,6 +114,7 @@ export function chipParts(
 export function usageLabel(parts: ReturnType<typeof chipParts>, phase: Phase): string {
   return [
     parts?.week !== undefined ? `weekly usage ${parts.week}% used` : null,
+    parts?.spend ? spendSpoken(parts.spend) : null,
     parts?.ctx !== undefined
       ? `context ${parts.ctx}% used${parts.kind === 'last' ? `, ${CTX_LAST_KNOWN_TEXT}` : ''}`
       : parts?.kind === 'off'
@@ -150,21 +128,50 @@ export function usageLabel(parts: ReturnType<typeof chipParts>, phase: Phase): s
 
 // ---- commands -----------------------------------------------------------------------------------------------------
 
-/** Whether the composer's `/` picker (and the palette) may run a command, and why not. One rule for both. */
-export function commandBlock(cmd: InventoryCommandT, modOnline: boolean): { disabled: boolean; reason: string } {
-  const macOnly = cmd.route === 'local_only' || cmd.at_mac_only === true
-  const needsMod = cmd.route === 'control' && !modOnline
-  return {
-    disabled: macOnly || needsMod,
-    reason: macOnly
-      ? cmd.at_mac_only
-        ? 'At the Mac only'
-        : 'Run this at the Mac'
-      : needsMod
-        ? 'Needs the Talos mod'
-        : '',
-  }
+/** The words a command row shows, in one place: the picker, the palette and the Session panel all read them. */
+export const COMMAND_WORDS = {
+  runsHere: 'Runs here',
+  typed: 'Typed into the session',
+  message: 'Sends as message',
+  macOnly: 'At the Mac only',
+  shadowed: (name: string) => `Runs the built-in /${name}`,
+} as const
+
+/**
+ * How a command runs from here, one rule for the composer's `/` picker, the palette and the Session panel. A built-in the mod
+ * runs (and the mod is online) runs here; every other built-in is typed into the session's pane by the Mac; a skill or plugin
+ * command goes as a message. Nothing is disabled: a built-in is never refused for where the owner is. A built-in whose name a
+ * skill or plugin also uses is typed, with a warning on the row ("Runs the built-in /name").
+ */
+export function commandRun(
+  cmd: InventoryCommandT,
+  modOnline: boolean,
+  all: readonly InventoryCommandT[] = [],
+): { text: string; tone: 'ok' | 'neutral'; warning: string } {
+  if (cmd.source !== 'builtin')
+    return { text: cmd.at_mac_only ? COMMAND_WORDS.macOnly : COMMAND_WORDS.message, tone: 'neutral', warning: '' }
+  const shadowed = isShadowedBuiltin(all, cmd.name)
+  if (cmd.route === 'control' && modOnline && !shadowed)
+    return { text: COMMAND_WORDS.runsHere, tone: 'ok', warning: '' }
+  return { text: COMMAND_WORDS.typed, tone: 'neutral', warning: shadowed ? COMMAND_WORDS.shadowed(cmd.name) : '' }
 }
+
+/**
+ * The picker's and the palette's row state: the badge, any warning, and whether it is blocked. A built-in is never blocked; only
+ * a skill the engine marks "at the Mac only" is (it asks for a person at the keyboard).
+ */
+export function commandBlock(
+  cmd: InventoryCommandT,
+  modOnline: boolean,
+  all: readonly InventoryCommandT[] = [],
+): { disabled: boolean; reason: string; badge: string; warning: string } {
+  const r = commandRun(cmd, modOnline, all)
+  const blocked = cmd.source !== 'builtin' && cmd.at_mac_only === true
+  return { disabled: blocked, reason: blocked ? 'At the Mac only' : '', badge: r.text, warning: r.warning }
+}
+
+/** Shown, and nothing sent, when this Mac's bridge is too old to type a command into the session. */
+export const NEEDS_UPDATE_TEXT = 'Your Mac needs the update to run this here'
 
 export const GROUPS: ReadonlyArray<{ source: InventoryCommandT['source']; label: string }> = [
   { source: 'builtin', label: 'Built-in' },
@@ -179,23 +186,33 @@ export function groupCommands(cmds: readonly InventoryCommandT[]) {
   )
 }
 
+/**
+ * The `/` list for what was typed. Only a query that starts with `/` lists anything. It matches the NAME only (never the
+ * description), by substring: names that start with the text first, in list order, then the other names that contain it.
+ * "/" alone lists everything.
+ */
 export function filterCommands(cmds: readonly InventoryCommandT[], query: string, limit = 60): InventoryCommandT[] {
-  const q = query.trim().toLowerCase()
+  const typed = query.trimStart()
+  if (!typed.startsWith('/')) return []
+  const q = typed.slice(1).trim().toLowerCase()
   if (!q) return cmds.slice(0, limit)
   const starts: InventoryCommandT[] = []
   const has: InventoryCommandT[] = []
   for (const c of cmds) {
     const name = c.name.toLowerCase()
     if (name.startsWith(q)) starts.push(c)
-    else if (name.includes(q) || c.description.toLowerCase().includes(q)) has.push(c)
+    else if (name.includes(q)) has.push(c)
   }
   return [...starts, ...has].slice(0, limit)
 }
 
-export function routeBadge(c: InventoryCommandT): { text: string; tone: 'ok' | 'neutral' | 'warn' } {
-  if (c.route === 'local_only' || c.at_mac_only) return { text: 'At the Mac only', tone: 'neutral' }
-  if (c.route === 'control') return { text: 'Runs here', tone: 'ok' }
-  return { text: 'Sends as message', tone: 'neutral' }
+export function routeBadge(
+  c: InventoryCommandT,
+  modOnline = true,
+  all: readonly InventoryCommandT[] = [],
+): { text: string; tone: 'ok' | 'neutral' | 'warn' } {
+  const r = commandRun(c, modOnline, all)
+  return { text: r.text, tone: r.tone }
 }
 
 export const MODEL_LABELS: Record<string, string> = { default: 'Default', best: 'Best', fable: 'Fable' }

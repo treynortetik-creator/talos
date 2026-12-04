@@ -116,6 +116,8 @@ const MAC_ONLY_FILES = new Set([
   'permission-mode.ts', // the Talos app's permission mode: the Mac app is the only place it can change
   'tools/permission-mode.ts',
   'apps/keychain.ts', // the macOS Keychain
+  'voice/local-voice.ts', // the voice download: Apple Silicon Macs only
+  'voice/service.ts', // Settings, Voice on this Mac: only created on a Mac
   'pane-run.ts', // Run in Terminal: the terminal pane exists only in the Mac app, so every refusal there is about the Mac
 ])
 /** What a non-Mac sentence must not say (Fable: macOS and System Settings too, not only "Mac"). */
@@ -137,6 +139,10 @@ const MAC_ONLY_TEXT = [
   'could not ask the Mac app to check for a new version', // and its failure, the same guard
   'Macintosh; Intel Mac OS X 10_15_7', // the browser's user agent: what websites read, never a sentence for the owner
   'The Mac app re-pins it', // and says what to do without it
+  'offer `browser_import_logins`', // the Chrome-login import: it reads the Mac's Chrome and Keychain, so every word is about the Mac
+  "Offer to import the owner's Chrome logins", // its tool description, the same
+  'The browser panel is not running on this Mac', // its refusal, in the tool and the card
+  'No Chrome profiles were found on this Mac', // the card's refusal when Chrome has no profile
   'No scheduler is installed on this Mac. Tell the owner', // NO_SCHEDULER_TEXT, the Mac's branch of noSchedulerText()
   'On a Mac, the Talos app runs thread sessions', // MAC_SUPERVISE_LINE, printed only on a Mac (cmdSupervise, platform darwin)
   'macOS or Linux (or a WSL distro you set up yourself): bun upgrade', // bun-floor.ts: names each platform, one line each
@@ -145,6 +151,13 @@ const MAC_ONLY_TEXT = [
   'Your Mac has no voice set up yet', // NO_TTS_MESSAGE, the Mac's branch
   'It needs macOS 12+ with an iCloud sign-in', // iOS Shortcuts are signed on a Mac
   'This machine is not macOS, so it was not signed here', // and say so off one
+  'If that was this Mac and it was reset', // join-cli.ts: the used-invite sentence
+  "didn't accept this Mac's key", // join-cli.ts: the relay took the invite but not the key
+  "A change to this Mac's server didn't finish", // join-cli.ts: an undo the app has to finish
+  "This Mac can't reach its current server", // join-cli.ts: --discard-unfinished refuses when the current state does not work
+  "a change to this Mac's server didn't finish; open Talos", // join-cli.ts rotateGuard: the same unfinished change, as rotate says it
+  'This Mac is already connected to', // join-cli.ts: the owner is asked before a working computer is pointed at another server
+  'That server already has a Mac connected', // join-cli.ts: the relay's own answer; the relay serves one Mac, whatever this computer is
   'macOS may be waiting for permission', // a Chronos (launchd) run's status
 ]
 
@@ -256,7 +269,7 @@ describe('the sentences follow the computer', () => {
     expect(headlessOffMac(draft('headless'), 'mac')).toBeNull() // a Mac has its timer
     expect(headlessOffMac(draft('session'), 'linux')).toBeNull()
     expect(headlessOffMac(draft('headless'), 'linux')).toBe(
-      "This job would run by itself in the background, which needs the scheduler's background timer, and it isn't running on this computer. Reinstall Chronos (its installer starts the timer), or set the job to run in a Talos thread instead.",
+      "This job would run by itself in the background, which needs the scheduler's background timer, and it isn't running on this computer. Run the Talos installer again to start it (./install.sh in your Talos folder), or set the job to run in a Talos thread instead.",
     )
     expect(headlessOffMac(draft('headless'), 'windows')).toContain("isn't running on this PC")
     // the timer beating (Chronos's tick on Linux): a background job is fine there, judged by the beat, never the platform

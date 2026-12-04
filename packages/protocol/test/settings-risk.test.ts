@@ -157,6 +157,7 @@ describe('every settings row has a risk', () => {
       model: 'high',
       mcp_allow: 'high',
       'session_opts.cwd': 'high',
+      plugins: 'high',
     })
   })
 

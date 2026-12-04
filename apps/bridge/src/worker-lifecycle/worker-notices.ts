@@ -663,6 +663,24 @@ export class WorkerNotices {
     if (f.length > 0) this.send(id, r.mcpRefused, `mcp refused: ${[...f].sort().join(',')}`, lines.refusedServers(f))
   }
 
+  /** The slot of the line about an unreadable workers.json (it belongs to the manager, not to a thread's pane). */
+  private readonly frozenSlot = newSlot()
+
+  /**
+   * workers.json cannot be read: one line to `thread` (the owner's default thread), called each beat while it stays so. Its record
+   * (notice.json of that thread, kind `kind`) is written before the post, so a restart while still frozen says nothing again; a post
+   * that clearly failed is tried again (three tries, notice_retry_s apart).
+   */
+  workersUnreadable(thread: string, kind: string, text: string): void {
+    this.send(thread, this.frozenSlot, kind, text)
+  }
+
+  /** workers.json reads again: the record goes, so a later freeze is told again. */
+  workersReadable(thread: string | null, kind: string): void {
+    if (thread) forgetNoticeRecord(this.d.home, thread, kind)
+    resetSlot(this.frozenSlot)
+  }
+
   /** A start over the limit: one line, at most one in the notice window however often the thread is woken (the Mac's tellComputerBusy). */
   computerBusy(id: string, r: NoticeRuntime): void {
     resetSlot(r.busy)

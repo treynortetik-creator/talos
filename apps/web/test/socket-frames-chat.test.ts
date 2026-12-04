@@ -37,6 +37,30 @@ describe('chat frames', () => {
     expect(s.unread.general).toBe(1)
   })
 
+  it('a non-silent system notice counts as unread like the relay counts it; a silent one does not; a ready that agrees changes nothing', async () => {
+    const notice = (text: string, extra: Record<string, unknown>) => ({
+      ...agentRow(newId('m'), text),
+      author: 'system',
+      ...extra,
+    })
+    rig.relay.sendToApps(mkFrame('reply', { message: notice('quiet', {}), silent: true, ...STAMP(7) }))
+    rig.relay.sendToApps(mkFrame('reply', { message: notice('loud', {}), ...STAMP(8) }))
+    await waitFor(() => rig.client.store.getState().messages.general?.length === 2, 2000, 'both notices')
+    expect(rig.client.store.getState().unread.general).toBe(1)
+    // the relay counts the same one row, so the next ready leaves the badge where it is
+    rig.relay.sendToApps(
+      mkFrame('ready', {
+        session_id: 'sess_unread',
+        policy: { max_frame_bytes: 262144, ping_ms: 25000 },
+        server_seq: 99,
+        presence: { bridge_online: true, last_seen: AT, queue_depth: 0 },
+        unread: { general: 1 },
+      }),
+    )
+    await waitFor(() => (rig.client.store.getState().readySeq ?? 0) >= 2, 2000, 'ready')
+    expect(rig.client.store.getState().unread.general).toBe(1)
+  })
+
   it('a transcript fills in the voice note it names, and a not_delivered receipt marks the row', async () => {
     const id = newId('m')
     rig.relay.sendToApps(

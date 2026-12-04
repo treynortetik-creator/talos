@@ -3,12 +3,27 @@
 // Handlers of the Hub class (hub.ts), which forwards to them. Dispatch and the first trust checks (session, pairing,
 // schema) are in hub-app-conn.ts and hub-app-frames.ts; some handlers here run their own device, seen-id, step-up
 // or card-state checks, so read both when auditing trust.
-import { type FrameOf, isNativeReplyMessageId, MAX_FRAME_BYTES, type MessageT, ownValue } from '@talos-app/protocol'
+import {
+  type CardT,
+  cardHistoryRow,
+  type FrameOf,
+  isNativeReplyMessageId,
+  MAX_FRAME_BYTES,
+  type MessageT,
+  ownerMessageFromFrame,
+  ownValue,
+} from '@talos-app/protocol'
 import type { RateLimiter } from '../auth/limits.ts'
 import type { AppConn, HubDeps, Ref } from './hub.ts'
 import { CATCHUP_PAGE } from './hub-types.ts'
 import type { StoredFrame } from './store.ts'
 import { mkFrame } from './util.ts'
+
+/**
+ * The most events one history request reads looking for rows to show. Past it the request goes to the Mac (online) or
+ * answers what it found (away): a long run of events that make no row (permission cards) must not hold the relay up.
+ */
+export const HISTORY_SCAN_CAP = 2000
 
 /** Room kept in a catch-up batch for its own fields (type, id, ts, from/to seq, more). */
 const CATCHUP_BATCH_OVERHEAD = 2048
@@ -80,6 +95,7 @@ export const historyFrames = {
         threadId: frame.thread_id,
         at: this.d.clock.now(),
         frameId: frame.id,
+        ...(frame.after_id !== undefined ? { forward: true } : {}),
       })
       this.sendBridge(raw)
       return
@@ -91,9 +107,26 @@ export const historyFrames = {
         .get(Date.parse(frame.before_ts)) as { m: number | null }
       before = r.m
     }
-    const rows = store.threadEvents(frame.thread_id, before, frame.limit + 1)
-    const page = rows.slice(0, frame.limit).reverse()
-    const messages = page.map((f) => this.eventMessage(f)).filter((m): m is MessageT => m !== null)
+    // Only rows the app can show count toward the page: an event that makes no row (a permission card, a pending card,
+    // an owner copy) is read past, so a page is never empty while more remain and a short thread still goes to the Mac.
+    const shown: MessageT[] = [] // newest first
+    let read = 0
+    let capped = false
+    for (let cursor = before; shown.length <= frame.limit; ) {
+      const events = store.threadEvents(frame.thread_id, cursor, frame.limit + 1)
+      read += events.length
+      for (const f of events) {
+        const m = this.eventMessage(f)
+        if (m) shown.push(m)
+      }
+      if (events.length <= frame.limit) break
+      if (read >= HISTORY_SCAN_CAP) {
+        capped = true
+        break
+      }
+      cursor = (events[events.length - 1] as StoredFrame).relay.seq
+    }
+    const messages = shown.slice(0, frame.limit).reverse()
     const respond = (extra: Record<string, unknown>) =>
       this.sendApp(
         a,
@@ -105,7 +138,7 @@ export const historyFrames = {
           ...extra,
         }),
       )
-    if (rows.length > frame.limit) {
+    if (shown.length > frame.limit) {
       respond({ has_more: true })
       return
     }
@@ -114,7 +147,15 @@ export const historyFrames = {
     // online, and it answers an empty page when it has nothing older (bug hunt R11). An unsigned one (an old app) is still
     // answered from the buffer: the Mac would only tell it to update, with no rows.
     // Offline, a signed one is told the Mac is away (it may hold more), never that the conversation starts here.
-    if (store.floor() === null && frame.device_id === undefined) {
+    // Stopped at the read cap with the page not full: the Mac may hold the rest, so it is asked when it is online; away,
+    // the rows found go with has_more (past the cap that can be a page with no row, which the app asks past again).
+    if (capped && !this.bridgeOnline()) {
+      if (messages.length === 0)
+        this.d.log.warn({ thread: frame.thread_id, read }, 'history page: no row within the read cap, Mac away')
+      respond({ has_more: true })
+      return
+    }
+    if (!capped && store.floor() === null && frame.device_id === undefined) {
       respond({})
       return
     }
@@ -129,6 +170,7 @@ export const historyFrames = {
       threadId: frame.thread_id,
       at: this.d.clock.now(),
       frameId: frame.id,
+      ...(frame.before_ts === undefined ? { scrollBack: true } : {}),
     })
     this.sendBridge(raw)
   },
@@ -213,20 +255,12 @@ export const historyFrames = {
     const seq = f.relay.seq
     let m: MessageT | null = null
     if (f.type === 'message') {
-      const x = f as unknown as FrameOf<'message'>
-      m = {
-        id: x.client_msg_id,
-        thread_id: x.thread_id,
-        author: 'owner',
-        kind: 'text',
-        text: x.text,
-        format: 'plain',
-        attachments: x.attachments,
-        via: 'app',
+      // The same builder as the live `message.stored` and the app's replay; a history row shows a receipt only from the meta below.
+      const { receipt: _sent, ...row } = ownerMessageFromFrame(f as unknown as FrameOf<'message'>, {
+        seq,
         created_at: f.relay.received_at,
-        ...(x.reply_to ? { reply_to: x.reply_to } : {}),
-        ...(x.share_content ? { share_content: x.share_content } : {}),
-      }
+      })
+      m = row
     } else if ((f.type as string) === 'voice_note') {
       // A row stored before voice notes were archived (docs/archived/voice.md): history still shows it. Nothing writes one now.
       const x = f as unknown as {
@@ -244,6 +278,12 @@ export const historyFrames = {
         via: 'app',
         created_at: f.relay.received_at,
       }
+    } else if (f.type === 'card.create') {
+      // The row the Mac's own pages carry for a card (cards-ledger.ts writeCardRow). A card still pending is shown by
+      // `ready` at the bottom, and a permission card never has a row.
+      const c = (f as unknown as { card: CardT }).card
+      if (c.kind === 'permission' || this.d.store.getCard(c.id)?.state === 'pending') return null
+      m = cardHistoryRow(c)
     } else if (f.type === 'reply' || f.type === 'message.stored') {
       const msg = (f as unknown as { message: MessageT }).message
       // Owner rows come from a `message` frame, except a share and a reply typed in a notification (RELAY-5): neither has

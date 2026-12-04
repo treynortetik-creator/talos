@@ -2,7 +2,7 @@
 // Handlers of the Hub class (hub.ts), which forwards to them. Dispatch and the first trust checks (session, pairing,
 // schema) are in hub-app-conn.ts and hub-app-frames.ts; some handlers here run their own device, seen-id, step-up
 // or card-state checks, so read both when auditing trust.
-import type { FrameOf, MessageT } from '@talos-app/protocol'
+import { type FrameOf, ownerMessageFromFrame } from '@talos-app/protocol'
 import type { AppConn, HubDeps } from './hub.ts'
 import type { StoredFrame } from './store.ts'
 import { mkFrame } from './util.ts'
@@ -34,22 +34,7 @@ export const chatFrames = {
     if (dup !== undefined) return this.sendApp(a, mkFrame(this.d.clock, 'ack', { ref: frame.id, seq: dup }))
     const stamped = this.acceptOwner(a, frame, raw, frame.thread_id, [`cm:${frame.client_msg_id}`])
     if (!stamped) return
-    const message: MessageT = {
-      id: frame.client_msg_id,
-      thread_id: frame.thread_id,
-      seq: stamped.relay.seq,
-      author: 'owner',
-      kind: 'text',
-      format: 'plain',
-      attachments: frame.attachments,
-      via: 'app',
-      receipt: 'sent',
-      created_at: stamped.relay.received_at,
-      text: frame.text,
-      ...(frame.reply_to ? { reply_to: frame.reply_to } : {}),
-      ...(frame.refs ? { refs: frame.refs } : {}),
-      ...(frame.share_content ? { share_content: frame.share_content } : {}),
-    }
+    const message = ownerMessageFromFrame(frame, { seq: stamped.relay.seq, created_at: stamped.relay.received_at })
     this.fanOut(mkFrame(this.d.clock, 'message.stored', { client_msg_id: frame.client_msg_id, message }))
     return
   },

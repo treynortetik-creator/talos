@@ -412,6 +412,16 @@ describe('bridge-run keeps its relay port', () => {
     return { w, run, taken, starts, reap, transcript, f, lines }
   }
 
+  /** A run that retried a taken port. One relay start per try: two as a rule, but three when a parallel test's port-0 bind takes
+   * the second port in the gap before the relay binds it (see the portretry test). The relay the transcript names is the last
+   * start, and each earlier try is said once. */
+  const expectRetried = (starts: number[], t: string) => {
+    expect(starts.length).toBeGreaterThanOrEqual(2)
+    expect(starts.length).toBeLessThanOrEqual(3)
+    expect(t.match(/# relay port \d+ did not work/g)).toHaveLength(starts.length - 1)
+    expect(Number(/a real relay of this checkout at \S+ \(pid (\d+)\)/.exec(t)?.[1])).toBe(starts.at(-1))
+  }
+
   it('the port is held while init runs: nobody else can take it before the relay does', async () => {
     const s = stand({ bun: 'take' })
     const r = s.run('portheld')
@@ -455,8 +465,9 @@ describe('bridge-run keeps its relay port', () => {
     const s = stand({ node: 'inuse-log' })
     const r = s.run('portlog')
     expect(await r.done, r.shown()).toBe(0)
-    expect(s.starts()).toHaveLength(2)
     expect(s.transcript('portlog')).toMatch(/relay port \d+ did not work.*another/)
+    expectRetried(s.starts(), s.transcript('portlog'))
+    for (const p of s.starts()) await expectGone(p)
   })
 
   it('a relay that answers once and then dies is a real failure, said at once, and started once (not a taken port)', async () => {
@@ -471,8 +482,9 @@ describe('bridge-run keeps its relay port', () => {
     const s = stand({ node: 'flash-inuse' })
     const r = s.run('portflashuse')
     expect(await r.done, r.shown()).toBe(0)
-    expect(s.starts()).toHaveLength(2)
     expect(s.transcript('portflashuse')).toMatch(/relay port \d+ did not work.*another/)
+    expectRetried(s.starts(), s.transcript('portflashuse'))
+    for (const p of s.starts()) await expectGone(p)
   })
 
   it('a relay that dies at its start is said at once, with its exit code and its log, and is started once', async () => {
@@ -505,11 +517,13 @@ describe('bridge-run keeps its relay port', () => {
       await r.until('the step to start', () => existsSync(stepPid) && readFileSync(stepPid, 'utf8').trim() !== '')
       const [tempName] = s.w.leftovers('talos-verify-bridge-')
       const relay = Number(readFileSync(join(s.w.tmp, tempName as string, 'relay.pid'), 'utf8').trim())
-      const [first, second] = s.starts()
-      expect(s.starts(), r.shown()).toHaveLength(2)
-      expect(relay).toBe(second)
+      // 2 starts, or 3 if a parallel bind took the second port too (see expectRetried): the relay is the last, the rest are gone
+      const starts = s.starts()
+      expect(starts.length, r.shown()).toBeGreaterThanOrEqual(2)
+      expect(starts.length, r.shown()).toBeLessThanOrEqual(3)
+      expect(relay).toBe(starts.at(-1))
       expect(alive(relay)).toBe(true)
-      await expectGone(first as number)
+      for (const p of starts.slice(0, -1)) await expectGone(p)
       r.child.kill('SIGTERM')
       expect(await r.done).toBe(143)
       for (const p of [...s.starts(), Number(readFileSync(stepPid, 'utf8').trim())]) await expectGone(p)

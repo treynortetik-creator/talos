@@ -152,6 +152,7 @@ struct SupervisorIntegrationTests {
       r.wait(20) { r.sup.tickNow(); return r.sup.status.needsYou == .dialog("folder trust") },
       "needsYou \(String(describing: r.sup.status.needsYou)), audit: \(r.audit)")
     #expect(r.audit.contains("why=stall:folder trust"))
+    // this frame has no top rule, so the reader cannot read it exactly: it keeps the old path (a terminal), never a guess at a popup
     #expect(r.wait(5) { r.allEvents.filter { $0 == .openTerminal }.count == 1 }, "a terminal for the trust dialog; Main's warning has the popup")
   }
 
@@ -353,8 +354,10 @@ struct SupervisorIntegrationTests {
     defer { r.teardown() }
     r.start()
     #expect(r.wait(10) { r.sup.status.needsYou == .dialog("folder trust") }, "\(String(describing: r.sup.status.needsYou))")
-    #expect(r.wait(5) { r.allEvents.contains(.openTerminal) })
-    #expect(r.screenContains("Yes, I trust this folder"))
+    // a trust dialog the reader reads exactly is a popup (answered only by a click), so no terminal opens for it
+    #expect(r.wait(10) { r.sup.status.safetyDialog != nil }, "audit: \(r.audit)")
+    #expect(!r.allEvents.contains(.openTerminal))
+    #expect(r.screenContains("Yes, I trust this folder"), "nothing pressed it")
   }
 }
 

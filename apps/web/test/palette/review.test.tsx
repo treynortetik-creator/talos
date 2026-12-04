@@ -100,15 +100,15 @@ describe('a slash command is only ever sent on purpose', () => {
     expect(screen.getByRole('status').textContent).toMatch(/At the Mac only/)
     expect(screen.getByRole('combobox')).toBeTruthy() // still open, saying why
   })
-  it('a Mac-only built-in (/permissions) is blocked the same way, by the same rule as the composer picker', async () => {
+  it('a built-in the mod does not run (/permissions) is listed as typed into the session, and Enter runs it', async () => {
     const { run } = await mount()
     open()
     type('/permissions')
     const opt = screen.getByRole('option', { name: /\/permissions/ })
-    expect(opt.getAttribute('aria-disabled')).toBe('true')
-    expect(opt.textContent).toMatch(/Run this at the Mac/)
+    expect(opt.getAttribute('aria-disabled')).not.toBe('true')
+    expect(opt.textContent).toMatch(/Typed into the session/)
     fireEvent.keyDown(input(), { key: 'Enter' })
-    expect(run).not.toHaveBeenCalled()
+    expect(run).toHaveBeenCalledWith('general', { source: 'builtin', name: 'permissions', args: '' })
   })
   it('an allowed /release-notes is sent, and the outcome is shown', async () => {
     const { send, run } = await mount()

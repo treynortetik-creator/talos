@@ -15,7 +15,7 @@ const walk = (dir: string): string[] =>
     return statSync(p).isDirectory() ? walk(p) : /\.(ts|tsx)$/.test(n) ? [p] : []
   })
 
-const WORDS = /passkey|face ?id|step-?up/i
+const WORDS = /passkey|\bface id|faceid|step-?up/i // "\bface id": "interface Idle…" is not Face ID
 
 /** Where a hit is fine: sign-in itself, and the device list's note about a sign-in passkey shared between devices. */
 const ALLOWED: Array<[file: RegExp, line: RegExp]> = [

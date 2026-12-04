@@ -253,16 +253,16 @@ ci_settle_list() { # ci_settle_list <record dir> <list>: one list of the record.
 ci_end_run() { # ci_end_run <record dir> [locks dir] [own]: stop everything a run left, then the record goes, so finding no record means
   # nothing left. With a locks dir, the run's locks go too, just before the record: only for a run that is gone or is ending (a
   # waiter taking one lock from a dead run must not release the lock it is taking over, so it passes none).
-  local rec="$1" wt
+  local rec="$1" wt cprof
   [ -d "$rec" ] || return 0
   ci_settle_run "$rec" # first, in parallel and quick: a runner gives a cancelled job only seconds
   ci_stop_groups "$rec/groups" "${3:-}" # own: the run itself ending (its cleanup, its watchdog); else a reap of a run that is gone
   [ ! -f "$rec/worktree" ] || ci_kill_inside "$(cat "$rec/worktree")"
   [ ! -s "$rec/container" ] || docker rm -f "$(cat "$rec/container")" >/dev/null 2>&1
   [ ! -s "$rec/image" ] || docker image rm -f "$(cat "$rec/image")" >/dev/null 2>&1
-  # A colima start that was cut off leaves the VM half up, and the next `colima start` or `docker info` fails on it. The marker
-  # is there only while a start is running (docker_up), and a start only happens when Docker was down, so nothing else uses it.
-  [ ! -e "$rec/colima-start" ] || colima stop --force >/dev/null 2>&1
+  # A colima start that was cut off leaves the VM half up, and the next `colima start` or `docker info` fails on it. The marker is
+  # there only while a start is running (docker_up) and holds its profile (empty: default), so the stop hits the same VM.
+  [ ! -e "$rec/colima-start" ] || { cprof="$(cat "$rec/colima-start" 2>/dev/null)"; colima stop --force ${cprof:+--profile "$cprof"} >/dev/null 2>&1; }
   if [ ! -e "$rec/keep" ]; then
     wt="$(cat "$rec/worktree" 2>/dev/null)"
     case "$wt" in */talos-ci-*) rm -rf "${wt:?}" ;; esac

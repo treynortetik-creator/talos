@@ -12,7 +12,7 @@ import TalosTestSupport
 /// are never reached. Needs TALOS_GUI_TESTS=1.
 extension GuiSerial {
 @MainActor
-@Suite("Terminal screen tabs (window)", .serialized, .enabled(if: guiTestsEnabled && FileManager.default.isExecutableFile(atPath: TmuxWorld.realTmux)))
+@Suite("Terminal screen tabs (window)", .serialized, .scratchWorld, .enabled(if: guiTestsEnabled && FileManager.default.isExecutableFile(atPath: TmuxWorld.realTmux)))
 struct TerminalTabsGuiTests {
   let room = TerminalViewRect(x: 240, y: 0, width: 900, height: 700)
 

@@ -92,7 +92,8 @@ test('the Mac never answers: after the wait the phone says what to check, and a 
   await waitUntil(() => harness.relay.appCount > 0, 'app socket')
   await page.clock.fastForward(95_000)
   await expect(page.getByRole('heading', { name: 'Your computer has not answered' })).toBeVisible()
-  await expect(page.getByText('talos-app enroll --confirm')).toBeVisible()
+  await expect(page.getByText('start pairing again for a new link')).toBeVisible()
+  await expect(page.getByText(/talos-app|terminal/i)).toHaveCount(0)
   // phone width: nothing spills sideways
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(
     true,

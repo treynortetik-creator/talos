@@ -113,6 +113,8 @@ export function lockedThreadMcp(
     folder: string
     loadsProject: boolean
     dry: boolean
+    /** The thread's own plugins (installed ones), counted as switched on for this thread. */
+    ownPlugins?: readonly string[]
   },
 ): { refusal: string } | { mcp: WorkerMcpPlan } {
   const c = mcpHardenContext(
@@ -137,6 +139,7 @@ export function lockedThreadMcp(
     loadsProject: o.loadsProject,
     ...(i.managedDir ? { managedDir: i.managedDir } : {}),
     writable: c.ctx.writable,
+    ...(o.ownPlugins ? { also: o.ownPlugins } : {}),
   })
   if ('problem' in catalog) return { refusal: catalog.problem }
   const mcp = planWorkerMcp({
@@ -153,6 +156,7 @@ export function lockedThreadMcp(
     claudeDir: i.claudeDir,
     talosHome: i.talosHome,
     threadId: o.threadId,
+    ...(o.ownPlugins ? { ownPlugins: o.ownPlugins } : {}),
   })
   if (!mcp) return { refusal: "the MCP list needs a talos-app server in the agent folder's .mcp.json" }
   return mcp.fatal ? { refusal: mcp.fatal } : { mcp }

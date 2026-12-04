@@ -9,6 +9,7 @@ import type { TalosClient } from '../../lib/client.ts'
 import { hostFrom } from '../../lib/hostWords.ts'
 import { MAX_UPLOAD_BYTES } from '../../lib/socketClient.ts'
 import type { Storage } from '../../lib/storage.ts'
+import { forgetHeld } from './fileWords.ts'
 import { tooBigNote, uploadFailureNote } from './uploadError.ts'
 
 /** One attachment waiting to be sent. Kept per thread, outside the component, so a thread switch loses nothing. */
@@ -24,6 +25,8 @@ export type Chip = {
   file?: File
   /** Set when this file is a message too long for the box ("Send as a text file"): the words it was made from. */
   fromText?: string
+  /** True once those words are kept aside and the box has been emptied of them (see fileWords.ts). */
+  kept?: boolean
 }
 export type SendFailure = { texts: string[]; message: string }
 export type Prefill = { text: string; mode: 'replace' | 'append' }
@@ -49,8 +52,14 @@ type State = {
   addSendFailure(threadId: string, text: string, message: string): void
   /** The thread's box takes the failed words and the line; they are not kept after that. */
   takeSendFailure(threadId: string): SendFailure | undefined
+  /** A line for a thread's composer from outside it (a screenshot that did not fit): the box shows it as its error line, once. */
+  notices: Record<string, string | undefined>
+  setNotice(threadId: string, text: string): void
+  takeNotice(threadId: string): string | undefined
   replyTo: Record<string, ReplyTarget | undefined>
-  setReplyTo(threadId: string, target: ReplyTarget | undefined): void
+  setReplyTo(threadId: string, target: ReplyTarget | undefined, opts?: { focus?: boolean }): void
+  replyFocus: Record<string, boolean | undefined>
+  takeReplyFocus(threadId: string): boolean
 }
 
 export const useComposerStore = create<State>((set, get) => ({
@@ -99,9 +108,27 @@ export const useComposerStore = create<State>((set, get) => ({
     if (v !== undefined) set((s) => ({ sendFailure: { ...s.sendFailure, [threadId]: undefined } }))
     return v
   },
+  notices: {},
+  setNotice(threadId, text) {
+    set((s) => ({ notices: { ...s.notices, [threadId]: text } }))
+  },
+  takeNotice(threadId) {
+    const v = ownValue(get().notices, threadId)
+    if (v !== undefined) set((s) => ({ notices: { ...s.notices, [threadId]: undefined } }))
+    return v
+  },
   replyTo: {},
-  setReplyTo(threadId, target) {
-    set((s) => ({ replyTo: { ...s.replyTo, [threadId]: target } }))
+  setReplyTo(threadId, target, opts) {
+    set((s) => ({
+      replyTo: { ...s.replyTo, [threadId]: target },
+      replyFocus: { ...s.replyFocus, [threadId]: target && opts?.focus },
+    }))
+  },
+  replyFocus: {},
+  takeReplyFocus(threadId) {
+    const focus = ownValue(get().replyFocus, threadId) === true
+    if (focus) set((s) => ({ replyFocus: { ...s.replyFocus, [threadId]: undefined } }))
+    return focus
   },
   consumePrefill(threadId) {
     const v = ownValue(get().prefill, threadId)
@@ -115,6 +142,9 @@ export const composerResets = (): number => resets
 /** A session end: nothing the previous owner put in a box (words, files, quotes) outlives the session. */
 export const resetComposer = () => {
   resets++
+  forgetHeld()
+  editVer.clear()
+  cleanVer.clear()
   useComposerStore.setState(useComposerStore.getInitialState(), true)
 }
 export const prefillComposer = (threadId: string, text: string, mode?: 'replace' | 'append') =>
@@ -123,9 +153,28 @@ export const prefillComposer = (threadId: string, text: string, mode?: 'replace'
 export async function loadDraft(storage: Storage, threadId: string): Promise<string> {
   return (await storage.get<string>('drafts', threadId)) ?? ''
 }
-export async function saveDraft(storage: Storage, threadId: string, text: string): Promise<void> {
-  if (text) await storage.put('drafts', threadId, text)
+/**
+ * Whether a thread's box holds words the device store does not. Every change of the box's text counts as an edit; any write or
+ * delete of the draft that SUCCEEDS settles the edits made before it began, and only those. Nothing compares texts, so the
+ * words of a send that failed come back as an edit even when they equal what was stored before Send emptied the draft.
+ */
+const editVer = new Map<string, number>()
+const cleanVer = new Map<string, number>()
+export const noteDraftEdit = (threadId: string): void => void editVer.set(threadId, (editVer.get(threadId) ?? 0) + 1)
+export const draftUnsaved = (threadId: string): boolean =>
+  (editVer.get(threadId) ?? 0) !== (cleanVer.get(threadId) ?? 0)
+
+/**
+ * `sync`: the page is going away (pagehide, hidden). IndexedDB has no synchronous write and drops one issued while the page
+ * unloads, so this goes through `putSync`, which also leaves a copy the next page's first read picks up (storage.ts). A
+ * delete has no synchronous form, so an empty draft is written as an empty string, which reads as no draft.
+ */
+export async function saveDraft(storage: Storage, threadId: string, text: string, sync = false): Promise<void> {
+  const settles = editVer.get(threadId) ?? 0
+  if (sync && storage.putSync) storage.putSync('drafts', threadId, text)
+  else if (text) await storage.put('drafts', threadId, text)
   else await storage.del('drafts', threadId)
+  cleanVer.set(threadId, settles)
 }
 
 export const EMPTY_CHIPS: Chip[] = []
@@ -148,6 +197,8 @@ export function answerWaitMs(size: number): number {
 }
 const STALL_NOTE = "Couldn't upload: no answer. Retry or remove it."
 
+export const newChipKey = (name: string): string => `${name}-${Date.now()}-${Math.random()}`
+
 /** Uploads one file into a thread's chips. Resolves true when it is ready; false when it failed or was cancelled. */
 export async function uploadChip(
   client: TalosClient,
@@ -155,9 +206,10 @@ export async function uploadChip(
   file: File,
   existingKey?: string,
   fromText?: string,
+  newKey?: string,
 ): Promise<boolean> {
   const { setChips } = useComposerStore.getState()
-  const key = existingKey ?? `${file.name}-${Date.now()}-${Math.random()}`
+  const key = existingKey ?? newKey ?? newChipKey(file.name)
   const patch = (p: Partial<Chip>) => setChips(threadId, (c) => c.map((x) => (x.key === key ? { ...x, ...p } : x)))
   if (file.size > MAX_UPLOAD_BYTES) {
     const chip: Chip = { key, name: file.name, state: 'error', note: tooBigNote(), ...(fromText ? { fromText } : {}) }

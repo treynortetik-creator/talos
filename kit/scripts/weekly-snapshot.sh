@@ -55,7 +55,12 @@ if [ -n "$BAD" ]; then echo "snapshot: REFUSED, these changed paths must never b
 git add -- $PATHS || { echo "snapshot: git add failed"; exit 1; }
 # shellcheck disable=SC2086
 N="$(git diff --cached --name-only -- $PATHS | wc -l | tr -d ' ')"
+# a box with no git identity (a fresh Linux user, the PC's distro user) still commits: Talos's neutral one, as the installers use, and
+# only for what the repository does not already say (an owner's own name and email are never replaced)
+GIT_ID=()
+[ -n "$(git config user.name 2>/dev/null)" ] || GIT_ID+=(-c user.name=Talos)
+[ -n "$(git config user.email 2>/dev/null)" ] || GIT_ID+=(-c user.email=talos@example.com)
 # commit ONLY those paths, so anything else already staged in this repository is left alone
 # shellcheck disable=SC2086
-git commit -q -m "weekly snapshot $(date +%Y-%m-%d)" -- $PATHS >/dev/null || { echo "snapshot: git commit failed"; exit 1; }
+git ${GIT_ID[@]+"${GIT_ID[@]}"} commit -q -m "weekly snapshot $(date +%Y-%m-%d)" -- $PATHS >/dev/null ||{ echo "snapshot: git commit failed"; exit 1; }
 echo "snapshot: committed $N file(s) as $(git rev-parse --short HEAD)"

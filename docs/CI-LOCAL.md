@@ -584,7 +584,7 @@ that step only, and the rest of the run goes on in parallel:
 | -------------------- | ------------------------------------ | ------------------------------------------- |
 | `desktop`            | all of `apps/desktop/scripts/ci.sh`  | shared SwiftPM scratch + cache, GUI session |
 | `playwright-install` | `playwright install chromium webkit` | one shared browser download folder          |
-| `docker`             | starting Docker (`colima start`)     | one Docker VM                               |
+| `docker`             | starting Docker (its colima profile) | one Docker VM                               |
 
 The `playwright-install` step is skipped when `playwright install --dry-run chromium webkit` names build folders that all hold
 `INSTALLATION_COMPLETE` (no mutex, no wait). Otherwise it runs with `PLAYWRIGHT_SKIP_BROWSER_GC=1` and a group time limit,

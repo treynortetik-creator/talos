@@ -13,9 +13,25 @@ import {
   writeSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { LEAD_MARKER } from '../lead/init.ts'
 
 /** The state file's path for a thread (the id is a validated ThreadId: no separator can be in it). */
 export const threadStatePath = (agentDir: string, id: string) => join(agentDir, 'threads', `${id}.state.md`)
+
+/**
+ * A lead's own continuity file, or null for any other thread. The planner knows a lead by the marker `lead init` writes in its
+ * folder (a regular file, never a link). A lead's fence denies Edit under the agent folder, where `threads/<id>.state.md` lives, and a
+ * deny beats an allow, so its state is the BOARD.md it already keeps in its own folder: named in its preamble, put back at every
+ * boundary by the state hook, and not seeded.
+ */
+export function leadBoardPath(folder: string | null): string | null {
+  if (folder === null) return null
+  try {
+    return lstatSync(join(folder, LEAD_MARKER)).isFile() ? join(folder, 'BOARD.md') : null
+  } catch {
+    return null
+  }
+}
 
 /** The seed text: `name` is the thread's display name (its id when it has none), flattened to one short line. */
 export function threadStateTemplate(id: string, name: string | null | undefined): string {

@@ -22,7 +22,9 @@ describe('the words for a superseded bridge', () => {
   it('say "superseded", name what to do, and differ from every other offline state', () => {
     const m = macMessage('superseded', { lastSeen: iso(60_000), nowMs: NOW })
     expect(m.cause).toMatch(/took your (Mac|PC|computer)'s place/i)
-    expect(m.next).toMatch(/rotate/)
+    expect(m.next).toMatch(/needs a new one/)
+    expect(m.next).toMatch(/Advanced step for whoever runs your server/)
+    expect(m.next).toMatch(/talos-app rotate/)
     for (const k of ['dropped', 'asleep', 'key_refused', 'mod_quiet'] as const)
       expect(macMessage(k, { lastSeen: iso(60_000), nowMs: NOW }).cause).not.toBe(m.cause)
   })

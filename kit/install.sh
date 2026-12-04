@@ -1,5 +1,5 @@
 #!/bin/bash
-# Talos installer (macOS, Claude Code CLI).
+# Talos installer (macOS and Linux, Claude Code CLI).
 #
 #   ./install.sh [--agent-dir DIR] [--chronos-path DIR | --no-chronos] [options]
 #
@@ -14,7 +14,7 @@
 #   5. registers the Talos jobs in Chronos, all DISABLED until your agent has finished setup
 #   6. optionally wires a delivery command (--notify macos | talos)
 #
-# Skip Chronos entirely with --no-chronos. You lose scheduled jobs and nothing else.
+# Chronos comes with every install. --no-chronos (for the tests) leaves it out: you lose scheduled jobs and nothing else.
 #
 # A scheduler that cannot be set up never fails a NEW install (no --add-to-existing, --reinstall-chronos, --chronos-path or
 # --set-chronos-workspace): the agent is finished (copy, git, checks, memory search), one plain line says the scheduler was not added
@@ -25,7 +25,7 @@
 #
 #   --agent-dir DIR       where the agent will live (default ~/talos-agent). Must not exist or must be empty.
 #   --chronos-path DIR    use this Chronos instead of the repository's apps/chronos (for development)
-#   --no-chronos          do not install Chronos and do not register jobs
+#   --no-chronos          for the tests only: do not install Chronos and do not register jobs
 #   --no-jobs             install Chronos but do not register the Talos jobs
 #   --full-access-jobs    register the Claude jobs WITHOUT the tool restriction: their scheduled runs then skip
 #                         permission prompts and can do anything your account can. Off by default; the shipped jobs
@@ -35,7 +35,7 @@
 #   --set-chronos-workspace  when Chronos is already configured with a different workspace, point it at this
 #                         agent folder (atomic edit, file mode kept). Without it the installer only warns.
 #   --notify KIND         macos | talos | none (default none). Only sets Chronos's `notify` if it is empty.
-#   --no-load             tell Chronos not to load its launchd agents (write the plists, load nothing)
+#   --no-load             tell Chronos not to start its scheduler (a Mac: write the launchd plists and load nothing; Linux: write the timer and start nothing)
 #   --no-session-hook     do not register the Chronos SessionStart hook in the agent's settings
 #   --allow-protected-folder   allow an agent folder under ~/Desktop, ~/Documents or ~/Downloads. The install then
 #                         WARNS: every Claude Code auto-update triggers a macOS "would like to access files in your
@@ -145,9 +145,10 @@ plan() { printf '   would: %s\n' "$*"; }
 run()  { if [ "$DRY" = 1 ]; then plan "$*"; else "$@"; fi; }
 
 # ---------------------------------------------------------------- 1. preflight
-step "Checking this Mac"
+step "Checking this computer"
 # TALOS_INSTALL_OS (tests only, as in the root install.sh) stands in for `uname -s`; the kit tests fake launchctl, so they run anywhere.
-[ "${TALOS_INSTALL_OS:-$(uname -s)}" = "Darwin" ] || { echo "Talos needs macOS (Chronos uses launchd). Use --no-chronos for a session-only agent on another system, at your own risk." >&2; [ "$DO_CHRONOS" = 0 ] || exit 1; }
+# Chronos runs on macOS (launchd) and on Linux (a systemd user timer; with no user systemd it still installs, and says what it needs).
+case "${TALOS_INSTALL_OS:-$(uname -s)}" in Darwin|Linux) ;; *) echo "Talos's scheduler (Chronos) runs on macOS and Linux, and this computer is neither." >&2; [ "$DO_CHRONOS" = 0 ] || exit 1 ;; esac
 PY="$(command -v python3 || true)"
 [ -n "$PY" ] || { echo "python3 not found. Run: xcode-select --install  (accept the dialog; it can take 15-40 minutes and looks frozen), then re-run this." >&2; exit 1; }
 "$PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' || { echo "Python 3.9 or newer is required." >&2; exit 1; }
@@ -189,7 +190,7 @@ esac
 case "$AGENT_DIR" in "$HOME/Desktop"/*|"$HOME/Documents"/*|"$HOME/Downloads"/*)
   if [ "$DO_CHRONOS" = 1 ] && [ "$PROTECTED_OK" != 1 ]; then
     echo "refusing: macOS privacy (TCC) can stop launchd jobs from reading files under Desktop, Documents and Downloads," >&2
-    echo "so scheduled jobs would fail silently. Use ~/talos-agent or ~/agent, or pass --allow-protected-folder (or --no-chronos)." >&2
+    echo "so scheduled jobs would fail silently. Use ~/talos-agent or ~/agent, or pass --allow-protected-folder." >&2
     exit 1
   fi
   say "   WARNING: this folder is inside a macOS-protected folder (Desktop, Documents or Downloads)."
@@ -306,7 +307,7 @@ if [ "$DO_CHRONOS" = 1 ] && [ -z "$CHRONOS_PATH" ] && [ ! -d "$CHRONOS_BUNDLED" 
     . "$_scf"
     _sd="$(chronos_shipped_dir "$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/talos/chronos-dir" 2>/dev/null || true)" "${TALOS_VENDOR_DIR:-$HOME/.local/share/talos}/chronos" "${CHRONOS_CONFIG:-$HOME/.config/chronos/config.json}" "$REINSTALL" 2>&"$_se")" && _sc=0 || _sc=$?
   elif [ ! -f "${CHRONOS_CONFIG:-$HOME/.config/chronos/config.json}" ]; then
-    echo "this copy of the kit has no Chronos beside it: run ./install.sh in an up-to-date Talos clone, or add --no-chronos (or --chronos-path DIR). Nothing was changed." >&2; _sc=1
+    echo "this copy of the kit has no Chronos beside it: run ./install.sh in an up-to-date Talos clone, or add --chronos-path DIR (a Chronos of your own). Nothing was changed." >&2; _sc=1
   fi
   if [ "$_sc" = 1 ] && [ "$_softroot" != 1 ]; then exit 1; fi
   [ "$_sc" != 0 ] || CHRONOS_BUNDLED="$_sd"
@@ -416,7 +417,7 @@ if [ "$DO_CHRONOS" = 1 ]; then
       [ -e "$CHRONOS_DIR/$f" ] && continue
       # no folder at all and not "missing" (the early block above saw a Chronos that is not Talos's): the ownership check below decides
       if [ ! -d "$CHRONOS_DIR" ] && [ "${_sc:-}" != 1 ]; then break; fi
-      _m="this Talos clone has no Chronos at $CHRONOS_DIR (no $f): update the clone, or pass --chronos-path DIR or --no-chronos"
+      _m="this Talos clone has no Chronos at $CHRONOS_DIR (no $f): update the clone, or pass --chronos-path DIR (a Chronos of your own)"
       if [ "$SOFT" != 1 ]; then echo "$_m" >&2; exit 1; fi
       chronos_not_added missing "$_m" "$AGENT_DIR" "$ROOT_INSTALL"; DO_CHRONOS=0; DO_JOBS=0; break
     done
@@ -431,6 +432,8 @@ if [ "$DO_CHRONOS" = 1 ]; then   # (still on: the bundled Chronos was found)
   # SessionStart hook points at the copy that actually exists.
   CHRONOS_RUNTIME="$CHRONOS_DIR"
   case "$CHRONOS_DIR" in "$HOME/Desktop"/*|"$HOME/Documents"/*|"$HOME/Downloads"/*) CHRONOS_RUNTIME="$HOME/.local/share/chronos" ;; esac
+  # on Linux Chronos always runs from its copy in ~/.local/share/chronos (its installer's rule), wherever this clone is
+  [ "$(uname -s)" != Linux ] || CHRONOS_RUNTIME="$HOME/.local/share/chronos"
 
   PREV_CHRONOS="$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/talos/chronos-dir" 2>/dev/null || true)"
   # the copy launchd really ran for a recorded checkout under Desktop/Documents/Downloads: its hook may point there
@@ -453,13 +456,14 @@ if [ "$DO_CHRONOS" = 1 ]; then   # (still on: the bundled Chronos was found)
   if [ "$CHRONOS_FOREIGN" = 1 ]; then
     if [ -z "$PREV_CHRONOS" ]; then _whose="was set up by hand"; else _whose="runs from $PREV_CHRONOS"; fi
     if [ "$NOTIFY" != none ] || [ "$SET_WS" = 1 ] || [ "$FULL_JOBS" = 1 ] || [ "$NOLOAD" = 1 ]; then
-      echo "this Mac's Chronos $_whose, so Talos leaves it alone and --notify, --set-chronos-workspace, --full-access-jobs and --no-load would change it. To let Talos take it over (it moves to this clone's copy; its config and jobs are kept), add --reinstall-chronos (or name your own with --chronos-path DIR). Nothing was changed." >&2
+      echo "this computer's Chronos $_whose, so Talos leaves it alone and --notify, --set-chronos-workspace, --full-access-jobs and --no-load would change it. To let Talos take it over (it moves to this clone's copy; its config and jobs are kept), add --reinstall-chronos (or name your own with --chronos-path DIR). Nothing was changed." >&2
       exit 2
     fi
-    say "   Chronos: this Mac's Chronos $_whose, so Talos left it alone (no jobs registered, none turned on, no session hook, no move)."
+    say "   Chronos: this computer's Chronos $_whose, so Talos left it alone (no jobs registered, none turned on, no session hook, no move)."
     say "   To let Talos take it over (its config and jobs are kept): --reinstall-chronos; to use a Chronos of your own on purpose: --chronos-path DIR"
     DO_CHRONOS=0; DO_JOBS=0
-  elif [ -f "$CFG" ] && [ "$REINSTALL" != 1 ] && { [ -z "$PREV_CHRONOS" ] || [ "$PREV_CHRONOS" = "$CHRONOS_DIR" ]; } && ! chronos_marker_present; then
+  elif [ -f "$CFG" ] && [ "$REINSTALL" != 1 ] && { [ -z "$PREV_CHRONOS" ] || [ "$PREV_CHRONOS" = "$CHRONOS_DIR" ]; } && ! chronos_marker_present \
+    && ! { [ "$PREV_CHRONOS" = "$CHRONOS_DIR" ] && [ "$NOLOAD" != 1 ] && type chronos_timer_needs_enable >/dev/null 2>&1 && chronos_timer_needs_enable; }; then
     say "   Chronos is already configured ($CFG): not running its installer again."
     say "   NOTE: that means the Chronos launchd runs may be OLDER than this one. Talos reads the version of the one launchd"
     say "   actually runs; the restricted jobs need 0.2.2 and are skipped if it is older or unknown (--reinstall-chronos updates it)."
@@ -503,7 +507,10 @@ PYEOF
     grep -q -- '--quiet' "$CHRONOS_DIR/install.sh" 2>/dev/null && CARGS+=(--quiet)
     if [ "$DRY" = 1 ]; then plan "$CHRONOS_DIR/install.sh ${CARGS[*]}"
     else
-      [ -n "$PREV_CHRONOS" ] && [ "$PREV_CHRONOS" != "$CHRONOS_DIR" ] && say "   Chronos moves from $PREV_CHRONOS to $CHRONOS_DIR (its installer runs again; its config and jobs are kept)."
+      if [ -n "$PREV_CHRONOS" ] && [ "$PREV_CHRONOS" != "$CHRONOS_DIR" ]; then
+        if [ -d "$PREV_CHRONOS" ]; then say "   Chronos moves from $PREV_CHRONOS to $CHRONOS_DIR (its installer runs again; its config and jobs are kept)."
+        else say "   Chronos moves onto $CHRONOS_DIR (its installer runs again; its config and jobs are kept)."; fi
+      fi
       say "   running Chronos's installer (its own output is indented and labelled below)"
       # ownership first (a Chronos that is not Talos's was refused above): the marker, then the record, before Chronos touches anything
       # a Chronos that was already in place before this run (another agent's scheduler, a moved clone) is never unloaded by a later failure

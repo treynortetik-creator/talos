@@ -6,6 +6,7 @@
 *.bat text eol=crlf
 # CHANGELOG.md takes both sides when two landings each add an entry at the top, and docs/FOLLOWUPS.md when two landings each
 # add a row at the end (a union merge), so gate-push's rebase never stops on either; the result is still read in review.
-# Nothing else merges this way (scripts/changelog-union.test.ts).
+# Nothing else merges this way (scripts/changelog-union.test.ts). biome.json leaves both unformatted: padding a table to a new wide
+# row rewrites every row, and the union would then keep both alignments.
 CHANGELOG.md merge=union
 docs/FOLLOWUPS.md merge=union

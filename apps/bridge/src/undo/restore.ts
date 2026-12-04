@@ -37,6 +37,7 @@ import { basename, dirname, isAbsolute, join, normalize, sep } from 'node:path'
 import { IN_PROGRESS } from '../git-in-progress.ts'
 import { type AsyncRunResult, type RunAsync, runCommandAsync } from '../run-command.ts'
 import { fsTypeOf, PROVEN_FS } from './fs-type.ts'
+import { compareToRecord, digestKey, type IgnoredStat, newBudget } from './ignored-digest.ts'
 import { readIgnored, type UndoPointRow } from './points.ts'
 import { cleanEnv, copyIndex, PROBE_PREFIX, QUIET, RESTORE_TMP_PREFIX, realpathOrAncestor } from './snapshot.ts'
 
@@ -279,7 +280,7 @@ async function withGit<T extends { ok: boolean }>(
   }
 }
 
-/** Every file git ignored when the point was taken, each with its [mtimeMs, size] then; null when the point kept none. */
+/** Every file git ignored when the point was taken, each with its [size, digest] then; null when the point kept none. */
 function ignoredThen(row: Point): Then | null {
   const rec = readIgnored(row.ignored_json)
   if (!rec) return null
@@ -291,7 +292,7 @@ function ignoredThen(row: Point): Then | null {
   }
 }
 
-type Then = { paths: Set<string>; stats: Record<string, [number, number]>; incomplete?: true; skipped?: string[] }
+type Then = { paths: Set<string>; stats: Record<string, IgnoredStat>; incomplete?: true; skipped?: string[] }
 
 async function gitPlan(g: Git, then: Then | null, takenAt: number, o: RestoreOpts): Promise<RestorePlan> {
   // stat info for the temporary index, so unchanged files read as unchanged (only that index is written). It exits 1
@@ -376,12 +377,19 @@ async function newSince(
   // an ignored file from then that is gone or changed now: its old content may be in one of the new files (cp .env x;
   // rm .env, a move out of the folder, or cp .env .env.bak then an edit), and undo never restores ignored files, so no
   // new file is offered at all
+  // changed or gone is decided by content (ignored-digest.ts), never by mtime; a file that cannot be checked (an older
+  // record, no key, over a bound) is no record, so nothing is offered.
+  const key = await digestKey(o.undoDir, false)
+  const budget = newBudget()
+  let unchecked = false
   for (const p of then.paths) {
     const was = then.stats[p]
     if (!was) return none({ why: 'no_record' }) // an older record, with no stats: nothing to compare
-    const st = await lstat(join(root, p)).catch(() => undefined)
-    if (!st || st.mtimeMs !== was[0] || st.size !== was[1]) return none({ why: 'ignored_gone', example: p })
+    const verdict = await compareToRecord(key, join(root, p), was, budget)
+    if (verdict === 'changed') return none({ why: 'ignored_gone', example: p })
+    if (verdict === 'unknown') unchecked = true
   }
+  if (unchecked) return none({ why: 'no_record' })
   // birth times are trusted only on the folder's own device, only on a file system proven to keep them (PROVEN_FS),
   // and only when the probe agrees there
   const devOf = o.devOf ?? (async (p: string) => (await lstat(p)).dev)

@@ -189,3 +189,14 @@ describe('default theme file', () => {
       for (const name of THEME_COLOR_TOKENS) expect(DEFAULT_THEME[mode][name], `${mode} ${name}`).toBe(color(set, name))
   })
 })
+
+describe('the sidebar edge meander', () => {
+  it('has a muted cream token, a vertical tile, and a decorative pseudo-element that cannot take a click', () => {
+    expect(primitives['--chrome-edge']).toMatch(/^#[0-9a-f]{6}$/i)
+    expect(primitives['--pattern-meander-v']).toContain('data:image/svg+xml')
+    const app = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'theme', 'app.css'), 'utf8')
+    const rule = /\.frieze-edge::after \{([^}]*)\}/.exec(app)?.[1] ?? ''
+    expect(rule).toContain('pointer-events: none')
+    expect(rule).toContain('var(--chrome-edge)')
+  })
+})

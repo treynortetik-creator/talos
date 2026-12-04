@@ -4,7 +4,7 @@ import { ensureDir } from '../fsutil.ts'
 import { workerDir } from '../worker/files.ts'
 import { preAcceptFolderTrust, trustConfigFile } from './folder-trust.ts'
 import { ownerChose } from './owner-folders.ts'
-import { seedThreadState } from './thread-state-seed.ts'
+import { leadBoardPath, seedThreadState } from './thread-state-seed.ts'
 import type { PlannerInputs } from './workers-wiring.ts'
 
 /**
@@ -18,7 +18,11 @@ export function prepareWorkerFolder(
   trustFolder: string | null,
 ): void {
   ensureDir(workerDir(i.talosHome, thread.id))
-  const seeded = seedThreadState(i.agentDir, thread.id, thread.name)
+  // a lead's state is its own BOARD.md (leadBoardPath): no file is seeded in the agent folder, where its fence denies the edit
+  const seeded =
+    trustFolder !== null && leadBoardPath(trustFolder)
+      ? { ok: 'created' as const }
+      : seedThreadState(i.agentDir, thread.id, thread.name)
   if ('problem' in seeded) audit?.('worker_state_seed_failed', { thread: thread.id, why: seeded.problem })
   if (trustFolder !== null) acceptFolderTrust(i, thread, trustFolder, audit)
 }

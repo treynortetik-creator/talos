@@ -8,6 +8,7 @@ import type { BridgeContext } from '../context.ts'
 import { connectCdp } from './cdp.ts'
 import { BROWSER_PORT, ChromeKeeper } from './chrome.ts'
 import { findChromeForTesting } from './find-chrome.ts'
+import { ChromeImportCards, type ChromeImportSeams } from './import-cards.ts'
 import { BrowserService } from './view.ts'
 
 /** What the wiring needs of the keeper (a test hands in its own). */
@@ -24,6 +25,8 @@ export type ChromeLike = {
 export type BrowserWiringOptions = {
   /** Test seam: the browser's keeper (a real Chrome in production). */
   keeper?: ChromeLike
+  /** Test seam: another Chrome folder and a keychain of the test's own for the login import. */
+  chromeImport?: ChromeImportSeams
 }
 
 /** Where Chrome is, which profile and which DevTools port it gets, or null when this bridge runs no browser. */
@@ -81,8 +84,12 @@ export function createBrowserService(
     chrome,
     connect: (url) => connectCdp(url, { clock: ctx.clock }),
     deviceOk: (id) => ctx.devices.pinnedKey(id) !== undefined,
-    dispose: () => chrome.stop(),
+    dispose: () => {
+      ctx.chromeImport?.closeAll()
+      return chrome.stop()
+    },
   })
+  ctx.chromeImport = new ChromeImportCards(ctx, o?.chromeImport)
   chrome.onChange(() => service.chromeChanged())
   chrome.start()
   return service

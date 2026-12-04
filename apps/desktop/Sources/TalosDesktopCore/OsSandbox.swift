@@ -23,10 +23,10 @@ public enum OsSandbox {
   /// Names under the Talos home that are unwritable in the sandbox (HOME_WRITE_DENIED, HOME_READ_ONLY, the excludes folder, `workers`,
   /// `workers.json` in guards/os-sandbox.ts): the order is the TypeScript list's, since the settings text is compared byte for byte.
   public static let denyWriteNames = [
-    "bridge.env", "mod.key", "apps/catalog.json", "auto-update", "enroll-pending", "bridge.key", "bridge.key.next", "bridge.key.prev", "guards",
-    "tripwire.json", "tripwire.writing", "devices.json", "screen", "config.json", "owner-folders.json", "agent-request.json",
+    "bridge.env", "mod.key", "apps/catalog.json", "auto-update", "enroll-pending", "bridge.key", "bridge.key.next", "bridge.key.prev",
+    "bridge.key.replaced", "bridge.key.undone", "join-keys", "guards", "tripwire.json", "tripwire.writing", "devices.json", "screen", "config.json", "owner-folders.json", "agent-request.json",
     "permission-mode-request.json", "main-restart-check.json", "last-good", "config-history", "relay-connect.json", "relay-auto.json",
-    "relay-redeploy-request.json", "relay-redeploy-result.json", "run/shell.sock", "run/shell-seen.json", "secret-backend", "secrets",
+    "relay-redeploy-request.json", "relay-redeploy-result.json", "join.swap", "join.lock", "run/shell.sock", "run/shell-seen.json", "secret-backend", "secrets",
     "worker-events.jsonl", "worker-events.jsonl.1",
     "signin.json", "signin-answer.json", "signin-app.json", "signin-answer.json.taken",
     "supervisor-control", "supervisor-stopped", "restart-proofs-used.json", "restart-proof-mark.json", "restart-actor.json", "supervisor.json",
@@ -34,7 +34,7 @@ public enum OsSandbox {
   ]
   /// Names under the Talos home no command may read (HOME_NEVER): the signing keys, the secret store, the supervisor's control files.
   public static let denyReadNames = [
-    "mod.key", "bridge.key", "bridge.key.next", "bridge.key.prev", "run/hub.sock", "run/shell.sock", "run/shell-seen.json", "enroll-pending",
+    "mod.key", "bridge.key", "bridge.key.next", "bridge.key.prev", "bridge.key.replaced", "bridge.key.undone", "join-keys", "run/hub.sock", "run/shell.sock", "run/shell-seen.json", "enroll-pending",
     "guards", "guards.json", "tripwire.json", "tripwire.writing",
     "agent-request.json", "permission-mode-request.json", "main-restart-check.json", "relay-redeploy-request.json", "relay-redeploy-result.json",
     "secrets",
@@ -44,7 +44,7 @@ public enum OsSandbox {
   /// The files in each `workers/<thread>/` that pass between the supervisor and the bridge or configure the session (WORKER_FILES and the
   /// session's own settings, MCP config, project check and prompt).
   public static let workerControlNames = [
-    "wake", "control", "nonce", "ready", "dialog-card.json", "dialog-answer.json", "main-dialog-answer.json", "dialog-result.json",
+    "wake", "control", "nonce", "ready", "look", "dialog-card.json", "dialog-answer.json", "main-dialog-answer.json", "dialog-result.json",
     "dialog-proofs-used.json", "main-dialog-proofs-used.json", "wake-written.json", "wake-state.json", "tabs-wanted.json",
     "settings.json", "mcp.json", "project-check.json", "system-prompt.md",
   ]

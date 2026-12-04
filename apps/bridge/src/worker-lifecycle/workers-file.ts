@@ -14,6 +14,7 @@ import {
   WORKER_FILES,
   WORKER_LIVE_STATES,
   WORKER_TRANSITIONS,
+  WORKERS_UNREADABLE_KEY,
   WorkerReady,
   type WorkerReadyT,
   type WorkerStateT,
@@ -34,6 +35,10 @@ export function buildWorkersFile(o: {
   threads: Record<string, Record<string, unknown> & { state: WorkerStateT }>
   /** This supervisor's own fields per thread (the owed pointer): kept in its copy of the file, read by nobody else. */
   own?: Record<string, OwnFields>
+  /** What the Mac set aside under `unreadable_threads`, as it was read: written back unchanged, never rebuilt (workers-unreadable.ts). */
+  aside?: Record<string, unknown>
+  /** The `threads` entries of threads that are also set aside: this supervisor never adopts them, so they are written back as read. */
+  kept?: Record<string, unknown>
 }): WorkersFileT {
   const threads: Record<string, unknown> = {}
   // only a session that holds a slot has a pane the hub may match a hello against
@@ -66,6 +71,11 @@ export function buildWorkersFile(o: {
   // the shared schema strips what only this supervisor reads; put back after the check (the hub's own parse drops them again)
   for (const [id, extra] of Object.entries(o.own ?? {}))
     if (file.threads[id]) Object.assign(file.threads[id] as object, extra)
+  // and the entries a Mac could not read, a copy (the file is the snapshot's own too): a build that rebuilds the file drops them otherwise
+  for (const [id, e] of Object.entries(o.kept ?? {}))
+    if (!file.threads[id]) (file.threads as Record<string, unknown>)[id] = JSON.parse(JSON.stringify(e))
+  if (o.aside && Object.keys(o.aside).length > 0)
+    Object.assign(file, { [WORKERS_UNREADABLE_KEY]: JSON.parse(JSON.stringify(o.aside)) })
   return file
 }
 

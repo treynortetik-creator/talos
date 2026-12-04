@@ -334,6 +334,16 @@ describe('a Talos distro’s worker settings run exactly the hook Talos built fr
     const { statusLine: _s, ...noLine } = b.settings()
     refusedBy(noLine, b)
   })
+  it('autoMemoryDirectory, the key every worker carries for Main’s shared memory: passes; the same key beside an unlisted one still fails', () => {
+    const b = box()
+    expect(() =>
+      rootedHookOnly(
+        { ...b.settings(), autoMemoryDirectory: '/home/alex/.claude/projects/x/memory', autoMemoryEnabled: true },
+        b,
+      ),
+    ).not.toThrow()
+    refusedBy({ ...b.settings(), autoMemoryDirectory: '/x', autoMemoryEnabled: true, autoCompactEnabled: true }, b)
+  })
   it('a __proto__ member is a key like any other, never the prototype the exact compare skips (Fable R4-4)', () => {
     const b = box()
     const s = JSON.parse(JSON.stringify(b.settings()).replace('"hooks":{', '"hooks":{"__proto__":{"PreToolUse":[]},'))

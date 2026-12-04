@@ -463,7 +463,7 @@ srt = sorted(float(x) for x in os.environ["TALOS_REFLEX_SAMPLES_MS"].split(","))
 # The budget is slack for this machine, so it scales as every test budget does: TALOS_TEST_TIME_FACTOR (the gate and CI set it: 3 on a
 # small Mac, where this ran 64 ms alone and 164-234 ms beside the rest of the gate's tests). Run on its own with none set, it takes the
 # same rule as the repo's (scripts/talos-machine.sh, talos_time_factor): the kit is shipped and cannot source that file, so this is a
-# small copy: factor = max(core floor, clamp(ceil(load / cores), 1, 4)); the floor is 3 on 4 cores or fewer, else 1; load is the larger
+# small copy: factor = max(core floor, clamp(n, 1, 4)), n = ceil(load / cores), at least 2 past half a process per core; the floor is 3 on 4 cores or fewer, else 1; load is the larger
 # of the 1- and 5-minute load averages (GATE_LOAD, "1.5" or "1.5 2.5", is the repo's own test reading of it). It read 199 ms at load 14 on 4 cores.
 def time_factor():
     given = os.environ.get("TALOS_TEST_TIME_FACTOR")
@@ -483,7 +483,10 @@ def load_factor():
         load = max(float(x) for x in raw.split()[:2]) if raw else max(os.getloadavg()[:2])
     except (ValueError, OSError):
         return float(floor)
-    return float(max(floor, min(4, max(1, math.ceil(load / cores)))))
+    n = math.ceil(load / cores)
+    if load / cores > 0.5:
+        n = max(n, 2)
+    return float(max(floor, min(4, max(1, n))))
 
 
 tf = time_factor()

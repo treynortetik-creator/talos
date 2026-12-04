@@ -36,6 +36,7 @@ import { createSocketSchedules, NO_ANSWER_MS } from './socketSchedules.ts'
 import { createSocketSearch } from './socketSearch.ts'
 import { createSocketSpeak } from './socketSpeak.ts'
 import { createSocketTerm } from './socketTerm.ts'
+import { createSocketVoiceLocal } from './socketVoiceLocal.ts'
 
 export { MAX_MESSAGE_CHARS, MAX_UPLOAD_BYTES } from './socket-constants.ts'
 export type { OutboxEntry, SocketClient, SocketClientOptions } from './socket-types.ts'
@@ -118,6 +119,7 @@ export function createSocketClient(opts: SocketClientOptions): SocketClient {
     knownThread: (id) => store.getState().threads.some((t) => t.id === id),
   })
   const agentsMd = createSocketAgentsMd({ ask: (frame) => c.askRead(frame, 'agents_md.file') })
+  const voiceLocal = createSocketVoiceLocal({ ask: (frame) => c.askRead(frame, 'voice.local_result', 28_000) })
   const memoryFolders = createSocketMemoryFolders({ ask: (frame) => c.askRead(frame, 'memory.folders_result') })
   const bugs = createSocketBugs({
     ask: (frame) => c.askRead(frame, 'bug.context_result'),
@@ -144,6 +146,7 @@ export function createSocketClient(opts: SocketClientOptions): SocketClient {
     files,
     agentsMd,
     memoryFolders,
+    voiceLocal,
     bugs,
     term: createSocketTerm(c),
     browser: createSocketBrowser(c),

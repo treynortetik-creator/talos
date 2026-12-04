@@ -71,7 +71,6 @@ import { UsagePool } from './router/usage-pool.ts'
 import { ScheduleService } from './schedules/service.ts'
 import { createSearchService, type SearchServiceHandle } from './search/install.ts'
 import { SessionControls } from './session/controls.ts'
-import { SpeakService } from './speak/service.ts'
 import { StatusWriter, statusStartFacts } from './status-file.ts'
 import { BridgeStopping, PendingResults, within } from './stopping.ts'
 import { createTermService } from './term/wiring.ts'
@@ -83,6 +82,7 @@ import { noteFenceFlip, noteLockFlip, noteOutsideText, noteTrustFlip } from './t
 import { pruneTtsFiles } from './tts.ts'
 import { wireUndo } from './undo/wire.ts'
 import { BRIDGE_CLIENT_NAME, BRIDGE_COMMIT, BRIDGE_VERSION } from './version.ts'
+import { installVoice } from './voice/install.ts'
 import { WorkersReader } from './worker/files.ts'
 import { adoptLegacyInboxes, keptInboxThreadIds, pruneInboxes, removeGoneInboxes } from './worker/inbox.ts'
 import { WorkerStore } from './worker/store.ts'
@@ -383,7 +383,7 @@ export class Bridge {
     if (live) this.stopMemory = installMemory(this.ctx)
     if (live && !worker) this.ctx.memoryRoots = memoryRootsFor(this.ctx, opts.undo?.agentDir) // Settings > Memory folders
     // the play button on agent messages: reads a stored message aloud with the owner's own TTS command
-    if (live) this.ctx.speak = new SpeakService(this.ctx, opts.speak)
+    if (live) installVoice(this.ctx, Boolean(worker), opts)
     // the folder picker: folder names under home for the owner's signed device (never in a thread session's process)
     if (live && !worker) this.ctx.folders = new FolderService(folderDeps(env.home, process.env, opts.folders))
     // the Files pane, the AGENTS.md editor and uploads, for the owner's signed device (never in a thread session's process)
@@ -680,7 +680,7 @@ export class Bridge {
     ctx.usage?.setRelayFeatures(ready?.features ?? [])
     this.usageSentKey = '' // the relay may read `as_of` now (or no longer): main's state goes again at the next poll
     this.router?.resendStatus()
-    this.inbound?.onReady()
+    this.inbound?.onReady(ready?.features ?? [])
     // D39: once per process. `ready` fires on every reconnect, and a plain socket drop is not a session that died.
     if (!this.unansweredChecked) {
       this.unansweredChecked = true

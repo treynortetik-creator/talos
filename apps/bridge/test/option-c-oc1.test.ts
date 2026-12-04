@@ -11,6 +11,7 @@ import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
 import { cardUpdateFrame } from '../src/frames-out.ts'
 import { pgidOf } from '../src/hub/server.ts'
+import { workerReplyProblem } from '../src/hub/worker-fence.ts'
 import { nullLogger } from '../src/log.ts'
 import { readStatusFile } from '../src/status-file.ts'
 import { WORKER_BRIDGE_TOOLS } from '../src/tools/table.ts'
@@ -218,6 +219,34 @@ describe('OC1: the hub socket', () => {
     expect((await hh.bridge.hub?.onOut('trip', { type: 'config.sync', id: 'x' }))?.ok).toBe(false)
   })
 
+  test(
+    'a worker status the hub could not send says not sent',
+    async () => {
+      const hh = await hub()
+      writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() } })
+      writeNonce(hh.home, 'trip')
+      const w = await startWorker(hh.home, hh.relay.httpUrl)
+      const status = (state: string) => ({
+        v: 1,
+        type: 'status',
+        id: newUlid(),
+        ts: new Date().toISOString(),
+        thread_id: 'trip',
+        state,
+        since: new Date().toISOString(),
+      })
+      expect(await hh.bridge.hub?.onOut('trip', status('working'))).toEqual({ ok: true, state: 'sent' })
+      hh.relay.dropBridge()
+      await waitFor(() => hh.bridge.client?.connected === false, 10_000, 'the app socket to drop')
+      // the hub's own answer: not a success the owner never got
+      expect(await hh.bridge.hub?.onOut('trip', status('working'))).toMatchObject({ ok: false, code: 'not_sent' })
+      // and the worker's tool tells the agent, in the words it already uses for a down connection
+      const r = await w.callTool('set_status', { thread_id: 'trip', state: 'working' })
+      expect(r.content[0]?.text).toContain('not sent')
+    },
+    t(30_000),
+  )
+
   test('a worker reply is a plain agent message: rows only the bridge mints are refused by the hub', async () => {
     const hh = await hub()
     const reply = (extra: Record<string, unknown>) => ({
@@ -275,6 +304,30 @@ describe('OC1: the hub socket', () => {
       if (r?.ok) expect(JSON.stringify(hh.relay.frames.at(-1)?.frame)).not.toContain('evil.example.com')
       else expect(r).toMatchObject({ ok: false })
     }
+    // the reply tool's answer buttons: a text message's choices reach the app as sent; never on a file row
+    expect(await hh.bridge.hub?.onOut('trip', reply({ choices: ['Yes', 'No'] }))).toMatchObject({ ok: true })
+    expect(JSON.stringify(hh.relay.frames.at(-1)?.frame)).toContain('"choices":["Yes","No"]')
+    // on a file row the frame schema drops them before the fence; the fence itself refuses a raw one (a later parse change)
+    const note = {
+      media_id: `md_${newUlid()}`,
+      kind: 'voice_note',
+      role: 'voice_reply',
+      mime: 'audio/mp4',
+      name: 'reply.m4a',
+      size: 10,
+      sha256: '0'.repeat(64),
+    }
+    expect(
+      await hh.bridge.hub?.onOut(
+        'trip',
+        reply({ kind: 'file', text: undefined, attachments: [note], choices: ['Yes', 'No'] }),
+      ),
+    ).toMatchObject({ ok: true })
+    expect(JSON.stringify(hh.relay.frames.at(-1)?.frame)).not.toContain('choices')
+    expect(workerReplyProblem({ ...reply({}).message, kind: 'file', choices: ['Yes', 'No'] })).toMatch(
+      /text message only/,
+    )
+    expect(workerReplyProblem({ ...reply({}).message, choices: ['Yes', 'No'] })).toBeUndefined()
     // a reply_to, and a file with no caption (what `attach` sends, and the driving voice follow-up), still go through
     expect(await hh.bridge.hub?.onOut('trip', reply({ reply_to: `m_${newUlid()}` }))).toMatchObject({ ok: true })
     const ref = {
@@ -301,7 +354,7 @@ describe('OC1: the hub socket', () => {
     const r = await w.callTool('reply', { thread_id: 'trip', text: 'Sent while the hub was down.' })
     expect(r.isError).toBe(true)
     expect(r.content.map((c) => ('text' in c ? c.text : '')).join(' ')).toContain(
-      "Talos isn't running on this computer, so nothing was sent. Start Talos and try again.",
+      "Talos's main session on this computer isn't answering, so nothing was sent. Try again in a minute or two.",
     )
     await sleep(150) // timing-ok: negative window: nothing may go over HTTP while the hub is down
     expect(hh.relay.http.filter((x) => x.path === '/bridge/post')).toEqual([])
@@ -330,7 +383,7 @@ describe('OC1: the hub socket', () => {
       },
     }
     await expect(w.ctx.transport.sendDurable(frame as never)).rejects.toThrow(
-      "Talos isn't running on this computer, so nothing was sent. Start Talos and try again.",
+      "Talos's main session on this computer isn't answering, so nothing was sent. Try again in a minute or two.",
     )
     await sleep(100)
     expect(hh.relay.http.filter((x) => x.path === '/bridge/post')).toEqual([])

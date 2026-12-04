@@ -1,9 +1,17 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
-import { hostSteps, PAIR_WAYS, PC_PAIR, placeWords, useHost } from '../../lib/hostWords.ts'
+import {
+  hostSteps,
+  LINUX_PAIR,
+  MAC_APP_CONNECT,
+  MAC_PHONE_LINK,
+  PAIR_WAYS,
+  PC_PAIR,
+  useHost,
+} from '../../lib/hostWords.ts'
 import { HttpError } from '../../lib/http.ts'
-import { inShell } from '../../lib/native/shell.ts'
+import { getShell, inShell } from '../../lib/native/shell.ts'
 import { useStorage } from '../../lib/storageContext.tsx'
 import { resetStockTheme } from '../../lib/theme.ts'
 import { countUnsent, discardUnsent } from '../../lib/unsent.ts'
@@ -55,6 +63,7 @@ export function LoginPage() {
   }
   // The iPhone shell cannot do passkeys in its web view: it signs in with a setup code from the Mac (WP-N0).
   const shell = inShell()
+  const macApp = getShell() !== null
   const from = (loc.state as { from?: string } | null)?.from ?? '/'
   const go = async () => {
     setBusy(true)
@@ -84,17 +93,18 @@ export function LoginPage() {
         </h1>
         {shell ? (
           <>
-            {host === 'windows' ? (
+            {macApp ? (
+              <p className="m-0 text-text-2">{MAC_APP_CONNECT}</p>
+            ) : host === 'windows' ? (
               <p className="m-0 text-text-2">This app signs in with a setup link from your PC. {PC_PAIR}</p>
             ) : host === null ? (
               <p className="m-0 text-text-2">
                 This app signs in with a setup link from your computer: {PAIR_WAYS}. Then paste the link here.
               </p>
+            ) : host === 'linux' ? (
+              <p className="m-0 text-text-2">{LINUX_PAIR}</p>
             ) : (
-              <p className="m-0 text-text-2">
-                {placeWords('This app signs in with a setup link from your Mac. Run ', host)}
-                <code>talos-app enroll</code> there, then paste the link here.
-              </p>
+              <p className="m-0 text-text-2">This app signs in with a setup link from your Mac. {MAC_PHONE_LINK}</p>
             )}
             <Link to="/enroll" className="w-full">
               <Button className="w-full" tabIndex={-1}>

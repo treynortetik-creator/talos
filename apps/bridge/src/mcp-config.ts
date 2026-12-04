@@ -3,8 +3,8 @@ import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'nod
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
 import { defaultHome } from './config.ts'
-import { writeFileAtomic } from './fsutil.ts'
 import { realFileSync } from './real-file.ts'
+import { closeChecked, isProblem, openChecked, type Seen, safeWriteFile } from './safe-settings.ts'
 
 export type McpEntry = { command: string; args: string[]; env: Record<string, string> }
 
@@ -162,19 +162,31 @@ export function installMcp(
   const path = join(agentDir, '.mcp.json')
   const target = mcpTarget(path, protectedRoots)
   let existing: unknown
+  let mode = 0o644
+  let seen: Seen | undefined
   if (existsSync(target)) {
-    try {
-      existing = JSON.parse(readFileSync(target, 'utf8'))
-    } catch {
-      throw new Error(`${target} is not valid JSON; fix it by hand first (nothing was changed)`)
+    // read through the checked descriptor (safe-settings.ts), not by path: a link flipped meanwhile cannot make this merge, and then write into
+    // the agent folder, what a protected file holds
+    const c = openChecked(target, protectedRoots, false)
+    if (isProblem(c)) throw new Error(c.problem)
+    if (c) {
+      try {
+        existing = JSON.parse(c.text)
+        mode = c.mode
+        seen = c.stat
+      } catch {
+        throw new Error(`${target} is not valid JSON; fix it by hand first (nothing was changed)`)
+      } finally {
+        closeChecked(c)
+      }
     }
   }
   const { config, changed, droppedEnv } = mergeMcpConfig(existing, entry)
   if (changed && !dryRun) {
     // Through the link to its target (the link stays a link), keeping the file's mode (a 0600 file that holds a token stays
-    // 0600; a new file is 0644), as writePlan does.
-    const mode = existsSync(target) ? statSync(target).mode & 0o777 : 0o644
-    writeFileAtomic(target, `${JSON.stringify(config, null, 2)}\n`, mode)
+    // 0600; a new file is 0644), as writePlan does; not over a file another program saved since it was read.
+    // through a verified open folder, a temp file renamed over inside it (safe-settings.ts): a folder swapped meanwhile cannot move it
+    safeWriteFile(target, `${JSON.stringify(config, null, 2)}\n`, mode, protectedRoots, seen)
   }
   return { path, target, changed, config, droppedEnv }
 }

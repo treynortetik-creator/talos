@@ -83,10 +83,14 @@ release_claim() { rm -f "$CLAIM.owner.json"; rmdir "$CLAIM" 2>/dev/null; }     #
 # (a clock run only: an event is never replayed), the claim is kept for one hour. It loses its owner file, or the next claim sweeps it as a
 # dead run's. Its sticky bit says its date is when the hold ends (chronoslib.held_claim_over), and it is dated one hour ahead: then the tick
 # tries again, and a run that can write its marker or block releases the claim as usual. Neither step needs a new inode.
+hold_claim_for() {  # hold_claim_for <seconds>: the claim keeps the job (sticky bit, dated when the hold ends); the tick then tries again
+  rm -f "$CLAIM.owner.json"
+  ch_step 20 hold-claim "$PYBIN" -c 'import os,sys,time; t=time.time()+int(sys.argv[2]); os.chmod(sys.argv[1],0o1700); os.utime(sys.argv[1],(t,t))' "$CLAIM" "$1" 2>/dev/null
+}
 end_stalled_claim() {
   if [ -n "$EVENT" ] || [ -e "$CH_STATE/stalled-$id-$D" ] || [ -e "$CH_HOME/headless.blocked" ]; then release_claim; return 0; fi
   rm -f "$CLAIM.owner.json"
-  ch_step 20 hold-claim "$PYBIN" -c 'import os,sys,time; t=time.time()+3600; os.chmod(sys.argv[1],0o1700); os.utime(sys.argv[1],(t,t))' "$CLAIM" 2>/dev/null
+  hold_claim_for 3600
   echo "$(date '+%F %T') NEEDS-YOU STALL-CLAIM-KEPT $id: neither the stalled marker nor the block could be written, so this claim holds the job for an hour, then it is tried again; check that the disk can be written ($CLAIM)" | tee -a "$LOG"
 }
 # The stall write is what blocks headless, so a failure is never swallowed: its stderr goes to the run's log, it is tried twice, then the
@@ -100,8 +104,9 @@ block_headless() {
   if [ ! -e "$CH_HOME/headless.blocked" ]; then
     since="$(date '+%Y-%m-%dT%H:%M:%S%z')"; since="${since%??}:${since: -2}"
     case "${RUN_ID:-}" in r_[0-9A-HJKMNP-TV-Z]*) rid_json="\"$RUN_ID\"" ;; *) rid_json=null ;; esac
-    printf '{"reason":"launch_stalled","since":"%s","id":"%s","ds":"%s","run_id":%s,"source":"watchdog","tcc_suspected":false}\n' \
-      "$since" "$id" "$D" "$rid_json" > "$CH_HOME/headless.blocked" 2>>"$LOG"
+    # noclobber: of two runs that stall together, the first one's block (its `since`, which names the block to the owner once) is the one kept
+    ( set -C; printf '{"reason":"launch_stalled","since":"%s","id":"%s","ds":"%s","run_id":%s,"source":"watchdog","tcc_suspected":false}\n' \
+      "$since" "$id" "$D" "$rid_json" > "$CH_HOME/headless.blocked" ) 2>>"$LOG"
   fi
   [ -e "$CH_HOME/headless.blocked" ]
 }
@@ -117,6 +122,7 @@ stall_early() {
     end_stalled_claim
     exit 1
   fi
+  ch_block_notice
   [ "${MODE:-failure}" = "never" ] || notify job_stalled "Chronos: $id could not start: a step of the run timed out ($1), usually a macOS privacy prompt nobody can see. Background runs are paused until you retry them."
   release_claim; exit 1
 }
@@ -276,7 +282,34 @@ record() {  # $1 = schedule|event. Builds $LOG from the stream and logs usage; a
 if [ -n "$stalled" ]; then
   # a launch stall: the row says launch_stalled, the day is `stalled-` (never `failed-`, so it is terminal for the tick), headless is blocked
   # until Retry, and the claim is released. record, stall and the notice all run under the external deadline.
-  record "$([ -n "$EVENT" ] && echo event || echo schedule)" >/dev/null || true
+  REC="$(record "$([ -n "$EVENT" ] && echo event || echo schedule)")" || REC=""
+  case "$REC" in
+    usage_limited*)
+      # the plan's limit, not a launch problem: no block, no `stalled-` marker, no held claim. The row (`record`) wrote the job's hold (`limited-<id>`
+      # in the state folder: the tick leaves the job alone until the reset, Run now and an update are not affected), and the claim just goes.
+      # What the owner is told is only what is true of this kind of run (`retry_verdict`).
+      set -- $REC; hold="${2:-0}"; verdict="${3:-manual}"
+      case "$verdict" in
+        retry) said="It will run again by itself after the limit resets (in about $((hold / 60)) minutes)." ;;
+        late) said="Its catch-up window ends before the limit resets, so it will not run by itself today. Open Chronos and press Run now after the reset." ;;
+        late_once) said="This is a one-time job and its time window ends before the limit resets, so it will not run by itself. It is still switched on: press Run now after the reset." ;;
+        event) said="An event run is not repeated." ;;
+        *) said="Press Run now after the limit resets." ;;
+      esac
+      # the run's own status file keeps `launch_stalled`, the one status every reader knows; its row says why
+      write_status launch_stalled
+      rm -f "$RAW" "$ERRF"
+      echo "$(date '+%F %T') USAGE-LIMITED $id rc=$rc (the plan's usage limit was reached; headless runs are NOT blocked; $verdict, rests ${hold}s)"
+      [ "$MODE" = "never" ] || notify job_failed "Chronos: $id did not run: the plan's usage limit was reached. Other jobs are not paused. $said Log: $LOG"
+      if [ "$hold" -le 0 ] 2>/dev/null && [ -z "$EVENT" ]; then
+        # the hold file could not be written (the disk): without it the next tick would start the job again at once, so the claim keeps it for an hour
+        echo "$(date '+%F %T') NEEDS-YOU USAGE-HOLD-NOT-WRITTEN $id: the claim holds the job for an hour instead; check that the disk can be written ($CH_STATE)" | tee -a "$LOG"
+        hold_claim_for 3600
+      else
+        release_claim
+      fi
+      exit 0 ;;
+  esac
   # If headless.blocked cannot be made (block_headless), fail loudly: the notice says background runs are NOT paused and the run exits
   # non-zero. The `stalled-` marker (tried on every path, so a Retry never re-runs this day) stops the next tick; when it could not be
   # written either, the claim does (end_stalled_claim).
@@ -291,6 +324,7 @@ if [ -n "$stalled" ]; then
   write_status launch_stalled
   rm -f "$RAW" "$ERRF"
   echo "$(date '+%F %T') STALLED $id rc=$rc (no output and no CPU progress for ${CH_LAUNCH_TIMEOUT_S}s; headless runs are blocked)"
+  ch_block_notice
   [ "$MODE" = "never" ] || notify job_stalled "Chronos: $id could not start. Claude produced no output and no CPU progress for ${CH_LAUNCH_TIMEOUT_S}s (a launch stall, usually a macOS privacy prompt nobody can see). Background runs are paused until you retry them. Log: $LOG"
   release_claim
   exit 0

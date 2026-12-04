@@ -366,6 +366,18 @@ export class Sidecar {
       else this.data.notified[key] = before
     })
   }
+  /** Marks every key in one save: all of them are on file or none is, so a failed write cannot leave half of a notice's keys. */
+  markAllNotified(keys: string[], now: number): boolean {
+    if (!this.canWrite()) return false
+    const before = keys.map((k) => this.data.notified[k])
+    for (const k of keys) this.data.notified[k] = now
+    return this.commit(() => {
+      keys.forEach((k, i) => {
+        if (before[i] === undefined) delete this.data.notified[k]
+        else this.data.notified[k] = before[i] as number
+      })
+    })
+  }
 
   /** The job's repair that is still waiting, whatever day it began on: at most one is open at a time. */
   waitingRepairOf(job: string): [string, Repair] | undefined {

@@ -11,7 +11,7 @@ extension WorkerRig {
   func manager(
     install: Bool = true, idle: Double? = nil, tmux: String? = nil, parkGrace: Double = 2,
     readyTimeout: Double = WorkerRig.startLimit, capHold: Double = 120, busyWindow: Double = 0.5, mainPanePid: @escaping @Sendable () -> Int32 = { 0 },
-    now: (@Sendable () -> Double)? = nil, awake: (@Sendable () -> Double)? = nil
+    now: (@Sendable () -> Double)? = nil, awake: (@Sendable () -> Double)? = nil, probe: SystemProbe? = nil
   ) -> WorkerManager {
     var o = WorkerManager.Options(
       talosHome: talosHome, agentDir: agentDir, claudePath: Rig.fixtures + "/claude",
@@ -27,14 +27,15 @@ extension WorkerRig {
     o.idleSecondsOverride = idle
     o.busyWindow = busyWindow  // `window_activity` is whole seconds: tests with a noisy worker need more than 1 s
     let e = env
+    let pr: SystemProbe = probe ?? LiveSystem(loginEnv: { e })
     let m: WorkerManager
     if let now, let awake {
       m = WorkerManager(
-        options: o, probe: LiveSystem(loginEnv: { e }), baseEnv: { e }, mainPanePid: mainPanePid, now: now, awake: awake)
+        options: o, probe: pr, baseEnv: { e }, mainPanePid: mainPanePid, now: now, awake: awake)
     } else if let now {
-      m = WorkerManager(options: o, probe: LiveSystem(loginEnv: { e }), baseEnv: { e }, mainPanePid: mainPanePid, now: now)
+      m = WorkerManager(options: o, probe: pr, baseEnv: { e }, mainPanePid: mainPanePid, now: now)
     } else {
-      m = WorkerManager(options: o, probe: LiveSystem(loginEnv: { e }), baseEnv: { e }, mainPanePid: mainPanePid)
+      m = WorkerManager(options: o, probe: pr, baseEnv: { e }, mainPanePid: mainPanePid)
     }
     record(m)
     Self.noBackgroundLook(m)

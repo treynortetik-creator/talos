@@ -13,6 +13,7 @@ import {
   type PhonePlainReasonT,
   RawP256,
 } from '@talos-app/protocol'
+import { reportCaught } from '../features/problems/controller.ts'
 import { createHttp } from './http.ts'
 import { isNativeShell } from './native.ts'
 
@@ -349,12 +350,25 @@ export async function storeNativeGrant(grantJson: string, scope: unknown = globa
   await p.storeGrant({ grant: grantJson })
 }
 
-/** Turn off or sign out: the shell deletes the grant and both private keys. Never throws; a shell without the call has none. */
-export async function clearNativeGrant(scope: unknown = globalThis): Promise<void> {
+function expectedRefusal(e: unknown): boolean {
+  const o = e as { message?: unknown; code?: unknown } | null
+  const text = `${typeof o?.message === 'string' ? o.message : ''} ${typeof o?.code === 'string' ? o.code : ''}`
+  return /no relay|not allowed from this page/i.test(text)
+}
+
+/**
+ * Turn off or sign out: the shell deletes the grant and both private keys. Never throws; a shell without the call has none.
+ * A shell that rejects (its key wipe failed) is logged and reported, never swallowed, and returns false; no caller waits on it.
+ */
+export async function clearNativeGrant(scope: unknown = globalThis): Promise<boolean> {
   try {
     await (plugin(scope) as { clearGrant?: Method } | null)?.clearGrant?.()
-  } catch {
-    /* the relay no longer holds the grant either way */
+    return true
+  } catch (e) {
+    // "no relay" and "not allowed from this page" are states the shell expects (signed out, a foreign page): not a wipe failure.
+    console.error('[talos] the phone could not clear its notification keys', e)
+    if (!expectedRefusal(e)) reportCaught(e)
+    return false
   }
 }
 

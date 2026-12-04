@@ -125,13 +125,13 @@ export async function claudeAuthStatus(claude: string, env: Record<string, strin
     })
     const timer = setTimeout(() => p.kill(), 15_000)
     const out = await new Response(p.stdout).text()
-    const code = await p.exited
+    await p.exited
     clearTimeout(timer)
     try {
       const j = JSON.parse(out) as { loggedIn?: unknown }
       if (typeof j.loggedIn === 'boolean') return j.loggedIn ? 'in' : 'out'
     } catch {}
-    return code === 0 ? 'in' : code === 127 ? 'unknown' : 'out'
+    return 'unknown'
   } catch {
     return 'unknown'
   }
@@ -271,25 +271,26 @@ export class SignInFlow {
             this.checkedAfterEnd = true
             const s = await this.d.status()
             if (s === 'in') return this.finish()
-            if (this.submitted || s === 'out') {
-              if (this.cancelled) continue
-              pty.kill()
-              if (this.submitted) this.error = 'wrong_code'
-              this.attempt += 1
-              const idle = !this.submitted
-              if (idle && ++this.idleDeaths >= IDLE_LOGINS) {
-                this.state = { phase: 'failed', why: 'login_ended' }
-                return
-              }
-              this.state = { phase: 'waiting', url: null, wantsCode: false, error: this.error, attempt: this.attempt }
-              if (idle) await this.pause((this.d.respawnMs ?? RESPAWN_MS) * 2 ** (this.idleDeaths - 1), deadline)
-              if (this.cancelled || Date.now() >= deadline) continue
-              if (!this.begin()) {
-                this.state = { phase: 'failed', why: 'login_ended' }
-                return
-              }
-              continue
+            // not signed in, or not known to be (a status check that timed out or crashed): the same way on, so a dead
+            // login never sits on its old link. An idle one is started again with the backoff, and ends as login_ended
+            // after IDLE_LOGINS starts; one that took a code starts afresh at once.
+            if (this.cancelled) continue
+            pty.kill()
+            if (this.submitted) this.error = 'wrong_code'
+            this.attempt += 1
+            const idle = !this.submitted
+            if (idle && ++this.idleDeaths >= IDLE_LOGINS) {
+              this.state = { phase: 'failed', why: 'login_ended' }
+              return
             }
+            this.state = { phase: 'waiting', url: null, wantsCode: false, error: this.error, attempt: this.attempt }
+            if (idle) await this.pause((this.d.respawnMs ?? RESPAWN_MS) * 2 ** (this.idleDeaths - 1), deadline)
+            if (this.cancelled || Date.now() >= deadline) continue
+            if (!this.begin()) {
+              this.state = { phase: 'failed', why: 'login_ended' }
+              return
+            }
+            continue
           }
         }
         // after a code, ask Claude every couple of seconds (a login that took it may not have ended yet)
@@ -343,6 +344,7 @@ export class SignInFlow {
     if (!validCode(clean)) return { ok: false, reason: 'bad_code' }
     if (!pty.write(clean)) return { ok: false, reason: 'write_failed' }
     this.submitted = true
+    this.idleDeaths = 0 // somebody is there: the idle starts before this code do not count against what follows
     this.submittedAt = Date.now()
     this.codeTyped = true
     this.error = null

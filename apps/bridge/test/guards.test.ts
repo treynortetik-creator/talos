@@ -14,7 +14,14 @@ import { dirname, join } from 'node:path'
 import { SIGNIN_FILES } from '@talos-app/protocol'
 import { bridgeChildEnv } from '@talos-app/testkit'
 import { runInstallGuards, withGuardsSettings } from '../src/guards/install.ts'
-import { buildGuardConfig, denyRules, guardDecision, real, supervisorDenyRules } from '../src/guards/rules.ts'
+import {
+  buildGuardConfig,
+  denyRules,
+  guardDecision,
+  KEY_FILES,
+  real,
+  supervisorDenyRules,
+} from '../src/guards/rules.ts'
 import { DEFAULT_ASK_RULES } from '../src/permission/ask-rules.ts'
 import { fenceDenyRules } from '../src/supervisor/worker-policy.ts'
 
@@ -116,13 +123,32 @@ describe('guard decisions', () => {
   test('denies a path that reaches a protected file through ..', () => {
     expect(write(join(home, 'media', '..', 'enroll-pending', 'a.json'))).toBeDefined()
   })
+  test("the join command's folder of per-server keys is never read, written or listed by a command or a file tool", () => {
+    expect(write(join(home, 'join-keys', 'abcdef0123456789.key'))).toBeDefined()
+    expect(write(join(home, 'join-keys', 'abcdef0123456789.key'), 'Edit')).toBeDefined()
+    expect(bash(`cat ${home}/join-keys/abcdef0123456789.key`)).toBeDefined()
+    expect(bash(`cp ${home}/join-keys/abcdef0123456789.key /tmp/x`)).toBeDefined()
+    expect(bash(`echo x > ${home}/join-keys/abcdef0123456789.key`)).toBeDefined()
+    const realHome = join(realpathSync(root), 'user', '.config', 'talos')
+    const deny = denyRules(cfg)
+    expect(deny).toContain(`Read(/${join(realHome, 'join-keys')})`)
+    expect(deny).toContain(`Read(/${join(realHome, 'join-keys')}/**)`)
+  })
+  test("the join command's swap marker and lock may not be planted or removed by a file tool or a command", () => {
+    for (const f of ['join.swap', 'join.lock']) {
+      expect(write(join(home, f)), f).toBeDefined()
+      expect(write(join(home, f), 'Edit'), f).toBeDefined()
+      expect(bash(`echo x > ${home}/${f}`), f).toBeDefined()
+      expect(bash(`rm ${home}/${f}`), f).toBeDefined()
+    }
+  })
   test('denies writes under the plugin and mod folders and the guard files themselves', () => {
     expect(write(join(claudeHome, 'plugins', 'x', 'hook.sh'))).toBeDefined()
     expect(write(join(claudeHome, 'dev-mods', 'm.js'))).toBeDefined()
     expect(write(join(home, 'guards', 'guards.json'))).toBeDefined()
   })
   test("the bridge's key files are never read or touched by a command or a file tool", () => {
-    for (const f of ['bridge.key', 'bridge.key.next', 'bridge.key.prev']) {
+    for (const f of KEY_FILES) {
       expect(bash(`cat ${home}/${f}`), f).toBeDefined()
       expect(write(join(home, f)), f).toBeDefined()
     }
@@ -134,7 +160,7 @@ describe('guard decisions', () => {
     const deny = denyRules(cfg)
     // the rules name the resolved home (macOS /tmp is /private/tmp), as every other deny rule does
     const realHome = join(realpathSync(root), 'user', '.config', 'talos')
-    for (const f of ['bridge.key', 'bridge.key.next', 'bridge.key.prev']) {
+    for (const f of KEY_FILES) {
       expect(deny, f).toContain(`Read(/${join(realHome, f)})`)
       for (const tool_name of ['Read', 'Grep', 'Glob'])
         expect(
@@ -796,6 +822,29 @@ describe('guard decisions', () => {
       expect(bashAt('cp -r secrets /tmp/x', home), 'the folder itself as an argument').toBeDefined()
       expect(bashAt('cat bridge.key', home), 'a signing key by its bare name').toBeDefined()
       expect(bashAt('cat ../bridge.key', join(home, 'workers')), 'a signing key from workers/').toBeDefined()
+    })
+    test('R3-2 the folder of join keys is reached by no relative spelling either: names, wildcards, .., cp -r, ln -s', () => {
+      const bashAt = (command: string, cwd: string) =>
+        guardDecision({ tool_name: 'Bash', tool_input: { command }, cwd }, cfg)
+      mkdirSync(join(home, 'workers', 'trip'), { recursive: true })
+      for (const [c, cwd] of [
+        ['cat join-keys/x.key', home],
+        ['cat ./join-keys/x.key', home],
+        ['cat join-k*/*', home],
+        ['cat join-*/*', home],
+        ['cat ../join-keys/x.key', join(home, 'workers')],
+        ['cat ../../join-keys/x.key', join(home, 'workers', 'trip')],
+        ['cp -r join-keys /tmp/x', home],
+        ['ln -s join-keys /tmp/l', home],
+        ['ln -s ../join-keys l', join(home, 'workers')],
+        ['cat x.key', join(home, 'join-keys')],
+        ['tar cf /tmp/k.tar join-keys', home],
+      ] as const)
+        expect(bashAt(c, cwd), `${c} from ${cwd}`).toBeDefined()
+      expect(bash(`cd ${home} && cat join-keys/x.key`), 'cd then the name').toBeDefined()
+      expect(bash('cd ~/.config && cat talos/join-keys/x.key'), 'from above').toBeDefined()
+      // an agent's own folder with a join-keys of its own is untouched (the same rule as for secrets/)
+      expect(bashAt('cat join-keys/x.key', join(root, 'agent'))).toBeUndefined()
     })
     test('every probe on the review list is refused, wherever the pattern or the file sits in the line', () => {
       const bashAt = (command: string, cwd: string) =>

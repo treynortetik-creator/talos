@@ -17,7 +17,7 @@ import { dirname, join } from 'node:path'
 import type { WorkersFileT } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
 import { type Episode, SessionErrorWatch } from '../src/router/session-error-watch.ts'
-import { REPEAT_BUSY_N, REPEAT_N, STUCK_MS } from '../src/router/stop-reason.ts'
+import { CUT_QUIET_MS, REPEAT_BUSY_N, REPEAT_N, STUCK_MS } from '../src/router/stop-reason.ts'
 import { type StopLine, StopWatch, stopKey, stopToldKey } from '../src/router/stop-watch.ts'
 import { stopLineText } from '../src/router/stop-wiring.ts'
 import { transcriptPath } from '../src/router/worker-context.ts'
@@ -137,11 +137,11 @@ function setup(
   }
 }
 
-const CASES: { name: string; fixture: string; want: Partial<StopLine> }[] = [
+const CASES: { name: string; fixture: string; want: Partial<StopLine>; age?: number }[] = [
   { name: 'an open AskUserQuestion', fixture: 'open-ask-question', want: { kind: 'question', how: 'ask' } },
   { name: 'a trailing question', fixture: 'trailing-question', want: { kind: 'question', how: 'text' } },
   { name: 'a repeated tool call', fixture: 'repeated-tool-call', want: { kind: 'stuck', how: 'repeat' } },
-  { name: 'a turn cut mid-way', fixture: 'turn-cut', want: { kind: 'stuck', how: 'cut' } },
+  { name: 'a turn cut mid-way', fixture: 'turn-cut', want: { kind: 'stuck', how: 'cut' }, age: CUT_QUIET_MS },
 ]
 /** The first poll lands this long after the last write: before the quiet wait ends, right at it, after it, and just before the next. */
 const PHASES = [0, 200, 2_900, 3_100, 7_900, 9_900]
@@ -151,13 +151,13 @@ describe('within about 10 s of the last write, once', () => {
     for (const phase of PHASES)
       test(`${c.name}, first poll ${phase} ms after the write`, () => {
         const s = setup()
-        const wrote = s.clock.now()
+        const wrote = s.clock.now() - (c.age ?? 0) // a cut waits CUT_QUIET_MS: the file is that old already
         s.put(fixture(c.fixture), wrote)
         s.clock.advance(phase)
         s.run(120_000)
         expect(s.posts).toHaveLength(1)
         expect(s.posts[0]?.line).toMatchObject(c.want)
-        expect((s.posts[0]?.at ?? Number.POSITIVE_INFINITY) - wrote).toBeLessThanOrEqual(POLL)
+        expect((s.posts[0]?.at ?? Number.POSITIVE_INFINITY) - (wrote + (c.age ?? 0))).toBeLessThanOrEqual(POLL)
         expect(s.raised).toHaveLength(0)
       })
 
@@ -267,7 +267,7 @@ describe('once per stop', () => {
 
   test('the stop line records that this thread was told (the quiet notice reads it)', () => {
     const s = setup()
-    s.put(fixture('turn-cut'), s.clock.now() - 60_000)
+    s.put(fixture('turn-cut'), s.clock.now() - CUT_QUIET_MS - 1_000)
     s.poll()
     expect(s.seen.has(stopToldKey('trip'))).toBe(true)
   })
@@ -276,7 +276,7 @@ describe('once per stop', () => {
 describe('a stop line that was not posted', () => {
   test('the thread is not recorded as told, so the quiet notice can still speak; the line itself is not tried again', async () => {
     const s = setup({ postFails: true })
-    s.put(fixture('turn-cut'), s.clock.now() - 60_000)
+    s.put(fixture('turn-cut'), s.clock.now() - CUT_QUIET_MS - 1_000)
     s.poll()
     await Promise.resolve()
     await Promise.resolve()
@@ -306,7 +306,7 @@ describe('no doubles with the other paths', () => {
   })
   test('a cut reply while the session still reads busy waits for the turn to end', () => {
     const s = setup({ entry: { state: 'busy' } })
-    s.put(fixture('turn-cut'), s.clock.now() - 60_000)
+    s.put(fixture('turn-cut'), s.clock.now() - CUT_QUIET_MS - 1_000)
     s.run(30_000)
     expect(s.posts).toHaveLength(0)
     s.setEntry({ state: 'live' })
@@ -361,6 +361,17 @@ describe('a step held by a prompt, or a bridge asleep, is not stuck', () => {
     expect(s.posts).toHaveLength(0)
     s.run(3 * MIN)
     expect(s.posts).toHaveLength(1)
+  })
+  test('a step pending across a 2 hour sleep (no records, no polls) is not stuck until 30 minutes of AWAKE quiet after the wake', () => {
+    const s = setup({ entry: { state: 'busy' } })
+    s.put(fixture('tool-no-result'))
+    s.run(10 * MIN) // awake, step pending
+    s.clock.set(s.clock.now() + 2 * 60 * MIN) // asleep for two hours: no poll, no timer
+    s.run(STUCK_MS - MIN) // awake again: 29 minutes
+    expect(s.posts).toHaveLength(0)
+    s.run(2 * MIN) // past 30 awake minutes
+    expect(s.posts).toHaveLength(1)
+    expect(s.posts[0]?.line).toMatchObject({ kind: 'stuck', how: 'tool', windowMs: STUCK_MS })
   })
   test('red proof: polls with no gap over the same wall time do tell it', () => {
     const s = setup({ entry: { state: 'busy' } })
@@ -647,5 +658,58 @@ describe('a loop whose output is large', () => {
     const s = setup({ entry: { state: 'busy' } })
     grow(s, upTo(24, 48, 4), 1_000_000)
     expect(s.posts.map((p) => p.line)).toMatchObject([{ how: 'repeat', uuid: 'call-0' }])
+  })
+})
+
+describe('review fixes: only a pane that is working can be waiting on a reply', () => {
+  const prompt = JSON.stringify({
+    type: 'user',
+    uuid: '00000000-0000-4000-8000-0000000000f1',
+    isSidechain: false,
+    timestamp: '2031-03-10T11:00:00.000Z',
+    message: { role: 'user', content: 'And the other file?' },
+  })
+  const unanswered = () => [...fixture('normal-end'), prompt]
+  const exited = (): WorkerEvent => ({
+    kind: 'exited',
+    at: '2031-03-10T12:00:00.000Z',
+    thread: 'trip',
+    sessionId: SESSION,
+    pid: 4242,
+    code: 1,
+    signal: null,
+    hostLost: false,
+    asked: null,
+    transcriptPath: null,
+  })
+
+  test('a session that is live and idle (resumed after its exit event was dropped) with an unanswered tail says nothing', () => {
+    const s = setup({ entry: { state: 'live' } })
+    s.put(unanswered(), s.clock.now() - STUCK_MS - 60_000)
+    s.run(60_000)
+    expect(s.posts).toHaveLength(0)
+  })
+  test('the same tail while the pane is busy (a hung request keeps the spinner going) is told, once', () => {
+    const s = setup({ entry: { state: 'busy' } })
+    s.put(unanswered(), s.clock.now() - STUCK_MS - 60_000)
+    s.run(60_000)
+    expect(s.posts).toHaveLength(1)
+    expect(s.posts[0]?.line).toMatchObject({ kind: 'stuck', how: 'no_reply_prompt' })
+  })
+  test('a reply that hangs part-written while the pane is busy is told after STUCK_MS, as a step that never went on', () => {
+    const s = setup({ entry: { state: 'busy' } })
+    s.put(fixture('turn-cut'), s.clock.now() - CUT_QUIET_MS - 1_000)
+    s.run(60_000)
+    expect(s.posts).toHaveLength(0)
+    s.put(fixture('turn-cut'), s.clock.now() - STUCK_MS - 1_000)
+    s.run(60_000)
+    expect(s.posts).toHaveLength(1)
+    expect(s.posts[0]?.line).toMatchObject({ kind: 'stuck', how: 'no_reply_stream' })
+  })
+  test('an exit (the session is gone) with an unanswered tail is told at once, whatever the state', () => {
+    const s = setup({ entry: { state: 'live' } })
+    s.put(unanswered(), s.clock.now() - 60_000)
+    s.watch.onWorkerStopped(exited())
+    expect(s.posts).toHaveLength(1)
   })
 })

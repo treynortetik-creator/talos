@@ -184,6 +184,22 @@ struct WebWindowTests {
     #expect(answers == [.lost], "the replaced view can never answer and may have saved it: lost, once")
   }
 
+  /// The page's reply numbering lives in its sessionStorage, which a replaced web view starts empty: `onPageReplaced` tells the companion's
+  /// ledger, once, on the first `ready` after `replaceWebView`, and never on an ordinary `ready` (a reload keeps the numbering).
+  @Test func onPageReplacedFiresOnceOnTheFirstReadyAfterAReplaceAndNotOnAnOrdinaryReady() async throws {
+    let (c, _, _) = makeController()
+    var told = 0
+    c.onPageReplaced = { told += 1 }
+    c.nativeMessage(.ready(signedIn: true, features: []))
+    #expect(told == 0, "an ordinary ready")
+    c.replaceWebViewForTest()
+    #expect(told == 0, "not until the new page says ready")
+    c.nativeMessage(.ready(signedIn: true, features: []))
+    #expect(told == 1)
+    c.nativeMessage(.ready(signedIn: true, features: []))
+    #expect(told == 1, "the next ready is an ordinary one again")
+  }
+
   /// The mapping alone: no page, no window. WebKit's two "the page is gone" errors are `lost`, every other error is `notTaken`.
   @Test func aScriptThatFailsBecauseItsPageIsGoneIsLostAndAnyOtherFailureIsNotTaken() {
     func failure(_ code: WKError.Code, domain: String = WKError.errorDomain) -> Result<Any, Error> {
@@ -222,5 +238,19 @@ struct WebWindowTests {
     try #require(!c.pageReady, "a new document drops ready")
     #expect(await acknowledged(c, .compose(threadId: "work", text: "hello")) == false, "no queueing: not ready is false")
     #expect(try await handed(wv) == 0, "the new page, which would have said true, was handed nothing")
+  }
+
+  /// The page's Start again is answered only while the page is signed out: a signed-in window has nothing to pair.
+  @Test func startAgainIsAnsweredOnlyForASignedOutPage() {
+    let (c, _, _) = makeController()
+    var asked = 0
+    NewPairCodeRoute.asked = { asked += 1 }
+    defer { NewPairCodeRoute.asked = nil }
+    c.nativeMessage(.ready(signedIn: false, features: []))
+    c.nativeMessage(.newPairCode)
+    #expect(asked == 1)
+    c.nativeMessage(.ready(signedIn: true, features: []))
+    c.nativeMessage(.newPairCode)
+    #expect(asked == 1, "a signed-in page makes no new code")
   }
 }

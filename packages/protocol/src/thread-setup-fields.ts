@@ -10,7 +10,7 @@ import type { ThreadFieldRow } from './settings-table.ts'
 import { AbsolutePath, McpAllowList } from './thread-sessions.ts'
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control characters is the point
-const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f؜‎‏‪-‮⁦-⁩]/
+const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/
 export const Plain = (min: number, max: number) =>
   z
     .string()

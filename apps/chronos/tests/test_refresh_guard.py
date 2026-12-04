@@ -4,6 +4,11 @@ claim, whatever its shape (a clock slot, a Run now key, a trigger EVENT run), an
 the length of the copy with the same marker the tick already honours (PAUSED), never touching a PAUSED the owner made. Real CLI, throwaway
 home, fixed clock."""
 import os
+from pathlib import Path
+import re
+import select
+import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -205,6 +210,216 @@ class RefreshGuard(unittest.TestCase):
     def test_unhold_with_nothing_held_is_fine(self):
         r = cli(self.e, "unhold")
         self.assertEqual(r.returncode, 0, r.stderr)
+
+
+class RefreshInstaller(unittest.TestCase):
+    def setUp(self):
+        self.e = Env([])
+        self.addCleanup(self.e.cleanup)
+        self.home = Path(self.e.tmp) / "user"
+        self.src = Path(self.e.tmp) / "checkout"
+        self.live = self.home / ".local/share/chronos"
+        for name in ("bin", "lib", "ui", "hooks", "examples", "systemd"):
+            shutil.copytree(Path(ROOT) / name, self.src / name, ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copytree(self.src / name, self.live / name)
+        shutil.copy2(Path(ROOT) / "refresh-live.sh", self.src)
+        (self.src / "bin/new-file").touch()
+        self.config = self.home / ".config"
+        talos = self.config / "talos"
+        talos.mkdir(parents=True)
+        (talos / "chronos-dir").write_text(str(self.src))
+        self.log = talos / "chronos-refresh.log"
+        units = self.config / "systemd/user"
+        units.mkdir(parents=True)
+        (units / "chronos-tick.service").write_text(f"ExecStart=/bin/bash {self.live}/bin/chronos-tick.sh\n")
+
+    def refresh(self, installer):
+        (self.src / "install.sh").write_text(
+            'test -f "$CH_HOME/PAUSED" && test -d "$CH_HOME/refresh.lock" || exit 99\n'
+            'echo "$$" > "$HOME/installer.pid"\n'
+            + installer
+        )
+        env = self.e.env(
+            HOME=str(self.home), XDG_CONFIG_HOME=str(self.config), CH_HOME=self.e.cfg["home_dir"],
+            CHRONOS_REFRESH_OS="Linux", CHRONOS_SYSTEMD_DIR=str(self.config / "systemd/user"),
+            CHRONOS_SYSTEMCTL="true", CHRONOS_REFRESH_INSTALL_DEADLINE_S="1",
+        )
+        p = subprocess.Popen(
+            ["/bin/bash", str(self.src / "refresh-live.sh")], env=env, start_new_session=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        try:
+            out, err = p.communicate(timeout=10)
+            self.assertEqual(p.returncode, 0, err)
+            self.assertFalse(Path(self.e.cfg["pause_all"]).exists())
+            self.assertFalse((Path(self.e.cfg["home_dir"]) / "refresh.lock").exists())
+            self.assertTrue((self.home / "installer.pid").is_file())
+            return out.strip(), err
+        except subprocess.TimeoutExpired:
+            self.fail("refresh did not return after the installer deadline")
+        finally:
+            if p.poll() is None:
+                os.killpg(p.pid, signal.SIGKILL)
+            for pid_file in self.home.glob("*.pid"):
+                try:
+                    os.kill(int(pid_file.read_text()), signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            p.communicate(timeout=10)
+
+    def assert_installer_timed_out(self, installer):
+        out, err = self.refresh('echo "installer progress"\necho "installer warning" >&2\necho "installer waiting"\n' + installer)
+        self.assertEqual(
+            out,
+            f"The scheduler didn't finish updating (its installer was stopped after 1 second). "
+            f"Your Talos update is fine. Details: {self.log}.",
+        )
+        self.assertIn("files may be only partly refreshed", err)
+        self.assertIn("By hand: bash ", err)
+        self.assertIn("install.sh --copy --no-ui", err)
+        log = self.log.read_text()
+        self.assertIn("exit 137", log)
+        self.assertIn("installer said: installer progress", log)
+        self.assertIn("installer said: installer warning", log)
+        self.assertIn("installer said: installer waiting", log)
+
+    def test_a_stuck_installer_is_stopped_and_releases_the_refresh(self):
+        self.assert_installer_timed_out("exec sleep 60\n")
+
+    def test_an_orphaned_grandchild_holding_stdout_cannot_hang_the_refresh(self):
+        self.assert_installer_timed_out(
+            "( /bin/bash -c 'trap \"\" TERM; echo \"$$\" > \"$HOME/grandchild.pid\"; exec sleep 60' & )\n"
+            "exec sleep 60\n"
+        )
+        self.assertTrue((self.home / "grandchild.pid").is_file())
+
+    def test_a_normal_installer_keeps_its_arguments_and_success_line(self):
+        out, err = self.refresh(
+            'printf "%s\\n" "$@" > "$HOME/install-args"\n'
+            'cp "$(dirname "$0")/bin/new-file" "$HOME/.local/share/chronos/bin/"\n'
+        )
+        self.assertEqual(out, "The scheduler was updated too.")
+        self.assertEqual(err, "")
+        self.assertEqual(
+            (self.home / "install-args").read_text().splitlines(),
+            ["--copy", "--quiet", "--no-ui", "--workspace", self.e.cfg["workspace"], "--port", "0"],
+        )
+        self.assertTrue((self.live / "bin/new-file").is_file())
+
+    def test_the_installer_deadline_leaves_room_for_refresh_checks_and_cleanup(self):
+        script = (self.src / "refresh-live.sh").read_text()
+        installer_limit = int(re.search(r"\bINSTALL_DL=(\d+)", script)[1])
+        # Stale unhold, hold, busy and final unhold each get 20 seconds. Add the tick wait and TERM grace.
+        self.assertLess(installer_limit + 4 * 20 + 2 + 2, 300)
+
+    def assert_mac_installer_rolled_back(self, interrupt=None):
+        for name in ("install.sh", "launchd-guard.sh"):
+            shutil.copy2(Path(ROOT) / name, self.src)
+        shutil.copytree(Path(ROOT) / "launchd", self.src / "launchd")
+        agents = self.home / "Library/LaunchAgents"
+        agents.mkdir(parents=True)
+        tick = agents / "io.github.chronos.tick.plist"
+        old_plist = f"old plist with {self.live}/bin/chronos-tick.sh\n"
+        tick.write_text(old_plist)
+        loaded = self.home / "tick-loaded"
+        loaded.touch()
+        installer_pid = self.home / "installer.pid"
+        ready = self.home / "stubborn.pid"
+        stubs = self.home / "stubs"
+        stubs.mkdir()
+        for name, body in {
+            "uname": "echo Darwin\n",
+            "plutil": "exit 0\n",
+            "launchctl": """case "$1" in
+  print) test -f "$HOME/tick-loaded" ;;
+  bootout) rm -f "$HOME/tick-loaded" ;;
+  bootstrap)
+    if [ ! -f "$HOME/installer.pid" ]; then
+      exec 3>"$HOME/bootstrap-processes"
+      echo "$PPID" > "$HOME/installer.pid"
+      /bin/bash -c 'trap "" TERM; echo "$$" > "$HOME/stubborn.pid"; exec sleep 60' &
+      exec sleep 60
+    fi
+    touch "$HOME/tick-loaded"
+    ;;
+  *) exit 99 ;;
+esac
+""",
+        }.items():
+            stub = stubs / name
+            stub.write_text("#!/bin/bash\n" + body)
+            stub.chmod(0o755)
+        env = self.e.env(
+            HOME=str(self.home), XDG_CONFIG_HOME=str(self.config), PATH=f"{stubs}:/usr/bin:/bin",
+            CHRONOS_PYTHON=sys.executable, CHRONOS_REFRESH_OS="Darwin",
+            CHRONOS_LAUNCHCTL=str(stubs / "launchctl"), CHRONOS_LAUNCHAGENTS_DIR=str(agents),
+            CHRONOS_REFRESH_INSTALL_DEADLINE_S="60" if interrupt else "3",
+        )
+        # Both hung bootstrap processes keep this FIFO open. EOF confirms they've stopped even if
+        # the OS has yet to reap them.
+        fifo = self.home / "bootstrap-processes"
+        os.mkfifo(fifo)
+        read_fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+        self.addCleanup(os.close, read_fd)
+        p = subprocess.Popen(
+            ["/bin/bash", str(self.src / "refresh-live.sh")], env=env, start_new_session=True,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        group = None
+        try:
+            start_limit = time.monotonic() + 10
+            while not (ready.exists() and ready.stat().st_size):
+                self.assertIsNone(p.poll(), "refresh exited before bootstrap hung")
+                self.assertLess(time.monotonic(), start_limit, "bootstrap did not hang")
+                time.sleep(0.02)
+            group = int(installer_pid.read_text())
+            self.assertEqual(os.getpgid(int(ready.read_text())), group)
+            self.assertFalse(select.select([read_fd], [], [], 0)[0])
+            self.assertFalse(loaded.exists(), "bootstrap must hang after bootout")
+            self.assertTrue(Path(self.e.cfg["pause_all"]).exists())
+            self.assertTrue((Path(self.e.cfg["home_dir"]) / "refresh.lock").is_dir())
+            if interrupt:
+                os.killpg(p.pid, interrupt)
+            with self.subTest("refresh exited"):
+                try:
+                    p.wait(timeout=5 if interrupt else 12)
+                except subprocess.TimeoutExpired:
+                    self.fail("refresh stayed stuck with the installer")
+                self.assertEqual(p.returncode, 128 + interrupt if interrupt else 0)
+            with self.subTest("tick loaded again"):
+                self.assertTrue(loaded.exists(), "the installer did not reload the tick")
+                self.assertEqual(tick.read_text(), old_plist)
+            with self.subTest("hold lifted"):
+                self.assertFalse(Path(self.e.cfg["pause_all"]).exists())
+            with self.subTest("lock removed"):
+                self.assertFalse((Path(self.e.cfg["home_dir"]) / "refresh.lock").exists())
+            with self.subTest("installer and descendants stopped"):
+                self.assertTrue(select.select([read_fd], [], [], 0)[0], "a bootstrap process still holds the FIFO")
+                self.assertEqual(os.read(read_fd, 1), b"")
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(group, 0)
+        finally:
+            if group is None and installer_pid.exists():
+                group = int(installer_pid.read_text())
+            for pgid in (group, p.pid):
+                if pgid is not None:
+                    try:
+                        os.killpg(pgid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+            p.wait(timeout=5)
+
+    def test_mac_deadline_restores_the_tick_and_releases_the_refresh(self):
+        self.assert_mac_installer_rolled_back()
+
+    def test_mac_group_term_restores_the_tick_and_releases_the_refresh(self):
+        self.assert_mac_installer_rolled_back(signal.SIGTERM)
+
+    def test_mac_group_hup_restores_the_tick_and_releases_the_refresh(self):
+        self.assert_mac_installer_rolled_back(signal.SIGHUP)
+
+    def test_mac_group_int_restores_the_tick_and_releases_the_refresh(self):
+        self.assert_mac_installer_rolled_back(signal.SIGINT)
 
 
 if __name__ == "__main__":

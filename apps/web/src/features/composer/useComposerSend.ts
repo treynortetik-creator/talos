@@ -1,7 +1,7 @@
 // Sending the box: a message with its ready attachments, or a typed session control. The words are taken off the box
 // first and handed back (with the chips) if the send fails.
 
-import type { AttachmentRefT } from '@talos-app/protocol'
+import { type AttachmentRefT, MAX_MESSAGE_ATTACHMENTS } from '@talos-app/protocol'
 import {
   type Dispatch,
   type MutableRefObject,
@@ -20,6 +20,8 @@ import type { Storage as AppStorage } from '../../lib/storage.ts'
 import type { useSessionController } from '../session/store.ts'
 import type { ReplyTarget } from './composerStore.ts'
 import { type Chip, composerResets, saveDraft, useComposerStore } from './composerStore.ts'
+import { dropKept, holdWords } from './fileWords.ts'
+import { removeToSendWords } from './uploadError.ts'
 
 export type Note = { kind: 'ok' | 'pending' | 'error'; text: string }
 
@@ -98,6 +100,11 @@ export function useComposerSend(o: {
     if (!(sentText.trim().length > 0 || ready.length > 0)) return
     // Over the protocol's cap: nothing is cleared or queued (a retry could never work). The box offers "Send as a text file".
     if (sentText.trim().length > MAX_MESSAGE_CHARS) return
+    // Whatever put the files there (a retry, files taken back with Edit): a message over the limit is never queued.
+    if (ready.length > MAX_MESSAGE_ATTACHMENTS) {
+      setError(removeToSendWords(ready.length - MAX_MESSAGE_ATTACHMENTS))
+      return
+    }
     const attachments = ready.map((c) => c.ref as AttachmentRefT)
     const body = sentText.trim()
     // CC-C3: /compact, /clear, /model x ... typed out run as session controls when the mod's list knows them.
@@ -132,6 +139,9 @@ export function useComposerSend(o: {
     void saveDraft(storage, threadId, '')
     getPlatform().haptic('light')
     keepFocus()
+    // Until the send is answered those files are in no chip list: an open of the thread must not put their words back.
+    const fileKeys = ready.filter((c) => c.fromText !== undefined).map((c) => c.key)
+    const release = holdWords(threadId, fileKeys)
     try {
       const sent = await client.sendMessage({
         threadId,
@@ -141,6 +151,9 @@ export function useComposerSend(o: {
       })
       // The box just empties, which says nothing to a screen reader. A failure shows in the box's own alert instead.
       announce(sendResultWords(sent.state, ANNOUNCE.sent), SOURCE.sent)
+      // Accepted: the words kept aside for the files this send carried are in the message now. A file that was not sent (a
+      // failed upload, one made while this waited) keeps its own entry, and so does every file of a send that fails.
+      await dropKept(storage, threadId, fileKeys).catch(() => {})
       if (replyTarget) setReplyTo(threadId, undefined)
     } catch (e) {
       // A sign-out wiped the composer while this was in flight: its words are not given back.
@@ -162,6 +175,8 @@ export function useComposerSend(o: {
       // Chips attached while the send was in flight stay too.
       setChips((cur) => [...sentChips, ...cur.filter((c) => !sentChips.some((s) => s.key === c.key))])
       setError(message)
+    } finally {
+      release()
     }
     keepFocus(false) // after the send settles: focus back on a computer, but never a second keyboard drop on a phone
   }, [

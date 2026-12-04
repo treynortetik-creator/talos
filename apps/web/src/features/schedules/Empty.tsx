@@ -6,7 +6,8 @@ import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { Button } from '../../ui/index.ts'
 import { Mascot, type MascotState } from '../../ui/Mascot.tsx'
 import { copyText } from '../cards/util.ts'
-import { CHRONOS_INSTALL_CMD, CHRONOS_LINUX_INSTALL_CMD, CHRONOS_UPDATE_CMD, COPY, fill } from './constants.ts'
+import { COPY, fill } from './constants.ts'
+import { CHRONOS_UPDATE_CMD, LINUX_ADOPT_STEP, TALOS_INSTALL_CMD } from './linuxCommands.ts'
 import type { EmptyKind } from './logic.ts'
 import { Ticks } from './shared.tsx'
 import { refreshSchedules } from './sync.ts'
@@ -55,38 +56,41 @@ export function EmptyState({
   let action: React.ReactNode = null
   switch (kind) {
     case 'not_installed':
-      // Off a Mac, Chronos runs jobs in a Talos thread only (no background timer yet). Linux installs it by hand; the PC's
-      // Setup installs it, so on a PC this state means Setup did not finish (Hestia and Titan, 2026-11-14)
+      // Chronos comes with every Talos install (it is in the Talos folder), so this state means the install did not finish: the
+      // PC's Setup is run again, and a Mac or Linux box runs Talos's installer again. Off a Mac the background timer needs systemd.
       if (host === 'windows') {
         title = 'Run Talos Setup again to set up scheduled jobs.'
         break
       }
       if (host === 'linux') {
-        title = 'Install Chronos to schedule jobs here: jobs that run in a Talos thread work on Linux.'
+        title =
+          'Run the Talos installer again to set up scheduled jobs here: jobs that run in a Talos thread work on Linux.'
         body = (
           <>
-            <CodeBlock cmd={CHRONOS_LINUX_INSTALL_CMD} />
+            <CodeBlock cmd={TALOS_INSTALL_CMD} />
+            <p className="text-sm text-text-2">Run it in your Talos folder.</p>
             <p className="text-sm text-text-2">
-              <Ticks text="Then run `talos-app schedules adopt`." />
+              <Ticks text={LINUX_ADOPT_STEP} />
             </p>
           </>
         )
         break
       }
       title = placeWords(fill(COPY.noScheduler, { agent }), host)
-      body = (
-        <>
-          <CodeBlock cmd={CHRONOS_INSTALL_CMD} />
-          <p className="text-sm text-text-2">
-            <Ticks text={COPY.afterInstall} />
-          </p>
-        </>
-      )
+      // a Mac has no install command to run, and no menu item that finishes an install: say so, with the way to report it
+      body = <p className="text-sm text-text-2">{placeWords(COPY.schedulerNotFinished, host)}</p>
       break
     case 'old_chronos': {
       const v = snapshot?.health.adapter.version
       title = `Chronos ${v ?? ''}${v ? ' ' : ''}is installed. ${COPY.oldChronos}`.replace('  ', ' ')
-      body = <CodeBlock cmd={CHRONOS_UPDATE_CMD} />
+      body =
+        host === 'linux' ? (
+          <CodeBlock cmd={CHRONOS_UPDATE_CMD} />
+        ) : host === 'windows' ? (
+          <p className="text-sm text-text-2">Run Talos Setup again to update the scheduler.</p>
+        ) : (
+          <p className="text-sm text-text-2">{placeWords(COPY.schedulerOld, host)}</p>
+        )
       break
     }
     case 'update_mac':

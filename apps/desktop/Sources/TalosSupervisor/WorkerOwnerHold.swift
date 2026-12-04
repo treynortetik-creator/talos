@@ -14,11 +14,17 @@ extension WorkerManager {
     let capture = run(tmux(id).capturePane())
     guard capture.ok else { return true }
     let rows = TmuxCommands.parseCapture(capture.out)
-    let ours = PointerTyper.boxText(rows: rows) == PointerTyper.text  // Talos's own line is not the owner's draft
-    if guardShape(rows) != .none || (!ours && draftPresent(id, rows)) { return true }
+    if guardShape(rows) != .none || holdsOwnerDraft(id, rows) { return true }
     // an attached client typed a moment ago: the owner is at the pane
     let clients = run(tmux(id).listClientsActivity())
     guard clients.ok, let activity = TmuxCommands.parseClientActivity(clients.out) else { return true }
     return activity.contains { t - $0 < options.clientQuiet }
+  }
+
+  /// Text the owner typed into the input box and has not sent: a park (the cap's, or the idle limit's) would lose it. Talos's own pointer
+  /// line is not the owner's draft, and a placeholder is not text (`draftPresent` reads the colours).
+  func holdsOwnerDraft(_ id: String, _ rows: [String]) -> Bool {
+    let ours = PointerTyper.boxText(rows: rows) == PointerTyper.text
+    return !ours && draftPresent(id, rows)
   }
 }

@@ -4,7 +4,18 @@
 import { ownValue } from '@talos-app/protocol'
 import { type Dispatch, type RefObject, type SetStateAction, useEffect, useRef, useState } from 'react'
 import type { Storage as AppStorage } from '../../lib/storage.ts'
-import { loadDraft, saveDraft, useComposerStore } from './composerStore.ts'
+import { draftUnsaved, loadDraft, noteDraftEdit, saveDraft, useComposerStore } from './composerStore.ts'
+import { restoreKept } from './fileWords.ts'
+
+/** The stored draft, with the words kept aside for "Send as a text file" files put back in front of it (see restoreKept). */
+function readDraft(storage: AppStorage, threadId: string): Promise<{ text: string; restored: boolean }> {
+  const live = new Set((ownValue(useComposerStore.getState().chips, threadId) ?? []).map((c) => c.key))
+  return restoreKept(storage, threadId, {
+    isLive: (chip) => live.has(chip),
+    load: () => loadDraft(storage, threadId),
+    save: (text) => saveDraft(storage, threadId, text),
+  })
+}
 
 export function useComposerDraft(o: {
   storage: AppStorage
@@ -16,7 +27,9 @@ export function useComposerDraft(o: {
 }): void {
   const { storage, threadId, text, setText, setError, taRef } = o
   // Draft: restore per thread, save on change; prefill from other features.
-  const unsaved = useRef<string | null>(null)
+  const latest = useRef('') // the text of the last render, for the save on leaving
+  const lastText = useRef('') // the text before it: a change of text is an edit
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const loaded = useRef(false)
   // The thread the box's text belongs to. When threadId changes without an unmount, the text is still the old thread's:
   // it is cleared before the new draft is read, and the save that this same commit would make (old text, new id) is skipped.
@@ -34,19 +47,18 @@ export function useComposerDraft(o: {
     if (owner.current !== threadId) {
       owner.current = threadId
       loaded.current = false
-      unsaved.current = null // the old thread's leave-flush already ran, under its own id
+      lastText.current = '' // the box is emptied below: that is no edit of the new thread's draft
       skipSave.current = true
       setDraftFor(null) // no draft is read for this thread yet: a prefill (or a failed send's words) waits for it
       setText('')
     }
-    void loadDraft(storage, threadId)
-      .catch(() => '') // an unreadable draft must not hold a prefill back forever
-      .then((d) => {
-        if (!live) return
-        setText((cur) => cur || d)
-        loaded.current = true
-        setDraftFor(threadId)
-      })
+    void readDraft(storage, threadId).then(({ text: d, restored }) => {
+      if (!live) return
+      lastText.current = d // what the read puts in the box is no edit either
+      setText((cur) => (restored && cur.trim() ? `${d}\n\n${cur}` : cur || d))
+      loaded.current = true
+      setDraftFor(threadId)
+    })
     return () => {
       live = false
     }
@@ -76,22 +88,50 @@ export function useComposerDraft(o: {
     setError(f.message)
   }, [sendFailure, threadId, draftRead])
   // Saved 300 ms after the last keystroke; leaving the thread inside that window flushes it, so a draft typed just
-  // before switching threads is not lost.
+  // before switching threads is not lost. Nothing is written before the stored draft has been read (the box would still be empty).
   useEffect(() => {
     if (skipSave.current) {
       skipSave.current = false
       return
     }
-    if (loaded.current) unsaved.current = text
+    latest.current = text
+    if (text !== lastText.current) {
+      lastText.current = text
+      noteDraftEdit(threadId)
+    }
     const t = setTimeout(() => {
-      unsaved.current = null
-      void saveDraft(storage, threadId, text)
+      timer.current = null
+      if (loaded.current && draftUnsaved(threadId)) void saveDraft(storage, threadId, text)
     }, 300)
+    timer.current = t
     return () => clearTimeout(t)
   }, [storage, threadId, text])
+  // The 300 ms is a debounce, not a promise: a reload, a tab close or a swipe-away inside it would lose the last edit. The page
+  // being hidden writes the pending text now, with the same write the timer uses made synchronous (see saveDraft), and the
+  // pending timer is cancelled. The box's own value is read, as Send does: state can lag it by a render. A tab that made
+  // no edit since its last write has nothing to write, so it never puts what it loaded over another tab's newer draft.
+  useEffect(() => {
+    const flush = () => {
+      if (!loaded.current || owner.current !== threadId || !draftUnsaved(threadId)) return
+      if (timer.current) clearTimeout(timer.current)
+      timer.current = null
+      void saveDraft(storage, threadId, taRef.current?.value ?? '', true)
+    }
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden') flush()
+    }
+    window.addEventListener('pagehide', flush)
+    document.addEventListener('visibilitychange', onHidden)
+    return () => {
+      window.removeEventListener('pagehide', flush)
+      document.removeEventListener('visibilitychange', onHidden)
+    }
+  }, [storage, threadId, taRef])
   useEffect(
     () => () => {
-      if (unsaved.current !== null) void saveDraft(storage, threadId, unsaved.current)
+      // Not before the stored draft has been read: what was typed meanwhile is still being merged with it, and the kept
+      // words may already be in it.
+      if (loaded.current && draftUnsaved(threadId)) void saveDraft(storage, threadId, latest.current)
     },
     [storage, threadId],
   )

@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { bindingFrom, type CardT, ChannelMeta, editedHash, parseFrame, payloadHash } from '@talos-app/protocol'
-import { fakeClock, mkFrame } from '@talos-app/testkit'
+import { bindingFrom, type CardT, ChannelMeta, editedHash, newUlid, parseFrame, payloadHash } from '@talos-app/protocol'
+import { fakeClock, mkFrame, t } from '@talos-app/testkit'
 import {
   advanceSteps,
   eventually,
@@ -513,6 +513,125 @@ describe('an in-app tap made before the Mac slept', () => {
     await tap(card, card.payload_hash, { tsAgoMs: 1000, stampAgoMs: 500 })
     await h.waitNotes(1)
     expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('resolved')
+  })
+
+  // A refusal the owner never hears of must not be lost with the socket: the relay says the tap went through, and only the
+  // refusal puts the card back in the app (the relay's rollbackRejectedResolve). Same rule as a message and a notification tap.
+  describe('a refused tap whose refusal dies with the socket', () => {
+    /** A signed, stamped card.resolve the test can hand over again. */
+    async function stampedTap(card: { id: string; payload_hash: string }, tsAgoMs: number) {
+      const signed = await h.app.sign({
+        ...mkFrame('card.resolve'),
+        card_id: card.id,
+        action: 'primary',
+        payload_hash: card.payload_hash,
+        ts: new Date(Date.now() - tsAgoMs).toISOString(),
+      })
+      return { ...signed, relay: { seq: 1, received_at: new Date(Date.now() - tsAgoMs + 1000).toISOString() } }
+    }
+    /** Every frame the relay sent before this has REACHED the bridge (it answers a ping at once, in order). */
+    const pinged = async () => {
+      const nonce = `after-${newUlid().slice(-12)}`
+      h.relay.sendToBridge({ type: 'ping', nonce }, { durable: false })
+      await h.relay.expectFrame('pong', (f) => f.nonce === nonce, { direction: 'from_bridge' })
+    }
+    const errorsFor = (id: string) =>
+      h.relay.frames.filter((x) => x.direction === 'from_bridge' && x.frame.type === 'error' && x.frame.ref === id)
+    /** The bridge's send of an error frame fails while `state.drop` is set (the socket went down before it left). */
+    function dropRefusals() {
+      const transport = h.bridge.ctx.transport
+      const real = transport.sendEphemeral.bind(transport)
+      const state = { drop: true, tried: 0, acks: 0 }
+      transport.sendEphemeral = (frame) => {
+        if (frame.type === 'ack' && frame.stage === 'consumed') state.acks++
+        if (state.drop && frame.type === 'error') {
+          state.tried++
+          return false
+        }
+        return real(frame)
+      }
+      return state
+    }
+
+    test(
+      'is not marked seen or acked; the replay refuses it again, once, and the card stays pending',
+      async () => {
+        h = await startHarness()
+        const card = await makeCard({ expires_in_s: 48 * 3600 })
+        const f = await stampedTap(card, 13 * HOUR) // the Mac clock refuses it as stale
+        const state = dropRefusals()
+        h.relay.sendToBridge(f, { durable: true })
+        await waitFor(() => state.tried === 1, 5000, 'the bridge to try the refusal')
+        await sleep(t(300)) // start point: the failed send was seen just above; then the bridge would have marked the tap seen
+        expect(h.bridge.ctx.store.hasSeen(f.id)).toBe(false) // not forgotten
+        expect(state.acks).toBe(0)
+        state.drop = false
+        h.relay.sendToBridge(f, { durable: true }) // the relay replays it on the next hello
+        expect(await errFor(String(f.id))).toBe('stale')
+        expect(errorsFor(String(f.id))).toHaveLength(1)
+        expect(h.bridge.ctx.store.seenOutcome(String(f.id))).toBe('rejected:stale')
+        expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
+        expect(h.notes).toHaveLength(0)
+        // a replay after that is the stored refusal again plus an ack, never a decision
+        h.relay.sendToBridge(f, { durable: true })
+        await eventually(() => expect(errorsFor(String(f.id))).toHaveLength(2))
+        // the resent words are true whoever's clock was off, or none: the stored code alone does not say
+        const words = (errorsFor(String(f.id))[1]?.frame as { message?: string } | undefined)?.message
+        expect(words).toBe('That tap did not go through. Open Talos to check.')
+        expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
+        expect(h.notes).toHaveLength(0)
+      },
+      t(30_000),
+    )
+
+    test(
+      'a card tap that does not parse, refused before, gets its refusal again on replay and is then acked',
+      async () => {
+        h = await startHarness()
+        const card = await makeCard({ expires_in_s: 48 * 3600 })
+        const state = dropRefusals()
+        state.drop = false
+        const signed = await h.app.sign({
+          ...mkFrame('card.resolve'),
+          action: 'primary',
+          payload_hash: card.payload_hash, // no card_id: the frame cannot be read
+        })
+        const f = { ...signed, relay: { seq: 1, received_at: new Date().toISOString() } }
+        h.relay.sendToBridge(f, { durable: true })
+        await errFor(String(f.id))
+        await eventually(() => expect(state.acks).toBe(1)) // refused once, marked seen, acked consumed
+        h.relay.sendToBridge(f, { durable: true }) // the refusal or its ack died with the socket: the relay replays it
+        await eventually(() => expect(errorsFor(String(f.id))).toHaveLength(2))
+        await eventually(() => expect(state.acks).toBe(2))
+        // and when the resend cannot go out, no ack: the relay replays once more
+        state.drop = true
+        h.relay.sendToBridge(f, { durable: true })
+        await eventually(() => expect(state.tried).toBe(1))
+        await sleep(t(300)) // start point: the failed resend was seen just above; an ack would have followed it
+        expect(state.acks).toBe(2)
+      },
+      t(60_000),
+    )
+
+    test(
+      'an accepted tap replayed is only acked: not run again, no refusal',
+      async () => {
+        h = await startHarness()
+        const card = await makeCard({ expires_in_s: 48 * 3600 })
+        const f = await stampedTap(card, 1000)
+        const state = dropRefusals()
+        h.relay.sendToBridge(f, { durable: true })
+        await h.waitNotes(1)
+        h.relay.sendToBridge(f, { durable: true })
+        await pinged() // start point (bridge side: the replay has reached the bridge); then a quiet window
+        await sleep(t(300))
+        expect(h.notes).toHaveLength(1)
+        expect(state.tried).toBe(0)
+        expect(errorsFor(String(f.id))).toHaveLength(0)
+        expect(h.bridge.ctx.store.seenOutcome(String(f.id))).not.toMatch(/^rejected:/)
+      },
+      t(30_000),
+    )
   })
 
   test('the card own deadline still wins: a tap made in time but read after the deadline is expired', async () => {

@@ -11,6 +11,8 @@ import { ownerFrame, strictFrame } from './frame-base.ts'
 
 /** The bridge's hello lists this when it can show and drive a browser; the relay lists it in `ready` only to a bridge or an app. */
 export const BROWSER_VIEW_FEATURE = 'browser-view/1'
+/** The bridge's hello lists this when it takes `mods` on a `click` (the schema is strict, so an older bridge refuses a click that has them). */
+export const BROWSER_CLICK_MODS_FEATURE = 'browser-click-mods/1'
 
 /** The largest side, in pixels, of a frame the Mac sends and of the area an open asks for. */
 export const BROWSER_SIZE_MAX = 4096
@@ -81,6 +83,12 @@ export const isBrowserNavUrl = (s: string): boolean => {
 }
 const NAV_URL = z.string().refine(isBrowserNavUrl, { message: 'an http(s) address or about:blank' })
 
+/** The modifiers held (a key's, and a click's when the bridge lists BROWSER_CLICK_MODS_FEATURE): each at most once. */
+const MODS = z
+  .array(z.enum(BROWSER_MODS))
+  .max(BROWSER_MODS.length)
+  .refine((m) => new Set(m).size === m.length, { message: 'a modifier twice' })
+
 /** What the owner did, on one `type` field. Every body is strict: a field not listed is refused. */
 export const BrowserEvent = z.discriminatedUnion('type', [
   z.strictObject({
@@ -89,6 +97,7 @@ export const BrowserEvent = z.discriminatedUnion('type', [
     y: COORD,
     button: z.enum(BROWSER_BUTTONS),
     count: z.number().int().min(1).max(BROWSER_CLICK_MAX_COUNT),
+    mods: MODS.optional(),
   }),
   z.strictObject({ type: z.literal('down'), x: COORD, y: COORD, button: z.enum(BROWSER_BUTTONS) }),
   z.strictObject({ type: z.literal('up'), x: COORD, y: COORD, button: z.enum(BROWSER_BUTTONS) }),
@@ -104,10 +113,7 @@ export const BrowserEvent = z.discriminatedUnion('type', [
     type: z.literal('key'),
     key: z.string().min(1).max(BROWSER_KEY_MAX),
     code: z.string().min(1).max(BROWSER_KEY_MAX),
-    mods: z
-      .array(z.enum(BROWSER_MODS))
-      .max(BROWSER_MODS.length)
-      .refine((m) => new Set(m).size === m.length, { message: 'a modifier twice' }),
+    mods: MODS,
     down: z.boolean(),
   }),
   z.strictObject({ type: z.literal('text'), s: z.string().min(1).max(BROWSER_TEXT_MAX) }),

@@ -3,19 +3,31 @@
 // list, renders the same MessageView, and has no composer.
 import type { AttachmentRefT, InboxItemT, MessageT } from '@talos-app/protocol'
 import { ownValue } from '@talos-app/protocol'
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
+import { SearchFallbackError, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
+import { useConnectionMeta } from '../../lib/connectionMeta.ts'
 import { dayLabel } from '../../lib/format.ts'
 import { RowErrorBoundary } from '../../ui/ErrorBoundary.tsx'
 import { Button } from '../../ui/index.ts'
 import { BugCornerButton } from '../bugreport/BugButton.tsx'
+import { useComposerStore } from '../composer/composerStore.ts'
 import type { ContextViewProps } from '../contracts.ts'
 import { ImageViewer } from '../threads/Attachments.tsx'
 import { MessageView } from '../threads/MessageView.tsx'
 
 type Load = 'loading' | 'ready' | 'offline' | 'missing' | 'error'
 const NONE: InboxItemT[] = []
+const cachedHistoryNote = {
+  mac_offline: 'Your Mac is offline. Showing messages from this device.',
+  socket_offline: "You're offline. Showing messages from this device.",
+  timeout: "Your Mac didn't answer in time. Showing messages from this device.",
+}
+const pageFallbackNote = {
+  mac_offline: 'Your Mac is offline. Try again when it is back.',
+  socket_offline: "You're offline. Try again when you're back online.",
+  timeout: "Your Mac didn't answer in time. Try again.",
+}
 
 export function ContextView({ threadId, messageId }: ContextViewProps) {
   const client = useTalosClient()
@@ -25,16 +37,21 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
   const [hasMore, setHasMore] = useState(false)
   const [hasNewer, setHasNewer] = useState(true)
   const [load, setLoad] = useState<Load>('loading')
+  const [fallbackReason, setFallbackReason] = useState<keyof typeof cachedHistoryNote>('mac_offline')
+  const [attempt, setAttempt] = useState(0)
   const [busy, setBusy] = useState<'older' | 'newer' | null>(null)
   const [pageNote, setPageNote] = useState<{ dir: 'older' | 'newer'; text: string } | null>(null)
   // The Mac's reason when an Older / Newer page fails (clock off, update the app, no answer); cleared on the next try.
   const [pageError, setPageError] = useState<string | null>(null)
   const [viewer, setViewer] = useState<AttachmentRefT | null>(null)
   const anchorRef = useRef<HTMLDivElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const prependAnchor = useRef<{ row: Element; top: number } | null>(null)
   const latest = () => nav(`/t/${threadId}`)
 
   // Messages cached on this device are the offline fallback: the context works only inside that range.
   const cachedList = useTalos((s) => ownValue(s.messages, threadId))
+  const pending = useConnectionMeta((s) => s.queuedIds.includes(messageId) || Boolean(ownValue(s.failed, messageId)))
   const cachedAround = useCallback((): { list: MessageT[]; hasMore: boolean; hasNewer: boolean } | null => {
     const list = [...(cachedList ?? [])]
     const i = list.findIndex((m) => m.id === messageId)
@@ -44,7 +61,7 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
     return { list: list.slice(from, to), hasMore: from > 0, hasNewer: to < list.length }
   }, [cachedList, messageId])
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: loads once per anchor
+  // biome-ignore lint/correctness/useExhaustiveDependencies: use the cache snapshot from the start of each request
   useEffect(() => {
     let live = true
     ;(async () => {
@@ -59,31 +76,47 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
         setLoad('ready')
       } catch (e) {
         if (!live) return
+        if (!(e instanceof TalosClientError) || e.code !== 'mac_offline') return setLoad('error')
+        const reason = e instanceof SearchFallbackError ? e.reason : 'mac_offline'
         const c = cachedAround()
-        if (c && e instanceof TalosClientError && e.code === 'mac_offline') {
+        if (!c && reason === 'timeout') return setLoad('error')
+        if (c) {
           setMsgs(c.list)
           setHasMore(false)
           setHasNewer(false)
-          return setLoad('offline')
         }
-        setLoad(e instanceof TalosClientError && e.code === 'mac_offline' ? 'offline' : 'error')
+        setFallbackReason(reason)
+        setLoad('offline')
       }
     })()
     return () => {
       live = false
     }
-  }, [client, threadId, messageId])
+  }, [client, threadId, messageId, attempt])
 
   // The anchor scrolls into view and pulses for 1.2 s.
-  useEffect(() => {
-    if (load !== 'ready' && !(load === 'offline' && msgs.length)) return
+  useLayoutEffect(() => {
+    if (load !== 'ready' && load !== 'offline') return
     const el = anchorRef.current
     if (!el) return
     el.scrollIntoView?.({ block: 'center' })
     el.classList.add('highlight-pulse')
     const t = setTimeout(() => el.classList.remove('highlight-pulse'), 1200)
-    return () => clearTimeout(t)
-  }, [load, msgs.length])
+    return () => {
+      clearTimeout(t)
+      el.classList.remove('highlight-pulse')
+    }
+  }, [load])
+
+  // Keep the first existing row at the same viewport offset after inserting older rows.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: restore only after the message rows have committed
+  useLayoutEffect(() => {
+    const list = listRef.current
+    const anchor = prependAnchor.current
+    if (!list || !anchor) return
+    prependAnchor.current = null
+    list.scrollTop += anchor.row.getBoundingClientRect().top - anchor.top
+  }, [msgs])
 
   const page = async (dir: 'older' | 'newer') => {
     const edge = dir === 'older' ? msgs[0] : msgs[msgs.length - 1]
@@ -93,6 +126,10 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
     setPageError(null)
     try {
       const r = await client.search.context(threadId, dir === 'older' ? { beforeId: edge.id } : { afterId: edge.id })
+      if (dir === 'older') {
+        const row = listRef.current?.querySelector('[id^="ctx-"]')
+        if (row) prependAnchor.current = { row, top: row.getBoundingClientRect().top }
+      }
       setMsgs((cur) => {
         const seen = new Set(cur.map((m) => m.id))
         const add = r.messages.filter((m) => !seen.has(m.id))
@@ -108,17 +145,51 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
           ? e.message
           : null
       if (reason) setPageError(reason)
-      else
+      else {
+        const fallback =
+          e instanceof SearchFallbackError
+            ? e.reason
+            : e instanceof TalosClientError && e.code === 'mac_offline'
+              ? 'mac_offline'
+              : null
         setPageNote({
           dir,
-          text:
-            e instanceof TalosClientError && e.code === 'mac_offline'
-              ? 'Your Mac is offline. Try again when it is back.'
-              : 'Could not load. Try again',
+          text: fallback ? pageFallbackNote[fallback] : 'Could not load. Try again',
         })
+      }
     } finally {
       setBusy(null)
     }
+  }
+
+  const anchor = msgs.find((m) => m.id === messageId && m.thread_id === threadId)
+  const cachedAnchor = cachedList?.find((m) => m.id === messageId && m.thread_id === threadId)
+  const target = load === 'offline' ? cachedAnchor : load === 'ready' ? anchor : undefined
+  // An owner message can appear locally while it is still being signed, before it joins the outbox.
+  const unconfirmed =
+    load === 'offline' && target?.author === 'owner' && target.seq === undefined && target.receipt === undefined
+  const canReply =
+    anchor &&
+    target &&
+    !pending &&
+    !unconfirmed &&
+    target.via !== 'share' &&
+    !target.share_content &&
+    target.receipt !== 'not_delivered' &&
+    cachedAnchor?.receipt !== 'not_delivered'
+  const reply = () => {
+    if (!canReply) return
+    const text = (target.text ?? '').replace(/\s+/g, ' ').trim()
+    useComposerStore.getState().setReplyTo(
+      threadId,
+      {
+        id: target.id,
+        author: target.author === 'owner' ? 'owner' : target.author === 'agent' ? 'agent' : 'other',
+        excerpt: (text.length > 80 ? `${text.slice(0, 79)}…` : text) || 'An earlier message',
+      },
+      { focus: true },
+    )
+    latest()
   }
 
   let prevDay = ''
@@ -135,7 +206,7 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
           Jump to latest
         </Button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto pt-2 pb-4" data-testid="context-list">
+      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto pt-2 pb-4" data-testid="context-list">
         {load === 'loading' && (
           <p role="status" className="m-0 px-4 py-6 text-text-2">
             Loading…
@@ -147,15 +218,28 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
           </p>
         )}
         {load === 'error' && (
-          <p role="alert" className="m-0 px-4 py-6 text-text-2">
-            Couldn't load that conversation.
-          </p>
+          <div className="flex items-center gap-2 px-4 py-6 text-text-2">
+            <p role="alert" className="m-0">
+              Couldn't load that conversation.
+            </p>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setLoad('loading')
+                setAttempt((previous) => previous + 1)
+              }}
+            >
+              Retry
+            </Button>
+          </div>
         )}
         {load === 'offline' && (
           <p role="status" className="m-0 px-4 py-3 text-sm text-text-2">
             {msgs.length
-              ? 'Your Mac is offline. Showing messages from this device.'
-              : 'Your Mac is offline. This conversation lives there.'}
+              ? cachedHistoryNote[fallbackReason]
+              : fallbackReason === 'socket_offline'
+                ? "You're offline. Try again when you're back online."
+                : 'Your Mac is offline. This conversation lives there.'}
           </p>
         )}
         {pageError && (
@@ -212,9 +296,9 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
             </Button>
           </div>
         )}
-        {msgs.length > 0 && (
+        {canReply && (
           <div className="flex justify-center gap-2 py-3">
-            <Button variant="outline" onClick={() => nav(`/t/${threadId}?reply=${messageId}`)}>
+            <Button variant="outline" onClick={reply}>
               Reply in thread
             </Button>
           </div>

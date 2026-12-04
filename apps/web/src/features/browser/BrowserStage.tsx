@@ -1,12 +1,12 @@
 // The live page: a canvas drawn "contain", with the owner's pointer and keyboard turned into events (frame pixels, through the
 // letterbox: geometry.ts). Mouse: click and double click are `click{count}`, a drag is `down`, `move` while the button is held and `up`, the wheel is
 // `wheel`, a right click is `click{right}`. Touch: a tap is a click, and ONE-FINGER DRAG IS THE WHEEL (it scrolls the page); there
-// is no long-press menu. Keys: on a computer the view takes the keyboard when it is focused (Escape leaves it, and is not sent); a
+// is no long-press menu. Keys: on a computer the view takes the keyboard when it is focused (Shift+Escape or a click outside leaves it; every other key, Escape too, goes to the page); a
 // phone types through its own hidden input (PhoneTyping.tsx). Nothing typed is kept here.
 import { type RefObject, useEffect, useRef } from 'react'
 import { cn } from '../../ui/cn.ts'
 import { type Box, frameCoords, frameCoordsClamped, frameDistance } from './geometry.ts'
-import { keyEvent, textEvents } from './keys.ts'
+import { keyEvent, modsOf, textEvents } from './keys.ts'
 import type { BrowserEv } from './types.ts'
 import { BROWSER_WORDS } from './words.ts'
 
@@ -26,7 +26,9 @@ export function BrowserStage({
   h,
   shown,
   touch,
+  clickMods,
   act,
+  onBlur,
 }: {
   canvasRef: RefObject<HTMLCanvasElement | null>
   /** The picture's size in frame pixels (0 before the first frame). */
@@ -35,7 +37,11 @@ export function BrowserStage({
   /** There is a view to look at (the canvas is only drawn on, and shown, while there is). */
   shown: boolean
   touch: boolean
+  /** The bridge takes `mods` on a click (browser-click-mods/1): an older one's strict schema refuses a click that has them. */
+  clickMods: boolean
   act(ev: BrowserEv): void
+  /** The stage lost the keyboard (Shift+Escape, a click elsewhere): the keys still down must come up. */
+  onBlur(): void
 }) {
   const wrap = useRef<HTMLDivElement>(null)
   const live = useRef({ w, h, act })
@@ -102,7 +108,14 @@ export function BrowserStage({
   }
   const onPointerMove = (e: React.PointerEvent) => {
     const g = gesture.current
-    if (!g) return
+    if (!g) {
+      // no button held: the pointer is hovering. A mouse's moves go on (the queue folds a run of them into one frame), so menus
+      // and tooltips that wait for the pointer work; a finger has no hover
+      if (e.pointerType === 'touch' || e.pointerType === 'pen') return
+      const p = at(e.clientX, e.clientY)
+      if (p) act({ type: 'move', x: p.x, y: p.y })
+      return
+    }
     if (!g.moved && Math.hypot(e.clientX - g.x, e.clientY - g.y) < DRAG_PX) return
     g.moved = true
     suppressClick.current = true
@@ -141,34 +154,48 @@ export function BrowserStage({
     }
     capture(wrap.current, e.pointerId, false)
   }
+  /** The modifiers held at a click, as the field of the event: nothing when none is held or the bridge would refuse it. */
+  const heldMods = (e: React.MouseEvent) => {
+    const mods = clickMods ? modsOf(e) : []
+    return mods.length ? { mods } : {}
+  }
   const onClick = (e: React.MouseEvent) => {
     if (suppressClick.current) {
       suppressClick.current = false
       return
     }
     const p = at(e.clientX, e.clientY)
-    if (p) act({ type: 'click', x: p.x, y: p.y, button: 'left', count: Math.max(1, Math.min(3, e.detail || 1)) })
+    if (p)
+      act({
+        type: 'click',
+        x: p.x,
+        y: p.y,
+        button: 'left',
+        count: Math.max(1, Math.min(3, e.detail || 1)),
+        ...heldMods(e),
+      })
   }
   /** A right click (the page's own menu is not ours to show) or a middle click. */
   const onOther = (button: 'middle' | 'right') => (e: React.MouseEvent) => {
     e.preventDefault()
     if (button === 'middle' && e.button !== 1) return
     const p = at(e.clientX, e.clientY)
-    if (p) act({ type: 'click', x: p.x, y: p.y, button, count: 1 })
+    if (p) act({ type: 'click', x: p.x, y: p.y, button, count: 1, ...heldMods(e) })
   }
 
   const isPaste = (e: React.KeyboardEvent) => (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v'
   const onKey = (down: boolean) => (e: React.KeyboardEvent) => {
     if (touch || e.target !== e.currentTarget) return
-    if (e.key === 'Escape') {
+    // Escape belongs to the page; Shift+Escape (or a click outside) gives the keyboard back
+    if (e.key === 'Escape' && e.shiftKey) {
       if (down) wrap.current?.blur()
       return
     }
     if (isPaste(e)) return // the paste event carries the text
-    const ev = keyEvent(e, down)
-    if (!ev) return void e.preventDefault()
     e.preventDefault()
-    act(ev)
+    // the page has this key: a Talos shortcut on the same chord (Cmd+K) must not run too
+    e.stopPropagation()
+    act(keyEvent(e, down))
   }
   const onPaste = (e: React.ClipboardEvent) => {
     if (touch) return
@@ -193,6 +220,7 @@ export function BrowserStage({
       onAuxClick={onOther('middle')}
       onKeyDown={onKey(true)}
       onKeyUp={onKey(false)}
+      onBlur={onBlur}
       onPaste={onPaste}
       className={cn(
         'min-h-0 min-w-0 flex-1 select-none bg-[#0a0a0a] touch-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',

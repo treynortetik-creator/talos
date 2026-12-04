@@ -5,6 +5,7 @@ import { useTalos, useTalosClient } from '../../lib/client.ts'
 import type { SettingsSectionProps } from '../contracts.ts'
 import { DrivingRow } from '../drive/DrivingRow.tsx'
 import { connectionRefusal, friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
+import { VoiceOnThisMac } from '../voice-local/VoiceOnThisMac.tsx'
 
 type ReplyWithVoice = 'always' | 'never'
 const REPLY_CHOICES: Array<[ReplyWithVoice, string]> = [
@@ -21,6 +22,7 @@ export function VoiceSettingsSection({ readOnly }: SettingsSectionProps) {
     <section aria-label="Voice settings" className="flex flex-col gap-4">
       <h2 className="m-0 font-display text-xl font-semibold">Voice</h2>
       <SpokenReplies readOnly={readOnly} />
+      <VoiceOnThisMac readOnly={readOnly} />
       <DrivingRow readOnly={readOnly} />
     </section>
   )

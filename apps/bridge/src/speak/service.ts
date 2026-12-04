@@ -27,6 +27,7 @@ import { say as hostSay } from '../owner-words.ts'
 import { readRegularFile } from '../safe-open.ts'
 import { AUDIO_MIME, SPEAK_CACHE_PREFIX, synthesize, type TtsResult } from '../tts.ts'
 import type { SpeakBody } from '../v2-seams.ts'
+import type { VoiceRoute } from '../voice/route.ts'
 import { audioDurationMs, canJoin, joinAudio, joinable } from './audio-join.ts'
 import { speakChunks } from './chunks.ts'
 import { TtsServer } from './tts-serve.ts'
@@ -105,6 +106,8 @@ export type SpeakOptions = {
   replyWaitMs?: number
   /** Tests swap the synthesis; production uses the real command runner. */
   synth?: typeof synthesize
+  /** The voices to try in order (src/voice/route.ts); without it the owner's command alone, as before. */
+  route?: VoiceRoute
 }
 
 const failed = (f: Failure): SpeakBody => ({ state: 'failed', reason: f.reason, message: f.message })
@@ -127,6 +130,7 @@ export class SpeakService {
   private readonly maxWaiting: number
   readonly replyWaitMs: number
   private readonly synth: typeof synthesize
+  private readonly route: VoiceRoute | undefined
 
   constructor(
     private d: SpeakDeps,
@@ -137,12 +141,24 @@ export class SpeakService {
     this.maxWaiting = o.maxWaiting ?? SPEAK_MAX_WAITING
     this.replyWaitMs = o.replyWaitMs ?? VOICE_ATTACH_WAIT_MS
     this.synth = o.synth ?? synthesize
+    this.route = o.route
     this.warm = d.env.ttsServe ? new TtsServer(d.env, d.log) : undefined
   }
 
   /** Bridge shutdown: a voice command kept running is stopped. */
   stop(): void {
     this.warm?.stop()
+    this.route?.close()
+  }
+
+  /** The settings the pieces are judged by: the extension is the one the first voice in line writes. */
+  private env(): BridgeEnv {
+    return this.route ? { ...this.d.env, ttsExt: this.route.ext() } : this.d.env
+  }
+
+  /** The voice read aloud uses now (for the health beat). Without a route it is the owner's command, as before. */
+  engine(): 'command' | 'local' | 'say' | null {
+    return this.route ? (this.route.steps()[0]?.kind ?? null) : this.d.env.ttsCmd ? 'command' : null
   }
 
   /** Jobs not finished yet (tests). */
@@ -153,8 +169,9 @@ export class SpeakService {
   }
 
   async request(f: Pick<FrameOf<'speak.request'>, 'message_id' | 'thread_id' | 'fresh'>): Promise<SpeakBody> {
-    const { env, store } = this.d
-    if (!env.ttsCmd)
+    const { store } = this.d
+    const env = this.env()
+    if (this.route ? !this.route.available() : !env.ttsCmd)
       return failed({
         reason: 'no_tts',
         message: hostSay({
@@ -296,7 +313,7 @@ export class SpeakService {
   async synthesizeForReply(text: string, id: string): Promise<TtsResult> {
     await this.slot('reply')
     try {
-      return await this.synth(this.d.env, this.d.paths, text, id, this.warm)
+      return await this.synth(this.d.env, this.d.paths, text, id, this.warm, this.route)
     } finally {
       this.release()
     }
@@ -320,7 +337,7 @@ export class SpeakService {
   /** One synthesis; a failure in the owner's words. */
   private async make(text: string, id: string): Promise<{ ok: true; tts: TtsResult & { ok: true } } | Outcome> {
     const { env, paths, log } = this.d
-    const tts = await this.synth(env, paths, text, id, this.warm)
+    const tts = await this.synth(env, paths, text, id, this.warm, this.route)
     if (tts.ok) return { ok: true, tts }
     log.warn('read aloud failed', { reason: tts.reason })
     return {
@@ -407,7 +424,8 @@ export class SpeakService {
     sha: string,
     say: { text: string; total: number; truncated: boolean },
   ): Promise<Outcome> {
-    const { env, paths, log } = this.d
+    const { paths, log } = this.d
+    const env = this.env()
     const id = newId('m').slice(2)
     const files: string[] = []
     let ext = ''

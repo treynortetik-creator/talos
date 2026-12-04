@@ -12,17 +12,34 @@ enum OnboardingLive {
   static func coordinator(model: SupervisorController, agent: AgentFolderFlow, web: WebController = .shared) -> OnboardingCoordinator {
     let home = NSHomeDirectory()
     agent.holdStart = true
+    // the pairing screens ask the supervisor whether Talos runs (the "Talos isn't running" block), as the menu's do
+    SignInAction.wire(model: model)
     var deps = OnboardingCoordinator.Deps(pairing: LivePhonePairing(config: { model.supervisor.currentConfig() }, web: web))
+    deps.macPairing = LiveMacPairing(config: { model.supervisor.currentConfig() }, web: web)
+    deps.thisMacPinned = { web.signedIn }
     deps.home = home
     deps.provision = { progress, tools, ignoreSpace in
       await provision(agent: agent, progress: progress, tools: tools, ignoreSpace: ignoreSpace, schedulerNote: { model.notice = $0 })
     }
     deps.isOnline = { await Reachability.githubAnswers() }
+    deps.log = { DesktopLog.setup($0) }
+    deps.updateFolder = { dir in
+      guard await agent.updateFolder(dir: dir) else { return failure(agent.step) }
+      return .ok
+    }
+    deps.pickFolder = {
+      guard let chosen = FolderPicker.choose(startingAt: agent.path) else { return false }
+      agent.path = chosen
+      return true
+    }
+    // there is no Talos window yet to report from: a sheet says what to send and where it is
+    deps.reportBug = { SetupReportSheet.present(talosWindow: web.hasRelay, openTalos: { web.show() }) }
     deps.checkSignIn = { await signInCheck(model: model) }
     deps.appleApps = LiveApps()
     deps.askAppleAgain = { _ = ProcessRunner.run(["/usr/bin/xcode-select", "--install"], timeout: 15) }
     deps.hasRelay = { web.hasRelay }
-    deps.startAgent = { model.beginSession(model) }
+    deps.startTalos = { needsServer in await startTalos(model: model, needsServer: needsServer) }
+    deps.copyDetails = { reason, step in copyDetails(reason: reason, step: step) }
     deps.showTalos = { if web.hasRelay { web.show() } else { model.notice = MacSettingsText.noRelayYet } }
     // the hello is asked of the bridge, never typed into a chat: pending until the bridge has taken it (HelloDelivery)
     deps.requestHello = { phone in
@@ -30,6 +47,72 @@ enum OnboardingLive {
       HelloDeliveryTimer.shared.start(model: model)
     }
     return OnboardingCoordinator(deps: deps)
+  }
+
+  /// Starts the agent (unless it already runs) and waits for the supervisor's own word: running, and with a server the bridge connected to it
+  /// (`status.json`). nil: up. Otherwise the plain reason.
+  static func startTalos(
+    model: SupervisorController, needsServer: Bool, bound: TimeInterval = AgentStartWait.bound, interval: TimeInterval = 0.5
+  ) async -> String? {
+    let sup = model.supervisor
+    return await waitForStart(
+      phase: { sup.status.phase }, unreachable: { sup.status.agentUnreachable },
+      begin: { model.beginSession(model) }, whyNot: { model.notice },
+      statusData: { FileManager.default.contents(atPath: model.workersHome + "/status.json") },
+      needsServer: needsServer, bound: bound, interval: interval)
+  }
+
+  /// The wait itself, on closures so a test drives it. A start that arrives while the agent is still stopping is dropped by the supervisor:
+  /// when the phase then settles with no reason, the start is asked for once more. A status from a bridge that began before our start
+  /// does not count.
+  static func waitForStart(
+    phase: () -> Supervisor.Phase, unreachable: () -> Bool, begin: () -> Bool, whyNot: () -> String, statusData: () -> Data?,
+    needsServer: Bool, bound: TimeInterval, interval: TimeInterval, grace: TimeInterval = 3, now: () -> Date = Date.init
+  ) async -> String? {
+    let began = now()
+    var notBefore: Date?
+    let first = phase()
+    // The supervisor's start is queued, so right after `begin()` the phase still reads what it read before (a failure from the last try).
+    // A not-running reason counts only once the phase has moved off that pre-start value, or once `grace` has passed: a start that fails
+    // again the same way before it ever reads `.starting` writes an equal phase, and the owner must not wait out the bound for it.
+    var left = first.pairingState == .running
+    let startedWhileStopping = first == .stopping
+    if first.pairingState != .running {
+      guard begin() else { let n = whyNot(); return n.isEmpty ? OnboardingCopy.startNotStarted : n }
+      notBefore = began
+    }
+    var retried = false
+    var bridge = AgentStartWait.BridgeRead.unread
+    while !Task.isCancelled {
+      let p = phase()
+      if p != first { left = true }
+      let agent = p.pairingState
+      bridge = AgentStartWait.bridgeRead(statusData(), now: now(), notBefore: notBefore)
+      switch AgentStartWait.verdict(agent: agent, bridgeOnline: bridge == .healthy, needsServer: needsServer) {
+      case .up: return nil
+      case .failed(let why): if left || now().timeIntervalSince(began) >= grace { return why }
+      case .waiting: break
+      }
+      if startedWhileStopping, !retried, agent == .notRunning(reason: nil), p != .stopping {
+        retried = true
+        notBefore = now()
+        guard begin() else { let n = whyNot(); return n.isEmpty ? OnboardingCopy.startNotStarted : n }
+      }
+      if now().timeIntervalSince(began) >= bound {
+        return AgentStartWait.timeoutReason(agent: agent, needsServer: needsServer, bridge: bridge, unreachable: unreachable())
+      }
+      try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+    }
+    return OnboardingCopy.startClosed
+  }
+
+  /// "Copy details" from a screen that failed: a redacted block (version, step, the sentence on screen; home folder as ~, no user name) goes
+  /// on the pasteboard. Nothing is opened and nothing is sent.
+  static func copyDetails(
+    reason: String?, step: String, version: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
+    home: String = NSHomeDirectory(), user: String = NSUserName(), pasteboard: NSPasteboard = .general
+  ) {
+    SignInAction.copy(DetailsBlock.block(step: step, reason: reason, version: version, home: home, user: user), to: pasteboard)
   }
 
   /// Talos's code and tools, then the agent's folder (its one installer run adds the scheduler too). Each step is the existing one; this reports how far it is.
@@ -62,7 +145,8 @@ enum OnboardingLive {
     return .ok
   }
 
-  /// A failed step as the flow reports it.
+  /// A failed step as the flow reports it: Apple's tools as before, everything else as a `SetupFailure` with its own words (the raw
+  /// message is its `log`).
   static func failure(_ step: AgentFolderFlow.Step) -> ProvisionOutcome {
     switch step {
     case .provisionFailed(let lines, let message):
@@ -70,11 +154,13 @@ enum OnboardingLive {
         guard l.step == .developerTools, case .failed = l.state else { return false }
         return true
       }
-      return .failed(message: message, onTools: onTools)
-    case .failed(let message): return .failed(message: message, onTools: false)
-    case .confirmClone:
-      return .failed(message: "Talos found a copy of itself that it did not make, so it did not use it.", onTools: false)
-    default: return .failed(message: "Talos couldn't finish setting up.", onTools: false)
+      if onTools { return .failed(message: message, onTools: true) }
+      let failed = lines.first { if case .failed = $0.state { return true } else { return false } }?.step.rawValue
+      return .stopped(SetupFailure.fromProvisionStep(failed, log: message))
+    case .stopped(let failure): return .stopped(failure)
+    case .failed(let message): return .stopped(.needsChoice(log: message))
+    case .confirmClone: return .stopped(.needsChoice(log: "a recorded copy of Talos was not accepted"))
+    default: return .stopped(.needsChoice(log: "setup ended in an unexpected state"))
     }
   }
 
@@ -158,6 +244,8 @@ final class LivePhonePairing: PhonePairing {
     guard controller.purpose == .phone else { return }
     switch p {
     case .confirm(let words): onEvent?(.pairWords(words))
+    case .blocked(.notRunning), .blocked(.starting): onEvent?(.pairFailed(OnboardingCopy.pairNoAgent))
+    case .blocked: break
     case .failed: onEvent?(.pairFailed(OnboardingCopy.pairFailed))
     default: break
     }
@@ -202,6 +290,120 @@ final class LivePhonePairing: PhonePairing {
   }
 }
 
+/// This Mac's own chat window sign-in on the real `PairingController`: the same `talos-app enroll` run as the menu's Connect this Mac. The
+/// controller hands the code to the chat window, which shows the four words; the small Talos window answers them with a real click. It is
+/// done only when the chat window itself says it is signed in (the device is pinned and the page is up), never on the program's word alone.
+@MainActor
+final class LiveMacPairing: MacPairing {
+  var onEvent: ((OnboardingFlow.Event) -> Void)?
+  private let config: () -> DesktopConfig
+  private let web: WebController
+  private let controller: PairingController
+  private var bag = Set<AnyCancellable>()
+  /// A try is going and has not ended yet (failures are told only then).
+  private var running = false
+  /// From the first try until paired or cancelled: a success is taken whenever it comes, even after a failure was told, while the step is on screen.
+  private var watching = false
+  private var waiting: Task<Void, Never>?
+  private var bound: Task<Void, Never>?
+  /// How long the chat window has to say it is signed in after the program confirmed (tests shorten it).
+  var signedInWait: TimeInterval = 30
+  /// The whole try's bound, however it stalls: the words' time plus a margin (set when the try starts; tests shorten it).
+  var overallBound: TimeInterval?
+  /// How many times the limit was started (a test reads it: a restart must start it again).
+  private(set) var boundArms = 0
+
+  init(config: @escaping () -> DesktopConfig, web: WebController, controller: PairingController = .shared) {
+    self.config = config
+    self.web = web
+    self.controller = controller
+    controller.$phase.sink { [weak self] p in self?.phaseChanged(p) }.store(in: &bag)
+    controller.$confirmedExit.compactMap { $0 }.sink { [weak self] code in self?.confirmed(exit: code) }.store(in: &bag)
+    // the page itself is the proof: signed in, whichever way it got there (this try, the menu's, an earlier one)
+    web.$signedIn.removeDuplicates().sink { [weak self] on in if on { self?.paired() } }.store(in: &bag)
+  }
+
+  private func phaseChanged(_ p: PairingPhase) {
+    guard running, controller.purpose == .thisMac else { return }
+    switch p {
+    case .failed, .mismatch, .blocked(.notRunning), .blocked(.starting): fail(OnboardingCopy.macFailed)
+    // the owner closed the small window (its X ends the try); the restart's own end of the old try is not that
+    case .idle where !controller.cancellingForRestart: fail(OnboardingCopy.macClosed)
+    default: break
+    }
+  }
+
+  private func confirmed(exit code: Int32) {
+    guard watching, controller.purpose == .thisMac else { return }
+    guard code == 0 else { return fail(OnboardingCopy.macFailed) }
+    waiting?.cancel()
+    waiting = Task { [weak self] in
+      guard let self else { return }
+      var waited: TimeInterval = 0
+      while !self.web.signedIn, waited < self.signedInWait, !Task.isCancelled {
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        waited += 0.2
+      }
+      guard !Task.isCancelled, self.watching else { return }
+      if self.web.signedIn { self.paired() } else { self.fail(OnboardingCopy.macNotSignedIn) }
+    }
+  }
+
+  private func paired() {
+    guard watching else { return }
+    watching = false
+    running = false
+    waiting?.cancel()
+    bound?.cancel()
+    onEvent?(.macPaired)
+  }
+
+  private func fail(_ message: String) {
+    guard running else { return }
+    running = false
+    waiting?.cancel()
+    bound?.cancel()
+    onEvent?(.macFailed(message))
+  }
+
+  func start() {
+    waiting?.cancel()
+    bound?.cancel()
+    watching = true
+    controller.onRestart = { [weak self] in self?.armBound() }
+    // the page already says it is signed in: there is nothing to connect, and no code is made
+    if web.signedIn { return paired() }
+    running = true
+    guard web.relay != nil else { return fail(OnboardingCopy.macFailed) }
+    armBound()
+    // a code from an earlier try (or the menu's) is ended first, then a fresh one is made for this window
+    controller.restart(config: config(), web: web)
+  }
+
+  /// The try's limit starts now. A restart (the page's Start again) makes new words, so it starts over with them.
+  private func armBound() {
+    guard running else { return }
+    boundArms += 1
+    bound?.cancel()
+    let limit = overallBound ?? (controller.pinWait + 30)
+    bound = Task { [weak self] in
+      try? await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000))
+      guard !Task.isCancelled, let self, self.running else { return }
+      self.fail(OnboardingCopy.macFailed)
+      self.controller.cancel()
+    }
+  }
+
+  func cancel() {
+    running = false
+    watching = false
+    waiting?.cancel()
+    bound?.cancel()
+    if controller.onRestart != nil { controller.onRestart = nil }
+    controller.cancel()
+  }
+}
+
 /// Asks the bridge for the hello until it has taken it: each few seconds, while the note is pending, `HelloDelivery.tick` writes the request
 /// when the agent's connection is up and clears the note once the bridge has read it. Started at the end of setup, and again at every launch
 /// (a hello that could not be asked for yet is still pending).
@@ -237,4 +439,6 @@ enum OnboardingShared {
     return c
   }
   static var isActive: Bool { coordinator?.isActive ?? false }
+  /// Setup's Connect this Mac step is on screen (the page's Start again belongs to it then).
+  static var thisMacStepActive: Bool { coordinator?.pageRestartBelongsToSetup ?? false }
 }

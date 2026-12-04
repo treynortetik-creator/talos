@@ -582,6 +582,8 @@ const OWN_FIELDS: readonly ThreadField[] = [
   'idle_park_min',
   'effort',
   'compact_window',
+  // high, but its own: a thread names the plugins it loads (they are already installed by the owner's tap), and the owner's tap applies an addition (the bridge makes it a card whatever the lock)
+  'plugins',
 ]
 
 const noMove =
@@ -934,7 +936,7 @@ export type ConfigCardInput = {
  * sets one); everything that existed before keeps the card risk it had, which was low, because a high card can't be approved from
  * a notification. `riskOfChange` is the table's fuller answer and is not what a card shows.
  */
-const CARD_HIGH_FIELDS: readonly ThreadField[] = ['session_opts.cwd', 'model', 'mcp_allow']
+const CARD_HIGH_FIELDS: readonly ThreadField[] = ['session_opts.cwd', 'model', 'mcp_allow', 'plugins']
 const CARD_HIGH_NEW_KEYS = ['session_opts', 'model', 'mcp_allow'] as const
 function cardRisk(changes: ReadonlyArray<{ path: string; new: unknown }>): Risk {
   return changes.some((c) => {

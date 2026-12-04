@@ -50,6 +50,7 @@ export function depsOf(
       procArgv: panes.processes?.argv,
       bootMs: panes.processes?.bootMs,
       reap: panes.processes?.reap,
+      paneProof: panes.processes?.launchedHere,
       transcriptPath: launch.transcriptPath,
       onPublish: on.publish,
       onEvent: on.event,

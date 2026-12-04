@@ -24,7 +24,7 @@ export const HEARTBEAT_TEST_PER_HOUR = 6
 /** The config in a `heartbeat.test` frame: bigger than any real one (meta is 4 KiB), so a runaway frame is refused early. */
 export const HEARTBEAT_TEST_CONFIG_MAX_BYTES = 8192
 
-const ESCAPE_TOKEN = /⟦U\+([0-9A-F]{4,6})⟧/g
+const ESCAPE_TOKEN = /\u27e6U\+([0-9A-F]{4,6})\u27e7/g
 /** Text that is already escaped stays as it is; anything else is escaped now. */
 function shown(s: string, max: number): string {
   const cps = [...s]

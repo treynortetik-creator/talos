@@ -12,7 +12,7 @@ export type PieceHost = {
   setItem(it: AudioItem): void
   setDuration(seconds: number): void
   /** Puts `src` in the element at `local` seconds (`cur`: the same spot in the whole clip), playing it when `play`. */
-  load(src: string, local: number, cur: number, play: boolean): void
+  load(src: string, local: number, cur: number, play: boolean, gapless?: boolean): void
   /** The element's spot in its piece (a seek still to land counts). */
   local(): number
   /** The element's source and whether it failed to load. */
@@ -31,6 +31,10 @@ export class Pieces {
   awaiting = false
   /** Each piece's length in seconds, once the element has read it. */
   private durs: number[] = []
+  /** Pieces already fetched, by media id: a blob URL the element can play with no network. */
+  private blobs = new Map<string, string>()
+  private fetching = new Set<string>()
+  private epoch = 0
 
   constructor(private host: PieceHost) {}
 
@@ -40,18 +44,49 @@ export class Pieces {
     return ps && ps.length > 0 ? ps : null
   }
 
+  /** The piece in the element is not the last of the listen: another is made, or is still being made. */
+  continues(): boolean {
+    const ps = this.parts
+    const it = this.host.item()
+    return Boolean(ps && it && (this.part + 1 < ps.length || !it.partsDone))
+  }
+
   /** The piece in the element (read aloud asks the Mac for that file when it fails to load). */
   currentId(): string | undefined {
     return this.parts?.[this.part]?.mediaId
   }
 
-  /** Puts piece `idx` in the element at `local` seconds, playing it when `play` (one element: iOS goes on without a tap). */
-  load(idx: number, local: number, play: boolean): void {
+  /**
+   * Puts piece `idx` in the element at `local` seconds, playing it when `play` (one element: iOS goes on without a tap).
+   * `gapless`: the listen goes on from the piece before: the player keeps the route and the playing state and calls play() at once.
+   * The piece after it is fetched into a blob meanwhile, so the swap at its end has the bytes in hand.
+   */
+  load(idx: number, local: number, play: boolean, gapless = false): void {
     const p = this.parts?.[idx]
     if (!p) return
     this.awaiting = false
     this.part = idx
-    this.host.load(p.src, local, this.offset(idx) + local, play)
+    this.host.load(this.blobs.get(p.mediaId) ?? p.src, local, this.offset(idx) + local, play, gapless)
+    this.prefetch(idx + 1)
+  }
+
+  /** Fetches piece `idx` into a blob URL (once), so that the swap to it needs no network. Best effort: a failure plays it from its URL. */
+  prefetch(idx: number): void {
+    const p = this.parts?.[idx]
+    if (!p || this.blobs.has(p.mediaId) || this.fetching.has(p.mediaId)) return
+    if (typeof fetch !== 'function' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return
+    const epoch = this.epoch
+    this.fetching.add(p.mediaId)
+    fetch(p.src)
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error('piece fetch'))))
+      .then((b) => {
+        if (epoch !== this.epoch) return
+        this.blobs.set(p.mediaId, URL.createObjectURL(b))
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (epoch === this.epoch) this.fetching.delete(p.mediaId)
+      })
   }
 
   /** The element played its piece to the end: the next piece, or wait for it (true), or nothing left (false). */
@@ -60,7 +95,7 @@ export class Pieces {
     const it = this.host.item()
     if (!ps || !it) return false
     if (this.part + 1 < ps.length) {
-      this.load(this.part + 1, 0, true)
+      this.load(this.part + 1, 0, true, true)
       return true
     }
     if (it.partsDone) return false
@@ -76,9 +111,10 @@ export class Pieces {
     if (!it || it.key !== key || !merged) return
     this.host.setItem({ ...it, parts: merged, partsDone: done })
     this.host.setDuration(this.total())
-    if (!this.awaiting) return
-    if (merged.length > this.part + 1) this.load(this.part + 1, 0, this.host.wanted())
+    if (!this.awaiting) return void this.prefetch(this.part + 1)
+    if (merged.length > this.part + 1) this.load(this.part + 1, 0, this.host.wanted(), true)
     else if (done) this.finish()
+    else this.prefetch(this.part + 1)
   }
 
   /** Clip `key` ends for good: nothing more to wait for (all heard, or the Mac could not make the rest). */
@@ -95,6 +131,7 @@ export class Pieces {
     const ps = this.parts
     const idx = ps ? ps.findIndex((p) => p.mediaId === mediaId) : -1
     if (!it || !ps || it.key !== key || idx < 0) return
+    this.dropBlob(mediaId) // the file came back under a new URL: the bytes fetched from the old one are not trusted
     this.host.setItem({ ...it, parts: ps.map((p, i) => (i === idx ? { ...p, src } : p)) })
     const now = this.host.current()
     if (idx !== this.part || (now.src === src && !now.failed)) return
@@ -107,10 +144,20 @@ export class Pieces {
     this.host.finish()
   }
 
+  private dropBlob(mediaId: string): void {
+    const u = this.blobs.get(mediaId)
+    this.blobs.delete(mediaId)
+    this.fetching.delete(mediaId)
+    if (u && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(u)
+  }
+
   reset(): void {
     this.part = 0
     this.awaiting = false
     this.durs = []
+    this.epoch++
+    for (const id of [...this.blobs.keys()]) this.dropBlob(id)
+    this.fetching.clear()
   }
 
   /** The element read the length of the piece it holds. */

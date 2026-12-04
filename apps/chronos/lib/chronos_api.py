@@ -49,7 +49,7 @@ def _last_run(cfg, jid, rows=None):
     except OSError:
         return None
     for n in names:
-        for prefix, status in (("ran-", "ok"), ("failed-", "failed"), ("stalled-", "launch_stalled")):
+        for prefix, status in (("ran-", "ok"), ("failed-", "failed"), ("stalled-", "launch_stalled"), ("usagelimit-", "launch_stalled")):
             if n.startswith(prefix + jid + "-"):
                 ds = n[len(prefix) + len(jid) + 1:]
                 if C.SLOT_RE.match(ds) and (best is None or ds >= best[0]):
@@ -84,7 +84,7 @@ def _recent_runs(cfg, jid, rows=None):
     except OSError:
         names = []
     for n in names:
-        for prefix, status in (("ran-", "ok"), ("failed-", "failed"), ("stalled-", "launch_stalled")):
+        for prefix, status in (("ran-", "ok"), ("failed-", "failed"), ("stalled-", "launch_stalled"), ("usagelimit-", "launch_stalled")):
             if n.startswith(prefix + jid + "-"):
                 ds = n[len(prefix) + len(jid) + 1:]
                 if C.SLOT_RE.match(ds) and ds not in seen:

@@ -67,8 +67,9 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   /// The page's answer to a screenshot handed to it (`capture_ack`), and the document going away before it could answer.
   var onCaptureAck: ((_ req: String, _ ok: Bool, _ reason: String?) -> Void)?
   var onPageGone: (() -> Void)?
-  /// A native notification request from the page (WP-D4 shows it).
-  var onNotify: ((_ title: String, _ body: String, _ navigate: String, _ tag: String?) -> Void)?
+  var onPageReplaced: (() -> Void)?  // `ready` again after `replaceWebView`: the new page's sessionStorage, so its reply numbers, start over
+  private var replaced = false  // `replaceWebView` ran and that `ready` has not come yet
+  var onNotify: ((_ title: String, _ body: String, _ navigate: String, _ tag: String?) -> Void)?  // a native notification request from the page
 
   /// The agent terminal laid over the page's Terminal screen (`terminal_view`), and the room the page last asked for. The
   /// terminal shows only while the window is on screen and the page is signed in; the room is kept across a hidden window.
@@ -329,6 +330,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     webView?.uiDelegate = nil
     webView = fresh
     pageReady = false
+    replaced = true
     failureOverlay = nil
     if loadFailed { updateFailureOverlay() }
     fresh.load(URLRequest(url: relay.url))
@@ -514,6 +516,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     case .ready(let signedIn, let features):
       pageFeatures = features
       pageReady = true
+      if replaced { replaced = false; onPageReplaced?() }
       setSignedIn(signedIn)  // also lays the terminal out: `signedIn` is set on every ready
       if terminalRect != nil { startTerminalSessions() }
       let pending = queued
@@ -545,8 +548,6 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
       startTerminalSessions()
       applyTerminal()
     case .terminalLeave: pauseTerminalSessions()
-    case .terminalResume(let id): terminalResume(id)
-    case .pickFolder(let req, let start): pickFolder(req: req, start: start)
     case .shellPane(let thread, let rect): shellPaneAsked(thread: thread, rect: rect)
     case .shellPaneClose(let thread):
       guard signedIn, !shellPaneBarred else { break }  // like `companionState`: a signed-out page, or one past a sign-out, closes nothing
@@ -554,7 +555,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     case .runWitness(let thread, let id, let sha):
       guard signedIn, !shellPaneBarred else { break }
       runChannel.witness(threadId: thread, clientMsgId: id, scriptSha256: sha)
-    case .captureAck(let req, let ok, let reason): onCaptureAck?(req, ok, reason)
+    case .terminalResume, .pickFolder, .captureAck, .newPairCode: routeShellMessage(m)
     }
   }
 

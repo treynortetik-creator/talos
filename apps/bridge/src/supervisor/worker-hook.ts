@@ -407,6 +407,7 @@ export function rootedWorkerHook(
   env: Record<string, string>,
   resolvePython: (env: Record<string, string>, outside: readonly string[]) => string | null = findPython3,
   outside: readonly string[] = [],
+  verified?: { hook: string; helper: string | null; state: Record<string, string> | null },
 ): HookPlace | { problem: string } {
   const why = scriptProblem(source)
   if (why) return { problem: why }
@@ -415,8 +416,14 @@ export function rootedWorkerHook(
   try {
     const helperPath = join(dirname(source), HELPER)
     const helper = scriptProblem(helperPath) === null ? readFileSync(helperPath) : null
-    // a Talos distro runs no thread-state hook yet (rootedHookOnly allows exactly one hook): no staged state files
-    return { script: source, python, hook: readFileSync(source), helper, state: null }
+    // the thread-state files run in place from root's release too, when the verified release has them (the same bytes the release
+    // check hashed: a file that changed since is no state hook, never another one); an older release has none
+    let state: Record<string, Buffer> | null = null
+    if (verified?.state && helper && verified.helper === sha(helper)) {
+      const read = Object.fromEntries(STATE_FILES.map((n) => [n, readFileSync(join(dirname(source), n))]))
+      if (STATE_FILES.every((n) => sha(read[n] as Buffer) === verified.state?.[n])) state = read
+    }
+    return { script: source, python, hook: readFileSync(source), helper, state }
   } catch (e) {
     return { problem: `the permission hook ${source} cannot be read: ${(e as Error).message}` }
   }

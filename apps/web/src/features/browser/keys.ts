@@ -1,6 +1,7 @@
-// What the keyboard sends, as events (pure: nothing here keeps what was typed). A printable key with no Ctrl or Meta goes as `text`;
-// every other key goes as `key{key, code, mods, down}`, once down and once up. A phone's keyboard types into a hidden input
-// (PhoneTyping): its text goes as `text`, Backspace and Enter as `key`.
+// What the keyboard sends, as events (pure: nothing here keeps what was typed). On a computer every key, printable or not, goes as
+// `key{key, code, mods, down}`, once down and once up (the Mac types the text of a printable key itself, so Space scrolls and a
+// single-key shortcut works). A phone's keyboard types into a hidden input (PhoneTyping): its text goes as `text`, Backspace and
+// Enter as `key`.
 import { BROWSER_MODS, BROWSER_TEXT_MAX } from '@talos-app/protocol'
 import type { BrowserEv } from './types.ts'
 
@@ -21,13 +22,8 @@ export const modsOf = (
     m === 'alt' ? e.altKey : m === 'ctrl' ? e.ctrlKey : m === 'meta' ? e.metaKey : e.shiftKey,
   )
 
-/** One character (one code point) that is text, not a control or a named key such as "Enter". */
-// biome-ignore lint/suspicious/noControlCharactersInRegex: telling control characters apart is the point
-const isPrintable = (key: string) => [...key].length === 1 && !/[\u0000-\u001f\u007f-\u009f]/u.test(key)
-
-/** A key the owner pressed (`down`) or let go of. Null when nothing is sent (the release of a printable key). */
-export function keyEvent(e: KeyLike, down: boolean): BrowserEv | null {
-  if (isPrintable(e.key) && !e.ctrlKey && !e.metaKey) return down ? { type: 'text', s: e.key } : null
+/** A key the owner pressed (`down`) or let go of. */
+export function keyEvent(e: KeyLike, down: boolean): BrowserEv {
   return { type: 'key', key: e.key, code: e.code, mods: modsOf(e), down }
 }
 

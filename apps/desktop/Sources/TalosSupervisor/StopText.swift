@@ -12,6 +12,8 @@ extension Supervisor.StopReason {
     case .noNotice: return "The restart wasn't confirmed in time."
     case .crashedNoAutoRestart: return "The agent crashed and auto-restart is off."
     case .cleanExitLoop: return "The agent keeps exiting cleanly, so Talos stopped restarting it."
+    case .tmuxUnanswered: return TmuxUnansweredText.unanswered
+    case .tmuxResetFailed: return TmuxUnansweredText.resetFailed
     case .startFailed:
       let d = startDetail
       return d.isEmpty ? "The agent couldn't start." : "The agent couldn't start: \(d)."
@@ -33,4 +35,18 @@ extension Supervisor.StopReason {
 
   /// A stop the owner did not ask for: the menu offers Try again.
   public var isFailure: Bool { if case .user = self { return false } else { return true } }
+}
+
+/// The supervisor's phase as the pairing block reads it: only a running agent lets a device be connected; anything else is told, with the
+/// supervisor's own reason when it has one.
+extension Supervisor.Phase {
+  public var pairingState: PairingBlock.AgentState {
+    switch self {
+    case .running: return .running
+    case .starting, .cleaningUp, .waitingToRestart: return .starting
+    case .idle, .stopping: return .notRunning(reason: nil)
+    case .blocked: return .notRunning(reason: "Another agent is already using this account.")
+    case .stopped(let r): return .notRunning(reason: r.isFailure ? r.plainSentence : nil)
+    }
+  }
 }

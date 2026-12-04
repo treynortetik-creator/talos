@@ -9,23 +9,43 @@ import TalosTestSupport
 
 /// One process-wide scratch world for the real TerminalWindowController + SupervisorController.
 ///
-/// HARD SAFETY. SupervisorController always names socket `talos`, so it is only ever handed a shim `tmux` that DROPS every
-/// `-L` it is given and adds a private `talos-test-*` socket; the shim refuses to run if that file is missing. HOME and
+/// HARD SAFETY. The controller is built on this world's own private `talos-test-*` socket (`SupervisorController(socket:)`), so everything it
+/// does by socket name (the reset of the background window looks at, signals and ends that socket's server through lsof, ps and kill) names it,
+/// and never `talos`, the owner's live agent. As a second guard it is handed a shim `tmux` that DROPS every `-L` it is given and adds the same
+/// private socket; the shim refuses to run if that file is missing. `controller(endingOnThrow:)` refuses a controller whose host is on any other
+/// socket, and `ControllerSocketGuardTests` (no GUI run needed) fails if a GUI test builds one without naming a socket. HOME and
 /// CFFIXED_USER_HOME point at the scratch folder, so `desktop.json` doesn't exist and nothing starts. `world()` fails the
 /// test before a controller exists if the config path isn't inside the scratch folder. The process can't be activated
 /// (`cannotTakeTheKeyboard`), so a test can never take the keyboard from a live session; keys are delivered to the view.
 @MainActor
 final class TmuxWorld {
   nonisolated static let realTmux = "/opt/homebrew/bin/tmux"
-  static let root: String = {
+  /// The scratch folder (made once). Its env is only in place inside a suite with `.scratchWorld`, which puts HOME, CFFIXED_USER_HOME and
+  /// PATH back when the suite ends (the run's leak guard has no allowlist); `root` refuses to answer outside one, so a test can never
+  /// build a controller on the real home by forgetting the trait. `SupervisorController.configPath` is a `static let`: it keeps the
+  /// scratch path it first read inside the scope, which is why the env is restored at the end of a suite and not per call.
+  nonisolated static var root: String {
+    precondition(EnvScope.process.isHeld("HOME"), "TmuxWorld.root is used outside a suite with .scratchWorld: the scratch HOME is not in place")
+    return base
+  }
+
+  /// What `.scratchWorld` sets while a suite runs; give the result back to `EnvScope.process.leave`.
+  nonisolated static func enterScratchEnv() -> EnvScope.Hold {
+    _ = base
+    return EnvScope.process.enter { old in
+      // A test run started from inside a Talos session inherits that session's Talos home, which names the real one: a manager built
+      // here would then take the real app's lock (held by the running app) and write there. Nothing of the live session may leak in.
+      var plan = sessionEnvScrub()
+      plan["HOME"] = base
+      plan["CFFIXED_USER_HOME"] = base
+      plan["PATH"] = base + "/bin:" + (old("PATH") ?? "/usr/bin:/bin")
+      return plan
+    }
+  }
+
+  nonisolated static let base: String = {
     let base = (TestTemp.base as NSString).appendingPathComponent("talos-rv-world-\(UUID().uuidString.prefix(8))")
     try? FileManager.default.createDirectory(atPath: base + "/bin", withIntermediateDirectories: true)
-    setenv("HOME", base, 1)
-    setenv("CFFIXED_USER_HOME", base, 1)
-    // A test run started from inside a Talos session inherits that session's Talos home, which names the real one: a manager built
-    // here would then take the real app's lock (held by the running app) and write there. Nothing of the live session may leak in.
-    for k in ["TALOS_APP_HOME", "TALOS_APP_WORKER_NONCE", "TALOS_APP_WORKER_THREAD", "TALOS_SESSION_ROLE", "TALOS_APP_THREAD_STATE"] { unsetenv(k) }
-    setenv("PATH", base + "/bin:" + (getenv("PATH").map { String(cString: $0) } ?? "/usr/bin:/bin"), 1)
     writeScript(base + "/bin/tmux", """
       #!/bin/bash
       # Review shim: every call goes to a private socket. "-L talos" can never reach tmux.
@@ -99,8 +119,9 @@ final class TmuxWorld {
     do {
       try #require(SupervisorController.configPath.hasPrefix(root), "refusing to build a controller on the real config")
       try #require(!FileManager.default.fileExists(atPath: SupervisorController.configPath))
-      let model = SupervisorController()
+      let model = SupervisorController(socket: sock)
       try #require(model.hostKind == .tmux)
+      try #require(model.tmuxSocket == sock && sock.hasPrefix("talos-test-"), "the controller's tmux host is not on this world's private socket")
       try #require(model.configured == false)
       model.status.childPid = 1
       TerminalWindowController.shared.attach(model: model)
@@ -180,9 +201,20 @@ final class TmuxWorld {
 
 extension GuiSerial {
 @MainActor
-@Suite("Review D2: terminal window", .serialized, .enabled(if: guiTestsEnabled && FileManager.default.isExecutableFile(atPath: TmuxWorld.realTmux)))
+@Suite("Review D2: terminal window", .serialized, .scratchWorld, .enabled(if: guiTestsEnabled && FileManager.default.isExecutableFile(atPath: TmuxWorld.realTmux)))
 struct ReviewD2TerminalTests {
   func viewer() -> LocalProcessTerminalView? { allTerminalViews().first { $0.process.running } }
+
+  /// What the owner's reset would look at from this world: its own private socket's path, and never the owner's `talos` one.
+  @Test func aResetFromTheWorldNamesOnlyItsOwnPrivateSocket() async throws {
+    let w = try TmuxWorld()
+    defer { w.close() }
+    let mine = try #require(w.model.tmuxSocket)
+    #expect(mine == w.sock && mine != TmuxCommands.defaultSocket && mine.hasPrefix("talos-test-"))
+    let aimedAt = try #require(OwnTmuxServer.socketPath(socket: mine, uid: getuid()))
+    let owners = try #require(OwnTmuxServer.socketPath(socket: TmuxCommands.defaultSocket, uid: getuid()))
+    #expect(aimedAt != owners && aimedAt.hasSuffix("/" + w.sock), "\(aimedAt) is not this world's own path")
+  }
 
   /// Control: with only the agent tab, typing reaches the agent.
   @Test func typingInTheAgentTabReachesTheAgent() async throws {

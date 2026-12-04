@@ -168,6 +168,7 @@ public final class WorkerManager: @unchecked Sendable {
     /// The line for a park that cut background work, until it has gone (WorkerBackground.swift), and whether the idle park is held by it.
     var bgCutLine: String?
     var bgCutNote = NoticeState()
+    var controlHold = ControlHold()  // an owner's Restart held for a slot, and the line when it was dropped (WorkerHeldStart.swift)
     var busyNote = NoticeState()  // the "computer is busy" line of a start over the limit, and its text until sent (WorkerBusy.swift)
     var busyLine: String?
     var bgHeld = false
@@ -189,6 +190,10 @@ public final class WorkerManager: @unchecked Sendable {
     var seenActivity: Double?
     /// When `seenActivity` last changed, on the awake clock.
     var activityChangedAwake: Double?
+    /// The whole screen at the last tick, and the output time seen when only the footer or status line had changed since the tick
+    /// before (WorkerIdle.swift): that output is a repaint, not a turn, and busy leaves it out.
+    var fullScreen: String?
+    var footerOut: Double?
     /// The dialog this worker's pane is showing now, in the owner's words. Memory only: a dialog is a screen, not a state.
     var needsYouPrompt: String?
     /// When (wall clock, ISO) `needsYouPrompt` was raised: `needs_you.since` in workers.json.
@@ -329,18 +334,25 @@ public final class WorkerManager: @unchecked Sendable {
   /// The entries of workers.json this build could not read, and whether the whole file could not be read (WorkerAdopt.swift).
   var unreadableKept: [String: String] = [:]
   var fileRefused = false
+  var frozen = FrozenFile()
+  /// Threads a wake was refused for because their saved session was set aside as unreadable: said once each.
+  var refusedAside: Set<String> = []
+  /// The parked and failed entries the file held: each gets one look after adoption (WorkerLook.swift).
+  var lookAtStart: [String] = []
+  var lookedInPerform: String?  // the thread `perform` has looked at, for the length of that call
   private var lastHeartbeat: Double = 0
   /// The wall clock less the awake clock at the last look (`noteClock`, WorkerIdle.swift); nil before the first.
   var wallOffset: Double?
   var dirty = false
   /// nil until a config has been read: not knowing the settings is not the same as "off".
-  private var lastSettings: DedicatedSettings?
+  var lastSettings: DedicatedSettings?
   /// Restart on update (WorkerUpdateRestart.swift): what it reads from the app, and its own state.
   public var updateRestart = UpdateRestartWiring()
   var updateState = UpdateRestartState()
   /// The `config.threads` entries left out that the owner was last told about, and how often that line clearly failed (WorkerSubThreads.swift).
   var droppedSaid = "", droppedTries = 0, droppedRetryAt: Double = 0
   var stopped = false
+  let resetHold = WorkerResetHold()
   /// The shapes of unknown status parts already in the audit this run (`noteUnknownStatusParts`).
   var unknownShapesSeen = Set<String>()
   /// The shapes of refused status parts already in the audit this run (`noteRefusedStatusParts`).
@@ -430,9 +442,10 @@ public final class WorkerManager: @unchecked Sendable {
     watch.beginTick(at: awake())
     defer {
       publish()
-      watch.endTick(supervising: !stopped && lockFd >= 0 && timer != nil, at: awake())
+      // frozen on an unreadable workers.json: no heartbeat is written on purpose, so the watchdog has nothing to call late
+      watch.endTick(supervising: !stopped && lockFd >= 0 && timer != nil && !fileRefused, at: awake())
     }
-    guard !stopped, tryLock() else { return }
+    guard !stopped, !resetHold.isOn, tryLock() else { return }  // WorkerResetHold.swift
     if let src = launchSource?() {
       var o = options
       o.agentDir = src.agentDir
@@ -451,6 +464,7 @@ public final class WorkerManager: @unchecked Sendable {
     } else {
       for (id, r) in rt where r.adoptPending { adoptOne(id, now: t) }
     }
+    lookAfterAdopt(settings, now: t)  // WorkerLook.swift
     // a thread switched back to shared, or the master switch off: park after the current turn
     if let settings {
       for (id, r) in rt where settings.threads[id] == nil {
@@ -474,7 +488,6 @@ public final class WorkerManager: @unchecked Sendable {
       publish()  // a long tick shows its progress
     }
     wakesRound(settings: settings, fresh: fresh, now: t)
-    clearFolderClaims(settings ?? .off)
     if mainDialogFeed.changed() { dirty = true }  // Main's card appears (or goes) within the tick
     // abs: after the clock goes back, a heartbeat must not wait for it to catch up
     if abs(t - lastHeartbeat) >= options.heartbeat || dirty {
@@ -522,7 +535,7 @@ public final class WorkerManager: @unchecked Sendable {
 
   /// Every worker holding a slot, `parking` and `stopping` included: their processes are still running. One waiting on the owner
   /// counts as busy (WorkerOwnerHold.swift): never a victim. That look costs tmux calls, so it is made only when every slot is taken.
-  private func liveList(now t: Double, except: String? = nil, maxLive: Int) -> [WorkerPolicy.Live] {
+  func liveList(now t: Double, except: String? = nil, maxLive: Int) -> [WorkerPolicy.Live] {
     let full = rt.filter { $0.key != except && Self.holding.contains($0.value.entry.state) }.count >= maxLive
     return rt.compactMap { id, r in
       guard id != except, Self.holding.contains(r.entry.state) else { return nil }
@@ -536,6 +549,9 @@ public final class WorkerManager: @unchecked Sendable {
   }
 
   func requestStart(_ id: String, _ s: ThreadSessionSettings, resume: Bool, _ settings: DedicatedSettings, _ t: Double) {
+    // first of all, before a cap victim could be stopped or a session name read: a pane that is this thread's own session is taken as it is
+    // (WorkerLook.swift). A wake's `perform` has just looked: not again in the same call.
+    if lookedInPerform != id, lookAtPane(id, settings, why: .start, now: t) { return }
     // one worker per folder, except the agent folder (main's own; workers there don't touch git, OPTION-C 7.2)
     // a sub-thread that can't start says so before it is asked about folders (it never shares its parent's)
     if refuseUnderNarrowedMain(id) { return }  // before anything else: no slot is taken, and no other session is parked for it
@@ -547,7 +563,7 @@ public final class WorkerManager: @unchecked Sendable {
     // before the folder claim, so the owner sees the field, not "another session works in <agent folder>"
     if let why = unreadFolderRefusal(id, s) { return fail(id, "start_failed", why) }
     let cwd = s.cwd ?? options.agentDir
-    if cwd != options.agentDir, folderClaimed(cwd, by: id, s, settings) {
+    if folderIsHeld(s, by: id, settings) {
       fail(id, "folder_claimed", "another thread session works in \(cwd)")
       return
     }
@@ -567,51 +583,21 @@ public final class WorkerManager: @unchecked Sendable {
     }
   }
 
-  /// Another session holds the folder, unless it is in the same family: a parent and the dedicated sub-threads that share its folder, and two of
+  /// The thread whose session holds the folder, unless it is in the same family: a parent and the dedicated sub-threads that share its folder, and two of
   /// those siblings, may work in it together (the config held now decides). Every other pair is claimed.
-  private func folderClaimed(_ cwd: String, by id: String, _ s: ThreadSessionSettings, _ settings: DedicatedSettings) -> Bool {
+  func folderHolder(_ cwd: String, by id: String, _ s: ThreadSessionSettings, _ settings: DedicatedSettings) -> String? {
     let key = WorkerSpec.folderKey(cwd)
-    return rt.contains {
+    return rt.first {
       $0.key != id && Self.holding.contains($0.value.entry.state) && WorkerSpec.folderKey($0.value.entry.cwd) == key
         && !SubThreads.sameFamily(s, settings.threads[$0.key])
-    }
+    }?.key
   }
 
-  /// `folder_claimed` is a moment, not a fault: it clears when the other worker has gone, so the next message starts.
-  private func clearFolderClaims(_ settings: DedicatedSettings) {
-    for (id, r) in rt where r.entry.state == "failed" && r.entry.error?.code == "folder_claimed" {
-      if !folderClaimed(r.entry.cwd, by: id, settings.threads[id] ?? ThreadSessionSettings(threadId: id), settings) {
-        rt[id]?.entry.state = "parked"
-        rt[id]?.entry.error = nil
-        dirty = true
-      }
-    }
-  }
-
-  func retryHeld(settings: DedicatedSettings, now t: Double) {
-    for id in Array(rt.keys) {
-      guard let r = rt[id], let since = r.heldSince else { continue }
-      guard let s = settings.threads[id] else {
-        rt[id]?.heldSince = nil
-        continue
-      }
-      if t - since > options.capHold {
-        audit("worker_start_hold_dropped thread=\(id) after_s=\(Int(t - since)) unreadable=\(r.heldUnreadable)")
-        if r.heldUnreadable {
-          // tmux could not be read for the whole wait: the session was not started, and that is said where the owner sees every other
-          // start that failed (an update restart then counts it as failed, not as quietly not restarted)
-          rt[id]?.heldUnreadable = false
-          fail(id, "start_failed", "tmux could not be read for \(Int(t - since)) s, so the session was not started")
-          continue
-        }
-        // every slot stayed busy: drop it; the hub's deadline hands the message to main (worker_cap)
-        rt[id]?.heldSince = nil
-        rt[id]?.pendingPointer = false
-        continue
-      }
-      if case .hold = WorkerPolicy.planStart(live: liveList(now: t, except: id, maxLive: settings.maxLive), maxLive: settings.maxLive) { continue }
-      requestStart(id, s, resume: r.heldResume, settings, t)
-    }
+  /// The folder this thread is set to is held by another session (the agent folder never is: main's own, where workers don't touch git).
+  /// One rule for the start's refusal and for the later re-check that frees it (WorkerFolderFree.swift).
+  func folderIsHeld(_ s: ThreadSessionSettings, by id: String, _ settings: DedicatedSettings) -> Bool {
+    let cwd = s.cwd ?? options.agentDir
+    return cwd != options.agentDir && folderHolder(cwd, by: id, s, settings) != nil
   }
 
   /// A lowered `max_live`, or more adopted workers than the cap: the longest-idle go first; busy ones wait. A quiet one with background
@@ -629,26 +615,9 @@ public final class WorkerManager: @unchecked Sendable {
     (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
   }
 
-  /// What's in the tmux session name this thread would use. A read that fails is `.unknown`, never "free".
-  /// `unknown` carries what the failed read said, for the audit line of the hold it causes.
-  private enum SessionName { case free, deadLeftover, running, unknown(String) }
-
-  private func sessionName(_ id: String) -> SessionName {
-    let t = tmux(id).withPane(nil)
-    let session = run(t.hasSession())
-    guard session.ok else {
-      return goneForSure(session, group: rt[id]?.pgid)
-        ? .free : .unknown("has-session status=\(session.status) timed_out=\(session.timedOut) err=\"\(WorkerNotice.logValue(String(session.err.prefix(160))))\"")
-    }
-    let read = run(t.paneState())
-    guard read.ok, let old = TmuxCommands.parsePaneState(read.out) else {
-      return .unknown("pane_state status=\(read.status) timed_out=\(read.timedOut) out=\"\(WorkerNotice.logValue(String(read.out.prefix(160))))\" err=\"\(WorkerNotice.logValue(String(read.err.prefix(160))))\"")
-    }
-    return old.dead ? .deadLeftover : .running
-  }
-
   private func start(_ id: String, _ s: ThreadSessionSettings, resume: Bool, now t: Double, own: MainOwnSettings) {
     guard var r = rt[id], !refuseUnderNarrowedMain(id) else { return }  // the last word: nothing is made under a narrowed Main
+    let from = r.entry.state
     guard let folder = startFolder(id, s) else { return }
     let cwd = folder.cwd
     // The login shell has not been read yet (it failed, or is slow), so the PATH may be the app's bare one. A claude that is not on
@@ -689,6 +658,8 @@ public final class WorkerManager: @unchecked Sendable {
     case .plan(let p): plan = p
     }
     noteLockedLeftOut(id, plan)
+    noteLockedPathEditRules(id, locked: sandbox != nil)
+    let resume = resume && !retireConversationOfMovedFolder(id, &r, cwd: cwd)  // a parked thread moved to another folder: a new conversation
     let sessionId = (resume ? r.entry.session_id : nil) ?? UUID().uuidString.lowercased()
     // Main's rule (`Supervisor.launchLocked`): Claude Code saves a conversation only after its first message or an /exit, so a
     // session nobody typed in has no file and `--resume` of it is refused ("No conversation found"), which left the thread
@@ -776,10 +747,12 @@ public final class WorkerManager: @unchecked Sendable {
     r.stopDeadline = nil
     r.afterPark = nil
     r.heldSince = nil
+    r.controlHold.action = nil
     r.heldUnreadable = false
     r.enterOwed = false
     r.seenActivity = nil
     r.activityChangedAwake = nil
+    r.footerOut = nil
     r.forgetScreen()
     r.startedAsResume = resumes
     r.entry.state = "starting"
@@ -800,6 +773,7 @@ public final class WorkerManager: @unchecked Sendable {
     // a locked plan with no list left servers out of the whole set: the lock note says so (noteLockedLeftOut), not the list's "not found" line
     noteLaunch(id, missing: plan?.all == true ? [] : plan?.missing ?? [], refused: plan?.all == true ? [] : plan?.refused ?? [], ownFolder: plan?.ownFolder ?? [:])
     _ = claimPane(id)
+    noteStart(id, from: from, resume: resumes)
   }
 
   /// Takes ownership of the pane `start` just made. A failed read leaves the worker `starting` with no group yet, and
@@ -854,13 +828,26 @@ public final class WorkerManager: @unchecked Sendable {
     guard let r = rt[id], r.pgid > 0 else { return true }
     let read = run(tmux(id).paneState())
     guard read.ok, let ps = TmuxCommands.parsePaneState(read.out), !ps.dead, ps.pid == r.pgid else { return true }
-    return readsBusy(id, ps, now: t)
+    // No screen look came with this read. An output time newer than the one held counts as activity only when the screen's body (the
+    // idle clock's rule) has changed since the last look, or nothing but the screen is the same text (noise): a footer or status line
+    // that alone changed is a repaint, and storing its time would renew the busy window on every beat of a waiting start.
+    var repaint = false
+    if let seen = ps.activity, let held = r.seenActivity, seen > held {
+      let capture = run(tmux(id).capturePane())
+      guard capture.ok else { return true }
+      let rows = TmuxCommands.parseCapture(capture.out)
+      repaint = r.body == WorkerActivity.body(rows: rows) && r.fullScreen != rows.joined(separator: "\n")
+    }
+    return readsBusy(id, ps, now: t, repaint: repaint)
   }
 
   /// Quiet by the wall clock alone isn't quiet: straight after a sleep or a clock change, a turn that was printing looks
   /// silent for hours. It must also have been silent for the busy window on the awake clock.
-  private func readsBusy(_ id: String, _ ps: TmuxCommands.PaneState, now t: Double) -> Bool {
-    guard let a = ps.activity else { return true }
+  private func readsBusy(_ id: String, _ ps: TmuxCommands.PaneState, now t: Double, repaint: Bool = false) -> Bool {
+    guard let seen = ps.activity else { return true }
+    // output that only repainted the footer or status line is not a turn: busy keeps the output time it already held
+    var a = outputForBusy(rt[id]?.seenActivity, seen, footerOut: rt[id]?.footerOut)
+    if repaint, let held = rt[id]?.seenActivity { a = held }
     let w = awake()
     if rt[id]?.seenActivity != a { rt[id]?.activityChangedAwake = w }  // a first sighting counts: adopt seeds its own
     rt[id]?.seenActivity = a
@@ -879,11 +866,12 @@ public final class WorkerManager: @unchecked Sendable {
   private func advance(_ id: String, settings: DedicatedSettings, now t: Double) {
     guard var r = rt[id], !r.adoptPending else { return }
     tellCut(id)
+    tellControlDropped(id)
     tellBackgroundCut(id)
     tellComputerBusy(id)
     switch r.entry.state {
     case "starting", "live", "busy", "stopping":
-      let ps: TmuxCommands.PaneState
+      var ps: TmuxCommands.PaneState
       switch r.pgid > 0 ? pane(id, group: r.pgid) : claimPane(id) {
       case .unknown: return
       case .gone(let rows): return exited(id, rows: rows, settings: settings, now: t)
@@ -891,17 +879,19 @@ public final class WorkerManager: @unchecked Sendable {
       }
       guard let current = rt[id] else { return }
       r = current
-      // no screen, no decision: a failed capture is not an empty screen
-      let capture = run(tmux(id).capturePane())
-      guard capture.ok else { return }
-      let rows = TmuxCommands.parseCapture(capture.out)
+      // no screen, no decision: a failed capture is not an empty screen. Busy reads the output time taken with the screen, not the
+      // one read above: a repaint landing between the two would be on the screen with an older time beside it
+      let look = run(tmux(id).captureWithActivity())
+      guard look.ok, let capture = TmuxCommands.parseCaptureWithActivity(look.out) else { return }
+      ps.activity = capture.activity
+      let rows = TmuxCommands.parseCapture(capture.text)
       noteCutLook(id, rows: rows)  // plan mode, an Esc, and the groups the session's tools lead (WorkerCutTurn.swift)
       let scr = DialogMatcher.workerScreen(rows)
       // A worker's screen is a conversation (a resumed one too), and it may quote any dialog's words. Only a whole dialog (its
       // frame, its phrase, numbered options, at the bottom of the screen) that has held still for `dialogSettle` is one. `scr`,
       // by words alone, only keeps the typing guard careful.
-      if rt[id]?.screenText != capture.out {
-        rt[id]?.screenText = capture.out
+      if rt[id]?.screenText != capture.text {
+        rt[id]?.screenText = capture.text
         rt[id]?.screenSameSince = awake()
         noteScreenChanged(id)  // a dialog on offer may have been replaced by one that reads the same
       }
@@ -941,14 +931,16 @@ public final class WorkerManager: @unchecked Sendable {
           rt[id] = r
           dirty = true
           emit(.live(thread: id))
+          audit("worker_live thread=\(id) pid=\(r.entry.pane_pid) from=starting to=live")
         } else if awake() - r.startedAwake > options.readyTimeout {
+          audit("worker_not_ready thread=\(id) from=starting to=failed after_s=\(Int(awake() - r.startedAwake))")
           stopNow(id, why: "crash")  // a start that never came up: its `start_failed` error says why
           return fail(id, "start_failed", "the session never connected to Talos")
         } else {
           return
         }
       }
-      noteScreen(&r, rows: rows, now: t)
+      noteScreen(&r, rows: rows, now: t, output: ps.activity)
       rt[id] = r
       let busy = readsBusy(id, ps, now: t)
       noteDeafScreen(id, rows: rows, busy: busy)  // the deaf-thread alarm (WorkerDeaf.swift)
@@ -977,9 +969,10 @@ public final class WorkerManager: @unchecked Sendable {
       let idle = options.idleSecondsOverride ?? Double((settings.threads[id]?.idleParkMin ?? 30) * 60)
       // a worker waiting on the owner is not parked for being quiet: the answer is what it is waiting for. A dialog on screen that has
       // not held still for `dialogSettle` yet is not flagged, but it waits on the owner all the same (as `waitsOnOwner` reads it).
-      // and never while background work runs under it (a Bash tool command, a waiter): the park would kill it (WorkerBackground.swift)
+      // and never while background work runs under it (a Bash tool command, a waiter): the park would kill it (WorkerBackground.swift),
+      // nor with the owner's unsent text in the input box (WorkerOwnerHold.swift)
       if !busy, !r.pendingPointer, r.needsYouPrompt == nil, awake() - r.activeAwake >= idle, guardShape(rows) == .none,
-        idleLimitPassed(id, idle: idle), idleFreeOfBackgroundWork(id)
+        idleLimitPassed(id, idle: idle), idleFreeOfBackgroundWork(id), !holdsOwnerDraft(id, rows)
       {
         beginPark(id, reason: "idle")
       }

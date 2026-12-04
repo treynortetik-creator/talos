@@ -5,7 +5,7 @@
 // The context view's paging is `history.request` with `around_id` / `before_id` / `after_id`: the page comes back as
 // `history.page`, and is NEVER merged into the live timeline (socketClient skips the upsert for these request ids).
 import { type FrameOf, newUlid, SEARCH_FEATURE, SEARCH_LIMITS } from '@talos-app/protocol'
-import { TalosClientError } from './client.ts'
+import { NoAnswerError, NotSentError, RequestTimeoutError, SearchFallbackError, TalosClientError } from './client.ts'
 import type { SearchClient } from './v2Client.ts'
 
 export type SocketSearchDeps = {
@@ -16,6 +16,13 @@ export type SocketSearchDeps = {
   requestPage(frame: Record<string, unknown>, timeoutMs: number): Promise<FrameOf<'history.page'>>
   features(): string[] | undefined
   macOnline(): boolean
+}
+
+function toSearchError(error: unknown): unknown {
+  if ((error instanceof NotSentError || error instanceof NoAnswerError) && error.code === 'internal') {
+    return new SearchFallbackError(error instanceof RequestTimeoutError ? 'timeout' : 'socket_offline', error.message)
+  }
+  return error
 }
 
 export function createSocketSearch(d: SocketSearchDeps): SearchClient {
@@ -33,7 +40,7 @@ export function createSocketSearch(d: SocketSearchDeps): SearchClient {
           if (r.request_id === request_id) resolve(r)
         })
         timer = setTimeout(
-          () => reject(new TalosClientError('internal', "Your Mac didn't answer.")),
+          () => reject(new SearchFallbackError('timeout', "Your Mac didn't answer.")),
           SEARCH_LIMITS.appTimeoutMs,
         )
       })
@@ -51,9 +58,7 @@ export function createSocketSearch(d: SocketSearchDeps): SearchClient {
           index: r.index,
         }
       } catch (e) {
-        if (e instanceof TalosClientError && e.message === 'Talos did not answer. Try again.')
-          throw new TalosClientError('internal', "Your Mac didn't answer.")
-        throw e
+        throw toSearchError(e)
       } finally {
         off()
         if (timer) clearTimeout(timer)
@@ -64,12 +69,16 @@ export function createSocketSearch(d: SocketSearchDeps): SearchClient {
       if (!d.macOnline()) throw new TalosClientError('mac_offline', 'Your Mac is offline.')
       const key = args.aroundId ? 'around_id' : args.beforeId ? 'before_id' : 'after_id'
       const id = args.aroundId ?? args.beforeId ?? args.afterId
-      const page = await d.requestPage(
-        { type: 'history.request', request_id: newUlid(), thread_id: threadId, [key]: id, limit: 50 },
-        SEARCH_LIMITS.appTimeoutMs,
-      )
-      if (page.unavailable === 'mac_offline') throw new TalosClientError('mac_offline', 'Your Mac is offline.')
-      return { messages: page.messages, hasMore: page.has_more, hasNewer: page.has_newer ?? false }
+      try {
+        const page = await d.requestPage(
+          { type: 'history.request', request_id: newUlid(), thread_id: threadId, [key]: id, limit: 50 },
+          SEARCH_LIMITS.appTimeoutMs,
+        )
+        if (page.unavailable === 'mac_offline') throw new TalosClientError('mac_offline', 'Your Mac is offline.')
+        return { messages: page.messages, hasMore: page.has_more, hasNewer: page.has_newer ?? false }
+      } catch (e) {
+        throw toSearchError(e)
+      }
     },
   }
 }

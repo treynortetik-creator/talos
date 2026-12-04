@@ -9,11 +9,11 @@ import {
   type WorkerStatusItemT,
 } from '@talos-app/protocol'
 import { relativeTime, timeLabel } from '../../lib/format.ts'
-import { computerLabel, hostSteps, placeWords } from '../../lib/hostWords.ts'
+import { computerLabel, hostSteps, placeWords, startStep } from '../../lib/hostWords.ts'
 
 export type Tone = 'ok' | 'warn' | 'bad' | 'idle'
 export type HealthRow = {
-  id: 'relay' | 'bridge' | 'mod' | 'disk' | 'scheduler' | 'alerts' | `typing:${string}`
+  id: 'relay' | 'bridge' | 'mod' | 'disk' | 'scheduler' | 'voice' | 'alerts' | `typing:${string}`
   label: string
   tone: Tone
   detail: string
@@ -100,7 +100,7 @@ function macHealthRows(s: HealthStatusT, extra: { scheduler: { state: string | n
       id: 'bridge',
       label: 'Talos on your Mac',
       tone: red ? 'bad' : 'warn',
-      detail: since ? `offline since ${timeLabel(since, now)}` : 'offline',
+      detail: since ? `offline since ${timeLabel(since, now)}` : 'not connected yet',
     })
   }
 
@@ -137,6 +137,11 @@ function macHealthRows(s: HealthStatusT, extra: { scheduler: { state: string | n
     })
   }
 
+  // Read aloud: which voice it uses now (a bridge that reports it); never a problem, a Mac always has the built-in voice
+  const engine = s.beat?.tts_engine
+  if (s.bridge.online && engine)
+    rows.push({ id: 'voice', label: 'Read aloud', tone: 'ok', detail: VOICE_ENGINE_WORDS[engine] ?? engine })
+
   // Scheduler (the cached schedule.status, when schedules/1 is on)
   if (extra.scheduler) {
     const st = extra.scheduler.state
@@ -165,6 +170,13 @@ function macHealthRows(s: HealthStatusT, extra: { scheduler: { state: string | n
   return rows
 }
 
+/** The voice read aloud uses, in the owner's words. */
+const VOICE_ENGINE_WORDS: Record<string, string> = {
+  command: 'your own voice command',
+  local: 'Voice on this Mac',
+  say: 'the built-in Mac voice',
+}
+
 /** The two things the Mac's beat can say that are not a problem with a row. */
 export function healthNotes(s: HealthStatusT, host: Host | null = 'mac'): string[] {
   const out: string[] = []
@@ -179,7 +191,7 @@ export function healthNotes(s: HealthStatusT, host: Host | null = 'mac'): string
 }
 
 /** The ways the Mac can be a problem. One banner per state, wherever it shows (Home banners, the thread screens). */
-export type MacState = 'dropped' | 'asleep' | 'key_refused' | 'mod_quiet' | 'superseded'
+export type MacState = 'dropped' | 'asleep' | 'key_refused' | 'mod_quiet' | 'superseded' | 'never'
 export type MacMessage = {
   kind: MacState /** What happened, in plain words. */
   cause: string /** What to do about it. */
@@ -207,15 +219,17 @@ export function macMessage(
   const steps = hostSteps(host)
   const days = ctx.bufferDays === undefined ? '7 days' : ctx.bufferDays === 1 ? '1 day' : `${ctx.bufferDays} days`
   const next =
-    kind === 'asleep'
-      ? steps.asleep(days)
-      : kind === 'key_refused'
-        ? steps.keyFix
-        : kind === 'superseded'
-          ? steps.superseded
-          : kind === 'mod_quiet'
-            ? steps.modQuiet
-            : placeWords(m.next, host)
+    kind === 'never'
+      ? startStep(host)
+      : kind === 'asleep'
+        ? steps.asleep(days)
+        : kind === 'key_refused'
+          ? steps.keyFix
+          : kind === 'superseded'
+            ? steps.superseded
+            : kind === 'mod_quiet'
+              ? steps.modQuiet
+              : placeWords(m.next, host)
   return { kind, cause: placeWords(m.cause, host), next }
 }
 
@@ -237,6 +251,12 @@ function macWords(
         kind,
         cause: `Your Mac is offline${seen}. It is probably asleep, or your agent has stopped.`,
         next: hostSteps('mac').asleep(days),
+      }
+    case 'never':
+      return {
+        kind,
+        cause: 'Not connected yet: Talos on your Mac has not connected to your server.',
+        next: startStep('mac'),
       }
     case 'key_refused':
       return {
@@ -268,9 +288,10 @@ export function presenceMacState(
   lastSeen: string | null,
   nowMs: number,
   superseded = false,
-): 'dropped' | 'asleep' | 'superseded' | null {
+): 'dropped' | 'asleep' | 'superseded' | 'never' | null {
   if (online) return null
   if (superseded) return 'superseded'
+  if (lastSeen === null) return 'never' // the server has never heard this Mac: nothing was running to be asleep
   const seen = lastSeen ? Date.parse(lastSeen) : Number.NaN
   return Number.isFinite(seen) && nowMs - seen <= MAC_GONE_MS ? 'dropped' : 'asleep'
 }
@@ -300,7 +321,7 @@ export function bannerFor(
   if (!s.bridge.online && s.bridge.auth_refused_at) return pick('key_refused', 'key_refused')
   if (s.mac_problems.includes('mod_quiet')) return pick('mod_quiet', 'mod_quiet')
   if (s.mac_problems.includes('bridge_offline') && !inQuietWindow)
-    return pick('bridge_offline', s.bridge.superseded ? 'superseded' : 'asleep')
+    return pick('bridge_offline', s.bridge.superseded ? 'superseded' : s.bridge.last_seen === null ? 'never' : 'asleep')
   return null
 }
 

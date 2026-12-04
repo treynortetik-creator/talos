@@ -29,7 +29,8 @@ class LinuxTimer(unittest.TestCase):
         os.makedirs(bindir)
         self.linger = os.path.join(self.home, "linger")
         for name, body in (
-            ("systemctl", 'echo "systemctl $*" >> "%s"; [ -e "%s/no-user-bus" ] && exit 1; exit 0' % (self.calls, self.home)),
+            ("systemctl", 'echo "systemctl $*" >> "%s"; [ -e "%s/no-user-bus" ] && exit 1; '
+                          'case "$*" in *enable*) [ -e "%s/masked" ] && exit 1;; esac; exit 0' % (self.calls, self.home, self.home)),
             ("loginctl", 'echo "loginctl $*" >> "%s"; cat "%s" 2>/dev/null || echo no' % (self.calls, self.linger)),
         ):
             p = os.path.join(bindir, name)
@@ -70,6 +71,76 @@ class LinuxTimer(unittest.TestCase):
         self.assertIn("systemctl --user enable --now chronos-tick.timer", calls)
         self.assertIn("The background timer is on", r.stdout)
         self.assertIn("loginctl enable-linger", r.stdout)  # linger off: the owner is told how to keep it running
+
+    def test_the_deferred_marker_is_made_only_when_there_was_no_user_session_and_removed_once_the_timer_is_on(self):
+        marker = os.path.join(self.home, ".chronos", "timer-deferred")
+        open(os.path.join(self.home, "no-user-bus"), "w").close()
+        self.assertEqual(self.install().returncode, 0)
+        self.assertTrue(os.path.isfile(marker))
+        os.remove(os.path.join(self.home, "no-user-bus"))
+        r = self.install()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("The background timer is on", r.stdout)
+        self.assertFalse(os.path.exists(marker))
+
+    def tick(self, **extra):
+        env = dict(self.env, CHRONOS_DRYRUN="1", CHRONOS_CONFIG=os.path.join(self.home, ".config", "chronos", "config.json"), **extra)
+        return subprocess.run(["/bin/bash", os.path.join(self.home, ".local", "share", "chronos", "bin", "chronos-tick.sh")],
+                              env=env, capture_output=True, text=True, timeout=60)
+
+    def test_a_tick_started_by_systemd_removes_the_deferred_marker_and_one_started_by_hand_does_not(self):
+        marker = os.path.join(self.home, ".chronos", "timer-deferred")
+        open(os.path.join(self.home, "no-user-bus"), "w").close()
+        self.assertEqual(self.install().returncode, 0)
+        self.assertTrue(os.path.isfile(marker))
+        self.env.pop("INVOCATION_ID", None)
+        self.assertEqual(self.tick().returncode, 0)
+        self.assertTrue(os.path.isfile(marker))                       # run by hand: proves nothing about the timer
+        self.assertEqual(self.tick(INVOCATION_ID="abc123").returncode, 0)   # systemd sets INVOCATION_ID for a unit it runs
+        self.assertFalse(os.path.exists(marker))
+
+    def test_a_leftover_marker_goes_when_the_timer_is_masked(self):
+        marker = os.path.join(self.home, ".chronos", "timer-deferred")
+        open(os.path.join(self.home, "no-user-bus"), "w").close()
+        self.assertEqual(self.install().returncode, 0)
+        self.assertTrue(os.path.isfile(marker))
+        os.remove(os.path.join(self.home, "no-user-bus"))
+        open(os.path.join(self.home, "masked"), "w").close()
+        self.assertEqual(self.install().returncode, 0)
+        self.assertFalse(os.path.exists(marker))
+
+    def test_no_marker_for_no_load_and_none_for_a_timer_systemd_refuses_to_enable(self):
+        marker = os.path.join(self.home, ".chronos", "timer-deferred")
+        self.assertEqual(self.install("--no-load").returncode, 0)
+        self.assertFalse(os.path.exists(marker))
+        open(os.path.join(self.home, "masked"), "w").close()   # systemd answers, and says no: the owner's choice, never retried
+        r = self.install()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("would not turn it on", r.stdout)
+        self.assertIn("masked", r.stdout)
+        self.assertNotIn("no systemd user session", r.stdout)
+        self.assertFalse(os.path.exists(marker))
+
+    def test_a_git_checkout_in_the_runtimes_place_is_never_replaced(self):
+        # a Chronos someone cloned straight into ~/.local/share/chronos: the copy would delete its bin, lib, ... folders
+        rt = os.path.join(self.home, ".local", "share", "chronos")
+        os.makedirs(os.path.join(rt, ".git"))
+        os.makedirs(os.path.join(rt, "bin"))
+        with open(os.path.join(rt, "bin", "mine"), "w") as fh:
+            fh.write("keep me")
+        r = self.install()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("git checkout of a Chronos you cloned yourself", r.stderr)
+        self.assertIn("Nothing was changed", r.stderr)
+        self.assertTrue(os.path.isfile(os.path.join(rt, "bin", "mine")))
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".config", "chronos", "config.json")))
+
+    def test_no_systemd_says_what_the_timer_needs_and_a_command_that_works(self):
+        open(os.path.join(self.home, "no-user-bus"), "w").close()
+        r = self.install()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("systemd=true", r.stdout)
+        self.assertIn("systemctl --user enable --now chronos-tick.timer", r.stdout)
 
     def test_linger_on_says_nothing_about_it(self):
         with open(self.linger, "w") as fh:

@@ -21,6 +21,7 @@ import { AUTO_CONTINUE_AT_LIMIT_DEFAULT } from '@talos-app/protocol'
 import { isInheritedClaudeVar } from '../../src/claude-env.ts'
 import { COMPACT_WINDOW_ENV, compactWindowEnv } from '../../src/supervisor/compact-window.ts'
 import { launchSpecHash } from '../../src/supervisor/launch-spec.ts'
+import { workerAllowRules } from '../../src/supervisor/worker-allow.ts'
 import {
   absolutize,
   checkCeiling,
@@ -705,13 +706,20 @@ describe('TALOS_APP_THREAD_STATE: set exactly when the thread-state hook is regi
       expect(settingsOf(s).hooks?.SessionStart).toBeUndefined()
     },
   )
-  onCaseExactTmp('a rooted spec has no variable and no thread-state hook', () => {
-    const i = inputs({ rooted: true })
-    const s = buildWorkerSpec({ ...i, permissionHook: hook(i, {}) })
-    expect(s.env.TALOS_APP_THREAD_STATE).toBeUndefined()
-    expect(settingsOf(s).hooks?.SessionStart).toBeUndefined()
-    expect(settingsOf(s).permissions.allow).toBeUndefined()
-  })
+  onCaseExactTmp(
+    'a rooted spec has the variable and the two hooks only with the state files, and never an allow rule',
+    () => {
+      const i = inputs({ rooted: true })
+      const bare = buildWorkerSpec(i)
+      expect(bare.env.TALOS_APP_THREAD_STATE).toBeUndefined()
+      expect(settingsOf(bare).hooks?.SessionStart).toBeUndefined()
+      const s = buildWorkerSpec({ ...i, permissionHook: hook(i, {}) })
+      expect(s.env.TALOS_APP_THREAD_STATE).toBe('1')
+      expect(settingsOf(s).hooks.SessionStart).toHaveLength(1)
+      expect(settingsOf(s).hooks.PreCompact).toHaveLength(1)
+      expect(settingsOf(s).permissions.allow).toBeUndefined()
+    },
+  )
 })
 
 describe('validateSpec: TALOS_APP_THREAD_STATE if and only if the settings run the thread-state hook', () => {
@@ -803,6 +811,85 @@ describe('a resume that runs the cut turn again (0.26): CLAUDE_CODE_RESUME_INTER
       expect(() => validateSpec(buildWorkerSpec(k), trustedOf(k))).not.toThrow()
     },
   )
+})
+
+describe('every worker mirrors Main’s auto-memory (autoMemoryDirectory, or autoMemoryEnabled: false)', () => {
+  const MEMORY = '/home/alex/.claude/projects/-home-alex-agent/memory'
+  const on = { autoMemoryEnabled: true, autoMemoryDirectory: MEMORY }
+  onCaseExactTmp(
+    'Main on: an agent-folder, an own-folder and a rooted worker all carry the folder and on, as given',
+    () => {
+      const own = tmp()
+      for (const over of [{}, { cwd: own }, { rooted: true }]) {
+        const s = settingsOf(buildWorkerSpec(inputs({ autoMemory: on, ...over })))
+        expect(s.autoMemoryDirectory, JSON.stringify(over)).toBe(MEMORY)
+        expect(s.autoMemoryEnabled, JSON.stringify(over)).toBe(true)
+      }
+    },
+  )
+  onCaseExactTmp('Main off: every kind carries autoMemoryEnabled false and no folder', () => {
+    const own = tmp()
+    for (const over of [{}, { cwd: own }, { rooted: true }]) {
+      const s = settingsOf(buildWorkerSpec(inputs({ autoMemory: { autoMemoryEnabled: false }, ...over })))
+      expect(s.autoMemoryEnabled, JSON.stringify(over)).toBe(false)
+      expect(Object.hasOwn(s, 'autoMemoryDirectory')).toBe(false)
+    }
+  })
+  onCaseExactTmp('nothing told: neither key is written (Claude Code’s default)', () => {
+    const s = settingsOf(buildWorkerSpec(inputs()))
+    expect(Object.hasOwn(s, 'autoMemoryDirectory')).toBe(false)
+    expect(Object.hasOwn(s, 'autoMemoryEnabled')).toBe(false)
+  })
+})
+
+describe('shared-memory Edit rules: a worker in a folder of its own only', () => {
+  const memoryRules = (a: string) => ['wiki/**', '.learnings/**', 'memory/????-??-??.md'].map((t) => `Edit(/${a}/${t})`)
+  const allowOf = (i: WorkerInputs) => settingsOf(buildWorkerSpec(i)).permissions.allow as string[] | undefined
+  const trustedOf = (i: WorkerInputs, cwd: string) => ({
+    talosHome: i.talosHome,
+    main: i.main,
+    claudePath: i.claudePath,
+    cwd,
+    settingSources: 'user',
+    outsideAgentFolder: true,
+    allow: workerAllowRules(i),
+  })
+  onCaseExactTmp(
+    'own folder: the three rules, as given and as it really is, and nothing for STATE.md, dream or personal',
+    () => {
+      const base = inputs()
+      const own = tmp()
+      const i = { ...base, cwd: own, settingSources: 'user', systemPromptFile: true }
+      const allow = allowOf(i) ?? []
+      for (const r of memoryRules(base.agentDir)) expect(allow).toContain(r)
+      expect(allow.filter((r) => r.includes(base.agentDir))).toHaveLength(memoryRules(base.agentDir).length)
+      for (const r of allow) {
+        expect(r).not.toContain('STATE.md')
+        expect(r).not.toContain('dream')
+        expect(r).not.toContain('personal')
+      }
+      // the last check holds the file to exactly these rules
+      expect(() => validateSpec(buildWorkerSpec(i), trustedOf(i, realpathSync(own)))).not.toThrow()
+      expect(workerAllowRules(i)).toEqual(expect.arrayContaining(memoryRules(base.agentDir)))
+    },
+  )
+  onCaseExactTmp('agent folder and rooted: none', () => {
+    const a = inputs()
+    expect(allowOf(a)).toBeUndefined()
+    expect(workerAllowRules(a)).toEqual([])
+    const r = inputs({ rooted: true, cwd: tmp() })
+    expect(allowOf(r)).toBeUndefined()
+    expect(workerAllowRules(r)).toEqual([])
+  })
+  onCaseExactTmp('a rule the file does not carry fails the last check, and an extra one does too', () => {
+    const base = inputs()
+    const own = tmp()
+    const i = { ...base, cwd: own, settingSources: 'user', systemPromptFile: true }
+    const spec = buildWorkerSpec(i)
+    const s = JSON.parse(spec.settingsJSON)
+    s.permissions.allow.push(`Edit(/${base.agentDir}/memory/STATE.md)`)
+    expect(() => validateSpec({ ...spec, settingsJSON: JSON.stringify(s) }, trustedOf(i, realpathSync(own)))).toThrow()
+  })
 })
 
 describe('continue at the usage limit: Claude Code’s own autoContinueAtUsageLimit, written explicitly', () => {

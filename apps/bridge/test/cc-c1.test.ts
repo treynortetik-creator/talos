@@ -33,6 +33,10 @@ import { loadEnv } from '../src/config.ts'
 import { nullLogger } from '../src/log.ts'
 import { eventually, HARNESS_START_MS, pushCardResolvePastRelay, startHarness, stopRelay, tempHome } from './helpers.ts'
 
+/** A real `bun run src/server.ts` start, up to its first `ready` (scaled by waitScale like every wait). The 3 s default lost the
+ * race under the gate's own parallel bridge workers; the start itself is not slower (main and this change both take about 48 s alone). */
+const BRIDGE_UP_MS = 15_000
+
 setDefaultTimeout(t(30_000)) // a test that starts a harness says HARNESS_START_MS plus its own waits itself
 /** A rig test: Claude Code's stdio server and the relay it starts, the `ready` and config.sync waits (3 s and 10 s at x3), and the test's own waits. */
 const RIG_MS = t(90_000)
@@ -119,7 +123,7 @@ async function rig(opts: { relayOn?: boolean; version?: string; pin?: boolean; o
   }
   rigs.push(r)
   // the bridge connects to the relay after Claude Code's `initialized`
-  await relay.expectFrame('ready', () => true, { direction: 'to_bridge' })
+  await relay.expectFrame('ready', () => true, { direction: 'to_bridge', timeoutMs: BRIDGE_UP_MS })
   // and its post-ready config.sync is acked: the bridge is in steady state (a positive wait, not a pause)
   const sync = await relay.expectFrame('config.sync', () => true, { direction: 'from_bridge' })
   await relay.expectFrame('ack', (f) => f.ref === sync.id, { direction: 'to_bridge' })

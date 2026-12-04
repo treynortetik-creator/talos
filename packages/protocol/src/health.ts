@@ -33,6 +33,8 @@ export const HealthBeat = z.object({
   main: MainState.optional().catch(undefined),
   mod: ModHealth,
   tts: z.boolean(),
+  /** What read aloud uses now: 'command' (the owner's own), 'local' (Voice on this Mac) or 'say' (the built-in macOS voice). Absent from an older bridge and where there is none. */
+  tts_engine: z.string().max(20).optional().catch(undefined),
   /** False from this bridge: voice input is archived (docs/archived/voice.md). Still sent, since a relay from before the archive requires it;
    * an older bridge may still say true. Nothing reads it. */
   stt: z.boolean().optional(),

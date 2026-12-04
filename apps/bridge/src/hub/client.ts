@@ -4,8 +4,20 @@
 // session says so (worker/transport.ts); it never opens the relay socket itself.
 import { existsSync } from 'node:fs'
 import { createConnection, type Socket } from 'node:net'
+import { dirname } from 'node:path'
 import { HUB_FEATURE_SCHEDULES, HUB_MAX_LINE_BYTES, HubHubLine, type HubHubLineT, newUlid } from '@talos-app/protocol'
+import { addCallHeld, callHeldMs, callSignal } from '../call-note.ts'
 import type { Logger } from '../log.ts'
+import { MainNotAnsweringError, SendCancelledError } from '../transport.ts'
+import {
+  type HoldDeps,
+  type HoldHub,
+  type HoldOutcome,
+  holdCapMs,
+  holdForHub,
+  mainVerdict,
+  realHold,
+} from '../worker/hub-hold.ts'
 
 export type HubAckT = Extract<HubHubLineT, { t: 'ack' }>
 /** An rpc answer; `lost` when none came (the hub closed, or did not answer in time): what was asked may or may not have happened. */
@@ -37,6 +49,8 @@ function unansweredText(tool: string, why: string): string {
   return `${why} It may or may not have run. ${next[tool] ?? 'Check with schedules_list before trying again.'}`
 }
 const RECONNECT_MS = 3_000
+/** A refused hello is asked again after RECONNECT_MS, then twice that, and so on up to this (a jitter of a fifth either way on each). */
+export const REFUSED_RETRY_MAX_MS = 10_000
 /** Down this long, the link is not coming back on its own: the session likely predates the main bridge it should reach. */
 export const HUB_DOWN_STALE_MS = 120_000
 /** A session that has never reached the hub is only "older than the main bridge" once its first tries have had time. */
@@ -75,11 +89,15 @@ export type HubClientOptions = {
   features?: string[]
   /** Test seam: the clock the down time is measured on (default Date.now). */
   now?: () => number
+  /** Test seam: how a send waits for the hub (the clock, the sleep, what counts as a restart, the cap). */
+  hold?: Partial<HoldDeps>
 }
 
 export class HubClient {
   private sock: Socket | undefined
   private welcomed = false
+  /** How many times the hub has welcomed this client: a new number is a new connection (a transport that learned something about the hub on the last one starts over). */
+  welcomeCount = 0
   private buf = ''
   private waiters = new Map<string, (a: HubAckT) => void>()
   private rpcWaiters = new Map<string, { tool: string; done: (r: RpcAnswer) => void }>()
@@ -90,6 +108,10 @@ export class HubClient {
   private timer: ReturnType<typeof setTimeout> | undefined
   /** The hub's last refusal of our hello (shown in the log; a refused worker keeps retrying slowly). */
   lastRefusal: { code: string; message: string } | undefined
+  /** Refusals in a row since the last welcome: the backoff's step, and what the log says once per change. */
+  private refusals = 0
+  private saidRefusal = ''
+  private ensuring: Promise<boolean> | undefined
 
   private readonly startedAt: number
   /** Since when the link has been down (this bridge's start, until the first welcome); undefined while it is up. */
@@ -118,6 +140,88 @@ export class HubClient {
       everUp: this.everUp,
       startedAt: this.startedAt,
     })
+  }
+
+  /** True once `close()` was called. */
+  get isClosed(): boolean {
+    return this.closed
+  }
+
+  /** A wait for the hub ran out with no welcome since: the next sends fail at once until the hub says welcome (hub-hold.ts). */
+  private gaveUp = false
+  /** The sends that wait for the hub, in the order they came (see `turn`). */
+  private turns: Promise<void> = Promise.resolve()
+  private turnsOpen = 0
+
+  /**
+   * Waits for the hub, for at most `capMs` (default: one call's whole budget), and says how it ended. Returns at once when the
+   * hub is up. A wait that ran out is remembered, so the next one fails at once while nothing has been welcomed.
+   */
+  async hold(capMs?: number, signal?: AbortSignal): Promise<HoldOutcome> {
+    // the hub socket is <home>/run/hub.sock (config.ts): Main's state is read from the same home
+    const home = dirname(dirname(this.o.sockPath))
+    const d = { ...realHold(() => mainVerdict(home, Date.now())), ...this.o.hold }
+    const self = this
+    const live: HoldHub = {
+      get connected() {
+        return self.connected
+      },
+      get lastRefusal() {
+        return self.lastRefusal
+      },
+      get closed() {
+        return self.closed
+      },
+      get gaveUp() {
+        return self.gaveUp
+      },
+    }
+    const r = await holdForHub(live, d, { ...(capMs !== undefined ? { capMs } : {}), ...(signal ? { signal } : {}) })
+    if (!r.back && r.sticky) this.gaveUp = true
+    return r
+  }
+
+  /**
+   * Runs one send (`op` writes to the hub and waits for its answer) once the hub is there, and not before any send that came
+   * earlier: sends that wait for the hub go in one line, and a later send, made after the hub is back while earlier ones are
+   * still being let through, takes its place behind them. `op` is started in its turn; the next one is let through as soon as
+   * `op` has written, not when it is answered. The wait is one budget per tool call (call-note.ts) and ends when the call does:
+   * a send whose call ended is never written. Throws MainNotAnsweringError (nothing was sent) or SendCancelledError.
+   * `afterMs`: how long `op` can still take once written (for the tool timeout margin).
+   */
+  async turn<T>(op: () => Promise<T>, afterMs = OUT_TIMEOUT_MS): Promise<T> {
+    const signal = callSignal()
+    if (signal?.aborted) throw new SendCancelledError()
+    if (this.turnsOpen === 0 && this.connected) return op() // nobody is waiting and the hub is up: nothing to keep in order
+    this.turnsOpen++
+    const prev = this.turns
+    let release = () => {}
+    this.turns = new Promise<void>((r) => {
+      release = r
+    })
+    let started = false
+    try {
+      await untilOrAbort(prev, signal)
+      const cap = holdCapMs(process.env, afterMs)
+      const budget = cap - callHeldMs()
+      const h = await this.hold(Math.max(0, budget), signal)
+      addCallHeld(h.heldMs)
+      if (!h.back) {
+        if (h.why === 'cancelled') throw new SendCancelledError()
+        // an earlier step of this call used the whole budget: that is the wait running out, not a refusal to wait
+        const why = h.why === 'down' && cap > 0 && budget <= 0 ? 'cap' : h.why
+        throw new MainNotAnsweringError(why, Math.max(callHeldMs(), h.heldMs))
+      }
+      if (signal?.aborted) throw new SendCancelledError()
+      const p = op()
+      started = true
+      release()
+      return await p
+    } finally {
+      // a send that never started leaves the line, but only after the ones before it have had their turn
+      if (!started) void prev.then(release)
+      this.turnsOpen--
+    }
   }
 
   get connected(): boolean {
@@ -166,7 +270,11 @@ export class HubClient {
       sock.on('close', () => {
         const wasUp = this.welcomed
         this.welcomed = false
-        if (wasUp) this.downAt = this.now()
+        if (wasUp) {
+          this.downAt = this.now()
+          this.refusals = 0 // a later outage starts from the first step, not already backed off
+          this.saidRefusal = ''
+        }
         if (this.sock === sock) this.sock = undefined
         for (const w of this.waiters.values())
           w({ t: 'ack', frame_id: '', state: 'refused', code: 'hub_closed', message: 'the hub closed' })
@@ -185,16 +293,47 @@ export class HubClient {
     })
   }
 
+  /**
+   * Not connected and not closed: stops waiting out the retry timer and says hello now (once at a time, bounded by at most two hello timeouts:
+   * a try already in flight, then this one), so a reply or a request right after the record was repaired does not fail on the backoff. True when connected.
+   */
+  async ensureConnected(): Promise<boolean> {
+    if (this.connected) return true
+    if (this.closed) return false
+    if (!this.ensuring)
+      this.ensuring = (async () => {
+        for (let i = 0; this.helloWait && i < 100; i++) await new Promise((r) => setTimeout(r, 50)) // a try already in flight finishes first
+        if (this.connected) return true
+        // cancelled only now: the in-flight try's close may have set a new timer, which must not dial a second socket beside ours
+        if (this.timer) clearTimeout(this.timer)
+        this.timer = undefined
+        return await this.connect()
+      })().finally(() => {
+        this.ensuring = undefined
+        if (!this.connected) this.scheduleReconnect()
+      })
+    return this.ensuring
+  }
+
   private features(): string[] {
     return this.o.features ?? [HUB_FEATURE_SCHEDULES]
   }
 
   private scheduleReconnect() {
     if (this.closed || this.timer) return
+    const base = this.o.reconnectMs ?? RECONNECT_MS
+    // a refused hello may heal (the supervisor makes the record true), so it is asked again, slower each time and never at once
+    const wait =
+      this.refusals === 0
+        ? base
+        : Math.min(base * 2 ** Math.min(this.refusals - 1, 6), Math.max(base, REFUSED_RETRY_MAX_MS)) *
+          (0.8 + Math.random() * 0.4)
     this.timer = setTimeout(() => {
       this.timer = undefined
+      // a hello already in flight (ensureConnected's, or the last one) owns the socket: never a second one beside it
+      if (this.helloWait || this.ensuring) return
       void this.connect()
-    }, this.o.reconnectMs ?? RECONNECT_MS)
+    }, wait)
     this.timer.unref?.()
   }
 
@@ -226,15 +365,25 @@ export class HubClient {
     const msg = m.data
     if (msg.t === 'welcome') {
       this.welcomed = true
+      this.welcomeCount++
       this.everUp = true
       this.downAt = undefined
       this.lastRefusal = undefined
+      this.gaveUp = false
+      if (this.refusals > 0) this.o.log.info('hub: hello accepted after refusals', { tries: this.refusals })
+      this.refusals = 0
+      this.saidRefusal = ''
       this.o.log.info('hub: connected as a thread session', { thread: msg.thread_id })
       this.helloWait?.(true)
     } else if (msg.t === 'refused') {
       this.lastRefusal = { code: msg.code, message: msg.message }
       if (msg.code === 'bad_frame' && this.features().length) this.plainHello = true
-      this.o.log.warn('hub refused this session', { code: msg.code })
+      this.refusals++
+      const said = `${msg.code}:${msg.message}`
+      if (said !== this.saidRefusal) {
+        this.saidRefusal = said // one line per change, not one per try
+        this.o.log.warn('hub refused this session; asking again', { code: msg.code, why: msg.message.slice(0, 120) })
+      }
       this.helloWait?.(false)
       this.sock?.destroy()
     } else if (msg.t === 'controls') {
@@ -258,7 +407,8 @@ export class HubClient {
   }
 
   /** Hands one frame to the hub and waits for its ack (or a timeout, reported as `refused` with code `timeout`). */
-  out(frame: { type: string; id: string }): Promise<HubAckT> {
+  async out(frame: { type: string; id: string }, waitMs = OUT_TIMEOUT_MS): Promise<HubAckT> {
+    if (!this.connected) await this.ensureConnected()
     const sock = this.sock
     if (!this.connected || !sock)
       return Promise.resolve({ t: 'ack', frame_id: frame.id, state: 'refused', code: 'hub_down', message: 'no hub' })
@@ -266,7 +416,7 @@ export class HubClient {
       const t = setTimeout(() => {
         this.waiters.delete(frame.id)
         resolve({ t: 'ack', frame_id: frame.id, state: 'refused', code: 'timeout', message: 'the hub did not answer' })
-      }, OUT_TIMEOUT_MS)
+      }, waitMs)
       this.waiters.set(frame.id, (a) => {
         clearTimeout(t)
         resolve(a)
@@ -279,7 +429,8 @@ export class HubClient {
    * Asks main's bridge to run a Schedules tool for this thread (the hub decides the thread, not the request). Never rejects:
    * no hub, a hub too old to know `rpc`, or a slow one reads as `ok:false` in words the agent can act on, never as an empty answer.
    */
-  rpc(tool: string, args: Record<string, unknown>, timeoutMs?: number): Promise<RpcAnswer> {
+  async rpc(tool: string, args: Record<string, unknown>, timeoutMs?: number): Promise<RpcAnswer> {
+    if (!this.connected) await this.ensureConnected()
     const sock = this.sock
     if (!this.connected || !sock) return Promise.resolve({ ok: false, text: this.downText() })
     const id = `rpc_${newUlid()}`
@@ -321,4 +472,18 @@ export class HubClient {
     this.sock = undefined
     this.welcomed = false
   }
+}
+
+/** Resolves when `p` does, or rejects with SendCancelledError as soon as `signal` aborts. */
+function untilOrAbort(p: Promise<void>, signal: AbortSignal | undefined): Promise<void> {
+  if (!signal) return p
+  if (signal.aborted) return Promise.reject(new SendCancelledError())
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(new SendCancelledError())
+    signal.addEventListener('abort', onAbort, { once: true })
+    p.then(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    })
+  })
 }

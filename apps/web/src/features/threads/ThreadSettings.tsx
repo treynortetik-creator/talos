@@ -5,6 +5,7 @@ import { useSearchParams } from 'react-router'
 import { cn } from '../../ui/cn.ts'
 import { IconBook, IconBug, IconMore, IconPlus, IconSettings, IconTerminal } from '../../ui/icons.tsx'
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover.tsx'
+import { TileGlyph } from '../../ui/TileGlyph.tsx'
 import { openBugReport } from '../bugreport/store.ts'
 import { usePaneMenuItems } from '../panes/Panes.tsx'
 import { ThreadEditor } from './manage/ThreadEditor.tsx'
@@ -180,7 +181,7 @@ export function NewThread({
           className,
         )}
       >
-        <IconPlus width={20} height={20} />
+        {tone === 'chrome' ? <TileGlyph glyph="plus" /> : <IconPlus width={20} height={20} />}
         {!compact && 'New thread'}
       </button>
       <ThreadEditor

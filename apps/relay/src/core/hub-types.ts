@@ -69,6 +69,8 @@ export type AppConn = {
   wideFeatures: boolean
   /** The hello listed QUIET_LINES_FEATURE: this app is sent a `quiet.lines` frame (ephemeral; an older app never sees one). */
   quietLines: boolean
+  /** The hello listed CARD_CODE_FEATURE: this page draws a pairing code, so it may be sent `card.code` (an older page never is). */
+  cardCode: boolean
 }
 export type BridgeConn = {
   id: string
@@ -89,7 +91,28 @@ export type BridgeConn = {
 export const HISTORY_REQ_TTL_MS = 2 * 60_000
 export const HISTORY_FRAME_ID_MS = 24 * 3600_000
 
-export type Ref = { socketId: string; threadId: string | null; at: number; volatile?: boolean }
+/**
+ * `forward`: a history request that pages newer (`after_id`), so its page keeps the oldest end when it is cut to fit.
+ * `scrollBack`: the app's own scroll-back (no id, no `before_ts`), whose cursor is the lowest seq on the page.
+ */
+export type Ref = {
+  socketId: string
+  threadId: string | null
+  at: number
+  volatile?: boolean
+  forward?: boolean
+  scrollBack?: boolean
+}
+
+/**
+ * Notes which socket sent a frame id. A live entry for a stored frame (not volatile, inside REF_TTL_MS) is never replaced: a later
+ * request that reuses the id of an owner frame must not take its place (a pairing code finds the tap's socket by it).
+ */
+export function noteRef(refs: Map<string, Ref>, frameId: string, ref: Ref, now: number): void {
+  const old = refs.get(frameId)
+  if (old && !old.volatile && now - old.at <= REF_TTL_MS) return
+  refs.set(frameId, ref)
+}
 export type AppHandler = (frame: never, ctx: AppFrameContext) => void | Promise<void>
 export type BridgeHandler = (frame: never, ctx: BridgeFrameContext) => void | Promise<void>
 

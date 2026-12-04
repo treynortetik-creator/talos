@@ -361,7 +361,7 @@ describe('the answer', () => {
     await yes.d.answer(yes.target, yes.pane)
     expect(yes.target.offer.declinedTrust).toBe(false)
   })
-  it('an Enter on "No, exit" that timed out (it may or may not have landed) is pressed, never remembered as a decline', async () => {
+  it('an Enter on "No, exit" that timed out (it may or may not have landed) is reported unconfirmed, never pressed or remembered as a decline', async () => {
     const x = await setup()
     await x.sync()
     await answerFor(x, { choice: 0 })
@@ -369,7 +369,9 @@ describe('the answer', () => {
     x.pane.sendDialogKey = async (k: PtyDialogKey, kind?: string) =>
       (await send(k, kind)) && k === 'Enter' ? 'unknown' : 'sent'
     await x.d.answer(x.target, x.pane)
-    expect(x.result()).toMatchObject({ outcome: 'pressed', choice: 0 }) // never repeated for this card
+    expect(x.result()).toMatchObject({ outcome: 'nothing_pressed', reason: 'unconfirmed' }) // never repeated for this card
+    expect(x.result()).not.toHaveProperty('choice')
+    expect(x.target.offer.disturbed).toBe(true)
     expect(x.target.offer.enterSentFor).toBeNull() // not answered for good: delivery is unknown
     expect(x.target.offer.declinedTrust).toBe(false)
     // so the exit that follows is a crash, not the owner's stop: nothing to say, and the session is restarted as for any crash

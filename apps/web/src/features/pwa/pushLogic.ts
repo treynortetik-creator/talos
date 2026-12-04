@@ -1,6 +1,6 @@
 // Pure helpers shared by the service worker and the tests. The payload is a fixed template, or for a reply the thread name
 // and a short preview the relay put in the same title and body fields (spec 3.7); the worker shows whichever it gets.
-import { PushPayload, type PushPayloadT } from '@talos-app/protocol'
+import { MsgId, PushPayload, type PushPayloadT } from '@talos-app/protocol'
 
 export type ShownNotification = {
   title: string
@@ -73,7 +73,7 @@ export function safeNavigateTarget(raw: unknown, origin: string): string {
 }
 
 /**
- * True when the owner is looking at the thread this push is about: a visible, focused window of this app sits on
+ * True when the owner is looking at the live thread this push is about: a visible, focused window of this app sits on
  * `/t/<thread_id>`. The push still has to be shown (browsers revoke a subscription whose pushes show nothing), so the
  * service worker shows it silently and closes it again. A payload without a thread id (Apple pushes name only General and
  * Inbox; any other thread is an opaque reference) never matches.
@@ -89,7 +89,7 @@ export function viewingPushThread(
     if (w.visibilityState !== 'visible' || w.focused !== true) return false
     try {
       const u = new URL(w.url)
-      return u.origin === origin && u.pathname === `/t/${threadId}`
+      return u.origin === origin && u.pathname === `/t/${threadId}` && !MsgId.safeParse(u.searchParams.get('m')).success
     } catch {
       return false
     }

@@ -58,9 +58,9 @@ describe('root install.sh on an unstamped kit 1.x agent folder', () => {
     const before = treeHash(dir)
     const siblings = readdirSync(sb.home).sort()
     const r = run(sb, ['--agent-dir', dir, '--no-app'], NO_GATE)
-    expect(r.code, r.out).toBe(0)
+    expect(r.code, r.out).toBe(10)
     expect(r.out).toContain('an agent from kit 1.x with no .talos-version')
-    // a) adopt: shown as the command to type (this run has no terminal, and adopt runs only when typed)
+    // a) the connect step: repair-agent-folder, then adopt, shown as the command it runs
     expect(r.out).toContain(`adopt --agent-dir ${dir}`)
     // b) upgrade.sh's own dry run: the pre-tool guard is new, the stale hook is updated, the owner's files are protected
     expect(r.out).toContain('+ hooks/pre-tool-guard.py')
@@ -87,7 +87,7 @@ describe('root install.sh on an unstamped kit 1.x agent folder', () => {
     const dir = v1Agent(sb)
     const before = treeHash(dir)
     const r = run(sb, ['--agent-dir', dir, '--no-app', '--dry-run'], NO_GATE)
-    expect(r.code, r.out).toBe(0)
+    expect(r.code, r.out).toBe(10)
     expect(r.out).toContain('would add pre-tool-guard.py')
     const both = run(sb, ['--agent-dir', dir, '--no-app', '--dry-run', '--apply'], NO_GATE)
     expect(both.code).toBe(2)
@@ -100,7 +100,7 @@ describe('root install.sh on an unstamped kit 1.x agent folder', () => {
     const dir = v1Agent(sb)
     const before = treeHash(dir)
     const r = run(sb, ['--agent-dir', dir, '--no-app', '--apply'], NO_GATE)
-    expect(r.code).toBe(2)
+    expect(r.code).toBe(10)
     expect(r.stderr).toContain('--apply --yes')
     expect(treeHash(dir)).toBe(before)
   }, 120_000)
@@ -134,10 +134,11 @@ describe('root install.sh on an unstamped kit 1.x agent folder', () => {
     const sbak = readdirSync(join(dir, '.claude')).find((n) => n.startsWith('settings.json.bak-'))
     expect(sbak).toBeDefined()
     expect(readFileSync(join(dir, '.claude', sbak as string))).toEqual(settingsBytes)
-    // adopt runs only typed in a terminal: here it is left, said so with the command, and .mcp.json is untouched
-    expect(r.out).toContain('left for you')
-    expect(r.out).toContain(`adopt --agent-dir ${dir}`)
-    expect(readFileSync(join(dir, '.mcp.json'))).toEqual(mcpBefore)
+    // adopt no longer waits for a terminal: repair-agent-folder and adopt run here, the talos-app server is in .mcp.json and the owner's server stays
+    expect(r.out).not.toContain('left for you')
+    const mcpAfter = json(join(dir, '.mcp.json')).mcpServers
+    expect(mcpAfter['talos-app'].args).toContain(`${REPO}/apps/bridge/src/server.ts`)
+    expect(mcpAfter['my-own-server']).toEqual(JSON.parse(mcpBefore.toString()).mcpServers['my-own-server'])
     // the gate is the installer's own run (upgrade.sh --no-gate), here the suite's test hook, and the output says so
     expect(r.out).toContain('this installer runs the same gate right after it')
     expect(r.out).toContain('TALOS_INSTALL_GATE_CMD runs instead of scripts/self-test.sh')
@@ -228,7 +229,7 @@ describe('root install.sh carrying a kit 1.x folder: semantic memory search', ()
     const dir = v1Agent(sb)
     const before = treeHash(dir)
     const r = run(sb, ['--agent-dir', dir, '--no-app'], fake(sb, 0))
-    expect(r.code, r.out).toBe(0)
+    expect(r.code, r.out).toBe(10)
     expect(r.out).toContain(`would: semantic memory search for this agent: bash ${dir}/scripts/memory/setup.sh`)
     expect(r.out).toContain('the install goes on if it fails')
     // the 1 GiB computer: the fetch script's dry run says the reranker would be skipped

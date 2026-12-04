@@ -5,7 +5,7 @@
 //
 // The screen shows the latest frame (nothing is stored: features/browser/session.ts), a tab strip, back, forward, reload and an
 // address bar. The owner's pointer and keys go through session.act into input.ts (at most once, a Not sent line when one does not).
-import { BROWSER_VIEW_FEATURE } from '@talos-app/protocol'
+import { BROWSER_CLICK_MODS_FEATURE, BROWSER_VIEW_FEATURE } from '@talos-app/protocol'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { Button } from '../../ui/button.tsx'
@@ -41,6 +41,12 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
   const client = useTalosClient()
   const unavailable = useBrowserUnavailable()
   const connection = useTalos((s) => s.connection)
+  // a click's `mods` go only when the relay AND the Mac list them: both parse strictly, and an older one refuses the click
+  const clickMods = useTalos(
+    (s) =>
+      s.presence.features?.includes(BROWSER_CLICK_MODS_FEATURE) === true &&
+      s.relayFeatures.includes(BROWSER_CLICK_MODS_FEATURE),
+  )
   const [view, setView] = useState<BrowserViewState>({ phase: 'idle' })
   const [input, setInput] = useState<BrowserInputState>({ waiting: 0, notSent: 0 })
   const [keyboard, setKeyboard] = useState(false)
@@ -49,6 +55,10 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
   const rootRef = useRef<HTMLDivElement>(null)
   const phoneInput = useRef<HTMLInputElement>(null)
   const autoOpened = useRef(false)
+  /** The connection dropped while the view was still opening: it never showed anything, so it opens again on reconnect. */
+  const retry = useRef(false)
+  const phase = useRef(view.phase)
+  phase.current = view.phase
   const session = useMemo(
     () =>
       new BrowserSession({
@@ -64,7 +74,9 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
   useEffect(() => () => session.dispose(), [session])
   // The relay closes a view with its socket, and a closed view is never reopened by itself.
   useEffect(() => {
-    if (connection !== 'online') session.connectionLost()
+    if (connection === 'online') return
+    if (phase.current === 'opening') retry.current = true
+    session.connectionLost()
   }, [connection, session])
 
   const open = useCallback(() => {
@@ -76,12 +88,16 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
     void session.start((box?.width || 1280) * scale, (box?.height || 800) * scale)
   }, [session, unavailable])
 
-  // The panel opens the view once, when it is first shown and the Mac can show it. After Close or an end, opening again is a tap.
+  // The panel opens the view once, when it is first shown, the connection is up and the Mac can show it (and again when the
+  // connection dropped before the first picture). After Close or an end, opening again is a tap.
   useEffect(() => {
-    if (autoOpened.current || unavailable || view.phase !== 'idle') return
+    if (connection !== 'online' || unavailable) return
+    const again = retry.current && view.phase === 'ended'
+    if (!again && (autoOpened.current || view.phase !== 'idle')) return
     autoOpened.current = true
+    retry.current = false
     open()
-  }, [unavailable, view.phase, open])
+  }, [connection, unavailable, view.phase, open])
 
   const live = view.phase === 'watching' || view.phase === 'opening'
   const kb = keyboard && touch && live
@@ -95,6 +111,13 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
     }
   }, [touch, live])
   const free = useFreeArea(kb)
+
+  // A key sent down must come up: the window losing focus (Cmd+Tab) takes the keyups with it, like the stage losing focus.
+  useEffect(() => {
+    const letGo = () => session.releaseKeys()
+    window.addEventListener('blur', letGo)
+    return () => window.removeEventListener('blur', letGo)
+  }, [session])
 
   const act = useCallback((ev: Parameters<BrowserSession['act']>[0]) => void session.act(ev), [session])
   const lost = notSentWords(input.notSent)
@@ -121,14 +144,23 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
         />
       ) : (
         <StateCard
-          words={view.phase === 'ended' ? view.words : unavailable}
+          words={unavailable ?? (view.phase === 'ended' ? view.words : null)}
           again={view.phase === 'ended'}
           disabled={unavailable !== null}
           embedded={embedded}
           onOpen={open}
         />
       )}
-      <BrowserStage canvasRef={canvasRef} w={w} h={h} shown={live} touch={touch} act={act} />
+      <BrowserStage
+        canvasRef={canvasRef}
+        w={w}
+        h={h}
+        shown={live}
+        touch={touch}
+        clickMods={clickMods}
+        act={act}
+        onBlur={() => session.releaseKeys()}
+      />
       {live && lost && (
         <p
           role="status"

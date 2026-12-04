@@ -9,6 +9,7 @@ import { limitWaitDeadlineMs, limitWaitResetIso, readLimitWait } from '../superv
 import { NOTHING_OWED } from './owed-pointer.ts'
 import {
   capVictims,
+  draftHeld,
   holdExpired,
   type Live,
   onScreenAsk,
@@ -18,7 +19,15 @@ import {
   type TurnWait,
   waitsOnOwner,
 } from './worker-cap.ts'
-import { activeNow, idleLimitPassed, idleParkDue, noteScreen, readsBusy, wallJump } from './worker-idle.ts'
+import {
+  activeNow,
+  idleLimitPassed,
+  idleParkDue,
+  noteScreen,
+  outputForBusy,
+  readsBusy,
+  wallJump,
+} from './worker-idle.ts'
 import { turnLook, withStopped } from './worker-status.ts'
 import type { WorkerRuntime } from './worker-types.ts'
 
@@ -66,10 +75,21 @@ export class WorkerSlots {
 
   constructor(private readonly m: SlotDeps) {}
 
+  /** After a look at the screen: when it found only the footer changed, the output time then is a repaint's (see outputForBusy). */
+  async noteFooter(w: WorkerRuntime): Promise<void> {
+    if (w.idle.footerOnly === true && w.host) w.idle = { ...w.idle, footerOut: await w.host.lastOutputAt() }
+  }
+
   /** Unknown is busy: only a pane read as quiet may be parked (or be the cap's choice). */
   async isBusy(w: WorkerRuntime): Promise<boolean> {
     if (!w.host) return true
-    const r = readsBusy(w.busyWatch, await w.host.lastOutputAt(), this.m.wallMs(), this.m.now())
+    // output that only repainted the footer is not a turn (the idle clock leaves the footer out the same way)
+    const r = readsBusy(
+      w.busyWatch,
+      outputForBusy(w.busyWatch, await w.host.lastOutputAt(), w.idle.footerOut),
+      this.m.wallMs(),
+      this.m.now(),
+    )
     w.busyWatch = r.watch
     return r.busy
   }
@@ -172,6 +192,8 @@ export class WorkerSlots {
     // owner all the same (as waitsOnOwner reads it; the Mac's guardShape, 62df2342). A screen that cannot be read never parks
     const rows = await w.host.visibleRows()
     if (!rows || onScreenAsk(rows)) return
+    // the owner's unsent draft in the box: a park would lose it (the same check as the cap's choice); the thread stays alive
+    if (await draftHeld(w.host)) return
     // only when a park is due: a key in an attached client may change nothing on the screen
     const clients = await w.host.clientActivities()
     // the client keys are tmux's wall times: a jump since this tick's look (a resume during the awaits) is caught here, where they
@@ -379,7 +401,10 @@ export class WorkerSlots {
   /** One tick of a park that waits for the turn: the pane is still watched; quiet (or past the owner's limit), it is parked. */
   async waitTurn(w: WorkerRuntime, t: TurnWait): Promise<void> {
     await this.m.lookAt(w)
-    if (w.rows) w.idle = noteScreen(w.idle, w.rows, this.m.wallMs(), this.m.now())
+    if (w.rows) {
+      w.idle = noteScreen(w.idle, w.rows, this.m.wallMs(), this.m.now())
+      await this.noteFooter(w)
+    }
     const busy = await this.isBusy(w)
     // a turn that finished while the park waited for it is a finished turn: last_turn_at moves (Fable R1-1)
     if (turnLook(w, busy, new Date(this.m.wallMs()).toISOString())) this.m.changed()

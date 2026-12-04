@@ -6,10 +6,17 @@
 import { MAIN_TMUX_SESSION, SHELL_OPENED_PREFIX, ThreadId, TMUX_SOCKET } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice } from '../context.ts'
 import { cleanDeviceName } from '../enrollment.ts'
+import type { PaneIO } from '../session/typed-command.ts'
 import { resolveOnPath, SUPERVISOR_FILES, testSocket } from '../supervisor/cli.ts'
 import { processEnv } from '../supervisor/launch-env.ts'
 import { runTool } from '../supervisor/proc.ts'
-import { isValidSessionName, REMOTE_TYPED_OPTION, TmuxCommands } from '../supervisor/tmux-commands.ts'
+import {
+  isValidSessionName,
+  parseCapture,
+  parsePaneState,
+  REMOTE_TYPED_OPTION,
+  TmuxCommands,
+} from '../supervisor/tmux-commands.ts'
 import { TermAudit } from './audit.ts'
 import { cleanEnv, type OpenSource, tmuxSourceOpener } from './control.ts'
 import { TermService } from './service.ts'
@@ -20,6 +27,8 @@ export type TermWiringOptions = {
   openSource?: OpenSource
   /** Test seam: types bytes into a pane (a real `send-keys` in production), or nothing: no typing, as on a Mac that cannot. */
   writeKeys?: ((session: string, paneId: string, bytes: Uint8Array) => Promise<boolean>) | null
+  /** Test seam: the pane a built-in is typed into and read back from (a real tmux in production), or null: none, as on a Mac without tmux. */
+  panes?: PaneIO | null
   /** Test seam: where "the owner typed just now" is recorded (a tmux session option in production). */
   noteTyping?: (session: string, atSeconds: number) => void
   /** Test seam: where the mark is removed. */
@@ -83,6 +92,47 @@ export function tmuxKeys(o: TmuxKeysOptions) {
   }
 }
 
+/** Typing a built-in into a session's pane and reading it back: the same `send-keys -H` writer as the terminal view, plus one capture. */
+export function tmuxPaneIO(o: TmuxKeysOptions): PaneIO {
+  const keys = tmuxKeys(o)
+  const run = o.run ?? runTool
+  const cmd = (session: string, paneId?: string) => new TmuxCommands(o.tmux, o.configPath, session, o.socket, paneId)
+  return {
+    async livePane(session) {
+      if (!isValidSessionName(session)) return null
+      const r = await run(cmd(session).paneState(), o.env, 5_000)
+      const st = r.ok ? parsePaneState(r.out) : null
+      return st && !st.dead ? st.paneId : null
+    },
+    write: (session, paneId, bytes) => keys.writeKeys(session, paneId, bytes),
+    async captureEscaped(session, paneId) {
+      if (!isValidSessionName(session)) return null
+      const r = await run(cmd(session, paneId).captureEscaped(), o.env, 5_000)
+      return r.ok ? parseCapture(r.out) : null
+    },
+    async capture(session, paneId) {
+      if (!isValidSessionName(session)) return null
+      const r = await run(cmd(session, paneId).captureRecent(40), o.env, 5_000)
+      return r.ok ? parseCapture(r.out) : null
+    },
+  }
+}
+
+/** The pane access of a live main bridge: the test's, none when it asks for none, else real tmux when this Mac has it. */
+export function createPaneIO(home: string, o: TermWiringOptions = {}): PaneIO | undefined {
+  if (o.off) return undefined
+  if (o.panes !== undefined) return o.panes ?? undefined
+  const tmux = resolveOnPath('tmux', processEnv())
+  if (!tmux) return undefined
+  const socket = testSocket(() => {}) ?? TMUX_SOCKET
+  return tmuxPaneIO({
+    tmux,
+    configPath: `${home}/${SUPERVISOR_FILES.tmuxConf}`,
+    socket,
+    env: cleanEnv(processEnv()),
+  })
+}
+
 /**
  * A shell was opened on the Mac app: the bridge's own fixed words, never anyone's. One system row in Main, a durable reply the
  * relay pushes to the owner's devices like any other (trust `system`: not sent to the agent, so it holds no words for it). The
@@ -104,6 +154,7 @@ export function createTermService(
   home: string,
   o: TermWiringOptions = {},
 ): TermService | undefined {
+  ctx.panes = createPaneIO(home, o) // typing a built-in into a session's pane (session/typed-command.ts) rides the same tmux
   if (o.off) return undefined
   let openSource = o.openSource
   let writeKeys = o.writeKeys === null ? undefined : o.writeKeys

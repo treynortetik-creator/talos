@@ -11,7 +11,8 @@
 #    from the network is run. Moving a version means changing its hash here, in a reviewed commit.
 # 2. This repo at ~/talos-app, from the git bundle install.ps1 made of the Windows clone: no credential ever enters the
 #    distro. `origin` is set to the Windows clone's origin, for reading only; pulling it later needs the owner's own login.
-# 3. ./install.sh --yes --no-app (the Linux install: the agent folder, the MCP server, the bridge with --relay-url).
+# 3. ./install.sh --yes --no-app (the Linux install: the agent folder, the MCP server, the bridge with --relay-url, and
+#    Chronos, the scheduler, from this repo's apps/chronos: nothing is downloaded for it).
 # 4. The supervisor's systemd user unit, enabled and started (linger keeps it running with nobody logged in).
 # Every step checks what is already there, so a second run changes nothing that is right.
 set -euo pipefail
@@ -24,8 +25,6 @@ PNPM_VERSION=10.33.0 # package.json packageManager; scripts/windows-distro.test.
 PNPM_SHA256=8d4e8f7d778e8ac482022e2577011706a872542f6f6f233e795a4d9f978ea8b5 # pnpm-linux-x64, the standalone binary
 CLAUDE_VERSION=2.1.322
 CLAUDE_SHA256=bfb3703ad5380242328459bc62ada4bde8ae7ba57c6e1eeadb9c00e08874c478 # linux-x64/claude
-CHRONOS_COMMIT=670c94c1e51dd7680209f7dae52d31a8c5147be2 # Chronos 0.5.1 (public main, PR #9)
-CHRONOS_SHA256=66ceab1478b24b71d79331edd1c98860088fe3d2331759717adf11fd3cf54f8f # codeload tar.gz of that commit
 BUNDLE=''
 ORIGIN=''
 RELAY=''
@@ -181,51 +180,187 @@ step "this repo at $REPO"
 update_repo
 [ -z "$ORIGIN" ] || run git -C "$REPO" remote set-url origin "$ORIGIN"
 
+# >>> install_chronos
+# Chronos, the scheduler, comes with the Linux install below, as on a Mac: ./install.sh runs the kit, which installs the copy in
+# this repo (apps/chronos). Nothing is downloaded. Its runtime goes to ~/.local/share/chronos, where the bridge looks
+# (apps/bridge/src/schedules/discovery.ts). A fresh install's jobs are Talos's to run: session_runner talos,
+# approval_required true, which is what `talos-app schedules adopt` sets on a Mac. Without it the bridge only shows jobs
+# (session_runner_conflict). Two steps, because the install itself is the root installer's:
+#   chronos_before  runs first. On a fresh distro (no Chronos config and no jobs) it leaves the .talos-adopt mark beside
+#                   jobs.json. A Chronos an earlier Setup installed from the old download is Talos's own: it has the
+#                   .talos-pin file, or (a Setup that stopped inside that download's installer) the mark and a config but no
+#                   pin. It is recorded as Talos's own, so the install moves it onto apps/chronos, its config and jobs kept
+#                   (the record names the older Talos clone's place, ~/.local/share/talos/chronos, which the kit's rule
+#                   kit/scripts/install-chronos-scope.sh accepts by name; that folder need not exist), and the .talos-migrate
+#                   mark is left. A Chronos the owner made himself (a config and no pin, no mark) is never touched: no mark,
+#                   no switch, no move.
+#   chronos_after   runs last: with the mark there and Chronos in place, the switch. A run that stops between the install and
+#                   the switch makes it on the next run (the mark stays). Chronos not in place (the installer said "not
+#                   added") is said plainly and never fails Setup; the next run tries again. At a migration (the
+#                   .talos-migrate mark) every enabled Claude job that runs in the background is paused, not changed, and the
+#                   workspace is the agent folder; this happens once, so a job the owner turns back on stays on. The new timer
+#                   starts during the install, so chronos_before first sets Chronos's pause-all marker (PAUSED, with a note of its
+#                   own that no tick lifts) and chronos_after lifts it after the per-job pauses. A Setup that dies between the two
+#                   leaves it on, and the next run finishes the move. An owner's own pause-all is never lifted. Last, Talos's own plain-command
+#                   jobs get their approval records, so "on" means they run (approval_required holds a job with none).
+# chronos_home_dir: Chronos's home folder (where its PAUSED marker lives), from the config, else the default
+chronos_home_dir() {
+  python3 -I -c 'import json, os, sys
+try:
+    c = json.load(open(sys.argv[1]))
+except Exception:
+    c = {}
+print(os.path.expanduser(c.get("home_dir") or "~/.chronos"))' "$HOME/.config/chronos/config.json"
+}
+# chronos_held_note: when Setup fails while its own pause-all hold is on, say so (the exit trap set by chronos_before)
+chronos_held_note() {
+  local rc=$?
+  [ "$rc" != 0 ] || return 0
+  [ "$(cat "$HOME/.config/chronos/.talos-migrate" 2>/dev/null)" = made ] || return 0
+  grep -qx 'talos-setup-move' "$(chronos_home_dir)/PAUSED" 2>/dev/null || return 0
+  echo "Chronos: the scheduler is held (nothing starts) until Setup is run again, or you tap Resume in the Schedules tab." >&2
+}
+chronos_before() {
+  local pin="$HOME/.local/share/chronos/.talos-pin" cfgdir="$HOME/.config/chronos" hd
+  local rec="$HOME/.config/talos/chronos-dir"
+  if [ ! -e "$rec" ] && { [ -e "$pin" ] || { [ -e "$cfgdir/.talos-adopt" ] && [ -e "$cfgdir/config.json" ]; }; }; then
+    if [ "$DRY" = 1 ]; then
+      echo "would move the Chronos an earlier Setup downloaded onto the copy in this repo (config and jobs kept)"
+    else
+      mkdir -p "$(dirname "$rec")"
+      printf '%s\n' "$HOME/.local/share/talos/chronos" >"$rec"
+      # hold every start until the Claude jobs are paused: the install turns the timer on. Only a marker made here is lifted later.
+      # the move mark first, then the hold: a kill between the two leaves a mark that lifts nothing, never a hold nothing lifts
+      hd="$(chronos_home_dir)"
+      mkdir -p "$hd"
+      echo made >"$cfgdir/.talos-migrate"
+      if (
+        set -o noclobber
+        printf '%s\n' "talos-setup-move" >"$hd/PAUSED"
+      ) 2>/dev/null; then trap chronos_held_note EXIT; else echo owner >"$cfgdir/.talos-migrate"; fi
+      rm -f "$pin"
+    fi
+  fi
+  if [ ! -e "$cfgdir/config.json" ] && [ ! -e "$cfgdir/jobs.json" ] && [ "$DRY" = 0 ]; then
+    mkdir -p "$cfgdir"
+    : >"$cfgdir/.talos-adopt"
+  fi
+}
+# chronos_migrated: the owner's Claude jobs that came over from the old Chronos and run in the background (the new timer starts
+# those; a job that runs in a Talos thread already worked here and stays as it was) are paused (the job files are not touched) and
+# the workspace becomes the agent folder the kit recorded (the old workspace folder stays where it is). Then the pause-all marker
+# chronos_before set is lifted, if Setup made it. Prints the number paused.
+chronos_migrated() {
+  local agent
+  agent="$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/talos/agent-dir" 2>/dev/null || true)"
+  [ -n "$agent" ] || agent="$HOME/talos-agent"
+  python3 -I - "$HOME/.local/share/chronos/lib" "$agent" "$(cat "$HOME/.config/chronos/.talos-migrate")" <<'PY'
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+import chronos_api as A
+import chronoslib as C
+import chronos_write as W
+
+cfg = C.load_config()
+agent = sys.argv[2]
+p = cfg["config_path"]
+with open(p, encoding="utf-8") as fh:
+    c = json.load(fh)
+if c.get("workspace") != agent and os.path.isdir(agent):
+    c["workspace"] = agent
+    tmp = p + ".tmp"
+    with W.jobs_lock(cfg):  # the lock every Chronos write takes (a UI or bridge write at the same moment is not lost)
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(c, fh, indent=2)
+            fh.write("\n")
+        os.chmod(tmp, os.stat(p).st_mode & 0o777)
+        os.replace(tmp, p)
+n = 0
+for j in W.read_jobs(cfg):
+    if not isinstance(j, dict) or C.is_command(j) or j.get("enabled") is not True or C.is_paused(cfg, j["id"]):
+        continue
+    if C.job_runner(j) not in ("headless", "both"):
+        continue
+    A._pause(cfg, {"scope": {"id": j["id"]}, "paused": True})
+    n += 1
+if sys.argv[3] == "made":
+    try:
+        with C._pause_marker_lock(cfg):
+            with open(cfg["pause_all"], encoding="utf-8") as fh:
+                ours = fh.read() == "talos-setup-move\n"
+            if ours:
+                os.remove(cfg["pause_all"])
+    except OSError:
+        pass
+print(n)
+PY
+}
+# chronos_approve_plain: Talos's own enabled plain-command jobs (talos-*) get an approval record when they have none
+chronos_approve_plain() {
+  python3 -I - "$HOME/.local/share/chronos/lib" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import chronoslib as C
+import chronos_write as W
+
+cfg = C.load_config()
+if cfg.get("approval_required") is True:
+    for j in W.read_jobs(cfg):
+        if isinstance(j, dict) and str(j.get("id", "")).startswith("talos-") and C.is_command(j) and j.get("enabled") is True \
+                and C.read_approved(cfg, j["id"]) is None:
+            W.approve_on_disk(cfg, j["id"], "setup")
+PY
+}
+chronos_after() {
+  local out n chron="$HOME/.local/share/chronos/bin/chronos"
+  local mark="$HOME/.config/chronos/.talos-adopt" mig="$HOME/.config/chronos/.talos-migrate"
+  if [ -e "$mark" ] || [ -e "$mig" ]; then
+    if [ "$DRY" = 1 ]; then
+      [ ! -e "$mark" ] || echo "would hand Chronos's jobs to Talos (session_runner talos)"
+      [ ! -e "$mig" ] || echo "would pause the background Claude jobs that moved over, and run them in the agent folder"
+      return 0
+    fi
+    if [ ! -x "$chron" ]; then
+      echo "Chronos: not in place yet, so its jobs are not handed to Talos. Run Setup again to finish it."
+      return 0
+    fi
+    if [ -e "$mark" ]; then
+      # Chronos's own answer, not only its exit: {"ok": true, ...} (a refusal is {"error": ...}); the mark stays otherwise
+      out="$("$chron" api config set session_runner talos approval_required true)"
+      printf '%s' "$out" | grep -Eq '"ok": *true' || {
+        echo "setup-user: Chronos did not take the switch to Talos; run Setup again" >&2
+        return 1
+      }
+      rm -f "$mark"
+      echo "Chronos: set up for Talos"
+    fi
+    if [ -e "$mig" ]; then
+      n="$(chronos_migrated)" || {
+        echo "setup-user: the Chronos jobs that moved over could not be paused; run Setup again" >&2
+        return 1
+      }
+      rm -f "$mig"
+      if [ "$n" = 1 ]; then
+        echo "Your scheduled Claude job moved over and is paused: resume it in the Schedules tab when you want it to run. It now runs in your agent folder."
+      elif [ "$n" -gt 1 ]; then
+        echo "Your $n scheduled Claude jobs moved over and are paused: resume them in the Schedules tab when you want them to run. They now run in your agent folder."
+      fi
+    fi
+  fi
+  if [ "$DRY" = 0 ] && [ -x "$chron" ] && [ -e "$HOME/.config/talos/chronos-dir" ] && [ -d "$HOME/.local/share/chronos/lib" ]; then
+    chronos_approve_plain || echo "Chronos: its plain jobs stay on hold; run Setup again"
+  fi
+}
+# <<< install_chronos
 step "the Linux install"
+chronos_before
 args=(--yes --no-app)
 [ -z "$RELAY" ] || args+=(--relay-url "$RELAY")
 [ "$DRY" = 0 ] || args+=(--dry-run)
 (cd "$REPO" && ./install.sh "${args[@]}")
 
 step "Chronos (scheduled jobs)"
-# >>> install_chronos
-# Chronos, the scheduler, as on a Mac: one commit's tarball, checked against the SHA-256 pinned above like the toolchain
-# (R1-6), then its own install.sh as talos. Its runtime goes to ~/.local/share/chronos, where the bridge looks
-# (apps/bridge/src/schedules/discovery.ts). A fresh install's jobs are Talos's to run: session_runner talos,
-# approval_required true, which is what `talos-app schedules adopt` sets on a Mac. Without it the bridge only shows jobs
-# (session_runner_conflict). Jobs the owner already had before Chronos came here are left as they are. A run that stops
-# between the install and that switch makes the switch on the next run (the .talos-adopt mark, kept beside jobs.json). The
-# runtime or the config folder gone (either one) is installed again.
-install_chronos() {
-  local d out pin="$HOME/.local/share/chronos/.talos-pin" jobs="$HOME/.config/chronos/jobs.json"
-  local mark="$HOME/.config/chronos/.talos-adopt"
-  if [ "$(cat "$pin" 2>/dev/null)" != "$CHRONOS_COMMIT" ] || [ ! -e "$jobs" ]; then
-    if [ ! -e "$jobs" ] && [ "$DRY" = 0 ]; then
-      mkdir -p "$(dirname "$mark")"
-      : >"$mark"
-    fi
-    d="$(mktemp -d)"
-    run fetch_pinned "https://codeload.github.com/treynortetik-creator/chronos/tar.gz/$CHRONOS_COMMIT" "$CHRONOS_SHA256" \
-      "$d/chronos.tgz" || { rm -rf "$d"; return 1; }
-    run tar -xzf "$d/chronos.tgz" -C "$d"
-    run "$d/chronos-$CHRONOS_COMMIT/install.sh" --quiet --no-ui --workspace "$HOME/chronos-workspace"
-    rm -rf "$d"
-    [ "$DRY" = 1 ] || printf '%s\n' "$CHRONOS_COMMIT" >"$pin"
-  fi
-  if [ -e "$mark" ]; then
-    if [ "$DRY" = 1 ]; then echo "would hand Chronos's jobs to Talos (session_runner talos)"; return 0; fi
-    # Chronos's own answer, not only its exit: {"ok": true, ...} (a refusal is {"error": ...}); the mark stays otherwise
-    out="$("$HOME/.local/share/chronos/bin/chronos" api config set session_runner talos approval_required true)"
-    printf '%s' "$out" | grep -Eq '"ok": *true' || {
-      echo "setup-user: Chronos did not take the switch to Talos; run Setup again" >&2
-      return 1
-    }
-    rm -f "$mark"
-    echo "Chronos: set up for Talos"
-  fi
-}
-# <<< install_chronos
-install_chronos
+chronos_after
 fi # START != only
 
 step "the supervisor"

@@ -85,13 +85,13 @@ git clone https://github.com/<you>/talos.git && cd talos   # your own fork; SETU
 ./install.sh --dry-run          # print every step, change nothing
 ./install.sh                    # agent in ~/talos-agent, plus the Mac app on macOS
 ./install.sh --no-app           # terminal only (the only option on Linux)
-~/talos-agent/start-talos.sh    # start the agent from a terminal
+~/talos-agent/start-talos.sh    # start the agent from a terminal (refused while the Mac app runs it: use the app, or TALOS_EVEN_WITH_APP=1 to start anyway)
 ```
 
 That gets you an agent on your Mac. The relay on Railway, the bridge key and your phone are `SETUP.md` steps 4 to 7. Kit options
 (`--with-vault DIR`, `--with-memory-search`, `--with-parakeet` and the rest of the list in `kit/install.sh --help`) pass straight
-through; the scheduler (Chronos) comes with a Mac install, and a Chronos you made yourself is left alone unless you pass
-`--reinstall-chronos`; `--relay-url https://<host>` also sets up the bridge.
+through; the scheduler (Chronos) comes with every install, on a Mac and on Linux, and a Chronos you made yourself is left alone unless
+you pass `--reinstall-chronos`; `--relay-url https://<host>` also sets up the bridge.
 
 `--agent-dir <path>` picks another folder (a non-empty folder that is not a Talos agent is refused, and a CLAUDE.md you
 tuned is never overwritten); `--yes` skips the prompt.

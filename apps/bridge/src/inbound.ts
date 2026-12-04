@@ -13,6 +13,7 @@ import {
   verifyOwnerFrame,
 } from '@talos-app/protocol'
 import { onAgentRecover, resendAgentRecover } from './agent-recover.ts'
+import type { RunCli } from './card-cli.ts'
 import type { CardExpiry } from './card-expiry.ts'
 import { type BridgeContext, defaultThreadRef, postSystemNotice, threadRef } from './context.ts'
 import type { Enrollment } from './enrollment.ts'
@@ -56,7 +57,7 @@ const EPHEMERAL_READ = FRAME_SETS.ephemeralRead
 const OTHER_DURABLE = FRAME_SETS.deliveredOnly
 /**
  * Frames the owner already believes went through when the Mac refuses them: the relay acked the message (the app shows
- * "sent") or answered the notification tap with "done". Their refusal is only final once the relay has it.
+ * "sent"), or answered a card tap or a notification tap with "done". Their refusal is only final once the relay has it.
  */
 const REFUSAL_MUST_ARRIVE = FRAME_SETS.mustHearNo
 const MAX_AGE_MS = 8 * 24 * 3600_000
@@ -75,7 +76,12 @@ const NEWER_NOTICE = () =>
 const SIG_NOTICE_LIMIT = 5
 const SIG_NOTICE_WINDOW_MS = 10 * 60_000
 
-export type InboundOptions = { settleMs?: number; maxSettleMs?: number }
+export type InboundOptions = {
+  settleMs?: number
+  maxSettleMs?: number
+  /** Tests only: what runs a card's commands in place of the real CLI (it would reach the relay's HTTP API). */
+  runCli?: RunCli
+}
 
 export class Inbound {
   private queue: Promise<void> = Promise.resolve()
@@ -145,7 +151,7 @@ export class Inbound {
     readonly ctx: BridgeContext,
     private readonly enroll: Enrollment,
     readonly expiry: CardExpiry,
-    private readonly opts: InboundOptions = {},
+    readonly opts: InboundOptions = {},
   ) {}
 
   /** An owner message found inside another frame (a notification Reply): on its session's lane, like any message. */
@@ -165,8 +171,12 @@ export class Inbound {
 
   // ---- entry points ------------------------------------------------------------------------------------------
 
+  /** The `features` of the relay's last `ready` (a card's pairing code is run only when it lists card-code/1: card-code.ts). */
+  relayFeatures: readonly string[] = []
+
   /** After `ready` the relay re-sends every unconsumed frame in one burst; collect it so old owner items batch. */
-  onReady() {
+  onReady(features: readonly string[] = []) {
+    this.relayFeatures = features
     if (this.ctx.closing) return // stopping: nothing is collected, so nothing is taken up (stopping.ts)
     // A reconnect inside the previous burst's settle window: those items are acked `delivered` and held in `inflight`, so
     // the replay would skip them. Process them now instead of dropping them.
@@ -208,7 +218,11 @@ export class Inbound {
     )
       return this.refuseUnsigned(id, type)
     if (!ephemeral && ctx.store.hasSeen(id)) {
-      if (OTHER_DURABLE.has(type)) this.ack(id, 'delivered') // already dealt with; let the relay forget it
+      const consumable = CONSUMABLE.has(type)
+      if (!consumable && !OTHER_DURABLE.has(type)) return
+      // a refusal that died with the socket is sent again before the ack, as for a frame that parses
+      if (REFUSAL_MUST_ARRIVE.has(type) && !this.resendRefusal(id, type)) return
+      this.ack(id, consumable ? 'consumed' : 'delivered') // already dealt with; let the relay forget it
       return
     }
     if (this.inflight.has(id)) return
@@ -376,7 +390,8 @@ export class Inbound {
 
   private async processBatch(items: Item[], fromReplay: boolean) {
     if (this.ctx.closing) return this.letGo(items) // a settle timer or the queue got here after stop began
-    let backlog: Item[] = []
+    const backlog = new Set<Item>()
+    const dupes = new Set<Item>() // a second copy, under a fresh frame id, of a message already in the backlog
     if (fromReplay) {
       // the owner messages already in this backlog: the same message replayed under a fresh frame id is one message, so its
       // second copy is left to the one-by-one path below, which finds it seen and consumes it without a second note
@@ -394,31 +409,81 @@ export class Inbound {
           !inBacklog.has(msgId)
         ) {
           inBacklog.add(msgId)
-          backlog.push(it)
-        }
+          backlog.add(it)
+        } else if (inBacklog.has(msgId)) dupes.add(it)
       }
-      if (backlog.length < 2) backlog = []
     }
-    // The backlog is told first, before anything else in the replay (hook events after it read in order). It waits on
-    // its sessions' lanes like any message, and the queue waits for it: up to the 5 s undo hold per backlog part, plus
-    // lane work still running from before. A replay with a backlog only comes on a reconnect.
-    if (backlog.length)
-      await this.lanes.run(backlogLanes(this.ctx, backlog), () =>
-        this.guard(backlog[0] as Item, () => this.handleBacklog(backlog), backlog),
-      )
+    // The relay's order is the order the agent is told in. Stale owner messages are folded into one backlog note, but only a run
+    // of them that sit next to each other: a card decision or any other frame between two of them ends the run, so the note
+    // never carries a message past a decision the owner made before it. A run waits on its sessions' lanes like any message, and
+    // the queue waits for it: up to the 5 s undo hold per backlog part, plus lane work still running from before. A replay with
+    // a backlog only comes on a reconnect.
+    let run: Item[] = []
+    // Frames inside a run that do not split it (an integration event, a share, a second copy of a message): told after the run, in order
+    let later: Item[] = []
+    const endRun = async () => {
+      const part = run
+      const rest = later
+      run = []
+      later = []
+      if (part.length >= 2)
+        await this.lanes.run(backlogLanes(this.ctx, part), () =>
+          this.guard(part[0] as Item, () => this.handleBacklog(part), part),
+        )
+      else for (const it of part) await this.processInOrder(it) // a lone stale message is told as itself, as before
+      for (const it of rest) await this.processInOrder(it)
+    }
     for (const it of items) {
-      if (backlog.includes(it)) continue
-      const job = () => this.guard(it, () => this.processOne(it), [it])
-      const plan = lanePlan(this.ctx, it)
-      if (plan === 'barrier') {
-        await this.lanes.idle()
-        await job()
-      } else if (plan) {
-        const keys = plan.anyBusy ? [...new Set([...plan.keys, ...this.lanes.busyKeys()])] : plan.keys
-        if (plan.always || keys.some((k) => this.lanes.busy(k))) void this.lanes.run(keys, job)
-        else await job()
-      } else await job()
+      if (backlog.has(it)) {
+        run.push(it)
+        continue
+      }
+      if (run.length && !this.splitsRun(it, dupes)) {
+        later.push(it)
+        continue
+      }
+      await endRun()
+      await this.processInOrder(it)
     }
+    await endRun()
+  }
+
+  /**
+   * Whether this frame ends a run of backlog messages: the ones the agent must hear in the order the owner acted in. That is an
+   * owner decision or control (FRAME_TABLE `signed: 'owner'` among the consumables: card.resolve, session.control,
+   * thread.session.control, agent.recover, undo.request, plugin.add.request, and a message that is not a second copy) and a
+   * notification tap (native.act). Integration frames (hook.event, hook.digest, share.item, problem.item, peer.message) and a second
+   * copy of a message (it only finds the first one seen) do not.
+   */
+  private splitsRun(it: Item, dupes: Set<Item>): boolean {
+    const type = it.frame.type
+    if (type === 'native.act') return true
+    if (!FRAME_SETS.owner.has(type) || !CONSUMABLE.has(type)) return false
+    if (type !== 'message') return true
+    // a Run is judged on its own age and never folded into a note: it is told after the run it sits in, as it always was
+    if ((it.frame as Of<'message'>).intent === 'run') return false
+    // a message whose signature or device does not check out is refused, not told: it ends nothing
+    return it.owner?.ok === true && !dupes.has(it) && !this.isSeen((it.frame as Of<'message'>).client_msg_id)
+  }
+
+  private async processInOrder(it: Item) {
+    // the lane plan reads the card ledger: a row it cannot read is this frame's failure, not the rest of the replay's
+    let plan: ReturnType<typeof lanePlan> | undefined
+    let planned = false
+    await this.guard(it, async () => {
+      plan = lanePlan(this.ctx, it)
+      planned = true
+    }, [it])
+    if (!planned) return
+    const job = () => this.guard(it, () => this.processOne(it), [it])
+    if (plan === 'barrier') {
+      await this.lanes.idle()
+      await job()
+    } else if (plan) {
+      const keys = plan.anyBusy ? [...new Set([...plan.keys, ...this.lanes.busyKeys()])] : plan.keys
+      if (plan.always || keys.some((k) => this.lanes.busy(k))) void this.lanes.run(keys, job)
+      else await job()
+    } else await job()
   }
 
   /** One bad frame must not stop the queue; it stays unconsumed and the relay re-sends it on the next hello. */
@@ -486,7 +551,7 @@ export class Inbound {
   }
 
   /**
-   * A replayed notification tap or message this Mac already refused. A send only says the frame was handed to
+   * A replayed card tap, notification tap or message this Mac already refused. A send only says the frame was handed to
    * the socket: the first refusal, and the `consumed` after it, may have died with that socket (the relay replaying the
    * frame is the sign), while the relay told the phone "done" or the app shows "sent". So the stored outcome is sent
    * again; the relay turns it into the failed-tap push, or into the message's failed row, once however often it hears it.
@@ -500,8 +565,8 @@ export class Inbound {
     const code = parsed.success ? parsed.data : 'internal'
     // only the code was kept, so the words are rebuilt from it
     const words =
-      type === 'native.act'
-        ? 'That tap did not go through. Open Talos to check.'
+      type === 'native.act' || type === 'card.resolve'
+        ? 'That tap did not go through. Open Talos to check.' // the code does not say whose clock was off, or that none was
         : code === 'stale'
           ? CLOCK_OFF_MESSAGE
           : say({

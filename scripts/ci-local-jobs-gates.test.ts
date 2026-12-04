@@ -1071,9 +1071,12 @@ describe('every place a job leaves steps out says NOT RUN', () => {
 // tools, and refusing stubs for what would start a VM, a container, an app or the network. A run of these harnesses once reached
 // the real colima through docker_up. None of the tests below starts a real tool: every name they reach is a stub or not found.
 describe('the harness PATH is an allow-list: nothing unlisted is found, every refused tool is a stub inside the sandbox', () => {
+  // stdin is /dev/null and HOME is the test's: macOS bash 3.2 reads ~/.bashrc when stdin is a socket (it takes that for sshd), and
+  // Node's pipes are sockets; with no HOME it found the owner's real ~/.bashrc, whose PATH line put ~/.local/bin/claude first.
   const inSandbox = (r: ReturnType<typeof repo>, name: string) =>
     spawnSync('bash', ['-c', `command -v ${name}`], {
-      env: { PATH: r.env.PATH as string },
+      env: { PATH: r.env.PATH as string, HOME: r.home },
+      stdio: ['ignore', 'pipe', 'pipe'],
       encoding: 'utf8',
     }).stdout.trim()
   const aMac = '[ "$1" = -s ] && { echo Darwin; exit 0; }\nexec /usr/bin/uname "$@"'
@@ -1085,6 +1088,15 @@ describe('the harness PATH is an allow-list: nothing unlisted is found, every re
     expect(r.env.HOME).toBe(r.home)
     for (const k of ['BASH_ENV', 'ENV', 'PERL5OPT']) expect(r.env[k], k).toBe('')
     expect(Object.keys(r.env).filter((k) => /^(GIT_(?!CONFIG_)|BASH_FUNC_)/.test(k))).toEqual([])
+  })
+
+  it('the lookup reads no startup file: a .bashrc in the home that puts another claude first is not read', () => {
+    const r = repo()
+    const other = join(r.T, 'other')
+    mkdirSync(other, { recursive: true })
+    writeFileSync(join(other, 'claude'), '#!/bin/bash\nexit 0\n', { mode: 0o755 })
+    writeFileSync(join(r.home, '.bashrc'), `export PATH="${other}:$PATH"\n`)
+    expect(inSandbox(r, 'claude')).toBe(join(r.T, 'bin', 'claude'))
   })
 
   it('every refused tool resolves inside the sandbox, is a refusing stub, and a call refuses (97) and leaves its marker', () => {

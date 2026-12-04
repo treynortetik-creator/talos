@@ -209,7 +209,9 @@ struct ComputerUseDialogTests {
     for line in [menu, phone] {
       for w in Self.neverSaid { #expect(!line.lowercased().contains(w), "\(w): \(line)") }
     }
-    #expect(SupervisorNotice.mainDialog("folder trust") == "folder trust on screen")
+    #expect(SupervisorNotice.mainDialog("folder trust") == "Claude is asking whether to trust this folder. Answer on the agent's screen")
+    #expect(SupervisorNotice.mainDialog("folder trust", popup: true) == "Claude is asking whether to trust this folder. Answer in the Talos popup")
+    #expect(!SupervisorNotice.mainDialog("folder trust").contains("folder trust"), "no internal label")
     #expect(DialogMatcher.Screen.answerless(label: label) && DialogMatcher.Screen.computerUsePermissions.answerless)
     #expect(!DialogMatcher.Screen.answerless(label: "folder trust") && !DialogMatcher.Screen.trust.answerless)
   }

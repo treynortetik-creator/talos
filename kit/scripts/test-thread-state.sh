@@ -355,5 +355,36 @@ SS - '{"source":"startup"}'
 body="$(printf '%s' "$OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"])' | grep -vxF '=== WHERE YOU LEFT OFF (continuity digest) ===' | grep -vxF '=== end continuity ===')"
 grep -q '===' <<<"$body" && no "a run of five equals signs reached the session digest as three in a row" "$(grep -n '===' <<<"$body" | head -3)" || ok "session-start: a STATE with \`=====\` cannot show \`===\` either"
 
+# ---------------------------------------------------------------- inject: the thread's note-pointer list after a compaction or a clear
+LISTS="$SD/reflex-sessions"; mkdir -p "$LISTS"
+for src in compact clear resume startup fork; do
+  printf '{"sent":["wiki/a.md"],"ts":1}' > "$LISTS/thread-trip.json"; printf '{"sent":["wiki/b.md"],"ts":1}' > "$LISTS/thread-other.json"
+  TS inject trip worker "{\"source\":\"$src\"}"
+  case "$src" in
+    compact|clear) { [ "$RC" = 0 ] && [ ! -e "$LISTS/thread-trip.json" ] && [ -f "$LISTS/thread-other.json" ]; } \
+      && ok "inject on $src: the thread's note list is forgotten, a sibling's is not" || no "inject on $src left the thread's note list" ;;
+    *) [ -f "$LISTS/thread-trip.json" ] && ok "inject on $src: the note list stays" || no "inject on $src removed the note list" ;;
+  esac
+done
+printf '{"sent":["wiki/a.md"],"ts":1}' > "$LISTS/thread-trip.json"; : > "$SD/thread-state.off"
+TS inject trip worker '{"source":"compact"}'
+{ [ "$RC" = 0 ] && [ ! -e "$LISTS/thread-trip.json" ]; } && ok "inject: the note list is forgotten with the state kill switch on" || no "kill switch kept the note list"
+rm -f "$SD/thread-state.off"
+printf '{"sent":["wiki/a.md"],"ts":1}' > "$LISTS/thread-trip.json"
+TS inject trip main '{"source":"compact"}'; TS inject BAD worker '{"source":"compact"}'
+[ -f "$LISTS/thread-trip.json" ] && ok "inject: not a worker, or not an exact thread id: no list is touched" || no "a non-worker removed the note list"
+
+# ---------------------------------------------------------------- a lead: its BOARD.md is the state file
+LEADDIR="$SB/lead"; mkdir -p "$LEADDIR"; printf '# Board\n- watch the ferry quota\n' > "$LEADDIR/BOARD.md"
+printf '# trip live state\n- agent folder text\n' > "$STATE"
+OUT="$(printf '%s' '{"source":"startup"}' | env CLAUDE_PROJECT_DIR="$A" TALOS_SESSION_ROLE=worker TALOS_APP_WORKER_THREAD=trip TALOS_APP_THREAD_BOARD="$LEADDIR/BOARD.md" python3 "$A/hooks/thread-state.py" inject "$A" 2>/dev/null)"; RC=$?
+c="$(ctx 2>/dev/null)"
+{ [ "$RC" = 0 ] && grep -q 'watch the ferry quota' <<<"$c" && ! grep -q 'agent folder text' <<<"$c" && grep -q 'from BOARD.md;' <<<"$c"; } \
+  && ok "inject for a lead: its BOARD.md, not threads/<id>.state.md" || no "lead board not injected" "$OUT"
+for bad in "relative/BOARD.md" "$LEADDIR/OTHER.md"; do
+  OUT="$(printf '%s' '{"source":"startup"}' | env CLAUDE_PROJECT_DIR="$A" TALOS_SESSION_ROLE=worker TALOS_APP_WORKER_THREAD=trip TALOS_APP_THREAD_BOARD="$bad" python3 "$A/hooks/thread-state.py" inject "$A" 2>/dev/null)"
+  grep -q 'agent folder text' <<<"$OUT" && ok "a board path that is not an absolute BOARD.md is ignored ($bad)" || no "odd board path was used: $bad"
+done
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

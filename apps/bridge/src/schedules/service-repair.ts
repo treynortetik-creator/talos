@@ -147,8 +147,12 @@ export async function checkRepairs(this: ScheduleService): Promise<number> {
   let raised = 0
   for (const [key, r] of Object.entries(this.sidecar.all.repairs)) {
     if (r.state !== 'waiting') continue
-    // a job that was deleted while Main was fixing it has nothing left to fix
-    if (this.lastGood && !this.lastGood.schedules.some((s) => s.id === r.job)) {
+    // Confirm the deletion across two separate scheduler reads before ending the repair.
+    if (
+      [this.previousGood, this.lastGood].every(
+        (snap) => snap && !snap.schedules.some((s) => s.id === r.job) && !snap.unreadable.some((s) => s.id === r.job),
+      )
+    ) {
       this.sidecar.setRepair(key, { ...r, state: 'repaired' })
       continue
     }

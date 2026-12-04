@@ -61,10 +61,19 @@ struct SignInCardView: View {
     }
     .padding(16)
     .frame(width: 460, height: 300, alignment: .topLeading)
-    .onChange(of: ob.found?.claude?.path) { _, path in
-      guard card.startWhenReady, let path, !ClaudeSignInCoordinator.shared.isRunning, ob.auth != true else { return }
-      card.startWhenReady = false
-      ClaudeSignInCoordinator.shared.start(claude: path, env: ob.loginEnv)
+    // The owner's click waits for the setup check that `show` began, and is used when it ENDS: the path it finds may be the one the card
+    // already had (the app opened the card by itself and located Claude), and a change of path is no trigger for that.
+    .onChange(of: ob.checking) { _, checking in
+      guard !checking, card.startWhenReady else { return }
+      switch ClaudeSignInPlan.cardStart(
+        claudePath: ob.found?.claude?.path, signedIn: ob.auth, running: ClaudeSignInCoordinator.shared.isRunning)
+      {
+      case .start(let claude):
+        card.startWhenReady = false
+        ClaudeSignInCoordinator.shared.start(claude: claude, env: ob.loginEnv)
+      case .drop: card.startWhenReady = false
+      case .keepWaiting: break
+      }
     }
   }
 }

@@ -7,7 +7,10 @@ import TalosDesktopCore
 extension WorkerManager {
   /// Keeps a start for the next tick. `heldSince` stays put, so the hold still ends.
   func hold(_ id: String, resume: Bool, now t: Double, unreadable: Bool = false) {
-    if rt[id]?.heldSince == nil { rt[id]?.heldSince = t }
+    if rt[id]?.heldSince == nil {
+      rt[id]?.heldSince = t
+      rt[id]?.controlHold.action = nil  // a new hold: what an earlier one left is not this one's (`noteHeldControl` marks a control's)
+    }
     rt[id]?.heldResume = resume
     rt[id]?.heldUnreadable = unreadable
   }

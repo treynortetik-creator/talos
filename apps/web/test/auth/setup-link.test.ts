@@ -17,5 +17,9 @@ describe('parseSetupLink', () => {
     expect(parseSetupLink(`https://relay.example/enroll#${code}&fp=short`)).toBeNull()
     expect(parseSetupLink(`https://relay.example/enroll#${code}&fp=${FP}&fp=${FP}`)).toBeNull()
   })
+  test('a link pasted from Notes or Messages, in curly quotes or with spaces, still gives the code', () => {
+    expect(parseSetupLink(`\u201Chttps://relay.example/enroll#${code}\u201D`)).toBe(code)
+    expect(parseSetupLink(`  \u2018${code}\u2019 \u00A0`)).toBe(code)
+  })
   test('garbage gives null', () => expect(parseSetupLink('nonsense')).toBeNull())
 })

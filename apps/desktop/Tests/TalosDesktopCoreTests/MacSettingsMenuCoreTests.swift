@@ -279,3 +279,23 @@ struct RelaunchWatchdogTests {
     #expect(RelaunchWatchdog.start(app: "/home/alex/.build/debug/TalosDesktop") == nil)
   }
 }
+
+@Suite("Voice on this Mac row")
+struct VoiceSettingsPageTests {
+  @Test func theRowOpensTheSharedVoicePaneInTheTalosWindow() {
+    #expect(VoiceSettingsPage.path == "/settings/voice")
+    #expect(AppPath.isValid(VoiceSettingsPage.path), "the window accepts a navigate to it")
+    #expect(NativeToWeb.navigate(path: VoiceSettingsPage.path).javascript() != nil, "and the message reaches the page")
+    #expect(VoiceSettingsPage.title == "Voice on this Mac (free, private)")
+  }
+
+  @Test func withARelayItShowsThePaneAndWithoutOneItSaysWhy() {
+    #expect(VoiceSettingsPage.plan(hasRelay: true) == .showPage(path: "/settings/voice"))
+    guard case .needsRelay(let notice) = VoiceSettingsPage.plan(hasRelay: false) else {
+      Issue.record("expected needsRelay")
+      return
+    }
+    #expect(notice == VoiceSettingsPage.noRelay)
+    #expect(notice.contains(MacSettingsText.connectionPath))
+  }
+}

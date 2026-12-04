@@ -12,7 +12,25 @@ export interface WarmStage {
    * ends' panels are drawn and uploaded. Throws with `code: 'not-ready'` when the stage is gone.
    */
   begin(o: import('./stage.ts').StageOptions): Stage
+  /**
+   * Makes the idle scene's art ready on the kept jar (the atlas and clay patch fetched, the decal built, uploaded and compiled), in
+   * short steps after `pace`. Safe to call again: it does nothing once done. A rejection leaves the stage as it was.
+   */
+  prepareIdle(pace?: () => Promise<void>, signal?: AbortSignal): Promise<void>
+  /** The idle scene on the kept jar, drawn once at its first view. Throws with `code: 'not-ready'` unless `prepareIdle` has finished. */
+  idle(o: import('./stage.ts').IdleOptions): IdleStage
   /** Gives back every GPU object and the context. */
+  dispose(): void
+}
+
+/** The idle scene's 3D side: no loop of its own, the page side calls `frame` at about 24 a second. */
+export interface IdleStage {
+  canvas: HTMLCanvasElement
+  /** Puts the camera, the jar and the figures where the timeline says at `t` seconds (see idle/timeline.ts) and draws once. */
+  frame(t: number): void
+  /** Lowers the render resolution (a share of the device's pixel ratio, at least 1) when frames cost too much. */
+  setQuality(pixelRatio: number): void
+  /** Ends the scene: the canvas leaves the page and the jar goes back as it was. The kept stage stays. */
   dispose(): void
 }
 

@@ -1,5 +1,5 @@
 // The screenshot hotkey's web half (capture_drop -> a pending attachment in a thread's composer, answered by capture_ack).
-import { AgentConfig } from '@talos-app/protocol'
+import { AgentConfig, MAX_MESSAGE_ATTACHMENTS } from '@talos-app/protocol'
 import readyFixture from '@talos-app/protocol/fixtures/frames/ready.json'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
@@ -63,7 +63,7 @@ const composerTakes = (thread: string) => useComposerStore.getState().takeDroppe
 
 beforeEach(() => {
   useSession.setState({ status: 'authed' })
-  useComposerStore.setState({ dropped: {}, dropFocus: {} })
+  useComposerStore.setState({ dropped: {}, dropFocus: {}, chips: {} })
   resetCaptureState()
 })
 afterEach(() => vi.useRealTimers())
@@ -91,6 +91,23 @@ describe('capture_drop', () => {
     expect(await answer).toBe(true)
     expect(t.acks()).toEqual([{ type: 'capture_ack', req: 'r1', ok: true }])
     expect(t.client.sendMessage).not.toHaveBeenCalled() // nothing is sent until the owner sends
+  })
+
+  it('a thread already holding the most files one message carries: answered ok, nothing dropped, the composer there says why', async () => {
+    const t = setup()
+    attachShell(t.shell, t.client, { nav: t.nav })
+    noteViewedThread('trip')
+    const chip = (i: number) => ({ key: `k${i}`, name: `f${i}.txt`, state: 'ready' as const })
+    useComposerStore.setState({ chips: { trip: Array.from({ length: MAX_MESSAGE_ATTACHMENTS }, (_, i) => chip(i)) } })
+    const answer = t.bridge.receive(drop())
+    // answered at once, not after the wait for a composer that will never take it; the Mac app is not told "no thread"
+    expect(t.acks()).toEqual([{ type: 'capture_ack', req: 'r1', ok: true }])
+    expect(dropped('trip')).toHaveLength(0)
+    expect(useComposerStore.getState().notices.trip).toBe(
+      `Only ${MAX_MESSAGE_ATTACHMENTS} files fit in one message. 1 was not added.`,
+    )
+    expect(t.nav).toHaveBeenCalledWith('/t/trip')
+    await answer
   })
 
   it('a thread pinned in the Mac app wins; an unknown or archived one falls back; nothing on screen means the default thread', () => {

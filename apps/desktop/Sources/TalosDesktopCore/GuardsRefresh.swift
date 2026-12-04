@@ -66,6 +66,21 @@ public enum GuardsRefresh {
     return nil
   }
 
+  /// Every guard hook in a settings file, whatever its event: the event, the command, and the bun and cli.ts the command names. The
+  /// agent folder's own `.claude/settings*.json` can hold one an old install wrote (`AgentFolderHooks`).
+  public static func hookPins(settings data: Data?) -> [(event: String, command: String, bun: String, cli: String)] {
+    guard let data, let o = SettingsJSON.object(data), let hooks = o["hooks"] as? [String: Any] else { return [] }
+    var out: [(event: String, command: String, bun: String, cli: String)] = []
+    for event in hooks.keys.sorted() {
+      for entry in (hooks[event] as? [[String: Any]]) ?? [] {
+        for h in (entry["hooks"] as? [[String: Any]]) ?? [] {
+          if let c = h["command"] as? String, let p = pins(command: c) { out.append((event, c, p.bun, p.cli)) }
+        }
+      }
+    }
+    return out
+  }
+
   /// Whether `path` is `root` or inside it.
   public static func isUnder(_ path: String, _ roots: [String]) -> Bool {
     roots.contains { r in

@@ -3,12 +3,13 @@
 // knows (Trusted): the Talos home, Main's ceiling read now, the claude it resolved, and the folder it checked on its own. A thread
 // with an MCP allow list (session_opts.mcp_allow) gets its plan from worker-mcp.ts, written before the launch (P3d3, part 7).
 import { randomBytes } from 'node:crypto'
-import { accessSync, constants, lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { accessSync, constants, existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import {
   AUTO_CONTINUE_AT_LIMIT_DEFAULT,
   dedicatedSettings,
   SPEC_HASH_PATTERN,
+  ThreadPluginList,
   ThreadSessionOpts,
   threadSessionMode,
   type WorkerPlan,
@@ -18,6 +19,7 @@ import {
 import { workerAlwaysRules } from '../always-rules.ts'
 import { ensureDir, writeFileAtomic } from '../fsutil.ts'
 import { planOsSandbox, SWITCH_UNREADABLE_NOTE } from '../guards/os-sandbox.ts'
+import { PATH_ALLOW, PATH_EDIT_OFF_LINE } from '../guards/os-sandbox-folder.ts'
 import { mcpConfigFiles } from '../guards/os-sandbox-mcp.ts'
 import { workerDir } from '../worker/files.ts'
 import {
@@ -30,10 +32,12 @@ import {
   writeProjectCheck,
 } from '../worker/project-settings.ts'
 import { folderChain, sessionFilesProblem } from '../worker/session-files.ts'
-import { claimLeftOut, mcpLeftOutLine } from './launch-notes.ts'
+import { claimLeftOut, claimOnce, mcpLeftOutLine } from './launch-notes.ts'
 import { INSTRUCTIONS_ENTRY, instructionsDigest, type LaunchSpecInputs, launchSpecHash } from './launch-spec.ts'
 import { writeLockedMcp } from './locked-mcp.ts'
+import { mainAutoMemory } from './main-auto-memory.ts'
 import { rootedHookDir } from './rooted-kit.ts'
+import { rootedTrust } from './rooted-trust.ts'
 import { strictlyInside } from './sub-thread-folder.ts'
 import { workerAllowRules } from './worker-allow.ts'
 import { prepareWorkerFolder } from './worker-folder-prep.ts'
@@ -49,6 +53,8 @@ import {
 import { unreadOpts, workerLaunch } from './worker-launch-plan.ts'
 import {
   claudeJsonHome,
+  pluginServers,
+  threadPluginSplit,
   visibleMcpNames,
   type WorkerMcpPlan,
   WorkerMcpWriteError,
@@ -83,12 +89,9 @@ import {
   buildWorkerSpec,
   cleanMcpEntry,
   PERMISSION_FLAGS,
-  permissionHookCommand,
   validateSpec,
   type WorkerInputs,
   WorkerSpecRefused,
-  workerHookFixed,
-  workerStatusLineCommand,
 } from './worker-spec.ts'
 import { effectiveOpts, ownOpts, subLaunch } from './worker-subthreads.ts'
 import { threadMcp, threadSystemPrompt } from './worker-thread-plan.ts'
@@ -101,6 +104,13 @@ type RawThread = {
   session?: unknown
   session_opts?: unknown
   parent_id?: unknown
+  plugins?: unknown
+}
+
+/** The thread's own `plugins` list, when it is one the schema reads (a list it cannot read is none: the launch is as before). */
+const ownPlugins = (t: { plugins?: unknown }): { threadPlugins?: string[] } => {
+  const r = ThreadPluginList.safeParse(t.plugins)
+  return r.success ? { threadPlugins: r.data } : {}
 }
 
 const isRawObject = (v: unknown): v is Record<string, unknown> =>
@@ -151,6 +161,7 @@ export function dedicatedThreads(raw: unknown, agentDir: string): WorkerThread[]
         idleParkMin: opts.success ? opts.data.idle_park_min : ThreadSessionOpts.parse({}).idle_park_min,
         ...(opts.success && opts.data.compact_window !== undefined ? { compactWindow: opts.data.compact_window } : {}),
         ...(eff.mcpAllow !== undefined ? { mcpAllow: eff.mcpAllow } : {}),
+        ...ownPlugins(t),
         sub: {
           parentId: sub.parentId,
           ownCwd: sub.ownCwd,
@@ -174,6 +185,7 @@ export function dedicatedThreads(raw: unknown, agentDir: string): WorkerThread[]
       idleParkMin: o.idle_park_min,
       ...(o.compact_window !== undefined ? { compactWindow: o.compact_window } : {}),
       ...(mcpAllow !== undefined ? { mcpAllow } : {}),
+      ...ownPlugins(t),
       ...unreadOpts(t.session_opts, opts.success),
     })
   }
@@ -465,6 +477,35 @@ function startSwitches(i: PlannerInputs, thread: string, folder: string, dry: bo
  */
 type PlanRequest = WorkerPlanRequest
 
+/** Main's ceiling widened by the servers of the thread's own plugins (and only those), for one launch. The owner's tap on the
+ * add-plugin card (or on the card for its list) gave this thread those plugins, servers included; they are not Main's, since they
+ * are not switched on at user scope. */
+function withOwnPluginServers(
+  ceiling: MainCeiling,
+  claudeDir: Parameters<typeof pluginServers>[0],
+  folder: Parameters<typeof pluginServers>[1],
+  threadPlugins: string[],
+): MainCeiling {
+  if (threadPlugins.length === 0) return ceiling
+  const ownNames = new Set(threadPlugins.map((k) => k.split('@')[0]))
+  const ownServers = [...pluginServers(claudeDir, folder, threadPlugins).keys()].filter((k) =>
+    ownNames.has(k.split(':')[1]),
+  )
+  return ownServers.length > 0
+    ? { ...ceiling, mcpServers: [...new Set([...ceiling.mcpServers, ...ownServers])] }
+    : ceiling
+}
+
+/** Main's auto-memory (its folder, or off as Main has it), which every worker mirrors. Not told: undefined (the key is left out,
+ * Claude Code's default) and one audit line says so; a folder with no MEMORY.md gets a line too. */
+function workerMemory(i: PlannerInputs, read: ReturnType<typeof mainRead>, thread: string) {
+  const memory = mainAutoMemory(i.claudeDirOf?.(read.env) ?? i.claudeDir, i.agentDir, i.userHome, read.args, read.env)
+  if (!memory) i.audit?.('worker_memory_dir_unknown', { thread })
+  else if ('autoMemoryDirectory' in memory && !existsSync(join(memory.autoMemoryDirectory, 'MEMORY.md')))
+    i.audit?.('worker_memory_dir_empty', { thread })
+  return memory
+}
+
 /** The plan function WorkerManager takes: one start's launch, or why it may not start. */
 export function workerPlanner(given: PlannerInputs) {
   return (p: PlanRequest): WorkerPlan => {
@@ -588,7 +629,13 @@ export function workerPlanner(given: PlannerInputs) {
       'problem' in src
         ? src
         : 'rooted' in src && src.rooted
-          ? rootedWorkerHook(src.source, p.baseEnv, i.resolvePython, fences)
+          ? rootedWorkerHook(
+              src.source,
+              p.baseEnv,
+              i.resolvePython,
+              fences,
+              'verified' in src ? src.verified : undefined,
+            )
           : installWorkerHook(
               i.talosHome,
               src.source,
@@ -604,10 +651,16 @@ export function workerPlanner(given: PlannerInputs) {
     }
     const sw = startSwitches(i, p.thread.id, folder, p.dry === true, isAgentFolder)
     if ('refusal' in sw) return refuse(sw.refusal)
-    const planned = threadMcp(i, p, !!sw.osSandbox, folder, isAgentFolder, others)
+    // the thread's own plugin list: the installed ones are switched on in this launch (and count as on for its MCP list, which then judges their
+    // servers like any plugin's), the rest are skipped and said so
+    const own = threadPluginSplit(i.claudeDir, p.thread.threadPlugins)
+    for (const key of own?.missing ?? []) audit?.('worker_plugin_not_installed', { thread: p.thread.id, plugin: key })
+    const threadPlugins = own?.use ?? []
+    const planned = threadMcp(i, p, !!sw.osSandbox, folder, isAgentFolder, others, threadPlugins)
     if ('refusal' in planned) return refuse(planned.refusal)
     const mcp = planned.mcp
-    const main = mainCeiling(i, read)
+    const main = withOwnPluginServers(mainCeiling(i, read), i.claudeDir, folder, threadPlugins)
+    const memory = workerMemory(i, read, p.thread.id)
     const permissionFlag = main.permissionArgs.find((a) => PERMISSION_FLAGS.test(a)) ?? null
     try {
       const sessionRules = sessionSettingsRules(i, read, [...fences, ...chain], !sw.threadFence)
@@ -628,9 +681,10 @@ export function workerPlanner(given: PlannerInputs) {
         model: p.thread.model,
         effort: p.thread.effort,
         compactWindow: p.thread.compactWindow,
+        ...(threadPlugins.length > 0 ? { threadPlugins } : {}),
         nonce: p.nonce,
         permissionFlag,
-        preamble: workerPreamble(i.agentDir, p.thread.id),
+        preamble: workerPreamble(i.agentDir, p.thread.id, isAgentFolder ? null : folder),
         settingSources: sources,
         // outside the agent folder the preamble and the thread's instruction files come from the worker's own file
         systemPromptFile: !isAgentFolder,
@@ -648,6 +702,7 @@ export function workerPlanner(given: PlannerInputs) {
         autoContinueAtLimit: sw.autoContinueAtLimit,
         // the thread's stored Always allow rules, read now: a rule removed since the last start is not in this file
         alwaysAllow: workerAlwaysRules(i.talosHome, p.thread.id),
+        ...(memory ? { autoMemory: memory } : {}),
       }
       const spec = buildWorkerSpec(inputs) // checks the sandbox block too (validateSpec's osSandbox)
       validateSpec(spec, {
@@ -664,14 +719,7 @@ export function workerPlanner(given: PlannerInputs) {
         settingSources: sources,
         outsideAgentFolder: !isAgentFolder,
         rootedHookDir: rootedDir,
-        // the whole command, built here from root's file and the supervisor's own values, never read back from the spec
-        rootedHook: rooted
-          ? {
-              script: hook.script,
-              command: permissionHookCommand(hook.script, hook.python, workerHookFixed(inputs)),
-              statusLine: workerStatusLineCommand(inputs),
-            }
-          : null,
+        ...rootedTrust(rooted ? hook : null, inputs, i.agentDir),
       })
       if (!p.dry) {
         prepareWorkerFolder(i, p.thread, audit, isAgentFolder ? null : folder)
@@ -696,6 +744,12 @@ export function workerPlanner(given: PlannerInputs) {
         audit?.('mcp_left_out', { thread: p.thread.id, servers: leftNames.join(', ') })
         if (claimLeftOut(leftNames)) leftNote = mcpLeftOutLine(leftNames)
       }
+      // stored path edit rules left out while the lock is on: told once per run, as the left-out servers are
+      const pathOff =
+        !!sw.osSandbox &&
+        !p.dry &&
+        workerAlwaysRules(i.talosHome, p.thread.id).some((r) => PATH_ALLOW.test(r)) &&
+        claimOnce(PATH_EDIT_OFF_LINE)
       return {
         ...workerLaunch(
           p.thread.id,
@@ -710,8 +764,12 @@ export function workerPlanner(given: PlannerInputs) {
             : null,
           sw.unreadable,
         ),
-        ...(leftNote
-          ? { lockNote: [sw.unreadable ? SWITCH_UNREADABLE_NOTE : null, leftNote].filter(Boolean).join('. ') }
+        ...(leftNote || pathOff
+          ? {
+              lockNote: [sw.unreadable ? SWITCH_UNREADABLE_NOTE : null, leftNote, pathOff ? PATH_EDIT_OFF_LINE : null]
+                .filter(Boolean)
+                .join('. '),
+            }
           : {}),
         settingsJSON: spec.settingsJSON,
         cwd: spec.cwd,

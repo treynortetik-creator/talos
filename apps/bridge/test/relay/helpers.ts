@@ -32,6 +32,7 @@ export async function closeWorlds(): Promise<void> {
   await Promise.all(servers.splice(0).map((s) => s.stop(true)))
   railwayTestSeam.url = undefined
   releaseFeedTestSeam.url = undefined
+  releaseFeedTestSeam.timeoutMs = undefined
 }
 
 /**

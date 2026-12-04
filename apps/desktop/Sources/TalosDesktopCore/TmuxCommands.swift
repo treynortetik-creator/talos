@@ -77,6 +77,8 @@ public struct TmuxCommands: Equatable, Sendable {
     return v.0 > minimumVersion.0 || (v.0 == minimumVersion.0 && v.1 >= minimumVersion.1)
   }
 
+  /// Ends this socket's server (and the agent in it). Only the owner's "Reset and start" sends it.
+  public func killServer() -> [String] { base + ["kill-server"] }
   public func hasSession() -> [String] { base + ["has-session", "-t", sessionTarget] }
 
   /// tmux expands `-c` as a format, so a folder literally named `#{l:..}` would run somewhere else than the one checked.
@@ -85,25 +87,31 @@ public struct TmuxCommands: Equatable, Sendable {
 
   /// No pane command takes an environment: a pane runs `LaunchFile.tmuxArgv`, and its variables are in that file. `-e` would
   /// put every value in tmux's argv, where `ps` shows it, and on a server's first session in the server's global environment.
-  public func newSession(argv: [String], cwd: String, cols: Int = 120, rows: Int = 40) -> [String] {
+  public func newSession(argv: [String], cwd: String, cols: Int = 120, rows: Int = 40, markers: [String: String] = [:]) -> [String] {
     base + [
       "new-session", "-d", "-P", "-F", "#{pane_id}", "-s", session, "-x", String(cols), "-y", String(rows), "-c",
       Self.literalArg(Self.literalPath(cwd)),
-    ] + ["--"] + argv.map(Self.literalArg)
+    ] + ["--"] + argv.map(Self.literalArg) + markerCommands(markers)
+  }
+
+  /// The launch markers as commands of the SAME tmux invocation (`; set-option …` after the command that makes the pane): a session never
+  /// exists without them, so a Talos that dies right after the launch still finds its own agent marked at the next start.
+  public func markerCommands(_ markers: [String: String]) -> [String] {
+    markers.keys.sorted().flatMap { [";", "set-option", "-t", "\(sessionTarget):", "@\($0)", Self.literalArg(markers[$0] ?? "")] }
   }
 
   /// A fresh window for the agent when our pane is gone but the session still holds someone else's pane.
-  public func newWindow(argv: [String], cwd: String) -> [String] {
+  public func newWindow(argv: [String], cwd: String, markers: [String: String] = [:]) -> [String] {
     base + ["new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "\(sessionTarget):", "-c", Self.literalArg(Self.literalPath(cwd))]
-      + ["--"] + argv.map(Self.literalArg)
+      + ["--"] + argv.map(Self.literalArg) + markerCommands(markers)
   }
 
   /// Respawns the pane and clears its history in the same tmux invocation. The two run back to back inside the server, before
   /// the new child can print: a separate `clear-history` after this one could run after a child that exits at once had printed
   /// its last line, and wipe it (OBSERVED, tmux 3.8: the line was in history once "Pane is dead" scrolled it there).
-  public func respawnPane(argv: [String], cwd: String) -> [String] {
+  public func respawnPane(argv: [String], cwd: String, markers: [String: String] = [:]) -> [String] {
     base + ["respawn-pane", "-k", "-t", paneTarget, "-c", Self.literalArg(Self.literalPath(cwd))]
-      + ["--"] + argv.map(Self.literalArg) + [";", "clear-history", "-t", paneTarget]
+      + ["--"] + argv.map(Self.literalArg) + [";", "clear-history", "-t", paneTarget] + markerCommands(markers)
   }
 
   public static let paneStateFormat =
@@ -112,6 +120,20 @@ public struct TmuxCommands: Equatable, Sendable {
   public func paneState() -> [String] { base + ["display-message", "-p", "-t", paneTarget, Self.paneStateFormat] }
 
   public func capturePane() -> [String] { base + ["capture-pane", "-p", "-J", "-t", paneTarget] }
+
+  /// The screen and the pane's last output time in one tmux invocation: the server runs the two back to back, so no output lands
+  /// between them. A repaint on the screen is then paired with its own output time, never an older one read before it.
+  public func captureWithActivity() -> [String] {
+    capturePane() + [";", "display-message", "-p", "-t", paneTarget, "#{window_activity}"]
+  }
+
+  /// `captureWithActivity`'s answer: the capture as `capturePane` prints it, and the output time on the line after it. nil when that
+  /// last line is not a time.
+  public static func parseCaptureWithActivity(_ out: String) -> (text: String, activity: Double)? {
+    let body = out.hasSuffix("\n") ? String(out.dropLast()) : out
+    guard let cut = body.lastIndex(of: "\n"), let activity = Double(body[body.index(after: cut)...]) else { return nil }
+    return (String(body[...cut]), activity)
+  }
 
   /// The screen with its colours (`-e`): the placeholder in Claude's input box is dim, a draft is not (`InputBoxAttributes`).
   public func capturePaneEscaped() -> [String] { base + ["capture-pane", "-e", "-p", "-J", "-t", paneTarget] }

@@ -53,12 +53,24 @@ public enum OnboardingText {
   public static let firstStartDone = "Done. Your agent is running and its Talos bridge is live."
   public static let firstStartStalled = "Claude has not finished starting. Choose Restart your agent in the menu bar item to try again."
   public static let firstStartTerminal =
-    "Claude is showing a question that only you can answer (a folder trust). Open Terminals\u{2026} in the menu bar item and look at the pane."
+    "Claude is showing a question that Talos can't offer here yet. Answer it from \(MacWords.agentScreenPath)."
   public static let firstStartSafety =
-    "Claude is asking whether to use a project connector (an MCP server), or whether to run with permission checks off. Answer in the Talos popup."
+    "Claude is asking whether to trust this folder, whether to use a project connector (an MCP server), or whether to run with permission checks off. Answer in the Talos popup."
   public static let firstStartSignIn = "Claude is signed out. Choose Sign in to Claude again in the menu bar item, then follow the steps in that window."
   public static let firstStartApiKey = "Claude found an API key in your environment and is asking whether to use it. Answer in the Talos popup."
   public static let firstStartBlocked = "Another agent is already using this account, so yours did not start. Close it, then choose Start your agent in the menu bar item."
+  /// The start was blocked by another agent in this folder (or a leftover one the app can end): the buttons are in Advanced.
+  public static let firstStartFolderBusy =
+    "Another Talos agent is already running in this folder, so yours did not start. Choose \u{201C}" + BlockedText.stopItButton + "\u{201D} to end it, or Cancel."
+  /// The same for a leftover Telegram connector: its own sentence, not "in this folder".
+  public static let firstStartTelegramBusy =
+    "A leftover Telegram connector is still running, so yours did not start. Choose \u{201C}" + BlockedText.stopItButton + "\u{201D} to end it, or Cancel."
+  public static func firstStartBusy(_ blockers: [TakeoverCheck.Blocker]) -> String {
+    blockers.contains { $0.resource != .telegram && $0.isStoppable } ? firstStartFolderBusy : firstStartTelegramBusy
+  }
+  /// A session Talos cannot tell is its own is still running at its terminal: the one answer is Start anyway.
+  public static let firstStartEarlierSession =
+    "An earlier Talos agent is still running, so yours did not start. If it is the one you started, choose \u{201C}" + BlockedText.startAnywayButton + "\u{201D} to use it."
   public static let firstStartStopped = "Your agent stopped before it finished starting. Choose Start your agent in the menu bar item."
 
   // Rules

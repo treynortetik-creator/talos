@@ -286,14 +286,14 @@ describe('root install.sh: Chronos comes with Talos', () => {
   })
 
   it(
-    '--no-chronos still installs without Chronos, and the help no longer offers it',
+    '--no-chronos still installs without Chronos, and the help calls it a switch for the tests',
     () => {
       const sb = sandbox()
       const r = run(sb, ['--no-app', '--yes', '--no-chronos'])
       expect(r.code, r.out).toBe(0)
       expect(existsSync(cfgOf(sb.home))).toBe(false)
       const help = spawnSync('bash', [join(REPO, 'install.sh'), '--help'], { encoding: 'utf8' })
-      expect(`${help.stdout}${help.stderr}`).not.toContain('--no-chronos')
+      expect(`${help.stdout}${help.stderr}`).toContain('--no-chronos      for the tests only')
       expect(`${help.stdout}${help.stderr}`).not.toMatch(/--chronos-(repo|ref)/)
     },
     scaled(300_000),

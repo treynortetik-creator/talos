@@ -8,7 +8,13 @@ struct OnboardingExtras: Equatable {
   var downloadElapsed: TimeInterval = 0
   var signInLink: String?
   var signInWantsCode = false
+  /// The agent folder is being updated ("Update it" was pressed): the ready screen says so.
+  var updatingFolder = false
   var failureDetail: String?
+  /// Setup ended with nowhere to open a chat yet (no Talos server): the last screen says so instead of closing on nothing.
+  var finalNoServer = false
+  /// Copy details was pressed on the failed screen showing now.
+  var detailsCopied = false
 }
 
 /// The buttons and links of every screen, handed in by the coordinator (a screenshot passes empty ones).
@@ -25,6 +31,13 @@ struct OnboardingActions {
   var wordsMatch: (NSEvent?, NSButton) -> Void = { _, _ in }
   var wordsDontMatch: () -> Void = {}
   var retryPairing: () -> Void = {}
+  /// A start that failed: try again, or copy the details.
+  var startAgain: () -> Void = {}
+  var macTryAgain: () -> Void = {}
+  var copyDetails: () -> Void = {}
+  /// The last screen with no server: open the settings for its address, or just close.
+  var openSettings: () -> Void = {}
+  var finishDone: () -> Void = {}
   var showAppleWindow: () -> Void = {}
   /// Not enough free space for Apple's install: look again.
   var recheckSpace: () -> Void = {}
@@ -32,6 +45,11 @@ struct OnboardingActions {
   var openStorage: () -> Void = {}
   /// Asks Apple's installer without the space check (Apple's own installer has the final say).
   var tryAnyway: () -> Void = {}
+  /// The update card's primary button.
+  var updateFolder: () -> Void = {}
+  /// Opens the folder picker; the setup goes on with the folder chosen.
+  var chooseAnotherFolder: () -> Void = {}
+  var reportBug: () -> Void = {}
 }
 
 /// The setup window's one view: the screen for the flow's step. Pure of any process; `OnboardingCoordinator` feeds it.
@@ -46,15 +64,18 @@ struct OnboardingRootView: View {
       case .welcome: WelcomeScreen(actions: actions)
       case .ready:
         switch flow.download {
-        case .offline(let p): OfflineScreen(flow: flow, pct: p, failed: nil, extras: extras, actions: actions)
-        case .failed(let p, let m): OfflineScreen(flow: flow, pct: p, failed: m, extras: extras, actions: actions)
+        case .offline(let p): OfflineScreen(flow: flow, pct: p, extras: extras, actions: actions)
+        case .failed(_, let failure): StoppedScreen(flow: flow, failure: failure, actions: actions)
         default: ReadyScreen(flow: flow, extras: extras, actions: actions)
         }
       case .appleTools: AppleToolsScreen(flow: flow, actions: actions)
       case .signIn: SignInScreen(flow: flow, extras: extras, actions: actions)
+      case .startTalos: StartScreen(flow: flow, extras: extras, actions: actions)
+      case .thisMac: ThisMacScreen(flow: flow, extras: extras, actions: actions)
       case .phone: PhoneScreen(flow: flow, actions: actions)
       case .pair: PairScreen(flow: flow, actions: actions)
-      case .hello: Color.clear  // the Talos window takes over; nothing of the setup is left on screen
+      case .hello:
+        if extras.finalNoServer { NoServerScreen(actions: actions) } else { Color.clear }  // the Talos window takes over; nothing of the setup is left on screen
       }
     }
     .frame(width: OB.width, height: OB.height)
@@ -128,8 +149,8 @@ private struct ReadyScreen: View {
         HStack(spacing: 24) {
           Robot(size: 96, decorative: true)
           VStack(alignment: .leading, spacing: 8) {
-            Text(OnboardingCopy.readyTitle).font(OB.heading(30)).accessibilityAddTraits(.isHeader)
-            muted(OnboardingCopy.readyBody)
+            Text(extras.updatingFolder ? OnboardingCopy.updatingTitle : OnboardingCopy.readyTitle).font(OB.heading(30)).accessibilityAddTraits(.isHeader)
+            muted(extras.updatingFolder ? OnboardingCopy.updatingBody : OnboardingCopy.readyBody)
           }
         }
         VStack(alignment: .leading, spacing: 10) {
@@ -241,12 +262,11 @@ private struct AppleWindowSketch: View {
   }
 }
 
-// MARK: Offline (and any other stop of the download)
+// MARK: Offline (the one stop that goes on by itself)
 
 private struct OfflineScreen: View {
   var flow: OnboardingFlow
   var pct: Int
-  var failed: String?
   var extras: OnboardingExtras
   var actions: OnboardingActions
 
@@ -258,8 +278,8 @@ private struct OfflineScreen: View {
             .frame(width: 96, height: 96).background(RoundedRectangle(cornerRadius: 24).fill(OB.paper))
             .overlay(RoundedRectangle(cornerRadius: 24).stroke(OB.line, lineWidth: 1)).accessibilityHidden(true)
           VStack(alignment: .leading, spacing: 8) {
-            Text(failed == nil ? OnboardingCopy.offlineTitle : OnboardingCopy.readyTitle).font(OB.heading(30)).accessibilityAddTraits(.isHeader)
-            muted(failed == nil ? OnboardingCopy.offlineBody : OnboardingCopy.downloadStopped)
+            Text(OnboardingCopy.offlineTitle).font(OB.heading(30)).accessibilityAddTraits(.isHeader)
+            muted(OnboardingCopy.offlineBody)
           }
         }
         VStack(alignment: .leading, spacing: 10) {
@@ -272,13 +292,7 @@ private struct OfflineScreen: View {
         }
         HStack(spacing: 12) {
           Image(systemName: "info.circle").font(.system(size: 18)).foregroundStyle(OB.muted).accessibilityHidden(true)
-          VStack(alignment: .leading, spacing: 4) {
-            Text(OnboardingCopy.offlineNote).font(OB.body(14)).foregroundStyle(OB.muted)
-            if let failed {
-              DisclosureGroup(OnboardingCopy.details) { Text(failed).font(OB.body(12)).foregroundStyle(OB.muted).textSelection(.enabled) }
-                .font(OB.body(12)).foregroundStyle(OB.muted)
-            }
-          }
+          Text(OnboardingCopy.offlineNote).font(OB.body(14)).foregroundStyle(OB.muted)
           Spacer(minLength: 0)
         }
         .padding(.horizontal, 16).padding(.vertical, 14)
@@ -288,6 +302,51 @@ private struct OfflineScreen: View {
       .padding(.horizontal, 64)
     } footer: {
       Button(OnboardingCopy.offlineButton, action: actions.tryAgain).buttonStyle(PillStyle()).keyboardShortcut(.defaultAction)
+    }
+  }
+}
+
+// MARK: A stop that needs the owner (never says "checks again", never retries by itself)
+
+private struct StoppedScreen: View {
+  var flow: OnboardingFlow
+  var failure: SetupFailure
+  var actions: OnboardingActions
+
+  var body: some View {
+    OBFrame(flow: flow) {
+      VStack(alignment: .leading, spacing: 20) {
+        HStack(spacing: 24) {
+          Image(systemName: "exclamationmark.triangle").font(.system(size: 36, weight: .regular)).foregroundStyle(OB.danger)
+            .frame(width: 96, height: 96).background(RoundedRectangle(cornerRadius: 24).fill(OB.paper))
+            .overlay(RoundedRectangle(cornerRadius: 24).stroke(OB.line, lineWidth: 1)).accessibilityHidden(true)
+          VStack(alignment: .leading, spacing: 8) {
+            Text(failure.heading).font(OB.heading(30)).accessibilityAddTraits(.isHeader)
+            muted(failure.sentence)
+          }
+        }
+        if !failure.lines.isEmpty {
+          VStack(alignment: .leading, spacing: 6) {
+            ForEach(failure.lines, id: \.self) { Text($0).font(OB.body(14)).foregroundStyle(OB.muted) }
+          }
+          .padding(.horizontal, 16).padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading)
+          .background(RoundedRectangle(cornerRadius: 12).fill(OB.paper))
+          .overlay(RoundedRectangle(cornerRadius: 12).stroke(OB.line, lineWidth: 1))
+        }
+      }
+      .padding(.horizontal, 64)
+    } footer: {
+      HStack(spacing: 12) {
+        if let label = failure.primaryLabel {
+          Button(label, action: failure.primary == .updateIt ? actions.updateFolder : actions.tryAgain).buttonStyle(PillStyle())
+            .keyboardShortcut(.defaultAction)
+        }
+        if failure.offersAnotherFolder {
+          Button(SetupFailure.chooseAnotherFolderLabel, action: actions.chooseAnotherFolder)
+            .buttonStyle(PillStyle(kind: failure.primary == nil ? .primary : .outline))
+        }
+        Button(SetupFailure.reportBugLabel, action: actions.reportBug).buttonStyle(LinkStyle())
+      }
     }
   }
 }
@@ -340,6 +399,90 @@ private struct SignInScreen: View {
       Button(OnboardingCopy.back, action: actions.back).buttonStyle(.plain).font(OB.body(14)).foregroundStyle(OB.muted).frame(minHeight: 44)
       Spacer()
       Text(OnboardingCopy.signInFooter).font(OB.body(13)).foregroundStyle(OB.muted)
+    }
+  }
+}
+
+// MARK: 3b Starting Talos (before any pairing is offered)
+
+private struct StartScreen: View {
+  var flow: OnboardingFlow
+  var extras: OnboardingExtras
+  var actions: OnboardingActions
+
+  var body: some View {
+    OBFrame(flow: flow) {
+      VStack(alignment: .leading, spacing: 20) {
+        if case .failed(let why) = flow.start {
+          Text(OnboardingCopy.startFailedTitle).font(OB.heading(30)).accessibilityAddTraits(.isHeader)
+          Text(why).font(OB.body(15)).foregroundStyle(OB.danger).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+          muted(OnboardingCopy.sendThis, size: 14)
+        } else {
+          Text(OnboardingCopy.startTitle).font(OB.heading(30)).accessibilityAddTraits(.isHeader)
+          muted(OnboardingCopy.startBody)
+          HStack(spacing: 10) {
+            OBSpinner(size: 20)
+            Text(OnboardingCopy.startConnecting).font(OB.body(15, .medium))
+          }
+        }
+      }
+      .padding(.horizontal, 64)
+    } footer: {
+      if case .failed = flow.start {
+        Button(extras.detailsCopied ? OnboardingCopy.copiedDetails : OnboardingCopy.copyDetails, action: actions.copyDetails).buttonStyle(PillStyle(kind: .outline, padding: 20))
+        Button(OnboardingCopy.startAgain, action: actions.startAgain).buttonStyle(PillStyle()).keyboardShortcut(.defaultAction)
+      }
+    }
+  }
+}
+
+// MARK: 3c This Mac's own chat window
+
+private struct ThisMacScreen: View {
+  var flow: OnboardingFlow
+  var extras: OnboardingExtras
+  var actions: OnboardingActions
+
+  var body: some View {
+    OBFrame(flow: flow) {
+      VStack(alignment: .leading, spacing: 20) {
+        Text(OnboardingCopy.macTitle).font(OB.heading(30)).accessibilityAddTraits(.isHeader)
+        if case .failed(let why) = flow.mac {
+          Text(why).font(OB.body(15)).foregroundStyle(OB.danger).fixedSize(horizontal: false, vertical: true)
+          muted(OnboardingCopy.sendThis, size: 14)
+        } else {
+          muted(OnboardingCopy.macBody)
+          HStack(spacing: 10) {
+            OBSpinner(size: 20)
+            Text(OnboardingCopy.macWorking).font(OB.body(15, .medium))
+          }
+        }
+      }
+      .padding(.horizontal, 64)
+    } footer: {
+      if case .failed = flow.mac {
+        Button(extras.detailsCopied ? OnboardingCopy.copiedDetails : OnboardingCopy.copyDetails, action: actions.copyDetails).buttonStyle(PillStyle(kind: .outline, padding: 20))
+        Button(OnboardingCopy.tryAgain, action: actions.macTryAgain).buttonStyle(PillStyle()).keyboardShortcut(.defaultAction)
+      }
+    }
+  }
+}
+
+// MARK: 5 The end with no server to open a chat through yet
+
+private struct NoServerScreen: View {
+  var actions: OnboardingActions
+
+  var body: some View {
+    OBFrame(flow: nil) {
+      VStack(alignment: .leading, spacing: 20) {
+        Text(OnboardingCopy.doneNoServerTitle).font(OB.heading(30)).accessibilityAddTraits(.isHeader)
+        muted(MacSettingsText.noRelayYet)
+      }
+      .padding(.horizontal, 64)
+    } footer: {
+      Button(OnboardingCopy.doneButton, action: actions.finishDone).buttonStyle(PillStyle(kind: .outline, padding: 20))
+      Button(OnboardingCopy.openSettings, action: actions.openSettings).buttonStyle(PillStyle()).keyboardShortcut(.defaultAction)
     }
   }
 }
@@ -486,17 +629,7 @@ private struct QRBox: View {
     .accessibilityElement(children: .ignore)
   }
 
-  static func image(for text: String) -> NSImage? {
-    guard let f = CIFilter(name: "CIQRCodeGenerator") else { return nil }
-    f.setValue(Data(text.utf8), forKey: "inputMessage")
-    f.setValue("M", forKey: "inputCorrectionLevel")
-    guard let out = f.outputImage else { return nil }
-    let scaled = out.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
-    let rep = NSCIImageRep(ciImage: scaled)
-    let img = NSImage(size: rep.size)
-    img.addRepresentation(rep)
-    return img
-  }
+  static func image(for text: String) -> NSImage? { QRImage.make(for: text) }
 }
 
 /// An orange pill that is a real `NSButton`, so the click can be checked: only the owner's own mouse answers the four words.
@@ -541,6 +674,7 @@ struct OnboardingWindowView: View {
   @ObservedObject var model: SupervisorController
   @ObservedObject private var coordinator: OnboardingCoordinator
   @Environment(\.dismissWindow) private var dismissWindow
+  @Environment(\.openWindow) private var openWindow
   private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
   init(model: SupervisorController) {
@@ -553,7 +687,9 @@ struct OnboardingWindowView: View {
     OnboardingRootView(flow: coordinator.flow, extras: coordinator.extras, actions: coordinator.actions)
       .onAppear {
         OnboardingDismissal.clear(home: NSHomeDirectory())  // opened again (the menu or a launch): the earlier close is forgotten
+        coordinator.windowOpened()
         coordinator.setCloseWindow { dismissWindow(id: "onboarding") }
+        coordinator.setOpenSettings { SettingsRouter.open(.advanced) { openWindow(id: $0) } }
         // A Mac that is already set up never sees the new screens (an existing install, or this one finished).
         if !OnboardingMarker.isNeeded(configured: model.configured, pending: OnboardingMarker.isPending(home: NSHomeDirectory())),
           coordinator.flow.step == .welcome

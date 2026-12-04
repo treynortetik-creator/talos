@@ -10,10 +10,13 @@ import {
   type ErrorCodeT,
   effectiveModelList,
   type FrameOf,
+  fixedBuiltinCommands,
   type InventoryCommandT,
   isStoppedAtMacReason,
+  leadThreadFor,
   newUlid,
   planPaletteRun,
+  SESSION_TYPE_COMMAND_FEATURE,
   type SessionInventoryT,
   SessionState,
   type SessionStateT,
@@ -23,7 +26,7 @@ import { useEffect, useMemo } from 'react'
 import { type StoreApi, useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
 import { NotSentError, type TalosClient, TalosClientError, useTalosClient } from '../../lib/client.ts'
-import { CONTROL_TIMEOUT_MS, isModOnline, NO_ANSWER_TEXT, SLOW_CONTROL_TIMEOUT_MS } from './logic.ts'
+import { CONTROL_TIMEOUT_MS, isModOnline, NEEDS_UPDATE_TEXT, NO_ANSWER_TEXT, SLOW_CONTROL_TIMEOUT_MS } from './logic.ts'
 
 export type Outcome = {
   kind: 'ok' | 'pending' | 'error'
@@ -54,6 +57,7 @@ export type ControlFields =
   | { action: 'compact'; args?: string }
   | { action: 'clear' }
   | { action: 'command'; command: string; args?: string }
+  | { action: 'type_command'; command: string; args?: string }
   | { action: 'agent_stop'; agent_id: string }
 
 export function buildControlFrame(threadId: string, controlId: string, f: ControlFields): Record<string, unknown> {
@@ -64,7 +68,7 @@ export function buildControlFrame(threadId: string, controlId: string, f: Contro
     action: f.action,
     ...(f.action === 'stop' ? { turn_id: f.turn_id } : {}),
     ...(f.action === 'agent_stop' ? { agent_id: f.agent_id } : {}),
-    ...(f.action === 'command' ? { command: f.command, source: 'builtin' } : {}),
+    ...(f.action === 'command' || f.action === 'type_command' ? { command: f.command, source: 'builtin' } : {}),
     ...('args' in f && f.args !== undefined ? { args: f.args } : {}),
   }
 }
@@ -116,6 +120,8 @@ export type SessionController = {
   clear(threadId: string): Promise<Outcome>
   /** `/model x`, `/effort x`, ...: any built-in through planPaletteRun. */
   command(threadId: string, name: string, args: string): Promise<Outcome>
+  /** Whether the thread has a session of its own (itself or its parent): the mod is Main's, so its commands are typed there. */
+  ownSession(threadId: string): boolean
   /** A picked or typed `/` command: planPaletteRun decides message vs control. */
   runPalette(threadId: string, pick: { source: string; name: string; args: string }): Promise<Outcome>
   /** docs/SUBAGENTS.md 6.2: a signed `session.control {action:'agent_stop', agent_id}` for one row. */
@@ -214,7 +220,9 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
               action: f.action,
               ts: new Date(now()).toISOString(),
               ...(f.action === 'stop' ? { turn_id: f.turn_id } : {}),
-              ...(f.action === 'command' ? { command: f.command, source: 'builtin' } : {}),
+              ...(f.action === 'command' || f.action === 'type_command'
+                ? { command: f.command, source: 'builtin' }
+                : {}),
               ...('args' in f && f.args !== undefined ? { args: f.args } : {}),
             },
             { now: now(), state: s.state, inventory: s.inventory, allowedModels: allowedModels() },
@@ -248,10 +256,25 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     return answered
   }
 
+  const ownSession = (threadId: string): boolean => {
+    const config = client.store.getState().config
+    return !!config && leadThreadFor(config, threadId) !== undefined
+  }
+
   async function runPalette(threadId: string, pick: { source: string; name: string; args: string }): Promise<Outcome> {
     const s = store.getState()
-    const plan = planPaletteRun(pick, { inventory: s.inventory, allowedModels: allowedModels() })
+    // the mod is Main's: a thread with its own session never goes through it
+    const plan = planPaletteRun(pick, {
+      inventory: s.inventory,
+      allowedModels: allowedModels(),
+      modOnline: s.modOnline && !ownSession(threadId),
+    })
     if (!plan.ok) return local(plan.message, plan.code)
+    // an older bridge reads type_command as a forged frame: sent only when the Mac lists it
+    if (plan.kind === 'control' && plan.action === 'type_command') {
+      const listed = client.store.getState().presence.features?.includes(SESSION_TYPE_COMMAND_FEATURE) === true
+      if (!listed) return local(NEEDS_UPDATE_TEXT)
+    }
     if (plan.kind === 'message') {
       try {
         await client.sendMessage({ threadId, text: plan.text })
@@ -268,8 +291,8 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
       label,
       threadId,
       plan.args
-        ? { action: 'command', command: plan.command, args: plan.args }
-        : { action: 'command', command: plan.command },
+        ? { action: plan.action, command: plan.command, args: plan.args }
+        : { action: plan.action, command: plan.command },
     )
   }
 
@@ -344,12 +367,13 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     clear: (threadId) => runPalette(threadId, { source: 'builtin', name: 'clear', args: '' }),
     command: (threadId, name, args) => runPalette(threadId, { source: 'builtin', name, args }),
     runPalette,
+    ownSession,
     typed(threadId, text) {
       const m = /^\/(\S+)(?:\s+(.*))?$/s.exec(text.trim())
       const inv = store.getState().inventory
-      if (!m || !inv) return null
+      if (!m) return null
       const name = m[1] as string
-      const same: InventoryCommandT[] = inv.commands.filter((c) => c.name === name)
+      const same: InventoryCommandT[] = (inv?.commands ?? fixedBuiltinCommands()).filter((c) => c.name === name)
       if (!same.some((c) => c.source === 'builtin') || same.some((c) => c.source !== 'builtin')) return null
       return () => runPalette(threadId, { source: 'builtin', name, args: (m[2] ?? '').trim() })
     },

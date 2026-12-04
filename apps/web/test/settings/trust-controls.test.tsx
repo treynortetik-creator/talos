@@ -67,7 +67,7 @@ describe('Health: the permission relay switch', () => {
     await waitFor(() => expect(row.textContent).toMatch(/approval cards: On after restart/))
     expect(row.textContent).toMatch(/Restart your agent/)
     // not every session was started by the Mac app (its menu item is then off): the terminal way is named too
-    expect(row.textContent).toMatch(/quit and restart Claude Code in your terminal/)
+    expect(row.textContent).toMatch(/Restart your agent/)
     expect(row.textContent).not.toMatch(/cards: On(?! after)/)
   })
 

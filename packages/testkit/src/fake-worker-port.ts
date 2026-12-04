@@ -179,6 +179,8 @@ export type FakeWorkerPortOptions = {
   procTable?: () => WorkerProc[] | null
   /** The reap of what a cut session left running throws. */
   reapFails?: boolean
+  /** Is this pid the pane of a launch with this nonce (none: the port offers no proof, so no pane is ever taken and the host is never asked). */
+  paneProof?: (pid: number, nonce: string) => boolean
   /** Where everything the lifecycle sends out is also recorded, in order (a golden trace). */
   trace?: (e: unknown[]) => void
 }
@@ -238,6 +240,7 @@ export function fakeWorkerPort(base: FakeClock, o: FakeWorkerPortOptions) {
       processes: {
         table: () => procs(),
         argv: () => null,
+        ...(o.paneProof ? { launchedHere: o.paneProof } : {}),
         bootMs,
         reap: async (nonce, notBeforeMs) => {
           if (o.reapFails) throw new Error('reap failed')

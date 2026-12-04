@@ -8,12 +8,23 @@ public enum WorkerUsage {
   /// The file the status line writes, beside the session's settings file.
   public static func path(talosHome: String, threadId: String) -> String { talosHome + "/workers/" + threadId + "/usage.json" }
 
-  /// The recorder: reads the status-line JSON on stdin, keeps `rate_limits` and the session id, writes them with `at` through a
-  /// temporary file and a rename, prints "Talos: <model> | 7d: N%" and exits 0 on anything. The model's name: every character outside
-  /// [A-Za-z0-9 .()+-] made a space, runs of spaces made one, from its first letter or digit, cut at 40 and never ending in a space; N
-  /// rounded and held to 0-100, the " | 7d" part left out with no reading. No name left: plain "Talos", with no reading either. The key guard allows exactly that row under Claude's input box (BoxFrame.talosStatusLine). No backslash and no single quote in it.
+  /// The window file the same status line writes beside it (protocol usage-readings.ts `workerContextPath`).
+  public static func contextPath(talosHome: String, threadId: String) -> String { talosHome + "/workers/" + threadId + "/context.json" }
+
+  /// The recorder: reads the status-line JSON on stdin, keeps `rate_limits` (each figure only when it is a finite number under 1e15 in
+  /// size; the `spend_limit` window also `used_usd` and `limit_usd` the same way and `period` when daily, weekly or monthly) and the
+  /// session id, writes them with `at` through a temporary file and a rename. With a context window in the status line (a whole number,
+  /// 1,000 to 20,000,000) and a session id it also writes `{v, session_id, window, at}` to `context.json` beside the usage file, the
+  /// true window for the bridge's context meter.
+  ///
+  /// It prints "Talos: <model> | 7d: N%" and exits 0 on anything. The model's name: every character outside [A-Za-z0-9 .()+-] made a
+  /// space, runs of spaces made one, from its first letter or digit, cut at 40 and never ending in a space; N rounded and held to
+  /// 0-100, the " | 7d" part left out with no reading. No name left: plain "Talos", with no reading either. The key guard allows
+  /// exactly that row under Claude's input box (BoxFrame.talosStatusLine). No backslash and no single quote in it.
   public static let recorderSource = """
     import json, os, sys, time
+    def num(v):
+        return type(v) in (int, float) and -1e15 < v < 1e15
     def main():
         p = sys.argv[1]
         try:
@@ -22,17 +33,33 @@ public enum WorkerUsage {
             d = {}
         if not isinstance(d, dict):
             d = {}
+        sid = str(d.get("session_id") or "")[:64]
         r = d.get("rate_limits")
         if isinstance(r, dict) and r:
             keep = {}
             for k, w in list(r.items())[:6]:
                 if isinstance(k, str) and len(k) <= 24 and isinstance(w, dict):
-                    keep[k] = {x: w[x] for x in ("used_percentage", "resets_at") if type(w.get(x)) in (int, float)}
+                    keep[k] = {x: w[x] for x in ("used_percentage", "resets_at") if num(w.get(x))}
+                    if k == "spend_limit":
+                        keep[k].update({x: w[x] for x in ("used_usd", "limit_usd") if num(w.get(x))})
+                        if w.get("period") in ("daily", "weekly", "monthly"):
+                            keep[k]["period"] = w["period"]
             try:
                 t = "%s.%d.tmp" % (p, os.getpid())
                 with open(t, "w") as f:
-                    json.dump({"v": 1, "session_id": str(d.get("session_id") or "")[:64], "at": time.time(), "rate_limits": keep}, f)
+                    json.dump({"v": 1, "session_id": sid, "at": time.time(), "rate_limits": keep}, f)
                 os.replace(t, p)
+            except Exception:
+                pass
+        c = d.get("context_window")
+        n = c.get("context_window_size") if isinstance(c, dict) else None
+        if sid and type(n) is int and 1000 <= n <= 20000000:
+            q = os.path.join(os.path.dirname(p), "context.json")
+            try:
+                t = "%s.%d.tmp" % (q, os.getpid())
+                with open(t, "w") as f:
+                    json.dump({"v": 1, "session_id": sid, "window": n, "at": time.time()}, f)
+                os.replace(t, q)
             except Exception:
                 pass
         name = ""

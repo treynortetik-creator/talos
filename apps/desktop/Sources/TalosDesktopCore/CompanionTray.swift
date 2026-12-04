@@ -83,11 +83,14 @@ public struct CompanionTray: Equatable, Sendable {
     }
     let all = native + fromFeed
     t.rows = Array(all.prefix(maxRows))
-    // The page lists at most `CompanionFeed.maxRows` threads. When it hit that cap, the true total is at least what its counts
-    // say, so "+N more" and the button's count are not stuck at 12.
+    // The page lists at most `CompanionFeed.maxRows` threads. When it hit that cap, more threads may be hidden, and the total is the
+    // rows (each thread once) plus, for each state, the threads its count has beyond the rows already shown in that state. A sum of the
+    // counts alone read a shown row twice and left out the ready rows the counts never mention, so "+N more" was wrong both ways. The
+    // page sends no total of its own: a thread with a card that is also working can still be counted in both states.
     var total = all.count
     if f.rows.count >= CompanionFeed.maxRows {
-      total = max(total, native.count + f.needs + f.working + f.queued + f.onCall)
+      func hidden(_ count: Int, _ state: CompanionFeed.RowState) -> Int { max(0, count - f.rows.filter { $0.state == state }.count) }
+      total += hidden(f.needs, .needsYou) + hidden(f.working, .working) + hidden(f.queued, .queued) + hidden(f.onCall, .onCall)
     }
     t.more = max(0, total - maxRows)
     if f.link != .online {

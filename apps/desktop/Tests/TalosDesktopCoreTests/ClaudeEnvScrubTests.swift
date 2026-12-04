@@ -67,7 +67,10 @@ struct ClaudeEnvScrubTests {
   /// target cannot be linked here, so the paths are pinned by source: each file must call the shared helper and none
   /// may hand `ProcessInfo.processInfo.environment` to a claude launch directly.
   @Test(arguments: [
-    ("TalosSupervisor/Supervisor.swift", "LoginShellEnv.build("), ("TalosDesktop/SupervisorController.swift", "LoginShellEnv.build("),
+    // Main's launch environment is built in SupervisorClaude.swift (moved out of Supervisor.swift to keep it under the size cap)
+    ("TalosSupervisor/SupervisorClaude.swift", "LoginShellEnv.build("), ("TalosSupervisor/Supervisor.swift", "Self.launchEnvironment("),
+    // Adopt's lookup runs `claude agents --json`: its environment moved with the lookup out of SupervisorController.swift
+    ("TalosSupervisor/SessionLookup.swift", "LoginShellEnv.build("),
     ("TalosDesktop/TalosAppCLI.swift", "LoginShellEnv.build("), ("TalosDesktop/Onboarding.swift", "LoginShellEnv.build("),
     // "open claude here" starts from the app's own environment, so it scrubs that first, then asks for the shared recipe.
     ("TalosDesktop/TerminalWindow.swift", "ClaudeEnvScrub.scrub("),

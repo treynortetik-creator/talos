@@ -174,9 +174,13 @@ function currentMode(choice: ThemeChoice): ThemeMode {
   return typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
 }
 
+/** The theme this tab last painted. Shared storage can be written by another tab, so it cannot say what this document shows. */
+let painted: AppliedTheme | undefined
+
 /** Puts the applied theme's tokens on the root for the mode in force, or takes them all off for talos. */
 function paintStockTheme(choice: ThemeChoice) {
   const applied = getStockTheme()
+  painted = applied
   const theme = typeof applied === 'string' ? STOCK_THEMES.find((t) => t.name === applied) : applied
   if (applied === 'talos' || !theme) {
     for (const name of [...THEME_TOKEN_NAMES, ...LEGACY_SHAPE_TOKENS])
@@ -207,8 +211,8 @@ export function useStockTheme(): StockThemeId | 'custom' {
     () => 'talos',
   )
 }
-/** True when the config's theme is already what this device shows. */
-export const isStockThemeApplied = (t: AppliedTheme) => same(t, getStockTheme())
+/** True when the config's theme is already what this tab has painted (not merely what storage holds). */
+export const isStockThemeApplied = (t: AppliedTheme) => painted !== undefined && same(t, painted)
 
 let deviceReset = false
 

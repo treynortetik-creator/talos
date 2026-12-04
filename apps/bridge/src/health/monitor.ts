@@ -162,6 +162,8 @@ export class HealthMonitor implements HealthService {
     const live = this.ctx.mod.live
     const expected = live || (seen !== null && now - seen <= MOD_EXPECTED_MS)
     if (this.fts5 === null) this.fts5 = this.ctx.search ? this.ctx.search.available : probeFts5(this.ctx.store.db)
+    // a Mac always reads aloud (the built-in voice is the last step); no engine means no command on a computer without one
+    const ttsEngine = this.ctx.speak?.engine?.() ?? (this.ctx.env.ttsCmd?.length ? 'command' : null)
     const free = this.freeBytes()
     const byAge = mediaByAge(this.ctx)
     return {
@@ -171,7 +173,8 @@ export class HealthMonitor implements HealthService {
         last_seen: live ? iso(now) : expected && seen !== null ? iso(seen) : null,
         expected,
       },
-      tts: Boolean(this.ctx.env.ttsCmd?.length),
+      tts: ttsEngine !== null,
+      ...(ttsEngine ? { tts_engine: ttsEngine } : {}),
       // Voice input is archived, so never on. Still sent: a relay from before the archive requires the field and would drop the beat.
       stt: false,
       sqlite: { fts5: this.fts5 },
