@@ -58,6 +58,8 @@ struct SettingsView: View {
   @State var modeNote = ""
   @State var threads = ThreadChoices.Listing.unreadable
   @State var generalNote = ""
+  @State var joinOpen = false
+  @StateObject var join: JoinServerModel
   @Environment(\.openWindow) var openWindow
   @AppStorage("showDockIcon") var showDock = false
   @AppStorage(CompanionController.Key.replyBanners) var replyBanners = false
@@ -68,6 +70,7 @@ struct SettingsView: View {
 
   init(model: SupervisorController, typedLaunchLine: String? = nil) {
     _model = ObservedObject(wrappedValue: model)
+    _join = StateObject(wrappedValue: JoinServerModel(deps: JoinLive.deps(model: model)))
     self.typedLaunchLine = typedLaunchLine
   }
 

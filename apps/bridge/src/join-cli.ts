@@ -16,12 +16,11 @@
 //   fully denied join-keys/ folder, flushed, then renamed onto its name, so private-key bytes never sit under a name a session can read.
 // The fingerprint is worked out here from the key, never taken from the server.
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, readFileSync, realpathSync, renameSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import {
   bridgeKeyFingerprintFromB64,
-  INVITE_NOT_AN_INVITE,
   isDevInvite,
   JOIN_CODE_RE,
   parseInvite,
@@ -31,9 +30,10 @@ import {
 } from '@talos-app/protocol'
 import type { CliIO } from './cli-main.ts'
 import { assertSecureRelayUrl, type BridgeEnv, type BridgePaths, parseEnvFile, paths } from './config.ts'
-import { ensureDir, mtimeMs, removeFile, writeFileAtomic, writeJsonAtomic } from './fsutil.ts'
+import { ensureDir, removeFile, writeFileAtomic, writeJsonAtomic } from './fsutil.ts'
 import { type Lock, lockTestSeam, takeLock } from './join-lock.ts'
 import { linkFromStdin, StdinTimeout } from './join-stdin.ts'
+import { JOIN_WHY } from './join-text.ts'
 import { readJsonCapped } from './json-capped.ts'
 import {
   ensureKeyDirAt,
@@ -47,33 +47,7 @@ import {
 } from './keys.ts'
 import { RelayHttp } from './relay-http.ts'
 
-export const JOIN_WHY = {
-  used: 'This invite was already used. If that was this Mac and it was reset, ask the person who sent it to reset the server.',
-  expired: 'This invite has expired. Ask the person who sent it for a new one.',
-  revoked: 'This invite was cancelled. Ask the person who sent it for a new one.',
-  hasMac: 'That server already has a Mac connected.',
-  unreachable: "Can't reach that server. Check the link and your internet connection.",
-  notInvite: INVITE_NOT_AN_INVITE,
-  wrongHost:
-    "This invite names a different address than the server's own. Ask the person who sent it to check the server's address setting and send a new invite.",
-  notAccepted:
-    "That server took the invite but didn't accept this Mac's key, so nothing was changed. Try again in a minute.",
-  tooMany: 'Too many tries. Wait a minute and try again.',
-  setup: "Talos couldn't get this computer ready to join. Quit and open Talos, then try again.",
-  busy: 'Another join is already running. Wait a moment and try again.',
-  nothingToUndo: 'There is nothing to undo.',
-  unfinished: "A change to this Mac's server didn't finish. Open Talos to finish it.",
-  stuck: "A change to this Mac's server didn't finish and can't be finished on its own. Open Talos to clear it.",
-  discardRefused:
-    "This Mac can't reach its current server with its current key, so the unfinished change was left as it is.",
-  nothingToDiscard: 'There is no unfinished change to clear.',
-  stdinTimeout: "The invite didn't arrive in time. Try again.",
-  undoFailed: "Talos couldn't put the earlier server back. Quit and open Talos, then try again.",
-  agent: 'Joining a server is done in the Talos app, not from an agent session.',
-  usage: 'Give either the whole invite (--link) or a host and a code (--host and --code), not both.',
-  usageUndo: '--undo stands alone: no invite and no --replace.',
-  usageDiscard: '--discard-unfinished stands alone: no invite, no --replace and no --undo.',
-} as const
+export { JOIN_WHY }
 
 export type JoinCliDeps = {
   /** Saves the relay URL and makes the config when missing (init, quietly). Throws when it cannot. Called only after the relay accepted the key. */
@@ -104,8 +78,10 @@ export type JoinResult =
   /**
    * `need: 'replace'` (with `current_host`): this computer already works with another server; ask the owner, then run again with --replace.
    * `need: 'discard_unfinished'`: a signed change that cannot be finished is in the way; the app runs `join --discard-unfinished`.
+   * `need: 'undo'` / `'rejoin'` (from --discard-unfinished, which has moved the marker aside and changed no key or address): this Mac's
+   *   key and its server do not match; with the earlier server kept, the app offers `--undo`, otherwise a new invite.
    */
-  | { ok: false; why: string; need?: 'replace' | 'discard_unfinished'; current_host?: string }
+  | { ok: false; why: string; need?: 'replace' | 'discard_unfinished' | 'undo' | 'rejoin'; current_host?: string }
 export type Invite = { origin: string; host: string; code: string }
 
 /** The invite named by the arguments, or null. `--link` is the whole pasted text; `--host` and `--code` are its two halves. */
@@ -495,10 +471,12 @@ function finishCrashedUndo(p: BridgePaths, s: Swap, cur: string | undefined): 'r
  */
 function applyUndo(p: BridgePaths, s: Swap, cur: string | undefined): 'repaired' | 'ignored' {
   if (s.prev_url === null || s.old_key_id === null) return 'ignored'
-  if (cur === s.new_key_id) {
-    const aside = keyMeta(p.bridgeKeyReplaced)
+  const aside = keyMeta(p.bridgeKeyReplaced)
+  if (aside?.for_host !== undefined && aside.for_host !== hostOf(s.prev_url)) return 'ignored'
+  // the key in bridge.key is the one to set aside only when it differs from the one to restore: when they are the same key the undo had
+  // already put it back (it died before bridge.env was rewritten), and what is left is the address and the notes
+  if (s.old_key_id !== s.new_key_id && cur === s.new_key_id) {
     if (!aside || aside.key_id !== s.old_key_id || aside.swap_id !== s.id) return 'ignored'
-    if (aside.for_host !== undefined && aside.for_host !== hostOf(s.prev_url)) return 'ignored'
     try {
       storedKeyChecked(p.bridgeKeyReplaced)
     } catch {
@@ -513,6 +491,60 @@ function applyUndo(p: BridgePaths, s: Swap, cur: string | undefined): 'repaired'
   removeFile(p.bridgeKeyReplaced)
   removeFile(swapPath(p))
   return 'repaired'
+}
+
+/** The key kept aside IS the key in use: an undo that moved the key and died before the address and the notes. */
+function keptKeyInUse(p: BridgePaths): boolean {
+  const k = keyMeta(p.bridgeKey)
+  const aside = keyMeta(p.bridgeKeyReplaced)
+  return aside !== undefined && k !== undefined && aside.key_id === k.key_id
+}
+
+/** Would `--undo` do something from this state: the notes and the kept key name one swap, the kept key was made for the address it would restore, and that address is a secure URL? */
+function undoPossible(p: BridgePaths): boolean {
+  const u = undoInputs(p)
+  if (!u) return false
+  if (u.aside.for_host !== undefined && u.aside.for_host !== hostOf(u.prev)) return false
+  try {
+    assertSecureRelayUrl(u.prev)
+  } catch {
+    return false
+  }
+  return true
+}
+
+/**
+ * After an unverifiable marker was moved aside: the key and the address may not belong together (the owner ran `init --relay-url`, or an
+ * undo died halfway). Nothing is changed for that: the answer says what the app should offer. `undo` only when `--undo` can do it,
+ * otherwise `rejoin` (a new invite always works). Undefined when they match, or when all that is left is a spent kept key.
+ */
+function mismatchNeed(p: BridgePaths): JoinResult | undefined {
+  const mismatch = keyHostMismatch(p)
+  if (!mismatch && !(keptKeyInUse(p) && undoPossible(p))) return undefined
+  if (undoPossible(p)) return { ok: false, need: 'undo', why: JOIN_WHY.needUndo }
+  const keyHost = keyMeta(p.bridgeKey)?.for_host ?? ''
+  const at = hostOf(readEnvVar(p, URL_VAR)) ?? ''
+  return {
+    ok: false,
+    need: 'rejoin',
+    why: `This Mac's key belongs to ${keyHost} but it points at ${at}. Join again with an invite from the server you want.`,
+  }
+}
+
+/** The key says it is for one server and bridge.env names another: the two do not belong together. */
+function keyHostMismatch(p: BridgePaths): boolean {
+  const host = keyMeta(p.bridgeKey)?.for_host
+  const at = hostOf(readEnvVar(p, URL_VAR))
+  return host !== undefined && at !== undefined && host !== at
+}
+
+/** Removes every join-keys/kept-* file: only a swap that is not yet saved needs one, and it is done once a swap is saved. */
+function sweepKept(p: BridgePaths): void {
+  try {
+    for (const n of readdirSync(p.bridgeKeyJoinDir)) if (n.startsWith('kept-')) removeFile(join(p.bridgeKeyJoinDir, n))
+  } catch {
+    // no folder
+  }
 }
 
 /** The kept old key and address are for `--undo` until the next successful join; then they go. */
@@ -568,6 +600,10 @@ export async function joinServer(
     }
     // a signed, backed change that cannot be put right is the app's to look at: no join (and nothing it would overwrite) meanwhile
     if (marker === 'ignored') return { ok: false, need: 'discard_unfinished', why: JOIN_WHY.stuck }
+    // key and address of different hosts, and the earlier server is kept: a join from here would stamp the wrong key as the kept one and lose
+    // the real one, so the owner's `--undo` comes first (a marker in the way is cleared first: that is the order the app follows)
+    if (marker !== 'junk' && keyHostMismatch(p) && undoPossible(p))
+      return { ok: false, need: 'undo', why: JOIN_WHY.needUndo }
     const current = hostOf(relayUrl)
     const leaving = current !== undefined && current !== invite.host
     if (leaving && !replace) return needReplace(current)
@@ -687,6 +723,7 @@ async function joinLocked(
         await deps.init(invite.origin) // now, and only now, this computer's relay becomes that server
         await writeSwap(p, { ...swap, phase: 'saved' }, oldKey) // done: a repair now only cleans up
         removeFile(keptPath(p, swap.id)) // the previous swap's undo state is dropped now, and not before
+        sweepKept(p) // and any stray kept state: this swap is saved, nothing needs one
         removeFile(candidatePath(p, invite.host))
         removeFile(swapPath(p))
       } else {
@@ -700,6 +737,7 @@ async function joinLocked(
       stampKeyHost(p, invite.host)
       dropUndoNotes(p) // the next successful join ends the chance to undo the last replace
     }
+    sweepKept(p) // whichever way the join went: it is saved, so no kept undo state is needed any more
   } catch (e) {
     detail(`talos-app: ${(e as Error).message}`)
     try {
@@ -714,6 +752,62 @@ async function joinLocked(
 
 // ---- undo ----------------------------------------------------------------------------------------------------------------
 
+/** What the join or undo answers once the state is as it should be: the address and the key in use now. */
+async function currentAnswer(p: BridgePaths, none: string): Promise<JoinResult> {
+  const url = readEnvVar(p, URL_VAR)
+  const key = await loadKeyFile(p.bridgeKey)
+  return url && key
+    ? { ok: true, host: new URL(url).host, fp: bridgeKeyFingerprintFromB64(key.publicKeyB64) }
+    : { ok: false, why: none }
+}
+
+/** What an undo is made from: the notes in bridge.env, the key kept aside, and the key in use. Undefined when they do not name one swap. */
+function undoInputs(p: BridgePaths) {
+  const prev = readEnvVar(p, PREV_VAR)
+  const id = readEnvVar(p, ID_VAR)
+  const aside = keyMeta(p.bridgeKeyReplaced)
+  const cur = keyMeta(p.bridgeKey)
+  // the kept key must be the one that went with this address, from the same swap
+  if (!prev || prev === NONE || !id || !cur || !aside || aside.swap_id !== id) return undefined
+  return { prev, id, aside, cur }
+}
+
+/**
+ * The undo itself, from the STATE and under the lock: a signed undo marker, then applyUndo. `junk`: a marker nothing can verify is in
+ * the way, and is never written over (--discard-unfinished moves it aside first, and then calls this with false).
+ */
+async function undoFromState(p: BridgePaths, lock: Lock, junk: boolean): Promise<JoinResult> {
+  const u = undoInputs(p)
+  if (!u) return { ok: false, why: JOIN_WHY.nothingToUndo }
+  const { prev, id, aside, cur } = u
+  assertSecureRelayUrl(prev)
+  // a marker this undo chose to ignore is never written over (a stale one of ours, bridge.env no longer backs, is only a leftover)
+  if (junk) return { ok: false, need: 'discard_unfinished', why: JOIN_WHY.stuck }
+  // before anything is written: a key that cannot be read is an error to say, not half an undo
+  storedKeyChecked(p.bridgeKeyReplaced)
+  storedKeyChecked(p.bridgeKey)
+  const marker: Swap = {
+    kind: 'undo',
+    id,
+    phase: 'swapping',
+    prev_url: prev,
+    host: hostOf(readEnvVar(p, URL_VAR)) ?? '',
+    old_key_id: aside.key_id,
+    new_key_id: cur.key_id,
+    held: null,
+  }
+  // signed with the key being restored: it is in bridge.key.replaced until the undo ends, and in bridge.key from then on
+  const restored = await loadKeyFile(p.bridgeKeyReplaced)
+  if (!restored) return { ok: false, why: JOIN_WHY.nothingToUndo }
+  if (!lock.held()) throw new Error('the join lock was lost; nothing was changed')
+  await writeSwap(p, marker, restored)
+  if (applyUndo(p, marker, cur.key_id) !== 'repaired') {
+    removeFile(swapPath(p)) // nothing was changed: the marker was ours and the state would not back it
+    return { ok: false, why: JOIN_WHY.nothingToUndo }
+  }
+  return await currentAnswer(p, JOIN_WHY.nothingToUndo)
+}
+
 /** Puts back the key and the relay address that the last `--replace` kept (and finishes an undo that died halfway). */
 export async function undoJoin(env: BridgeEnv, detail: (line: string) => void = () => {}): Promise<JoinResult> {
   const p = paths(env.home)
@@ -726,52 +820,13 @@ export async function undoJoin(env: BridgeEnv, detail: (line: string) => void = 
   }
   if (!lock) return { ok: false, why: JOIN_WHY.busy }
   try {
-    const done = async (): Promise<JoinResult> => {
-      const url = readEnvVar(p, URL_VAR)
-      const key = await loadKeyFile(p.bridgeKey)
-      return url && key
-        ? { ok: true, host: new URL(url).host, fp: bridgeKeyFingerprintFromB64(key.publicKeyB64) }
-        : { ok: false, why: JOIN_WHY.nothingToUndo }
-    }
     try {
       // a swap or an undo that died halfway: put right, and that is the answer. A marker that is not signed and backed changes nothing.
       const repaired = await repairSwap(p, true, lock)
-      if (repaired === 'repaired') return await done()
+      if (repaired === 'repaired') return await currentAnswer(p, JOIN_WHY.nothingToUndo)
       // signed and backed, and not finishable: the app's `--discard-unfinished` is what clears it
       if (repaired === 'ignored') return { ok: false, need: 'discard_unfinished', why: JOIN_WHY.stuck }
-      const prev = readEnvVar(p, PREV_VAR)
-      const id = readEnvVar(p, ID_VAR)
-      const aside = keyMeta(p.bridgeKeyReplaced)
-      const cur = keyMeta(p.bridgeKey)
-      // the kept key must be the one that went with this address, from the same swap
-      if (!prev || prev === NONE || !id || !cur || !aside || aside.swap_id !== id)
-        return { ok: false, why: JOIN_WHY.nothingToUndo }
-      assertSecureRelayUrl(prev)
-      // a marker this undo chose to ignore is never written over (a stale one of ours, bridge.env no longer backs, is only a leftover)
-      if (repaired === 'junk') return { ok: false, need: 'discard_unfinished', why: JOIN_WHY.stuck }
-      // before anything is written: a key that cannot be read is an error to say, not half an undo
-      storedKeyChecked(p.bridgeKeyReplaced)
-      storedKeyChecked(p.bridgeKey)
-      const marker: Swap = {
-        kind: 'undo',
-        id,
-        phase: 'swapping',
-        prev_url: prev,
-        host: hostOf(readEnvVar(p, URL_VAR)) ?? '',
-        old_key_id: aside.key_id,
-        new_key_id: cur.key_id,
-        held: null,
-      }
-      // signed with the key being restored: it is in bridge.key.replaced until the undo ends, and in bridge.key from then on
-      const restored = await loadKeyFile(p.bridgeKeyReplaced)
-      if (!restored) return { ok: false, why: JOIN_WHY.nothingToUndo }
-      if (!lock.held()) throw new Error('the join lock was lost; nothing was changed')
-      await writeSwap(p, marker, restored)
-      if (applyUndo(p, marker, cur.key_id) !== 'repaired') {
-        removeFile(swapPath(p)) // nothing was changed: the marker was ours and the state would not back it
-        return { ok: false, why: JOIN_WHY.nothingToUndo }
-      }
-      return await done()
+      return await undoFromState(p, lock, repaired === 'junk')
     } catch (e) {
       detail(`talos-app: ${(e as Error).message}`)
       return { ok: false, why: JOIN_WHY.undoFailed }
@@ -787,7 +842,8 @@ export async function undoJoin(env: BridgeEnv, detail: (line: string) => void = 
  * `--discard-unfinished` (the app only): what can be put right is put right; a signed, backed marker that CANNOT be put right is moved
  * aside to join-keys/join.swap.discarded-<time> (never deleted), and only after one signed request with the CURRENT bridge.key to the CURRENT
  * relay address succeeds: that proves the state as it is works, so nothing is lost by letting go of the unfinished change. Otherwise it
- * refuses with a plain sentence and changes nothing.
+ * refuses with a plain sentence and changes nothing. An unsigned or unverifiable marker is never acted on: it is moved aside with no server
+ * asked and no key or address changed; when the key and the address then do not match, the answer is need `undo` or `rejoin`, not ok.
  */
 export async function discardUnfinished(
   env: BridgeEnv,
@@ -817,12 +873,25 @@ export async function discardUnfinished(
       // no marker, or a stale one of ours (bridge.env no longer backs it): nothing blocks. A signed, backed one that cannot be put right,
       // and one nothing can verify (unsigned, or its signer is in no trusted file), are what this clears.
       if (state !== 'ignored' && state !== 'junk') return { ok: false, why: JOIN_WHY.nothingToDiscard }
-      if (!key || !url || !(await relayAcceptsKey(url, key, deps.fetch ?? fetch)))
-        return { ok: false, why: JOIN_WHY.discardRefused }
-      if (!lock.held()) return { ok: false, why: JOIN_WHY.busy }
-      // moved, not deleted, and into the folder the guards, the sandbox and the media check already deny whole
-      ensureKeyDirAt(p.bridgeKeyJoinDir)
-      renameSync(swapPath(p), join(p.bridgeKeyJoinDir, `join.swap.discarded-${Date.now()}`))
+      const moveAside = () => {
+        if (!lock.held()) throw new Error('the join lock was lost; nothing was changed')
+        // moved, not deleted, and into the folder the guards, the sandbox and the media check already deny whole
+        ensureKeyDirAt(p.bridgeKeyJoinDir)
+        renameSync(swapPath(p), join(p.bridgeKeyJoinDir, `join.swap.discarded-${Date.now()}`))
+      }
+      const proven = async () => !!key && !!url && (await relayAcceptsKey(url, key, deps.fetch ?? fetch))
+      if (state === 'junk') {
+        // A marker nothing can verify never drives a key or address change: it is only moved aside, no server asked, whatever the state.
+        moveAside()
+        const need = mismatchNeed(p)
+        if (need) return need
+        // the hosts agree and --undo has nothing to do: a kept key that is the key in use is an undo that finished and died before it removed it
+        if (keptKeyInUse(p)) removeFile(p.bridgeKeyReplaced)
+        return now()
+      }
+      // signed and backed, and it cannot be put right: let go of it only when the current key works at the current server
+      if (!(await proven()) || keyHostMismatch(p)) return { ok: false, why: JOIN_WHY.discardRefused }
+      moveAside()
       return now()
     } catch (e) {
       detail(`talos-app: ${(e as Error).message}`)

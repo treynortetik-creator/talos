@@ -1,4 +1,5 @@
 import Foundation
+import TalosDesktopCore
 
 /// `~/Library/Logs/Talos/desktop.log`: one line per CHANGE of the Terminal screen's tab state, for finding out on an installed app
 /// why the tabs are not there. Booleans and counts only: never a thread name, a thread id or any screen text.
@@ -41,6 +42,12 @@ enum DesktopLog {
   static func setup(_ line: String) {
     let oneLine = line.split(whereSeparator: \.isNewline).joined(separator: " | ")
     lock.withLock { append("\(ISO8601DateFormatter().string(from: Date())) setup: \(String(oneLine.prefix(600)))\n") }
+  }
+
+  /// One line about joining a server: that it started, and how it ended, in a few words. The invite code is taken out of every line.
+  static func join(_ line: String) {
+    let oneLine = line.split(whereSeparator: \.isNewline).joined(separator: " | ")
+    lock.withLock { append("\(ISO8601DateFormatter().string(from: Date())) \(String(JoinRedact.text(oneLine).prefix(300)))\n") }
   }
 
   static func resetForTest() {

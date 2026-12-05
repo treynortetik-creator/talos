@@ -19,9 +19,9 @@ extension WorkerManager {
       return e
     }
     let claude: @Sendable ([String: String]) -> String? = { [weak self] e in
-      guard let path = self?.options.claudePath else { return nil }
-      let found = path.hasPrefix("/") ? path : LoginShellEnv.which(path, path: e["PATH"], isExecutable: FileManager.default.isExecutableFile)
-      return found.flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil }
+      guard let o = self?.options else { return nil }
+      // the lookup threads start with: ~/.local/bin first for claude (`MainClaude`)
+      return MainClaude.find(claudePath: o.claudePath, home: o.home, env: e, isExecutable: FileManager.default.isExecutableFile)
     }
     var d = PhoneSignIn.Deps(
       home: home,

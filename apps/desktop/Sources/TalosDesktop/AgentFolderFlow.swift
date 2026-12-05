@@ -99,7 +99,8 @@ final class AgentFolderFlow: ObservableObject {
           env: ctx.env, home: home, workDir: AutoSetup.appFolder(home: home), scriptPath: Bundle.main.path(forResource: "claude-install", ofType: "sh"))
         installer.log = log
         return ClaudeUpgrader(
-          env: ctx.env, claudePath: sup.currentConfig().claudePath, home: ctx.env["HOME"] ?? home, installer: installer, log: log)
+          env: ctx.env, claudePath: sup.currentConfig().claudePath, home: ctx.env["HOME"] ?? home, installer: installer,
+          lockPath: AutoSetup.appFolder(home: home) + "/claude-update.lock", log: log)
       }
       // install.sh asks `command -v claude`: it must see the claude the agent will launch (nothing else about the PATH changes)
       let base = d.environment
@@ -152,6 +153,8 @@ final class AgentFolderFlow: ObservableObject {
   }
   /// One fetch of the Talos code at a time, whoever asks (the automatic run, a button, a second press).
   private let fetch = SingleFlight<Provisioned?>()
+  /// The Claude Code check of a clone that was already there: one at a time (`claudeReady`).
+  private let claudeCheck = SingleFlight<String?>()
   /// What a provisioner run answered, and whether that run made the tree itself (`CloneProvisioner.runReportingOrigin`).
   struct Provisioned: Sendable { var result: CloneProvisioner.Result; var madeHere: Bool }
   private var fetchSteps = LinesBox()
@@ -433,9 +436,13 @@ final class AgentFolderFlow: ObservableObject {
         }
       }
     }
-    let why = await Task.detached { () -> String? in
-      make().ensure(minimum: ClaudeCodeUpgrade.minimum(cloneRoot: clone), say: say)
-    }.value
+    // one check at a time in this window: a second Create, Adopt or Choose waits for this one and gets its answer (another window or
+    // app waits on the upgrader's file lock)
+    let why = await claudeCheck.run {
+      await Task.detached { () -> String? in
+        make().ensure(minimum: ClaudeCodeUpgrade.minimum(cloneRoot: clone), say: say)
+      }.value
+    }
     if case .provisioning = step { shown = true }
     if let why {
       progress?(.claude, .failed(why))

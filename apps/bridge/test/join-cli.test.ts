@@ -2011,6 +2011,21 @@ console.log('done')
     expect(ok.json.ok).toBe(true)
   })
 
+  test('the 4 KiB cap is for the first LINE: a short first line followed by a big chunk is still the invite (R2-5)', async () => {
+    const home = tempHome()
+    const r = await run(['join', '--link', '-', '--json'], {
+      fetch: okRelay(home).f,
+      home,
+      stdin: `https://relay.example.com/join#c=${CODE}\n${'x'.repeat(9000)}`,
+    })
+    expect(r.json.ok).toBe(true)
+    const stream = new PassThrough()
+    stream.write(`https://relay.example.com/join#c=${CODE}\n${'x'.repeat(9000)}`) // one chunk, as a pipe delivers it
+    const h2 = tempHome()
+    const s = await run(['join', '--link', '-', '--json'], { stream, fetch: okRelay(h2).f, home: h2 })
+    expect(s.json.ok).toBe(true)
+  })
+
   test('a lock whose recorded pid is dead (SIGKILL) is taken over at once, not after five minutes', async () => {
     const dead = Bun.spawn([process.execPath, '-e', ''], { stdout: 'ignore', stderr: 'ignore' })
     await dead.exited
@@ -2290,15 +2305,14 @@ console.log('done')
     expect(u.json).toEqual(needDiscard)
   })
 
-  test('--discard-unfinished clears an unsigned marker and a stale-then-rotated one, behind the signed request of the current key, and then the join works', async () => {
+  test('--discard-unfinished clears an unsigned marker and a stale-then-rotated one (neither can be verified, so no server is asked), and then the join works', async () => {
     // unsigned
     const a = await joinedToA()
     writeFileSync(join(a.home, 'join.swap'), swapMarker({ id: 'planted' }))
     const relay = okRelay(a.home)
     const d = await run(['join', '--discard-unfinished', '--json'], { fetch: relay.f, home: a.home })
     expect(d.json).toMatchObject({ ok: true, host: 'a.example.com' })
-    expect(relay.digests).toHaveLength(1)
-    expect(relay.digests[0]?.url).toContain('https://a.example.com/')
+    expect(relay.digests).toHaveLength(0) // an unsigned marker is never acted on: no proof, no server (R2-1)
     expect(existsSync(join(a.home, 'join.swap'))).toBe(false)
     expect(
       readdirSync(a.home)
@@ -2321,22 +2335,659 @@ console.log('done')
     expect(j2.json.ok).toBe(true)
   })
 
-  test('--discard-unfinished refuses an unsigned marker when the current state does not work, and changes nothing', async () => {
-    const a = await joinedToA()
-    writeFileSync(join(a.home, 'join.swap'), swapMarker({ id: 'planted' }))
-    const before = snapshot(a.home)
-    const refused = fakeRelay(
-      () => a.home,
-      () => ({ ok: true }),
-      200,
-      401,
+  test('--discard-unfinished moves an unverifiable marker aside with NO round trip: an unreachable or refusing server does not keep it (R2-1)', async () => {
+    for (const how of ['unreachable', 'refused'] as const) {
+      const a = await joinedToA()
+      writeFileSync(join(a.home, 'join.swap'), swapMarker({ id: 'planted' })) // unsigned: never acted on, so nothing to prove
+      let calls = 0
+      const f = (async () => {
+        calls++
+        if (how === 'unreachable') throw new TypeError('fetch failed')
+        return new Response('{}', { status: 401 })
+      }) as unknown as typeof fetch
+      const r = await run(['join', '--discard-unfinished', '--json'], { fetch: f, home: a.home })
+      expect(r.json, how).toMatchObject({ ok: true, host: 'a.example.com' })
+      expect(calls, how).toBe(0)
+      expect(existsSync(join(a.home, 'join.swap')), how).toBe(false)
+      expect(
+        readdirSync(join(a.home, 'join-keys')).filter((n) => n.startsWith('join.swap.discarded-')),
+        how,
+      ).toHaveLength(1)
+    }
+  })
+
+  test('--discard-unfinished still needs the signed request for a SIGNED, backed marker, even though an unsigned one does not (R2-1)', async () => {
+    const s = await unrepairable()
+    const before = snapshot(s.home)
+    const down = (async () => {
+      throw new TypeError('fetch failed')
+    }) as unknown as typeof fetch
+    const r = await run(['join', '--discard-unfinished', '--json'], { fetch: down, home: s.home })
+    expect(r.json.ok).toBe(false)
+    expect(snapshot(s.home)).toEqual(before)
+  })
+
+  // ---- an unverifiable marker NEVER drives a key or address change: discard only moves it aside (join-keys/join.swap.discarded-*) ----------
+
+  /** A fetch that fails, and counts. */
+  const down = (calls: { n: number } = { n: 0 }) =>
+    (async () => {
+      calls.n++
+      throw new TypeError('fetch failed')
+    }) as unknown as typeof fetch
+  /** okRelay that counts every request it gets. */
+  const counting = (home: string) => {
+    const r = okRelay(home)
+    const calls = { n: 0 }
+    return {
+      calls,
+      f: (async (...a: Parameters<typeof fetch>) => {
+        calls.n++
+        return r.f(...a)
+      }) as typeof fetch,
+    }
+  }
+  const keyIdIn = (home: string, name: string) => JSON.parse(readFileSync(join(home, name), 'utf8')).key_id as string
+  const urlIn = (home: string) => envVar(home, 'TALOS_APP_RELAY_URL')
+  const setUrl = (home: string, url: string) =>
+    writeFileSync(
+      join(home, 'bridge.env'),
+      readFileSync(join(home, 'bridge.env'), 'utf8').replace(/TALOS_APP_RELAY_URL=\S+/, `TALOS_APP_RELAY_URL=${url}`),
     )
-    const r = await run(['join', '--discard-unfinished', '--json'], { fetch: refused.f, home: a.home })
+  /** The ways a marker ends up unverifiable. */
+  const BREAKS = ['truncated', 'flipped', 'changed', 'renamed'] as const
+  type Break = (typeof BREAKS)[number]
+  /** Breaks the marker in `home` (a signed one for the swap in the notes); a renamed home returns its new place. */
+  async function breakMarker(home: string, how: Break, s: { swapId: string; idA: string; idB: string }) {
+    await plantMarker(home, { id: s.swapId, old_key_id: s.idA, new_key_id: s.idB })
+    if (how === 'truncated') writeFileSync(join(home, 'join.swap'), '')
+    if (how === 'flipped') {
+      const m = JSON.parse(readFileSync(join(home, 'join.swap'), 'utf8'))
+      m.sig = `${m.sig[0] === 'A' ? 'B' : 'A'}${m.sig.slice(1)}`
+      writeFileSync(join(home, 'join.swap'), JSON.stringify(m))
+    }
+    if (how === 'changed') {
+      const m = JSON.parse(readFileSync(join(home, 'join.swap'), 'utf8'))
+      m.phase = 'saved'
+      writeFileSync(join(home, 'join.swap'), JSON.stringify(m))
+    }
+    if (how === 'renamed') {
+      const moved = `${home}-moved`
+      renameSync(home, moved)
+      return moved
+    }
+    return home
+  }
+  const discard = (home: string, f: typeof fetch) => run(['join', '--discard-unfinished', '--json'], { fetch: f, home })
+  const gone = (home: string) =>
+    readdirSync(join(home, 'join-keys')).filter((n) => n.startsWith('join.swap.discarded-'))
+  const keptLeft = (home: string) =>
+    existsSync(join(home, 'join-keys')) ? readdirSync(join(home, 'join-keys')).filter((n) => n.startsWith('kept-')) : []
+  const NEED_UNDO = {
+    ok: false,
+    need: 'undo',
+    why: "This Mac's key and its server don't match after an unfinished change. Undo the last server change to put the earlier one back.",
+  }
+
+  /** A swap in flight: `join B --replace` moved the key (B) but not the address (A). Notes and the kept key (A) are in place. */
+  async function inFlight() {
+    const s = await replacedToB()
+    setUrl(s.home, 'https://a.example.com')
+    return s
+  }
+  /** P4: --undo died after bridge.key got the kept key back (A) but before bridge.env was rewritten; bridge.key.undone holds B. */
+  async function undoDiedAfterKey() {
+    const s = await replacedToB()
+    copyFileSync(join(s.home, 'bridge.key'), join(s.home, 'bridge.key.undone')) // B, set aside by the undo
+    copyFileSync(join(s.home, 'bridge.key.replaced'), join(s.home, 'bridge.key')) // A, put back
+    return s
+  }
+
+  test('R5: a swap in flight (key B, address A) with an unverifiable marker: discard moves it aside and changes NOTHING else, no fetch; it says need undo, and --undo restores the pair', async () => {
+    for (const how of BREAKS)
+      for (const net of ['down', 'up'] as const) {
+        const s = await inFlight()
+        const home = await breakMarker(s.home, how, s)
+        const calls = { n: 0 }
+        const up = counting(home)
+        const r = await discard(home, net === 'down' ? down(calls) : up.f)
+        const label = `${how} ${net}`
+        expect(r.json, label).toEqual(NEED_UNDO)
+        expect(calls.n + up.calls.n, label).toBe(0)
+        expect(keyIdIn(home, 'bridge.key'), label).toBe(s.idB) // unchanged
+        expect(urlIn(home), label).toBe('https://a.example.com')
+        expect(keyIdIn(home, 'bridge.key.replaced'), label).toBe(s.idA)
+        expect(existsSync(join(home, 'bridge.key.undone')), label).toBe(false)
+        expect(existsSync(join(home, 'join.swap')), label).toBe(false)
+        expect(gone(home), label).toHaveLength(1) // moved aside, not deleted
+        // the owner's explicit --undo puts the consistent pair back
+        const u = await run(['join', '--undo', '--json'], { fetch: down(calls), home })
+        expect(u.json, label).toMatchObject({ ok: true, host: 'a.example.com' })
+        expect(keyIdIn(home, 'bridge.key'), label).toBe(s.idA)
+        expect(urlIn(home), label).toBe('https://a.example.com')
+        expect(keyIdIn(home, 'bridge.key.undone'), label).toBe(s.idB)
+      }
+  })
+
+  test('R5: the same swap in flight: a plain --undo, join A and join B --replace answer need discard_unfinished and change nothing; then discard, then --undo', async () => {
+    const s = await inFlight()
+    writeFileSync(join(s.home, 'join.swap'), '')
+    const before = snapshot(s.home)
+    const calls = { n: 0 }
+    const f = down(calls)
+    for (const args of [
+      ['join', '--undo', '--json'],
+      ['join', '--link', `https://a.example.com/join#c=${CODE}`, '--json'],
+      ['join', '--link', `https://b.example.com/join#c=${CODE}`, '--replace', '--json'],
+    ])
+      expect((await run(args, { fetch: f, home: s.home })).json).toEqual(needDiscard)
+    expect(calls.n).toBe(0)
+    expect(snapshot(s.home)).toEqual(before)
+    expect((await discard(s.home, f)).json).toEqual(NEED_UNDO)
+    expect((await run(['join', '--undo', '--json'], { fetch: f, home: s.home })).json).toMatchObject({ ok: true })
+    expect(calls.n).toBe(0)
+  })
+
+  test('R5-1: init --relay-url on a FINISHED replace (key B, address b2) plus a planted marker: discard leaves key, address, kept key and undone alone, with 0 fetches', async () => {
+    const s = await replacedToB()
+    setUrl(s.home, 'https://b2.example.com')
+    writeFileSync(join(s.home, 'join.swap'), '{"kind":"join","truncated')
+    const before = {
+      key: readFileSync(join(s.home, 'bridge.key'), 'utf8'),
+      replaced: readFileSync(join(s.home, 'bridge.key.replaced'), 'utf8'),
+      env: readFileSync(join(s.home, 'bridge.env'), 'utf8'),
+    }
+    const calls = { n: 0 }
+    expect((await discard(s.home, down(calls))).json).toEqual(NEED_UNDO)
+    expect(calls.n).toBe(0)
+    expect(readFileSync(join(s.home, 'bridge.key'), 'utf8')).toBe(before.key)
+    expect(readFileSync(join(s.home, 'bridge.key.replaced'), 'utf8')).toBe(before.replaced)
+    expect(readFileSync(join(s.home, 'bridge.env'), 'utf8')).toBe(before.env)
+    expect(existsSync(join(s.home, 'bridge.key.undone'))).toBe(false)
+    expect(keptLeft(s.home)).toEqual([])
+    expect(gone(s.home)).toHaveLength(1)
+  })
+
+  test('R5-4: a mismatched pair with no notes (init --relay-url on a joined Mac) plus a planted marker: the marker goes aside, nothing else moves, and the answer is need rejoin', async () => {
+    const a = await joinedToA()
+    setUrl(a.home, 'https://c.example.com')
+    writeFileSync(join(a.home, 'join.swap'), '{"kind":"join","truncated')
+    const before = {
+      key: readFileSync(join(a.home, 'bridge.key'), 'utf8'),
+      env: readFileSync(join(a.home, 'bridge.env'), 'utf8'),
+    }
+    const up = counting(a.home)
+    const r = await discard(a.home, up.f)
     expect(r.json).toEqual({
       ok: false,
-      why: "This Mac can't reach its current server with its current key, so the unfinished change was left as it is.",
+      need: 'rejoin',
+      why: "This Mac's key belongs to a.example.com but it points at c.example.com. Join again with an invite from the server you want.",
     })
-    expect(snapshot(a.home)).toEqual(before)
+    expect(up.calls.n).toBe(0)
+    expect(readFileSync(join(a.home, 'bridge.key'), 'utf8')).toBe(before.key)
+    expect(readFileSync(join(a.home, 'bridge.env'), 'utf8')).toBe(before.env)
+    expect(existsSync(join(a.home, 'join.swap'))).toBe(false)
+    expect(gone(a.home)).toHaveLength(1)
+    // asked again (nothing is in the way any more): no marker, nothing to clear
+    expect((await discard(a.home, up.f)).json).toEqual({ ok: false, why: 'There is no unfinished change to clear.' })
+  })
+
+  test('R5-2: a stray join-keys/kept-* is history: a finished replace plus a planted marker clears with 0 fetches, no kept file is made, and an older .undone is not overwritten', async () => {
+    const s = await replacedToB()
+    copyFileSync(join(s.home, 'bridge.key.replaced'), join(s.home, 'bridge.key.undone')) // an older undone key (A)
+    mkdirSync(join(s.home, 'join-keys'), { recursive: true })
+    writeFileSync(join(s.home, 'join-keys', 'kept-stray.key'), '{}')
+    writeFileSync(join(s.home, 'join.swap'), '{"kind":"join","truncated')
+    const before = {
+      key: readFileSync(join(s.home, 'bridge.key'), 'utf8'),
+      undone: readFileSync(join(s.home, 'bridge.key.undone'), 'utf8'),
+      env: readFileSync(join(s.home, 'bridge.env'), 'utf8'),
+    }
+    const calls = { n: 0 }
+    const r = await discard(s.home, down(calls))
+    expect(r.json).toMatchObject({ ok: true, host: 'b.example.com' })
+    expect(calls.n).toBe(0)
+    expect(readFileSync(join(s.home, 'bridge.key'), 'utf8')).toBe(before.key)
+    expect(readFileSync(join(s.home, 'bridge.key.undone'), 'utf8')).toBe(before.undone)
+    expect(readFileSync(join(s.home, 'bridge.env'), 'utf8')).toBe(before.env)
+    expect(keptLeft(s.home)).toEqual(['kept-stray.key']) // nothing made by the discard
+    // and the dead end of a stray kept file is not back: another planted marker clears the same way
+    writeFileSync(join(s.home, 'join.swap'), '')
+    expect((await discard(s.home, down(calls))).json).toMatchObject({ ok: true })
+  })
+
+  test('R5-2: a successful join sweeps stray kept-* files (their swap is saved; nothing needs them)', async () => {
+    const a = await joinedToA()
+    mkdirSync(join(a.home, 'join-keys'), { recursive: true })
+    writeFileSync(join(a.home, 'join-keys', 'kept-stray.key'), '{}')
+    const r = await run(['join', '--link', `https://b.example.com/join#c=${CODE}`, '--replace', '--json'], {
+      fetch: okRelay(a.home).f,
+      home: a.home,
+    })
+    expect(r.json.ok).toBe(true)
+    expect(keptLeft(a.home)).toEqual([])
+  })
+
+  test('R5/P4: the key A is back, the address still B, undone B, an unverifiable marker: discard moves it aside, changes nothing, says need undo; --undo finishes it and B stays', async () => {
+    for (const how of BREAKS) {
+      const s = await undoDiedAfterKey()
+      const home = await breakMarker(s.home, how, s)
+      const calls = { n: 0 }
+      const r = await discard(home, down(calls))
+      expect(r.json, how).toEqual(NEED_UNDO)
+      expect(calls.n, how).toBe(0)
+      expect(keyIdIn(home, 'bridge.key'), how).toBe(s.idA)
+      expect(urlIn(home), how).toBe('https://b.example.com')
+      expect(keyIdIn(home, 'bridge.key.undone'), how).toBe(s.idB)
+      const u = await run(['join', '--undo', '--json'], { fetch: down(calls), home })
+      expect(u.json, how).toMatchObject({ ok: true, host: 'a.example.com' })
+      expect(calls.n, how).toBe(0)
+      expect(keyIdIn(home, 'bridge.key'), how).toBe(s.idA)
+      expect(urlIn(home), how).toBe('https://a.example.com')
+      expect(keyIdIn(home, 'bridge.key.undone'), how).toBe(s.idB)
+      expect(existsSync(join(home, 'bridge.key.replaced')), how).toBe(false)
+    }
+  })
+
+  test('R5/P4: the same where the key in use carries no for_host (the hosts cannot disagree): the kept key being the key in use still says need undo, and nothing moves', async () => {
+    const s = await undoDiedAfterKey()
+    const k = JSON.parse(readFileSync(join(s.home, 'bridge.key'), 'utf8'))
+    k.for_host = undefined
+    writeFileSync(join(s.home, 'bridge.key'), JSON.stringify(k))
+    writeFileSync(join(s.home, 'join.swap'), '')
+    const calls = { n: 0 }
+    const r = await discard(s.home, down(calls))
+    expect(r.json).toEqual(NEED_UNDO)
+    expect(calls.n).toBe(0)
+    expect(urlIn(s.home)).toBe('https://b.example.com')
+    expect(keyIdIn(s.home, 'bridge.key.undone')).toBe(s.idB)
+  })
+
+  test('R4-3: --undo from P4 with NO marker finishes the undo (address back to A, notes gone), and never writes A over bridge.key.undone (B)', async () => {
+    const s = await undoDiedAfterKey()
+    const calls = { n: 0 }
+    const u = await run(['join', '--undo', '--json'], { fetch: down(calls), home: s.home })
+    expect(u.json).toMatchObject({ ok: true, host: 'a.example.com' })
+    expect(calls.n).toBe(0)
+    expect(keyIdIn(s.home, 'bridge.key')).toBe(s.idA)
+    expect(keyIdIn(s.home, 'bridge.key.undone')).toBe(s.idB)
+    expect(urlIn(s.home)).toBe('https://a.example.com')
+    expect(existsSync(join(s.home, 'bridge.key.replaced'))).toBe(false)
+    expect(existsSync(join(s.home, 'join.swap'))).toBe(false)
+  })
+
+  test('R5-5: --undo refuses a kept key that was made for another address than the one it would restore, and changes nothing', async () => {
+    const s = await replacedToB()
+    const k = JSON.parse(readFileSync(join(s.home, 'bridge.key.replaced'), 'utf8'))
+    writeFileSync(join(s.home, 'bridge.key.replaced'), JSON.stringify({ ...k, for_host: 'elsewhere.example.com' }))
+    const before = {
+      key: readFileSync(join(s.home, 'bridge.key'), 'utf8'),
+      env: readFileSync(join(s.home, 'bridge.env'), 'utf8'),
+    }
+    const u = await run(['join', '--undo', '--json'], { home: s.home })
+    expect(u.json.ok).toBe(false)
+    expect(readFileSync(join(s.home, 'bridge.key'), 'utf8')).toBe(before.key)
+    expect(readFileSync(join(s.home, 'bridge.env'), 'utf8')).toBe(before.env)
+    expect(existsSync(join(s.home, 'bridge.key.undone'))).toBe(false)
+  })
+
+  test('R5-5: a lock taken over while the server is asked: the marker is not moved (the held check right before the move)', async () => {
+    const s = await unrepairable()
+    const inner = okRelay(s.home)
+    const stealing = (async (...a: Parameters<typeof fetch>) => {
+      writeFileSync(join(s.home, 'join.lock'), 'someone-else.token\n') // another process took the lock while we waited for the server
+      return inner.f(...a)
+    }) as typeof fetch
+    const r = await discard(s.home, stealing)
+    expect(r.json.ok).toBe(false)
+    expect(existsSync(join(s.home, 'join.swap'))).toBe(true)
+    expect(gone(s.home)).toHaveLength(0)
+  })
+
+  test('R5-6: the key folder is checked BEFORE the marker is moved: a join-keys that is not a plain folder leaves the marker where it is', async () => {
+    const a = await joinedToA()
+    writeFileSync(join(a.home, 'join.swap'), '{"kind":"join","truncated')
+    rmSync(join(a.home, 'join-keys'), { recursive: true, force: true })
+    writeFileSync(join(a.home, 'join-keys'), 'not a folder')
+    const r = await discard(a.home, down())
+    expect(r.json.ok).toBe(false)
+    expect(readFileSync(join(a.home, 'join.swap'), 'utf8')).toBe('{"kind":"join","truncated')
+    // a link to a folder somewhere else: a rename would go through it, so only the check keeps the marker home
+    const b = await joinedToA()
+    writeFileSync(join(b.home, 'join.swap'), '{"kind":"join","truncated')
+    const elsewhere = join(tempHome(), 'elsewhere')
+    mkdirSync(elsewhere)
+    rmSync(join(b.home, 'join-keys'), { recursive: true, force: true })
+    symlinkSync(elsewhere, join(b.home, 'join-keys'))
+    expect((await discard(b.home, down())).json.ok).toBe(false)
+    expect(readFileSync(join(b.home, 'join.swap'), 'utf8')).toBe('{"kind":"join","truncated')
+    expect(readdirSync(elsewhere)).toEqual([])
+  })
+
+  // ---- every need has an exit: discard answers `undo` only when --undo works, else `rejoin`; and the owner walks each to a working state ----
+
+  const NEED_REJOIN = (keyHost: string, at: string) => ({
+    ok: false,
+    need: 'rejoin',
+    why: `This Mac's key belongs to ${keyHost} but it points at ${at}. Join again with an invite from the server you want.`,
+  })
+  const planted = (home: string) => writeFileSync(join(home, 'join.swap'), '{"kind":"join","truncated')
+
+  test('R6-1/P6: a key made by init, then join b, then init --relay-url b2, then a planted marker: discard says rejoin (not undo), and joining b2 with an invite is the exit', async () => {
+    const home = tempHome()
+    await ensureBridgeKey(paths(home)) // the key `init` makes before any address exists
+    const b = await run(['join', '--link', `https://b.example.com/join#c=${CODE}`, '--json'], {
+      fetch: okRelay(home).f,
+      home,
+    })
+    expect(b.json.ok).toBe(true)
+    setUrl(home, 'https://b2.example.com') // init --relay-url b2
+    planted(home)
+    const calls = { n: 0 }
+    const d = await discard(home, down(calls))
+    expect(d.json).toEqual(NEED_REJOIN('b.example.com', 'b2.example.com'))
+    expect(calls.n).toBe(0)
+    expect(urlIn(home)).toBe('https://b2.example.com')
+    // the exit: an invite from b2
+    const j = await run(['join', '--link', `https://b2.example.com/join#c=${CODE}`, '--json'], {
+      fetch: okRelay(home).f,
+      home,
+    })
+    expect(j.json).toMatchObject({ ok: true, host: 'b2.example.com' })
+    expect(fields(home).for_host).toBe('b2.example.com')
+    expect(urlIn(home)).toBe('https://b2.example.com')
+    expect((await discard(home, down())).json).toEqual({ ok: false, why: 'There is no unfinished change to clear.' })
+  })
+
+  test('R4-1/R6-1: need rejoin from a joined Mac whose address was changed by init: the exit is a join with an invite, which ends consistent', async () => {
+    const a = await joinedToA()
+    setUrl(a.home, 'https://c.example.com')
+    planted(a.home)
+    expect((await discard(a.home, down())).json).toEqual(NEED_REJOIN('a.example.com', 'c.example.com'))
+    const j = await run(['join', '--link', `https://c.example.com/join#c=${CODE}`, '--json'], {
+      fetch: okRelay(a.home).f,
+      home: a.home,
+    })
+    expect(j.json).toMatchObject({ ok: true, host: 'c.example.com' })
+    expect(fields(a.home).for_host).toBe('c.example.com')
+  })
+
+  test('R6-4/P5: an --undo that died after bridge.env was rewritten but before .replaced was removed, plus a truncated marker: the pair matches, so discard says ok, removes the spent kept key, and a join works', async () => {
+    const s = await replacedToB()
+    const kept = readFileSync(join(s.home, 'bridge.key.replaced'), 'utf8')
+    expect((await run(['join', '--undo', '--json'], { home: s.home })).json.ok).toBe(true)
+    writeFileSync(join(s.home, 'bridge.key.replaced'), kept) // the undo died before it removed this
+    writeFileSync(join(s.home, 'join.swap'), '')
+    const calls = { n: 0 }
+    const d = await discard(s.home, down(calls))
+    expect(d.json).toMatchObject({ ok: true, host: 'a.example.com' })
+    expect(calls.n).toBe(0)
+    expect(keyIdIn(s.home, 'bridge.key')).toBe(s.idA)
+    expect(urlIn(s.home)).toBe('https://a.example.com')
+    expect(keyIdIn(s.home, 'bridge.key.undone')).toBe(s.idB)
+    expect(existsSync(join(s.home, 'bridge.key.replaced'))).toBe(false)
+    expect(
+      (
+        await run(['join', '--link', `https://a.example.com/join#c=${CODE}`, '--json'], {
+          fetch: okRelay(s.home).f,
+          home: s.home,
+        })
+      ).json.ok,
+    ).toBe(true)
+  })
+
+  test('R6-2: from a mismatched pair (key B, address a, kept A, notes) a join, with or without --replace, answers need undo and changes nothing; --undo is the exit', async () => {
+    const s = await inFlight()
+    const before = snapshot(s.home)
+    const calls = { n: 0 }
+    for (const args of [
+      ['join', '--link', `https://b.example.com/join#c=${CODE}`, '--replace', '--json'],
+      ['join', '--link', `https://a.example.com/join#c=${CODE}`, '--json'],
+    ])
+      expect((await run(args, { fetch: down(calls), home: s.home })).json, args.join(' ')).toEqual(NEED_UNDO)
+    expect(calls.n).toBe(0)
+    expect(snapshot(s.home)).toEqual(before)
+    const u = await run(['join', '--undo', '--json'], { home: s.home })
+    expect(u.json).toMatchObject({ ok: true, host: 'a.example.com' })
+    expect(keyIdIn(s.home, 'bridge.key')).toBe(s.idA)
+    expect(keyIdIn(s.home, 'bridge.key.undone')).toBe(s.idB)
+    // and now a join works, with the right key kept
+    const j = await run(['join', '--link', `https://b.example.com/join#c=${CODE}`, '--replace', '--json'], {
+      fetch: okRelay(s.home).f,
+      home: s.home,
+    })
+    expect(j.json.ok).toBe(true)
+    expect(fields(s.home, 'bridge.key.replaced').key_id).toBe(s.idA)
+  })
+
+  test('R6-3: need undo only when --undo can do it; each term of that is pinned: the notes, the kept key, its swap id, its host, a secure address', async () => {
+    const breaks: Array<[string, (home: string, s: { swapId: string }) => void]> = [
+      [
+        'no swap id note',
+        (h) =>
+          writeFileSync(
+            join(h, 'bridge.env'),
+            readFileSync(join(h, 'bridge.env'), 'utf8').replace(/TALOS_APP_RELAY_SWAP=\S+\n?/, ''),
+          ),
+      ],
+      [
+        'no previous-address note',
+        (h) =>
+          writeFileSync(
+            join(h, 'bridge.env'),
+            readFileSync(join(h, 'bridge.env'), 'utf8').replace(/TALOS_APP_RELAY_URL_PREV=\S+\n?/, ''),
+          ),
+      ],
+      [
+        'previous address is none',
+        (h) =>
+          writeFileSync(
+            join(h, 'bridge.env'),
+            readFileSync(join(h, 'bridge.env'), 'utf8').replace(
+              /TALOS_APP_RELAY_URL_PREV=\S+/,
+              'TALOS_APP_RELAY_URL_PREV=-',
+            ),
+          ),
+      ],
+      [
+        'no swap id on either side',
+        (h) => {
+          writeFileSync(
+            join(h, 'bridge.env'),
+            readFileSync(join(h, 'bridge.env'), 'utf8').replace(/TALOS_APP_RELAY_SWAP=\S+\n?/, ''),
+          )
+          const k = JSON.parse(readFileSync(join(h, 'bridge.key.replaced'), 'utf8'))
+          k.swap_id = undefined
+          writeFileSync(join(h, 'bridge.key.replaced'), JSON.stringify(k))
+        },
+      ],
+      ['no kept key', (h) => rmSync(join(h, 'bridge.key.replaced'))],
+      [
+        'kept key of another swap',
+        (h) => {
+          const k = JSON.parse(readFileSync(join(h, 'bridge.key.replaced'), 'utf8'))
+          writeFileSync(join(h, 'bridge.key.replaced'), JSON.stringify({ ...k, swap_id: 'another' }))
+        },
+      ],
+      [
+        'kept key made for another address',
+        (h) => {
+          const k = JSON.parse(readFileSync(join(h, 'bridge.key.replaced'), 'utf8'))
+          writeFileSync(join(h, 'bridge.key.replaced'), JSON.stringify({ ...k, for_host: 'elsewhere.example.com' }))
+        },
+      ],
+      [
+        'previous address not secure',
+        (h) =>
+          writeFileSync(
+            join(h, 'bridge.env'),
+            readFileSync(join(h, 'bridge.env'), 'utf8').replace(
+              /TALOS_APP_RELAY_URL_PREV=\S+/,
+              'TALOS_APP_RELAY_URL_PREV=http://a.example.com',
+            ),
+          ),
+      ],
+    ]
+    for (const [name, change] of breaks) {
+      const s = await inFlight() // key B, address a, kept A, notes: --undo can do it
+      change(s.home, s)
+      planted(s.home)
+      const r = await discard(s.home, down())
+      expect(r.json, name).toEqual(NEED_REJOIN('b.example.com', 'a.example.com'))
+      expect(keyIdIn(s.home, 'bridge.key'), name).toBe(s.idB)
+      expect(urlIn(s.home), name).toBe('https://a.example.com')
+    }
+    const s = await inFlight()
+    planted(s.home)
+    expect((await discard(s.home, down())).json).toEqual(NEED_UNDO) // control: with everything in place it is undo
+  })
+
+  test('R6-5: a stray kept-* is swept by every successful join: a first join, a same-server join, and a replace', async () => {
+    const stray = (home: string) => {
+      mkdirSync(join(home, 'join-keys'), { recursive: true })
+      writeFileSync(join(home, 'join-keys', 'kept-stray.key'), '{}')
+    }
+    const first = tempHome()
+    stray(first)
+    expect(
+      (
+        await run(['join', '--link', `https://a.example.com/join#c=${CODE}`, '--json'], {
+          fetch: okRelay(first).f,
+          home: first,
+        })
+      ).json.ok,
+    ).toBe(true)
+    expect(keptLeft(first)).toEqual([])
+    const a = await joinedToA()
+    stray(a.home)
+    expect(
+      (
+        await run(['join', '--link', `https://a.example.com/join#c=${CODE}`, '--json'], {
+          fetch: okRelay(a.home).f,
+          home: a.home,
+        })
+      ).json.ok,
+    ).toBe(true)
+    expect(keptLeft(a.home)).toEqual([])
+  })
+
+  test('R4-2: HISTORY is not evidence: a finished replace, a rotated key, or stale-then-rotated, plus a planted marker, is cleared with ZERO fetches, server down, and nothing else moves', async () => {
+    const finished = await replacedToB() // key B, address B, kept A, notes
+    const rotated = await replacedToB()
+    const p = paths(rotated.home)
+    await prepareRotation(p, 1)
+    commitRotation(p) // a new bridge.key with no for_host
+    const stale = await staleThenRotated()
+    for (const [name, home, key, host] of [
+      ['finished replace', finished.home, finished.idB, 'b.example.com'],
+      ['rotated key', rotated.home, undefined, 'b.example.com'],
+      ['stale then rotated', stale.home, undefined, 'a.example.com'],
+    ] as const) {
+      writeFileSync(join(home, 'join.swap'), '{"kind":"join","truncated')
+      const before = { key: readFileSync(join(home, 'bridge.key'), 'utf8'), url: urlIn(home) }
+      const calls = { n: 0 }
+      const r = await discard(home, down(calls))
+      expect(r.json, name).toMatchObject({ ok: true, host })
+      expect(calls.n, name).toBe(0)
+      expect(readFileSync(join(home, 'bridge.key'), 'utf8'), name).toBe(before.key)
+      expect(urlIn(home), name).toBe(before.url)
+      if (key) expect(keyIdIn(home, 'bridge.key'), name).toBe(key)
+      expect(gone(home).length, name).toBe(1)
+    }
+  })
+
+  test('R4-2/R4-4: stale-then-rotated is cleared with no server asked (zero fetches), with the server up as well as down', async () => {
+    const a = await staleThenRotated()
+    const up = counting(a.home)
+    const r = await discard(a.home, up.f)
+    expect(r.json).toMatchObject({ ok: true, host: 'a.example.com' })
+    expect(up.calls.n).toBe(0)
+  })
+
+  test('R4: a signed, backed marker that cannot be put right still needs the server: one fetch, refused when it is down, cleared when it answers', async () => {
+    const s = await unrepairable()
+    const calls = { n: 0 }
+    expect((await discard(s.home, down(calls))).json.ok).toBe(false)
+    expect(calls.n).toBe(1)
+    const up = counting(s.home)
+    expect((await discard(s.home, up.f)).json).toMatchObject({ ok: true })
+    expect(up.calls.n).toBe(1)
+  })
+
+  test('R4: a signed, backed marker that cannot be put right is not let go for a key of one server at the address of another, even when that server answers', async () => {
+    const s = await unrepairable()
+    const k = JSON.parse(readFileSync(join(s.home, 'bridge.key'), 'utf8'))
+    writeFileSync(join(s.home, 'bridge.key'), JSON.stringify({ ...k, for_host: 'b.example.com' }))
+    setUrl(s.home, 'https://c.example.com')
+    const up = counting(s.home)
+    expect((await discard(s.home, up.f)).json.ok).toBe(false)
+    expect(existsSync(join(s.home, 'join.swap'))).toBe(true)
+  })
+
+  test('R3: with no sign of a swap, a planted marker is cleared without the server (the case R2-1 is for): zero fetches', async () => {
+    const a = await joinedToA()
+    writeFileSync(join(a.home, 'join.swap'), '{"kind":"join","truncated')
+    const calls = { n: 0 }
+    const r = await discard(a.home, down(calls))
+    expect(r.json).toMatchObject({ ok: true, host: 'a.example.com' })
+    expect(calls.n).toBe(0)
+  })
+
+  // ---- the takeover gate lives in join-keys/, which is denied whole; whatever sits at it is not allowed to wedge a join ------------
+
+  const deadLockHome = async () => {
+    const dead = Bun.spawn([process.execPath, '-e', ''], { stdout: 'ignore', stderr: 'ignore' })
+    await dead.exited
+    const home = tempHome()
+    writeFileSync(join(home, 'join.lock'), `${dead.pid}.0123456789abcdef\n`)
+    return home
+  }
+
+  test('a folder planted at the OLD gate path (home/join.lock.takeover) wedges nothing: the gate is in join-keys now (R2-2)', async () => {
+    const home = await deadLockHome()
+    mkdirSync(join(home, 'join.lock.takeover'))
+    const r = await run(['join', '--link', `https://relay.example.com/join#c=${CODE}`, '--json'], {
+      fetch: okRelay(home).f,
+      home,
+    })
+    expect(r.json.ok).toBe(true)
+    expect(existsSync(join(home, 'join-keys', 'join.lock.takeover'))).toBe(false) // never left behind
+  })
+
+  test('a folder planted at the NEW gate path is refused with a plain sentence, at once, and a file or link there is cleared (R2-2)', async () => {
+    const home = await deadLockHome()
+    mkdirSync(join(home, 'join-keys'), { recursive: true, mode: 0o700 })
+    mkdirSync(join(home, 'join-keys', 'join.lock.takeover'))
+    const t0 = Date.now()
+    const r = await run(['join', '--link', `https://relay.example.com/join#c=${CODE}`, '--json'], {
+      fetch: okRelay(home).f,
+      home,
+    })
+    expect(Date.now() - t0).toBeLessThan(t(5000))
+    expect(r.json.ok).toBe(false)
+    expect(String(r.json.why)).not.toBe('Another join is already running. Wait a moment and try again.')
+    expect(String(r.json.why)).toMatch(/^[A-Z].*\.$/)
+    rmSync(join(home, 'join-keys', 'join.lock.takeover'), { recursive: true })
+    // a stale file (its writer is gone) and a dangling link are ours to clear
+    for (const plant of ['file', 'link'] as const) {
+      const h = await deadLockHome()
+      mkdirSync(join(h, 'join-keys'), { recursive: true, mode: 0o700 })
+      const gate = join(h, 'join-keys', 'join.lock.takeover')
+      if (plant === 'file') writeFileSync(gate, '999999999\n')
+      else symlinkSync(join(h, 'nowhere'), gate)
+      const ok = await run(['join', '--link', `https://relay.example.com/join#c=${CODE}`, '--json'], {
+        fetch: okRelay(h).f,
+        home: h,
+      })
+      // the first try may only clear the gate; the next one has to work
+      const again = ok.json.ok
+        ? ok
+        : await run(['join', '--link', `https://relay.example.com/join#c=${CODE}`, '--json'], {
+            fetch: okRelay(h).f,
+            home: h,
+          })
+      expect(again.json.ok, plant).toBe(true)
+    }
   })
 
   // ---- the lock: one holder, even when many take over a dead one at once; a live holder is never taken over on age ---------------

@@ -22,6 +22,27 @@ struct SessionLookupTests {
     #expect(found.plan?.pid == 41)
   }
 
+  /// R1-3: Adopt reads the session with the claude threads start (~/.local/bin first), not the first one on a plain PATH.
+  @Test func theAgentsListingRunsTheClaudeInLocalBinNotAnOldOneOnThePath() throws {
+    let root = NSTemporaryDirectory() + "talos-bin-" + UUID().uuidString
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    let marker = root + "/ran"
+    for (dir, name) in [(root + "/old-bin", "old"), (root + "/home/.local/bin", "new")] {
+      try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+      FileManager.default.createFile(
+        atPath: dir + "/claude", contents: Data("#!/bin/sh\necho \(name) >> '\(marker)'\necho '[]'\n".utf8), attributes: [.posixPermissions: 0o755])
+    }
+    let env = ["HOME": root + "/home", "PATH": root + "/old-bin:/usr/bin:/bin"]
+    let bun = snap(40, ["bun", "run", "x.ts"])
+    let claude = snap(41, ppid: 40, pgid: 40, ["/h/.local/bin/claude", "--channels", "server:talos-app"])
+    let table: [Int32: ProcessSnapshot] = [40: bun, 41: claude]
+    let holder = TakeoverCheck.Blocker(resource: .bridge, holderPid: 40, sessionPid: 40, folder: "/home/alex/agent")
+    _ = SessionLookup.look(
+      blockers: [holder], claudePath: "auto", probe: LiveSystem(loginEnv: { env }), snapshot: { table[$0] }, groupPids: { _ in [40, 41] })
+    let said = (try? String(contentsOfFile: marker, encoding: .utf8)) ?? ""
+    #expect(said.split(separator: "\n").allSatisfy { $0 == "new" } && !said.isEmpty, "ran: \(said)")
+  }
+
   @Test func aGroupWithNoClaudeIsRefusedAndAFolderCheckThatFailedIsNoSession() {
     let bun = snap(40, ["bun", "run", "x.ts"])
     let holder = TakeoverCheck.Blocker(resource: .bridge, holderPid: 40, sessionPid: 40, folder: nil)

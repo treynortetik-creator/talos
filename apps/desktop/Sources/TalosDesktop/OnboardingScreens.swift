@@ -28,6 +28,10 @@ struct OnboardingActions {
   var back: () -> Void = {}
   var choosePhone: () -> Void = {}
   var chooseThisMacOnly: () -> Void = {}
+  var chooseJoin: () -> Void = {}
+  var joinBack: () -> Void = {}
+  /// "Start Talos" after a server was joined.
+  var joinDone: () -> Void = {}
   var wordsMatch: (NSEvent?, NSButton) -> Void = { _, _ in }
   var wordsDontMatch: () -> Void = {}
   var retryPairing: () -> Void = {}
@@ -57,6 +61,8 @@ struct OnboardingRootView: View {
   var flow: OnboardingFlow
   var extras = OnboardingExtras()
   var actions = OnboardingActions()
+  /// The Join a server screen's model; nil in a screenshot of the other steps.
+  var join: JoinServerModel?
 
   var body: some View {
     Group {
@@ -74,6 +80,8 @@ struct OnboardingRootView: View {
       case .thisMac: ThisMacScreen(flow: flow, extras: extras, actions: actions)
       case .phone: PhoneScreen(flow: flow, actions: actions)
       case .pair: PairScreen(flow: flow, actions: actions)
+      case .join:
+        if let join { JoinStepScreen(flow: flow, model: join, actions: actions) }
       case .hello:
         if extras.finalNoServer { NoServerScreen(actions: actions) } else { Color.clear }  // the Talos window takes over; nothing of the setup is left on screen
       }
@@ -500,12 +508,14 @@ private struct PhoneScreen: View {
           Text(OnboardingCopy.phoneTitle).font(OB.heading(30)).accessibilityAddTraits(.isHeader)
           muted(OnboardingCopy.phoneBody)
         }
-        HStack(spacing: 16) {
-          choice("iphone", OnboardingCopy.phoneYes, OnboardingCopy.phoneYesBody, strong: true, action: actions.choosePhone)
-          choice("desktopcomputer", OnboardingCopy.phoneNo, OnboardingCopy.phoneNoBody, strong: false, action: actions.chooseThisMacOnly)
+        HStack(spacing: PhoneChoiceLayout.gap) {
+          let c = PhoneChoiceLayout.cards
+          choice(c[0].icon, c[0].title, c[0].detail, strong: true, action: actions.choosePhone)
+          choice(c[1].icon, c[1].title, c[1].detail, strong: false, action: actions.chooseThisMacOnly)
+          choice(c[2].icon, c[2].title, c[2].detail, strong: false, action: actions.chooseJoin)
         }
       }
-      .padding(.horizontal, 64)
+      .padding(.horizontal, PhoneChoiceLayout.sidePadding)
     } footer: {
       Button(OnboardingCopy.back, action: actions.back).buttonStyle(.plain).font(OB.body(14)).foregroundStyle(OB.muted).frame(minHeight: 44)
       Spacer()
@@ -516,11 +526,12 @@ private struct PhoneScreen: View {
     Button(action: action) {
       VStack(alignment: .leading, spacing: 12) {
         Image(systemName: icon).font(.system(size: 34, weight: .regular)).foregroundStyle(OB.ink).frame(height: 40).accessibilityHidden(true)
-        Text(title).font(OB.body(19, .semibold))
-        Text(detail).font(OB.body(14)).foregroundStyle(OB.muted).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+        Text(title).font(OB.body(PhoneChoiceLayout.titleSize, .semibold)).fixedSize(horizontal: false, vertical: true)
+        Text(detail).font(OB.body(PhoneChoiceLayout.detailSize)).foregroundStyle(OB.muted).lineSpacing(PhoneChoiceLayout.lineSpacing)
+          .fixedSize(horizontal: false, vertical: true)
       }
-      .padding(24)
-      .frame(maxWidth: .infinity, minHeight: 180, maxHeight: 180, alignment: .topLeading)
+      .padding(PhoneChoiceLayout.inner)
+      .frame(maxWidth: .infinity, minHeight: PhoneChoiceLayout.cardHeight, maxHeight: PhoneChoiceLayout.cardHeight, alignment: .topLeading)
       .background(RoundedRectangle(cornerRadius: 16).fill(OB.paper))
       .overlay(RoundedRectangle(cornerRadius: 16).stroke(strong ? OB.accent : OB.line, lineWidth: 2))
       .contentShape(RoundedRectangle(cornerRadius: 16))
@@ -529,6 +540,27 @@ private struct PhoneScreen: View {
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("\(title). \(detail)")
     .accessibilityAddTraits(.isButton)
+  }
+}
+
+// MARK: 4c Join a server
+
+struct JoinStepScreen: View {
+  var flow: OnboardingFlow
+  @ObservedObject var model: JoinServerModel
+  var actions: OnboardingActions
+
+  /// What Close does on the screen after going back to an earlier server: leaves the join screen, as Back does.
+  static func close(_ actions: OnboardingActions) -> (() -> Void)? { actions.joinBack }
+
+  var body: some View {
+    OBFrame(flow: flow) {
+      JoinServerContent(model: model, joined: JoinServerButtons(primaryLabel: JoinCopy.startButton, primary: actions.joinDone, note: nil), back: Self.close(actions))
+    } footer: {
+      Button(JoinCopy.back, action: actions.joinBack).buttonStyle(.plain).font(OB.body(14)).foregroundStyle(OB.muted).frame(minHeight: 44)
+        .disabled(model.screen.busy).accessibilityIdentifier("join-back")
+      Spacer()
+    }
   }
 }
 
@@ -684,7 +716,7 @@ struct OnboardingWindowView: View {
   }
 
   var body: some View {
-    OnboardingRootView(flow: coordinator.flow, extras: coordinator.extras, actions: coordinator.actions)
+    OnboardingRootView(flow: coordinator.flow, extras: coordinator.extras, actions: coordinator.actions, join: coordinator.join)
       .onAppear {
         OnboardingDismissal.clear(home: NSHomeDirectory())  // opened again (the menu or a launch): the earlier close is forgotten
         coordinator.windowOpened()

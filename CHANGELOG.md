@@ -6,6 +6,11 @@
 - New `talos-app repair-agent-folder <dir> [--json] [--yes]`: points the Talos server in `.mcp.json` and `start-talos.sh` at this install, clears leftover process files of programs that are gone, adds missing kit hooks, and then checks that the server really launches. It keeps a copy of every file it changes, removes only hooks Talos itself wrote that can no longer run (and lists the others without touching them), never writes through a link into the Talos home or the Claude config folder, and a second run changes nothing.
 - `talos-app start` (and `start-talos.sh`) now refuse while the Talos Mac app is running the agent in that folder, because a second start stopped the app's agent. They go on when the app is not running, and `--even-with-app` (or `TALOS_EVEN_WITH_APP=1`) starts anyway.
 - `talos-app doctor` names that command when the agent folder has no Talos server.
+## Join a server with the invite link someone sent you
+
+- On the Mac, a beta tester can now paste the invite link the server's owner sent and the Mac connects itself to that server: no Terminal, and the owner redeploys nothing. In first setup it is a third choice next to the phone choices ("Join a server", with "Paste the invite link someone sent you."), and in Mac settings, Advanced, it is a "Join a server..." button under the Talos server address.
+- The screen takes the link as it arrives from Notes or Messages (with or without `https://`, in smart quotes, with a full stop after it), or a server address and a code separated by a space, and asks "Join <server>?" before it does anything. A refusal shows the server's own plain sentence and Try again; a slow or garbled answer shows one plain sentence and Copy details, which never holds the invite code. If this Mac already works with another server, it asks before switching, and "Go back to <server>" (after a yes) returns while the earlier server is still kept.
+- The invite code is taken out of everything the app shows, copies or writes to its log.
 
 ## The CI Mac's image job starts the Docker VM it actually uses
 

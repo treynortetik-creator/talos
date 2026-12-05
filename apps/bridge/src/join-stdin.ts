@@ -46,6 +46,6 @@ export async function linkFromStdin(o: {
   timeoutMs?: number | undefined
 }): Promise<string> {
   const raw = o.readAll ? await o.readAll() : await readFirstLine(o.stream ?? process.stdin, o.timeoutMs ?? STDIN_MS)
-  if (raw.length > STDIN_CAP) return ''
-  return (raw.split(/\r?\n/)[0] ?? '').trim()
+  const first = raw.split(/\r?\n/)[0] ?? '' // the cap is for the first line, not for whatever else came in the same chunk
+  return first.length > STDIN_CAP ? '' : first.trim()
 }

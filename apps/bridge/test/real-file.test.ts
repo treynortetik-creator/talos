@@ -345,7 +345,7 @@ const FOLDER_ONLY: Record<string, string[]> = {
   ],
   'good-starts.ts': ["import { realpathSync } from 'node:fs'", 'const repo = realpathSync(top.out)'],
   'join-cli.ts': [
-    "import { existsSync, readFileSync, realpathSync, renameSync } from 'node:fs'",
+    "import { existsSync, readdirSync, readFileSync, realpathSync, renameSync } from 'node:fs'",
     'return realpathSync(p.home)', // the Talos home: a folder (the join marker is signed over it)
   ],
   'last-good.ts': ['realpathSync,', 'return realpathSync(p)'],

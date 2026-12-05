@@ -32,7 +32,10 @@ extension Supervisor {
 
   /// One look at a readable screen.
   func watchPrompt(_ rows: [String], launch l: inout Launch, now: Double) {
-    let found = PromptDetector.detect(rows)
+    // the sign-in screen is a known screen with its own, later line (`mainSignInWatch`): no generic line on top of it. Only a prompt that IS that
+    // screen (its question is the login-method one): a real prompt with a sign-in phrase quoted somewhere above it is still announced
+    let p = PromptDetector.detect(rows)
+    let found = (p?.question == FirstStartScreens.Strings.loginMethod && signInIsLive(rows)) ? nil : p
     let still = l.promptWatch.screenStill(rows, at: now, settle: timings.promptSettle)
     let hold = found != nil && l.promptWatch.current == nil && ownerIsTyping()
     switch l.promptWatch.observe(found, at: now, settle: timings.promptSettle, hold: hold, idle: PromptDetector.isIdle(rows)) {

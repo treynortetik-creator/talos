@@ -143,10 +143,37 @@ extension SettingsView {
         }
         .padding(.horizontal, 18).padding(.vertical, 11)
       }
+      FlowButtons {
+        Button(JoinCopy.settingsButton) {
+          join.reset()
+          joinOpen = true
+        }
+        .accessibilityIdentifier("join-open")
+      }
       SettingsCaption(
         MacSettingsText.relayUsing(web.relay?.url.absoluteString)
           + " Leave the command empty unless Connect can't find it, then enter e.g. bun run /path/to/talos-app/apps/bridge/src/cli.ts",
         size: 12)
+    }
+    .sheet(
+      isPresented: $joinOpen,
+      onDismiss: {
+        // joining set the address behind this window's back: the box follows it
+        cfg = model.configNow
+        drafts.follow(model.configNow)
+      }
+    ) {
+      let up = model.sessionIsUp
+      JoinServerSheet(
+        model: join,
+        joined: JoinServerButtons(
+          primaryLabel: up ? JoinCopy.restartButton : JoinCopy.startButton,
+          primary: {
+            joinOpen = false
+            if up { model.restartToApply() } else { _ = model.start() }
+          },
+          note: up ? JoinCopy.restartNote : JoinCopy.startedNote),
+        close: { joinOpen = false })
     }
   }
 

@@ -155,6 +155,8 @@ const MAC_ONLY_TEXT = [
   "didn't accept this Mac's key", // join-cli.ts: the relay took the invite but not the key
   "A change to this Mac's server didn't finish", // join-cli.ts: an undo the app has to finish
   "This Mac can't reach its current server", // join-cli.ts: --discard-unfinished refuses when the current state does not work
+  "This Mac's key and its server don't match", // join-cli.ts: --discard-unfinished answers need undo (the app offers --undo)
+  "This Mac's key belongs to", // join-cli.ts: need rejoin (the app asks for a new invite)
   "a change to this Mac's server didn't finish; open Talos", // join-cli.ts rotateGuard: the same unfinished change, as rotate says it
   'This Mac is already connected to', // join-cli.ts: the owner is asked before a working computer is pointed at another server
   'That server already has a Mac connected', // join-cli.ts: the relay's own answer; the relay serves one Mac, whatever this computer is

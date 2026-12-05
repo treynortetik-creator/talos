@@ -1,10 +1,11 @@
 // The join lock (`<home>/join.lock`): one join at a time, shared by join, --undo, --discard-unfinished and rotate. No key is read or
 // written here. The file holds `<pid>.<token>`; see `takeLock` for who may take it over and how.
 import { randomBytes } from 'node:crypto'
-import { closeSync, openSync, readFileSync, writeSync } from 'node:fs'
+import { closeSync, lstatSync, openSync, readFileSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import type { BridgePaths } from './config.ts'
 import { ensureDir, mtimeMs, removeFile } from './fsutil.ts'
+import { ensureKeyDirAt } from './keys.ts'
 
 const LOCK_STALE_MS = 5 * 60_000
 
@@ -26,12 +27,12 @@ function pidIsGone(pid: number): boolean {
  * releases only its own. Null when another join holds it:
  * - a holder whose pid is alive (or of another user, EPERM) is never taken over, whatever the age of the file;
  * - a lock whose pid is gone (SIGKILL) is taken over at once, and one that names no pid after five minutes;
- * - a takeover is done under a gate file, one taker at a time: the taker judges the lock again inside the gate, removes it and makes its
+ * - a takeover is done under a gate file, one taker at a time: the taker judges the lock again inside the gate (the gate file is `join-keys/join.lock.takeover`; a folder there is refused with a sentence), removes it and makes its
  *   own with an exclusive create, so two takers can never both end up holding it (a taker that finds the lock changed gives way).
  */
 export function takeLock(p: BridgePaths): Lock | null {
   const path = join(p.home, 'join.lock')
-  const gate = join(p.home, 'join.lock.takeover')
+  const gate = join(p.bridgeKeyJoinDir, 'join.lock.takeover') // inside join-keys/, which the guards and the sandbox deny whole
   ensureDir(p.home)
   const token = `${process.pid}.${randomBytes(8).toString('hex')}`
   const read = (f = path) => {
@@ -69,6 +70,12 @@ export function takeLock(p: BridgePaths): Lock | null {
   if (known && !pidIsGone(owner)) return null // alive: never taken over on age alone
   if (!known && Date.now() - mtimeMs(path) < LOCK_STALE_MS) return null // names no pid: by its age
   // take over, one taker at a time
+  ensureKeyDirAt(p.bridgeKeyJoinDir)
+  const atGate = lstatOrNull(gate)
+  if (atGate?.isSymbolicLink())
+    removeFile(gate) // a link at the gate is no gate: remove the link itself, never what it points at
+  else if (atGate && !atGate.isFile())
+    throw new Error(`Something that is not a file is in the way of a join, at ${gate}. Remove it and try again.`)
   let gateFd: number
   try {
     gateFd = openSync(gate, 'wx', 0o600)
@@ -89,6 +96,14 @@ export function takeLock(p: BridgePaths): Lock | null {
   } finally {
     closeSync(gateFd)
     removeFile(gate)
+  }
+}
+
+const lstatOrNull = (path: string) => {
+  try {
+    return lstatSync(path)
+  } catch {
+    return null
   }
 }
 

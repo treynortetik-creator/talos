@@ -5,14 +5,17 @@ import TalosDesktopCore
 /// starts anyway and its thread gets one plain line. Also the hold a start waits in when every slot is busy (kept here so
 /// `WorkerManager.swift` stays inside its size limit).
 extension WorkerManager {
-  /// Keeps a start for the next tick. `heldSince` stays put, so the hold still ends.
-  func hold(_ id: String, resume: Bool, now t: Double, unreadable: Bool = false) {
+  /// Keeps a start for the next tick. `heldSince` stays put, so the hold still ends. The reason has its own start: a hold that changes
+  /// reason (a slot wait that becomes a login-shell wait, or the other way) counts the new reason's wait from the change.
+  func hold(_ id: String, resume: Bool, now t: Double, why: HeldWhy = .slots) {
     if rt[id]?.heldSince == nil {
       rt[id]?.heldSince = t
       rt[id]?.controlHold.action = nil  // a new hold: what an earlier one left is not this one's (`noteHeldControl` marks a control's)
+      rt[id]?.heldWhy = HeldReason(why: why, wall: t, awake: awake())
+    } else if rt[id]?.heldWhy.why != why {
+      rt[id]?.heldWhy = HeldReason(why: why, wall: t, awake: awake())
     }
     rt[id]?.heldResume = resume
-    rt[id]?.heldUnreadable = unreadable
   }
 
   /// A start over the limit that really happened (the entry is `starting`; one held or refused is not, and is asked again by

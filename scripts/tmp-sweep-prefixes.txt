@@ -203,6 +203,10 @@ talos-pane-strings-
 talos-ob-home-
 talos-ob-phone-
 talos-ob-test-
+talos-ob-join-
+# The Join a server screen's runner test: a fake talos-app script in its own folder.
+talos-join-fake-
+talos-join-live-
 talos-mover-
 talos-mover-tidy-
 talos-modes-

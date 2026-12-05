@@ -347,17 +347,10 @@ final class SupervisorController: ObservableObject {
     return o
   }
 
-  /// The folder, claude path and permission flag as desktop.json says now (D10). The login-shell lookup runs per call only
-  /// when the path is "auto" and is cheap (a PATH walk over the env already built).
+  /// The folder, claude path and permission flag as desktop.json says now (D10). The claude lookup is `MainClaude`'s, the one Main and
+  /// setup use, run per call on the env already built (a few stat calls).
   nonisolated static func launchSource(_ cfg: DesktopConfig, loginEnv: [String: String]) -> WorkerManager.LaunchSource {
-    let claude =
-      cfg.claudePath == "auto"
-      ? (LoginShellEnv.which("claude", path: loginEnv["PATH"], isExecutable: FileManager.default.isExecutableFile) ?? "claude")
-      : cfg.claudePath
-    return .init(
-      agentDir: cfg.expandedAgentDir(home: NSHomeDirectory()), claudePath: claude,
-      permissionFlag: MainArgs.bypassFlag(cfg.args),
-      mainArgs: cfg.args)
+    WorkerManager.makeLaunchSource(cfg, loginEnv: loginEnv, home: NSHomeDirectory())
   }
 
   /// How many times tmux was looked for (it runs `tmux -V`). A test asserts a window being open adds none.

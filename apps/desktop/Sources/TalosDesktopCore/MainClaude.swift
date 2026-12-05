@@ -14,4 +14,11 @@ public enum MainClaude {
     }
     return LoginShellEnv.which(raw, path: env["PATH"], isExecutable: isExecutable)
   }
+
+  /// The program a thread session (and anything else that launches claude for a worker) is given: the same lookup as Main, and when it
+  /// finds nothing the name as written (`claude` for "auto"), which a start then holds or refuses the way it always has.
+  public static func forThreads(claudePath: String, home: String, env: [String: String], isExecutable: (String) -> Bool) -> String {
+    find(claudePath: claudePath, home: home, env: env, isExecutable: isExecutable)
+      ?? (claudePath == "auto" ? "claude" : PathUtil.expandTilde(claudePath, home: home))
+  }
 }

@@ -12,7 +12,7 @@ import Foundation
 /// Skips, all decided here: Apple's tools present means the Apple step never shows; Claude already signed in skips the sign-in step;
 /// a chat window that is already signed in skips this Mac's step; "Just this Mac for now" skips the phone's pairing step. An Mac that is already set up never starts this (`isNeeded`).
 public struct OnboardingFlow: Equatable, Sendable {
-  public enum Step: Equatable, Sendable { case welcome, ready, appleTools, signIn, startTalos, thisMac, phone, pair, hello }
+  public enum Step: Equatable, Sendable { case welcome, ready, appleTools, signIn, startTalos, thisMac, phone, pair, join, hello }
 
   public enum Download: Equatable, Sendable {
     case running(pct: Int)
@@ -101,6 +101,10 @@ public struct OnboardingFlow: Equatable, Sendable {
     case macTryAgain
     case choosePhone
     case chooseThisMacOnly
+    /// "Join a server" on the phone step: the screen with the invite field (`JoinScreen` runs inside it).
+    case chooseJoin
+    /// The server was joined and the owner pressed Start Talos: the agent restarts onto it and setup goes on from Starting Talos.
+    case joinDone
     case pairLink(String)
     case pairWords([String])
     case wordsMatch
@@ -121,6 +125,8 @@ public struct OnboardingFlow: Equatable, Sendable {
     case cancelSignIn
     /// Start the agent and wait for it (never from anywhere but the start step, and always before any pairing is offered).
     case startAgent
+    /// Restart the agent that already runs, so it connects to the server just joined (it started before there was one).
+    case restartAgent
     /// Sign this Mac's own chat window in (its four words are answered in the small Talos window).
     case startMacPairing
     case cancelMacPairing
@@ -162,7 +168,7 @@ public struct OnboardingFlow: Equatable, Sendable {
     case .welcome, .hello: return nil
     case .ready, .appleTools: return 1
     case .signIn: return 2
-    case .startTalos, .thisMac, .phone, .pair: return 3
+    case .startTalos, .thisMac, .phone, .pair, .join: return 3
     }
   }
 
@@ -178,7 +184,7 @@ public struct OnboardingFlow: Equatable, Sendable {
   public var isActive: Bool {
     switch step {
     case .welcome, .hello: return false
-    case .appleTools, .signIn, .startTalos, .thisMac, .phone, .pair: return true
+    case .appleTools, .signIn, .startTalos, .thisMac, .phone, .pair, .join: return true
     case .ready:
       switch download {
       case .running, .offline: return true
@@ -311,6 +317,9 @@ public struct OnboardingFlow: Equatable, Sendable {
         step = .phone
         pair = .starting
         return [.cancelPairing]
+      case .join:
+        step = .phone
+        return []
       default: return []
       }
 
@@ -369,6 +378,17 @@ public struct OnboardingFlow: Equatable, Sendable {
       guard step == .phone else { return [] }
       step = .hello
       return [.finish]
+
+    case .chooseJoin:
+      guard step == .phone else { return [] }
+      step = .join
+      return []
+
+    case .joinDone:
+      // Joined: the agent started before there was a server, so it restarts onto this one, and setup goes on as it does for a Mac that
+      // had a server from the start: wait for the connection, sign this Mac's chat window in, then the phone.
+      guard step == .join else { return [] }
+      return enterStart(restart: true)
 
     case .pairLink(let link):
       guard step == .pair, pair == .starting else { return [] }
@@ -461,10 +481,10 @@ public struct OnboardingFlow: Equatable, Sendable {
   }
 
   /// Sign-in is behind us: Talos starts now, before any pairing is offered.
-  private mutating func enterStart() -> [Effect] {
+  private mutating func enterStart(restart: Bool = false) -> [Effect] {
     step = .startTalos
     start = .starting
-    return [.startAgent]
+    return restart ? [.restartAgent, .startAgent] : [.startAgent]
   }
 
   private mutating func advanceFromReady() -> [Effect] {

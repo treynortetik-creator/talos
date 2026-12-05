@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 
+import TalosTestSupport
 @testable import TalosDesktopCore
 
 private func proc(
@@ -233,6 +234,7 @@ struct FolderAgentsTests {
       return
     }
     #expect(plan.claudePath == "/home/alex/.local/bin/claude", "never bun")
+    #expect(AdoptPlan.stableClaude(NSHomeDirectory() + "/.local/share/claude/versions/2.1.328") == "auto", "the native install's file")
   }
 
   @Test func aGroupWithNoClaudeIsRefusedInPlainWords() {
@@ -376,5 +378,55 @@ struct FolderAgentsTests {
       #expect(text.contains("; set-option -t =agent: @talos_launch abc ; set-option -t =agent: @talos_session sid"), Comment(rawValue: text))
     }
     #expect(!c.newSession(argv: ["claude"], cwd: "/x").contains("set-option"), "none given, none added")
+  }
+}
+
+/// Adopt saves "automatic" only for Claude Code's own native install file, judged by where the path really is.
+@Suite("Adopt: the native install's versions file")
+struct NativeVersionsPathTests {
+  private func tree() throws -> (root: String, home: String) {
+    let root = try TestTemp.real(NSTemporaryDirectory()) + "/talos-bin-" + UUID().uuidString
+    let home = root + "/real-home"
+    for d in ["/.local/share/claude/versions", "/.local/share/claude/versions-evil", "/bin"] {
+      try FileManager.default.createDirectory(atPath: home + d, withIntermediateDirectories: true)
+    }
+    for f in ["/.local/share/claude/versions/2.1.328", "/.local/share/claude/versions-evil/x", "/bin/claude"] {
+      FileManager.default.createFile(atPath: home + f, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755])
+    }
+    return (root, home)
+  }
+
+  @Test func theNativeFileIsAutomaticAndEverythingElseStaysAsWritten() throws {
+    let t = try tree()
+    defer { try? FileManager.default.removeItem(atPath: t.root) }
+    #expect(AdoptPlan.stableClaude(t.home + "/.local/share/claude/versions/2.1.328", home: t.home) == "auto")
+    // not a plain prefix of the home: another file in the home, a sibling folder that only starts like the versions folder, the folder itself
+    for kept in [t.home + "/bin/claude", t.home + "/.local/share/claude/versions-evil/x", t.home + "/.local/share/claude/versions/", t.home + "/.local/share/claude/versions"] {
+      #expect(AdoptPlan.stableClaude(kept, home: t.home) == kept, "\(kept)")
+    }
+    #expect(AdoptPlan.stableClaude("/opt/tools/claude/versions/2.1", home: t.home) == "/opt/tools/claude/versions/2.1")
+    #expect(AdoptPlan.stableClaude("claude", home: t.home) == "auto")
+  }
+
+  @Test func dotDotIsResolvedBeforeTheComparison() throws {
+    let t = try tree()
+    defer { try? FileManager.default.removeItem(atPath: t.root) }
+    // looks like the versions folder, leaves it
+    let out = t.home + "/.local/share/claude/versions/../../../../bin/claude"
+    #expect(AdoptPlan.stableClaude(out, home: t.home) == out, "leaves the folder by ..")
+    let sibling = t.home + "/.local/share/claude/versions/../versions-evil/x"
+    #expect(AdoptPlan.stableClaude(sibling, home: t.home) == sibling)
+    // does not look like it, arrives there
+    #expect(AdoptPlan.stableClaude(t.home + "/bin/../.local/share/claude/versions/2.1.328", home: t.home) == "auto")
+  }
+
+  @Test func aHomeReachedThroughALinkIsTheSameHome() throws {
+    let t = try tree()
+    defer { try? FileManager.default.removeItem(atPath: t.root) }
+    let link = t.root + "/link-home"
+    try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: t.home)
+    #expect(AdoptPlan.stableClaude(t.home + "/.local/share/claude/versions/2.1.328", home: link) == "auto", "home given as the link")
+    #expect(AdoptPlan.stableClaude(link + "/.local/share/claude/versions/2.1.328", home: t.home) == "auto", "path given through the link")
+    #expect(AdoptPlan.stableClaude(link + "/bin/claude", home: link) == link + "/bin/claude")
   }
 }

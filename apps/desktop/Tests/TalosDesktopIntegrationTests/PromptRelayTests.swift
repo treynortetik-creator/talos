@@ -332,4 +332,36 @@ struct MainPromptRelayTests {
     }
     #expect(r.phonePosts.isEmpty, "\(r.phonePosts)")
   }
+
+  /// Claude's first-start sign-in screen is a known screen with its own, later line (`mainSignInWatch`): the generic "waiting on a
+  /// prompt" line must not come on top of it, at the prompt settle, saying nothing about signing in. The settle is short here so the
+  /// generic line, if it were posted, comes long before the wait is over. (A genuine unknown prompt still gets the line:
+  /// `aPromptTheMacCannotCardPostsOnceToTheDefaultThread`, which asserts the exact generic text.)
+  @Test func theSignInScreenInMainGetsNoGenericPostOnlyTheSignInLine() throws {
+    let s = try MainSignInToldTests.Spell(promptSettle: 1.0)
+    defer { s.r.teardown() }
+    s.r.start()
+    #expect(s.r.wait(25) { s.seenCount >= 1 }, "the app never saw the sign-in: \(s.r.audit)")
+    s.r.clock.advance(MainSignInToldTests.wait + 1)
+    #expect(s.waitTold { s.told.count == 1 }, "posts: \(s.r.posts) audit: \(s.r.audit)")
+    for _ in 0..<15 {
+      usleep(200_000)
+      s.r.sup.tickNow()
+    }
+    #expect(s.r.phonePosts.filter { $0.contains("waiting on a prompt") }.isEmpty, "a generic line on the sign-in screen: \(s.r.phonePosts)")
+    #expect(!s.r.audit.contains("prompt_notified"), "audit \(s.r.audit)")
+    #expect(s.told.count == 1, "\(s.r.phonePosts)")
+  }
+
+  /// The sign-in exemption is for the sign-in screen itself: a real permission prompt (a subagent's `rm` run, which has no card, so the
+  /// generic line is its only notice) with a transcript row that reads "Select login method:" above it is still announced.
+  /// SYNTHETIC: Fixtures/synthetic/perm-subagent-rm-quotes-login.txt is the real 2.1.322 capture with that one row added.
+  @Test func aPermissionPromptThatQuotesTheLoginMethodRowStillPostsTheGenericLine() throws {
+    let r = try running("../synthetic/perm-subagent-rm-quotes-login")
+    defer { r.teardown() }
+    r.humanEnter()
+    #expect(r.wait(15) { r.sup.tickNow(); return r.phonePosts.count == 1 }, "posts \(r.phonePosts) audit \(r.audit)")
+    #expect(r.phonePosts.first?.contains("Talos could not put it on a card") == true, "\(r.phonePosts)")
+    #expect(!r.audit.contains("main_signed_out_told"), "audit \(r.audit)")
+  }
 }

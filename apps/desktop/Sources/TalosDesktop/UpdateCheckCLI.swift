@@ -30,6 +30,7 @@ enum UpdateCheckCLI {
       conf: "/nonexistent", auditPath: nil)
     o.agentDir = src.agentDir
     o.claudePath = src.claudePath
+    o.claudeAuto = src.claudeAuto
     o.permissionFlag = src.permissionFlag
     o.mainArgs = src.mainArgs
     o.home = home

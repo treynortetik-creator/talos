@@ -65,4 +65,21 @@ public enum ClaudeCodeUpgrade {
   /// The version Talos needs could not be read from its own code, so nothing was judged and nothing was changed.
   public static let minimumUnreadable =
     "Talos couldn't read which version of Claude Code it needs, so it changed nothing. Press Retry. \(lastResort)"
+
+  // MARK: a Claude Code the owner named in desktop.json (`claude_path` is a program, not "auto")
+
+  /// The installer puts Claude Code in ~/.local/bin, which the named program is not, so Talos never installs or updates over it.
+  /// One plain sentence; Retry looks again and downloads nothing.
+  public static func namedTooOld(_ program: String, version: String, minimum: String) -> String {
+    "The Claude Code you chose (\(program)) is version \(version) and Talos needs \(minimum) or newer. Talos does not change a program you chose: update it, or set Claude to automatic so Talos looks after it. Then press Retry."
+  }
+  public static func namedUnreadable(_ program: String) -> String {
+    "Talos could not read the version of the Claude Code you chose (\(program)). Talos does not change a program you chose: fix it, or set Claude to automatic so Talos looks after it. Then press Retry."
+  }
+  public static func namedMissing(_ program: String) -> String {
+    "The Claude Code you chose (\(program)) is not there. Talos does not install over a program you chose: fix the path, or set Claude to automatic so Talos can install it. Then press Retry."
+  }
+  /// Another update is already running (this window's earlier check, another window, or another copy of the app).
+  public static let waiting = "Another Claude Code update is running. Waiting for it\u{2026}"
+  public static let busy = "Another Claude Code update is still running. Wait for it to finish, then press Retry."
 }

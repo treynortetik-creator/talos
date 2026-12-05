@@ -88,6 +88,10 @@ final class OnboardingCoordinator: ObservableObject {
     var copyDetails: (_ reason: String?, _ step: String) -> Void = { _, _ in }
     /// Opens the settings where the Talos server's address goes.
     var openSettings: () -> Void = {}
+    /// The Join a server screen's own machinery (the command, the window's address, the log). The live one is `JoinLive`.
+    var join: JoinServerModel.Deps = .inert
+    /// After a join: the agent that already runs (it started before there was a server) restarts so it connects to the new one. Never starts a stopped one.
+    var restartAgent: () -> Void = {}
     /// Whether a phone link can be made on this Mac now (the Mac already has somewhere to connect phones through).
     var hasRelay: () -> Bool = { false }
     /// Asks the bridge for the agent's first hello (kept pending until the bridge takes it): `true` when the phone was connected.
@@ -124,6 +128,9 @@ final class OnboardingCoordinator: ObservableObject {
   @Published private(set) var extras = OnboardingExtras()
   /// Every effect the flow asked for, in order (tests read it; nothing else does).
   private(set) var performed: [OnboardingFlow.Effect] = []
+
+  /// The Join a server screen. One per setup: it forgets what was typed when the owner goes back.
+  private(set) lazy var join: JoinServerModel = JoinServerModel(deps: deps.join)
 
   private var deps: Deps
   private var downloadTask: Task<Void, Never>?
@@ -179,6 +186,9 @@ final class OnboardingCoordinator: ObservableObject {
       back: { [weak self] in self?.send(.back) },
       choosePhone: { [weak self] in self?.choosePhone() },
       chooseThisMacOnly: { [weak self] in self?.chooseThisMacOnly() },
+      chooseJoin: { [weak self] in self?.chooseJoin() },
+      joinBack: { [weak self] in self?.joinBack() },
+      joinDone: { [weak self] in self?.send(.joinDone) },
       wordsMatch: { [weak self] e, b in self?.wordsMatch(event: e, button: b) },
       wordsDontMatch: { [weak self] in self?.send(.wordsDontMatch) },
       retryPairing: { [weak self] in self?.retryPairing() },
@@ -220,6 +230,19 @@ final class OnboardingCoordinator: ObservableObject {
   private var windowOpen = false
   func windowOpened() { windowOpen = true }
 
+  /// "Join a server": a fresh screen with the field empty.
+  func chooseJoin() {
+    join.reset()
+    send(.chooseJoin)
+  }
+
+  /// Back from the join screen: not while the command runs (a join that is half done is not left behind a button).
+  func joinBack() {
+    guard flow.step == .join, !join.screen.busy else { return }
+    send(.back)
+    join.reset()
+  }
+
   /// "Just this Mac for now", also from a pairing that failed: the code in flight is cancelled first.
   func chooseThisMacOnly() {
     if flow.step == .pair {
@@ -260,6 +283,7 @@ final class OnboardingCoordinator: ObservableObject {
       case .startPairing: deps.pairing.start()
       case .cancelPairing: deps.pairing.cancel()
       case .startAgent: runStart()
+      case .restartAgent: deps.restartAgent()
       case .startMacPairing: deps.macPairing.start()
       case .cancelMacPairing: deps.macPairing.cancel()
       case .confirmWords: break  // already written by `wordsMatch`, on the real click

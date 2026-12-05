@@ -22,7 +22,9 @@ extension Supervisor {
       }
       let pane = status.childPid
       var why: [UpdateWaitReason] = []
-      if needsYou != nil || status.devDialog != nil || launch?.promptWatch.current != nil { why.append(.mainNeedsOwner) }
+      if needsYou != nil || status.devDialog != nil || launch?.promptWatch.current != nil || signInIsLive() {
+        why.append(.mainNeedsOwner)
+      }
       let wall = options.wallClock() / 1000
       switch status.agentActivity {
       case "idle": break

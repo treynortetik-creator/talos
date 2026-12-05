@@ -1,0 +1,69 @@
+import Foundation
+
+/// Every word of the Join a server screen, in one place. The owner's words: "server", never the engineer words of the setup copy guard.
+public enum JoinCopy {
+  public static let choiceTitle = "Join a server"
+  public static let choiceBody = "Paste the invite link someone sent you."
+  public static let title = "Join a server"
+  public static let body = "Paste the invite link you were sent. Talos connects this Mac to that server."
+  public static let fieldLabel = "Invite link"
+  public static let fieldHint = "Paste the invite link"
+  public static func confirm(host: String) -> String { "Join \(host)?" }
+  public static let joinButton = "Join"
+  public static let back = "Back"
+  public static func joining(host: String) -> String { "Joining \(host)\u{2026}" }
+  public static func joined(host: String) -> String { "Joined \(host)" }
+  public static let startButton = "Start Talos"
+  public static let closeButton = "Close"
+  public static let tryAgain = "Try again"
+  public static let switchButton = "Switch servers"
+  public static let keepButton = "Keep my current server"
+  /// The button that goes back to the earlier server: it names the host, because it changes which server this Mac is on.
+  public static func goBack(host: String) -> String { "Go back to \(host)" }
+  public static func askUndo(to: String, from: String?) -> String {
+    let left = from.map { "This Mac would leave \($0)." } ?? "This Mac would leave the server it is on now."
+    return "Go back to \(to)? \(left) The invite you used is spent, so you would need a new invite to join it again."
+  }
+  public static func stay(host: String?) -> String { host.map { "Stay on \($0)" } ?? "Stay where I am" }
+  public static let undoing = "Going back to the earlier server\u{2026}"
+  public static func undone(host: String) -> String { "Went back to \(host)" }
+  public static let copyDetails = "Copy details"
+  public static let copied = "Copied"
+  public static let startedNote = "Your agent is stopped. Start it to connect to the new server."
+  public static let restartNote = "Restart your agent so it connects to the new server."
+  public static let restartButton = "Restart your agent"
+  public static let settingsButton = "Join a server\u{2026}"
+
+  public static let notALink = "That doesn't look like an invite link. Paste the whole link you were sent."
+  public static let noCode = "That is a server address, but it has no invite code. Paste the whole link you were sent."
+  public static let timedOut = "Joining took too long. Check your internet connection, wait a few minutes, then try again with the same link."
+  public static let unreadable = "Talos couldn't read the answer from joining. Try again with the same link."
+  public static let cannotRun = "Talos couldn't find its own tools to join with. Quit and open Talos, then try again."
+  /// The repair of an earlier switch could not be done: not "quit and open Talos", which is what the command says and what she just did.
+  public static let repairStuck =
+    "Talos couldn't finish an earlier change to this Mac's server. Wait a minute and try again. If it keeps happening, ask the person who sent the invite for help."
+
+  public static let nothingToUndoWhy = "There is nothing to undo."
+  public static let undoFailedWhy = "Talos couldn't put the earlier server back. Quit and open Talos, then try again."
+
+  /// The sentence the command answers when an earlier switch did not finish: the app runs the undo itself.
+  public static let unfinishedWhy = "A change to this Mac's server didn't finish. Open Talos to finish it."
+
+  public static func trouble(_ t: JoinScreen.Trouble) -> String {
+    switch t {
+    case .timedOut: return timedOut
+    case .unreadable: return unreadable
+    case .cannotRun: return cannotRun
+    }
+  }
+
+  /// What a screen can show on its own (the command's own sentences come from it and are shown as they are).
+  public static var all: [String] {
+    [
+      choiceTitle, choiceBody, title, body, fieldLabel, fieldHint, confirm(host: "talos.example.com"), joinButton, back,
+      joining(host: "talos.example.com"), joined(host: "talos.example.com"), startButton, closeButton, tryAgain, switchButton, keepButton,
+      goBack(host: "talos.example.com"), askUndo(to: "talos.example.com", from: "other.example.com"), askUndo(to: "talos.example.com", from: nil), stay(host: "other.example.com"), stay(host: nil), undoing, undone(host: "talos.example.com"), copyDetails, copied, startedNote, restartNote, restartButton, settingsButton,
+      notALink, noCode, timedOut, unreadable, cannotRun, repairStuck,
+    ]
+  }
+}

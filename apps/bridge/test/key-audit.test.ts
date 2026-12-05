@@ -98,6 +98,7 @@ describe('who may load the private key', () => {
       'handshake.ts',
       'hub/server.ts',
       'join-cli.ts',
+      'join-lock.ts', // ensureKeyDirAt only: the takeover gate file lives in join-keys/, and the folder is checked before it is used
       'relay-client.ts',
       'relay-http.ts',
       'system-post.ts',

@@ -475,7 +475,7 @@ struct WorkerUnknownAdopt {
     #expect(r.wait(10) { r.state("trip") == "failed" }, "\(r.why("trip"))")
     let e = r.entry("trip")?.error
     #expect(e?.code == "start_failed" && e?.detail?.contains("tmux could not be read") == true, "\(String(describing: e))")
-    #expect(r.auditLines.contains { $0.contains("worker_start_hold_dropped thread=trip") && $0.contains("unreadable=true") }, "\(r.auditLines)")
+    #expect(r.auditLines.contains { $0.contains("worker_start_hold_dropped thread=trip") && $0.contains("unreadable=true") && $0.contains("why=tmuxUnreadable") }, "\(r.auditLines)")
     r.clearFault("has-session")
     usleep(800_000)
     #expect(r.starts.count == 1, "\(r.starts)")

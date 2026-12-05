@@ -10,8 +10,9 @@ import TalosTestSupport
 @Suite("Main sign-in told to the phone", .serialized, .enabled(if: Rig.hasTmux))
 struct MainSignInToldTests {
   static let wait = 5.0
-  static func timings(wait: Double = MainSignInToldTests.wait) -> Supervisor.Timings {
+  static func timings(wait: Double = MainSignInToldTests.wait, promptSettle: Double? = nil) -> Supervisor.Timings {
     var t = Rig.defaultTimings()
+    if let promptSettle { t.promptSettle = promptSettle }
     t.signInTellWait = wait
     t.signInRetry = 5
     return t
@@ -20,10 +21,10 @@ struct MainSignInToldTests {
   final class Spell {
     let r: Rig
     let keys = KeyLog()
-    init(start: String = "login-method", wait: Double = MainSignInToldTests.wait, post: String? = nil) throws {
+    init(start: String = "login-method", wait: Double = MainSignInToldTests.wait, post: String? = nil, promptSettle: Double? = nil) throws {
       r = try Rig(
         .tmux, scenario: "main-sign-in-spell.sh", env: ["FAKE_DLG_KEYLOG": keys.path, "FAKE_FS_START": start],
-        timings: MainSignInToldTests.timings(wait: wait))
+        timings: MainSignInToldTests.timings(wait: wait, promptSettle: promptSettle))
     }
     deinit { keys.remove() }
     var told: [String] { r.phonePosts.filter { $0.contains(SupervisorNotice.mainSignedOutLine) } }
@@ -61,6 +62,22 @@ struct MainSignInToldTests {
         return cond()
       }
     }
+  }
+
+  /// The owner at the sign-in screen of a running Main (a `/login` typed into it) is the owner in the middle of something: an auto-update
+  /// must not restart Main under them. The prompt watch says nothing for this screen, so the quiet check reads the pane itself
+  /// (`signInIsLive`). This pins the outcome; the sign-in needs-you card can hold the update too, so it does not isolate that one guard.
+  @Test func aSignInScreenOnARunningMainKeepsAnAutoUpdateFromRestartingIt() throws {
+    let s = try Spell(start: "ready")
+    defer { s.r.teardown() }
+    s.r.start()
+    func isRunning() -> Bool {
+      !s.r.sup.autoUpdateLook().notQuiet.contains { if case .mainPhase = $0 { return true } else { return false } }
+    }
+    #expect(s.r.wait(25) { s.paneIsReady && isRunning() }, "Main never ran: \(s.r.sup.autoUpdateLook().notQuiet)")
+    #expect(!s.r.sup.autoUpdateLook().notQuiet.contains(.mainNeedsOwner), "needs the owner before any sign-in screen")
+    s.show("login-method")
+    #expect(s.r.wait(25) { s.r.sup.autoUpdateLook().notQuiet.contains(.mainNeedsOwner) }, "\(s.r.sup.autoUpdateLook().notQuiet)")
   }
 
   @Test func theSignInScreenIsToldOnceAfterTheWaitAndNothingIsTyped() throws {

@@ -89,7 +89,7 @@ extension WorkerManager {
     case .problem(let why):
       if why == WorkerHook.noPython, pathIsProvisional {
         if rt[id]?.heldSince == nil { audit("worker_start_held thread=\(id) reason=login_env_unreadable_and_python3_not_on_path") }
-        hold(id, resume: resume, now: t)
+        hold(id, resume: resume, now: t, why: .loginUnreadable)
         return nil
       }
       _ = refuseHook(id, why)

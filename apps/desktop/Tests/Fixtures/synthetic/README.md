@@ -57,3 +57,5 @@ SYNTHETIC screens, not captures: each is a real capture from `../real-2.1.318` w
   a plain numbered menu (a frame rule, the title, two numbered rows with nothing under them, the select footer), for the generic menu card
   (`PaneGeneric`). 2.1.332 itself draws that menu without numbers and with a line under each choice, so its real screen gets no card. The refused forms
   are made from it in the tests.
+- `perm-subagent-rm-quotes-login.txt`: `../real-2.1.322/perm-subagent-rm-120x40.txt` with one row, `  Select login method:`, added at line 13, as a transcript
+  that quotes the sign-in question above a real permission prompt: the prompt must still be told (`PromptRelayTests`).

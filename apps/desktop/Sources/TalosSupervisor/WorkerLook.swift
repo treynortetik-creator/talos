@@ -77,7 +77,7 @@ extension WorkerManager {
     n.activeAwake = n.startedAwake
     n.cut.rerunSeenBusy = false
     n.heldSince = nil  // a start that waited on the cap: the session is already running
-    n.heldUnreadable = false
+    n.heldWhy = .slots
     rt[id] = n
     dirty = true
     writeFile()  // at once: the hub matches the hello against the recorded pane pid

@@ -342,6 +342,17 @@ channels"), so a chat channel does not lose its connection by accident.
   `.mcp.json` is written with bun's absolute path. An install you already have is not changed. To turn the cards off:
   Settings, Health, "Tool prompts as approval cards" (or `permission_relay: false` in `~/.config/talos/app/config.json`),
   then restart the agent.
+- **Join a server.** A tester pastes the invite link the server's owner sent (first setup's phone step, "Join a server"; or Mac
+  settings, Advanced, "Join a server..."). The field reads the link tolerantly (`InviteInput.parse`, the Swift twin of
+  `parseInvite`, held to the shared vectors in `packages/protocol/test-vectors/invite-parse.json`) and asks "Join <server>?";
+  nothing runs before that. Joining runs `talos-app join --link <link> --json` (or `--host=<host> --code=<code>`, each one word: a code can start with `-`) with the app's
+  scrubbed login environment, off the main thread, in its own process group, with a 90 second limit, and reads the last line of
+  its output: `{ok:true,host,fp}`, `{ok:false,why}` (shown as the sentence it is), or `{ok:false,need:"replace",current_host,why}`
+  (the Mac already works with another server: the owner is asked, and only a yes runs it again with `--replace`). After a join
+  or an undo the app sets `desktop.json`'s `relay_url` to `auto`, so the window follows the server `bridge.env` names, then
+  setup goes on to start the agent. **Go back to <earlier server>** (`talos-app join --undo --json`, after a yes that names both servers) shows only while `bridge.env` keeps
+  `TALOS_APP_RELAY_URL_PREV` and it is not `-`. A refusal writes nothing on the app's side. The invite code (`#c=...`, `--code`)
+  is taken out of the screen, Copy details and the app's log (`~/Library/Logs/Talos/desktop.log`).
 
 ## What the menu bar shows
 

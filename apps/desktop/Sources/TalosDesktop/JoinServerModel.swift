@@ -1,0 +1,142 @@
+import Foundation
+import SwiftUI
+import TalosDesktopCore
+
+/// The Join a server screen's model: it owns a `JoinScreen`, turns its effects into the command run, the window's new address and the
+/// log, and feeds each answer back in. The same model serves first setup and Mac settings; what the two do after "Joined" differs and is
+/// theirs (`JoinServerView`'s buttons).
+@MainActor
+final class JoinServerModel: ObservableObject {
+  struct Deps {
+    /// Runs `talos-app join --json` off the main thread, with a time limit. `replace`: the owner said yes to switching.
+    var join: @Sendable (JoinInvite.Plan, _ replace: Bool) async -> JoinRun
+    /// `talos-app join --undo --json`.
+    var undo: @Sendable () async -> JoinRun
+    /// The command may have changed the server: make the Talos window follow what the command saved (desktop.json says "auto", which reads
+    /// bridge.env, and the window loads from it).
+    var addressChanged: @MainActor () -> Void
+    /// The text of bridge.env, which the undo offer and the new address are read from.
+    var bridgeEnv: @MainActor () -> String?
+    var copy: @MainActor (String) -> Void
+    /// One redacted line for the Mac app's own log. Never the invite code.
+    var log: @MainActor (String) -> Void
+    /// After a join: take the invite's code off the pasteboard when it is still the pasted text.
+    var scrubPasteboard: @MainActor (_ secrets: [String]) -> Void
+
+    /// Nothing wired: the command is not found, nothing is read, copied, logged or changed. The default of a screen that is only drawn.
+    static let inert = Deps(
+      join: { plan, _ in JoinRun(outcome: .cannotRun, details: "Join \(plan.host)") }, undo: { JoinRun(outcome: .cannotRun, details: "") },
+      addressChanged: {}, bridgeEnv: { nil }, copy: { _ in }, log: { _ in }, scrubPasteboard: { _ in })
+  }
+
+  @Published private(set) var screen = JoinScreen()
+  /// "Undo join" is on offer (an earlier address is kept) and the host it goes back to.
+  @Published private(set) var undoHost: String?
+  /// The server this Mac is on now, for the question before going back.
+  @Published private(set) var currentHost: String?
+  @Published private(set) var copied = false
+  /// What "Copy details" gives for the last run: redacted when it was made.
+  private(set) var details = ""
+  #if DEBUG
+    /// Every effect the screen asked for, in order (tests read it). Not kept in a release build: an effect holds the invite.
+    private(set) var performed: [JoinScreen.Effect] = []
+  #endif
+  /// The code of the invite being joined, only until the answer is in (the pasteboard is cleaned of it after a join).
+  private var secrets: [String] = []
+
+  private var deps: Deps
+
+  init(deps: Deps) {
+    self.deps = deps
+    refreshUndo()
+  }
+
+  var undoOffered: Bool { undoHost != nil }
+
+  func send(_ e: JoinScreen.Event) {
+    var next = screen
+    let effects = next.apply(e)
+    screen = next
+    if e == .tryAgain || e == .join || e == .undoYes { copied = false }
+    perform(effects)
+  }
+
+  func edit(_ text: String) { send(.edit(text)) }
+
+  /// A fresh screen: the field empty, the undo offer read again. The model of a window that is opened a second time.
+  func reset() {
+    guard !screen.busy else { return }
+    screen = JoinScreen()
+    copied = false
+    details = ""
+    refreshUndo()
+  }
+
+  /// "Go back to <host>": asks first. The question names both servers; only its yes runs the command.
+  func askUndo() {
+    guard let to = undoHost else { return }
+    send(.askUndo(to: to, from: currentHost))
+  }
+
+  func refreshUndo() {
+    let env = deps.bridgeEnv()
+    currentHost = JoinUndo.currentHost(bridgeEnv: env)
+    undoHost = JoinUndo.isOffered(bridgeEnv: env) ? (JoinUndo.previousHost(bridgeEnv: env) ?? "the earlier server") : nil
+  }
+
+  func copyDetails() {
+    guard !details.isEmpty else { return }
+    deps.copy(details)
+    copied = true
+  }
+
+  private func perform(_ effects: [JoinScreen.Effect]) {
+    for e in effects {
+      #if DEBUG
+        performed.append(e)
+      #endif
+      switch e {
+      case .runJoin(let plan, let replace):
+        secrets = plan.secrets
+        deps.log("join: started \(plan.host)\(replace ? " (switching)" : "")")
+        let run = deps.join
+        Task { [weak self] in
+          let r = await run(plan, replace)
+          self?.finished(r, undo: false)
+        }
+      case .runUndo:
+        deps.log("join: going back started")
+        let run = deps.undo
+        Task { [weak self] in
+          let r = await run()
+          self?.finished(r, undo: true)
+        }
+      case .relayChanged:
+        deps.addressChanged()
+        refreshUndo()
+      }
+    }
+  }
+
+  private func finished(_ r: JoinRun, undo: Bool) {
+    details = r.details
+    deps.log("join: " + (undo ? "going back " : "") + Self.token(r.outcome))
+    send(undo ? .undoOutcome(r.outcome) : .outcome(r.outcome))
+    if !undo, case .joined = r.outcome { deps.scrubPasteboard(secrets) }
+    secrets = []
+    refreshUndo()
+  }
+
+  /// The outcome as a short word for the log: no sentence from the command and nothing typed by the owner.
+  static func token(_ o: JoinOutcome) -> String {
+    switch o {
+    case .joined(let host, _): return "ok \(host)"
+    case .refused: return "refused"
+    case .needsReplace(let h, _): return "needs the owner's yes to leave \(h)"
+    case .unfinished: return "an earlier change was not finished"
+    case .timedOut: return "timed out"
+    case .unreadable: return "answer not understood"
+    case .cannotRun: return "command not found"
+    }
+  }
+}

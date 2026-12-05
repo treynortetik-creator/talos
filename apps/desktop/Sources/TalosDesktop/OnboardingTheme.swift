@@ -53,6 +53,15 @@ enum OnboardingFonts {
     }
   }
 
+  /// The font as AppKit has it (Cinzel or Inter when they are there, else the system's), for measuring text the way the screen draws it.
+  static func nsFont(family: String, size: CGFloat, weight: NSFont.Weight) -> NSFont {
+    register()
+    let base = NSFontDescriptor(fontAttributes: [.family: family])
+    let d = base.addingAttributes([.traits: [NSFontDescriptor.TraitKey.weight: weight]])
+    if let f = NSFont(descriptor: d, size: size), f.familyName == family { return f }
+    return NSFont.systemFont(ofSize: size, weight: weight)
+  }
+
   static func font(family: String, size: CGFloat, weight: NSFont.Weight) -> Font {
     register()
     let base = NSFontDescriptor(fontAttributes: [.family: family])

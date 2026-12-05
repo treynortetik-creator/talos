@@ -40,6 +40,8 @@ enum OnboardingLive {
     deps.hasRelay = { web.hasRelay }
     deps.startTalos = { needsServer in await startTalos(model: model, needsServer: needsServer) }
     deps.copyDetails = { reason, step in copyDetails(reason: reason, step: step) }
+    deps.join = JoinLive.deps(model: model, configureWeb: { web.configure(relayUrl: $0, configEnv: $1) })
+    deps.restartAgent = { model.restartToApply() }
     deps.showTalos = { if web.hasRelay { web.show() } else { model.notice = MacSettingsText.noRelayYet } }
     // the hello is asked of the bridge, never typed into a chat: pending until the bridge has taken it (HelloDelivery)
     deps.requestHello = { phone in

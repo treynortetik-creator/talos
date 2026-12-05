@@ -25,7 +25,7 @@ public struct AdoptPlan: Equatable, Sendable {
   /// `snapshot.argv[0]` is the claude binary as launched; the rest are its args. The env kept is what differs from the
   /// login shell's env (so `TALOS_APP_BRIDGE=1 claude …` comes over, PATH and friends don't).
   public static func from(
-    snapshot: ProcessSnapshot, agentsEntry: AgentEntry?, loginEnv: [String: String]
+    snapshot: ProcessSnapshot, agentsEntry: AgentEntry?, loginEnv: [String: String], home: String = NSHomeDirectory()
   ) -> AdoptPlan? {
     guard let first = snapshot.argv.first, let dir = snapshot.cwd ?? agentsEntry?.cwd else { return nil }
     let raw = Array(snapshot.argv.dropFirst())
@@ -35,9 +35,31 @@ public struct AdoptPlan: Equatable, Sendable {
     }
     let id = agentsEntry?.sessionId ?? ResumeRewrite.sessionId(in: raw).map { $0.lowercased() }
     return AdoptPlan(
-      pid: snapshot.pid, agentDir: dir, claudePath: first.contains("/") ? first : "auto",
+      pid: snapshot.pid, agentDir: dir, claudePath: stableClaude(first, home: home),
       args: ResumeRewrite.strip(raw), env: env, sessionId: id.flatMap { ResumeRewrite.isUUID($0) ? $0 : nil },
       envReadable: !snapshot.env.isEmpty)
+  }
+
+  /// The program to save for a running claude's argv[0]. A native install runs `<home>/.local/share/claude/versions/<n>`, Claude Code's own
+  /// versions folder, whose file is replaced at every update: saving it would pin one old version as a "chosen" program that setup never
+  /// updates. That, and a bare name, are "auto" (Talos looks after `~/.local/bin/claude`). Any other path, a `claude/versions` folder the
+  /// owner made included, is the owner's own choice and is kept. Both sides are resolved first (`..` gone, links followed), so a path
+  /// that only looks like the folder, or a home reached through a link, is judged by where it really is. `$XDG_DATA_HOME` is not read:
+  /// nothing in this repo says Claude Code's installer honours it.
+  static func stableClaude(_ argv0: String, home: String = NSHomeDirectory()) -> String {
+    guard argv0.contains("/") else { return "auto" }
+    let versions = resolved(home) + "/.local/share/claude/versions/"
+    let path = resolved(argv0)
+    return path.hasPrefix(versions) && path.count > versions.count ? "auto" : argv0
+  }
+
+  /// `..` gone first, then the real path when the file is there (a link to a folder is followed too); a path that does not exist is the
+  /// cleaned text.
+  private static func resolved(_ p: String) -> String {
+    let clean = (p as NSString).standardizingPath
+    guard let r = realpath(clean, nil) else { return clean }
+    defer { free(r) }
+    return String(cString: r)
   }
 
   /// The config the cold start under tmux will use. The session's confirmation is cleared: the owner confirms the dialog

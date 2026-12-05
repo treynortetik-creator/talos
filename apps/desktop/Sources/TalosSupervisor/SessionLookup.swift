@@ -23,9 +23,9 @@ public enum SessionLookup {
     guard case .claude(let snap) = session else {
       return Found(plan: nil, note: AdoptSession.note(session, holder: b) ?? "Couldn\u{2019}t read that session\u{2019}s command.")
     }
-    let claude = claudePath == "auto" ? "claude" : claudePath
     let env = LoginShellEnv.build(shellEnv: probe.loginShellEnv() ?? [:], overrides: [:])
-    let resolved = LoginShellEnv.which(claude, path: env["PATH"], isExecutable: FileManager.default.isExecutableFile)
+    let resolved = MainClaude.find(
+      claudePath: claudePath, home: NSHomeDirectory(), env: env, isExecutable: FileManager.default.isExecutableFile)
     let entry = resolved.flatMap { probe.agents(claude: $0, env: env) }.flatMap { AgentsList.interactive($0, pid: snap.pid) }
     guard let plan = AdoptPlan.from(snapshot: snap, agentsEntry: entry, loginEnv: env) else {
       return Found(plan: nil, note: "Couldn't read that session's command.")

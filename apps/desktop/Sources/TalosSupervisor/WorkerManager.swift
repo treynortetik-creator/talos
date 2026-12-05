@@ -24,6 +24,8 @@ public final class WorkerManager: @unchecked Sendable {
     public var talosHome: String
     public var agentDir: String
     public var claudePath: String
+    /// See `LaunchSource.claudeAuto`.
+    public var claudeAuto = false
     /// The owner's permission flag from desktop.json when main uses it (`--dangerously-skip-permissions`).
     public var permissionFlag: String?
     /// `LaunchSource.held`: no spec is planned (so no update restart is queued) while the saved launch is not confirmed.
@@ -179,8 +181,8 @@ public final class WorkerManager: @unchecked Sendable {
     /// A start waiting for a free slot (`hold`), and since when.
     var heldSince: Double?
     var heldResume = false
-    /// The held start waits because tmux could not be read (not because every slot is busy): past `capHold` it fails, never goes quiet.
-    var heldUnreadable = false
+    /// What the held start waits for (`HeldWhy`): past `capHold` a wait on a read that failed fails the start, never goes quiet.
+    var heldWhy = HeldReason.slots
     /// The pointer's text is in the input and its Enter failed: send only the Enter.
     var enterOwed = false
     /// A running worker adopt couldn't read yet: hands off until it can.
@@ -282,6 +284,9 @@ public final class WorkerManager: @unchecked Sendable {
     public var mainArgs: [String]
     /// The saved launch is not one Main runs with or the owner confirmed: thread sessions are held to what Main runs (`LaunchPending`).
     public var held = false
+    /// `claude_path` is "auto" (or the bare name): the program is the one the login shell's environment shows, so a start waits for
+    /// that environment to be read (`start`). A program the owner named does not depend on it.
+    public var claudeAuto = false
     public init(agentDir: String, claudePath: String, permissionFlag: String?, mainArgs: [String] = []) {
       self.mainArgs = mainArgs
       self.agentDir = agentDir
@@ -450,6 +455,7 @@ public final class WorkerManager: @unchecked Sendable {
       var o = options
       o.agentDir = src.agentDir
       o.claudePath = src.claudePath
+      o.claudeAuto = src.claudeAuto
       o.permissionFlag = src.permissionFlag
       o.mainArgs = src.mainArgs
       o.threadsHeld = src.held
@@ -620,14 +626,16 @@ public final class WorkerManager: @unchecked Sendable {
     let from = r.entry.state
     guard let folder = startFolder(id, s) else { return }
     let cwd = folder.cwd
-    // The login shell has not been read yet (it failed, or is slow), so the PATH may be the app's bare one. A claude that is not on
-    // it would exit at once and the thread would crash-loop: keep the start for a later tick, when a retry may have answered.
+    // The login shell has not been read yet (it failed, or is slow), so the PATH may be the app's bare one. Held on that, not on whether
+    // claude resolves: with "auto" the program is found in ~/.local/bin even then, but the thread would still start in the bare
+    // environment (no PATH for its tools, no login variables). A program the owner named that resolves does not need the login shell.
     // The environment is asked for first: that is what waits for the first read.
-    if let has = hasLoginEnv, LoginShellEnv.which(options.claudePath, path: baseEnv()["PATH"], isExecutable: probe.isExecutable) == nil,
+    if let has = hasLoginEnv,
+      options.claudeAuto || LoginShellEnv.which(options.claudePath, path: baseEnv()["PATH"], isExecutable: probe.isExecutable) == nil,
       !has()
     {
-      if rt[id]?.heldSince == nil { audit("worker_start_held thread=\(id) reason=login_env_unreadable_and_claude_not_on_path") }
-      return hold(id, resume: resume, now: t)
+      if rt[id]?.heldSince == nil { audit("worker_start_held thread=\(id) reason=login_env_unreadable") }
+      return hold(id, resume: resume, now: t, why: .loginUnreadable)
     }
     // before anything is written: a refused start leaves no launch script, and a running worker keeps its nonce
     switch sessionName(id) {
@@ -639,7 +647,7 @@ public final class WorkerManager: @unchecked Sendable {
       r = rt[id] ?? r
     case .unknown(let said):
       if rt[id]?.heldSince == nil { audit("worker_start_held thread=\(id) reason=tmux_session_unreadable \(said)") }  // said once per hold, like the other holds
-      return hold(id, resume: resume, now: t, unreadable: true)
+      return hold(id, resume: resume, now: t, why: .tmuxUnreadable)
     }
     closeNoticeRecord(id)  // a new start has no dialog open
     rt[id]?.offer.declinedTrust = false  // an old answer is not this start's
@@ -748,7 +756,7 @@ public final class WorkerManager: @unchecked Sendable {
     r.afterPark = nil
     r.heldSince = nil
     r.controlHold.action = nil
-    r.heldUnreadable = false
+    r.heldWhy = .slots
     r.enterOwed = false
     r.seenActivity = nil
     r.activityChangedAwake = nil

@@ -1,0 +1,32 @@
+// The plain sentences `talos-app join` answers with (the Mac app shows them as they are).
+import { INVITE_NOT_AN_INVITE } from '@talos-app/protocol'
+
+export const JOIN_WHY = {
+  used: 'This invite was already used. If that was this Mac and it was reset, ask the person who sent it to reset the server.',
+  expired: 'This invite has expired. Ask the person who sent it for a new one.',
+  revoked: 'This invite was cancelled. Ask the person who sent it for a new one.',
+  hasMac: 'That server already has a Mac connected.',
+  unreachable: "Can't reach that server. Check the link and your internet connection.",
+  notInvite: INVITE_NOT_AN_INVITE,
+  wrongHost:
+    "This invite names a different address than the server's own. Ask the person who sent it to check the server's address setting and send a new invite.",
+  notAccepted:
+    "That server took the invite but didn't accept this Mac's key, so nothing was changed. Try again in a minute.",
+  tooMany: 'Too many tries. Wait a minute and try again.',
+  setup: "Talos couldn't get this computer ready to join. Quit and open Talos, then try again.",
+  busy: 'Another join is already running. Wait a moment and try again.',
+  nothingToUndo: 'There is nothing to undo.',
+  unfinished: "A change to this Mac's server didn't finish. Open Talos to finish it.",
+  stuck: "A change to this Mac's server didn't finish and can't be finished on its own. Open Talos to clear it.",
+  discardRefused:
+    "This Mac can't reach its current server with its current key, so the unfinished change was left as it is.",
+  nothingToDiscard: 'There is no unfinished change to clear.',
+  needUndo:
+    "This Mac's key and its server don't match after an unfinished change. Undo the last server change to put the earlier one back.",
+  stdinTimeout: "The invite didn't arrive in time. Try again.",
+  undoFailed: "Talos couldn't put the earlier server back. Quit and open Talos, then try again.",
+  agent: 'Joining a server is done in the Talos app, not from an agent session.',
+  usage: 'Give either the whole invite (--link) or a host and a code (--host and --code), not both.',
+  usageUndo: '--undo stands alone: no invite and no --replace.',
+  usageDiscard: '--discard-unfinished stands alone: no invite, no --replace and no --undo.',
+} as const
