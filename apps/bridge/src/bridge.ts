@@ -32,7 +32,7 @@ import { filesSentFor } from './files/sent.ts'
 import { installFiles } from './files/wiring.ts'
 import { FolderService, folderDeps } from './folders/service.ts'
 import { configSyncFrame, sessionAgentsFrame, sessionInventoryFrame, sessionStateFrame } from './frames-out.ts'
-import { quietWatch } from './fs-watch.ts'
+import { quietWatchEach } from './fs-watch.ts'
 import { ensureDir, mtimeMs } from './fsutil.ts'
 import { bridgeFeatures } from './handshake.ts'
 import { HealthMonitor } from './health/monitor.ts'
@@ -163,8 +163,12 @@ export class Bridge {
   private stopMemory: () => void = () => {}
   private tripwire?: Tripwire
   private debounce: unknown = null
-  /** Test seam: how many file-watch events each watched folder has delivered. */
-  readonly watchHits: Record<string, number> = {}
+  /** Test seam: how many file-watch events each watched folder has delivered. Throws on a bridge with the home watch off (it can never see one). */
+  private readonly hits: Record<string, number> = {}
+  get watchHits(): Record<string, number> {
+    if (this.after.homeWatch === false) throw new Error('the home watch is off (homeWatch: false)')
+    return this.hits
+  }
   private health: HealthMonitor | undefined
   /** The owner's attachment retention (media-retention.ts): the live main bridge only. */
   private mediaRetention: MediaRetention | undefined
@@ -188,7 +192,7 @@ export class Bridge {
   private relayRestartTold = false
   private healthyStartNoted = false
   /** The two test seams and hooks the bridge reads after its constructor: the first healthy start, and a slow stop. */
-  private readonly after: Pick<BridgeOptions, 'onHealthyStart' | 'stopDelay' | 'peers' | 'keyless'>
+  private readonly after: Pick<BridgeOptions, 'onHealthyStart' | 'stopDelay' | 'peers' | 'keyless' | 'homeWatch'>
   private readonly results = new PendingResults()
   private historyKeptAsideTold = false
   private readonly clock: Clock
@@ -612,18 +616,13 @@ export class Bridge {
     this.ctx.apps?.start()
     this.schedulePoll()
     // the owner's y/N lands in enroll-pending/ (a non-recursive watch of home never sees it), so watch both
-    for (const dir of [this.paths.home, this.paths.enrollPending, this.paths.onboardingDir]) {
-      try {
-        this.watchers.push(
-          quietWatch(dir, () => {
-            this.watchHits[dir] = (this.watchHits[dir] ?? 0) + 1
-            this.pokePoll()
-          }),
-        )
-      } catch {
-        // the 10 s poll still runs
-      }
-    }
+    if (this.after.homeWatch !== false)
+      this.watchers.push(
+        ...quietWatchEach([this.paths.home, this.paths.enrollPending, this.paths.onboardingDir], (dir) => {
+          this.hits[dir] = (this.hits[dir] ?? 0) + 1
+          this.pokePoll()
+        }),
+      )
   }
 
   private async loadKeyCandidates(): Promise<KeyMaterial[]> {
@@ -985,7 +984,7 @@ export class Bridge {
     await this.results.settled(RESULT_WRITE_CAP_MS)
     await this.after.stopDelay?.()
     await this.client?.stop()
-    await browserEnded
+    await Promise.all([browserEnded, this.ctx.schedules?.childrenEnded()]) // the second: a killed scheduler call's last look at its group (2 s at most)
     // nothing may touch the store after it closes; a stuck write must not hang shutdown (the injected clock never fires its timeouts)
     await Promise.race([
       this.ctx.schedules?.idle().catch(() => {}),

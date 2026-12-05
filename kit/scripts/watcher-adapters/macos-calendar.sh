@@ -18,6 +18,7 @@
 # your scheduler, ...) may access your calendars. Say yes once, interactively, then run the check by hand to confirm.
 # A scheduled run cannot answer that prompt and will fail with a message until you have.
 set -u
+_tp="${0%/*}/../_talos_py.sh"; [ ! -f "$_tp" ] || { . "$_tp"; talos_use_python; }   # python3 by path, never the Apple stub
 FROM="${WATCHER_FROM:-$(date +%Y-%m-%d)}"
 TO="${WATCHER_TO:-$(date -v+8d +%Y-%m-%d 2>/dev/null || date -d '+8 days' +%Y-%m-%d)}"
 

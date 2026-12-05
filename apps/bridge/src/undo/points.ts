@@ -14,6 +14,7 @@ import { existsSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { type RunAsync, runCommandAsync } from '../run-command.ts'
+import { hasRealGit } from '../talos-python.ts'
 import { overlaps } from './busy.ts'
 import type { IgnoredStat } from './ignored-digest.ts'
 import {
@@ -286,6 +287,8 @@ export async function releasePoint(row: PointLocation, o: ReleaseOpts): Promise<
     if (!row.ref || !row.commit_id) return true
     // a folder that was deleted: gone. One whose parent is missing too may be on a drive that is not mounted: kept.
     if (!existsSync(row.root)) return existsSync(dirname(row.root))
+    // no real git (a Mac without the command line tools has only a stub): git is not run, the point is kept and tried again later
+    if (!hasRealGit(o.env)) return false
     const git = async (...args: string[]) => {
       const signal = AbortSignal.timeout(o.timeoutMs)
       const r = await o.run(['git', ...QUIET, ...args], row.root, { env: o.env, signal })

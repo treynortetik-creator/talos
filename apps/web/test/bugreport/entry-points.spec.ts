@@ -42,18 +42,16 @@ test('from the thread menu (computer) or the menu (phone): the reporter opens wi
   await page.screenshot({ path: info.outputPath('reporter-from-menu.png') })
 })
 
-test('the thread menu still opens the thread settings, by mouse and by keyboard', async ({ page }) => {
+test('the thread menu opens the thread Overview page, by mouse and by keyboard', async ({ page }) => {
   test.skip(isPhoneWidth(page), 'the phone reaches thread settings from its menu')
   await open(page)
   await page.getByRole('button', { name: 'Thread menu' }).click()
   await page.getByRole('menuitem', { name: 'Thread settings' }).click()
-  await expect(page.getByTestId('thread-settings')).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(page.getByTestId('thread-settings')).toBeHidden()
-  // The sheet hands focus back to the menu button in a timer after it unmounts (Radix onCloseAutoFocus, ThreadSettings'
-  // backTo). Wait for that hand-back itself: one that landed after the Enter below took focus off the open menu (3 in 12 on
-  // a busy Linux runner, 2 in 60 here under load). It is also what a keyboard user relies on.
-  await expect(page.getByRole('button', { name: 'Thread menu' })).toBeFocused()
+  await expect(page.getByTestId('thread-overview')).toBeVisible()
+  await expect(page).toHaveURL(/\/t\/[^/]+\/overview$/)
+  await page.goBack()
+  await expect(page.getByRole('button', { name: 'Thread menu' })).toBeVisible()
+  await page.getByRole('button', { name: 'Thread menu' }).focus()
   await page.keyboard.press('Enter')
   // the menu opens on its first item: wait for that before moving, or the arrow lands before the menu is up
   await expect(page.getByRole('menuitem', { name: 'Thread settings' })).toBeFocused()
@@ -61,6 +59,8 @@ test('the thread menu still opens the thread settings, by mouse and by keyboard'
   await expect(page.getByRole('menuitem', { name: 'Report a bug' })).toBeFocused()
   await page.keyboard.press('ArrowDown')
   await expect(page.getByRole('menuitem', { name: 'Thread settings' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('thread-overview')).toBeVisible()
 })
 
 test('Settings > Bug reports: report a bug, and set, replace and turn off the webhook without ever seeing it again', async ({

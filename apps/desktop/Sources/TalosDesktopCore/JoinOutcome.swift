@@ -7,7 +7,15 @@ public enum JoinOutcome: Equatable, Sendable {
   case refused(why: String)
   /// `{ok:false, need:"replace"}`: this Mac already works with another server; the owner decides.
   case needsReplace(currentHost: String, why: String)
-  /// An earlier switch did not finish: run the undo, then the owner joins again.
+  /// `need:"discard_unfinished"`: an unfinished change that cannot be finished on its own; the owner is asked, then it is cleared.
+  case needsDiscard(why: String)
+  /// `need:"undo"`: the key and the server do not match after an unfinished change; the undo puts the earlier server back.
+  case needsUndo(why: String)
+  /// `need:"rejoin"`: nothing to go back to; a new invite is needed.
+  case needsRejoin(why: String)
+  /// A `need` this app does not know (a newer command): its sentence is shown, with a way out.
+  case unknownNeed(why: String)
+  /// An earlier switch did not finish (no `need`): run the undo, then the owner joins again.
   case unfinished
   case timedOut
   /// Not one JSON line of the shape the command promises (or it disagreed with its own exit code).
@@ -30,12 +38,18 @@ public enum JoinOutcome: Equatable, Sendable {
       return .joined(host: host, fp: String(fp.prefix(100)))
     }
     guard status != 0, let why = sentence(obj["why"], secrets: secrets) else { return .unreadable }
-    if why == JoinCopy.unfinishedWhy { return .unfinished }
-    if obj["need"] as? String == "replace" {
+    guard let need = obj["need"] else {
+      return why == JoinCopy.unfinishedWhy ? .unfinished : .refused(why: why)
+    }
+    switch need as? String {
+    case "replace":
       guard let current = obj["current_host"] as? String, validHost(current) else { return .unreadable }
       return .needsReplace(currentHost: current, why: why)
+    case "discard_unfinished": return .needsDiscard(why: why)
+    case "undo": return .needsUndo(why: why)
+    case "rejoin": return .needsRejoin(why: why)
+    default: return .unknownNeed(why: why)
     }
-    return .refused(why: why)
   }
 
   /// A host as the command reports it: `host` or `host:port`, lowercase.

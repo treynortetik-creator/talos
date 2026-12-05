@@ -52,7 +52,7 @@ describe('the address behind a name changes while a message waits (T32)', () => 
     const { a, b } = await pair()
     b.relay.peers.refuse = { status: 503, error: 'unavailable' }
     await send(a)
-    await waitFor(() => a.calls.length === 1, 4000, 'first try')
+    await waitFor(() => a.calls.length === 1, t(4000), 'first try')
     const old = linkOf(a)
     const moved = `${old}?moved=1`
     moveLink(a, moved)
@@ -65,7 +65,7 @@ describe('the address behind a name changes while a message waits (T32)', () => 
     'the message is held, not sent to the new address, and one card asks the owner; later ticks ask nothing more',
     async () => {
       const { a } = await waiting()
-      await waitFor(() => askCards(a).length === 1, 4000, 'the ask')
+      await waitFor(() => askCards(a).length === 1, t(4000), 'the ask')
       expect(a.calls).toHaveLength(1) // only the first try, to the old address
       const card = askCards(a)[0] as CardT
       expect(card.kind).toBe('config')
@@ -86,12 +86,12 @@ describe('the address behind a name changes while a message waits (T32)', () => 
     'a yes in the app sends it to the new address, once',
     async () => {
       const { a, b, moved } = await waiting()
-      await waitFor(() => askCards(a).length === 1, 4000, 'the ask')
+      await waitFor(() => askCards(a).length === 1, t(4000), 'the ask')
       const card = askCards(a)[0] as CardT
       await a.app.resolveCard(card, 'primary', card.payload_hash)
-      await waitFor(() => a.calls.length === 2, 4000, 'the send after the yes')
+      await waitFor(() => a.calls.length === 2, t(4000), 'the send after the yes')
       expect(a.calls[1]?.status).toBe(200)
-      await waitFor(() => b.peerNotes().length === 1, 4000, 'landed')
+      await waitFor(() => b.peerNotes().length === 1, t(4000), 'landed')
       expect(outboxRows(a)[0]).toMatchObject({ state: 'sent', url: moved })
       await a.app.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'done', { direction: 'in' })
     },
@@ -102,10 +102,10 @@ describe('the address behind a name changes while a message waits (T32)', () => 
     'a no refuses it and it never goes',
     async () => {
       const { a } = await waiting()
-      await waitFor(() => askCards(a).length === 1, 4000, 'the ask')
+      await waitFor(() => askCards(a).length === 1, t(4000), 'the ask')
       const card = askCards(a)[0] as CardT
       await a.app.resolveCard(card, 'kill', card.payload_hash)
-      await waitFor(() => outboxRows(a)[0]?.state === 'refused', 4000, 'refused')
+      await waitFor(() => outboxRows(a)[0]?.state === 'refused', t(4000), 'refused')
       expect(outboxRows(a)[0]?.detail).toBe('address_changed')
       a.clock.advance(3 * 3600_000)
       await sleep(t(200)) // timing-ok: negative window, from the refusal stored and the clock moved 3 h: nothing is sent
@@ -118,7 +118,7 @@ describe('the address behind a name changes while a message waits (T32)', () => 
     'a yes is not honoured when the address changed again since the card: nothing is sent',
     async () => {
       const { a, old } = await waiting()
-      await waitFor(() => askCards(a).length === 1, 4000, 'the ask')
+      await waitFor(() => askCards(a).length === 1, t(4000), 'the ask')
       const card = askCards(a)[0] as CardT
       moveLink(a, `${old}?moved=2`)
       await a.app.resolveCard(card, 'primary', card.payload_hash)
@@ -132,20 +132,20 @@ describe('the address behind a name changes while a message waits (T32)', () => 
     'link A, a typo B, fixed to C: a No on the question about B does not refuse the messages written for C; the question about C still sends them',
     async () => {
       const { a, b, old } = await waiting() // the message was written for A; the link is now B and the question about B is up
-      await waitFor(() => askCards(a).length === 1, 4000, 'the ask about B')
+      await waitFor(() => askCards(a).length === 1, t(4000), 'the ask about B')
       const cardB = askCards(a)[0] as CardT
       const fixed = `${old}?fixed=1`
       moveLink(a, fixed) // C
       a.clock.advance(31 * 60_000) // the held message is looked at again: a question about C
       b.clock.advance(31 * 60_000) // the other install's clock keeps up, or its relay refuses the signed time
-      await waitFor(() => askCards(a).length === 2, 4000, 'the ask about C')
+      await waitFor(() => askCards(a).length === 2, t(4000), 'the ask about C')
       await a.app.resolveCard(cardB, 'kill', cardB.payload_hash)
       await a.app.expectFrame('card.update', (u) => u.card_id === cardB.id && u.state === 'done', { direction: 'in' })
       expect(outboxRows(a)[0]?.state).toBe('pending') // not refused
       expect(a.calls).toHaveLength(1)
       const cardC = askCards(a)[1] as CardT
       await a.app.resolveCard(cardC, 'primary', cardC.payload_hash)
-      await waitFor(() => a.calls.length === 2, 4000, 'the send after the yes about C')
+      await waitFor(() => a.calls.length === 2, t(4000), 'the send after the yes about C')
       expect(outboxRows(a)[0]).toMatchObject({ state: 'sent', url: fixed })
     },
     HARNESS_START_MS * 2 + t(60_000),
@@ -155,7 +155,7 @@ describe('the address behind a name changes while a message waits (T32)', () => 
     'a yes after the messages gave up says so and sends nothing',
     async () => {
       const { a } = await waiting()
-      await waitFor(() => askCards(a).length === 1, 4000, 'the ask')
+      await waitFor(() => askCards(a).length === 1, t(4000), 'the ask')
       const card = askCards(a)[0] as CardT
       a.bridge.ctx.store.db.query("UPDATE peer_outbox SET state = 'gave_up'").run()
       await a.app.resolveCard(card, 'primary', card.payload_hash)
@@ -172,7 +172,7 @@ describe('the address behind a name changes while a message waits (T32)', () => 
     'a held message that is never answered gives up after the retry window, with the code in the row',
     async () => {
       const { a } = await waiting()
-      await waitFor(() => askCards(a).length === 1, 4000, 'the ask')
+      await waitFor(() => askCards(a).length === 1, t(4000), 'the ask')
       for (let i = 0; i < 60 && !rowsOf(a).some((x) => x.includes('Gave up sending')); i++) {
         a.clock.advance(31 * 60_000)
         await sleep(t(50)) // timing-ok: lets the due timer run its attempt before the clock moves again
@@ -189,12 +189,12 @@ describe('the address behind a name changes while a message waits (T32)', () => 
       const { a, b } = await pair()
       b.relay.peers.refuse = { status: 503, error: 'unavailable' }
       await send(a)
-      await waitFor(() => a.calls.length === 1, 4000, 'first try')
+      await waitFor(() => a.calls.length === 1, t(4000), 'first try')
       a.bridge.ctx.store.db.query('UPDATE peer_outbox SET url = NULL').run()
       moveLink(a, `${linkOf(a)}?moved=1`)
       b.relay.peers.refuse = null
       a.clock.advance(60_000)
-      await waitFor(() => a.calls.length === 2, 4000, 'the second try')
+      await waitFor(() => a.calls.length === 2, t(4000), 'the second try')
       expect(askCards(a)).toHaveLength(0)
     },
     HARNESS_START_MS * 2 + t(40_000),
@@ -208,15 +208,15 @@ describe('the sender loop', () => {
       const { a, b } = await pair()
       b.relay.peers.refuse = { status: 503, error: 'unavailable' }
       await send(a)
-      await waitFor(() => a.calls.length === 1, 4000, 'first try')
+      await waitFor(() => a.calls.length === 1, t(4000), 'first try')
       expect(a.calls[0]?.status).toBe(503)
       b.relay.peers.refuse = null
       a.clock.advance(20_000)
-      await waitFor(() => a.calls.length === 2, 4000, 'second try')
+      await waitFor(() => a.calls.length === 2, t(4000), 'second try')
       expect(a.calls[1]?.id).toBe(a.calls[0]?.id)
       expect(a.calls[1]?.status).toBe(200)
       expect(Number(a.calls[1]?.ts)).toBeGreaterThan(Number(a.calls[0]?.ts))
-      await waitFor(() => b.peerNotes().length === 1, 4000, 'landed')
+      await waitFor(() => b.peerNotes().length === 1, t(4000), 'landed')
     },
     HARNESS_START_MS * 2 + t(40_000),
   )
@@ -227,7 +227,7 @@ describe('the sender loop', () => {
       const { a, b } = await pair()
       b.relay.peers.refuse = { status: 400, error: 'bad_body' }
       await send(a)
-      await waitFor(() => rowsOf(a).some((t) => t.includes('refused a message (bad_body)')), 4000, 'the row')
+      await waitFor(() => rowsOf(a).some((t) => t.includes('refused a message (bad_body)')), t(4000), 'the row')
       a.clock.advance(3 * 3600_000)
       await sleep(t(200)) // timing-ok: negative window, from the refusal row seen and the clock moved 3 h (every retry timer due): no retry
       expect(a.calls).toHaveLength(1)
@@ -241,11 +241,11 @@ describe('the sender loop', () => {
       const { a, b } = await pair()
       b.relay.peers.refuse = { status: 503, error: 'unavailable' }
       await send(a)
-      await waitFor(() => a.calls.length === 1, 4000, 'first')
+      await waitFor(() => a.calls.length === 1, t(4000), 'first')
       let n = 1
       for (let i = 0; i < 60 && !rowsOf(a).some((t) => t.includes('Gave up sending')); i++) {
         a.clock.advance(31 * 60_000)
-        await waitFor(() => a.calls.length > n || rowsOf(a).some((t) => t.includes('Gave up')), 4000, 'a try').catch(
+        await waitFor(() => a.calls.length > n || rowsOf(a).some((t) => t.includes('Gave up')), t(4000), 'a try').catch(
           () => {},
         )
         n = a.calls.length
@@ -267,7 +267,7 @@ describe('the sender loop', () => {
       const { a, b } = await pair()
       b.relay.peers.refuse = { status: 503, error: 'unavailable' }
       await send(a)
-      await waitFor(() => a.calls.length === 1, 4000, 'first')
+      await waitFor(() => a.calls.length === 1, t(4000), 'first')
       const id = a.calls[0]?.id
       await a.bridge.stop() // the Mac restarts
       b.relay.peers.refuse = null
@@ -286,9 +286,9 @@ describe('the sender loop', () => {
       })
       extra.start()
       a.clock.advance(60_000)
-      await waitFor(() => calls.length === 1, 4000, 'the retry after the restart')
+      await waitFor(() => calls.length === 1, t(4000), 'the retry after the restart')
       expect(calls[0]?.id).toBe(id as string)
-      await waitFor(() => (b as Install).peerNotes().length === 1, 4000, 'landed')
+      await waitFor(() => (b as Install).peerNotes().length === 1, t(4000), 'landed')
     },
     HARNESS_START_MS * 2 + t(40_000),
   )
@@ -306,7 +306,11 @@ describe('the sender loop', () => {
       const svc = new PeerService(a.bridge.ctx, { secrets: a.secrets, clock: a.clock }) // the real guarded fetch
       const r = await svc.send({ peer: 'work', text: 'hello' })
       expect(r.ok).toBe(true)
-      await waitFor(() => rowsOf(a as Install).some((t) => t.includes('one Talos will not contact')), 4000, 'the row')
+      await waitFor(
+        () => rowsOf(a as Install).some((t) => t.includes('one Talos will not contact')),
+        t(4000),
+        'the row',
+      )
       svc.stop()
     },
     HARNESS_START_MS * 2 + t(30_000),
@@ -330,7 +334,7 @@ describe('the sender loop', () => {
       b.relay.peers.refuse = { status: 503, error: 'unavailable' }
       const secretText = 'the plan involves the blue folder and the tall ladder'
       await send(a, { text: secretText })
-      await waitFor(() => a?.calls.length === 1, 4000, 'try')
+      await waitFor(() => a?.calls.length === 1, t(4000), 'try')
       const secret = [...a.secrets.data.values()][0] as string
       for (const l of lines) {
         expect(l).not.toContain(secretText)

@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
 import { expectAxeClean } from '../cards/e2e.ts'
 import { isPhoneWidth } from '../helpers/phone.ts'
+import { utilityTrigger } from '../helpers/utilityMenu.ts'
 
 test.use({ bypassCSP: true, serviceWorkers: 'block' })
 const SHOTS = process.env.SHOT_DIR
@@ -59,6 +60,9 @@ const scope = (page: Page) =>
   isPhoneWidth(page) ? page.getByRole('main') : page.getByRole('complementary', { name: 'Sidebar' })
 const more = (page: Page, name: string) =>
   scope(page).getByRole('button', { name: `Thread settings for ${name}`, exact: true })
+/** The threads that have a "..." row: on a computer Inbox is an item of the sidebar's menu, not a thread row. */
+const rowNames = (page: Page) =>
+  isPhoneWidth(page) ? ['General', 'Work', 'Daily', 'Inbox'] : ['General', 'Work', 'Daily']
 const opacity = (el: ReturnType<typeof more>) => el.evaluate((e) => Number(getComputedStyle(e).opacity))
 const isTouch = (page: Page) =>
   page.evaluate(() => matchMedia('(hover: none)').matches || matchMedia('(pointer: coarse)').matches)
@@ -81,17 +85,16 @@ for (const theme of ['light', 'dark'] as const) {
     }, info) => {
       await open(page)
       await shot(page, 'list-rest', info, theme)
-      for (const n of ['General', 'Work', 'Daily', 'Inbox']) await expect(more(page, n)).toHaveCount(1)
-      await expect(scope(page).getByRole('button', { name: /^Thread settings for/ })).toHaveCount(4)
-      // Schedules is not a thread: on a wide screen it is a sidebar row, and its row has no button beside it
+      for (const n of rowNames(page)) await expect(more(page, n)).toHaveCount(1)
+      await expect(scope(page).getByRole('button', { name: /^Thread settings for/ })).toHaveCount(rowNames(page).length)
+      // Inbox and Schedules are not thread rows on a wide screen: items of the sidebar menu, with no "..." beside them
       if (!isPhoneWidth(page)) {
-        const sched = scope(page).getByRole('link', { name: /Schedules$/ })
-        await expect(sched).toBeVisible()
-        await expect(page.getByRole('button', { name: /Thread settings for Schedules/ })).toHaveCount(0)
-        // its row is a bare link in the nav (no group around it holding a button), and nothing after it is a "..."
-        await expect(sched.locator('xpath=parent::*[@id="sidebar-nav"]')).toHaveCount(1)
-        await expect(sched.locator('xpath=following-sibling::*[@data-testid]')).toHaveCount(0)
-        await expect(sched.locator('[data-testid^="thread-more-"]')).toHaveCount(0)
+        await expect(page.getByRole('button', { name: /Thread settings for (Inbox|Schedules)/ })).toHaveCount(0)
+        await utilityTrigger(page).hover()
+        const menu = page.getByRole('menu')
+        await expect(menu.getByRole('menuitem', { name: /^Schedules/ })).toBeVisible()
+        await expect(menu.locator('[data-testid^="thread-more-"]')).toHaveCount(0)
+        await page.mouse.move(700, 300)
       }
       const pencil = page.locator('[data-testid="edit-threads"]:visible')
       await expect(pencil).toHaveCount(1) // the header pencil / Edit stays
@@ -101,25 +104,25 @@ for (const theme of ['light', 'dark'] as const) {
       await pencil.click()
     })
 
-    test("it opens that thread's settings, with Own session and Park now on Work, and the row does not navigate", async ({
+    test("it opens that thread's Overview page, with Own session and Park now on its Settings tab, and the row does not follow its link", async ({
       page,
     }, info) => {
       await open(page)
-      const before = page.url()
       await more(page, 'Work').click()
+      await expect(page).toHaveURL(/\/t\/work\/overview$/) // the thread's page, not the chat the row's link goes to
+      await page.getByRole('tab', { name: 'Settings' }).click()
       const sheet = page.getByTestId('thread-settings')
       await expect(sheet).toBeVisible()
       await expect(sheet.getByLabel('Name')).toHaveValue('Work')
       await expect(sheet.getByTestId('own-session')).toBeVisible()
       await expect(sheet.getByRole('button', { name: 'Park now' })).toBeVisible()
       await expect(sheet.getByRole('button', { name: 'Restart' })).toBeVisible()
-      expect(page.url()).toBe(before) // the click did not follow the row's link
       await expect(page.getByTestId('thread-settings-trigger')).toHaveCount(0) // not a thread screen: no header menu either
       await shot(page, 'work-settings', info, theme)
-      await page.keyboard.press('Escape')
-      await expect(sheet).toBeHidden()
       // a second row gets its own thread, not the first one's
+      await page.goBack()
       await more(page, 'Daily').click()
+      await page.getByRole('tab', { name: 'Settings' }).click()
       await expect(sheet.getByLabel('Name')).toHaveValue('Daily')
       await expect(sheet.getByTestId('own-session')).toBeVisible()
       await expect(sheet.getByRole('button', { name: 'Park now' })).toHaveCount(0) // Daily has no live worker
@@ -129,12 +132,15 @@ for (const theme of ['light', 'dark'] as const) {
       await open(page)
       const sheet = page.getByTestId('thread-settings')
       await more(page, 'General').click()
+      await page.getByRole('tab', { name: 'Settings' }).click()
       await expect(sheet.getByLabel('Name')).toHaveValue('General')
       await expect(sheet.getByRole('group', { name: 'Notifications' })).toBeVisible()
       await expect(sheet.getByTestId('own-session')).toHaveCount(0)
-      await page.keyboard.press('Escape')
-      await expect(sheet).toBeHidden()
+      await page.goBack()
+      // (on a computer the Inbox has no "..." row: its settings are the header menu of its own thread screen (thread-settings-trigger))
+      if (!isPhoneWidth(page)) return
       await more(page, 'Inbox').click()
+      await page.getByRole('tab', { name: 'Settings' }).click()
       await expect(sheet.getByRole('group', { name: 'Notifications' })).toBeVisible()
       await expect(sheet.getByTestId('own-session')).toHaveCount(0)
     })
@@ -150,7 +156,7 @@ for (const theme of ['light', 'dark'] as const) {
         expect(box?.width ?? 0).toBeGreaterThanOrEqual(40) // a thumb-sized target
         expect(box?.height ?? 0).toBeGreaterThanOrEqual(40)
         await btn.tap()
-        await expect(page.getByTestId('thread-settings')).toBeVisible()
+        await expect(page.getByTestId('thread-overview')).toBeVisible()
       } else {
         expect(await opacity(btn)).toBe(0)
         await scope(page).getByRole('link', { name: /^Work/ }).hover()
@@ -164,10 +170,7 @@ for (const theme of ['light', 'dark'] as const) {
         await expect.poll(() => opacity(btn)).toBe(1)
         await shot(page, 'more-focused', info, theme)
         await page.keyboard.press('Enter')
-        await expect(page.getByTestId('thread-settings')).toBeVisible()
-        await page.keyboard.press('Escape')
-        await expect(page.getByTestId('thread-settings')).toBeHidden()
-        await expect(btn).toBeFocused() // focus comes back to the button that opened it
+        await expect(page.getByTestId('thread-overview')).toBeVisible()
       }
     })
 
@@ -193,7 +196,7 @@ test('the ... never covers an unread badge', async ({ page }) => {
   })
   const badges = scope(page).getByRole('img', { name: /\d+ unread/ })
   await expect(badges.first()).toBeVisible()
-  for (const name of ['General', 'Work', 'Daily', 'Inbox']) {
+  for (const name of rowNames(page)) {
     const b = more(page, name)
     const row = b.locator('xpath=..')
     const bb = await b.boundingBox()
@@ -217,10 +220,9 @@ test('phone: the left menu rows have a ... too, and it opens that thread without
   const btn = menu.getByRole('button', { name: 'Thread settings for Work', exact: true })
   expect(await opacity(btn)).toBe(1)
   await btn.click()
+  await expect(menu).toBeHidden() // the menu closes as the page opens
+  await page.getByRole('tab', { name: 'Settings' }).click()
   const sheet = page.getByTestId('thread-settings')
   await expect(sheet.getByLabel('Name')).toHaveValue('Work')
-  await expect(page).toHaveURL(/\/t\/general$/)
-  await page.keyboard.press('Escape')
-  await expect(sheet).toBeHidden()
-  await expect(btn).toBeFocused()
+  await expect(page).toHaveURL(/\/t\/work\/overview$/)
 })

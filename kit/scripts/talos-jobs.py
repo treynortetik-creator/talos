@@ -405,7 +405,17 @@ def cmd_validate(a):
                 body = str(t)[5:-1]
                 if body == "date":
                     continue
-                if not re.match(r"^(bash|python3) \{\{TALOS_HOME\}\}/scripts/[A-Za-z0-9_./-]+( [A-Za-z0-9_.-]+)*$", body):
+                # canonical spelling only: `./`, `//` and `..` are refused, so the rule names exactly one file (scripts/./talos-py.sh -mpip would
+                # otherwise dodge the pattern that keeps the launcher out of the first form)
+                canon = body
+                while True:
+                    nxt = re.sub(r"/{2,}", "/", canon).replace("/./", "/")
+                    if nxt == canon:
+                        break
+                    canon = nxt
+                # the first form is any kit script but the launcher in ANY letter case (APFS folds case; the launcher is named only by the second form, with a script to run)
+                if ".." in body or canon != body or not (re.match(r"^(bash|python3) \{\{TALOS_HOME\}\}/scripts/(?!(?i:talos-py\.sh))[A-Za-z0-9_./-]+( [A-Za-z0-9_.-]+)*$", body)
+                        or re.match(r"^bash \{\{TALOS_HOME\}\}/scripts/talos-py\.sh \{\{TALOS_HOME\}\}/scripts/[A-Za-z0-9_./-]+\.py( [A-Za-z0-9_.-]+)*$", body)):
                     problems.append("%s: Bash rule must be an exact command that runs one of the kit's own scripts: %s" % (jid, t))
             elif base in ("Edit", "Write", "MultiEdit"):
                 if not str(t).startswith(base + "(/" + PLACEHOLDER + "/"):
@@ -754,8 +764,20 @@ def _settings_path(agent):
 def hook_command(script_path):
     """A hook command that FAILS OPEN. Claude Code treats exit 2 from a UserPromptSubmit/SessionStart-style hook
     as a block, and `python3 <missing file>` exits 2, so a hook whose script was deleted (a purged Chronos, a
-    removed kit file) used to be able to block every prompt. Missing file or missing python3 -> exit 0."""
-    return 'f="%s"; [ -f "$f" ] || exit 0; command -v python3 >/dev/null 2>&1 || exit 0; python3 "$f"' % script_path
+    removed kit file) used to be able to block every prompt. Missing file or missing python3 -> exit 0.
+
+    The python3 is TALOS_PYTHON (the Talos app's own) when set, else the one on the PATH, but never Apple's /usr/bin/python3 stub on a
+    Mac with no command line tools (running it opens an install dialog): `xcode-select -p` is asked, never the stub itself. The
+    TALOS_TEST_SHIM_PYTHON name stands for that stub path in tests only. Same pick as templates/dot-claude/settings.json."""
+    return ('f="%s"; [ -f "$f" ] || exit 0; ' % script_path) + HOOK_PICK_PYTHON + ' [ -n "$py" ] || exit 0; "$py" "$f"'
+
+
+# the python3 pick every kit hook command starts with (one POSIX line; keep it the same as in templates/dot-claude/settings.json)
+HOOK_PICK_PYTHON = ('py="${TALOS_PYTHON:-}"; [ -f "$py" ] && [ -x "$py" ] || py="$(command -v python3)"; '
+                    'if [ -n "$py" ] && [ "$py" -ef "${TALOS_TEST_SHIM_PYTHON:-/usr/bin/python3}" ]; then '
+                    '{ [ "$(uname)" != Darwin ] || { command -v xcode-select >/dev/null 2>&1 && xcode-select -p >/dev/null 2>&1; }; } || py=; fi;')
+# the form hook_command wrote before TALOS_PYTHON: a Chronos entry that is exactly this gets the new command
+OLD_HOOK_COMMAND = 'f="%s"; [ -f "$f" ] || exit 0; command -v python3 >/dev/null 2>&1 || exit 0; python3 "$f"'
 
 
 def cmd_hook_add(a):
@@ -779,6 +801,10 @@ def cmd_hook_add(a):
                 # one: that clone may be removed, and then every session start would run a hook that is gone. Only that path is
                 # swapped, so the owner's wrapper around the command stays; a Chronos hook that names any other path is the
                 # owner's own and is never touched.
+                if cmd == OLD_HOOK_COMMAND % hook:
+                    h["command"] = want       # the old form picked python3 off the PATH: on a Mac with no command line tools that is a stub
+                    repointed = True
+                    continue
                 if hook in cmd:
                     continue
                 for old in a.replace_from:

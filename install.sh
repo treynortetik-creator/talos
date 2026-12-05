@@ -220,16 +220,14 @@ if command -v xcode-select >/dev/null 2>&1; then
 fi
 clt_stub() { [ "$OS" = Darwin ] && [ "$XS" = missing ] && [ "$(link_end "$(command -v "$1")")" = "/usr/bin/$1" ]; }
 CLT_FIX="It comes with the Xcode Command Line Tools: ask IT for them (with admin: xcode-select --install; Linux: your package manager)."
-if ! command -v git >/dev/null 2>&1; then problem "git: not found. $CLT_FIX"
-elif clt_stub git; then problem "git: only Apple's stub (the Command Line Tools are not installed). $CLT_FIX"
-else found git "$(vnum "$(git --version 2>/dev/null)")" "$(command -v git)"; fi
+# python3 and git by path, never Apple's stubs: the words python3 and git below mean TALOS_PYTHON (the Talos app's) or a real one (kit/scripts/_talos_py.sh)
+. "$REPO/kit/scripts/_talos_py.sh"; talos_use_python; talos_use_git
+if [ ! -e "$REPO/.git" ]; then say "   git: not needed (this copy has no .git, so setup runs none)"
+elif [ -z "$TALOS_GITBIN" ]; then problem "git: not found, or only Apple's stub (the Command Line Tools are not installed). $CLT_FIX"
+else found git "$(vnum "$(git --version 2>/dev/null)")" "$TALOS_GITBIN"; fi
 rc=0
-if command -v python3 >/dev/null 2>&1 && clt_stub python3; then
-  problem "python3 $PY_NEED or newer: only Apple's stub (the Command Line Tools are not installed). $CLT_FIX"
-else
-  check python3 "$PY_NEED" python3 --version || rc=$?
-  [ "$rc" = 0 ] || problem "python3 $PY_NEED or newer: $(got $rc). $CLT_FIX"
-fi
+if [ -z "$TALOS_PYBIN" ]; then problem "python3 $PY_NEED or newer: not found (no TALOS_PYTHON, and nothing on the PATH but Apple's stub, or nothing). $CLT_FIX"
+else check python3 "$PY_NEED" python3 --version || rc=$?; [ "$rc" = 0 ] || problem "python3 $PY_NEED or newer: $(got $rc). $CLT_FIX"; fi
 check_node_pnpm   # node and pnpm, unless TALOS_JS_RUNTIME=bun (scripts/install-js.sh)
 rc=0; check bun "$BUN_NEED" bun --version || rc=$?
 [ "$rc" = 0 ] && bun_runs_or_problem || problem "Bun $BUN_NEED or newer: $(got $rc). No admin needed: curl -fsSL https://bun.sh/install | bash (it installs into ~/.bun; an older Bun: bun upgrade)."
@@ -735,6 +733,7 @@ if [ "$RECOMMIT" = 1 ]; then
     || fail 1 "committing the rendered CLAUDE.md failed in $AGENT_DIR. Fix git, then commit them yourself (git add -A && git commit)."
   did "committed the rendered CLAUDE.md and memory files in $AGENT_DIR"
 elif [ "$HAS_COMMIT" = 1 ]; then skip "git repository with a first commit in the agent folder"
+elif ! git --version >/dev/null 2>&1; then say "   skipped: the first git commit (no git here; Talos does not need it, and the weekly snapshot makes one once git exists)"
 elif [ "$DRY" = 1 ]; then plan "git init + a first commit in $AGENT_DIR (the kit's verify-install asks for it)"
 else
   if [ ! -d "$AGENT_DIR/.git" ]; then

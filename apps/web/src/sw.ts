@@ -15,6 +15,8 @@ declare const self: ServiceWorkerGlobalScope & {
 // policy is compiled into sw.js: a relay policy change changes the worker and forces a reinstall. Production only: the vite
 // dev server's react-refresh preamble is inline script, which this policy would block.
 const stampPolicy = import.meta.env.PROD
+const TILE_CACHE = 'talos-greek-tiles'
+const TILE_PATH = /^\/icons\/greek\/[a-z]+-(?:terracotta|cream)-(?:28|56|96)\.png$/
 
 // Rebuilt from the body rather than copied: a shell stored after a redirect has an empty address and is flagged redirected,
 // which a copy keeps (and a navigation refuses) and which must never push the start offline.
@@ -35,11 +37,30 @@ addPlugins([
         : cachedResponse,
   },
 ])
-precacheAndRoute(self.__WB_MANIFEST)
+// A device fetches tiles as it displays them. Installing the shell does not need either colour.
+precacheAndRoute(
+  self.__WB_MANIFEST.filter(
+    (entry) => !TILE_PATH.test(new URL(typeof entry === 'string' ? entry : entry.url, self.location.href).pathname),
+  ),
+)
 cleanupOutdatedCaches()
 
 self.addEventListener('install', () => void self.skipWaiting())
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()))
+
+async function serveTile(req: Request): Promise<Response> {
+  const cache = await caches.open(TILE_CACHE).catch(() => undefined)
+  try {
+    const response = await fetch(req)
+    if (response.ok && response.headers.get('content-type') === 'image/png')
+      await cache?.put(req, response.clone()).catch(() => {})
+    return response
+  } catch (error) {
+    const cached = await cache?.match(req).catch(() => undefined)
+    if (cached) return cached
+    throw error
+  }
+}
 
 // SPA navigations are served the precached shell (offline start). API, media and the socket are never intercepted.
 self.addEventListener('fetch', (event) => {
@@ -49,6 +70,10 @@ self.addEventListener('fetch', (event) => {
   // IndexedDB for 24 h and answer 303 /share?pending=<id>; the relay never sees the files (docs/V2-FEATURES.md V4.3).
   if (req.method === 'POST' && url.origin === self.location.origin && url.pathname === SHARE_TARGET_PATH) {
     event.respondWith(handleShareTarget(req, { store: idbPendingStore(), now: () => Date.now() }))
+    return
+  }
+  if (req.method === 'GET' && url.origin === self.location.origin && !url.search && TILE_PATH.test(url.pathname)) {
+    event.respondWith(serveTile(req))
     return
   }
   if (req.mode !== 'navigate') return

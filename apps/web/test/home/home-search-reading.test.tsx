@@ -13,7 +13,7 @@ import * as nativePushMod from '../../src/features/pwa/nativePush.ts'
 import { useNativePush } from '../../src/features/pwa/nativePush.ts'
 import { usePushState } from '../../src/features/pwa/push.ts'
 import { SearchScreen } from '../../src/features/search/SearchScreen.tsx'
-import { ThreadEditor } from '../../src/features/threads/manage/ThreadEditor.tsx'
+import { ThreadOverviewPage } from '../../src/features/threads/overview/ThreadOverview.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
 import { renderMarkdown } from '../../src/lib/markdown.ts'
@@ -206,7 +206,7 @@ describe('D29: Search is easy to reach', () => {
     const view = render(
       <ClientProvider client={client}>
         <MemoryRouter initialEntries={['/t/general']}>
-          <ThreadEditor open onOpenChange={() => {}} thread={thread} />
+          <ThreadOverviewPage thread={thread} tab="settings" />
           <Where />
         </MemoryRouter>
       </ClientProvider>,

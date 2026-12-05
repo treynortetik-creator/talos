@@ -1,0 +1,109 @@
+// The draft of one thread's own fields (name, icon, color, topic, notifications) and its save, shared by the create sheet
+// (ThreadEditor) and the Overview page's tabs. One owner-signed config.patch per Save; notifications apply at once.
+import { THREAD_TOPIC_MAX, type ThreadT } from '@talos-app/protocol'
+import { useRef, useState } from 'react'
+import { newThread } from '../../agent-config/patch.ts'
+import { setDescription, useDescription } from '../threadMeta.ts'
+import { useThreadPatch } from './useThreadPatch.ts'
+
+export const MAX_THREADS = 40
+export type Notify = ThreadT['notify']
+
+export function useThreadForm(thread: ThreadT | undefined, defaultName?: string) {
+  const patch = useThreadPatch()
+  const { threads, rich, apply } = patch
+  const localNote = useDescription(thread?.id ?? '')
+  const system = thread?.kind === 'system'
+  const [name, setName] = useState(thread?.name ?? defaultName ?? '')
+  const [icon, setIcon] = useState(thread?.icon ?? '')
+  const [color, setColor] = useState(thread?.color ?? '')
+  const [topic, setTopic] = useState(thread?.topic ?? localNote)
+  const [notify, setNotify] = useState<Notify>(thread?.notify ?? 'all')
+  const [notifyErr, setNotifyErr] = useState<string | null>(null)
+  // what the draft started from: a Save sends only the fields changed from it, so a name, color or topic changed elsewhere
+  // meanwhile (the phone, the agent) is not overwritten with this draft's old copy
+  const seed = useRef({ name, icon, color, topic, notify })
+  const trimmed = name.trim()
+  const nameOk = trimmed.length >= 1 && trimmed.length <= 40
+  const full = !thread && threads.length >= MAX_THREADS
+
+  const fields = (t: ThreadT): ThreadT => {
+    // a thread being created has no seed to compare with: everything goes
+    const was = thread ? seed.current : undefined
+    const changed = (k: keyof typeof seed.current, v: string) => !was || was[k] !== v
+    const out: ThreadT = { ...t }
+    if (!system && changed('name', name)) out.name = trimmed
+    if (!was || was.notify !== notify) out.notify = notify
+    if (rich) {
+      if (changed('icon', icon)) {
+        delete out.icon
+        if (icon) out.icon = icon
+      }
+      if (changed('color', color)) {
+        delete out.color
+        if (color) out.color = color
+      }
+      // a device-only note from before topics is moved into config on the first Save, changed or not
+      const moveNote = !!thread && !thread.topic && !!localNote
+      if (!system && (moveNote || changed('topic', topic))) {
+        delete out.topic
+        if (topic.trim()) out.topic = topic.trim().slice(0, THREAD_TOPIC_MAX)
+      }
+    }
+    return out
+  }
+
+  /** Saves the draft; resolves the saved thread's id, or null when nothing was saved (invalid, or the Mac refused). */
+  const save = async (): Promise<string | null> => {
+    if (!nameOk && !system) return null
+    let id = thread?.id
+    const ok = await apply((latest) => {
+      if (thread) return latest.map((t) => (t.id === thread.id ? fields(t) : t))
+      const t = fields(newThread(trimmed, latest, new Date().toISOString()))
+      id = t.id
+      return [...latest, { ...t, order: latest.length }]
+    })
+    if (!ok || !id) return null
+    // saved: what was sent is the new starting point, so a later Save on the same page does not send it again
+    seed.current = { name: trimmed, icon, color, topic: topic.trim(), notify }
+    if (rich) setDescription(id, '') // the note now lives in config, where the agent can read it
+    return id
+  }
+
+  // Notifications apply at once (no Save needed). If the Mac does not take the change, the pill goes back to the saved
+  // value and the reason shows: it must never keep reading as the new value (audit U11).
+  const pickNotify = async (n: Notify) => {
+    if (!thread) return setNotify(n) // a thread being created sends it with Create
+    const before = notify
+    setNotify(n)
+    setNotifyErr(null)
+    const ok = await apply((latest) => latest.map((t) => (t.id === thread.id ? { ...t, notify: n } : t)))
+    if (ok) seed.current.notify = n // saved: no longer a change for Save to send
+    if (!ok) {
+      setNotify(before)
+      setNotifyErr('Not changed. Your Mac did not take it.')
+    }
+  }
+
+  return {
+    ...patch,
+    localNote,
+    system,
+    name,
+    setName,
+    icon,
+    setIcon,
+    color,
+    setColor,
+    topic,
+    setTopic,
+    notify,
+    pickNotify,
+    notifyErr,
+    trimmed,
+    nameOk,
+    full,
+    save,
+  }
+}
+export type ThreadForm = ReturnType<typeof useThreadForm>

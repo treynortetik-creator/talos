@@ -5,14 +5,14 @@
 import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { GREEK_THREAD_ICONS, GREEK_TILES, type ThreadT } from '@talos-app/protocol'
-import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { PhoneChrome } from '../../src/features/phone/PhoneChrome.tsx'
 import { usePhonePanel } from '../../src/features/phone/phoneStore.ts'
 import { AppearanceSection } from '../../src/features/settings/sections.tsx'
-import { ThreadEditor } from '../../src/features/threads/manage/ThreadEditor.tsx'
 import { BottomBar, NAV_ICON_PX, Sidebar } from '../../src/features/threads/Nav.tsx'
+import { ThreadOverviewPage } from '../../src/features/threads/overview/ThreadOverview.tsx'
 import {
   GREEK_ART_NAMES,
   GREEK_NAV_ICONS,
@@ -80,6 +80,7 @@ describe('the nav', () => {
   it('draws the Greek icons with 28, 56 and 96 px candidates in the chosen tile, empty alt, size set', async () => {
     const client = setup()
     renderWith(<Sidebar />, client)
+    fireEvent.keyDown(screen.getByRole('button', { name: /^Settings/ }), { key: 'ArrowUp' }) // opens the bottom group's menu
     const imgs = art(nav())
     const names = imgs.map((i) => i.dataset.greek)
     expect(names).toEqual(expect.arrayContaining(['needs', 'nyx', 'settings']))
@@ -88,6 +89,10 @@ describe('the nav', () => {
     expect(names).not.toContain('newthread')
     expect(document.querySelector('[data-glyph="search"] svg')).toBeTruthy()
     expect(document.querySelector('[data-glyph="plus"] svg')).toBeTruthy()
+    // Schedules wears an hourglass on the same tile
+    expect(
+      screen.getByRole('menuitem', { name: /^Schedules/ }).querySelector('[data-glyph="hourglass"] svg'),
+    ).toBeTruthy()
     // the Needs you and bottom icons are drawn 15 % over the old 20 px
     for (const n of ['needs', 'nyx', 'settings'])
       expect(nav().querySelector(`img[data-greek="${n}"]`)?.getAttribute('width')).toBe(String(NAV_ICON_PX))
@@ -108,13 +113,14 @@ describe('the nav', () => {
 
   it('flips every icon to the cream tile when the setting changes, and back', async () => {
     renderWith(<Sidebar />, setup())
+    fireEvent.keyDown(screen.getByRole('button', { name: /^Settings/ }), { key: 'ArrowUp' }) // opens the bottom group's menu
     expect(art(document.body).every((i) => i.dataset.tile === 'terracotta')).toBe(true)
     act(() => setIconTile('cream'))
     const now = art(document.body)
     expect(now.length).toBeGreaterThan(4)
     for (const i of now) expect(i.getAttribute('srcset')).toContain('-cream-28.png 28w, ')
     const glyphs = [...document.querySelectorAll<HTMLElement>('[data-glyph]')]
-    expect(glyphs.length).toBe(2)
+    expect(glyphs.length).toBe(3) // search, new thread, and Schedules' hourglass
     expect(glyphs.every((g) => g.dataset.tile === 'cream')).toBe(true)
     act(() => setIconTile('terracotta'))
     expect(art(document.body).every((i) => i.dataset.tile === 'terracotta')).toBe(true)
@@ -162,7 +168,7 @@ describe('the thread editor picker', () => {
     const t = { ...(client.store.getState().threads.find((x) => x.id === 'general') as ThreadT) }
     delete t.icon
     if (icon) t.icon = icon
-    renderWith(<ThreadEditor open onOpenChange={() => {}} thread={t} />, client)
+    renderWith(<ThreadOverviewPage thread={t} tab="settings" />, client)
     return client
   }
   const saved = (c: ReturnType<typeof setup>) => c.store.getState().threads.find((x) => x.id === 'general')?.icon
@@ -184,10 +190,9 @@ describe('the thread editor picker', () => {
     await waitFor(() => expect(saved(client)).toBe('athena'))
     cleanup()
     renderWith(
-      <ThreadEditor
-        open
-        onOpenChange={() => {}}
+      <ThreadOverviewPage
         thread={client.store.getState().threads.find((x) => x.id === 'general') as ThreadT}
+        tab="settings"
       />,
       client,
     )
@@ -300,7 +305,7 @@ describe('the picker search', () => {
   it('filters the figures by name, and says so when nothing matches', async () => {
     const client = setup()
     const t = client.store.getState().threads.find((x) => x.id === 'general') as ThreadT
-    renderWith(<ThreadEditor open onOpenChange={() => {}} thread={t} />, client)
+    renderWith(<ThreadOverviewPage thread={t} tab="settings" />, client)
     const box = screen.getByLabelText('Search icons')
     await userEvent.type(box, 'ath')
     expect(screen.getByTestId('greek-pick-athena')).toBeTruthy()

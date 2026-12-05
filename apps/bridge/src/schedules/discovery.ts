@@ -228,6 +228,7 @@ export async function discover(
           hostLabel: label,
           now: deps.now,
           ...(deps.onProblem ? { onProblem: deps.onProblem } : {}),
+          ...(deps.log ? { log: (line: string) => deps.log?.(line) } : {}),
         })
         adapter.adoptDetected(probe) // the version for the health row, from the answer just read (one call, not two)
         return {

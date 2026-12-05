@@ -226,6 +226,9 @@ extension WorkerManager {
     if r.needsYouPrompt != nil || r.promptWatch.current != nil || r.heldPrompt != nil || r.entry.dialog != nil || r.draftSince != nil { return false }
     if r.parkDeadline != nil || r.stopDeadline != nil || r.afterPark != nil { return false }
     let t = now()
+    // a restart cuts a turn: decided on the pane as it is now, not as `advance` read it earlier in the tick (a turn may have begun since,
+    // with nothing sent through tmux, from a message through the bridge)
+    dropTickReads()
     if isBusy(id, now: t) { return false }  // the pane read, and silent on both clocks
     // work running, or a table that could not be read (WorkerBackground.swift): an ordinary update restart waits. Not one for a gone guard
     // hook (`hookGone`): every guarded call of that session is denied, so waiting behind work that may never end would leave it stuck.
@@ -234,8 +237,7 @@ extension WorkerManager {
     guard capture.ok else { return false }
     let rows = TmuxCommands.parseCapture(capture.out)
     if guardShape(rows) != .none || PointerTyper.inputBox(rows: rows) == nil || PointerTyper.draftPresent(rows: rows) { return false }
-    let clients = run(tmux(id).listClientsActivity())
-    guard clients.ok, let keys = TmuxCommands.parseClientActivity(clients.out) else { return false }
+    guard let keys = clientActivities(id, fresh: true) else { return false }
     return !keys.contains { t - $0 < updateRestart.keysQuiet }
   }
 

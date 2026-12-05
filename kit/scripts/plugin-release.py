@@ -39,6 +39,39 @@ import subprocess
 import sys
 import tarfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import _talos_git as _tg  # noqa: E402  (a real git or none: never Apple's install-dialog stub)
+except ImportError:           # a lone copy of this file without its neighbours: the same rule, inline
+    import shutil as _sh
+    import types as _types
+
+    def _real_git(env=None):
+        env = os.environ if env is None else env
+        g = _sh.which("git", path=env.get("PATH"))
+        if not g:
+            return None
+        stub = env.get("TALOS_TEST_SHIM_GIT") or env.get("TALOS_TEST_SHIM_PYTHON")
+        stubs = [env.get("TALOS_TEST_SHIM_GIT") or "/usr/bin/git", env.get("TALOS_TEST_SHIM_PYTHON") or "/usr/bin/python3"]
+        if any(g == s or (os.path.exists(g) and os.path.exists(s) and os.path.samefile(g, s)) for s in stubs) and (sys.platform == "darwin" or stub):
+            xs = _sh.which("xcode-select", path=env.get("PATH"))   # no xcode-select to ask counts as no tools
+            try:
+                if xs is None or subprocess.run([xs, "-p"], capture_output=True, timeout=10).returncode != 0:
+                    return None
+            except Exception:
+                return None
+        return g
+
+    def _git_dir_above(path):
+        d = os.path.abspath(path)
+        while not os.path.lexists(os.path.join(d, ".git")):
+            if os.path.dirname(d) == d:
+                return None
+            d = os.path.dirname(d)
+        return d
+
+    _tg = _types.SimpleNamespace(real_git=_real_git, git_dir_above=_git_dir_above, source_commit=lambda src: "")
+
 PLUGIN_NAME = "talos"
 MARKETPLACE_NAME = "talos-local"
 PLUGIN_KEY = PLUGIN_NAME + "@" + MARKETPLACE_NAME
@@ -176,11 +209,17 @@ def make_writable(path):
 
 
 def commit_of(src):
-    try:
-        r = subprocess.run(["git", "-C", src, "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=10)
-        return r.stdout.strip() if r.returncode == 0 else ""
-    except Exception:
-        return ""
+    """The short commit of the source: git's when src is in a clone and git is real (never Apple's stub), else the first 7 characters
+    of .talos-commit / .talos-source.json (a release tarball has no .git)."""
+    git_bin = _tg.real_git()
+    if git_bin and _tg.git_dir_above(src):
+        try:
+            r = subprocess.run([git_bin, "-C", src, "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=10)
+            if r.returncode == 0:
+                return r.stdout.strip()
+        except Exception:
+            pass
+    return _tg.source_commit(src)[:7]
 
 
 def build(src, vendor):

@@ -161,8 +161,7 @@ extension WorkerManager {
   /// Whether a tmux client may be typing: one typed within `clientQuiet` (`.typing`), or the clients could not be read (`.unreadable`). Unlike
   /// the pointer's guard, which says "not typing" for what it cannot read, a key into a dialog is never sent on a guess.
   func typingBlock(_ id: String) -> AnswerOutcome.Blocked? {
-    let c = run(tmux(id).listClientsActivity())
-    guard c.ok, let times = TmuxCommands.parseClientActivity(c.out) else { return .unreadable }
+    guard let times = clientActivities(id, fresh: true) else { return .unreadable }
     guard let last = times.max() else { return nil }
     return now() - last < options.clientQuiet ? .typing : nil
   }

@@ -5,6 +5,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:net'
 import { join } from 'node:path'
+import { t } from '@talos-app/testkit'
 import { HubClient } from '../src/hub/client.ts'
 import { type Harness, startHarness, tempHome, waitFor } from './helpers.ts'
 
@@ -16,23 +17,28 @@ afterEach(async () => {
   for (const s of servers.splice(0)) await new Promise<void>((r) => s.close(() => r()))
 })
 
-test('the hub socket is in its own 0700 folder, and a config edit is seen before the 10 s poll (the watch of home works)', async () => {
-  h = await startHarness()
-  const sock = join(h.home, 'run', 'hub.sock')
-  await waitFor(() => existsSync(sock), 5000, 'the hub socket')
-  expect(statSync(join(h.home, 'run')).mode & 0o777).toBe(0o700)
-  expect(statSync(sock).mode & 0o777).toBe(0o600)
-  expect(existsSync(join(h.home, 'hub.sock'))).toBe(false)
-  const p = join(h.home, 'config.json')
-  const cfg = JSON.parse(readFileSync(p, 'utf8'))
-  cfg.agent = { ...(cfg.agent ?? {}), name: 'Watched' }
-  writeFileSync(p, JSON.stringify(cfg), { mode: 0o600 })
-  // the poll is every 10 s: only the watch can see it this soon
-  const name = () => (h?.bridge.ctx.config.config as { agent?: { name?: string } } | undefined)?.agent?.name
-  // 8 s: still inside the 10 s poll, so only the watch can have seen it; 1 s and then 3 s timed out under a full gate's load beside
-  // a Swift build (flake inventory, hub-run, 11-16 and 11-19)
-  await waitFor(() => name() === 'Watched', 8000, 'the edit, before the 10 s poll')
-})
+test(
+  'the hub socket is in its own 0700 folder, and a config edit is seen with the poll parked (the watch of home works)',
+  async () => {
+    h = await startHarness({ watch: true, bridge: { pollMs: 3_600_000 } }) // the test is about the watch of home
+    const sock = join(h.home, 'run', 'hub.sock')
+    await waitFor(() => existsSync(sock), 5000, 'the hub socket')
+    expect(statSync(join(h.home, 'run')).mode & 0o777).toBe(0o700)
+    expect(statSync(sock).mode & 0o777).toBe(0o600)
+    expect(existsSync(join(h.home, 'hub.sock'))).toBe(false)
+    const p = join(h.home, 'config.json')
+    const cfg = JSON.parse(readFileSync(p, 'utf8'))
+    cfg.agent = { ...(cfg.agent ?? {}), name: 'Watched' }
+    writeFileSync(p, JSON.stringify(cfg), { mode: 0o600 })
+    // the poll is parked (an hour): only the watch of home can see the edit
+    const name = () => (h?.bridge.ctx.config.config as { agent?: { name?: string } } | undefined)?.agent?.name
+    // 8 s of waiting (24 s at waitScale 3): 1 s and then 3 s timed out under a full gate's load beside
+    // a Swift build (flake inventory, hub-run, 11-16 and 11-19)
+    await waitFor(() => name() === 'Watched', 8000, 'the edit, seen by the home watch (poll parked)')
+    expect(h.bridge.watchHits[h.home] ?? 0).toBeGreaterThan(0) // the watch of home reported it
+  },
+  t(60_000),
+)
 
 test("a dead bridge's socket where it used to be (home/hub.sock) is taken out when the bridge starts", async () => {
   const home = tempHome()

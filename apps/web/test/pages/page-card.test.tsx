@@ -1,11 +1,12 @@
 // The page card in the chat (org pages, phase 1), drawn for a message's `page` (page_id, title, version). The message is not
 // trusted for anything but which page to ask about (a thread session can mint it): the card shows only once GET /api/pages/:id
 // says the page is this thread's, with the relay's title, version count and share, never the message's. A 404 says the page
-// was deleted; a version the page no longer lists is called older; Open shows the current page in the sandboxed frame from
-// /p/<id>/frame; Share is off until phase 3 and says why.
+// was deleted; a version the page no longer lists is called older; the card shows the current page inline in the sandboxed
+// frame from /p/<id>/frame, with Open in new tab (/p/<id>), Download (/p/<id>/download) and Expand; Share is off until phase 3 and says why.
 import type { PageRefT } from '@talos-app/protocol'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { HTML_FRAME_TEXT } from '../../src/features/pages/HtmlFrameCard.tsx'
 import { PAGE_CARD_TEXT, PageCard } from '../../src/features/pages/PageCard.tsx'
 import { PAGES_TEXT } from '../../src/features/pages/pagesData.ts'
 import { renderWith, setup } from '../cards/helpers.tsx'
@@ -66,7 +67,8 @@ describe('the page card', () => {
     await waitFor(() => expect(urls).toHaveLength(1))
     await new Promise((r) => setTimeout(r, 0))
     expect(screen.queryByTestId('page-card')).toBeNull()
-    expect(screen.queryByRole('button', { name: /Open/ })).toBeNull()
+    expect(screen.queryByRole('link')).toBeNull()
+    expect(document.querySelector('iframe')).toBeNull()
   })
 
   it('draws nothing before the relay answers, or when it cannot: the message text is all there is', async () => {
@@ -84,7 +86,8 @@ describe('the page card', () => {
     const gone = await screen.findByTestId('page-missing')
     expect(gone.textContent).toBe(PAGES_TEXT.missing)
     expect(document.body.textContent).not.toContain('Trip budget')
-    expect(screen.queryByRole('button', { name: /Open/ })).toBeNull()
+    expect(screen.queryByRole('link')).toBeNull()
+    expect(document.querySelector('iframe')).toBeNull()
   })
 
   it('a message about a version the page no longer lists says it is about an older one', async () => {
@@ -127,15 +130,42 @@ describe('the page card', () => {
     await waitFor(() => expect(chip()).toBe(PAGES_TEXT.share.ended))
   })
 
-  it('Open shows the current page full screen in the sandboxed frame from the relay frame route, and closes', async () => {
+  it('shows the page inline in the sandboxed frame from the relay frame route, lazy, with no Open button', async () => {
     relay(() => Response.json(info()))
     show()
-    fireEvent.click(await screen.findByRole('button', { name: PAGE_CARD_TEXT.openLabel('Trip budget (final)') }))
+    const c = await screen.findByTestId('page-card')
+    const frame = c.querySelector('iframe') as HTMLIFrameElement
+    expect(frame.getAttribute('src')).toBe(`/p/${ID}/frame`)
+    expect(frame.getAttribute('loading')).toBe('lazy')
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts') // opaque origin: never allow-same-origin
+    expect(frame.getAttribute('title')).toBe('Trip budget (final)')
+    expect(within(c).queryByRole('button', { name: /^Open/ })).toBeNull()
+  })
+
+  it('Open in new tab is the relay wrapper page in a tab of its own; Download is the relay download route', async () => {
+    relay(() => Response.json(info()))
+    show()
+    const tab = await screen.findByRole('link', { name: HTML_FRAME_TEXT.newTabLabel('Trip budget (final)') })
+    expect(tab.getAttribute('href')).toBe(`/p/${ID}`)
+    expect(tab.getAttribute('target')).toBe('_blank')
+    expect(tab.getAttribute('rel')).toBe('noopener noreferrer')
+    const dl = screen.getByRole('link', { name: HTML_FRAME_TEXT.downloadLabel('Trip budget (final)') })
+    expect(dl.getAttribute('href')).toBe(`/p/${ID}/download`)
+    expect(dl.getAttribute('download')).toBe('Trip budget (final).html')
+  })
+
+  it('Expand opens the page full screen in a second sandboxed frame, closes on Escape, and focus goes back to Expand', async () => {
+    vi.stubGlobal('requestAnimationFrame', (f: () => void) => setTimeout(f, 0))
+    relay(() => Response.json(info()))
+    show()
+    const expand = await screen.findByRole('button', { name: HTML_FRAME_TEXT.expandLabel('Trip budget (final)') })
+    fireEvent.click(expand)
     const dialog = screen.getByRole('dialog', { name: 'Trip budget (final)' })
     const frame = dialog.querySelector('iframe') as HTMLIFrameElement
     expect(frame.getAttribute('src')).toBe(`/p/${ID}/frame`)
-    expect(frame.getAttribute('sandbox')).toBe('allow-scripts') // opaque origin: never allow-same-origin
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
     fireEvent.keyDown(dialog, { key: 'Escape' })
     expect(screen.queryByRole('dialog')).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(expand))
   })
 })

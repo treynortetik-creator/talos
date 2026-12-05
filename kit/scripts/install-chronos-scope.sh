@@ -13,6 +13,7 @@
 # that is Talos's own and NOT finished, so the next run finishes it (its installer runs again) and never calls it hand-made.
 # shellcheck source=install-chronos-marker.sh
 . "$(dirname "${BASH_SOURCE[0]}")/install-chronos-marker.sh"
+_tp="$(dirname "${BASH_SOURCE[0]}")/_talos_py.sh"; [ ! -f "$_tp" ] || { . "$_tp"; talos_use_python; }   # python3 by path, never the Apple stub
 
 # chronos_handmade_after_unfinished AGENT_DIR: 0 when a run of Talos stopped before its Chronos was in place (the marker is there) and a
 # Chronos was made by hand since: the config's workspace is an existing folder that is not this agent folder and has no .talos-version.

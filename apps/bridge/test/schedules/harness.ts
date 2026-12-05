@@ -139,7 +139,8 @@ export async function startSched(
     env: { TALOS_APP_CHRONOS_BIN: box.bin, TALOS_APP_CHRONOS_CONFIG: box.configFile, ...opts.env },
     bridge: {
       chronosNow: opts.chronosNow ?? (() => new Date(clock.now()).toISOString()),
-      ...(opts.scheduleWatch === false ? { scheduleWatch: false } : {}),
+      // the driven watch is a fake and costs nothing; 'real' opens a real one. Only `false` turns the service's watch off
+      scheduleWatch: opts.scheduleWatch !== false,
       ...(watchFn ? { scheduleWatchFn: watchFn } : {}),
       instance: opts.instance ?? `bi_${newUlid().slice(-10)}`,
       ...(opts.headless ? { headless: true } : {}),

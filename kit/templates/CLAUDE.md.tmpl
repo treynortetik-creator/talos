@@ -157,7 +157,8 @@ and a strike count.
   output ([R-16]).
 - **[R-30] FIRES when output is long:** it goes to a file, not a wall of chat.
 - **[R-31] FIRES weekly (or when the session-start hook says so):** `git add memory wiki .learnings && git commit -m
-  "weekly snapshot"`, by NAME, never `git add -A`.
+  "weekly snapshot"`, by NAME, never `git add -A`. Only where git is really installed: on a Mac without the Apple developer tools
+  `git` is a stub that opens an install dialog, so there skip the commit (Talos makes it once git exists) and never run `git`.
 
 ## 8. Guardrails
 

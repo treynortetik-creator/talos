@@ -27,6 +27,15 @@ public enum JoinCopy {
   public static func stay(host: String?) -> String { host.map { "Stay on \($0)" } ?? "Stay where I am" }
   public static let undoing = "Going back to the earlier server\u{2026}"
   public static func undone(host: String) -> String { "Went back to \(host)" }
+  /// The command's sentence, then what clearing does (the owner's yes is asked for before it runs).
+  public static func askDiscard(why: String) -> String {
+    why + " Clear it and go on? Talos first checks that this Mac still works with its current server, then sets the unfinished change aside (it is kept, not deleted) and tries again."
+  }
+  public static let discardButton = "Clear it and go on"
+  public static let notNow = "Not now"
+  public static let discarding = "Clearing the unfinished change\u{2026}"
+  public static let undoNeededButton = "Undo the last server change"
+  public static let rejoinButton = "Paste a new invite"
   public static let copyDetails = "Copy details"
   public static let copied = "Copied"
   public static let startedNote = "Your agent is stopped. Start it to connect to the new server."
@@ -62,7 +71,7 @@ public enum JoinCopy {
     [
       choiceTitle, choiceBody, title, body, fieldLabel, fieldHint, confirm(host: "talos.example.com"), joinButton, back,
       joining(host: "talos.example.com"), joined(host: "talos.example.com"), startButton, closeButton, tryAgain, switchButton, keepButton,
-      goBack(host: "talos.example.com"), askUndo(to: "talos.example.com", from: "other.example.com"), askUndo(to: "talos.example.com", from: nil), stay(host: "other.example.com"), stay(host: nil), undoing, undone(host: "talos.example.com"), copyDetails, copied, startedNote, restartNote, restartButton, settingsButton,
+      goBack(host: "talos.example.com"), askDiscard(why: "A sentence."), discardButton, notNow, discarding, undoNeededButton, rejoinButton, askUndo(to: "talos.example.com", from: "other.example.com"), askUndo(to: "talos.example.com", from: nil), stay(host: "other.example.com"), stay(host: nil), undoing, undone(host: "talos.example.com"), copyDetails, copied, startedNote, restartNote, restartButton, settingsButton,
       notALink, noCode, timedOut, unreadable, cannotRun, repairStuck,
     ]
   }

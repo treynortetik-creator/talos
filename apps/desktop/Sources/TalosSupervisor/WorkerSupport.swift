@@ -35,13 +35,24 @@ extension WorkerManager {
     return pending.action == "park" ? .parkPending : .alreadyPending
   }
 
-  func preamble(_ id: String) -> String {
+  /// `folder`: the session's folder (nil: the agent folder). When it is a folder of its own the default text names the state file by its
+  /// absolute path: the one the start seeds under the agent folder, for a lead its own BOARD.md, for another thread in a lead's folder <folder>/.talos-threads/<id>.state.md (ThreadStateSeed.stateHome decides).
+  /// The text for a thread in the agent folder is unchanged (the bridge's swift-parity test reads this literal).
+  func preamble(_ id: String, folder: String? = nil) -> String {
     let path = options.agentDir + "/threads/\(id)/WORKER.md"
     if let d = FileManager.default.contents(atPath: path), let s = String(data: d, encoding: .utf8),
       !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     {
       return String(s.prefix(8000))
     }
+    let text = defaultPreamble(id)
+    guard let folder, ThreadStateSeed.isOwnFolder(folder, agentDir: options.agentDir) else { return text }
+    let file = ThreadStateSeed.stateHome(cwd: folder, agentDir: options.agentDir, threadId: id).file
+    return text.replacingOccurrences(of: "Keep threads/\(id).state.md current", with: "Keep \(file) current")
+  }
+
+  /// The default text (the bridge's swift-parity test reads this literal): the state file by its path inside the agent folder.
+  private func defaultPreamble(_ id: String) -> String {
     return """
       You are the dedicated session for the Talos thread "\(id)". How to use the Talos tools is in the Talos tool instructions \
       the server gave you at start. Keep threads/\(id).state.md current the same turn an owner ask, a decision, a landing or a \

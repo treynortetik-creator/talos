@@ -29,14 +29,16 @@ test('an empty thread explains itself; settings set notify and the note', async 
   await page.screenshot({ path: shot('empty', info.project.name) })
   await openThreadSettings(page)
   await page.getByRole('button', { name: 'Needs you only' }).click()
-  await page.getByLabel('What goes here').fill('Notes for the trip')
   await page.screenshot({ path: shot('settings', info.project.name) })
+  await page.getByRole('tab', { name: 'Instructions' }).click()
+  await page.getByLabel('What goes here').fill('Notes for the trip')
   await page.getByRole('button', { name: 'Save' }).click()
+  await page.getByRole('button', { name: 'Open chat' }).click()
   await closePhoneMenu(page)
   await expectPurpose(page, 'Notes for the trip')
 })
 
-test('settings sheet stays inside a 375px viewport', async ({ page }, info) => {
+test('the settings tab stays inside a 375px viewport (no sideways scroll)', async ({ page }, info) => {
   await page.setViewportSize({ width: 375, height: 667 })
   await page.goto('/t/general')
   await openThreadSettings(page)
@@ -44,7 +46,6 @@ test('settings sheet stays inside a 375px viewport', async ({ page }, info) => {
   expect(box).not.toBeNull()
   expect(box?.x ?? -1).toBeGreaterThanOrEqual(0)
   expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(375)
-  expect(box?.y ?? -1).toBeGreaterThanOrEqual(0)
-  expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(667)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
   await page.screenshot({ path: shot('settings-375', info.project.name) })
 })

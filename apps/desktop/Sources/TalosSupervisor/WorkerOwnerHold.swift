@@ -11,13 +11,18 @@ extension WorkerManager {
     guard let r = rt[id] else { return true }
     if r.needsYouPrompt != nil || r.pendingPointer || r.draftSince != nil || r.owed.leftover { return true }
     // the screen as it is now: a dialog just drawn has not been flagged yet, and a draft with no pointer waiting is never tracked
-    let capture = run(tmux(id).capturePane())
-    guard capture.ok else { return true }
-    let rows = TmuxCommands.parseCapture(capture.out)
+    let screen: String
+    if tickReads.active, let seen = tickReads.screens[id] {
+      screen = seen  // `advance` read it in this tick (a quiet pane's up to `screenRecheck` seconds ago), and nothing has been sent since
+    } else {
+      let capture = run(tmux(id).capturePane())
+      guard capture.ok else { return true }
+      screen = capture.out
+    }
+    let rows = TmuxCommands.parseCapture(screen)
     if guardShape(rows) != .none || holdsOwnerDraft(id, rows) { return true }
     // an attached client typed a moment ago: the owner is at the pane
-    let clients = run(tmux(id).listClientsActivity())
-    guard clients.ok, let activity = TmuxCommands.parseClientActivity(clients.out) else { return true }
+    guard let activity = clientActivities(id) else { return true }
     return activity.contains { t - $0 < options.clientQuiet }
   }
 

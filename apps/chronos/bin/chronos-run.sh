@@ -33,14 +33,17 @@ set -u
 DIR="$(cd "$(dirname "$0")" && pwd)"
 umask 077
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-PYBIN="$(command -v python3 || echo /usr/bin/python3)"
+# the Talos app puts its python first on PATH (a job's own `python3` must not be Apple's stub); the reset above would lose that
+[ -f "${TALOS_PYTHON:-}" ] && export PATH="$(dirname "$TALOS_PYTHON"):$PATH"
 # v0.3.0 (N3): every Python step runs as a child under a kill -9 watchdog (see chronos-deadline.sh), so a step stuck in the kernel
 # (a privacy prompt nobody sees) costs this run, never a hung process that holds its claim forever.
 . "$DIR/chronos-deadline.sh"
+PYBIN="$(ch_find_py)" || { echo "chronos: no python3 to run (neither TALOS_PYTHON nor a real python3 on PATH)" >&2; exit 1; }
 ENVOUT="$(ch_step 60 env "$PYBIN" "$DIR/chronos" env)" || exit 1      # (not `eval "$(...)" || ...`: eval of an empty string succeeds)
 eval "$ENVOUT"
 chx() { ch_step "${CH_STEP_DEADLINE_S:-60}" "$1" "$PYBIN" "$DIR/chronos" "$@"; }
 [ -n "$CH_PATH_EXTRA" ] && export PATH="$CH_PATH_EXTRA:$PATH"
+[ -f "${TALOS_PYTHON:-}" ] && export PATH="$(dirname "$TALOS_PYTHON"):$PATH"   # the config's PATH extras came first: the app's python goes before them
 export CHRONOS_RUN=1            # tells the optional SessionStart hook to stay silent inside this run
 
 id="${1:-}"; D="${2:-$(date +%Y-%m-%d)}"

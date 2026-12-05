@@ -8,6 +8,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -15,7 +16,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { KIT_DIR, releaseContentSha, STATE_FILES } from '../../src/supervisor/worker-hook.ts'
+import { KIT_DIR, releaseContentSha, STATE_FILES, STATE_HOOK } from '../../src/supervisor/worker-hook.ts'
 
 const made: string[] = []
 let shared: string | undefined
@@ -38,7 +39,7 @@ export const unseal = (root: string) => {
 
 /** A vendor folder holding one sealed, active release of the checkout's real hooks. `fresh`: a new one, not the shared one. */
 export function sealedRelease(
-  opts: { fresh?: boolean; helper?: boolean; state?: boolean; under?: string } = {},
+  opts: { fresh?: boolean; helper?: boolean; state?: boolean; under?: string; noCaps?: boolean } = {},
 ): string {
   if (!opts.fresh && !opts.under && shared) return shared
   // `under`: in that folder (a test's own), never in the system temp folder itself, which a test may then change
@@ -50,6 +51,11 @@ export function sealedRelease(
   cpSync(join(KIT_DIR, 'hooks', 'permission-relay.py'), join(hooks, 'permission-relay.py'))
   // the thread-state hook and the guard it reuses (an older kit has neither: `state: false`)
   if (opts.state !== false) for (const n of STATE_FILES) cpSync(join(KIT_DIR, 'hooks', n), join(hooks, n))
+  // an older thread-state hook: the same file without its `# talos-hook-caps:` line
+  if (opts.noCaps) {
+    const f = join(hooks, STATE_HOOK)
+    writeFileSync(f, readFileSync(f, 'utf8').replace(/^# talos-hook-caps:.*\n/m, ''))
+  }
   if (opts.helper !== false) cpSync(join(KIT_DIR, 'hooks', '_talos_common.py'), join(hooks, '_talos_common.py'))
   const plugin = join(release, 'talos-kit')
   writeFileSync(

@@ -11,6 +11,7 @@
 # an agent folder (the job then fails and notifies).
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
+_tp="$HERE/_talos_py.sh"; [ ! -f "$_tp" ] || { . "$_tp"; talos_use_python; talos_use_git; }   # python3 and git by path, never the Apple stubs (scripts/_talos_py.sh)
 AGENT_DIR="$(python3 "$HERE/_agent_root.py" "$0" 1 2>/dev/null)" || AGENT_DIR="$(cd "$HERE/.." && pwd)"
 cd "$AGENT_DIR" || exit 1
 # where the wiki is: wiki/ unless .talos-version has a layout line (a layout-1 agent needs no resolver, and so no python3, for this);

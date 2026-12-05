@@ -5,6 +5,7 @@
 // that, a 400-message thread at a tenth of the speed settled after 22 s (Titan, 2026-11-19); now about 9.6 s.
 import { expect, type Page } from '@playwright/test'
 import { test } from '../helpers/ios-readback.ts'
+import { utilityTrigger } from '../helpers/utilityMenu.ts'
 
 /** store.ts CAPTURE_LIMIT_MS: the spec runs in Node and does not import the app. */
 const CAPTURE_LIMIT_MS = 8000
@@ -54,7 +55,13 @@ test('a 400-message thread on a phone ten times slower: the picture is given up 
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 10 })
   try {
     const t0 = Date.now()
-    await page.getByRole('button', { name: 'Report a bug' }).first().click()
+    // a phone's Report a bug is a button; a computer's is an item of the sidebar's menu
+    if ((page.viewportSize()?.width ?? 0) >= 768) await utilityTrigger(page).hover()
+    await page
+      .getByRole('button', { name: 'Report a bug' })
+      .or(page.getByRole('menuitem', { name: 'Report a bug' }))
+      .first()
+      .click()
     const pic = page.locator('[data-bug-reporter] [data-capture]')
     // given up, not finished: at a tenth of the speed this copy takes far longer than the limit, so "failed" in time is the
     // give-up landing (a copy that merely got faster would end "ok" and fail here)

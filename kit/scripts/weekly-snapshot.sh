@@ -14,6 +14,7 @@
 # or failed (the message says why).
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
+_tp="$HERE/_talos_py.sh"; [ ! -f "$_tp" ] || { . "$_tp"; talos_use_python; talos_use_git; }   # python3 and git by path, never the Apple stubs (scripts/_talos_py.sh)
 AGENT_DIR="$(python3 "$HERE/_agent_root.py" "$0" 2>/dev/null)" || AGENT_DIR="$(cd "$HERE/.." && pwd)"   # the agent folder, not the plugin release
 cd "$AGENT_DIR" || { echo "snapshot: cannot enter $AGENT_DIR"; exit 1; }
 # where the wiki is: wiki/ unless .talos-version has a layout line (a layout-1 agent needs no resolver, and so no python3, for this);
@@ -26,12 +27,20 @@ if grep -qi '^[[:space:]]*layout' "$PWD/.talos-version" 2>/dev/null; then
 fi
 WIKI_TOP="${WIKI_REL%%/*}"      # the folder git sees: "wiki", or "memory" (which holds it) on layout 2
 
-git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo "snapshot: this folder is not a git repository; nothing done (no git init here)"; exit 0; }
+if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  git --version >/dev/null 2>&1 || { echo "snapshot: there is no git on this computer; nothing done (the first commit is made here once git exists)"; exit 0; }
+  # an agent folder that setup left without a repository (no git then): the first one is made now, and only here, never in a folder that is not an agent folder
+  [ -f "$PWD/.talos-version" ] || { echo "snapshot: this folder is not a git repository; nothing done (no git init here)"; exit 0; }
+  git init -q || { echo "snapshot: git init failed"; exit 1; }
+  FIRST=1   # the first commit holds what day zero would have: memory, the wiki, .claude and CLAUDE.md
+  echo "snapshot: made this agent folder's git repository (setup had no git to make it)"
+fi
 # the repository must BE this folder: a parent repository would be committing someone else's files
 [ "$(cd "$(git rev-parse --show-toplevel)" && pwd -P)" = "$(pwd -P)" ] || { echo "snapshot: the git repository is not this agent folder ($(git rev-parse --show-toplevel)); refusing"; exit 1; }
 
 PATHS=""
 for p in memory $([ "$WIKI_TOP" = memory ] || echo "$WIKI_TOP") .learnings; do [ -d "$p" ] && [ ! -L "$p" ] && PATHS="$PATHS $p"; done
+if [ "${FIRST:-0}" = 1 ]; then for p in .claude CLAUDE.md; do [ -e "$p" ] && [ ! -L "$p" ] && PATHS="$PATHS $p"; done; fi
 [ -n "$PATHS" ] || { echo "snapshot: none of memory, wiki, .learnings exists; nothing to do"; exit 0; }
 
 # Only paths git actually reports a change in: `git add -- <an existing but empty folder>` fails with "pathspec did not match",

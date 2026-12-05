@@ -4,17 +4,20 @@ import { startHarness } from '../helpers/harness.ts'
 import { shiftBrowserClock } from '../helpers/hostile.ts'
 import { isPhoneWidth, threadSwitcher } from '../helpers/phone.ts'
 import { openSignedIn } from '../helpers/util.ts'
+import { utilityItem } from '../helpers/utilityMenu.ts'
 
 test('the thread tab bar (menu list on phones) switches threads', async ({ page, context, harness }) => {
   await openSignedIn(harness, page, context)
   const phone = isPhoneWidth(page)
   let tabs = await threadSwitcher(page)
   await expect(tabs.getByRole('link', { name: /General/ })).toHaveAttribute('aria-current', 'page')
-  await tabs.getByRole('link', { name: /Inbox/ }).click()
+  // the Inbox: a row of the phone's menu list, an item of the sidebar's menu on a computer
+  const inbox = async () => (phone ? tabs.getByRole('link', { name: /Inbox/ }) : utilityItem(page, /^Inbox/))
+  await (await inbox()).click()
   await expect(page).toHaveURL(/\/t\/inbox$/)
   if (phone) await expect(page.getByTestId('phone-menu')).toBeHidden() // choosing a thread closes the menu
   tabs = await threadSwitcher(page)
-  await expect(tabs.getByRole('link', { name: /Inbox/ })).toHaveAttribute('aria-current', 'page')
+  await expect(await inbox()).toHaveAttribute('aria-current', 'page')
   await tabs.getByRole('link', { name: /General/ }).click()
   await expect(page).toHaveURL(/\/t\/general$/)
 })

@@ -18,6 +18,16 @@ ZERO=0000000000000000000000000000000000000000
 # that remote's main, not always origin's: a push to a fork has not got the commits that only origin/main has.
 REMOTE_MAIN=""
 git rev-parse --verify -q "refs/remotes/${1:-origin}/main" >/dev/null 2>&1 && REMOTE_MAIN="refs/remotes/${1:-origin}/main"
+# The remote's sdk branch, found the same way. A handoff built on it holds history main lacks (sdk's own merges) and lands by a plain
+# push to sdk, so it is measured from sdk (see the handoff block below).
+REMOTE_SDK=""
+git rev-parse --verify -q "refs/remotes/${1:-origin}/sdk" >/dev/null 2>&1 && REMOTE_SDK="refs/remotes/${1:-origin}/sdk"
+sdk_base_of() { # sdk_base_of <tip>: the merge-base with sdk, when the tip holds sdk-only history (that base is not on main); else fails
+  local b
+  [ -n "$REMOTE_SDK" ] && [ -n "$REMOTE_MAIN" ] && b="$(git merge-base "$REMOTE_SDK" "$1" 2>/dev/null)" || return 1
+  git merge-base --is-ancestor "$b" "$REMOTE_MAIN" 2>/dev/null && return 1
+  echo "$b"
+}
 base_of() { # base_of <local sha> <remote sha>: where this push starts from
   local b
   [ "$2" != "$ZERO" ] && git cat-file -e "$2^{commit}" 2>/dev/null && { echo "$2"; return 0; }
@@ -277,7 +287,16 @@ while read -r _lref lsha rref rsha; do
     # <old ref>..<tip>: after a rebase onto a newer main and a force-push, that range holds main's new commits too (refused for
     # gate inputs the handoff never touched), and on a plain push it skips commits the old ref holds that main has not (let
     # through unchecked, though the landing replays them). <main>..<tip> holds every commit the landing replays, and only those.
-    if [ -n "$REMOTE_MAIN" ] && b="$(git merge-base "$REMOTE_MAIN" "$lsha" 2>/dev/null)"; then
+    # Built on sdk (its tip holds sdk-only history): the landing is a plain push to sdk, with no rebase onto main, so the range
+    # starts at sdk and sdk's own merge commits are not the handoff's. The checks below stay the same, on that range.
+    SDK_HANDOFF=0
+    if b="$(sdk_base_of "$lsha")"; then
+      SDK_HANDOFF=1
+      echo "pre-push: an sdk handoff (built on sdk, not main): measured from sdk, landed by a push to sdk, merge commits allowed" >&2
+      PUSHES="$PUSHES$lsha $b"$'\n'
+      names="$(git diff -z --name-only --no-renames "$b" "$lsha" | nl_names)" || { echo "pre-push: REFUSED: cannot list the handoff's files (or a name in it holds a newline)" >&2; exit 1; }
+      range="$REMOTE_SDK..$lsha"
+    elif [ -n "$REMOTE_MAIN" ] && b="$(git merge-base "$REMOTE_MAIN" "$lsha" 2>/dev/null)"; then
       PUSHES="$PUSHES$lsha $b"$'\n'
       names="$(git diff -z --name-only --no-renames "$b" "$lsha" | nl_names)" || { echo "pre-push: REFUSED: cannot list the handoff's files (or a name in it holds a newline)" >&2; exit 1; }
       range="$REMOTE_MAIN..$lsha"
@@ -291,10 +310,10 @@ while read -r _lref lsha rref rsha; do
       names="$(git ls-tree -r -z --name-only "$lsha" | nl_names)" || { echo "pre-push: REFUSED: cannot list the handoff's files (or a name in it holds a newline)" >&2; exit 1; }
     fi
     # main and the handoff share no history at all: still every commit the handoff has that main has not
-    [ -z "$REMOTE_MAIN" ] || range="$REMOTE_MAIN..$lsha"
+    [ -z "$REMOTE_MAIN" ] || [ "$SDK_HANDOFF" = 1 ] || range="$REMOTE_MAIN..$lsha"
     # a handoff is a straight line of commits: the landing machine's rebase drops merges and replays their side commits
     merges="$(git rev-list --merges "$range")" || { echo "pre-push: REFUSED: cannot list the handoff's commits" >&2; exit 1; }
-    [ -z "$merges" ] || {
+    [ -z "$merges" ] || [ "$SDK_HANDOFF" = 1 ] || {
       echo "pre-push: REFUSED: the handoff holds a merge commit (${merges:0:7}): rebase it onto main, then hand it off again" >&2
       exit 1
     }
@@ -309,7 +328,13 @@ while read -r _lref lsha rref rsha; do
     [ -n "$pats" ] || pats="$(cat scripts/gate-inputs.txt 2>/dev/null)" || pats=""
     [ -n "$pats" ] || { echo "pre-push: REFUSED: no gate-inputs list (scripts/gate-inputs.txt), so the handoff's files cannot be checked" >&2; exit 1; }
     # every commit's names, not the net diff (a gate input changed and put back is still replayed at landing: Fable R1-1)
-    f="$(path_fold_range <(printf '%s\n' "$pats") "$range")"
+    if [ "$SDK_HANDOFF" = 1 ]; then
+      # An sdk landing is a fast-forward push with no replay, so a file changed and put back has no effect, and a merge that
+      # catches up with sdk or main brings their scripts/ changes in: the net diff is what counts here (not every commit).
+      f="$(path_fold_git <(printf '%s\n' "$pats") diff -z --name-only --no-renames "$b" "$lsha" --)"
+    else
+      f="$(path_fold_range <(printf '%s\n' "$pats") "$range")"
+    fi
     rc=$?
     [ "$rc" = 0 ] || [ "$rc" = 1 ] || { echo "pre-push: REFUSED: the handoff's files could not be checked against the gate-inputs list (exit $rc)" >&2; exit 1; }
     if [ "$rc" = 0 ]; then

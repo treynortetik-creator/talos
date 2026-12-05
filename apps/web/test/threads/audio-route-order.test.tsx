@@ -10,6 +10,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { recordAudioTrace } from '../../src/features/problems/audioTrace.ts'
 import { AudioPlayer } from '../../src/features/threads/Attachments.tsx'
+import { INTERRUPTION_PAIR_MS } from '../../src/features/threads/audioInterruption.ts'
 import {
   __resetAudioForTests,
   audioElement,
@@ -706,7 +707,7 @@ describe('a pause the system caused makes no native call', () => {
     const { log, el } = await playing()
     audioPlayer.seek(30) // arms the watch from here
     el.silentInterrupt()
-    await el.run(STALL_MS * 2)
+    await el.run(STALL_MS * 2 + INTERRUPTION_PAIR_MS) // a pause is held for the pairing window
     expect(traces('interrupted').map((t) => t.detail)).toContain('tick')
     expect(log.filter((l) => l.startsWith('route:'))).toEqual([])
     expect(getAudioState().playing).toBe(false)
@@ -795,6 +796,7 @@ describe('the traces tell the order', () => {
     audioPlayer.open(item(a), src(a))
     await el.run(300)
     await el.interrupt()
+    await el.run(INTERRUPTION_PAIR_MS)
     const t = traces('interrupted').at(-1)
     expect(t?.order).toBeDefined()
     expect(t?.order?.a).toBeUndefined()
@@ -825,7 +827,7 @@ describe('the traces tell the order', () => {
     await el.run(2000)
     audioPlayer.seek(30) // arms the watch from here
     el.silentInterrupt()
-    await el.run(STALL_MS * 2)
+    await el.run(STALL_MS * 2 + INTERRUPTION_PAIR_MS)
     const t = traces('interrupted').find((x) => x.detail === 'tick')
     expect(t?.order?.p).toBeGreaterThan(0)
   })
@@ -1110,6 +1112,7 @@ describe('after the order review: what the trace says about a start that went on
     vi.setSystemTime(Date.now() + SUSPENDED_MS + 1000) // the sleep ends the wait before play()
     await ph.answer()
     expect(el.s.plays).toBe(0)
+    await el.run(INTERRUPTION_PAIR_MS)
     const t = traces('interrupted').at(-1)
     expect(t?.detail).toBe('tick')
     expect(t?.order?.r).toBeGreaterThan(0)

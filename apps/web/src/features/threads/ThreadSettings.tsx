@@ -1,7 +1,8 @@
-// Entry points to the thread settings sheet (manage/ThreadEditor.tsx): the "..." menu in a thread's header, and "New thread".
+// Entry points to thread settings: the "..." menu in a thread's header (it opens the thread's Overview page, overview/), and
+// "New thread" (the create sheet, manage/ThreadEditor.tsx).
 import type { ThreadT } from '@talos-app/protocol'
 import { type KeyboardEvent, type RefObject, useEffect, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { useNavigate } from 'react-router'
 import { cn } from '../../ui/cn.ts'
 import { IconBook, IconBug, IconMore, IconPlus, IconSettings, IconTerminal } from '../../ui/icons.tsx'
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover.tsx'
@@ -9,10 +10,11 @@ import { TileGlyph } from '../../ui/TileGlyph.tsx'
 import { openBugReport } from '../bugreport/store.ts'
 import { usePaneMenuItems } from '../panes/Panes.tsx'
 import { ThreadEditor } from './manage/ThreadEditor.tsx'
+import { overviewPath, useLegacySettingsLink } from './overview/paths.ts'
 
 /**
- * The sheet has no Radix trigger, so on close focus would fall to the page. This hands it back to the button that opened
- * the sheet, when that button is still on screen.
+ * The create sheet has no Radix trigger, so on close focus would fall to the page. This hands it back to the button that
+ * opened the sheet, when that button is still on screen.
  */
 const backTo = (btn: RefObject<HTMLButtonElement | null>) => (e: Event) => {
   if (!btn.current?.isConnected) return
@@ -27,26 +29,16 @@ export const THREAD_MENU_TEXT = {
 } as const
 
 /**
- * The "..." in a thread's header: a small menu with the thread's settings sheet and the bug reporter (which was only in Help
+ * The "..." in a thread's header: a small menu with the thread's Overview and settings page and the bug reporter (which was only in Help
  * and the palette, where the owner did not find it). The reporter takes its picture once the menu has closed.
  */
 export function ThreadSettings({ thread, paneRows = false }: { thread: ThreadT; paneRows?: boolean }) {
   const panes = usePaneMenuItems(thread.id)
-  const [open, setOpen] = useState(false)
+  const nav = useNavigate()
   const [menu, setMenu] = useState(false)
   const btn = useRef<HTMLButtonElement>(null)
   const list = useRef<HTMLDivElement>(null)
-  // Settings -> Notifications links to /t/<id>?settings=1: open this thread's settings once, then drop the flag so a
-  // refresh or Back does not reopen it.
-  const [params, setParams] = useSearchParams()
-  const wantsOpen = params.get('settings') === '1'
-  useEffect(() => {
-    if (!wantsOpen) return
-    setOpen(true)
-    const next = new URLSearchParams(params)
-    next.delete('settings')
-    setParams(next, { replace: true })
-  }, [wantsOpen, params, setParams])
+  useLegacySettingsLink(thread.id)
   const items = () => [
     ...(list.current?.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]') ?? []),
   ]
@@ -91,7 +83,7 @@ export function ThreadSettings({ thread, paneRows = false }: { thread: ThreadT; 
               className={item}
               onClick={() => {
                 setMenu(false)
-                setOpen(true)
+                nav(overviewPath(thread.id))
               }}
             >
               <IconSettings width={18} height={18} aria-hidden="true" />
@@ -137,7 +129,6 @@ export function ThreadSettings({ thread, paneRows = false }: { thread: ThreadT; 
           </div>
         </PopoverContent>
       </Popover>
-      <ThreadEditor open={open} onOpenChange={setOpen} thread={thread} onCloseAutoFocus={backTo(btn)} />
     </>
   )
 }

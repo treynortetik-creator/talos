@@ -15,7 +15,7 @@
 #      waiter that began first, so a machine that just let it go queues behind the ones already waiting.
 #   4. Under the lease: fetches. When the branch moved since the gate, rebases and looks at what the new commits brought:
 #      when it is words only (docs/, a top-level .md), none of it is this change's, and this change plans no scripts test
-#      (those read the tree), only typecheck, lint, personal, size and timing run again, under the lease (CI runs every suite after
+#      (those read the tree), only typecheck, lint, personal, size, retries and timing run again, under the lease (CI runs every suite after
 #      the merge); otherwise the lease is let go, the whole touched set runs again without it, and the machine queues again
 #      with the place it had. Then pushes the gated commit by its sha (a commit made while the gate ran
 #      refuses the push). A push still rejected because the branch moved goes round again: at most 3 tries; a rebase that
@@ -462,7 +462,7 @@ changed_names() {
 
 # race_mode <old> <new>: how to treat this change when main moved from <old> to <new> under its gate. Prints "full: <why>"
 # or "cheap: <why>", the why naming the commit that decided it. cheap: its passing run stands and only typecheck, lint,
-# personal, size and timing run again, under the lease. full: the touched set runs again, without the lease. Any doubt is full.
+# personal, size, retries and timing run again, under the lease. full: the touched set runs again, without the lease. Any doubt is full.
 race_mode() {
   local old="$1" new="$2" f mine plan theirs n suites
   plan="$(plan_of "$new")" && [ -n "$plan" ] || { echo "full: no plan for this change (main moved to $(first_touch "$old" "$new"))"; return; }
@@ -487,7 +487,7 @@ race_mode() {
     return
   fi
   # a change that ran any suite: the new commits may reach it (tests read and import across the tree), so it runs again
-  suites="$(grep -Ev $'^(typecheck|lint|personal|size|timing|swift build \\(.*|swift parse \\(.*|\t.*)$' <<<"$plan" | paste -sd, -)"
+  suites="$(grep -Ev $'^(typecheck|lint|personal|size|retries|timing|swift build \\(.*|swift parse \\(.*|\t.*)$' <<<"$plan" | paste -sd, -)"
   if [ -n "$suites" ]; then
     echo "full: $n new commit(s), first $(first_touch "$old" "$new"), and this change ran ${suites}"
     return
@@ -718,6 +718,21 @@ if [ -n "$FROM" ]; then
   git fetch -q "$REMOTE" "+$HANDOFF_REF:refs/remotes/$FROM" || refuse "cannot fetch $FROM"
   BACK_TO="$(git symbolic-ref -q --short HEAD || git rev-parse HEAD)"
   HANDOFF_SHA="$(git rev-parse "refs/remotes/$FROM")"
+  # A handoff built on sdk holds sdk-only history (a merge-base with the remote's sdk that main lacks). Rebased onto main it would
+  # drag the whole sdk branch onto main, so it is never landed here (scripts/gate-push-sdk-handoff.sh says how it is). The remote's
+  # sdk must be readable to tell: an unreadable one is a refusal, never "no sdk". No sdk branch at all: a main handoff.
+  sdk_line="$(git ls-remote "$REMOTE" refs/heads/sdk 2>/dev/null)" ||
+    refuse "cannot read $REMOTE/sdk to tell an sdk handoff from a main one"
+  if [ -n "$sdk_line" ]; then
+    git fetch -q "$REMOTE" "+refs/heads/sdk:refs/remotes/$REMOTE/sdk" 2>/dev/null ||
+      refuse "cannot read $REMOTE/sdk to tell an sdk handoff from a main one"
+    if sdk_b="$(git merge-base "refs/remotes/$REMOTE/sdk" "$HANDOFF_SHA" 2>/dev/null)" &&
+      ! git merge-base --is-ancestor "$sdk_b" "$TRACK" 2>/dev/null; then
+      # shellcheck source=scripts/gate-push-sdk-handoff.sh
+      . "$GS/gate-push-sdk-handoff.sh"
+      sdk_handoff_refuse
+    fi
+  fi
   # the handing machine may have scanned with the generic rules only: landing is where the private list must run. A machine
   # without it (Lemnos, Titan: by design, and it never goes to them) lands the handoff only on Delphi's personal-ok stamp
   # (stamp_ok), and then only while the rebase keeps every commit's patch-id (patch_ids, checked in rebase_onto).
@@ -930,9 +945,9 @@ while :; do
     if [ "$mode" = pass ]; then
       commits="$(git log --abbrev=7 --format=%h "$old..$new" 2>/dev/null | paste -sd, -)"
       SKIPPED_OVER="${SKIPPED_OVER:+$SKIPPED_OVER,}$commits"
-      say "rebase-clean pass: $clean; only typecheck, lint, personal, size and timing run again, and it pushes without a new full gate over: $commits"
+      say "rebase-clean pass: $clean; only typecheck, lint, personal, size, retries and timing run again, and it pushes without a new full gate over: $commits"
     else
-      say "the branch moved, but its passing run stands (${why#cheap: }): only typecheck, lint, personal, size and timing run again"
+      say "the branch moved, but its passing run stands (${why#cheap: }): only typecheck, lint, personal, size, retries and timing run again"
     fi
     renewer_start
     gate_and_stamp "$base" cheap "$sha"

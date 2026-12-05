@@ -1,14 +1,14 @@
-// The "..." at the right end of a thread row (the sidebar, the Threads list): it opens THAT thread's settings sheet
-// (manage/ThreadEditor.tsx). The header pencil and "Edit" stay for reordering and renaming many threads at once.
+// The "..." at the right end of a thread row (the sidebar, the Threads list): it opens THAT thread's Overview page, where its
+// settings are (overview/). The header pencil and "Edit" stay for reordering and renaming many threads at once.
 //
 // On a mouse it is there on hover and whenever focus is anywhere in the row (the group). On touch it is always there.
-// It sits NEXT to the row's link, never inside it, so pressing it cannot follow the link. Rows that carry it also hold
-// the sheet (below), outside any press or swipe handler of the row.
+// It sits NEXT to the row's link, never inside it, so pressing it cannot follow the link.
 import type { ThreadT } from '@talos-app/protocol'
-import { forwardRef, type ReactNode, useRef, useState } from 'react'
+import { forwardRef, type ReactNode } from 'react'
+import { useNavigate } from 'react-router'
 import { cn } from '../../ui/cn.ts'
 import { IconMore } from '../../ui/icons.tsx'
-import { ThreadEditor } from './manage/ThreadEditor.tsx'
+import { overviewPath } from './overview/paths.ts'
 
 export const moreLabel = (name: string) => `Thread settings for ${name}`
 
@@ -40,9 +40,9 @@ export const ThreadMoreButton = forwardRef<
 })
 
 /**
- * One row with its "...": `children` is the row's link; the sheet opens for `thread` and gives focus back to the button.
- * `outside` renders beside the group (the sheet must not sit inside a row's long-press or swipe handlers: events of a
- * portal bubble through React's tree).
+ * One row with its "...": `children` is the row's link; the button opens `thread`'s Overview page (or whatever
+ * `onOpenSettings` does instead: the phone menu closes itself first). `wrap` puts the row's own press and swipe handlers
+ * around the link and the button.
  */
 export function ThreadRowWithSettings({
   thread,
@@ -56,7 +56,6 @@ export function ThreadRowWithSettings({
   thread: ThreadT
   tone?: 'chrome' | 'surface'
   className?: string
-  /** The caller owns the settings sheet (it must outlive this row: archiving takes the row out of the list). */
   onOpenSettings?: (thread: ThreadT) => void
   /** Wraps the link and the button (the Threads list puts its press and swipe menu around both). */
   wrap?: (inner: ReactNode) => ReactNode
@@ -64,34 +63,17 @@ export function ThreadRowWithSettings({
   controls?: ReactNode
   children: ReactNode
 }) {
-  const [open, setOpen] = useState(false)
-  const btn = useRef<HTMLButtonElement>(null)
+  const nav = useNavigate()
   const inner = (
     <div className={cn('group relative', className)}>
       {children}
       {controls}
       <ThreadMoreButton
-        ref={btn}
         thread={thread}
         tone={tone}
-        onOpen={() => (onOpenSettings ? onOpenSettings(thread) : setOpen(true))}
+        onOpen={() => (onOpenSettings ? onOpenSettings(thread) : nav(overviewPath(thread.id)))}
       />
     </div>
   )
-  return (
-    <>
-      {wrap ? wrap(inner) : inner}
-      {!onOpenSettings && (
-        <ThreadEditor
-          open={open}
-          onOpenChange={setOpen}
-          thread={thread}
-          onCloseAutoFocus={(e) => {
-            e.preventDefault()
-            btn.current?.focus()
-          }}
-        />
-      )}
-    </>
-  )
+  return wrap ? wrap(inner) : inner
 }

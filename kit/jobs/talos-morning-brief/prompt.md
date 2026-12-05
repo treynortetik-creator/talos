@@ -45,7 +45,7 @@ you write a file, and do not `cd`.
    brief that a human should look.
 
 6. If you wrote any wiki note, finish by running, exactly,
-   `python3 {{TALOS_HOME}}/scripts/wiki-lint.py wiki --extra-dir memory` and mention a non-clean result in the
+   `bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/wiki-lint.py wiki --extra-dir memory` and mention a non-clean result in the
    brief.
 
 7. Your final message IS the Chronos report (Chronos writes the report file for you; you cannot, and need not).

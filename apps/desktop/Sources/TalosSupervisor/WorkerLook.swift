@@ -38,11 +38,8 @@ extension WorkerManager {
     if r.entry.stopped_why == "owner" { return false }
     let was = r.entry.state
     // by the session's own name, never a pane id this copy may have kept from an older tmux server
-    let named = tmux(id).withPane(nil)
-    guard run(named.hasSession()).ok else { return false }
-    let read = run(named.paneState())
     // a dead pane, a gone session or an answer that cannot be read: nothing to repair, or no fact (a start then goes as it does today)
-    guard read.ok, let ps = TmuxCommands.parsePaneState(read.out), !ps.dead, let pid = ps.pid, let snap = probe.snapshot(pid) else { return false }
+    guard case .state(let ps) = lookupPane(id, byName: true), !ps.dead, let pid = ps.pid, let snap = probe.snapshot(pid) else { return false }
     func refuse(_ because: String) -> Bool {
       audit("worker_pane_repair_refused thread=\(id) why=\(because) look=\(why.rawValue)")
       return false

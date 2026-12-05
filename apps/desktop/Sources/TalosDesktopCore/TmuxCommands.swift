@@ -79,6 +79,14 @@ public struct TmuxCommands: Equatable, Sendable {
 
   /// Ends this socket's server (and the agent in it). Only the owner's "Reset and start" sends it.
   public func killServer() -> [String] { base + ["kill-server"] }
+
+  /// Whether an argv (`base` + subcommand ...) only asks tmux something: it changes nothing a pane shows. Anything else, `send-keys`,
+  /// `if-shell`, `new-session`, `kill-session`, `respawn-pane`, `set-option`, is not.
+  public static func isRead(_ argv: [String]) -> Bool {
+    guard argv.count > 5 else { return false }
+    return ["display-message", "capture-pane", "list-panes", "list-clients", "has-session", "show-options"].contains(argv[5])
+  }
+
   public func hasSession() -> [String] { base + ["has-session", "-t", sessionTarget] }
 
   /// tmux expands `-c` as a format, so a folder literally named `#{l:..}` would run somewhere else than the one checked.
@@ -383,6 +391,119 @@ public struct TmuxCommands: Equatable, Sendable {
     ]
     let bare = t.hasPrefix("sig") ? String(t.dropFirst(3)) : t
     return names[bare] ?? -1
+  }
+
+  /// Every pane of every session on the socket, one row each, in ONE tmux launch (`list-panes -a`): the supervisor reads all the sessions it
+  /// watches from this instead of asking about each (`display-message`, `has-session`) every tick. A session that is not in the output
+  /// does not exist. `pane_active` and `window_active` pick the pane `=session:` would name when a session holds more than one.
+  public static let paneTableFormat =
+    "#{pane_id}|#{pane_pid}|#{pane_dead}|#{pane_dead_status}|#{pane_dead_signal}|#{window_activity}|#{session_created}|#{pane_in_mode}|#{pane_active}|#{window_active}|#{session_name}"
+
+  public func listAllPanes() -> [String] { base + ["list-panes", "-a", "-F", Self.paneTableFormat] }
+
+  /// One row of `listAllPanes`. `state` is nil for a row that did not read (a pane with no pid that is not dead, a field missing): said
+  /// by the row's session name alone, never trusted for anything else.
+  public struct PaneRow: Equatable, Sendable {
+    public var session: String
+    public var paneId: String
+    public var state: PaneState?
+    public var inMode: Bool
+    /// The pane `=session:` names: the active pane of the active window.
+    public var isSessionsPane: Bool
+    /// A row that had too few columns to say whose it is.
+    var isUnnamed: Bool { session.isEmpty && state == nil }
+  }
+
+  public struct PaneTable: Equatable, Sendable {
+    public var rows: [PaneRow]
+    public init(rows: [PaneRow]) { self.rows = rows }
+
+    /// What the table says of one session (the pane `=session:` names) or of one pane id (`%N`, named anywhere on the server).
+    public enum Lookup: Equatable, Sendable {
+      case state(PaneState)
+      /// No pane of this session is in the table: the session does not exist (tmux's own answer to `has-session`).
+      case sessionAbsent
+      /// The session exists but not this pane id.
+      case paneAbsent
+      /// A row names it but did not read.
+      case unreadable
+    }
+
+    public func lookup(session: String, paneId: String?) -> Lookup {
+      // a pane id is the server's, not the session's (a new server hands out the same ids again): found wherever it is, as `-t %N` finds it
+      if let id = paneId, let row = rows.first(where: { $0.paneId == id }) { return row.state.map { .state($0) } ?? .unreadable }
+      let mine = rows.filter { $0.session == session }
+      // a row too short to name its session may be this one: no row of it is not "it does not exist"
+      guard !mine.isEmpty else { return rows.contains(where: \.isUnnamed) ? .unreadable : .sessionAbsent }
+      if paneId != nil { return .paneAbsent }
+      guard let row = mine.first(where: { $0.isSessionsPane }) ?? mine.first else { return .unreadable }
+      return row.state.map { .state($0) } ?? .unreadable
+    }
+  }
+
+  /// `listAllPanes` output → the table. Never fails: a row that does not read keeps only its session name (`state` nil), so a broken row of
+  /// some other session cannot hide the ones that read. A row too short to carry its name belongs to nobody, and makes every session
+  /// that has no row of its own unreadable (not gone).
+  public static func parsePaneTable(_ out: String) -> PaneTable {
+    var rows: [PaneRow] = []
+    for line in out.split(separator: "\n", omittingEmptySubsequences: true) {
+      // the session name is the last column and takes the rest of the row: a name may hold a `|`
+      let f = line.split(separator: "|", maxSplits: 10, omittingEmptySubsequences: false).map(String.init)
+      guard f.count == 11 else {
+        rows.append(PaneRow(session: "", paneId: "", state: nil, inMode: false, isSessionsPane: false))  // too short to say whose
+        continue
+      }
+      let state = parsePaneState([f[1], f[2], f[3], f[4], f[5], f[6], f[0]].joined(separator: "|"))
+      rows.append(PaneRow(session: f[10], paneId: f[0], state: state, inMode: f[7] == "1", isSessionsPane: f[8] == "1" && f[9] == "1"))
+    }
+    return PaneTable(rows: rows)
+  }
+
+  /// Every client of the server, with the session it is attached to and its last key: ONE launch for all the sessions (`list-clients`
+  /// without `-t`). The activity column is the same as `listClientsActivity`'s: `V` for the remote terminal view's own client.
+  public static let clientTableFormat = "#{?#{==:#{client_termname},talos-view},V,#{client_activity}} #{client_session}"
+
+  public func listAllClients() -> [String] { base + ["list-clients", "-F", Self.clientTableFormat] }
+
+  /// What the clients table says of one session: when each person's client last typed, or that a row of it did not read.
+  public enum SessionClients: Equatable, Sendable {
+    case times([Double])
+    case unreadable
+  }
+
+  public struct ClientTable: Equatable, Sendable {
+    public var bySession: [String: SessionClients]
+    public init(bySession: [String: SessionClients]) { self.bySession = bySession }
+
+    /// A session no client is attached to has no row: nobody is typing in it (what `list-clients -t` printed for it, nothing).
+    public func clients(session: String) -> SessionClients { bySession[session] ?? .times([]) }
+  }
+
+  /// `listAllClients` output → the table. nil when a row cannot even be told to a session (no session name): that could be anyone's client,
+  /// and unread is not "nobody is typing". A row of a session whose activity does not read makes that session `.unreadable`, as it does in
+  /// `parseClientActivity`, and no other.
+  public static func parseClientTable(_ out: String) -> ClientTable? {
+    var by: [String: SessionClients] = [:]
+    var rows = out.components(separatedBy: "\n")
+    if rows.last == "" { rows.removeLast() }
+    for line in rows {
+      // the activity is the first column (a number or `V`: no space in it); the session name is the rest of the row, spaces and all
+      guard let space = line.firstIndex(of: " ") else { return nil }  // an empty row, or a row with no session name
+      let session = String(line[line.index(after: space)...])
+      guard !session.isEmpty else { return nil }  // no session name
+      let rest = line[..<space].trimmingCharacters(in: .whitespaces)
+      if by[session] == .unreadable { continue }
+      if rest == "V" {
+        if by[session] == nil { by[session] = .times([]) }
+        continue
+      }
+      guard let t = Double(rest), t.isFinite else {
+        by[session] = .unreadable
+        continue
+      }
+      if case .times(let have)? = by[session] { by[session] = .times(have + [t]) } else { by[session] = .times([t]) }
+    }
+    return ClientTable(bySession: by)
   }
 
   /// capture-pane output → rows, bottom-anchored (trailing blank rows dropped).

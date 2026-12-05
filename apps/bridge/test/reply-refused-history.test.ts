@@ -32,11 +32,13 @@ describe('a reply nothing will deliver', () => {
     h = await startHarness()
     const ctx = h.bridge.ctx
     const m = message()
+    ctx.seen.track('general', 'm_still_unanswered')
     ;(ctx.transport as { sendDurable: unknown }).sendDurable = async () => {
       throw new RelayRejectedError('not_owner', 'this session can only post to thread trip')
     }
     await expect(deliverAgentMessage(ctx, m, {})).rejects.toThrow(/not_owner/)
     expect(ctx.store.getMessage(m.id)).toBeUndefined()
+    expect(ctx.seen.unansweredIds('general')).toEqual(new Set(['m_still_unanswered']))
   })
 
   test('stays in the history when its frame was kept in the outbox, since it is still on its way', async () => {
@@ -90,4 +92,20 @@ describe('a reply nothing will deliver', () => {
     expect(await deliverAgentMessage(ctx, m, {})).toContain('sent')
     expect(ctx.store.getMessage(m.id)?.text).toBe('An answer.')
   })
+})
+
+test('a reply only settles owner messages tracked before its acknowledgment wait', async () => {
+  h = await startHarness()
+  const ctx = h.bridge.ctx
+  const unanswered = () => Object.keys(JSON.parse(ctx.store.kvGet('unanswered_v1') ?? '{}'))
+  const ack = Promise.withResolvers<{ state: 'acked'; seq: number }>()
+  ;(ctx.transport as { sendDurable: unknown }).sendDurable = () => ack.promise
+  ctx.seen.track('general', 'm_before_reply')
+
+  const reply = deliverAgentMessage(ctx, message(), {})
+  ctx.seen.track('general', 'm_during_ack')
+  expect(unanswered()).toEqual(['m_before_reply', 'm_during_ack'])
+  ack.resolve({ state: 'acked', seq: 41 })
+  expect(await reply).toContain('sent')
+  expect(unanswered()).toEqual(['m_during_ack'])
 })

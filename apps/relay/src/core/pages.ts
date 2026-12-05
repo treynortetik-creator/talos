@@ -4,12 +4,16 @@
 // page policy every agent page runs in (PAGE_CSP: sandboxed, opaque origin, no network). A share (scope, who, until when) is
 // stored and ended by the sweeper, but no one else can open a page before viewer sign-in (phase 3). The agent never shares:
 // share, unshare, restore and delete are owner frames signed by the device key, fresh and single use, as bug reports are.
+import { createHash } from 'node:crypto'
 import {
   APNS_REGISTRATION_SKEW_MS,
   appCsp,
+  injectFrameLinkScript,
+  LOCKED_PAGE_CSP,
   PAGE_CSP,
   PAGE_LIMITS,
   PAGE_SANDBOX_ATTR,
+  PAGE_WRAPPER_SCRIPT,
   PAGES_FULL,
   PageHash,
   PageId,
@@ -224,14 +228,19 @@ const escapeHtml = (t: string) =>
 // The page's link: a small trusted page under the app's own policy that frames the page. Its `frame-src 'self'` is what
 // stops the page from navigating itself to another site (PAGE_CSP cannot); it holds no script and no owner data. Phase 1:
 // the owner's session only (the viewer shell, its banner and sign-in are phase 3).
+// Its one inline script (the wrapper's listener for a link followed inside the page) is let in by its hash, nothing else.
+const WRAPPER_SCRIPT_HASH = createHash('sha256').update(PAGE_WRAPPER_SCRIPT).digest('base64')
+const wrapperCsp = (origin: string) =>
+  appCsp(origin).replace("script-src 'self'", `script-src 'self' 'sha256-${WRAPPER_SCRIPT_HASH}'`)
+
 pageRoutes.get('/p/:id', requireSession, (c) => {
   const id = c.req.param('id')
   const p = PageId.safeParse(id).success ? pageRow(c.get('services').db, id) : undefined
   if (!p) return notFound(c)
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>${escapeHtml(p.title)}</title></head><body style="margin:0"><iframe src="/p/${id}/frame" sandbox="${PAGE_SANDBOX_ATTR}" referrerpolicy="no-referrer" title="${escapeHtml(p.title)}" style="position:fixed;inset:0;width:100%;height:100%;border:0"></iframe></body></html>`
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>${escapeHtml(p.title)}</title></head><body style="margin:0"><iframe src="/p/${id}/frame" sandbox="${PAGE_SANDBOX_ATTR}" referrerpolicy="no-referrer" title="${escapeHtml(p.title)}" style="position:fixed;inset:0;width:100%;height:100%;border:0"></iframe><script>${PAGE_WRAPPER_SCRIPT}</script></body></html>`
   return c.body(html, 200, {
     'Content-Type': 'text/html; charset=utf-8',
-    'Content-Security-Policy': appCsp(c.get('services').env.PUBLIC_ORIGIN),
+    'Content-Security-Policy': wrapperCsp(c.get('services').env.PUBLIC_ORIGIN),
     'Cache-Control': 'private, no-store',
   })
 })
@@ -248,11 +257,36 @@ pageRoutes.get('/p/:id/frame', requireSession, (c) => {
   const hash = v === undefined ? p?.current_hash : PageHash.safeParse(v).success ? v : undefined
   const bytes = p && hash ? readVersion(d, id, hash) : null
   if (!bytes) return notFound(c)
-  return new Response(new Uint8Array(bytes), {
+  // The link script goes in at the start: a link followed inside the frame is opened outside it (csp.ts).
+  return new Response(injectFrameLinkScript(new Uint8Array(bytes)), {
     status: 200,
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
       'Content-Security-Policy': PAGE_CSP,
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+      'Cache-Control': 'private, no-store',
+    },
+  })
+})
+
+// The current version as a file: the bytes as they were published (no injected script), an attachment under the locked
+// policy so it is inert even if a browser rendered it. The same lookup and the same 404 as the frame, minus ?v=.
+const asciiName = (t: string) => `${t.replace(/[^\x20-\x7e]|["\\/:*?<>|]/g, '_').trim() || 'page'}.html`
+pageRoutes.get('/p/:id/download', requireSession, (c) => {
+  const id = c.req.param('id')
+  const d = deps(c)
+  if (!PageId.safeParse(id).success) return notFound(c)
+  const p = pageRow(d.db, id)
+  const bytes = p ? readVersion(d, id, p.current_hash) : null
+  if (!p || !bytes) return notFound(c)
+  return new Response(new Uint8Array(bytes), {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${asciiName(p.title)}"; filename*=UTF-8''${encodeURIComponent(`${p.title}.html`).replace(/['()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`)}`,
+      'Content-Security-Policy': LOCKED_PAGE_CSP,
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'Cross-Origin-Resource-Policy': 'same-origin',

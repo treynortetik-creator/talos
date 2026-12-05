@@ -155,7 +155,7 @@ describe('enrollment (Mac side)', () => {
       // late event could otherwise stand in for the answer's event and let a missing enroll-pending watch pass.
       const home = tempHome()
       mkdirSync(paths(home).enrollPending, { recursive: true })
-      h = await startHarness({ clock, home })
+      h = await startHarness({ clock, home, watch: true }) // the test is about the file watch on enroll-pending/
       let pokes = 0
       const b = h.bridge as unknown as { pokePoll(): void }
       const realPoke = b.pokePoll

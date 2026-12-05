@@ -56,6 +56,9 @@ import { Meander } from './ui/Meander.tsx'
 const ThreadFilesScreen = lazy(() =>
   import('./features/files/ThreadFiles.tsx').then((m) => ({ default: m.ThreadFilesScreen })),
 )
+const ThreadOverviewScreen = lazy(() =>
+  import('./features/threads/overview/ThreadOverview.tsx').then((m) => ({ default: m.ThreadOverviewScreen })),
+)
 const BrowserScreen = lazy(() => import('./features/browser/BrowserScreen.tsx'))
 const HelpScreen = lazy(() => import('./features/help/HelpScreen.tsx').then((m) => ({ default: m.HelpScreen })))
 const FAKE = import.meta.env.VITE_FAKE === '1'
@@ -345,6 +348,14 @@ export function App({ client, storage }: { client: TalosClient; storage: Storage
                   />
                   <Route path="threads" element={<ThreadList />} />
                   <Route path="t/:thread" element={<ThreadScreen />} />
+                  <Route
+                    path="t/:thread/overview"
+                    element={
+                      <Suspense fallback={null}>
+                        <ThreadOverviewScreen />
+                      </Suspense>
+                    }
+                  />
                   <Route path="card/:id" element={<CardRoute />} />
                   <Route path="open/:ref" element={<PushRefRoute />} />
                   <Route path="schedules" element={<SchedulesScreen />} />

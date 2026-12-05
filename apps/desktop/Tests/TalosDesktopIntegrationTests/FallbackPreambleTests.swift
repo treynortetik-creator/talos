@@ -61,4 +61,62 @@ struct FallbackPreambleTests {
     #expect(p.contains("read it first after a restart or compaction"))
     #expect(p.contains("no git commands"))
   }
+
+  // outside the agent folder: the state file is named by its absolute path (the TypeScript twin: worker-preamble.ts, same words)
+
+  /// `folder`: a thread folder made beside the agent folder (a lead's when `lead`), the manager's own agent folder `agent`.
+  private func outside(_ id: String = "trip", lead: Bool = false, markerThread: String? = nil, workerMd: String? = nil, inside: Bool = false) throws -> (text: String, agent: String, folder: String) {
+    let base = (TestTemp.base as NSString).appendingPathComponent("talos-preamble-\(UUID().uuidString.prefix(8))")
+    let agent = base + "/agent"
+    let folder = inside ? agent + "/proj" : base + "/proj"
+    for d in [agent + "/threads/\(id)", folder] { try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true) }
+    defer { try? FileManager.default.removeItem(atPath: base) }
+    if lead { try "{\"thread\":\"\(markerThread ?? id)\"}\n".write(toFile: folder + "/.talos-lead", atomically: true, encoding: .utf8) }
+    if let workerMd { try workerMd.write(toFile: agent + "/threads/\(id)/WORKER.md", atomically: true, encoding: .utf8) }
+    let o = WorkerManager.Options(
+      talosHome: base, agentDir: agent, claudePath: "claude", permissionFlag: nil, tmux: "tmux", tmuxConf: base + "/tmux.conf")
+    let m = WorkerManager(options: o, probe: LiveSystem(loginEnv: { [:] }), baseEnv: { [:] })
+    return (m.preamble(id, folder: folder), agent, folder)
+  }
+
+  @Test func aWorkerOutsideTheAgentFolderIsToldTheAbsolutePathOfTheFileTheStartSeeds() throws {
+    let r = try outside()
+    #expect(r.text.contains("Keep \(r.agent)/threads/trip.state.md current the same turn an owner ask"))
+    #expect(!r.text.contains("Keep threads/trip.state.md"))
+    #expect(r.text.hasPrefix("You are the dedicated session for the Talos thread \"trip\". "))
+    #expect(r.text.hasSuffix("In the agent folder: no git commands."))
+    #expect(r.text == (try fallback("trip")).replacingOccurrences(of: "Keep threads/trip.state.md", with: "Keep \(r.agent)/threads/trip.state.md"))
+  }
+
+  @Test func aLeadIsToldItsOwnBoardNotAStateFileUnderTheAgentFolder() throws {
+    let r = try outside(lead: true)
+    #expect(r.text.contains("Keep \(r.folder)/BOARD.md current the same turn an owner ask"))
+    #expect(!r.text.contains("trip.state.md"))
+  }
+
+  /// One decision (ThreadStateSeed.leadBoard): a marker in a folder inside the agent folder makes no lead, so the preamble names the state
+  /// file the start seeds, never a BOARD.md in the agent folder (where a lead's fence denies the edit).
+  @Test func aMarkerInAFolderInsideTheAgentFolderIsNoLeadAndTheStateFileIsNamed() throws {
+    let r = try outside(lead: true, inside: true)
+    #expect(r.text.contains("Keep \(r.agent)/threads/trip.state.md current the same turn"), Comment(rawValue: r.text))
+    #expect(!r.text.contains("BOARD.md"))
+  }
+
+  @Test func aMarkerThatNamesAnotherThreadIsNoLeadAndTheStateFileIsNamed() throws {
+    // the marker names "trip": a sub-thread in the same folder is told its own state file, in the folder
+    let r = try outside("sub", lead: true, markerThread: "trip")
+    // under the lead's fence the agent folder is denied, so it keeps its file in the shared folder, outside the fence
+    #expect(r.text.contains("Keep \(r.folder)/.talos-threads/sub.state.md current the same turn"), Comment(rawValue: r.text))
+    #expect(!r.text.contains("BOARD.md") && !r.text.contains("\(r.agent)/threads"))
+  }
+
+  @Test func aWorkerMdIsLeftAsWrittenOutsideToo() throws {
+    #expect(try outside(workerMd: "Work on the trip.\n").text == "Work on the trip.\n")
+    #expect(try outside(lead: true, workerMd: "Work on the trip.\n").text == "Work on the trip.\n")
+  }
+
+  @Test func inTheAgentFolderTheTextIsUnchangedWhateverIsNamedAMarker() throws {
+    // folder nil is how the start asks for a thread in the agent folder: byte for byte the bridge's text (isTheBridgesDefaultWordForWord)
+    #expect(try fallback("trip").contains("Keep threads/trip.state.md current"))
+  }
 }

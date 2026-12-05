@@ -10,7 +10,6 @@
 // sandbox; on macOS a rule whose path is not the real path is silently not enforced):
 //  - the preflight refuses a launch unless every protected file has link count 1 and is a regular file (no other name, no symlink);
 //  - every path in the settings is the real path (a symlinked home gives the real one; a path that cannot be resolved is refused).
-import { spawnSync } from 'node:child_process'
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -65,7 +64,11 @@ export const OS_SANDBOX_DENY_READ = [...new Set<string>(HOME_NEVER)]
  * Mac app's shell socket is a socket, not a regular file, whenever the app is open, and the app alone makes it).
  */
 const PREFLIGHT_NAMES = [
-  ...OS_SANDBOX_DENY_WRITE.filter((n) => n !== SANDBOX_DIR && n !== 'workers' && n !== 'run/shell.sock'),
+  // python (the Talos app's own interpreter, <home>/python) stays write-denied but is NOT walked: a standard relocatable python has links
+  // (bin/python3 -> python3.12) and thousands of files, so the walk would refuse every launch. Hard links into it are a follow-up.
+  ...OS_SANDBOX_DENY_WRITE.filter(
+    (n) => n !== SANDBOX_DIR && n !== 'workers' && n !== 'run/shell.sock' && n !== 'python',
+  ),
   // workers/ holds the thread folders (their files may have several names legitimately): only the permission-hook copy every
   // thread runs outside the sandbox is walked, and each thread's control files by name
   'workers/_hook',
@@ -293,6 +296,35 @@ export const osSandboxRecheck =
 // ---- the git excludes file ----------------------------------------------------------------------------------------------------
 
 /**
+ * core.excludesFile as `git config --global` would say, read from the two global files themselves (~/.config/git/config, then
+ * ~/.gitconfig, which wins) and never by running git: on a Mac without the command line tools git is Apple's stub, which opens an
+ * install dialog when run. Plain `key = value` lines of a [core] section; an include is not followed (an excludes file set there
+ * is not seen, as before for anything git would only read through an include).
+ */
+export function excludesFileFromGitConfigs(userHome: string, read: (p: string) => string | null): string | null {
+  let found: string | null = null
+  for (const file of [join(userHome, '.config', 'git', 'config'), join(userHome, '.gitconfig')]) {
+    const text = read(file)
+    if (text === null) continue
+    let inCore = false
+    for (const raw of text.split('\n')) {
+      const line = raw.replace(/\r$/, '').trim()
+      const section = /^\[\s*([^\]\s"]+)\s*(?:"[^"]*")?\s*\]/.exec(line)
+      if (section) {
+        inCore = section[1]?.toLowerCase() === 'core'
+        continue
+      }
+      const m = inCore ? /^excludesfile\s*=\s*(.*)$/i.exec(line) : null
+      if (!m) continue
+      let v = (m[1] ?? '').replace(/\s+[#;].*$/, '').trim()
+      if (v.length >= 2 && v.startsWith('"') && v.endsWith('"')) v = v.slice(1, -1)
+      found = v || null
+    }
+  }
+  return found
+}
+
+/**
  * The entries of the owner's own global git excludes file (core.excludesFile, else git's default location), read only: his ignores
  * are appended to the sandbox's file, because the session's git is pointed at that one file. Lines only; a file that cannot be read
  * adds nothing.
@@ -310,20 +342,7 @@ export function readOwnerExcludes(
         return null
       }
     })
-  const configured =
-    deps.gitConfig?.(userHome) ??
-    (() => {
-      try {
-        const r = spawnSync('git', ['config', '--global', '--get', 'core.excludesFile'], {
-          env: { HOME: userHome, PATH: process.env.PATH ?? '' },
-          encoding: 'utf8',
-          timeout: 5000,
-        })
-        return r.status === 0 ? r.stdout.trim() || null : null
-      } catch {
-        return null
-      }
-    })()
+  const configured = deps.gitConfig?.(userHome) ?? excludesFileFromGitConfigs(userHome, read)
   const expand = (p: string) => (p.startsWith('~/') ? join(userHome, p.slice(2)) : p)
   const file = configured ? expand(configured) : join(userHome, '.config', 'git', 'ignore')
   const text = read(file)

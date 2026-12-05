@@ -68,7 +68,7 @@ type Settings = {
 }
 
 /** A Talos distro whose "root" is this test's own uid, with root's release (older: without the thread-state files). */
-function distro(state: boolean) {
+function distro(state: boolean, noCaps = false) {
   const box = tmp()
   mkdirSync(join(box, 'talos-wsl'))
   chmodSync(join(box, 'talos-wsl'), 0o755)
@@ -76,7 +76,7 @@ function distro(state: boolean) {
   chmodSync(join(box, 'talos-wsl', 'marker'), 0o644)
   mkdirSync(join(box, 'etc-talos'))
   chmodSync(join(box, 'etc-talos'), 0o755)
-  const vendor = sealedRelease({ fresh: true, state })
+  const vendor = sealedRelease({ fresh: true, state, noCaps })
   mkdirSync(join(vendor, '.claude-plugin'), { mode: 0o755 })
   writeFileSync(join(vendor, '.claude-plugin', 'marketplace.json'), KIT_MARKETPLACE)
   chmodSync(join(vendor, '.claude-plugin', 'marketplace.json'), 0o444)
@@ -102,8 +102,8 @@ function distro(state: boolean) {
 }
 
 /** One start of thread `trip` in a folder of its own (or the agent folder) through the real planner. */
-function start(state = true, own = true, lead = false) {
-  const d = distro(state)
+function start(state = true, own = true, lead = false, marker?: string, noCaps = false) {
+  const d = distro(state, noCaps)
   const root = tmp()
   const userHome = join(root, 'home')
   const agentDir = join(userHome, 'agent')
@@ -123,7 +123,10 @@ function start(state = true, own = true, lead = false) {
     })
     mkdirSync(join(folder, '.claude'), { recursive: true })
     writeFileSync(join(folder, '.claude', 'settings.json'), JSON.stringify(fence))
-    writeFileSync(join(folder, '.talos-lead'), JSON.stringify({ thread: 'trip', protect: [agentDir, talosHome] }))
+    writeFileSync(
+      join(folder, '.talos-lead'),
+      marker ?? JSON.stringify({ thread: 'trip', protect: [agentDir, talosHome] }),
+    )
     writeFileSync(join(folder, 'BOARD.md'), '# Board\n- ship the ferry plan\n')
   }
   const planner = workerPlanner({
@@ -438,5 +441,50 @@ describe('a rooted lead: its BOARD.md is the state file, named by the supervisor
           )
     refused(s, trustedFor(w, false))
     expect(w.settings.hooks.SessionStart?.[0]?.hooks[0]?.command).not.toContain('TALOS_APP_THREAD_BOARD')
+  })
+})
+
+describe('a rooted sub-thread in its lead’s folder: its own state file beside it, never the lead’s BOARD.md', () => {
+  onCaseExactTmp('both hooks name <folder>/.talos-threads/<id>.state.md; the validator takes that and no other', () => {
+    const w = start(true, true, true, JSON.stringify({ thread: 'boss', protect: ['/x'] }))
+    const file = `${w.folder}/.talos-threads/trip.state.md`
+    for (const ev of ['SessionStart', 'PreCompact']) {
+      const cmd = w.settings.hooks[ev]?.[0]?.hooks[0]?.command as string
+      expect(cmd).toContain(`TALOS_APP_THREAD_BOARD='${file}'`)
+      expect(cmd).not.toContain('BOARD.md')
+    }
+    expect(existsSync(file)).toBe(true)
+    expect(w.settings.permissions.allow).toBeUndefined()
+    const fixed = {
+      talosHome: w.talosHome,
+      home: w.userHome,
+      thread: 'trip',
+      folder: w.folder,
+      folderHooksCount: true,
+      rooted: true as const,
+    }
+    const script = join(w.hooks, 'permission-relay.py')
+    const trusted = (board: string) => ({
+      dir: rootedHookDir() as string,
+      script,
+      command: permissionHookCommand(script, py, fixed),
+      statusLine: w.settings.statusLine.command,
+      state: { python: py, fixed, agentDir: w.agentDir, board },
+    })
+    expect(() => rootedHookOnly(w.settings as unknown as Record<string, unknown>, trusted(file))).not.toThrow()
+    expect(() =>
+      rootedHookOnly(w.settings as unknown as Record<string, unknown>, trusted(`${w.folder}/BOARD.md`)),
+    ).toThrow(WorkerSpecRefused)
+  })
+})
+
+describe('a rooted sub-thread with an older kit hook (no talos-threads capability) shares the lead BOARD.md, as before', () => {
+  onCaseExactTmp('both hooks name <folder>/BOARD.md and no state file is made', () => {
+    const w = start(true, true, true, JSON.stringify({ thread: 'boss', protect: ['/x'] }), true)
+    for (const ev of ['SessionStart', 'PreCompact']) {
+      const cmd = w.settings.hooks[ev]?.[0]?.hooks[0]?.command as string
+      expect(cmd).toContain(`TALOS_APP_THREAD_BOARD='${w.folder}/BOARD.md'`)
+    }
+    expect(existsSync(`${w.folder}/.talos-threads`)).toBe(false)
   })
 })

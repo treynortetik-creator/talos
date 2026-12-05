@@ -55,7 +55,24 @@ fi
 # A hold left by a refresh that was killed before it could lift it (its note, minutes old) is lifted FIRST, whatever else this run finds
 # to do, so a crash can never leave the scheduler paused for good. (The tick lifts it too, at its next pass.)
 export CHRONOS_CONFIG="$CFG"
-PY="$(command -v python3 || true)"
+# ch_find_py: the python3 Chronos runs, decided from paths alone and never by running a candidate. On a Mac without Apple's command
+# line tools /usr/bin/python3 is a stub that opens an install dialog when run (the tick runs every 5 minutes). TALOS_PYTHON (the
+# Talos app's own python3, an absolute path) wins; else the python3 on PATH, unless it is that stub (Darwin, `xcode-select -p`
+# fails). Prints the path, or nothing and returns 1. TALOS_TEST_SHIM_PYTHON names the stub path in tests only.
+# A copy of kit/scripts/_talos_py.sh talos_py, inlined: Chronos does not depend on the kit's folders.
+ch_find_py() {
+  local p="${TALOS_PYTHON:-}"
+  if [ -f "$p" ] && [ -x "$p" ]; then printf "%s\n" "$p"; return 0; fi
+  p="$(command -v python3 2>/dev/null)" || return 1
+  [ -n "$p" ] || return 1
+  if [ "$p" -ef "${TALOS_TEST_SHIM_PYTHON:-/usr/bin/python3}" ] && [ "$(uname)" = Darwin ]; then
+    # the stub (that path, a link to it, or a spelling like /usr/bin//python3) unless xcode-select says the tools are there;
+    # no xcode-select to ask counts as the stub
+    command -v xcode-select >/dev/null 2>&1 && xcode-select -p >/dev/null 2>&1 || return 1
+  fi
+  printf "%s\n" "$p"
+}
+PY="$(ch_find_py || true)"
 CH_LOGS=/dev/null
 if [ -n "$PY" ] && [ -f "$CFG" ] && [ -f "$SRC/bin/chronos-deadline.sh" ]; then
   . "$SRC/bin/chronos-deadline.sh"

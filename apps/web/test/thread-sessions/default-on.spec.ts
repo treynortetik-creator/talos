@@ -61,6 +61,11 @@ const scope = (page: Page) =>
   isPhoneWidth(page) ? page.getByRole('main') : page.getByRole('complementary', { name: 'Sidebar' })
 const settingsFor = (page: Page, name: string) =>
   scope(page).getByRole('button', { name: `Thread settings for ${name}`, exact: true })
+/** The row's ⋯ opens the thread's Overview page; its own-session switch is on the Settings tab. */
+const openSettingsFor = async (page: Page, name: string) => {
+  await settingsFor(page, name).click()
+  await page.getByRole('tab', { name: 'Settings' }).click()
+}
 const ownSwitch = (page: Page) => page.getByTestId('own-session-switch')
 const config = (page: Page) =>
   page.evaluate(() => (window as unknown as { __talos: Talos }).__talos.store.getState().config)
@@ -78,17 +83,17 @@ test("each ordinary thread offers its own session, off; General doesn't; the fir
 }) => {
   await setUp(page, isPhoneWidth(page) ? '/threads' : '/')
   // a leftover from before shows off: it never ran
-  await settingsFor(page, 'Garden').click()
+  await openSettingsFor(page, 'Garden')
   await expect(ownSwitch(page)).toHaveAttribute('aria-checked', 'false')
-  await page.keyboard.press('Escape')
+  await page.goBack()
   await expect(ownSwitch(page)).toHaveCount(0)
 
-  await settingsFor(page, 'General').click()
-  await expect(page.getByRole('dialog')).toBeVisible()
+  await openSettingsFor(page, 'General')
+  await expect(page.getByTestId('thread-settings')).toBeVisible()
   await expect(page.getByTestId('own-session')).toHaveCount(0)
-  await page.keyboard.press('Escape')
+  await page.goBack()
 
-  await settingsFor(page, 'Trip').click()
+  await openSettingsFor(page, 'Trip')
   await expect(page.getByTestId('own-session')).toContainText('Uses your plan limits on each start')
   await expect(ownSwitch(page)).toHaveAttribute('aria-checked', 'false')
   await ownSwitch(page).click()

@@ -12,12 +12,12 @@ independent judge. Compensate by being hostile to your own output. The scripts, 
 
 1. Run `date`. D is its YYYY-MM-DD part. The run folder is RUN = `{{TALOS_HOME}}/memory/dream/D`.
 
-2. COLLECT. Run, exactly, in the FOREGROUND: `python3 {{TALOS_HOME}}/scripts/dream/collect.py`
+2. COLLECT. Run, exactly, in the FOREGROUND: `bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/dream/collect.py`
    It prints how many notes and shards it made. If it fails, run it once more. If it still fails, write
    `{"note":"collect failed"}` to RUN/run.json, run step 8's digest command, and stop. If it reports 0 notes, run
    the digest command (step 8) and make your final message the digest line.
 
-3. BUDGET. Run, exactly: `python3 {{TALOS_HOME}}/scripts/dream/budget.py`
+3. BUDGET. Run, exactly: `bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/dream/budget.py`
    It prints JSON. `allowed_shards` is how many shards you may read, starting at shard-01. If `ceiling_hit` is true,
    read only the allowed ones and say so in the report. Never read more.
 
@@ -43,7 +43,7 @@ independent judge. Compensate by being hostile to your own output. The scripts, 
    {"type":"link|contradiction|supersession|flattened-date|stale-fact","from":"<slug>","to":"<slug or empty>","claim":"<one sentence>","why":"<one line>","quote_from":"<verbatim>","file_from":"<path>","quote_to":"<verbatim or empty>","file_to":"<path or empty>"}
    If a shard yields nothing, write `[]`. Always write the file, even for a shard you read and found empty.
 
-5. VERIFY (enforced by the script, not by you). Run, exactly: `python3 {{TALOS_HOME}}/scripts/dream/verify_quotes.py`
+5. VERIFY (enforced by the script, not by you). Run, exactly: `bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/dream/verify_quotes.py`
    It writes RUN/verified.json (ids p-0001...), dropped.json and verify-summary.json. It drops every proposal whose
    quotes are not verbatim in the cited files, anything naming a person from the owner's private vault, and anything
    citing a personal path. Never edit verified.json: apply.py rejects a file that does not carry the script's seal.
@@ -64,13 +64,13 @@ independent judge. Compensate by being hostile to your own output. The scripts, 
    Write RUN/judged.json as {"judgements":[{"id":"p-0001","decision":"accept|reject","reason":"..."}],"spotcheck":[{"id":"p-0003","verdict":"agree|should-have-kept","note":"..."}]}
    with exactly one judgement per verified proposal. If verified.json is empty, write {"judgements":[],"spotcheck":[]}.
 
-7. APPLY. Run, exactly: `python3 {{TALOS_HOME}}/scripts/dream/apply.py`
+7. APPLY. Run, exactly: `bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/dream/apply.py`
    It adds only accepted link proposals (max 15, de-duplicated, above any timeline separator, each tagged with the
    date) and queues everything else you accepted in `memory/dream/QUEUE.md` with its quotes. If a file
    `memory/dream/QUEUE-ONLY` exists it applies nothing and queues the links too. Read RUN/applied.json afterwards and
    check it lists what you expect.
 
-8. DIGEST. Run, exactly: `python3 {{TALOS_HOME}}/scripts/dream/digest.py`
+8. DIGEST. Run, exactly: `bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/dream/digest.py`
    It prints one line and writes RUN/digest.txt. Sends nothing.
 
 9. Your final message IS the report (Chronos writes the report file). First line: the digest line verbatim. Then, plain

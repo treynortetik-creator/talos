@@ -10,12 +10,13 @@ import { getPlatform } from '../../lib/platform.ts'
 import {
   type AudioTraceCode,
   type AudioTraceInput,
+  infoAudioTrace,
   ORDER_CODES,
   playerTrace,
   recordAudioTrace,
 } from '../problems/audioTrace.ts'
 import { claimDecodeRetry, resetDecodeRetry } from './audioDecodeRetry.ts'
-import { createInterruptionTracker, interruptionHandler } from './audioInterruption.ts'
+import { createInterruptionTracker, interruptionHandler, SUSPENDED_MS, watchAudioSession } from './audioInterruption.ts'
 import { LockScreen, mediaControlsAvailable } from './audioLockScreen.ts'
 import { Pieces } from './audioPieces.ts'
 import {
@@ -239,7 +240,7 @@ function audio(): HTMLAudioElement {
     }
     // A pause nobody asked for while a clip was playing: a call, Siri or another app took the audio route.
     if (!asked && !a.ended && !fixing && state.item && state.playing) {
-      trace('interrupted')
+      calls.hold(held(traceInput('interrupted')))
       calls.paused(state.item.key)
     }
     if (fixing)
@@ -275,16 +276,7 @@ function audio(): HTMLAudioElement {
     window.addEventListener('pagehide', savePosition)
     document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && savePosition())
   }
-  // WebKit's audio session API says when the system interrupts the page's audio (not every browser has it).
-  try {
-    const session = (navigator as unknown as { audioSession?: EventTarget & { state?: string } }).audioSession
-    session?.addEventListener?.('statechange', () => {
-      if (session.state === 'interrupted' && state.item && state.playing)
-        trace('session-interrupted', { detail: 'interrupted' })
-    })
-  } catch {
-    /* no audio session API */
-  }
+  watchAudioSession(() => state.item && state.playing && interrupted('interrupted'), calls.cancelReport)
   el = a
   applySpeed()
   return a
@@ -461,7 +453,8 @@ const lock = new LockScreen({
     key: () => state.item?.key,
     playing: () => state.playing,
     startable: () => !wanted && !state.failed,
-    trace: (code) => trace(code, { detail: 'native' }),
+    interrupted: () => interrupted('native'),
+    trace: (code) => infoAudioTrace(traceInput(code, { detail: 'native' })),
     resume: () => resume(), // the same start as the lock screen's Play: a refused play() shows on the row, as any refusal does
   }),
 })
@@ -492,10 +485,7 @@ export function reclaimSession(): void {
 // system paused (a call), and never after the page was suspended: it only completes what a tap asked for.
 export const STALL_MS = 1500
 const MAX_NUDGES = 2
-/** A watch tick this much later than it was due means the page was suspended (a locked phone): what it saw before is no longer true. */
-const SUSPENDED_MS = 10_000
-/** Less than this much movement in STALL_MS is not playing. */
-const MOVED_S = 0.1
+const MOVED_S = 0.1 // less than this much movement in STALL_MS is not playing
 let stallTimer: ReturnType<typeof setTimeout> | null = null
 /** When the watch was armed; kept across a re-arm of a watch that is overdue, so a suspension is not forgotten by an event on waking. */
 let watchArmedAt = 0
@@ -527,10 +517,19 @@ function disarmStallWatch(): void {
   slowWait.clear()
 }
 
-/** Records one audio trace (codes and numbers; see problems/audioTrace.ts): the element's state and the loaded clip's type and size. */
-function trace(code: AudioTraceCode, extra: Pick<AudioTraceInput, 'detail' | 'mediaError'> = {}): void {
+/** The input of one audio trace (codes and numbers; see problems/audioTrace.ts): the element's state and the loaded clip's type and size. */
+function traceInput(code: AudioTraceCode, extra: Pick<AudioTraceInput, 'detail' | 'mediaError'> = {}): AudioTraceInput {
   const order = ORDER_CODES.has(code) ? { order: orderNow() } : {}
-  recordAudioTrace(playerTrace({ code, ...extra, restarts: nudges, ...order }, el, state.item))
+  return playerTrace({ code, ...extra, restarts: nudges, ...order }, el, state.item)
+}
+const trace = (...a: Parameters<typeof traceInput>) => recordAudioTrace(traceInput(...a))
+// A held trace: its input is fixed now, the sink is chosen when the pairing window closes.
+const held = (i: AudioTraceInput) => (quiet: boolean) => (quiet ? infoAudioTrace : recordAudioTrace)(i)
+/** The system interrupted the audio: a console line now, a Problem only if it has not ended in INTERRUPTION_REPORT_MS. */
+function interrupted(detail: string): void {
+  if (calls.pending()) return // WebKit and the shell both say so: one line, one timer
+  infoAudioTrace(traceInput('session-interrupted', { detail }))
+  calls.report(() => void (!state.playing && trace('session-interrupted', { detail })))
 }
 
 /** A watch whose tick should have come long ago: the page was suspended. */
@@ -614,7 +613,7 @@ function endAfterSuspension(a: HTMLAudioElement): void {
 
 /** The element is paused and the store still says playing: the same as a real 'pause' event, which will come (or has been lost). */
 function pausedBySystem(): void {
-  trace('interrupted', { detail: 'tick' })
+  calls.hold(held(traceInput('interrupted', { detail: 'tick' })))
   calls.paused(state.item?.key)
   wanted = false
   savePosition()
@@ -994,7 +993,7 @@ export function __resetAudioForTests(): void {
   fixResume = false
   wanted = false
   endedBySleep = false
-  calls.forget()
+  calls.forget(true)
   markRoute(null)
   state = { ...state, speed: 1, rev: 0 }
 }

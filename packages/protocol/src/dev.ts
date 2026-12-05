@@ -47,7 +47,7 @@ export const DEV_ROWS: readonly DevRow[] = [
 export const devPath = (key: DevRow['key']): `dev.${DevRow['key']}` => `dev.${key}`
 
 /**
- * The OS sandbox row on the Developer page ("Extra lock on protected files", config.json `os_sandbox`, docs/SECURITY.md "The OS sandbox"). It is
+ * The OS sandbox switch in Settings > Account ("Extra lock on protected files", config.json `os_sandbox`, docs/SECURITY.md "The OS sandbox"). It is
  * EXPERIMENTAL and off by default, and it does not stop everything: this is the one text the page, the agent's hint and `talos-app sandbox on` all say.
  */
 export const OS_SANDBOX_TITLE = 'Extra lock on protected files (experimental)'

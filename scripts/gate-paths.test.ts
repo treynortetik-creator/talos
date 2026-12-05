@@ -116,6 +116,7 @@ describe('gate.sh: the plan and its second count take every name, whatever core.
       'lint',
       'personal',
       'size',
+      'retries',
       'timing',
       'vitest',
       `\t${ACCENT_WEB}`,

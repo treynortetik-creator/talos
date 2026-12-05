@@ -1035,22 +1035,27 @@ describe('the bridge notes a healthy start', () => {
     }
   })
 
-  test('a start whose ready work throws is not recorded', async () => {
-    let calls = 0
-    h = await startHarness({ startBridge: false, bridge: { random: () => 0, onHealthyStart: () => void calls++ } })
-    const bridge = h.bridge
-    bridge.ctx.schedules = {
-      onReady() {
-        throw new Error('this version breaks right after ready')
-      },
-      stop() {},
-      idle: async () => {},
-    } as never
-    bridge.start()
-    // onReady stamps last_connect_at before it reaches the schedules; it is synchronous, so once the stamp is there it has run or thrown
-    await waitFor(() => bridge.ctx.store.kvGet('last_connect_at') !== undefined, 3000, 'ready handled')
-    expect(calls).toBe(0)
-  })
+  test(
+    'a start whose ready work throws is not recorded',
+    async () => {
+      let calls = 0
+      h = await startHarness({ startBridge: false, bridge: { random: () => 0, onHealthyStart: () => void calls++ } })
+      const bridge = h.bridge
+      bridge.ctx.schedules = {
+        onReady() {
+          throw new Error('this version breaks right after ready')
+        },
+        stop() {},
+        idle: async () => {},
+        childrenEnded: async () => {},
+      } as never
+      bridge.start()
+      // onReady stamps last_connect_at before it reaches the schedules; it is synchronous, so once the stamp is there it has run or thrown
+      await waitFor(() => bridge.ctx.store.kvGet('last_connect_at') !== undefined, 3000, 'ready handled')
+      expect(calls).toBe(0)
+    },
+    t(15_000),
+  )
 
   test('a recorder that throws is logged and does not stop the bridge from connecting', async () => {
     const lines: string[] = []

@@ -78,11 +78,10 @@ const secretOf = (h: Install, name: string) =>
 const POLL_MS = t(6000)
 /** A wait for the other side, with the same slack. */
 const WAIT_MS = t(6000)
-// The runner's own limit is 5 s per test. The longest test here starts two installs, drives a poll for up to POLL_MS and then
-// waits for the other side three times, and the testkit's waitFor runs at waitScale (3) x its timeout: 3 x 3 x WAIT_MS = 54 s of
-// waiting, plus POLL_MS, before the test's own steps. So the limit sits above that real sum, on this machine's scale, and a
-// loaded machine fails a check with its message, not the runner's timeout (a 5 s timeout once hit at load 4.7, 2026-11-20; the
-// t(40_000) that landed first was under the 54 s the three waits can take, scripts/timing-lint.ts says so).
+// The runner's own limit is 5 s per test. The longest test here starts two installs, then drives polls twice (pollUntil, up to
+// POLL_MS each) and waits for the other side twice (waitFor, which runs at waitScale (3) x its timeout: 3 x WAIT_MS each), so
+// the sum of its waits is 2 x POLL_MS + 2 x 3 x WAIT_MS = 48 s on this machine's scale. The limit sits above that sum, and a
+// loaded machine fails a check with its message, not the runner's timeout (a 5 s timeout once hit at load 4.7, 2026-11-20).
 setDefaultTimeout(t(90_000))
 
 /** Drives A's poll until `ok`, up to POLL_MS. The loop is the wait: no fixed wait after it, only the check. */
@@ -141,11 +140,9 @@ describe('one paste links both directions', () => {
     expect(a.peerNotes()[0]?.meta).toMatchObject({ peer: 'work', trust: 'external' })
 
     // the rows: one "Linked with" per side, no "Linked peer added", and no "Peer inbox created" on B
-    await waitFor(
-      () => rowsOf(a).includes('Linked with work') && rowsOf(b).includes('Linked with home'),
-      WAIT_MS,
-      'rows',
-    )
+    // the harness has no file watch, so the rows come from driven polls (not from the 10 s timer)
+    await b.bridge.poll()
+    await pollUntil(a, () => rowsOf(a).includes('Linked with work') && rowsOf(b).includes('Linked with home'), 'rows')
     for (const h of [a, b]) expect(rowsOf(h).filter((t) => t.startsWith('Linked peer added'))).toEqual([])
     expect(rowsOf(b).filter((t) => t.startsWith('Peer inbox created'))).toEqual([])
     expect(rowsOf(a).filter((t) => t.startsWith('Linked with'))).toHaveLength(1)

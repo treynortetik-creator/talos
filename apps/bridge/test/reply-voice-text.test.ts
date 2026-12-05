@@ -32,6 +32,13 @@ async function delivered(body: string) {
 }
 
 describe('reply with voice_text', () => {
+  test('the tool schema explains what happens when files fill the attachment limit', async () => {
+    h = await startHarness()
+    expect(h.bridge.tools.find((tool) => tool.name === 'reply')?.inputSchema.properties?.voice_text).toMatchObject({
+      description: expect.stringMatching(/10 files, the audio is sent as a separate message/),
+    })
+  })
+
   test('spoken replies never, TTS set up: the audio is attached and the result carries no note', async () => {
     h = await startHarness({ env: ttsOk })
     const res = await h.bridge.callTool('reply', {

@@ -10,6 +10,7 @@ import {
   AGENT_REQUEST_SIGNED_MAX,
   AgentRequestFile,
   AgentRequestProof,
+  AUTO_CONTINUE_AT_LIMIT_DEFAULT,
   CAP_HOLD_MS,
   CLAIM_DEADLINE_COLD_MS,
   CLAIM_DEADLINE_MS,
@@ -45,6 +46,7 @@ import {
   workerMcpConfigPath,
   workerUsagePath,
 } from '@talos-app/protocol'
+import { projectSlug } from '../../src/router/worker-context.ts'
 import { COMPACT_WINDOW_ENV, compactWindowEnv } from '../../src/supervisor/compact-window.ts'
 import { LAUNCH_SPEC_EXCLUDED_ENV, STRIP_RULES_ENTRY } from '../../src/supervisor/launch-spec.ts'
 import { PRE_TOOL_SCRIPT, preToolHookCommand, preToolInto } from '../../src/supervisor/pretool-hook.ts'
@@ -570,6 +572,39 @@ describe('the thread-state hook is the Mac’s', () => {
       ),
     ).toBe(mac.replace('LANG=en_US.UTF-8', `LANG=${HOOK_LANG}`))
   })
+  it('the Mac’s state-home decision (the lead note: lead-board-swift-note.md): the marker names the thread, the shared folder', () => {
+    expect(seed).toContain('public static func stateHome(cwd: String, agentDir: String, threadId: String) -> StateHome')
+    expect(seed).toContain('public static func leadBoard(cwd: String, agentDir: String, threadId: String) -> String?')
+    // the marker: opened O_NOFOLLOW|O_NONBLOCK, fstat'd, at most 4096 bytes, valid UTF-8 JSON, a top-level string `thread` byte-equal to the id
+    expect(seed).toContain('open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)')
+    expect(seed).toContain('static let markerCap = 4096')
+    expect(seed).toContain('String(data: data, encoding: .utf8) != nil')
+    expect(seed).toContain('object["thread"] as? String')
+    expect(seed).toContain('Array(named.utf8) == Array(threadId.utf8)')
+    // another thread in a lead's folder: <folder>/.talos-threads/<id>.state.md, the same name the kit hook accepts
+    expect(seed).toContain('static let sharedStateDir = ".talos-threads"')
+    const kit = readFileSync(join(import.meta.dir, '../../../../kit/hooks/thread-state.py'), 'utf8')
+    expect(kit).toContain('SHARED_DIR = ".talos-threads"')
+    expect(kit).toContain('os.path.basename(path) == tid + ".state.md"')
+    // the allow and deny rules, the hook's environment and the seed all take the home's folder and subfolder
+    expect(state).toContain('"Edit(/\\($0)/\\(dir)/\\(threadId).state.md\\(tail))"')
+    expect(spec).toContain(
+      'let stateAt = ThreadStateSeed.stateHome(cwd: cwd, agentDir: i.agentDir, threadId: i.threadId)',
+    )
+    expect(spec).toContain('let board = stateAt.hookFile')
+    expect(swift('TalosSupervisor/WorkerSupport.swift')).toContain(
+      'ThreadStateSeed.stateHome(cwd: folder, agentDir: options.agentDir, threadId: id).file',
+    )
+    expect(swift('TalosSupervisor/WorkerHookStart.swift')).toContain('sub: home.rules!.dir')
+    // every Swift caller of the old lead decision passes the thread's id
+    for (const f of [
+      'TalosDesktopCore/WorkerSpec.swift',
+      'TalosSupervisor/WorkerSupport.swift',
+      'TalosSupervisor/WorkerHookStart.swift',
+    ]) {
+      for (const c of swift(f).match(/(?:leadBoard|stateHome)\([^)]*\)/g) ?? []) expect(c, f).toContain('threadId:')
+    }
+  })
   it('the settings: the same events, matcher, timeout and both modes', () => {
     for (const text of [hookTs, state]) {
       expect(text).toContain('startup|resume|clear|compact|fork')
@@ -612,7 +647,7 @@ describe('the thread-state hook is the Mac’s', () => {
       expect(stateFileAllowRules(bad, 'trip'), bad).toEqual([])
     for (const bad of ['../x', 'Trip'] as const) expect(stateFileAllowRules('/home/alex/agent', bad)).toEqual([])
     expect(state).toContain('CharacterSet(charactersIn: "*?[]{}()!\\\\\\"\'`")')
-    expect(state).toContain('stateRules(agentDir: agentDir, threadId: threadId, tail: "/*")')
+    expect(state).toContain('stateRules(agentDir: agentDir, threadId: threadId, tail: "/*", dir: dir)')
     expect(state).not.toContain('"/**"')
     // nothing lower-cased when the rules are written, on either (Claude Code matches without regard to case)
     expect(state).not.toContain('lowercased()')
@@ -635,12 +670,7 @@ describe('the thread-state hook is the Mac’s', () => {
     // a name is flattened the same way, and cut at 80
     expect(seed).toContain('.prefix(80)')
     expect(threadStateTemplate('trip', 'A\nB## x').split('\n')[0]).toBe('# A B## x live state (thread trip)')
-    for (const why of [
-      'is not a plain folder',
-      'is a link',
-      "is not the agent folder's own threads folder",
-      'could not be made',
-    ]) {
+    for (const why of ['is not a plain folder', 'is a link', "is not the folder's own", 'could not be made']) {
       expect(seed, why).toContain(why)
     }
     const dir = mkdtempSync(join(tmpdir(), 'seed-parity-'))
@@ -655,7 +685,7 @@ describe('the thread-state hook is the Mac’s', () => {
     // and the Mac's start calls it at a real start only (never the dry plan), and audits a problem under the bridge's event name
     const manager = swift('TalosSupervisor/WorkerManager.swift')
     const start = swift('TalosSupervisor/WorkerHookStart.swift')
-    expect(manager).toContain('seedThreadState(id, name: s.name)')
+    expect(manager).toContain('seedThreadState(id, name: s.name, cwd: cwd)')
     expect(start).toContain('worker_state_seed_failed thread=')
     expect(swift('TalosSupervisor/WorkerLaunchPlan.swift')).not.toContain('seedThreadState')
   })
@@ -681,6 +711,48 @@ describe('the thread compact point (compact_window)', () => {
     // the same session_opts key on both sides, and the launch comparison names it the same way
     expect(swift('TalosDesktopCore/SubThreads.swift')).toContain('o?["compact_window"]')
     expect(swift('TalosDesktopCore/LaunchChange.swift')).toContain('changed.append("compact_window")')
+  })
+})
+
+describe('Main auto-memory and the usage-limit switch in the worker settings', () => {
+  const mem = swift('TalosDesktopCore/MainAutoMemory.swift')
+  const ts = swift('../../bridge/src/supervisor/main-auto-memory.ts')
+  it('the Mac has the same slug rule, length cap, key names, ~ rule and scope order', () => {
+    expect(projectSlug('/home/alex/a b.c-d')).toBe('-home-alex-a-b-c-d')
+    expect(projectSlug('/a/\u{1F600}')).toBe('-a---')
+    expect(ts).toContain('const SLUG_MAX = 200')
+    expect(mem).toContain('slugMax = 200')
+    expect(mem).toContain('u >= 0x30 && u <= 0x39) || (u >= 0x41 && u <= 0x5A) || (u >= 0x61 && u <= 0x7A) ? u : 0x2D')
+    for (const k of ['autoMemoryEnabled', 'autoMemoryDirectory']) {
+      expect(ts).toContain(k)
+      expect(mem).toContain(`"${k}"`)
+    }
+    expect(ts).toContain("dir.startsWith('~/')")
+    expect(mem).toContain('dir.hasPrefix("~/")')
+    expect(ts).toContain("d !== '~'")
+    expect(mem).toContain('d != "~"')
+    expect(ts).toContain("join(claudeDir, 'projects', slug, 'memory')")
+    expect(mem).toContain('join(claudeDir, "projects", s, "memory")')
+    expect(ts).toContain("s === 'user'")
+    expect(mem).toContain('(MainArgs.Source.local, "settings.local.json"), (.project, "settings.json"), (.user, "")')
+  })
+  it('both sides write autoContinueAtUsageLimit always, default on, from config.json auto_continue_at_limit', () => {
+    expect(AUTO_CONTINUE_AT_LIMIT_DEFAULT).toBe(true)
+    expect(mem).toContain('defaultOn = true')
+    expect(mem).toContain('"autoContinueAtUsageLimit"')
+    expect(mem).toContain('root["auto_continue_at_limit"]')
+    expect(swift('../../bridge/src/supervisor/worker-config.ts')).toContain('auto_continue_at_limit')
+    expect(swift('TalosDesktopCore/WorkerSpec.swift')).toContain(
+      'settings[AutoContinueAtLimit.settingsKey] = i.autoContinueAtLimit',
+    )
+  })
+  it('the Mac audits under the bridge event names', () => {
+    const plan = swift('TalosSupervisor/WorkerLaunchPlan.swift')
+    const wiring = swift('../../bridge/src/supervisor/workers-wiring.ts')
+    for (const e of ['worker_memory_dir_unknown', 'worker_memory_dir_empty']) {
+      expect(wiring).toContain(e)
+      expect(plan).toContain(`${e} thread=`)
+    }
   })
 })
 

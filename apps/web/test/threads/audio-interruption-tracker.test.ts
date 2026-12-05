@@ -1,6 +1,10 @@
 // Item 6b: the tracker's rules on their own, with a hand-held clock (the player's part is audio-interruption-resume.test.tsx).
-import { describe, expect, it } from 'vitest'
-import { createInterruptionTracker, INTERRUPTION_PAIR_MS } from '../../src/features/threads/audioInterruption.ts'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  createInterruptionTracker,
+  INTERRUPTION_PAIR_MS,
+  INTERRUPTION_REPORT_MS,
+} from '../../src/features/threads/audioInterruption.ts'
 
 function tracker() {
   const clock = { t: 1_000_000 }
@@ -80,5 +84,68 @@ describe('the interruption tracker', () => {
     c.paused('m_1')
     c.forget()
     expect(c.ended(true, 'm_1')).toBe(false)
+  })
+
+  it('report: fires after INTERRUPTION_REPORT_MS; ended in any form cancels it; ended(true) alone is enough', () => {
+    vi.useFakeTimers()
+    try {
+      for (const [resume, key] of [
+        [true, 'm_1'],
+        [false, 'm_1'],
+        [true, 'other'],
+      ] as const) {
+        const { c } = tracker()
+        const fire = vi.fn()
+        c.report(fire)
+        c.ended(resume, key) // no began, no pause: nothing pairs
+        vi.advanceTimersByTime(INTERRUPTION_REPORT_MS * 2)
+        expect(fire).not.toHaveBeenCalled()
+      }
+      const { c } = tracker()
+      const fire = vi.fn()
+      c.report(fire)
+      vi.advanceTimersByTime(INTERRUPTION_REPORT_MS + 1)
+      expect(fire).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('two reports in a row: the second replaces the first, one fire', () => {
+    vi.useFakeTimers()
+    try {
+      const { c } = tracker()
+      const fire = vi.fn()
+      c.report(fire)
+      vi.advanceTimersByTime(1000)
+      c.report(fire)
+      vi.advanceTimersByTime(INTERRUPTION_REPORT_MS * 2)
+      expect(fire).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a held pause is recorded after the pairing window, or logged when a report is already pending or begins in the window', () => {
+    vi.useFakeTimers()
+    try {
+      const { c } = tracker()
+      const emit = vi.fn()
+      c.hold(emit)
+      vi.advanceTimersByTime(INTERRUPTION_PAIR_MS + 1)
+      expect(emit.mock.calls).toEqual([[false]])
+      emit.mockClear()
+      c.hold(emit) // then a report begins inside the window
+      expect(c.holding()).toBe(true)
+      c.report(() => {})
+      vi.advanceTimersByTime(INTERRUPTION_PAIR_MS + 1)
+      expect(emit.mock.calls).toEqual([[true]])
+      emit.mockClear()
+      c.hold(emit) // already pending: logged at once
+      expect(emit.mock.calls).toEqual([[true]])
+      expect(c.pending()).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

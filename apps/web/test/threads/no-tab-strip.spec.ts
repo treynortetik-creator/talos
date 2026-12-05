@@ -3,6 +3,7 @@
 // Open menu button and its list on a phone.
 import { expect, type Page, test } from '@playwright/test'
 import { isPhoneWidth } from '../helpers/phone.ts'
+import { utilityItem } from '../helpers/utilityMenu.ts'
 
 test.use({ bypassCSP: true, serviceWorkers: 'block' })
 
@@ -52,7 +53,10 @@ test('no thread tab strip under the chat header, and every thread is still reach
     await expect(page).toHaveURL(/\/t\/work$/)
   } else {
     const side = page.getByRole('complementary', { name: 'Sidebar' })
-    for (const n of names) await expect(side.getByRole('link', { name: new RegExp(`^${n}`) })).toBeVisible()
+    for (const n of names.filter((x) => x !== 'Inbox'))
+      await expect(side.getByRole('link', { name: new RegExp(`^${n}`) })).toBeVisible()
+    // the Inbox is an item of the sidebar menu, not a row of the list
+    await expect(await utilityItem(page, /^Inbox/)).toBeVisible()
     await side.getByRole('link', { name: /^Work/ }).click()
     await expect(page).toHaveURL(/\/t\/work$/)
   }

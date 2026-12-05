@@ -38,6 +38,22 @@ const EXT_BY_MIME: Record<string, string> = {
   'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
 }
 
+// Text files keep their own extension only if it is on this ALLOW-list of inert ones (so `run.log` stays `run.log`). It is a
+// list of what is safe, not of what is bad: anything a double-click runs or a browser renders (html, svg, js, sh, command,
+// bat, exe, webloc, py (Python Launcher runs it on a double-click), jsx (Adobe apps run it as a script), and xml, which a browser can run script from ...) is absent, and so is anything we have not thought of, so the MIME type's extension still wins there.
+const KEEP_TEXT_EXT = new Set(
+  (
+    'txt log csv tsv json jsonl md markdown yaml yml toml ini cfg conf ts tsx rb go rs java kt swift c h cc cpp ' +
+    'hpp cs php sql css scss diff patch env lock gitignore'
+  ).split(' '),
+)
+
+/** True when the file's own extension may stay: a text type (never text/html) and an extension on the allow-list. */
+function keepsOwnTextExt(mime: string, have: string | undefined): boolean {
+  if (have === undefined || !KEEP_TEXT_EXT.has(have)) return false
+  return (mime.startsWith('text/') && mime !== 'text/html') || mime === 'application/json'
+}
+
 type Att = { media_id: string; name: string; mime: string; size?: number }
 
 const CONTROL_AND_DIRECTION =
@@ -66,18 +82,23 @@ function capBytes(name: string): string {
 /**
  * The attachment's own name made safe to hand to the system: no path parts, no control, direction-override or line-separator
  * characters, no leading dot, at most 200 UTF-8 bytes, and the extension its type calls for (a wrong one is replaced, a
- * missing one appended; a type we do not know keeps the name as it is).
+ * missing one appended, except that a text file keeps an inert extension of its own such as .log or .ts; a type we do not know keeps the name as it is).
  */
 export function safeFileName(name: string, mime: string): string {
   let base = name.replace(CONTROL_AND_DIRECTION, '')
   base = base.split(/[\\/]/).pop() ?? ''
   // whitespace and dots are stripped together, so " .." and ". ." cannot leave a ".." or "." behind
   base = base.replace(/^[\s.]+/, '').trim()
-  const ext = EXT_BY_MIME[mime.split(';')[0]?.trim().toLowerCase() ?? '']
+  const type = mime.split(';')[0]?.trim().toLowerCase() ?? ''
+  const ext = EXT_BY_MIME[type]
   if (ext) {
     const m = /\.([A-Za-z0-9]{1,8})$/.exec(base)
     const have = m?.[1]?.toLowerCase()
-    const fine = have === ext || (ext === 'html' && have === 'htm') || (ext === 'jpg' && have === 'jpeg')
+    const fine =
+      have === ext ||
+      keepsOwnTextExt(type, have) ||
+      (ext === 'html' && have === 'htm') ||
+      (ext === 'jpg' && have === 'jpeg')
     if (!fine) base = `${m ? base.slice(0, base.length - m[0].length) : base}.${ext}`
     if (base === `.${ext}`) base = `file.${ext}`
   }

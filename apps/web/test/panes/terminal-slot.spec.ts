@@ -73,8 +73,7 @@ test.describe('with the shell-pane feature', () => {
     await expect.poll(async () => (await last(page))?.rect ?? null).not.toBeNull()
 
     // a dialog: null
-    await page.getByRole('button', { name: 'Thread menu' }).click()
-    await page.getByRole('menuitem', { name: 'Thread settings' }).click()
+    await page.getByTestId('new-thread').filter({ visible: true }).first().click() // the new-thread sheet is a dialog
     await expect(page.getByTestId('thread-settings')).toBeVisible()
     await expect.poll(async () => (await last(page))?.rect).toBeNull()
     await page.keyboard.press('Escape')

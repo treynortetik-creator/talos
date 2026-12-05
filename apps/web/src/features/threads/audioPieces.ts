@@ -33,8 +33,7 @@ export class Pieces {
   private durs: number[] = []
   /** Pieces already fetched, by media id: a blob URL the element can play with no network. */
   private blobs = new Map<string, string>()
-  private fetching = new Set<string>()
-  private epoch = 0
+  private fetching = new Map<string, AbortController>()
 
   constructor(private host: PieceHost) {}
 
@@ -64,9 +63,11 @@ export class Pieces {
   load(idx: number, local: number, play: boolean, gapless = false): void {
     const p = this.parts?.[idx]
     if (!p) return
+    const previous = this.currentId()
     this.awaiting = false
     this.part = idx
     this.host.load(this.blobs.get(p.mediaId) ?? p.src, local, this.offset(idx) + local, play, gapless)
+    if (previous !== undefined && previous !== p.mediaId) this.dropBlob(previous)
     this.prefetch(idx + 1)
   }
 
@@ -75,17 +76,17 @@ export class Pieces {
     const p = this.parts?.[idx]
     if (!p || this.blobs.has(p.mediaId) || this.fetching.has(p.mediaId)) return
     if (typeof fetch !== 'function' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return
-    const epoch = this.epoch
-    this.fetching.add(p.mediaId)
-    fetch(p.src)
+    const controller = new AbortController()
+    this.fetching.set(p.mediaId, controller)
+    fetch(p.src, { signal: controller.signal })
       .then((r) => (r.ok ? r.blob() : Promise.reject(new Error('piece fetch'))))
       .then((b) => {
-        if (epoch !== this.epoch) return
+        if (controller.signal.aborted) return
         this.blobs.set(p.mediaId, URL.createObjectURL(b))
       })
       .catch(() => {})
       .finally(() => {
-        if (epoch === this.epoch) this.fetching.delete(p.mediaId)
+        if (this.fetching.get(p.mediaId) === controller) this.fetching.delete(p.mediaId)
       })
   }
 
@@ -99,6 +100,8 @@ export class Pieces {
       return true
     }
     if (it.partsDone) return false
+    const previous = ps[this.part]
+    if (previous) this.dropBlob(previous.mediaId)
     this.awaiting = true
     return true
   }
@@ -147,6 +150,7 @@ export class Pieces {
   private dropBlob(mediaId: string): void {
     const u = this.blobs.get(mediaId)
     this.blobs.delete(mediaId)
+    this.fetching.get(mediaId)?.abort()
     this.fetching.delete(mediaId)
     if (u && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(u)
   }
@@ -155,9 +159,8 @@ export class Pieces {
     this.part = 0
     this.awaiting = false
     this.durs = []
-    this.epoch++
-    for (const id of [...this.blobs.keys()]) this.dropBlob(id)
-    this.fetching.clear()
+    for (const id of this.fetching.keys()) this.dropBlob(id)
+    for (const id of this.blobs.keys()) this.dropBlob(id)
   }
 
   /** The element read the length of the piece it holds. */

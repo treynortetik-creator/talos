@@ -335,6 +335,7 @@ test.describe('thread search (desktop)', () => {
     await expect(searchButton(page)).toHaveCount(0)
     await page.getByTestId('thread-settings-trigger').click()
     await page.getByTestId('thread-settings-open').click()
+    await page.getByRole('tab', { name: 'Settings' }).click()
     await page.getByRole('button', { name: 'Search this thread' }).click()
     await expect(page).toHaveURL(/\/search\?thread=general/)
     await page.getByRole('searchbox', { name: 'Search messages' }).fill('kumquat')
@@ -370,6 +371,7 @@ test.describe('thread search screenshots', () => {
         // a reload would empty the fake client: reach it the way the owner does, from the thread's menu
         await page.getByTestId('thread-settings-trigger').click()
         await page.getByTestId('thread-settings-open').click()
+        await page.getByRole('tab', { name: 'Settings' }).click()
         await page.getByRole('button', { name: 'Search this thread' }).click()
         await page.getByRole('searchbox', { name: 'Search messages' }).fill('kumquat')
         await expect(page.getByTestId('hit-row')).toHaveCount(2)

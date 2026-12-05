@@ -5,7 +5,7 @@
 import { type AttachmentRefT, newId } from '@talos-app/protocol'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { HtmlPageCard } from '../../src/features/threads/Attachments.tsx'
+import { AttachmentView, HtmlPageCard } from '../../src/features/threads/Attachments.tsx'
 import { ClientProvider, type TalosClient } from '../../src/lib/client.ts'
 
 const CHROME =
@@ -88,5 +88,37 @@ describe('Open in new tab sits on the card, beside Expand, without expanding', (
     const expand = screen.getByRole('button', { name: 'Expand report.html to full screen' })
     expect(link.closest('figcaption')).toBe(expand.closest('figcaption'))
     expect(document.querySelector('[role="dialog"]')).toBeNull()
+  })
+})
+
+describe('Download sits in the same caption, and is the raw file', () => {
+  it.each([
+    ['Chromium', CHROME],
+    ['WebKit', SAFARI],
+  ])('%s: a link to /media/:id (not the page route), saved as the file name', async (_name, agent) => {
+    ua(agent)
+    await show()
+    const link = screen.getByRole('link', { name: 'Download report.html' })
+    expect(link.getAttribute('href')).toBe(`/media/${att.media_id}?c=2`)
+    expect(link.getAttribute('download')).toBe('report.html')
+    expect(link.closest('figcaption')).toBe(
+      screen.getByRole('button', { name: /Expand report.html/ }).closest('figcaption'),
+    )
+  })
+})
+
+describe('an HTML attachment has one Download', () => {
+  it('on a desktop the card has it and the control under the card is gone', async () => {
+    ua(CHROME.replace('Android 16; Pixel 8', 'X11; Linux x86_64').replace(' Mobile', ''))
+    render(
+      <ClientProvider client={client}>
+        <AttachmentView att={att} message={{} as never} onOpenImage={() => {}} />
+      </ClientProvider>,
+    )
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10))
+    })
+    expect(screen.getAllByRole('link', { name: 'Download report.html' })).toHaveLength(1)
+    expect(screen.queryByTestId('attachment-share')).toBeNull()
   })
 })

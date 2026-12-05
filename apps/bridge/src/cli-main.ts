@@ -52,7 +52,7 @@ import { RelayHttp, RelayHttpError } from './relay-http.ts'
 import { feedDeps, relayReleaseReport } from './release-feed.ts'
 import { runCommand } from './run-command.ts'
 import { cmdSchedules } from './schedules/cli.ts'
-import { releaseCheckout, type SourceStamp } from './source-stamp.ts'
+import { releaseCheckout, type SourceStamp, stampName } from './source-stamp.ts'
 import { type BridgeLiveness, bridgeLiveness, runningBridge } from './status-file.ts'
 import { mainTee } from './subagent-tee.ts'
 import {
@@ -1189,7 +1189,7 @@ function askMacAppToCheck(appHome: string): string {
 function askAppForUpdate(stamp: SourceStamp, home: string, io: CliIO): void {
   const sha = stamp.gitSha.slice(0, 7)
   io.out(
-    `This Talos was set up from release ${stamp.tag} (commit ${sha}), not from a git clone, so the Talos app updates it.`,
+    `This Talos was set up from ${stampName(stamp)} (commit ${sha}), not from a git clone, so the Talos app updates it.`,
   )
   if (ownerHost() !== 'mac') {
     io.out('Update it the way it was installed: set it up again from the newer release.')

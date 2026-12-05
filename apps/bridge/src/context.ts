@@ -192,17 +192,25 @@ export class SeenTracker {
     if (this.unseenSince.delete(thread)) this.onChange?.()
     return l
   }
+  /** Capture the messages a reply can settle before an asynchronous send. */
+  unansweredIds(thread: string): Set<string> {
+    const ids = new Set<string>()
+    for (const [id, e] of Object.entries(this.read())) {
+      if (e.thread === thread && e.run === this.run) ids.add(id)
+    }
+    return ids
+  }
   /**
    * The agent posted to the thread (a reply, a file, a card): whatever the owner sent before that has been answered, so the
    * stored copy goes. A read or a status line is not an answer: a session that marks "working" and dies mid-task is the
    * main case this exists for.
    */
-  answered(thread: string) {
-    if (!this.persist) return
+  answered(thread: string, ids?: ReadonlySet<string>) {
+    if (!this.persist || ids?.size === 0) return
     const all = this.read()
     let changed = false
     for (const [id, e] of Object.entries(all))
-      if (e.thread === thread && e.run === this.run) changed = delete all[id] || changed
+      if (e.thread === thread && e.run === this.run && (!ids || ids.has(id))) changed = delete all[id] || changed
     if (changed) this.write(all)
   }
   count(thread: string): number {

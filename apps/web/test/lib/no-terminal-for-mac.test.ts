@@ -36,7 +36,7 @@ const PROMPT = /answer y\b|type y\b|at the prompt/i
 const LINUX_FILES = /^(lib\/hostWords\.ts|features\/schedules\/linuxCommands\.ts)$/
 // Files whose "Terminal" is the Talos app's own Terminal screen or pane (a feature, not the macOS Terminal app).
 const OWN_TERMINAL =
-  /^(features\/(terminal|panes)\/|features\/threads\/(RunButton|Nav|SystemRowActions|ThreadSettings|messageActionWords|quietLinesWords)|features\/phone\/PhoneChrome|features\/native\/attach|features\/browser\/|features\/help\/HelpBlocks|features\/problems\/routes|features\/settings\/SettingsScreen|ui\/|lib\/fake)/
+  /^(features\/(terminal|panes)\/|features\/threads\/(RunButton|Nav|UtilityMenu|SystemRowActions|ThreadSettings|messageActionWords|quietLinesWords)|features\/phone\/PhoneChrome|features\/native\/attach|features\/browser\/|features\/help\/HelpBlocks|features\/problems\/routes|features\/settings\/SettingsScreen|ui\/|lib\/fake)/
 // The few lines elsewhere (Shell, App, Help) that are the app's own Terminal screen, line by line.
 const OWN_LINE =
   /Terminal screen|Talos Terminal|export type Place =|terminal: 'Terminal'|is always allowed|Only talos-app and these|onTerminal|useMatch\('\/terminal'\)|TerminalScreen|path="terminal"/

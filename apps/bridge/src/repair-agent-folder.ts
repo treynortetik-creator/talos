@@ -59,6 +59,7 @@ import {
   writeThrough,
 } from './safe-settings.ts'
 import { guardHookInfo, redactCommand, removeStaleHooks, type StaleHook, staleHooks } from './stale-hooks.ts'
+import { talosPython } from './talos-python.ts'
 
 const BRIDGE_DIR = resolve(import.meta.dir, '..')
 const REPO = resolve(BRIDGE_DIR, '..', '..')
@@ -338,7 +339,14 @@ function mergeHooks(dir: string, apply: boolean, talosHome?: string): { needed: 
     writeFileSync(join(scratch, '.claude', 'settings.json'), c.text)
     symlinkSync(realpathSync(join(dir, 'hooks')), join(scratch, 'hooks'))
     const args = [script, '--agent-dir', scratch, '--template', '/dev/stdin', ...(apply ? ['--apply'] : [])]
-    const r = spawnSync('python3', args, {
+    const py = talosPython()
+    if (!py)
+      return {
+        needed: false,
+        error:
+          'python3 could not be started (there is none; the Talos app supplies one), so the kit hooks in .claude/settings.json were not checked',
+      }
+    const r = spawnSync(py, args, {
       encoding: 'utf8',
       input,
       env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
@@ -353,7 +361,7 @@ function mergeHooks(dir: string, apply: boolean, talosHome?: string): { needed: 
         needed: false,
         error: `the kit's hook merge stopped: ${(r.stdout + r.stderr).replaceAll(scratch, dir).trim().split('\n').pop()}`,
       }
-    const needed = /\b(would add|adding) /.test(r.stdout)
+    const needed = /\b(would add|adding|would update|updating) /.test(r.stdout)
     if (apply && needed) {
       backupChecked(settings, c)
       writeThrough(c, readFileSync(join(scratch, '.claude', 'settings.json'), 'utf8'))
@@ -411,8 +419,10 @@ function layoutMove(dir: string, kitHome: string, apply: boolean): { needed: boo
       note: 'Your agent folder still has the old file layout. The kit updater moves it (talos update), once a kit release is installed.',
     }
   if (!apply) return { needed: true }
+  const py = talosPython()
+  if (!py) return { needed: true, error: 'no python3 to move the file layout (the Talos app supplies one)' }
   const r = spawnSync(
-    'python3',
+    py,
     [
       join(release, 'scripts', 'talos-migrate.py'),
       'up',

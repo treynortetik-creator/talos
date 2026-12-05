@@ -24,8 +24,7 @@ extension WorkerManager {
   /// and clients that cannot be read count as one.
   private func mayWalkTabs(_ id: String) -> Bool {
     guard TabsWanted.read(path: options.talosHome + "/workers/" + id + "/" + TabsWanted.fileName, thread: id, now: now()) else { return false }
-    let c = run(tmux(id).listClientsActivity())
-    return c.ok && TmuxCommands.parseClientActivity(c.out)?.isEmpty == true
+    return clientActivities(id, fresh: true)?.isEmpty == true
   }
 
   /// One look at a pane showing a page of several questions. Always true: nothing else ends or replaces the offer while the tabs are up.

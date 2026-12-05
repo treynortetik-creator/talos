@@ -7,6 +7,7 @@ import { MAIN_DIALOG_CARD_FILE, MAIN_DIALOG_RESULT_FILE, SIGNIN_FILES, WORKER_FI
 import { realFileSync, walkLinks } from '../real-file.ts'
 import { appOnly, COMMANDS, kitVendorDir, terminalOnly, terminalOnlyNames } from '../talos.ts'
 import { installerRefused } from './installer-words.ts'
+import { appHomeDirs, pipIntoApp } from './pip-guard.ts'
 import {
   copySpec,
   globMatch,
@@ -327,6 +328,7 @@ export const HOME_WRITE_DENIED = [
   'run/shell-seen.json',
   'secret-backend',
   'secrets',
+  'python', // the app's own python: every hook runs it; read and run, never write (pip too: pip-guard.ts)
   // the supervisor's worker events (worker-lifecycle/event-log.ts) and their one older file: the bridge acts on each line
   'worker-events.jsonl',
   'worker-events.jsonl.1',
@@ -922,7 +924,7 @@ function bashDecision(cmd: string, cfg: GuardConfig, cwd?: string): GuardDeny | 
   }
   // the Mac app's own folder: a command whose write targets are in it (a redirect, rm, mv, tee, sed -i, the last word of cp, any word
   // of an interpreter), or that changes a git repository there (`git -C <it> checkout`, or from inside it). Reading is not refused.
-  const appDirs = [real(appSupportDir(cfg.userHome)), join(real(cfg.home), 'auto-update')].flatMap(spellings)
+  const appDirs = [real(appSupportDir(cfg.userHome)), ...appHomeDirs(real(cfg.home))].flatMap(spellings)
   const inApp = (p: string) => appDirs.some((d) => p === d || p.startsWith(`${d}/`))
   const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const inAppFolder =
@@ -941,7 +943,7 @@ function bashDecision(cmd: string, cfg: GuardConfig, cwd?: string): GuardDeny | 
     (mentions(appDirs) || ran.some((r) => typeof r.at === 'string' && inApp(r.at.toLowerCase())))
   if (inAppFolder || gitInApp)
     return {
-      deny: "Talos guard: this writes in a folder the Talos app's updater runs code from (app.talos.desktop, its git checkout and update files, or auto-update in the Talos home). A session may read them, never change them.",
+      deny: "Talos guard: this writes in a folder the Talos app's updater runs code from (app.talos.desktop, its git checkout and update files, or auto-update and python in the Talos home). A session may read them, never change them.",
     }
   return undefined
 }
@@ -967,13 +969,11 @@ export function guardDecision(call: GuardCall, cfg: GuardConfig): GuardDeny | un
         }
       : undefined
   }
-  // Read, Grep and Glob are not here: the hook is registered for Bash and the write tools only (HOOK_MATCHER), so a branch for them
-  // never ran (and it compared only a path argument, so it would not have seen a Grep or Glob rooted above a key either). The keys
-  // and the secret store's folder rest on Claude Code's own `Read(<home>/secrets/**)` and key-file deny rules (denyRules). How far
-  // those reach for a Grep or Glob rooted at the home or above, and for a read through a symlinked spelling, is unconfirmed until a
-  // real-Claude run: docs/FOLLOWUPS.md ("unconfirmed until a real-Claude run").
+  // Read, Grep and Glob are not here: the hook is registered for Bash and the write tools only (HOOK_MATCHER). The keys and the secret store's folder
+  // rest on Claude Code's own `Read(<home>/secrets/**)` and key-file deny rules (denyRules); how far those reach is unconfirmed (docs/FOLLOWUPS.md).
   if (call.tool_name !== 'Bash') return undefined
   const cmd = typeof input.command === 'string' ? input.command : undefined
   if (cmd === undefined) return { deny: 'Talos guard: cannot read this command, so it is blocked.' }
-  return bashDecision(cmd, cfg, typeof call.cwd === 'string' ? call.cwd : undefined)
+  const cwd = typeof call.cwd === 'string' ? call.cwd : undefined
+  return pipIntoApp(cmd, cfg.home, process.env, cwd) ?? bashDecision(cmd, cfg, cwd)
 }

@@ -1,8 +1,12 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes } from 'react-router'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { ThreadOverviewPage, ThreadOverviewScreen } from '../../src/features/threads/overview/ThreadOverview.tsx'
 import { ThreadList } from '../../src/features/threads/ThreadList.tsx'
 import { ThreadScreen } from '../../src/features/threads/ThreadScreen.tsx'
+import { ClientProvider } from '../../src/lib/client.ts'
+import type { FakeClient } from '../../src/lib/fakeClient.ts'
 import { renderWith, setup } from '../cards/helpers.tsx'
 
 beforeEach(() => localStorage.clear())
@@ -44,10 +48,30 @@ describe('threads list', () => {
   })
 })
 
+/** The thread screen, with its "..." menu going on to the Overview page where the settings are. */
+function renderThread(client: FakeClient) {
+  return render(
+    <ClientProvider client={client}>
+      <MemoryRouter initialEntries={['/t/general']}>
+        <Routes>
+          <Route path="/t/:thread" element={<ThreadScreen />} />
+          <Route path="/t/:thread/overview" element={<ThreadOverviewScreen />} />
+        </Routes>
+      </MemoryRouter>
+    </ClientProvider>,
+  )
+}
+/** "..." > Thread settings, then the tab the field is on. */
+async function openSettings(tab: 'Settings' | 'Instructions' = 'Settings') {
+  await userEvent.click(await screen.findByTestId('thread-settings-trigger'))
+  await userEvent.click(await screen.findByTestId('thread-settings-open'))
+  await userEvent.click(await screen.findByRole('tab', { name: tab }))
+}
+
 describe('thread screen', () => {
   const open = () => {
     const client = setup()
-    renderWith(<ThreadScreen />, client, '/t/general', '/t/:thread')
+    renderThread(client)
     return client
   }
 
@@ -67,8 +91,7 @@ describe('thread screen', () => {
 
   it('sets the notify level from the settings', async () => {
     const client = open()
-    await userEvent.click(await screen.findByTestId('thread-settings-trigger'))
-    await userEvent.click(await screen.findByTestId('thread-settings-open'))
+    await openSettings()
     await userEvent.click(await screen.findByRole('button', { name: 'Off' }))
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(client.store.getState().threads.find((t) => t.id === 'general')?.notify).toBe('off'))
@@ -76,8 +99,7 @@ describe('thread screen', () => {
 
   it('renames and archives', async () => {
     const client = open()
-    await userEvent.click(await screen.findByTestId('thread-settings-trigger'))
-    await userEvent.click(await screen.findByTestId('thread-settings-open'))
+    await openSettings()
     const input = await screen.findByLabelText('Name')
     fireEvent.change(input, { target: { value: 'Main' } })
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
@@ -86,8 +108,7 @@ describe('thread screen', () => {
 
   it('saves "what goes here" as the thread topic (the agent reads it); it is read again in the settings, not under the header', async () => {
     const client = open()
-    await userEvent.click(await screen.findByTestId('thread-settings-trigger'))
-    await userEvent.click(await screen.findByTestId('thread-settings-open'))
+    await openSettings('Instructions')
     const box = await screen.findByLabelText('What goes here')
     await userEvent.type(box, 'Weekly planning')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
@@ -95,16 +116,23 @@ describe('thread screen', () => {
       expect(client.store.getState().threads.find((t) => t.id === 'general')?.topic).toBe('Weekly planning'),
     )
     expect(screen.queryByTestId('thread-purpose')).toBeNull() // no description line under the header any more
-    await userEvent.click(await screen.findByTestId('thread-settings-trigger'))
-    await userEvent.click(await screen.findByTestId('thread-settings-open'))
+    cleanup() // a fresh page reads the saved topic back from the thread
+    const saved = client.store.getState().threads.find((t) => t.id === 'general')
+    if (!saved) throw new Error('no general thread')
+    render(
+      <ClientProvider client={client}>
+        <MemoryRouter>
+          <ThreadOverviewPage thread={saved} tab="instructions" />
+        </MemoryRouter>
+      </ClientProvider>,
+    )
     expect((await screen.findByLabelText('What goes here')).textContent).toBe('Weekly planning')
   })
 
   it('a device-only note from before topics is offered as the topic and moved into config on save', async () => {
     localStorage.setItem('talos.thread-descriptions', JSON.stringify({ general: 'Old note' }))
     const client = open()
-    await userEvent.click(await screen.findByTestId('thread-settings-trigger'))
-    await userEvent.click(await screen.findByTestId('thread-settings-open'))
+    await openSettings('Instructions')
     expect((await screen.findByLabelText('What goes here')).textContent).toBe('Old note')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(client.store.getState().threads.find((t) => t.id === 'general')?.topic).toBe('Old note'))
@@ -114,9 +142,8 @@ describe('thread screen', () => {
   it('with a Mac that predates threads/2, hides icon, color and topic and says why', async () => {
     const client = setup()
     client.store.setState((s) => ({ ...s, presence: { ...s.presence, features: ['schedules/1'] } }))
-    renderWith(<ThreadScreen />, client, '/t/general', '/t/:thread')
-    await userEvent.click(await screen.findByTestId('thread-settings-trigger'))
-    await userEvent.click(await screen.findByTestId('thread-settings-open'))
+    renderThread(client)
+    await openSettings()
     expect(await screen.findByTestId('threads-update-mac')).toBeTruthy()
     expect(screen.queryByTestId('icon-grid')).toBeNull()
     expect(screen.queryByTestId('color-swatches')).toBeNull()
@@ -126,16 +153,14 @@ describe('thread screen', () => {
     localStorage.setItem('talos.thread-descriptions', JSON.stringify({ general: 'Old note' }))
     const client = setup()
     client.store.setState((s) => ({ ...s, presence: { ...s.presence, features: ['schedules/1'] } }))
-    renderWith(<ThreadScreen />, client, '/t/general', '/t/:thread')
-    await userEvent.click(await screen.findByTestId('thread-settings-trigger'))
-    await userEvent.click(await screen.findByTestId('thread-settings-open'))
+    renderThread(client)
+    await openSettings()
     expect((await screen.findByTestId('thread-device-note')).textContent).toContain('Old note')
   })
 
   it('the default thread cannot be archived until another is the default', async () => {
     open()
-    await userEvent.click(await screen.findByTestId('thread-settings-trigger'))
-    await userEvent.click(await screen.findByTestId('thread-settings-open'))
+    await openSettings()
     expect((await screen.findByRole('button', { name: 'Archive thread' })).hasAttribute('disabled')).toBe(true)
   })
 })

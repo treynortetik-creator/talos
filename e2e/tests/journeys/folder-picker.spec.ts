@@ -58,6 +58,7 @@ test('folder-picker: open settings, Choose…, pick a folder, and the Mac saves 
     await page.goto(`${stack.origin}/t/work`)
     await page.getByTestId('thread-settings-trigger').click()
     await page.getByTestId('thread-settings-open').click()
+    await page.getByRole('tab', { name: 'Settings' }).click() // the folder lives in the Overview's Settings tab
     const sheet = page.getByTestId('thread-settings')
     await expect(sheet.getByTestId('folder-current')).toContainText('~/talos-agent')
 

@@ -46,14 +46,11 @@ INSTALL
 
 DESIGN RULES THIS FILE FOLLOWS (copy them if you modify it)
 -----------------------------------------------------------
-1. IT NEVER THROWS. Every path is wrapped. The last-resort handler still emits
-   valid JSON. A broken hook must never break session startup -- if this file
-   errors, you lose your agent entirely, which is far worse than losing context.
-2. IT GUARDS ON THE PROJECT DIRECTORY. If it somehow ends up in a global
-   settings file, it silently no-ops outside its own folder instead of leaking
-   your state into unrelated projects.
-3. IT IS BUDGETED. Injecting everything defeats the purpose -- you would blow
-   the context you are trying to preserve. Caps are constants below; tune them.
+1. IT NEVER THROWS. Every path is wrapped; the last-resort handler still emits valid JSON. A broken hook
+   must never break session startup -- losing your agent entirely is far worse than losing context.
+2. IT GUARDS ON THE PROJECT DIRECTORY. In a global settings file it silently no-ops outside its own
+   folder instead of leaking your state into unrelated projects.
+3. IT IS BUDGETED. Injecting everything blows the context you are trying to preserve. Caps are constants below.
 4. IT PREFERS THE FRESHEST NON-EMPTY SOURCE rather than assuming one exists.
 """
 
@@ -576,10 +573,8 @@ def ledger_nudge():
 
 
 def commit_nudge():
-    """memory/ and wiki/ are the product. Nudge when they have sat dirty past a commit
-    that is COMMIT_OVERDUE_DAYS old. Fails closed to silence on: no git binary, not a
-    repo, no commit yet, timeout, anything else. Never throws, never commits.
-    """
+    """memory/ and wiki/ are the product. Nudge when they have sat dirty past a commit that is COMMIT_OVERDUE_DAYS
+    old. Silent on: no real git, not a repo, no commit yet, timeout, anything else. Never throws, never commits."""
     try:
         try:
             if C.contained(COMMIT_STAMP) and (time.time() - os.path.getmtime(COMMIT_STAMP)) / 86400.0 < COMMIT_NUDGE_EVERY_DAYS:
@@ -591,9 +586,14 @@ def commit_nudge():
         if not paths:
             return None
 
+        sys.path.insert(0, os.path.join(CODE_ROOT, "hooks"))
+        import _talos_git            # a missing copy raises, and the outer except makes it silence, like every failure here
+        git_bin = _talos_git.git_for(PROJECT_DIR)   # a real git (never Apple's install-dialog stub) and a .git at or above the folder
+        if not git_bin:
+            return None
         def git(*args):
             try:
-                r = subprocess.run(["git", "-C", PROJECT_DIR] + list(args),
+                r = subprocess.run([git_bin, "-C", PROJECT_DIR] + list(args),
                                    capture_output=True, text=True, timeout=GIT_TIMEOUT_SEC)
             except Exception:
                 return None                   # no git, or it hung

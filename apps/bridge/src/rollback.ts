@@ -18,7 +18,7 @@ import { IN_PROGRESS } from './git-in-progress.ts'
 import { readGoodStarts } from './good-starts.ts'
 import { say } from './owner-words.ts'
 import { type Run, runCommand } from './run-command.ts'
-import { releaseCheckout } from './source-stamp.ts'
+import { releaseCheckout, stampName } from './source-stamp.ts'
 import { checkoutProblemVia, NO_GIT, updaterGit } from './updater-git.ts'
 import { REPO_DIR } from './version.ts'
 
@@ -93,7 +93,7 @@ export async function cmdRollback(
   const stamp = releaseCheckout(repo)
   if (stamp)
     throw new Error(
-      `this Talos was set up from release ${stamp.tag} (commit ${stamp.gitSha.slice(0, 7)}), not from a git clone, so there is no history here to roll back through. The Talos app keeps the release before its last update beside this folder as ${repo}.previous, and restores it by itself when an update does not come up healthy.`,
+      `this Talos was set up from ${stampName(stamp)} (commit ${stamp.gitSha.slice(0, 7)}), not from a git clone, so there is no history here to roll back through. The Talos app keeps the release before its last update beside this folder as ${repo}.previous, and restores it by itself when an update does not come up healthy.`,
     )
   const problem = checkoutProblemVia(run, repo)
   if (problem && problem !== NO_GIT) {

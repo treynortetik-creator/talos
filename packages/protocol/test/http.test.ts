@@ -86,6 +86,7 @@ const SPEC_ROUTES = [
   'DELETE /api/pages/:id',
   'GET /p/:id',
   'GET /p/:id/frame',
+  'GET /p/:id/download',
   'GET /api/share/tokens',
   'POST /api/share/tokens',
   'DELETE /api/share/tokens/:id',

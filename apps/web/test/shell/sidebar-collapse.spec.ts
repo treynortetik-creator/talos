@@ -83,9 +83,10 @@ test.describe('desktop sidebar', () => {
     await page.goto('/settings')
     await toggle(page).click()
     const rail = sidebar(page)
-    for (const name of ['Needs you', 'Inbox', 'Schedules', 'Settings']) {
-      await expect(rail.getByRole('link', { name: new RegExp(name) }).first()).toBeVisible()
-    }
+    await expect(rail.getByRole('link', { name: /Needs you/ }).first()).toBeVisible()
+    // Inbox, Schedules and Settings are one menu button on the rail (utility-menu.spec.ts covers the menu itself)
+    await expect(rail.getByTestId('utility-trigger')).toBeVisible()
+    await expect(rail.getByTestId('utility-trigger')).toHaveAccessibleName(/^Settings/)
     // search is one magnifier on the rail (it unfolds the sidebar into the search box), not a row
     await expect(rail.getByRole('button', { name: 'Search threads' })).toBeVisible()
     await expect(rail.getByRole('link', { name: 'Search', exact: true })).toHaveCount(0)
@@ -101,19 +102,18 @@ test.describe('desktop sidebar', () => {
     }
     // a row reads its name, its count and nothing painted-over: the visible text is just the badge
     await expect(rail.getByRole('link', { name: /Needs you/ })).toHaveAccessibleName(/Needs you.*1 need you/)
-    // Tab walks toggle -> rows, in order, all focusable
+    // Tab walks toggle -> rows, in order, all focusable, ending on the menu button (focus opens its menu)
     await toggle(page).focus()
-    // (Tab until Settings, the last row, so a new row such as Terminal does not push it out of reach of a fixed count)
     const seen: string[] = []
-    for (let i = 0; i < 20 && seen.at(-1) !== '/settings'; i++) {
+    const onTrigger = () =>
+      page.evaluate(() => document.activeElement?.getAttribute('data-testid') === 'utility-trigger')
+    for (let i = 0; i < 20 && !(await onTrigger()); i++) {
       await page.keyboard.press('Tab')
       seen.push(await page.evaluate(() => document.activeElement?.getAttribute('href') ?? ''))
     }
-    expect(seen).toEqual(expect.arrayContaining(['/', '/t/inbox', '/schedules', '/settings']))
-    const at = (href: string) => seen.indexOf(href)
-    expect(at('/') < at('/t/inbox') && at('/t/inbox') < at('/schedules') && at('/schedules') < at('/settings')).toBe(
-      true,
-    )
+    expect(await onTrigger()).toBe(true)
+    expect(seen).toContain('/')
+    await expect(page.getByRole('menu')).toBeVisible()
     // folded rows do not carry the manage-threads controls
     await expect(page.getByTestId('edit-threads')).toHaveCount(0)
     const axe = await new AxeBuilder({ page }).include('[aria-label="Sidebar"]').analyze()

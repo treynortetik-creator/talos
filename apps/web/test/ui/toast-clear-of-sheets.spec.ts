@@ -42,8 +42,7 @@ for (const width of [1440, 1024, 800])
       await page.setViewportSize({ width, height: 900 })
       await page.goto('/t/general')
       await page.waitForFunction(() => Boolean((window as unknown as { __talos?: unknown }).__talos))
-      await page.getByTestId('thread-settings-trigger').click()
-      await page.getByTestId('thread-settings-open').click()
+      await page.getByTestId('new-thread').filter({ visible: true }).first().click() // a right-hand sheet: the new-thread one
       const sheet = page.locator(
         '[role="dialog"]:has([data-testid="thread-settings"]), [role="dialog"][data-testid="thread-settings"]',
       )

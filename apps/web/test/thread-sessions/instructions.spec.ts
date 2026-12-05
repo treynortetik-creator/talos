@@ -68,7 +68,8 @@ async function open(page: Page, o: { folder?: boolean; session?: boolean } = {})
       .getByRole('button', { name: 'Thread settings for Work', exact: true })
       .click({ force: true })
   }
-  await expect(page.getByTestId('thread-settings')).toBeVisible()
+  await expect(page.getByTestId('thread-overview')).toBeVisible()
+  await page.getByRole('tab', { name: 'Instructions' }).click()
 }
 const section = (page: Page) => page.getByTestId('instructions')
 const onMac = (page: Page) =>
@@ -138,8 +139,7 @@ test('a thread with its own session but no folder yet says how to get one; a sha
   await open(page, { folder: false })
   await expect(section(page).getByTestId('instructions-no-folder')).toBeVisible()
   await expect(section(page).getByRole('button', { name: 'Edit AGENTS.md' })).toHaveCount(0)
-  await page.keyboard.press('Escape')
   await open(page, { session: false })
-  await expect(page.getByTestId('thread-settings')).toBeVisible()
+  await expect(page.getByTestId('instructions-needs-session')).toBeVisible()
   await expect(section(page)).toHaveCount(0)
 })

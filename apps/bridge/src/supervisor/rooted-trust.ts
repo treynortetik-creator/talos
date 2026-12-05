@@ -1,6 +1,7 @@
 // What the rooted validator trusts for a start (validateSpec's rootedHook and stateScript), from the supervisor's own values.
-import { leadBoardPath } from './thread-state-seed.ts'
+import { hookStateFile } from './thread-state-seed.ts'
 import type { HookPlace } from './worker-hook.ts'
+import { hookSharedState } from './worker-hook.ts'
 import {
   permissionHookCommand,
   rootedStateScript,
@@ -24,7 +25,16 @@ export function rootedTrust(hook: HookPlace | null, inputs: WorkerInputs, agentD
       command: permissionHookCommand(hook.script, hook.python, fixed),
       statusLine: workerStatusLineCommand(inputs),
       // a lead's board comes from the supervisor's own folder (the marker lead init wrote), never from the spec
-      state: hook.state ? { python: hook.python, fixed, agentDir, board: leadBoardPath(inputs.cwd) } : null,
+      state: hook.state
+        ? {
+            python: hook.python,
+            fixed,
+            agentDir,
+            board:
+              hookStateFile(inputs.cwd, agentDir, inputs.threadId, hookSharedState(hook.state), inputs.stateFence) ??
+              null,
+          }
+        : null,
     },
   }
 }

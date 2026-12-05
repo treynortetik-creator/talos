@@ -4,7 +4,7 @@
 // to its first PREAMBLE_MAX characters, counted as Swift counts them (grapheme clusters, not UTF-16 units or bytes).
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { leadBoardPath, threadStatePath } from './thread-state-seed.ts'
+import { stateHome } from './thread-state-seed.ts'
 
 /** Swift's `String.prefix(8000)`: characters, as a reader sees them. */
 export const PREAMBLE_MAX = 8000
@@ -44,7 +44,13 @@ function firstCharacters(s: string, n: number): string {
  * (else null). Then the default text names the state file by its absolute path: the one the start seeds under `agentDir`, or, for a
  * lead, its own BOARD.md (its fence leaves it no way to edit the state file under the agent folder).
  */
-export function workerPreamble(agentDir: string, id: string, folder: string | null = null): string {
+export function workerPreamble(
+  agentDir: string,
+  id: string,
+  folder: string | null = null,
+  sharedOk = true,
+  fence?: string | null,
+): string {
   let text: string | null = null
   try {
     // a byte that is not UTF-8 makes the whole file none, as String(data:encoding:.utf8) does; a leading BOM is dropped, as it
@@ -54,5 +60,5 @@ export function workerPreamble(agentDir: string, id: string, folder: string | nu
     text = null
   }
   if (text !== null && !BLANK.test(text)) return firstCharacters(text, PREAMBLE_MAX)
-  return defaultPreamble(id, leadBoardPath(folder) ?? (folder === null ? undefined : threadStatePath(agentDir, id)))
+  return defaultPreamble(id, folder === null ? undefined : stateHome(folder, agentDir, id, sharedOk, fence).file)
 }

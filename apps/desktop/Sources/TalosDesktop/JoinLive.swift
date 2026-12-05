@@ -48,6 +48,14 @@ enum JoinLive {
           return JoinRunner.undo(command: r.command, env: r.env)
         }.value
       },
+      discard: {
+        let config = await MainActor.run { model.configNow }
+        return await Task.detached {
+          guard let r = TalosAppCLI.resolve(config: config) else { return notFound("this Mac's server") }
+          await MainActor.run { home.set(from: r.env) }
+          return JoinRunner.discard(command: r.command, env: r.env)
+        }.value
+      },
       addressChanged: {
         // "auto" is the address read from bridge.env, which the command is the only writer of: nothing here can name a server the
         // command did not save, and a quit before the command finished still finds the right one at the next launch

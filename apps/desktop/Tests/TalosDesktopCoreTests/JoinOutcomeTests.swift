@@ -48,6 +48,28 @@ struct JoinOutcomeTests {
     #expect(parse(#"{"ok":false,"need":"replace","why":"x"}"#, status: 1) == .unreadable)  // no current host: not the promised shape
   }
 
+  @Test func eachNeedIsItsOwnOutcomeWithTheCommandsSentence() {
+    func refused(_ need: String, _ why: String) -> JoinOutcome { parse(#"{"ok":false,"need":"\#(need)","why":"\#(why)"}"#, status: 1) }
+    #expect(refused("discard_unfinished", "A change didn't finish.") == .needsDiscard(why: "A change didn't finish."))
+    #expect(refused("undo", "Undo the last server change.") == .needsUndo(why: "Undo the last server change."))
+    #expect(refused("rejoin", "Join again with a new invite.") == .needsRejoin(why: "Join again with a new invite."))
+    #expect(refused("replace", "x") == .unreadable)  // replace without its current host is not the promised shape
+  }
+
+  @Test func anUnknownNeedShowsItsSentenceNeverABlankScreen() {
+    #expect(parse(#"{"ok":false,"need":"something_new","why":"A newer command says no."}"#, status: 1) == .unknownNeed(why: "A newer command says no."))
+    #expect(parse(#"{"ok":false,"need":7,"why":"Odd."}"#, status: 1) == .unknownNeed(why: "Odd."))
+    #expect(parse(#"{"ok":false,"need":null,"why":"Odd."}"#, status: 1) == .unknownNeed(why: "Odd."))
+    // a need with no sentence has nothing to show: not the promised shape
+    #expect(parse(#"{"ok":false,"need":"something_new"}"#, status: 1) == .unreadable)
+  }
+
+  @Test func theUnfinishedSentenceWithNoNeedStillMeansRunTheUndo() {
+    // a need always wins over the sentence: the same words with a need are that need's screen
+    #expect(parse(#"{"ok":false,"need":"discard_unfinished","why":"A change to this Mac's server didn't finish. Open Talos to finish it."}"#, status: 1)
+      == .needsDiscard(why: "A change to this Mac's server didn't finish. Open Talos to finish it."))
+  }
+
   @Test func anUnfinishedChangeAsksForTheUndo() {
     #expect(parse(#"{"ok":false,"why":"A change to this Mac's server didn't finish. Open Talos to finish it."}"#, status: 1) == .unfinished)
   }

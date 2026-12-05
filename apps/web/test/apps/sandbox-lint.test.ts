@@ -33,7 +33,7 @@ describe('sandbox lint', () => {
   it('SandboxedFrame fixes sandbox, referrer policy and permissions, and accepts no rest props', () => {
     const t = code(all.find((f) => f.path === 'ui/SandboxedFrame.tsx')?.text ?? '')
     expect(t).toMatch(/SANDBOX_ATTR = PAGE_SANDBOX_ATTR/)
-    expect(t).toMatch(/import \{ PAGE_SANDBOX_ATTR \} from '@talos-app\/protocol'/)
+    expect(t).toMatch(/import \{[^}]*\bPAGE_SANDBOX_ATTR\b[^}]*\} from '@talos-app\/protocol'/)
     // the shared value itself, not a spelling of it
     expect(PAGE_SANDBOX_ATTR).toBe('allow-scripts')
     expect(SANDBOX_ATTR).toBe('allow-scripts')

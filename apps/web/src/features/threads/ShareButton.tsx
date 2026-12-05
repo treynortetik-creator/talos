@@ -58,10 +58,20 @@ function useInView(): [(el: Element | null) => void, boolean] {
  * The one Share (phone) / Download (desktop) control for an attachment that has no download link of its own. It waits for the
  * media gate: no tap lands on the relay's 410. `floating` is the pill drawn over the image viewer.
  */
-export function ShareButton({ att, floating = false }: { att: AttachmentRefT; floating?: boolean }) {
+export function ShareButton({
+  att,
+  floating = false,
+  shareOnly = false,
+}: {
+  att: AttachmentRefT
+  floating?: boolean
+  /** Draw nothing where the control would say Download or Open: the card above already has its own. */
+  shareOnly?: boolean
+}) {
   const gate = useMediaGate(att, mediaUrl(att.media_id), undefined, false)
   const [ref, inView] = useInView()
   const d = useDelivery(att, gate.state, inView)
+  if (shareOnly && d.verb !== 'Share') return null
   const testId = floating ? 'viewer-save' : 'attachment-share'
   const look = cn(
     'inline-flex min-h-11 items-center gap-2 text-sm focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60',

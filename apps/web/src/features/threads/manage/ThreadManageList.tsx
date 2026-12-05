@@ -1,26 +1,30 @@
 // Edit mode for the thread list (sidebar and the phone Threads tab): drag or move to reorder, a gear per thread for its
-// settings sheet, and the archived threads with Restore. Reorders save as one owner-signed config.patch on drop.
-import { SUBTHREADS_FEATURE, type ThreadT } from '@talos-app/protocol'
-import { useMemo, useState } from 'react'
+// Overview page (settings tab), and the archived threads with Restore. Reorders save as one owner-signed config.patch on drop.
+import { SUBTHREADS_FEATURE } from '@talos-app/protocol'
+import { useMemo } from 'react'
+import { useNavigate } from 'react-router'
 import { useFeature } from '../../../lib/v2Client.ts'
 import { cn } from '../../../ui/cn.ts'
 import { IconSettings } from '../../../ui/icons.tsx'
 import { ThreadIcon } from '../../../ui/ThreadIcon.tsx'
+import { overviewPath } from '../overview/paths.ts'
 import { ReorderList } from './ReorderList.tsx'
-import { ThreadEditor } from './ThreadEditor.tsx'
 import { underBlocked, underChoices } from './UnderPicker.tsx'
 import { reorderThreads, sortThreads, useThreadPatch } from './useThreadPatch.ts'
 
 export function ThreadManageList({
   tone = 'surface',
   moveButtons,
+  onOpen,
 }: {
   tone?: 'surface' | 'chrome'
   moveButtons?: boolean
+  /** Runs when a gear opens a thread's page (the phone menu closes itself). */
+  onOpen?: () => void
 }) {
+  const nav = useNavigate()
   const { threads, macOnline, err, busy, apply } = useThreadPatch()
   const subthreads = useFeature(SUBTHREADS_FEATURE) === 'on'
-  const [editing, setEditing] = useState<ThreadT | null>(null)
   const { active, archived } = useMemo(() => {
     const s = sortThreads(threads)
     return {
@@ -74,7 +78,10 @@ export function ThreadManageList({
               type="button"
               aria-label={`Settings for ${t.name}`}
               data-testid={`thread-edit-${t.id}`}
-              onClick={() => setEditing(t)}
+              onClick={() => {
+                onOpen?.()
+                nav(overviewPath(t.id, true))
+              }}
               className={gear}
             >
               <IconSettings width={18} height={18} />
@@ -127,11 +134,6 @@ export function ThreadManageList({
           </ul>
         </div>
       )}
-      <ThreadEditor
-        open={editing !== null}
-        onOpenChange={(o) => !o && setEditing(null)}
-        thread={editing ?? undefined}
-      />
     </div>
   )
 }

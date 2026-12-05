@@ -14,12 +14,14 @@
 # mechanical now. If this script says PASS, setup really is done.
 
 HERE="$(cd "$(dirname "$0")" && pwd)" || exit 1
+_tp="$HERE/_talos_py.sh"; [ ! -f "$_tp" ] || { . "$_tp"; talos_use_python; talos_use_git; }   # python3 and git by path, never the Apple stubs (scripts/_talos_py.sh)
 # grade the AGENT folder (CLAUDE_PROJECT_DIR, or the folder this script was reached through), not the plugin release it may sit in
 cd "$(python3 "$HERE/_agent_root.py" "$0" 2>/dev/null || echo "$HERE/..")" || exit 1
 pass=0; fail=0
 ok()   { printf '  \033[32mPASS\033[0m  %s\n' "$1"; pass=$((pass+1)); }
 bad()  { printf '  \033[31mFAIL\033[0m  %s\n' "$1"; fail=$((fail+1)); }
 note() { printf '        %s\n' "$1"; }
+warn() { printf '  \033[33mWARN\033[0m  %s\n' "$1"; }   # not a failure: something this computer cannot do yet
 
 # where the wiki is: wiki/ unless .talos-version has a layout line (a layout-1 agent needs no resolver, and so no python3, for this);
 # with one, the one resolver answers (layout 2: memory/wiki/) and a refusal stops this script with its message
@@ -201,6 +203,7 @@ else ok ".env absent (fine -- nothing needed one)"; fi
 if git rev-parse --git-dir >/dev/null 2>&1; then
   if git log -1 >/dev/null 2>&1; then ok "git repo with a commit (undo history exists)"
   else bad "git repo has no commits -- BOOTSTRAP step 7.7 (day-zero commit) never ran"; fi
+elif ! git --version >/dev/null 2>&1; then warn "no git on this computer, so no undo history yet (Talos does not need it; weekly-snapshot makes the first commit once git exists)"
 else bad "no git repo -- BOOTSTRAP step 7.7 (git init + day-zero commit) never ran"
      note "git init && git add memory $([ "$WIKI_TOP" = memory ] || echo "$WIKI_TOP ").claude CLAUDE.md && git commit -m 'day zero'"; fi
 

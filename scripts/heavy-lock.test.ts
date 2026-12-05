@@ -107,6 +107,16 @@ function machine(slots = '1') {
       await sleep(50)
     }
   }
+  // the pid a command wrote to <tag>.ran. The file is there (ran) a moment before its text: the shell makes it, then writes. A read
+  // in between gives '' = 0, which `kill -0 0` calls alive (our own group) and no run record ever names: a 20 s wait for nothing
+  const ranPid = async (tag: string) => {
+    const read = () => {
+      const t = readFileSync(join(cache, `${tag}.ran`), 'utf8')
+      return /^\d+\n$/.test(t) ? Number(t) : 0
+    }
+    await until(() => existsSync(join(cache, `${tag}.ran`)) && read() > 0)
+    return read()
+  }
   const tickets = () => (existsSync(queue) ? readdirSync(queue) : [])
   // a holder's run record names its command's process group: what a waiter that takes over from a dead holder stops. The holder
   // writes it just after starting the command, so the command (and its <tag>.ran) can be there first.
@@ -117,7 +127,7 @@ function machine(slots = '1') {
       const f = join(runs, n, 'groups')
       return existsSync(f) && readFileSync(f, 'utf8').startsWith(`${pid} `)
     })
-  return { cache, env, lock, lock2, queue, run, hold, ran, until, tickets, recorded }
+  return { cache, env, lock, lock2, queue, run, hold, ran, ranPid, until, tickets, recorded }
 }
 
 // until a waiter has waited a whole second by the clock the lock code logs with (date +%s): it says it waits only after it noted
@@ -530,11 +540,18 @@ describe('heavy-lock.sh: a holder that dies frees the lock', () => {
     expect(r.stdout).toBe('')
   })
 
+  it('ranPid waits for the pid text of a .ran file that exists but is still empty', async () => {
+    const m = machine()
+    writeFileSync(join(m.cache, 'z.ran'), '') // what a reader sees between the shell making the file and writing to it
+    setTimeout(() => writeFileSync(join(m.cache, 'z.ran'), '4242\n'), 300)
+    expect(await m.ranPid('z')).toBe(4242)
+  })
+
   it('a holder killed with SIGKILL: the next one takes over, and the dead holder\u2019s command is stopped first', async () => {
     const m = machine()
     const a = m.hold('a')
     await m.until(() => m.ran('a'))
-    const cmdPid = Number(readFileSync(join(m.cache, 'a.ran'), 'utf8'))
+    const cmdPid = await m.ranPid('a')
     expect(alive(cmdPid)).toBe(true)
     // the holder writes its command's group into its run record just after starting it: under load, after a.ran. A holder
     // killed before that has left nothing to stop, which is not the case this test is about
@@ -752,7 +769,7 @@ describe('the gate and the Swift suites take the heavy lock', () => {
     expect(g.status, g.stderr).toBe(0)
     const log = readFileSync(join(T, 'pnpm.log'), 'utf8').trim().split('\n')
     expect(log.filter((l) => l.startsWith('held'))).toEqual([expect.stringMatching(/^held exec vitest related --run /)])
-    expect(log.filter((l) => l.startsWith('free')).map((l) => l.split(' ')[1])).toEqual(['-s', 'exec', '-s']) // typecheck, size, timing
+    expect(log.filter((l) => l.startsWith('free')).map((l) => l.split(' ')[1])).toEqual(['-s', 'exec', 'exec', '-s']) // typecheck, size, retries, timing
     // another holder: the light steps still run, the suites wait for it, and give up at the timeout with the gate refused
     const h = spawn('bash', [join(T, 'scripts/heavy-lock.sh'), 'run', 'ci', '--', 'sleep', '300'], { env: genv })
     kids.push(h)
@@ -1381,7 +1398,7 @@ describe('heavy lock slots: N holders at once, one queue, each slot its own', ()
     await m.until(() => m.ran('a'))
     const b = m.hold('b')
     await m.until(() => m.ran('b'))
-    const cmdPid = Number(readFileSync(join(m.cache, 'b.ran'), 'utf8'))
+    const cmdPid = await m.ranPid('b')
     await m.until(() => m.recorded(cmdPid))
     expect(readFileSync(join(lockOf(m, 3), 'what'), 'utf8')).toContain('b: ') // b is the one in slot 3
     killPid(b.c.pid, 'SIGKILL')
@@ -1453,7 +1470,7 @@ describe('heavy lock slots: N holders at once, one queue, each slot its own', ()
     await m.until(() => m.ran('a'))
     const dir = a.envOf().TMPDIR
     expect(dir).toBe(join(m.cache, 'tmp', 'talos-hv-s2'))
-    const cmdPid = Number(readFileSync(join(m.cache, 'a.ran'), 'utf8'))
+    const cmdPid = await m.ranPid('a')
     await m.until(() => m.recorded(cmdPid))
     writeFileSync(join(dir, 'file'), 'x')
     killPid(a.c.pid, 'SIGKILL')
@@ -2176,7 +2193,8 @@ describe('heavy lock slots: N holders at once, one queue, each slot its own', ()
       kids.push(c)
       const done = new Promise<number | null>((r) => c.on('exit', (code) => r(code)))
       await m.until(() => m.ran('a'))
-      await m.until(() => m.recorded(Number(readFileSync(join(m.cache, 'a.ran'), 'utf8'))))
+      const pid = await m.ranPid('a')
+      await m.until(() => m.recorded(pid))
       killPid(c.pid, 'SIGTERM')
       expect(await done).toBe(143)
       expect(existsSync(join(m.cache, 'int.seen'))).toBe(true)

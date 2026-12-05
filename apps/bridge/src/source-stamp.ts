@@ -16,10 +16,38 @@ export const SOURCE_STAMP = '.talos-source.json'
  */
 export function releaseCheckout(repoDir: string): SourceStamp | undefined {
   if (lstatSync(join(repoDir, '.git'), { throwIfNoEntry: false })) return undefined
-  return readSourceStamp(repoDir)
+  return readSourceStamp(repoDir) ?? readCommitStamp(repoDir)
 }
 
+/** `tag` and `version` are '' for a stamp that is only a commit (`.talos-commit`): the commit is all such a tarball says. */
 export type SourceStamp = { tag: string; version: string; gitSha: string }
+
+/** What a stamp is called in a sentence: "release v1.2.3", or "a release" when it holds only a commit. */
+export const stampName = (s: SourceStamp): string => (s.tag ? `release ${s.tag}` : 'a release')
+
+/** The name of the file the Mac app puts at the root of the source it unpacks: 40 hex characters and a newline. */
+export const COMMIT_STAMP = '.talos-commit'
+
+/**
+ * The stamp when the source root has no `.git` and no `.talos-source.json` but a `.talos-commit`: a regular file (never through a link) of
+ * at most 64 bytes holding one full lowercase commit id. Never runs git.
+ */
+export function readCommitStamp(repoDir: string): SourceStamp | undefined {
+  let fd: number | undefined
+  try {
+    fd = openSync(join(repoDir, COMMIT_STAMP), constants.O_RDONLY | constants.O_NOFOLLOW)
+    const st = fstatSync(fd)
+    if (!st.isFile() || st.size > 64) return undefined
+    const buf = Buffer.alloc(st.size)
+    const got = readSync(fd, buf, 0, st.size, 0)
+    const sha = buf.subarray(0, got).toString('utf8').replace(/\s+$/, '')
+    return /^[0-9a-f]{40}$/.test(sha) ? { tag: '', version: '', gitSha: sha } : undefined
+  } catch {
+    return undefined
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+  }
+}
 
 /** Far more than the file needs; anything bigger is not ours. */
 const MAX_BYTES = 64 * 1024

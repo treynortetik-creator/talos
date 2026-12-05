@@ -6,7 +6,24 @@
 # notify command is set. Without it both stay exit 0, as every other caller expects.
 set -u
 DIR="$(cd "$(dirname "$0")" && pwd)"
-PYBIN="$(command -v python3 || echo /usr/bin/python3)"
+# ch_find_py: the python3 Chronos runs, decided from paths alone and never by running a candidate. On a Mac without Apple's command
+# line tools /usr/bin/python3 is a stub that opens an install dialog when run (the tick runs every 5 minutes). TALOS_PYTHON (the
+# Talos app's own python3, an absolute path) wins; else the python3 on PATH, unless it is that stub (Darwin, `xcode-select -p`
+# fails). Prints the path, or nothing and returns 1. TALOS_TEST_SHIM_PYTHON names the stub path in tests only.
+# A copy of kit/scripts/_talos_py.sh talos_py, inlined: Chronos does not depend on the kit's folders.
+ch_find_py() {
+  local p="${TALOS_PYTHON:-}"
+  if [ -f "$p" ] && [ -x "$p" ]; then printf "%s\n" "$p"; return 0; fi
+  p="$(command -v python3 2>/dev/null)" || return 1
+  [ -n "$p" ] || return 1
+  if [ "$p" -ef "${TALOS_TEST_SHIM_PYTHON:-/usr/bin/python3}" ] && [ "$(uname)" = Darwin ]; then
+    # the stub (that path, a link to it, or a spelling like /usr/bin//python3) unless xcode-select says the tools are there;
+    # no xcode-select to ask counts as the stub
+    command -v xcode-select >/dev/null 2>&1 && xcode-select -p >/dev/null 2>&1 || return 1
+  fi
+  printf "%s\n" "$p"
+}
+PYBIN="$(ch_find_py)" || { [ -n "${CHRONOS_NOTIFY_STRICT:-}" ] && exit 3; exit 0; }
 STRICT="${CHRONOS_NOTIFY_STRICT:-}"
 ENVOUT="$("$PYBIN" "$DIR/chronos" env)" || { [ -n "$STRICT" ] && exit 3; exit 0; }
 eval "$ENVOUT"

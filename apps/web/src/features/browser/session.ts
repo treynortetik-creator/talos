@@ -293,7 +293,7 @@ export class BrowserSession {
     )
   }
 
-  private async drawLoop() {
+  private async drawLoop(retrying?: FrameIn) {
     if (this.drawing) return
     this.drawing = true
     const gen = this.gen
@@ -304,8 +304,8 @@ export class BrowserSession {
         this.dropRedraw()
         let got = await this.draw(f)
         if (over()) return
-        // once more at once, when nothing newer is waiting (a newer frame is the one worth drawing)
-        if (got === 'failed' && this.waiting === null) {
+        // A new frame gets one immediate retry. A timed retry gets one decode per interval.
+        if (got === 'failed' && f !== retrying && this.waiting === null) {
           got = await this.draw(f)
           if (over()) return
         }
@@ -325,7 +325,7 @@ export class BrowserSession {
           if (++this.unusable >= BROWSER_WINDOW_FRAMES) return this.onBroken(BROWSER_WORDS.unusable)
           continue
         }
-        // a decoder that failed (twice): the newest such frame is tried again until it draws, a newer frame replaces it, or the view ends
+        // Try the newest undrawn frame again until it draws, a newer frame replaces it, or the view ends.
         if (this.waiting === null) {
           this.failed = f
           this.redraw = this.timer(() => {
@@ -334,12 +334,14 @@ export class BrowserSession {
             this.failed = null
             if (!again || this.waiting || this.view.phase !== 'watching') return
             this.waiting = again
-            void this.drawLoop()
+            void this.drawLoop(again)
           }, REDRAW_MS)
         }
       }
     } finally {
       this.drawing = false
+      // A new view may have queued a frame while the old view was still decoding.
+      if (this.waiting && this.view.phase === 'watching') void this.drawLoop()
     }
   }
 

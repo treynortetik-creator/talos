@@ -26,7 +26,7 @@ public enum OsSandbox {
     "bridge.env", "mod.key", "apps/catalog.json", "auto-update", "enroll-pending", "bridge.key", "bridge.key.next", "bridge.key.prev",
     "bridge.key.replaced", "bridge.key.undone", "join-keys", "guards", "tripwire.json", "tripwire.writing", "devices.json", "screen", "config.json", "owner-folders.json", "agent-request.json",
     "permission-mode-request.json", "main-restart-check.json", "last-good", "config-history", "relay-connect.json", "relay-auto.json",
-    "relay-redeploy-request.json", "relay-redeploy-result.json", "join.swap", "join.lock", "run/shell.sock", "run/shell-seen.json", "secret-backend", "secrets",
+    "relay-redeploy-request.json", "relay-redeploy-result.json", "join.swap", "join.lock", "run/shell.sock", "run/shell-seen.json", "secret-backend", "secrets", "python",
     "worker-events.jsonl", "worker-events.jsonl.1",
     "signin.json", "signin-answer.json", "signin-app.json", "signin-answer.json.taken",
     "supervisor-control", "supervisor-stopped", "restart-proofs-used.json", "restart-proof-mark.json", "restart-actor.json", "supervisor.json",
@@ -55,8 +55,9 @@ public enum OsSandbox {
   ]
   /// Names checked by the preflight: the denied-write ones (the excludes folder is the app's own and written fresh each launch).
   static var preflightNames: [String] {
-    // the shell socket is a socket whenever the app is open, and the app alone makes it (guards/os-sandbox.ts PREFLIGHT_NAMES)
-    denyWriteNames.filter { $0 != dirName && $0 != "workers" && $0 != "run/shell.sock" } + ["workers/_hook"]
+    // the shell socket is a socket whenever the app is open, and the app alone makes it; the app's own python copy is a folder the app
+    // makes on first run, so it is not walked either (guards/os-sandbox.ts PREFLIGHT_NAMES)
+    denyWriteNames.filter { $0 != dirName && $0 != "workers" && $0 != "run/shell.sock" && $0 != "python" } + ["workers/_hook"]
   }
 
   /// The launch is refused: a path cannot be resolved, so nothing is emitted for it.

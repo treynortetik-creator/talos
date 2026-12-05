@@ -462,6 +462,13 @@ describe('(d) a skipped test says why', () => {
     ).toEqual([])
   })
 
+  it('an apostrophe in a regex literal above does not shift the line a // skip: comment is read on', () => {
+    const f = 'apps/bridge/test/a.test.ts'
+    const above = "expect(out).toMatch(/only Apple's stub/)\n"
+    expect(skips(f, `${BUN}${above}// skip: needs a quiet machine\ntest.skip('x', () => {})\n`)).toEqual([])
+    expect(skips(f, `${BUN}${above}test.skip('x', () => {})\n`)).toEqual([4])
+  })
+
   it('a reason two lines up, or an empty reason, does not count', () => {
     const f = 'apps/bridge/test/a.test.ts'
     expect(skips(f, `${BUN}// skip: too far\n\ntest.skip('x', () => {})\n`)).toEqual([5])

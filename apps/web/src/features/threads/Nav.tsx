@@ -5,30 +5,25 @@ import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState 
 import { NavLink, useLocation, useNavigate } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { numberedThreads, threadChordLabel } from '../../lib/keymap.ts'
-import { getShell } from '../../lib/native/shell.ts'
 import { freshStatus, freshStatuses } from '../../lib/threadStatus.ts'
 import { cn } from '../../ui/cn.ts'
 import { GreekIcon } from '../../ui/GreekIcon.tsx'
-import { IconBrowser, IconClock, IconSidebar, IconThreads } from '../../ui/icons.tsx'
+import { IconSidebar, IconThreads } from '../../ui/icons.tsx'
 import { Mascot } from '../../ui/Mascot.tsx'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { TileGlyph } from '../../ui/TileGlyph.tsx'
 import { Wordmark } from '../../ui/Wordmark.tsx'
-import { useBrowserViewListed } from '../browser/listed.ts'
 import { BUG_LABEL, bugPlacement } from '../bugreport/BugButton.tsx'
 import { openBugReport } from '../bugreport/store.ts'
 import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
-import { THREAD_FILES_TITLE, useThreadFilesOn } from '../files/threadFilesLink.ts'
-import { PANES_QUERY } from '../panes/Panes.tsx'
 import { useSchedulesDot, useSchedulesSync } from '../schedules/sync.ts'
-import { useMediaQuery } from '../settings/useMedia.ts'
-import { useTermViewListed } from '../terminal/openTerminal.ts'
 import { ThreadManageList } from './manage/ThreadManageList.tsx'
 import { SUB_TOGGLE_PAD, SubThreadToggle } from './SubThreadToggle.tsx'
 import { onBeforeSidebarChange, setSidebarCollapsed, toggleSidebar, useSidebarCollapsed } from './sidebarPref.ts'
 import { groupSubThreads, rolledUpUnread, useOpenSubThreads } from './subThreads.ts'
 import { ThreadRowWithSettings } from './ThreadMoreButton.tsx'
 import { ThreadSearchResults, ThreadTools, useThreadSearch } from './ThreadSearch.tsx'
+import { UtilityMenu } from './UtilityMenu.tsx'
 import { useAgentName, useVisibleThreads } from './useThreads.ts'
 
 /** The sidebar's Needs you and bottom icons: 15 % over the 20 px they were (the owner asked for them bigger); still inside the 28 px slot, so they line up with their labels as before. */
@@ -109,7 +104,7 @@ export function BottomBar() {
       </NavLink>
       <NavLink to="/schedules" className={item}>
         <span className="relative">
-          <IconClock />
+          <TileGlyph glyph="hourglass" size={22} />
           <SchedulesDot />
         </span>
         Schedules
@@ -149,7 +144,6 @@ export function Sidebar() {
   // Managing threads needs the full panel; folding it away ends the mode.
   const editing = editingRaw && !collapsed
   const nav = useNavigate()
-  const inbox = useTalos((s) => s.threads.find((t) => t.id === 'inbox'))
   const openSubs = useOpenSubThreads()
   const pathname = useLocation().pathname
   // the thread on screen: /t/:thread, or the thread of the card on /card/:id (it shows that thread's view)
@@ -176,11 +170,6 @@ export function Sidebar() {
       {n > 99 ? '99+' : n}
     </span>
   )
-  const filesOn = useThreadFilesOn()
-  const termViewListed = useTermViewListed()
-  const browserListed = useBrowserViewListed()
-  // a computer with room for the pane column opens the browser as a pane in a thread; narrower, it is this link
-  const panesWide = useMediaQuery(PANES_QUERY)
   /** The row's words: shown beside the icon, read aloud but not drawn on the rail. */
   const text = (label: string) => (collapsed ? <span className="sr-only">{label}</span> : label)
   const tip = (label: string) => (collapsed ? { title: label } : {})
@@ -346,88 +335,9 @@ export function Sidebar() {
               )
             })
           })()}
-        {!search.searching &&
-          (() => {
-            const row = (
-              <NavLink to="/t/inbox" className={(st) => cn(link(st), !collapsed && inbox && 'pr-14')} {...tip('Inbox')}>
-                <ThreadIcon id="inbox" icon={inbox?.icon} color={inbox?.color} size={28} framed />
-                {text('Inbox')}
-                {(unread.inbox ?? 0) > 0 && count(unread.inbox ?? 0, `${unread.inbox} unread`)}
-              </NavLink>
-            )
-            // no thread in the synced config yet (or the rail is folded): nothing to open settings for
-            return collapsed || !inbox ? (
-              row
-            ) : (
-              <ThreadRowWithSettings thread={inbox} tone="chrome">
-                {row}
-              </ThreadRowWithSettings>
-            )
-          })()}
-        {!search.searching && (
-          <NavLink to="/schedules" className={link} {...tip('Schedules')}>
-            <span className="relative grid size-7 place-items-center">
-              <IconClock width={20} height={20} />
-              <SchedulesDot />
-            </span>
-            {text('Schedules')}
-          </NavLink>
-        )}
       </nav>
       <div className={cn('border-t border-chrome-line p-2', collapsed ? 'pr-2.5 pl-1' : 'pr-3')}>
-        <NavLink to="/memory" className={link} {...tip('Nyx')}>
-          <span className="grid size-7 place-items-center">
-            <GreekIcon name="nyx" size={NAV_ICON_PX} />
-          </span>
-          {text('Nyx')}
-        </NavLink>
-        {filesOn && (
-          <NavLink to="/files" className={link} {...tip(THREAD_FILES_TITLE)}>
-            <span className="grid size-7 place-items-center">
-              <GreekIcon name="files" size={NAV_ICON_PX} />
-            </span>
-            {text(THREAD_FILES_TITLE)}
-          </NavLink>
-        )}
-        {/* The agent's terminal: a native view in the Mac app; in a browser and on the phone the read-only view, once the Mac lists it. */}
-        {(getShell() || termViewListed) && (
-          <NavLink to="/terminal" className={link} {...tip('Terminal')}>
-            <span className="grid size-7 place-items-center">
-              <GreekIcon name="terminal" size={NAV_ICON_PX} />
-            </span>
-            {text('Terminal')}
-          </NavLink>
-        )}
-        {/* The agent's own browser on the Mac, live, once the Mac lists it. */}
-        {browserListed && !panesWide && (
-          <NavLink to="/browser" className={link} {...tip('Browser')} data-testid="nav-browser">
-            <span className="grid size-7 place-items-center">
-              <IconBrowser width={NAV_ICON_PX} height={NAV_ICON_PX} />
-            </span>
-            {text('Browser')}
-          </NavLink>
-        )}
-        {bugPlacement() === 'b' && (
-          <button
-            type="button"
-            data-testid="bug-button"
-            data-no-capture=""
-            onClick={() => void openBugReport()}
-            className={cn(link({ isActive: false }), 'w-full')}
-            {...tip(BUG_LABEL)}
-          >
-            <span className="grid size-7 place-items-center">
-              <GreekIcon name="bug" size={NAV_ICON_PX} />
-            </span>
-            {text(BUG_LABEL)}
-          </button>
-        )}
-        <NavLink to="/settings" className={link} {...tip('Settings')}>
-          <span className="grid size-7 place-items-center">
-            <GreekIcon name="settings" size={NAV_ICON_PX} />
-          </span>
-          {text('Settings')}
-        </NavLink>
+        <UtilityMenu collapsed={collapsed} iconPx={NAV_ICON_PX} />
       </div>
     </aside>
   )

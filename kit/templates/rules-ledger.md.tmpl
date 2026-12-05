@@ -261,7 +261,7 @@ name in them; your own promoted rules go after them.
 
 ## R-31 · Commit the memory folders weekly, by name — RULE
 
-**Fires:** `git add memory wiki .learnings && git commit`; never `git add -A`.
+**Fires:** `git add memory wiki .learnings && git commit`; never `git add -A`. Only where git is really installed: on a Mac without the Apple developer tools `git` is a stub that opens an install dialog, so there the commit is skipped (Talos makes it once git exists) and `git` is never run.
 
 **Why:** The wiki becomes months of someone's thinking and should not exist in exactly one place with no undo. A sweeping add is how a `.env` or a private vault ends up in history.
 

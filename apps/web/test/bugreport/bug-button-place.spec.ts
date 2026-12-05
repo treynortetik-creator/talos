@@ -5,6 +5,7 @@
 // Screenshots land in test-results/shots/<project>-bug-*.png (test/bugreport/shots with TALOS_SHOTS=1).
 import { expect, type Locator, type Page } from '@playwright/test'
 import { test } from '../helpers/ios-readback.ts'
+import { utilityTrigger } from '../helpers/utilityMenu.ts'
 
 const shot = (name: string, project: string) =>
   process.env.TALOS_SHOTS ? `test/bugreport/shots/${project}-${name}.png` : `test-results/shots/${project}-${name}.png`
@@ -51,16 +52,25 @@ const apart = (a: { x: number; y: number; width: number; height: number }, b: ty
 
 const phone = (page: Page) => (page.viewportSize()?.width ?? 0) < 768
 
+/**
+ * Every Report a bug control on the page, buttons and menu items alike, so a stray floating button cannot hide: a phone's is a
+ * button; a computer's is an item of the sidebar's menu, there once it is open.
+ */
+async function bugControls(page: Page) {
+  if (!phone(page)) await utilityTrigger(page).hover()
+  return page.getByRole('button', { name: 'Report a bug' }).or(page.getByRole('menuitem', { name: 'Report a bug' }))
+}
+
 test('in a thread: B is a button of the message box, clear of jump-to-latest and the newest message, also with a long draft', async ({
   page,
 }, info) => {
   await open(page, '/t/general')
   await expect(page.getByTestId('composer')).toBeVisible()
   if (!phone(page)) {
-    // a computer: the sidebar's row, the only one
-    const row = page.getByRole('complementary', { name: 'Sidebar' }).getByRole('button', { name: 'Report a bug' })
+    // a computer: the sidebar menu's item, the only one
+    const row = await bugControls(page)
     await expect(row).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Report a bug' })).toHaveCount(1)
+    await expect(row).toHaveCount(1)
     await page.screenshot({ path: shot('bug-thread', info.project.name) })
     return
   }
@@ -102,7 +112,7 @@ for (const [size, vp] of [
   [' on a 320 pt phone', { width: 320, height: 568 }],
 ] as const)
   for (const path of ['/threads', '/settings', '/']) {
-    test(`off a thread (${path})${size}: a phone's tab bar slot, a computer's sidebar row; nothing floats`, async ({
+    test(`off a thread (${path})${size}: a phone's tab bar slot, an item of a computer's sidebar menu; nothing floats`, async ({
       page,
     }, info) => {
       if (vp) {
@@ -110,12 +120,14 @@ for (const [size, vp] of [
         await page.setViewportSize(vp)
       }
       await open(page, path)
-      const all = page.getByRole('button', { name: 'Report a bug' })
+      const all = await bugControls(page)
       await expect(all).toHaveCount(1)
       const where = phone(page)
         ? page.getByRole('navigation', { name: 'Main' })
         : page.getByRole('complementary', { name: 'Sidebar' })
-      await expect(where.getByRole('button', { name: 'Report a bug' })).toBeVisible()
+      await expect(
+        where.getByRole('button', { name: 'Report a bug' }).or(where.getByRole('menuitem', { name: 'Report a bug' })),
+      ).toBeVisible()
       expect(await all.evaluate((el) => getComputedStyle(el).position)).not.toBe('fixed')
       if (phone(page)) {
         // five slots still fit: none narrower than a finger, no label cut, no sideways scroll
@@ -141,7 +153,8 @@ for (const [size, vp] of [
 for (const path of ['/t/general?m=m_00000000000000000000000130', '/card/c_00000000000000000000000000']) {
   test(`no tab bar and no timeline (${path.split('?')[0]}): still exactly one button`, async ({ page }) => {
     await open(page, path)
-    await expect(page.getByRole('button', { name: 'Report a bug' })).toHaveCount(1)
-    await expect(page.getByRole('button', { name: 'Report a bug' })).toBeVisible()
+    const bug = await bugControls(page)
+    await expect(bug).toHaveCount(1)
+    await expect(bug).toBeVisible()
   })
 }

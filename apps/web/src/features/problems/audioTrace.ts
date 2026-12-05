@@ -234,6 +234,11 @@ export function recordAudioTrace(i: AudioTraceInput): void {
   }
 }
 
+/** The same one line for the console only: an event worth a log line, not (yet) a Problem. */
+export function infoAudioTrace(i: AudioTraceInput): void {
+  console.info(traceMessage(i, globalThis.navigator?.userAgent, isNativeShell()))
+}
+
 /** Tests only: a fresh limiter, and optionally the clock it reads. */
 export function __resetAudioTraceForTests(now?: () => number): void {
   limiter = null

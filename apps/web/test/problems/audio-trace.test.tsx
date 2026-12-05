@@ -20,6 +20,7 @@ import {
 import { problemFromError } from '../../src/features/problems/capture.ts'
 import { installProblems, problems, uninstallProblems } from '../../src/features/problems/controller.ts'
 import { ProblemQueue } from '../../src/features/problems/queue.ts'
+import { INTERRUPTION_PAIR_MS, INTERRUPTION_REPORT_MS } from '../../src/features/threads/audioInterruption.ts'
 import { __resetAudioForTests, audioElement, audioPlayer, STALL_MS } from '../../src/features/threads/audioPlayer.ts'
 import type { TalosClient } from '../../src/lib/client.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
@@ -179,20 +180,56 @@ describe('each trigger records one readable entry', () => {
     act(() => audioPlayer.resume())
     act(() => void audioElement().dispatchEvent(new Event('pause'))) // the system, not us
     await settle()
+    expect(traces()).toHaveLength(0) // held for the pairing window: a call may be about to begin
+    await act(async () => void (await vi.advanceTimersByTimeAsync(INTERRUPTION_PAIR_MS)))
     const p = traces()[0] as ProblemT
     expect(p.name).toBe('Audio trace: interrupted')
     expectNoContent(p)
   })
 
-  it('the audio session says interrupted (WebKit): one entry', async () => {
-    const session = Object.assign(new EventTarget(), { state: 'active' })
+  let session: EventTarget & { state: string }
+  const interrupted = async () => {
+    session = Object.assign(new EventTarget(), { state: 'active' })
     vi.stubGlobal('navigator', { userAgent: IOS_UA, audioSession: session })
     __resetAudioForTests()
     open()
     session.state = 'interrupted'
     session.dispatchEvent(new Event('statechange'))
     await settle()
-    expect(traces().map((p) => p.name)).toEqual(['Audio trace: session-interrupted'])
+  }
+  const later = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+
+  it('the audio session says interrupted (WebKit): a console line now, one entry only after the timeout', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    await interrupted()
+    expect(traces()).toHaveLength(0)
+    expect(info).toHaveBeenCalledTimes(1)
+    await later(INTERRUPTION_REPORT_MS + 10)
+    await settle()
+    expect(traces().filter((p) => p.name.endsWith('session-interrupted'))).toHaveLength(1)
+    info.mockRestore()
+  })
+
+  it('the audio session leaves interrupted (back to active) within the timeout: no entry', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    await interrupted()
+    session.state = 'active'
+    session.dispatchEvent(new Event('statechange'))
+    await later(INTERRUPTION_REPORT_MS * 2)
+    await settle()
+    expect(traces().map((p) => p.name)).not.toContain('Audio trace: session-interrupted')
+    info.mockRestore()
+  })
+
+  it('the audio session interrupted, then the owner plays again within the timeout: no entry', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    await interrupted()
+    act(() => audioPlayer.pause())
+    act(() => audioPlayer.resume())
+    await later(INTERRUPTION_REPORT_MS + 10)
+    await settle()
+    expect(traces().map((p) => p.name)).not.toContain('Audio trace: session-interrupted')
+    info.mockRestore()
   })
 })
 
@@ -314,6 +351,8 @@ describe('the order of the route call and play(), in ms since each', () => {
     await settle()
     act(() => void audioElement().dispatchEvent(new Event('pause'))) // the system, not us
     await settle()
+    expect(traces()).toHaveLength(0) // held for the pairing window: a call may be about to begin
+    await act(async () => void (await vi.advanceTimersByTimeAsync(INTERRUPTION_PAIR_MS)))
     expect(traces().map((p) => p.name)).toEqual(['Audio trace: interrupted'])
     expect((traces()[0] as ProblemT).message).toMatch(/restarts=0 order=r-\d+\/a-none\/p-\d+ screen=/)
     await act(async () => {

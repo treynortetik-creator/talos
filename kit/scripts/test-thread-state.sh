@@ -386,5 +386,21 @@ for bad in "relative/BOARD.md" "$LEADDIR/OTHER.md"; do
   grep -q 'agent folder text' <<<"$OUT" && ok "a board path that is not an absolute BOARD.md is ignored ($bad)" || no "odd board path was used: $bad"
 done
 
+
+# another thread in a lead's folder: its own <folder>/.talos-threads/<id>.state.md, named the same way
+mkdir -p "$LEADDIR/.talos-threads"; printf '# trip live state\n- shared folder note\n' > "$LEADDIR/.talos-threads/trip.state.md"
+printf '# other\n- other thread note\n' > "$LEADDIR/.talos-threads/other.state.md"
+inj_board() { printf '%s' '{"source":"startup"}' | env CLAUDE_PROJECT_DIR="$A" TALOS_SESSION_ROLE=worker TALOS_APP_WORKER_THREAD=trip TALOS_APP_THREAD_BOARD="$1" python3 "$A/hooks/thread-state.py" inject "$A" 2>/dev/null; }
+OUT="$(inj_board "$LEADDIR/.talos-threads/trip.state.md")"; c="$(printf '%s' "$OUT" | python3 -c 'import sys,json; print(json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"])' 2>/dev/null)"
+{ grep -q 'shared folder note' <<<"$c" && ! grep -q 'agent folder text' <<<"$c" && grep -q 'from .talos-threads/trip.state.md;' <<<"$c"; } \
+  && ok "inject for a thread in a lead's folder: <folder>/.talos-threads/<id>.state.md" || no "shared state file not injected" "$OUT"
+for bad in "$LEADDIR/.talos-threads/other.state.md" "$LEADDIR/trip.state.md" "$LEADDIR/.talos-x/trip.state.md"; do
+  OUT="$(inj_board "$bad")"
+  grep -q 'agent folder text' <<<"$OUT" && ok "a shared-state path that is not this thread's own is ignored ($bad)" || no "odd shared path was used: $bad"
+done
+mkdir -p "$SB/lead2"; ln -s "$LEADDIR/.talos-threads" "$SB/lead2/.talos-threads"
+OUT="$(inj_board "$SB/lead2/.talos-threads/trip.state.md")"
+! grep -q 'shared folder note' <<<"$OUT" && ok "a linked .talos-threads is not read" || no "read through a linked .talos-threads"
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

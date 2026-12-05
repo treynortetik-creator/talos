@@ -70,11 +70,16 @@ describe('the way in', () => {
       </ClientProvider>,
     )
   it('is a Browser entry in the sidebar only when the Mac lists the browser view', () => {
+    // an entry of the sidebar's menu, which opens when an arrow key is pressed on the Settings row
+    const openMenu = () => fireEvent.keyDown(screen.getByRole('button', { name: /^Settings/ }), { key: 'ArrowUp' })
     listed(<Sidebar />, oldMac(BROWSER_VIEW_FEATURE))
-    expect(screen.queryByRole('link', { name: /Browser/ })).toBeNull()
+    openMenu()
+    expect(screen.getByRole('menuitem', { name: 'Settings' })).toBeTruthy()
+    expect(screen.queryByRole('menuitem', { name: /Browser/ })).toBeNull()
     cleanup()
     listed(<Sidebar />, setup())
-    expect(screen.getByRole('link', { name: /Browser/ }).getAttribute('href')).toBe('/browser')
+    openMenu()
+    expect(screen.getByRole('menuitem', { name: /Browser/ }).getAttribute('href')).toBe('/browser')
   })
   it('is in the phone menu beside Terminal only when the Mac lists it, and the menu closes on the tap', async () => {
     const was = window.matchMedia

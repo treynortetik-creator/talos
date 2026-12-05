@@ -31,8 +31,7 @@ extension WorkerManager {
   /// like any other (SIGTERM, a short grace, SIGKILL, kill-session) and true is returned: the start goes on. False for anything else, and
   /// for a read that fails: nothing is signalled.
   func stopStrayWorker(_ id: String) -> Bool {
-    let read = run(tmux(id).withPane(nil).paneState())
-    guard read.ok, let ps = TmuxCommands.parsePaneState(read.out), !ps.dead, let pid = ps.pid, let snap = probe.snapshot(pid),
+    guard case .state(let ps) = lookupPane(id, byName: true), !ps.dead, let pid = ps.pid, let snap = probe.snapshot(pid),
       isThreadsWorker(id, snap, pid: pid)
     else { return false }
     signaller.own(pid, leaderStart: snap.startTime)
@@ -49,16 +48,17 @@ extension WorkerManager {
   enum SessionName { case free, deadLeftover, running, unknown(String) }
 
   func sessionName(_ id: String) -> SessionName {
-    let t = tmux(id).withPane(nil)
-    let session = run(t.hasSession())
-    guard session.ok else {
-      return goneForSure(session, group: rt[id]?.pgid)
-        ? .free : .unknown("has-session status=\(session.status) timed_out=\(session.timedOut) err=\"\(WorkerNotice.logValue(String(session.err.prefix(160))))\"")
+    switch lookupPane(id, byName: true) {
+    case .sessionAbsent: return .free  // tmux answers `has-session` for it: there is none
+    case .state(let old): return old.dead ? .deadLeftover : .running
+    case .paneAbsent, .unreadable: return .unknown("list_panes row of the session unreadable")
+    case .failed:
+      // the one launch that lists every pane failed: it says nothing. Only tmux's own `has-session` can say the session is not there.
+      let session = run(tmux(id).withPane(nil).hasSession())
+      if !session.ok, goneForSure(session, group: rt[id]?.pgid) { return .free }
+      let list = paneTableRead().result
+      return .unknown(
+        "has-session status=\(session.status) timed_out=\(session.timedOut) err=\"\(WorkerNotice.logValue(String(session.err.prefix(160))))\" list_panes status=\(list.status) timed_out=\(list.timedOut)")
     }
-    let read = run(t.paneState())
-    guard read.ok, let old = TmuxCommands.parsePaneState(read.out) else {
-      return .unknown("pane_state status=\(read.status) timed_out=\(read.timedOut) out=\"\(WorkerNotice.logValue(String(read.out.prefix(160))))\" err=\"\(WorkerNotice.logValue(String(read.err.prefix(160))))\"")
-    }
-    return old.dead ? .deadLeftover : .running
   }
 }

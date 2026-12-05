@@ -104,7 +104,7 @@ test('removed deep links do not 404 into a blank page: they go home', async ({ p
 })
 
 test('Thread settings: no live-call switch, no default-thread checkbox, archive-only note', async ({ page }, info) => {
-  await page.goto('/t/general?settings=1')
+  await page.goto('/t/general/overview?settings=1')
   const sheet = page.getByTestId('thread-settings')
   await expect(sheet).toBeVisible()
   await expect(sheet.getByRole('switch', { name: /Live-call context/ })).toHaveCount(0)

@@ -11,6 +11,7 @@
 # (the message says which); Chronos then marks the day failed and notifies you per the job's notify setting.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
+_tp="$HERE/../_talos_py.sh"; [ ! -f "$_tp" ] || { . "$_tp"; talos_use_python; talos_use_git; }   # python3 and git by path, never the Apple stubs (scripts/_talos_py.sh)
 AGENT_DIR="$(python3 "$HERE/../_agent_root.py" "$0" 2 2>/dev/null)" || AGENT_DIR="$(cd "$HERE/../.." && pwd)"   # the agent folder, not the plugin release
 VENV="${XDG_DATA_HOME:-$HOME/.local/share}/talos/venv"
 if [ ! -x "$VENV/bin/python" ] || [ ! -f "$VENV/.talos-memory-ok" ]; then

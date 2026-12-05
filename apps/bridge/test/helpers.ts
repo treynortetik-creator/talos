@@ -27,6 +27,9 @@ const START_SYNCED_MS = 10_000
 /** The longest startHarness can wait for a bridge it starts (9 + 30 + 30 s at x3): a test that starts one has this on top of its own waits. */
 export const HARNESS_START_MS = (START_READY_MS + START_AUTHED_MS + START_SYNCED_MS) * waitScale()
 
+/** The poll and the apps tick of a harness with no watch and no fake clock: an hour, so neither fires in a test. */
+const QUIET_TICK_MS = 3_600_000
+
 export const fixture = (name: string) => join(import.meta.dir, 'fixtures', name)
 
 /**
@@ -64,6 +67,12 @@ export async function startHarness(
     home?: string
     pinApp?: boolean
     bridge?: Partial<BridgeOptions>
+    /**
+     * Real fs.watch watchers on home, the schedule files and the apps list (default off: a macOS watch.close() blocks for up to
+     * a second, in every test). A test that needs a file change to wake the bridge says `watch: true`; one that reads
+     * `bridge.watchHits` on a no-watch harness throws.
+     */
+    watch?: boolean
     config?: (c: ReturnType<typeof loadExampleConfig>) => ReturnType<typeof loadExampleConfig>
     startBridge?: boolean
     /** A stand-in for the live bridge's side of hub.sock (cli-hub-stub.ts), for a test of a `talos-app` command with the bridge not started (R0754: the command asks the bridge to sign). */
@@ -75,6 +84,7 @@ export async function startHarness(
   // the relay judges a card's expiry on the same clock as the Mac, or a card made on an injected clock would already be old
   const { clock } = opts
   const stage = opts.stage ?? (() => {})
+  const watch = opts.watch === true
   const relay = await new FakeRelay({ ...(clock ? { now: () => clock.now() } : {}), ...opts.relay }).start()
   stage('relay started')
   const home = opts.home ?? tempHome()
@@ -121,7 +131,12 @@ export async function startHarness(
     logger: createLogger(null, 'error', () => {}), // its own: the problem-report tap lives on the logger, and a shared one carries a stopped bridge's late error into the next test's bridge
     inbound: { settleMs: 20, maxSettleMs: 200 },
     ...(opts.clock ? { clock: opts.clock } : {}),
+    homeWatch: watch,
+    scheduleWatch: watch,
+    // no watch and no injected clock: the 10 s poll must not stand in for it, so a test that needs one fails at its own wait
+    ...(watch || opts.clock ? {} : { pollMs: QUIET_TICK_MS }),
     ...opts.bridge,
+    apps: { watch, ...(watch || opts.clock ? {} : { tickMs: QUIET_TICK_MS }), ...opts.bridge?.apps },
   })
   const notes: Notification[] = []
   bridge.setEmit(async (n) => {

@@ -294,7 +294,8 @@ describe('root install.sh', () => {
       }
     })
 
-    it('5. a bare https origin is accepted, with or without one trailing slash', () => {
+    // skip: QUARANTINED 2026-12-04, timed out at 60 s under CI load on 6bb64e70d (a version-only commit); FOLLOWUPS Q-RIL, fixer Lemnos
+    it.skip('5. a bare https origin is accepted, with or without one trailing slash', () => {
       for (const ok of [
         'https://relay.example.test',
         'https://relay.example.test/',

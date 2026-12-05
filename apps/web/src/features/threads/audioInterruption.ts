@@ -10,6 +10,17 @@ import type { AudioInterruption } from '../../lib/platform.ts'
 /** A system pause and the shell's "began" this close together are one interruption. */
 export const INTERRUPTION_PAIR_MS = 2000
 
+/**
+ * An interruption is only news when the clip does not come back: the Problem for `session-interrupted` is filed this long after
+ * it began, unless it ended or the owner did something to the player first (so: it never ended).
+ */
+export const INTERRUPTION_REPORT_MS = 600_000
+
+/** A page that was suspended wakes with its timers late by more than this (the stall watch's limit too). */
+export const SUSPENDED_MS = 10_000
+/** After a sleep the report waits this long once more for the end that is queued behind the wake. */
+const SLEEP_GRACE_MS = 60_000
+
 export type InterruptionTracker = {
   /** The element paused and nobody on the page asked (clip `key`). */
   paused(key: string | undefined): void
@@ -17,11 +28,39 @@ export type InterruptionTracker = {
   began(key: string | undefined): void
   /** The shell says it ended. True when clip `key` is the one it paused. Forgets either way: one end, at most one restart. */
   ended(shouldResume: boolean, key: string | undefined): boolean
-  forget(): void
+  /** Waits INTERRUPTION_REPORT_MS, then calls `fire`, unless the owner acts (forget) or the interruption ends (ended, either way) first. */
+  report(fire: () => void): void
+  /** A report is waiting: an interruption began and has not ended. */
+  pending(): boolean
+  /**
+   * A pause nobody asked for: `emit(false)` (a Problem) runs after INTERRUPTION_PAIR_MS, unless an interruption is pending or
+   * begins (report) inside that window, then `emit(true)` (a log line only) runs instead. What the owner does next does not undo it: the pause was still nobody's request.
+   */
+  hold(emit: (quiet: boolean) => void): void
+  /** A pause is held, so an interruption beginning now owns it. */
+  holding(): boolean
+  /** The interruption ended some other way (the WebKit audio session left 'interrupted'). */
+  cancelReport(): void
+  /** `dropHeld`: also drop a held pause (a reset), not just the interruption state. */
+  forget(dropHeld?: boolean): void
 }
 
-export function createInterruptionTracker(now: () => number = () => Date.now()): InterruptionTracker {
+export function createInterruptionTracker(
+  now: () => number = () => Date.now(),
+  reportMs: number = INTERRUPTION_REPORT_MS,
+): InterruptionTracker {
   let held: { key: string; beganAt: number | null; pausedAt: number | null } | null = null
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let holdTimer: ReturnType<typeof setTimeout> | null = null
+  let holdEmit: ((quiet: boolean) => void) | null = null
+  const unreport = () => {
+    if (timer !== null) clearTimeout(timer)
+    timer = null
+  }
+  const unhold = () => {
+    if (holdTimer !== null) clearTimeout(holdTimer)
+    holdTimer = holdEmit = null
+  }
   const same = (key: string | undefined) => (held && held.key === key ? held : null)
   return {
     paused(key) {
@@ -33,12 +72,45 @@ export function createInterruptionTracker(now: () => number = () => Date.now()):
     ended(shouldResume, key) {
       const h = same(key)
       held = null
+      unreport() // the interruption is over, whatever came of it (a failed restart files its own trace)
       if (!shouldResume || !h || h.beganAt === null || h.pausedAt === null) return false
       // A clock that jumped between the two reads as far apart: no restart, the safe side.
       return Math.abs(h.beganAt - h.pausedAt) <= INTERRUPTION_PAIR_MS
     },
-    forget() {
+    report(fire) {
+      unreport() // a second "began" is the same interruption: one timer
+      holdEmit?.(true) // a pause held for the window belongs to it
+      unhold()
+      const armed = now()
+      let graced = false
+      const arm = (ms: number): void => {
+        timer = setTimeout(() => {
+          timer = null
+          if (!graced && now() - armed - reportMs > SUSPENDED_MS) {
+            graced = true // the page slept: its end may be queued behind this timer
+            return arm(SLEEP_GRACE_MS)
+          }
+          fire()
+        }, ms)
+      }
+      arm(reportMs)
+    },
+    pending: () => timer !== null,
+    holding: () => holdTimer !== null,
+    hold(emit) {
+      if (timer !== null) return emit(true)
+      unhold()
+      holdEmit = emit
+      holdTimer = setTimeout(() => {
+        unhold()
+        emit(false)
+      }, INTERRUPTION_PAIR_MS)
+    },
+    cancelReport: unreport,
+    forget(dropHeld = false) {
       held = null
+      if (dropHeld) unhold()
+      unreport() // whatever the owner did to the player also ends the wait to report the interruption
     },
   }
 }
@@ -50,7 +122,10 @@ export type InterruptionHost = {
   playing(): boolean
   /** Nothing else is starting it and it has not failed to load. */
   startable(): boolean
-  trace(code: 'session-interrupted' | 'resumed'): void
+  /** The interruption began while it played: a console line now, a Problem later if nothing brings the clip back. */
+  interrupted(): void
+  /** The clip is started again: a log line only (the success case). */
+  trace(code: 'resumed'): void
   resume(): void
 }
 
@@ -62,12 +137,22 @@ export function interruptionHandler(
   return (e) => {
     const key = host.key()
     if (e.phase === 'began') {
-      if (host.playing()) host.trace('session-interrupted')
+      if (host.playing() || calls.holding()) host.interrupted()
       calls.began(key)
       return
     }
     if (!calls.ended(e.shouldResume, key) || host.playing() || !host.startable()) return // playing again, or nothing to play
-    host.trace('resumed')
+    host.trace('resumed') // (ended() above already cancelled the pending report)
     host.resume()
+  }
+}
+
+/** WebKit's audio session API says when the system interrupts the page's audio (not every browser has it). */
+export function watchAudioSession(onInterrupted: () => void, onEnded: () => void): void {
+  try {
+    const session = (navigator as unknown as { audioSession?: EventTarget & { state?: string } }).audioSession
+    session?.addEventListener?.('statechange', () => (session.state === 'interrupted' ? onInterrupted() : onEnded()))
+  } catch {
+    /* no audio session API */
   }
 }

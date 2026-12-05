@@ -113,6 +113,28 @@ describe('frames and the credit', () => {
     await flush()
     expect(sentOf('browser.ack').map((a) => a.upto)).toEqual([1, 3])
   })
+  it('draws the reopened view even if its frames arrive during the old view’s decode', async () => {
+    await watching()
+    const first = session.id
+    drawGate = []
+    frame(3, { title: 'Old view' })
+    await flush()
+    expect(drawGate).toHaveLength(1)
+    client.fakeBrowser.end('ended')
+    await watching()
+    const second = session.id
+    expect(second).not.toBe(first)
+    expect(drawGate).toHaveLength(1)
+
+    drawGate.shift()?.()
+    await flush()
+    expect(drawGate).toHaveLength(1)
+    expect(sentOf('browser.ack').map((ack) => ack.view_id)).toEqual([first, first])
+    drawGate.shift()?.()
+    await flush()
+    expect(sentOf('browser.ack').at(-1)).toMatchObject({ view_id: second, upto: 2 })
+    expect(watchingView().title).toBe('example.com')
+  })
   it('ignores an old or repeated frame, and one for another view', async () => {
     await watching()
     const n = drawn.length
@@ -205,15 +227,17 @@ describe('frames and the credit', () => {
       expect(sentOf('browser.ack').map((a) => a.upto)).toEqual([1, 2, 4])
       expect(shows()).toEqual({ url: four.url, title: four.title, w: 20, h: 10 })
     })
-    it('a decoder that fails for a while: the newest frame is tried again every second until it draws, then shown and acked', async () => {
+    it('tries a failed frame once per retry interval until it draws, then shows and acks it', async () => {
       const fail = { n: 0 }
       failing(fail)
       await watching()
-      fail.n = 4 // both tries at once, and both tries of the first second's retry
+      fail.n = 3 // both initial attempts and the first timed retry
       frame(3, bad)
       await flush()
+      expect(fail.n).toBe(1)
       expect(sentOf('browser.ack').map((a) => a.upto)).toEqual([1, 2])
       await vi.advanceTimersByTimeAsync(REDRAW_MS)
+      expect(fail.n).toBe(0)
       expect(sentOf('browser.ack').map((a) => a.upto)).toEqual([1, 2])
       expect(shows()).toEqual(first)
       await vi.advanceTimersByTimeAsync(REDRAW_MS)

@@ -3,37 +3,31 @@ import Foundation
 /// What the Join field holds, read for the screen: the host to confirm, the arguments of the command, and nothing that could print a code.
 public enum JoinInvite {
   public struct Plan: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
-    public enum Source: Equatable, Sendable {
-      /// The link, rebuilt from what was read: `https://<host>/join#c=<code>`.
-      case link(String)
-      case hostCode(host: String, code: String)
-    }
-    let source: Source
+    /// The link, rebuilt from what was read: `https://<host>/join#c=<code>` (the two-part form, a host and a code, is rebuilt into the same).
+    let link: String
     /// `host` or `host:port`, lowercase: what the owner is asked to confirm.
     public let host: String
 
+    init(link: String, host: String) {
+      self.link = link
+      self.host = host
+    }
+
     public var confirmLine: String { JoinCopy.confirm(host: host) }
 
-    /// The arguments after `talos-app`. `--replace` only after the owner said yes to switching (the command asks first, and never
-    /// accepts it on a first try from here).
+    /// The arguments after `talos-app`: the invite is NOT among them (a code in the arguments shows in `ps`); `-` says "read it from standard
+    /// input". `--replace` only after the owner said yes to switching (the command asks first, and never accepts it on a first try from here).
     public func arguments(replace: Bool = false) -> [String] {
-      var a = ["join"]
-      switch source {
-      case .link(let l): a += ["--link", l]
-      // `--code=<code>` in one word: a code may start with "-", and the command would read a separate word as an option and refuse it.
-      case .hostCode(let h, let c): a += ["--host=\(h)", "--code=\(c)"]
-      }
+      var a = ["join", "--link", "-"]
       if replace { a.append("--replace") }
       return a + ["--json"]
     }
 
+    /// What goes to the command's standard input: the link and the newline it returns at.
+    public var input: String { link + "\n" }
+
     /// The invite code, for taking it out of text.
-    public var secrets: [String] {
-      switch source {
-      case .link(let l): return InviteInput.parse(l)?.code.map { [$0] } ?? []
-      case .hostCode(_, let c): return [c]
-      }
-    }
+    public var secrets: [String] { InviteInput.parse(link)?.code.map { [$0] } ?? [] }
 
     /// A plan prints as its host: the code is never in a log line, a test report or a debugger.
     public var description: String { "JoinPlan(\(host))" }
@@ -41,6 +35,8 @@ public enum JoinInvite {
   }
 
   public static let undoArguments = ["join", "--undo", "--json"]
+  /// Stands alone: no invite, no --replace, no --undo.
+  public static let discardArguments = ["join", "--discard-unfinished", "--json"]
 
   public enum Reading: Equatable, Sendable {
     case empty
@@ -57,12 +53,12 @@ public enum JoinInvite {
     if pasted.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{200B}\u{FEFF}"))).isEmpty { return .empty }
     if let p = InviteInput.parse(pasted) {
       guard let code = p.code else { return .noCode(host: p.host) }
-      return .ready(Plan(source: .link("\(p.origin)/join#c=\(code)"), host: p.host))
+      return .ready(Plan(link: "\(p.origin)/join#c=\(code)", host: p.host))
     }
     let parts = pasted.split(whereSeparator: { $0.isWhitespace })
     if parts.count == 2, let h = InviteInput.parse(String(parts[0])), h.code == nil {
       let code = String(parts[1]).trimmingCharacters(in: CharacterSet(charactersIn: "\"'\u{201C}\u{201D}\u{2018}\u{2019}<>().,;:!?"))
-      if InviteInput.isCode(code) { return .ready(Plan(source: .hostCode(host: h.host, code: code), host: h.host)) }
+      if InviteInput.isCode(code) { return .ready(Plan(link: "\(h.origin)/join#c=\(code)", host: h.host)) }
     }
     return .notALink
   }

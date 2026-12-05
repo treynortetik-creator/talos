@@ -1,11 +1,11 @@
-// A plain line glyph (a magnifying glass, a plus) on the icon set's tile, in the tile colour the owner chose. For the controls
+// A plain line glyph (a magnifying glass, a plus, an hourglass) on the icon set's tile, in the tile colour the owner chose. For the controls
 // that must read at a glance: the owner could not tell the black-figure Search and New thread art apart from a bowl and a
 // scroll. Decorative: the button carries the label. The tile matches the PNG tiles' shape (inset 3 %, corner 21 %).
 import { cn } from './cn.ts'
 import { TILE_FILL, TILE_INK, useIconTile } from './greekIcons.ts'
-import { IconPlus, IconSearch } from './icons.tsx'
+import { IconHourglass, IconPlus, IconSearch } from './icons.tsx'
 
-const GLYPHS = { search: IconSearch, plus: IconPlus } as const
+const GLYPHS = { search: IconSearch, plus: IconPlus, hourglass: IconHourglass } as const
 export type TileGlyphName = keyof typeof GLYPHS
 
 export function TileGlyph({

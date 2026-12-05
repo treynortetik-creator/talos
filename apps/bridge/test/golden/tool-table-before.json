@@ -37,7 +37,7 @@
             },
             "voice_text": {
               "type": "string",
-              "description": "Spoken version, up to 1500 characters, made into audio (attached, or sent just after when it takes longer or in Driving mode). Needs a TTS command on the Mac; the spoken-replies setting does not matter."
+              "description": "Spoken version, up to 1500 characters, made into audio (attached, or sent just after when it takes longer or in Driving mode). Needs a TTS command on the Mac; the spoken-replies setting does not matter. When the reply already has 10 files, the audio is sent as a separate message."
             },
             "silent": {
               "type": "boolean"
@@ -1070,7 +1070,7 @@
             },
             "voice_text": {
               "type": "string",
-              "description": "Spoken version, up to 1500 characters, made into audio (attached, or sent just after when it takes longer or in Driving mode). Needs a TTS command on the Mac; the spoken-replies setting does not matter."
+              "description": "Spoken version, up to 1500 characters, made into audio (attached, or sent just after when it takes longer or in Driving mode). Needs a TTS command on the Mac; the spoken-replies setting does not matter. When the reply already has 10 files, the audio is sent as a separate message."
             },
             "silent": {
               "type": "boolean"
@@ -1902,7 +1902,7 @@
             },
             "voice_text": {
               "type": "string",
-              "description": "Spoken version, up to 1500 characters, made into audio (attached, or sent just after when it takes longer or in Driving mode). Needs a TTS command on the Mac; the spoken-replies setting does not matter."
+              "description": "Spoken version, up to 1500 characters, made into audio (attached, or sent just after when it takes longer or in Driving mode). Needs a TTS command on the Mac; the spoken-replies setting does not matter. When the reply already has 10 files, the audio is sent as a separate message."
             },
             "silent": {
               "type": "boolean"
@@ -2990,7 +2990,7 @@
             },
             "voice_text": {
               "type": "string",
-              "description": "Spoken version, up to 1500 characters, made into audio (attached, or sent just after when it takes longer or in Driving mode). Needs a TTS command on the Mac; the spoken-replies setting does not matter."
+              "description": "Spoken version, up to 1500 characters, made into audio (attached, or sent just after when it takes longer or in Driving mode). Needs a TTS command on the Mac; the spoken-replies setting does not matter. When the reply already has 10 files, the audio is sent as a separate message."
             },
             "silent": {
               "type": "boolean"
@@ -3822,7 +3822,7 @@
             },
             "voice_text": {
               "type": "string",
-              "description": "Spoken version, up to 1500 characters, made into audio (attached, or sent just after when it takes longer or in Driving mode). Needs a TTS command on the Mac; the spoken-replies setting does not matter."
+              "description": "Spoken version, up to 1500 characters, made into audio (attached, or sent just after when it takes longer or in Driving mode). Needs a TTS command on the Mac; the spoken-replies setting does not matter. When the reply already has 10 files, the audio is sent as a separate message."
             },
             "silent": {
               "type": "boolean"
@@ -4674,7 +4674,7 @@
             },
             "voice_text": {
               "type": "string",
-              "description": "Spoken version, up to 1500 characters, made into audio (attached, or sent just after when it takes longer or in Driving mode). Needs a TTS command on the Mac; the spoken-replies setting does not matter."
+              "description": "Spoken version, up to 1500 characters, made into audio (attached, or sent just after when it takes longer or in Driving mode). Needs a TTS command on the Mac; the spoken-replies setting does not matter. When the reply already has 10 files, the audio is sent as a separate message."
             },
             "silent": {
               "type": "boolean"
@@ -5338,7 +5338,7 @@
             },
             "voice_text": {
               "type": "string",
-              "description": "Spoken version, up to 1500 characters, made into audio (attached, or sent just after when it takes longer or in Driving mode). Needs a TTS command on the Mac; the spoken-replies setting does not matter."
+              "description": "Spoken version, up to 1500 characters, made into audio (attached, or sent just after when it takes longer or in Driving mode). Needs a TTS command on the Mac; the spoken-replies setting does not matter. When the reply already has 10 files, the audio is sent as a separate message."
             },
             "silent": {
               "type": "boolean"
@@ -6245,7 +6245,7 @@
             },
             "voice_text": {
               "type": "string",
-              "description": "Spoken version, up to 1500 characters, made into audio (attached, or sent just after when it takes longer or in Driving mode). Needs a TTS command on the Mac; the spoken-replies setting does not matter."
+              "description": "Spoken version, up to 1500 characters, made into audio (attached, or sent just after when it takes longer or in Driving mode). Needs a TTS command on the Mac; the spoken-replies setting does not matter. When the reply already has 10 files, the audio is sent as a separate message."
             },
             "silent": {
               "type": "boolean"

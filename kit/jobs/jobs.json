@@ -19,7 +19,7 @@
       "Edit(/{{TALOS_HOME}}/memory/briefs/**)",
       "Edit(/{{TALOS_HOME}}/wiki/**)",
       "Bash(bash {{TALOS_HOME}}/scripts/memory/refresh-index.sh)",
-      "Bash(python3 {{TALOS_HOME}}/scripts/wiki-lint.py wiki --extra-dir memory)"
+      "Bash(bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/wiki-lint.py wiki --extra-dir memory)"
     ],
     "created": "2026-10-01T00:00:00",
     "updated": "2026-10-01T00:00:00"
@@ -90,7 +90,7 @@
       "Grep(/{{TALOS_HOME}}/**)",
       "Glob(/{{TALOS_HOME}}/**)",
       "Bash(date)",
-      "Bash(python3 {{TALOS_HOME}}/scripts/state-sweep.py)"
+      "Bash(bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/state-sweep.py)"
     ],
     "created": "2026-10-01T00:00:00",
     "updated": "2026-10-01T00:00:00"
@@ -112,11 +112,11 @@
       "Grep(/{{TALOS_HOME}}/**)",
       "Glob(/{{TALOS_HOME}}/**)",
       "Bash(date)",
-      "Bash(python3 {{TALOS_HOME}}/scripts/dream/collect.py)",
-      "Bash(python3 {{TALOS_HOME}}/scripts/dream/budget.py)",
-      "Bash(python3 {{TALOS_HOME}}/scripts/dream/verify_quotes.py)",
-      "Bash(python3 {{TALOS_HOME}}/scripts/dream/apply.py)",
-      "Bash(python3 {{TALOS_HOME}}/scripts/dream/digest.py)",
+      "Bash(bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/dream/collect.py)",
+      "Bash(bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/dream/budget.py)",
+      "Bash(bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/dream/verify_quotes.py)",
+      "Bash(bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/dream/apply.py)",
+      "Bash(bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/dream/digest.py)",
       "Edit(/{{TALOS_HOME}}/memory/dream/**)",
       "Write(/{{TALOS_HOME}}/memory/dream/**)"
     ],
@@ -129,7 +129,7 @@
     "name": "Talos Watch AM",
     "description": "Quiet morning check-in: a plain command (no Claude, no model) that stays silent unless a calendar event is close, a STATE.md date is inside 48 hours, or an event changed. Needs ~/.config/talos/watcher.json; see setup/quiet-checkins.md. Ships disabled.",
     "kind": "command",
-    "command": "python3 {{TALOS_HOME}}/scripts/watcher.py --job am",
+    "command": "bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/watcher.py --job am",
     "time": "09:45",
     "days": "weekdays",
     "catchup_min": 60,
@@ -145,7 +145,7 @@
     "name": "Talos Watch MID",
     "description": "Quiet midday check-in: a plain command (no Claude, no model) that stays silent unless a calendar event is close, a STATE.md date is inside 48 hours, or an event changed. Needs ~/.config/talos/watcher.json; see setup/quiet-checkins.md. Ships disabled.",
     "kind": "command",
-    "command": "python3 {{TALOS_HOME}}/scripts/watcher.py --job mid",
+    "command": "bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/watcher.py --job mid",
     "time": "12:15",
     "days": "weekdays",
     "catchup_min": 60,
@@ -161,7 +161,7 @@
     "name": "Talos Watch PM",
     "description": "Quiet afternoon check-in: a plain command (no Claude, no model) that stays silent unless a calendar event is close, a STATE.md date is inside 48 hours, or an event changed. Needs ~/.config/talos/watcher.json; see setup/quiet-checkins.md. Ships disabled.",
     "kind": "command",
-    "command": "python3 {{TALOS_HOME}}/scripts/watcher.py --job pm",
+    "command": "bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/watcher.py --job pm",
     "time": "14:45",
     "days": "weekdays",
     "catchup_min": 60,
@@ -177,7 +177,7 @@
     "name": "Talos Watch EVE",
     "description": "Quiet evening check-in: a plain command (no Claude, no model) that stays silent unless a calendar event is close, a STATE.md date is inside 48 hours, or an event changed. Needs ~/.config/talos/watcher.json; see setup/quiet-checkins.md. Ships disabled.",
     "kind": "command",
-    "command": "python3 {{TALOS_HOME}}/scripts/watcher.py --job eve",
+    "command": "bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/watcher.py --job eve",
     "time": "18:45",
     "days": "weekdays",
     "catchup_min": 60,

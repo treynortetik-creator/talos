@@ -17,6 +17,7 @@ export PYTHONDONTWRITEBYTECODE=1
 set -u
 KIT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$KIT/scripts/_test-env.sh"
+. "$KIT/scripts/_talos_py.sh"; talos_use_python; talos_use_git   # a child of upgrade.sh and install.sh: python3 and git by path, never the Apple stubs
 T="$(mktemp -d)" || { echo "mktemp -d failed; refusing to run" >&2; exit 2; }
 # Without this guard an empty $T turns every path below into a filesystem-root write
 # ("/empty", "/install"). Found by adversarial review 2026-08-26.
@@ -73,7 +74,7 @@ for f in START-HERE.md BOOTSTRAP.md SETUP-INTERVIEW.md HOMEWORK.md SEED-WIKI.md 
          setup/local-models.md setup/dream-cycle.md setup/quiet-checkins.md \
          .claude/skills/talos-interview/SKILL.md scripts/onboarding-state.py scripts/test-onboarding.sh .claude/skills/talos-hands-free/SKILL.md .claude/skills/talos-go-public/SKILL.md \
          scripts/_test-env.sh scripts/test-hub-fence.sh scripts/test-action-rules.sh scripts/test-memory-reflex.sh scripts/test-bsd-sed-guard.sh \
-         scripts/test-dream.sh scripts/test-watcher.sh scripts/test-gopublic.sh scripts/test-localmodels.sh scripts/test-settings-merge.sh; do
+         scripts/test-dream.sh scripts/test-watcher.sh scripts/test-gopublic.sh scripts/test-localmodels.sh scripts/test-settings-merge.sh scripts/test-noclt.sh; do
   [ -e "$KIT/$f" ] || missing="$missing $f"
 done
 # docs/ is in the kit repo but deliberately not copied into an agent folder (.releaseignore), so its files are only required in the clone

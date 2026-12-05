@@ -302,6 +302,20 @@ struct OnboardingSignInTests {
     #expect(t.read("login-starts").split(separator: "\n").count == 1, "one login only")
   }
 
+  /// With no Claude, the sign-in ends at once (it never pauses). That end must stay the state: before the fix, `start` set "waiting" after
+  /// its lock, so a quick end could be written over and the setup step spun for good.
+  @Test func aSignInThatEndsAtOnceStaysEndedAndIsNeverOverwrittenByWaiting() async throws {
+    var spun = 0
+    for _ in 0..<400 {
+      let c = ClaudeSignInCoordinator()
+      #expect(c.start(claude: nil, env: [:]))
+      _ = waitUntil(timeout: 5) { !c.isRunning }
+      if c.state != .finished(.noClaude) { spun += 1 }
+      c.stopNow()
+    }
+    #expect(spun == 0, "a sign-in with no Claude was left waiting \(spun) times in 400")
+  }
+
   /// The card's watcher and the setup window's `onChange` slot are separate: a window created after the card (its model sets the slot) must not
   /// take the watcher away, or a successful sign-in would never restart Main or close the card.
   @Test func aWindowTakingTheOnChangeSlotDoesNotSilenceTheCardsWatcher() async throws {

@@ -38,7 +38,7 @@ const REAL_TOOLS = [
   'bash', 'env', 'git', 'python3', 'node', 'pnpm', 'bun', 'sh', 'awk', 'sed', 'grep', 'ls', 'tar', 'mkdir', 'cp', 'chmod',
   'cat', 'printf', 'dirname', 'basename', 'tr', 'date', 'mktemp', 'rm', 'head', 'tail', 'uname', 'id', 'find', 'cut',
   'sort', 'wc', 'readlink', 'sleep', 'mv', 'touch', 'diff', 'xargs', 'tee', 'expr', 'test', 'true', 'false', 'ln', 'stat',
-  'uniq', 'seq', 'realpath', 'hostname', 'od', 'sha256sum', 'shasum', 'perl', 'rmdir', 'cksum', 'cmp',
+  'uniq', 'seq', 'realpath', 'hostname', 'od', 'sha256sum', 'shasum', 'perl', 'rmdir', 'cksum', 'cmp', 'xcode-select',
 ] // biome-ignore format: one tool list
 
 function which(name: string): string | undefined {

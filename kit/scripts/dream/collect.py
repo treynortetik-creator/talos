@@ -30,6 +30,38 @@ from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as C  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+try:
+    import _talos_git as _tg  # noqa: E402  (a real git or none: never Apple's install-dialog stub)
+except ImportError:           # a lone copy of this file without its neighbours: the same rule, inline
+    import shutil as _sh
+    import types as _types
+
+    def _real_git(env=None):
+        env = os.environ if env is None else env
+        g = _sh.which("git", path=env.get("PATH"))
+        if not g:
+            return None
+        stub = env.get("TALOS_TEST_SHIM_GIT") or env.get("TALOS_TEST_SHIM_PYTHON")
+        stubs = [env.get("TALOS_TEST_SHIM_GIT") or "/usr/bin/git", env.get("TALOS_TEST_SHIM_PYTHON") or "/usr/bin/python3"]
+        if any(g == s or (os.path.exists(g) and os.path.exists(s) and os.path.samefile(g, s)) for s in stubs) and (sys.platform == "darwin" or stub):
+            xs = _sh.which("xcode-select", path=env.get("PATH"))   # no xcode-select to ask counts as no tools
+            try:
+                if xs is None or subprocess.run([xs, "-p"], capture_output=True, timeout=10).returncode != 0:
+                    return None
+            except Exception:
+                return None
+        return g
+
+    def _git_dir_above(path):
+        d = os.path.abspath(path)
+        while not os.path.lexists(os.path.join(d, ".git")):
+            if os.path.dirname(d) == d:
+                return None
+            d = os.path.dirname(d)
+        return d
+
+    _tg = _types.SimpleNamespace(real_git=_real_git, git_dir_above=_git_dir_above, source_commit=lambda src: "")
 
 NOTE_CHARS = {"wiki": 6000, "daily-log": 5000}
 EXCERPT_CHARS = 420
@@ -39,9 +71,17 @@ FM_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.S)
 STALE_OUTPUTS = ("verified.json", "dropped.json", "verify-summary.json", "judged.json", "run.json", "digest.txt")
 
 
+def _git_bin():
+    """A real git, and only in a folder that has its own .git: never Apple's install-dialog stub, never a tarball with no .git."""
+    return _tg.real_git() if os.path.lexists(os.path.join(C.ROOT, ".git")) else None
+
+
 def git(*args, timeout=60):
+    g = _git_bin()
+    if not g:
+        return ""
     try:
-        r = subprocess.run(["git", "-C", C.ROOT, "-c", "core.quotepath=off"] + list(args),
+        r = subprocess.run([g, "-C", C.ROOT, "-c", "core.quotepath=off"] + list(args),
                            capture_output=True, text=True, timeout=timeout)
         return r.stdout if r.returncode == 0 else ""
     except Exception:
@@ -49,8 +89,11 @@ def git(*args, timeout=60):
 
 
 def git_is_own_repo():
+    g = _git_bin()
+    if not g:
+        return False
     try:
-        r = subprocess.run(["git", "-C", C.ROOT, "rev-parse", "--show-prefix"], capture_output=True, text=True, timeout=20)
+        r = subprocess.run([g, "-C", C.ROOT, "rev-parse", "--show-prefix"], capture_output=True, text=True, timeout=20)
         return r.returncode == 0 and r.stdout.strip() == ""
     except Exception:
         return False

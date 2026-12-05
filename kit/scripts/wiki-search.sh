@@ -12,6 +12,7 @@
 #
 # Usage:  scripts/wiki-search.sh "<term>" [wiki-dir]
 set -uo pipefail
+_tp="$(cd "$(dirname "$0")" && pwd)/_talos_py.sh"; [ ! -f "$_tp" ] || { . "$_tp"; talos_use_python; talos_use_git; }   # python3 and git by path, never the Apple stubs
 
 TERM_RAW="${1:-}"
 WIKI="${2:-}"

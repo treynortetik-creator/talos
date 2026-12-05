@@ -1,12 +1,12 @@
-// The one place an untrusted page becomes an iframe, and the full-viewport overlay around it. Users: HTML previews
-// (`/media/:id/page`, features/threads/Attachments.tsx) and MCP app views (`/media/:id/app`, features/apps).
+// The one place an untrusted page becomes an iframe, and the full-viewport overlay around it. Users: HTML page cards
+// (features/pages/HtmlFrameCard.tsx: `/media/:id/page` and `/p/:id/frame`) and MCP app views (`/media/:id/app`, features/apps).
 //
 // The attributes are fixed here and cannot be passed in: `sandbox="allow-scripts"` (an opaque origin: no cookies, no
 // storage, no parent access, no forms, popups, modals, downloads or top navigation), `referrerpolicy="no-referrer"`
 // and no `allow` (no camera, microphone, geolocation, clipboard, payment, fullscreen). Never add `allow-same-origin`:
 // test/apps/sandbox-lint.test.ts fails on it anywhere in apps/web/src.
 
-import { PAGE_SANDBOX_ATTR } from '@talos-app/protocol'
+import { OPEN_LINK_MESSAGE, PAGE_SANDBOX_ATTR } from '@talos-app/protocol'
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type RefObject,
@@ -17,6 +17,7 @@ import {
   useState,
 } from 'react'
 import { coarsePointer } from '../lib/native.ts'
+import { getPlatform } from '../lib/platform.ts'
 
 /** Any touch screen (an iPad with a trackpad reports a fine pointer, yet a finger still swipes its fullscreen away). */
 const touchScreen = () =>
@@ -37,10 +38,20 @@ export type SandboxedFrameProps = {
   className?: string
   loading?: 'lazy' | 'eager'
   onLoad?: () => void
+  /** Open links the framed page asks for (the relay's link script, agent pages only). Off for MCP app views, whose own link flow confirms first. */
+  openLinks?: boolean
   ref?: RefObject<HTMLIFrameElement | null>
 }
 
-export function SandboxedFrame({ title, src, className, loading, onLoad, ref }: SandboxedFrameProps) {
+export function SandboxedFrame({
+  title,
+  src,
+  className,
+  loading,
+  onLoad,
+  openLinks = false,
+  ref,
+}: SandboxedFrameProps) {
   const own = useRef<HTMLIFrameElement | null>(null)
   const [held, setHeld] = useState(false)
   const setRef = useCallback(
@@ -56,6 +67,34 @@ export function SandboxedFrame({ title, src, className, loading, onLoad, ref }: 
   // show it again.
   // Installed before paint, so the guard knows the box the owner is in before a fast page can take focus.
   useLayoutEffect(() => installFrameFocusGuard(own.current, () => setHeld(true)), [])
+  // A link followed inside the page (the relay's link script, packages/protocol csp.ts) arrives as a message from this frame and
+  // opens outside it. Only this frame's own window counts, and only inside the owner's gesture: the click in the frame
+  // activates the parent, a page posting on its own timer does not, so a page cannot open tabs by itself. Activation alone only
+  // says the owner clicked somewhere in the app (Send, say), so the frame must also hold focus: a click inside it focuses it.
+  // Opt-in (`openLinks`): MCP app views never listen, so an app cannot skip their link confirmation.
+  useEffect(() => {
+    if (!openLinks) return
+    const onMessage = (e: MessageEvent) => {
+      const win = own.current?.contentWindow
+      if (!win || e.source !== win) return
+      const d: unknown = e.data
+      if (typeof d !== 'object' || d === null) return
+      const { type, href } = d as { type?: unknown; href?: unknown }
+      if (type !== OPEN_LINK_MESSAGE || typeof href !== 'string') return
+      // Never the app's own origin: the frame resolves a relative or empty link against it, and a page cannot send the owner
+      // into the app (or an API route) this way.
+      try {
+        if (new URL(href).origin === location.origin) return
+      } catch {
+        return
+      }
+      if (!(navigator.userActivation?.isActive ?? true)) return
+      if (document.activeElement !== own.current) return
+      getPlatform().openExternal(href)
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [openLinks])
   return (
     <>
       <iframe

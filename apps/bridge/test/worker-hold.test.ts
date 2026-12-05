@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Frame, MainStatus } from '@talos-app/protocol'
 import { callHeldMs, callNote, callSignal, detachedCall, heldNote, progressNotify, runCall } from '../src/call-note.ts'
+import { SeenTracker } from '../src/context.ts'
 import { type HubAckT, HubClient } from '../src/hub/client.ts'
 import { nullLogger } from '../src/log.ts'
 import { mainStateText, writeMainState } from '../src/supervisor/main-state.ts'
@@ -357,7 +358,7 @@ describe('the tool result and the wiring of the call', () => {
     ({
       clock: { now: () => Date.parse('2026-12-01T00:00:00.000Z') },
       store: { addMessage() {}, outboxGet: () => undefined, deleteMessage() {}, setSeq() {} },
-      seen: { answered() {} },
+      seen: new SeenTracker(),
       transport,
     }) as never
   const message = {

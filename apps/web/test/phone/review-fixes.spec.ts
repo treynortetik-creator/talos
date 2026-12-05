@@ -27,15 +27,13 @@ test.describe('phone', () => {
     await expect(page.getByTestId('session-status')).toContainText('waiting on CI')
   })
 
-  test('L4: closing Thread settings puts focus back on the ⋯ that opened it, not the page', async ({ page }) => {
+  test('L4: the menu row ⋯ opens the thread Overview page and the menu goes away', async ({ page }) => {
     await openThread(page)
     await openPhoneMenu(page)
     await page.getByTestId('phone-menu').getByTestId('thread-more-general').click()
-    const sheet = page.getByTestId('thread-settings')
-    await expect(sheet).toBeVisible()
-    await sheet.getByRole('button', { name: 'Cancel' }).click()
-    await expect(sheet).toBeHidden()
-    await expect(page.getByTestId('phone-menu').getByTestId('thread-more-general')).toBeFocused()
+    await expect(page.getByTestId('thread-overview')).toBeVisible()
+    await expect(page.getByTestId('phone-menu')).toBeHidden()
+    await expect(page).toHaveURL(/\/t\/general\/overview$/)
   })
 
   test('L5: a topic set elsewhere beats a stale local note in the thread settings', async ({ page }) => {
@@ -50,7 +48,7 @@ test.describe('phone', () => {
         ),
       })),
     )
-    await openThreadSettings(page)
+    await openThreadSettings(page, 'Instructions')
     await expect(page.getByLabel('What goes here')).toHaveValue('NEW TOPIC')
   })
 

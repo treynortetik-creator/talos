@@ -242,8 +242,7 @@ extension WorkerManager {
       if !heldLate { return true }
     }
     // the typing guard, like the screen: unread is not "nobody is typing"
-    let clients = run(tmux(id).listClientsActivity())
-    guard clients.ok, let activity = TmuxCommands.parseClientActivity(clients.out) else { return true }
+    guard let activity = clientActivities(id, fresh: true) else { return true }
     // in copy mode nothing sent is typing; a mode that cannot be read is not "no mode". Nothing is settled or dropped either: the
     // pointer waits, its deadline now counts, and the thread is told once (a mode that cannot be read says nothing).
     let mode = inCopyMode(id)
@@ -385,8 +384,7 @@ extension WorkerManager {
   /// line deletes less, never more. A client that attaches between that look and the send has no time to type.
   private func clearOurLine(_ id: String) -> Bool {
     guard boxHoldsOnlyOurLine(id) else { return false }
-    let clients = run(tmux(id).listClientsActivity())
-    guard clients.ok, TmuxCommands.parseClientActivity(clients.out)?.isEmpty == true else { return false }
+    guard clientActivities(id, fresh: true)?.isEmpty == true else { return false }
     // a Backspace in copy mode clears nothing, and must not count as a round: sent only if the pane is in no mode, in one invocation
     return sendUnlessInMode(tmux(id).sendBackspacesUnlessInMode(PointerTyper.text.count), id: id, intent: .box(.ours)) == .sent
   }

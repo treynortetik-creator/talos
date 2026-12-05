@@ -348,6 +348,11 @@ const FOLDER_ONLY: Record<string, string[]> = {
     "import { existsSync, readdirSync, readFileSync, realpathSync, renameSync } from 'node:fs'",
     'return realpathSync(p.home)', // the Talos home: a folder (the join marker is signed over it)
   ],
+  // the app python's tree is a folder; every file the guard resolves goes through realFileOrNull (real-file.ts)
+  'guards/pip-guard.ts': [
+    "import { closeSync, openSync, readSync, realpathSync, statSync } from 'node:fs'",
+    'return realpathSync(p)',
+  ],
   'last-good.ts': ['realpathSync,', 'return realpathSync(p)'],
   'mcp-config.ts': [
     "import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'",
@@ -395,7 +400,7 @@ const FOLDER_ONLY: Record<string, string[]> = {
   // the threads folder and the agent folder, compared (a link anywhere is refused): folders only
   'supervisor/thread-state-seed.ts': [
     'realpathSync,',
-    "fine = fine && !lstatSync(dir).isSymbolicLink() && realpathSync(dir) === join(realpathSync(agentDir), 'threads')",
+    'fine = fine && !lstatSync(dir).isSymbolicLink() && realpathSync(dir) === join(realpathSync(agentDir), sub)',
   ],
   'supervisor/worker-hook.ts': ['realpathSync,', 'return realpathSync(p)'],
   'worker-lifecycle/worker-launch.ts': ["import { realpathSync } from 'node:fs'", 'return realpathSync(cwd)'],

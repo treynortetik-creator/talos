@@ -3,7 +3,7 @@
 // Vitest step retried scripts/root-install-v1-gate.test.ts after 862 s and spent another 862 s on it, holding a CI slot for two hours.
 // This reads every place that can set a retry, so none comes back: Vitest, Vite and Playwright configs (every one, by name), shell
 // and workflow commands, per-test options and calls in the test files, and xcodebuild. `retryFindings` is the reader; the last test
-// shows it fails on each pattern. (A download's own curl --retry is not a test retry.) The tests of each command line are in
+// shows it fails on each pattern (also bun --rerun-each, Playwright --repeat-each above 1 and swift test's --maximum-repetitions above 1 and --repeat-until, and xcodebuild's repeat flags). (A download's own curl --retry is not a test retry.) The tests of each command line are in
 // ci-local-jobs.test.ts, ci-affected.test.ts and ci-local-check-titan.test.ts.
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -51,10 +51,20 @@ function retryFindings(file: string, text: string): string[] {
     if ((isCommandFile(file) || isScript(file)) && !/\bcurl\b/.test(l)) {
       if (/--retry-failed|--retries\b/.test(l)) hit('a retry flag')
       if (/--retry(=|\s+)(?!0\b)\S/.test(l)) hit('a retry flag with a value other than 0')
+      // bun test --rerun-each N runs every file N times; Playwright --repeat-each N runs every test N times (1 is the default)
+      if (/--rerun-each\b/.test(l)) hit('bun --rerun-each')
+      if (/--repeat-each(=|\s+)(?!1\b)\S/.test(l)) hit('Playwright --repeat-each above 1')
+      // swift test (Swift Testing): --maximum-repetitions N repeats a test (1 is the default), --repeat-until pass|fail repeats until then
+      if (/--maximum-repetitions(=|\s+)(?!1\b)\S/.test(l)) hit('swift test --maximum-repetitions above 1')
+      if (/--repeat-until\b/.test(l)) hit('swift test --repeat-until')
     }
     // xcodebuild reruns a failed test by itself
-    if (!isTest(file) && /-retry-tests-on-failure|-test-repetition-mode|-test-iterations/.test(l))
+    if (
+      !isTest(file) &&
+      /-retry-tests-on-failure|-test-repetition-mode|-run-tests-until-failure|-test-repetition-relaunch-enabled/.test(l)
+    )
       hit('an xcodebuild retry')
+    if (!isTest(file) && /-test-iterations(=|\s+)(?!1\b)\S/.test(l)) hit('xcodebuild -test-iterations above 1')
   }
   return out
 }
@@ -142,6 +152,16 @@ describe('no retries anywhere', () => {
       ['x/ci.sh', 'pnpm test --retry=$RETRIES'],
       ['x/ci.sh', 'bun run test-parallel.ts --retry-failed'],
       ['x/ci.sh', 'playwright test --retries=2'],
+      ['x/ci.sh', 'bun test --rerun-each 3'],
+      ['x/ci.sh', 'bun test --rerun-each=2 apps/bridge'],
+      ['x/ci.sh', 'playwright test --repeat-each 3'],
+      ['x/ci.sh', 'playwright test --repeat-each=$N'],
+      ['x/ci.sh', 'swift test --maximum-repetitions 5'],
+      ['x/ci.sh', 'swift test --maximum-repetitions=3 --repeat-until pass'],
+      ['x/ci.sh', 'swift test --repeat-until fail'],
+      ['x/ci.sh', 'xcodebuild test -run-tests-until-failure'],
+      ['x/ci.sh', 'xcodebuild test -test-iterations 5'],
+      ['x/ci.sh', 'xcodebuild test -test-repetition-relaunch-enabled YES'],
       ['x/ci.sh', 'xcodebuild test -retry-tests-on-failure'],
       ['x/ci.sh', 'xcodebuild test -test-repetition-mode retry-on-failure'],
       ['.github/workflows/ci.yml', '        run: pnpm test --retry=2'],
@@ -157,6 +177,12 @@ describe('no retries anywhere', () => {
       ['vitest.config.ts', 'retry: 0,'],
       ['apps/web/playwright.config.ts', '  retries: 0,'],
       ['x/ci.sh', 'pnpm test --retry=0 --reporter=default'],
+      ['x/ci.sh', 'playwright test --repeat-each 1'],
+      ['x/ci.sh', 'playwright test --repeat-each=1'],
+      ['x/ci.sh', 'bun test apps/bridge'],
+      ['x/ci.sh', 'swift test --parallel'],
+      ['x/ci.sh', 'swift test --maximum-repetitions 1'],
+      ['x/ci.sh', 'xcodebuild test -test-iterations 1'],
       ['x/ci.sh', 'curl -fsSL --retry 2 -o f.part "$url"'],
       ['x/ci.sh', '# pnpm test --retry=1 (a comment)'],
       ['apps/a/test/a.test.ts', 'expect(x).toBe(1)'],

@@ -745,6 +745,45 @@ describe('R1-7 and R1-8, python, and what is printed', () => {
   })
 })
 
+// G2: the kit's hook commands now pick TALOS_PYTHON (and the statusLine runs no git). A kit hook whose script is gone is still the kit's
+// own and removable in every form the kit ever shipped, and a command that merely looks like one is not.
+describe('the kit hook forms, old and new', () => {
+  const template = JSON.parse(readFileSync(join(REPO, 'kit', 'templates', 'dot-claude', 'settings.json'), 'utf8')) as {
+    hooks: Record<string, { hooks: { command?: string }[] }[]>
+    statusLine: { command: string }
+  }
+  const shipped = [
+    ...Object.values(template.hooks).flatMap((gs) => gs.flatMap((g) => g.hooks.map((h) => h.command ?? ''))),
+    template.statusLine.command,
+  ].filter((c) => c.includes('hooks/'))
+  const OLD_STATUSLINE =
+    'd="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; f="$d/hooks/statusline.py"; [ -f "$f" ] || exit 0; command -v python3 >/dev/null 2>&1 || exit 0; python3 "$f"'
+
+  it('every command the template ships is a kit hook: gone script removable, present script left alone', () => {
+    expect(shipped.length).toBeGreaterThan(20)
+    for (const c of shipped) {
+      const d = tmp('kitform-')
+      mkdirSync(join(d, 'hooks'))
+      const name = /hooks\/([A-Za-z0-9_.-]+\.(?:py|sh))/.exec(c)?.[1] as string
+      expect(hookProblem(c, d)?.removable, `gone: ${name}`).toBe(true)
+      writeFileSync(join(d, 'hooks', name), '')
+      expect(hookProblem(c, d), `present: ${name}`).toBeUndefined()
+    }
+  })
+  it('the statusLine of earlier kits (with its git fallback) is still recognised', () => {
+    const d = tmp('kitform-')
+    expect(hookProblem(OLD_STATUSLINE, d)?.removable).toBe(true)
+  })
+  it("the new statusLine form is the kit's and runs no git", () => {
+    expect(template.statusLine.command).not.toContain('git ')
+    expect(template.statusLine.command).toContain('TALOS_PYTHON')
+  })
+  it("an owner's hook that only mentions a hook path is not taken for the kit's", () => {
+    const d = tmp('kitform-')
+    expect(hookProblem('my-wrapper f="$CLAUDE_PROJECT_DIR/hooks/gone.py"', d)).toBeUndefined()
+  })
+})
+
 describe('R2-1: every form hookCommand has written', () => {
   const deny = `printf '%s\\n' '${GUARD_HOOK_GONE_JSON}'`
   const cache = 'BUN_RUNTIME_TRANSPILER_CACHE_PATH=0'

@@ -107,7 +107,13 @@ const jobIs = (id: string, ok: (j: ListedJob) => boolean) => (jobs: ListedJob[])
  * a fixed wait that gave up quietly left a slower list's groups shut for good, and its rows were never found.
  */
 async function openSchedules(page: Page, ...ids: string[]) {
-  await page.getByRole('link', { name: 'Schedules' }).first().click()
+  // the phone's tab, or the sidebar menu's item on a computer
+  if ((page.viewportSize()?.width ?? 0) >= 768) await page.getByTestId('utility-trigger').hover()
+  await page
+    .getByRole('link', { name: 'Schedules' })
+    .or(page.getByRole('menuitem', { name: /^Schedules/ }))
+    .first()
+    .click()
   await expect(page.getByRole('heading', { level: 1, name: 'Schedules' })).toBeVisible()
   if (ids.length > 0)
     await listed(page, (jobs) => ids.every((id) => jobs.some((j) => j.id === id)), `a list with ${ids.join(', ')}`)

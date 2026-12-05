@@ -1,6 +1,6 @@
 // In the Mac app the Terminal screen is a native view, and the only thing that leaves the page is the `terminal_view` message to the
 // shell: no request to the relay, no socket frame. In a browser or on a phone it is the read-only view (test/terminal/remote-*.test.ts).
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TerminalScreen } from '../../src/features/terminal/TerminalScreen.tsx'
@@ -82,14 +82,19 @@ describe('in a browser or on a phone (no Mac app)', () => {
 
   it('lists the Terminal item only when the Mac lists the terminal view', () => {
     expect(getShell()).toBeNull()
+    // the sidebar's entry is an item of its menu, which opens when an arrow key is pressed on the Settings row
+    const openMenu = () => fireEvent.keyDown(screen.getByRole('button', { name: /^Settings/ }), { key: 'ArrowUp' })
     mount('/', <Sidebar />, oldMac())
-    expect(screen.queryByRole('link', { name: /Terminal/ })).toBeNull()
+    openMenu()
+    expect(screen.getByRole('menuitem', { name: 'Settings' })).toBeTruthy()
+    expect(screen.queryByRole('menuitem', { name: /Terminal/ })).toBeNull()
     cleanup()
     mount('/', <BottomBar />, oldMac())
     expect(screen.queryByRole('link', { name: /Terminal/ })).toBeNull()
     cleanup()
     mount('/')
-    expect(screen.getByRole('link', { name: /Terminal/ })).toBeTruthy()
+    openMenu()
+    expect(screen.getByRole('menuitem', { name: /Terminal/ })).toBeTruthy()
   })
 
   it("shows the read-only view's card at /terminal, not the native space, and sends nothing", async () => {
@@ -121,12 +126,13 @@ describe('in the Mac app', () => {
     }
   })
 
-  it('lists Terminal in the sidebar, between Search and Settings, as a link to /terminal', () => {
+  it("lists Terminal in the sidebar's menu, before Settings, as a link to /terminal", () => {
     mount('/')
-    const link = screen.getByRole('link', { name: /Terminal/ })
+    fireEvent.keyDown(screen.getByRole('button', { name: /^Settings/ }), { key: 'ArrowUp' }) // opens the menu
+    const link = screen.getByRole('menuitem', { name: /Terminal/ })
     expect(link.getAttribute('href')).toBe('/terminal')
-    const names = screen.getAllByRole('link').map((a) => a.textContent)
-    expect(names.indexOf('Terminal')).toBeGreaterThan(names.indexOf('Search'))
+    const names = screen.getAllByRole('menuitem').map((a) => a.textContent)
+    expect(names.indexOf('Terminal')).toBeGreaterThan(names.indexOf('Nyx'))
     expect(names.indexOf('Terminal')).toBeLessThan(names.indexOf('Settings'))
   })
 

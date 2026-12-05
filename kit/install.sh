@@ -82,6 +82,8 @@
 set -eu
 
 KIT="$(cd "$(dirname "$0")" && pwd)"
+# python3 and git by path, never Apple's stubs (no command line tools): the Talos app sets TALOS_PYTHON (scripts/_talos_py.sh)
+. "$KIT/scripts/_talos_py.sh"; talos_use_git
 # Chronos lives in this repository (apps/chronos, beside kit/): the standalone chronos repository is frozen at 48846b3 and no longer
 # maintained (the owner, 2026-11-19; apps/chronos/PROVENANCE.md). Nothing here clones or fetches it.
 CHRONOS_BUNDLED="$(cd "$KIT/.." 2>/dev/null && pwd)/apps/chronos"
@@ -149,10 +151,11 @@ step "Checking this computer"
 # TALOS_INSTALL_OS (tests only, as in the root install.sh) stands in for `uname -s`; the kit tests fake launchctl, so they run anywhere.
 # Chronos runs on macOS (launchd) and on Linux (a systemd user timer; with no user systemd it still installs, and says what it needs).
 case "${TALOS_INSTALL_OS:-$(uname -s)}" in Darwin|Linux) ;; *) echo "Talos's scheduler (Chronos) runs on macOS and Linux, and this computer is neither." >&2; [ "$DO_CHRONOS" = 0 ] || exit 1 ;; esac
-PY="$(command -v python3 || true)"
-[ -n "$PY" ] || { echo "python3 not found. Run: xcode-select --install  (accept the dialog; it can take 15-40 minutes and looks frozen), then re-run this." >&2; exit 1; }
+PY="$(talos_py || true)"
+[ -n "$PY" ] || { echo "python3 not found. Open the Talos app to finish setup (it brings its own). Without the app, run: xcode-select --install  (accept the dialog; it can take 15-40 minutes and looks frozen), then re-run this." >&2; exit 1; }
 "$PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' || { echo "Python 3.9 or newer is required." >&2; exit 1; }
-command -v git >/dev/null 2>&1 || { echo "git not found. Run: xcode-select --install" >&2; exit 1; }
+# git is optional: only the day-zero commit and the weekly snapshot use it, and both are skipped with a note when there is none
+HAVE_GIT=0; git --version >/dev/null 2>&1 && HAVE_GIT=1
 if command -v claude >/dev/null 2>&1; then say "   claude CLI: $(command -v claude)"
 else say "   warning: the 'claude' CLI is not on PATH. Install Claude Code (https://claude.com/claude-code) and run 'claude' once to log in before you start the agent or any scheduled job."; fi
 say "   python3: $PY ($("$PY" -c 'import sys; print("%d.%d" % sys.version_info[:2])'))"
@@ -248,6 +251,10 @@ if [ -n "$VAULT" ]; then
   # kit came from. Walk up to the nearest folder that exists, then ask git about it.
   _anc="$VAULT"; while [ ! -d "$_anc" ] && [ "$_anc" != "/" ]; do _anc="$(dirname "$_anc")"; done
   _top="$(git -C "$_anc" rev-parse --show-toplevel 2>/dev/null || true)"
+  if [ -z "$_top" ] && [ "$HAVE_GIT" = 0 ]; then   # no real git to ask: a .git above the vault is enough to refuse (it may have a remote)
+    _w="$_anc"; while [ "$_w" != "/" ] && [ ! -e "$_w/.git" ]; do _w="$(dirname "$_w")"; done
+    if [ -e "$_w/.git" ]; then echo "refusing: $VAULT is inside a git work tree ($_w), and this computer has no git to tell whether it has a remote. Pick a folder outside any repository, for example ~/private-agent-vault." >&2; exit 1; fi
+  fi
   if [ -n "$_top" ]; then
     _kittop="$(git -C "$KIT" rev-parse --show-toplevel 2>/dev/null || true)"
     # macOS volumes ignore letter case, so compare lower-cased there
@@ -270,7 +277,7 @@ if [ -n "$VAULT" ]; then
 fi
 
 VERSION="$(tr -d ' \t\r\n' < "$KIT/VERSION" 2>/dev/null || echo unknown)"
-COMMIT="$(git -C "$KIT" rev-parse --short HEAD 2>/dev/null || echo none)"
+COMMIT="$(talos_source_short "$KIT")"
 say "   kit version $VERSION (commit $COMMIT)"
 
 ROOT_INSTALL="$(cd "$KIT/.." 2>/dev/null && pwd)/install.sh"

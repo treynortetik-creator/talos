@@ -28,7 +28,7 @@ describe('GET /media/:id/app serves exactly the M3.5 headers', () => {
     expect((await putPage(r, id, { csp: goodHeader() })).status).toBe(200)
     const res = await getApp(r, id)
     expect(res.status).toBe(200)
-    expect(new Uint8Array(await res.arrayBuffer())).toEqual(PAGE)
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(PAGE) // no link script in an app page
     const h = res.headers
     expect(h.get('content-type')).toBe('text/html; charset=utf-8')
     expect(h.get('content-security-policy')).toBe(`sandbox allow-scripts; ${buildAppCsp(goodCsp())}`)
@@ -319,6 +319,8 @@ describe('an app page is only ever served under its approved policy', () => {
     expect(csp).not.toContain('script-src')
     expect(csp).not.toContain('allow-scripts')
     expect(warns).toContain('app page policy unreadable: served with no script')
+    // no script is run there, and none is added: the locked page is the stored bytes
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(PAGE)
     expect((await getApp(r, id)).status).toBe(404)
   })
 

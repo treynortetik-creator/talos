@@ -104,7 +104,7 @@ test.describe('the thread list search (sidebar, and the phone menu sheet)', () =
     if (isPhoneWidth(page)) await expect(page.getByTestId('phone-menu')).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(nav.getByRole('searchbox')).toHaveCount(0)
-    await expect(nav.getByRole('link', { name: 'Inbox' })).toBeVisible()
+    await expect(nav.locator('a[href="/t/general"]')).toBeVisible() // the list is back
     if (isPhoneWidth(page)) await expect(page.getByTestId('phone-menu')).toBeVisible()
   })
 

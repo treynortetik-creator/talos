@@ -19,6 +19,15 @@ public struct JoinScreen: Equatable, Sendable {
     case askUndo(to: String, from: String?)
     case undoing
     case undone(host: String)
+    /// `need:"discard_unfinished"`: the command's sentence, and the owner's yes to clearing the unfinished change.
+    case askDiscard(why: String)
+    case discarding
+    /// `need:"undo"`: the command's sentence and the button that runs the undo.
+    case needUndo(why: String)
+    /// `need:"rejoin"`: the command's sentence and the way back to an empty invite field.
+    case needRejoin(why: String)
+    /// A `need` this app does not know: the command's sentence and a Close.
+    case stuck(why: String)
   }
 
   public enum Event: Equatable, Sendable {
@@ -32,6 +41,14 @@ public struct JoinScreen: Equatable, Sendable {
     case undoYes
     case undoNo
     case undoOutcome(JoinOutcome)
+    case discardYes
+    /// "Not now" on the discard question and on the undo the command asks for: back to the field, the text still there.
+    case notNow
+    case discardOutcome(JoinOutcome)
+    /// The undo the command asked for (`need:"undo"`).
+    case undoNeeded
+    /// "Paste a new invite" (`need:"rejoin"`): the field, empty.
+    case rejoin
   }
 
   /// What the app must do. The model is the only place that does any of it.
@@ -39,6 +56,8 @@ public struct JoinScreen: Equatable, Sendable {
     case runJoin(JoinInvite.Plan, replace: Bool)
     /// `expecting`: the server the owner agreed to go back to; the answer must name it. nil for the repair of an unfinished change.
     case runUndo(expecting: String?)
+    /// `talos-app join --discard-unfinished`, after the owner's yes.
+    case runDiscard
     /// The command may have changed which server this Mac works with: let the Talos window follow what it saved.
     case relayChanged
   }
@@ -51,6 +70,9 @@ public struct JoinScreen: Equatable, Sendable {
   private var repairing = false
   /// The server the owner agreed to go back to.
   private var undoTarget: String?
+  /// What the owner was doing when the command asked to clear an unfinished change: it goes on with that after the clearing worked.
+  private enum Resume: Equatable, Sendable { case join, undo(String?) }
+  private var resume: Resume?
 
   public init() {}
 
@@ -75,7 +97,7 @@ public struct JoinScreen: Equatable, Sendable {
   /// Whether Back may leave the screen: not while the command runs.
   public var busy: Bool {
     switch phase {
-    case .joining, .undoing: return true
+    case .joining, .undoing, .discarding: return true
     default: return false
     }
   }
@@ -112,6 +134,8 @@ public struct JoinScreen: Equatable, Sendable {
         undoTarget = nil
         phase = .undoing
         return [.runUndo(expecting: nil)]
+      case .needsDiscard, .needsUndo, .needsRejoin, .unknownNeed:
+        routeNeed(o, resume: .join)
       case .timedOut: phase = .trouble(.timedOut)
       case .unreadable: phase = .trouble(.unreadable)
       case .cannotRun: phase = .trouble(.cannotRun)
@@ -131,7 +155,7 @@ public struct JoinScreen: Equatable, Sendable {
 
     case .tryAgain:
       switch phase {
-      case .refused, .trouble:
+      case .refused, .trouble, .stuck:
         plan = nil
         phase = .entering
       default: break
@@ -168,11 +192,87 @@ public struct JoinScreen: Equatable, Sendable {
       case .refused(let why), .needsReplace(_, let why):
         let stuck = why == JoinCopy.nothingToUndoWhy || why == JoinCopy.undoFailedWhy
         phase = .refused(why: wasRepair && stuck ? JoinCopy.repairStuck : why)
+      case .needsDiscard, .needsUndo, .needsRejoin, .unknownNeed:
+        routeNeed(o, resume: .undo(target))
       case .unfinished, .unreadable: phase = .trouble(.unreadable)
       case .timedOut: phase = .trouble(.timedOut)
       case .cannotRun: phase = .trouble(.cannotRun)
       }
       return []
+
+    case .discardYes:
+      guard case .askDiscard = phase else { return [] }
+      phase = .discarding
+      return [.runDiscard]
+
+    case .notNow:
+      switch phase {
+      case .askDiscard, .needUndo:
+        resume = nil
+        phase = .entering
+      default: break
+      }
+      return []
+
+    case .undoNeeded:
+      guard case .needUndo = phase else { return [] }
+      repairing = false
+      undoTarget = nil
+      resume = nil
+      phase = .undoing
+      return [.runUndo(expecting: nil)]
+
+    case .rejoin:
+      guard case .needRejoin = phase else { return [] }
+      resume = nil
+      finish()
+      phase = .entering
+      return []
+
+    case .discardOutcome(let o):
+      guard phase == .discarding else { return [] }
+      let then = resume
+      resume = nil
+      switch o {
+      case .joined:
+        // the unfinished change is cleared: go on with what the owner was doing
+        switch then {
+        case .join?:
+          guard let p = plan else {
+            phase = .entering
+            return []
+          }
+          phase = .joining(host: p.host)
+          return [.runJoin(p, replace: false)]
+        case .undo(let t)?:
+          undoTarget = t
+          repairing = false
+          phase = .undoing
+          return [.runUndo(expecting: t)]
+        case nil:
+          phase = .entering
+        }
+      case .refused(let why), .needsReplace(_, let why): phase = .refused(why: why)
+      case .needsDiscard, .needsUndo, .needsRejoin, .unknownNeed:
+        routeNeed(o, resume: then)
+      case .unfinished, .unreadable: phase = .trouble(.unreadable)
+      case .timedOut: phase = .trouble(.timedOut)
+      case .cannotRun: phase = .trouble(.cannotRun)
+      }
+      return []
+    }
+  }
+
+  /// A `need` from the command becomes the screen that asks for it. `resume`: what to go on with once an unfinished change is cleared.
+  private mutating func routeNeed(_ o: JoinOutcome, resume r: Resume?) {
+    switch o {
+    case .needsDiscard(let why):
+      resume = r
+      phase = .askDiscard(why: why)
+    case .needsUndo(let why): phase = .needUndo(why: why)
+    case .needsRejoin(let why): phase = .needRejoin(why: why)
+    case .unknownNeed(let why): phase = .stuck(why: why)
+    default: phase = .trouble(.unreadable)
     }
   }
 

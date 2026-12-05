@@ -17,6 +17,34 @@ struct TmuxResetTests {
     return p
   }
 
+  /// What the kernel says every fake pid in a test with made-up `ps` rows is: a tmux started as `tmux -L <socket> new-session`.
+  static func fakeTmux(_ socket: String) -> @Sendable (Int32) -> OwnTmuxServer.ProcessLook {
+    { _ in .process(executable: "/x/tmux", argv: ["tmux", "-L", socket, "new-session", "-d"]) }
+  }
+
+  /// A scratch program of this test's own, compiled into `root` as a file named `tmux`: sleeps, ignores its arguments. Never the real tmux.
+  private func scratchTmux(_ root: String) throws -> String {
+    let dir = root + "/bin"
+    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    try "#include <unistd.h>\nint main(void) { sleep(120); return 0; }\n".write(toFile: root + "/s.c", atomically: true, encoding: .utf8)
+    let r = ProcessRunner.run(["/usr/bin/clang", "-o", dir + "/tmux", root + "/s.c"], env: ["PATH": "/usr/bin:/bin"], timeout: 60)
+    try #require(r.ok, "no compiler: \(r.err)")
+    return dir + "/tmux"
+  }
+
+  /// Runs `program -L <socket> new-session` detached from the test (its parent becomes launchd, as a tmux server's is) and returns its pid. `set -m` gives it a process group of its own: ProcessRunner ends the runner's own group when the shell exits.
+  private func launchOrphan(_ program: String, socket: String) throws -> Int32 {
+    let r = ProcessRunner.run(
+      ["/bin/sh", "-c", "set -m; \"$0\" \"$@\" </dev/null >/dev/null 2>&1 & echo $!", program, "-L", socket, "new-session"], env: ["PATH": "/usr/bin:/bin"], timeout: 10)
+    let pid = try #require(Int32(r.out.trimmingCharacters(in: .whitespacesAndNewlines)))
+    // the shell forks first and the scratch program takes the pid over by exec: wait for that
+    for _ in 0..<50 {
+      if ProcessInspect.basic(pid)?.ppid == 1, case .process(let exe, _) = OwnTmuxServer.look(pid: pid), URL(fileURLWithPath: exe).lastPathComponent == "tmux" { break }
+      usleep(100_000)
+    }
+    return pid
+  }
+
   private func tmux(_ socket: String, _ args: String...) -> RunResult {
     ProcessRunner.run([Rig.tmuxPath!, "-L", socket] + args, env: ["PATH": "/usr/bin:/bin"], timeout: 10)
   }
@@ -73,13 +101,13 @@ struct TmuxResetTests {
       let ok = { (s: String) in RunResult(status: 0, stdout: Data(s.utf8), stderr: Data(), timedOut: false) }
       if argv.first == "/usr/sbin/lsof" { return ok("p4242\nctmux\nu0\np4243\nctmux\nu\(me)\np4244\ncpython\nu\(me)\n") }
       if argv.first == "/bin/ps" {
-        return ok("4242 0 tmux -L \(socket) new-session -d\n4243 \(me) tmux -L talos-test-other new-session -d\n4244 \(me) python -L \(socket)\n")
+        return ok("4242 1 0 tmux -L \(socket) new-session -d\n4243 1 \(me) tmux -L talos-test-other new-session -d\n4244 1 \(me) python -L \(socket)\n")
       }
       return RunResult(status: 1, stdout: Data(), stderr: Data("no server running".utf8), timedOut: false)
     }
     let host = TmuxPtyHost(
       commands: TmuxCommands(tmux: "/usr/bin/true", socket: socket, configPath: Rig.tmuxConf), launchDir: root, baseEnv: [:], pollInterval: 1,
-      runner: runner, sendSignal: { pid, sig in signals.add("\(pid):\(sig)") })
+      runner: runner, sendSignal: { pid, sig in signals.add("\(pid):\(sig)") }, inspect: Self.fakeTmux(socket))
     _ = host.resetServer()
     #expect(signals.all.isEmpty, "signalled \(signals.all)")
   }
@@ -99,12 +127,12 @@ struct TmuxResetTests {
       let ok = { (s: String) in RunResult(status: 0, stdout: Data(s.utf8), stderr: Data(), timedOut: false) }
       if argv.first == failing { return RunResult(status: 2, stdout: Data(), stderr: Data("can't look".utf8), timedOut: false) }
       if argv.first == "/usr/sbin/lsof" { return ok("p4242\nctmux\nu\(me)\n") }
-      if argv.first == "/bin/ps" { return ok("4242 \(me) tmux -L \(socket) new-session -d\n") }
+      if argv.first == "/bin/ps" { return ok("4242 1 \(me) tmux -L \(socket) new-session -d\n") }
       return RunResult(status: 1, stdout: Data(), stderr: Data("no server running".utf8), timedOut: false)
     }
     let host = TmuxPtyHost(
       commands: TmuxCommands(tmux: "/usr/bin/true", socket: socket, configPath: Rig.tmuxConf), launchDir: root, baseEnv: [:], pollInterval: 1,
-      runner: runner, sendSignal: { pid, sig in signals.add("\(pid):\(sig)") })
+      runner: runner, sendSignal: { pid, sig in signals.add("\(pid):\(sig)") }, inspect: Self.fakeTmux(socket))
     let outcome = host.resetServer()
     if case .failed = outcome {} else { Issue.record("a look that failed was read as \(outcome)") }
     #expect(signals.all.isEmpty, "signalled \(signals.all)")
@@ -130,6 +158,96 @@ struct TmuxResetTests {
     #expect(outcome == .reset, "\(outcome)")
   }
 
+  /// The socket file is gone after a clean kill-server, so the last look reads `ps`. A short-lived client (`tmux -L <socket> has-session`, run by
+  /// the worker manager or a hook) is still in the table then, but it is not a server: its parent is whatever ran it. Only a server (parent 1)
+  /// counts, and that one is signalled.
+  @Test func aTmuxClientInTheLastLookIsNotAServerStillRunning() throws {
+    let root = try tempRoot()
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    let socket = "talos-test-rst-client-\(getpid())"
+    let me = getuid()
+    let signals = LockedList()
+    let psRows = LockedList()
+    let runner: TmuxPtyHost.Runner = { argv, _, _ in
+      if argv.first == "/bin/ps" {
+        return RunResult(status: 0, stdout: Data(psRows.all.joined().utf8), stderr: Data(), timedOut: false)
+      }
+      return RunResult(status: 1, stdout: Data(), stderr: Data("no server running".utf8), timedOut: false)
+    }
+    let host = TmuxPtyHost(
+      commands: TmuxCommands(tmux: "/usr/bin/true", socket: socket, configPath: Rig.tmuxConf), launchDir: root, baseEnv: [:], pollInterval: 1,
+      runner: runner, sendSignal: { pid, sig in signals.add("\(pid):\(sig)") }, inspect: Self.fakeTmux(socket))
+    psRows.add("99003 4242 \(me) tmux -L \(socket) has-session -t =agent\n")
+    #expect(host.resetServer() == .reset)
+    #expect(signals.all.isEmpty, "a client was signalled: \(signals.all)")
+    psRows.add("99004 1 \(me) tmux -L \(socket) new-session -d -s agent\n")
+    #expect(host.resetServer() == .stillRunning)
+    #expect(signals.all.contains("99004:\(SIGTERM)") && !signals.all.contains { $0.hasPrefix("99003:") }, "\(signals.all)")
+  }
+
+  /// An upgrade deletes the program file of a running (hung) server. The kernel then cannot say what the process runs. That is a failed look: nothing
+  /// is signalled, the reset does not say `.reset` (which would cold-start against the hung server), and it is `.failed`.
+  @Test func aServerWhoseProgramFileWasDeletedIsAFailedLookNeverReset() throws {
+    let root = try tempRoot()
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    let socket = "talos-test-rst-deleted-\(getpid())"
+    let program = try scratchTmux(root)
+    let pid = try launchOrphan(program, socket: socket)
+    defer { if kill(pid, 0) == 0 { kill(pid, SIGKILL) } }  // the scratch process this test started
+    guard case .process(let exe, let argv) = OwnTmuxServer.look(pid: pid) else { Issue.record("no look at the scratch process: \(OwnTmuxServer.look(pid: pid))"); return }
+    #expect(URL(fileURLWithPath: exe).lastPathComponent == "tmux" && Array(argv.dropFirst().prefix(2)) == ["-L", socket], "\(exe) \(argv)")
+    // macOS ends a program that is deleted within a second of its first start (MEASURED here: 6 of 12 at once, 2 of 12 after 0.3 s, 0 of 12 after
+    // 1.5 s); an upgrade deletes a server's program long after that
+    usleep(2_000_000)
+    #expect(kill(pid, 0) == 0, "alive before the unlink")
+    try FileManager.default.removeItem(atPath: program)
+    #expect(kill(pid, 0) == 0, "alive right after the unlink")
+    #expect(OwnTmuxServer.look(pid: pid) == .unreadable)
+    #expect(kill(pid, 0) == 0, "alive after the look")
+    let signals = LockedList()
+    let host = TmuxPtyHost(
+      commands: TmuxCommands(tmux: "/usr/bin/true", socket: socket, configPath: Rig.tmuxConf), launchDir: root + "/launch", baseEnv: [:], pollInterval: 1,
+      runner: { ProcessRunner.run($0, env: $1, timeout: $2) }, sendSignal: { p, sig in signals.add("\(p):\(sig)") })
+    let outcome = host.resetServer()
+    if case .failed = outcome {} else { Issue.record("a server that could not be read was reported as \(outcome)") }
+    #expect(signals.all.isEmpty, "signalled \(signals.all)")
+    #expect(kill(pid, 0) == 0, "the scratch process is still there")
+  }
+
+  /// A real tmux server of this test's own is read as exactly what it is.
+  @Test func aRealTmuxServerIsLookedAtAsTmuxWithItsSocketFirst() throws {
+    let socket = "talos-test-rst-look-real-\(getpid())"
+    defer { _ = tmux(socket, "kill-server") }
+    #expect(tmux(socket, "new-session", "-d", "-s", "agent", "sleep 300").ok)
+    let pid = try #require(serverPid(socket))
+    guard case .process(let exe, let argv) = OwnTmuxServer.look(pid: pid) else { Issue.record("\(OwnTmuxServer.look(pid: pid))"); return }
+    #expect(URL(fileURLWithPath: exe).lastPathComponent == "tmux" && Array(argv.dropFirst().prefix(2)) == ["-L", socket], "\(exe) \(argv)")
+  }
+
+  /// The last look is repeated once after a pause: a server that was just ended can still be listed at the first look, and it is not "still
+  /// running" because of that. Row listed at the final look only (calls 3 of 4), gone a second later.
+  @Test func aServerStillListedAtTheFinalLookButGoneASecondLaterIsReset() throws {
+    let root = try tempRoot()
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    let socket = "talos-test-rst-twice-\(getpid())"
+    let me = getuid()
+    let calls = LockedList(), signals = LockedList()
+    let runner: TmuxPtyHost.Runner = { argv, _, _ in
+      if argv.first == "/bin/ps" {
+        calls.add("ps")
+        let rows = calls.all.count == 3 ? "99005 1 \(me) tmux -L \(socket) new-session -d\n" : ""
+        return RunResult(status: 0, stdout: Data(rows.utf8), stderr: Data(), timedOut: false)
+      }
+      return RunResult(status: 1, stdout: Data(), stderr: Data("no server running".utf8), timedOut: false)
+    }
+    let host = TmuxPtyHost(
+      commands: TmuxCommands(tmux: "/usr/bin/true", socket: socket, configPath: Rig.tmuxConf), launchDir: root, baseEnv: [:], pollInterval: 1,
+      runner: runner, sendSignal: { pid, sig in signals.add("\(pid):\(sig)") }, inspect: Self.fakeTmux(socket))
+    #expect(host.resetServer() == .reset)
+    #expect(calls.all.count == 4, "ps looked \(calls.all.count) times")
+    #expect(signals.all.isEmpty, "\(signals.all)")
+  }
+
   /// A path that does not resolve and a ps that cannot be read: never "nothing there".
   @Test func aMissingSocketFileAndAFailedPsIsAFailedReset() throws {
     let root = try tempRoot()
@@ -142,7 +260,7 @@ struct TmuxResetTests {
     }
     let host = TmuxPtyHost(
       commands: TmuxCommands(tmux: "/usr/bin/true", socket: socket, configPath: Rig.tmuxConf), launchDir: root, baseEnv: [:], pollInterval: 1,
-      runner: runner, sendSignal: { pid, sig in signals.add("\(pid):\(sig)") })
+      runner: runner, sendSignal: { pid, sig in signals.add("\(pid):\(sig)") }, inspect: Self.fakeTmux(socket))
     let outcome = host.resetServer()
     if case .failed = outcome {} else { Issue.record("a look that failed was read as \(outcome)") }
     #expect(signals.all.isEmpty, "signalled \(signals.all)")
@@ -163,7 +281,7 @@ struct TmuxResetTests {
     let (old, fresh) = (99_001, 99_002)
     let runner: TmuxPtyHost.Runner = { argv, _, _ in
       let ok = { (s: String) in RunResult(status: 0, stdout: Data(s.utf8), stderr: Data(), timedOut: false) }
-      let row = { (pid: Int) in "\(pid) \(me) tmux -L \(socket) new-session -d\n" }
+      let row = { (pid: Int) in "\(pid) 1 \(me) tmux -L \(socket) new-session -d\n" }
       if argv.first == "/usr/sbin/lsof" {
         lsofCalls.add("x")
         let n = lsofCalls.all.count
@@ -177,7 +295,7 @@ struct TmuxResetTests {
     }
     let host = TmuxPtyHost(
       commands: TmuxCommands(tmux: "/usr/bin/true", socket: socket, configPath: Rig.tmuxConf), launchDir: root, baseEnv: [:], pollInterval: 1,
-      runner: runner, sendSignal: { pid, sig in signals.add("\(pid):\(sig)") })
+      runner: runner, sendSignal: { pid, sig in signals.add("\(pid):\(sig)") }, inspect: Self.fakeTmux(socket))
     _ = host.resetServer()
     #expect(signals.all.contains("\(old):\(SIGTERM)"), "the old server was sent SIGTERM: \(signals.all)")
     #expect(!signals.all.contains("\(fresh):\(SIGKILL)") && !signals.all.contains("\(fresh):\(SIGTERM)"), "a fresh server was signalled: \(signals.all)")
@@ -222,7 +340,7 @@ struct TmuxResetTests {
       r.wrapHost = { _ in
         TmuxPtyHost(
           commands: TmuxCommands(tmux: shim.path, socket: socket, configPath: Rig.tmuxConf), launchDir: dir, baseEnv: env, pollInterval: poll,
-          runner: custom, sendSignal: { _, _ in })
+          runner: custom, sendSignal: { _, _ in }, inspect: Self.fakeTmux(socket))
       }
     }
     let s2 = r.makeSupervisor()
@@ -273,7 +391,7 @@ struct TmuxResetTests {
     let (s2, shim, old) = try gaveUp(r) { argv, e, t in
       let ok = { (s: String) in RunResult(status: 0, stdout: Data(s.utf8), stderr: Data(), timedOut: false) }
       if argv.first == "/usr/sbin/lsof" { return ok("p99001\nctmux\nu\(me)\n") }
-      if argv.first == "/bin/ps" { return ok("99001 \(me) tmux -L \(socket) new-session -d\n") }
+      if argv.first == "/bin/ps" { return ok("99001 1 \(me) tmux -L \(socket) new-session -d\n") }
       return ProcessRunner.run(argv, env: e ?? env, timeout: t)
     }
     shim.heal()

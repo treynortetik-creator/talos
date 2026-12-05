@@ -3,8 +3,9 @@
 // are Claude Code's own rule strings, so Claude Code's engine alone decides which call they cover (always-allow-tools.ts).
 
 import { lockedAlwaysRules } from '../guards/os-sandbox-folder.ts'
-import { leadBoardPath } from './thread-state-seed.ts'
-import { spellings, stateFileAllowRules, withGuards } from './worker-policy.ts'
+import { stateRuleSpot } from './thread-state-seed.ts'
+import { hookSharedState } from './worker-hook.ts'
+import { fileRules, spellings, withGuards } from './worker-policy.ts'
 import type { WorkerInputs } from './worker-spec.ts'
 
 type Json = Record<string, unknown>
@@ -30,11 +31,17 @@ export const ownFolderMemoryRules = (i: Pick<WorkerInputs, 'cwd' | 'agentDir'>):
 
 /** What a worker's `permissions.allow` is to hold: the thread-state file's rules (when that hook is registered) and the thread's stored rules. */
 export function workerAllowRules(
-  i: Pick<WorkerInputs, 'permissionHook' | 'rooted' | 'agentDir' | 'cwd' | 'threadId' | 'alwaysAllow' | 'osSandbox'>,
+  i: Pick<
+    WorkerInputs,
+    'permissionHook' | 'rooted' | 'agentDir' | 'cwd' | 'threadId' | 'alwaysAllow' | 'osSandbox' | 'stateFence'
+  >,
 ): string[] {
   // a Talos distro's settings only narrow (rootedHookOnly): no allow rule is ever written there
   if (i.rooted) return []
-  const state = i.permissionHook.state && !leadBoardPath(i.cwd) ? stateFileAllowRules(i.agentDir, i.threadId) : []
+  const spot = i.permissionHook.state
+    ? stateRuleSpot(i.cwd, i.agentDir, i.threadId, hookSharedState(i.permissionHook.state), i.stateFence)
+    : null
+  const state = spot ? fileRules(spot.root, spot.rel, '') : []
   // a session in a folder of its own writes the shared memory in the agent folder; one in the agent folder loads Main's settings
   const memory = ownFolderMemoryRules(i)
   return [...new Set([...state, ...memory, ...lockedAlwaysRules(i.alwaysAllow ?? [], !!i.osSandbox)])]

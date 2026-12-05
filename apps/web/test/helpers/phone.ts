@@ -13,11 +13,11 @@ export async function openPhoneMenu(page: Page) {
   await menu.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)).then(() => undefined))
 }
 
-/** Closes the phone menu if it is open (it stays open under a thread's settings sheet). No-op on a wider screen. */
+/** Closes the phone menu if it is open. No-op on a wider screen. */
 export async function closePhoneMenu(page: Page) {
   const menu = page.getByTestId('phone-menu')
   if (!(await menu.isVisible())) return
-  // A sheet that was closing over the menu (a thread's settings after Save or Cancel) is the top layer until its exit ends, and it takes the
+  // A sheet that was closing over the menu is the top layer until its exit ends, and it takes the
   // Escape: wait for it to be gone. The app then puts the focus back by itself (the row's ⋯ in the menu, else the header's menu button): assert
   // that, never set it here, so a focus that is not restored shows up as a failure and not as a pass.
   await expect(page.getByTestId('thread-settings')).toBeHidden()
@@ -38,27 +38,31 @@ export async function closePhoneMenu(page: Page) {
   await expect(menu).toBeHidden()
 }
 
-/** The thread on screen's settings: its ⋯ in the menu's list on a phone (the highlighted row), the header's ⋯ elsewhere. */
-export async function openThreadSettings(page: Page) {
+/**
+ * The thread on screen's Overview page, on the tab given (Settings by default): the ⋯ in the menu's list on a phone (the
+ * highlighted row), the header's ⋯ elsewhere. The page replaces the old settings sheet; the phone menu closes as it opens.
+ */
+export async function openThreadSettings(page: Page, tab: string | null = 'Settings') {
   if (isPhoneWidth(page)) {
     await openPhoneMenu(page)
     await page
       .getByTestId('phone-menu')
       .locator('.group:has(a[aria-current="page"]) [data-testid^="thread-more-"]')
       .click()
-    return
+  } else {
+    await page.getByTestId('thread-settings-trigger').click()
+    await page.getByTestId('thread-settings-open').click()
   }
-  await page.getByTestId('thread-settings-trigger').click()
-  await page.getByTestId('thread-settings-open').click()
+  await expect(page.getByTestId('thread-overview')).toBeVisible()
+  if (tab) await page.getByRole('tab', { name: tab }).click()
 }
 
-/** The thread's "what goes here" text. It is no longer a line under the header: it is read in the thread's settings. */
+/** The thread's "what goes here" text: read on the Instructions tab of its Overview page, then back to the chat. */
 export async function expectPurpose(page: Page, text: string) {
-  await openThreadSettings(page)
+  await openThreadSettings(page, 'Instructions')
   await expect(page.getByLabel('What goes here')).toHaveValue(text)
-  await page.getByTestId('thread-settings').getByRole('button', { name: 'Cancel' }).click()
-  await expect(page.getByTestId('thread-settings')).toBeHidden()
-  await closePhoneMenu(page)
+  await page.getByRole('button', { name: 'Open chat' }).click()
+  await expect(page.getByTestId('thread-overview')).toBeHidden()
 }
 
 /** The control that lists and switches threads: the tab strip on wide screens, the menu's thread list on phones. */

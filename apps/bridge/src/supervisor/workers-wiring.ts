@@ -40,16 +40,9 @@ import { rootedHookDir } from './rooted-kit.ts'
 import { rootedTrust } from './rooted-trust.ts'
 import { strictlyInside } from './sub-thread-folder.ts'
 import { workerAllowRules } from './worker-allow.ts'
-import { prepareWorkerFolder } from './worker-folder-prep.ts'
-import {
-  type HookPlace,
-  installWorkerHook,
-  kitVendor,
-  releaseHook,
-  rootedWorkerHook,
-  STATE_FILES,
-  STATE_HOOK,
-} from './worker-hook.ts'
+import { prepareWorkerFolder, stateWhere } from './worker-folder-prep.ts'
+import { type HookPlace, STATE_FILES, STATE_HOOK } from './worker-hook.ts'
+import { threadHook } from './worker-hook-start.ts'
 import { unreadOpts, workerLaunch } from './worker-launch-plan.ts'
 import {
   claudeJsonHome,
@@ -618,37 +611,18 @@ export function workerPlanner(given: PlannerInputs) {
     const sources = isAgentFolder ? (mainSources === null ? null : [...mainSources].sort().join(',') || null) : 'user'
     if (isAgentFolder && mainSources !== null && mainSources.size === 0)
       return refuse("Main's --setting-sources loads no settings at all, which a thread session cannot be held to")
-    const src =
-      i.permissionHook !== undefined
-        ? { source: i.permissionHook }
-        : releaseHook(i.kitVendor ?? kitVendor(process.env), fences)
     // rooted (a Talos distro): root's file runs where it is, never a copy the talos user could overwrite (Fable R2-3)
     const rootedDir = rootedHookDir()
     const rooted = rootedDir !== null
-    const hook =
-      'problem' in src
-        ? src
-        : 'rooted' in src && src.rooted
-          ? rootedWorkerHook(
-              src.source,
-              p.baseEnv,
-              i.resolvePython,
-              fences,
-              'verified' in src ? src.verified : undefined,
-            )
-          : installWorkerHook(
-              i.talosHome,
-              src.source,
-              p.baseEnv,
-              i.resolvePython,
-              fences,
-              'verified' in src ? src.verified : undefined,
-              p.dry === true,
-            )
+    const hook = threadHook(i, p, fences)
     if ('problem' in hook) {
       audit?.('worker_hook_missing', { thread: p.thread.id, why: hook.problem })
       return { refused: { code: 'start_failed', detail: hook.problem, hookMissing: hook.problem } }
     }
+    const stateFolder = isAgentFolder ? null : folder
+    const where = stateWhere(i, p.thread.id, hook.state, stateFolder, loaded, ownOutside && parentCwd, audit)
+    if ('refused' in where) return refuse(where.refused)
+    const { sharedOk, stateFence } = where
     const sw = startSwitches(i, p.thread.id, folder, p.dry === true, isAgentFolder)
     if ('refusal' in sw) return refuse(sw.refusal)
     // the thread's own plugin list: the installed ones are switched on in this launch (and count as on for its MCP list, which then judges their
@@ -676,6 +650,7 @@ export function workerPlanner(given: PlannerInputs) {
         talosHome: i.talosHome,
         agentDir: i.agentDir,
         permissionHook: hook,
+        stateFence,
         cwd: folder === realOrNull(i.agentDir) ? null : folder,
         parentCwd,
         model: p.thread.model,
@@ -684,7 +659,7 @@ export function workerPlanner(given: PlannerInputs) {
         ...(threadPlugins.length > 0 ? { threadPlugins } : {}),
         nonce: p.nonce,
         permissionFlag,
-        preamble: workerPreamble(i.agentDir, p.thread.id, isAgentFolder ? null : folder),
+        preamble: workerPreamble(i.agentDir, p.thread.id, stateFolder, sharedOk, stateFence),
         settingSources: sources,
         // outside the agent folder the preamble and the thread's instruction files come from the worker's own file
         systemPromptFile: !isAgentFolder,
@@ -722,7 +697,7 @@ export function workerPlanner(given: PlannerInputs) {
         ...rootedTrust(rooted ? hook : null, inputs, i.agentDir),
       })
       if (!p.dry) {
-        prepareWorkerFolder(i, p.thread, audit, isAgentFolder ? null : folder)
+        prepareWorkerFolder(i, p.thread, audit, stateFolder, sharedOk, stateFence)
         if (mcp?.locked) writeLockedMcp(mcp, i.talosHome, p.thread.id)
         else if (mcp) writeWorkerMcp(mcp)
         writeFileAtomic(join(workerDir(i.talosHome, p.thread.id), 'settings.json'), spec.settingsJSON, 0o600)
@@ -735,7 +710,7 @@ export function workerPlanner(given: PlannerInputs) {
       // replaced by a fixed word, so the same files are the same spec at every start (Fable R1-1)
       const promptToken = randomBytes(9).toString('hex')
       // outside the agent folder: the preamble and the thread's instruction files (Claude Code loads none of them there)
-      if (!isAgentFolder) systemPrompt = threadSystemPrompt(i, p, folder, loaded, promptToken)
+      if (!isAgentFolder) systemPrompt = threadSystemPrompt(i, p, folder, loaded, promptToken, sharedOk, stateFence)
       const argv = [spec.program, ...spec.args]
       // servers the lock left out of the file: audited, and told once per run per set (as Main's are), with a list or without
       const leftNames = mcp?.locked ? (mcp.leftOut ?? []).map((l) => l.name) : []

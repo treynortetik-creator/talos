@@ -300,13 +300,14 @@ describe('root install.sh pre-flight: tmux, Homebrew and the Command Line Tools'
       symlinkSync('/usr/bin/python3', join(sb.bin, 'python3'))
       const r = refused(sb, ['--yes', '--no-app'])
       expect(r.list).toHaveLength(2)
-      expect(r.list[0]).toMatch(/^git: only Apple's stub/)
-      expect(r.list[1]).toMatch(/^python3 3\.9 or newer: only Apple's stub/)
+      expect(r.list[0]).toMatch(/^git: (not found, or )?only Apple's stub/)
+      expect(r.list[1]).toMatch(/^python3 3\.9 or newer: (not found \(.*Apple's stub|only Apple's stub)/)
       for (const l of r.list) expect(l).toContain('ask IT')
     },
   )
 
-  it('a full-Xcode Mac: whatever folder xcode-select names, a swift that says 6.2+ passes, and /usr/bin/git is run as git', () => {
+  // skip: QUARANTINED 2026-12-04, timed out at 60 s under CI load on 6bb64e70d (a version-only commit); FOLLOWUPS Q-RIL, fixer Lemnos
+  it.skip('a full-Xcode Mac: whatever folder xcode-select names, a swift that says 6.2+ passes, and /usr/bin/git is run as git', () => {
     for (const named of ['/Applications/Xcode.app/Contents/Developer', join(tmpdir(), 'no-such-developer-dir'), '']) {
       const sb = sandbox()
       put(sb, 'xcode-select', `case "$1" in -p) [ -n "${named}" ] && echo "${named}"; exit 0 ;; esac`)

@@ -34,6 +34,9 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
   /// only the plain basics (`LaunchFile.serverBasics`). TMUX/TMUX_TMPDIR are not among them, so every call finds the same socket.
   let tmuxEnv: [String: String]
   private var lastRows: [String] = []
+  private var lastCaptureAt: Double?
+  /// Seconds on a clock that does not move when the wall clock is set (the pane table's own); a test moves it.
+  var uptime: @Sendable () -> Double = { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
   /// Where each launch's file is written (`LaunchFile`): a 0700 folder under the Talos home.
   let launchDir: String
   /// How tmux is run, and how a signal is sent to the server. The real ones unless a test swaps them (a fake tmux that races).
@@ -41,6 +44,8 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
   typealias ServerSignaller = @Sendable (Int32, Int32) -> Void
   let runner: Runner
   let sendSignal: ServerSignaller
+  /// What a pid really is (the kernel's executable path and argv array, not `ps` text). The real look unless a test names fake pids.
+  let inspect: @Sendable (Int32) -> OwnTmuxServer.ProcessLook
   /// Polls in a row that found the pane dead with neither an exit status nor a signal yet. Under `lock`: start, restart and attach reset it while the poll counts.
   private var deadUnread = 0
   /// Polls a dead pane may show no exit status yet before the exit is reported as it is.
@@ -57,8 +62,9 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
 
   init(
     commands: TmuxCommands, launchDir: String, baseEnv: [String: String], pollInterval: Double, runner: @escaping Runner,
-    sendSignal: @escaping ServerSignaller
+    sendSignal: @escaping ServerSignaller, inspect: @escaping @Sendable (Int32) -> OwnTmuxServer.ProcessLook = OwnTmuxServer.look
   ) {
+    self.inspect = inspect
     self.runner = runner
     self.sendSignal = sendSignal
     self.baseCommands = commands
@@ -213,7 +219,16 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
   }
 
   @discardableResult
-  func tmux(_ argv: [String], timeout: Double = 10) -> RunResult { runner(argv, tmuxEnv, timeout) }
+  func tmux(_ argv: [String], timeout: Double = 10) -> RunResult {
+    let write = !TmuxCommands.isRead(argv)
+    if write { paneTable.invalidate() }  // a start, a stop or a key: a table read before it is no longer true
+    // and again when it is done: a read that began after the drop may have been answered by tmux before this ran
+    defer { if write { paneTable.invalidate() } }
+    return runner(argv, tmuxEnv, timeout)
+  }
+
+  /// The panes of this host's socket, as the thread-session supervisor reads them (TmuxPaneTable.swift).
+  var paneTable: TmuxPaneTable { TmuxPaneTable.shared(socket: baseCommands.socket) }
 
   /// How long a bounded read keeps asking again for ONE answer (a session look, a pane look) before it stops and leaves the rest to the
   /// supervisor's ticks (`adoptPending`). Per host; a test shortens it.
@@ -364,15 +379,27 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
     case unknown
   }
 
-  func readPane(timeout: Double = 10) -> PaneRead {
+  /// `sharedAge`: a pane table (`list-panes -a`) that the thread-session supervisor has read within that many seconds answers instead of a
+  /// launch of our own. Only the host's own poll passes it: every other read here is the answer to a change the host just made.
+  func readPane(timeout: Double = 10, sharedAge: Double? = nil) -> PaneRead {
     if lookExpired {
       noteLook(answered: false)  // a read skipped because the look is spent is a read nobody answered
       return .unknown
     }
     guard lock.withLock({ paneId }) != nil else { return lock.withLock { lookupUnresolved } ? .unknown : .gone }
-    let read = readPaneOnce(timeout: timeout)
+    let read = sharedAge.flatMap(readPaneShared) ?? readPaneOnce(timeout: timeout)
     if case .unknown = read { noteLook(answered: false) } else { noteLook(answered: true) }
     return read
+  }
+
+  /// The pane from a table somebody else read a moment ago (never a launch of its own: nil when there is none that young).
+  private func readPaneShared(maxAge: Double) -> PaneRead? {
+    guard let id = lock.withLock({ paneId }), let table = paneTable.peek(maxAge: maxAge) else { return nil }
+    switch table.lookup(session: commands.session, paneId: id) {
+    case .state(let st): return .state(st)
+    case .sessionAbsent, .paneAbsent: return .gone  // as `display-message -t %N` says of a pane that is not there
+    case .unreadable: return .unknown
+    }
   }
 
   public var unansweredStreak: Int { lock.withLock { unansweredReads } }
@@ -647,10 +674,11 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
     defer { endLook() }
     let (pid, done) = lock.withLock { (_childPid, reported) }
     guard let pid, !done else { return }
-    let rows = visibleRows() ?? []
+    // the supervisor's tick reads the screen once a second too: one capture serves both (a screen up to 1.5 poll intervals old)
+    let rows = recentRows(maxAge: pollInterval * 1.5) ?? visibleRows() ?? []
     if !rows.isEmpty { lock.withLock { lastRows = rows } }
     let s: TmuxCommands.PaneState
-    switch readPane() {
+    switch readPane(sharedAge: pollInterval * 0.9) {
     case .state(let st):
       unknownReads = 0
       s = st
@@ -772,7 +800,19 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
   public func visibleRows() -> [String]? {
     guard lock.withLock({ paneId }) != nil else { return nil }
     let r = tmux(commands.capturePane())
-    return r.ok ? TmuxCommands.parseCapture(r.out) : nil
+    guard r.ok else { return nil }
+    let rows = TmuxCommands.parseCapture(r.out)
+    if !rows.isEmpty { lock.withLock { (lastRows, lastCaptureAt) = (rows, uptime()) } }
+    return rows
+  }
+
+  /// The screen the supervisor's own tick read within the last `maxAge` seconds: the poll below keeps the last screen for an exit report
+  /// and asks tmux for one only when nobody has.
+  func recentRows(maxAge: Double) -> [String]? {
+    lock.withLock {
+      guard let at = lastCaptureAt, uptime() - at <= maxAge, !lastRows.isEmpty else { return nil }
+      return lastRows
+    }
   }
 
   public func clientActivity() -> Double? {

@@ -45,6 +45,31 @@ const PLUGIN = 'talos-kit'
 export const STATE_HOOK = 'thread-state.py'
 export const STATE_FILES = [STATE_HOOK, 'compaction-guard.py'] as const
 
+/** The capability line the thread-state hook carries near its top (`# talos-hook-caps: a, b`): what the bridge may ask of it. */
+const CAPS_LINE = /^# talos-hook-caps:[ \t]*(.*)$/
+/** How far down the file the line is looked for (it sits right after the shebang). */
+const CAPS_LINES = 20
+
+/** The capabilities a thread-state hook lists on its capability line (none for a hook without one, an older kit's). */
+export function hookCaps(text: Buffer | string): string[] {
+  for (const line of String(text).split('\n', CAPS_LINES)) {
+    const m = CAPS_LINE.exec(line)
+    if (m) return (m[1] as string).split(/[\s,]+/).filter((c) => c !== '')
+  }
+  return []
+}
+
+/**
+ * Whether the sealed thread-state hook (the staged copy's bytes, as the session will run them) takes a `.talos-threads` state
+ * file in TALOS_APP_THREAD_BOARD. An older kit's takes only BOARD.md and would inject nothing. A `state` that is not the staged
+ * files (a caller's stand-in) is not judged: supported.
+ */
+export function hookSharedState(state: unknown): boolean {
+  if (state === null || typeof state !== 'object') return state !== null && state !== undefined && state !== false
+  const hook = (state as Record<string, unknown>)[STATE_HOOK]
+  return Buffer.isBuffer(hook) ? hookCaps(hook).includes('talos-threads') : true
+}
+
 /** The kit's vendor folder, exactly as kit/scripts/plugin-release.py vendor_default() finds it (an empty value is unset; absolute). */
 export function kitVendor(env: Record<string, string | undefined>, home: string = env.HOME || homedir()): string {
   if (env.TALOS_KIT_HOME) return resolve(env.TALOS_KIT_HOME)
@@ -144,6 +169,48 @@ const isScript = (p: string) => {
 }
 
 /**
+ * The Talos app's own python3 (TALOS_PYTHON, an absolute path to a regular executable file inside Talos.app), or null when it is
+ * unset or unfit. The generic rules above refuse it twice over: the owner's home is walled off, and `userCanChange` rejects a file
+ * owned by the session's own user. Both are wrong for this one path: the app is installed by the owner, under his home, and the
+ * file is his. So this path alone is relaxed: it is accepted when the user running the bridge owns it (or root) and nothing from it
+ * up to `/` is writable by group or others or owned by anyone else (a sticky root folder aside), and it is still refused inside
+ * any of `outside` (a thread's folder, the agent folder). A thread session could rewrite a file the owner owns only by acting as
+ * the owner, which the fences and the permission hook already stand against; refusing the app's python3 here would leave a
+ * Mac without the command line tools (where /usr/bin/python3 is a stub) with no permission hook at all.
+ */
+function appPython(env: Record<string, string>, outside: readonly string[]): string | null {
+  const p = env.TALOS_PYTHON
+  if (!p || !isAbsolute(p) || !isExecutableFile(p)) return null
+  const real = realFileOrNull(p)
+  if (!real || !/^python3(\.\d+)*$/.test(basename(real)) || isScript(real)) return null
+  const me = process.getuid?.() ?? -1
+  // user-owned is not enough: the real path must lie inside the real <talosHome>/python (a link that leads out is out), or the file
+  // must be root's own. With no Talos home named, only a root-owned file passes.
+  const tree =
+    env.TALOS_APP_HOME && isAbsolute(env.TALOS_APP_HOME) ? realOrNull(join(env.TALOS_APP_HOME, 'python')) : null
+  let rootOwned = false
+  try {
+    rootOwned = statSync(real).uid === 0
+  } catch {}
+  if (!rootOwned && !(tree && within(real, tree))) return null
+  const fences = outside.map(realOrNull).filter((f): f is string => f !== null)
+  if (fences.some((f) => within(real, f))) return null
+  const own = (uid: number) => uid === 0 || uid === me
+  try {
+    for (let d = real; ; d = dirname(d)) {
+      const st = statSync(d)
+      const stickyRoot = (st.mode & 0o1000) !== 0 && st.uid === 0
+      if ((st.mode & 0o022) !== 0 && !stickyRoot) return null
+      if (!own(st.uid)) return null
+      if (dirname(d) === d) break
+    }
+  } catch {
+    return null
+  }
+  return real
+}
+
+/**
  * The first python3 on `env.PATH` that is a real interpreter, from an absolute entry that is not, and does not lead, inside any
  * of `outside` (the thread's folder, the agent folder): a python3 a thread could put there would run its own approvals (R1-7).
  * Its link is resolved and the REAL file is returned (what the command runs); a version manager's shim (a `#!` script, or one
@@ -158,6 +225,8 @@ export function findPython3(
   outside: readonly string[] = [],
   trusted: number = PYTHON_RULES.trustedOwner,
 ): string | null {
+  const app = appPython(env, outside)
+  if (app) return app
   const home = env.HOME && isAbsolute(env.HOME) ? [env.HOME] : []
   const fences = [...outside, ...home].map(realOrNull).filter((f): f is string => f !== null)
   const preferred = PYTHON_RULES.preferredDir

@@ -575,7 +575,8 @@ fi
 fresh_home h6c2; mkdir -p "$HOME/pybin"
 # The wrapper must point at a REAL 3.10+ interpreter. Under the system python3 (3.9) `command -v python3` is not one, so look for any 3.10+ and skip when the machine has none.
 _py10=""; for _c in python3.14 python3.13 python3.12 python3.11 python3.10 python3; do
-  _p="$(command -v "$_c" 2>/dev/null || true)"; [ -n "$_p" ] || continue
+  # type -P, not command -v: the sourced _talos_py.sh defines a python3() function, which command -v names instead of a file
+  _p="$(type -P "$_c" 2>/dev/null || true)"; [ -n "$_p" ] || continue
   "$_p" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null && { _py10="$_p"; break; }
 done
 # The check needs python3.14 to be the ONLY 3.10+ on its PATH, and that PATH keeps /usr/bin and /bin for the tools setup.sh

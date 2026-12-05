@@ -16,7 +16,6 @@ import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { Button, Input, Switch } from '../../ui/index.ts'
 import { useThreadPatch } from '../threads/manage/useThreadPatch.ts'
 import { FolderField } from './FolderField.tsx'
-import { McpAllow } from './McpAllow.tsx'
 import { type ControlOutcome, useThreadSessionsController, useThreadSessionView, workerLine } from './store.ts'
 
 export function costNote(idleMin: number): string {
@@ -119,9 +118,28 @@ export function OwnSession({ thread }: { thread: ThreadT }) {
 }
 
 type Apply = ReturnType<typeof useThreadPatch>['apply']
+export type SessionOptDrop = 'cwd' | 'effort' | 'mcp_allow'
+
+/** One change to a thread's `session_opts` through the thread patch (the latest list, never a stale copy). */
+export function saveSessionOpts(
+  apply: Apply,
+  threadId: string,
+  change: Partial<NonNullable<ThreadT['session_opts']>>,
+  drop?: SessionOptDrop,
+): Promise<boolean> {
+  return apply((latest) =>
+    latest.map((t) => {
+      if (t.id !== threadId) return t
+      const next: Record<string, unknown> = { ...(t.session_opts ?? {}), ...change }
+      // a key left out keeps its value on the Mac (an older app must not wipe what it does not know): clearing sends null
+      if (drop) next[drop] = null
+      return { ...t, session_opts: next as ThreadT['session_opts'] }
+    }),
+  )
+}
 
 /**
- * Model, effort, folder and idle time of one thread's own session (`threads[].session_opts`). Each saves at once through
+ * Model, effort, folder and idle time of one thread's own session (the tool list is the Tools tab's) (`threads[].session_opts`). Each saves at once through
  * the same owner-signed thread patch as the switch above: the latest list, never a stale copy. A change applies when the
  * thread's session next starts, so the row says so. A refusal from the Mac (a folder that is not there, a value out of
  * range) shows under the controls in the Mac's own words and the control goes back to the saved value.
@@ -137,17 +155,9 @@ function SessionOptions({ thread, locked, apply }: { thread: ThreadT; locked: bo
   const [idleText, setIdleText] = useState<string | null>(null)
   const [local, setLocal] = useState<string | null>(null)
 
-  const save = async (change: Partial<NonNullable<ThreadT['session_opts']>>, drop?: 'cwd' | 'effort' | 'mcp_allow') => {
+  const save = async (change: Partial<NonNullable<ThreadT['session_opts']>>, drop?: SessionOptDrop) => {
     setLocal(null)
-    return apply((latest) =>
-      latest.map((t) => {
-        if (t.id !== thread.id) return t
-        const next: Record<string, unknown> = { ...(t.session_opts ?? {}), ...change }
-        // a key left out keeps its value on the Mac (an older app must not wipe what it does not know): clearing sends null
-        if (drop) next[drop] = null
-        return { ...t, session_opts: next as ThreadT['session_opts'] }
-      }),
-    )
+    return saveSessionOpts(apply, thread.id, change, drop)
   }
   const modelOptions = ['inherit', ...models.filter((m) => m !== 'inherit')]
   if (!modelOptions.includes(model)) modelOptions.push(model)
@@ -228,11 +238,6 @@ function SessionOptions({ thread, locked, apply }: { thread: ThreadT; locked: bo
           }}
         />
       </div>
-      <McpAllow
-        value={opts?.mcp_allow}
-        locked={locked}
-        onChange={(next) => (next === undefined ? save({}, 'mcp_allow') : save({ mcp_allow: next }))}
-      />
       <p className="m-0 text-xs text-text-2">Saving restarts this thread’s agent when it finishes its current reply.</p>
       {local && (
         <p role="alert" className="m-0 text-xs text-danger">

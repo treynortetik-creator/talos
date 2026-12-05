@@ -3,15 +3,16 @@
 
 import { ownValue, type ThreadT } from '@talos-app/protocol'
 import { Fragment, lazy, type ReactNode, Suspense, useEffect, useRef, useState } from 'react'
-import { NavLink, useLocation, useSearchParams } from 'react-router'
+import { NavLink, useLocation, useNavigate } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { useThreadStatus } from '../../lib/threadStatus.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { cn } from '../../ui/cn.ts'
 import { GreekIcon } from '../../ui/GreekIcon.tsx'
-import { IconBrowser, IconClock, IconClose, IconMic, IconThreads } from '../../ui/icons.tsx'
+import { IconBrowser, IconClose, IconMic, IconThreads } from '../../ui/icons.tsx'
 import { keepEscapeInBox, Sheet, SheetClose, SheetContent, SheetTitle } from '../../ui/index.ts'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
+import { TileGlyph } from '../../ui/TileGlyph.tsx'
 import { Wordmark } from '../../ui/Wordmark.tsx'
 import { useBrowserViewListed } from '../browser/listed.ts'
 import { openBugReport } from '../bugreport/store.ts'
@@ -19,9 +20,9 @@ import { THREAD_FILES_TITLE, useThreadFilesOn } from '../files/threadFilesLink.t
 import { useSchedulesDot } from '../schedules/sync.ts'
 import { useMediaQuery } from '../settings/useMedia.ts'
 import { useTermViewListed } from '../terminal/openTerminal.ts'
-import { ThreadEditor } from '../threads/manage/ThreadEditor.tsx'
 import { ThreadManageList } from '../threads/manage/ThreadManageList.tsx'
 import { useNeedsYouCount } from '../threads/Nav.tsx'
+import { overviewPath, useLegacySettingsLink } from '../threads/overview/paths.ts'
 import { StatusWord } from '../threads/StatusPill.tsx'
 import { SUB_TOGGLE_PAD, SubThreadToggle } from '../threads/SubThreadToggle.tsx'
 import { groupSubThreads, rolledUpUnread, useOpenSubThreads } from '../threads/subThreads.ts'
@@ -67,22 +68,10 @@ export function PhoneChrome() {
   const open = usePhonePanel((s) => s.open)
   const set = usePhonePanel((s) => s.set)
   const [sessionSeen, setSessionSeen] = useState(false)
-  // The thread whose settings sheet is up. The sheet lives here, not in a menu row: archiving takes the row out of the list,
-  // and the sheet (with its Restore) must outlive it.
-  const [editing, setEditing] = useState<{ id: string; open: boolean } | null>(null)
+  const nav = useNavigate()
   const thread = useTalosThread(threadId)
-  const editThread = useTalosThread(editing?.id)
-  // Settings -> Notifications links to /t/<id>?settings=1: on a phone this is where the thread sheet lives. Open it once
-  // the thread is there, then drop the flag so Back or a refresh does not reopen it.
-  const [params, setParams] = useSearchParams()
-  const wantsSettings = params.get('settings') === '1'
-  useEffect(() => {
-    if (!phone || !wantsSettings || !thread) return
-    setEditing({ id: thread.id, open: true })
-    const next = new URLSearchParams(params)
-    next.delete('settings')
-    setParams(next, { replace: true })
-  }, [phone, wantsSettings, thread, params, setParams])
+  // Links made before the Overview page (/t/<id>?settings=1) land on its Settings tab.
+  useLegacySettingsLink(thread?.id, phone && !!thread)
   // A ref-shaped getter: focus goes back to the header button, unless a panel is open again by then (see returnFocus).
   const sessionOpener = useRef({
     get current(): HTMLElement | null {
@@ -129,7 +118,13 @@ export function PhoneChrome() {
           onEscapeKeyDown={keepEscapeInBox}
           className="frieze drawer-anim border-chrome-line bg-chrome p-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-on-chrome"
         >
-          <MenuBody onClose={() => set(null)} onEditThread={(t) => setEditing({ id: t.id, open: true })} />
+          <MenuBody
+            onClose={() => set(null)}
+            onEditThread={(t) => {
+              set(null)
+              nav(overviewPath(t.id))
+            }}
+          />
         </SheetContent>
       </Sheet>
       {sessionSeen && threadId && (
@@ -143,21 +138,6 @@ export function PhoneChrome() {
             returnFocus={sessionOpener}
           />
         </Suspense>
-      )}
-      {editThread && (
-        <ThreadEditor
-          open={editing?.open ?? false}
-          onOpenChange={(o) => setEditing((e) => (e ? { ...e, open: o } : e))}
-          thread={editThread}
-          // back on the ⋯ that opened it when the menu is still there; else (opened by a link) on the header's menu button
-          onCloseAutoFocus={(e) => {
-            e.preventDefault()
-            const row = document.querySelector<HTMLElement>(
-              `[data-testid="phone-menu"] [data-testid="thread-more-${editThread.id}"]`,
-            )
-            ;(row ?? document.querySelector<HTMLElement>('[data-phone-opener="menu"]'))?.focus()
-          }}
-        />
       )}
     </>
   )
@@ -227,7 +207,7 @@ function MenuBody({ onClose, onEditThread }: { onClose: () => void; onEditThread
       <nav aria-label="Threads" className="flex flex-col gap-0.5 px-2">
         <ThreadTools search={search} editing={managing} onEditing={setManaging} />
         {search.searching && <ThreadSearchResults query={search.query} onPick={onClose} />}
-        {managing && !search.searching && <ThreadManageList tone="chrome" moveButtons />}
+        {managing && !search.searching && <ThreadManageList tone="chrome" moveButtons onOpen={onClose} />}
         {!search.searching && (
           <>
             <NavLink to="/" end className={link} onClick={onClose}>
@@ -314,7 +294,7 @@ function MenuBody({ onClose, onEditThread }: { onClose: () => void; onEditThread
             )}
             <NavLink to="/schedules" className={link} onClick={onClose}>
               <span className="relative">
-                <IconClock width={20} height={20} />
+                <TileGlyph glyph="hourglass" size={20} />
                 {schedulesDot && (
                   <span
                     role="img"

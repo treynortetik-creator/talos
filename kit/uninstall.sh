@@ -23,6 +23,7 @@
 # Your agent folder (memory, wiki, notes) is yours: delete it by hand when you are sure. See UNINSTALL.md.
 set -u
 KIT="$(cd "$(dirname "$0")" && pwd)"
+. "$KIT/scripts/_talos_py.sh"; talos_use_python; talos_use_git   # python3 and git by path, never the Apple stubs
 AGENT_DIR=""; RM_CHRONOS=0; PURGE=0; KEEP_CLONE=0; YES=0; RM_MEM=0; PURGE_APP=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -59,7 +60,7 @@ if [ -z "$AGENT_DIR" ]; then
   [ -n "$AGENT_DIR" ] || { if [ -e "$HOME/my-agent" ] && [ ! -e "$HOME/talos-agent" ]; then AGENT_DIR="$HOME/my-agent"; else AGENT_DIR="$HOME/talos-agent"; fi; }
 fi
 case "$AGENT_DIR" in "~"|"~/"*) AGENT_DIR="$HOME${AGENT_DIR#\~}" ;; esac
-PY="$(command -v python3 || echo /usr/bin/python3)"
+PY="$(talos_py || true)"
 VENDOR="${TALOS_VENDOR_DIR:-$HOME/.local/share/talos}"
 CFG="${CHRONOS_CONFIG:-$HOME/.config/chronos/config.json}"
 

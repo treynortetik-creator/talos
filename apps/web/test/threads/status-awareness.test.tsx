@@ -1,6 +1,6 @@
 // D15 working row + Stop, D17 stale rows on Home, D18 unread counts and the jump banner.
 import type { MessageT } from '@talos-app/protocol'
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -323,11 +323,12 @@ describe('D18 counts', () => {
     wrap(client, <BottomBar />)
     expect(screen.queryByTestId('threads-tab-count')).toBeNull()
   })
-  it('the Sidebar Inbox link shows its unread count', () => {
+  it("the Sidebar menu's Inbox item shows its unread count", () => {
     const client = setup()
     client.store.setState((s) => ({ ...s, unread: { inbox: 3 } }))
     wrap(client, <Sidebar />)
-    const link = screen.getByRole('link', { name: /Inbox/ })
+    fireEvent.keyDown(screen.getByRole('button', { name: /^Settings/ }), { key: 'ArrowUp' }) // opens the sidebar's menu
+    const link = screen.getByRole('menuitem', { name: /Inbox/ })
     expect(within(link).getByLabelText('3 unread').textContent).toBe('3')
   })
 })

@@ -23,6 +23,7 @@ Past changes that hid a real bug, each with the finding a good review produces f
 node scripts/reviewer-eval.ts run                      # every case, Fable, prompt.md
 node scripts/reviewer-eval.ts run --case files-put-fold --model haiku --max-cases 1   # a cheap check of the harness
 node scripts/reviewer-eval.ts run --prompt ~/private/reviewer.md
+node scripts/reviewer-eval.ts run --select             # the checklist replaced by the reliability selector's rows (below)
 node scripts/reviewer-eval.ts check                    # every case is well formed and has its patch (no model)
 ```
 
@@ -34,6 +35,24 @@ turn limit and a time limit. It runs with `--strict-mcp-config`, so none of the 
 plugin must not start a second poller). `--claude-args '<JSON array>'` adds arguments, for example
 `'["--settings","<a file that turns the machine's plugins off>"]'`. A case whose temp folder will not go away is left in
 place and named; the run goes on.
+
+## The paired pilot: `--select`
+
+`--select` (a bare flag) replaces the prompt's "Where defects hide" checklist with the rows that `scripts/reliability-select.ts`
+picks for that case's `change.patch` (the table `docs/RELIABILITY.md` and the rules of `CODING_STANDARDS.md`, both read from the
+repo's HEAD, never the working tree), plus a line inviting the reviewer to name another class the change plainly breaks. The
+incident column is never sent. Both arms, with or without the flag, also get the pinned `CODING_STANDARDS.md` text, because the case
+trees do not have that file; so the pair differs only in the checklist. Run both with the same `--model`, `--max-turns` and
+`--claude-args`, then `compare` the two folders.
+
+Each case's turns and cost (`num_turns`, `total_cost_usd` of Claude Code's result) go to `summary.json` (`usage`, `spend`) next to
+the held-out split (`split.heldOut`, `split.main`). A case that could not be reviewed (a staging error, a timeout, a max-turns exit,
+an answer with no review JSON) is `incomplete`: listed with its reason, left out of every recall figure, never a miss. Its spend counts, except where a
+review reported none (a timeout, say): that spend is unknown, so the totals are then a lower bound and `spend.unknown` names the
+cases. `summary.json` also records what the run pinned (`pins`: the HEAD sha and sha256 digests of the standards text, the catalog
+and the prompt). `compare` reports recall over the cases complete in BOTH runs, lists the unpaired ones apart, and opens with a
+warning when the two runs pinned another HEAD or other standards. A paid run needs the owner's OK; nothing in the gate or CI
+starts one.
 
 ## Scoring
 

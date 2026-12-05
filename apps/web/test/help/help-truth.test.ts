@@ -151,7 +151,7 @@ const MAC_TAB_TEXT: Record<string, string> = {
 
 /** Each thread-settings label, with the one file that draws it. */
 const THREAD_LABEL_FILE: Record<string, string> = {
-  Notifications: 'threads/manage/ThreadEditor.tsx',
+  Notifications: 'threads/manage/ThreadFields.tsx',
   'Its own agent': 'thread-sessions/OwnSession.tsx',
 }
 
@@ -522,7 +522,7 @@ const VOICE = 'apps/web/src/features/spoken-replies/index.tsx'
 const QUIT = 'apps/desktop/Sources/TalosDesktopCore/QuitPlan.swift'
 const SPEC_F = 'apps/desktop/Sources/TalosDesktopCore/AppMenuSpec.swift'
 const MENU_SWIFT = 'apps/desktop/Sources/TalosDesktop/AppMenu.swift'
-const THREAD_ED = 'apps/web/src/features/threads/manage/ThreadEditor.tsx'
+const THREAD_ED = 'apps/web/src/features/threads/overview/SettingsTab.tsx'
 
 /** Text that is not a claim: a pointer back to the row above. */
 const NOT_A_CLAIM = new Set(['Same as above.'])

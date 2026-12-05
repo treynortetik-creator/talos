@@ -44,10 +44,10 @@ async function dispatch(type: string, event: Record<string, unknown>) {
   }
 }
 
-async function navigate(path: string): Promise<Response> {
+function requestFromWorker(path: string, mode: RequestMode): Promise<Response> {
   let answer: Promise<Response> | undefined
-  const request = Object.assign(new Request(`${ORIGIN}${path}`), {})
-  Object.defineProperty(request, 'mode', { value: 'navigate' })
+  const request = new Request(new URL(path, ORIGIN))
+  Object.defineProperty(request, 'mode', { value: mode })
   for (const fn of listeners.get('fetch') ?? []) {
     fn(
       Object.assign(new FakeFetchEvent(), {
@@ -60,9 +60,10 @@ async function navigate(path: string): Promise<Response> {
     )
     if (answer) break
   }
-  if (!answer) throw new Error('the worker did not answer the navigation')
-  return answer
+  return answer ?? Promise.reject(new Error('the worker did not answer the request'))
 }
+
+const navigate = (path: string) => requestFromWorker(path, 'navigate')
 
 // the stubbed env and globals go back with the file: a later file in this worker reads the real NODE_ENV
 afterAll(() => {
@@ -90,12 +91,16 @@ beforeAll(async () => {
     if (offline) throw new TypeError('offline')
     const u = typeof input === 'string' ? input : input.url
     if (u.endsWith('/app.js')) return new Response('//js', { headers: { 'content-type': 'text/javascript' } })
+    if (u.includes('/icons/greek/'))
+      return new Response(new URL(u).pathname, { headers: { 'content-type': 'image/png' } })
     return staleShell()
   })
   Object.assign(globalThis, {
     __WB_MANIFEST: [
       { url: 'index.html', revision: 'r1' },
       { url: 'assets/app.js', revision: null },
+      { url: 'icons/greek/mascot-terracotta-28.png', revision: 'terracotta' },
+      'icons/greek/mascot-cream-28.png',
     ],
     location: new URL(`${ORIGIN}/sw.js`),
     registration: { scope: `${ORIGIN}/` },
@@ -155,6 +160,21 @@ describe('service worker shell response (real workbox precaching)', () => {
 
   it('does not touch API paths', async () => {
     await expect(navigate('/api/threads')).rejects.toThrow('did not answer')
+  })
+
+  it('serves a black-figure tile offline after its first request and never fetches the other colour for it', async () => {
+    const terracotta = '/icons/greek/mascot-terracotta-28.png'
+    const cream = '/icons/greek/mascot-cream-28.png'
+    expect([...store.keys()].some((key) => key.includes('/icons/greek/'))).toBe(false)
+    expect(await (await requestFromWorker(terracotta, 'no-cors')).text()).toBe(terracotta)
+    offline = true
+    try {
+      expect(await (await requestFromWorker(terracotta, 'no-cors')).text()).toBe(terracotta)
+      await expect(requestFromWorker(cream, 'no-cors')).rejects.toThrow('offline')
+      await expect(requestFromWorker(`https://example.com${terracotta}`, 'no-cors')).rejects.toThrow('did not answer')
+    } finally {
+      offline = false
+    }
   })
 })
 

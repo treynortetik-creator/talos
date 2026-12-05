@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { isPhoneWidth, threadSwitcher } from './helpers/phone.ts'
+import { utilityItem } from './helpers/utilityMenu.ts'
 
 // VITE_FAKE=1 (the in-memory client): what WP4 and WP7 build against must keep working.
 test('fake mode boots into the shell with seeded threads', async ({ page }) => {
@@ -21,7 +22,9 @@ test('fake mode: thread list and the thread number chord', async ({ page }) => {
   // themselves (the real precondition), not just the empty tab bar.
   const phone = isPhoneWidth(page)
   let tabs = await threadSwitcher(page)
-  await expect(tabs.locator('a[href="/t/inbox"]')).toHaveAttribute('aria-current', 'page')
+  // the Inbox is a row of the phone's menu list, and an item of the sidebar's menu on a computer
+  const inbox = phone ? tabs.locator('a[href="/t/inbox"]') : await utilityItem(page, /^Inbox/)
+  await expect(inbox).toHaveAttribute('aria-current', 'page')
   await expect(tabs.locator('a[href="/t/general"]')).toBeVisible()
   if (phone) await page.keyboard.press('Escape')
   await page.keyboard.press('ControlOrMeta+1')

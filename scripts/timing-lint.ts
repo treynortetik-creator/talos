@@ -92,7 +92,9 @@ function mask(text: string): { masked: string; comments: Map<number, string> } {
         j++
       }
       for (let k = i + 1; k < j; k++) if (text[k] !== '\n') out[k] = ' '
-      i = j
+      // a quote the line never closes (an apostrophe in a regex literal) stops at the newline: leave it to the loop, so the
+      // line count stays right for every comment after it
+      i = text[j] === '\n' && c !== '`' ? j - 1 : j
     }
   }
   return { masked: out.join(''), comments }

@@ -14,7 +14,7 @@
 # Idempotent: a second up finds the layout in place and changes nothing. Touches outside the zone: .claude/settings.json
 # (a .bak is kept, a line printed) and the new custom/ folder. memory/, wiki/ and .learnings/ are never touched.
 
-_pm_py() { python3 "$TALOS_RELEASE/scripts/plugin-settings.py" "$@"; }
+_pm_py() { ( . "$TALOS_RELEASE/scripts/_talos_py.sh"; talos_use_python; python3 "$TALOS_RELEASE/scripts/plugin-settings.py" "$@" ); }
 
 up() {
   local A="$TALOS_AGENT" R="$TALOS_RELEASE" K="$TALOS_KIT_HOME" pre="$TALOS_AGENT/.talos-pre-plugin" d f rel

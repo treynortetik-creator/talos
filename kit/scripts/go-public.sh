@@ -20,6 +20,7 @@
 # It covers the working tree AND every commit, and prints file:line (or commit:file) plus the finding type, never a value.
 # A clean scan is not proof of a clean repo: the content read in the skill is still required.
 set -uo pipefail
+_tp="$(cd "$(dirname "$0")" && pwd)/_talos_py.sh"; [ ! -f "$_tp" ] || { . "$_tp"; talos_use_python; talos_use_git; }   # python3 and git by path, never the Apple stubs
 
 die() { echo "go-public: $*" >&2; exit 2; }
 ACCOUNT_FLAG=""; CONFIRM=0; TAG="v0.1.0"; ARGS=()

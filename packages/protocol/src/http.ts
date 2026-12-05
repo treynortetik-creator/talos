@@ -14,10 +14,11 @@ import {
   ThreadUpsertFrame,
 } from './frames.ts'
 import { HealthStatus } from './health.ts'
+import { orgPageRouteDefs } from './http-org-pages.ts'
 import { peerLinkRouteDefs } from './http-peer-link.ts'
 import { ConnId, DeviceId, HttpsUrl, IntegrationId, IsoTs, MediaId, ThreadId } from './ids.ts'
 import { AttachmentRef, Device, InboxItem, isAgentCardKind, isAppMessage, JwkP256 } from './models.ts'
-import { PageInfo, PageList, PageOwnerAction, PagePublished } from './org-pages.ts'
+import { PagePublished } from './org-pages.ts'
 import { PeerCreate, PeerCreated, PeerDeleted, PeerList, PeerRotated } from './peer.ts'
 import { Problem } from './problems.ts'
 import { ApnsRegistration, ApnsStatus } from './push.ts'
@@ -879,79 +880,7 @@ export const routes = {
     note: 'a new secret, shown once; the old one verifies for 24 hours more. 404 not_found for an unknown name',
   },
   ...peerLinkRouteDefs,
-  pagesList: {
-    id: 'pagesList',
-    method: 'GET',
-    path: '/api/pages',
-    auth: 'session',
-    owner: 'ORG-PAGES',
-    res: PageList,
-    note: "every page, newest change first, with its versions, its stored share and how full the store is; ?thread=<id> one thread's pages only (400 bad_request for a malformed id)",
-  },
-  pageGet: {
-    id: 'pageGet',
-    method: 'GET',
-    path: '/api/pages/:id',
-    auth: 'session',
-    owner: 'ORG-PAGES',
-    res: PageInfo,
-    note: '404 not_found (missing and malformed look the same)',
-  },
-  pageShare: {
-    id: 'pageShare',
-    method: 'POST',
-    path: '/api/pages/:id/share',
-    auth: 'session',
-    owner: 'ORG-PAGES',
-    req: PageOwnerAction,
-    res: PageInfo,
-    note: "page.share, signed by the session's pinned device (osig, fresh ts, single-use nonce); session + CSRF. Makes or replaces the share (extend = share again); expires_at left out = 30 days, null = until unshared. Stored only: nobody else can open a page before phase 3. 400 bad_request | stale, 401 bad_signature, 403 wrong_device, 404 not_found, 409 replay",
-  },
-  pageUnshare: {
-    id: 'pageUnshare',
-    method: 'POST',
-    path: '/api/pages/:id/unshare',
-    auth: 'session',
-    owner: 'ORG-PAGES',
-    req: PageOwnerAction,
-    res: PageInfo,
-    note: 'page.unshare, signed as page.share is; ends the share at once',
-  },
-  pageCurrent: {
-    id: 'pageCurrent',
-    method: 'POST',
-    path: '/api/pages/:id/current',
-    auth: 'session',
-    owner: 'ORG-PAGES',
-    req: PageOwnerAction,
-    res: PageInfo,
-    note: 'page.current {hash}, signed as page.share is: restores a kept version as the current one; 404 not_found for a hash this page does not keep',
-  },
-  pageDelete: {
-    id: 'pageDelete',
-    method: 'DELETE',
-    path: '/api/pages/:id',
-    auth: 'session',
-    owner: 'ORG-PAGES',
-    req: PageOwnerAction,
-    note: 'page.delete, signed as page.share is: the page, every version and its share go; 204',
-  },
-  pageOpen: {
-    id: 'pageOpen',
-    method: 'GET',
-    path: '/p/:id',
-    auth: 'session',
-    owner: 'ORG-PAGES',
-    note: "the page's link. Phase 1: 302 to /p/:id/frame for the owner's session (the viewer shell and sign-in come in phase 3); 404 otherwise",
-  },
-  pageFrame: {
-    id: 'pageFrame',
-    method: 'GET',
-    path: '/p/:id/frame',
-    auth: 'session',
-    owner: 'ORG-PAGES',
-    note: 'the current version (or ?v=<hash>, one the page keeps) as text/html under PAGE_CSP, Cache-Control private, no-store; 404 not_found for missing, malformed or not kept, all identical',
-  },
+  ...orgPageRouteDefs,
   aasa: {
     id: 'aasa',
     method: 'GET',

@@ -28,6 +28,8 @@ export type BridgeOptions = {
   chronosNow?: () => string | undefined
   /** Default true. The capture step turns fs.watch off so its output is deterministic. */
   scheduleWatch?: boolean
+  /** Default true. Test seam: false opens no fs.watch on home and its two sign-in folders (the 10 s poll still runs); a macOS watch costs a second or so to close. */
+  homeWatch?: boolean
   /** Test seam: opens the scheduler's file watches (default a real fs.watch); a test fires the change itself. */
   scheduleWatchFn?: (path: string, onChange: () => void) => { close(): void }
   /** MCP apps test seam: Keychain runner, direct connector, switch, tick. Production passes nothing. */

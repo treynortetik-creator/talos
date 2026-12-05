@@ -5,22 +5,22 @@
 // another thread's page under a made-up title. The card therefore shows nothing until GET /api/pages/:id answers, and only
 // when that page belongs to this message's thread; everything it shows (the title, which version, who can open it) is the
 // relay's, never the message's. A page the relay no longer has says so (without the message's title). A version the page no
-// longer lists says this message is about an older one; Open still shows the current page, in the sandboxed frame the
-// relay serves at /p/<id>/frame (an opaque origin, no network). Share stays off until coworker sign-in exists (phase 3).
+// longer lists says this message is about an older one; the card still shows the current page, inline and full screen, in the
+// sandboxed frame the relay serves at /p/<id>/frame (an opaque origin, no network), with Open in new tab (/p/<id>, the relay's
+// wrapper) and Download (/p/<id>/download). The drawing is HtmlFrameCard, the same card a reply's .html file gets. Share stays
+// off until coworker sign-in exists (phase 3).
 import type { PageInfoT, PageRefT } from '@talos-app/protocol'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTalosClient } from '../../lib/client.ts'
 import { cn } from '../../ui/cn.ts'
 import { Button } from '../../ui/index.ts'
-import { FrameOverlay, SandboxedFrame } from '../../ui/SandboxedFrame.tsx'
-import { fetchPage, PAGES_TEXT, pageFrameUrl, pageShareLabel } from './pagesData.ts'
+import { HtmlFrameCard } from './HtmlFrameCard.tsx'
+import { fetchPage, PAGES_TEXT, pageDownloadUrl, pageFrameUrl, pagePageUrl, pageShareLabel } from './pagesData.ts'
 
 export const PAGE_CARD_TEXT = {
   kicker: 'Page',
   version: (n: number) => `Version ${n}`,
-  older: 'This message is about an older version. Open shows the current one.',
-  open: 'Open',
-  openLabel: (title: string) => `Open ${title} full screen`,
+  older: 'This message is about an older version. The card shows the current one.',
   share: 'Share',
   shareLater: 'Coworker sharing comes later.',
 } as const
@@ -79,12 +79,6 @@ function Card({
   nowMs: number
   className?: string | undefined
 }) {
-  const [open, setOpen] = useState(false)
-  const openBtn = useRef<HTMLButtonElement>(null)
-  const close = () => {
-    setOpen(false)
-    requestAnimationFrame(() => openBtn.current?.focus()) // back to the button that opened it
-  }
   const older = !page.versions.some((v) => v.hash === version)
   const shareId = `share-later-${page.id}`
   return (
@@ -103,15 +97,18 @@ function Card({
           {pageShareLabel(page.share, nowMs)}
         </span>
       </div>
+      <HtmlFrameCard
+        name={page.title}
+        frameSrc={pageFrameUrl(page.id)}
+        newTabHref={pagePageUrl(page.id)}
+        downloadHref={pageDownloadUrl(page.id)}
+      />
       {older && (
         <p data-testid="page-older" className="m-0 text-xs text-text-2">
           {PAGE_CARD_TEXT.older}
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        <Button ref={openBtn} aria-label={PAGE_CARD_TEXT.openLabel(page.title)} onClick={() => setOpen(true)}>
-          {PAGE_CARD_TEXT.open}
-        </Button>
         <Button variant="outline" disabled aria-describedby={shareId}>
           {PAGE_CARD_TEXT.share}
         </Button>
@@ -119,15 +116,6 @@ function Card({
           {PAGE_CARD_TEXT.shareLater}
         </span>
       </div>
-      {open && (
-        <FrameOverlay title={page.title} onClose={close}>
-          <SandboxedFrame
-            title={`${page.title} (full screen)`}
-            src={pageFrameUrl(page.id)}
-            className="block min-h-0 w-full flex-1 bg-surface"
-          />
-        </FrameOverlay>
-      )}
     </article>
   )
 }

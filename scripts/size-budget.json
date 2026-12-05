@@ -21,13 +21,12 @@
     "apps/web/src/features/schedules/ScheduleDetail.tsx::Detail": 360,
     "apps/web/src/features/schedules/ScheduleForm.tsx::ScheduleForm": 405,
     "apps/web/src/features/threads/Timeline.tsx::Timeline": 445,
-    "apps/web/src/features/threads/manage/ThreadEditor.tsx::EditorBody": 323,
     "apps/web/src/lib/fakeClient.ts::createFakeClient": 461,
     "packages/protocol/src/memory-links.ts::maskNote": 335,
     "plugins/talos-app-mod/hooks/register.ts::register": 313
   },
   "filesListedCount": 9,
   "filesListedLines": 11352,
-  "functionsListedCount": 12,
-  "functionsListedLines": 4560
+  "functionsListedCount": 10,
+  "functionsListedLines": 3927
 }

@@ -3,13 +3,14 @@
 // whole run with a stand-in `claude` that answers fixed JSON, so the staging (one commit of the tree before the change, the
 // change staged, no history to find the fix in) and the scoring are tested end to end.
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
-import { cleanUp, compare, loadCases, main } from './reviewer-eval.ts'
+import { buildPrompt, cleanUp, compare, HELD_OUT, loadCases, main } from './reviewer-eval.ts'
 import { type Case, caseProblems, meets, parseReview, scoreCase, scoreRun } from './reviewer-eval-score.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -187,6 +188,7 @@ describe('a run, with a stand-in claude', () => {
     mkdirSync(join(repo, 'src'), { recursive: true })
     git(repo, 'init', '-q', '-b', 'main')
     writeFileSync(join(repo, 'src', 'put.ts'), 'export const ok = 1\n')
+    writeFileSync(join(repo, 'CODING_STANDARDS.md'), '# Standards\n')
     mkdirSync(join(repo, 'evals'))
     writeFileSync(join(repo, 'evals', 'answers.md'), 'the answer\n')
     git(repo, 'add', '-A')
@@ -235,7 +237,7 @@ describe('a run, with a stand-in claude', () => {
     writeFileSync(prompt, 'REVIEW PROMPT MARKER\n')
     const out = join(T, 'out')
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
-    // a second case whose patch does not apply: it is a miss, and the run goes on past it
+    // a second case whose patch does not apply: it is incomplete (not a miss), and the run goes on past it
     const broken = join(T, 'cases', 'two')
     mkdirSync(broken, { recursive: true })
     writeFileSync(join(broken, 'change.patch'), 'not a patch\n')
@@ -276,13 +278,17 @@ describe('a run, with a stand-in claude', () => {
     expect(saw).toContain('src/put.ts') // the change, staged
     expect(saw).not.toMatch(/^evals$/m) // the eval's own folder is not handed over
     expect(saw).toContain('REVIEW PROMPT MARKER')
+    expect(saw).toContain('# Standards') // the pinned standards text, from the repo's HEAD
     expect(saw).toContain('--model fable')
     expect(saw).toContain('--strict-mcp-config') // none of the machine's own MCP servers
     expect(saw).toContain('--settings /tmp/no-plugins.json') // the machine's extra arguments, passed through
     const [run] = readdirSync(out)
     const summary = JSON.parse(readFileSync(join(out, run as string, 'summary.json'), 'utf8'))
-    expect(summary).toMatchObject({ cases: 2, hits: 1, recall: 0.5 })
-    expect(JSON.parse(readFileSync(join(out, run as string, 'two.json'), 'utf8')).error).toMatch(/git apply/)
+    expect(summary).toMatchObject({ cases: 1, hits: 1, recall: 1 })
+    expect(summary.incomplete).toEqual([{ id: 'two', reason: expect.stringMatching(/git apply/) }])
+    const two = JSON.parse(readFileSync(join(out, run as string, 'two.json'), 'utf8'))
+    expect(two.error).toMatch(/git apply/)
+    expect(two).toMatchObject({ score: null, incomplete: expect.stringMatching(/staging/) })
   })
 })
 
@@ -303,6 +309,66 @@ describe('cleaning up a case', () => {
   })
 })
 
+describe('comparing two runs, paired', () => {
+  const T = mkdtempSync(join(tmpdir(), 'reval-pair-cmp-'))
+  dirs.push(T)
+  const mk = (id: string, hit: boolean) => scoreCase({ ...c, id }, { findings: hit ? [f()] : [] })
+  const put = (d: string, ids: Array<[string, boolean]>, extra: Record<string, unknown> = {}) => {
+    mkdirSync(join(T, d), { recursive: true })
+    writeFileSync(join(T, d, 'summary.json'), JSON.stringify({ ...scoreRun(ids.map(([i, h]) => mk(i, h))), ...extra }))
+  }
+  it('reports recall over the cases complete in BOTH runs, and lists the unpaired ones apart', () => {
+    put(
+      'a',
+      [
+        ['x', true],
+        ['y', true],
+        ['z', true],
+      ],
+      { incomplete: [] },
+    )
+    put(
+      'b',
+      [
+        ['x', false],
+        ['w', true],
+      ],
+      { incomplete: [{ id: 'y', reason: 'timeout' }] },
+    )
+    const lines = compare(join(T, 'a'), join(T, 'b'))
+    expect(lines).toContain('paired over 1 cases (complete in both runs)')
+    expect(lines).toContain('recall: 100% -> 0%') // x alone; the whole-run figures (3/3 and 1/2) would say 100% -> 50%
+    const un = lines.find((l) => l.startsWith('unpaired:')) ?? ''
+    expect(un).toContain('y (incomplete in the second run)')
+    expect(un).toContain('z (first run only)')
+    expect(un).toContain('w (second run only)')
+    expect(un).not.toContain('x (')
+  })
+
+  it('shows spend with the cases whose spend is unknown', () => {
+    put('a', [['x', true]], { spend: { turns: 10, cost_usd: 1, unknown: [] } })
+    put('b', [['x', true]], { spend: { turns: 9, cost_usd: 0.5, unknown: ['t1', 't2'] } })
+    expect(compare(join(T, 'a'), join(T, 'b'))).toContain(
+      'spend: turns 10, $1.00 -> turns 9, $0.50 (lower bound: unknown for 2)',
+    )
+  })
+
+  it('warns loudly when the two runs pinned another HEAD or other standards, and says when it cannot tell', () => {
+    const pins = (head: string, std: string) => ({
+      pins: { head, standards_sha256: std, catalog_sha256: 'c', prompt_sha256: 'p' },
+    })
+    put('a', [['x', true]], pins('h1', 's1'))
+    put('b', [['x', true]], pins('h2', 's1'))
+    expect(compare(join(T, 'a'), join(T, 'b'))[0]).toMatch(/^WARNING: .*HEAD/)
+    put('b', [['x', true]], pins('h1', 's2'))
+    expect(compare(join(T, 'a'), join(T, 'b'))[0]).toMatch(/^WARNING: .*STANDARDS/)
+    put('b', [['x', true]], pins('h1', 's1'))
+    expect(compare(join(T, 'a'), join(T, 'b')).join('\n')).not.toMatch(/WARNING/)
+    put('b', [['x', true]])
+    expect(compare(join(T, 'a'), join(T, 'b'))[0]).toMatch(/^WARNING: .*not recorded/)
+  })
+})
+
 describe('comparing two runs', () => {
   it('puts each case and the totals side by side', () => {
     const T = mkdtempSync(join(tmpdir(), 'reval-cmp-'))
@@ -316,5 +382,299 @@ describe('comparing two runs', () => {
     const lines = compare(join(T, 'before'), join(T, 'after'))
     expect(lines.find((l) => l.startsWith('x |'))).toMatch(/MISS .* \| HIT top=y n=1/)
     expect(lines).toContain('recall: 0% -> 100%')
+    expect(lines).toContain('spend: - -> -') // a run from before the summary had spend
+  })
+})
+
+// ---- the paired pilot: --select, spend and the held-out split, and incomplete runs
+const OLD_PROMPT = `REVIEW PROMPT MARKER
+
+## What a finding is
+
+A finding names a line.
+
+## Where defects hide (check each that applies)
+
+1. OLD CHECKLIST FENCES: a check on a path.
+2. OLD CHECKLIST TRUST: a replayed request.
+
+## Output
+
+Output only JSON.
+`
+const STD = '# Standards\n\n### Races\n\n- **Rule:** STANDARDS MARKER second process.\n- **Test:** twice.\n'
+const CAT =
+  '| id | class | trigger | check | incident |\n|---|---|---|---|---|\n| R-1 | Races | `/sqlite/i` | Interleave two writers. | commit abcdef1 |\n'
+
+describe('building the prompt for the paired pilot', () => {
+  it('both arms hold the pinned standards; the selected arm swaps only the checklist section for the selection', () => {
+    const plain = buildPrompt(OLD_PROMPT, STD)
+    const sel = buildPrompt(OLD_PROMPT, STD, '## Reliability checklist\n\n| R-1 | Races | Interleave two writers. |\n')
+    for (const p of [plain, sel]) {
+      expect(p).toContain('STANDARDS MARKER second process.')
+      expect(p).toContain('REVIEW PROMPT MARKER')
+      expect(p).toMatch(/## Output\n\nOutput only JSON\./)
+    }
+    expect(plain).toContain('OLD CHECKLIST FENCES')
+    expect(sel).not.toContain('OLD CHECKLIST')
+    expect(sel).not.toContain('Where defects hide (check each')
+    expect(sel).toContain('| R-1 | Races |')
+    expect(sel).not.toContain('abcdef1')
+    // the pair differs only in the checklist: cut that section from both and what is left is one text
+    const cut = (t: string, from: RegExp) => t.replace(from, '<CHECKLIST>\n\n')
+    expect(cut(plain, /## Where defects hide[^\n]*\n[\s\S]*?(?=## The failure classes)/)).toBe(
+      cut(sel, /## Where defects hide[^\n]*\n[\s\S]*?(?=## The failure classes)/),
+    )
+  })
+
+  it('a prompt with no checklist section cannot be swapped: an error, not a silent no-op', () => {
+    expect(() => buildPrompt('no sections here\n', STD, 'rows')).toThrow(/Where defects hide/)
+    expect(buildPrompt('no sections here\n', STD)).toContain('STANDARDS MARKER') // the plain arm just appends
+  })
+
+  it('names the four held-out cases of the README', () => {
+    const readme = readFileSync(join(here, '..', 'evals', 'reviewer', 'README.md'), 'utf8')
+    expect(HELD_OUT).toHaveLength(4)
+    for (const id of HELD_OUT) expect(readme).toContain(`\`${id}\``)
+  })
+})
+
+describe('a paired run with a stand-in claude', () => {
+  const T = mkdtempSync(join(tmpdir(), 'reval-pair-'))
+  dirs.push(T)
+  const env = {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_AUTHOR_NAME: 't',
+    GIT_AUTHOR_EMAIL: 't@example.com',
+    GIT_COMMITTER_NAME: 't',
+    GIT_COMMITTER_EMAIL: 't@example.com',
+  }
+  const git = (cwd: string, ...a: string[]) => {
+    const r = spawnSync('git', a, { cwd, env, encoding: 'utf8' })
+    if (r.status !== 0) throw new Error(r.stderr)
+    return r.stdout.trim()
+  }
+  /** A repository whose HEAD holds the standards and the catalog; each file in `edits` becomes one change's patch. */
+  function fixture(name: string, withStandards = true, catalog = CAT) {
+    const repo = join(T, name, 'repo')
+    mkdirSync(join(repo, 'src'), { recursive: true })
+    mkdirSync(join(repo, 'docs'), { recursive: true })
+    git(repo, 'init', '-q', '-b', 'main')
+    for (const f of ['put', 'mt', 'junk']) writeFileSync(join(repo, 'src', `${f}.ts`), 'export const ok = 1\n')
+    if (withStandards) writeFileSync(join(repo, 'CODING_STANDARDS.md'), STD)
+    writeFileSync(join(repo, 'docs', 'RELIABILITY.md'), catalog)
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-qm', 'base')
+    const base = git(repo, 'rev-parse', 'HEAD')
+    const patches: Record<string, string> = {}
+    for (const f of ['put', 'mt', 'junk']) {
+      writeFileSync(join(repo, 'src', `${f}.ts`), 'export const ok = 1\nopen(sqlite)\n')
+      patches[f] = `${git(repo, 'diff')}\n`
+      git(repo, 'checkout', '-q', '--', '.')
+    }
+    const cases = join(T, name, 'cases')
+    const addCase = (id: string, patch: string, file: string) => {
+      mkdirSync(join(cases, id), { recursive: true })
+      writeFileSync(join(cases, id, 'change.patch'), patch)
+      writeFileSync(
+        join(cases, id, 'case.json'),
+        JSON.stringify({
+          id,
+          title: id,
+          base,
+          buggy: 'b',
+          fix: 'f',
+          expect: [{ file, severity: 'medium', must: [['bug']] }],
+        }),
+      )
+    }
+    addCase('one', patches.put as string, 'src/put.ts')
+    addCase('wsl-mount-propagation', patches.put as string, 'src/put.ts') // a held-out id
+    addCase('miss', patches.put as string, 'src/other.ts')
+    addCase('maxturns', patches.mt as string, 'src/mt.ts')
+    addCase('junk', patches.junk as string, 'src/junk.ts')
+    addCase('broken', 'not a patch\n', 'src/put.ts')
+    return { repo, cases, seen: join(T, name, 'seen') }
+  }
+  const answer = JSON.stringify({
+    findings: [
+      {
+        id: 'F1',
+        severity: 'high',
+        file: 'src/put.ts',
+        line: 2,
+        summary: 'a bug',
+        failure_scenario: 'x',
+        verdict: 'CONFIRMED',
+      },
+    ],
+  })
+  const reply = (o: Record<string, unknown>) => JSON.stringify({ type: 'result', ...o }).replace(/'/g, "'\\''")
+  /** The stand-in answers by the file the staged change touches, and writes down the prompt it was given. */
+  function fakeClaude(seen: string): string {
+    mkdirSync(seen, { recursive: true })
+    const fake = join(dirname(seen), 'claude')
+    writeFileSync(
+      fake,
+      [
+        '#!/bin/sh',
+        `printf '%s' "$2" > '${seen}'/"$(git diff --cached --name-only | tr '/' '_')".txt`,
+        'case "$(git diff --cached --name-only)" in',
+        `  src/mt.ts) printf '%s' '${reply({ subtype: 'error_max_turns', is_error: false, num_turns: 61, total_cost_usd: 1.5 })}' ;;`,
+        `  src/junk.ts) printf '%s' '${reply({ result: 'sorry, no json' })}' ;;`, // an answer that reports no usage
+        `  *) printf '%s' '${reply({ result: answer, num_turns: 7, total_cost_usd: 0.25 })}' ;;`,
+        'esac',
+        '',
+      ].join('\n'),
+      { mode: 0o755 },
+    )
+    return fake
+  }
+  function go(name: string, extra: string[], f = fixture(name)) {
+    const out = join(T, name, 'out')
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const code = main([
+      'run',
+      '--cases',
+      f.cases,
+      '--repo',
+      f.repo,
+      '--claude',
+      fakeClaude(f.seen),
+      '--out',
+      out,
+      '--prompt',
+      join(T, 'old-prompt.md'),
+      ...extra,
+    ])
+    const printed = log.mock.calls.join('\n')
+    const errors = err.mock.calls.join('\n')
+    log.mockRestore()
+    err.mockRestore()
+    const [run] = readdirSync(out)
+    const summary = JSON.parse(readFileSync(join(out, run as string, 'summary.json'), 'utf8'))
+    return { code, summary, printed, errors, f, dir: join(out, run as string) }
+  }
+  writeFileSync(join(T, 'old-prompt.md'), OLD_PROMPT)
+  const promptOf = (f: { seen: string }, file: string) => readFileSync(join(f.seen, `${file}.txt`), 'utf8')
+
+  it('--select (a bare flag before another option) sends the selected rows in place of the old checklist, with no incident ref', () => {
+    const r = go('sel', ['--select', '--case', 'one'])
+    expect(r.code).toBe(0)
+    const p = promptOf(r.f, 'src_put.ts')
+    expect(p).toContain('REVIEW PROMPT MARKER')
+    expect(p).toContain('| R-1 | Races | Interleave two writers. |')
+    expect(p).toContain('STANDARDS MARKER second process.')
+    expect(p).not.toContain('OLD CHECKLIST')
+    expect(p).not.toContain('abcdef1')
+    expect(r.summary).toMatchObject({ select: true, cases: 1, hits: 1 })
+    expect(r.summary.usage[0].selected).toEqual(['R-1'])
+  })
+
+  it('without --select the old checklist stays, the standards are there all the same, and no rows are sent', () => {
+    const r = go('plain', ['--case', 'one'])
+    const p = promptOf(r.f, 'src_put.ts')
+    expect(p).toContain('OLD CHECKLIST FENCES')
+    expect(p).toContain('STANDARDS MARKER second process.')
+    expect(p).not.toContain('| R-1 |')
+    expect(r.summary).toMatchObject({ select: false })
+  })
+
+  it('the summary has turns and cost per case and in total, and the held-out split reported apart', () => {
+    const r = go('sum', ['--select'])
+    const u = Object.fromEntries(r.summary.usage.map((x: { id: string }) => [x.id, x]))
+    expect(u.one).toMatchObject({ turns: 7, cost_usd: 0.25 })
+    expect(u.maxturns).toMatchObject({ turns: 61, cost_usd: 1.5 })
+    expect(r.summary.spend).toEqual({ turns: 7 + 7 + 7 + 61, cost_usd: 0.25 * 3 + 1.5, unknown: ['junk'] }) // a lower bound: junk reported no usage
+    expect(u.junk.spend_unknown).toBe(true)
+    expect(u.broken.spend_unknown).toBeUndefined() // nothing was run, so nothing was spent
+    expect(r.summary.split.heldOut).toMatchObject({ ids: ['wsl-mount-propagation'], cases: 1, hits: 1, incomplete: 0 })
+    expect(r.summary.split.main).toMatchObject({ cases: 2, hits: 1, incomplete: 3 })
+    expect(r.printed).toMatch(/held out/)
+    expect(r.printed).toMatch(/turns 82/)
+    expect(r.printed).toMatch(/unknown for: junk/)
+  })
+
+  it('a staging error, a max-turns exit and an unparsable review are incomplete, each with its reason; a real miss is still a miss', () => {
+    const r = go('inc', [])
+    const why = Object.fromEntries(r.summary.incomplete.map((x: { id: string; reason: string }) => [x.id, x.reason]))
+    expect(Object.keys(why).sort()).toEqual(['broken', 'junk', 'maxturns'])
+    expect(why.broken).toMatch(/staging.*git apply/)
+    expect(why.maxturns).toMatch(/max-turns/)
+    expect(why.junk).toMatch(/unparsable/)
+    const by = Object.fromEntries(r.summary.perCase.map((x: { id: string; hit: boolean }) => [x.id, x.hit]))
+    expect(by).toEqual({ one: true, miss: false, 'wsl-mount-propagation': true }) // the miss is scored; the incomplete three are not
+    expect(r.summary.cases).toBe(3)
+    expect(r.printed).toMatch(/INCOMPLETE +junk/)
+    expect(r.printed).toMatch(/MISS +miss/)
+    const rec = JSON.parse(readFileSync(join(r.dir, 'junk.json'), 'utf8'))
+    expect(rec).toMatchObject({ score: null, incomplete: expect.stringMatching(/unparsable/) })
+  })
+
+  it('records what it pinned: the HEAD sha and the digests of the standards, the catalog and the prompt', () => {
+    const r = go('pins', ['--select', '--case', 'one'])
+    const sha = (t: string) => createHash('sha256').update(t).digest('hex')
+    expect(r.summary.pins).toEqual({
+      head: git(r.f.repo, 'rev-parse', 'HEAD'),
+      standards_sha256: sha(STD),
+      catalog_sha256: sha(CAT),
+      prompt_sha256: sha(OLD_PROMPT),
+    })
+  })
+
+  it('a claude that cannot be started is incomplete, never a miss', () => {
+    const f = fixture('nobin')
+    const out = join(T, 'nobin', 'out')
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const code = main([
+      'run',
+      '--cases',
+      f.cases,
+      '--repo',
+      f.repo,
+      '--claude',
+      join(T, 'no-such-claude'),
+      '--out',
+      out,
+      '--prompt',
+      join(T, 'old-prompt.md'),
+      '--case',
+      'one',
+    ])
+    log.mockRestore()
+    expect(code).toBe(0)
+    const [run] = readdirSync(out)
+    const summary = JSON.parse(readFileSync(join(out, run as string, 'summary.json'), 'utf8'))
+    expect(summary).toMatchObject({ cases: 0, hits: 0 })
+    expect(summary.incomplete).toHaveLength(1)
+  })
+
+  it('refuses before spending anything when the standards are not at HEAD, or --select has a malformed catalog or a prompt with no checklist', () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const run = (f: ReturnType<typeof fixture>, ...extra: string[]) =>
+      main([
+        'run',
+        '--cases',
+        f.cases,
+        '--repo',
+        f.repo,
+        '--claude',
+        '/bin/false',
+        '--out',
+        join(T, 'refused'),
+        '--prompt',
+        join(T, 'old-prompt.md'),
+        '--case',
+        'one',
+        ...extra,
+      ])
+    expect(run(fixture('nostd', false))).toBe(2)
+    expect(run(fixture('badcat', true, 'not a table\n'), '--select')).toBe(2)
+    expect(run(fixture('badcat2', true, 'not a table\n'))).toBe(0) // the plain arm never reads the catalog
+    writeFileSync(join(T, 'no-checklist.md'), 'REVIEW PROMPT\n')
+    expect(run(fixture('nochk'), '--select', '--prompt', join(T, 'no-checklist.md'))).toBe(2)
+    err.mockRestore()
   })
 })

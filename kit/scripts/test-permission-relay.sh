@@ -580,7 +580,7 @@ es = t["hooks"]["PermissionRequest"]
 hs = [h for e in es for h in e["hooks"] if "permission-relay.py" in h["command"]]
 assert len(hs) == 1 and hs[0]["type"] == "command" and hs[0]["timeout"] == 3600, hs
 assert all("matcher" not in e for e in es), "a matcher would leave some tools out"
-assert hs[0]["command"].rstrip().endswith('exec python3 "$f"'), "exec: Claude Code's signal must reach the hook, not a shell around it"
+assert hs[0]["command"].rstrip().endswith('exec "$py" "$f"'), "exec: Claude Code's signal must reach the hook, not a shell around it"
 PY
 CMD="$(python3 -c 'import json,sys; t=json.load(open(sys.argv[1])); print(t["hooks"]["PermissionRequest"][0]["hooks"][0]["command"])' "$KIT/templates/dot-claude/settings.json")"
 AG="$SB/agent"; mkdir -p "$AG/hooks"; cp "$KIT"/hooks/*.py "$AG/hooks/"

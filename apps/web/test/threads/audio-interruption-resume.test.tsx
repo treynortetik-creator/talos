@@ -9,7 +9,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { recordAudioTrace } from '../../src/features/problems/audioTrace.ts'
 import { AudioPlayer } from '../../src/features/threads/Attachments.tsx'
-import { INTERRUPTION_PAIR_MS } from '../../src/features/threads/audioInterruption.ts'
+import { INTERRUPTION_PAIR_MS, INTERRUPTION_REPORT_MS } from '../../src/features/threads/audioInterruption.ts'
 import {
   __resetAudioForTests,
   audioElement,
@@ -184,7 +184,7 @@ describe('6b: the clip iOS paused starts again when the interruption ends', () =
     expect(getAudioState().playing).toBe(true)
     expect(el.s.t).toBeGreaterThanOrEqual(at) // never back to the top
     expect(sh.modes.at(-1)).toBe('playback') // the route is asked for again
-    expect(traces('resumed')).toEqual([expect.objectContaining({ code: 'resumed', detail: 'native' })])
+    expect(traces('resumed')).toEqual([]) // the success case is a log line, not a Problem
     expect(screen.getByRole('button', { name: 'Pause' })).toBeTruthy()
   })
 
@@ -214,7 +214,7 @@ describe('6b: the clip iOS paused starts again when the interruption ends', () =
     expect(getAudioState().playing).toBe(true)
     expect(audioPlayer.currentPartId()).toBe(second.mediaId)
     expect(getAudioState().cur).toBeGreaterThan(120) // over the whole clip: past the first piece
-    expect(traces('resumed')).toHaveLength(1)
+    expect(traces('resumed')).toEqual([])
   })
 
   it('the pause before the began event (WebKit can be first) counts as the system pause too', async () => {
@@ -228,15 +228,19 @@ describe('6b: the clip iOS paused starts again when the interruption ends', () =
     expect(getAudioState().playing).toBe(true)
   })
 
-  it('the traces: session-interrupted on began, interrupted on the pause, resumed on the restart', async () => {
+  it('a normal call files nothing at all: session-interrupted, interrupted and resumed are console lines only', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
     const { sh, el } = await playing()
     await sh.began()
     await el.systemPause()
     await sh.ended(true)
-    await el.run(500)
-    expect(traces('session-interrupted').map((t) => t.detail)).toEqual(['native'])
-    expect(traces('interrupted')).toHaveLength(1)
-    expect(traces('resumed')).toHaveLength(1)
+    await el.run(INTERRUPTION_PAIR_MS + 500)
+    await act(async () => void (await vi.advanceTimersByTimeAsync(INTERRUPTION_REPORT_MS * 2)))
+    for (const code of ['session-interrupted', 'interrupted', 'resumed']) expect(traces(code)).toEqual([])
+    const lines = info.mock.calls.map((c) => String(c[0]))
+    for (const code of ['session-interrupted', 'interrupted', 'resumed'])
+      expect(lines.filter((l) => l.startsWith(`ev=${code} `))).toHaveLength(1)
+    info.mockRestore()
   })
 
   it("the owner's pause (from the row) is never undone by the end of a call", async () => {
@@ -412,5 +416,169 @@ describe("6b: the lock screen's Play after an interruption", () => {
     await el.run(500)
     expect(el.s.plays).toBe(2)
     expect(getAudioState().playing).toBe(true)
+  })
+})
+
+describe('an interruption is a Problem only when the clip never comes back', () => {
+  const quiet = () => vi.spyOn(console, 'info').mockImplementation(() => {})
+  const later = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+
+  it('began, resumed within the timeout: no Problem, one console.info', async () => {
+    const info = quiet()
+    const { sh, el } = await playing()
+    await sh.began()
+    await el.systemPause()
+    await el.run(20_000)
+    await sh.ended(true)
+    await el.run(500)
+    await later(INTERRUPTION_REPORT_MS + 1)
+    expect(traces('session-interrupted')).toEqual([])
+    expect(info.mock.calls.filter((c) => String(c[0]).startsWith('ev=session-interrupted '))).toHaveLength(1)
+    info.mockRestore()
+  })
+
+  for (const how of ['pause', 'play', 'stop'] as const) {
+    it(`began, the owner does ${how} within the timeout: no Problem`, async () => {
+      const info = quiet()
+      const { sh, el } = await playing()
+      await sh.began()
+      await el.systemPause()
+      if (how === 'pause') audioPlayer.pause()
+      if (how === 'play') audioPlayer.resume()
+      if (how === 'stop') audioPlayer.stop()
+      await el.run(500)
+      await later(INTERRUPTION_REPORT_MS + 1)
+      expect(traces('session-interrupted')).toEqual([])
+      info.mockRestore()
+    })
+  }
+
+  it('began, nothing for the timeout: exactly one session-interrupted Problem, same fields as before', async () => {
+    const info = quiet()
+    const { sh, el } = await playing()
+    await sh.began()
+    await el.systemPause()
+    await later(INTERRUPTION_REPORT_MS - 1000)
+    expect(traces('session-interrupted')).toEqual([])
+    await later(2000)
+    expect(traces('session-interrupted')).toEqual([
+      expect.objectContaining({ code: 'session-interrupted', detail: 'native' }),
+    ])
+    await later(INTERRUPTION_REPORT_MS * 2)
+    expect(traces('session-interrupted')).toHaveLength(1)
+    info.mockRestore()
+  })
+
+  it('a 3-minute call that ends with shouldResume true: no Problem', async () => {
+    const info = quiet()
+    const { sh, el } = await playing()
+    await sh.began()
+    await el.systemPause()
+    await later(180_000)
+    await sh.ended(true)
+    await el.run(500)
+    await later(INTERRUPTION_REPORT_MS * 2)
+    expect(traces('session-interrupted')).toEqual([])
+    info.mockRestore()
+  })
+
+  it('an end with shouldResume false: no Problem', async () => {
+    const info = quiet()
+    const { sh, el } = await playing()
+    await sh.began()
+    await el.systemPause()
+    await sh.ended(false)
+    await later(INTERRUPTION_REPORT_MS * 2)
+    expect(traces('session-interrupted')).toEqual([])
+    info.mockRestore()
+  })
+
+  it('an end whose pause and began do not pair still cancels the report', async () => {
+    const info = quiet()
+    const { sh, el } = await playing()
+    await sh.began() // WebKit never paused it
+    await sh.ended(true)
+    await el.systemPause() // later, unrelated
+    await later(INTERRUPTION_REPORT_MS * 2)
+    expect(traces('session-interrupted')).toEqual([])
+    info.mockRestore()
+  })
+
+  it('the element starts again by itself (a play event, no resume()) before the timeout: no Problem', async () => {
+    const info = quiet()
+    const { sh, el } = await playing()
+    await sh.began()
+    await el.systemPause()
+    el.s.paused = false
+    el.s.moving = true
+    act(() => void audioElement().dispatchEvent(new Event('play')))
+    act(() => void audioElement().dispatchEvent(new Event('playing')))
+    await later(INTERRUPTION_REPORT_MS + 1)
+    expect(traces('session-interrupted')).toEqual([])
+    info.mockRestore()
+  })
+
+  it('a pause with no interruption (headphones out) is still a Problem, after the pairing window', async () => {
+    const info = quiet()
+    const { el } = await playing()
+    await el.systemPause()
+    expect(traces('interrupted')).toEqual([])
+    await later(INTERRUPTION_PAIR_MS + 1)
+    expect(traces('interrupted')).toHaveLength(1)
+    info.mockRestore()
+  })
+
+  it('a began inside the window after the pause makes the pause part of the interruption: no Problem', async () => {
+    const info = quiet()
+    const { sh, el } = await playing()
+    await el.systemPause()
+    await later(INTERRUPTION_PAIR_MS - 500)
+    await sh.began()
+    await later(INTERRUPTION_PAIR_MS * 2)
+    expect(traces('interrupted')).toEqual([])
+    expect(traces('session-interrupted')).toEqual([]) // the end is awaited; the long timer is armed
+    info.mockRestore()
+  })
+
+  it('the page slept through the call: the overdue timer waits one grace period, and files only if it still has not ended', async () => {
+    const info = quiet()
+    const { sh, el } = await playing()
+    await sh.began()
+    await el.systemPause()
+    await later(1000)
+    vi.setSystemTime(Date.now() + 20 * 60_000) // the phone was asleep
+    await later(INTERRUPTION_REPORT_MS - 1000) // due now, but the clock says 20 minutes more passed
+    expect(traces('session-interrupted')).toEqual([])
+    await later(59_000)
+    expect(traces('session-interrupted')).toEqual([])
+    await later(2000)
+    expect(traces('session-interrupted')).toHaveLength(1)
+    info.mockRestore()
+  })
+
+  it('the page slept, then the end arrives on wake: no Problem', async () => {
+    const info = quiet()
+    const { sh, el } = await playing()
+    await sh.began()
+    await el.systemPause()
+    vi.setSystemTime(Date.now() + 20 * 60_000)
+    await later(INTERRUPTION_REPORT_MS)
+    await sh.ended(true)
+    await el.run(500)
+    await later(INTERRUPTION_REPORT_MS)
+    expect(traces('session-interrupted')).toEqual([])
+    info.mockRestore()
+  })
+
+  it('two begins in a row (WebKit and the shell): one console line and one Problem', async () => {
+    const info = quiet()
+    const { sh, el } = await playing()
+    await sh.began()
+    await sh.began()
+    await el.systemPause()
+    await later(INTERRUPTION_REPORT_MS + 1)
+    expect(traces('session-interrupted')).toHaveLength(1)
+    expect(info.mock.calls.filter((c) => String(c[0]).startsWith('ev=session-interrupted '))).toHaveLength(1)
+    info.mockRestore()
   })
 })

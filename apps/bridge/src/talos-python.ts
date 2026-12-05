@@ -1,0 +1,93 @@
+// The python3 and git the bridge may run, decided from paths alone (G2). On a Mac without Apple's command line tools,
+// /usr/bin/python3 and /usr/bin/git are stubs: running one opens the "install the developer tools?" dialog. So no candidate is
+// ever run to test it. TALOS_PYTHON is the Mac app's bundled python3. Twin of kit/scripts/_talos_py.sh: keep them the same.
+import { spawnSync } from 'node:child_process'
+import { accessSync, constants, lstatSync, statSync } from 'node:fs'
+import { delimiter, dirname, isAbsolute, join } from 'node:path'
+
+type Env = Record<string, string | undefined>
+
+const isExecutableFile = (p: string) => {
+  try {
+    if (!statSync(p).isFile()) return false
+    accessSync(p, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function onPath(name: string, env: Env): string | undefined {
+  for (const d of (env.PATH ?? '').split(delimiter)) {
+    if (!d || !isAbsolute(d)) continue
+    const p = join(d, name)
+    if (isExecutableFile(p)) return p
+  }
+  return undefined
+}
+
+/** The same file by inode (a link, or `/usr/bin//python3`): resolving it runs nothing. */
+function sameFile(a: string, b: string): boolean {
+  if (a === b) return true
+  try {
+    const x = statSync(a)
+    const y = statSync(b)
+    return x.ino === y.ino && x.dev === y.dev
+  } catch {
+    return false
+  }
+}
+
+const SHIM_CACHE = new Map<string, boolean>()
+
+/**
+ * `p` is Apple's stub: /usr/bin/python3 or /usr/bin/git (or a link to either, or another spelling of it) on a Mac with no command line
+ * tools. `xcode-select -p` is a real tool and never opens the dialog; a Mac with no xcode-select on PATH counts as having no tools.
+ * TALOS_TEST_SHIM_PYTHON / TALOS_TEST_SHIM_GIT name the stub instead, for tests only, and stand for a Mac. Cached per path and PATH:
+ * the answer does not change while the bridge runs, and the undo snapshot asks at every turn.
+ */
+export function isShim(p: string, env: Env = process.env, platform: string = process.platform): boolean {
+  const key = [p, env.PATH, env.TALOS_TEST_SHIM_PYTHON, env.TALOS_TEST_SHIM_GIT, platform].join('\0')
+  const known = SHIM_CACHE.get(key)
+  if (known !== undefined) return known
+  const stubs = [env.TALOS_TEST_SHIM_PYTHON || '/usr/bin/python3', env.TALOS_TEST_SHIM_GIT || '/usr/bin/git']
+  const match = stubs.find((s) => sameFile(p, s))
+  let shim = false
+  if (match !== undefined) {
+    const testStub = !!env.TALOS_TEST_SHIM_PYTHON || !!env.TALOS_TEST_SHIM_GIT
+    if (platform === 'darwin' || testStub) {
+      const tool = onPath('xcode-select', env)
+      // no xcode-select at all means no tools; one that cannot run (a spawn error) is no evidence, so it fails OPEN
+      const r =
+        tool === undefined ? undefined : spawnSync(tool, ['-p'], { stdio: 'ignore', env: env as NodeJS.ProcessEnv })
+      shim = r === undefined || (r.error === undefined && r.status !== 0)
+    }
+  }
+  SHIM_CACHE.set(key, shim)
+  return shim
+}
+
+/** TALOS_PYTHON when it is an executable file, else the python3 on PATH unless it is the stub; undefined when there is none. */
+export function talosPython(env: Env = process.env, platform: string = process.platform): string | undefined {
+  const t = env.TALOS_PYTHON
+  if (t && isAbsolute(t) && isExecutableFile(t)) return t
+  const p = onPath('python3', env)
+  return p && !isShim(p, env, platform) ? p : undefined
+}
+
+/** The path of a real git (not the stub) on PATH, or undefined. Callers also look for a `.git` where they use it (`gitDirAbove`). */
+export function realGit(env: Env = process.env, platform: string = process.platform): string | undefined {
+  const g = onPath('git', env)
+  return g && !isShim(g, env, platform) ? g : undefined
+}
+
+export const hasRealGit = (env: Env = process.env, platform: string = process.platform): boolean =>
+  realGit(env, platform) !== undefined
+
+/** The folder at or above `dir` holding a `.git` (folder or worktree file), found with lstat, never by running git. */
+export function gitDirAbove(dir: string): string | undefined {
+  for (let d = dir; ; d = dirname(d)) {
+    if (lstatSync(join(d, '.git'), { throwIfNoEntry: false })) return d
+    if (dirname(d) === d) return undefined
+  }
+}

@@ -1,0 +1,109 @@
+// The Settings tab: the fields the thread sheet used to hold for an existing thread (name, color, icon, notifications, parent,
+// its own agent, archive), the same components and the same save path (useThreadForm -> useThreadPatch -> config.patch).
+import type { ThreadT } from '@talos-app/protocol'
+import { useNavigate } from 'react-router'
+import { IconSearch } from '../../../ui/icons.tsx'
+import { Button } from '../../../ui/index.ts'
+import { useAwaitingOwner } from '../../cards/useAwaitingOwner.ts'
+import { THREAD_FILES_TITLE, threadFilesPath, useThreadFilesOn } from '../../files/threadFilesLink.ts'
+import { OwnSession } from '../../thread-sessions/OwnSession.tsx'
+import { ColorField, IconField, NameField, NotifyField, UpdateMacNote } from '../manage/ThreadFields.tsx'
+import { UnderPicker } from '../manage/UnderPicker.tsx'
+import type { ThreadForm } from '../manage/useThreadForm.ts'
+import { SaveRow } from './OtherTabs.tsx'
+
+export function SettingsTab({ thread, form }: { thread: ThreadT; form: ThreadForm }) {
+  const { threads, defaultThread, macOnline, busy, apply, rich, system } = form
+  const live = threads.find((t) => t.id === thread.id) ?? thread
+  const isDefault = defaultThread === thread.id
+  const pendingCards = useAwaitingOwner(thread.id).length
+  const activeCount = threads.filter((t) => !t.archived && t.id !== 'inbox').length
+  const archiveBlocked = !live.archived && (isDefault || activeCount <= 1)
+  const toggleArchive = () =>
+    apply((latest) => latest.map((t) => (t.id === live.id ? { ...t, archived: !t.archived } : t)))
+
+  return (
+    <div className="flex max-w-2xl flex-col gap-4" data-testid="thread-settings">
+      <div className="flex flex-wrap gap-2">
+        <SearchThisThread id={thread.id} />
+        {!thread.archived && <ThreadFilesButton id={thread.id} />}
+      </div>
+
+      <NameField form={form} onEnter={() => void form.save()} />
+      {rich ? (
+        <>
+          <ColorField form={form} />
+          <IconField form={form} previewId={thread.id} />
+        </>
+      ) : (
+        <UpdateMacNote form={form} />
+      )}
+      <SaveRow form={form} />
+
+      <NotifyField form={form} />
+
+      {/* Sub-threads: hidden unless this Mac takes them (subthreads/1); the Mac judges the rules again and its refusal shows */}
+      <UnderPicker
+        thread={live}
+        threads={threads}
+        locked={!macOnline || busy}
+        save={
+          (parent) =>
+            parent
+              ? apply((latest) => latest.map((t) => (t.id === live.id ? { ...t, parent_id: parent } : t)))
+              : apply((latest) => latest, {}, { clearParent: new Set([live.id]) }) // sent as parent_id: null
+        }
+      />
+
+      {/* Option C (docs/OPTION-C.md 9.2): hidden unless the owner allowed thread sessions and this thread may have one */}
+      <OwnSession thread={live} />
+
+      {!live.archived && pendingCards > 0 && (
+        <p className="m-0 text-xs text-warn" data-testid="archive-cards-note">
+          {pendingCards === 1 ? '1 card here still needs you.' : `${pendingCards} cards here still need you.`} They stay
+          in Needs you if you archive this thread.
+        </p>
+      )}
+      {isDefault && !live.archived && (
+        <p className="m-0 text-xs text-text-2">To archive the default thread, make another thread the default.</p>
+      )}
+      {!system && (
+        <div className="flex flex-col items-start gap-0.5 border-t border-line pt-3">
+          <Button
+            variant="danger"
+            disabled={!macOnline || busy || archiveBlocked}
+            onClick={() => void toggleArchive()}
+            title={archiveBlocked && isDefault ? 'Pick another default thread first' : undefined}
+          >
+            {live.archived ? 'Restore thread' : 'Archive thread'}
+          </Button>
+          <span className="text-xs text-text-2" data-testid="archive-only-note">
+            Archive only: a thread can't be deleted. Restore it any time.
+          </span>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** The thread's own search lives here now that its header has no search icon. */
+function SearchThisThread({ id }: { id: string }) {
+  const nav = useNavigate()
+  return (
+    <Button variant="outline" className="self-start" onClick={() => nav(`/search?thread=${encodeURIComponent(id)}`)}>
+      <IconSearch width={18} height={18} aria-hidden="true" />
+      Search this thread
+    </Button>
+  )
+}
+
+/** The thread's folder on the Mac (Thread files), when the Mac shares thread folders. */
+function ThreadFilesButton({ id }: { id: string }) {
+  const nav = useNavigate()
+  if (!useThreadFilesOn()) return null
+  return (
+    <Button variant="outline" onClick={() => nav(threadFilesPath(id))} data-testid="thread-files-open">
+      {THREAD_FILES_TITLE}
+    </Button>
+  )
+}

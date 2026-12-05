@@ -63,6 +63,7 @@ async function open(page: Page) {
       .getByRole('button', { name: 'Thread settings for Work', exact: true })
       .click({ force: true })
   }
+  await page.getByRole('tab', { name: 'Settings' }).click()
   await expect(page.getByTestId('thread-settings')).toBeVisible()
 }
 

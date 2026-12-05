@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { runCli } from '../src/cli.ts'
 import { recordHealthyStart } from '../src/good-starts.ts'
 import { OWNER_HOST_TEST } from '../src/platform.ts'
-import { readSourceStamp, SOURCE_STAMP } from '../src/source-stamp.ts'
+import { COMMIT_STAMP, readCommitStamp, readSourceStamp, releaseCheckout, SOURCE_STAMP } from '../src/source-stamp.ts'
 import { UPDATER_GIT_OPTS_LEN } from '../src/updater-git.ts'
 import { resolveVersion } from '../src/version.ts'
 import { tempHome } from './helpers.ts'
@@ -245,5 +245,102 @@ describe('talos-app rollback on a release checkout', () => {
     // where it keeps it, and who puts it back
     expect(err).toContain(`beside this folder as ${dir}.previous`)
     expect(err).toContain('restores it by itself')
+  })
+})
+
+// The Mac app's tarball carries only `.talos-commit` (40 hex) at its root: no .git, and no stamp with a version. It is still a release
+// checkout, and nothing may run git there (on a Mac without the developer tools git is Apple's stub, which opens an install dialog).
+describe('a tarball with only .talos-commit', () => {
+  const commitOnly = (content: string | Buffer = `${SHA}\n`) => {
+    const dir = checkout()
+    writeFileSync(join(dir, COMMIT_STAMP), content)
+    return dir
+  }
+  const gitMustNotRun = (c: string, a: string[]): string | undefined => {
+    throw new Error(`ran ${c} ${a.join(' ')}`)
+  }
+
+  test('is a release checkout with the commit and no version', () => {
+    expect(releaseCheckout(commitOnly())).toEqual({ tag: '', version: '', gitSha: SHA })
+    expect(releaseCheckout(commitOnly(SHA))).toEqual({ tag: '', version: '', gitSha: SHA }) // no newline is fine
+  })
+
+  test('a full stamp wins over the commit file; a .git folder or file wins over both', () => {
+    const dir = checkout(good)
+    writeFileSync(join(dir, COMMIT_STAMP), `${'f'.repeat(40)}\n`)
+    expect(releaseCheckout(dir)?.gitSha).toBe(SHA)
+    for (const kind of ['folder', 'file'] as const) {
+      const c = commitOnly()
+      if (kind === 'folder') mkdirSync(join(c, '.git'))
+      else writeFileSync(join(c, '.git'), 'gitdir: /elsewhere\n')
+      expect(releaseCheckout(c), kind).toBeUndefined()
+    }
+  })
+
+  test('anything but one full lowercase commit id is no stamp; never through a link, never a folder, never big', () => {
+    for (const bad of [
+      SHA.slice(0, 7),
+      SHA.toUpperCase(),
+      `${SHA}0`,
+      `${SHA}\nextra`,
+      `x${SHA.slice(1)}`,
+      '',
+      'not a sha',
+    ])
+      expect(readCommitStamp(commitOnly(bad)), bad).toBeUndefined()
+    expect(readCommitStamp(commitOnly('a'.repeat(100)))).toBeUndefined()
+    const linked = checkout()
+    symlinkSync(join(commitOnly(), COMMIT_STAMP), join(linked, COMMIT_STAMP))
+    expect(readCommitStamp(linked)).toBeUndefined()
+    const folder = checkout()
+    mkdirSync(join(folder, COMMIT_STAMP))
+    expect(readCommitStamp(folder)).toBeUndefined()
+  })
+
+  test("the version is the package version and the commit is the stamp's 7 characters; git is not run", () => {
+    const r = resolveVersion(commitOnly(), { env: {}, run: gitMustNotRun })
+    expect(r.commit).toBe('0123456')
+    expect(r.version).toMatch(/^\d+\.\d+\.\d+/)
+    expect(resolveVersion(commitOnly(), { env: { APP_VERSION: '9.9.9' }, run: gitMustNotRun }).version).toBe('9.9.9')
+  })
+
+  test('good starts record nothing and run no git', () => {
+    const home = tempHome()
+    const r = recordHealthyStart({
+      file: join(home, 'good-starts.json'),
+      repoDir: commitOnly(),
+      started: '0123456',
+      run: (cmd) => {
+        throw new Error(`ran ${cmd.join(' ')}`)
+      },
+    })
+    expect(r).toEqual({ ok: false, why: 'set up from a release, not a git clone' })
+  })
+
+  test('update asks the app and runs no git; rollback says there is no history, naming no release tag', async () => {
+    const dir = commitOnly()
+    const calls: string[][] = []
+    const spy = (cmd: string[]) => {
+      calls.push(cmd)
+      return noGit(cmd)
+    }
+    const u = io()
+    expect(await runCli(['update'], u.io, { TALOS_APP_HOME: tempHome() }, { update: { repoDir: dir, run: spy } })).toBe(
+      0,
+    )
+    expect(u.out[0]).toBe(
+      'This Talos was set up from a release (commit 0123456), not from a git clone, so the Talos app updates it.',
+    )
+    const r = io()
+    expect(
+      await runCli(
+        ['rollback', '--yes'],
+        r.io,
+        { TALOS_APP_HOME: tempHome() },
+        { rollback: { repoDir: dir, run: spy } },
+      ),
+    ).toBe(1)
+    expect(r.err.join('\n')).toContain('set up from a release (commit 0123456), not from a git clone')
+    expect(calls).toEqual([])
   })
 })

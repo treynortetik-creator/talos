@@ -57,5 +57,6 @@ get() {   # $1 = path under the repo, $2 = local file
 get tokenizer.json "$DEST/tokenizer.json" && get config.json "$DEST/config.json" && get onnx/model_int8.onnx "$DEST/onnx/model_int8.onnx" || exit 1
 # the install's marker means "wanted and not there yet": done now, so the doctor stops warning
 HERE="$(cd "$(dirname "$0")" && pwd)"
+_tp="$HERE/../_talos_py.sh"; [ ! -f "$_tp" ] || { . "$_tp"; talos_use_python; talos_use_git; }   # python3 and git by path, never the Apple stubs (scripts/_talos_py.sh)
 _agent="$(python3 "$HERE/../_agent_root.py" "$0" 2 2>/dev/null)" && [ -n "$_agent" ] && rm -f "$_agent/.index/.rerank-wanted"
 echo "done. Try: python3 scripts/recall.py \"what did we decide about ...\" --rerank"

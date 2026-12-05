@@ -360,6 +360,11 @@ export class ScheduleService {
     if (!this.stopped) this.arm()
   }
 
+  /** Resolves when the looks after the adapter's killed calls are over (bounded): shutdown waits for it before exiting. */
+  childrenEnded(): Promise<void> {
+    return this.chronos()?.sweepsDone() ?? Promise.resolve()
+  }
+
   /** `final` false = superseded: the process lives on and may still finish its run, so its instance is not stamped stopped. */
   stop(final = true) {
     this.stopped = true

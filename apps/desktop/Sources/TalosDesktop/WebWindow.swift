@@ -138,13 +138,15 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
   // MARK: attachments (audit D13)
 
-  /// Where a link that leaves the window goes. An attachment on the relay (`/media/:id`) used to go to the default browser,
+  /// Where a link that leaves the window goes. An attachment on the relay (`/media/:id`, a published page's `/p/<id>/download`) used to go to the default browser,
   /// which has no session and got a raw 401. The app downloads it itself, with the window's own sign-in, behind a save panel.
   /// Agent pages (`/media/:id/page`) and every other link still go to the browser.
   func routeExternal(_ u: URL) {
     // only what `ExternalURL` allows ever reaches the browser (the page's open_external is parsed there, but this is the one door)
     guard ExternalURL.parse(u.absoluteString) != nil else { return }
-    guard let relay, let wv = webView, WebPolicy.isMediaFile(u, relay: relay) else { return openExternal(u) }
+    guard let relay, let wv = webView,
+      WebPolicy.isMediaFile(u, relay: relay) || WebPolicy.isPageDownload(u, relay: relay)
+    else { return openExternal(u) }
     wv.startDownload(using: URLRequest(url: u)) { [weak self] d in d.delegate = self }
   }
 

@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Check } from './doctor-checks.ts'
 import { gazetteerPath } from './memory/reflex.ts'
+import { talosPython } from './talos-python.ts'
 
 const WEEK_MS = 7 * 24 * 3600_000
 
@@ -53,12 +54,10 @@ export function guardTimeoutsCheck(
 export function liveRuleProblems(agentDir: string, env: Record<string, string | undefined>): string[] {
   const hook = join(agentDir, 'hooks', 'action-rules.py')
   if (!existsSync(hook)) return []
-  const r = spawnSync('python3', [hook, 'test'], {
-    encoding: 'utf8',
-    timeout: 5000,
-    cwd: agentDir,
-    env: { ...process.env, ...env, CLAUDE_PROJECT_DIR: agentDir, PYTHONDONTWRITEBYTECODE: '1' },
-  })
+  const runEnv = { ...process.env, ...env, CLAUDE_PROJECT_DIR: agentDir, PYTHONDONTWRITEBYTECODE: '1' }
+  const py = talosPython(runEnv)
+  if (!py) return []
+  const r = spawnSync(py, [hook, 'test'], { encoding: 'utf8', timeout: 5000, cwd: agentDir, env: runEnv })
   if (r.error || r.status === null) return []
   return failLines(r.stdout ?? '')
 }
@@ -73,23 +72,16 @@ const failLines = (out: string): string[] =>
 export function liveRuleProblemsAsync(agentDir: string, env: Record<string, string | undefined>): Promise<string[]> {
   const hook = join(agentDir, 'hooks', 'action-rules.py')
   if (!existsSync(hook)) return Promise.resolve([])
+  const runEnv = { ...process.env, ...env, CLAUDE_PROJECT_DIR: agentDir, PYTHONDONTWRITEBYTECODE: '1' }
+  const py = talosPython(runEnv)
+  if (!py) return Promise.resolve([])
   return new Promise((done) => {
-    execFile(
-      'python3',
-      [hook, 'test'],
-      {
-        encoding: 'utf8',
-        timeout: 5000,
-        cwd: agentDir,
-        env: { ...process.env, ...env, CLAUDE_PROJECT_DIR: agentDir, PYTHONDONTWRITEBYTECODE: '1' },
-      },
-      (err, stdout) => {
-        // `test` exits 1 when a file is broken, with its FAIL lines on stdout; a run that did not finish (no python3, the time limit) says nothing
-        const e = err as (Error & { code?: unknown; killed?: boolean; signal?: unknown }) | null
-        if (e && (e.killed || e.signal || typeof e.code !== 'number')) return done([])
-        done(failLines(String(stdout ?? '')))
-      },
-    )
+    execFile(py, [hook, 'test'], { encoding: 'utf8', timeout: 5000, cwd: agentDir, env: runEnv }, (err, stdout) => {
+      // `test` exits 1 when a file is broken, with its FAIL lines on stdout; a run that did not finish (no python3, the time limit) says nothing
+      const e = err as (Error & { code?: unknown; killed?: boolean; signal?: unknown }) | null
+      if (e && (e.killed || e.signal || typeof e.code !== 'number')) return done([])
+      done(failLines(String(stdout ?? '')))
+    })
   })
 }
 

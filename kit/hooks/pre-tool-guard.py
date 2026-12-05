@@ -47,7 +47,7 @@ repository (also by GIT_DIR=, --git-dir=, --work-tree= or the folder they run in
 tripwire-not-fence honesty as above: the write guard is the main protection for the updater's git path, and the sha256-pinned release
 tarball (the archive checkout) is the real fix.
 """
-import json, os, re, shlex, sys
+import json, os, re, shlex, subprocess, sys
 
 
 def unattended():
@@ -88,8 +88,10 @@ RULES = [
 
 
 APP_WHY = ("writes in a folder the Talos app's updater runs code from (~/Library/Application Support/app.talos.desktop, its git checkout, "
-           "or auto-update in the Talos home). Only the app and the owner change them. You may read them; ask the user for any change.")
+           "or auto-update and python in the Talos home). Only the app and the owner change them. You may read them; ask the user for any change.")
 APP_REL = os.path.join("Library", "Application Support", "app.talos.desktop")
+PIP_WHY = ("would install with pip into the Talos app's own python (<Talos home>/python), which every hook runs. Use a virtual "
+           "environment (python3 -m venv .venv) for packages.")
 TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 # verbs whose every non-option word is written, moved or removed / whose last word is the destination
 TARGET_ALL = frozenset(("rm", "rmdir", "unlink", "shred", "truncate", "chmod", "chown", "touch", "tee", "mv", "patch"))
@@ -110,12 +112,11 @@ def _home():
 
 def _app_dirs():
     """The folders the app's updater runs code from, as written and as they really are, lower-cased (a symlinked home, a
-    case-insensitive disk): the app's own folder (its git checkout) and auto-update in the Talos home (the copied apply script,
-    pending.json, check-now.json), where the Talos home is $TALOS_APP_HOME or ~/.config/talos/app."""
+    case-insensitive disk): the app's own folder (its git checkout) and auto-update and python in the Talos home (the copied apply script,
+    pending.json, check-now.json; the app's own python tree, which every hook runs), where the Talos home is $TALOS_APP_HOME or ~/.config/talos/app."""
     h = _home()
-    bases = [os.path.join(h, APP_REL),
-             os.path.join(os.environ.get("TALOS_APP_HOME") or os.path.join(h, ".config", "talos", "app"), "auto-update"),
-             os.path.join(h, ".config", "talos", "app", "auto-update")]
+    homes = (os.environ.get("TALOS_APP_HOME") or os.path.join(h, ".config", "talos", "app"), os.path.join(h, ".config", "talos", "app"))
+    bases = [os.path.join(h, APP_REL)] + [os.path.join(a, n) for a in homes for n in ("auto-update", "python")]   # python: the app's own
     out = set()
     for b in bases:
         for p in (b, os.path.realpath(b)):
@@ -254,6 +255,139 @@ def bash_writes_app(command, cwd):
     return False
 
 
+STUB_GIT_WHY = "git isn't installed on this Mac; Talos skips the weekly commit until it is."
+
+
+def is_stub_git(path):
+    """True when `path` is Apple's git stub: the same file as /usr/bin/git (a link, or another spelling of it) on a Mac with no command
+    line tools (`xcode-select -p` fails, or there is no xcode-select). TALOS_TEST_SHIM_GIT names the stub in tests, standing for a Mac."""
+    test = os.environ.get("TALOS_TEST_SHIM_GIT")
+    stub = test or "/usr/bin/git"
+    if not path or not os.path.exists(stub) or not os.path.exists(path) or not os.path.samefile(path, stub):
+        return False
+    if sys.platform != "darwin" and not test:
+        return False
+    xs = next((os.path.join(d, "xcode-select") for d in os.environ.get("PATH", "").split(os.pathsep)
+               if d and os.path.isfile(os.path.join(d, "xcode-select"))), None)
+    if xs is None:
+        return True
+    try:
+        return subprocess.run([xs, "-p"], capture_output=True, timeout=10).returncode != 0
+    except Exception:
+        return False               # a check that cannot run fails OPEN: it never takes git away from a Mac that has it
+
+
+def app_tool_refusal(command, cwd):
+    """The reason (PIP_WHY, or STUB_GIT_WHY) when the command would run pip or ensurepip against the Talos app's own python (<home>/python; TALOS_PYTHON is its
+    python/bin/python3), which every hook runs as the owner's guards: a package installed into its tree, or a .pth file there, would run
+    a session's code in every guard. By what the command would RUN: the interpreter a pip, `python -m pip` or `-m ensurepip` resolves to
+    (an explicit path, else the first match on PATH, else a pip script's own #! line) is the app's, or the command names the tree and
+    runs pip or ensurepip at all (`pip install --target <tree>/lib`)."""
+    home = os.environ.get("TALOS_APP_HOME") or os.path.join(_home(), ".config", "talos", "app")
+    tree = os.path.realpath(os.path.join(home, "python"))
+    tp = os.environ.get("TALOS_PYTHON")
+    app_py = os.path.realpath(tp) if tp and os.path.isabs(tp) else None
+
+    def is_app(p):
+        return bool(p) and (p == tree or p.startswith(tree + os.sep) or p == app_py)
+
+    def resolve(word, base=None):
+        if "/" in word:
+            return os.path.realpath(word if os.path.isabs(word) else os.path.join(base or cwd or ".", word))
+        for d in os.environ.get("PATH", "").split(os.pathsep):
+            if d and os.path.isabs(d) and os.path.isfile(os.path.join(d, word)):
+                return os.path.realpath(os.path.join(d, word))
+        return None
+
+    def shebang(path):
+        try:
+            with open(path, "rb") as fh:
+                line = fh.read(200).split(b"\n")[0].decode("latin-1")
+        except OSError:
+            return None
+        if not line.startswith("#!"):
+            return None
+        w = line[2:].split()
+        prog = next((x for x in w[1:] if not x.startswith("-")), None) if w and w[0].endswith("env") else (w[0] if w else None)
+        return resolve(prog, "/") if prog else None
+
+    if re.search(r'(?:^|[^A-Za-z0-9_])(?:pip(?:\d+(?:\.\d+)?)?|ensurepip)(?![A-Za-z0-9_-])', command) and (os.path.join(home, "python") in command or tree in command):
+        return PIP_WHY
+    keywords = frozenset(("if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "!", "{", "}", "case", "esac"))
+    value_opts = {"nice": ("-n",), "timeout": ("-k", "-s"), "env": ("-u", "-C", "-S"), "sudo": ("-u", "-g", "-C", "-h", "-p"),
+                  "xargs": ("-n", "-I", "-P", "-d", "-E"), "exec": ("-a",), "caffeinate": ("-t", "-w")}
+
+    stub = [False]                                        # the refusal is the stub git's, not pip's
+
+    def words_of(seg):
+        try:
+            return shlex.split(seg)
+        except ValueError:                               # a quote left open (a ; or | inside a quoted string cut it): run to the end
+            try:
+                return shlex.split(seg + '"') if seg.count('"') % 2 else shlex.split(seg + "'")
+            except ValueError:
+                return seg.split()                       # still not a shell word list: plain words, never a crash
+
+    def command_start(w):
+        i = 0
+        while i < len(w):
+            t = w[i]
+            if re.match(r'^[A-Za-z_]\w*=', t) or t in keywords:
+                i += 1
+                continue
+            b = os.path.basename(t)
+            if b not in WRAPPERS:
+                break
+            i += 1
+            while i < len(w) and w[i].startswith("-"):
+                i += 2 if w[i] in value_opts.get(b, ()) else 1
+            if b == "timeout" and i < len(w) and re.match(r'^\d', w[i]):
+                i += 1
+        return i
+
+    def scan(text, depth):
+        if depth < 2:
+            for m in re.finditer(r'(?:^|[\s;&|(])(?:ba|z|da|k)?sh\b(?:\s+-[A-Za-z-]+)*?\s+-[A-Za-z]*c[A-Za-z]*\s+("(?:[^"\\]|\\.)*"|\'[^\']*\')', text):
+                if scan((words_of(m.group(1)) or [""])[0], depth + 1):
+                    return True
+        for seg in re.split(r'[;&|\n`]+|\$\(|[()]', text):
+            w = words_of(seg)
+            i = command_start(w)
+            if i >= len(w):
+                continue
+            prog, args = w[i], w[i + 1:]
+            base = os.path.basename(prog)
+            if depth < 2 and re.match(r'^(?:ba|z|da|k)?sh$', base):
+                c = next((k for k, a in enumerate(args) if re.match(r'^-[A-Za-z]*c[A-Za-z]*$', a)), -1)
+                if c >= 0 and c + 1 < len(args) and scan(args[c + 1], depth + 1):
+                    return True
+            if base == "git" and is_stub_git(resolve(prog)):
+                stub[0] = True
+                return True
+            app_word = bool(re.match(r'^\$\{?TALOS_PYTHON\}?$', prog))
+            if re.match(r'^(?:pip(?:\d+(?:\.\d+)?)?|ensurepip)$', base):
+                at = resolve(prog)
+                if is_app(at) or (at and is_app(shebang(at))):
+                    return True
+            elif app_word or re.match(r'^python(?:\d+(?:\.\d+)?)?$', base):
+                mod = None
+                for k, a in enumerate(args):
+                    if a == "-m":
+                        mod = args[k + 1] if k + 1 < len(args) else None
+                        break
+                    if re.match(r'^-[A-Za-z]*m.', a) and not a.startswith("--"):
+                        mod = a[a.index("m") + 1:]
+                        break
+                k = args.index("-c") if "-c" in args else -1
+                code = " ".join(args[k + 1:]) if k >= 0 else ""
+                if (mod and re.match(r'^(?:ensurepip|pip)(?:\.|$)', mod)) or re.search(r'import\s+pip|from\s+pip|pip\.(?:main|_internal)|ensurepip', code):
+                    if app_word or is_app(resolve(prog)):
+                        return True
+        return False
+
+    return (STUB_GIT_WHY if stub[0] else PIP_WHY) if scan(command, 0) else None
+
+
 def check(command):
     if any(rx.match(command) for rx in ALLOW):
         return None
@@ -312,8 +446,10 @@ def main():
         if why is None and bash_writes_app(cmd, cwd):
             why = APP_WHY
         if why is None:
+            why = app_tool_refusal(cmd, cwd)
+        if why is None:
             return 0
-        sys.stderr.write("Talos guard refused this command: it %s\n" % why)
+        sys.stderr.write(("Talos guard: %s\n" if why == STUB_GIT_WHY else "Talos guard refused this command: it %s\n") % why)
         return 2          # exit 2 = block, stderr goes back to the agent as the reason
     except Exception as e:
         if unattended():  # nobody is watching: an unchecked command is worse than a refused one

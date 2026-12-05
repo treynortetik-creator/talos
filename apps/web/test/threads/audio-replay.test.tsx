@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SentFiles } from '../../src/features/files/SentFiles.tsx'
 import { recordAudioTrace, STALL_TRACE_MS } from '../../src/features/problems/audioTrace.ts'
 import { AudioPlayer, VideoAttachment } from '../../src/features/threads/Attachments.tsx'
+import { INTERRUPTION_PAIR_MS } from '../../src/features/threads/audioInterruption.ts'
 import {
   __resetAudioForTests,
   AUDIO_ELEMENT_ID,
@@ -458,6 +459,7 @@ describe('E. a real interruption (a call)', () => {
     const { b } = await playingAt49()
     await b.interrupt()
     expect(getAudioState().playing).toBe(false)
+    await b.run(INTERRUPTION_PAIR_MS) // a pause is held this long, in case a call begins
     expect(traced()).toContain('interrupted')
     const [plays, loads] = [b.s.plays, b.s.loads]
     await b.run(STALL_MS * 10)
@@ -831,6 +833,7 @@ describe('B3. a system pause whose event has not arrived yet is not played over'
     await b.run(STALL_MS + 50) // ... and the page's tick comes first
     expect(b.s.plays).toBe(plays)
     expect(getAudioState().playing).toBe(false)
+    await b.run(INTERRUPTION_PAIR_MS)
     expect(traced()).toContain('interrupted')
     await b.run(STALL_MS * 4) // the event itself comes late, or never
     await act(async () => void b.a.dispatchEvent(new Event('pause')))

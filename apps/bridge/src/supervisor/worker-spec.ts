@@ -47,9 +47,9 @@ import {
   threadStateHookCommand,
   threadStateHookEntries,
 } from './thread-state-hook.ts'
-import { leadBoardPath } from './thread-state-seed.ts'
+import { hookStateFile, stateRuleSpot } from './thread-state-seed.ts'
 import { addAlwaysAllow, allowProblem, guardsAllowRules, workerAllowRules } from './worker-allow.ts'
-import { STATE_HOOK, workerHookDir } from './worker-hook.ts'
+import { hookSharedState, STATE_HOOK, workerHookDir } from './worker-hook.ts'
 
 export {
   HOOK_LANG,
@@ -89,13 +89,12 @@ import {
   fenceDenyRules,
   fenceMissing,
   fenceSafe,
+  fileRules,
   foldsCase,
   guardsPath,
   INSTRUCTION_PLUGINS,
   type MainCeiling,
   modeOf,
-  stateFileAllowRules,
-  stateFileDenyRules,
   subThreadProblem,
   withGuards,
   withInstructionFiles,
@@ -211,6 +210,8 @@ export type WorkerInputs = {
   userHome?: string
   /** Deny rules for the Claude Code settings files a session must not edit (settingsFileDenyRules, worker-policy.ts). */
   settingsDeny?: readonly string[]
+  /** The folder whose carried fence denies the agent folder (state-fence.ts), or null; where the thread's state file is kept. */
+  stateFence?: string | null
   /** The --setting-sources value (`user` outside the agent folder; in it Main's own, or null for none). */
   settingSources?: string | null
   /** The preamble is in the worker's system-prompt file (workerSystemPromptPath), not one argument. */
@@ -465,7 +466,7 @@ export function withThreadStateHooks(settings: Json, i: WorkerInputs, script: st
     i.permissionHook.python,
     workerHookFixed(i),
     i.agentDir,
-    leadBoardPath(i.cwd) ?? undefined,
+    hookStateFile(i.cwd, i.agentDir, i.threadId, hookSharedState(i.permissionHook.state), i.stateFence),
   )
   for (const event of ['SessionStart', 'PreCompact'] as const) {
     const had = out[event]
@@ -480,16 +481,15 @@ function addThreadState(base: Json, perms: Json, i: WorkerInputs, script: string
   const hooked = withThreadStateHooks(base, i, script)
   if (!hooked) return 'the settings hooks cannot take the thread-state hook'
   // a lead's fence denies Edit on the state file, so it has none and no rule for it: its BOARD.md is its state
-  if (leadBoardPath(i.cwd)) return { ...hooked, permissions: perms }
+  const spot = stateRuleSpot(i.cwd, i.agentDir, i.threadId, hookSharedState(i.permissionHook.state), i.stateFence)
+  if (spot === null) return { ...hooked, permissions: perms }
   const allow = perms.allow
   if (allow !== undefined && (!Array.isArray(allow) || !allow.every((r) => typeof r === 'string')))
     return 'the settings permissions.allow is not a list of rules'
-  perms.allow = [
-    ...new Set([...((allow as string[] | undefined) ?? []), ...stateFileAllowRules(i.agentDir, i.threadId)]),
-  ]
+  perms.allow = [...new Set([...((allow as string[] | undefined) ?? []), ...fileRules(spot.root, spot.rel, '')])]
   // the file's own allow rule also names what is under it (gitignore-style): its children are denied (`<file>/*`, never `/**`)
   const deny = Array.isArray(perms.deny) ? (perms.deny as string[]) : []
-  perms.deny = [...new Set([...deny, ...stateFileDenyRules(i.agentDir, i.threadId)])]
+  perms.deny = [...new Set([...deny, ...fileRules(spot.root, spot.rel, '/*')])]
   return { ...hooked, permissions: perms }
 }
 

@@ -186,6 +186,134 @@ struct JoinScreenTests {
   }
 }
 
+extension JoinScreenTests {
+  static let discardWhy = "A change to this Mac's server didn't finish and can't be finished on its own. Open Talos to clear it."
+
+  func asked() -> JoinScreen {
+    var s = joining()
+    s.apply(.outcome(.needsDiscard(why: Self.discardWhy)))
+    return s
+  }
+
+  @Test func anUnfinishedChangeThatCannotBeFinishedAsksBeforeClearing() {
+    var s = joining()
+    #expect(s.apply(.outcome(.needsDiscard(why: Self.discardWhy))) == [])
+    #expect(s.phase == .askDiscard(why: Self.discardWhy))
+    #expect(!s.busy)
+    let line = JoinCopy.askDiscard(why: Self.discardWhy)
+    #expect(line.hasPrefix(Self.discardWhy) && line.contains("kept, not deleted") && line.contains("current server"))
+    var no = s
+    #expect(no.apply(.notNow) == [])
+    #expect(no.phase == .entering && no.canJoin)  // the link is still there
+    #expect(no.apply(.discardYes) == [])  // the question is gone
+    #expect(s.apply(.discardYes) == [.runDiscard])
+    #expect(s.phase == .discarding && s.busy)
+  }
+
+  @Test func discardRunsOnlyFromItsQuestion() {
+    var s = entered()
+    #expect(s.apply(.discardYes) == [])
+    var j = joining()
+    #expect(j.apply(.discardYes) == [])
+    #expect(j.phase == .joining(host: "relay.example.com"))
+  }
+
+  @Test func clearingThatWorkedRunsTheJoinAgain() {
+    var s = asked()
+    s.apply(.discardYes)
+    let fx = s.apply(.discardOutcome(.joined(host: "old.example.com", fp: "x")))
+    guard case .runJoin(let p, let replace)? = fx.first, fx.count == 1 else { Issue.record("effects: \(fx)"); return }
+    #expect(!replace && p.host == "relay.example.com")  // the same invite, no --replace
+    #expect(s.phase == .joining(host: "relay.example.com"))
+    #expect(s.apply(.outcome(.joined(host: "relay.example.com", fp: "x"))) == [.relayChanged])
+    #expect(s.phase == .joined(host: "relay.example.com"))
+  }
+
+  @Test func clearingThatWorkedRunsTheUndoAgainWhenTheUndoAskedForIt() {
+    var s = JoinScreen()
+    s.apply(.askUndo(to: "old.example.com", from: "new.example.com"))
+    s.apply(.undoYes)
+    #expect(s.apply(.undoOutcome(.needsDiscard(why: Self.discardWhy))) == [])
+    #expect(s.phase == .askDiscard(why: Self.discardWhy))
+    s.apply(.discardYes)
+    #expect(s.apply(.discardOutcome(.joined(host: "new.example.com", fp: "x"))) == [.runUndo(expecting: "old.example.com")])
+    #expect(s.phase == .undoing)
+    #expect(s.apply(.undoOutcome(.joined(host: "old.example.com", fp: "x"))) == [.relayChanged])
+    #expect(s.phase == .undone(host: "old.example.com"))
+  }
+
+  @Test func theClearingCanAskForTheUndoOrANewInvite() {
+    let undoWhy = "This Mac's key and its server don't match. Undo the last server change."
+    var u = asked()
+    u.apply(.discardYes)
+    #expect(u.apply(.discardOutcome(.needsUndo(why: undoWhy))) == [])
+    #expect(u.phase == .needUndo(why: undoWhy))
+    let rejoinWhy = "This Mac's key belongs to a.example.com but it points at b.example.com. Join again with an invite from the server you want."
+    var r = asked()
+    r.apply(.discardYes)
+    #expect(r.apply(.discardOutcome(.needsRejoin(why: rejoinWhy))) == [])
+    #expect(r.phase == .needRejoin(why: rejoinWhy))
+  }
+
+  @Test func theClearingThatSaysNoShowsItsSentence() {
+    var s = asked()
+    s.apply(.discardYes)
+    let why = "This Mac can't reach its current server with its current key, so the unfinished change was left as it is."
+    #expect(s.apply(.discardOutcome(.refused(why: why))) == [])
+    #expect(s.phase == .refused(why: why))
+    var t = asked()
+    t.apply(.discardYes)
+    t.apply(.discardOutcome(.timedOut))
+    #expect(t.phase == .trouble(.timedOut))
+    var g = asked()
+    g.apply(.discardYes)
+    g.apply(.discardOutcome(.unreadable))
+    #expect(g.phase == .trouble(.unreadable))
+  }
+
+  @Test func anUndoTheCommandAsksForRunsWithoutAServerToExpect() {
+    let why = "This Mac's key and its server don't match. Undo the last server change."
+    var s = joining()
+    #expect(s.apply(.outcome(.needsUndo(why: why))) == [])
+    #expect(s.phase == .needUndo(why: why))
+    var no = s
+    #expect(no.apply(.notNow) == [])
+    #expect(no.phase == .entering)
+    #expect(s.apply(.undoNeeded) == [.runUndo(expecting: nil)])
+    #expect(s.phase == .undoing)
+    #expect(s.apply(.undoOutcome(.joined(host: "old.example.com", fp: "x"))) == [.relayChanged])
+    #expect(s.phase == .undone(host: "old.example.com"))
+    var other = joining()
+    #expect(other.apply(.undoNeeded) == [])  // only from its own question
+  }
+
+  @Test func aNewInviteIsAskedForWithAnEmptyField() {
+    let why = "Join again with an invite from the server you want."
+    var s = joining()
+    #expect(s.apply(.outcome(.needsRejoin(why: why))) == [])
+    #expect(s.phase == .needRejoin(why: why))
+    #expect(s.apply(.rejoin) == [])
+    #expect(s.phase == .entering && s.text == "" && !s.canJoin)
+    var e = entered()
+    #expect(e.apply(.rejoin) == [])
+    #expect(e.text == Self.link)  // only from its own question
+  }
+
+  @Test func anUnknownNeedShowsItsSentenceWithAWayOut() {
+    var s = joining()
+    #expect(s.apply(.outcome(.unknownNeed(why: "A newer command says no."))) == [])
+    #expect(s.phase == .stuck(why: "A newer command says no."))
+    #expect(!s.busy)
+    #expect(s.apply(.tryAgain) == [])
+    #expect(s.phase == .entering)
+    var u = JoinScreen()
+    u.apply(.askUndo(to: "a.example.com", from: nil))
+    u.apply(.undoYes)
+    u.apply(.undoOutcome(.unknownNeed(why: "Newer.")))
+    #expect(u.phase == .stuck(why: "Newer."))
+  }
+}
+
 @Suite("Join a server: undo offer, address and words")
 struct JoinBridgeEnvTests {
   @Test func undoIsOfferedOnlyWhileAnEarlierAddressIsKept() {

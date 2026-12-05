@@ -83,6 +83,39 @@ struct WebPolicyTests {
     }
   }
 
+  @Test func aPublishedPagesWrapperAndDownloadLeaveTheWindowLikeMedia() {
+    let id = "pg_01JBF3V7Q8K2M4N6P8R0S2T4V9"
+    let base = "https://relay.example.com"
+    for path in ["/p/\(id)", "/p/\(id)/download", "/p/\(id)?x=1", "/p/\(id)/download?x=1"] {
+      let url = u(base + path)
+      #expect(WebPolicy.decide(url, relay: relay) == .openExternally(url), "\(path)")
+    }
+    #expect(WebPolicy.isPageDownload(u("\(base)/p/\(id)/download"), relay: relay))
+    #expect(WebPolicy.isPageDownload(u("\(base)/p/\(id)/download?x=1"), relay: relay))
+    #expect(!WebPolicy.isPageDownload(u("\(base)/p/\(id)"), relay: relay), "the wrapper opens in the browser")
+    #expect(!WebPolicy.isPageDownload(u("https://evil.example/p/\(id)/download"), relay: relay), "never with the app's sign-in")
+    #expect(!WebPolicy.isPageDownload(u("http://relay.example.com/p/\(id)/download"), relay: relay))
+  }
+
+  @Test func aPageFrameAtTopLevelIsNotSentOut() {
+    let id = "pg_01JBF3V7Q8K2M4N6P8R0S2T4V9"
+    let url = u("https://relay.example.com/p/\(id)/frame")
+    #expect(WebPolicy.decide(url, relay: relay) == .allow)  // unchanged: the frame route itself answers a top-level load
+    #expect(!WebPolicy.isPageDownload(url, relay: relay))
+  }
+
+  @Test func escapedOrDottedLookAlikesOfAPagePathAreNotMatched() {
+    let id = "pg_01JBF3V7Q8K2M4N6P8R0S2T4V9"
+    for bad in ["/p/%70g_01JBF3V7Q8K2M4N6P8R0S2T4V9", "/p/\(id)/%64ownload", "/p/\(id)/download/x", "/p/\(id)/download/", "/p/\(id)/", "/p/\(id)/./download",
+      "/p/x/../\(id)/download", "/p/not-a-page", "/p/not-a-page/download", "/p/pg_01JBF3V7Q8K2M4N6P8R0S2T4V", "/P/\(id)", "/x/p/\(id)/download",
+      "/p/pg_01JBF3V7Q8K2M4N6P8R0S2T4VI/download"]
+    {
+      let url = u("https://relay.example.com" + bad)
+      #expect(WebPolicy.decide(url, relay: relay) == .allow, "\(bad)")
+      #expect(!WebPolicy.isPageDownload(url, relay: relay), "\(bad)")
+    }
+  }
+
   @Test func anIPv6LoopbackRelayHasAUsableURL() {
     let r = RelayOrigin("http://[::1]:3000")
     #expect(r?.host == "[::1]")

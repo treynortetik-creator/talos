@@ -728,7 +728,7 @@ Until these are closed, treat the lock as one more layer, not a wall: keep threa
 - **Loader variables in the user settings `env`.** With the lock on, `NODE_OPTIONS`, `PYTHONPATH`, `PYTHONSTARTUP`, `BASH_ENV`, `ENV`, `PERL5LIB`, `RUBYOPT`, `RUBYLIB`, `LD_PRELOAD` and `DYLD_INSERT_LIBRARIES` there may name only absolute paths outside every folder a session can write; a relative path, a bare name or a writable path (any entry of a path list, and the file after `-r`, `--require` or `--import`) refuses the start. This closes the old gap for loader env.
 - **`--settings` in Main's launch arguments.** Main still starts without the lock then; the app tells the owner once per run that the lock isn't applied to Main and to remove `--settings`.
 - **Stored "Always allow" rules.** With the lock on, an Edit, Write, MultiEdit or NotebookEdit rule that names a path is not given to Main or a thread session (it would make that path a sandbox write root); the owner is told once per run, and the session asks instead. A permission card for a path edit then offers "Allow once" only (no "for this session", no "Always allow"), and says why. Lock off: all rules and buttons are kept.
-- **The switch.** `os_sandbox` in `config.json`; Settings calls it "Extra lock on protected files". Off unless the owner turns it on.
+- **The switch.** `os_sandbox` in `config.json`; Settings > Account calls it "Extra lock on protected files (experimental)". Off unless the owner turns it on.
   The agent may turn it on or off when the owner asks (a settings proposal, like the other guard switches: a card while "Lock Talos
   settings" is on), or `talos-app sandbox on|off|status` does (the same lock applies to an agent; the guards, when installed, keep it
   at a terminal). It takes effect at the next start of Main and of each thread session. `talos-app facts` and `talos-app doctor` show it.
@@ -1164,6 +1164,8 @@ resource abuse; and phishing inside the frame (a view painting a fake Talos card
   frame tears the view down.
 - **Messages to the agent.** A view can forward content it holds with `ui/message`, only after your tap on a Send button in a sheet that Talos
   draws outside the frame with the text in it. The agent gets it wrapped and marked untrusted.
+
+- **Agent pages can open links.** Agent-authored pages can open URLs (after an owner click in the app): the relay's link script posts `talos.open-link` from a framed page, and the app opens http(s) or mailto outside the frame when the owner's gesture is live and the frame holds focus (best effort: on Chromium a page that self-focuses after the owner's click in the app, say Expand, can still get one open). Addresses on the app's own origin are refused, and the link's full address shows as a hover title. The agent has network access anyway, so this adds no new channel. Accepted (page-card-inline review, 2026-12); test: web `sandboxed-frame-open-link`, browser `page-link-self-focus.spec`.
 
 ### Data on disk and on the relay
 

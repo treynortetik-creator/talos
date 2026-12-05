@@ -75,6 +75,8 @@ public final class WorkerManager: @unchecked Sendable {
     public var noticeRetry: Double = 30
     /// A dialog on a running (live or busy) worker counts only after the pane has been unchanged this long.
     public var dialogSettle: Double = 5
+    /// A quiet pane's screen is read again at least this often, though nothing seems to have been printed (WorkerScreenCache.swift).
+    public var screenRecheck: Double = 5
     /// At most one notice per thread per kind of dialog in this time, whatever the screen does.
     public var noticeDebounce: Double = 600
     public var promptDebounce: Double = 5  // the same, for prompts nobody named: each tool asks again
@@ -234,6 +236,7 @@ public final class WorkerManager: @unchecked Sendable {
     /// The last screen text read and since when (awake clock): a dialog counts once the screen has held still.
     var screenText: String?
     var screenSameSince: Double = 0
+    var shot: ScreenShot?  // when that text was read (WorkerScreenCache.swift)
     /// Prompts nobody named: the one announced, and its stillness (`PromptDetector`).
     var promptWatch = PromptWatch()
     /// The prompt on the pane (its signature's hash) and when (awake clock) it first showed: the clock of `toolPromptHoldMax`.
@@ -345,6 +348,7 @@ public final class WorkerManager: @unchecked Sendable {
   /// The parked and failed entries the file held: each gets one look after adoption (WorkerLook.swift).
   var lookAtStart: [String] = []
   var lookedInPerform: String?  // the thread `perform` has looked at, for the length of that call
+  var tickReads = TickReads()  // what this tick has read from tmux (WorkerPanes.swift)
   private var lastHeartbeat: Double = 0
   /// The wall clock less the awake clock at the last look (`noteClock`, WorkerIdle.swift); nil before the first.
   var wallOffset: Double?
@@ -445,7 +449,11 @@ public final class WorkerManager: @unchecked Sendable {
 
   func tickLocked() {
     watch.beginTick(at: awake())
+    tickReads.clear()
+    tickReads.active = true
     defer {
+      tickReads.clear()
+      tickReads.active = false
       publish()
       // frozen on an unreadable workers.json: no heartbeat is written on purpose, so the watchdog has nothing to call late
       watch.endTick(supervising: !stopped && lockFd >= 0 && timer != nil && !fileRefused, at: awake())
@@ -574,7 +582,12 @@ public final class WorkerManager: @unchecked Sendable {
       return
     }
     guard let own = mainSettingsOrRefuse(id) else { return }  // main's own --settings cannot be read: refused before it takes a slot
-    switch WorkerPolicy.planStart(live: liveList(now: t, except: id, maxLive: settings.maxLive), maxLive: settings.maxLive) {
+    var plan = WorkerPolicy.planStart(live: liveList(now: t, except: id, maxLive: settings.maxLive), maxLive: settings.maxLive)
+    if case .parkThenStart = plan {
+      dropTickReads()  // the victim is chosen on a fresh read (WorkerPanes.swift)
+      plan = WorkerPolicy.planStart(live: liveList(now: t, except: id, maxLive: settings.maxLive), maxLive: settings.maxLive)
+    }
+    switch plan {
     case .start:
       start(id, s, resume: resume, now: t, own: own)
     case .parkThenStart(let victim):
@@ -611,9 +624,17 @@ public final class WorkerManager: @unchecked Sendable {
   /// the count comes down once that work ends. A worker on its way out has already made its room: counted here, each tick would pick
   /// one more until nobody was left.
   func enforceCap(settings: DedicatedSettings, now t: Double) {
-    let staying = liveList(now: t, maxLive: settings.maxLive).filter { WorkersFile.liveStates.contains(rt[$0.threadId]?.entry.state ?? "") }
-    let excess = WorkerPolicy.capExcess(staying, maxLive: settings.maxLive)
+    func choose() -> (staying: [WorkerPolicy.Live], excess: Int) {
+      let staying = liveList(now: t, maxLive: settings.maxLive).filter { WorkersFile.liveStates.contains(rt[$0.threadId]?.entry.state ?? "") }
+      return (staying, WorkerPolicy.capExcess(staying, maxLive: settings.maxLive))
+    }
+    var (staying, excess) = choose()
     guard excess > 0 else { return }
+    if !WorkerPolicy.victims(staying).isEmpty {
+      dropTickReads()  // the victim is chosen on a fresh read (WorkerPanes.swift)
+      (staying, excess) = choose()
+      guard excess > 0 else { return }
+    }
     for v in WorkerPolicy.victims(staying).prefix(excess) { beginPark(v.threadId, reason: "cap") }
   }
 
@@ -681,7 +702,7 @@ public final class WorkerManager: @unchecked Sendable {
     let resumes = resume && !unsaved
     let nonce = Self.nonce()
     let rerun = cutTurnPlan(id, sessionId: sessionId, resumes: resumes, now: t)  // a turn the last launch had cut, to resume (WorkerCutTurn.swift)
-    seedThreadState(id, name: s.name)
+    seedThreadState(id, name: s.name, cwd: cwd)
     let d = dir(id)
     let launch = d + "/launch.sh"
     try? FileManager.default.createDirectory(
@@ -698,7 +719,7 @@ public final class WorkerManager: @unchecked Sendable {
         specInputs(
           id, s, cwd: cwd, parent: folder.parent, hook: hook, main: main, plan: plan, mcpConfigPath: written?.path, sessionId: sessionId,
           resume: resumes, nonce: nonce, base: base, threadFence: threadFenceForStart(id, dry: false), osSandbox: sandbox?.pieces,
-          resumeCutTurn: rerun != nil))
+          resumeCutTurn: rerun != nil, autoMemory: memoryForStart(id, base: base, dry: false), autoContinueAtLimit: autoContinueForStart()))
       let parts = launchSpecParts(spec: spec, plan: plan, talosOnly: written?.bytes, hook: hook, base: base)
       specHash = parts.hash
       instructionsHash = Self.instructionsHash(spec, parts)
@@ -784,86 +805,6 @@ public final class WorkerManager: @unchecked Sendable {
     noteStart(id, from: from, resume: resumes)
   }
 
-  /// Takes ownership of the pane `start` just made. A failed read leaves the worker `starting` with no group yet, and
-  /// `advance` tries again: reporting "exited at once" on a failed read would leave it running, failed and unowned.
-  private func claimPane(_ id: String) -> Pane {
-    let read = run(tmux(id).paneState())
-    if read.ok, let ps = TmuxCommands.parsePaneState(read.out) {
-      if ps.dead { return .gone(rows: lastRows(id)) }
-      guard let pid = ps.pid, let snap = probe.snapshot(pid) else { return .unknown }
-      signaller.own(pid, leaderStart: snap.startTime)
-      rt[id]?.pgid = pid
-      rt[id]?.entry.pane_pid = pid
-      rt[id]?.paneId = ps.paneId ?? rt[id]?.paneId
-      dirty = true
-      return .running(ps)
-    }
-    let session = run(tmux(id).hasSession())
-    return goneForSure(session, group: rt[id]?.pgid)
-      ? .gone(rows: []) : .unknown
-  }
-
-  // MARK: per-tick progress
-
-  private enum Pane {
-    case running(TmuxCommands.PaneState)
-    /// tmux says it's gone (or it's no longer ours). `rows`: its last screen, when it can still be read.
-    case gone(rows: [String])
-    /// A failed read says nothing: never a reason to touch a worker.
-    case unknown
-  }
-
-  private func lastRows(_ id: String) -> [String] {
-    let c = run(tmux(id).captureRecent(lines: 40))
-    return c.ok ? TmuxCommands.parseCapture(c.out) : []
-  }
-
-  private func pane(_ id: String, group: Int32) -> Pane {
-    let read = run(tmux(id).paneState())
-    if read.ok, let ps = TmuxCommands.parsePaneState(read.out) {
-      if ps.dead { return .gone(rows: lastRows(id)) }
-      // pane ids restart with a new tmux server: this id may name someone else's pane now
-      return ps.pid == group ? .running(ps) : .gone(rows: [])
-    }
-    let session = run(tmux(id).hasSession())
-    if goneForSure(session, group: group) { return .gone(rows: []) }
-    // tmux can't say. The kernel can: a group with nothing left in it has gone, whatever tmux would have answered.
-    return signaller.leaderAlive(group) ? .unknown : .gone(rows: [])
-  }
-
-  /// Unknown counts as busy: only a pane read as quiet may be parked or chosen as the cap's victim.
-  func isBusy(_ id: String, now t: Double) -> Bool {
-    guard let r = rt[id], r.pgid > 0 else { return true }
-    let read = run(tmux(id).paneState())
-    guard read.ok, let ps = TmuxCommands.parsePaneState(read.out), !ps.dead, ps.pid == r.pgid else { return true }
-    // No screen look came with this read. An output time newer than the one held counts as activity only when the screen's body (the
-    // idle clock's rule) has changed since the last look, or nothing but the screen is the same text (noise): a footer or status line
-    // that alone changed is a repaint, and storing its time would renew the busy window on every beat of a waiting start.
-    var repaint = false
-    if let seen = ps.activity, let held = r.seenActivity, seen > held {
-      let capture = run(tmux(id).capturePane())
-      guard capture.ok else { return true }
-      let rows = TmuxCommands.parseCapture(capture.out)
-      repaint = r.body == WorkerActivity.body(rows: rows) && r.fullScreen != rows.joined(separator: "\n")
-    }
-    return readsBusy(id, ps, now: t, repaint: repaint)
-  }
-
-  /// Quiet by the wall clock alone isn't quiet: straight after a sleep or a clock change, a turn that was printing looks
-  /// silent for hours. It must also have been silent for the busy window on the awake clock.
-  private func readsBusy(_ id: String, _ ps: TmuxCommands.PaneState, now t: Double, repaint: Bool = false) -> Bool {
-    guard let seen = ps.activity else { return true }
-    // output that only repainted the footer or status line is not a turn: busy keeps the output time it already held
-    var a = outputForBusy(rt[id]?.seenActivity, seen, footerOut: rt[id]?.footerOut)
-    if repaint, let held = rt[id]?.seenActivity { a = held }
-    let w = awake()
-    if rt[id]?.seenActivity != a { rt[id]?.activityChangedAwake = w }  // a first sighting counts: adopt seeds its own
-    rt[id]?.seenActivity = a
-    if t - a < options.busyWindow { return true }
-    if let changed = rt[id]?.activityChangedAwake, w - changed < options.busyWindow { return true }
-    return false
-  }
-
   /// The line about a turn cut after a relaunch: sent, and tried again each tick while a clear failure leaves it unsent.
   private func tellCut(_ id: String) {
     guard let line = rt[id]?.cutLine else { return }
@@ -887,19 +828,18 @@ public final class WorkerManager: @unchecked Sendable {
       }
       guard let current = rt[id] else { return }
       r = current
-      // no screen, no decision: a failed capture is not an empty screen. Busy reads the output time taken with the screen, not the
-      // one read above: a repaint landing between the two would be on the screen with an older time beside it
-      let look = run(tmux(id).captureWithActivity())
-      guard look.ok, let capture = TmuxCommands.parseCaptureWithActivity(look.out) else { return }
-      ps.activity = capture.activity
-      let rows = TmuxCommands.parseCapture(capture.text)
+      // no screen, no decision: a failed capture is not an empty screen. Busy reads the output time taken with the screen (one tmux
+      // call), not the one read above: a repaint landing between the two would be on the screen with an older time beside it
+      guard let screen = screenForTick(id, ps: &ps) else { return }
+      tickReads.screens[id] = screen
+      let rows = TmuxCommands.parseCapture(screen)
       noteCutLook(id, rows: rows)  // plan mode, an Esc, and the groups the session's tools lead (WorkerCutTurn.swift)
       let scr = DialogMatcher.workerScreen(rows)
       // A worker's screen is a conversation (a resumed one too), and it may quote any dialog's words. Only a whole dialog (its
       // frame, its phrase, numbered options, at the bottom of the screen) that has held still for `dialogSettle` is one. `scr`,
       // by words alone, only keeps the typing guard careful.
-      if rt[id]?.screenText != capture.text {
-        rt[id]?.screenText = capture.text
+      if rt[id]?.screenText != screen {
+        rt[id]?.screenText = screen
         rt[id]?.screenSameSince = awake()
         noteScreenChanged(id)  // a dialog on offer may have been replaced by one that reads the same
       }
@@ -951,6 +891,7 @@ public final class WorkerManager: @unchecked Sendable {
       noteScreen(&r, rows: rows, now: t, output: ps.activity)
       rt[id] = r
       let busy = readsBusy(id, ps, now: t)
+      tickReads.states[id] = ps  // the screen has been looked at: `isBusy` of this tick may take it as it is
       noteDeafScreen(id, rows: rows, busy: busy)  // the deaf-thread alarm (WorkerDeaf.swift)
       noteTurnState(id, busy: busy, now: t)  // a quiet pane ends the turn (a re-run's, only once it has been seen running)
       if r.entry.state == "stopping" {
@@ -980,7 +921,7 @@ public final class WorkerManager: @unchecked Sendable {
       // and never while background work runs under it (a Bash tool command, a waiter): the park would kill it (WorkerBackground.swift),
       // nor with the owner's unsent text in the input box (WorkerOwnerHold.swift)
       if !busy, !r.pendingPointer, r.needsYouPrompt == nil, awake() - r.activeAwake >= idle, guardShape(rows) == .none,
-        idleLimitPassed(id, idle: idle), idleFreeOfBackgroundWork(id), !holdsOwnerDraft(id, rows)
+        idleLimitPassed(id, idle: idle), idleFreeOfBackgroundWork(id), !holdsOwnerDraft(id, rows), stillQuietForPark(id, now: t)
       {
         beginPark(id, reason: "idle")
       }

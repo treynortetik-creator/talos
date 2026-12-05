@@ -17,6 +17,7 @@ extension WorkerManager.Runtime {
     fullScreen = nil
     screenText = nil
     screenSameSince = 0
+    shot = nil
   }
 }
 
@@ -77,8 +78,7 @@ extension WorkerManager {
   /// be read says no: unread is not "nobody is typing". The keys are tmux's wall times: a jump since this tick's look (a wake during
   /// the tmux call) is caught here, and says no; otherwise each is put on the awake clock as the clocks read now.
   func idleLimitPassed(_ id: String, idle: Double) -> Bool {
-    let clients = run(tmux(id).listClientsActivity())
-    guard clients.ok, let typed = TmuxCommands.parseClientActivity(clients.out) else { return false }
+    guard let typed = clientActivities(id) else { return false }
     if noteClock() { return false }
     let t = now()
     let w = awake()

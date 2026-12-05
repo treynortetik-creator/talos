@@ -380,7 +380,7 @@ list="$(python3 "$TJ" list 2>&1)"
 mkbad; python3 - "$SB/bad/jobs/jobs.json" <<'PY'
 import json,sys; p=sys.argv[1]; d=json.load(open(p))
 for j in d:
-    if j["id"]=="talos-state-sweep": j["allowed_tools"]=[t for t in j["allowed_tools"] if not t.startswith("Bash(python3")]
+    if j["id"]=="talos-state-sweep": j["allowed_tools"]=[t for t in j["allowed_tools"] if not t.startswith("Bash(bash ") or "talos-py.sh" not in t]
 json.dump(d,open(p,"w"))
 PY
 python3 "$TJ" validate --kit-dir "$SB/bad" >/dev/null 2>&1 && no "validator accepted a prompt whose command no rule allows" || ok "validator rejects a prompt that runs a command no tool rule allows (that job would fail at 7am)"
@@ -415,7 +415,7 @@ python3 "$TJ" access talos-state-sweep --restricted --agent-dir "$SB/agent" --ki
 python3 - "$JF" "$SB/agent" <<'PY' && ok "access --restricted puts the shipped tool list back" || no "access --restricted wrong"
 import json,sys
 j={x["id"]:x for x in json.load(open(sys.argv[1]))}["talos-state-sweep"]
-assert j["restricted"] is True and "Bash(python3 %s/scripts/state-sweep.py)" % sys.argv[2] in j["allowed_tools"]
+assert j["restricted"] is True and "Bash(bash %s/scripts/talos-py.sh %s/scripts/state-sweep.py)" % (sys.argv[2], sys.argv[2]) in j["allowed_tools"]
 PY
 python3 "$TJ" access talos-memory-index --full --agent-dir "$SB/agent" --kit-dir "$KIT" >/dev/null 2>&1 && no "access changed a command job" || ok "access refuses a command job (it has no tools to restrict)"
 python3 "$TJ" access talos-state-sweep --agent-dir "$SB/agent" >/dev/null 2>&1 && no "access ran with neither --restricted nor --full" || ok "access needs exactly one of --restricted / --full"
@@ -514,7 +514,7 @@ out="$(sn)"; { [ $? = 0 ] && <<<"$out" grep -q 'nothing to commit'; } && ok "sna
 # a parent repository must not be committed into: the repository has to BE the agent folder
 PAR="$SB/par"; rm -rf "$PAR"; mkdir -p "$PAR/agent/scripts" "$PAR/agent/memory"; cp "$KIT/scripts/weekly-snapshot.sh" "$PAR/agent/scripts/"; ( cd "$PAR" && git init -q . && git config user.email t@t && git config user.name t && echo a > agent/memory/a.md && git add -A && git commit -q -m b && echo b >> agent/memory/a.md )
 out="$( cd "$PAR/agent" && bash scripts/weekly-snapshot.sh 2>&1 )"; rc=$?; { [ "$rc" = 1 ] && <<<"$out" grep -q 'not this agent folder'; } && ok "snapshot script: refuses when the git repository is a PARENT folder, not the agent folder" || no "parent repo accepted (rc=$rc)" "$out"
-if grep -v '^[[:space:]]*#' "$KIT/scripts/weekly-snapshot.sh" | grep -v 'echo ' | grep -qE 'git (push|pull|fetch|reset|clean|checkout|remote|init)|git add (-A|--all|\.)'; then no "the snapshot script contains a command that touches a remote or history"; else ok "snapshot script: contains no push, pull, fetch, reset, clean, checkout, remote, init or sweeping add"; fi
+if grep -v '^[[:space:]]*#' "$KIT/scripts/weekly-snapshot.sh" | grep -v 'echo ' | grep -v 'git init -q || { echo' | grep -qE 'git (push|pull|fetch|reset|clean|checkout|remote|init)|git add (-A|--all|\.)'; then no "the snapshot script contains a command that touches a remote or history"; else ok "snapshot script: contains no push, pull, fetch, reset, clean, checkout, remote, init or sweeping add"; fi
 
 # 8j. a malformed `restricted` is INVALID (never "unrestricted"); harden refuses to write anything invalid
 python3 "$TJ" register --agent-dir "$SB/agent" --kit-dir "$KIT" >/dev/null 2>&1

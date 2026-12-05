@@ -101,6 +101,8 @@ export async function deliverAgentMessage(
   // hub refused a thread session's post, the relay rejected it): a refused reply must not stay in the Mac's history as if the
   // owner had seen it. A timeout, a dropped connection or a server error may still have reached the relay, so that row stays.
   ctx.store.addMessage(message)
+  // A reply settles only the messages already waiting when it goes out.
+  const answeredIds = extra.settles === false ? undefined : ctx.seen.unansweredIds(message.thread_id)
   let r: Awaited<ReturnType<typeof ctx.transport.sendDurable>>
   try {
     r = await ctx.transport.sendDurable(frame)
@@ -111,7 +113,7 @@ export async function deliverAgentMessage(
   if (r.state === 'acked' && r.seq !== undefined) ctx.store.setSeq(message.id, r.seq)
   // D39: only a post in the thread settles what the owner sent; a read or a status line does not. A voice follow-up settles nothing: its
   // text went out first and settled what came before it; whatever the owner sent since is still waiting for an answer.
-  if (extra.settles !== false) ctx.seen.answered(message.thread_id)
+  if (answeredIds) ctx.seen.answered(message.thread_id, answeredIds)
   return r.state === 'acked'
     ? `sent (id: ${message.id})`
     : `queued (id: ${message.id}); the relay is unreachable, will retry`
@@ -166,11 +168,11 @@ export const reply: ToolRecord = {
       format: { type: 'string', enum: ['markdown', 'plain'], description: 'Default markdown.' },
       voice_text: {
         type: 'string',
-        description: say({
+        description: `${say({
           mac: 'Spoken version, up to 1500 characters, made into audio (attached, or sent just after when it takes longer or in Driving mode). Needs a TTS command on the Mac; the spoken-replies setting does not matter.',
           linux:
             'Spoken version, up to 1500 characters, made into audio (attached, or sent just after when it takes longer or in Driving mode). Needs a TTS command on this computer; the spoken-replies setting does not matter.',
-        }),
+        })} When the reply already has ${MAX_FILES} files, the audio is sent as a separate message.`,
       },
       silent: { type: 'boolean' },
       choices: {

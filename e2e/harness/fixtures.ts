@@ -162,12 +162,21 @@ export async function signedIn(stack: Stack, page: Page, context: BrowserContext
   return dev
 }
 
-/** Opens a thread the way a person does: from the sidebar or thread list (a cold load of /t/<id> races the first sync). */
+/** Opens a thread the way a person does: from the sidebar or thread list (a cold load of /t/<id> races the first sync).
+ * Inbox and Schedules live in the sidebar's Settings menu (hover the Settings row, pick the item), not in the thread list. */
 export async function openThread(page: Page, name: string): Promise<void> {
-  const link = page
-    .getByRole('navigation', { name: 'Primary' })
-    .getByRole('link', { name: new RegExp(`^${name}`, 'i') })
-  await link.click()
+  if (/^(inbox|schedules)$/i.test(name)) {
+    await page.getByRole('complementary', { name: 'Sidebar' }).getByTestId('utility-trigger').hover()
+    await page
+      .getByRole('menu')
+      .getByRole('menuitem', { name: new RegExp(`^${name}`, 'i') })
+      .click()
+  } else {
+    await page
+      .getByRole('navigation', { name: 'Primary' })
+      .getByRole('link', { name: new RegExp(`^${name}`, 'i') })
+      .click()
+  }
   // The previous thread's composer is on screen until the route changes: wait for the new thread's own header first.
   await expect(
     page.getByTestId('thread-screen').getByRole('heading', { level: 1, name: new RegExp(`^${name}`, 'i') }),

@@ -5,18 +5,19 @@ import type { AttachmentRefT, MessageT } from '@talos-app/protocol'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { formatBytes, formatDuration } from '../../lib/format.ts'
 import { cn } from '../../ui/cn.ts'
-import { IconExpand, IconFile, IconLink, IconPause, IconPlay } from '../../ui/icons.tsx'
-import { FrameOverlay, SandboxedFrame } from '../../ui/SandboxedFrame.tsx'
+import { IconFile, IconPause, IconPlay } from '../../ui/icons.tsx'
+import { HtmlFrameCard } from '../pages/HtmlFrameCard.tsx'
 import { AudioLine, useAudioLine } from './AudioLines.tsx'
 import { type AudioItem, audioPlayer, savedPosition, useAudio } from './audioPlayer.ts'
 import { rememberOpener } from './ImageViewer.tsx'
 import { MarkdownFileCard } from './MarkdownFileCard.tsx'
 import { MediaStatus } from './MediaStatus.tsx'
-import { isMarkdownAtt } from './markdownDoc.ts'
-import { mediaPageUrl, mediaUrl, removedAfterDays, useMediaGate, useMediaSrc } from './media.ts'
+import { isMarkdownAtt, isTextAtt } from './markdownDoc.ts'
+import { mediaHref, mediaPageUrl, mediaUrl, removedAfterDays, useMediaGate, useMediaSrc } from './media.ts'
 import { DeliveryNoteView, ShareButton } from './ShareButton.tsx'
 import { safeFileName } from './shareAttachment.ts'
 import { formatSpeed, nextSpeed } from './speed.ts'
+import { TextFileCard } from './TextFileCard.tsx'
 import { useDelivery } from './useDelivery.ts'
 
 // ---- voice-note playback order (consecutive notes auto-play) ---------------------------------------------------
@@ -380,52 +381,18 @@ export function AudioPlayer({
 }
 
 // ---- HTML page card ------------------------------------------------------------------------------------------------
+// The card itself (preview, Open in new tab, Download, Expand) is features/pages/HtmlFrameCard.tsx, shared with the org page card.
 export function HtmlPageCard({ att }: { att: AttachmentRefT }) {
   const { state, retry, load, url } = useMediaGate(att, mediaPageUrl(att.media_id))
-  const [open, setOpen] = useState(false)
-  // The page runs at once on every engine (owner, 2026-11-18): the sandbox is the boundary, and on Chromium, where a page
-  // can pull keyboard focus without a tap, SandboxedFrame's focus guard hands it back and hides a page that keeps at it.
-  const expandRef = useRef<HTMLButtonElement>(null)
-  const close = useCallback(() => {
-    setOpen(false)
-    // Focus goes back to the button that opened the overlay.
-    requestAnimationFrame(() => expandRef.current?.focus())
-  }, [])
   return (
-    <figure className="m-0 overflow-hidden rounded-card border border-line">
-      <figcaption className="flex items-center justify-between gap-2 border-b border-line bg-surface-2 py-1 pl-3 pr-1 font-mono text-xs text-text-2">
-        <span className="min-w-0 truncate">{att.name}</span>
-        <div className="flex shrink-0 items-center">
-          {state === 'ready' && (
-            // Top-level safe, as in the overlay: the relay serves the page with `sandbox allow-scripts`, an opaque origin.
-            <a
-              href={url}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={`Open ${att.name} in a new tab`}
-              className="flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-pill px-2 text-text-2 hover:text-text"
-            >
-              <IconLink width={16} height={16} />
-              <span className="hidden sm:inline">Open in new tab</span>
-            </a>
-          )}
-          <button
-            ref={expandRef}
-            type="button"
-            aria-label={`Expand ${att.name} to full screen`}
-            onClick={() => setOpen(true)}
-            disabled={state !== 'ready'}
-            className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-pill px-2 text-text-2 hover:text-text disabled:opacity-50"
-          >
-            <IconExpand width={16} height={16} />
-            <span>Expand</span>
-          </button>
-        </div>
-      </figcaption>
-      {/* Opaque origin: no cookies, no same-origin access (5.4). The attributes are fixed in SandboxedFrame. */}
-      {state === 'ready' ? (
-        <SandboxedFrame title={att.name} src={url} loading="lazy" className="block h-80 w-full bg-surface" />
-      ) : (
+    <HtmlFrameCard
+      name={att.name}
+      frameSrc={url}
+      // top-level safe, as in the overlay: the relay serves the page with `sandbox allow-scripts`, an opaque origin
+      newTabHref={url}
+      downloadHref={mediaHref(mediaUrl(att.media_id))} // the raw file: the relay serves it as an inert attachment
+      ready={state === 'ready'}
+      placeholder={
         <div className="grid h-40 place-items-center bg-surface p-4 text-sm text-text-2">
           {state === 'failed' || state === 'fetching' || state === 'gone' || state === 'removed' ? (
             <MediaStatus
@@ -439,26 +406,8 @@ export function HtmlPageCard({ att }: { att: AttachmentRefT }) {
             <span role="status">Loading…</span>
           )}
         </div>
-      )}
-      {open && state === 'ready' && <HtmlFullscreen att={att} url={url} onClose={close} />}
-    </figure>
-  )
-}
-
-/**
- * The same page, full viewport. The overlay (focus, scroll lock, real fullscreen with a mouse and never on a touch screen,
- * Escape, Close as an X at the top right) is
- * `ui/SandboxedFrame.tsx`, shared with MCP app views.
- */
-function HtmlFullscreen({ att, url, onClose }: { att: AttachmentRefT; url: string; onClose: () => void }) {
-  return (
-    <FrameOverlay title={att.name} onClose={onClose} link={url}>
-      <SandboxedFrame
-        title={`${att.name} (full screen)`}
-        src={url}
-        className="block min-h-0 w-full flex-1 bg-surface"
-      />
-    </FrameOverlay>
+      }
+    />
   )
 }
 
@@ -642,15 +591,16 @@ function AttachmentBody({
     case 'video':
       return <VideoAttachment att={att} />
     default:
-      return isMarkdownAtt(att) ? <MarkdownFileCard att={att} siblings={message.attachments} /> : <FileChip att={att} />
+      if (isMarkdownAtt(att)) return <MarkdownFileCard att={att} siblings={message.attachments} />
+      return isTextAtt(att) ? <TextFileCard att={att} fallback={<FileChip att={att} />} /> : <FileChip att={att} />
   }
 }
 
 /** A file chip is itself the Share / Download control, so it gets no second one. */
 const hasOwnControl = (att: AttachmentRefT) =>
-  !['image', 'voice_note', 'audio', 'html', 'video'].includes(att.kind) && !isMarkdownAtt(att)
+  !['image', 'voice_note', 'audio', 'html', 'video'].includes(att.kind) && !isMarkdownAtt(att) && !isTextAtt(att)
 
-/** Every attachment, with a Share / Download action under it (the viewer has its own). */
+/** Every attachment, with a Share / Download action under it (the viewer has its own). An HTML or text card has its own Download, so it keeps only Share (phone). */
 export function AttachmentView(props: {
   att: AttachmentRefT
   message: MessageT
@@ -659,7 +609,9 @@ export function AttachmentView(props: {
   return (
     <>
       <AttachmentBody {...props} />
-      {hasOwnControl(props.att) ? null : <ShareButton att={props.att} />}
+      {hasOwnControl(props.att) ? null : (
+        <ShareButton att={props.att} shareOnly={props.att.kind === 'html' || isTextAtt(props.att)} />
+      )}
     </>
   )
 }

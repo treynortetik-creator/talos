@@ -16,6 +16,7 @@ struct JoinRunnerTests {
     let dir: String
     var exe: String { dir + "/talos-app" }
     var seen: String { dir + "/seen" }
+    var stdinFile: String { dir + "/stdin" }
     var pidFile: String { dir + "/child.pid" }
 
     init() throws {
@@ -25,7 +26,12 @@ struct JoinRunnerTests {
         #!/bin/bash
         if [ "$FAKE_MODE" = hang ]; then trap '' TERM; sleep 60 & echo $! > "$(dirname "$0")/child.pid"; wait; exit 0; fi
         { printf 'ARGS:'; printf ' [%s]' "$@"; printf '\\n'; env | grep -E '^(CLAUDECODE|CLAUDE_CODE_|TALOS_APP_WORKER_NONCE|TMUX)' | sed 's/=.*//' | sort | sed 's/^/ENV:/'; } > "$(dirname "$0")/seen"
+        case "$*" in *"--link -"*) IFS= read -r line; printf '%s' "$line" > "$(dirname "$0")/stdin" ;; esac
         case "$FAKE_MODE" in
+          need_discard) echo '{"ok":false,"need":"discard_unfinished","why":"A change to this Mac'"'"'s server didn'"'"'t finish and can'"'"'t be finished on its own. Open Talos to clear it."}'; exit 1 ;;
+          need_undo) echo '{"ok":false,"need":"undo","why":"This Mac'"'"'s key and its server don'"'"'t match. Undo the last server change."}'; exit 1 ;;
+          need_rejoin) echo '{"ok":false,"need":"rejoin","why":"Join again with an invite from the server you want."}'; exit 1 ;;
+          need_odd) echo '{"ok":false,"need":"something_new","why":"A newer command says no."}'; exit 1 ;;
           ok) echo '{"ok":true,"host":"relay.example.com","fp":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ"}' ;;
           noisy) echo "connecting to relay.example.com with $FAKE_CODE" >&2; echo "starting"; echo '{"ok":true,"host":"relay.example.com","fp":"x"}' ;;
           refused) echo '{"ok":false,"why":"This invite has expired. Ask the person who sent it for a new one."}'; exit 1 ;;
@@ -39,6 +45,7 @@ struct JoinRunnerTests {
     }
 
     func remove() { try? FileManager.default.removeItem(atPath: dir) }
+    func stdinSeen() -> String { (try? String(contentsOfFile: stdinFile, encoding: .utf8)) ?? "" }
     func argsSeen() -> String { (try? String(contentsOfFile: seen, encoding: .utf8)) ?? "" }
   }
 
@@ -63,14 +70,50 @@ struct JoinRunnerTests {
     let (r, f) = try run("ok")
     defer { f.remove() }
     #expect(r.outcome == .joined(host: "relay.example.com", fp: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ"))
-    #expect(f.argsSeen().contains("ARGS: [join] [--link] [\(Self.link)] [--json]"), Comment(rawValue: f.argsSeen()))
+    #expect(f.argsSeen().contains("ARGS: [join] [--link] [-] [--json]"), Comment(rawValue: f.argsSeen()))
+    #expect(f.stdinSeen() == Self.link, "the link arrives on standard input")
+    #expect(!f.argsSeen().contains(Self.code), "the code is never in the arguments")
   }
 
-  @Test func hostAndCodeAreSentAsTheCommandDefinesThem() throws {
+  @Test func hostAndCodeGoAsTheSameRebuiltLinkOnStandardInput() throws {
     let (r, f) = try run("ok", plan: try plan("relay.example.com " + Self.code))
     defer { f.remove() }
     #expect(r.outcome == .joined(host: "relay.example.com", fp: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ"))
-    #expect(f.argsSeen().contains("ARGS: [join] [--host=relay.example.com] [--code=\(Self.code)] [--json]"), Comment(rawValue: f.argsSeen()))
+    #expect(f.argsSeen().contains("ARGS: [join] [--link] [-] [--json]"), Comment(rawValue: f.argsSeen()))
+    #expect(!f.argsSeen().contains("--host") && !f.argsSeen().contains("--code") && !f.argsSeen().contains(Self.code))
+    #expect(f.stdinSeen() == Self.link)
+  }
+
+  @Test func aCodeThatStartsWithADashIsOnStandardInputToo() throws {
+    let dashed = "-" + String(Self.code.dropFirst())
+    let (_, f) = try run("ok", plan: try plan("relay.example.com " + dashed))
+    defer { f.remove() }
+    #expect(f.stdinSeen() == "https://relay.example.com/join#c=" + dashed)
+    #expect(!f.argsSeen().contains(dashed))
+  }
+
+  @Test func eachNeedTheCommandAsksForIsMapped() throws {
+    for (mode, want) in [
+      ("need_discard", JoinOutcome.needsDiscard(why: "A change to this Mac's server didn't finish and can't be finished on its own. Open Talos to clear it.")),
+      ("need_undo", .needsUndo(why: "This Mac's key and its server don't match. Undo the last server change.")),
+      ("need_rejoin", .needsRejoin(why: "Join again with an invite from the server you want.")),
+      ("need_odd", .unknownNeed(why: "A newer command says no.")),
+    ] {
+      let (r, f) = try run(mode)
+      defer { f.remove() }
+      #expect(r.outcome == want, Comment(rawValue: mode))
+    }
+  }
+
+  /// Clearing an unfinished change stands alone: no invite, no --replace, no --undo, and nothing on standard input.
+  @Test func discardRunsAloneWithNothingElse() throws {
+    let f = try Fake()
+    defer { f.remove() }
+    let r = JoinRunner.discard(command: [f.exe], env: Self.polluted.merging(["FAKE_MODE": "ok"]) { a, _ in a })
+    #expect(r.outcome == .joined(host: "relay.example.com", fp: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ"))
+    #expect(f.argsSeen().contains("ARGS: [join] [--discard-unfinished] [--json]"), Comment(rawValue: f.argsSeen()))
+    #expect(f.stdinSeen().isEmpty)
+    #expect(!f.argsSeen().contains("--link") && !f.argsSeen().contains("--replace") && !f.argsSeen().contains("--undo"))
   }
 
   @Test func replaceIsPassedOnlyWhenAsked() throws {

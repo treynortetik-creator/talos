@@ -125,6 +125,28 @@ struct MacAuditPackageFGuiTests {
     #expect(!FileManager.default.fileExists(atPath: dest.path), "the error page was saved as the file")
   }
 
+  @Test func aPublishedPagesDownloadIsSavedWithTheWindowsSignInAndItsWrapperGoesToTheBrowser() async throws {
+    let id = "pg_01JBF3V7Q8K2M4N6P8R0S2T4V9"
+    let relay = try FakeRelay { r in
+      r.path == "/p/\(id)/download"
+        ? .init(headers: ["Content-Type": "text/html", "Content-Disposition": "attachment; filename=\"page.html\""], body: "PAGEBYTES")
+        : .init(body: "<html>app</html>")
+    }
+    defer { relay.stop() }
+    let spy = Spy()
+    let dest = URL(fileURLWithPath: TestTemp.base + "/talos-dl-\(UUID().uuidString.prefix(8)).html")
+    defer { try? FileManager.default.removeItem(at: dest) }
+    let c = controller(relay, saveTo: dest, spy)
+    #expect(await pumpUntil(3) { relay.saw("/") })
+    c.routeExternal(URL(string: relay.origin + "/p/\(id)")!)
+    #expect(spy.opened.map(\.path) == ["/p/\(id)"], "the wrapper goes to the browser")
+    #expect(!relay.saw("/p/\(id)"))
+    c.routeExternal(URL(string: relay.origin + "/p/\(id)/download")!)
+    #expect(await pumpUntil(8) { !spy.saved.isEmpty }, "never saved; problems \(spy.problems)")
+    #expect((try? String(contentsOf: dest, encoding: .utf8)) == "PAGEBYTES")
+    #expect(spy.opened.count == 1, "the download went to the browser: \(spy.opened)")
+  }
+
   @Test func anAgentPageStillGoesToTheBrowser() async throws {
     let relay = try FakeRelay { _ in .init(body: "<html>app</html>") }
     defer { relay.stop() }

@@ -2,6 +2,7 @@
 // named by their bytes and capped at 10; the store's caps answer 507 pages_full; the frame carries the exact page policy and
 // is the owner's alone; a page that is missing, malformed or not this thread's looks exactly the same; the owner's changes
 // are device-signed; the sweeper ends shares past their end.
+import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,11 +10,15 @@ import {
   appCsp,
   createDeviceKey,
   type DeviceKey,
+  FRAME_LINK_TAG,
   generateBridgeKey,
+  injectFrameLinkScript,
+  LOCKED_PAGE_CSP,
   newUlid,
   PAGE_CSP,
   PAGE_LIMITS,
   PAGE_SANDBOX_ATTR,
+  PAGE_WRAPPER_SCRIPT,
   PAGES_FULL,
   type PageInfoT,
   type PageListT,
@@ -35,6 +40,8 @@ afterEach(async () => {
 
 const THREAD = 'trip'
 const html = (n: number | string) => `<!doctype html><title>t</title><p>version ${n}</p>`
+// what the relay serves: the link script right after a leading doctype
+const withScript = (h: string) => new TextDecoder().decode(injectFrameLinkScript(new TextEncoder().encode(h)))
 
 async function world(opts: Parameters<typeof startTestRelay>[0] = {}) {
   const r = await startTestRelay(opts)
@@ -200,6 +207,37 @@ describe('publishing (the bridge, signed)', () => {
   })
 })
 
+describe('the download (the owner’s session, the current version, inert)', () => {
+  it('is the page bytes as an attachment under the locked policy, with no injected script', async () => {
+    const { r, dev } = await world()
+    const { page_id } = (await (await publish(r, html(1), { title: 'Rota é "x"/y' })).json()) as { page_id: string }
+    await publish(r, html(2), { page_id, title: 'Rota é "x"/y' })
+    const res = await get(r, `/p/${page_id}/download`, owner(dev))
+    expect(res.status).toBe(200)
+    expect(await res.text()).toBe(html(2))
+    const disp = res.headers.get('content-disposition') ?? ''
+    expect(disp).toMatch(/^attachment; filename="[\x20-\x7e]+\.html"; filename\*=UTF-8''.+\.html$/)
+    expect(/filename="([^"]*)"/.exec(disp)?.[1]).not.toMatch(/[\\/]/) // no slash in the quoted name
+    expect(disp).toContain('Rota%20%C3%A9')
+    expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8')
+    expect(res.headers.get('content-security-policy')).toBe(LOCKED_PAGE_CSP)
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(res.headers.get('referrer-policy')).toBe('no-referrer')
+    expect(res.headers.get('cross-origin-resource-policy')).toBe('same-origin')
+    expect(res.headers.get('cache-control')).toBe('private, no-store')
+  })
+  it('needs the owner’s session; a missing or malformed page is a 404 with no filename', async () => {
+    const { r, dev } = await world()
+    const { page_id } = (await (await publish(r, html(1))).json()) as { page_id: string }
+    expect((await get(r, `/p/${page_id}/download`)).status).toBe(401)
+    for (const p of [`/p/pg_${newUlid()}/download`, '/p/nope/download']) {
+      const res = await get(r, p, owner(dev))
+      expect(res.status).toBe(404)
+      expect(res.headers.get('content-disposition')).toBeNull()
+    }
+  })
+})
+
 describe('the frame (the owner’s devices only in phase 1)', () => {
   it('serves the current version under exactly the page policy, private and never cached', async () => {
     const { r, dev } = await world()
@@ -212,12 +250,12 @@ describe('the frame (the owner’s devices only in phase 1)', () => {
     expect(res.headers.get('cache-control')).toBe('private, no-store')
     expect(res.headers.get('x-content-type-options')).toBe('nosniff')
     expect(res.headers.get('referrer-policy')).toBe('no-referrer')
-    expect(await res.text()).toBe(html(2))
+    expect(await res.text()).toBe(withScript(html(2)))
     // a kept older version, by its hash
     const old = await get(r, `/p/${page_id}/frame?v=${await sha(html(1))}`, owner(dev))
     expect(old.status).toBe(200)
     expect(old.headers.get('content-security-policy')).toBe(PAGE_CSP)
-    expect(await old.text()).toBe(html(1))
+    expect(await old.text()).toBe(withScript(html(1)))
   })
   it('anyone without the owner’s session gets 401; the link and the frame alike', async () => {
     const { r } = await world()
@@ -248,7 +286,6 @@ describe('the frame (the owner’s devices only in phase 1)', () => {
     const res = await get(r, `/p/${page_id}`, owner(dev))
     expect(res.status).toBe(200)
     const csp = res.headers.get('content-security-policy') ?? ''
-    expect(csp).toBe(appCsp(ORIGIN))
     expect(csp).toContain("frame-src 'self'")
     expect(csp).toContain("frame-ancestors 'none'")
     expect(res.headers.get('cache-control')).toBe('private, no-store')
@@ -257,8 +294,21 @@ describe('the frame (the owner’s devices only in phase 1)', () => {
       `<iframe src="/p/${page_id}/frame" sandbox="${PAGE_SANDBOX_ATTR}" referrerpolicy="no-referrer"`,
     )
     expect(body).toContain('<title>Rota &lt;&amp;&gt; &quot;x&quot;</title>')
-    expect(body).not.toContain('<script')
+    // the one inline script is the listener, and its hash is the only thing added to script-src
+    expect(body).toContain(`<script>${PAGE_WRAPPER_SCRIPT}</script>`)
+    expect(body.match(/<script/g)).toHaveLength(1)
+    const hash = createHash('sha256').update(PAGE_WRAPPER_SCRIPT).digest('base64')
+    expect(csp).toBe(appCsp(ORIGIN).replace("script-src 'self'", `script-src 'self' 'sha256-${hash}'`))
     expect(body).not.toContain('version 1') // the page's bytes are never in the wrapper
+  })
+  it('the page starts with the link script (after its doctype), so a link in it leaves the frame', async () => {
+    const { r, dev } = await world()
+    const { page_id } = (await (await publish(r, html(1))).json()) as { page_id: string }
+    const body = await (await get(r, `/p/${page_id}/frame`, owner(dev))).text()
+    expect(body.startsWith(`<!doctype html>${FRAME_LINK_TAG}<title>`)).toBe(true)
+    const bare = '<p>no doctype</p>'
+    const two = (await (await publish(r, bare, { title: 'bare' })).json()) as { page_id: string }
+    expect(await (await get(r, `/p/${two.page_id}/frame`, owner(dev))).text()).toBe(`${FRAME_LINK_TAG}${bare}`)
   })
   it('the frame is never served as a top-level page (Sec-Fetch-Dest: document), only inside a frame', async () => {
     const { r, dev } = await world()
@@ -381,7 +431,7 @@ describe('the owner’s list and changes (device-signed)', () => {
     await publish(r, html(2), { page_id })
     const back = (await (await act(r, dev, page_id, 'page.current', { hash: await sha(html(1)) })).json()) as PageInfoT
     expect(back.current).toBe(await sha(html(1)))
-    expect(await (await get(r, `/p/${page_id}/frame`, owner(dev))).text()).toBe(html(1))
+    expect(await (await get(r, `/p/${page_id}/frame`, owner(dev))).text()).toBe(withScript(html(1)))
     expect((await act(r, dev, page_id, 'page.current', { hash: '0'.repeat(64) })).status).toBe(404)
     expect((await act(r, dev, page_id, 'page.delete')).status).toBe(204)
     expect(pageRows(r)).toBe(0)

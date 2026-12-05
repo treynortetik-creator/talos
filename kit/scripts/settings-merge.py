@@ -14,6 +14,10 @@ your file has a command for the same script on the same event. Missing ones are 
 matcher). It never edits, removes or reorders an entry you already have, never touches permissions, env, statusLine,
 enabledPlugins or any other key, never adds a Chronos hook (those are absolute paths that belong to your machine), and
 reports (does not change) a hook whose matcher differs from the template, or whose registered script no longer exists.
+One exception, for a Mac without Apple's command line tools: a hook command (or the statusLine command) that is EXACTLY one of
+the strings an earlier kit shipped (scripts/_settings_old_commands.json; they pick `python3` off the PATH, which on such a Mac is a
+stub that opens an install dialog) is replaced by the template's current command for the same hook. Byte for byte: a command you wrote
+or edited, even by one character, is left as it is. Only the command text changes, not the matcher, timeout or position.
 If your file is not valid JSON it stops and changes nothing. Python 3.9, standard library only.
 """
 import argparse
@@ -57,13 +61,41 @@ def keyed(d):
     return out
 
 
+def old_commands():
+    """The exact command strings earlier kits shipped: ({hook commands}, {statusLine commands}). Empty when the file is not beside this
+    script (a lone copy): then nothing is migrated, which is the safe side."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "_settings_old_commands.json"), encoding="utf-8") as fh:
+            d = json.load(fh)
+        return set(d.get("hooks") or []), set(d.get("statusLine") or [])
+    except (OSError, ValueError):
+        return set(), set()
+
+
+def role(cmd):
+    """What a hook passes its script: the words after `"$f"` in the call (`reset`, `arm`, ''), the same in every shipped form."""
+    m = re.search(r'(?:python3|"\$py") "\$f"([^;]*)', cmd)
+    return m.group(1).strip() if m else None
+
+
 def merge(template, live):
-    """-> (merged_copy, added [(event, script, matcher)], matcher_notes, stale)"""
+    """-> (merged_copy, added [(event, script, matcher)], matcher_notes, updated [(event_or_'statusLine', script)])"""
     t, l = keyed(template), keyed(live)
+    old_hooks, old_status = old_commands()
     merged = json.loads(json.dumps(live))
-    added, notes = [], []
+    added, notes, updated = [], [], []
     for (event, script), items in sorted(t.items()):
         if (event, script) in l:
+            for i, _m, c in l[(event, script)]:
+                if c not in old_hooks:
+                    continue
+                want = [tc for _, _, tc in items if role(tc) == role(c)]
+                if len(want) != 1 or want[0] == c:
+                    continue
+                for h in merged["hooks"][event][i].get("hooks") or []:
+                    if isinstance(h, dict) and h.get("command") == c:
+                        h["command"] = want[0]
+                        updated.append((event, script))
             tm = items[0][1] or ""
             if tm and not any((m or "") == tm for _, m, _ in l[(event, script)]):
                 notes.append("%s on %s: your matcher differs from the kit's ('%s'); left as it is" % (script, event, tm))
@@ -73,7 +105,11 @@ def merge(template, live):
             merged.setdefault("hooks", {}).setdefault(event, []).append(entry)
             added.append((event, script, matcher))
             break
-    return merged, added, notes
+    tsl, lsl = template.get("statusLine"), merged.get("statusLine")
+    if isinstance(tsl, dict) and isinstance(lsl, dict) and lsl.get("command") in old_status and tsl.get("command") != lsl.get("command"):
+        lsl["command"] = tsl["command"]
+        updated.append(("statusLine", "statusline.py"))
+    return merged, added, notes, updated
 
 
 def main():
@@ -98,7 +134,7 @@ def main():
     except Exception as e:
         print("settings-merge: %s is not valid JSON (%s). Nothing changed; fix or restore it first." % (live_p, e))
         return 1
-    merged, added, notes = merge(tmpl, live)
+    merged, added, notes, updated = merge(tmpl, live)
     stale = []
     for (event, script), items in keyed(merged).items():
         if not os.path.exists(os.path.join(agent, "hooks", script)):
@@ -107,9 +143,11 @@ def main():
         print("  note: " + n)
     for ev, sc in sorted(stale):
         print("  STALE: %s on %s runs a script that does not exist; remove that entry" % (sc, ev))
-    if not added:
+    if not added and not updated:
         print("settings-merge: every hook the kit registers is already registered in %s" % live_p)
         return 0
+    for ev, sc in sorted(set(updated)):
+        print("  %s %s on %s (its command no longer picks python3 off the PATH, which can be Apple's install-dialog stub)" % ("updating" if a.apply else "would update", sc, ev))
     for ev, sc, m in added:
         print("  %s %s on %s%s" % ("adding" if a.apply else "would add", sc, ev, (" (matcher %s)" % m) if m else ""))
     if not a.apply:

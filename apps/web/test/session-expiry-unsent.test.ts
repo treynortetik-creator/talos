@@ -41,6 +41,19 @@ afterEach(async () => {
 const owned = () => relay.frames.filter((f) => f.direction === 'from_app' && f.raw.type === 'message')
 const sentSummary = () => owned().map((f) => String(f.raw.text))
 
+/**
+ * "Nothing was sent", checked after the client has had its chance to send. The outbox flush starts after the socket reads
+ * as online, so checking right then passes even when a late flush follows. A probe message is sent and the whole queue
+ * must drain, so anything left in it has reached the relay before this looks, and the probe shows sending works at all.
+ */
+async function expectNothingSentButProbe() {
+  await waitFor(() => client.store.getState().connection === 'online', 4000, 'online')
+  await client.sendMessage({ threadId: 'general', text: 'probe' })
+  await waitFor(() => sentSummary().includes('probe'), 8000, 'probe delivered')
+  await waitFor(() => client.outboxSize() === 0, 8000, 'queue drained')
+  expect(sentSummary()).toEqual(['probe'])
+}
+
 async function queueThree() {
   await client.sendMessage({ threadId: 'general', text: 'first' })
   await client.sendMessage({ threadId: 'general', text: 'second' })
@@ -105,8 +118,7 @@ describe('sign-out and revoke still empty everything', () => {
     online = true
     client = make()
     await client.start({ pinned: true })
-    await waitFor(() => client.store.getState().connection === 'online', 4000, 'online')
-    expect(owned()).toHaveLength(0)
+    await expectNothingSentButProbe()
   })
 
   it('revoke after a 401 already kept the queue: the new key wipes it and nothing is sent', async () => {
@@ -120,8 +132,7 @@ describe('sign-out and revoke still empty everything', () => {
     online = true
     client = make()
     await client.start({ pinned: true })
-    await waitFor(() => client.store.getState().connection === 'online', 4000, 'online')
-    expect(owned()).toHaveLength(0)
+    await expectNothingSentButProbe()
   })
 })
 
@@ -137,8 +148,7 @@ describe('a sign-in that proves a different identity', () => {
     online = true
     client = make()
     await client.start({ pinned: true })
-    await waitFor(() => client.store.getState().connection === 'online', 4000, 'online')
-    expect(owned()).toHaveLength(0)
+    await expectNothingSentButProbe()
     expect((await storage.all('outbox')).length).toBe(0)
     expect((await storage.all('blobs')).length).toBe(0)
     const notice = Object.values(client.store.getState().messages)
@@ -170,8 +180,7 @@ describe('only a session that ran out of time keeps the queue', () => {
       online = true
       client = make()
       await client.start({ pinned: true })
-      await waitFor(() => client.store.getState().connection === 'online', 4000, 'online')
-      expect(owned()).toHaveLength(0)
+      await expectNothingSentButProbe()
     },
   )
 })
@@ -215,8 +224,7 @@ describe('a message that cannot be saved is not queued and leaves no row', () =>
     client.close()
     client = make()
     await client.start({ pinned: true })
-    await waitFor(() => client.store.getState().connection === 'online', 4000, 'online')
-    expect(owned()).toHaveLength(0)
+    await expectNothingSentButProbe()
   })
 })
 

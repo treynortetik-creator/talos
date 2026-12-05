@@ -204,6 +204,12 @@ public struct WorkerSpec: Equatable, Sendable {
     public var compactWindow: Int?
     /// The thread's granted "Always allow" rules as Claude Code rule strings (`WorkerAlwaysRules`), read for this start.
     public var alwaysAllow: [String] = []
+    /// Main's auto-memory, mirrored into the settings (`MainAutoMemory`, the twin of main-auto-memory.ts); nil when it could not be told:
+    /// the keys are left out and Claude Code's own default stands.
+    public var autoMemory: MainAutoMemory?
+    /// The owner's "continue at the usage limit" switch as the supervisor read config.json for this start (`AutoContinueAtLimit`).
+    /// Always written to the settings, true or false: Claude Code reads a missing key as on.
+    public var autoContinueAtLimit = AutoContinueAtLimit.defaultOn
 
     public init(
       threadId: String, claudePath: String, baseEnv: [String: String], talosHome: String, agentDir: String,
@@ -339,6 +345,8 @@ public struct WorkerSpec: Equatable, Sendable {
     for key in i.mcp?.disabledPlugins ?? [] where !InstructionFiles.isPlugin(key: key) { plugins[key] = false }
     var settings = InstructionFiles.merged(["enabledPlugins": plugins])
     if let e = i.effort { settings["effortLevel"] = e }
+    settings[AutoContinueAtLimit.settingsKey] = i.autoContinueAtLimit  // always written: a missing key reads as on
+    if let m = i.autoMemory { settings.merge(m.settingsKeys) { _, new in new } }
     // the compact point rides in the settings env too: the owner's user settings env would otherwise win over the one in the process env
     let compact = compactWindowEnv(i.compactWindow)
     if !compact.isEmpty { settings["env"] = compact }
@@ -404,10 +412,15 @@ public struct WorkerSpec: Equatable, Sendable {
     }
     fenced["permissions"] = perms
     // the thread-state hook (its own live state file, put back at every boundary) and the one edit it lets the session make
+    // a lead (a marker in its own folder that names it, read by the supervisor here) has its BOARD.md as the state file: named in the
+    // hook's command environment, and no allow or deny rule is written for a state file. A thread sharing a lead's folder keeps its file
+    // in <folder>/.talos-threads (named the same way, with its own rules): the lead's fence denies the agent folder.
+    let stateAt = ThreadStateSeed.stateHome(cwd: cwd, agentDir: i.agentDir, threadId: i.threadId)
+    let board = stateAt.hookFile
     if i.permissionHook.stateBytes != nil {
       guard let added = addingThreadState(
         fenced, hook: i.permissionHook, session: .init(home: hookSession.home, talosHome: i.talosHome, threadId: i.threadId),
-        talosHome: i.talosHome, agentDir: i.agentDir, threadId: i.threadId)
+        talosHome: i.talosHome, agentDir: i.agentDir, threadId: i.threadId, board: board, rules: stateAt.rules)
       else { throw BuildError.fenceUnmergeable }
       fenced = added
     }
@@ -417,7 +430,8 @@ public struct WorkerSpec: Equatable, Sendable {
     guard let allowed = WorkerAlwaysRules.adding(always, to: fenced) else { throw BuildError.fenceUnmergeable }
     fenced = allowed
     // the allow rules are the supervisor's own, exactly: the state file's, the thread's stored ones and the guards'
-    let stateAllow = i.permissionHook.stateBytes != nil ? WorkerHook.stateAllowRules(agentDir: i.agentDir, threadId: i.threadId) : []
+    let stateAllow = i.permissionHook.stateBytes != nil && stateAt.rules != nil
+      ? WorkerHook.stateAllowRules(agentDir: stateAt.rules!.root, threadId: i.threadId, dir: stateAt.rules!.dir) : []
     let allow = stateAllow + always + WorkerAlwaysRules.guardsAllow(talosHome: i.talosHome)
     // the status line records the session's plan-usage reading for the bridge (WorkerUsage), run by the hook's python3; it takes
     // the place of any other status line, which a session outside the agent folder does not load anyway
@@ -433,7 +447,7 @@ public struct WorkerSpec: Equatable, Sendable {
       settingsJSON: String(decoding: data, as: UTF8.self), mcpAllowed: i.mcp?.allowed ?? [],
       mcpOwnFolder: i.mcp.map { Array($0.ownFolder.keys) } ?? [], main: main, foldersSettingsOff: ownFolder, mainSources: mainSources,
       promptToken: projectText == nil ? nil : token)
-    try spec.validate(threadFence: i.threadFence, osSandbox: i.osSandbox, allow: allow)
+    try spec.validate(threadFence: i.threadFence, osSandbox: i.osSandbox, allow: allow, stateBoard: board)
     return spec
   }
 
@@ -468,7 +482,7 @@ public struct WorkerSpec: Equatable, Sendable {
   /// `threadFence` is the supervisor's own read of the developer thread fence for this start, never anything the spec says: only
   /// when it is false may the settings lack the Talos-home deny. A spec built with the fence off is refused where the read is on.
   /// `allow`: exactly what `permissions.allow` is to hold, as the supervisor built it; nil: not checked.
-  public func validate(threadFence: Bool = true, osSandbox: OsSandbox.Pieces? = nil, allow: [String]? = nil) throws {
+  public func validate(threadFence: Bool = true, osSandbox: OsSandbox.Pieces? = nil, allow: [String]? = nil, stateBoard: String? = nil) throws {
     for a in args {
       for f in Self.forbiddenArgs where a == f || a.hasPrefix(f + "=") {
         throw BuildError.forbiddenArg(f)
@@ -519,6 +533,10 @@ public struct WorkerSpec: Equatable, Sendable {
     if let flag, flag != "1" { throw BuildError.forbiddenEnv(WorkerHook.threadStateEnv) }
     if (flag == "1") != WorkerHook.stateRegistered(settings: settings, talosHome: env["TALOS_APP_HOME"] ?? "") {
       throw BuildError.forbiddenEnv(WorkerHook.threadStateEnv)
+    }
+    // the board those commands name is the supervisor's own read of the thread's folder (`stateBoard`, nil for no lead), never the spec's
+    if flag == "1", !WorkerHook.stateBoardMatches(settings: settings, talosHome: env["TALOS_APP_HOME"] ?? "", board: stateBoard) {
+      throw BuildError.forbiddenEnv("TALOS_APP_THREAD_BOARD")
     }
     let denied = (settings["deniedMcpServers"] as? [[String: Any]] ?? []).compactMap { $0["serverName"] as? String }
     for n in WorkerMcp.alwaysDenied where !denied.contains(n) { throw BuildError.forbiddenEnv("deniedMcpServers") }

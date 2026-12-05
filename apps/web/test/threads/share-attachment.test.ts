@@ -14,6 +14,30 @@ const att = { media_id: 'md_01HZX', name: 'notes.pdf', mime: 'application/pdf' }
 const bytes = new TextEncoder().encode('%PDF-1.4 hello')
 const utf8 = (s: string) => new TextEncoder().encode(s).length
 
+describe('safeFileName text extensions', () => {
+  it('keeps the own extension of a harmless text file', () => {
+    expect(safeFileName('run.log', 'text/plain')).toBe('run.log')
+    expect(safeFileName('main.ts', 'text/plain')).toBe('main.ts')
+    expect(safeFileName('data.yaml', 'text/plain')).toBe('data.yaml')
+  })
+  it('still forces the type extension where the own one could run or render', () => {
+    expect(safeFileName('x.html', 'text/plain')).toBe('x.txt')
+    expect(safeFileName('run.sh', 'text/plain')).toBe('run.txt')
+    expect(safeFileName('a.js', 'text/plain')).toBe('a.txt')
+    expect(safeFileName('a.svg', 'text/plain')).toBe('a.txt')
+    expect(safeFileName('feed.xml', 'text/plain')).toBe('feed.txt')
+    expect(safeFileName('tool.py', 'text/plain')).toBe('tool.txt')
+    expect(safeFileName('panel.jsx', 'text/plain')).toBe('panel.txt')
+    expect(safeFileName('notes', 'text/plain')).toBe('notes.txt')
+    expect(safeFileName('x.log', 'text/html')).toBe('x.html')
+    expect(safeFileName('photo.log', 'image/png')).toBe('photo.png')
+  })
+  it('keeps a csv name for text/csv and an upper-case extension as written', () => {
+    expect(safeFileName('rows.csv', 'text/csv')).toBe('rows.csv')
+    expect(safeFileName('RUN.LOG', 'text/plain')).toBe('RUN.LOG')
+  })
+})
+
 describe('safeFileName', () => {
   it('trims whitespace before stripping leading dots, so " .." cannot come out as ".."', () => {
     for (const n of [' ..', ' .', '. .', ' . . ', '\t..\n', '.. ', '\u00a0..']) {

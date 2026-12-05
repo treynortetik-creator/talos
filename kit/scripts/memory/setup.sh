@@ -37,6 +37,7 @@
 # XDG_DATA_HOME moves ~/.local/share. Exit codes: 0 done, 3 no suitable Python (grep search still works), 1 error.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
+_tp="$HERE/../_talos_py.sh"; [ ! -f "$_tp" ] || { . "$_tp"; talos_use_python; talos_use_git; }   # python3 and git by path, never the Apple stubs (scripts/_talos_py.sh)
 AGENT_DIR="$(python3 "$HERE/../_agent_root.py" "$0" 2 2>/dev/null)" || AGENT_DIR="$(cd "$HERE/../.." && pwd)"   # the agent folder, not the plugin release
 MODEL=auto; RERANK=0; DRY=0; DO_INDEX=1; DO_JOB=1; PLAN_LABEL=""; VENV_ONLY=0
 NO_UV_FETCH=0; [ "${TALOS_MEMSEARCH_NO_UV_FETCH:-}" = 1 ] && NO_UV_FETCH=1
@@ -93,8 +94,10 @@ find_python() {
   local c p
   # 3.13 down to 3.10 are the tested range; the newest Python and a plain `python3` are tried last, because a very
   # new Python may not have wheels for every pinned package yet (the install then fails with a clear message)
-  for c in python3.13 python3.12 python3.11 python3.10 python3.14 python3.15 python3; do
-    p="$(command -v "$c" 2>/dev/null || true)"
+  for c in "${TALOS_PYTHON:-}" python3.13 python3.12 python3.11 python3.10 python3.14 python3.15 python3; do
+    [ -n "$c" ] || continue
+    case "$c" in /*) p="$c"; [ -x "$p" ] || continue ;; *) p="$(command -v "$c" 2>/dev/null || true)" ;; esac
+    talos_is_shim "$p" && continue   # Apple's stub opens an install dialog when run: never run it to test it
     [ -n "$p" ] && "$p" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null && { echo "$p"; return 0; }
   done
   talos_uv_ok && { echo "$UVDIR/uv"; return 0; }

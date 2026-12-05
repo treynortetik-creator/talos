@@ -18,7 +18,7 @@ async function scope(page: Page) {
 test('the magnifier turns the row into a search box and the results take the threads place', async ({ page }) => {
   await page.goto('/t/general')
   const nav = await scope(page)
-  await expect(nav.getByRole('link', { name: 'Inbox' })).toBeVisible()
+  await expect(nav.locator('a[href="/t/general"]')).toBeVisible() // a thread row: the list is there
   await nav.getByRole('button', { name: 'Search threads' }).click()
   const box = nav.getByRole('searchbox', { name: 'Search all threads' })
   await expect(box).toBeFocused()
@@ -26,8 +26,7 @@ test('the magnifier turns the row into a search box and the results take the thr
   const hit = nav.getByTestId('hit-row').first()
   await expect(hit).toContainText('fake agent')
   // the thread list is gone while the results are there
-  await expect(nav.getByRole('link', { name: 'Inbox' })).toHaveCount(0)
-  await expect(nav.getByRole('link', { name: 'Schedules' })).toHaveCount(0)
+  await expect(nav.locator('a[href="/t/general"]')).toHaveCount(0)
   // a result opens its message in context and puts the list back
   await hit.click()
   await expect(page).toHaveURL(/\/t\/general\?m=/)
@@ -47,7 +46,7 @@ test('Escape (twice, with text) and the cross both restore the thread list', asy
     } else await nav.getByRole('button', { name: 'Close search' }).click()
     await expect(nav.getByRole('searchbox')).toHaveCount(0)
     await expect(nav.getByTestId('hit-row')).toHaveCount(0)
-    await expect(nav.getByRole('link', { name: 'Inbox' })).toBeVisible()
+    await expect(nav.locator('a[href="/t/general"]')).toBeVisible() // a thread row: the list is there
     await expect(nav.getByRole('button', { name: 'Search threads' })).toBeVisible()
   }
 })

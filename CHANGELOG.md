@@ -1,5 +1,32 @@
 # Changelog
 
+## The Mac app says version 0.1.12
+
+- This release is 0.1.12, so a Mac on 0.1.11 sees it as newer and updates.
+## A setup check for each build machine
+
+- `bash scripts/check-fleet-setup.sh` checks a build machine's Claude setup (no banned model name in the instruction and settings files, the builder and reviewer agents present and on the right models) and prints its context cap; its output goes into the machine's status file.
+## Downloading a text file keeps its own extension
+
+- A text attachment such as `run.log`, `main.ts` or `data.yaml` now downloads and shares under its own name instead of being renamed to `.txt`. Only a list of harmless text extensions is kept; a text file named `.html`, `.svg`, `.js` or `.sh` still gets `.txt`, so it cannot open or run by a double-click.
+## The extra lock on protected files moved to Settings > Account
+
+- The experimental "Extra lock on protected files" switch is now in Settings > Account, next to Trust mode and "Lock Talos settings", instead of under Developer. It works the same: off by default, with the same list of what it does not stop.
+
+## The sidebar's bottom group folds into the Settings row
+
+- On a tablet or computer, Inbox, Schedules, Nyx, Thread files, Terminal, Report a bug and Settings are now one menu that opens above the Settings row when you hover it, tab to it, or tap it (on a touch screen the first tap opens the menu instead of going to Settings). Settings is the last item in the menu. Escape, moving the pointer away, or picking an item closes it. The Settings row is lit while you are on any screen the menu leads to.
+- The thread list now has the whole height of the sidebar. Before, the bottom group was a tall box, so the list was shorter (it still scrolled).
+- Schedules has a new hourglass icon on the same tile as the others, in the sidebar menu and on the phone's bottom bar and left menu.
+- When Inbox has unread replies or Schedules needs a look, a dot shows on the Settings row, named for screen readers ("Inbox needs you").
+- The phone keeps its bottom bar and left menu; only the Schedules icon changed there.
+## A call or Siri during playback no longer files a problem report
+
+- An audio interruption (a phone call, Siri, an alarm) is now one console line; a Problem is filed only if the interruption has not ended after ten minutes, and not at all when it ends (resumed or not) or the owner plays, pauses or stops it first.
+
+## Each thread has an Overview page, and its settings moved there
+
+- The "..." menu, a thread's row and the manage list now open the thread's own page (header with icon, name and one summary line, then Overview, Instructions, Tools, Schedules, Memory, Activity and Settings tabs) instead of a settings sheet. Overview shows what the thread is doing (its waiting cards, with their buttons), recent activity, its context use, session cost and last scheduled run, and the next scheduled job. New thread is still a sheet.
 ## An agent folder from an older Talos is repaired, not left half set up
 
 - On a folder from an old Agent Kit, the installer used to print "Plan only" and exit 0, so the Mac app took it for done while no Talos server was in `.mcp.json` and the agent never started. It now exits 10 with one plain line ("needs your OK"), and `--apply --yes` does the repair itself, with or without a terminal.
@@ -11,6 +38,15 @@
 - On the Mac, a beta tester can now paste the invite link the server's owner sent and the Mac connects itself to that server: no Terminal, and the owner redeploys nothing. In first setup it is a third choice next to the phone choices ("Join a server", with "Paste the invite link someone sent you."), and in Mac settings, Advanced, it is a "Join a server..." button under the Talos server address.
 - The screen takes the link as it arrives from Notes or Messages (with or without `https://`, in smart quotes, with a full stop after it), or a server address and a code separated by a space, and asks "Join <server>?" before it does anything. A refusal shows the server's own plain sentence and Try again; a slow or garbled answer shows one plain sentence and Copy details, which never holds the invite code. If this Mac already works with another server, it asks before switching, and "Go back to <server>" (after a yes) returns while the earlier server is still kept.
 - The invite code is taken out of everything the app shows, copies or writes to its log.
+## Text files in a reply open in the chat like Markdown files do
+
+- A .txt, .log, .csv, .json, .yaml, .toml, .sh, .py, .ts, .js, .swift, .diff or .eml attachment (or any text file) now shows as a card with its first 200 lines, Copy all, Download and Expand for the whole file; a .csv shows as a small table. The text is never run as markup.
+
+## A page the agent publishes looks like an HTML file it sends, and its links open outside it
+
+- A published page in the chat now shows the page inline, with Open in new tab, Download and Expand, the same card an HTML file in a reply already had. The old Open button is gone.
+- A link inside either kind of page, including one a page opens with a script, now opens in a new tab (or your browser, in the Mac app) when you click it, instead of trying to load inside the frame.
+- A page's new-tab link is its own page that frames it, and Download saves the current version as a .html file.
 
 ## The CI Mac's image job starts the Docker VM it actually uses
 
@@ -20,9 +56,26 @@
 - Rules for the official security-guidance plugin, which each builder machine turns on at user scope (with its reviews on Sonnet): it points things out and blocks nothing. The project's own settings stay plugin-free, since a thread folder's settings may not bring plugins or their hooks.
 - Two project rules: a real `/Users/<name>` home path in code, and approval code, which is reminded that an approval binds exactly what was shown and that a digest is checked by recomputing it.
 
+## On the Mac, a thread in its own folder is told where its state file is, and a lead keeps its state in BOARD.md
+
+- A thread session on the Mac that works outside the agent folder is now given the full path of the state file Talos made for it, not a path that means nothing from its folder. A lead (a thread whose folder `lead init` made) cannot edit files in the agent folder, so it now uses the BOARD.md in its own folder as its state: its instructions name it, it is put back in front of the lead after a restart or compaction, and no state file is made for it. Threads in the agent folder see no change.
+- Whether a thread is a lead, and where its BOARD.md is, is now decided in one place for the instructions, the state file, the hook and the rules. A marker in a folder that is the agent folder or inside it (spelled through a link, a `..` or another letter case) makes no lead: that thread keeps its state file, and no BOARD.md is ever named inside the agent folder. The app also refuses to start a thread whose hook names a different BOARD.md than the one it found in the thread's folder.
+
 ## A lead on a Talos distro starts and keeps its BOARD.md as its state
 
 - On a Talos distro, a lead's session now starts with its BOARD.md put back in front of it after a restart or compaction, the same as a lead on other machines. Before, a lead there would have been refused at start once both changes were in. Its permissions are not widened.
+## The reviewer eval can compare the full checklist with the selected rows
+
+- `reviewer-eval.ts run --select` swaps the prompt's checklist for the rows the reliability selector picks for each past change, and both ways now carry the same pinned failure classes, so the two runs differ only in the checklist. The run summary adds turns and cost per case and the four held-out cases apart, and a case that could not be reviewed (a staging error, a timeout, a max-turns exit, an unreadable answer) is shown as incomplete instead of counting as a miss. A comparison of two runs now counts only the cases complete in both, lists the rest apart, shows spend (with unknown spend named), and warns when the two runs were built from another HEAD or other standards. No paid run is started by this change.
+
+## The reliability selector prints the checks a change needs
+
+- `node scripts/reliability-select.ts <base> <head>` (or a patch on stdin) lists which rows of docs/RELIABILITY.md apply to a change, each once, with the rule of each matching class. It reads the added and removed lines only, counts both names of a rename, and tells a clean "no rows matched" (exit 0) from a bad catalog or a failed diff (nonzero). Input that is not a diff, or empty input without `--allow-empty`, is an error too. Nothing runs it automatically yet.
+
+## A reliability checklist for reviews
+
+- Added docs/RELIABILITY.md: a table of 42 checks that past reviews kept finding, each tied to a failure class, a trigger that can be read off a diff, and the incident behind it. Approval, card, authentication, enrollment, signing, key and permission paths always select the Wrong identity and Trust rows. Nothing reads it yet; the selector comes next.
+
 ## Plain Search and New thread icons, bigger sidebar icons, and the Talos mascot back
 
 - Search and New thread in the sidebar and the phone menu are now a plain magnifying glass and a plain plus on the same tile.

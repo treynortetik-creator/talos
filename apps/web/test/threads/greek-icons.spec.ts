@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
 import { expectAxeClean } from '../cards/e2e.ts'
 import { closePhoneMenu, isPhoneWidth, openPhoneMenu, openThreadSettings } from '../helpers/phone.ts'
+import { utilityTrigger } from '../helpers/utilityMenu.ts'
 
 test.use({ serviceWorkers: 'block' })
 
@@ -32,11 +33,18 @@ test('the nav on Terracotta, Cream from Settings, then Athena picked for a threa
   const project = info.project.name
   await page.goto('/t/general')
   if (isPhoneWidth(page)) await openPhoneMenu(page)
+  // on a wide screen Nyx, Report a bug and Settings' own item are in the menu behind the Settings row: open it
+  else await utilityTrigger(page).hover()
   const art = navArt(page)
   await expect(art.first()).toBeVisible()
   await allDrawn(page)
-  for (const name of ['needs', 'nyx', 'settings', 'bug'])
-    await expect(nav(page).locator(`img[data-greek="${name}"]`)).toHaveCount(1)
+  // each icon once: Needs you in the nav, the rest in the phone's menu or the sidebar's opened menu
+  for (const name of ['needs', 'nyx', 'settings', 'bug']) {
+    const where = name === 'needs' || isPhoneWidth(page) ? nav(page) : page.getByRole('menu')
+    await expect(where.locator(`img[data-greek="${name}"]`)).toHaveCount(1)
+  }
+  // Schedules wears an hourglass on the same tile (the phone's own checks are in phone/schedules-hourglass.spec.ts)
+  if (!isPhoneWidth(page)) await expect(nav(page).locator('[data-glyph="hourglass"]')).toHaveCount(1)
   // Search and New thread: a plain magnifying glass and plus on the tile
   for (const glyph of ['search', 'plus']) await expect(nav(page).locator(`[data-glyph="${glyph}"]`)).toHaveCount(1)
   await expect(nav(page).locator('img[data-greek][data-tile="cream"]')).toHaveCount(0)
@@ -70,9 +78,11 @@ test('the nav on Terracotta, Cream from Settings, then Athena picked for a threa
   await sheet.getByTestId('greek-pick-athena').scrollIntoViewIfNeeded()
   await shot(page, 'picker', project)
   await sheet.getByRole('button', { name: 'Save' }).click()
-  await expect(sheet).toBeHidden()
+  await expect(page.getByTestId('thread-overview').locator('img[data-greek="athena"]').first()).toBeVisible() // the page header wears it
+  await page.getByRole('button', { name: 'Open chat' }).click()
   if (isPhoneWidth(page)) {
     // the slim phone header carries no thread icon (as before): the thread wears it in the menu's list
+    await openPhoneMenu(page)
     await expect(page.getByTestId('phone-menu').locator('img[data-greek="athena"][data-tile="cream"]')).toBeVisible()
     await closePhoneMenu(page)
   } else {

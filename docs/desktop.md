@@ -345,13 +345,20 @@ channels"), so a chat channel does not lose its connection by accident.
 - **Join a server.** A tester pastes the invite link the server's owner sent (first setup's phone step, "Join a server"; or Mac
   settings, Advanced, "Join a server..."). The field reads the link tolerantly (`InviteInput.parse`, the Swift twin of
   `parseInvite`, held to the shared vectors in `packages/protocol/test-vectors/invite-parse.json`) and asks "Join <server>?";
-  nothing runs before that. Joining runs `talos-app join --link <link> --json` (or `--host=<host> --code=<code>`, each one word: a code can start with `-`) with the app's
-  scrubbed login environment, off the main thread, in its own process group, with a 90 second limit, and reads the last line of
-  its output: `{ok:true,host,fp}`, `{ok:false,why}` (shown as the sentence it is), or `{ok:false,need:"replace",current_host,why}`
-  (the Mac already works with another server: the owner is asked, and only a yes runs it again with `--replace`). After a join
-  or an undo the app sets `desktop.json`'s `relay_url` to `auto`, so the window follows the server `bridge.env` names, then
+  nothing runs before that. Joining runs `talos-app join --link - --json` and writes the link (rebuilt from what was read, so a host and
+  a code become the same link) plus a newline to its standard input: the invite code is never in the arguments, so `ps` never shows it.
+  It runs with the app's scrubbed login environment, off the main thread, in its own process group, with a 90 second limit, and the app
+  reads the last line of its output: `{ok:true,host,fp}`; `{ok:false,why}` (shown as the sentence it is; exit 2, a usage error, is
+  shown as an unreadable answer); or `{ok:false,need,why}`. `need:"replace"` (with `current_host`): the Mac already works with
+  another server, the owner is asked, and only a yes runs it again with `--replace`. `need:"discard_unfinished"`: `why` and a question
+  that says what clearing does; a yes runs `talos-app join --discard-unfinished --json` alone and, when that works, the join (or the
+  undo) that asked runs again. `need:"undo"`: `why` and a button, "Undo the last server change", that runs `join --undo`.
+  `need:"rejoin"`: `why` and "Paste a new invite", which opens an empty field. An unknown `need` shows its `why` with a Close. The
+  one no-`need` sentence "A change to this Mac's server didn't finish. Open Talos to finish it." (a signed, backed undo marker)
+  makes the app run `join --undo` itself. After a join or an undo the app sets `desktop.json`'s `relay_url` to `auto`, so the window
+  follows the server `bridge.env` names, then
   setup goes on to start the agent. **Go back to <earlier server>** (`talos-app join --undo --json`, after a yes that names both servers) shows only while `bridge.env` keeps
-  `TALOS_APP_RELAY_URL_PREV` and it is not `-`. A refusal writes nothing on the app's side. The invite code (`#c=...`, `--code`)
+  `TALOS_APP_RELAY_URL_PREV` and it is not `-`. A refusal writes nothing on the app's side. The invite code (`#c=...`)
   is taken out of the screen, Copy details and the app's log (`~/Library/Logs/Talos/desktop.log`).
 
 ## What the menu bar shows

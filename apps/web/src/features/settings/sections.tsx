@@ -26,6 +26,7 @@ import { NOTIFY_LABEL } from '../threads/threadMeta.ts'
 import { useAgentName } from '../threads/useThreads.ts'
 import { AlwaysAllowedSection } from './AlwaysAllowedSection.tsx'
 import { DeviceRow } from './DeviceRow.tsx'
+import { ExtraLockSwitch } from './ExtraLockSwitch.tsx'
 import { SettingsLockSwitch } from './SettingsLockSwitch.tsx'
 import { ThemePicker } from './ThemePicker.tsx'
 import { TrustModeSwitch } from './TrustModeSwitch.tsx'
@@ -218,6 +219,7 @@ export function AccountSection(_p: SectionProps) {
         <TrustModeSwitch />
       </div>
       <SettingsLockSwitch />
+      <ExtraLockSwitch />
       <AlwaysAllowedSection />
       <div className="flex flex-wrap gap-2">
         <Button
@@ -384,7 +386,7 @@ export function NotificationsSection({ readOnly }: SectionProps) {
             .map((t) => (
               <li key={t.id}>
                 <Link
-                  to={`/t/${t.id}?settings=1`}
+                  to={`/t/${t.id}/overview?settings=1`}
                   className="flex min-h-11 items-center justify-between gap-3 border-b border-line py-2"
                 >
                   <span className="min-w-0 truncate">

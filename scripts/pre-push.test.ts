@@ -135,6 +135,7 @@ function setup() {
 const TYPECHECK = 'pnpm -s typecheck'
 const LINT = 'biome check .'
 const SIZE = 'pnpm exec vitest run --project scripts scripts/size-budget.test.ts'
+const RETRIES = 'pnpm exec vitest run --project scripts scripts/ci-no-retries.test.ts'
 const TIMING = 'pnpm -s timing-lint --changed <base>'
 
 describe('pre-push hook', () => {
@@ -170,6 +171,7 @@ describe('pre-push hook', () => {
       TYPECHECK,
       LINT,
       SIZE,
+      RETRIES,
       TIMING,
       // the changed files that still exist, whatever their names; a deleted one is not passed on
       'pnpm exec vitest related --run apps/web/src/b.ts apps/web/src/with space.ts',
@@ -325,7 +327,7 @@ describe('pre-push hook', () => {
     r.change({ 'docs/a.md': 'more\n' })
     const docs = r.push()
     expect(docs.code, docs.err).toBe(0)
-    expect(r.calls()).toEqual([TYPECHECK, LINT, SIZE, TIMING])
+    expect(r.calls()).toEqual([TYPECHECK, LINT, SIZE, RETRIES, TIMING])
     expect(docs.err).toContain('no test suite is touched')
 
     r.change({ 'packages/protocol/src/x.ts': 'y\n' })
@@ -334,6 +336,7 @@ describe('pre-push hook', () => {
       TYPECHECK,
       LINT,
       SIZE,
+      RETRIES,
       TIMING,
       'pnpm exec vitest related --run packages/protocol/src/x.ts',
       'bun run scripts/test-parallel.ts',
@@ -362,7 +365,14 @@ describe('pre-push hook', () => {
     r.ok(r.clone, 'update-ref', '-d', 'refs/remotes/origin/main') // no origin/main to diff against
     expect(r.push().code).toBe(0)
     // no base to diff against: the timing lint (new and changed lines) says so and is skipped
-    expect(r.calls()).toEqual([TYPECHECK, LINT, SIZE, 'pnpm exec vitest run', 'bun run scripts/test-parallel.ts'])
+    expect(r.calls()).toEqual([
+      TYPECHECK,
+      LINT,
+      SIZE,
+      RETRIES,
+      'pnpm exec vitest run',
+      'bun run scripts/test-parallel.ts',
+    ])
   })
 
   // the installer tests with a corepack pnpm first on PATH: a step of the plan for a change that plans root-install.test.ts, and a
@@ -406,7 +416,7 @@ describe('pre-push hook', () => {
     r.install()
     r.change({}, ['apps/web/src/a.ts'])
     expect(r.push().code).toBe(0)
-    expect(r.calls()).toEqual([TYPECHECK, LINT, SIZE, TIMING, 'pnpm exec vitest run --project web'])
+    expect(r.calls()).toEqual([TYPECHECK, LINT, SIZE, RETRIES, TIMING, 'pnpm exec vitest run --project web'])
   })
 
   it("files on disk that aren't what is being pushed refuse the push", () => {

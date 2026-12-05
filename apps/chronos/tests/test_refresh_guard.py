@@ -330,6 +330,7 @@ class RefreshInstaller(unittest.TestCase):
         for name, body in {
             "uname": "echo Darwin\n",
             "plutil": "exit 0\n",
+            "xcode-select": "exit 0\n",   # a Mac with the tools: /usr/bin/python3 is real there
             "launchctl": """case "$1" in
   print) test -f "$HOME/tick-loaded" ;;
   bootout) rm -f "$HOME/tick-loaded" ;;

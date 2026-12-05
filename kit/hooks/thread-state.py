@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# talos-hook-caps: talos-threads
 """thread-state.py: SessionStart + PreCompact for a thread session (a "worker"): its own live state file, put back in front of it.
 
 WHY. A dedicated thread's session restarts and compacts like Main's, and loses what the owner asked and what it was in the
@@ -15,7 +16,10 @@ that folder, not the agent's)
           function), one file per thread so threads never overwrite each other or Main's carry.
 
 A lead (a thread whose folder `lead init` made) has no state file under the agent folder, where its fence denies the edit: the
-supervisor names its own BOARD.md in the command's environment (TALOS_APP_THREAD_BOARD) and that file is injected instead.
+supervisor names its own BOARD.md in the command's environment (TALOS_APP_THREAD_BOARD) and that file is injected instead. Another
+thread in a lead's folder is under the same fence: its file is <folder>/.talos-threads/<id>.state.md, named the same way.
+The `# talos-hook-caps:` line at the top lists what this file can do; the supervisor reads it from the sealed copy it runs and
+sends a .talos-threads path only to a hook that lists `talos-threads` (an older hook takes only BOARD.md).
 
 ONLY for TALOS_SESSION_ROLE=worker with TALOS_APP_WORKER_THREAD an exact thread id (a lowercase letter, then up to 31 lowercase
 letters, digits or underscores; no stripping, no case folding). Anything else (Main, a bad id, a missing folder) prints nothing.
@@ -76,20 +80,34 @@ def common():
     return C
 
 
-def board_file():
-    """A lead's state file: the BOARD.md the supervisor names in the command's own environment (TALOS_APP_THREAD_BOARD; a lead's
-    fence denies it any edit under the agent folder, where threads/<id>.state.md lives). An absolute path to a file called BOARD.md,
-    or None for every other thread."""
+SHARED_DIR = ".talos-threads"
+
+
+def board_file(tid=None):
+    """The state file the supervisor names in the command's own environment (TALOS_APP_THREAD_BOARD), for a thread whose folder is a
+    lead's (the lead's fence denies any edit under the agent folder, where threads/<id>.state.md lives): an absolute path to a file
+    called BOARD.md (the lead's own), or to <folder>/.talos-threads/<this thread's id>.state.md (another thread in the lead's
+    folder). None for every other thread and any other path."""
     path = os.environ.get("TALOS_APP_THREAD_BOARD", "")
-    ok = path and "\0" not in path and os.path.isabs(path) and os.path.basename(path) == "BOARD.md"
-    return path if ok else None
+    if not path or "\0" in path or not os.path.isabs(path):
+        return None
+    if os.path.basename(path) == "BOARD.md":
+        return path
+    if tid and os.path.basename(path) == tid + ".state.md" and os.path.basename(os.path.dirname(path)) == SHARED_DIR:
+        return path
+    return None
 
 
 def state_text(C, agent, tid, board=None):
     """(warn, text, cut): the over-8,000 line, the state file's text (read cap STATE_MAX), and whether the file was longer than that
     cap, or ("", "", False) for none. `board`: a lead's BOARD.md instead of the agent folder's threads/<id>.state.md."""
     if board:
-        text = C.read_contained(board, STATE_MAX + 1, root=os.path.dirname(board))
+        # BOARD.md sits in the folder itself; a shared state file in .talos-threads/ under it (the folder is the root, so a link
+        # standing in for .talos-threads is a link below the root and refused)
+        top = os.path.dirname(board)
+        if os.path.basename(top) == SHARED_DIR:
+            top = os.path.dirname(top)
+        text = C.read_contained(board, STATE_MAX + 1, root=top)
     else:
         text = C.read_contained(os.path.join(agent, "threads", tid + ".state.md"), STATE_MAX + 1, root=agent)
     if not text.strip():
@@ -153,11 +171,11 @@ def inject(argv):
     if C.killed(KILL_NAME):
         return
     carry = read_carry(C, tid) if payload.get("source") == "compact" and same_agent(C, agent) else ""
-    board = board_file()
+    board = board_file(tid)
     warn, state, state_cut = state_text(C, agent, tid, board)
     if not state and not carry:
         return
-    rel = "BOARD.md" if board else "threads/%s.state.md" % tid
+    rel = ("BOARD.md" if os.path.basename(board) == "BOARD.md" else "%s/%s.state.md" % (SHARED_DIR, tid)) if board else "threads/%s.state.md" % tid
     # above the data block: ours, never file text
     head = "# LIVE STATE for thread %s (from %s; keep it current the same turn anything changes)\n" % (tid, rel)
     head += "Main's live state is at memory/STATE.md if you need it.\n"

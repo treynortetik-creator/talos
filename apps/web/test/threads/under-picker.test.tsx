@@ -4,8 +4,8 @@ import { AgentConfig, type AgentConfigT, SUBTHREADS_FEATURE, type ThreadT } from
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it } from 'vitest'
-import { ThreadEditor } from '../../src/features/threads/manage/ThreadEditor.tsx'
 import { ownFolderNote, underChoices } from '../../src/features/threads/manage/UnderPicker.tsx'
+import { ThreadOverviewPage } from '../../src/features/threads/overview/ThreadOverview.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
@@ -51,7 +51,7 @@ function open(c: FakeClient, id: string) {
     <StorageProvider storage={createMemoryStorage()}>
       <ClientProvider client={c}>
         <MemoryRouter>
-          <ThreadEditor open onOpenChange={() => {}} thread={thread(c, id)} />
+          <ThreadOverviewPage thread={thread(c, id)} tab="settings" />
         </MemoryRouter>
       </ClientProvider>
     </StorageProvider>,

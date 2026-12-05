@@ -20,8 +20,7 @@ import { SettingsScreen, WRITES_SYNCED_CONFIG } from '../../src/features/setting
 import { NotificationsSection } from '../../src/features/settings/sections.tsx'
 import { VoiceSettingsSection } from '../../src/features/spoken-replies/index.tsx'
 import { ThreadSessionsSection } from '../../src/features/thread-sessions/ThreadSessionsSection.tsx'
-import { ThreadEditor } from '../../src/features/threads/manage/ThreadEditor.tsx'
-import { ThreadSettings } from '../../src/features/threads/ThreadSettings.tsx'
+import { ThreadOverviewPage, ThreadOverviewScreen } from '../../src/features/threads/overview/ThreadOverview.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
@@ -229,7 +228,7 @@ describe('Per-thread notifications', () => {
     expect(within(list).queryByRole('combobox')).toBeNull()
     const row = within(list).getByRole('link', { name: /Trip/ })
     expect(row.textContent).toMatch(/Needs you only/)
-    expect(row.getAttribute('href')).toBe('/t/trip?settings=1')
+    expect(row.getAttribute('href')).toBe('/t/trip/overview?settings=1')
     expect(
       within(list)
         .getAllByRole('link')
@@ -237,28 +236,20 @@ describe('Per-thread notifications', () => {
     ).toMatch(/All activity/)
   })
 
-  it('following the link opens that thread’s settings once', async () => {
+  it('following the link opens that thread’s Settings tab once', async () => {
     const client = setup()
     withTrip(client)
-    const t = cfg(client).threads.find((x) => x.id === 'trip') as ThreadT
     render(
       <ClientProvider client={client}>
-        <MemoryRouter initialEntries={['/t/trip?settings=1']}>
+        <MemoryRouter initialEntries={['/t/trip/overview?settings=1']}>
           <Routes>
-            <Route
-              path="/t/:id"
-              element={
-                <>
-                  <ThreadSettings thread={t} />
-                  <WhereSearch />
-                </>
-              }
-            />
+            <Route path="/t/:thread/overview" element={<ThreadOverviewScreen />} />
           </Routes>
+          <WhereSearch />
         </MemoryRouter>
       </ClientProvider>,
     )
-    expect(await screen.findByTestId('thread-settings')).toBeTruthy()
+    expect((await screen.findByRole('tab', { name: 'Settings' })).getAttribute('data-state')).toBe('active')
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('')) // the flag is dropped: Back or refresh won't reopen it
   })
 
@@ -266,7 +257,7 @@ describe('Per-thread notifications', () => {
     const client = setup()
     withTrip(client)
     const t = cfg(client).threads.find((x) => x.id === 'trip') as ThreadT
-    renderWith(<ThreadEditor open onOpenChange={() => {}} thread={t} />, client)
+    renderWith(<ThreadOverviewPage thread={t} tab="settings" />, client)
     const pill = (name: string) => screen.getByRole('button', { name })
     expect(pill('All activity').getAttribute('aria-pressed')).toBe('true')
     client.failNextPatchWith('config_conflict')
@@ -284,7 +275,7 @@ describe('Per-thread notifications', () => {
 describe('Thread settings', () => {
   const open = (client: FakeClient, id: string) =>
     renderWith(
-      <ThreadEditor open onOpenChange={() => {}} thread={cfg(client).threads.find((x) => x.id === id) as ThreadT} />,
+      <ThreadOverviewPage thread={cfg(client).threads.find((x) => x.id === id) as ThreadT} tab="settings" />,
       client,
     )
 
@@ -335,11 +326,7 @@ describe('Own session: model, effort, folder and idle time', () => {
   })
   async function mount(client: FakeClient) {
     renderWith(
-      <ThreadEditor
-        open
-        onOpenChange={() => {}}
-        thread={cfg(client).threads.find((x) => x.id === 'trip') as ThreadT}
-      />,
+      <ThreadOverviewPage thread={cfg(client).threads.find((x) => x.id === 'trip') as ThreadT} tab="settings" />,
       client,
     )
     await act(async () => client.emit('workers.status', { status: status() }))

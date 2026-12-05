@@ -4,6 +4,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type CardT, CONFIG_PROPOSE_FEATURE, trustOn } from '@talos-app/protocol'
+import { t } from '@talos-app/testkit'
 import { agentInstructions, INSTRUCTIONS, TRUST_INSTRUCTIONS, WORKER_INSTRUCTIONS } from '../src/bridge.ts'
 import { runCli } from '../src/cli.ts'
 import { ConfigFile } from '../src/config-file.ts'
@@ -48,16 +49,21 @@ describe('who switches it: the owner, from the Mac or from the app; never the ag
     expect((sync.config as { trust_mode?: boolean }).trust_mode).toBe(true)
   })
 
-  test('the thread note and the agent hear it, once, when the app turns it on', async () => {
-    h = await startHarness()
-    await pushConfigPatchPastRelay(h, 0, { trust_mode: true })
-    await h.bridge.poll()
-    await h.bridge.poll()
-    await waitFor(() => h?.notes.filter((n) => /Trust mode is on/.test(n.content)).length === 1, 4000, 'the on note')
-    expect(h.notes.filter((n) => /Trust mode is on/.test(n.content))).toHaveLength(1)
-    // the note names the app as a way back, not only the Mac's shell
-    expect(h.notes.find((n) => /Trust mode is on/.test(n.content))?.content).toMatch(/Settings/)
-  })
+  test(
+    'the thread note and the agent hear it, once, when the app turns it on',
+    async () => {
+      h = await startHarness()
+      const f = await pushConfigPatchPastRelay(h, 0, { trust_mode: true })
+      await h.relay.expectFrame('ack', (a) => a.ref === f.id, { direction: 'from_bridge' })
+      await h.bridge.poll()
+      await h.bridge.poll()
+      await waitFor(() => h?.notes.filter((n) => /Trust mode is on/.test(n.content)).length === 1, 4000, 'the on note')
+      expect(h.notes.filter((n) => /Trust mode is on/.test(n.content))).toHaveLength(1)
+      // the note names the app as a way back, not only the Mac's shell
+      expect(h.notes.find((n) => /Trust mode is on/.test(n.content))?.content).toMatch(/Settings/)
+    },
+    t(30_000),
+  )
 
   test('{ trust_mode: false } and { trust_mode: null } turn it off and take the key out of the file, like `trust off`', async () => {
     for (const off of [false, null]) {

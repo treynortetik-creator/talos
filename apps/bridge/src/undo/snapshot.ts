@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { ensureDir } from '../fsutil.ts'
 import { type AsyncRunResult, type RunAsync, runCommandAsync } from '../run-command.ts'
+import { gitDirAbove, hasRealGit } from '../talos-python.ts'
 import { digestKey, type IgnoredStat, type Key, newBudget, statOf } from './ignored-digest.ts'
 
 export type UndoState = 'ready' | 'not_saved' | 'too_large'
@@ -103,6 +104,9 @@ export async function snapshotFolder(o: SnapshotOpts): Promise<Snapshot> {
       return { state: 'not_saved', kind: 'copy', root, why: 'bad thread or turn id' }
     const run = o.run ?? runCommandAsync
     const env = cleanEnv(o.env ?? process.env)
+    // No real git, or no .git at or above the folder: copied, and git is never run. On a Mac without the command line tools git is
+    // Apple's stub, which opens an install dialog when run; the release tarball the app unpacks has no .git either.
+    if (!hasRealGit(env) || !gitDirAbove(root)) return await copySnapshot(o, root, env)
     const top = await run(['git', 'rev-parse', '--show-toplevel'], root, { env, ...sig(o.signal) })
     if (o.signal?.aborted) return { state: 'not_saved', kind: 'copy', root, why: 'stopped' }
     // 127: git is not on PATH. Any other failure: not a repo. Either way the folder is copied.

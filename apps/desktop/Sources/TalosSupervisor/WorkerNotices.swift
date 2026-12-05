@@ -131,8 +131,7 @@ extension WorkerManager {
 
   /// An attached client typed within `clientQuiet`: a picker the owner opened, or the owner at the keys. Unreadable says no.
   func ownerIsTyping(_ id: String) -> Bool {
-    let c = run(tmux(id).listClientsActivity())
-    guard c.ok, let last = TmuxCommands.parseClientActivity(c.out)?.max() else { return false }
+    guard let last = clientActivities(id)?.max() else { return false }
     return now() - last < options.clientQuiet
   }
 

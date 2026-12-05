@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, devices } from '@playwright/test'
+import { t } from '@talos-app/testkit'
 
 const workers = Number(process.env.E2E_WORKERS) || 1
 // Under ci-local (it sets CI_FLAKE_FILE) Chromium goes straight to localhost: a proxy put in front of it on the CI Mac once failed
@@ -37,7 +38,8 @@ export default defineConfig({
   globalSetup: fileURLToPath(new URL('./harness/global-setup.ts', import.meta.url)),
   fullyParallel: workers > 1,
   workers,
-  timeout: 90_000,
+  // grows with the machine's time factor, like every other test budget
+  timeout: t(90_000),
   expect: { timeout: 10_000 },
   // No retries, in CI or by hand: a failed test fails (the owner's rule; scripts/ci-no-retries.test.ts).
   retries: 0,

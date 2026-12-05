@@ -7,6 +7,7 @@
 #                 checkout of the repository has one (it says so when there is none)
 #   4. size       the production file size budget (scripts/size-budget.test.ts). AGENTS.md past its limit, or a failed docs check in that step, refuses; a production
 #                 file over 1,000 lines is a warning, one "size: warning: <path> is <n> lines (limit 1000)" line each, never a refusal
+#   4b. retries   no test retry anywhere (scripts/ci-no-retries.test.ts: configs, commands, test files), refuses on any retry above 0
 #   4a. timing    the timing lint over this change's added and changed test lines (scripts/timing-lint.ts --changed <base>): a literal
 #                 wait or timeout not scaled by the time factor, a test whose waits outrun its timeout, or a skipped test that does not say why
 #                 (no `// skip: <why>` on the line or the line before), refuses
@@ -22,7 +23,7 @@
 #                 (gate-push.sh); it gates with --fast, or with the full gate when given --full
 #   --base <ref>  what the change is measured against (default: the merge base with origin/main)
 #   --plan        print what it would run and exit 0, running nothing (tests and a look before a long run)
-#   --checks-only typecheck, lint, personal, size and timing, no suites (gate-push.sh after a race whose new commits touch none of
+#   --checks-only typecheck, lint, personal, size, retries and timing, no suites (gate-push.sh after a race whose new commits touch none of
 #                 this change's tests; CI runs everything after the merge)
 #   --fast        the checks, vitest related, and of the bridge tests only the changed ones, the ones that import a changed
 #                 file directly and the guards that read it (scripts/gate-fast.sh); no old-client step, and of the e2e specs only those with a
@@ -295,7 +296,7 @@ fi
 if [ "$PLAN" = 1 ]; then
   # one step per line; a suite's files follow it, one per line, indented by a tab
   if [ "$ASK_FAST" = 1 ]; then if [ "$FAST" = 1 ]; then echo fast; else echo "full-gate: $FAST_WHY"; fi; fi
-  printf '%s\n' typecheck lint personal size timing
+  printf '%s\n' typecheck lint personal size retries timing
   if [ "$VIT_ALL" = 1 ]; then echo vitest-all; elif [ "${#VIT[@]}" -gt 0 ]; then echo vitest; printf '\t%s\n' "${VIT[@]}"; fi
   if [ "$VIT_ALL" = 0 ] && [ "${#VPROJ[@]}" -gt 0 ]; then echo vitest-project; printf '\t%s\n' "${VPROJ[@]}"; fi
   [ "$COREPACK" = 0 ] || echo corepack-install
@@ -568,6 +569,8 @@ if [ "$IN_LOCK" = 0 ]; then
   if [ "$FAST" = 1 ]; then step "personal (this change only: its files and commit messages)" fast_personal "$EXTRA"
   else step personal env CHECK_EXTRA_RULES="$EXTRA" bash "$GS/check-no-personal.sh"; fi
   step size twrap pnpm exec vitest run --project scripts scripts/size-budget.test.ts
+  # no test retry anywhere: configs, commands, test files (scripts/ci-no-retries.test.ts)
+  step retries twrap pnpm exec vitest run --project scripts scripts/ci-no-retries.test.ts
   # the 1,000-line cap is a WARNING: one plain line per production file over it, in the gate's own output, never a refusal
   if [ -f scripts/size-report.ts ]; then twrap node scripts/size-report.ts --warn >&2 || say "size: could not list the files over the limit (a warning only)"; fi
   # a literal wait, or waits that outrun the test's timeout, on the lines this change adds or changes (old code blocks nobody)

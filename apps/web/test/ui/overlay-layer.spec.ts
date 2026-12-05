@@ -30,12 +30,11 @@ async function cornerIsTheSheet(page: Page, sheetTestId: string) {
   expect(sheetZ, `${sheetTestId} above the usage chip`).toBeGreaterThan(chipZ)
 }
 
-test('the thread settings sheet: nothing in the page covers its top corner', async ({ page }) => {
+test('the new-thread sheet: nothing in the page covers its top corner', async ({ page }) => {
   await page.goto('/t/general')
   await expect(page.getByTestId('thread-settings-trigger')).toBeVisible()
   await chipShowing(page)
-  await page.getByTestId('thread-settings-trigger').click()
-  await page.getByTestId('thread-settings-open').click()
+  await page.getByTestId('new-thread').filter({ visible: true }).first().click()
   await cornerIsTheSheet(page, 'thread-settings')
 })
 

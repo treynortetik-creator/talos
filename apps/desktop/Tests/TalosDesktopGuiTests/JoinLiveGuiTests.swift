@@ -33,6 +33,7 @@ struct JoinLiveGuiTests {
     let script = """
       #!/bin/bash
       echo "$@" >> "$TALOS_APP_HOME/args"
+      case "$*" in *"--link -"*) IFS= read -r line; printf '%s' "$line" > "$TALOS_APP_HOME/stdin" ;; esac
       [ -z "$CLAUDECODE" ] || { echo '{"ok":false,"why":"Joining a server is done in the Talos app, not from an agent session."}'; exit 1; }
       case "$*" in
         *--undo*)
@@ -69,7 +70,9 @@ struct JoinLiveGuiTests {
     #expect(model.configNow.relayUrl == "auto", "desktop.json follows bridge.env, which the command wrote")
     #expect(webCalls.count == 1 && webCalls[0].0 == "auto" && webCalls[0].1["TALOS_APP_HOME"] == home)
     let args = (try? String(contentsOfFile: home + "/args", encoding: .utf8)) ?? ""
-    #expect(args.contains("join --link \(Self.link) --json") && !args.contains("--replace"), Comment(rawValue: args))
+    #expect(args.contains("join --link - --json") && !args.contains("--replace"), Comment(rawValue: args))
+    #expect(!args.contains(Self.code), "the code is not in the arguments")
+    #expect((try? String(contentsOfFile: home + "/stdin", encoding: .utf8)) == Self.link, "the link came on standard input")
     #expect(j.undoHost == "old.example.com" && j.currentHost == "relay.example.com")  // read from the home the command uses
 
     j.reset()

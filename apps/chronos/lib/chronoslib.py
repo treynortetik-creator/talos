@@ -1981,7 +1981,7 @@ class RunError(Exception):
         self.status, self.msg, self.extra = status, msg, extra
 
 
-ENV_KEEP = ("HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "TZ", "PATH", "CHRONOS_CONFIG")
+ENV_KEEP = ("HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "TZ", "PATH", "CHRONOS_CONFIG", "TALOS_PYTHON")   # TALOS_PYTHON: the app's python, a path
 ENV_KEEP_PREFIX = ("LC_", "CHRONOS_", "ANTHROPIC_", "CLAUDE_")
 
 

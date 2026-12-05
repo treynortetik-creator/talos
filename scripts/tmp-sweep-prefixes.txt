@@ -262,3 +262,7 @@ talos-ai-slow-
 talos-marker-
 talos-pidfile-
 talos-repair-
+talos-automem-
+
+# sdk handoff tests (a handoff built on sdk: the pre-push hook and gate-push --from; scripts/pre-push-handoff-sdk.test.ts)
+talos-pp-sdk-

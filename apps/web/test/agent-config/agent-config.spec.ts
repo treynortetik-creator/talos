@@ -24,7 +24,7 @@ test('an edit sends a merge patch with the current base_rev, touching only allow
 test('Thread settings has no Live-call context switch (the live call is archived), and Settings > Agent has none either', async ({
   page,
 }) => {
-  await page.goto('/t/general?settings=1') // the real app in fake mode: the cards harness has no thread screen
+  await page.goto('/t/general/overview?settings=1') // the real app in fake mode: the cards harness has no thread screen
   await page.waitForFunction(() => Boolean((window as unknown as { __talos?: unknown }).__talos))
   await expect(page.getByTestId('thread-switches')).toHaveCount(0)
   await expect(page.getByRole('switch', { name: /Live-call context/ })).toHaveCount(0)

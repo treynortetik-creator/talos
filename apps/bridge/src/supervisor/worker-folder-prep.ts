@@ -2,9 +2,12 @@
 // the agent folder, and the answer to Claude Code's trust question for a folder the owner chose (workers-wiring.ts).
 import { ensureDir } from '../fsutil.ts'
 import { workerDir } from '../worker/files.ts'
+import type { CheckedFolder } from '../worker/project-settings.ts'
 import { preAcceptFolderTrust, trustConfigFile } from './folder-trust.ts'
 import { ownerChose } from './owner-folders.ts'
-import { leadBoardPath, seedThreadState } from './thread-state-seed.ts'
+import { carriedFenceFolder } from './state-fence.ts'
+import { SHARED_STATE_DIR, seedThreadState, stateHome } from './thread-state-seed.ts'
+import { hookSharedState } from './worker-hook.ts'
 import type { PlannerInputs } from './workers-wiring.ts'
 
 /**
@@ -16,13 +19,19 @@ export function prepareWorkerFolder(
   thread: { id: string; name?: string | null; cwd: string; sub?: { parentId?: string } },
   audit: PlannerInputs['audit'],
   trustFolder: string | null,
+  sharedOk = true,
+  fence?: string | null,
 ): void {
   ensureDir(workerDir(i.talosHome, thread.id))
-  // a lead's state is its own BOARD.md (leadBoardPath): no file is seeded in the agent folder, where its fence denies the edit
+  // a lead's state is its own BOARD.md: no file is seeded in the agent folder, where its fence denies the edit; another thread in
+  // a lead's folder keeps its file in that folder (.talos-threads), outside the fence
+  const home = stateHome(trustFolder, i.agentDir, thread.id, sharedOk, fence)
   const seeded =
-    trustFolder !== null && leadBoardPath(trustFolder)
+    home.kind === 'lead' || home.kind === 'board'
       ? { ok: 'created' as const }
-      : seedThreadState(i.agentDir, thread.id, thread.name)
+      : home.kind === 'shared'
+        ? seedThreadState(home.root, thread.id, thread.name, false, SHARED_STATE_DIR)
+        : seedThreadState(i.agentDir, thread.id, thread.name)
   if ('problem' in seeded) audit?.('worker_state_seed_failed', { thread: thread.id, why: seeded.problem })
   if (trustFolder !== null) acceptFolderTrust(i, thread, trustFolder, audit)
 }
@@ -58,4 +67,39 @@ function acceptFolderTrust(
   })
   if (!r.ok) audit?.('worker_folder_trust_refused', { thread: thread.id, why: r.why })
   else if (r.wrote) audit?.('worker_folder_trust_accepted', { thread: thread.id })
+}
+
+/**
+ * What the thread's state home depends on, read once at each start: the folder whose carried fence denies the agent folder (the
+ * thread's own or its repo roots', or its parent's when `parent` is given: state-fence.ts), and whether a `.talos-threads` state file
+ * may be named to this session. The sealed thread-state hook it runs must know that path (hookSharedState). An older kit's does not,
+ * and a thread in its lead's own folder then shares its lead's BOARD.md as it did before (stateHome's `sharedOk`), with one audit line.
+ */
+export function stateWhere(
+  i: PlannerInputs,
+  threadId: string,
+  hookState: unknown,
+  folder: string | null,
+  loaded: readonly CheckedFolder[],
+  parent: string | null | false,
+  audit: PlannerInputs['audit'],
+): { sharedOk: boolean; stateFence: string | null } | { refused: string } {
+  const sharedOk = hookSharedState(hookState)
+  const stateFence =
+    folder === null ? null : carriedFenceFolder(loaded, parent || null, i.agentDir, threadId, i.userHome, sharedOk)
+  if (typeof stateFence === 'object' && stateFence !== null) return stateFence
+  if (!sharedOk && folder !== null) {
+    const kind = stateHome(folder, i.agentDir, threadId, false, stateFence).kind
+    if (kind === 'board')
+      audit?.('worker_state_shared_fallback', {
+        thread: threadId,
+        why: 'the kit thread-state hook has no talos-threads capability: the thread shares its lead folder BOARD.md',
+      })
+    else if (kind === 'shared')
+      audit?.('worker_state_hook_old', {
+        thread: threadId,
+        why: 'the kit thread-state hook has no talos-threads capability: the state file is kept in .talos-threads, which that hook cannot put back in front of the session',
+      })
+  }
+  return { sharedOk, stateFence }
 }

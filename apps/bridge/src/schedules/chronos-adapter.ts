@@ -32,6 +32,7 @@ import {
   type ValidateResult,
 } from '@talos-app/protocol'
 import { stillRunning, waitChild } from '../child-wait.ts'
+import { killWhileLive } from '../heartbeat/leftovers.ts'
 import { say } from '../owner-words.ts'
 import { ownerHost } from '../platform.ts'
 import { chronosRefusal, testRootOf } from './test-root.ts'
@@ -78,6 +79,8 @@ export type ChronosAdapterOptions = {
   ownerHost?: 'mac' | 'windows' | 'linux'
   /** Clock for the single-flight window (the bridge's injected clock). */
   now?: () => number
+  /** One line to the bridge's log (a killed call whose leftovers were not confirmed gone). */
+  log?: ((line: string) => void) | undefined
   /** Told about every call that timed out or came back unreadable. */
   onProblem?: (e: AdapterError) => void
 }
@@ -250,6 +253,7 @@ export class ChronosAdapter implements SchedulerAdapter {
   readonly id = 'chronos'
   private snap: { at: number; p: Promise<ScheduleSnapshotT> } | null = null
   private children = new Set<ReturnType<typeof spawn>>()
+  private sweeps = new Set<Promise<void>>()
   private version: string | null = null
   private features: string[] = []
   /** Lists Chronos printed with an item we could not read (due, orphans): shown as a health issue until they read clean. */
@@ -294,7 +298,17 @@ export class ChronosAdapter implements SchedulerAdapter {
   private kill(child: ReturnType<typeof spawn>) {
     if (!stillRunning(child)) return
     try {
-      if (child.pid) process.kill(-child.pid, 'SIGKILL')
+      if (child.pid) {
+        process.kill(-child.pid, 'SIGKILL')
+        // one signal misses a child that is mid-fork: look at the group again and end what joined it (bounded; shutdown waits for it through sweepsDone)
+        const sweep = killWhileLive(
+          { pid: child.pid, pgid: child.pid, sid: child.pid },
+          {},
+          this.o.log ? { log: this.o.log } : {},
+        ).then(() => {})
+        this.sweeps.add(sweep)
+        void sweep.finally(() => this.sweeps.delete(sweep))
+      }
     } catch {
       try {
         child.kill('SIGKILL')
@@ -302,6 +316,11 @@ export class ChronosAdapter implements SchedulerAdapter {
         // already gone
       }
     }
+  }
+
+  /** Resolves when the looks after every kill so far are over (each is bounded by killWhileLive's own deadline). */
+  sweepsDone(): Promise<void> {
+    return Promise.all([...this.sweeps]).then(() => {})
   }
 
   /** Shutdown: every call still in flight is killed (by PID) and rejects. */

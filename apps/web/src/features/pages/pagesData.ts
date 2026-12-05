@@ -69,3 +69,7 @@ export function pageShareLabel(s: PageShareT | null, nowMs: number = Date.now())
 
 /** The page's own frame: the relay serves it with the sandbox policy (an opaque origin, no network). */
 export const pageFrameUrl = (id: string) => `/p/${encodeURIComponent(id)}/frame`
+/** The page's link: a small relay page, in a tab of its own, that frames the page (links in it open outside the frame). */
+export const pagePageUrl = (id: string) => `/p/${encodeURIComponent(id)}`
+/** The current version as a file: the relay serves it as an inert attachment. */
+export const pageDownloadUrl = (id: string) => `/p/${encodeURIComponent(id)}/download`

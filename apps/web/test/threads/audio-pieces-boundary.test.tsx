@@ -216,7 +216,7 @@ describe('a listen in pieces, at a piece boundary', () => {
     expect(getAudioState().refused).toBe(true)
   })
 
-  it('fetches the next piece into a blob as the first one plays, and swaps to it', async () => {
+  it('plays prefetched pieces and releases each blob when it leaves the player', async () => {
     const fetched: string[] = []
     vi.stubGlobal(
       'fetch',
@@ -228,7 +228,8 @@ describe('a listen in pieces, at a piece boundary', () => {
     const was = { create: URL.createObjectURL, revoke: URL.revokeObjectURL }
     let n = 0
     URL.createObjectURL = () => `blob:https://example.com/${++n}`
-    URL.revokeObjectURL = () => {}
+    const revoke = vi.fn()
+    URL.revokeObjectURL = revoke
     try {
       await start(item(3, true))
       expect(fetched).toEqual([part(1).src])
@@ -238,9 +239,39 @@ describe('a listen in pieces, at a piece boundary', () => {
       expect(getAudioState().playing).toBe(true)
       await settle()
       expect(fetched).toEqual([part(1).src, part(2).src])
+      expect(revoke).not.toHaveBeenCalled()
+      endPiece()
+      expect(a.src).toBe('blob:https://example.com/2')
+      expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:https://example.com/1')
+      audioPlayer.stop()
+      expect(revoke.mock.calls).toEqual([['blob:https://example.com/1'], ['blob:https://example.com/2']])
     } finally {
       URL.createObjectURL = was.create
       URL.revokeObjectURL = was.revoke
+    }
+  })
+
+  it('aborts an in-flight piece download when the listener stops', async () => {
+    let signal: AbortSignal | null | undefined
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, request?: RequestInit) => {
+        signal = request?.signal
+        return new Promise<Response>((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(signal?.reason), { once: true })
+        })
+      }),
+    )
+    const was = URL.createObjectURL
+    URL.createObjectURL = vi.fn()
+    try {
+      await start(item(2, true))
+      expect(fetch).toHaveBeenCalledOnce()
+      expect(signal?.aborted).toBe(false)
+      audioPlayer.stop()
+      expect(signal?.aborted).toBe(true)
+    } finally {
+      URL.createObjectURL = was
     }
   })
 })

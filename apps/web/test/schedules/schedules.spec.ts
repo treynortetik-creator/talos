@@ -5,6 +5,7 @@ import { expect, type Page, test } from '@playwright/test'
 import type { JwkP256T } from '@talos-app/protocol'
 import { verifyOwnerFrame } from '@talos-app/protocol'
 import { expectAxeClean } from '../cards/e2e.ts'
+import { utilityItem, utilityTrigger } from '../helpers/utilityMenu.ts'
 import { NOW_ISO } from './clock.ts'
 import { expandGroups } from './groups.ts'
 import type { VariantName } from './variants.ts'
@@ -33,22 +34,38 @@ const lists = (page: Page): Promise<number> => page.evaluate(() => window.__talo
 const detailTitle = (page: Page, name: string) =>
   phone(page) ? page.getByRole('heading', { level: 1, name }) : page.getByRole('complementary', { name })
 const phone = (page: Page) => (page.viewportSize()?.width ?? 1440) < 768
+/** The Schedules entry: the bottom bar's link on a phone, the sidebar menu's item (opened by a hover) on desktop. */
+const schedulesEntry = async (page: Page) =>
+  phone(page) ? page.getByRole('link', { name: 'Schedules' }) : utilityItem(page, /^Schedules/)
+const toSchedules = async (page: Page) => (await schedulesEntry(page)).click()
 
 test.describe('navigation', () => {
   test('the tab (phone) or the sidebar item (desktop) reaches /schedules', async ({ page }) => {
     await open(page, '/')
-    await page.getByRole('link', { name: 'Schedules' }).click()
+    await toSchedules(page)
     await expect(page.getByTestId('location')).toHaveText('/schedules')
     await expect(page.getByRole('heading', { level: 1, name: 'Schedules' })).toBeVisible()
-    await expect(page.getByRole('link', { name: 'Schedules' })).toHaveAttribute('aria-current', 'page')
+    await expect(await schedulesEntry(page)).toHaveAttribute('aria-current', 'page')
   })
 
-  test('the tab sits between Needs you and Settings on a phone; below Inbox on desktop', async ({ page }) => {
+  test('the tab sits between Needs you and Settings on a phone; second in the sidebar menu, after Inbox, on desktop', async ({
+    page,
+  }) => {
     await open(page, '/')
-    const nav = page.getByRole('navigation', { name: phone(page) ? 'Main' : 'Primary' })
-    const names = (await nav.getByRole('link').allInnerTexts()).map((t) => t.replace(/^\d+\s+/, '').trim())
-    if (phone(page)) expect(names).toEqual(['Threads', 'Needs you', 'Schedules', 'Settings'])
-    else expect(names.at(-1)).toBe('Schedules')
+    if (phone(page)) {
+      const nav = page.getByRole('navigation', { name: 'Main' })
+      const names = (await nav.getByRole('link').allInnerTexts()).map((t) => t.replace(/^\d+\s+/, '').trim())
+      expect(names).toEqual(['Threads', 'Needs you', 'Schedules', 'Settings'])
+      return
+    }
+    await expect(
+      page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: /Schedules/ }),
+    ).toHaveCount(0)
+    await utilityTrigger(page).hover()
+    const names = (await page.getByRole('menu').getByRole('menuitem').allInnerTexts()).map((t) =>
+      t.replace(/^\d+\s+/, '').trim(),
+    )
+    expect(names.slice(0, 2)).toEqual(['Inbox', 'Schedules'])
   })
 
   test('a stuck scheduler puts a dot on the tab', async ({ page }) => {
@@ -189,7 +206,7 @@ test.describe('review fixes', () => {
     await expect(panel).toBeVisible()
     await expect(panel.getByRole('button', { name: 'Run now' })).toBeVisible()
     await expect(page.getByTestId('schedule-row-daily-summary')).toBeVisible()
-    await page.getByRole('link', { name: 'Schedules' }).click()
+    await toSchedules(page)
     await page.getByTestId('schedule-row-daily-summary').getByRole('link').click()
     await expect(page.getByRole('complementary', { name: 'Daily summary' })).toBeVisible()
   })

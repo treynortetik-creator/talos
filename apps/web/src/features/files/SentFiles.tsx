@@ -129,6 +129,7 @@ export function SentFiles({ layout }: { layout: 'list' | 'table' }) {
           <SandboxedFrame
             title={`${openPage.title} (full screen)`}
             src={pageFrameUrl(openPage.id)}
+            openLinks
             className="block min-h-0 w-full flex-1 bg-surface"
           />
         </FrameOverlay>

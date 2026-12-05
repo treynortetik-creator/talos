@@ -57,7 +57,7 @@ public enum NavigationDecision: Equatable, Sendable {
 }
 
 public enum WebPolicy {
-  /// 5.1: only the relay origin loads in the view; any path under /media/ goes to the default browser (agent pages
+  /// 5.1: only the relay origin loads in the view; any path under /media/, and a published page's wrapper `/p/<id>` and `/p/<id>/download`, goes to the default browser (agent pages
   /// run there); every other http(s) or mailto link opens externally; no other scheme loads (about:blank, file, data,
   /// javascript, custom).
   public static func decide(_ url: URL, relay: RelayOrigin) -> NavigationDecision {
@@ -65,7 +65,7 @@ public enum WebPolicy {
     if scheme == "mailto" { return .openExternally(url) }
     guard scheme == "http" || scheme == "https" else { return .deny }
     if relay.contains(url) {
-      return isMediaPath(url) ? .openExternally(url) : .allow
+      return isMediaPath(url) || isPageOut(url) ? .openExternally(url) : .allow
     }
     return (url.host ?? "").isEmpty ? .deny : .openExternally(url)
   }
@@ -99,6 +99,18 @@ public enum WebPolicy {
   /// that only resolves to this one is not it.
   static func isPageFrame(_ url: URL) -> Bool {
     url.path(percentEncoded: true).wholeMatch(of: #/\/p\/pg_[0-9A-HJKMNP-TV-Z]{26}\/frame/#) != nil
+  }
+
+  /// A published page's wrapper (`/p/<page id>`) or its download (`/p/<page id>/download`): both leave the window like /media.
+  /// Read as written, with no decoding, like `isPageFrame`.
+  static func isPageOut(_ url: URL) -> Bool {
+    url.path(percentEncoded: true).wholeMatch(of: #/\/p\/pg_[0-9A-HJKMNP-TV-Z]{26}(\/download)?/#) != nil
+  }
+
+  /// A published page's download, `/p/<page id>/download` on the relay. Like `isMediaFile`, the app fetches it itself with
+  /// the window's sign-in; the browser has no session and would get a 401.
+  public static func isPageDownload(_ url: URL, relay: RelayOrigin) -> Bool {
+    relay.contains(url) && url.path(percentEncoded: true).wholeMatch(of: #/\/p\/pg_[0-9A-HJKMNP-TV-Z]{26}\/download/#) != nil
   }
 
   /// A path is in the media space when its decoded, dot-resolved form starts with /media (any case, any escaping).

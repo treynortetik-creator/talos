@@ -13,11 +13,13 @@ final class JoinCalls: @unchecked Sendable {
   private let lock = NSLock()
   private var _runs: [(host: String, replace: Bool)] = []
   private var _undos = 0
+  private var _discards = 0
   private var answers: [JoinRun]
   private var _gate: (@Sendable () async -> Void)?
   init(_ answers: [JoinRun]) { self.answers = answers }
   var runs: [(host: String, replace: Bool)] { lock.withLock { _runs } }
   var undos: Int { lock.withLock { _undos } }
+  var discards: Int { lock.withLock { _discards } }
   var gate: (@Sendable () async -> Void)? {
     get { lock.withLock { _gate } }
     set { lock.withLock { _gate = newValue } }
@@ -25,6 +27,7 @@ final class JoinCalls: @unchecked Sendable {
   func next() -> JoinRun { lock.withLock { answers.isEmpty ? JoinRun(outcome: .unreadable, details: "none left") : answers.removeFirst() } }
   func ran(_ host: String, _ replace: Bool) { lock.withLock { _runs.append((host, replace)) } }
   func undid() { lock.withLock { _undos += 1 } }
+  func discarded() { lock.withLock { _discards += 1 } }
 }
 
 @MainActor
@@ -81,6 +84,10 @@ struct OnboardingJoinGuiTests {
       },
       undo: {
         calls.undid()
+        return calls.next()
+      },
+      discard: {
+        calls.discarded()
         return calls.next()
       },
       addressChanged: { w.addressChanges += 1 }, bridgeEnv: { w.env }, copy: { w.copied.append($0) }, log: { w.logs.append($0) },
@@ -252,6 +259,84 @@ struct OnboardingJoinGuiTests {
     #expect(w.logs.count >= 2)
     #expect(w.logs.allSatisfy { !$0.contains(code) })
     #expect(w.logs.first == "join: started relay.example.com")
+  }
+
+  static let discardWhy = "A change to this Mac's server didn't finish and can't be finished on its own. Open Talos to clear it."
+
+  @Test func anUnfinishedChangeAsksFirstThenClearsThenJoinsAgainOnTheSameInvite() async {
+    let (co, calls, w, _, h) = make([
+      JoinRun(outcome: .needsDiscard(why: Self.discardWhy), details: ""), JoinRun(outcome: .needsDiscard(why: Self.discardWhy), details: ""),
+      ok("old.example.com"), ok(),
+    ])
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    await atJoin(co)
+    co.join.edit(link)
+    co.join.send(.join)
+    #expect(await pumpUntil(5) { co.join.screen.phase == .askDiscard(why: Self.discardWhy) })
+    #expect(calls.discards == 0, "asking clears nothing")
+    co.join.send(.notNow)
+    #expect(co.join.screen.phase == .entering && calls.discards == 0)
+    co.join.send(.join)
+    #expect(await pumpUntil(5) { co.join.screen.phase == .askDiscard(why: Self.discardWhy) })
+    co.join.send(.discardYes)
+    #expect(await pumpUntil(5) { co.join.screen.phase == .joined(host: "relay.example.com") })
+    #expect(calls.discards == 1)
+    #expect(calls.runs.map(\.replace) == [false, false, false] && calls.runs.map(\.host) == Array(repeating: "relay.example.com", count: 3))
+    #expect(w.addressChanges == 1)
+  }
+
+  @Test func theClearingCanAskForTheUndoWhichThenRuns() async {
+    let undoWhy = "This Mac's key and its server don't match. Undo the last server change."
+    let (co, calls, w, _, h) = make([
+      JoinRun(outcome: .needsDiscard(why: Self.discardWhy), details: ""), JoinRun(outcome: .needsUndo(why: undoWhy), details: ""), ok("a.example.com"),
+    ])
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    await atJoin(co)
+    co.join.edit(link)
+    co.join.send(.join)
+    #expect(await pumpUntil(5) { co.join.screen.phase == .askDiscard(why: Self.discardWhy) })
+    co.join.send(.discardYes)
+    #expect(await pumpUntil(5) { co.join.screen.phase == .needUndo(why: undoWhy) })
+    #expect(calls.undos == 0)
+    co.join.send(.undoNeeded)
+    #expect(await pumpUntil(5) { co.join.screen.phase == .undone(host: "a.example.com") })
+    #expect(calls.undos == 1 && w.addressChanges == 1)
+  }
+
+  @Test func theClearingCanAskForANewInviteWhichOpensAnEmptyField() async {
+    let why = "This Mac's key belongs to a.example.com but it points at b.example.com. Join again with an invite from the server you want."
+    let (co, _, w, _, h) = make([JoinRun(outcome: .needsDiscard(why: Self.discardWhy), details: ""), JoinRun(outcome: .needsRejoin(why: why), details: "")])
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    await atJoin(co)
+    co.join.edit(link)
+    co.join.send(.join)
+    #expect(await pumpUntil(5) { co.join.screen.phase == .askDiscard(why: Self.discardWhy) })
+    co.join.send(.discardYes)
+    #expect(await pumpUntil(5) { co.join.screen.phase == .needRejoin(why: why) })
+    co.join.send(.rejoin)
+    #expect(co.join.screen.phase == .entering && co.join.screen.text == "" && !co.join.screen.canJoin)
+    #expect(w.addressChanges == 0)
+  }
+
+  @Test func aPlainRefusalOfTheClearingAndAnUnknownNeedEachShowASentence() async {
+    let no = "This Mac can't reach its current server with its current key, so the unfinished change was left as it is."
+    let (co, _, _, _, h) = make([
+      JoinRun(outcome: .needsDiscard(why: Self.discardWhy), details: ""), JoinRun(outcome: .refused(why: no), details: ""),
+      JoinRun(outcome: .unknownNeed(why: "A newer command says no."), details: ""),
+    ])
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    await atJoin(co)
+    co.join.edit(link)
+    co.join.send(.join)
+    #expect(await pumpUntil(5) { co.join.screen.phase == .askDiscard(why: Self.discardWhy) })
+    co.join.send(.discardYes)
+    #expect(await pumpUntil(5) { co.join.screen.phase == .refused(why: no) })
+    co.join.send(.tryAgain)
+    co.join.send(.join)
+    #expect(await pumpUntil(5) { co.join.screen.phase == .stuck(why: "A newer command says no.") })
+    // Close on that screen leaves the join screen in setup
+    co.actions.joinBack()
+    #expect(co.flow.step == .phone)
   }
 
   /// Three cards share the phone step's width. Each card's words (title and body, at the width the card gives them) must fit inside the

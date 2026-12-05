@@ -73,13 +73,14 @@ extension WorkerRig {
     FileManager.default.contents(atPath: talosHome + "/workers.json").flatMap(WorkersFile.decode)
   }
 
-  /// A wrapper around the real tmux: fails one `display-message` when `flag` exists, logs every `send-keys`.
+  /// A wrapper around the real tmux: fails one pane read (`display-message`, or the `list-panes -a` that reads every session's pane) when
+  /// `flag` exists, logs every `send-keys`.
   func tmuxShim(flag: String, log: String) throws -> String {
     let p = root + "/tmux-shim"
     try """
     #!/bin/bash
     for a in "$@"; do
-      if [ "$a" = display-message ] && [ -f '\(flag)' ]; then rm -f '\(flag)'; exit 1; fi
+      if [ "$a" = display-message -o "$a" = list-panes ] && [ -f '\(flag)' ]; then rm -f '\(flag)'; exit 1; fi
       case "$a" in send-keys | send-keys\\ *) echo send-keys >> '\(log)' ;; esac  # alone, or as the send of an if-shell
     done
     exec '\(Rig.tmuxPath!)' "$@"

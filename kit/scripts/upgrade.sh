@@ -46,6 +46,7 @@
 set -u
 
 SRC="$(cd "$(dirname "$0")/.." && pwd)" || { echo "cannot resolve the kit this script lives in" >&2; exit 2; }
+. "$SRC/scripts/_talos_py.sh"; talos_use_python; talos_use_git   # python3 and git by path, never the Apple stubs (no command line tools)
 DST=""; MODE="apply"; BACKUP_DIR=""; ROLLBACK_FROM=""; RUN_GATE=1
 EXPLAIN_PATHS=""
 
@@ -240,7 +241,7 @@ NEW_KIND="$(_field "$SRC/.talos-release" kind)"
 if [ -z "$NEW_KIND" ]; then
   if [ -e "$SRC/.git" ]; then NEW_KIND="git-checkout"; else NEW_KIND="unstamped-source"; fi
 fi
-NEW_COMMIT="$(git -C "$SRC" rev-parse --short HEAD 2>/dev/null || true)"
+NEW_COMMIT="$(talos_source_short "$SRC")"; [ "$NEW_COMMIT" != none ] || NEW_COMMIT=""
 NEW_SHA="$(_field "$SRC/.talos-release" content_sha256)"
 OLD_VERSION="$(_field "$DST/.talos-version" version)"
 OLD_INSTALLED="$(_field "$DST/.talos-version" installed)"

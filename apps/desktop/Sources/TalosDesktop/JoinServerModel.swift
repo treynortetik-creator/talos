@@ -12,6 +12,8 @@ final class JoinServerModel: ObservableObject {
     var join: @Sendable (JoinInvite.Plan, _ replace: Bool) async -> JoinRun
     /// `talos-app join --undo --json`.
     var undo: @Sendable () async -> JoinRun
+    /// `talos-app join --discard-unfinished --json`, after the owner's yes.
+    var discard: @Sendable () async -> JoinRun
     /// The command may have changed the server: make the Talos window follow what the command saved (desktop.json says "auto", which reads
     /// bridge.env, and the window loads from it).
     var addressChanged: @MainActor () -> Void
@@ -26,6 +28,7 @@ final class JoinServerModel: ObservableObject {
     /// Nothing wired: the command is not found, nothing is read, copied, logged or changed. The default of a screen that is only drawn.
     static let inert = Deps(
       join: { plan, _ in JoinRun(outcome: .cannotRun, details: "Join \(plan.host)") }, undo: { JoinRun(outcome: .cannotRun, details: "") },
+      discard: { JoinRun(outcome: .cannotRun, details: "") },
       addressChanged: {}, bridgeEnv: { nil }, copy: { _ in }, log: { _ in }, scrubPasteboard: { _ in })
   }
 
@@ -57,7 +60,7 @@ final class JoinServerModel: ObservableObject {
     var next = screen
     let effects = next.apply(e)
     screen = next
-    if e == .tryAgain || e == .join || e == .undoYes { copied = false }
+    if e == .tryAgain || e == .join || e == .undoYes || e == .discardYes { copied = false }
     perform(effects)
   }
 
@@ -102,14 +105,21 @@ final class JoinServerModel: ObservableObject {
         let run = deps.join
         Task { [weak self] in
           let r = await run(plan, replace)
-          self?.finished(r, undo: false)
+          self?.finished(r, kind: .join)
         }
       case .runUndo:
         deps.log("join: going back started")
         let run = deps.undo
         Task { [weak self] in
           let r = await run()
-          self?.finished(r, undo: true)
+          self?.finished(r, kind: .undo)
+        }
+      case .runDiscard:
+        deps.log("join: clearing an unfinished change started")
+        let run = deps.discard
+        Task { [weak self] in
+          let r = await run()
+          self?.finished(r, kind: .discard)
         }
       case .relayChanged:
         deps.addressChanged()
@@ -118,11 +128,17 @@ final class JoinServerModel: ObservableObject {
     }
   }
 
-  private func finished(_ r: JoinRun, undo: Bool) {
+  private enum Kind { case join, undo, discard }
+
+  private func finished(_ r: JoinRun, kind: Kind) {
     details = r.details
-    deps.log("join: " + (undo ? "going back " : "") + Self.token(r.outcome))
-    send(undo ? .undoOutcome(r.outcome) : .outcome(r.outcome))
-    if !undo, case .joined = r.outcome { deps.scrubPasteboard(secrets) }
+    deps.log("join: " + (kind == .undo ? "going back " : kind == .discard ? "clearing " : "") + Self.token(r.outcome))
+    switch kind {
+    case .join: send(.outcome(r.outcome))
+    case .undo: send(.undoOutcome(r.outcome))
+    case .discard: send(.discardOutcome(r.outcome))
+    }
+    if kind == .join, case .joined = r.outcome { deps.scrubPasteboard(secrets) }
     secrets = []
     refreshUndo()
   }
@@ -134,6 +150,10 @@ final class JoinServerModel: ObservableObject {
     case .refused: return "refused"
     case .needsReplace(let h, _): return "needs the owner's yes to leave \(h)"
     case .unfinished: return "an earlier change was not finished"
+    case .needsDiscard: return "needs the owner's yes to clear an unfinished change"
+    case .needsUndo: return "needs the last server change undone"
+    case .needsRejoin: return "needs a new invite"
+    case .unknownNeed: return "refused for a reason this app does not know"
     case .timedOut: return "timed out"
     case .unreadable: return "answer not understood"
     case .cannotRun: return "command not found"

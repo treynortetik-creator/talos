@@ -22,6 +22,7 @@ import {
   FILE_TYPE_HEADER,
   type Frame,
   fileTypeAllowed,
+  injectFrameLinkScript,
   LOCKED_PAGE_CSP,
   MAX_FRAME_BYTES,
   MediaId,
@@ -754,7 +755,7 @@ routes.get('/media/:id/page', requireSession, (c) => {
   if (row.app_csp_bad) c.get('services').log.warn({ media_id: id }, 'app page policy unreadable: served with no script')
   const data = row.evicted ? null : r.media.read(id)
   if (!data) return c.json({ error: 'gone', rehydrate: true }, 410, mediaHeaders({}))
-  return new Response(asBody(data.bytes), {
+  return new Response(asBody(row.app_csp_bad ? data.bytes : injectFrameLinkScript(data.bytes)), {
     status: 200,
     headers: {
       'Content-Type': 'text/html; charset=utf-8',

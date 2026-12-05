@@ -19,9 +19,10 @@ public enum ProcessRunner {
   /// waits on (WorkerTickWatch.swift).
   public static func run(
     _ argv: [String], env: [String: String]? = nil, cwd: String? = nil, timeout: Double = 10,
-    started: ((Int32) -> Void)? = nil, exited: (@Sendable () -> Void)? = nil, killGroup: Bool = false
+    started: ((Int32) -> Void)? = nil, exited: (@Sendable () -> Void)? = nil, killGroup: Bool = false, input: Data? = nil
   ) -> RunResult {
-    if killGroup { return runInOwnGroup(argv, env: env, cwd: cwd, timeout: timeout, started: started, exited: exited) }
+    // `input` is standard input (a secret that must not be in the arguments); only the own-group run feeds it
+    if killGroup { return runInOwnGroup(argv, env: env, cwd: cwd, timeout: timeout, started: started, exited: exited, input: input) }
     guard let exe = argv.first else { return RunResult(status: 127, stdout: Data(), stderr: Data(), timedOut: false) }
     let p = Process()
     p.executableURL = URL(fileURLWithPath: exe)
@@ -82,7 +83,8 @@ extension ProcessRunner {
   /// as the updater's helpers do), so the time limit ends the command AND everything it started, and so does a normal exit (a straggler
   /// that outlived its leader and holds the pipes is ended too). Output is read to its end like `run`.
   static func runInOwnGroup(
-    _ argv: [String], env: [String: String]?, cwd: String?, timeout: Double, started: ((Int32) -> Void)?, exited: (@Sendable () -> Void)?
+    _ argv: [String], env: [String: String]?, cwd: String?, timeout: Double, started: ((Int32) -> Void)?, exited: (@Sendable () -> Void)?,
+    input: Data? = nil
   ) -> RunResult {
     func failed(_ why: String) -> RunResult { RunResult(status: 127, stdout: Data(), stderr: Data(why.utf8), timedOut: false) }
     guard let exe = argv.first else { return failed("") }
@@ -101,7 +103,13 @@ extension ProcessRunner {
     var fa: posix_spawn_file_actions_t?
     posix_spawn_file_actions_init(&fa)
     defer { posix_spawn_file_actions_destroy(&fa) }
-    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0)
+    var inFds: [Int32] = [-1, -1]
+    if input != nil, pipe(&inFds) == 0 {
+      posix_spawn_file_actions_adddup2(&fa, inFds[0], 0)
+    } else {
+      inFds = [-1, -1]
+      posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0)
+    }
     posix_spawn_file_actions_adddup2(&fa, outFds[1], 1)
     posix_spawn_file_actions_adddup2(&fa, errFds[1], 2)
     if let cwd { posix_spawn_file_actions_addchdir_np(&fa, cwd) }
@@ -112,11 +120,27 @@ extension ProcessRunner {
     var pid: pid_t = 0
     let rc = posix_spawn(&pid, exe, &fa, &attr, cArgs, cEnv)
     close(outFds[1]); close(errFds[1])
+    if inFds[0] >= 0 { close(inFds[0]) }
     guard rc == 0 else {
+      if inFds[1] >= 0 { close(inFds[1]) }
       close(outFds[0]); close(errFds[0])
       return failed("could not start \(exe) (error \(rc))")
     }
     started?(pid)
+    if inFds[1] >= 0, let input {
+      // a child that exits before it reads must not kill us with SIGPIPE; the input is small (a link), well under the pipe's size
+      _ = fcntl(inFds[1], F_SETNOSIGPIPE, 1)
+      input.withUnsafeBytes { raw in
+        var off = 0
+        while off < raw.count {
+          let n = write(inFds[1], raw.baseAddress! + off, raw.count - off)
+          if n < 0 && errno == EINTR { continue }
+          if n <= 0 { break }
+          off += n
+        }
+      }
+      close(inFds[1])
+    }
     let box = OutputBox()
     let readers = DispatchGroup()
     for (fd, isOut) in [(outFds[0], true), (errFds[0], false)] {

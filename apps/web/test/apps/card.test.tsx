@@ -608,3 +608,15 @@ describe('going away mid-work', () => {
     expect(v.inbox.some((m) => m.method === 'ui/resource-teardown')).toBe(true)
   })
 })
+
+describe('an app view is not an agent page', () => {
+  it('a talos.open-link message from an app view frame opens nothing: its own link flow confirms first', async () => {
+    const open = vi.spyOn(getPlatform(), 'openExternal').mockReturnValue(true)
+    mount()
+    const f = frames()[0] as HTMLIFrameElement
+    f.focus()
+    const v = viewOf(f)
+    await v.say({ type: 'talos.open-link', href: 'https://example.com/x' })
+    expect(open).not.toHaveBeenCalled()
+  })
+})

@@ -372,11 +372,12 @@ struct WorkerUpdateRestartTests {
   @Test func neverWhileTheOwnerIsAtItAndTheWaitingThreadIsNamedOnce() throws {
     let r = try WorkerRig()
     defer { r.teardown() }
-    // a tmux that reports an attached client's key now while `keys-now` exists (the owner typing in the pane)
+    // a tmux that reports an attached client's key now while `keys-now` exists (the owner typing in the pane): one row of the clients
+    // table, "<session> <last key>"
     let wrapper = r.root + "/tmux-keys"
     try """
     #!/bin/sh
-    case " $* " in *" list-clients "*) if [ -f '\(r.root)/keys-now' ]; then date +%s; exit 0; fi ;; esac
+    case " $* " in *" list-clients "*) if [ -f '\(r.root)/keys-now' ]; then echo "$(date +%s) t-trip"; exit 0; fi ;; esac
     exec '\(Rig.tmuxPath!)' "$@"
     """.write(toFile: wrapper, atomically: true, encoding: .utf8)
     chmod(wrapper, 0o755)

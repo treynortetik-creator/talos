@@ -36,6 +36,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, normalize, sep } from 'node:path'
 import { IN_PROGRESS } from '../git-in-progress.ts'
 import { type AsyncRunResult, type RunAsync, runCommandAsync } from '../run-command.ts'
+import { hasRealGit } from '../talos-python.ts'
 import { fsTypeOf, PROVEN_FS } from './fs-type.ts'
 import { compareToRecord, digestKey, type IgnoredStat, newBudget } from './ignored-digest.ts'
 import { readIgnored, type UndoPointRow } from './points.ts'
@@ -243,6 +244,8 @@ async function withGit<T extends { ok: boolean }>(
   if (!row.commit_id) return { ok: false, why: 'This undo point has no commit.' }
   const commit = row.commit_id
   const run = o.run ?? runCommandAsync
+  if (!hasRealGit(o.env ?? process.env))
+    return { ok: false, why: 'git is not available here, so this undo point cannot be restored.' }
   const tmp = await mkdtemp(join(tmpdir(), 'talos-restore-'))
   try {
     const base = { ...cleanEnv(o.env ?? process.env), GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' }

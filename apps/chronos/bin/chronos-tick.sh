@@ -20,10 +20,12 @@ set -u
 umask 077     # state, logs and event files are private to the owner even on an install that install.sh did not prepare
 DIR="$(cd "$(dirname "$0")" && pwd)"
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-PYBIN="$(command -v python3 || echo /usr/bin/python3)"
+# the Talos app puts its python first on PATH (a job's own `python3` must not be Apple's stub); the reset above would lose that
+[ -f "${TALOS_PYTHON:-}" ] && export PATH="$(dirname "$TALOS_PYTHON"):$PATH"
 # v0.3.0 (N3): every Python step runs as a child under a watchdog that kill -9s it from outside after CH_STEP_DEADLINE_S
 # (see chronos-deadline.sh). A step stuck in the kernel (a privacy prompt nobody sees) then costs one tick, never the scheduler.
 . "$DIR/chronos-deadline.sh"
+PYBIN="$(ch_find_py)" || { echo "chronos: no python3 to run (neither TALOS_PYTHON nor a real python3 on PATH); doing nothing" >&2; exit 0; }
 ENVOUT="$(ch_step 60 env "$PYBIN" "$DIR/chronos" env)" || { echo "chronos: cannot read config" >&2; exit 0; }
 eval "$ENVOUT"
 mkdir -p "$CH_STATE" "$CH_LOGS" "$CH_HOME"

@@ -62,6 +62,13 @@ async function createThread(
   await expect(sheet).toBeHidden()
 }
 
+/** Open chat on the thread's page, and wait for the chat to be up (on a phone its menu button is not there for a moment). */
+async function backToChat(page: Page, desktop: boolean, name: string) {
+  await page.getByRole('button', { name: 'Open chat' }).click()
+  await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible()
+  if (!desktop) await expect(page.getByRole('button', { name: 'Open menu' })).toBeVisible()
+}
+
 async function order(page: Page): Promise<string[]> {
   return page
     .getByTestId('thread-order')
@@ -110,7 +117,9 @@ test('rename keeps the id; archive and restore from edit mode; default thread', 
   const sheet = page.getByTestId('thread-settings')
   await sheet.getByLabel('Name').fill('Work stuff')
   await sheet.getByRole('button', { name: 'Save' }).click()
-  await expect(sheet).toBeHidden()
+  // the page stays up with the new name in its header; Open chat goes back to the thread
+  await expect(page.getByRole('heading', { name: 'Work stuff', level: 1 })).toBeVisible()
+  await backToChat(page, desktop, 'Work stuff')
   await closePhoneMenu(page)
   // the default thread is set under Settings -> Agent now (the sheet's checkbox is gone); same patch, same rules
   await page.evaluate(() =>
@@ -125,15 +134,15 @@ test('rename keeps the id; archive and restore from edit mode; default thread', 
   await openThreadSettings(page)
   await expect(sheet.getByLabel(/Default thread/)).toHaveCount(0)
   await expect(sheet.getByRole('button', { name: 'Archive thread' })).toBeDisabled()
-  await sheet.getByRole('button', { name: 'Cancel' }).click()
+  await backToChat(page, desktop, 'Work stuff')
   await closePhoneMenu(page)
 
   await openThread(page, desktop, 'general', 'General')
   await openThreadSettings(page)
   await sheet.getByRole('button', { name: 'Archive thread' }).click()
-  // the sheet outlives the row it was opened from (on a phone the row leaves the menu's list when archived): Restore is there
+  // the page outlives the row it was opened from (on a phone the row leaves the menu's list when archived): Restore is there
   await expect(sheet.getByRole('button', { name: 'Restore thread' })).toBeVisible()
-  await sheet.getByRole('button', { name: 'Cancel' }).click()
+  await backToChat(page, desktop, 'General')
   await closePhoneMenu(page)
 
   await editMode(page, desktop)
@@ -207,8 +216,6 @@ test('screenshots: list, edit mode and the settings sheet, light and dark', asyn
     await page.screenshot({ path: `${SHOTS}/${form}-${theme}-edit.png` })
     await page.getByTestId('thread-edit-app_build').filter({ visible: true }).click()
     await expect(page.getByTestId('thread-settings')).toBeVisible()
-    await page.waitForTimeout(250) // the sheet's open transition
     await page.screenshot({ path: `${SHOTS}/${form}-${theme}-settings.png` })
-    await page.keyboard.press('Escape')
   }
 })

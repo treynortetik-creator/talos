@@ -1,6 +1,7 @@
 // The Terminal item in a real browser: absent in a browser and on a phone, present in the Mac app (a page that looks like
 // the Mac app's web view), and the room it reports matches where the page really laid it out.
 import { expect, type Page, test } from '@playwright/test'
+import { utilityItem } from '../helpers/utilityMenu.ts'
 
 type Posted = Array<{ type: string; rect?: { x: number; y: number; width: number; height: number } | null }>
 const posted = (page: Page) => page.evaluate(() => (window as unknown as { __posted: Posted }).__posted)
@@ -21,7 +22,13 @@ test.describe('in a browser', () => {
   // cards, never the Mac app's native terminal space.
   test('the Terminal item opens the remote view, not the native terminal space', async ({ page }) => {
     await page.goto('/')
-    await expect(page.getByRole('link', { name: 'Settings' }).first()).toBeVisible()
+    // the Settings entry: the bottom bar's link on a phone, the sidebar's menu button elsewhere
+    await expect(
+      page
+        .getByRole('link', { name: 'Settings' })
+        .or(page.getByRole('button', { name: /^Settings/ }))
+        .first(),
+    ).toBeVisible()
     await page.goto('/terminal')
     await expect(page).toHaveURL(/\/terminal$/)
     await expect(page.getByTestId('terminal-card').first()).toBeVisible()
@@ -43,7 +50,7 @@ test.describe('in the Mac app', () => {
       return
     }
     expect(info.project.name).toBe('desktop')
-    await page.getByRole('link', { name: 'Terminal' }).click()
+    await (await utilityItem(page, 'Terminal')).click()
     await expect(page).toHaveURL(/\/terminal$/)
     const space = page.getByTestId('terminal-space')
     await expect(space).toBeVisible()
@@ -65,7 +72,7 @@ test.describe('in the Mac app', () => {
       .toBeGreaterThan(before)
     const wider = await space.boundingBox()
     expect(wider?.width ?? 0).toBeGreaterThan(box.width)
-    await page.getByRole('link', { name: 'Schedules' }).click()
+    await (await utilityItem(page, /^Schedules/)).click()
     await expect
       .poll(async () => (await posted(page)).filter((m) => m.type === 'terminal_view').at(-1)?.rect)
       .toBeNull()

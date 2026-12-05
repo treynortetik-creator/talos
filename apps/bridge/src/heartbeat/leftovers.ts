@@ -2,7 +2,6 @@
 // reaped by then, so its number alone proves nothing. The rule: never signal a group that has no members. A group id cannot be
 // handed out again as a pid while the group still has a member, so a group that has live members, all in the session the source
 // was started in, is still the source's group. Anything less certain is left alone.
-import { dlopen, FFIType } from 'bun:ffi'
 
 /** What the source was started as: a detached spawn is its own session and group leader (pid = pgid = sid). */
 export type Spawned = { pid: number; pgid: number; sid: number }
@@ -13,10 +12,12 @@ let ids: Ids | null | undefined
 function sys(): Ids | null {
   if (ids !== undefined) return ids
   try {
+    // loaded only when needed and only under Bun: a runtime without bun:ffi (Vitest's Node) reads as "cannot say"
+    const ffi = require('bun:ffi') as typeof import('bun:ffi')
     const lib = process.platform === 'darwin' ? '/usr/lib/libSystem.B.dylib' : 'libc.so.6'
-    const s = dlopen(lib, {
-      getsid: { args: [FFIType.i32], returns: FFIType.i32 },
-      getpgid: { args: [FFIType.i32], returns: FFIType.i32 },
+    const s = ffi.dlopen(lib, {
+      getsid: { args: [ffi.FFIType.i32], returns: ffi.FFIType.i32 },
+      getpgid: { args: [ffi.FFIType.i32], returns: ffi.FFIType.i32 },
     }).symbols
     ids = { getsid: (p) => s.getsid(p) as number, getpgid: (p) => s.getpgid(p) as number }
   } catch {
@@ -133,7 +134,7 @@ const realDeps: LeftoverDeps = {
   members: (g) => groupMembers(g),
   sessionOf,
   signal: (g, sig) => process.kill(-g, sig),
-  sleep: (ms) => Bun.sleep(ms),
+  sleep: (ms) => new Promise<void>((r) => setTimeout(r, ms)),
   graceMs: 300,
 }
 
@@ -190,5 +191,54 @@ export async function endLeftovers(
   } catch {
     d.log('leftovers: a signal failed (the group went in between)')
     return 'refused'
+  }
+}
+
+/**
+ * After a group SIGKILL: one signal can miss a child that was mid-fork (it joins the group a moment later, with its parent
+ * gone, and nothing else is left to end it). Look at the group every `everyMs` and KILL it again whenever it has members of the
+ * started session. The first empty look ends it (a group with no members is never signalled, and the sooner it ends the less
+ * a reused group id can be mistaken for it). A foreign-looking group is looked at again, not left: a member caught mid-fork can
+ * show no session yet. A look that could not read the process list is not an empty one. The whole sweep is over after
+ * `deadlineMs` whatever a look is doing. 'refused': it ended without seeing the group empty. Never throws.
+ */
+export async function killWhileLive(
+  rec: Spawned,
+  o: { everyMs?: number; deadlineMs?: number } = {},
+  deps: Partial<LeftoverDeps> = {},
+): Promise<'none' | 'ended' | 'refused'> {
+  const d = { ...realDeps, ...deps }
+  const everyMs = o.everyMs ?? 25
+  const deadlineMs = o.deadlineMs ?? 2000
+  let signalled = false
+  let over = false // the deadline passed: the loop stops at its next turn
+  const sweep = (async (): Promise<'none' | 'ended' | 'refused'> => {
+    try {
+      while (!over) {
+        const now = await liveGroup(rec, d)
+        if (over) break
+        if (now === 'empty') return signalled ? 'ended' : 'none'
+        if (now === 'live') {
+          d.signal(rec.pgid, 'SIGKILL')
+          signalled = true
+        }
+        await d.sleep(everyMs)
+      }
+      return 'refused'
+    } catch {
+      return 'refused' // the group went between the look and the signal
+    }
+  })()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<'refused'>((r) => {
+    timer = setTimeout(() => r('refused'), deadlineMs)
+  })
+  try {
+    const r = await Promise.race([sweep, late])
+    if (r === 'refused') d.log?.('leftovers of a killed call were not confirmed gone')
+    return r
+  } finally {
+    clearTimeout(timer)
+    over = true
   }
 }

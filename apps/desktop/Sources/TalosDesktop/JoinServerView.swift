@@ -30,6 +30,11 @@ struct JoinServerContent: View {
       case .joining(let host): working(JoinCopy.joining(host: host))
       case .undoing: working(JoinCopy.undoing)
       case .askUndo(let to, let from): askUndo(to: to, from: from)
+      case .askDiscard(let why): askDiscard(why)
+      case .discarding: working(JoinCopy.discarding)
+      case .needUndo(let why): needUndo(why)
+      case .needRejoin(let why): needRejoin(why)
+      case .stuck(let why): stuck(why)
       case .askReplace(let why, _): replace(why)
       case .joined(let host): done(JoinCopy.joined(host: host), button: joined.primaryLabel, action: joined.primary, note: joined.note)
       case .undone(let host): done(JoinCopy.undone(host: host), button: JoinCopy.closeButton, action: { back?() }, note: nil)
@@ -88,6 +93,42 @@ struct JoinServerContent: View {
         Button(JoinCopy.stay(host: from)) { model.send(.undoNo) }.buttonStyle(PillStyle(kind: .outline)).accessibilityIdentifier("join-stay")
         Button(JoinCopy.goBack(host: to)) { model.send(.undoYes) }.buttonStyle(PillStyle()).accessibilityIdentifier("join-go-back")
       }
+    }
+  }
+
+  private func askDiscard(_ why: String) -> some View {
+    VStack(spacing: 14) {
+      sentence(JoinCopy.askDiscard(why: why)).accessibilityIdentifier("join-ask-discard")
+      HStack(spacing: 12) {
+        Button(JoinCopy.notNow) { model.send(.notNow) }.buttonStyle(PillStyle(kind: .outline)).accessibilityIdentifier("join-not-now")
+        Button(JoinCopy.discardButton) { model.send(.discardYes) }.buttonStyle(PillStyle()).accessibilityIdentifier("join-discard")
+      }
+    }
+  }
+
+  private func needUndo(_ why: String) -> some View {
+    VStack(spacing: 14) {
+      sentence(why)
+      HStack(spacing: 12) {
+        Button(JoinCopy.notNow) { model.send(.notNow) }.buttonStyle(PillStyle(kind: .outline)).accessibilityIdentifier("join-not-now")
+        Button(JoinCopy.undoNeededButton) { model.send(.undoNeeded) }.buttonStyle(PillStyle()).accessibilityIdentifier("join-undo-needed")
+      }
+    }
+  }
+
+  private func needRejoin(_ why: String) -> some View {
+    VStack(spacing: 14) {
+      sentence(why)
+      Button(JoinCopy.rejoinButton) { model.send(.rejoin) }.buttonStyle(PillStyle()).keyboardShortcut(.defaultAction)
+        .accessibilityIdentifier("join-rejoin")
+    }
+  }
+
+  private func stuck(_ why: String) -> some View {
+    VStack(spacing: 14) {
+      sentence(why)
+      Button(JoinCopy.closeButton) { if let back { back() } else { model.send(.tryAgain) } }.buttonStyle(PillStyle())
+        .keyboardShortcut(.defaultAction).accessibilityIdentifier("join-stuck-close")
     }
   }
 

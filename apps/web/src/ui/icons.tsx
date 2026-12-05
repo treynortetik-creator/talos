@@ -38,6 +38,15 @@ export const IconMore = (p: P) => <Icon d={'M5 12h.01M12 12h.01M19 12h.01'} {...
 export const IconPlay = (p: P) => <Icon d={'M7 5l11 7-11 7z'} {...p} />
 export const IconPause = (p: P) => <Icon d={'M8 5v14M16 5v14'} {...p} />
 export const IconClock = (p: P) => <Icon d={'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z'} {...p} />
+export const IconHourglass = (p: P) => (
+  <Icon
+    d={
+      'M7 3h10M7 21h10M8 3v3.6a4 4 0 0 0 1.6 3.2L12 12l-2.4 2.2A4 4 0 0 0 8 17.4V21M16 3v3.6a4 4 0 0 1-1.6 3.2L12 12l2.4 2.2a4 4 0 0 1 1.6 3.2V21'
+    }
+    {...p}
+  />
+)
+export const IconChevronUp = (p: P) => <Icon d={'M6 15l6-6 6 6'} {...p} />
 export const IconCopy = (p: P) => <Icon d={'M9 9h11v11H9zM5 15V4h11'} {...p} />
 export const IconCheck = (p: P) => <Icon d={'M5 12l5 5 9-10'} {...p} />
 export const IconChecks = (p: P) => <Icon d={'M2 12l5 5 8-9M12 15l2 2 8-9'} {...p} />

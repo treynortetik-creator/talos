@@ -43,7 +43,13 @@ talos_test_sandbox "$SB"
 unset CLAUDE_PROJECT_DIR CLAUDE_PLUGIN_ROOT CHRONOS_RUN TALOS_UNATTENDED TALOS_APP_HOME TALOS_KIT_HOME XDG_STATE_HOME XDG_DATA_HOME CLAUDECODE
 export XDG_CONFIG_HOME="$HOME/.config" TALOS_VENDOR_DIR="$HOME/.local/share/talos" TALOS_APP_HOME="$HOME/app"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0   # see the check below
 export TALOS_TEST_LOG="$SB/test.log" TALOS_TEST_HOLD="$SB/hold"
+# A commit or fetch starts git's auto maintenance detached (git 2.54 repacks a tiny repo when objects/17 holds two loose objects), and
+# a local clone that lists the source's objects while that repack runs dies on a vanished tmp_pack (CI at 7265569). No repo here may do it.
+( mkdir -p "$SB/git-quiet" && cd "$SB/git-quiet" && git init -q . && echo q > q.txt && git add -A && GIT_TRACE2_EVENT="$SB/git-quiet.trace" git commit -q -m q )
+grep -qE '"argv":\["[^"]*git","commit"' "$SB/git-quiet.trace" 2>/dev/null && ! grep -qE '"argv":\[[^]]*"(maintenance|gc)"' "$SB/git-quiet.trace" && ok "a commit in a fixture repo starts no background maintenance (a repack would race the local clones)" \
+  || no "a fixture commit started git's background maintenance (or left no trace of the commit to check)" "$(grep -oE '"argv":\[[^]]*\]' "$SB/git-quiet.trace")"
 A="$HOME/agent"; V="$TALOS_VENDOR_DIR/kit"; SRC="$SB/src"
 V1="$(tr -d ' \t\r\n' < "$KIT/VERSION")"; V2="1.3.0-test"
 BIN(){ echo "$V/current/talos-kit/bin/talos-update"; }

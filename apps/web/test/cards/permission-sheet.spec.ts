@@ -138,8 +138,9 @@ test('a new-reply banner and the toast viewport do not render over the open shee
   page,
 }) => {
   const { sheet, card } = await openCard(page, longCall)
-  // the thread lists draw an unread count as an element labelled "N unread" (the sheet covers them, the page still renders them)
-  const unreadCount = page.locator('[aria-label$=" unread"]')
+  // the thread lists draw an unread count as an element labelled "N unread" (the sheet covers them, the page still renders them);
+  // the sidebar's menu is shut, so there the Settings row's dot says "Inbox needs you" (the other thread here is the Inbox)
+  const unreadCount = page.locator('[aria-label$=" unread"], [data-testid="utility-dot"][aria-label^="Inbox"]')
   await expect(unreadCount).toHaveCount(0)
   // raise a new-reply banner: an unread reply in a thread that is not on screen
   await page.evaluate((cardId) => {

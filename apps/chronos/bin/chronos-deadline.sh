@@ -11,6 +11,24 @@
 # status (137 when it was killed). The watchdog is stopped as soon as the command finishes, so none outlives its step.
 # With --group, give the command its own process group. On timeout or interruption, send TERM for cleanup, then KILL any
 # remaining members, including reparented children. A group deadline returns 137 even if the installer exits during cleanup.
+# ch_find_py: the python3 Chronos runs, decided from paths alone and never by running a candidate. On a Mac without Apple's command
+# line tools /usr/bin/python3 is a stub that opens an install dialog when run (the tick runs every 5 minutes). TALOS_PYTHON (the
+# Talos app's own python3, an absolute path) wins; else the python3 on PATH, unless it is that stub (Darwin, `xcode-select -p`
+# fails). Prints the path, or nothing and returns 1. TALOS_TEST_SHIM_PYTHON names the stub path in tests only.
+# A copy of kit/scripts/_talos_py.sh talos_py, inlined: Chronos does not depend on the kit's folders.
+ch_find_py() {
+  local p="${TALOS_PYTHON:-}"
+  if [ -f "$p" ] && [ -x "$p" ]; then printf "%s\n" "$p"; return 0; fi
+  p="$(command -v python3 2>/dev/null)" || return 1
+  [ -n "$p" ] || return 1
+  if [ "$p" -ef "${TALOS_TEST_SHIM_PYTHON:-/usr/bin/python3}" ] && [ "$(uname)" = Darwin ]; then
+    # the stub (that path, a link to it, or a spelling like /usr/bin//python3) unless xcode-select says the tools are there;
+    # no xcode-select to ask counts as the stub
+    command -v xcode-select >/dev/null 2>&1 && xcode-select -p >/dev/null 2>&1 || return 1
+  fi
+  printf "%s\n" "$p"
+}
+
 # ch_tree <pid>: every descendant of <pid>, deepest first (so a killed parent cannot re-parent a child out of reach). Kill by PID only.
 ch_tree() {
   local k
@@ -132,5 +150,5 @@ ch_block_notice() {
 # ch_lock_rest <lock folder> <seconds>: keep the sender's lock and date it that far ahead, so ch_block_notice's 3-minute stale rule frees it
 # only after the rest. Touching a folder we own needs no write permission on the folder it sits in.
 ch_lock_rest() {
-  "${PYBIN:-python3}" -c 'import os,sys,time; t=time.time()+int(sys.argv[2]); os.utime(sys.argv[1],(t,t))' "$1" "$2" 2>/dev/null
+  "${PYBIN:-$(ch_find_py)}" -c 'import os,sys,time; t=time.time()+int(sys.argv[2]); os.utime(sys.argv[1],(t,t))' "$1" "$2" 2>/dev/null
 }

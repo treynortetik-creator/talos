@@ -27,38 +27,49 @@ struct JoinInviteTests {
     ]
     for f in forms {
       let p = try #require(plan(f), Comment(rawValue: f))
-      #expect(p.arguments() == ["join", "--link", Self.link, "--json"], Comment(rawValue: f))
+      #expect(p.input == Self.link + "\n", Comment(rawValue: f))
+      #expect(p.arguments() == ["join", "--link", "-", "--json"], Comment(rawValue: f))
     }
   }
 
   @Test func theLinkIsRebuiltNotPassedAsPasted() throws {
     let p = try #require(plan("\u{201C}Relay.Example.COM:443/Join/#c=" + Self.code + "\u{201D}."))
-    #expect(p.arguments() == ["join", "--link", Self.link, "--json"])
+    #expect(p.input == Self.link + "\n")
+    #expect(p.arguments() == ["join", "--link", "-", "--json"])
   }
 
-  @Test func aBareHostAndACodeUseHostAndCode() throws {
-    for f in ["relay.example.com " + Self.code, "\u{201C}relay.example.com\u{201D}\n" + Self.code + ".", "https://relay.example.com:8443 " + Self.code] {
+  @Test func aBareHostAndACodeAreRebuiltIntoTheSameLinkSentOnStandardInput() throws {
+    for f in ["relay.example.com " + Self.code, "\u{201C}relay.example.com\u{201D}\n" + Self.code + ".", "https://relay.example.com " + Self.code] {
       let p = try #require(plan(f), Comment(rawValue: f))
-      #expect(p.arguments().count == 4 && p.arguments()[1].hasPrefix("--host="), Comment(rawValue: f))
-      #expect(p.arguments().contains("--code=" + Self.code))
+      #expect(p.input == Self.link + "\n", Comment(rawValue: f))
+      #expect(p.arguments() == ["join", "--link", "-", "--json"], Comment(rawValue: f))
     }
     let p = try #require(plan("relay.example.com:8443 " + Self.code))
     #expect(p.host == "relay.example.com:8443")
-    #expect(p.arguments() == ["join", "--host=relay.example.com:8443", "--code=" + Self.code, "--json"])
+    #expect(p.input == "https://relay.example.com:8443/join#c=" + Self.code + "\n")
   }
 
-  /// About 1 code in 64 starts with "-". As a separate word the command reads it as an option and refuses it, every time.
-  @Test func aCodeThatStartsWithADashIsPassedInTheSameWordAsItsOption() throws {
-    let code = "-" + String(Self.code.dropFirst())
-    let p = try #require(plan("relay.example.com " + code))
-    #expect(p.arguments() == ["join", "--host=relay.example.com", "--code=" + code, "--json"])
-    #expect(!p.arguments().contains(code), "the code is never a word of its own")
+  /// The code is on standard input only: not in one argument of any form, a code that starts with "-" included.
+  @Test func noArgumentEverHoldsTheCode() throws {
+    let dashed = "-" + String(Self.code.dropFirst())
+    for f in [Self.link, "relay.example.com " + Self.code, "relay.example.com " + dashed, "relay.example.com#c=" + dashed] {
+      let p = try #require(plan(f), Comment(rawValue: f))
+      for replace in [false, true] {
+        for a in p.arguments(replace: replace) {
+          #expect(!a.contains(Self.code.dropFirst()), Comment(rawValue: "an argument holds the code: " + a))
+          #expect(!a.hasPrefix("--code") && !a.hasPrefix("--host"))
+        }
+      }
+      #expect(p.input.contains(String(dashed.dropFirst())))
+    }
+    #expect(JoinInvite.undoArguments.allSatisfy { !$0.contains("c=") })
+    #expect(JoinInvite.discardArguments == ["join", "--discard-unfinished", "--json"])
   }
 
   @Test func replaceIsAddedOnlyWhenAsked() throws {
     let p = try #require(plan(Self.link))
     #expect(!p.arguments().contains("--replace"))
-    #expect(p.arguments(replace: true) == ["join", "--link", Self.link, "--replace", "--json"])
+    #expect(p.arguments(replace: true) == ["join", "--link", "-", "--replace", "--json"])
     #expect(JoinInvite.undoArguments == ["join", "--undo", "--json"])
   }
 

@@ -68,12 +68,23 @@ esac
 case "$PORT" in ''|*[!0-9]*) echo "--port must be a number" >&2; exit 2 ;; esac
 
 PYFAIL=1   # exit code of a python problem: 10 on a Mac (see "Exit codes" above), 1 on Linux as before
-if [ "$MACOS" = 1 ]; then PY=/usr/bin/python3; [ -x "$PY" ] || PY="$(command -v python3 || true)"; PYFAIL=10
+if [ "$MACOS" = 1 ]; then PYFAIL=10; PY=""
+  # TALOS_PYTHON (the Talos app's python3) first. Then /usr/bin/python3 (launchd's PATH reaches it) or the one on PATH, but never
+  # Apple's stub: with no command line tools, running it opens an install dialog. Decided by path; nothing is run to test it.
+  if [ -f "${TALOS_PYTHON:-}" ] && [ -x "$TALOS_PYTHON" ]; then PY="$TALOS_PYTHON"
+  else
+    for _c in /usr/bin/python3 "$(command -v python3 || true)"; do
+      [ -n "$_c" ] && [ -x "$_c" ] || continue
+      # the stub (that path or a link to it) only counts with the tools installed; no xcode-select to ask counts as the stub
+      if [ "$_c" -ef "${TALOS_TEST_SHIM_PYTHON:-/usr/bin/python3}" ] && [ "$(uname)" = Darwin ]; then { command -v xcode-select >/dev/null 2>&1 && xcode-select -p >/dev/null 2>&1; } || continue; fi
+      PY="$_c"; break
+    done
+  fi
   # test seam, like CHRONOS_SYSTEMCTL: a stand-in python only with CHRONOS_TEST_MODE=1 (an unusable path counts as no python)
   if [ "${CHRONOS_TEST_MODE:-}" = 1 ] && [ -n "${CHRONOS_PYTHON+x}" ]; then PY="$CHRONOS_PYTHON"; [ -x "$PY" ] || PY=""; fi
 else PY="$(command -v python3 || true)"; fi   # Linux: the python3 on PATH (launchd is what needed /usr/bin/python3)
 if [ -z "$PY" ]; then
-  if [ "$MACOS" = 1 ]; then echo "python3 not found (install the Xcode command line tools: xcode-select --install)" >&2
+  if [ "$MACOS" = 1 ]; then echo "python3 not found (open the Talos app to finish setup, or install the Xcode command line tools: xcode-select --install)" >&2
   else echo "python3 not found (install it with your package manager, for example: sudo apt install python3)" >&2; fi
   exit "$PYFAIL"
 fi
@@ -234,7 +245,7 @@ PYEOF
   else
     echo "warning: 'claude' is not on PATH here, so background runs won't find it either. Install Claude Code, or set claude_bin (or \"path\") in $CONFIG." >&2
   fi
-  on_tick_path "$(dirname "$PY")" || echo "warning: the tick runs the python3 on its own PATH ($TICK_PATH), not $PY; make sure one is there." >&2
+  [ "$PY" = "${TALOS_PYTHON:-}" ] || on_tick_path "$(dirname "$PY")" || echo "warning: the tick runs the python3 on its own PATH ($TICK_PATH), not $PY; make sure one is there." >&2
   urender() { # template -> destination (a path with a newline or a quote would break the unit file: refused)
     case "$INSTALL_DIR$HOME_DIR$CONFIG" in *$'\n'*|*'"'*|*'%'*) echo "a path has a newline, a quote or a %, which a systemd unit cannot hold: $1" >&2; exit 1 ;; esac
     sed -e "s|__INSTALL_DIR__|$INSTALL_DIR|g" -e "s|__HOME_DIR__|$HOME_DIR|g" -e "s|__CONFIG__|$CONFIG|g" "$1" > "$2"
@@ -289,8 +300,9 @@ PYEOF
 fi
 
 # ---- plists
+TALOS_PY_ENV=""; [ "$PY" != "${TALOS_PYTHON:-}" ] || TALOS_PY_ENV="$PY"   # the tick finds the app's python through its own environment
 render() { # template -> destination
-  sed -e "s|__INSTALL_DIR__|$INSTALL_DIR|g" -e "s|__HOME_DIR__|$HOME_DIR|g" -e "s|__CONFIG__|$CONFIG|g" -e "s|__PYTHON__|$PY|g" "$1" > "$2"
+  sed -e "s|__INSTALL_DIR__|$INSTALL_DIR|g" -e "s|__HOME_DIR__|$HOME_DIR|g" -e "s|__CONFIG__|$CONFIG|g" -e "s|__PYTHON__|$PY|g" -e "s|__TALOS_PYTHON__|$TALOS_PY_ENV|g" "$1" > "$2"
   plutil -lint "$2" >/dev/null
 }
 LABELS="io.github.chronos.tick"; [ "$UI" = 1 ] && LABELS="$LABELS io.github.chronos.ui"

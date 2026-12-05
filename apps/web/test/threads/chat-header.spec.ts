@@ -43,27 +43,32 @@ test.describe('desktop chat header', () => {
     await expect(page.getByTestId('thread-purpose')).toHaveCount(0)
     await page.getByTestId('thread-settings-trigger').click()
     await page.getByTestId('thread-settings-open').click()
+    await page.getByRole('tab', { name: 'Instructions' }).click()
     await expect(page.getByLabel('What goes here')).toHaveValue('Everything that has no other home')
   })
 
-  test('Esc closes the thread settings and puts focus back on the button that opened them', async ({ page }) => {
+  test('the thread menu opens the thread Overview page from the keyboard, and Back returns to the chat', async ({
+    page,
+  }) => {
     await page.goto('/t/general')
     const trigger = page.getByTestId('thread-settings-trigger')
     await trigger.focus()
-    // the "..." is a menu now: Enter opens it on its first item, Thread settings, and Enter again opens the sheet
+    // the "..." is a menu: Enter opens it on its first item, Thread settings, and Enter again opens the Overview page
     await page.keyboard.press('Enter')
     await expect(page.getByTestId('thread-settings-open')).toBeFocused()
     await page.keyboard.press('Enter')
-    await expect(page.getByTestId('thread-settings')).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expect(page.getByTestId('thread-settings')).toBeHidden()
-    await expect(trigger).toBeFocused()
+    await expect(page.getByTestId('thread-overview')).toBeVisible()
+    await expect(page).toHaveURL(/\/t\/general\/overview$/)
+    await page.goBack()
+    await expect(page.getByTestId('thread-overview')).toBeHidden()
+    await expect(trigger).toBeVisible()
   })
 
   test('"Search this thread" is in the thread settings menu and opens the search for that thread', async ({ page }) => {
     await page.goto('/t/general')
     await page.getByTestId('thread-settings-trigger').click()
     await page.getByTestId('thread-settings-open').click()
+    await page.getByRole('tab', { name: 'Settings' }).click()
     await page.getByRole('button', { name: 'Search this thread' }).click()
     await expect(page).toHaveURL(/\/search\?thread=general/)
   })
@@ -71,7 +76,7 @@ test.describe('desktop chat header', () => {
 
 test('on a phone the thread settings sheet also offers "Search this thread"', async ({ page }) => {
   test.skip(!isPhoneWidth(page), 'phone only')
-  await page.goto('/t/general?settings=1')
+  await page.goto('/t/general/overview?settings=1')
   await expect(page.getByTestId('thread-settings')).toBeVisible()
   await page.getByRole('button', { name: 'Search this thread' }).click()
   await expect(page).toHaveURL(/\/search\?thread=general/)

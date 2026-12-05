@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
 # talos-update: update the Talos kit, roll it back, or restore one file. See scripts/talos-update.py (--help). Owner's Terminal only.
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
-exec python3 "$HERE/../scripts/talos-update.py" "$@"
+# python3: the Talos app's (TALOS_PYTHON), else the PATH's, never Apple's install-dialog stub on a Mac with no command line tools (same rule as scripts/_talos_py.sh)
+py="${TALOS_PYTHON:-}"; [ -f "$py" ] && [ -x "$py" ] || py="$(command -v python3)"
+if [ -n "$py" ] && [ "$py" -ef "${TALOS_TEST_SHIM_PYTHON:-/usr/bin/python3}" ]; then { [ "$(uname)" != Darwin ] || { command -v xcode-select >/dev/null 2>&1 && xcode-select -p >/dev/null 2>&1; }; } || py=; fi
+[ -n "$py" ] || { echo "talos-update: no python3 is available (the Talos app provides one; open it to finish setup)" >&2; exit 127; }
+exec "$py" "$HERE/../scripts/talos-update.py" "$@"

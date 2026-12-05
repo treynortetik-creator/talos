@@ -25,14 +25,15 @@ extension WorkerManager {
   func specInputs(
     _ id: String, _ s: ThreadSessionSettings, cwd: String, parent: String?, hook: WorkerHook.Installed, main: MainOwnSettings.Ceiling,
     plan: WorkerMcp.Plan?, mcpConfigPath: String?, sessionId: String, resume: Bool, nonce: String, base: [String: String],
-    threadFence: Bool, osSandbox: OsSandbox.Pieces? = nil, resumeCutTurn: Bool = false
+    threadFence: Bool, osSandbox: OsSandbox.Pieces? = nil, resumeCutTurn: Bool = false, autoMemory: MainAutoMemory? = nil,
+    autoContinueAtLimit: Bool = AutoContinueAtLimit.defaultOn
   ) -> WorkerSpec.Inputs {
     let claudeDir = WorkerMcp.claudeDir(home: options.home, env: base)
     var i = WorkerSpec.Inputs(
       threadId: id, claudePath: options.claudePath, baseEnv: base, talosHome: options.talosHome,
       agentDir: options.agentDir, permissionHook: hook, cwd: cwd, model: s.model, effort: s.effort,
       permissionFlag: main.noBypass ? nil : options.permissionFlag,
-      sessionId: sessionId, resume: resume, nonce: nonce, preamble: preamble(id),
+      sessionId: sessionId, resume: resume, nonce: nonce, preamble: preamble(id, folder: cwd),
       mcpConfigPath: plan == nil ? mcpConfigPath : nil, mcp: plan,
       mainMcpServers: WorkerMcp.visibleNames(
         cwd: options.agentDir, home: options.home, claudeDir: claudeDir, configDirSet: WorkerMcp.configDirSet(env: base)),
@@ -42,6 +43,8 @@ extension WorkerManager {
     i.osSandbox = osSandbox
     i.resumeCutTurn = resumeCutTurn
     i.compactWindow = s.compactWindow
+    i.autoMemory = autoMemory
+    i.autoContinueAtLimit = autoContinueAtLimit
     // the thread's granted Always allow rules, read now (the dry plan too, so both hash the same settings)
     i.alwaysAllow = WorkerAlwaysRules.rules(talosHome: options.talosHome, threadId: id)
     return i
@@ -53,6 +56,27 @@ extension WorkerManager {
     let on = WorkerFence.threadFenceOn(configJSON: FileManager.default.contents(atPath: configJson))
     if !on, !dry { audit("worker_thread_fence_off thread=\(id)") }
     return on
+  }
+
+  /// The "continue at the usage limit" switch for one start, read from config.json again each time (`AutoContinueAtLimit`).
+  func autoContinueForStart() -> Bool { AutoContinueAtLimit.on(configJSON: FileManager.default.contents(atPath: configJson)) }
+
+  /// Main's auto-memory for one start (`MainAutoMemory`, the twin of workers-wiring.ts `workerMemory`). One audit line at a real start
+  /// when it cannot be told (`worker_memory_dir_unknown`, the keys are then left out) or when the folder has no MEMORY.md
+  /// (`worker_memory_dir_empty`); a dry plan says nothing.
+  func memoryForStart(_ id: String, base: [String: String], dry: Bool) -> MainAutoMemory? {
+    // with no arguments recorded, main's are just its permission flag (as `mainCeiling`)
+    let args = options.mainArgs.isEmpty ? (options.permissionFlag.map { [$0] } ?? []) : options.mainArgs
+    let m = MainAutoMemory.resolve(
+      claudeDir: WorkerMcp.claudeDir(home: options.home, env: base), agentDir: options.agentDir, home: options.home, args: args, env: base)
+    if !dry {
+      if m == nil {
+        audit("worker_memory_dir_unknown thread=\(id)")
+      } else if let dir = m?.directory, !FileManager.default.fileExists(atPath: dir + "/MEMORY.md") {
+        audit("worker_memory_dir_empty thread=\(id)")
+      }
+    }
+    return m
   }
 
   /// The opt-in OS sandbox for one start, read from config.json again each time: nil while the switch is off, else the preflight's refusal or
@@ -279,7 +303,8 @@ extension WorkerManager {
       let spec = try WorkerSpec.build(
         specInputs(
           id, s, cwd: cwd, parent: parent, hook: hook, main: main, plan: plan, mcpConfigPath: talosOnly?.path, sessionId: sessionId,
-          resume: true, nonce: Self.dryNonce, base: base, threadFence: threadFenceForStart(id, dry: true), osSandbox: sandbox?.pieces))
+          resume: true, nonce: Self.dryNonce, base: base, threadFence: threadFenceForStart(id, dry: true), osSandbox: sandbox?.pieces,
+          autoMemory: memoryForStart(id, base: base, dry: true), autoContinueAtLimit: autoContinueForStart()))
       let parts = launchSpecParts(spec: spec, plan: plan, talosOnly: talosOnly?.bytes, hook: hook, base: base)
       return .spec(parts, instructions: Self.instructionsHash(spec, parts))
     } catch {

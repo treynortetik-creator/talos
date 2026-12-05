@@ -25,6 +25,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 # the agent folder (CLAUDE_PROJECT_DIR, or the folder this script was reached through), not the plugin release it may sit in
+_tp="$(dirname "$0")/_talos_py.sh"; [ ! -f "$_tp" ] || { . "$_tp"; talos_use_python; }   # python3 by path, never the Apple stub
 [ -n "$ROOT" ] || ROOT="$(python3 "$(dirname "$0")/_agent_root.py" "$0" 2>/dev/null)" || ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT" || exit 2
 [ -f CLAUDE.md ] || { echo "FAIL: no CLAUDE.md in $ROOT" >&2; exit 2; }

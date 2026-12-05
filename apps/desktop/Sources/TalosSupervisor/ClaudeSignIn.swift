@@ -143,20 +143,27 @@ public final class ClaudeSignInCoordinator: @unchecked Sendable {
     claude: String?, env: [String: String], interval: Double = ClaudeSignInPlan.defaultInterval,
     limit: Double = ClaudeSignInPlan.defaultLimit, statusTimeout: Double = ClaudeSignInPlan.statusTimeout
   ) -> Bool {
-    let ok: Bool = lock.withLock {
-      guard task == nil else { return false }
+    // "Waiting" is set inside the lock, before the task exists: a sign-in that ends at once (no Claude) can then never be written over by it.
+    let started: (ok: Bool, cbs: [@Sendable () -> Void]) = lock.withLock {
+      guard task == nil else { return (false, []) }
       if let claude, claude.hasPrefix("/") { session = ClaudeLoginSession(claude: claude, env: env) }
       let s = session
+      var cbs: [@Sendable () -> Void] = []
+      let waiting = State.waiting(ClaudeLoginScreen())
+      if _state != waiting {
+        _state = waiting
+        cbs = (_onChange.map { [$0] } ?? []) + Array(observers.values)
+      }
       task = Task { [weak self] in
         let outcome = await ClaudeSignIn.run(
           claude: claude, env: env, interval: interval, limit: limit, statusTimeout: statusTimeout, session: s,
           onScreen: { [weak self] screen in self?.set(.waiting(screen)) })
         self?.finish(outcome)
       }
-      return true
+      return (true, cbs)
     }
-    if ok { set(.waiting(ClaudeLoginScreen())) }
-    return ok
+    for cb in started.cbs { cb() }
+    return started.ok
   }
 
   private func finish(_ o: ClaudeSignInPlan.Outcome) {

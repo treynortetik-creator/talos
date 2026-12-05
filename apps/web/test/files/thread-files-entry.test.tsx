@@ -1,14 +1,14 @@
 // Where Thread files is offered: the sidebar, the phone menu, and each thread's settings sheet, which opens that thread's
 // folder (/files?t=<id>). A Mac that does not list folders (no files/1) is offered none of them.
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, describe, expect, it, onTestFinished } from 'vitest'
 import { ThreadFilesScreen } from '../../src/features/files/ThreadFiles.tsx'
 import { PhoneChrome } from '../../src/features/phone/PhoneChrome.tsx'
 import { usePhonePanel } from '../../src/features/phone/phoneStore.ts'
-import { ThreadEditor } from '../../src/features/threads/manage/ThreadEditor.tsx'
 import { Sidebar } from '../../src/features/threads/Nav.tsx'
+import { ThreadOverviewPage } from '../../src/features/threads/overview/ThreadOverview.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
 import { renderWith, setup } from '../cards/helpers.tsx'
@@ -37,7 +37,7 @@ function sheet(c: FakeClient) {
   return render(
     <ClientProvider client={c}>
       <MemoryRouter initialEntries={['/t/general']}>
-        <ThreadEditor open onOpenChange={() => {}} thread={thread} />
+        <ThreadOverviewPage thread={thread} tab="settings" />
         <Where />
       </MemoryRouter>
     </ClientProvider>,
@@ -53,7 +53,8 @@ describe('Thread files entry points', () => {
 
   it('the sidebar links to /files', async () => {
     renderWith(<Sidebar />, setup(), '/', '/')
-    expect((await screen.findByRole('link', { name: 'Thread files' })).getAttribute('href')).toBe('/files')
+    fireEvent.keyDown(screen.getByRole('button', { name: /^Settings/ }), { key: 'ArrowUp' }) // opens the sidebar's menu
+    expect((await screen.findByRole('menuitem', { name: 'Thread files' })).getAttribute('href')).toBe('/files')
   })
 
   it('the phone menu links to /files', async () => {
@@ -79,8 +80,9 @@ describe('Thread files entry points', () => {
     expect(view.queryByRole('button', { name: 'Thread files' })).toBeNull()
     cleanup()
     renderWith(<Sidebar />, withoutFiles(setup()), '/', '/')
-    await screen.findByRole('link', { name: 'Nyx' })
-    expect(screen.queryByRole('link', { name: 'Thread files' })).toBeNull()
+    fireEvent.keyDown(screen.getByRole('button', { name: /^Settings/ }), { key: 'ArrowUp' }) // opens the sidebar's menu
+    await screen.findByRole('menuitem', { name: 'Nyx' })
+    expect(screen.queryByRole('menuitem', { name: 'Thread files' })).toBeNull()
   })
 
   it('after a reload, before the Mac has said what it can do, the screen waits instead of saying it does not share folders', async () => {
@@ -107,7 +109,7 @@ describe('Thread files entry points', () => {
     const view = render(
       <ClientProvider client={c}>
         <MemoryRouter initialEntries={['/t/general']}>
-          <ThreadEditor open onOpenChange={() => {}} thread={{ ...t, archived: true }} />
+          <ThreadOverviewPage thread={{ ...t, archived: true }} tab="settings" />
         </MemoryRouter>
       </ClientProvider>,
     )

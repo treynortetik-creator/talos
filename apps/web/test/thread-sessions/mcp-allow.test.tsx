@@ -1,4 +1,4 @@
-// The MCP allow list control in a thread's own-session sheet: off = no list (today's behaviour), on = only the servers
+// The MCP allow list control in a thread's Tools tab: off = no list (today's behaviour), on = only the servers
 // named (talos-app is always there). Each change is one owner-signed thread patch; a refusal goes back to the saved list.
 import {
   AgentConfig,
@@ -11,7 +11,7 @@ import { act, cleanup, render, screen, waitFor, within } from '@testing-library/
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it } from 'vitest'
-import { OwnSession } from '../../src/features/thread-sessions/OwnSession.tsx'
+import { ToolsTab } from '../../src/features/threads/overview/OtherTabs.tsx'
 import { ClientProvider, useTalos } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
@@ -38,10 +38,10 @@ const status: WorkersStatusT = {
   at: '2026-10-30T00:00:00.000Z',
 }
 
-/** The sheet reads its thread from the store, as the app does, so a saved change shows. */
+/** The tab reads its thread from the store, as the app does, so a saved change shows. */
 function Live() {
   const thread = useTalos((s) => s.threads.find((t) => t.id === 'trip')) as ThreadT
-  return <OwnSession thread={thread} />
+  return <ToolsTab thread={thread} />
 }
 
 async function mount(session_opts?: Record<string, unknown>) {

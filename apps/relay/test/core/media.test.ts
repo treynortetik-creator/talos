@@ -1,7 +1,7 @@
 // Media: upload, sniffing, sandbox headers, ranges, sha256 checks, encryption at rest, eviction and rehydrate (spec 5.4).
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { newId, PAGE_CSP, sha256Hex } from '@talos-app/protocol'
+import { FRAME_LINK_TAG, injectFrameLinkScript, newId, PAGE_CSP, sha256Hex } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { isInlineMime, sniffMime } from '../../src/core/sniff.ts'
@@ -159,6 +159,12 @@ describe('media', () => {
     expect(page.headers.get('permissions-policy')).toBe(
       'camera=(), microphone=(), geolocation=(), clipboard-read=(), clipboard-write=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), display-capture=(), fullscreen=()',
     )
+    // links in it leave the frame: the listener comes right after the doctype
+    expect(await page.text()).toBe('<!doctype html>' + FRAME_LINK_TAG + '<title>Report</title><script>1+1</script>')
+    // the raw file is untouched
+    expect(await (await get(relay, `/media/${ref.media_id}`)).text()).toBe(
+      '<!doctype html><title>Report</title><script>1+1</script>',
+    )
     const png = (await (await upload(relay, PNG, { 'content-type': 'image/png' })).json()) as { media_id: string }
     expect((await get(relay, `/media/${png.media_id}/page`)).status).toBe(404)
   })
@@ -290,14 +296,15 @@ describe('an HTML report the Mac sends', () => {
     ['a title first', '<title>Report</title>\n'],
     ['an XML prolog first', '<?xml version="1.0"?>\n<!DOCTYPE html><html><body>'],
     ['a main element first', '<main><h1>Report</h1></main>\n'],
-  ])('546 KB with %s opens as a sandboxed page, byte for byte', async (_name, head) => {
+  ])('546 KB with %s opens as a sandboxed page, its own bytes plus the link script', async (_name, head) => {
     relay = await startTestRelay()
     const bytes = text(head + filler)
     const id = await put(relay, bytes)
     const page = await get(relay, `/media/${id}/page`)
     expect(page.status).toBe(200)
     expect(page.headers.get('content-security-policy')).toBe(PAGE_CSP)
-    expect(sha256Hex(new Uint8Array(await page.arrayBuffer()))).toBe(sha256Hex(bytes))
+    // the page's own bytes, with only the link script added (csp.ts)
+    expect(sha256Hex(new Uint8Array(await page.arrayBuffer()))).toBe(sha256Hex(injectFrameLinkScript(bytes)))
     // the file itself is still a download, never shown in the app's own origin
     const raw = await get(relay, `/media/${id}`)
     expect(raw.headers.get('content-disposition')).toMatch(/^attachment;/)

@@ -2,4 +2,8 @@
 # talos-agent-root: print the agent folder this shell is working for (CLAUDE_PROJECT_DIR, else the folder above the
 # working directory that holds .talos-version). See scripts/_agent_root.py for the rule.
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
-exec python3 "$HERE/../scripts/_agent_root.py" "$HERE/talos-agent-root"
+# python3: the Talos app's (TALOS_PYTHON), else the PATH's, never Apple's install-dialog stub on a Mac with no command line tools (same rule as scripts/_talos_py.sh)
+py="${TALOS_PYTHON:-}"; [ -f "$py" ] && [ -x "$py" ] || py="$(command -v python3)"
+if [ -n "$py" ] && [ "$py" -ef "${TALOS_TEST_SHIM_PYTHON:-/usr/bin/python3}" ]; then { [ "$(uname)" != Darwin ] || { command -v xcode-select >/dev/null 2>&1 && xcode-select -p >/dev/null 2>&1; }; } || py=; fi
+[ -n "$py" ] || { echo "talos-agent-root: no python3 is available (the Talos app provides one; open it to finish setup)" >&2; exit 127; }
+exec "$py" "$HERE/../scripts/_agent_root.py" "$HERE/talos-agent-root"

@@ -10,3 +10,16 @@ export function quietWatch(path: string, onChange: () => void): FSWatcher {
   w.on('error', () => {})
   return w
 }
+
+/** quietWatch on each folder; one that cannot be watched is left out (the poll still runs), the others still are. */
+export function quietWatchEach(paths: string[], onChange: (path: string) => void): FSWatcher[] {
+  const out: FSWatcher[] = []
+  for (const p of paths) {
+    try {
+      out.push(quietWatch(p, () => onChange(p)))
+    } catch {
+      // the poll behind the watch still runs
+    }
+  }
+  return out
+}

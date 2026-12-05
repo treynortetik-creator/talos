@@ -124,6 +124,7 @@ function asSessionJob(hh: Harness) {
     sessionOnly: () => true,
     stop: () => {},
     idle: async () => {},
+    childrenEnded: async () => {},
   }
 }
 

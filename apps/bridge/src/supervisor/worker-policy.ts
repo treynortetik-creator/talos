@@ -336,8 +336,8 @@ export function workerFilesDenyRules(talosHome: string): string[] {
  * without regard to case, so a case variant of the name is covered too (a different file on a case-sensitive disk, still allowed). A
  * folder name with a rule metacharacter, a quote or a control character gets none (the session asks, the safe side), as `fenceSafe` does.
  */
-export function stateFileAllowRules(agentDir: string, threadId: string): string[] {
-  return stateFileRules(agentDir, threadId, '')
+export function stateFileAllowRules(agentDir: string, threadId: string, dir = 'threads'): string[] {
+  return /^[a-z][a-z0-9_]{0,31}$/.test(threadId) ? fileRules(agentDir, `${dir}/${threadId}.state.md`, '') : []
 }
 
 /**
@@ -346,16 +346,16 @@ export function stateFileAllowRules(agentDir: string, threadId: string): string[
  * trailing `/**`, so that deny names the file itself too (Edit: "File is in a directory that is denied", `sed -i` refused; deny beats
  * allow). `<file>/*` names every child and neither the file nor `<file>/`.
  */
-export function stateFileDenyRules(agentDir: string, threadId: string): string[] {
-  return stateFileRules(agentDir, threadId, '/*')
+export function stateFileDenyRules(agentDir: string, threadId: string, dir = 'threads'): string[] {
+  return /^[a-z][a-z0-9_]{0,31}$/.test(threadId) ? fileRules(agentDir, `${dir}/${threadId}.state.md`, '/*') : []
 }
 
-function stateFileRules(agentDir: string, threadId: string, tail: string): string[] {
-  if (!/^[a-z][a-z0-9_]{0,31}$/.test(threadId)) return []
-  const forms = spellings(trimSlash(agentDir))
+/** `Edit( )` rules for the file `rel` under `root` in every spelling of the root (the state file's, or a borrowed BOARD.md), with the same refusals as the state file's. */
+export function fileRules(root: string, rel: string, tail: string): string[] {
+  const forms = spellings(trimSlash(root))
     // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused
     .filter((f) => f.startsWith('/') && !/[*?[\]{}()!\\"'`\0-\x1f\x7f]/.test(f))
-    .map((f) => `${f}/threads/${threadId}.state.md${tail}`)
+    .map((f) => `${f}/${rel}${tail}`)
   return forms.map((f) => `Edit(/${f})`)
 }
 

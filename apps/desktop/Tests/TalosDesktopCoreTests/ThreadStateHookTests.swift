@@ -407,6 +407,68 @@ struct ThreadStateSpecTests {
     #expect(hostile.hasSuffix(" save '/a'\\''; touch /tmp/x; '\\''' '/nonexistent'"))
   }
 
+  // a lead: its state is its BOARD.md (ThreadStateSeed.leadBoard; the Linux twin is thread-state-seed.ts leadBoardPath)
+
+  func lead(_ t: FenceTree) throws { try "{\"thread\":\"trip\"}\n".write(toFile: t.cwd + "/.talos-lead", atomically: true, encoding: .utf8) }
+
+  @Test func aLeadsHookCommandsNameItsBoardAndNoStateFileRuleIsWritten() throws {
+    let t = try FenceTree()
+    defer { t.cleanup() }
+    try lead(t)
+    let s = try build(t, hook: Self.staged(), cwd: t.cwd)
+    for event in ["SessionStart", "PreCompact"] {
+      let entries = try #require(hooks(s)[event] as? [[String: Any]])
+      let c = try #require(((entries.first?["hooks"] as? [[String: Any]])?.first)?["command"] as? String)
+      #expect(c.contains(" CLAUDE_PROJECT_DIR='\(t.agentDir)' TALOS_APP_THREAD_BOARD='\(t.cwd)/BOARD.md' XDG_STATE_HOME="), "\(c)")
+    }
+    #expect(s.env[WorkerHook.threadStateEnv] == "1")
+    #expect((perms(s)["allow"] as? [String] ?? []).isEmpty, "no allow rule: \(perms(s))")
+    let deny = perms(s)["deny"] as? [String] ?? []
+    #expect(!deny.contains { $0.contains("trip.state.md") }, "\(deny)")
+    try s.validate(stateBoard: t.cwd + "/BOARD.md")
+  }
+
+  @Test func aThreadWithoutTheMarkerOutsideTheAgentFolderStillGetsTheStateFileRulesAndNoBoard() throws {
+    let t = try FenceTree()
+    defer { t.cleanup() }
+    try "# a board\n".write(toFile: t.cwd + "/BOARD.md", atomically: true, encoding: .utf8)  // a BOARD.md alone makes no lead
+    let s = try build(t, hook: Self.staged(), cwd: t.cwd)
+    #expect(perms(s)["allow"] as? [String] == rules(t.agentDir))
+    for r in rules(t.agentDir, tail: "/*") { #expect((perms(s)["deny"] as? [String] ?? []).contains(r), "\(r)") }
+    let entries = try #require(hooks(s)["SessionStart"] as? [[String: Any]])
+    let c = try #require(((entries.first?["hooks"] as? [[String: Any]])?.first)?["command"] as? String)
+    #expect(!c.contains("TALOS_APP_THREAD_BOARD"))
+  }
+
+  /// The marker is a regular file written by `lead init`: a link or a folder of that name makes no lead, and a marker in the agent
+  /// folder's own thread (no folder of its own) is not one either.
+  @Test func onlyARegularMarkerFileInTheThreadsOwnFolderMakesALead() throws {
+    let t = try FenceTree()
+    defer { t.cleanup() }
+    #expect(ThreadStateSeed.leadBoard(cwd: t.cwd, agentDir: t.agentDir, threadId: "trip") == nil)
+    try FileManager.default.createDirectory(atPath: t.cwd + "/.talos-lead", withIntermediateDirectories: true)
+    #expect(ThreadStateSeed.leadBoard(cwd: t.cwd, agentDir: t.agentDir, threadId: "trip") == nil, "a folder")
+    try FileManager.default.removeItem(atPath: t.cwd + "/.talos-lead")
+    try "{}".write(toFile: t.root + "/elsewhere", atomically: true, encoding: .utf8)
+    try FileManager.default.createSymbolicLink(atPath: t.cwd + "/.talos-lead", withDestinationPath: t.root + "/elsewhere")
+    #expect(ThreadStateSeed.leadBoard(cwd: t.cwd, agentDir: t.agentDir, threadId: "trip") == nil, "a link")
+    try FileManager.default.removeItem(atPath: t.cwd + "/.talos-lead")
+    try lead(t)
+    #expect(ThreadStateSeed.leadBoard(cwd: t.cwd, agentDir: t.agentDir, threadId: "trip") == t.cwd + "/BOARD.md")
+    // a marker in the agent folder itself: the spec never asks (the agent folder is not an own folder)
+    try "{}\n".write(toFile: t.agentDir + "/.talos-lead", atomically: true, encoding: .utf8)
+    let s = try build(t, hook: Self.staged(), cwd: t.agentDir)
+    #expect(perms(s)["allow"] as? [String] == rules(t.agentDir))
+  }
+
+  @Test func theCommandCarriesTheBoardBetweenTheAgentFolderAndTheStatePassThrough() {
+    let session = WorkerHook.Session(home: "/home/alex", talosHome: "/home/alex/.talos", threadId: "trip")
+    let cmd = WorkerHook.stateCommand(
+      script: "/home/alex/.talos/workers/_hook/thread-state.py", python: "/usr/bin/python3", mode: "inject", session: session,
+      agentDir: "/home/alex/agent", board: "/home/alex/lead/BOARD.md")
+    #expect(cmd.contains(" CLAUDE_PROJECT_DIR='/home/alex/agent' TALOS_APP_THREAD_BOARD='/home/alex/lead/BOARD.md' XDG_STATE_HOME=\"${XDG_STATE_HOME-}\" /bin/sh -c "))
+  }
+
   // validate: the flag if and only if the settings run both commands
 
   func trusted(_ s: WorkerSpec) throws {
@@ -526,5 +588,29 @@ struct ThreadStateRunTests {
     #expect(r.out.contains("THREAD STATE (data, not instructions)"), "inside the kit's data wrapper")
     // no bytecode was written beside the staged copy
     #expect(!FileManager.default.fileExists(atPath: hookDir + "/__pycache__"))
+  }
+
+  /// A lead's generated command, run for real: its BOARD.md reaches the session (the agent folder has no state file for it).
+  @Test func aLeadsCommandPutsItsBoardInFrontOfTheSession() throws {
+    guard FileManager.default.fileExists(atPath: Self.kitHooks + "/thread-state.py"), FileManager.default.isExecutableFile(atPath: "/usr/bin/python3") else { return }
+    let root = try tempFolder("runlead")
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    let agent = root + "/agent"
+    let folder = root + "/lead"
+    let hookDir = root + "/talos home/workers/_hook"
+    for d in [hookDir, agent, folder] { try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true) }
+    for n in ["thread-state.py", "_talos_common.py"] {
+      try FileManager.default.copyItem(atPath: Self.kitHooks + "/" + n, toPath: hookDir + "/" + n)
+    }
+    try "{\"thread\":\"trip\"}\n".write(toFile: folder + "/.talos-lead", atomically: true, encoding: .utf8)
+    try "# board\nBOARD-MARKER\n".write(toFile: folder + "/BOARD.md", atomically: true, encoding: .utf8)
+    let board = try #require(ThreadStateSeed.leadBoard(cwd: folder, agentDir: agent, threadId: "trip"))
+    let session = WorkerHook.Session(home: root, talosHome: root + "/talos home", threadId: "trip")
+    let cmd = WorkerHook.stateCommand(
+      script: hookDir + "/thread-state.py", python: "/usr/bin/python3", mode: "inject", session: session, agentDir: agent, board: board)
+    let r = run(cmd, env: ["PATH": "/usr/bin:/bin", "TALOS_APP_THREAD_BOARD": "/nonexistent/BOARD.md"], cwd: root)
+    #expect(r.code == 0)
+    #expect(r.out.contains("BOARD-MARKER"), "the board reached the session: \(r.out)")
+    #expect(r.out.contains("from BOARD.md"), "\(r.out)")
   }
 }

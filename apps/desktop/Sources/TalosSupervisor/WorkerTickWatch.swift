@@ -180,6 +180,17 @@ extension WorkerManager {
   /// One tmux command for the tick, with its child recorded for the watchdog. tmux runs with the plain basics only: a worker start
   /// that starts the shared server must not make the login env its global env.
   func run(_ argv: [String]) -> RunResult {
+    if !TmuxCommands.isRead(argv) {  // anything that is not a read may change what a pane shows
+      tickReads.clear()
+      TmuxPaneTable.shared(socket: options.socket).invalidate()
+    }
+    // and again when it is done: a read the host made while this ran may have been answered by tmux before it
+    defer {
+      if !TmuxCommands.isRead(argv) {
+        tickReads.clear()
+        TmuxPaneTable.shared(socket: options.socket).invalidate()
+      }
+    }
     let what = TickWatch.what(argv)
     var r = ProcessRunner.run(
       argv, env: LaunchFile.serverBasics(baseEnv()), timeout: options.callTimeout,

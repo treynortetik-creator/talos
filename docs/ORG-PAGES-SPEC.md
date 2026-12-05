@@ -92,13 +92,14 @@ Railway signs a BAA only on its Enterprise plan [9]. A community answer puts it 
 
 **Routes** (all in the route table)
 
-| Route                                                                           | Who                                             | Does                                                                               |
-| ------------------------------------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `POST /bridge/pages`                                                            | Mac, signed                                     | Create or add a version                                                            |
-| `GET /api/pages`, `POST /api/pages/:id/share`, `/unshare`, `/current`, `DELETE` | Owner session; changes signed by the device key | Manage                                                                             |
-| `GET /p/:id`                                                                    | Owner or viewer session                         | The shell: a small trusted page with the app CSP, holding the banner and the frame |
-| `GET /p/:id/frame`                                                              | Owner or viewer session, share checked          | The page bytes, with the sandbox policy                                            |
-| `GET /auth/org/login`, `/callback`, `/logout`                                   | Anyone                                          | OIDC code flow with PKCE                                                           |
+| Route                                                                           | Who                                             | Does                                                                                        |
+| ------------------------------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `POST /bridge/pages`                                                            | Mac, signed                                     | Create or add a version                                                                     |
+| `GET /api/pages`, `POST /api/pages/:id/share`, `/unshare`, `/current`, `DELETE` | Owner session; changes signed by the device key | Manage                                                                                      |
+| `GET /p/:id`                                                                    | Owner or viewer session                         | The shell: a small trusted page with the app CSP, holding the banner and the frame          |
+| `GET /p/:id/frame`                                                              | Owner or viewer session, share checked          | The page bytes, with the sandbox policy                                                     |
+| `GET /p/:id/download`                                                           | Owner session                                   | The current version as an attachment (`.html`), no injected script, under the locked policy |
+| `GET /auth/org/login`, `/callback`, `/logout`                                   | Anyone                                          | OIDC code flow with PKCE                                                                    |
 
 **Access model**
 - **Owner:** unchanged.

@@ -22,6 +22,11 @@ extension WorkerRig {
     #!/bin/bash
     d='\(faultDir)'
     for a in "$@"; do
+      # the pane read is one `list-panes -a` for every session now: a fault of the pane read (or a one-time refusal of `has-session`, which
+      # the look used to ask first) is a fault of it
+      if [ "$a" = list-panes ]; then
+        if [ -f "$d/has-session" ] && [ "$(cat "$d/has-session")" = once ]; then a=has-session; else a=display-message; fi
+      fi
       case "$a" in send-keys\\ *\\ Enter | send-keys\\ *\\ Enter\\ *) a=Enter ;; esac  # the pointer's Enter is the send of an if-shell: one string
       [ "$a" = Enter ] && touch "$d/entered"  # never reset: `afterEnter` is for a test with one pointer's Enter
       case "$a" in

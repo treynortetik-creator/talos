@@ -5,7 +5,7 @@
 // -wal or -shm file. Every field is `{value, source, as_of}`, or `{state: 'unknown', reason}`: a source that cannot be read is said so,
 // never guessed. Each source that can wait (the relay, GitHub, the key store) gets 5 seconds, all at once, so the whole command is back in
 // about 5 seconds even when everything is down. No secret, token, keyed address or message or card text ever reaches the output.
-import { existsSync } from 'node:fs'
+import { existsSync, lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import type { CliIO } from './cli-main.ts'
@@ -37,6 +37,7 @@ import { connectionFileBroken, readConnection, readState } from './relay/files.t
 import { type FetchFn, RelayHttp, RelayHttpError } from './relay-http.ts'
 import { compareSemver, FEED_FRESH_MS, loadReleases, relayReleaseState, releaseFeedTestSeam } from './release-feed.ts'
 import { type BridgeLiveness, bridgeLiveness, runningBridge } from './status-file.ts'
+import { hasRealGit } from './talos-python.ts'
 import { BRIDGE_COMMIT, BRIDGE_VERSION, commitReport } from './version.ts'
 
 export { type GhRun, MAIN_CI_CONTEXTS, parseGitHubRepo } from './facts-dev.ts'
@@ -170,6 +171,10 @@ export async function collectFacts(env: BridgeEnv, deps: FactsDeps = {}): Promis
   // ---- main (a developer's checkout only)
   const mainP: Promise<Field> = (async (): Promise<Field> => {
     const checkout = deps.checkout ?? join(import.meta.dir, '..', '..', '..')
+    // The real git runs only in a clone: a release checkout has no .git, and on a Mac without the command line tools git is Apple's
+    // stub, which opens an install dialog when run. (A test's own git is not that.)
+    if (!deps.git && !(lstatSync(join(checkout, '.git'), { throwIfNoEntry: false }) && hasRealGit()))
+      return no('not a source checkout')
     const git: GitRun = deps.git ?? ((args, cwd, o) => realRunAsync('git', args, { cwd, signal: o.signal }))
     try {
       // the git calls and gh share one 5 s limit; at it every child is killed (their signal)

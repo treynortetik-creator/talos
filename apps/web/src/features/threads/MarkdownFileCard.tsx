@@ -17,7 +17,7 @@ import { mediaUrl, useMediaGate } from './media.ts'
 type Mode = 'rendered' | 'source'
 
 /** The file's text, once the media gate says the bytes are there. */
-function useDocText(url: string, enabled: boolean) {
+export function useDocText(url: string, enabled: boolean) {
   const [text, setText] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)

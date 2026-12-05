@@ -45,6 +45,39 @@ import subprocess
 import sys
 from collections import defaultdict
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import _talos_git as _tg  # noqa: E402  (a real git or none: never Apple's install-dialog stub)
+except ImportError:           # a lone copy of this file without its neighbours: the same rule, inline
+    import shutil as _sh
+    import types as _types
+
+    def _real_git(env=None):
+        env = os.environ if env is None else env
+        g = _sh.which("git", path=env.get("PATH"))
+        if not g:
+            return None
+        stub = env.get("TALOS_TEST_SHIM_GIT") or env.get("TALOS_TEST_SHIM_PYTHON")
+        stubs = [env.get("TALOS_TEST_SHIM_GIT") or "/usr/bin/git", env.get("TALOS_TEST_SHIM_PYTHON") or "/usr/bin/python3"]
+        if any(g == s or (os.path.exists(g) and os.path.exists(s) and os.path.samefile(g, s)) for s in stubs) and (sys.platform == "darwin" or stub):
+            xs = _sh.which("xcode-select", path=env.get("PATH"))   # no xcode-select to ask counts as no tools
+            try:
+                if xs is None or subprocess.run([xs, "-p"], capture_output=True, timeout=10).returncode != 0:
+                    return None
+            except Exception:
+                return None
+        return g
+
+    def _git_dir_above(path):
+        d = os.path.abspath(path)
+        while not os.path.lexists(os.path.join(d, ".git")):
+            if os.path.dirname(d) == d:
+                return None
+            d = os.path.dirname(d)
+        return d
+
+    _tg = _types.SimpleNamespace(real_git=_real_git, git_dir_above=_git_dir_above, source_commit=lambda src: "")
+
 LINK_RE = re.compile(r"\[\[([^\]|#]+)")
 
 # 🔴 TWO PARSER GAPS, BOTH FOUND IN PRACTICE, BOTH FALSE POSITIVES.
@@ -233,9 +266,13 @@ def head_text(path):
     timeout. A missing baseline is not evidence of a violation -- reporting one would
     make every new dossier note fail its first lint, which is the same cry-wolf
     failure in a different coat."""
+    folder = os.path.dirname(os.path.abspath(path)) or "."
+    git_bin = _tg.real_git()
+    if not git_bin or not _tg.git_dir_above(folder):
+        return None                           # no real git (not Apple's stub), or no .git above the file: no baseline
     try:
         r = subprocess.run(
-            ["git", "-C", os.path.dirname(os.path.abspath(path)) or ".",
+            [git_bin, "-C", folder,
              "show", "HEAD:./" + os.path.basename(path)],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=GIT_TIMEOUT)
     except Exception:
