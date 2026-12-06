@@ -34,6 +34,7 @@ import type { BridgeContext } from './context.ts'
 import { cardCreateFrame, cardUpdateFrame } from './frames-out.ts'
 import { writeJsonAtomic } from './fsutil.ts'
 import { machineName } from './owner-words.ts'
+import { mainPermissionPath } from './supervisor/main-sdk-control.ts'
 import { assertFrameFits } from './transport.ts'
 import { SETTINGS_LOCKED } from './trust.ts'
 
@@ -97,6 +98,18 @@ export const PERMISSION_MODE_TEXT = {
     `Asked the Talos app on the Mac to switch Main to ${PERMISSION_MODE_LABEL[mode]}. Sent to the Mac, which saves it and restarts Main when it has finished; the Mac posts whether it saved. If it saves, Main will restart when it has finished what it is doing and this session will end then. The new start waits at the development-channel dialog until the owner confirms it at the Mac (or on the phone card), so Main is quiet until then. The Mac app tells the owner itself.`,
 } as const
 
+export const sdkBypassRefusal = (ctx: BridgeContext, mode: PermissionModeName) =>
+  ctx.env.mainSdk && mode === 'bypass' && !ctx.env.mainBypassAllowed
+    ? 'Bypass all needs Main started with bypass allowed.'
+    : undefined
+
+export const livePermissionRequest = (mode: PermissionModeName) =>
+  `Asked Main to switch this session to ${PERMISSION_MODE_LABEL[mode]}. Main will report whether it changed.`
+const livePermissionSummary = (mode: PermissionModeName) =>
+  mode === 'bypass'
+    ? 'Main could take actions without asking you first. Permission cards would stop.'
+    : 'Main would handle routine prompts and ask you about the rest.'
+
 function waitWords(ms: number): string {
   const s = Math.max(1, Math.ceil(ms / 1000))
   return s < 90 ? `${s} seconds` : `${Math.ceil(s / 60)} minutes`
@@ -110,21 +123,27 @@ export function writePermissionModeRequest(
   ctx: BridgeContext,
   mode: PermissionModeName,
 ): { ok: true } | { ok: false; text: string } {
-  const path = join(ctx.paths.home, PERMISSION_MODE_REQUEST_FILE)
+  const sdk = ctx.env.mainSdk
+  const path = sdk ? mainPermissionPath(ctx.paths.home) : join(ctx.paths.home, PERMISSION_MODE_REQUEST_FILE)
   try {
     lstatSync(path)
-    return { ok: false, text: PERMISSION_MODE_TEXT.pending }
+    return { ok: false, text: sdk ? 'Main still has a permission request to read.' : PERMISSION_MODE_TEXT.pending }
   } catch {
     // nothing there: the way is clear
   }
   const now = ctx.clock.now()
   const last = Number(ctx.store.kvGet(LAST_KEY))
   if (Number.isFinite(last) && last <= now && now - last < AGENT_REQUEST_MIN_GAP_MS)
-    return { ok: false, text: PERMISSION_MODE_TEXT.tooSoon(waitWords(AGENT_REQUEST_MIN_GAP_MS - (now - last))) }
+    return {
+      ok: false,
+      text: sdk
+        ? 'Wait two minutes between permission requests.'
+        : PERMISSION_MODE_TEXT.tooSoon(waitWords(AGENT_REQUEST_MIN_GAP_MS - (now - last))),
+    }
   try {
     writeJsonAtomic(path, { v: 1, action: 'set_permission_mode', mode, control_id: newUlid(), ts: now })
   } catch {
-    return { ok: false, text: PERMISSION_MODE_TEXT.notWritten }
+    return { ok: false, text: sdk ? 'The request could not be sent to Main.' : PERMISSION_MODE_TEXT.notWritten }
   }
   ctx.store.kvSet(LAST_KEY, String(now))
   return { ok: true }
@@ -215,25 +234,28 @@ export class PermissionModeConsent {
   }
 
   private card(mode: PermissionModeName, threadId: string, now: number): CardT | string {
+    const { ctx } = this
     const candidate = {
       id: newId('c'),
       thread_id: threadId,
       kind: 'config' as const,
       title: clipUnits(PERMISSION_MODE_TEXT.title(mode), 120),
-      summary: PERMISSION_MODE_TEXT.summary(mode),
-      destination: [{ label: 'Mac', value: clipUnits(machineName(), 80) }],
+      summary: ctx.env.mainSdk ? livePermissionSummary(mode) : PERMISSION_MODE_TEXT.summary(mode),
+      destination: [{ label: ctx.env.mainSdk ? 'Computer' : 'Mac', value: clipUnits(machineName(), 80) }],
       body: `New permission mode: ${PERMISSION_MODE_LABEL[mode]}`,
       body_format: 'plain' as const,
       fields: [],
       attachments: [],
-      warning: PERMISSION_MODE_TEXT.warning(mode),
+      warning: ctx.env.mainSdk
+        ? 'This applies to this and later turns. When Main restarts the same conversation, it uses the stricter of this mode and its configured mode.'
+        : PERMISSION_MODE_TEXT.warning(mode),
       primary_label: 'Allow',
       kill_label: 'Not now',
       allow_edit: false,
       allow_revise: false,
       risk: 'low' as const,
       origin: 'background' as const,
-      payload: { v: 1, permission_mode: { mode } },
+      payload: { v: 1, permission_mode: { mode, ...(ctx.env.mainSdk ? { runtime: 'sdk' } : {}) } },
       payload_hash: `sha256:${'0'.repeat(64)}`,
       state: 'pending' as const,
       created_at: new Date(now).toISOString(),
@@ -267,12 +289,17 @@ export class PermissionModeConsent {
       return
     }
     ctx.store.kvDelete(NOT_NOW_KEY(mode))
+    const source = (row.binding.payload as { permission_mode?: { runtime?: string } })?.permission_mode?.runtime
+    if ((source === 'sdk') !== !!ctx.env.mainSdk)
+      return this.end(row, false, 'Main changed runtimes before approval. Ask Main again.')
     ctx.config.refresh()
     if (ctx.config.config.settings_lock === true) return this.end(row, false, PERMISSION_MODE_TEXT.lockedAtApproval)
+    const refusal = sdkBypassRefusal(ctx, mode)
+    if (refusal) return this.end(row, false, refusal)
     const w = writePermissionModeRequest(ctx, mode)
     if (!w.ok) return this.end(row, false, w.text)
     ctx.log.security('permission mode change approved by the owner', { card: row.id, mode })
-    return this.end(row, true, PERMISSION_MODE_TEXT.allowed(mode))
+    return this.end(row, true, ctx.env.mainSdk ? livePermissionRequest(mode) : PERMISSION_MODE_TEXT.allowed(mode))
   }
 
   /** Once per process: an Allow that was in flight when the bridge stopped is ended in words, never written again. */

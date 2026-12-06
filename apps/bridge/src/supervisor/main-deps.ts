@@ -1,5 +1,7 @@
 // What MainSupervisor (main.ts) is given: the host, the clock, the settings and every outside effect, so tests can stand in for each.
 import type { MainLaunchConfig, MainStatus, PtyHost } from '@talos-app/protocol'
+import type { ExpiryLine } from '../sdk-thread/auth-expiry.ts'
+import type { MacMainHost } from './main-mac-host.ts'
 import type { MainStateExtras } from './main-state.ts'
 import type { MainEvent } from './notices.ts'
 import type { ProcIdentity } from './proc.ts'
@@ -7,6 +9,7 @@ import type { AgentEntry, Blocker } from './takeover.ts'
 
 export type MainDeps = {
   processEnv?: (pid: number) => Record<string, string> | null // an adopted Main's real one (launch-env.ts adoptedMainEnv)
+  paneArgs?: (args: string[], agentDir: string, env: Record<string, string>, session: string) => string[]
   host: PtyHost
   identity: ProcIdentity
   session: string
@@ -31,6 +34,8 @@ export type MainDeps = {
   audit: (event: string, fields?: Record<string, string>) => void
   /** Tells the owner (a desktop notice, a phone line for a stop): notices.ts decides how. Never throws back into the queue. */
   tell?: (e: MainEvent) => void
+  /** Main (SDK) read `authentication_failed`: the line the owner is to be told, or null (sdk-thread/auth-expiry.ts). */
+  authExpired?: () => ExpiryLine | null
   /** Who else holds Telegram, the bridge or the Talos channel (takeover.ts), given our own process groups; none = []. */
   takeover?: (ourPgids: Set<number>, mainEnv: Record<string, string>) => Promise<Blocker[]>
   /** `claude agents --json` with Main's environment; null when it could not be read. */
@@ -65,4 +70,6 @@ export type MainDeps = {
   firstStart?: { approved: (cfg: MainLaunchConfig) => boolean; talosFolder: (agentDir: string) => boolean }
   /** The security notes Claude Code showed at a first start, once, before the supervisor's Enter (first-start.ts). */
   notesShown?: (text: string[]) => boolean
+  /** A Mac: the facts the app hands the SDK host (main-mac-host.ts). A start waits for them; absent elsewhere. */
+  macSdk?: MacMainHost
 }

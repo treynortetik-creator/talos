@@ -139,6 +139,36 @@ describe('what a Mac set aside under unreadable_threads', () => {
     expect(readFileSync(workersJsonPath(x.home), 'utf8')).toBe(text)
     expect(x.hosts.size).toBe(0)
   })
+  it('keeps the original set-aside keys, order and values when publishing', async () => {
+    const x = setup()
+    const path = workersJsonPath(x.home)
+    const base = JSON.stringify({ ...HEAD, threads: { trip: parked } })
+    const aside = String.raw`{"10":1.0,"2":{"future":"a brace } and a quote \""},"other":1e+2}`
+    const original = `${base.slice(0, -1)},"unreadable_threads":${aside},"nested":{"unreadable_threads":{"decoy":true}}}`
+    writeFileSync(path, original)
+    await x.tick()
+    await x.tick(6)
+    const published = readFileSync(path, 'utf8')
+    expect(published).not.toBe(original)
+    expect(published).toContain(`"unreadable_threads": ${aside}`)
+  })
+
+  it('does not rewrite a registry containing invalid UTF-8', async () => {
+    const x = setup()
+    const path = workersJsonPath(x.home)
+    const base = JSON.stringify({ ...HEAD, threads: { trip: parked } })
+    const original = Buffer.concat([
+      Buffer.from(`${base.slice(0, -1)},"unreadable_threads":{"other":"`),
+      Buffer.from([0xff]),
+      Buffer.from('"}}'),
+    ])
+    writeFileSync(path, original)
+    await x.tick()
+    await x.tick(6)
+    expect(readFileSync(path)).toEqual(original)
+    expect(x.hosts.size).toBe(0)
+  })
+
   it('a file with none has none written', async () => {
     const x = setup()
     seed(x)

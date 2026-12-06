@@ -22,6 +22,7 @@ import { createLogger, nullLogger } from '../src/log.ts'
 import { ownerHost } from '../src/platform.ts'
 import { controlThreadSession } from '../src/router/session-control.ts'
 import { ownerPlace } from '../src/router/status-line.ts'
+import { OWNER_STOP_TEXT } from '../src/sdk-thread/owner-stop.ts'
 import { toolsFor } from '../src/tools/index.ts'
 import { AGENT_TOOLS } from '../src/tools/table.ts'
 import { WorkersReader } from '../src/worker/files.ts'
@@ -162,6 +163,22 @@ describe('thread_session: who may see and call it', () => {
       expect(r.content[0]?.text).toBe('unknown tool thread_session')
       expect(existsSync(wakePath(hh, t))).toBe(false)
     }
+  })
+
+  test('the main session can never write a wake that carries the owner’s stop text', async () => {
+    const hh = await hub()
+    writeWorkers(hh.home, Date.now(), { trip: { state: 'parked' } })
+    for (const action of ['park', 'resume', 'restart', 'fresh'] as const) {
+      controlThreadSession(hh.bridge.ctx, { thread_id: 'trip', action, by: 'main' }, new WorkersReader(hh.home))
+      if (!existsSync(wakePath(hh, 'trip'))) continue
+      const wake = readWakeFile(hh, 'trip')
+      expect(wake.action).not.toBe('command')
+      expect(wake.text ?? '').not.toContain(OWNER_STOP_TEXT)
+      rmSync(wakePath(hh, 'trip'))
+    }
+    // and the tool has no stop action at all
+    expect((await call(hh, { action: 'stop', thread_id: 'trip', why: 'slow' })).error).toBe(true)
+    expect(existsSync(wakePath(hh, 'trip'))).toBe(false)
   })
 
   test('a headless bridge (a scheduled job) calling it is refused, and writes no wake', async () => {

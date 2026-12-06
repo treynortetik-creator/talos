@@ -12,6 +12,7 @@ import {
   NEEDS_YOU_OTHER_PROMPT,
   needsYouStep,
   type StatusNeedsYouT,
+  type ThreadRuntimeT,
   WORKER_NEEDS_YOU_KINDS,
   type WorkerEntryT,
   type WorkerNeedsYouT,
@@ -25,6 +26,20 @@ const HOUR_MS = 60 * 60_000
 const KNOWN: ReadonlySet<string> = new Set(WORKER_NEEDS_YOU_KINDS)
 
 type Line = Pick<WorkerStatusItemT, 'needs_you' | 'stopped_why' | 'started_at' | 'turn_started_at' | 'restarts_1h'>
+
+export function workerStatusItem(thread: string, runtime: ThreadRuntimeT, e: WorkerEntryT | undefined, now: number) {
+  const item: WorkerStatusItemT = { thread_id: thread, runtime, state: e?.state ?? 'off' }
+  if (!e) return item
+  if (e.model) item.model = e.model
+  if (e.cwd) item.cwd = e.cwd
+  if (e.last_turn_at) item.last_turn_at = e.last_turn_at
+  if (e.parked_at) item.parked_at = e.parked_at
+  if (e.error) {
+    item.error = e.error.code
+    item.error_at = e.error.at
+  }
+  return Object.assign(item, statusLine(e, now))
+}
 
 export function statusLine(e: WorkerEntryT, now: number): Line {
   const out: Line = {}

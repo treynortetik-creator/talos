@@ -21,7 +21,8 @@ type Body<
     | 'memory.results'
     | 'memory.graph_result'
     | 'speak.result'
-    | 'voice.local_result',
+    | 'voice.local_result'
+    | 'thread.trace.response',
 > = Omit<FrameOf<T>, 'v' | 'id' | 'ts' | 'type' | 'relay' | 'request_id'>
 
 /** The answer the read-aloud service builds; inbound adds the envelope and `request_id`. */
@@ -112,4 +113,11 @@ export type BugContextBody = Omit<FrameOf<'bug.context_result'>, 'v' | 'id' | 't
 export interface HealthService {
   readonly available: boolean
   stop?(): void
+}
+
+/** An SDK thread's trace (src/sdk-thread/trace.ts): "Behind the curtain". Read only; the page is the runner's own file. */
+export interface ThreadTraceService {
+  readonly mainAvailable?: boolean
+  readonly available: boolean
+  page(f: FrameOf<'thread.trace.request'>): Body<'thread.trace.response'>
 }

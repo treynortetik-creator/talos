@@ -439,6 +439,50 @@ describe('a question the card must show as it is (never refuse on it)', () => {
     expect(await decided).toMatchObject({ reason: 'unblocked' })
   })
 
+  test('shutdown releases a terminal ask after its cards could not be delivered', async () => {
+    const x = await start()
+    const ctx = x.bridge.ctx
+    Object.assign(ctx.transport, { sendDurable: () => Promise.reject(new Error('relay down')) })
+    const decided = ctx.permission.onHookRequest(
+      { thread: 'trip', tool_name: 'AskUserQuestion', tool_input: asked(Q1) },
+      new AbortController().signal,
+    )
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    ctx.questions?.closeAll()
+    expect(await Promise.race([decided, new Promise<void>((resolve) => setImmediate(resolve))])).toMatchObject({
+      reason: 'bridge_stopped',
+    })
+  })
+
+  test('an SDK delivery failure releases the ask and settles a previously tapped card', async () => {
+    const x = await start()
+    const ctx = x.bridge.ctx
+    const send = ctx.transport.sendDurable.bind(ctx.transport)
+    let fail = () => {}
+    let count = 0
+    ctx.transport.sendDurable = (frame) => {
+      if (frame.type === 'card.create' && ++count === 2)
+        return new Promise((_resolve, reject) => {
+          fail = () => reject(new Error('relay down'))
+        })
+      return send(frame)
+    }
+    const decided = ctx.permission.onHookRequest(
+      { thread: 'trip', sdk: true, ack: async () => true, tool_name: 'AskUserQuestion', tool_input: asked(Q1, Q2) },
+      new AbortController().signal,
+    )
+    await eventually(() => expect(questionCards(x)).toHaveLength(1))
+    const card = questionCards(x)[0] as CardT
+    await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 0 })
+    await eventually(() => expect(ctx.ledger.get(card.id)?.state).not.toBe('pending'))
+    fail()
+    expect(await Promise.race([decided, new Promise((resolve) => setImmediate(resolve))])).toMatchObject({
+      decision: 'none',
+      reason: 'send_failed',
+    })
+    expect(ctx.ledger.get(card.id)?.state).toBe('failed')
+  })
+
   test('no card can be sent: the agent is still released after the unblock time (it is never left waiting for ever)', async () => {
     const x = await start(t(300))
     Object.assign(x.bridge.ctx.transport, { sendDurable: () => Promise.reject(new Error('relay down')) })

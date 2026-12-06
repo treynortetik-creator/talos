@@ -14,28 +14,32 @@ struct OnboardingStartFlowTests {
     return f
   }
 
-  private let toStart: [OnboardingFlow.Event] = [.getStarted, .downloadDone(signedIn: true)]
+  private let claudeReady = ReadyFacts(claude: .init(found: true, version: "2.2.0", tooOld: false), account: .init(signedIn: true))
+  private var toStart: [OnboardingFlow.Event] { [.getStarted, .downloadDone, .readinessFacts(claudeReady), .startPressed] }
 
-  @Test func signedInStartsTalosAndOffersNoPairingYet() {
-    var f = OnboardingFlow()
-    f.apply(.getStarted)
-    #expect(f.apply(.downloadDone(signedIn: true)) == [.startAgent])
-    #expect(f.step == .startTalos && f.start == .starting)
+  @Test func startStartsTalosAndOffersNoPairingYet() {
+    var f = at([.getStarted, .downloadDone, .readinessFacts(claudeReady)])
+    #expect(f.apply(.startPressed) == [.startAgent])
+    #expect(f.step == .readiness && f.start == .starting)
     // nothing about pairing is offered or accepted while Talos is starting
     #expect(f.apply(.choosePhone).isEmpty)
     #expect(f.apply(.chooseThisMacOnly).isEmpty)
-    #expect(f.step == .startTalos)
+    #expect(f.step == .readiness)
   }
 
-  @Test func afterSignInTheSameStartRuns() {
-    var f = at([.getStarted, .downloadDone(signedIn: false), .signInPressed])
-    #expect(f.apply(.signInEnded(success: true, message: nil)) == [.startAgent])
-    #expect(f.step == .startTalos)
+  @Test func afterSignInStartWaitsForTheFactsThenTheSameStartRuns() {
+    let out = ReadyFacts(claude: .init(found: true, version: "2.2.0", tooOld: false), account: .init(signedIn: false))
+    var f = at([.getStarted, .downloadDone, .readinessFacts(out), .signInPressed])
+    #expect(f.apply(.signInEnded(success: true, message: nil)) == [.checkReadiness])
+    #expect(f.apply(.startPressed).isEmpty)
+    f.apply(.readinessFacts(claudeReady))
+    #expect(f.apply(.startPressed) == [.startAgent])
+    #expect(f.step == .readiness)
   }
 
-  @Test func theBarStaysOnTheLastStepWhileTalosStartsAndThisMacConnects() {
+  @Test func theBarMovesToTheLastStepOnceTalosIsUpAndThisMacConnects() {
     var f = at(toStart)
-    #expect(f.stepNumber == 3 && f.segments == [.done, .done, .current] && f.isActive)
+    #expect(f.stepNumber == 2 && f.segments == [.done, .current, .todo] && f.isActive, "Starting Talos is on the readiness screen now")
     f.apply(.agentUp(hasServer: true, thisMacPinned: false))
     #expect(f.step == .thisMac && f.stepNumber == 3 && f.isActive)
   }
@@ -83,7 +87,7 @@ struct OnboardingStartFlowTests {
   @Test func aFailedStartStaysOnItsOwnScreenWithTheReasonAndStartAgainStartsAgain() {
     var f = at(toStart)
     #expect(f.apply(.agentFailed("Talos stopped before it was ready.")).isEmpty)
-    #expect(f.step == .startTalos && f.start == .failed("Talos stopped before it was ready."))
+    #expect(f.step == .readiness && f.start == .failed("Talos stopped before it was ready."))
     #expect(f.apply(.startAgainPressed) == [.startAgent])
     #expect(f.start == .starting)
     #expect(f.apply(.startAgainPressed).isEmpty, "Start again is only for a failed start")
@@ -96,10 +100,10 @@ struct OnboardingStartFlowTests {
     #expect(f.apply(.agentUp(hasServer: true, thisMacPinned: false)).isEmpty && f.step == .phone)
   }
 
-  @Test func backFromThePhoneChoiceThenForwardStartsTalosAgainAndSkipsWhatIsDone() {
-    var f = at(toStart + [.agentUp(hasServer: true, thisMacPinned: true), .back])
-    #expect(f.step == .ready && f.continueLit)
-    #expect(f.apply(.continuePressed) == [.startAgent])
+  @Test func backFromThePhoneChoiceThenStartAgainStartsTalosAgainAndSkipsWhatIsDone() {
+    var f = at(toStart + [.agentUp(hasServer: true, thisMacPinned: true), .back, .readinessFacts(claudeReady)])
+    #expect(f.step == .readiness && f.startEnabled)
+    #expect(f.apply(.startPressed) == [.startAgent])
     #expect(f.apply(.agentUp(hasServer: true, thisMacPinned: true)).isEmpty)
     #expect(f.step == .phone)
   }

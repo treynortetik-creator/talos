@@ -46,6 +46,8 @@ struct SettingsView: View {
   @ObservedObject var status = StatusCoordinator.shared
   @State var cfg = DesktopConfig.defaults
   @State var loaded = false
+  /// `sdk_default` as desktop.json says it, read again on every reload: the config holds no copy of it (`SdkDefault`).
+  @State var sdkDefaultOn = false
   // Text fields are saved on Return or when this window goes away, never per keystroke: a half-typed folder must not be the
   // live config (and each save can make the next restart cold).
   @State var drafts = SettingsDrafts()
@@ -92,7 +94,7 @@ struct SettingsView: View {
           switch nav.selected {
           case .agent: agentTab
           case .phone: phoneTab
-          case .access: PermissionsView()
+          case .access: PermissionsView(model: model)
           case .general: generalTab
           case .advanced: advancedTab
           }
@@ -105,6 +107,7 @@ struct SettingsView: View {
     .environment(\.colorScheme, .light)  // cream either way: the text is fixed ink, like the About and update windows
     .onAppear {
       cfg = model.configNow
+      sdkDefaultOn = SdkDefault.read(atPath: SupervisorController.configPath)
       drafts.load(cfg)
       loadLaunch()
       loadThreads()
@@ -119,6 +122,7 @@ struct SettingsView: View {
     // Import and Adopt rewrite desktop.json while this window is open; the boxes follow (unless he is typing in one).
     .onChange(of: model.configRevision) {
       cfg = model.configNow
+      sdkDefaultOn = SdkDefault.read(atPath: SupervisorController.configPath)
       drafts.follow(cfg)
       // Only when the config's line is not already the one on screen: our own save bumps the revision too, and reloading then
       // would wipe the "Saved" note it just set.

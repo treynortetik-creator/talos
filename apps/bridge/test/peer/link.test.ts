@@ -649,3 +649,85 @@ describe('the gate, from an agent run', () => {
     expect((await cli(b, ['peer', 'link', 'third'], { terminal: false })).code).toBe(1)
   })
 })
+
+const NL = String.fromCharCode(10)
+const COULDNT_READ_LINE =
+  "Talos couldn't read your Tailscale settings, so it didn't contact this Tailscale machine. Is Tailscale running?"
+const NOT_OWN_LINE =
+  "This link points at a Tailscale machine that isn't on your own tailnet, so Talos didn't contact it."
+
+describe('a link code that names a tailnet relay', () => {
+  const conn = 'cn_abcdefghijklmnopqrstuv'
+  const tok = 'A'.repeat(43)
+  // The redeem is driven with a fake `tailscale` (the owner's suffix) and a fake name lookup. The refusals happen before any
+  // socket opens, so no packet leaves.
+  async function accept(host: string, suffix: string | undefined, resolve: (h: string) => Promise<string[]>) {
+    await pair()
+    const err: string[] = []
+    const code = await runCli(
+      ['peer', 'accept', `talos-link:${host}/${conn}/${tok}`, '--name', 'home'],
+      {
+        isTerminal: true,
+        out: () => {},
+        err: (l) => err.push(l),
+        prompt: async () => '',
+        readSecret: async () => '',
+        sleep: async () => {},
+        now: () => Date.now(),
+      },
+      { TALOS_APP_HOME: b.home, TALOS_APP_RELAY_URL: b.relay.httpUrl },
+      {
+        peer: {
+          secrets: b.secrets,
+          link: {
+            resolve,
+            tailnetSuffix: async () => (suffix === undefined ? { read: false } : { read: true, suffix }),
+          },
+        },
+      },
+    )
+    return { code, err: err.join(NL) }
+  }
+  const leftNothing = () => {
+    expect(b.relay.peers.rows).toEqual([])
+    expect(readInboundPeers(b.home)).toEqual([])
+  }
+
+  test('a code on ANOTHER tailnet that resolves into the tailnet is refused before any connect, with the plain line', async () => {
+    let asked = 0
+    const r = await accept('mac.other99.ts.net', 'tail1234.ts.net', async () => {
+      asked++
+      return ['fd7a:115c:a1e0::1']
+    })
+    expect(r.code).toBe(1)
+    expect(r.err).toContain(NOT_OWN_LINE)
+    expect(r.err).not.toContain(tok)
+    expect(asked).toBe(1)
+    leftNothing()
+  })
+
+  test('with no tailscale readable, a tailnet-name code that resolves into the tailnet says it could not read, not "not your tailnet"', async () => {
+    const r = await accept('mac.tail1234.ts.net', undefined, async () => ['fd7a:115c:a1e0::1'])
+    expect(r.code).toBe(1)
+    expect(r.err).toContain(COULDNT_READ_LINE)
+    expect(r.err).not.toContain(NOT_OWN_LINE)
+    leftNothing()
+  })
+
+  test('a code on the owner own tailnet that resolves to a private address is refused', async () => {
+    const r = await accept('mac.tail1234.ts.net', 'tail1234.ts.net', async () => ['10.0.0.5'])
+    expect(r.code).toBe(1)
+    expect(r.err).toContain('will not contact')
+    leftNothing()
+  })
+
+  test('a code on the owner own tailnet that resolves to a tailnet address goes through the guard (it is tried, not refused)', async () => {
+    // IPv6 tailnet address: with no tailnet route on this machine the connect fails at once, so no packet leaves
+    const r = await accept('mac.tail1234.ts.net', 'tail1234.ts.net', async () => ['fd7a:115c:a1e0::1'])
+    expect(r.code).toBe(1)
+    expect(r.err).toContain('could not be reached')
+    expect(r.err).not.toContain(NOT_OWN_LINE)
+    expect(r.err).not.toContain('will not contact')
+    leftNothing()
+  })
+})

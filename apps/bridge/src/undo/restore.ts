@@ -40,7 +40,16 @@ import { hasRealGit } from '../talos-python.ts'
 import { fsTypeOf, PROVEN_FS } from './fs-type.ts'
 import { compareToRecord, digestKey, type IgnoredStat, newBudget } from './ignored-digest.ts'
 import { readIgnored, type UndoPointRow } from './points.ts'
-import { cleanEnv, copyIndex, PROBE_PREFIX, QUIET, RESTORE_TMP_PREFIX, realpathOrAncestor } from './snapshot.ts'
+import {
+  cleanEnv,
+  copyIndex,
+  isRestoreTmpName,
+  PROBE_PREFIX,
+  QUIET,
+  RESTORE_TMP_BYTES,
+  RESTORE_TMP_PREFIX,
+  realpathOrAncestor,
+} from './snapshot.ts'
 
 export type RestoreOpts = {
   undoDir: string
@@ -335,11 +344,7 @@ async function gitPlan(g: Git, then: Then | null, takenAt: number, o: RestoreOpt
       extra.stdout
         .split('\0')
         .filter(
-          (p) =>
-            p &&
-            !p.endsWith('/') &&
-            !basename(p).startsWith(PROBE_PREFIX) &&
-            !basename(p).startsWith(RESTORE_TMP_PREFIX),
+          (p) => p && !p.endsWith('/') && !basename(p).startsWith(PROBE_PREFIX) && !isRestoreTmpName(basename(p)),
         ),
       // a repo inside the repo was kept as its commit only: its own untracked and ignored files are in no record
       (await holdsNestedRepo(g)) ? null : then,
@@ -574,7 +579,7 @@ async function copyPlan(row: Point, o: RestoreOpts): Promise<RestorePlan> {
     if (!cur) recreate.push(p)
     else if (!(await same(join(real, p), join(root, p), e, cur))) rewrite.push(p)
   }
-  const added = [...now.keys()].filter((p) => !saved.has(p) && !basename(p).startsWith(RESTORE_TMP_PREFIX))
+  const added = [...now.keys()].filter((p) => !saved.has(p) && !isRestoreTmpName(basename(p)))
   const rw = await splitBlocked(root, rewrite)
   const rc = await splitBlocked(root, recreate)
   // a copy holds every file the folder had, so what it lacks is new; still, nothing is deleted on a file system not
@@ -618,7 +623,7 @@ async function copyBack(from: string, root: string, rel: string): Promise<void> 
   await mkdir(dirname(to), { recursive: true })
   const st = await lstat(from)
   // written next to the target, then renamed over it: a copy that fails leaves the file as it is, never lost or half written
-  const tmp = join(dirname(to), `${RESTORE_TMP_PREFIX}${randomBytes(6).toString('hex')}`)
+  const tmp = join(dirname(to), `${RESTORE_TMP_PREFIX}${randomBytes(RESTORE_TMP_BYTES).toString('hex')}`)
   try {
     if (st.isSymbolicLink()) await symlink(await readlink(from), tmp)
     else {

@@ -24,14 +24,19 @@ export const systemIdentity: ProcIdentity = {
 export async function runTool(argv: string[], env: Record<string, string>, timeoutMs = 10_000): Promise<RunResult> {
   let proc: ReturnType<typeof Bun.spawn>
   try {
-    proc = Bun.spawn(argv, { env, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' })
+    // its own process group: the time limit ends the whole group, so a child that keeps the pipes open cannot outlive it
+    proc = Bun.spawn(argv, { env, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', detached: true } as never)
   } catch (e) {
     return { ok: false, status: 127, out: '', err: (e as Error).message, timedOut: false }
   }
   let timedOut = false
   const timer = setTimeout(() => {
     timedOut = true
-    proc.kill('SIGKILL')
+    try {
+      process.kill(-proc.pid, 'SIGKILL')
+    } catch {
+      proc.kill('SIGKILL')
+    }
   }, timeoutMs)
   try {
     const [out, err, status] = await Promise.all([

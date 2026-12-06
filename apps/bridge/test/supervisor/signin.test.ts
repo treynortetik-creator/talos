@@ -529,11 +529,12 @@ describe('who is resumed, and how often a login is tried with nobody there', () 
     await x.spell()
     expect(x.started()).toBe(3)
     ownerAt = x.clock.t
+    expect(x.d.expired('t2')).toBe('card')
     await x.spell()
     expect(x.started()).toBe(4)
   })
 
-  it('a spell where nobody is signed out gives the tries back', async () => {
+  it('a spell with no signed-out threads preserves exhausted tries', async () => {
     let threads = ['t1']
     const x = deadDriver({ threads: () => threads })
     for (let i = 0; i < 4; i++) await x.spell()
@@ -542,7 +543,7 @@ describe('who is resumed, and how often a login is tried with nobody there', () 
     await x.d.tick()
     threads = ['t1']
     await x.spell()
-    expect(x.started()).toBe(4)
+    expect(x.started()).toBe(3)
   })
 
   it('a thread that signed out while the login waited is resumed with the others', async () => {

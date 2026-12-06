@@ -136,11 +136,27 @@ export function handoffSince(db: Database, sinceMs: number, now: number): boolea
 /** True when the lead of `thread` handed main anything (its words, which may carry what it read) after `sinceMs`. */
 export function leadSpokeSince(db: Database, thread: string, sinceMs: number, now: number): boolean {
   try {
-    return !!db
-      .query("SELECT 1 FROM handoffs WHERE lead = ? AND dir = 'to_main' AND at > ? AND at <= ? LIMIT 1")
-      .get(thread, sinceMs, now)
+    return (
+      !!db
+        .query("SELECT 1 FROM handoffs WHERE lead = ? AND dir = 'to_main' AND at > ? AND at <= ? LIMIT 1")
+        .get(thread, sinceMs, now) || fleetSpokeSince(db, sinceMs, now, thread)
+    )
   } catch {
     return false // no table yet: nothing was ever handed off
+  }
+}
+
+/** A fleet message (another machine's words, peer/fleet-arrival.ts) reached `thread` (any thread when it is left out) after `sinceMs`: it counts as a lead's hand-off does. */
+export function fleetSpokeSince(db: Database, sinceMs: number, now: number, thread?: string): boolean {
+  try {
+    return !!db
+      .query(
+        `SELECT 1 FROM fleet_spoke WHERE at > ? AND at <= ? ${thread === undefined ? '' : 'AND thread = ?'} LIMIT 1`,
+      )
+      .get(...(thread === undefined ? [sinceMs, now] : [sinceMs, now, thread]))
+  } catch (e) {
+    if (!/no such table/i.test((e as Error).message)) throw e
+    return false // no fleet message was ever taken here
   }
 }
 
@@ -150,7 +166,10 @@ export function leadSpokeSince(db: Database, thread: string, sinceMs: number, no
  */
 export function anyLeadSpokeSince(db: Database, sinceMs: number, now: number, failClosed = false): boolean {
   try {
-    return !!db.query("SELECT 1 FROM handoffs WHERE dir = 'to_main' AND at > ? AND at <= ? LIMIT 1").get(sinceMs, now)
+    return (
+      !!db.query("SELECT 1 FROM handoffs WHERE dir = 'to_main' AND at > ? AND at <= ? LIMIT 1").get(sinceMs, now) ||
+      fleetSpokeSince(db, sinceMs, now)
+    )
   } catch (e) {
     if (failClosed && !/no such table/i.test((e as Error).message)) throw e
     return false

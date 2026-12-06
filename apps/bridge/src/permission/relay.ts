@@ -2,11 +2,9 @@
 // bridge; the bridge turns it into a `kind:'permission'` card and answers with a verdict ONLY after an owner-signed
 // `card.resolve` passes the SPEC 4.5 ledger checks. A tap approves (the owner's rule, 2026-11-13): no step-up; a part of
 // the call that is not shown, or an older Claude Code, is a note on the card, not a refusal.
-//
 // Fail closed where no answer can be delivered: an unreadable request, a failed card send, a restart, a stale or unsigned
-// frame, a closed or repeated id all end with NO verdict, so the prompt stays open at the Mac. The only
-// message this module ever sends to Claude Code with `allow` is the one at the end of `onResolved`, and only on the path
-// where permissionVerdictFor() said so.
+// frame, a closed or repeated id all end with NO verdict, so the prompt stays open at the Mac. The only `allow` this module
+// sends Claude Code is the one at the end of `onResolved`, on the path where permissionVerdictFor() said so.
 
 import { join } from 'node:path'
 import {
@@ -35,14 +33,15 @@ import { agentDirFromEnv } from '../last-good.ts'
 import { say } from '../owner-words.ts'
 import { mainLockApplied } from '../supervisor/launch-notes.ts'
 import { assertFrameFits, type DurableResult } from '../transport.ts'
-import { peerIsMainSession, roomFor, storeFromOwnerTap, toolScope } from './always-tools.ts'
+import { peerIsMainSession, ppidViaPs, roomFor, storeFromOwnerTap, toolScope } from './always-tools.ts'
 import { askRuleFiles, askRulesIn } from './ask-rules.ts'
 import { askRuleMatches, BYPASS_MODE } from './ask-why.ts'
 import { type Explainer, type ExplainRequest, explainRequestOf, explainToCard } from './explainer.ts'
 import { agentFileWarning } from './frontmatter-risk.ts'
 import { renderHookCall } from './hook-render.ts'
 import { noteMainHook } from './main-hook-note.ts'
-import { parseQuestions } from './question.ts'
+import { hostedMainPids } from './main-sdk-proof.ts'
+import { parseQuestions, parseSdkQuestions } from './question.ts'
 import type {
   ChannelRequest,
   HookDecision,
@@ -53,6 +52,7 @@ import type {
   RelayNote,
   ResolveOutcome,
 } from './relay-types.ts'
+import { sdkSessionOk } from './sdk-ask.ts'
 import { ResultWatch, safeTranscriptPath } from './transcript-watch.ts'
 
 export type { HookDecision, HookRequest, PreCheck, ResolveOutcome }
@@ -114,7 +114,10 @@ export class PermissionRelay {
   private recentRelay: RelayNote[] = []
   /** Open hook cards (cardId) that won over the channel's card and wait for a channel request that is not here yet. */
   private readonly hookOffers = new Map<string, HookOffer>()
-  private sessionPids = new Set<number>()
+  private ancestors: readonly number[] = []
+  private get sessionPids(): readonly number[] {
+    return this.ctx.independentOfMain ? hostedMainPids(this.ctx.paths.home, ppidViaPs) : this.ancestors
+  }
   private readonly graceWake = new Set<() => void>()
   private hookGraceMs = HOOK_RELAY_GRACE_MS
   private hookMaxWaitMs = HOOK_MAX_WAIT_MS
@@ -225,7 +228,7 @@ export class PermissionRelay {
 
   /** The ancestors of this bridge. The Claude Code it is the channel of is one of them: only its hook can have a relay twin. */
   setSessionPids(pids: readonly number[]) {
-    this.sessionPids = new Set(pids)
+    this.ancestors = [...pids]
   }
 
   /** Test seam: the two hook timings. */
@@ -427,6 +430,7 @@ export class PermissionRelay {
       no_channel: 'Not sent: Claude Code is not connected to Talos right now (the session may have ended).',
       send_failed: 'Not sent: Claude Code did not take the answer (it may have answered or closed the prompt).',
       permission_hidden: `Not sent: ${PERMISSION_REPEAT_WARNING}`,
+      not_waiting: 'Not sent: that request is no longer waiting.',
     }
     const fail = (reason: string, code: ErrorCodeT): ResolveOutcome => {
       const text = WHY[reason] ?? 'Not sent to Claude Code.'
@@ -506,6 +510,7 @@ export class PermissionRelay {
       }
       if (!sent) return fail('send_failed', 'internal')
     }
+    if (p.ack && v.verdict.behavior === 'allow' && !(await p.ack())) return fail('not_waiting', 'permission_closed')
     this.unwatch(row.id) // answered: nothing is left to watch for
     if (v.verdict.behavior !== 'allow') return { ok: true } // a deny has no result to report: the inbound pipeline closes it `done`, like any killed card
     ctx.ledger.finish(row.id, true)
@@ -711,13 +716,13 @@ export class PermissionRelay {
    */
   async onHookRequest(req: HookRequest, signal: AbortSignal): Promise<HookDecision> {
     const r = await this.decideHook(req, signal)
-    noteMainHook(this.ctx, req, r, [...this.sessionPids])
+    noteMainHook(this.ctx, req, r, this.sessionPids)
     return r
   }
 
   /** The claude process this bridge is the channel of (the first of `sessionPids`), or undefined before they are known. */
   mainPid(): number | undefined {
-    return [...this.sessionPids][0]
+    return this.sessionPids[0]
   }
 
   private async decideHook(req: HookRequest, signal: AbortSignal): Promise<HookDecision> {
@@ -739,24 +744,26 @@ export class PermissionRelay {
     const { ctx } = this
     const none = (reason: string): HookDecision => ({ decision: 'none', reason })
     // an open AskUserQuestion is mirrored as a card per question and answered through the hook (permission/question.ts); any other input shape is an ordinary prompt
-    if (req.tool_name === 'AskUserQuestion' && ctx.questions) {
-      const asked = parseQuestions(req.tool_input)
-      if (asked) return ctx.questions.ask(req, asked, signal)
+    if (req.tool_name === 'AskUserQuestion' && (ctx.questions || req.sdk)) {
+      const asked = (req.sdk ? parseSdkQuestions : parseQuestions)(req.tool_input)
+      if (asked && ctx.questions) return ctx.questions.ask(req, asked, signal)
+      if (req.sdk) return none('unreadable') // an SDK thread's question is never turned into a plain permission card
     }
     const call = renderHookCall(req.tool_name, req.tool_input)
     if (!call) return none('unreadable')
     // Only the session this bridge is the channel of can have a relay twin: Claude Code sends that session's prompt to the
     // channel too. A twin means the relay card answers it; a second card would be a double.
-    const mainSession = req.thread === undefined && req.pid !== undefined && this.sessionPids.has(req.pid)
+    const sessionPids = this.sessionPids
+    const mainSession = req.thread === undefined && req.pid !== undefined && sessionPids.includes(req.pid)
     const relayMayCarry = mainSession && this.enabled
     // the scope an "Always allow" tap on this call's card would keep its rules in: a proven thread, or Main only when the socket's own peer
     // proves it (always-tools.ts peerIsMainSession); never the pid the hook reports about itself
     // (the proof walks the process tree, a few blocking `ps` calls: only for a call that has a rule to offer at all)
     const offered = validSessionOffer(req.tool_name, req.suggest?.rules) !== undefined
-    const scope = toolScope(
-      req,
-      offered && mainSession && peerIsMainSession(req.peer_pid, req.pid, [...this.sessionPids]),
-    )
+    // an SDK thread's tap is answered by the runner, which reads no stored rule: nothing is offered to keep
+    const scope = req.sdk
+      ? undefined
+      : toolScope(req, offered && mainSession && peerIsMainSession(req.peer_pid, req.pid, sessionPids))
     // A Main-session hook that carries a session offer WINS over the channel's card: the channel verdict has no field for a session
     // rule, so the owner must see the hook's card (with its third button) and answer through the hook. The same check the composer uses.
     const hookWins = relayMayCarry && offered
@@ -807,7 +814,7 @@ export class PermissionRelay {
     const careful = `${onceOnly ? 'The extra lock is on, so this can only be allowed once. ' : ''}${
       found.length > 0 ? `Careful: ${found.join('; ')}. ` : ''
     }`
-    const shown = [call.description, who].filter(Boolean).join(' ')
+    const shown = [req.note, call.description, who].filter(Boolean).join(' ')
     const request = {
       request_id: requestId,
       tool_name: req.tool_name,
@@ -830,7 +837,8 @@ export class PermissionRelay {
       client_version: PERMISSION_MIN_CLIENT_VERSION,
       deny_note: true, // this card's Deny goes to the hook, whose deny answer can carry the owner's words
       // a rule Claude Code offered, plain enough to show: the card offers "for this session" too (permission.ts refuses an offer it cannot show whole)
-      ...(req.suggest && !onceOnly ? { session_allow: req.suggest } : {}),
+      ...(req.suggest && !onceOnly && sdkSessionOk(req, request) ? { session_allow: req.suggest } : {}),
+      ...(req.default_no ? { default_no: true } : {}),
       ...(this.askedWhy(req, mainSession) ? { asked_why: 'your_rule' as const } : {}),
       ...(this.explainer ? { explain: true } : {}),
       // the relay may be asking the same thing in a card of its own (its preview did not match exactly): say so, keep Allow
@@ -853,6 +861,7 @@ export class PermissionRelay {
     assertFrameFits(frame)
     ctx.ledger.create(card)
     this.pending.set(card.id, { card, requestId, hook: true, ...(scope !== undefined ? { scope } : {}) })
+    if (req.ack) this.pending.get(card.id)!.ack = req.ack // an SDK card: its allow counts only when the thread's ask took it
     this.watchResult(card.id, req)
     if (hookWins && !twin)
       this.hookOffers.set(card.id, { tool: req.tool_name, json: normPreview(call.json), at: nowMs })

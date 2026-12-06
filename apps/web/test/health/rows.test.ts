@@ -151,3 +151,63 @@ describe('typingRows (the deaf-thread alarm)', () => {
     ).toContain('1 try refused')
   })
 })
+
+describe('the Claude account row', () => {
+  const withAccount = (account: { plan_label: string | null; problem: string | null }) =>
+    statusOf({ beat: { ...statusOf().beat!, account } })
+  it('shows the plan label as it is read, "Claude Max Subscription"', () => {
+    const row = healthRows(withAccount({ plan_label: 'Claude Max Subscription', problem: null }), {
+      scheduler: undefined,
+    }).find((x) => x.id === 'account')
+    expect(row).toMatchObject({ label: 'Claude account', tone: 'ok', detail: 'Claude Max Subscription' })
+  })
+  it('shows the sentence, in red, when Talos will not start on the account', () => {
+    const sentence = "Talos runs on a Claude Pro or Max subscription. This computer's Claude is using an API key."
+    const row = healthRows(withAccount({ plan_label: null, problem: sentence }), { scheduler: undefined }).find(
+      (x) => x.id === 'account',
+    )
+    expect(row).toMatchObject({ tone: 'bad', detail: sentence })
+  })
+  it('has no row from an older bridge, or while the bridge is offline', () => {
+    expect(healthRows(statusOf(), { scheduler: undefined }).some((x) => x.id === 'account')).toBe(false)
+    const off = statusOf({
+      bridge: { online: false, last_seen: null, down_since: null },
+      beat: { ...statusOf().beat!, account: { plan_label: 'Claude Max Subscription', problem: null } },
+    })
+    expect(healthRows(off, { scheduler: undefined }).some((x) => x.id === 'account')).toBe(false)
+  })
+})
+
+describe('the Claude install row', () => {
+  const withInstall = (claude_install: {
+    phase: 'checking' | 'installing' | 'verifying' | 'done' | 'failed'
+    reason: string | null
+  }) => statusOf({ beat: { ...statusOf().beat!, claude_install } })
+  const rowOf = (s: ReturnType<typeof statusOf>, host?: 'mac' | 'windows' | 'linux' | null) =>
+    healthRows(s, { scheduler: undefined, ...(host === undefined ? {} : { host }) }).find((x) => x.id === 'claude')
+  it.each(['checking', 'installing', 'verifying'] as const)(
+    'says "Installing Claude on <computer>…" while it is %s',
+    (phase) => {
+      expect(rowOf(withInstall({ phase, reason: null }))).toMatchObject({
+        label: 'Claude',
+        tone: 'warn',
+        detail: 'Installing Claude on your Mac…',
+      })
+      expect(rowOf(withInstall({ phase, reason: null }), 'windows')?.detail).toBe('Installing Claude on your PC…')
+      expect(rowOf(withInstall({ phase, reason: null }), 'linux')?.detail).toBe('Installing Claude on your computer…')
+    },
+  )
+  it('shows the reason in red when it failed', () => {
+    const reason = "The installer finished but this computer can't find Claude."
+    expect(rowOf(withInstall({ phase: 'failed', reason }))).toMatchObject({ tone: 'bad', detail: reason })
+  })
+  it('has no row when done, from an older bridge, or while the bridge is offline', () => {
+    expect(rowOf(withInstall({ phase: 'done', reason: null }))).toBeUndefined()
+    expect(rowOf(statusOf())).toBeUndefined()
+    const off = statusOf({
+      bridge: { online: false, last_seen: null, down_since: null },
+      beat: { ...statusOf().beat!, claude_install: { phase: 'installing', reason: null } },
+    })
+    expect(rowOf(off)).toBeUndefined()
+  })
+})

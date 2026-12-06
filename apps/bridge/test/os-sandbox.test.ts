@@ -51,6 +51,7 @@ import { foldsCase, mainArgsWithGuards } from '../src/supervisor/worker-policy.t
 import { buildWorkerSpec, validateSpec, type WorkerInputs, WorkerSpecRefused } from '../src/supervisor/worker-spec.ts'
 import { agentUnlessLocked, terminalOnly } from '../src/talos.ts'
 import { SETTINGS_LOCKED } from '../src/trust.ts'
+import { HANDOFF_FILE } from '../src/worker-lifecycle/switch.ts'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -122,6 +123,23 @@ describe('the settings it builds', () => {
     for (const n of HOME_NEVER) expect(OS_SANDBOX_DENY_READ).toContain(n)
     for (const n of KEY_FILES) expect(p.sandbox.filesystem.denyRead).toContain(join(home, n))
   })
+
+  test.each(['linux', 'darwin'] as const)(
+    'the %s settings protect the worker records before a session starts',
+    (platform) => {
+      const home = makeHome()
+      const { sandbox } = osSandboxSettings({ talosHome: home, userHome: tmp('user-'), folder: folderOf(), platform })
+      const paths = sandbox.filesystem.denyWrite
+      for (const name of ['workers/_main/live.json', 'workers/thread/nonce', 'desktop-settings-handoff.json']) {
+        const file = join(home, name)
+        expect(
+          paths.some((path) => path === file || file.startsWith(`${path}/`)),
+          name,
+        ).toBe(true)
+      }
+      expect(sandbox.failIfUnavailable).toBe(true)
+    },
+  )
 
   test('every rule path is the real one when the home and the folder are symlinks', () => {
     const home = makeHome()
@@ -313,6 +331,22 @@ describe('the preflight: every protected file has one name', () => {
     const home = makeHome()
     linkSync(join(home, 'secrets', 'item'), join(tmp('tsbx-else-'), 'sneaky'))
     expect(osSandboxPreflight(home)).toMatch(/^secrets\/item has another name on this disk/)
+  })
+  test('a hard link to a thread’s session-handoff is refused: a session must not be able to forge the hand-over', () => {
+    const home = makeHome()
+    mkdirSync(join(home, 'workers', 'trip'), { recursive: true })
+    writeFileSync(join(home, 'workers', 'trip', HANDOFF_FILE), '{"session_id":null,"owed":false}\n')
+    linkSync(join(home, 'workers', 'trip', HANDOFF_FILE), join(tmp('tsbx-else-'), 'sneaky'))
+    expect(osSandboxPreflight(home)).toMatch(/^workers\/trip\/session-handoff has another name on this disk/)
+  })
+  test('the traces (threads/) are write-denied, and a hard link to one is refused: an agent cannot rewrite its own trace', () => {
+    expect(OS_SANDBOX_DENY_WRITE).toContain('threads')
+    const home = makeHome()
+    mkdirSync(join(home, 'threads'), { recursive: true })
+    writeFileSync(join(home, 'threads', 'trip.trace.jsonl'), '{}\n')
+    expect(osSandboxPreflight(home)).toBeNull()
+    linkSync(join(home, 'threads', 'trip.trace.jsonl'), join(tmp('tsbx-else-'), 'sneaky'))
+    expect(osSandboxPreflight(home)).toMatch(/^threads\/trip\.trace\.jsonl has another name on this disk/)
   })
   test('a symlink in place of a protected file is refused', () => {
     const home = makeHome()

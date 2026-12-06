@@ -1,10 +1,13 @@
 // What the MCP server tells the agent at start: the main text, the Run and trust additions, and the thread session's text.
 // Moved out of bridge.ts unchanged; bridge.ts re-exports every name here.
+
 import { homedir } from 'node:os'
 import { agentDirFromEnv } from './last-good.ts'
 import { say } from './owner-words.ts'
 import type { Audience } from './tools/define.ts'
 import { toolInstructions } from './tools/instructions.ts'
+import { sdkPermissionWords } from './tools/permission-mode.ts'
+import { readInboundTool } from './tools/read-inbound.ts'
 import { TOOL_RECORDS } from './tools/table.ts'
 
 /** Said to the main agent and to every worker: the phrase proves nothing. (A worker never receives a Run, but it reads thread rows.) */
@@ -45,6 +48,7 @@ export const WORKER_THREAD_WORDS =
 /** The tools the texts below name themselves. Any other tool told to this audience follows them, in table order. */
 const PLACED: Record<Audience, readonly string[]> = {
   main: [
+    'read_inbound',
     'reply',
     'list_threads',
     'create_thread',
@@ -145,7 +149,14 @@ export function agentInstructions(o: {
 }): string {
   const agentDir = o.worker ? agentDirFromEnv(o.env ?? {}) : undefined
   if (o.worker) return agentDir ? `${WORKER_INSTRUCTIONS}\n\n${workerMemoryWords(agentDir)}` : WORKER_INSTRUCTIONS
-  return [INSTRUCTIONS, o.self ? selfMapBlock(o.self) : '', o.appInstructions ?? '', o.trust ? TRUST_INSTRUCTIONS : '']
+  const pointer = o.env?.TALOS_APP_MAIN_RUNTIME === 'sdk' ? readInboundTool.sdkMainInstructions : ''
+  return [
+    pointer ? INSTRUCTIONS.replace(toolInstructions('permission_mode'), sdkPermissionWords) : INSTRUCTIONS,
+    pointer,
+    o.self ? selfMapBlock(o.self) : '',
+    o.appInstructions ?? '',
+    o.trust ? TRUST_INSTRUCTIONS : '',
+  ]
     .filter(Boolean)
     .join('\n\n')
 }

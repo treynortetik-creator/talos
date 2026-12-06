@@ -23,6 +23,7 @@ import { type LimitKind, usageLimitWords } from './usage-limit.ts'
 
 /** What Main's supervisor reports, for the owner. */
 export type MainEvent =
+  | { kind: 'sdk_line'; text: string }
   /** `unattended`: Main restarted after a crash and now waits for the owner (nobody may be at this computer). */
   | { kind: 'needs_you'; needs: MainNeedsYou; unattended?: boolean }
   /** Main is running again after a crash; `resumed`: it resumed the conversation (not a new one). */
@@ -30,7 +31,7 @@ export type MainEvent =
   /** `gaveUp`: a restart after a crash could not launch at all, MAIN_RESTART.cannot_launch_tries times. */
   | { kind: 'stopped'; reason: MainStopReason; gaveUp?: boolean }
   /** Another session holds Telegram, the bridge or the channel: nothing was started. */
-  | { kind: 'blocked'; blockers: Blocker[]; afterCrash?: boolean }
+  | { kind: 'blocked'; blockers: Blocker[]; afterCrash?: boolean; sdk?: boolean }
   /** One plain line for the owner that changes nothing (the extra lock stays on though config.json could not be read). */
   | { kind: 'lock_note'; text: string }
 
@@ -66,6 +67,7 @@ const DIALOG_NAMES: Record<string, string> = {
  */
 export function noticeFor(e: MainEvent, agent: string | null, clock: string, view: string): Notice | null {
   const who = cleanAgentName(agent)
+  if (e.kind === 'sdk_line') return { notice: 'restored', title: 'Talos', body: e.text, phone: e.text }
   if (e.kind === 'lock_note') return { notice: 'restored', title: 'Talos', body: e.text, phone: null }
   if (e.kind === 'restarted_after_crash')
     return {
@@ -132,14 +134,17 @@ export function noticeFor(e: MainEvent, agent: string | null, clock: string, vie
   }
   if (e.kind === 'blocked') {
     const first = e.blockers[0]
+    const body = first ? blockerText(first, e.sdk) : 'Another Claude session holds the channels'
     return {
       notice: 'start_blocked',
       title: 'Another session holds the channels',
-      body: first ? blockerText(first) : 'Another Claude session holds the channels',
+      body,
       // a restart after a crash that cannot go on: nobody may be at this computer
-      phone: e.afterCrash
-        ? `${who} crashed, and Talos could not restart it: another Claude session holds the channels (${clock})`
-        : null,
+      phone: e.sdk
+        ? body
+        : e.afterCrash
+          ? `${who} crashed, and Talos could not restart it: another Claude session holds the channels (${clock})`
+          : null,
     }
   }
   if (e.kind === 'stopped') {

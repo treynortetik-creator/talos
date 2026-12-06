@@ -32,6 +32,8 @@ describe('tools', () => {
         ...PAGE_BRIDGE_TOOLS,
         'handoff',
         'peer_send',
+        'fleet_send',
+        'fleet_status',
         'thread_session',
         'restart_main',
         'permission_mode',
@@ -86,6 +88,19 @@ describe('tools', () => {
     expect(att?.name).toBe('report.txt')
     const stored = h.relay.media.get(att?.media_id as string)
     expect(stored?.sha256).toBe(att?.sha256)
+  })
+
+  test('reply keeps the extension when shortening a Unicode filename for upload', async () => {
+    h = await startHarness()
+    const dir = tempHome('talos-files-')
+    const p = join(dir, `${'f'.repeat(199)}🌱.txt`)
+    writeFileSync(p, 'notes')
+    const res = await h.bridge.callTool('reply', { thread_id: 'general', text: 'notes', files: [p] })
+    expect(res.isError).toBeFalsy()
+    const frame = await h.relay.expectFrame('reply', (r) => r.message.text === 'notes', { direction: 'from_bridge' })
+    const attachment = frame.message.attachments[0]
+    expect(attachment?.name).toBe(`${'f'.repeat(196)}.txt`)
+    expect(h.relay.media.get(attachment?.media_id as string)?.name).toBe(attachment?.name)
   })
 
   test('every uploaded file carries its name and a mime to the relay (downloads must not become "upload")', async () => {

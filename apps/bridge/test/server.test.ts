@@ -151,6 +151,15 @@ describe('stdio server', () => {
     t(60_000),
   )
 
+  test('a bridge with a long build version connects to the relay', async () => {
+    const version = 'web-bundle-12345678-1234-g123456789-dirty'
+    const r = await rig({ env: { APP_VERSION: version } })
+    await r.relay.expectFrame('challenge', () => true, { direction: 'to_bridge', timeoutMs: BRIDGE_UP_MS })
+    const hello = await r.relay.expectFrame('hello', (f) => f.role === 'bridge', { direction: 'from_bridge' })
+    expect(hello.client.version).toBe(version.slice(0, 40))
+    await r.relay.expectFrame('ready', () => true, { direction: 'to_bridge' })
+  })
+
   test('a saved permission_relay false keeps the permission capability off', async () => {
     const r = await rig({ permissionRelay: false })
     expect(r.claude.serverCapabilities?.experimental).toHaveProperty('claude/channel')
@@ -246,6 +255,8 @@ describe('stdio server', () => {
         ...PAGE_BRIDGE_TOOLS,
         'handoff',
         'peer_send',
+        'fleet_send',
+        'fleet_status',
         'thread_session',
         'restart_main',
         'permission_mode',

@@ -301,6 +301,25 @@ describe('frames and the credit', () => {
       expect(view()).toEqual({ phase: 'ended', words: BROWSER_WORDS.unusable })
       expect(sentOf('browser.close')).toHaveLength(1)
     })
+    it.each([3, 5])('closes a full undrawn window when frame %s alone fails to decode', async (undecodable) => {
+      const fail = { n: 0 }
+      failing(fail)
+      await watching()
+      const big = b64urlEncode(new Uint8Array(180 * 1024 + 1))
+      for (const seq of [3, 4, 5]) {
+        if (seq === undecodable) {
+          fail.n = 2
+          frame(seq, bad)
+        } else {
+          frame(seq, { ...bad, jpeg: big })
+        }
+        await flush()
+        if (seq < 5) expect(view().phase).toBe('watching')
+      }
+      expect(view()).toEqual({ phase: 'ended', words: BROWSER_WORDS.unusable })
+      expect(sentOf('browser.ack').map((ack) => ack.upto)).toEqual([1, 2])
+      expect(sentOf('browser.close')).toHaveLength(1)
+    })
     it('a good frame between unusable ones starts the count again', async () => {
       await watching()
       const big = b64urlEncode(new Uint8Array(180 * 1024 + 1))

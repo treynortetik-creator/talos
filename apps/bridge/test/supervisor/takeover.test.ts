@@ -1,9 +1,11 @@
 // The takeover check (pure) and its Linux probes.
 import { describe, expect, it } from 'bun:test'
 import {
+  AGENTS_REUSE_MS,
   argvHoldsChannels,
   checkTakeover,
   interactiveEntry,
+  listClaudeAgents,
   type Proc,
   parseAgents,
   procOf,
@@ -147,5 +149,46 @@ describe('the blocker text', () => {
     const { blockerText } = await import('../../src/supervisor/takeover.ts')
     expect(blockerText({ resource: 'telegram', holderPid: 1, sessionPid: 2, folder: null })).not.toContain('--anyway')
     expect(blockerText({ resource: 'channels', holderPid: 1, sessionPid: 2, folder: '/x' })).toContain('--anyway')
+  })
+})
+
+// Review R1-6: one reading of `claude agents --json` is shared by whoever asks within a moment (Main's poll, the takeover check,
+// the thread parks), so several parks at once run one command, not one each.
+describe('listClaudeAgents shares one reading', () => {
+  const ENTRIES = JSON.stringify([{ kind: 'interactive', pid: 7, sessionId: 'aa' }])
+  const fake = () => {
+    const calls: string[] = []
+    let t = 0
+    return {
+      calls,
+      advance: (ms: number) => {
+        t += ms
+      },
+      run: async (argv: string[]) => {
+        calls.push(argv.join(' '))
+        return { ok: true, status: 0, out: ENTRIES, err: '', timedOut: false }
+      },
+      now: () => t,
+    }
+  }
+  it('callers at the same moment, with the same claude and environment, run one command', async () => {
+    const f = fake()
+    const [a, b, c] = await Promise.all([
+      listClaudeAgents('/bin/claude', { A: '1' }, f.run, f.now),
+      listClaudeAgents('/bin/claude', { A: '1' }, f.run, f.now),
+      listClaudeAgents('/bin/claude', { A: '1' }, f.run, f.now),
+    ])
+    expect(f.calls).toHaveLength(1)
+    expect(a).toEqual(b)
+    expect(c?.[0]?.pid).toBe(7)
+  })
+  it('another environment, or a reading older than the reuse window, runs again', async () => {
+    const f = fake()
+    await listClaudeAgents('/bin/claude-b', { A: '1' }, f.run, f.now)
+    await listClaudeAgents('/bin/claude-b', { A: '2' }, f.run, f.now)
+    expect(f.calls).toHaveLength(2)
+    f.advance(AGENTS_REUSE_MS + 1)
+    await listClaudeAgents('/bin/claude-b', { A: '1' }, f.run, f.now)
+    expect(f.calls).toHaveLength(3)
   })
 })

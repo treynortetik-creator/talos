@@ -15,6 +15,7 @@ import { deafThreadChecks } from './doctor-deaf.ts'
 import { actionRulesUnreadableCheck, guardTimeoutsCheck } from './doctor-guards.ts'
 import { memorySearchCheck } from './doctor-memory.ts'
 import { modDoctorChecks } from './doctor-mods.ts'
+import { readinessChecks } from './doctor-readiness.ts'
 import { osSandboxCheck, osSandboxSocketCheck } from './doctor-sandbox.ts'
 import { wslDoctorChecks } from './doctor-wsl.ts'
 import { fileMode, readJsonFile } from './fsutil.ts'
@@ -26,6 +27,7 @@ import { say } from './owner-words.ts'
 import { linkedAgentsCheck } from './peer/relink.ts'
 import { askRuleFiles, askRulesIn, DEFAULT_ASK_RULES, normalizeRule, settingsPath } from './permission/ask-rules.ts'
 import { findOtherChannels } from './permission/doctor.ts'
+import { readLaunchReadiness, resolveClaudeLaunch } from './readiness.ts'
 import { isConnected, relayConnectRow } from './relay/doctor.ts'
 import { RelayHttp } from './relay-http.ts'
 import { feedDeps, relayReleaseReport } from './release-feed.ts'
@@ -103,7 +105,8 @@ export async function runDoctorChecks(
   env: BridgeEnv,
   opts: DoctorOptions,
   io: CliIO,
-  deps: CliDeps = {},
+  deps: CliDeps,
+  raw: NodeJS.ProcessEnv,
 ): Promise<DoctorResult> {
   const p = paths(env.home)
   const doctorCommit = commitReport(runningBridge(bridgeLiveness(p.status, io.now(), deps.alive)), BRIDGE_COMMIT)
@@ -121,6 +124,14 @@ export async function runDoctorChecks(
   } catch {
     add('warn', 'MCP SDK version', 'could not read it; run pnpm install')
   }
+  // The bridge test preload sets this in the process, including for callers with no HOME or PATH in raw.
+  // Tests of the live lookup run the CLI in a scratch home. In-process mod tests supply their own executable.
+  const testHome = process.env.TALOS_TEST_SANDBOX
+  const launch = testHome
+    ? { path: null, main: undefined, launchEnv: raw, lookup: { PATH: '', HOME: testHome } }
+    : resolveClaudeLaunch(env, raw)
+  const readiness = deps.readReadiness ? await deps.readReadiness(env, raw) : await readLaunchReadiness(env, launch)
+  checks.push(...readinessChecks(readiness))
   const agentDir = opts.agentDir ? resolve(opts.agentDir) : process.cwd()
   // start refuses such a folder unless --no-kit, so the doctor fails it unless told the same: the bridge alone, with none of
   // Talos around it
@@ -246,7 +257,15 @@ export async function runDoctorChecks(
   permissionChecks(parsed?.ok ? parsed.config.permission_relay : false, agentDir, opts.claudeDir, deps, add)
   // Only an explicit --claude-dir is passed on: setting CLAUDE_CONFIG_DIR to the default moves where claude reads its
   // global config from (~/.claude/.claude.json instead of ~/.claude.json).
-  await modDoctorChecks(agentDir, add, opts.claudeDir ? resolve(opts.claudeDir) : undefined)
+  await modDoctorChecks(
+    {
+      cwd: agentDir,
+      bin: deps.modClaudePath ?? launch.path,
+      env: launch.launchEnv,
+      claudeDir: opts.claudeDir ? resolve(opts.claudeDir) : undefined,
+    },
+    add,
+  )
   // MCP apps: only when they are on or a catalog exists (docs/bridge.md "MCP apps")
   if (env.apps || existsSync(join(env.home, 'apps', 'catalog.json')))
     await (await import('./apps/cli.ts')).appsDoctor({

@@ -141,6 +141,8 @@ export function reasonSentence(r: string): string {
       return 'the saved conversation id is not a session id, so Main would not start.'
     case 'restart_limit':
       return 'it was already restarted on request 3 times in the last hour.'
+    case 'signing_changed':
+      return 'the approval of Main’s launch could not be carried over to the program now installed here, so Main would wait at its startup warning.'
     default:
       return 'this computer could not tell whether Main would come back.'
   }

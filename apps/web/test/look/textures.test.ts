@@ -1,6 +1,7 @@
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { prefetchTextures } from '../../src/features/look/jarModel.ts'
 import {
   type Device,
   filesOf,
@@ -80,5 +81,30 @@ describe('the texture budget', () => {
       '/assets/normal_1024-h.webp',
     ])
     expect(textureUrlsFor(big, {})).toEqual([]) // a file the build does not have is left out, not fetched as undefined
+  })
+
+  it('prefetches the idle atlas and clay patch with the jar at low priority', () => {
+    const requested: Array<{ url: string; priority: string }> = []
+    vi.stubGlobal(
+      'Image',
+      class {
+        fetchPriority = ''
+        set src(url: string) {
+          requested.push({ url, priority: this.fetchPriority })
+        }
+      },
+    )
+    try {
+      prefetchTextures()
+      expect(requested).toHaveLength(5)
+      expect(requested).toEqual(
+        expect.arrayContaining([
+          { url: expect.stringContaining('/idle_atlas.webp'), priority: 'low' },
+          { url: expect.stringContaining('/idle_patch.webp'), priority: 'low' },
+        ]),
+      )
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

@@ -111,7 +111,11 @@ describe('what a record says is told is really told, from the real instruction b
         expect(t.told, `${t.name} has no words to tell`).toEqual([])
         return
       }
-      expect(main.includes(words), `${t.name} in main`).toBe(t.told.includes('main'))
+      if (t.sdkMainInstructions) {
+        const sdkMain = agentInstructions({ worker: false, trust: false, env: { TALOS_APP_MAIN_RUNTIME: 'sdk' } })
+        expect(sdkMain.includes(t.sdkMainInstructions)).toBe(t.told.includes('main'))
+        expect(main).not.toContain(t.sdkMainInstructions)
+      } else expect(main.includes(words), `${t.name} in main`).toBe(t.told.includes('main'))
       expect(worker.includes(words), `${t.name} in worker`).toBe(t.told.includes('worker'))
       // an apps-group tool's words are the apps text, added only when apps are on
       if (t.group === 'apps')

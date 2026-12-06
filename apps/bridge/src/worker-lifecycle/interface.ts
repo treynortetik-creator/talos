@@ -34,8 +34,8 @@ export type WorkerSnapshot = {
   ownedPgids: number[]
 }
 
-/** What asked a session to end: the owner's park or stop, the cap, the idle limit, an update, a restart. */
-export type WorkerAsked = 'owner' | 'cap' | 'idle' | 'stop' | 'update' | 'restart'
+/** What asked a session to end: the owner's park or stop, the cap, the idle limit, an update, a restart, or Talos itself ending a silent SDK child that held a waiting message. */
+export type WorkerAsked = 'owner' | 'cap' | 'idle' | 'stop' | 'update' | 'restart' | 'steer_silence'
 
 /**
  * Something that happened to a session. Not coalesced: each is told once, in order. `exited`: the pane's process ended
@@ -60,6 +60,8 @@ export type WorkerEvent =
   | { kind: 'dropped'; count: number }
 
 export interface WorkerLifecycle {
+  /** The process groups this lifecycle owns now, even when workers.json could not be published. */
+  ownedPgids(): number[]
   /** Idempotent by `id`: a retry gets the first answer and no second effect. Resolves once the intent has been carried out. */
   submit(id: string, thread: string, intent: WorkerIntent): Promise<Receipt>
   /** A full snapshot first (once there is one), then each newer one; a slow reader gets the latest, never a backlog. Ends on detach. */
@@ -71,4 +73,8 @@ export interface WorkerLifecycle {
   events(): AsyncIterable<WorkerEvent>
   /** Settles what is in flight, stops ticking and lets every session run on (the next supervisor adopts them). */
   detach(): Promise<void>
+  /** Does the lifecycle hold this thread now (a session, a pid, or an old session still being looked for)? Another runtime starts only when not. */
+  holds(thread: string): boolean
+  /** How many panes hold a slot under max_live right now, counted live (the SDK runner counts them with its own sessions). */
+  liveCount(): number
 }

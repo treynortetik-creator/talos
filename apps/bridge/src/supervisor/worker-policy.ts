@@ -1,7 +1,8 @@
 // What keeps a thread session (a worker) inside its lane, for the Linux supervisor: the TypeScript port of the Mac's
 // WorkerFence.swift, GuardsSettings.swift, InstructionFiles.swift, PrivilegeCeiling.swift, SubThreadFolder.swift and the folder
 // checks of WorkerSpec.swift. Paths are compared exactly: Linux file systems tell case apart (the Mac folds case as APFS does);
-// a home or folder on a file system that folds case (a Windows drive under WSL, casefold ext4) is refused (foldsCase).
+// a home or folder on a file system that folds case (a Windows drive under WSL, casefold ext4) is refused (caseFoldingRefused),
+// except for an SDK plan the Mac host's gate passed (case-folding.ts): there the kernel's sandbox and the guard hook, not these exact-case rules, hold the line.
 
 import {
   closeSync,
@@ -18,6 +19,10 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { mainLaunchArgs } from '../guards/main-launch.ts'
 import { realFileSync } from '../real-file.ts'
+import { caseFoldingRefused, foldsCase, fsProbe } from './case-folding.ts'
+
+export { caseFoldingRefused, foldsCase, fsProbe }
+
 import { sayLaunch } from './launch-notes.ts'
 import type { MainEvent } from './notices.ts'
 
@@ -74,46 +79,6 @@ export function fenceSafe(talosHome: string): boolean {
   if (/[*?[\]{}()\\\u0000-\u001f\u007f]/.test(talosHome)) return false
   const parts = trimSlash(talosHome).split('/').slice(1)
   return parts.every((p) => p !== '' && p !== '.' && p !== '..')
-}
-
-/**
- * The folder sits on a file system that folds case (a Windows drive under WSL, ext4 with casefold, vfat, exfat, ntfs3, CIFS):
- * the same file answers to another spelling, so an exact-case fence or folder check does not hold. Tested part by part (a
- * case-folding mount sits under a case-sensitive root): a part whose name with its letters' case swapped is the same inode
- * folds. Parts without letters, and parts that are not there, are not judged (false).
- */
-export const fsProbe = {
-  /** The look at a path foldsCase makes; a test swaps it to run the planner on a Mac's case-folding temp folder. */
-  stat: (p: string): { dev: number; ino: number } | null => {
-    try {
-      const st = statSync(p)
-      return { dev: st.dev, ino: st.ino }
-    } catch {
-      return null
-    }
-  },
-}
-
-export function foldsCase(
-  path: string,
-  stat: (p: string) => { dev: number; ino: number } | null = fsProbe.stat,
-): boolean {
-  // part by part from the root: the first part whose name with its letters' case swapped is the same file folds case
-  const parts = trimSlash(path)
-    .split('/')
-    .filter((x) => x !== '')
-  let parent = ''
-  for (const name of parts) {
-    const here = `${parent}/${name}`
-    const swapped = [...name].map((c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase())).join('')
-    if (swapped !== name) {
-      const a = stat(here)
-      const b = stat(`${parent}/${swapped}`)
-      if (a && b && a.dev === b.dev && a.ino === b.ino) return true
-    }
-    parent = here
-  }
-  return false
 }
 
 export function spellings(talosHome: string): string[] {
@@ -605,6 +570,23 @@ export function modeOf(args: string[], settingsDefault: string | null): { rank: 
   return { rank: reachable ? Math.max(base, WIDEST) : base, name }
 }
 
+/** Replace launch mode switches without consuming another option's value or the prompt after --. */
+export function withPermissionMode(args: string[], mode: string) {
+  const out: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!
+    if (arg === '--') return [...out, `--permission-mode=${mode}`, ...args.slice(i)]
+    if (arg === '--permission-mode') {
+      i++
+      continue
+    }
+    if (arg.startsWith('--permission-mode=') || arg === '--dangerously-skip-permissions') continue
+    out.push(arg)
+    if (skipsNext(args, i) && args[i + 1] !== undefined) out.push(args[++i]!)
+  }
+  return [...out, `--permission-mode=${mode}`]
+}
+
 /** A mode name the ceiling can rank ('manual' is 'default'); anything else is no mode Claude Code would run in. */
 export const knownMode = (m: string): boolean => m === 'manual' || MODE_RANKS[m] !== undefined
 
@@ -975,14 +957,15 @@ export {
 export const FOLDER_NOT_NAMEABLE =
   "the folder's path has a character a permission rule can't name (* ? [ ] { } ( ) \\ or a trailing space): rename it or move this thread's folder"
 
-export function workerFolderProblem(cwd: string, home: string, talosHome: string): string | null {
+export function workerFolderProblem(cwd: string, home: string, talosHome: string, macHostSdk = false): string | null {
   if (!cwd.startsWith('/') || cwd.split('/').some((p) => p === '.' || p === '..'))
     return 'the folder must be an absolute path without . or ..'
   const r = realOrNull(cwd)
   if (!r) return 'the folder does not exist'
   if (!isFolder(r)) return 'not a folder'
   // an exact-case check means nothing where the file system folds case (the home, or this folder, in another spelling)
-  if (foldsCase(r)) return 'the folder is on a file system that ignores letter case (a Windows drive?)'
+  if (caseFoldingRefused(r, macHostSdk))
+    return 'the folder is on a file system that ignores letter case (a Windows drive?)'
   // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused
   if (r.length > 512 || /[\u0000-\u001f\u007f]/.test(r)) return 'the folder path is too long or has control characters'
   // the deny rules that fence a session name its folder; Claude Code reads these characters in a rule as a pattern (Fable R1-4)

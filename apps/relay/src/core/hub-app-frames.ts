@@ -136,6 +136,9 @@ export const appFrames = {
       case 'memory.search':
       // the 3D graph of the notes (frames-memory-graph.ts): from the Mac, never stored here
       case 'memory.graph':
+      // the thread's trace (frames-thread-trace.ts): an owner-signed read from the Mac, never stored here
+      case 'readiness.request':
+      case 'thread.trace.request':
       case 'speak.request':
       case 'fs.list':
       case 'files.list':

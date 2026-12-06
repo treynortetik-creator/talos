@@ -59,6 +59,19 @@ describe('D5 big paste', () => {
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
   })
 
+  it('offers ordinary Send for a full-length message followed by a newline', async () => {
+    const client = setup({})
+    const send = vi.spyOn(client, 'sendMessage')
+    mount('general', client)
+    const body = 'x'.repeat(MAX_MESSAGE_CHARS)
+    fireEvent.change(box(), { target: { value: `${body}\n` } })
+    expect(screen.queryByTestId('too-long')).toBeNull()
+    const button = screen.getByRole('button', { name: 'Send' })
+    expect(button.getAttribute('aria-disabled')).toBeNull()
+    fireEvent.click(button)
+    await waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ text: body })))
+  })
+
   it('"Send as a text file" uploads message.txt with the full text, then clears the box', async () => {
     const client = setup({})
     const up = vi.spyOn(client, 'uploadMedia')

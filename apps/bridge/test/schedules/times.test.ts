@@ -10,7 +10,7 @@ import {
   type ScheduleSnapshotT,
   ScheduleWhen,
 } from '@talos-app/protocol'
-import { mkFrame } from '@talos-app/testkit'
+import { mkFrame, t } from '@talos-app/testkit'
 import { z } from 'zod'
 import { ChronosAdapter } from '../../src/schedules/chronos-adapter.ts'
 import { longTimeouts, type Req, type SchedHarness, sleep, startSched, waitFor } from './harness.ts'
@@ -296,6 +296,32 @@ describe('R2-3: a late done keeps the ad-hoc key too', () => {
     expect(svc.sidecar.note(runId)?.ds).toBe('2026-10-05T1001')
   })
 })
+
+test(
+  'a timeout refused as late leaves the schedule run record alone',
+  async () => {
+    const box = ReplayBox.times()
+    box.answer('session-prompt', fixture('chronos-0.3', 'session-prompt'))
+    h = await start(box)
+    await h.app.runScheduleNow('check-in')
+    await waitFor(() => h.notes.some((n) => n.meta.kind === 'schedule_run'), 8000, 'the run-now offer')
+    const runId = h.notes.find((n) => n.meta.kind === 'schedule_run')?.meta.run_id as string
+    box.answer('claim', fixture('chronos-0.4', 'claim-times-run-now-adhoc'))
+    expect(await h.agent.start(runId)).toStartWith('GO')
+    const svc = h.bridge.ctx.schedules
+    if (!svc) throw new Error('no schedule service')
+    const inflight = svc.sidecar.inflightOf(runId)
+    const note = svc.sidecar.note(runId)
+    expect(inflight?.ds).toBe('2026-10-05T1001')
+    expect(note?.status).toBe('running')
+
+    box.answer('finish', { ok: false, reason: 'late' }) // Chronos accepted another finish before the timeout reached it.
+    await svc.closeRun('check-in', '2026-10-05T1001', runId, 'timed_out', 'The agent never reported back.')
+    expect(svc.sidecar.note(runId)).toEqual(note)
+    expect(svc.sidecar.inflightOf(runId)?.closed).toBeUndefined()
+  },
+  t(30_000),
+)
 
 describe('items 8 and 9: a plain job with a slot-shaped last run; missed on a slot key', () => {
   test('the plain-time job with a slot-key last_run shows as it is, with its summary overlaid by exact key', async () => {

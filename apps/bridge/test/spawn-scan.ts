@@ -3,13 +3,17 @@
 // not by whether the file calls bridgeChildEnv somewhere: one good spawn in a file does not clear the others. A command built in a
 // variable above the call (`const argv = [...]`, `const ENTRY = join(..., 'server.ts')`) is found through that variable's declaration.
 
+const NODE_SPAWNERS = ['spawn', 'spawnSync', 'fork', 'execFile', 'execFileSync', 'exec', 'execSync']
+const BASE_NAMES = [...NODE_SPAWNERS, 'execa']
+const NODE_CALLS = NODE_SPAWNERS.join('|')
+
 /** The spawners it knows: Node's and Bun's, fork, exec, execa, and Bun's shell. `new FakeClaude(` is not one: it makes its env inside. */
 const SPAWNERS = [
   'Bun\\.spawnSync',
   'Bun\\.spawn',
   'Bun\\.\\$',
   'child_process\\.\\w+',
-  'cp\\.(?:spawn|spawnSync|fork|execFile|execFileSync|exec|execSync)',
+  `cp\\.(?:${NODE_CALLS})`,
   'spawnSync',
   'spawn',
   'execFileSync',
@@ -20,14 +24,19 @@ const SPAWNERS = [
   'execa',
   'StdioClientTransport',
 ]
-const BASE_NAMES = ['spawn', 'spawnSync', 'fork', 'execFile', 'execFileSync', 'exec', 'execSync', 'execa']
 
 /** Words that make a call a bridge or CLI spawn: the entry files, their usual constants, and the usual name of the CLI path. */
 const BRIDGE_WORD = /src[\\/](?:server|cli)\.ts|['"](?:server|cli)\.ts['"]|\b(?:BRIDGE_SERVER|BRIDGE_CLI|CLI)\b/
 
-/** Words that say a value is a throw-away folder of the test's own, or comes from a helper that makes one. */
-const TEST_FOLDER_WORD =
-  /\b(?:mkdtemp(?:Sync)?|tempHome|testTempDir|makeRoot|tmpdir|runTmp|bridgeChildEnv|ChronosBox|macHome|files|world|[sS]andbox)\b/
+/** Calls that create a throw-away folder for the test. */
+const TEST_FOLDER_CREATION = /\b(?:mkdtemp(?:Sync)?|tempHome|testTempDir|makeRoot|bridgeChildEnv|ChronosBox)\s*\(/
+
+// These harnesses build the temporary HOME outside the spawn's declaration chain.
+const FIXTURE_HOME: Readonly<Record<string, string>> = {
+  'apps/bridge/test/guards-refresh.test.ts': 'x.userHome', // world() creates it under this file's mkdtempSync root.
+  'scripts/sandbox-workers.test.ts': 'files(root).userHome', // The sandbox returns a disposable root for the test.
+  'scripts/root-install-chronos.test.ts': 'sb.home', // sandbox() creates it under its own mkdtempSync root.
+}
 
 /** Position of the `)` / `]` / `}` that closes the bracket at `open`, or -1. Knows quotes, template strings and escapes; not regex literals. */
 function closeParen(text: string, open: number): number {
@@ -186,18 +195,15 @@ function copiesProcessEnv(lit: string, decls: Decls, pos: number): boolean {
  * bridgeChildEnv or a known test root) and that does not copy the process env, directly or through a spread name. Such a child has
  * no real HOME to fall back on. A HOME key alone proves nothing: `HOME: realHome` is refused.
  */
-function ownHome(expr: string, text: string, decls: Decls, pos: number): boolean {
+function ownHome(expr: string, text: string, decls: Decls, pos: number, fixtureHome?: string): boolean {
   const lit = /^[A-Za-z_$][\w$]*$/.test(expr) ? literalOf(expr, text) : expr.startsWith('{') ? expr : null
   if (lit === null || copiesProcessEnv(lit, decls, pos)) return false
   const m = /\bHOME\s*:\s*/.exec(lit)
   if (!m) return false
   const value = valueAt(lit, m.index + m[0].length)
-  if (/\bprocess\.env\b/.test(value)) return false
-  if (TEST_FOLDER_WORD.test(expand(value, decls, pos))) return true
-  // a parameter typed as a test helper's result: `sb: ReturnType<typeof sandbox>`, `sb: Sandbox`
-  return identifiers(value).some((id) =>
-    new RegExp(String.raw`\b${id}\s*:\s*[^,)=]*${TEST_FOLDER_WORD.source}`).test(text),
-  )
+  const expanded = expand(value, decls, pos)
+  if (/\bprocess\.env\b/.test(expanded)) return false
+  return value === fixtureHome || TEST_FOLDER_CREATION.test(expanded)
 }
 
 /**
@@ -255,13 +261,16 @@ export function scanSource(
   if (allowed[file] !== undefined) return { bad, seen }
   const decls = declarations(text)
   const alias = aliasesOf(text).map((a) => a.replaceAll('$', '\\$'))
+  const namespaces = [
+    ...text.matchAll(/\bimport\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from\s+['"](?:node:)?child_process['"]/g),
+  ].map((m) => `${m[1]?.replaceAll('$', '\\$')}\\.(?:${NODE_CALLS})`)
   // a function the file defines itself under one of these names is not the spawner
   const own = new Set(
     [...text.matchAll(/\bfunction\s+(\w+)\s*\(|\b(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?\(?[^=;]*=>/g)].map(
       (m) => (m[1] ?? m[2]) as string,
     ),
   )
-  const call = new RegExp(`(?<![\\w.$])(${[...SPAWNERS, ...alias].join('|')})(?=\\(|\`)`, 'g')
+  const call = new RegExp(`(?<![\\w.$])(${[...SPAWNERS, ...alias, ...namespaces].join('|')})(?=\\(|\`)`, 'g')
   const lineOf = (i: number) => text.slice(0, i).split('\n').length
   for (const m of text.matchAll(call)) {
     const name = m[1] as string
@@ -291,7 +300,7 @@ export function scanSource(
     const env = envExpression(args)
     if (env === null)
       bad.push(`${where} passes no env, so the child inherits the whole process env (and the real HOME)`)
-    else if (!fromHelper(env, text) && !ownHome(env, text, decls, at))
+    else if (!fromHelper(env, text) && !ownHome(env, text, decls, at, FIXTURE_HOME[file]))
       bad.push(`${where} env is not from bridgeChildEnv: ${env.replace(/\s+/g, ' ').slice(0, 60)}`)
   }
   return { bad, seen }

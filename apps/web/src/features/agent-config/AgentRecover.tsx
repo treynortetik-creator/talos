@@ -3,7 +3,7 @@
 // restore the phone asked for from one the agent asked for, so it is done at the computer (the Mac's menu, the PC's tray),
 // and a line says where (hostWords.restore).
 // With the Mac offline the button stays where it is and says why nothing is sent: recovery needs the Mac app running.
-import { type AgentRecoverActionT, type FrameOf, newUlid, ownValue } from '@talos-app/protocol'
+import { type AgentRecoverActionT, type FrameOf, MAIN_CONTROL_FEATURE, newUlid, ownValue } from '@talos-app/protocol'
 import { useEffect, useRef, useState } from 'react'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { capital, type HostWords, useHostWords } from '../../lib/hostWords.ts'
@@ -20,6 +20,7 @@ type Outcome = { ok: boolean; text: string }
 
 export function AgentRecover() {
   const block = useWriteBlock()
+  const mainControl = useTalos((s) => s.presence.features?.includes(MAIN_CONTROL_FEATURE))
   const words = useHostWords()
   const client = useTalosClient()
   const [pending, setPending] = useState<AgentRecoverActionT | null>(null)
@@ -118,6 +119,18 @@ export function AgentRecover() {
             Restart agent
           </Button>
         )}
+        {mainControl &&
+          (['stop', 'start'] as const).map((action) => (
+            <Button
+              key={action}
+              variant="outline"
+              className="min-h-11 w-full"
+              aria-busy={pending === action}
+              onClick={() => void run(action)}
+            >
+              {action === 'stop' ? 'Stop Main' : 'Start Main'}
+            </Button>
+          ))}
       </div>
       {words.restore ? (
         <p data-testid="agent-recover-restore-note" className="m-0 text-sm text-text-2">

@@ -16,7 +16,14 @@ import type { StoppedEvent } from '../src/router/worker-events-feed.ts'
 
 const MIN = 60_000
 
-function setup(o: { features?: string[]; reason?: StopReason; card?: boolean; kvFails?: boolean } = {}) {
+function setup(
+  o: {
+    features?: string[]
+    reason?: StopReason
+    card?: boolean | ((since: number) => boolean)
+    kvFails?: boolean
+  } = {},
+) {
   const clock = fakeClock('2031-03-10T12:00:00.000Z')
   const kv = new Map<string, string>()
   let entry: Record<string, unknown> | undefined = { state: 'busy', session_id: 's-1', cwd: '/home/alex/p' }
@@ -41,7 +48,7 @@ function setup(o: { features?: string[]; reason?: StopReason; card?: boolean; kv
     reason: () => reason,
     cardPending: (_t, since) => {
       cardSince.push(since)
-      return card
+      return typeof card === 'function' ? card(since) : card
     },
     send: async (thread, text, outcome) => void sent.push({ thread, text, outcome }),
     sendOldWay: async (thread, text) => void oldWay.push({ thread, text }),
@@ -49,8 +56,9 @@ function setup(o: { features?: string[]; reason?: StopReason; card?: boolean; kv
   })
   tp.setRelayFeatures(o.features ?? [TURN_PUSH_FEATURE])
   /** What the hub does with one of the session's replies. */
-  const reply = (text: string, silent = false, session = 'trip') =>
-    tp.take(session, { thread_id: session, text, format: 'markdown' }, silent).mark
+  const take = (text: string, silent = false, session = 'trip') =>
+    tp.take(session, { thread_id: session, text, format: 'markdown' }, silent)
+  const reply = (text: string, silent = false, session = 'trip') => take(text, silent, session).mark
   return {
     clock,
     kv,
@@ -58,6 +66,7 @@ function setup(o: { features?: string[]; reason?: StopReason; card?: boolean; kv
     sent,
     oldWay,
     cardSince,
+    take,
     reply,
     setEntry: (e: Record<string, unknown> | undefined) => {
       entry = e
@@ -156,6 +165,34 @@ describe('one push per turn end', () => {
 })
 
 describe('the owner is always told, exactly once', () => {
+  test('a late failed reply does not make a paid turn owe another push', () => {
+    const x = setup()
+    x.reply('First reply.')
+    const pending = x.take('Second reply.')
+    x.tp.onEvent(ended())
+    pending.undo()
+    expect(x.tp.owes('trip')).toBe(false)
+    x.tp.onEvent(ended())
+    expect(x.sent).toHaveLength(1)
+  })
+
+  test('a late failed reply leaves a newer identical reply owed', () => {
+    const x = setup()
+    const pending = x.take('Still working.')
+    expect(x.reply('Still working.')).toBe(true)
+    pending.undo()
+    x.tp.onEvent(ended())
+    expect(x.sent).toEqual([{ thread: 'trip', text: 'Still working.', outcome: 'done' }])
+  })
+
+  test('a failed reply still restores the earlier reply while its own push is owed', () => {
+    const x = setup()
+    x.reply('First reply.')
+    x.take('Failed reply.').undo()
+    x.tp.onEvent(ended())
+    expect(x.sent).toEqual([{ thread: 'trip', text: 'First reply.', outcome: 'done' }])
+  })
+
   test('a crash (exited, no turn_ended) pushes once with no outcome; nothing after', () => {
     const x = setup()
     x.reply('Working on it.')
@@ -273,6 +310,33 @@ describe('review round 1', () => {
     x.reply('Two.')
     x.tp.onEvent(ended(new Date(x.clock.now()).toISOString()))
     expect(x.cardSince).toEqual([first])
+  })
+
+  test.each([
+    { name: 'a card from this turn covers the push', cardOffset: -1000, lastEndOffset: -4000, sends: 0 },
+    { name: 'a card before this turn does not cover the push', cardOffset: -3000, lastEndOffset: -4000, sends: 1 },
+    {
+      name: 'a stale start does not count a card from the older turn',
+      cardOffset: -1000,
+      lastEndOffset: -500,
+      sends: 1,
+    },
+  ])('$name', ({ cardOffset, lastEndOffset, sends }) => {
+    let cardAt = 0
+    const x = setup({ card: (since) => cardAt >= since })
+    const firstReply = x.clock.now()
+    cardAt = firstReply + cardOffset
+    x.setEntry({
+      state: 'busy',
+      session_id: 's-1',
+      turn_started_at: new Date(firstReply - 2000).toISOString(),
+      last_turn_at: new Date(firstReply + lastEndOffset).toISOString(),
+    })
+    x.reply('A reply after the card.')
+    x.tp.onEvent(ended())
+    x.tp.onEvent(ended())
+    expect(x.sent).toHaveLength(sends)
+    expect(x.tp.owes('trip')).toBe(false)
   })
 
   test("cardWaiting: a ledger card from before the turn is an earlier turn's; one made in it, or a permission/question card, waits", () => {

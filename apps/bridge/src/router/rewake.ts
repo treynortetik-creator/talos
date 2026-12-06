@@ -6,7 +6,7 @@ import type { BridgeContext } from '../context.ts'
 import { isKeptWake } from '../wake-me/drop.ts'
 import { ownersOwn } from '../worker/busy-line.ts'
 import type { RouteRow, WorkerStore } from '../worker/store.ts'
-import { goneRows } from './reasons.ts'
+import { goneRows, heartbeatPastGrace, SUPERVISOR_GONE_GRACE_MS } from './reasons.ts'
 
 /** Why a session ended that is no deliberate stop: a crash, a cut turn, or a reason nobody recorded. Only these are woken again. */
 const UNASKED = new Set(['crash', 'interrupted', 'unknown'])
@@ -66,18 +66,28 @@ export function rewakeDead(
  */
 export class GoneWatch {
   private staleBeat: string | null = null
+  private missingSince: number | undefined
 
   constructor(
     private readonly reach: (thread: string) => { to: string; reason?: ErrorCodeT },
     private readonly wake: (thread: string, reason: 'message') => void,
+    private readonly switching: (thread: string) => boolean,
   ) {}
+
+  /** A recheck may use a stale heartbeat already seen by the regular poll. */
+  supervisorGone(file: WorkersFileT | null, now: number): boolean {
+    if (!file) return this.missingSince !== undefined && now - this.missingSince >= SUPERVISOR_GONE_GRACE_MS
+    const heartbeat = file.supervisor.heartbeat_at
+    return heartbeat === this.staleBeat && heartbeatPastGrace(heartbeat, now)
+  }
 
   rows(ctx: BridgeContext, store: WorkerStore, file: WorkersFileT | null): [RouteRow, ErrorCodeT][] {
     const now = ctx.clock.now()
+    this.missingSince = file ? undefined : (this.missingSince ?? now)
     const stale = !!file && !supervisorFresh(file, now)
     const seenBefore = stale && this.staleBeat === file?.supervisor.heartbeat_at
     this.staleBeat = stale ? (file?.supervisor.heartbeat_at ?? null) : null
-    const waiting = store.allUnclaimed()
+    const waiting = store.allUnclaimed().filter((row) => !this.switching(row.thread_id))
     // a wake held for its own session is not a dead session's message: it is kept until the session can read it (wake-me/drop.ts)
     const heldWakes = new Set(waiting.filter((r) => isKeptWake(ctx, r)).map((r) => r.message_id))
     return [

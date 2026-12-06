@@ -1,0 +1,38 @@
+{
+  "note": "session-handoff file texts and how the bridge's peekHandoff (worker-lifecycle/switch.ts) and the app's SdkHandoff.parse both read them. null: no hand-over at all.",
+  "cases": [
+    {
+      "name": "id and owed",
+      "text": "{\"session_id\":\"0b6f6e0e-1c4e-4a39-9d7a-3f2f0c1d9a11\",\"owed\":true}\n",
+      "read": { "sessionId": "0b6f6e0e-1c4e-4a39-9d7a-3f2f0c1d9a11", "owed": true }
+    },
+    {
+      "name": "id only",
+      "text": "{\"session_id\":\"0b6f6e0e-1c4e-4a39-9d7a-3f2f0c1d9a11\",\"owed\":false}\n",
+      "read": { "sessionId": "0b6f6e0e-1c4e-4a39-9d7a-3f2f0c1d9a11", "owed": false }
+    },
+    {
+      "name": "owed with no id",
+      "text": "{\"session_id\":null,\"owed\":true}\n",
+      "read": { "sessionId": null, "owed": true }
+    },
+    {
+      "name": "an upper-case id is no id",
+      "text": "{\"session_id\":\"0B6F6E0E-1C4E-4A39-9D7A-3F2F0C1D9A11\",\"owed\":false}\n",
+      "read": { "sessionId": null, "owed": false }
+    },
+    {
+      "name": "half an id is no id",
+      "text": "{\"session_id\":\"0b6f6e0e-1c4e\",\"owed\":true}\n",
+      "read": { "sessionId": null, "owed": true }
+    },
+    {
+      "name": "owed must be the boolean true",
+      "text": "{\"session_id\":null,\"owed\":\"true\"}\n",
+      "read": { "sessionId": null, "owed": false }
+    },
+    { "name": "null is no file", "text": "null", "read": null },
+    { "name": "not json", "text": "{\"session_id\":", "read": null },
+    { "name": "a list says nothing but is still a file", "text": "[1,2]", "read": { "sessionId": null, "owed": false } }
+  ]
+}

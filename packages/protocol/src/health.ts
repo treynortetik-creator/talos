@@ -62,6 +62,25 @@ export const HealthBeat = z.object({
    * boolean; absent from an older bridge, or before the bridge knows.
    */
   permission_relay_declared: z.boolean().optional().catch(undefined),
+  /**
+   * The Claude account SDK Main started on: the plan label ("Claude Max Subscription") and, when Talos refuses the account, the
+   * one plain sentence on why and what to do. Both null/absent when unknown. Absent from an older bridge and from a Mac.
+   */
+  account: z
+    .object({ plan_label: z.string().max(120).nullable(), problem: z.string().max(400).nullable() })
+    .optional()
+    .catch(undefined),
+  /**
+   * The install of Claude Code the owner started on this computer (`talos-app claude install`): a phase and, when it failed, one of
+   * Talos's own short sentences. Never the installer's output. Absent when there is none, or from an older bridge.
+   */
+  claude_install: z
+    .object({
+      phase: z.enum(['checking', 'installing', 'verifying', 'done', 'failed']),
+      reason: z.string().max(200).nullable(),
+    })
+    .optional()
+    .catch(undefined),
   search: z.object({ state: z.enum(['off', 'indexing', 'ready', 'dirty']), docs: z.number().int() }).optional(),
   memory: z
     .object({ state: z.enum(['off', 'indexing', 'ready']), files: z.number().int(), truncated: z.boolean() })

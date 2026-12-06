@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url'
 // given these (the repository, where the statuses say they ran, the workflow run's link, the file for the tested sha, the worktree
 // base, the token): a copy under test must not inherit any of them, or it posts to the real commit and writes the real sha file.
 export const RUNNER_VARS = [
+  'CI_BROWSER_JOB', // the job browser-wait waits for (ci-runner.yml sets it from plan)
+  'CI_BROWSER_HOST', // main's browser job's host (ci-runner.yml sets it from a repository variable)
+  'CI_BROWSER_LINUX', // set by ci-runner.sh run for Titan's browser job
   'CI_REPO',
   'CI_STATUS_WHERE',
   'CI_STATUS_URL',
@@ -93,6 +96,7 @@ export const RUNNER_VARS = [
   'CI_MOD_REAL',
   // a nightly dispatched by hand (the workflow sets it): ci-runner.sh would take the run for a schedule
   'CI_DISPATCH_NIGHTLY',
+  'CI_REDISPATCH_OF',
   'REPO',
   'RUN_ID',
   'CLOSE_POLL',

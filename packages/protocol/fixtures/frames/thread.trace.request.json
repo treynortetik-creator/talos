@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "type": "thread.trace.request",
+  "id": "01JBF3V7Q8K2M4N6P8R0S2T482",
+  "ts": "2026-10-28T15:32:10.120Z",
+  "request_id": "01JBF3V7Q8K2M4N6P8R0S2T483",
+  "thread_id": "general",
+  "after_seq": 0,
+  "limit": 50,
+  "device_id": "d_rjxnk4xufxem5xago5zd",
+  "osig": "lni_fhRN1amzybQo-gj7VtT7Bl1FGU9L2MUb2GQ6gTaFRqvDVpByRi8sDzQxN_3dk0qqgarpN4g3cI_pSgnlJA"
+}

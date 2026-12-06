@@ -110,6 +110,47 @@ const tick = (x: Harness) => x.bridge.optionCTick()
 const quiet = () => sleep(t(150)) // timing-ok: negative window: nothing is posted
 
 describe('the quiet notice', () => {
+  test('retries a rejected notice on the next poll without duplicating its history row', async () => {
+    const x = await start()
+    const { store, transport } = x.bridge.ctx
+    const send = transport.sendDurable.bind(transport)
+    const first = Promise.withResolvers<never>()
+    let attempts = 0
+    transport.sendDurable = async (frame) => {
+      if (frame.type === 'reply' && frame.message.text === Q.QUIET.text('Trip')) {
+        attempts++
+        if (attempts === 1) return first.promise
+      }
+      return send(frame)
+    }
+
+    writeWorkers(x)
+    claimed(x, 'm1', 6)
+    tick(x)
+    claimed(x, 'm2', 6)
+    tick(x)
+    expect(attempts).toBe(1)
+    first.reject(new Error('notice was rejected before it was queued'))
+    await eventually(() => expect(store.kvGet('quiet_notice:m1')).toBeUndefined())
+    expect(noticesIn(x)).toEqual([])
+
+    tick(x)
+    expect(attempts).toBe(2)
+    await eventually(() => {
+      expect(
+        x.relay.frames.filter(
+          (f) =>
+            f.direction === 'from_bridge' &&
+            f.raw.type === 'reply' &&
+            (f.raw.message as MessageT | undefined)?.text === Q.QUIET.text('Trip'),
+        ),
+      ).toHaveLength(1)
+    })
+    expect(noticesIn(x)).toHaveLength(1)
+    tick(x)
+    expect(attempts).toBe(2)
+  })
+
   test('read 6 minutes ago, no answer, live and idle for 6: ONE notice in the thread, with the Open terminal action, once', async () => {
     const x = await start()
     writeWorkers(x)

@@ -168,9 +168,10 @@ export function run(
   sb: Sandbox,
   args: string[],
   env: Record<string, string> = {},
-  opts: { groupTimeoutMs?: number; chronos?: boolean; keepChronos?: boolean } = {},
+  opts: { groupTimeoutMs?: number; chronos?: boolean; keepChronos?: boolean; script?: string } = {},
 ) {
   const limit = opts.groupTimeoutMs
+  const script = opts.script ?? SCRIPT // another clone's install.sh (a test that must not read this checkout's kit/)
   // Chronos installs by default on a Mac (and this harness is one: TALOS_INSTALL_OS). A test about something else runs without it
   // (the hidden --no-chronos test switch); a test that names Chronos, or passes `chronos: true`, gets it.
   // (keepChronos: the same, for a test that is not about the Mac's launchd, so it stays off the macOS-only list)
@@ -178,8 +179,8 @@ export function run(
     opts.chronos || opts.keepChronos || args.some((a) => a === '--with-chronos' || a === '--no-chronos')
   const all = aboutChronos ? args : [...args, '--no-chronos']
   const [cmd, argv] = limit
-    ? ['perl', ['-e', GROUP_LIMIT, String(Math.ceil(limit / 1000)), 'bash', SCRIPT, ...all]]
-    : ['bash', [SCRIPT, ...all]]
+    ? ['perl', ['-e', GROUP_LIMIT, String(Math.ceil(limit / 1000)), 'bash', script, ...all]]
+    : ['bash', [script, ...all]]
   const r = spawnSync(cmd as string, argv as string[], {
     encoding: 'utf8',
     cwd: REPO,

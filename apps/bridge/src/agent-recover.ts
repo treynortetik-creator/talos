@@ -1,10 +1,6 @@
-// `agent.recover` (packages/protocol, "Phone recovery"): the owner's Restart agent button. A
-// signed frame arrives here AFTER Inbound has checked the owner signature and the frame id. The bridge writes
-// $TALOS_APP_HOME/agent-request.json for the Mac app first (it reads the file and does the work), and only then records
-// the result (history.sqlite kv) and sends it, so a failed write never says ok and a relay replay re-sends the stored
-// result instead of asking the Mac twice. A crash between the two steps replays as a fresh run: the same control_id is
-// written again, and the reader acts at most once per control_id (docs/bridge.md). The agent never sees any of this:
-// nothing is queued for the mod and no message is made. The K2 guard denies the agent a write to this file.
+// Owner-signed phone recovery, after Inbound verifies the pinned device and signature.
+// Restart goes to the restart request file. Start and Stop go to the live supervisor.
+// The result is recorded by control_id so a replay returns the first answer.
 import { join } from 'node:path'
 import {
   AGENT_REQUEST_FILE,
@@ -22,6 +18,8 @@ import type { BridgeContext } from './context.ts'
 import { writeJsonAtomic } from './fsutil.ts'
 import { RESET_REFUSAL, signedBeforeReset } from './history-recover.ts'
 import { say } from './owner-words.ts'
+import { queueControl, stoppedAfter } from './supervisor/control-file.ts'
+import { supportsPhoneMainControl } from './supervisor/lock.ts'
 
 type Of<T extends Frame['type']> = Extract<Frame, { type: T }>
 type Result = { ok: boolean; code?: ErrorCodeT; text: string }
@@ -71,9 +69,10 @@ export function agentRequestWhy(s: string): string {
     .trim()
 }
 
-function stored(ctx: BridgeContext, controlId: string): Of<'agent.recover.result'> | undefined {
+function stored(ctx: BridgeContext, controlId: string): Of<'agent.recover.result'> | 'pending' | undefined {
   const raw = ctx.store.kvGet(key(controlId))
   if (!raw) return undefined
+  if (raw === 'pending') return raw
   try {
     return JSON.parse(raw) as Of<'agent.recover.result'>
   } catch {
@@ -118,21 +117,28 @@ function record(ctx: BridgeContext, controlId: string, r: Result): void {
 /** A replayed frame whose first run already finished: the stored result goes out again. */
 export function resendAgentRecover(ctx: BridgeContext, controlId: string): void {
   const s = stored(ctx, controlId)
-  if (s) send(ctx, s)
+  if (s && s !== 'pending') send(ctx, s)
 }
 
 /**
  * `raw` is the frame as received, the object Inbound verified the owner's signature over (never the parsed `f`): the proof is made from it.
  * `finish` consumes the frame once the result is recorded.
  */
-export function onAgentRecover(
+export async function onAgentRecover(
   ctx: BridgeContext,
   f: Of<'agent.recover'>,
   raw: Record<string, unknown>,
+  receivedAt: number,
   finish: () => void,
-): void {
-  if (stored(ctx, f.control_id)) {
-    resendAgentRecover(ctx, f.control_id)
+): Promise<void> {
+  const previous = stored(ctx, f.control_id)
+  if (previous) {
+    if (previous === 'pending') {
+      record(ctx, f.control_id, {
+        ok: false,
+        text: 'The bridge restarted and could not confirm this Main request. Check Main before trying again.',
+      })
+    } else send(ctx, previous)
     finish()
     return
   }
@@ -150,11 +156,54 @@ export function onAgentRecover(
     return
   }
   // The file first, then the record and the one result: a write that failed must never have said ok.
-  // `restart` is the only action that parses, so the shared writer's fixed action is this one.
+  let text = RECOVER_SENT_TEXT
   try {
-    // the owner's signature goes to the Mac with the request, which checks it itself (Inbound already checked it here)
-    const proof = buildAgentRequestProof(raw)
-    writeAgentRequest(ctx.paths.home, f.control_id, ctx.clock.now(), proof ? { proof } : {})
+    if (parsed.data === 'restart') {
+      const proof = buildAgentRequestProof(raw)
+      writeAgentRequest(ctx.paths.home, f.control_id, ctx.clock.now(), proof ? { proof } : {})
+    } else {
+      if (!supportsPhoneMainControl(ctx)) {
+        record(ctx, f.control_id, {
+          ok: false,
+          text: 'Phone control needs a running supervisor and a bridge that stays online when Main stops.',
+        })
+        finish()
+        return
+      }
+      // Reserve the signed tap before publishing. A crash between the write and its result
+      // must never replay an old Start over a newer Stop.
+      const stamp = Date.parse(f.ts)
+      const last = Number(ctx.store.kvGet('main-control:last-ts') ?? 0)
+      if (stamp <= last || ctx.clock.now() - stamp > 5 * 60_000) {
+        record(ctx, f.control_id, {
+          ok: false,
+          text: 'This Main request has expired or was already received. Try again.',
+        })
+        finish()
+        return
+      }
+      // A queued tap can predate receipt on the bridge. Never move it into the future
+      // using the relay stamp. Only the signed timestamp above orders signed taps.
+      const relayAt = Date.parse((raw.relay as { received_at?: string } | undefined)?.received_at ?? '')
+      const requestedAt = Number.isFinite(relayAt) ? Math.min(receivedAt, relayAt) : receivedAt
+      if (parsed.data === 'start' && stoppedAfter(ctx.paths.home, requestedAt)) {
+        record(ctx, f.control_id, { ok: false, text: 'Main stayed stopped because a newer Stop is standing.' })
+        finish()
+        return
+      }
+      ctx.store.db
+        .transaction(() => {
+          ctx.store.kvSet(key(f.control_id), 'pending')
+          ctx.store.kvSet('main-control:last-ts', String(stamp))
+        })
+        .immediate()
+      if (!(await queueControl(ctx.paths.home, parsed.data, requestedAt))) {
+        record(ctx, f.control_id, { ok: false, text: 'Another supervisor request is pending. Try again.' })
+        finish()
+        return
+      }
+      text = `Asked the supervisor to ${parsed.data} Main.`
+    }
   } catch (e) {
     ctx.log.warn('agent request not written', { error: (e as Error).message })
     record(ctx, f.control_id, {
@@ -168,6 +217,6 @@ export function onAgentRecover(
     finish()
     return
   }
-  record(ctx, f.control_id, { ok: true, text: RECOVER_SENT_TEXT })
+  record(ctx, f.control_id, { ok: true, text })
   finish()
 }

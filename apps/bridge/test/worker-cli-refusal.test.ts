@@ -2,13 +2,15 @@
 // `inbox*` read or write across threads. The supervisor sets TALOS_APP_WORKER_THREAD and TALOS_SESSION_ROLE=worker, and
 // a `.talos-lead` marker in the current folder or any parent refuses too, so unsetting the variables does not help.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runCli } from '../src/cli.ts'
+import { defaultHome } from '../src/config.ts'
 import { problemDirs } from '../src/problems/store.ts'
 import { COMMANDS, runTalos } from '../src/talos.ts'
 import {
+  fleetHomeOk,
   refusedForWorkers,
   WORKER_AGENT_OK,
   WORKER_COMMANDS_OK,
@@ -196,6 +198,9 @@ describe('commands that read across threads or the Talos home, from a thread ses
       ['peer'],
       ['peer', 'bogus'],
       ['rotate'],
+      ['supervise'],
+      ['supervise', 'start', '--anyway'],
+      ['supervise', 'stop'],
       ['lead'],
       ['lead', 'init', 'trip'],
       ['codex'],
@@ -227,6 +232,102 @@ describe('commands that read across threads or the Talos home, from a thread ses
   })
   test('the marker and the variables are a backstop only: with neither, nothing is known (cd /tmp && env -u ... gets past it)', () => {
     expect(workerCliRefusal(['logs'], {}, plain())).toBeUndefined()
+  })
+})
+
+// Owner ruling 2026-12-05: the thread fence must not block fleet setup. A thread session runs relay-local, reboot-test, peer and
+// relay with any subcommand, and the supervisor's unit text and status, but only against a dedicated fleet home: never the live one.
+describe('fleet setup from a thread session', () => {
+  const fleetHome = () => {
+    const d = join(plain(), 'fleet-home')
+    mkdirSync(d)
+    return d
+  }
+  const thread = (home?: string) => ({
+    TALOS_APP_WORKER_THREAD: 'trip',
+    TALOS_SESSION_ROLE: 'worker',
+    ...(home === undefined ? {} : { TALOS_APP_HOME: home }),
+  })
+  const OPEN = [
+    ['relay-local', 'install', '--port', '8787'],
+    ['relay-local', 'unit'],
+    ['relay-local', 'status'],
+    ['relay-local', 'off'],
+    ['reboot-test', 'before'],
+    ['reboot-test', 'after', '--wait', '60'],
+    ['peer', 'link', 'office'],
+    ['peer', 'accept', 'abcd-efgh', '--name', 'office'],
+    ['peer', 'bogus'],
+    ['peer'],
+    ['relay', 'invite', '--host', 'office.example.com'],
+    ['relay', 'status'],
+    ['supervise', 'unit'],
+    ['supervise', 'status'],
+  ]
+  for (const argv of OPEN)
+    test(`talos-app ${argv.join(' ')} is not refused against a fleet home`, () => {
+      expect(workerCliRefusal(argv, thread(fleetHome()), plain())).toBeUndefined()
+    })
+  test('the same holds from a lead folder with the thread variables unset', () => {
+    const root = plain()
+    writeFileSync(join(root, '.talos-lead'), '{"thread":"trip"}')
+    const home = fleetHome()
+    for (const argv of OPEN)
+      expect(workerCliRefusal(argv, { TALOS_APP_HOME: home }, root), argv.join(' ')).toBeUndefined()
+  })
+  // the words that were refused before this change: against the live home they still are
+  const NEWLY = OPEN.filter((a) => refusedForWorkers(a))
+  test('the list of words that this opens is not empty', () => expect(NEWLY.length).toBeGreaterThan(8))
+  test('against an unset or empty home they stay refused, with a line that names the fleet home', () => {
+    for (const env of [thread(), thread(''), thread('   ')])
+      for (const argv of NEWLY)
+        expect(workerCliRefusal(argv, env, plain()), argv.join(' ')).toMatch(/only against a dedicated fleet home/)
+  })
+  test('against the default (live) home, a folder inside it, or a link to it, they stay refused', () => {
+    const live = defaultHome()
+    const link = join(plain(), 'fleet-link')
+    symlinkSync(live, link)
+    for (const home of [live, join(live, 'fleet-x'), link])
+      for (const argv of NEWLY)
+        expect(workerCliRefusal(argv, thread(home), plain()), `${home} ${argv.join(' ')}`).toMatch(/fleet home/)
+  })
+  test('on macOS and Windows a home spelled in another case is the live home or inside it; on Linux it is a different folder', () => {
+    const live = defaultHome()
+    const shouted = live.toUpperCase()
+    expect(shouted).not.toBe(live)
+    for (const platform of ['darwin', 'win32']) {
+      expect(fleetHomeOk({ TALOS_APP_HOME: shouted }, platform), platform).toBe(false)
+      expect(fleetHomeOk({ TALOS_APP_HOME: join(shouted, 'fleet-x') }, platform), platform).toBe(false)
+    }
+    expect(fleetHomeOk({ TALOS_APP_HOME: join(shouted, 'fleet-x') }, 'linux')).toBe(true)
+    expect(fleetHomeOk({ TALOS_APP_HOME: join(live, 'fleet-x') }, 'linux')).toBe(false)
+    expect(fleetHomeOk({ TALOS_APP_HOME: fleetHome() }, 'darwin')).toBe(true)
+  })
+  test('a home not named fleet-... stays refused, and a fleet-named link to an ordinary folder is judged by its target', () => {
+    const other = join(plain(), 'talos-two')
+    mkdirSync(other)
+    const link = join(plain(), 'fleet-alias')
+    symlinkSync(other, link)
+    for (const home of [other, link])
+      expect(workerCliRefusal(['relay-local', 'off'], thread(home), plain()), home).toMatch(/fleet home/)
+    expect(fleetHomeOk({ TALOS_APP_HOME: fleetHome() })).toBe(true)
+    expect(fleetHomeOk({ TALOS_APP_HOME: join(plain(), 'fleet-not-made-yet') })).toBe(true)
+  })
+  test("the supervisor itself and the owner's Stop and Start stay refused, even against a fleet home", () => {
+    for (const argv of [['supervise'], ['supervise', 'start', '--anyway'], ['supervise', 'stop'], ['enroll']])
+      expect(workerCliRefusal(argv, thread(fleetHome()), plain()), argv.join(' ')).toMatch(
+        /not available in a thread session/,
+      )
+  })
+  test('end to end: relay invite (refused to a thread before) runs past the fence against a fleet home, not the live one', async () => {
+    const ok = await run(['relay', 'invite', '--host', 'office.example.com'], thread(fleetHome()))
+    expect(ok.err).not.toMatch(/thread session/)
+    const r = await run(['relay', 'invite', '--host', 'office.example.com'], { TALOS_SESSION_ROLE: 'worker' })
+    expect(r.code).toBe(1)
+  })
+  test('a fleet word is a whole word, not a prefix: relay-localx and peers stay refused', () => {
+    for (const argv of [['relay-localx'], ['peers'], ['reboot-tests']])
+      expect(workerCliRefusal(argv, thread(fleetHome()), plain()), argv[0]).toMatch(/not available/)
   })
 })
 

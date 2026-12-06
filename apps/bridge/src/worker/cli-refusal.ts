@@ -7,8 +7,8 @@
 // a `.talos-lead` marker in the current folder or any parent. That is a fence against accidents, not a lock: from outside a
 // lead's folder with the variables unset (`cd /tmp && env -u TALOS_SESSION_ROLE -u TALOS_APP_WORKER_THREAD talos-app logs`)
 // nothing says it is a thread session. The real protection of the Talos home is the deny rules on it.
-import { existsSync, readFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { existsSync, readFileSync, readlinkSync, realpathSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
 import { defaultHome } from '../config.ts'
 
 /**
@@ -57,6 +57,22 @@ export const WORKER_AGENT_OK: readonly string[] = [
   'relay auto',
   'relay disconnect',
   'relay status',
+]
+/**
+ * Fleet setup (owner ruling 2026-12-05: the fence must not block setting up the fleet). A thread session may run these, with any
+ * subcommand, ONLY against a dedicated fleet home: TALOS_APP_HOME set, not empty, its real path a folder whose name starts with
+ * `fleet` and not the default home or inside it (fleetHomeOk). Run against the live home (the variable unset, empty, the default
+ * home, or a link to it) they stay refused, so a thread cannot stop or replace the owner's live relay or write into the live home.
+ * The terminal gate still holds where a word reads a secret at a terminal (`relay connect`), and "Lock Talos settings" still holds
+ * for the AGENT_UNLESS_LOCKED words (agent-cli.ts). `supervise` itself and `supervise start`/`stop` are not on the list.
+ */
+export const WORKER_FLEET_OK: readonly string[] = [
+  'relay-local',
+  'reboot-test',
+  'peer',
+  'relay',
+  'supervise unit',
+  'supervise status',
 ]
 const USAGE_WORDS = ['help', '--help', '-h']
 
@@ -163,6 +179,35 @@ export function threadOfCaller(
   return caller ? caller.thread : null
 }
 
+/** The real path of `p`; when it does not exist, a link is still followed to its target (a link to a home not made yet). */
+function realOr(p: string, depth = 0): string {
+  try {
+    return realpathSync(p)
+  } catch {
+    if (depth < 16)
+      try {
+        return realOr(resolve(dirname(p), readlinkSync(p)), depth + 1)
+      } catch {}
+    return resolve(p)
+  }
+}
+
+/**
+ * Is TALOS_APP_HOME a dedicated fleet home? Set and not empty, its real path's folder name starts with `fleet`, and it is not the
+ * default (live) home, inside it, or a link to it. Any doubt is no. On macOS and Windows the file system ignores case, so there the
+ * two paths are compared in lower case (this also covers a home not made yet, which realpath cannot fix the case of); on other
+ * systems the compare stays exact. `platform` is a parameter so a test can pick it.
+ */
+export function fleetHomeOk(raw: Record<string, string | undefined>, platform: string = process.platform): boolean {
+  const set = raw.TALOS_APP_HOME?.trim()
+  if (!set) return false
+  const fold = platform === 'darwin' || platform === 'win32' ? (p: string) => p.toLowerCase() : (p: string) => p
+  const home = realOr(set)
+  const live = realOr(defaultHome())
+  if (fold(home) === fold(live) || fold(home).startsWith(`${fold(live)}/`)) return false
+  return basename(home).startsWith('fleet')
+}
+
 /** The refusal in words when `argv` is run from a thread session, or undefined. `raw` is the environment, `cwd` the folder it runs in. */
 export function workerCliRefusal(
   argv: readonly string[],
@@ -173,9 +218,13 @@ export function workerCliRefusal(
   const caller = threadCaller(raw, cwd)
   if (!caller) return undefined
   if (!refusedForWorkers(argv, true) && (opsReadOn(caller.thread, raw) || fenceOffFor(raw))) return undefined
+  const fleet = listed(WORKER_FLEET_OK, argv)
+  if (fleet && fleetHomeOk(raw)) return undefined
   const name = argv
     .slice(0, 2)
     .filter((a) => !a.startsWith('-'))
     .join(' ')
+  if (fleet)
+    return `talos-app ${name} runs from ${caller.how} only against a dedicated fleet home: set TALOS_APP_HOME to a folder named fleet-<something>, never the live Talos home.`
   return `talos-app ${name} is not available in ${caller.how}: a thread works through its own thread's tools. Ask the owner.`
 }

@@ -7,6 +7,8 @@
 
 /** How long a quit waits for each part to settle. */
 export const QUIT_WAIT_MS = 5_000
+/** How long a quit waits for the SDK side: its drain of running turns (sdk-thread/runner.ts DRAIN_MS, 15 s) and a margin. */
+export const SDK_QUIT_WAIT_MS = 20_000
 
 const bounded = (p: Promise<unknown>, ms: number): Promise<unknown> =>
   Promise.race([p.catch(() => {}), new Promise((r) => setTimeout(r, ms))])
@@ -34,15 +36,21 @@ export async function quitInOrder(a: {
   mainDetach(): void
   /** Null when the lifecycle was never created (a quit during Main's start). */
   lifecycleDetach: (() => Promise<void>) | null
+  /** The SDK runner's own stop (it lets running turns end first), started with the lifecycle's detach and waited for `sdkWaitMs` (default: SDK_QUIT_WAIT_MS). */
+  sdkStop?: () => Promise<void>
+  sdkWaitMs?: number
   waitMs?: number
 }): Promise<void> {
   const ms = a.waitMs ?? QUIT_WAIT_MS
   a.stopTimers()
   a.mainHalt() // a tick already queued does nothing once the lock goes
   const lifecycle = a.lifecycleDetach ? a.lifecycleDetach() : Promise.resolve()
+  const sdk = a.sdkStop ? a.sdkStop() : Promise.resolve()
   // the supervisor quits, Main does not: the next supervisor adopts it. What is already queued finishes first (bounded)
   await bounded(a.mainIdle(), ms)
   a.mainDetach()
   // thread sessions run on too: the next supervisor adopts them from workers.json
   await bounded(lifecycle, ms)
+  // the SDK side has its own, longer wait: a turn that is running is let end, and nothing else here is held up by it
+  await bounded(sdk, a.sdkWaitMs ?? SDK_QUIT_WAIT_MS)
 }

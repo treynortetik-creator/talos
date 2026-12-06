@@ -22,7 +22,7 @@
     "rss-parser": "3.13.0",
     "ulid": "3.0.2",
     "web-push": "3.6.7",
-    "ws": "8.22.0",
+    "ws": "8.23.1",
     "zod": "4.6.7"
   },
   "devDependencies": {

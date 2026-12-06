@@ -77,8 +77,27 @@ extension SettingsView {
       SettingsDivider()
       SettingsSwitchRow(title: "Show my agent's screen when it needs me", isOn: bind(\.openTerminalOnDialog), size: 14)
       SettingsDivider()
-      SettingsSwitchRow(title: "Unstick my agent when it stops answering", isOn: bind(\.unstickMain), size: 14)
+      SettingsSwitchRow(title: "Unstick my agent when it stops answering", isOn: Binding(
+          get: { cfg.unstickMain },
+          set: { on in
+            guard loaded else { return }
+            model.setSwitch(.unstickMain, on)
+            cfg = model.configNow
+          }), size: 14)
         .help(MacSettingsText.unstickHelp)
+      SettingsDivider()
+      SettingsSwitchRow(
+        title: MacSettingsText.sdkDefaultTitle,
+        isOn: Binding(
+          get: { sdkDefaultOn },
+          set: { on in
+            guard loaded else { return }
+            sdkDefaultOn = on
+            model.setSwitch(.sdkDefault, on)
+          }), size: 14
+      )
+      .disabled(!model.configured)  // before setup there is no desktop.json to hold it
+      .help(MacSettingsText.sdkDefaultHelp)
       SettingsDivider()
       SettingsSwitchRow(title: "Open the Talos window when Talos starts", isOn: bind(\.openWindowAtLaunch), size: 14)
       SettingsDivider()

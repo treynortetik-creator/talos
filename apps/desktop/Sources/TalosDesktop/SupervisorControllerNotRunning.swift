@@ -5,7 +5,7 @@ import TalosSupervisor
 /// The menu's one reason line and one button for every state where the agent is not running, or cannot start or stop (`NotRunningCard`).
 extension SupervisorController {
   var notRunningState: NotRunningCard.State? {
-    guard configured, !status.configUnreadable else { return nil }
+    guard configured, !status.configUnreadable, !mainOnSdk else { return nil }
     switch status.tmuxWait {
     case .resetting: return .resetting
     case .stopping: return .waitingToStop
@@ -23,6 +23,9 @@ extension SupervisorController {
     default: return nil
     }
   }
+
+  /// Main runs on the SDK through the bridge: there is no pane to start, stop or restart, and nothing is "not running".
+  var mainOnSdk: Bool { status.mainRuntime == .sdk && status.phase == .idle }
 
   var notRunningCard: NotRunningCard? { notRunningState.map(NotRunningCard.make) }
 

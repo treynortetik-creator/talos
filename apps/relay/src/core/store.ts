@@ -946,7 +946,10 @@ export class Store {
       this.db
         .prepare('delete from core_outbox where expires_at <= ? or seq not in (select seq from core_events)')
         .run(now)
-      this.db.prepare('delete from core_dedup where created_at < ?').run(now - args.dedupMs)
+      // A tap refusal can be replayed while its action is still within the buffer window.
+      this.db
+        .prepare("delete from core_dedup where created_at < ? and (key not glob 'ef:*' or created_at < ?)")
+        .run(now - args.dedupMs, cutoff)
       // The report of a lost card decision comes 7 days after the decision, which can be well after the card was made, and
       // it reads the card to see whether the Mac did decide it: so a card stays while a decision about it is still queued.
       const held = new Set<string>()

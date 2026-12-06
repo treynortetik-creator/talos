@@ -185,7 +185,14 @@ function fixture(extraEnv: Record<string, string> = {}) {
   const ready = (
     name: string,
     files: Record<string, string>,
-    o: { when?: number; machine?: string; trailer?: string | null; approve?: boolean } = {},
+    o: {
+      when?: number
+      machine?: string
+      trailer?: string | null
+      approve?: boolean
+      /** the checks-only stamp pushed beside the ref: the gate's own version (default), none, one of an old gate, or one of the parent */
+      stamp?: 'good' | 'none' | 'old-gate' | 'other-tip' | 'main-gate'
+    } = {},
   ) => {
     ok(mach, 'fetch', '-q', 'origin')
     ok(mach, 'checkout', '-q', '-B', `w-${name.replace(/[^A-Za-z0-9]/g, '_')}`, 'origin/main')
@@ -197,7 +204,35 @@ function fixture(extraEnv: Record<string, string> = {}) {
     ok(mach, 'push', '-q', '-f', '--no-verify', 'origin', `HEAD:refs/heads/ready/${o.machine ?? 'cyclops'}/${name}`) // a ready branch is gated by the broker, not by the hook
     const tip = ok(mach, 'rev-parse', 'HEAD')
     if (o.approve !== false) approve(o.machine ?? 'cyclops', name, tip)
+    if ((o.stamp ?? 'good') !== 'none') stamp(tip, o.stamp ?? 'good')
     return tip
+  }
+  /** What scripts/gate.sh --checks-only writes and a machine pushes beside its ready ref: refs/checks-ok/<tip>, made by the real helper in the machine's clone. */
+  const stamp = (tip: string, kind: 'good' | 'old-gate' | 'other-tip' | 'main-gate' = 'good') => {
+    const sh = (...a: string[]) => {
+      const r = spawnSync('bash', [join(mach, 'scripts/gate/checks-stamp.sh'), ...a], {
+        cwd: mach,
+        env,
+        encoding: 'utf8',
+      })
+      if (r.status !== 0) throw new Error(`checks-stamp ${a.join(' ')}: ${r.stderr}`)
+      return r.stdout.trim()
+    }
+    const own = sh('version', tip)
+    const version = kind === 'old-gate' ? '0123456789abcdef' : kind === 'main-gate' ? sh('version', 'origin/main') : own
+    const target = kind === 'other-tip' ? ok(mach, 'rev-parse', `${tip}^`) : tip
+    sh('write', target, version)
+    // through the machine's real pre-push hook (the branch is on origin already, so only the stamp is in this push); a stamp made to be
+    // refused by the hook (another tip's, under this tip's name) goes round it, so the broker's own look is what is tested
+    ok(
+      mach,
+      'push',
+      '-q',
+      '-f',
+      ...(kind === 'other-tip' ? ['--no-verify'] : []),
+      'origin',
+      `refs/checks-ok/${target}:refs/checks-ok/${tip}`,
+    )
   }
   /** The helper scripts, run in the machine's clone: its real hook checks what they push. */
   const helper = (script: string, ...args: string[]) => {
@@ -254,6 +289,7 @@ function fixture(extraEnv: Record<string, string> = {}) {
     ok,
     put,
     ready,
+    stamp,
     approve,
     stop,
     clearStop,
@@ -361,6 +397,131 @@ describe('land-broker.sh', () => {
     expect(gate[0]).not.toContain('--fast') // a gate input: the full gate
     // the broker does not touch the approval
     expect(existsSync(f.p('approve/cyclops__gi'))).toBe(true)
+  })
+
+  it("3e. a ready ref needs a checks-only stamp for its tip: none, another tip's or an old gate's is refused with one line; the right one, pushed later, lands the same tip", () => {
+    const f = fixture()
+    const before = f.mainSha()
+    const tip = f.ready('stamped', { 'apps/web/src/b.ts': 'b\n' }, { stamp: 'none' })
+    const line = `no checks-only stamp for ${tip.slice(0, 7)}: run scripts/gate.sh --checks-only and push again`
+    f.run()
+    expect(f.results().map((x) => [x.verdict, x.text])).toEqual([['REFUSED', line]])
+    expect(f.gateRuns()).toEqual([])
+    expect(f.mainSha()).toBe(before)
+    expect(f.wtLeft()).toEqual([])
+    expect(f.postLines()).toHaveLength(1)
+    // looked at again every pass, and the same line is not written or posted twice
+    f.run()
+    expect(f.results()).toHaveLength(1)
+    expect(f.postLines()).toHaveLength(1)
+    // a stamp of the parent commit, pushed under this tip's name
+    f.stamp(tip, 'other-tip')
+    f.run()
+    expect(f.results()).toHaveLength(1)
+    expect(f.brokerLog()).toContain('the ref is not a stamp tag of this tip')
+    // a stamp of an old gate (not the version main has)
+    f.stamp(tip, 'old-gate')
+    f.run()
+    expect(f.results()).toHaveLength(1)
+    expect(f.brokerLog()).toContain('the stamp is from another gate version')
+    expect(f.gateRuns()).toEqual([])
+    expect(f.mainSha()).toBe(before)
+    // the right stamp: the same tip lands, and the stamp ref is left alone
+    f.stamp(tip, 'good')
+    const r = f.run()
+    expect(r.code, r.err).toBe(0)
+    expect(f.results().at(-1)?.verdict).toBe('LANDED')
+    expect(f.mainSubjects()[0]).toBe('change stamped')
+    expect(f.gateRuns()).toHaveLength(1)
+    expect(f.ok(f.repo, 'for-each-ref', 'refs/broker/checks-ok/')).toBe('') // the broker's own copy is gone
+  })
+
+  it('3e2. a stamp that cannot be looked up is WAITING, not a refusal; a missing one is the refusal', () => {
+    const f = fixture()
+    const tip = f.ready('flaky', { 'apps/web/src/b.ts': 'b\n' })
+    const wrap = f.p('git-wrap.sh')
+    writeFileSync(
+      wrap,
+      '#!/bin/sh\ncase "$*" in *ls-remote*refs/checks-ok/*) echo "fatal: unable to access" >&2; exit 128 ;; esac\nexec git "$@"\n',
+      { mode: 0o755 },
+    )
+    f.run(['run', '--once'], { LAND_BROKER_GIT: wrap })
+    expect(f.results().map((x) => x.verdict)).toEqual(['WAITING'])
+    expect(f.results()[0]?.text).toContain('could not be read from origin')
+    expect(f.ok(f.origin, 'for-each-ref', 'refs/fleet/land/')).toBe('') // no durable result for a lookup that failed
+    expect(f.gateRuns()).toEqual([])
+    f.run() // origin answers again: the same tip lands
+    expect(f.results().at(-1)?.verdict).toBe('LANDED')
+    expect(f.readyRefs()).toEqual([])
+    expect(tip).toBeTruthy()
+  })
+
+  it("3e3. a branch cut before main's last gate edit is not refused for it (the stamp of the gate its author ran counts); one that edits the gate must rebase first", () => {
+    const f = fixture()
+    const mainEdits = (file: string, how: string) =>
+      execSyncIn(
+        f.other,
+        `cd '${f.other}' && git pull -q && ${how} && git add -A && git commit -qm 'main edits ${file}' && git push -q origin HEAD:main`,
+      )
+    // plain change, cut before main edits gate-inputs.txt: lands
+    const plain = f.ready('forked', { 'apps/web/src/b.ts': 'b\n' })
+    mainEdits('gate-inputs.txt', "echo '# main edit' >> scripts/gate-inputs.txt")
+    f.approve('cyclops', 'forked', plain, f.mainSha())
+    f.run()
+    expect(f.results().at(-1)?.verdict, f.brokerLog()).toBe('LANDED')
+    // a change that edits gate-inputs.txt, cut before main edited gate.sh: its stamp carries the old gate.sh, so it does not count
+    const gi = readFileSync(join(here, 'gate-inputs.txt'), 'utf8')
+    const dodge = f.ready('dodge', { 'scripts/gate-inputs.txt': `${gi}^scripts/new-gate-file$\n` }, { when: T0 + 1 })
+    mainEdits('gate.sh', "echo '# newer gate' >> scripts/gate.sh")
+    f.approve('cyclops', 'dodge', dodge, f.mainSha())
+    f.run()
+    expect(f.results().at(-1)?.verdict).toBe('REFUSED')
+    expect(f.results().at(-1)?.text).toBe(
+      "the stamp is from an older gate than main's: rebase onto main, run scripts/gate.sh --checks-only, push again",
+    )
+    expect(f.gateRuns()).toHaveLength(1) // only the landed one's
+  })
+
+  it('3f. a stamp is not a pass: the gate still runs and still refuses a stamped ref', () => {
+    const f = fixture()
+    const before = f.mainSha()
+    f.ready('red', { 'apps/web/src/b.ts': 'b\n' })
+    writeFileSync(join(f.ctl, 'fail'), 'REFUSED: a test failed\n')
+    f.run()
+    expect(f.results().at(-1)?.verdict).toBe('REFUSED')
+    expect(f.results().at(-1)?.text).toContain('gate:')
+    expect(f.gateRuns()).toHaveLength(1)
+    expect(f.mainSha()).toBe(before)
+  })
+
+  it("3g. a change that edits the gate is stamped by its own gate; main's old version does not count for it, and main's does for any other change", () => {
+    const f = fixture()
+    const gi = readFileSync(join(here, 'gate-inputs.txt'), 'utf8')
+    const edit = { 'scripts/gate-inputs.txt': `${gi}^scripts/new-gate-file$\n` }
+    f.ready('edits-gate', edit, { stamp: 'main-gate' })
+    f.run()
+    expect(f.results().at(-1)?.verdict).toBe('REFUSED')
+    expect(f.results().at(-1)?.text).toContain('no checks-only stamp for')
+    expect(f.brokerLog()).toContain('the stamp is from another gate version')
+    expect(f.gateRuns()).toEqual([])
+    f.ready('edits-gate-2', edit, { when: T0 + 1 }) // stamped with the version of its own tree
+    f.run()
+    expect(f.results().at(-1)?.verdict).toBe('LANDED')
+    f.ready('plain-stamp', { 'apps/web/src/c.ts': 'c\n' }, { when: T0 + 2, stamp: 'main-gate' })
+    f.run()
+    expect(f.results().at(-1)?.verdict).toBe('LANDED') // an unchanged gate: main's version is the right one
+  })
+
+  it('3h. the cheap checks the broker runs before its gate are the ones gate.sh --checks-only runs (the same three test files)', () => {
+    const broker = readFileSync(BROKER, 'utf8')
+    const gate = readFileSync(join(here, 'gate.sh'), 'utf8')
+    const pre = /PRE_DEFAULT='node_modules\/\.bin\/vitest run --project scripts ((?:scripts\/\S+\.test\.ts ?)+)/.exec(
+      broker,
+    )?.[1]
+    const loop = /for f in ([a-z -]+); do\s+\[ -f "scripts\/\$f\.test\.ts" \] \|\| refuse/.exec(gate)?.[1]
+    expect(pre, 'the broker line').toBeTruthy()
+    expect(loop, 'the gate loop').toBeTruthy()
+    expect((loop ?? '').split(' ').map((n) => `scripts/${n}.test.ts`)).toEqual((pre ?? '').trim().split(' '))
   })
 
   it('3b. a file is for one tip: a new tip on the same ref waits again; a line with more than the two shas does not count', () => {
@@ -699,6 +860,7 @@ describe('land-broker.sh', () => {
     f.ok(f.mach, 'add', '-A')
     f.commitAt(f.mach, 'conflicting\n\nVerified: none - fixture', T0 + 4)
     f.ok(f.mach, 'push', '-q', '-f', '--no-verify', 'origin', 'HEAD:refs/heads/ready/cyclops/clash3')
+    f.stamp(f.ok(f.mach, 'rev-parse', 'HEAD'))
     f.run()
     const byId = Object.fromEntries(f.results().map((x) => [x.id, x]))
     expect(byId['cyclops/notrailer']?.text).toContain('Verified: trailer')
@@ -1260,6 +1422,8 @@ describe('land-broker.sh: what a ref cannot change about how it is landed', () =
     const mark = join(f.ctl, 'hook-ran')
     f.ok(f.repo, 'config', 'core.hooksPath', '.githooks') // what a checkout of the real repository has
     f.ready('hooky', { '.githooks/pre-push': `#!/bin/sh\n${touchLine(mark)}\nexit 0\n` })
+    // the fixture's own push of the stamp ran this hook (the machine's checkout holds the ref's file): only what the broker runs counts
+    rmSync(mark, { force: true })
     const r = f.run()
     expect(r.code, r.err).toBe(0)
     expect(f.results().map((x) => `${x.verdict} ${x.text}`)).toEqual([expect.stringMatching(/^LANDED/)])

@@ -22,7 +22,9 @@ Your full history lives on your Mac. The relay only holds what has not been deli
 You will need:
 
 - A Mac with [Claude Code](https://claude.com/claude-code) installed and an agent folder (any folder you run Claude Code
-  in works; a [Talos](https://github.com/treynortetik-creator/talos) install works too).
+  in works; a [Talos](https://github.com/treynortetik-creator/talos) install works too). Signing in to Claude needs no
+  terminal: when Claude is signed out, or its sign-in runs out in the middle of a turn, the app shows a sign-in card with
+  Claude's link and a box for the code (docs/bridge.md, "Signing in with no terminal").
 - [Bun](https://bun.sh) 1.4.4 or newer, [Node](https://nodejs.org) 24, and pnpm 10 (`corepack enable` turns it on).
 - A [Railway](https://railway.com) account, and a GitHub copy of this repository for Railway to build from.
 - An iPhone with iOS 18.4 or newer (or an Android phone, or just a desktop browser). On iPhone the app must be added to

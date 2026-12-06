@@ -19,6 +19,8 @@ final class StatusCoordinator: ObservableObject {
   static let shared = StatusCoordinator()
 
   @Published private(set) var summary = HealthModel.summarize(.init(session: .notConfigured))
+  /// The SDK threads and their state, from the runner's own file (`sdk-workers.json`), read with the bridge's status; stale when the bridge is down.
+  @Published private(set) var sdk = SdkMenu.Snapshot()
   private weak var model: SupervisorController?
   private var timers: [Timer] = []
   private var bag = Set<AnyCancellable>()
@@ -146,7 +148,9 @@ final class StatusCoordinator: ObservableObject {
       let name = CrashPost.readAppConfig(cfgData).agentName
       let qw = QuietWindow.read(cfgData)
       let h = BridgeStatus.readHealth(data, now: Date())
+      let sdk = SdkMenu.snapshot(threads: SdkMenu.configThreads(cfgData), workers: SdkWorkers.read(talosHome: home), bridge: h)
       await MainActor.run {
+        self.setIfChanged(\.sdk, to: sdk)
         self.bridge = h
         if let name { self.agentName = name }
         self.quiet = qw
@@ -178,7 +182,7 @@ final class StatusCoordinator: ObservableObject {
       session = .notConfigured
     } else {
       switch st.phase {
-      case .idle: session = .notStarted
+      case .idle: session = st.mainRuntime == .sdk ? .running(activity: nil) : .notStarted  // on the SDK the bridge runs Main: not "not running"
       case .blocked: session = .blocked
       case .starting: session = .starting
       case .running: session = .running(activity: st.agentActivity)
@@ -205,7 +209,7 @@ final class StatusCoordinator: ObservableObject {
       agentName: agentName, quiet: quietNow, quietWindow: quiet, collected: collected,
       feed: WebController.shared.companionFeed, pageStatus: WebController.shared.companionPageStatus,
       threads: WebController.shared.threads.map { CompanionThreadRef(id: $0.id, name: $0.name) },
-      windowIsKey: WebController.shared.windowIsKey)
+      windowIsKey: WebController.shared.windowIsKey, onSdk: st.mainRuntime == .sdk)
     onCompanionChange?()
   }
 
@@ -215,14 +219,14 @@ final class StatusCoordinator: ObservableObject {
     phase: Supervisor.Phase, configured: Bool, activity: String?, sessionNeedsYou: Bool, badge: Int, relayFailures: Int,
     relayConfigured: Bool, agentName: String, quiet: Bool?, quietWindow: QuietWindow?, collected: Int,
     feed: CompanionFeed? = nil, pageStatus: CompanionPageStatus = .down, threads: [CompanionThreadRef] = [],
-    windowIsKey: Bool = false
+    windowIsKey: Bool = false, onSdk: Bool = false
   ) -> CompanionInputs {
     var i = CompanionInputs()
     if !configured {
       i.session = .notConfigured
     } else {
       switch phase {
-      case .idle: i.session = .notStarted
+      case .idle: i.session = onSdk ? .running(busy: false) : .notStarted
       case .blocked: i.session = .blocked
       case .starting: i.session = .starting
       case .running: i.session = .running(busy: activity == "busy")

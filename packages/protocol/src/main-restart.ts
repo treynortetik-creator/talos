@@ -56,6 +56,11 @@ export const MAIN_RESTART_REASONS = [
    * the requests it acted on; the Mac does not write it). Not `budget_spent`, which is the startup warning's confirmations.
    */
   'restart_limit',
+  /**
+   * The Mac app was re-signed by a different signer than the one that sealed Main's launch, and not the same team's, so the seal
+   * could not be carried over: the owner confirms the launch once at the Mac.
+   */
+  'signing_changed',
   'unknown',
 ] as const
 export type MainRestartReasonT = (typeof MAIN_RESTART_REASONS)[number]

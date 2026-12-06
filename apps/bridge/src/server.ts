@@ -19,13 +19,23 @@ import { agentInstructions, Bridge } from './bridge.ts'
 import { reportOldBun } from './bun-floor.ts'
 import { progressNotify, runCall } from './call-note.ts'
 import { loadEnv, paths } from './config.ts'
+import { readJsonFile } from './fsutil.ts'
 import { recordHealthyStart } from './good-starts.ts'
 import { agentDirFromEnv, saveLastGood } from './last-good.ts'
-import { installLifecycle, installRejectionLogger, removePidFileIfOurs, takeOver, writePidFile } from './lifecycle.ts'
+import {
+  installLifecycle,
+  installRejectionLogger,
+  isOurBridge,
+  type PidRecord,
+  removePidFileIfOurs,
+  takeOver,
+  writePidFile,
+} from './lifecycle.ts'
 import { createLogger } from './log.ts'
 import { ancestorCommandLines, ancestorPids, otherChannelsFromLines } from './permission/doctor.ts'
 import { createExplainerFromEnv } from './permission/explainer.ts'
 import { trackWrites } from './stopping.ts'
+import { lockHolder } from './supervisor/lock.ts'
 import { APP_INSTRUCTIONS } from './tools/apps.ts'
 import { listedTools } from './tools/common.ts'
 import { toolTableProblems } from './tools/index.ts'
@@ -66,9 +76,14 @@ async function main() {
     }
   }
   const worker = env.workerThread !== undefined
+  const independentOfMain =
+    !!env.mainSdk && process.argv.includes('--supervisor-host') && lockHolder(p.home)?.pid === process.ppid
   let instance: string | undefined
   if (env.live) {
-    await takeOver(p, log)
+    if (independentOfMain) {
+      const holder = readJsonFile<PidRecord>(p.pid)
+      if (holder && isOurBridge(holder)) throw new Error('Another session holds the live bridge.')
+    } else await takeOver(p, log)
     instance = writePidFile(p).instance
   }
 
@@ -77,6 +92,7 @@ async function main() {
     bridge = await Bridge.create({
       env,
       logger: log,
+      independentOfMain,
       // a thread session holds no key: its files and pages go through the live bridge on its hub connection (R0754 step 1b)
       keyless: worker,
       // test builds only: a spawned bridge in a test polls fast instead of every 10 s
@@ -114,13 +130,13 @@ async function main() {
 
   // Declared only when the owner turned the relay on: Claude Code sends permission_request to a server that declared it.
   // A worker is not a channel (no --channels, nothing to push) and relays no permission prompts.
-  const experimental: Record<string, object> = worker ? {} : { [CHANNEL_CAPABILITY]: {} }
-  const declarePermission = bridge.permissionRelayEnabled && !worker
+  const experimental: Record<string, object> = worker || env.mainSdk ? {} : { [CHANNEL_CAPABILITY]: {} }
+  const declarePermission = bridge.permissionRelayEnabled && !worker && !env.mainSdk
   if (declarePermission) experimental[PERMISSION_CAPABILITY] = {}
   // remembered, so a switch turned on later is reported as "after restart" instead of silently doing nothing
   if (!worker) bridge.declarePermissionRelay(declarePermission)
   // the Claude Code this bridge is the channel of: only its hook can have a relay twin (permission/relay.ts)
-  if (env.live) {
+  if (env.live && !independentOfMain) {
     const pids = ancestorPids()
     bridge.ctx.permission.setSessionPids(pids)
     log.info('permission session pids', { pids })
@@ -220,7 +236,7 @@ async function main() {
   // it has sent notifications/initialized. Until then nothing is pushed and nothing is acked, so the relay keeps the backlog.
   mcp.oninitialized = () => {
     // MCP apps: the live Claude Code version, so a scan on another version stops (MCP-APPS-SPEC M5.1 step 1)
-    if (env.live && env.apps) recordLiveVersion(p.home, mcp.getClientVersion()?.version, log)
+    if (env.live && env.apps && !independentOfMain) recordLiveVersion(p.home, mcp.getClientVersion()?.version, log)
     if (env.live) bridge.start()
     if (worker) void bridge.startWorker()
     log.info('mcp initialized', { mode: bridge.live ? 'live' : worker ? 'worker' : 'headless' })

@@ -28,6 +28,8 @@ export const ThreadId = z
 export const MsgId = z.string().regex(new RegExp(`^m_${ULID_BODY}$`))
 /** Linked agents (peer.ts): the Standard Webhooks id the sender fixes per message, `msg_` + a ULID body (the house pattern above). */
 export const PeerMessageId = z.string().regex(new RegExp(`^msg_${ULID_BODY}$`))
+/** Fleet jobs (peer.ts): `fj_` + a ULID, made by the sender of a fleet TASK and kept by both sides as the job's one id. */
+export const FleetJobId = z.string().regex(new RegExp(`^fj_${ULID_BODY}$`))
 export const CardId = z.string().regex(new RegExp(`^c_${ULID_BODY}$`))
 export const EventId = z.string().regex(new RegExp(`^e_${ULID_BODY}$`))
 export const MediaId = z.string().regex(new RegExp(`^md_${ULID_BODY}$`))

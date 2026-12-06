@@ -1,5 +1,312 @@
 # Changelog
 
+## The Mac app says version 0.1.13
+
+- This release is 0.1.13, so a Mac on 0.1.12 sees it as newer and updates.
+
+## Keychain access-list tests are opt-in
+
+- Tests that change a keychain access list or partition list now run only with `TALOS_KEYCHAIN_ACL_TESTS=1`, because one such change once left an unclearable password dialog on a Mac. `apps/desktop/scripts/keychain-acl-check.sh` (part of the guards) refuses a new one that lacks the opt-in.
+
+## Bridge connection
+
+- The bridge can connect to the relay when its build version is longer than 40 characters.
+
+## Phone control of Main
+
+- With the supervised SDK bridge, a paired phone can stop Main and start it again on the same connection.
+- An independently hosted bridge compares Start with a standing Stop using the request’s receipt time. After a restart, it tells the phone when it cannot confirm a pending request.
+## Welcome
+
+- Start opens setup when you return to the welcome screen in a new tab.
+## SDK thread permissions
+
+- Running SDK threads can show permission cards while their child process ID is recorded.
+
+## One readiness screen on the phone, not two
+
+- The phone's first-run card no longer has its own Claude, computer and folder rows: the welcome screen before setup shows them (with a working Start), so the card's copy and the health beat's `claude` facts that fed it are removed.
+## Switching Main to the pane
+
+- If SDK Main stops before acknowledging a message, the pane delivers it when you switch back.
+
+## A thread that was mid-turn at a sign-in restarts afterwards
+
+- After you sign in to Claude again, a thread that was in the middle of a turn is no longer left on the old login: it restarts once its turn ends, with no new message or card. If it stays busy for ten minutes it is left alone.
+## SDK thread messages
+
+- Pending messages recover when a turn fails or only a subagent responds. Stop cancels the steered turn and keeps later messages for delivery. Messages sent during compaction wait until it finishes.
+## Relay webhooks
+
+- Direct webhook deliveries and claims use the sender’s socket address for per-client limits.
+
+## Reboot test
+
+- The reboot check reports a final failure immediately. Its systemd unit preserves literal dollar signs in environment values and rejects multiline settings.
+
+## Local relay
+
+- Installation preserves the relay key file when it cannot read it.
+- Local relay status and installation warn when the published relay is public through Funnel.
+- Local relay installation refuses to publish on port 443 while Tailscale Funnel makes it public.
+- A fresh Tailscale installation can publish its first local relay.
+## SDK approvals and questions
+
+- When a risky edit is too long for a permission card, the refusal includes the suggestion to split it into smaller edits.
+
+- Behind the curtain keeps your place while earlier activity loads and lets you retry when activity is unavailable.
+
+- Restarted sessions clear stale streaming text, and overlapping messages settle independently in the activity sheet.
+
+- If a question card cannot be delivered, the SDK turn resumes and any choices already tapped show that delivery failed.
+
+- Resume dialogs offer only the choices Claude Code accepts. Tapping a shortened label sends its full value.
+
+- Permission cards check relative file paths in the session’s working directory and pass refusal details back to Claude Code.
+## Usage totals
+
+- SDK usage totals count each turn when its result arrives with an empty UUID.
+
+## Session controls
+
+- Stopping a dedicated SDK thread keeps Main’s missed-turn watch active.
+
+## Fleet status
+
+- Removing the fleet mark stops queued status reports. Expired reports no longer notify the owner.
+
+## Linked agents
+
+- When a peer revokes its inbox, queued messages stop after the first revocation notice.
+## Starting SDK Main
+
+- When Main refuses to start, its status and notice show the reason.
+
+- After a supervisor restart, Main cleans up its previous session before starting and rechecks a busy channel every minute for half an hour.
+## Main’s activity
+
+- Behind the curtain opens at Main’s latest activity and follows new events while earlier history is available.
+
+## SDK thread controls
+
+- Resuming or restarting an SDK thread, including after sign-in, leaves it idle when no message is waiting.
+- Stopping a thread while it waits for a session slot cancels that start. Its waiting message is kept for the next start.
+## Thread folder trust
+
+- Choosing a thread folder keeps the existing permissions on your Claude Code config file, even with a restrictive umask.
+## Bridge runtime
+
+- The bridge recognizes Bun installed through npm as `bun.exe` and protects its executable when the extra lock is on.
+## First device setup
+
+- The first paired device shows Claude’s sign-in, subscription and version readiness before you start setup. The welcome screen also shows how to pair a phone and which folder Talos uses.
+## Main supervisor
+
+- Settings → Agent offers Stop Main and Start Main when the bridge runs independently of Main and the TypeScript supervisor is online. A standard MCP install keeps those controls hidden because stopping Main disconnects its bridge. No shipped install runs the bridge that way yet, so for now the controls are hidden everywhere. Main stays stopped across reboots until you start it again.
+## Switching thread runtimes
+
+- Threads that use the SDK by default appear in Behind the curtain and Remote Terminal, including while parked.
+- Stop, Compact, and slash commands follow the session that answers a sub-thread.
+- Switching a pane to the SDK resumes its current conversation, including after `/clear` or `/resume`.
+- Messages stay with their thread during a runtime switch. Main also keeps queued messages if a switch interrupts delivery to its terminal.
+## Main runtime
+
+- A supervisor with a separate bridge folder now reads its SDK default from that folder’s config.json.
+
+## Main SDK permissions
+
+- Main honors the permission mode in its enabled Claude settings when no launch flag overrides it.
+## Doctor
+
+- `talos-app doctor` now checks Claude Code and your subscription sign-in, and reports Main’s runtime, the installed Claude Agent SDK version, and optional tmux availability.
+## SDK Main
+
+- The phone can stop Main’s current SDK turn or compact its conversation while idle.
+
+- Main contributes its SDK plan readings and turn tokens to usage totals.
+
+- Owner messages reach Main’s inbox during a running turn. Background tool output leaves an idle Main available.
+## Main on the Mac
+
+- A switch to the terminal waits while the supervisor is starting SDK Main.
+- Signed-out SDK Main retries when a fresh sign-in token arrives.
+- SDK threads in a separate fleet home use that home’s launch settings.
+## SDK sessions
+
+- After a bridge restart, messages reach their saved conversation while other sessions are still starting.
+- Stopping an SDK thread finishes even if its query stops responding or the bridge shuts down during the stop.
+- The hub checks which process opened each worker connection. Pane hooks started in a separate session can still ask for approval. SDK threads send approval requests through the supervisor.
+- Main can still ask for approval when another worker’s registry entry is unreadable.
+- Main and worker SDK permission requests on Mac require a readable settings record. Pane hooks can still ask when the Mac launcher omits that record.
+- The hub reports the supervisor as unavailable when its worker registry is missing or unreadable.
+
+## Stopping an SDK turn
+
+- Main now uses the same durable database writes as bridge history when recording that a stopped turn has already been reported.
+
+- If Stop times out after the turn ends, the next turn can keep running.
+## SDK sessions
+
+- Main and dedicated SDK threads only open approval cards during a turn. Cards from a background turn close when it finishes.
+
+- Main can recover unread messages after a bridge restart. Each read includes new arrivals even when a previous batch is awaiting acknowledgement.
+
+- On Mac, SDK threads count active terminal sessions toward the dedicated session limit before starting.
+- On Mac, an SDK thread refuses to start if the host seal breaks during launch.
+- Signing in again from the Windows tray restarts a signed-out SDK Main with the new token.
+- Main keeps the current turn running when the SDK repeats an earlier result.
+## SDK sessions
+
+- Main defers a model change while a turn started by the SDK is still running.
+## SDK sessions
+
+- A delayed Stop can distinguish two consecutive SDK turns even when both start in the same millisecond.
+## Install Claude from one action
+
+- `talos-app claude install` installs Claude Code with the official installer and then checks it, as one action the Mac app, the Windows tray and the Linux setup can call; your agent may run it for you too. It does nothing when Claude is already installed and recent enough. The installer is fetched over HTTPS only (the installer itself checks the download against the release's checksum), one install runs at a time, and it stops after ten minutes. The installer's own output stays in a private log; the status says only what step it is on and, if it failed, why in a sentence. Your phone shows "Installing Claude on your computer…" in Settings -> Health while it runs, and the reason if it fails. `talos-app ready --json` carries the same status as `claude.install`.
+
+## Plan label and plain refusals
+
+- Settings -> Health shows which Claude plan Main runs on ("Claude Max Subscription", "Claude Pro Subscription"). Talos runs only on a Pro or Max subscription: when the computer's Claude uses an API key, another provider or endpoint, a free plan or an unknown login, Talos now says in one plain sentence why it won't start and what to do, in Main's notice, in the thread, and in `talos-app ready --json` (`account.problem`).
+
+## Claude sign-in needs no terminal
+
+- On the SDK runtime, whether Claude is signed in is read from the account check that sends no prompt, not from a terminal screen. A signed-out Claude brings one sign-in card to your phone, and the card clears once you are signed in.
+- When your sign-in runs out in the middle of a turn, you read "Claude could not authenticate." once, however many threads were running, and a sign-in card follows (if none can, the line tells you to sign in on the computer). That report is never overruled by the account check: the sign-in ends when the login itself finishes well. Those threads restart after you sign in.
+
+- If another session loses access just after you sign in, it tells you how to sign in again.
+- After three unanswered sign-in cards, Talos waits for activity from you before offering another.
+- If Claude rejects the pasted code with an HTTP 400 error, the card offers a retry even if another session updated the credentials.
+
+## Check Claude Code before setup
+
+- Run `talos-app ready --json` to see the installed Claude Code version, sign-in state and plan, Main runtime, and whether tmux is installed. It uses the installed Claude Code and sends no prompt.
+## SDK sessions
+
+- Slash commands show the busy reply when a turn begins during command lookup.
+## SDK sessions
+
+- Declining another tool after an SDK thread reads a message no longer reports an inbox refusal.
+## SDK sessions
+
+- Parking a busy SDK thread now has a deadline. If the turn hangs, Talos withdraws its open requests and closes the session.
+- SDK threads refuse busy Fresh requests, count restarts across runtimes, and wait for a busy turn before restarting.
+- Switching a thread back to CLI preserves its conversation and waiting message across a supervisor restart.
+
+- After a supervisor delay, SDK threads discard expired session controls and report the stale request.
+## SDK sessions
+
+- Main checks the age of a cut turn after a delayed automatic restart before sending a continuation.
+## SDK sessions
+
+- Restarting a thread clears a deferred Park that belonged to the previous SDK child.
+## SDK sessions
+
+- SDK threads name a model refusal when the SDK returns it in a completed result.
+## A stop an agent gives Main can be undone by an agent
+
+- `talos-app supervise stop` run by an agent (inside Claude Code, or with a thread session's variables) now records that an agent stopped Main, and an agent's `supervise start` clears it. Any other stop (your terminal, ssh, a script) is your own Stop as before: an agent's start still refuses it, an agent's stop never turns it into one an agent can undo, and a stop file left from before this change counts as yours.
+## Choose how often Claude asks during setup
+
+- Mac setup offers Auto, Ask me and Bypass all. Main and new SDK threads use the selected mode even when Claude’s user or project settings specify another default. The picker starts on Auto.
+## Fleet jobs wait for the lead to connect
+
+- A fleet lead that reconnects can pick up waiting jobs once. If a job stays unread for 30 minutes, the receiving bridge sends a BLOCK so the sending machine can close it. Jobs claimed by older leads stay open for their answer. If a reconnected lead stops before answering a job it picked up, its bridge sends the other machine a BLOCK.
+
+## SDK approvals and fleet task limits
+
+- Fleet tasks carry the sending session’s observed permission mode, capped by local settings. A receiving lead declines a task when its mode is unknown or too wide.
+- Running SDK threads can now show owner approval cards when their child process is recorded.
+
+## Dedicated SDK threads follow launch settings
+
+- Moving a thread starts a fresh conversation in the new folder after its current turn. Changes to its model or MCP list resume the conversation with the updated settings.
+- Resuming a dedicated thread after an interrupted request picks up at the last usable message.
+
+## Searches respect the supervisor's protected files
+
+- Sessions can still search checkout files for supervisor file names. The guard checks which folders the search can reach and refuses ambiguous paths, file output and external helpers for those searches. An explicit ripgrep preprocessor is blocked in every folder.
+
+## An SDK thread's questions, resume prompt and MCP forms reach you as cards
+
+- When an SDK thread's agent asks you a question, you get the same question card a pane thread gets (a button per choice and "Other" for your own words), and your answer goes back to the agent. A question nobody answers in ten minutes tells the agent so; nothing is answered for you.
+- The "resume this old session?" prompt and an MCP server's consent form also come as cards. A form that needs typed values, a web step, or any other prompt kind is cancelled with a line in the log instead of being guessed.
+- A stop, a finished turn or a cancelled request takes these cards down on every device, as it does for a tool request.
+
+## A tool request on an SDK thread reaches you as a card
+
+- When an SDK thread's session needs your say before it runs a tool, you now get the same permission card a pane thread gets: Allow, Deny, and "for this session" where the request offers a plain rule. The card says in words what "for this session" would change, with a caution for shell rules, protected folders and mode changes. Nothing runs without your tap; a stop, a finished turn or a cancelled request takes the card down on every device.
+- The step shows in "Behind the curtain" as waiting, then as your answer.
+- A request Claude Code marks as one to look at closely gets a note saying so, shows Deny first, is not approved from a notification, and is never offered "for this session".
+- If you tap Allow after the request was already withdrawn, the card says it is no longer waiting instead of reading as sent.
+
+## A Linux or WSL machine can be tested through a restart, and Windows holds its distro up
+
+- A supervisor that finds Main already running now reads its screen before it shows green: Main sitting at Claude Code's sign-in screen reads as signing in, never running, and an adopted Main's screens are only read, never answered.
+- Parking a thread session now keeps the conversation its pane runs at that moment, so the next start resumes it even after an owner's /clear or /resume in the pane.
+- New `talos-app reboot-test before|after|unit`: arms a restart check, then after the restart checks lingering, the supervisor, the local relay, that Main is up and not at a sign-in screen, and that a TASK sent during the restart was answered, and writes a JSON report. It never restarts the machine.
+- New `apps\windows\keepalive-task.ps1` keeps a WSL distro you set up yourself running from logon on, and `talos-app doctor` has a `WSL keep-alive` row that warns when nothing on Windows holds the distro.
+
+## A Linux or WSL machine can run its own relay, published over Tailscale
+
+- New `talos-app relay-local install` runs the relay as a systemd user service on this machine (loopback only) and publishes it to your own tailnet with `tailscale serve`, then prints the `https://<machine>.<tailnet>.ts.net` name for peer links. `unit` prints the service file, `status` shows the service, `/healthz` and whether it is published. It makes its keys once and never replaces them, and refuses in one plain sentence when Tailscale is stopped, signed out, has HTTPS certificates off, or will not let this user change its settings.
+## "Behind the curtain" shows what an SDK thread's session did, live
+
+- A thread that runs on the SDK has a new "Behind the curtain" sheet: its thread menu on a computer, the "Your agent" drawer on a phone. It lists the session's steps oldest first (your messages, the agent's messages, each tool it used with whether you allowed it, the result, errors, interrupted messages) and opens at the newest.
+- Scroll up, or tap "Load earlier", for older steps. While the sheet is open, new steps and the text the agent is still writing appear on their own every couple of seconds; it stops asking when you close the sheet or leave the tab.
+- It needs both your computer and the Talos relay to run this version; if either is older, the entry does not show.
+## Resumed SDK threads wait for their tools
+
+- When a thread resumes, Claude waits for its MCP servers before sending the first request unless you explicitly enabled nonblocking connections.
+## Fleet status polling
+
+- The eight daily status requests per machine are shared across successive jobs, even when none stays open between them.
+
+## SDK thread recovery
+
+- Switching from CLI to SDK preserves the conversation if the session registry temporarily cannot be written.
+- A repeated SDK result leaves the next turn running and reports its predecessor’s usage only once.
+- A delayed SDK launch respects runtime changes and bridge shutdown while it waits for a slot.
+- Restarting the bridge during crash backoff preserves the one-retry limit for an interrupted turn.
+- A malformed SDK initialization message leaves the saved conversation ID intact.
+- An invalid stream item no longer interrupts the current turn.
+
+- A message waiting for a session slot survives a bridge restart.
+## The Mac app's own switches can be changed from the phone and by the agent
+
+- The phone, and the agent when you ask, can now set the Mac app's "new threads use the SDK runtime", "update by itself", "unstick Main" and "keep the Mac awake on power" switches. The Mac app applies the change to its own settings file. On a computer without the Mac app, the change is refused with a plain sentence.
+## Main’s SDK trace and terminal on Linux
+
+Open **Behind the curtain** in the default thread’s Overview to read Main’s trace. Opening Main’s terminal waits for the current turn, then opens the same conversation in a pane. Closing the last view returns Main to the SDK when the pane is idle. A narrower live permission mode stays with the conversation across restarts and terminal switches, even if Main stops before confirming the change. Main tells the owner when that happens. When a restart restores a stricter configured mode, Main tells the owner. Main reports a stalled stream or failed turn, applies permission changes to the live session, and picks up a changed model after the turn ends.
+
+## Choose the default runtime for thread sessions
+
+- Set `sdk_default` at the computer to move dedicated threads to the SDK after their current turn. Turning it off returns them to the CLI with the same conversation. A thread’s own runtime takes precedence, and fleet leads keep using the CLI by default.
+## Main can use the Claude Agent SDK on Linux
+
+Set `main.runtime` in `supervisor.json` to `sdk` to use the SDK, or `cli` for the terminal. Main waits for an idle session before switching and keeps the same conversation.
+## Main comes back after the app is re-signed by the same developer
+
+- When the Mac app is signed by a new certificate of the same developer team (for example Apple Development to Developer ID), the confirmed launch now carries over: the app makes a new key in the login keychain, re-seals the unchanged launch, and Main restarts without a confirm at the Mac. It needs the earlier key's item to carry the team's mark, the launch to be exactly the confirmed one, and it writes `signer_reseal` to the audit log.
+- Before, the restart check said only "unknown". Now a launch that cannot be carried over says `signing_changed`: confirm it once at the Mac.
+- Known limit: a program already running as you can make the app re-seal a launch of its choosing once after a re-sign. Such a program can already start its own agent with any flags, so this adds little.
+
+## A checks-only run with a useless base writes no READY stamp
+
+- `scripts/gate.sh --checks-only --base <ref>` now writes the READY stamp only when the base is a commit strictly behind HEAD. With `--base HEAD`, the same commit by sha, or a commit on another branch, the checks still run but no stamp is made, and one line says why. The default base and `--base origin/main` stamp as before.
+
+## Small fixes to the fleet fence and the push checks
+
+- A fleet home spelled in another letter case than the live Talos home (for example `~/.config/TALOS/app/fleet-x`) is now refused on a Mac or Windows, where the folder is the same one. Linux stays case-sensitive.
+- The push hook no longer refuses a stamp sent after its branch just because a `pushInsteadOf` rewrite spells the push address differently; a rewrite to another repository is still refused.
+- The land-broker notes now say the checks-only stamp is honor-system, what `--base HEAD` does to it, and the current rules for who may push a stamp and which gate version it must carry.
+## Decided cards stay in order when older messages load
+
+- The thread uses the decision time for a card whether its history came from the relay or the agent's computer. Pending cards keep their place for the Needs You shortcut.
+
+## A thread can set up the fleet
+
+- A thread's own session (a lead or a worker) can now run `talos-app relay-local`, `reboot-test`, `peer` and `relay` with any subcommand, and `supervise unit` and `supervise status`, against a dedicated fleet home: `TALOS_APP_HOME` set to a folder named `fleet-...` that is not the live Talos home or a link to it. Against the live home they stay refused, so a thread cannot stop or replace your live relay. Before, `relay-local install` from a thread was always refused with "Ask the owner". "Lock Talos settings" and the terminal-only words (`relay connect`) still apply, and a thread still cannot run the supervisor or the owner's Stop and Start.
 ## The Mac app says version 0.1.12
 
 - This release is 0.1.12, so a Mac on 0.1.11 sees it as newer and updates.
@@ -445,6 +752,7 @@
 - The relay can now word a reply notification by how the agent's turn ended: "Done in General", "Needs you in General" or "Failed in General" on the lock screen, and, on a phone with message text on, "Done:" (or Needs you, Failed) followed by the reply's first line, at most 120 characters, with keys and passwords hidden. A browser notification with message text on starts with the same word. A thread set to "Needs you only" also gets a reply whose turn ended waiting on you. Nothing changes yet: the Mac starts sending how a turn ended in a later update, and until then every reply still reads "New reply in ...". Keys that start with `sk-ant-` are now hidden wherever Talos hides secrets, even short ones.
 - The relay can also send a thread's one notification at the end of its agent's turn, after replies that went out without one, worded the same way and following the same quiet hours and thread alert settings. It is used only by a Mac that asks for it, so nothing changes until the Mac's own update.
 - A thread with its own session now notifies you once when its agent's turn ends, not once per message: "Done in Trip", "Needs you in Trip" or "Failed in Trip", with the turn's last reply as the text when message text is on. Its replies still appear in the thread as they come and count as unread, without a notification each, and the line that says why it stopped no longer adds a second notification. When a card is waiting on you at the turn's end, the card's own notification is the only one. If the session crashes or is stopped before its turn ends, you still get one notification, in today's words. If the relay is rolled back to an older version while a turn is under way, you get one "New replies in this thread." notification for it at once. General and shared threads are unchanged: a notification per reply. With a relay that has not been updated, every reply still notifies as before.
+- When the supervisor recorded the turn's start, an approval card from that turn covers the notification even if the card came before the first reply.
 
 ## Always allow on Claude Code's permission cards
 

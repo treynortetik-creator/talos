@@ -28,11 +28,13 @@ async function rig() {
 }
 
 describe('agent.recover at the relay', () => {
-  it('a restart needs no passkey and reaches the Mac', async () => {
+  it('signed restart, stop and start actions reach the bridge', async () => {
     const { app, bridge } = await rig()
-    const f = await app.sendAgentRecover('restart')
-    const got = await bridge.expectFrame('agent.recover', (x) => x.id === f.id, { direction: 'in' })
-    expect(got.action).toBe('restart')
+    for (const action of ['restart', 'stop', 'start']) {
+      const f = await app.sendAgentRecover(action)
+      const got = await bridge.expectFrame('agent.recover', (x) => x.id === f.id, { direction: 'in' })
+      expect(got.action).toBe(action)
+    }
   })
 
   it('a restore from an old app is refused plainly, with or without a token, and never reaches the Mac or spends the token', async () => {

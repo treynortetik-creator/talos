@@ -5,6 +5,8 @@
 // the frame is consumed, so a relay replay after a restart re-sends the stored result and never runs a control twice. A history
 // kept aside takes those results with it, so `signedBeforeReset` refuses a control the owner signed before the reset.
 import {
+  argsWellFormed,
+  checkControlFresh,
   checkSessionControl,
   ErrorCode,
   type ErrorCodeT,
@@ -20,7 +22,10 @@ import { sessionControlResultFrame } from '../frames-out.ts'
 import { RESET_REFUSAL, signedBeforeReset } from '../history-recover.ts'
 import { say } from '../owner-words.ts'
 import { noteTurnEnded } from '../router/update-resend.ts'
-import { typeCommand } from './typed-command.ts'
+import { OWNER_STOP_LINE } from '../sdk-thread/owner-stop.ts'
+import { dispatchMainControl, mainControlResult } from './sdk-main-control.ts'
+import { sdkStop } from './sdk-stop.ts'
+import { sdkLeadFor, threadGone, typeCommand } from './typed-command.ts'
 
 type Of<T extends Frame['type']> = Extract<Frame, { type: T }>
 
@@ -38,6 +43,7 @@ const INDEX_KEY = 'ctl:index'
 type Pending = { timer: unknown; finish: () => void; action: string; thread: string }
 
 export class SessionControls {
+  private mainPending: string | undefined
   private readonly pending = new Map<string, Pending>()
 
   constructor(private readonly ctx: BridgeContext) {}
@@ -46,13 +52,14 @@ export class SessionControls {
   close(): void {
     for (const p of this.pending.values()) this.ctx.clock.clearTimeout(p.timer)
     this.pending.clear()
+    this.mainPending = undefined
   }
 
   /**
    * `finish` consumes the frame; it runs once the result is recorded (at once for a refusal, later for a control the
    * mod runs). The caller must not mark the frame seen itself.
    */
-  onControl(f: Of<'session.control'>, finish: () => void): void {
+  onControl(f: Of<'session.control'>, finish: () => void, raw: Record<string, unknown> = f): void {
     const { ctx } = this
     const stored = this.stored(f.control_id)
     if (stored) {
@@ -68,16 +75,81 @@ export class SessionControls {
     }
     // R5: dispatched before a restart and no result recorded. The mod may have run it: never hand it over again.
     if (!this.pending.has(f.control_id) && ctx.store.kvGet(`ctd:${f.control_id}`)) {
-      this.record(f.control_id, {
-        ok: false,
-        code: 'internal',
-        text: 'The bridge restarted while this ran, so the outcome is unknown. Check the session before trying again.',
-      })
+      const completed = mainControlResult(ctx.store.kvGet(`ctd:${f.control_id}`))
+      this.record(
+        f.control_id,
+        completed ?? {
+          ok: false,
+          code: 'internal',
+          text: 'The bridge restarted while this ran, so the outcome is unknown. Check the session before trying again.',
+        },
+      )
+      if (completed?.ok && f.action === 'stop') this.stopped(f.thread_id, 'main')
       finish()
       return
     }
     if (this.pending.has(f.control_id)) {
       finish() // a second frame for a control still running
+      return
+    }
+    const sessionAction = f.action === 'stop' || f.action === 'compact'
+    if (sessionAction && threadGone(ctx, f.thread_id)) {
+      this.record(f.control_id, { ok: false, code: 'worker_unavailable', text: 'That thread is gone or archived.' })
+      finish()
+      return
+    }
+    const sdkLead = sessionAction && sdkLeadFor(ctx, f.thread_id)
+    if (sessionAction && ctx.env?.mainSdk && !leadThreadFor(ctx.config.config, f.thread_id)) {
+      const refused = this.mainPending
+        ? { ok: false, code: 'already_running', text: 'Main is handling another control.' }
+        : dispatchMainControl(ctx, f, raw)
+      if (refused) {
+        this.record(f.control_id, refused)
+        finish()
+      } else {
+        this.mainPending = f.control_id
+        const timer = ctx.clock.setTimeout(() => {
+          this.pollMain()
+          if (this.mainPending === f.control_id)
+            this.finishMain({
+              control_id: f.control_id,
+              ok: false,
+              code: 'mac_offline',
+              text: 'Main did not confirm the control.',
+            })
+        }, QUICK_NO_ANSWER_MS)
+        this.pending.set(f.control_id, { timer, finish, action: f.action, thread: f.thread_id })
+      }
+      return
+    }
+    // `/compact` for an SDK thread has no mod to run it: it goes to the thread's runner as the typed line (typed-command.ts)
+    if (f.action === 'compact' && sdkLead) {
+      // the same freshness rule as every other control: an old or far-future tap never runs
+      const fresh = checkControlFresh(f.ts, ctx.clock.now())
+      if (!fresh.ok) {
+        ctx.log.info('session control refused', { action: f.action, code: fresh.code })
+        this.record(f.control_id, { ok: false, code: fresh.code, text: fresh.message })
+        finish()
+        return
+      }
+      if (!argsWellFormed(f.args)) {
+        this.record(f.control_id, {
+          ok: false,
+          code: 'args_invalid',
+          text: 'Arguments must be one line of up to 500 characters.',
+        })
+        finish()
+        return
+      }
+      this.typed({ ...f, command: 'compact' }, finish)
+      return
+    }
+    // An SDK thread's Stop has no mod to run it: the runner interrupts the turn that is running, and says the one stop line itself (sdk-stop.ts)
+    if (f.action === 'stop' && sdkLead) {
+      const out = sdkStop(ctx, { ...f, thread_id: sdkLead })
+      this.record(f.control_id, out.result)
+      if (out.asked) this.stopped(sdkLead, 'sdk')
+      finish()
       return
     }
     // A typed built-in needs no mod, so it is judged against the last list the session sent, even a stale one.
@@ -191,30 +263,41 @@ export class SessionControls {
       })
   }
 
-  /**
-   * A stop the mod carried out ("Stopped."): the turn ended because the owner ended it. Kept (and put in status.json) so the Mac's
-   * missed-turn watch never reads it as a response that went missing, logged without content, and shown in the thread.
-   */
-  private stopped(thread: string): void {
+  /** Both stops end the target thread's turn. Main's mod also updates the missed-turn watch and needs a stop notice. */
+  private stopped(thread: string, target: 'sdk' | 'main'): void {
     const { ctx } = this
     const at = ctx.clock.now()
-    ctx.seen.noteStop(at)
     noteTurnEnded(ctx, thread) // per thread: the update's offer is not made for a turn the owner ended
-    ctx.store.kvSet('last_stop_at', String(at))
     ctx.log.info('session control: stopped by owner', { thread_id: thread, at: new Date(at).toISOString() })
-    postSystemNotice(ctx, 'You stopped your agent', { thread: threadRef(ctx, thread), silent: true }).catch((e) =>
-      ctx.log.warn('stop notice not posted', { error: (e as Error).message }),
-    )
+    if (target === 'main') {
+      ctx.seen.noteStop(at)
+      ctx.store.kvSet('last_stop_at', String(at))
+      postSystemNotice(ctx, OWNER_STOP_LINE, { thread: threadRef(ctx, thread), silent: true }).catch((e) =>
+        ctx.log.warn('stop notice not posted', { error: (e as Error).message }),
+      )
+    }
   }
 
+  pollMain() {
+    if (!this.mainPending) return
+    const r = mainControlResult(this.ctx.store.kvGet(`ctd:${this.mainPending}`))
+    if (r && r.control_id === this.mainPending) this.finishMain(r)
+  }
+  private finishMain(r: ModControlResultT) {
+    this.mainPending = undefined
+    this.complete(r)
+  }
   /** A result the mod reported on a sync. Unknown or already-answered ids are dropped. */
   onModResult(r: ModControlResultT): void {
+    if (r.control_id !== this.mainPending) this.complete(r)
+  }
+  private complete(r: ModControlResultT) {
     const p = this.pending.get(r.control_id)
     if (!p) return
     this.pending.delete(r.control_id)
     this.ctx.clock.clearTimeout(p.timer)
     this.record(r.control_id, { ok: r.ok, ...(r.code ? { code: r.code } : {}), text: r.text })
-    if (p.action === 'stop' && r.ok) this.stopped(p.thread)
+    if (p.action === 'stop' && r.ok) this.stopped(p.thread, 'main')
     p.finish()
   }
 

@@ -91,6 +91,16 @@ export function displayName(s: string | undefined): string {
   return chars.length === 0 ? 'That app' : chars.length > 80 ? `${chars.slice(0, 79).join('')}…` : one
 }
 
+/** The Mac's one plain line about a list it started (shown after "Allowed."): one line, no control or direction characters, clipped. */
+export function noticeLine(s: string): string {
+  const one = [...s]
+    .map((ch) => (unsafeChar(ch.codePointAt(0) ?? 0) ? ' ' : ch))
+    .join('')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return clipUnits(one, 300)
+}
+
 /** The Mac's `ask_info` answer, strictly; null for anything else. */
 export function parseMeasured(body: Record<string, unknown>): ScreenAllowApp | null {
   const { bundle_id: b, team_id: t, requirement: r, name: n, signer: s } = body
@@ -279,7 +289,15 @@ export class ScreenConsent {
     } catch (e) {
       a = { ok: false, code: 'bad_answer', text: (e as Error).message }
     }
-    if (a.ok) return this.end(row, true, SCREEN_CONSENT_TEXT.allowed(name))
+    if (a.ok) {
+      // the Mac says one plain line more when this Allow started a new list; it goes on the card's result, which the owner reads on the phone
+      const notice = typeof a.body.notice === 'string' ? noticeLine(a.body.notice) : ''
+      return this.end(
+        row,
+        true,
+        notice ? `${SCREEN_CONSENT_TEXT.allowed(name)} ${notice}` : SCREEN_CONSENT_TEXT.allowed(name),
+      )
+    }
     ctx.log.security('screen allow refused by the Mac', { card: row.id, code: a.code })
     if (a.code === 'not_running') return this.end(row, false, SCREEN_CONSENT_TEXT.macOff)
     return this.end(row, false, SCREEN_CONSENT_TEXT.macRefused(refusalText(a)))

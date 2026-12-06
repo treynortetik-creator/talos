@@ -575,7 +575,7 @@ export function SessionPanel({ threadId, inline }: { threadId: string; inline?: 
   const last = useStore(ctl.store, (s) => s.last)
   // An agent Stop is announced by its own row (docs/SUBAGENTS.md 6.2), never here as well.
   const waiting = useStore(ctl.store, (s) => Object.values(s.pending).some((p) => !p.agentId))
-  const phase: Phase = phaseOf(state, modOnline)
+  const phase: Phase = phaseOf(state, modOnline, now)
 
   // Calm results fade; an error stays until the next action.
   useEffect(() => {

@@ -18,6 +18,7 @@ import type { AppRouter } from './apps.ts'
 import type { BrowserRouter } from './browser.ts'
 import type { EphemeralRouter } from './ephemeral.ts'
 import { errName, type HubTimers } from './hub-helpers.ts'
+import { appReader } from './hub-ready.ts'
 import type { AppConn, Conn, FrameRejected, HubDeps } from './hub-types.ts'
 import {
   BURST,
@@ -44,7 +45,7 @@ export type AppConnCtx = {
   sendApp(a: AppConn, frame: Record<string, unknown>): void
   appError(a: AppConn, code: string, message: string, ref?: unknown): void
   refreshPairing(a: AppConn): void
-  ready(forApp: boolean): Record<string, unknown>
+  ready(forApp: boolean, readerFeatures?: readonly string[]): Record<string, unknown>
   sendCatchup(a: AppConn, since: number): void
   onAppFrameBuiltin(a: AppConn, frame: Frame, raw: Record<string, unknown>): Promise<void>
   runAppHandlers(
@@ -189,7 +190,7 @@ export const appConnFrames = {
     a.wideFeatures = frame.client.features?.includes(WIDE_FEATURES_FEATURE) === true
     a.quietLines = frame.client.features?.includes(QUIET_LINES_FEATURE) === true
     a.cardCode = frame.client.features?.includes(CARD_CODE_FEATURE) === true
-    this.sendApp(a, this.ready(!a.limited))
+    this.sendApp(a, this.ready(!a.limited, appReader(a)))
     if (!a.limited && frame.last_seq > 0) this.sendCatchup(a, frame.last_seq)
   },
 }

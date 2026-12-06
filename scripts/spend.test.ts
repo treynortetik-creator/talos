@@ -344,3 +344,95 @@ esac`
     expect(out).not.toContain('in 0.0M')
   })
 })
+
+// --by runtime (specs/sdk-ab-thread.md, "What the A/B measures"): sdk, cli and headless, from the transcript's own entrypoint, with
+// the SDK runner's sdk-workers.json as the fallback for one that names none.
+describe('spend.py --by runtime', () => {
+  const line = (id: string, entry: string | null, u: ReturnType<typeof usage>) =>
+    JSON.stringify({
+      type: 'assistant',
+      timestamp: '2026-11-11T10:00:00Z',
+      ...(entry ? { entrypoint: entry } : {}),
+      message: { id, model: 'claude-opus-5-5', usage: u },
+    })
+  const world = () => {
+    const root = tmp()
+    const p = join(root, '-Users-me-Talos')
+    write(
+      `${p}/sdk1.jsonl`,
+      [line('a', 'sdk-ts', usage(1, 0, 0, 10)), line('a2', 'sdk-ts', usage(1, 0, 0, 10))].join('\n'),
+    )
+    write(`${p}/sdk2.jsonl`, line('b', 'sdk-py', usage(2, 0, 0, 20)))
+    write(`${p}/pane.jsonl`, line('c', 'cli', usage(4, 0, 0, 40)))
+    write(`${p}/headless.jsonl`, line('d', 'sdk-cli', usage(8, 0, 0, 80)))
+    // no entrypoint: the runner's own file decides (a retired session id counts too)
+    write(`${p}/kept.jsonl`, line('e', null, usage(16, 0, 0, 160)))
+    write(`${p}/old.jsonl`, line('f', null, usage(32, 0, 0, 320)))
+    write(`${p}/plain.jsonl`, line('g', null, usage(64, 0, 0, 640)))
+    // a subagent counts as its session does
+    write(`${p}/sdk1/subagents/agent-x.jsonl`, line('h', null, usage(128, 0, 0, 1280)))
+    write(`${p}/sdk1/subagents/agent-x.meta.json`, JSON.stringify({ name: 'helper' }))
+    const sdk = join(root, 'sdk-workers.json')
+    write(sdk, JSON.stringify({ v: 1, threads: { trip: { session_id: 'kept', previous_ids: ['old'] }, odd: 7 } }))
+    return { root, sdk }
+  }
+  const run = (args: string[], env: Record<string, string> = {}) =>
+    py('spend.py', [...DAY, '--json', '--machine', 'titan', '--by', 'runtime', ...args], undefined, { env })
+
+  it('splits by entrypoint (sdk-ts and sdk-py are sdk, cli is cli, sdk-cli is headless), the fallback file and subagents', () => {
+    const w = world()
+    const r = run(['--root', w.root, '--sdk-workers', w.sdk])
+    expect(r.status, r.stderr).toBe(0)
+    const j = JSON.parse(r.stdout)
+    expect(j.by).toBe('runtime')
+    const by = Object.fromEntries(j.rows.map((x: { key: string }) => [x.key, x]))
+    // sdk: sdk1 (2 turns) + sdk2 + kept + old + the subagent of sdk1 (it has no entrypoint, and its main says sdk-ts)
+    expect(by.sdk).toMatchObject({ runs: 5, turns: 6, input: 1 + 1 + 2 + 16 + 32 + 128 })
+    expect(by.cli).toMatchObject({ runs: 2, turns: 2, input: 4 + 64 })
+    expect(by.headless).toMatchObject({ runs: 1, turns: 1, input: 8 })
+    expect(j.rows.length).toBe(3)
+  })
+
+  it('R2-3: a session resumed across a switch is split per line: each turn goes to the runtime that wrote it', () => {
+    const root = tmp()
+    const p = join(root, '-Users-me-Talos')
+    // one session file: two turns from the pane, then the SDK takes the same session (its first line names sdk-ts, the next names none)
+    write(
+      `${p}/mixed.jsonl`,
+      [
+        line('m1', 'cli', usage(1, 0, 0, 10)),
+        line('m2', 'cli', usage(2, 0, 0, 20)),
+        line('m3', 'sdk-ts', usage(4, 0, 0, 40)),
+        line('m4', null, usage(8, 0, 0, 80)), // none of its own: the last one seen (sdk-ts)
+      ].join('\n'),
+    )
+    // a file whose lines name nothing at all: the file-level rule (the runner's own file) still decides
+    write(`${p}/bare.jsonl`, line('n1', null, usage(16, 0, 0, 160)))
+    const sdk = join(root, 'sdk-workers.json')
+    write(sdk, JSON.stringify({ v: 1, threads: { trip: { session_id: 'bare' } } }))
+    const r = run(['--root', root, '--sdk-workers', sdk])
+    expect(r.status, r.stderr).toBe(0)
+    const by = Object.fromEntries(JSON.parse(r.stdout).rows.map((x: { key: string }) => [x.key, x]))
+    expect(by.cli).toMatchObject({ runs: 1, turns: 2, input: 1 + 2 })
+    expect(by.sdk).toMatchObject({ runs: 2, turns: 3, input: 4 + 8 + 16 })
+  })
+
+  it('reads sdk-workers.json from $TALOS_APP_HOME when --sdk-workers is not given, and without any file everything unnamed is cli', () => {
+    const w = world()
+    const home = tmp()
+    write(join(home, 'sdk-workers.json'), readFileSync(w.sdk, 'utf8'))
+    const viaHome = JSON.parse(run(['--root', w.root], { TALOS_APP_HOME: home }).stdout)
+    expect(viaHome.rows.find((x: { key: string }) => x.key === 'sdk').runs).toBe(5)
+    const none = JSON.parse(run(['--root', w.root], { TALOS_APP_HOME: tmp() }).stdout)
+    expect(none.rows.find((x: { key: string }) => x.key === 'sdk').runs).toBe(3) // the three that say so
+    expect(none.rows.find((x: { key: string }) => x.key === 'cli').runs).toBe(4)
+  })
+
+  it('a torn or odd sdk-workers.json is no trouble, and the table says runtime in its head', () => {
+    const w = world()
+    write(w.sdk, '{not json')
+    const r = py('spend.py', [...DAY, '--by', 'runtime', '--root', w.root, '--sdk-workers', w.sdk])
+    expect(r.status, r.stderr).toBe(0)
+    expect(r.stdout.split('\n')[0]).toMatch(/^runtime\s+runs\s+turns/)
+  })
+})

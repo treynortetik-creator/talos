@@ -15,6 +15,13 @@ public final class ScreenAllowedAppsModel: @unchecked Sendable {
   public static let title = "Apps your agent may control"
   public static let explainer =
     "Your agent can see and click and type only in these apps on this Mac. The first time it needs another app, Talos asks you on your phone. Talos itself can be on it too; even then, nothing your agent sends ever answers an approval card or a permission prompt."
+  /// The on/off row above the list (Settings → Permissions).
+  public static let anyAppTitle = "Let my agent use any app"
+  public static let anyAppHelp =
+    "On: your agent can see and use any app on this Mac without asking you first, Terminal included. It still can't approve your cards or answer a permission prompt, and a few apps stay off unless you add them below: System Settings, Keychain Access, Passwords, iPhone Mirroring and web browsers (your agent has its own browser for the web). Off: only the apps below."
+  public static let listNotNeeded = "Not needed while \"\(anyAppTitle)\" is on. Your list is kept and is used again if you turn it off."
+  /// The "only in these apps" line, or nil while "Let my agent use any app" is on (it would be wrong then).
+  public static func explainerText(anyApp: Bool) -> String? { anyApp ? nil : explainer }
   public static let empty = "No apps yet. Talos asks you the first time your agent needs one."
   /// The known gap (review R2-1), said where the owner removes apps.
   public static let knownGap =
@@ -24,6 +31,8 @@ public final class ScreenAllowedAppsModel: @unchecked Sendable {
   }
   public static let unreadableLine =
     "The allowed-apps file can't be read, so no app is allowed. Start a new list to fix it; Talos asks you again for each app."
+  /// An unreadable list whose seal key belongs to an earlier build: the same plain line the owner is told when Allow starts a new list.
+  public static let signerChangedLine = ScreenAllowStore.signerChangedSettingsLine
   public static func removeFailed(_ why: String) -> String { "Couldn't remove it: \(why)" }
 
   public let store: ScreenAllowStore
@@ -43,7 +52,7 @@ public final class ScreenAllowedAppsModel: @unchecked Sendable {
     rows = s.apps.map(Self.row)
     unreadable = s.unreadable
     var n: [String] = []
-    if s.unreadable { n.append(Self.unreadableLine) } else if s.apps.isEmpty { n.append(Self.empty) }
+    if s.unreadable { n.append(s.signerChanged ? Self.signerChangedLine : Self.unreadableLine) } else if s.apps.isEmpty { n.append(Self.empty) }
     if s.unverified > 0 { n.append(Self.unverifiedLine(s.unverified)) }
     notes = n
     error = nil

@@ -116,6 +116,13 @@ const EMPTY_READ: Record<FakeReadType, (f: Record<string, unknown>) => Record<st
   'memory.folders': () => ({ folders: [], chosen: [], enabled: false }),
   'memory.roots_set': () => ({ folders: [], chosen: [], enabled: false, saved: true }),
   'memory.graph': () => ({ roots: [], nodes: [], edges: [], total_nodes: 0, truncated: false }),
+  'readiness.request': () => ({
+    report: {
+      claude: { found: true, tooOld: false },
+      account: { signedIn: true, planLabel: 'Claude Pro Subscription', problem: null },
+    },
+  }),
+  'thread.trace.request': (f) => ({ thread_id: f.thread_id, events: [], next_seq: f.after_seq ?? 0, has_more: false }),
   'memory.tree': (f) => ({
     ...(f.root_id === null ? { roots: [] } : { root_id: f.root_id, path: f.path }),
     entries: [],

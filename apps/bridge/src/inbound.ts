@@ -690,12 +690,12 @@ export class Inbound {
         // the owner check is carried on the item to onMessage, which notes his device once (inbound-messages.ts)
         if (f.type === 'message') it.owner = owner
         if (f.type === 'thread.session.control') return onThreadSessionControl(this.ctx, f, () => this.done(it))
-        if (f.type === 'agent.recover') return onAgentRecover(this.ctx, f, it.raw, () => this.done(it))
+        if (f.type === 'agent.recover') return onAgentRecover(this.ctx, f, it.raw, it.receivedAt, () => this.done(it))
         if (f.type === 'undo.request') return onUndoRequest(this.ctx, f, () => this.done(it))
         if (f.type === 'plugin.add.request') return onPluginAddRequest(this.ctx, f, () => this.done(it))
         if (f.type === 'message') return this.onMessage(it, f)
         if (f.type === 'card.resolve') return this.onCardResolve(it, f)
-        if (f.type === 'session.control') return this.ctx.session.onControl(f, () => this.done(it))
+        if (f.type === 'session.control') return this.ctx.session.onControl(f, () => this.done(it), it.raw)
         return this.onConfigPatch(it, f)
       }
       case 'native.act':

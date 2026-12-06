@@ -441,6 +441,7 @@ export async function closeRun(
   report: string,
 ) {
   const r = await this.adapter.finish(id, { runId, status, report })
+  if (!r.ok && r.reason === 'late') return // Chronos already recorded the outcome of this run.
   this.closeInflight(runId, status)
   // a "running long" line must not outlive the run that said it
   const stale = this.sidecar.note(runId)?.summary === RUNNING_LONG_TEXT

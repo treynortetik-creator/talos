@@ -25,6 +25,7 @@ import { PhoneTyping } from './PhoneTyping.tsx'
 import { secondsLeft, TermSession, type TermView } from './session.ts'
 import { type Target, TermCards } from './TermCards.tsx'
 import { TermHeader } from './TermHeader.tsx'
+import { terminalTargets } from './targets.ts'
 import { usePhoneScreen } from './usePhoneScreen.ts'
 import { maybeWords, notSentWords, TERM_WORDS, terminalTitle, timeLeft, typingLine } from './words.ts'
 import { FONT_MAX, type MountedTerminal, mountTerminal } from './xtermMount.ts'
@@ -32,19 +33,11 @@ import { FONT_MAX, type MountedTerminal, mountTerminal } from './xtermMount.ts'
 /** A touch device (a phone or tablet): it types with the phone's own keyboard through a hidden input and a key strip, not in the terminal. */
 const isTouch = (): boolean => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
 
-/** Main, and every thread whose own session is running (a thread on the shared session has no pane of its own to show). */
+/** Main, every thread whose own session is running, and every dedicated SDK thread (targets.ts). */
 function useTargets(): Target[] {
   const status = useWorkersStatus()
   const threads = useTalos((s) => s.threads)
-  return useMemo(() => {
-    const live = new Set(
-      (status?.threads ?? []).filter((t) => t.state === 'live' || t.state === 'busy').map((t) => t.thread_id),
-    )
-    return [
-      { id: 'main', name: TERM_WORDS.main },
-      ...threads.filter((t) => live.has(t.id)).map((t) => ({ id: t.id, name: t.name })),
-    ]
-  }, [status, threads])
+  return useMemo(() => terminalTargets(status, threads, TERM_WORDS.main), [status, threads])
 }
 
 /** Why the card cannot be used now, in words; null when it can. */

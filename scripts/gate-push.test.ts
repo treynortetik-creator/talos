@@ -119,6 +119,8 @@ exit 0`,
   put(clone, 'apps/web/src/a.ts')
   put(clone, 'docs/a.md')
   put(clone, 'apps/web/test/placeholder.test.ts', "it('x', () => {})\n") // gate.sh --readers needs some test file to search
+  for (const n of ['tmp-sweep', 'setup-docs-public', 'pane-strings'])
+    put(clone, `scripts/${n}.test.ts`, "it('x', () => {})\n") // --checks-only runs the broker's pre-land tests
   put(clone, '.gitignore', 'node_modules\n')
   ok(clone, 'add', '-A')
   ok(clone, 'commit', '-qm', 'base')
@@ -291,7 +293,7 @@ describe('gate.sh --push', () => {
     r.change(r.clone, { 'docs/mine.md': 'my words\n' })
     const p = r.gatePush({ ON_TYPECHECK: r.otherPushes('docs/news.md') })
     expect(p.code, p.err).toBe(0)
-    expect(p.err).toContain('only typecheck, lint, personal, size, retries and timing run again')
+    expect(p.err).toContain('only typecheck, lint, notices, personal, size, retries and timing run again')
     expect(r.calls().filter((x) => x === TYPECHECK)).toHaveLength(2)
     expect(r.ok(r.origin, 'log', '-2', '--format=%s', 'main').split('\n')).toEqual(['change', 'other'])
   })
@@ -2154,7 +2156,15 @@ describe('the rebase-clean pass', () => {
 
   it('gate.sh --readers failing (no test file to search) fails closed: the full gate again, with the reason', () => {
     const r = setup()
-    r.ok(r.clone, 'rm', '-q', 'apps/web/test/placeholder.test.ts')
+    r.ok(
+      r.clone,
+      'rm',
+      '-q',
+      'apps/web/test/placeholder.test.ts',
+      'scripts/tmp-sweep.test.ts',
+      'scripts/setup-docs-public.test.ts',
+      'scripts/pane-strings.test.ts',
+    )
     r.ok(r.clone, 'commit', '-qm', 'no tests at all')
     r.ok(r.clone, 'push', '-q', '--no-verify', 'origin', 'HEAD:main')
     r.change(r.clone, { 'apps/web/src/b.ts': 'y\n' })

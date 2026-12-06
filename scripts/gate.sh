@@ -3,6 +3,7 @@
 # any failure, and when it cannot run at all: there is no "warning only" here, except the size cap (step 4). In this order, stopping at the first that fails:
 #   1. typecheck  the whole workspace (pnpm typecheck: tsgo by default, TALOS_TYPECHECK=tsc for tsc; scripts/typecheck.mjs picks)
 #   2. lint       biome check . (the whole tree)
+#   2a. notices   builds the web bundle, then pnpm notices:check: THIRD_PARTY_NOTICES.md against what the bundle ships (CI's check job runs it too)
 #   3. personal   check-no-personal on the working tree, with the maintainer's private list when this checkout or the main
 #                 checkout of the repository has one (it says so when there is none)
 #   4. size       the production file size budget (scripts/size-budget.test.ts). AGENTS.md past its limit, or a failed docs check in that step, refuses; a production
@@ -11,20 +12,26 @@
 #   4a. timing    the timing lint over this change's added and changed test lines (scripts/timing-lint.ts --changed <base>): a literal
 #                 wait or timeout not scaled by the time factor, a test whose waits outrun its timeout, or a skipped test that does not say why
 #                 (no `// skip: <why>` on the line or the line before), refuses
+#   4c. pre-land  (--checks-only only) the land broker's cheap pre-land tests (scripts/tmp-sweep.test.ts, setup-docs-public.test.ts, pane-strings.test.ts: the
+#                 same three scripts/land-broker.sh runs, PRE_DEFAULT), so a branch that would be refused there is refused here first
 #   4a'. test-delta  one line, information only: the test cases the change adds and removes (scripts/test-delta.ts), never refuses
 #   4b. swift     "swift build (<package>)": swift build --build-tests, then swift test --skip-build (apps/desktop: its Core tests
 #                 only), in each SwiftPM package a changed *.swift file or Package.swift / Package.resolved belongs to, and in
-#                 apps/desktop for a path in scripts/ci-desktop-gate.sh's list, in the fast gate too. Not a Mac, or no swift: REFUSED (land it from a Mac)
+#                 apps/desktop for a path in scripts/ci-desktop-gate.sh's list, in the fast gate too. Not a Mac, or no swift: REFUSED (land it from a Mac), except --light off a Mac, which skips it
 #   5. suites     the tests the change touches, from the changed paths against the base (see `plan_suites`), the e2e specs
 #                 among them (Playwright, one worker); --full runs every Vitest project, the whole bridge suite and every e2e
 #                 spec instead
-# Usage: scripts/gate.sh [--full | --fast] [--base <ref>] [--plan] [--checks-only]
+# Usage: scripts/gate.sh [--full | --fast | --light] [--base <ref>] [--plan] [--checks-only]
 #        scripts/gate.sh --push [--full] [<remote> [<branch>]]   the one way to push: rebase, gate, push, retry a race
 #                 (gate-push.sh); it gates with --fast, or with the full gate when given --full
 #   --base <ref>  what the change is measured against (default: the merge base with origin/main)
 #   --plan        print what it would run and exit 0, running nothing (tests and a look before a long run)
-#   --checks-only typecheck, lint, personal, size, retries and timing, no suites (gate-push.sh after a race whose new commits touch none of
-#                 this change's tests; CI runs everything after the merge)
+#   --checks-only typecheck, lint, notices, personal, size, retries, timing and pre-land, no suites (gate-push.sh after a race whose new commits touch none of
+#                 this change's tests; CI runs everything after the merge). Passed on a clean tree, it writes the checks-only stamp for
+#                 HEAD (refs/checks-ok/<sha>, scripts/gate/checks-stamp.sh): the land broker refuses a ready ref with no stamp for its tip
+#   --light       the checks, vitest related (niced, CI_WORKERS workers or 4, never the heavy lock) and the AFFECTED bridge bun test files (the changed ones, the direct importers of a changed bridge file, the guards that read it; niced, 2 at a time; a change that plans the whole bridge suite runs only those and says the whole suite runs at Gate B), plus a fixed list of repo-sweep bridge tests (LIGHT_SWEEP_TESTS) when apps/bridge/src changes; no e2e or browser specs, never the whole bridge suite, never the full gate. Swift is built where
+#                 the change plans it on a Mac, and skipped (one line says so) elsewhere. The pre-push hook runs it for a push of
+#                 refs/heads/sdk alone (scripts/pre-push.sh); a Mac builds the sdk tip later
 #   --fast        the checks, vitest related, and of the bridge tests only the changed ones, the ones that import a changed
 #                 file directly and the guards that read it (scripts/gate-fast.sh); no old-client step, and of the e2e specs only those with a
 #                 `// gate-reads:` line that matches a changed file (under the heavy lock). Of the browser
@@ -52,7 +59,7 @@ cd "$(git rev-parse --show-toplevel)" || exit 2
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 
 [ "${1:-}" = --push ] && { shift; exec bash "$GS/gate-push.sh" "$@"; }
-FULL=0 PLAN=0 CHECKS_ONLY=0 BASE="" IN_LOCK=0 OLD=0 COREPACK=0 FAST=0 READERS=0 READ_FILES=()
+FULL=0 PLAN=0 CHECKS_ONLY=0 LIGHT=0 BASE="" IN_LOCK=0 OLD=0 COREPACK=0 FAST=0 READERS=0 READ_FILES=()
 ARGS=("$@") # as given: the suites run again under the heavy lock with the same options (see the suites, below)
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -67,12 +74,13 @@ while [ $# -gt 0 ]; do
       continue
       ;;
     --checks-only) CHECKS_ONLY=1 ;;
+    --light) LIGHT=1 ;;
     --base)
       shift
       BASE="${1:-}"
       ;;
     -h | --help)
-      sed -n '2,28p' "$0"
+      sed -n '2,31p' "$0"
       exit 0
       ;;
     *)
@@ -252,18 +260,21 @@ IFS= read -r -d '' PLAN_CHECK_JS < "$GS/gate/plan-check.cjs" || true
 
 # --fast asks; with --full or --checks-only it is not a fast gate (each says what it runs)
 { [ "$FULL" = 1 ] || [ "$CHECKS_ONLY" = 1 ]; } && FAST=0 # (inside the lock, a fast gate stays fast: the suites it chose run there)
+[ "$LIGHT" = 1 ] && [ "$FULL" = 0 ] && [ "$CHECKS_ONLY" = 0 ] && FAST=1 # --light asks for the fast gate's scan of the bridge tests too (below), planned and second-counted with it
+LIGHT_BUN_WAS_ALL=0
 ASK_FAST="$FAST"
 if [ "$FULL" = 1 ]; then
   VIT_ALL=1 BUN_ALL=1 E2E_ALL=1 OLD=1 WEB_ALL=1
   plan_swift_all # no changed list in --full: every Swift package is built
 else
   plan_suites || refuse "planning the suites failed (exit $?): nothing runs on a plan that did not finish"
+  LIGHT_BUN_WAS_ALL="$BUN_ALL" # (--light: fast_plan below clears it when its scan succeeds)
   [ "$FAST" = 0 ] || fast_plan
   plan_corepack
   plan_check
   plan_swift # outside the second count: it reads the same CHANGED list and nothing else
 fi
-if [ "$ASK_FAST" = 1 ] && [ "$IN_LOCK" = 0 ]; then
+if [ "$ASK_FAST" = 1 ] && [ "$LIGHT" = 0 ] && [ "$IN_LOCK" = 0 ]; then
   if [ "$FAST" = 1 ]; then
     if [ "${#WEB[@]}${#WEBKIT[@]}${#E2E[@]}" = 000 ]; then FAST_LOCK_SAYS="no heavy lock"; else FAST_LOCK_SAYS="the heavy lock for its browser specs"; fi
     say "fast gate: of the bridge tests only the changed ones, their direct importers and their guards; of the browser specs only the changed spec files, on every project that takes them; of the e2e specs only those that read a changed file (their gate-reads line); no old-client step; $FAST_LOCK_SAYS (CI runs everything after the push)"
@@ -273,6 +284,56 @@ if [ "$ASK_FAST" = 1 ] && [ "$IN_LOCK" = 0 ]; then
   fi
 fi
 if [ "$CHECKS_ONLY" = 1 ]; then VIT=() BUN=() E2E=() E2E_MARKED=() VPROJ=() WEB=() WEBKIT=() SWIFT=() SWIFT_PARSE=() VIT_ALL=0 BUN_ALL=0 E2E_ALL=0 OLD=0 WEB_ALL=0 COREPACK=0; fi
+LN=() LW=() # --light's prefix and Vitest flags: niced, and its workers capped (below)
+# --light: the related Vitest files (and the whole project of a deleted file: VPROJ stays) and nothing else (the plan above was made as for the planned gate, then cut down). Swift is
+# a Mac's work: elsewhere it is skipped with a line, and the sdk tip is compiled later on a Mac.
+if [ "$LIGHT" = 1 ]; then
+  # The bridge tests it keeps are the affected ones, never the whole suite: a plan of the whole bridge suite (BUN_ALL) became, above
+  # (fast_plan, asked for by --light like the fast gate and second-counted with it by plan_check), what the fast gate's scan selects
+  # (the changed test files, the direct importers of a changed bridge file, the guards that read it); where that scan gave up
+  # (FAST=0: data, a deleted file, a protected, gate-input or keep-out path, a selection over FAST_MAX) it is only the changed test
+  # files. The whole suite is Gate B's, and a line says so, with the reason when the scan gave up.
+  # (LIGHT_BUN_WAS_ALL: set where the plan is made)
+  LIGHT_SCAN_OK="$FAST"
+  BUN_ALL=0 FAST=0
+  if [ "$LIGHT_BUN_WAS_ALL" = 1 ]; then
+    if [ "$LIGHT_SCAN_OK" = 0 ]; then
+      if [ "${#BUN[@]}" = 0 ]; then
+        say "light gate: the whole bridge suite is planned for this change and the import scan gave up ($FAST_WHY): no changed bridge test file, so no bridge test runs here but the repo sweeps (bridge source changes only); the whole suite runs at Gate B"
+      else
+        say "light gate: the whole bridge suite is planned for this change and the import scan gave up ($FAST_WHY): only the changed bridge test files run here (and the repo sweeps for a bridge source change); the whole suite runs at Gate B"
+      fi
+    elif [ "${#BUN[@]}" = 0 ]; then
+      say "light gate: the whole bridge suite is planned for this change; no bridge test file is affected, so none runs here but the repo sweeps (bridge source changes only); the whole suite runs at Gate B"
+    else
+      say "light gate: the whole bridge suite is planned for this change; only its ${#BUN[@]} affected bridge test files run here, the whole suite runs at Gate B"
+    fi
+  fi
+  # The fixed repo sweeps (they read every file under apps/bridge/src and caught reds the light gate let through, 2026-12-05):
+  # added whenever a bridge source file changes, a deleted one too. Paths relative to apps/bridge.
+  LIGHT_SWEEP_TESTS=(test/worker-lifecycle/boundary.test.ts test/test-bridge-spawn.test.ts test/real-file.test.ts test/owner-words.test.ts test/sqlite-test-seam.test.ts)
+  light_sweep=0
+  for f in "${CHANGED[@]+"${CHANGED[@]}"}"; do
+    case "$f" in apps/bridge/src/*) light_sweep=1 ;; esac
+  done
+  if [ "$light_sweep" = 1 ]; then
+    light_bun=("${BUN[@]+"${BUN[@]}"}")
+    for f in "${LIGHT_SWEEP_TESTS[@]}"; do
+      if [ -f "apps/bridge/$f" ]; then light_bun+=("apps/bridge/$f"); else say "light gate: the repo sweep apps/bridge/$f is missing, left out"; fi
+    done
+    uniq_into BUN "${light_bun[@]+"${light_bun[@]}"}"
+  fi
+  E2E=() E2E_MARKED=() WEB=() WEBKIT=() VIT_ALL=0 BUN_ALL=0 E2E_ALL=0 OLD=0 WEB_ALL=0 COREPACK=0
+  # It never takes the heavy lock (only the full suites and CI do): it runs niced, with at most CI_WORKERS Vitest workers (4 if unset)
+  LW_N="${CI_WORKERS:-4}"
+  case "$LW_N" in '' | *[!0-9]* | 0) LW_N=4 ;; esac
+  LN=(nice -n 10) LW=("--maxWorkers=$LW_N")
+  if [ "$(uname -s)" != Darwin ]; then
+    SWIFT_WHAT_SKIPPED="$((${#SWIFT[@]} + ${#SWIFT_PARSE[@]}))" # said only when there was Swift to skip
+    SWIFT=() SWIFT_PARSE=()
+    [ "$IN_LOCK" = 1 ] || [ "$SWIFT_WHAT_SKIPPED" = 0 ] || say "light gate: Swift skipped, this machine is not a Mac; it is compiled later on a Mac on the sdk tip"
+  fi
+fi
 [ -d e2e ] || E2E_ALL=0 # a checkout with no e2e package has no e2e to run (the hook's tests run in such a clone)
 [ -d e2e ] && [ -f scripts/old-client.sh ] || OLD=0 # nor the old-client step, nor one without its script
 [ -f apps/web/playwright.config.ts ] || { WEB_ALL=0; WEB=(); WEBKIT=(); } # nor web browser specs without the web app's Playwright config
@@ -295,8 +356,9 @@ fi
 
 if [ "$PLAN" = 1 ]; then
   # one step per line; a suite's files follow it, one per line, indented by a tab
-  if [ "$ASK_FAST" = 1 ]; then if [ "$FAST" = 1 ]; then echo fast; else echo "full-gate: $FAST_WHY"; fi; fi
-  printf '%s\n' typecheck lint personal size retries timing
+  if [ "$ASK_FAST" = 1 ] && [ "$LIGHT" = 0 ]; then if [ "$FAST" = 1 ]; then echo fast; else echo "full-gate: $FAST_WHY"; fi; fi
+  printf '%s\n' typecheck lint notices personal size retries timing
+  [ "$CHECKS_ONLY" = 0 ] || echo pre-land
   if [ "$VIT_ALL" = 1 ]; then echo vitest-all; elif [ "${#VIT[@]}" -gt 0 ]; then echo vitest; printf '\t%s\n' "${VIT[@]}"; fi
   if [ "$VIT_ALL" = 0 ] && [ "${#VPROJ[@]}" -gt 0 ]; then echo vitest-project; printf '\t%s\n' "${VPROJ[@]}"; fi
   [ "$COREPACK" = 0 ] || echo corepack-install
@@ -316,7 +378,7 @@ if [ "$PLAN" = 1 ]; then
   exit 0
 fi
 # ---- can it run at all ---------------------------------------------------------------------------------------------------
-# A change that touches Swift is built here (the "swift build" step below). A machine that cannot build it refuses, never skips.
+# A change that touches Swift is built here (the "swift build" step below). A machine that cannot build it refuses, never skips (except --light off a Mac: see above).
 if [ "$IN_LOCK" = 0 ] && [ "$((${#SWIFT[@]} + ${#SWIFT_PARSE[@]}))" -gt 0 ]; then
   SWIFT_WHAT="${SWIFT[*]-}"
   [ "${#SWIFT_PARSE[@]}" = 0 ] || SWIFT_WHAT="${SWIFT_WHAT:+$SWIFT_WHAT, }the Xcode app, apps/mobile/ios/App"
@@ -497,6 +559,37 @@ rec_end() {
   ) && say "recorded for CI: $id at ${sha:0:7} (gate $GATE_ID)" || say "not recorded for CI ($id): $dir could not be written"
 }
 
+# checks_stamp: after a passed --checks-only, the stamp for HEAD (scripts/gate/checks-stamp.sh): a tag at refs/checks-ok/<sha>, local.
+# Only when the work tree is exactly the commit (rec_state) at the start and at the end of the steps, and no step was skipped; a stamp that cannot be written is said, never a failure
+# of the checks that passed.
+checks_stamp() {
+  local st tip v
+  [ -f "$GS/gate/checks-stamp.sh" ] || return 0
+  [ -z "$STAMP_SKIPPED" ] || { say "no checks-only stamp: a step was skipped above (${STAMP_SKIPPED# })"; return 0; }
+  # the base the range checks measured against must be a commit strictly behind HEAD: with HEAD itself, or a commit that is not an
+  # ancestor (a sibling branch), the range is empty or wrong and the stamp, which does not record the base, would claim it checked the change
+  local bsha hsha
+  bsha="$(git rev-parse --verify -q "${BASE}^{commit}" 2>/dev/null)" || bsha=""
+  hsha="$(git rev-parse --verify -q HEAD 2>/dev/null)" || hsha=""
+  if [ -z "$bsha" ] || [ "$bsha" = "$hsha" ]; then
+    say "no READY stamp: the base is HEAD or not behind it, so the checks measured nothing; there is nothing past the base to stamp (commit the change first)"
+    return 0
+  fi
+  if ! git merge-base --is-ancestor "$bsha" HEAD 2>/dev/null; then
+    say "no READY stamp: the base is HEAD or not behind it, so the checks measured the wrong range; rebase onto the base, or run with the default base"
+    return 0
+  fi
+  st="$(rec_state)" || { say "no checks-only stamp: the work tree is not exactly the commit (a change, or an untracked file git does not ignore)"; return 0; }
+  # the commit and tree it was at when the steps began: a commit made, or a file changed, while they ran is not what they checked
+  [ "$st" = "$STAMP_BEFORE" ] || { say "no checks-only stamp: the commit or the work tree changed while the checks ran"; return 0; }
+  tip="${st%% *}"
+  if v="$(bash "$GS/gate/checks-stamp.sh" version)" && bash "$GS/gate/checks-stamp.sh" write "$tip" "$v" >/dev/null; then
+    say "checks-only stamp for ${tip:0:7} (gate $v): to send it with the ready branch: git push origin HEAD:refs/heads/ready/<machine>/<name> refs/checks-ok/$tip:refs/checks-ok/$tip"
+  else
+    say "no checks-only stamp: it could not be written"
+  fi
+}
+
 # swift_build <package folder>: swift build --build-tests there, then swift test --skip-build with the same flags (a test that
 # compiles can still fail), each in a process group of its own with a time limit (GATE_SWIFT_LIMIT seconds, 900 x the time
 # factor), under the machine's desktop mutex like the Mac app's Swift test script. The Mac app runs its Core tests only (CI runs
@@ -552,9 +645,13 @@ swift_parse() {
   return $rc
 }
 
+STAMP_BEFORE="" STAMP_SKIPPED="" # the state the steps start from, and what was skipped (checks_stamp)
 if [ "$IN_LOCK" = 0 ]; then
+  STAMP_BEFORE="$(rec_state)" || STAMP_BEFORE=""
   step typecheck twrap pnpm -s typecheck
   step lint twrap node_modules/.bin/biome check .
+  # the notices are read from the built web bundle (dist is gitignored, and a stale one hides a bumped dependency), so it builds first
+  step notices twrap sh -c 'pnpm -s --filter @talos-app/web build >/dev/null && pnpm -s notices:check'
 
   # The private list lives in the main checkout (gitignored), so a worktree uses that one.
   EXTRA="${CHECK_EXTRA_RULES:-}"
@@ -574,11 +671,21 @@ if [ "$IN_LOCK" = 0 ]; then
   # the 1,000-line cap is a WARNING: one plain line per production file over it, in the gate's own output, never a refusal
   if [ -f scripts/size-report.ts ]; then twrap node scripts/size-report.ts --warn >&2 || say "size: could not list the files over the limit (a warning only)"; fi
   # a literal wait, or waits that outrun the test's timeout, on the lines this change adds or changes (old code blocks nobody)
-  if [ -n "$BASE" ]; then step timing twrap pnpm -s timing-lint --changed "$BASE"; else say "timing: no base to diff against, skipped"; fi
+  if [ -n "$BASE" ]; then step timing twrap pnpm -s timing-lint --changed "$BASE"; else say "timing: no base to diff against, skipped"; STAMP_SKIPPED="$STAMP_SKIPPED timing"; fi
+  # the land broker's own cheap pre-land tests (scripts/land-broker.sh, PRE_DEFAULT: the same three files, and a test keeps the two lists equal)
+  # Only in --checks-only: the other modes run these files as tests of their own (--full runs every project), and the broker runs them again
+  if [ "$CHECKS_ONLY" = 1 ]; then
+    PRE_LAND=()
+    for f in tmp-sweep setup-docs-public pane-strings; do
+      [ -f "scripts/$f.test.ts" ] || refuse "pre-land: scripts/$f.test.ts is missing (the land broker runs it, so checks-only must)"
+      PRE_LAND+=("scripts/$f.test.ts")
+    done
+    step pre-land twrap pnpm exec vitest run --project scripts "${PRE_LAND[@]}"
+  fi
   # how many tests this change adds or removes, one line (information only: never refuses, and a counter that breaks says nothing)
   if [ -n "$BASE" ] && [ -f scripts/test-delta.ts ]; then td="$(twrap node scripts/test-delta.ts --base "$BASE" 2>/dev/null | head -1)"; [ -z "$td" ] || say "$td"; fi
   # a file that loses its executable bit without a commit saying so (edits over \\wsl$ did, twice: scripts/gate/exec-bits.sh)
-  if [ -n "$BASE" ]; then step "exec bits" bash "$GS/gate/exec-bits.sh" "$BASE"; fi
+  if [ -n "$BASE" ]; then step "exec bits" bash "$GS/gate/exec-bits.sh" "$BASE"; else STAMP_SKIPPED="$STAMP_SKIPPED exec bits"; fi
   # every Swift package the change touches must build, its tests too (the fast gate as well: nothing else here compiles Swift)
   # the Xcode app is not a package: its changed files get a syntax check, no build (cheap, and a parse error is what a build would say first)
   [ "${#SWIFT_PARSE[@]}" = 0 ] || step "swift parse (apps/mobile/ios/App)" swift_parse
@@ -592,8 +699,8 @@ fi
 # The fast gate takes no lock when it has no browser specs: it runs a handful of test files beside whatever else runs, a few at a
 # time (GATE_FAST_JOBS). Its own browser specs (a changed spec file) run under the lock like the planned gate's: a web server
 # and up to two browsers beside CI's suites flake each other's timing, and take the preview port.
-if [ "$FAST" = 1 ] && [ "${#WEB[@]}${#WEBKIT[@]}${#E2E[@]}" = 000 ]; then
-  : # the suites run straight, below
+if [ "$LIGHT" = 1 ] || { [ "$FAST" = 1 ] && [ "${#WEB[@]}${#WEBKIT[@]}${#E2E[@]}" = 000 ]; }; then
+  : # the suites run straight (a light run never takes the lock, whatever it plans), below
 elif [ "$IN_LOCK" = 0 ] && [ "$VIT_ALL$BUN_ALL$E2E_ALL$OLD$WEB_ALL${#VIT[@]}${#BUN[@]}${#E2E[@]}${#VPROJ[@]}${#WEB[@]}${#WEBKIT[@]}" != 00000000000 ] && [ ! -f "$GS/heavy-lock.sh" ]; then
   say "no heavy-lock.sh here, suites run unlocked" # a copy of the gate alone (its own tests); the checkout always has it
 elif [ "$IN_LOCK" = 0 ] && [ "$VIT_ALL$BUN_ALL$E2E_ALL$OLD$WEB_ALL${#VIT[@]}${#BUN[@]}${#E2E[@]}${#VPROJ[@]}${#WEB[@]}${#WEBKIT[@]}" != 00000000000 ]; then
@@ -612,11 +719,11 @@ if [ "$VIT_ALL" = 1 ]; then
 elif [ "${#VIT[@]}" -gt 0 ]; then
   # never excused: vitest related picks a test because it imports a changed file (through any module), so it is this change's
   # (a known flaky test that fails here is rerun alone, as in any test step)
-  rstep "tests (vitest related)" pnpm exec vitest related --run "${VIT[@]}"
+  rstep "tests (vitest related)" "${LN[@]+"${LN[@]}"}" pnpm exec vitest related --run "${LW[@]+"${LW[@]}"}" "${VIT[@]}"
 fi
 if [ "$VIT_ALL" = 0 ] && [ "${#VPROJ[@]}" -gt 0 ]; then
   # shellcheck disable=SC2046
-  tstep "tests (whole Vitest project, for a deleted file: ${VPROJ[*]})" pnpm exec vitest run $(printf -- '--project %s ' "${VPROJ[@]}")
+  tstep "tests (whole Vitest project, for a deleted file: ${VPROJ[*]})" "${LN[@]+"${LN[@]}"}" pnpm exec vitest run "${LW[@]+"${LW[@]}"}" $(printf -- '--project %s ' "${VPROJ[@]}")
 fi
 # the installer's core tests once more with a corepack pnpm first on PATH (scripts/corepack-install-tests.sh), as a Mac set up
 # by SETUP.md has it: a harness fault that only a corepack pnpm shows reached main (KIT-8, 05676ca3)
@@ -629,15 +736,16 @@ if [ "$BUN_ALL" = 1 ]; then
   rec_begin bun-all
   tstep "tests (the whole bridge suite)" env CI=true bash -c 'cd apps/bridge && exec bun run scripts/test-parallel.ts'
   rec_end bun-all 'bun run scripts/test-parallel.ts'
-elif [ "$FAST" = 1 ] && [ "${#BUN[@]}" -gt 0 ]; then
+elif { [ "$FAST" = 1 ] || [ "$LIGHT" = 1 ]; } && [ "${#BUN[@]}" -gt 0 ]; then
   # one process per file, as CI runs them, and fewer at a time than the whole suite takes: no lock keeps CI's runs apart
+  # (--light: the same, niced like its Vitest step, and it never takes the lock)
   FAST_JOBS="${GATE_FAST_JOBS:-2}"
   case "$FAST_JOBS" in '' | *[!0-9]* | 0) FAST_JOBS=2 ;; esac
   FAST_LIST="$(mktemp "${TMPDIR:-/tmp}/gate-fast-XXXXXX")" || refuse "no temp file for the list of bridge test files"
   trap 'rm -f "$FAST_LIST"' EXIT
   printf '%s\n' "${BUN[@]#apps/bridge/}" >"$FAST_LIST"
   tstep "tests (${#BUN[@]} bridge files, $FAST_JOBS at a time, $([ "$IN_LOCK" = 1 ] && echo 'under the heavy lock for the browser specs' || echo 'no heavy lock'))" \
-    bash -c 'cd apps/bridge && exec bun run scripts/test-parallel.ts --jobs "$0" --files "$1"' "$FAST_JOBS" "$FAST_LIST"
+    "${LN[@]+"${LN[@]}"}" bash -c 'cd apps/bridge && exec bun run scripts/test-parallel.ts --jobs "$0" --files "$1"' "$FAST_JOBS" "$FAST_LIST"
 elif [ "${#BUN[@]}" -gt 0 ]; then
   # the paths are relative to the repository; bun runs in apps/bridge
   tstep "tests (bridge files)" bash -c 'cd apps/bridge && exec bun test --timeout=$((5000 * TALOS_TEST_TIME_FACTOR)) "${@#apps/bridge/}"' bun-tests "${BUN[@]}"
@@ -651,8 +759,9 @@ fi
 # the saved web bundle that is live now, against this tree (a failing spec refuses: GATING=1 in scripts/old-client.sh)
 [ "$OLD" = 0 ] || step "tests (old client: the saved web bundle)" twrap bash scripts/old-client.sh
 # the web app's browser specs, on Chromium, in a process group of their own with a time limit (WEB_SPECS_LIMIT, 900 s)
-# every spec (--full: 882 tests, 7.5 min on Cyclops) gets an hour, its own limit; a planned set gets 15 minutes
-if [ "$WEB_ALL" = 1 ]; then WEB_LIMIT_NAME=WEB_SPECS_FULL_LIMIT WEB_LIMIT="${WEB_SPECS_FULL_LIMIT:-3600}" WEB_DEFAULT=3600
+# every spec (--full: 882 tests, 7.5 min on Cyclops) gets an hour, its own limit; a planned set gets 15 minutes, unless it is over
+# the cap (WEB_SPECS_MAX): that is every touched spec, near the whole set, so it gets the hour too
+if [ "$WEB_ALL" = 1 ] || [ "${#WEB[@]}" -gt "$(web_specs_max)" ]; then WEB_LIMIT_NAME=WEB_SPECS_FULL_LIMIT WEB_LIMIT="${WEB_SPECS_FULL_LIMIT:-3600}" WEB_DEFAULT=3600
 else WEB_LIMIT_NAME=WEB_SPECS_LIMIT WEB_LIMIT="${WEB_SPECS_LIMIT:-900}" WEB_DEFAULT=900; fi
 case "$WEB_LIMIT" in '' | *[!0-9]* | 0) WEB_LIMIT=$WEB_DEFAULT ;; esac
 export WEB_LIMIT_NAME
@@ -667,5 +776,6 @@ if [ "$WEB_ALL" = 0 ] && [ "${#WEBKIT[@]}" -gt 0 ]; then
   tstep "tests (web browser specs, own specs on WebKit and Pixel)" web_specs_run "$WEB_LIMIT" "${WK_PROJECTS[@]}" -- "${WEBKIT[@]}"
 fi
 [ "$IN_LOCK" = 1 ] && exit 0 # the run outside says passed
+[ "$CHECKS_ONLY" = 0 ] || checks_stamp
 [ "$VIT_ALL$BUN_ALL$E2E_ALL$OLD$WEB_ALL${#VIT[@]}${#BUN[@]}${#E2E[@]}${#VPROJ[@]}${#WEB[@]}${#WEBKIT[@]}" != 00000000000 ] || say "no test suite is touched by this change"
 say "passed"

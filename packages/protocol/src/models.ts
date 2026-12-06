@@ -21,7 +21,7 @@ import { PageRef } from './org-pages.ts'
 import { PermissionExplain } from './permission-explain.ts'
 import { ThreadPluginList } from './plugin-name.ts'
 import { ShareContent } from './share.ts'
-import { ThreadSessionMode, ThreadSessionOpts } from './thread-sessions.ts'
+import { ThreadRuntime, ThreadSessionMode, ThreadSessionOpts } from './thread-sessions.ts'
 import { UndoMark } from './undo.ts'
 
 /** Thread colour palette keys the app ships (docs/THREADS.md). The schema accepts any short key; see `Thread.color`. */
@@ -63,6 +63,8 @@ export const Thread = z.object({
   session: ThreadSessionMode.optional().catch(undefined),
   /** The plugins (name@marketplace) switched on for this thread only, on top of the ones switched on for the whole agent. A list this build can't read is none. */
   plugins: ThreadPluginList.optional().catch(undefined),
+  /** Which runtime runs the dedicated session: `cli` (a pane, the default) or `sdk` (specs/sdk-ab-thread.md). A value this build can't read is none (cli). */
+  runtime: ThreadRuntime.optional().catch(undefined),
   /** A value that is present but not readable as session settings reads as the empty MCP list, never as none: see McpAllowRead. */
   session_opts: ThreadSessionOpts.optional().catch((ctx) =>
     ctx.input === undefined ? undefined : ThreadSessionOpts.parse({ mcp_allow: [] }),
@@ -519,6 +521,12 @@ export const Card = z.object({
    */
   deny_note: z.literal(true).optional().catch(undefined),
   /**
+   * A permission card whose request asked not to open on approve (an SDK thread's `defaultToNo`): the app puts Deny first and shows the
+   * caution whatever other note the card carries. Beside the card, not in its binding; a value a reader does not know reads as unset.
+   * The notification never offers Approve for it, and it has no "for this session" (the bridge withholds `session_allow`).
+   */
+  default_no: z.literal(true).optional().catch(undefined),
+  /**
    * A permission card raised for a PermissionRequest hook, when Claude Code offered a rule that names what it allows: a third
    * choice, "Allow for this session" (the owner's signed tap carries `session: true`). The rules are only for the words on the button;
    * the hook prints its own stored copy of Claude Code's offer. Beside the card, not in its binding; absent from a channel-relay card,
@@ -680,6 +688,12 @@ export const FEATURES_MAX = 64
 export const FEATURES_MAX_V1 = 20
 /** In `ready.features` and an app's `hello.client.features`: this peer reads features lists of up to `FEATURES_MAX`. */
 export const WIDE_FEATURES_FEATURE = 'features-64/1'
+/**
+ * In a bridge's `hello.client.features`: this bridge reads a `ready.features` of up to `FEATURES_MAX`. A relay sends the first
+ * `FEATURES_MAX_V1` of its own list to every bridge (an older one refuses a longer `ready`) and the rest only to a bridge
+ * that lists this (features-cap.ts `readyFeaturesFor`), so a relay feature added past 20 reaches new bridges and costs old ones nothing.
+ */
+export const READY_WIDE_FEATURE = 'ready-64/1'
 export const FeatureList = z.array(z.string().max(40)).max(FEATURES_MAX)
 
 export const Presence = z.object({

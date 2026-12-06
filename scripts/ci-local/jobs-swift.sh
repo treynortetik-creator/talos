@@ -5,9 +5,9 @@
 SKIPPED=() SKIP_WHY="swift is not installed"
 # The steps of apps/desktop/scripts/ci.sh that always run, as its NOT RUN lines name them (scripts/desktop-ci-steps.test.ts keeps the two
 # lists equal): for a desktop job that never started ci.sh (no usable tmux, the desktop lock not had in time). guards-test.sh runs the
-# six scripts in its name.
+# seven scripts in its name.
 DESKTOP_STEPS="test.sh pty-watch-test.sh starvation-tests.sh gui-tests-test.sh build-app.sh test.sh(BuiltAppArt)
-  guards-test.sh(auto-update-apply-test.sh,release-publish-test.sh,path-leak-test.sh,nested-code-test.sh,bundle-modes-check-test.sh,rpath-scrub-test.sh)
+  guards-test.sh(auto-update-apply-test.sh,release-publish-test.sh,path-leak-test.sh,keychain-acl-check-test.sh,nested-code-test.sh,bundle-modes-check-test.sh,rpath-scrub-test.sh)
   install-lock-test.sh install-test.sh release-install-test.sh review-d6-install-test.sh bundle-tools-test.sh release-dryrun-wanted-test.sh release-dryrun.sh
   install-record-clone-test.sh relay-wait-test.sh"
 job_desktop() {

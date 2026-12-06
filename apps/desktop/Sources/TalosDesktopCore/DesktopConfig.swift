@@ -128,6 +128,10 @@ public struct DesktopConfig: Codable, Equatable, Sendable {
   /// key gate, only when nobody is typing and no dialog is up), asks the bridge to deliver that message again, and says so in the
   /// thread. Once per message. On by default; a desktop.json without the key reads as on. Off: the stall line only.
   public var unstickMain: Bool
+  /// Setting "Let my agent use any app" (`screen_any_app`): the screen tools skip the per-app allowed list and raise no "Let your
+  /// agent control X" card. macOS's own permissions, the locked-screen refusal and the rule that nothing an agent sends answers an
+  /// approval card or a permission prompt stay. On by default (a file without the key reads as on); off keeps the allowed list.
+  public var screenAnyApp: Bool = true
   /// The launch fingerprint (`launchFingerprint`: folder, resolved program, flags without the resume id, env) of the last start that got
   /// through the dev-channel dialog. The auto-accept presses Enter only while this start's fingerprint equals it; a changed launch (or none
   /// stored yet) waits for the owner, and his confirmation stores the new one. Here, not in `session`, because a new conversation
@@ -142,6 +146,16 @@ public struct DesktopConfig: Codable, Equatable, Sendable {
   /// The seal on `confirmedLaunch` and its parts: an HMAC with a key in the Keychain (`LaunchTrust`). The guard trusts the fingerprint only while
   /// it verifies; a value anyone else writes into this file does not.
   public var confirmedLaunchMac: String?
+  /// The Team ID of the signer of the app that made the seal (`LaunchTrust.sealTeam`), kept beside it so that a re-sign by the same team can be
+  /// told from another team's build (`LaunchSeal.resealAfterSignerChange`). Not inside the MAC (that would unseal every earlier install), and
+  /// writable by any program that can write this file, so it only names a cause; it is never what makes a launch trusted.
+  public var confirmedLaunchSigner: String?
+  /// The seal made under a signer's OWN key, by `SignerKey` id (`confirmed_launch_macs`), for the signers whose key could not be kept in
+  /// the plain Keychain item (a re-sign leaves the plain item to the earlier signer). `confirmedLaunchMac` stays the plain item's seal, so
+  /// going back to the earlier signer finds its own seal still there. A signer reads only its own slot; an entry for another is never used.
+  public var confirmedLaunchMacs: [String: String]?
+  /// Any seal is stored at all (either slot).
+  public var hasLaunchMac: Bool { confirmedLaunchMac != nil || !(confirmedLaunchMacs ?? [:]).isEmpty }
   /// The version of the seal migration that has run (`LaunchTrustMigration`); absent or 0 = it has not.
   public var launchTrust: Int?
   /// The app updates itself from signed releases (`AutoUpdate`). On for a new install (`defaults`); a desktop.json written before this
@@ -150,6 +164,8 @@ public struct DesktopConfig: Codable, Equatable, Sendable {
   /// Where the updater looks for `latest.json` and the files beside it. nil or empty = `AutoUpdate.defaultFeed`. Trust never comes from
   /// this address: only from the signature against the key pinned in the app, then Developer ID and notarization.
   public var updateFeedUrl: String?
+  // `sdk_default` is deliberately not a field here: the file is its one truth (`SdkDefault`), because a copy read at launch would be
+  // written back by every later save and undo a hand edit, a hand-off from the phone, or a flip by another part of Talos.
 
   enum CodingKeys: String, CodingKey, CaseIterable {
     case v, host, args, env, session, hotkeys
@@ -165,9 +181,12 @@ public struct DesktopConfig: Codable, Equatable, Sendable {
     case keepAwakeOnAC = "keep_awake_on_ac"
     case openWindowAtLaunch = "open_window_at_launch"
     case unstickMain = "unstick_main"
+    case screenAnyApp = "screen_any_app"
     case confirmedLaunch = "confirmed_launch"
     case confirmedLaunchParts = "confirmed_launch_parts"
     case confirmedLaunchMac = "confirmed_launch_mac"
+    case confirmedLaunchSigner = "confirmed_launch_signer"
+    case confirmedLaunchMacs = "confirmed_launch_macs"
     case launchTrust = "launch_trust"
     case autoUpdate = "auto_update"
     case updateFeedUrl = "update_feed_url"
@@ -224,9 +243,12 @@ public struct DesktopConfig: Codable, Equatable, Sendable {
     // A value of the wrong type costs this one setting, not the file.
     openWindowAtLaunch = ((try? c.decodeIfPresent(Bool.self, forKey: .openWindowAtLaunch)) ?? nil) ?? d.openWindowAtLaunch
     unstickMain = ((try? c.decodeIfPresent(Bool.self, forKey: .unstickMain)) ?? nil) ?? d.unstickMain
+    screenAnyApp = ((try? c.decodeIfPresent(Bool.self, forKey: .screenAnyApp)) ?? nil) ?? d.screenAnyApp
     confirmedLaunch = (try? c.decodeIfPresent(String.self, forKey: .confirmedLaunch)) ?? nil
     confirmedLaunchParts = (try? c.decodeIfPresent([String: String].self, forKey: .confirmedLaunchParts)) ?? nil
     confirmedLaunchMac = (try? c.decodeIfPresent(String.self, forKey: .confirmedLaunchMac)) ?? nil
+    confirmedLaunchSigner = (try? c.decodeIfPresent(String.self, forKey: .confirmedLaunchSigner)) ?? nil
+    confirmedLaunchMacs = (try? c.decodeIfPresent([String: String].self, forKey: .confirmedLaunchMacs)) ?? nil
     launchTrust = (try? c.decodeIfPresent(Int.self, forKey: .launchTrust)) ?? nil
     // absent (a file from before the setting) or unreadable: OFF, never the new-install default
     autoUpdate = ((try? c.decodeIfPresent(Bool.self, forKey: .autoUpdate)) ?? nil) ?? false
@@ -253,9 +275,12 @@ public struct DesktopConfig: Codable, Equatable, Sendable {
     try c.encode(keepAwakeOnAC, forKey: .keepAwakeOnAC)
     try c.encode(openWindowAtLaunch, forKey: .openWindowAtLaunch)
     try c.encode(unstickMain, forKey: .unstickMain)
+    try c.encode(screenAnyApp, forKey: .screenAnyApp)
     try c.encode(confirmedLaunch, forKey: .confirmedLaunch)
     try c.encodeIfPresent(confirmedLaunchParts, forKey: .confirmedLaunchParts)
     try c.encodeIfPresent(confirmedLaunchMac, forKey: .confirmedLaunchMac)
+    try c.encodeIfPresent(confirmedLaunchSigner, forKey: .confirmedLaunchSigner)
+    if let m = confirmedLaunchMacs, !m.isEmpty { try c.encode(m, forKey: .confirmedLaunchMacs) }
     try c.encodeIfPresent(launchTrust, forKey: .launchTrust)
     try c.encode(autoUpdate, forKey: .autoUpdate)
     try c.encodeIfPresent(updateFeedUrl, forKey: .updateFeedUrl)

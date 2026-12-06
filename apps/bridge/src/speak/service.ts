@@ -30,7 +30,7 @@ import type { SpeakBody } from '../v2-seams.ts'
 import type { VoiceRoute } from '../voice/route.ts'
 import { audioDurationMs, canJoin, joinAudio, joinable } from './audio-join.ts'
 import { speakChunks } from './chunks.ts'
-import { TtsServer } from './tts-serve.ts'
+import { SERVE_READY_MS, TtsServer } from './tts-serve.ts'
 
 /**
  * Voice commands running at once. A Mac's voice model is heavy; more than this queue (the app sees 'working'). A long message is
@@ -156,6 +156,20 @@ export class SpeakService {
     return this.route ? { ...this.d.env, ttsExt: this.route.ext() } : this.d.env
   }
 
+  private waitSeconds(env: BridgeEnv, pieceCount: number): number {
+    const transcode = env.ffmpeg ? env.ttsTimeoutS : 0
+    // A warm step can spend time starting and answering before the plain command has to make that piece again.
+    const stepSeconds = (timeoutS: number, warm: boolean) =>
+      timeoutS + (warm ? SERVE_READY_MS / 1000 + timeoutS : 0) + transcode
+    const synthesis = this.route
+      ? this.route.steps().reduce((total, step) => total + stepSeconds(step.timeoutS, Boolean(step.warm)), 0)
+      : stepSeconds(env.ttsTimeoutS, Boolean(this.warm))
+    // After the pieces, FFmpeg can try both copy and re-encode before we make the whole message again.
+    const work =
+      pieceCount > 1 ? (pieceCount + 1) * synthesis + 2 * transcode : Math.max(synthesis, 2 * env.ttsTimeoutS)
+    return Math.min(3600, Math.ceil(work + 30))
+  }
+
   /** The voice read aloud uses now (for the health beat). Without a route it is the owner's command, as before. */
   engine(): 'command' | 'local' | 'say' | null {
     return this.route ? (this.route.steps()[0]?.kind ?? null) : this.d.env.ttsCmd ? 'command' : null
@@ -202,9 +216,7 @@ export class SpeakService {
     }
     const sha = sha256Hex(new TextEncoder().encode(say.text))
     const chunks = canJoin(env) ? speakChunks(say.text) : [say.text]
-    // Each piece has its own time limit, and the joined file one more: the app's clock must outlast them all.
-    const waitS =
-      chunks.length > 1 ? Math.min(3600, (chunks.length + 1) * env.ttsTimeoutS + 30) : 2 * env.ttsTimeoutS + 30
+    const waitS = this.waitSeconds(env, chunks.length)
     const body = (extra: Partial<SpeakBody> & Pick<SpeakBody, 'state'>): SpeakBody => ({
       chars: Array.from(say.text).length,
       total_chars: say.total,

@@ -1,7 +1,7 @@
 // First run at phone width: pairing the agent's first device on an agent never set up (device.pinned `first`) opens the
 // Setup thread with its kickoff sent once; the card fits the screen and skips with one tap; a reload brings nothing back.
 import type { BrowserContext, Page } from '@playwright/test'
-import { mkFrame } from '@talos-app/testkit'
+import { FakeBridge, mkFrame } from '@talos-app/testkit'
 import { expect, test } from '../helpers/fixtures.ts'
 import type { Harness } from '../helpers/harness.ts'
 import { waitUntil } from '../helpers/util.ts'
@@ -27,7 +27,22 @@ async function virtualAuthenticator(context: BrowserContext, page: Page) {
   })
 }
 
+// The gate opens Setup only once the computer is online (FirstRun.tsx). This bridge lists no readiness feature, so the
+// app keeps the Setup path this file covers rather than the welcome screen. It checks no signatures: this file is not about them.
+let bridge: FakeBridge | undefined
+test.afterEach(async () => {
+  await bridge?.close()
+  bridge = undefined
+})
+
 async function pair(page: Page, context: BrowserContext, harness: Harness, first: boolean) {
+  bridge = await new FakeBridge({
+    relayWs: harness.relay.wsBase,
+    key: harness.relay.bridgeKey,
+    autoReply: false,
+    features: [],
+    verifyOwner: false,
+  }).connect()
   await virtualAuthenticator(context, page)
   const { link } = harness.armEnroll()
   await page.goto(link)

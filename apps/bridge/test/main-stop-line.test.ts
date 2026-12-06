@@ -9,6 +9,7 @@ import type { MessageT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { claudeConfigDir } from '../src/claude-dir.ts'
 import { noteMainHook } from '../src/permission/main-hook-note.ts'
+import { claimSdkStop } from '../src/router/main-stop-claim.ts'
 import { notePromptEvent } from '../src/router/main-stop-wiring.ts'
 import { MAIN_ERROR_LINE, STOP_LINE } from '../src/router/stop-reason-words.ts'
 import { transcriptPath } from '../src/router/worker-context.ts'
@@ -318,4 +319,23 @@ describe("a nested claude's hook is not Main's", () => {
     noteMainHook(x.bridge.ctx, req as never, none, [CLAUDE], (p) => nested.get(p))
     expect(record(x)).toBeUndefined()
   })
+})
+
+test('the transcript watcher honours an SDK stop claim for the same assistant record', async () => {
+  const { x, claude } = await start()
+  modLive(x, SESSION)
+  const lines = fresh('refusal')
+  const uuid = JSON.parse(lines.at(-1)!).uuid
+  expect(claimSdkStop(x.home, SESSION, uuid, Date.now())).toBe(true)
+  putTranscript(claude, lines)
+  tick(x)
+  await quiet()
+  expect(told(x, MAIN_ERROR_LINE.refusal)).toHaveLength(0)
+  // A different assistant record in the same session must still be reported.
+  putTranscript(
+    claude,
+    lines.map((l) => l.replaceAll(uuid, OTHER)),
+  )
+  tick(x)
+  await eventually(() => expect(told(x, MAIN_ERROR_LINE.refusal)).toHaveLength(1))
 })

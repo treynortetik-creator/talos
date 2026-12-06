@@ -38,6 +38,7 @@ export type Kind =
   | 'handoff'
   | 'wake'
   | 'peer_message'
+  | 'fleet'
   | 'onboarding'
 
 const KEY = /^[A-Za-z0-9_]+$/

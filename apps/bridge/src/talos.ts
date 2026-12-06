@@ -177,6 +177,13 @@ export const COMMANDS: readonly CommandInfo[] = [
     summary: 'Show relay reachability, bridge liveness, key id and queue depth',
   },
   {
+    name: 'ready',
+    args: '--json',
+    summary: 'Check Claude Code, account, Main runtime and optional tmux without sending a prompt',
+    effects: ['read'],
+    risk: 'low',
+  },
+  {
     name: 'facts',
     args: '[--json]',
     summary: 'Print what is true right now: versions, relay, cards, links and update settings (reads only)',
@@ -333,6 +340,14 @@ export const COMMANDS: readonly CommandInfo[] = [
       "Join a server someone invited you to: saves its address, makes this computer's key if needed and redeems the invite (the Talos app runs it)",
   },
   {
+    name: 'claude install',
+    effects: ['writes_home', 'network'],
+    risk: 'high',
+    args: '[--json]',
+    summary:
+      'Install Claude Code on this computer with the official installer, then check it (the Talos app runs it, or your agent for you; status in run/claude-install.json)',
+  },
+  {
     name: 'relay',
     args: 'status | update | auto on|off | disconnect | invite --host <host> [--json]',
     summary:
@@ -447,8 +462,9 @@ export const COMMANDS: readonly CommandInfo[] = [
   {
     name: 'supervise',
     who: 'internal',
-    args: '[status | unit | start | stop]',
-    summary: 'Linux: run the supervisor that keeps your agent running (what the systemd user unit runs)',
+    args: '[status | unit | start | stop | launchd]',
+    summary:
+      'Run the supervisor that keeps your agent running (what the systemd user unit, or on a Mac the background-helper LaunchAgent, runs); `unit` prints the Linux unit, `launchd install [--app] [--replace] | status | off` manages the Mac LaunchAgent',
   },
   // the owner's Stop and Start of Main: never from a session, which runs with no terminal (a session that ran `start --anyway`
   // would undo the owner's Stop and start Main past every restart check; Fable R1-1 on the guard entries)
@@ -456,7 +472,25 @@ export const COMMANDS: readonly CommandInfo[] = [
     name: 'supervise start',
     summary: 'Linux: start Main again after your Stop (--anyway: past another session holding the channels, once)',
   },
-  { name: 'supervise stop', summary: 'Linux: stop Main; it stays stopped, across restarts, until you start it' },
+  {
+    name: 'supervise stop',
+    summary:
+      'Linux: stop Main; it stays stopped, across restarts, until started again (run by an agent, an agent may start it again; any other stop is your own)',
+  },
+  {
+    name: 'relay-local',
+    who: 'internal',
+    args: 'unit [--name <machine>.<tailnet>.ts.net] | install [--restart] | off | status [--port N]',
+    summary:
+      "Run this machine's own relay as a service (systemd on Linux/WSL, a launchd agent on a Mac), published with tailscale serve",
+  },
+  {
+    name: 'reboot-test',
+    who: 'internal',
+    args: 'before | after [--wait S] [--if-armed] [--report-dir D] | unit',
+    summary:
+      'Linux/WSL: arm a restart check, then after the restart check the supervisor, the relay, Main and an answered TASK (needs TALOS_MACHINE)',
+  },
   {
     name: 'update-check',
     args: '[--dry]',
@@ -671,6 +705,7 @@ async function doctorJson(
     },
     io,
     deps,
+    env,
   )
   const ok = !checks.some((c) => c.level === 'FAIL')
   io.out(JSON.stringify({ ok, rows: checks }, null, 2))

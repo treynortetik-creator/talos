@@ -4,6 +4,8 @@ import { readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { AUTO_CONTINUE_AT_LIMIT_DEFAULT, dedicatedSettings, type MainLaunchConfig } from '@talos-app/protocol'
 import { mainClaudeDir } from '../claude-dir.ts'
+import { DefaultMoveAudit } from '../sdk-thread/default-move-audit.ts'
+import { readSdkDefault, sdkDesktopPath } from '../sdk-thread/default-runtime.ts'
 import { postSystemRow } from '../system-post.ts'
 import { processEnv } from './launch-env.ts'
 import { phoneThread, readAppConfig } from './notices.ts'
@@ -92,17 +94,18 @@ export function workerConfigReaders(
   /** The environment Main runs under: as it was started, else as a session's is built now. */
   mainEnv: () => Record<string, string>,
 ) {
+  const moves = new DefaultMoveAudit(audit)
+  const desktop = sdkDesktopPath(userHome)
   let droppedSaid = '' // the config.threads entries last said to be ignored
   const fencedFolders = threadFolderReader(home)
   const readConfig = (): unknown => JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'))
   return {
+    auditMove: moves.handoff,
     // the owner's continue-at-limit switch, for the usage-limit line (each start reads it again for the session's settings)
     autoContinue: () => autoContinueAtLimitOn(home),
     threads: () => {
       const c = launchCfg()
       if (!c) return null
-      // switched off: no thread is dedicated here (a live session parks after its turn, as for one no longer dedicated)
-      if (c.workers === false) return []
       try {
         const raw = readConfig()
         const tell = droppedEntriesNotice(raw, droppedSaid)
@@ -111,7 +114,10 @@ export function workerConfigReaders(
           void postSystemRow({ ...processEnv(), TALOS_APP_HOME: home }, tell.thread, tell.text).catch(() => {})
         }
         if (droppedThreadEntries(raw).length === 0 || tell) droppedSaid = tell ? tell.said : ''
-        const list = dedicatedThreads(raw, c.agentDir)
+        const on = readSdkDefault(raw, desktop)
+        const list = c.workers === false ? [] : dedicatedThreads(raw, c.agentDir, on)
+        if (list) moves.observe(on, list, () => dedicatedThreads(raw, c.agentDir, !on) ?? [])
+        if (c.workers === false) return []
         // the plugins switched on in the config folder Main runs under: part of each session's launch (a change restarts it after its turn)
         const claudeDir = mainClaudeDir(mainEnv(), userHome)
         const plugins = enabledPluginKeys(claudeDir)
@@ -124,7 +130,7 @@ export function workerConfigReaders(
           return own ? { ...t, plugins: [...new Set([...plugins, ...own.use])].sort() } : { ...t, plugins }
         })
       } catch {
-        return null // the last good list is kept
+        return c.workers === false ? [] : null // the last good list is kept while workers are enabled
       }
     },
     maxLive: () => {

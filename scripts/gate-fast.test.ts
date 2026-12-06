@@ -45,7 +45,7 @@ const env = gateTestEnv({
   GIT_COMMITTER_EMAIL: 't@example.com',
 })
 
-const CHECKS = ['typecheck', 'lint', 'personal', 'size', 'retries', 'timing']
+const CHECKS = ['typecheck', 'lint', 'notices', 'personal', 'size', 'retries', 'timing']
 
 function repo() {
   const T = mkdtempSync(join(tmpdir(), 'gate-fast-'))
@@ -226,7 +226,7 @@ describe('gate.sh --fast: which bridge tests it picks', () => {
     const r = repo()
     r.commit({ 'docs/a.md': 'more\n' })
     expect(r.plan('--fast').lines).toEqual(['fast', ...CHECKS])
-    expect(r.plan('--fast', '--checks-only').lines).toEqual(CHECKS)
+    expect(r.plan('--fast', '--checks-only').lines).toEqual([...CHECKS, 'pre-land'])
     expect(r.plan('--fast', '--full').lines[0]).toBe('typecheck')
   })
 })

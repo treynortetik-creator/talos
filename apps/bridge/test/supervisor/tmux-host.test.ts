@@ -841,3 +841,16 @@ describe.skipIf(!haveTmux)('the tmux host (real tmux, private socket)', () => {
     await expect(h.start(launch(['true'], { session: 'a.b' }))).rejects.toMatchObject({ code: 'invalid_name' })
   })
 })
+
+// skip: needs a real tmux (>= 3.2), like the tests above; CI deals this file only to a machine that has one
+describe.skipIf(!haveTmux)('the tmux host after its pane has exited (real tmux, private socket)', () => {
+  it('stops reporting the child’s pid once the process is gone: a pane that ended is not a pane that holds the thread', async () => {
+    const { h } = host()
+    const gone = exited(h)
+    const pid = await h.start(launch(['sh', '-c', 'sleep 0.4']))
+    expect(h.childPid()).toBe(pid) // alive: its pid, as before
+    await gone
+    await until(() => h.childPid() === null)
+    expect(h.childPid()).toBeNull()
+  })
+})

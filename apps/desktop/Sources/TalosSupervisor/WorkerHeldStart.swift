@@ -6,7 +6,7 @@ import TalosDesktopCore
 extension WorkerManager {
   /// What a held start waits for. The slot wait ends quietly (the hub hands a message to Main); a read that failed for the whole wait fails
   /// the start with its own plain reason, so the owner sees why nothing started.
-  enum HeldWhy { case slots, tmuxUnreadable, loginUnreadable }
+  enum HeldWhy { case slots, tmuxUnreadable, loginUnreadable, sdk }
 
   /// Why a start is held, and since when. The login-shell wait runs on the awake clock (a Mac that sleeps through it has not waited);
   /// the slot and tmux waits on the wall clock as they always have.
@@ -68,7 +68,9 @@ extension WorkerManager {
       }
       let reason = r.heldWhy
       let waited = heldWaited(reason, now: t)
-      if waited > options.capHold {
+      // a start held for the SDK runner waits for it to let go of the thread (a turn there runs to its end): its own, longer limit
+      if reason.why == .sdk, waited <= Self.sdkHold, sdkHolds(id) { continue }
+      if waited > (reason.why == .sdk ? Self.sdkHold : options.capHold) {
         audit("worker_start_hold_dropped thread=\(id) after_s=\(Int(waited)) unreadable=\(reason.why != .slots) why=\(reason.why)")
         if let why = Self.heldFailure(reason.why, seconds: Int(waited)) {
           // tmux could not be read for the whole wait: the session was not started, and that is said where the owner sees every other
@@ -94,7 +96,8 @@ extension WorkerManager {
         continue
       }
       if case .hold = WorkerPolicy.planStart(live: liveList(now: t, except: id, maxLive: settings.maxLive), maxLive: settings.maxLive) { continue }
-      requestStart(id, s, resume: r.heldResume, settings, t)
+      // a start held for the SDK runner resumes what the runner handed back, which was not there when it was asked for
+      requestStart(id, s, resume: r.heldResume || (reason.why == .sdk && r.entry.session_id != nil), settings, t)
     }
   }
 
@@ -104,6 +107,7 @@ extension WorkerManager {
     case .slots: return nil
     case .tmuxUnreadable: return "tmux could not be read for \(seconds) s, so the session was not started"
     case .loginUnreadable: return nil  // dropped and said, not failed (`loginDroppedLine`)
+    case .sdk: return nil  // the runner never let go: dropped, the thread stays as it is
     }
   }
 }

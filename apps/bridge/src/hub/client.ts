@@ -192,7 +192,13 @@ export class HubClient {
   async turn<T>(op: () => Promise<T>, afterMs = OUT_TIMEOUT_MS): Promise<T> {
     const signal = callSignal()
     if (signal?.aborted) throw new SendCancelledError()
-    if (this.turnsOpen === 0 && this.connected) return op() // nobody is waiting and the hub is up: nothing to keep in order
+    const queued = this.turnsOpen > 0
+    if (!queued && this.connected) return op()
+    const now = this.o.hold?.now ?? Date.now
+    const queuedAt = now()
+    const cap = holdCapMs(process.env, afterMs)
+    const budget = cap - callHeldMs()
+    const queueBudget = queued ? Math.max(0, budget) : undefined
     this.turnsOpen++
     const prev = this.turns
     let release = () => {}
@@ -201,26 +207,34 @@ export class HubClient {
     })
     let started = false
     try {
-      await untilOrAbort(prev, signal)
-      const cap = holdCapMs(process.env, afterMs)
-      const budget = cap - callHeldMs()
-      const h = await this.hold(Math.max(0, budget), signal)
+      const ready = await waitForTurn(prev, signal, queueBudget)
+      const elapsed = queued ? Math.max(0, now() - queuedAt) : 0
+      const queuedMs = ready ? elapsed : Math.max(elapsed, queueBudget ?? 0)
+      addCallHeld(queuedMs)
+      const remaining = budget - queuedMs
+      if (!ready || (queuedMs > 0 && remaining <= 0)) {
+        throw new MainNotAnsweringError(cap > 0 ? 'cap' : 'down', Math.max(callHeldMs(), queuedMs))
+      }
+      const h = await this.hold(Math.max(0, remaining), signal)
       addCallHeld(h.heldMs)
       if (!h.back) {
         if (h.why === 'cancelled') throw new SendCancelledError()
         // an earlier step of this call used the whole budget: that is the wait running out, not a refusal to wait
-        const why = h.why === 'down' && cap > 0 && budget <= 0 ? 'cap' : h.why
-        throw new MainNotAnsweringError(why, Math.max(callHeldMs(), h.heldMs))
+        const why = h.why === 'down' && cap > 0 && remaining <= 0 ? 'cap' : h.why
+        throw new MainNotAnsweringError(why, Math.max(callHeldMs(), queuedMs + h.heldMs))
       }
       if (signal?.aborted) throw new SendCancelledError()
       const p = op()
       started = true
+      this.turnsOpen--
       release()
-      return await p
+      return p
     } finally {
       // a send that never started leaves the line, but only after the ones before it have had their turn
-      if (!started) void prev.then(release)
-      this.turnsOpen--
+      if (!started) {
+        this.turnsOpen--
+        void prev.then(release)
+      }
     }
   }
 
@@ -475,15 +489,23 @@ export class HubClient {
 }
 
 /** Resolves when `p` does, or rejects with SendCancelledError as soon as `signal` aborts. */
-function untilOrAbort(p: Promise<void>, signal: AbortSignal | undefined): Promise<void> {
-  if (!signal) return p
-  if (signal.aborted) return Promise.reject(new SendCancelledError())
+function waitForTurn(p: Promise<void>, signal: AbortSignal | undefined, timeoutMs?: number): Promise<boolean> {
+  if (signal?.aborted) return Promise.reject(new SendCancelledError())
   return new Promise((resolve, reject) => {
-    const onAbort = () => reject(new SendCancelledError())
-    signal.addEventListener('abort', onAbort, { once: true })
-    p.then(() => {
-      signal.removeEventListener('abort', onAbort)
-      resolve()
-    })
+    const timer = timeoutMs === undefined ? undefined : setTimeout(() => finish(false), timeoutMs)
+    const clean = () => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+    }
+    const onAbort = () => {
+      clean()
+      reject(new SendCancelledError())
+    }
+    const finish = (ready: boolean) => {
+      clean()
+      resolve(ready)
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    void p.then(() => finish(true))
   })
 }

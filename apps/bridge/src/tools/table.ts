@@ -9,6 +9,7 @@ import { browserImportLogins } from './browser-import.ts'
 import { card, cardResult } from './card.ts'
 import { configPropose, settingsRead } from './config.ts'
 import { type AgentToolGroup, READ_THREAD_TOOLS, type ToolRecord } from './define.ts'
+import { fleetSendTool, fleetStatusTool } from './fleet.ts'
 import { handoffTool } from './handoff.ts'
 import { memoryNoteReadTool } from './memory-note-read.ts'
 import { inboxRaw, inboxTriage, setStatus } from './misc.ts'
@@ -57,6 +58,8 @@ export const TOOL_RECORDS: readonly ToolRecord[] = [
   memoryNoteReadTool,
   handoffTool,
   peerSendTool,
+  fleetSendTool,
+  fleetStatusTool,
   threadSession,
   restartMain,
   permissionMode,

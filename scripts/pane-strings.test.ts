@@ -24,6 +24,20 @@ const ALLOWED: Allowed[] = [
     why: 'owner 11/26 06:47 asked for an Open terminal button',
     row: 'owner asked for it',
   },
+  // the phone's terminal-on-demand (#188) names the same owner-asked [Open terminal] button, not a real terminal
+  {
+    file: 'apps/web/src/features/terminal/remote/words.ts',
+    line: 'tap Open terminal again in a moment',
+    why: 'names the in-app Open terminal button the owner asked for (11/26 06:47)',
+    row: 'owner asked for it',
+  },
+  // the Mac's Advanced menu names the same in-app [Open terminal] button (terminal on demand for an SDK thread), not a real terminal
+  {
+    file: 'apps/desktop/Sources/TalosDesktopCore/SdkMenu.swift',
+    line: 'public static let openTerminalTitle = "Open terminal"',
+    why: 'names the in-app Open terminal button the owner asked for (11/26 06:47)',
+    row: 'owner asked for it',
+  },
   // screen text that is only matched
   {
     file: 'apps/desktop/Sources/TalosDesktopCore/DialogMatcher.swift',

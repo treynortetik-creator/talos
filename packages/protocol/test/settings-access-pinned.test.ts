@@ -147,6 +147,10 @@ describe('phone path: the exported lists', () => {
       'settings_lock',
       'dedicated',
       'theme',
+      'sdk_default',
+      'auto_update',
+      'unstick_main',
+      'keep_awake_on_ac',
       'trust_mode',
       'bug_webhook_url',
     ])
@@ -158,7 +162,7 @@ describe('phone path: the exported lists', () => {
 
 describe('agent path: config_propose result for every field', () => {
   const ALLOWED_LIST =
-    'agent.name, owner.display_name, threads.<id>.<field>, default_thread, timezone, quiet_window, notifications.master, notifications.show_thread_names, voice_notes.reply_with_voice, voice_notes.driving_until, work.thread, work.label, work.ask_note, session_models, memory_browser, media_keep_days, always_allow, dev.thread_fence, dev.note_lookup, os_sandbox, auto_continue_at_limit, settings_lock, dedicated, theme'
+    'agent.name, owner.display_name, threads.<id>.<field>, default_thread, timezone, quiet_window, notifications.master, notifications.show_thread_names, voice_notes.reply_with_voice, voice_notes.driving_until, work.thread, work.label, work.ask_note, session_models, memory_browser, media_keep_days, always_allow, dev.thread_fence, dev.note_lookup, os_sandbox, auto_continue_at_limit, settings_lock, dedicated, theme, sdk_default, auto_update, unstick_main, keep_awake_on_ac'
   // owner ruling 2026-11-14: the agent changes the rest when he asks; these stay the owner's
   const NAMED = new Set(['permission_relay', 'work.enabled', 'work.retention', 'trust_mode', 'bug_webhook_url'])
   const named = (p: string) => NAMED.has(p)
@@ -276,6 +280,10 @@ describe('agent path: config_propose result for every field', () => {
       'settings_lock',
       'dedicated',
       'theme',
+      'sdk_default',
+      'auto_update',
+      'unstick_main',
+      'keep_awake_on_ac',
     ])
   })
   it('default_thread and the thread paths are allowed with a valid value (the example config has two threads)', () => {

@@ -99,6 +99,7 @@ function setup(pane: PaneIO | undefined, o: Setup = {}) {
   const kv = new Map<string, string>()
   const enqueued: ModControlT[] = []
   const ctx = {
+    paths: { home: '/home/alex/no-such-talos-home' }, // no config.json there: no thread is an SDK thread
     // every wait is already over: the settle loop polls without sleeping
     clock: { now: () => Date.now(), setTimeout: (fn: () => void) => void queueMicrotask(fn), clearTimeout() {} },
     log: { debug() {}, info() {}, warn() {}, error() {}, security() {} },

@@ -349,10 +349,12 @@ struct OnboardingStartLiveGuiTests {
     d.thisMacPinned = { false }
     d.provision = { _, _, _ in .ok }
     d.checkSignIn = { .init(claude: nil, env: [:], signedIn: true) }
+    d.readFacts = { .fake() }
     d.hasRelay = { true }
     d.home = (TestTemp.base as NSString).appendingPathComponent("talos-ob-test-\(UUID().uuidString.prefix(8))")
     d.readyHold = 0.05
     let co = OnboardingCoordinator(deps: d)
+    pressStartWhenLit(co)
     co.windowOpened()
     co.send(.getStarted)
     #expect(await pumpUntil(4) { co.flow.step == .thisMac })

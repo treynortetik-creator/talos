@@ -7,8 +7,12 @@ import {
   isBlockedAddress,
   isBlockedHost,
   isBlockedHostname,
+  isFleetLinkAddress,
   isIpLiteral,
   isLoopbackHost,
+  isOnTailnet,
+  isTailnetAddress,
+  isTailnetName,
   normalizeHost,
   parseIPv4,
   parseIPv6,
@@ -259,5 +263,79 @@ describe('the module stays usable in the browser bundle', () => {
     const index = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8')
     expect(index).toContain("'./address.ts'")
     expect(index).not.toContain('guarded-fetch')
+  })
+})
+
+describe('tailnet addresses: allowed on the fleet-link path only', () => {
+  it('the general check still blocks every tailnet address (CGNAT stays blocked for push, webhooks, previews, the address bar)', () => {
+    for (const a of corpus.tailnet.allowedOnFleetPath) expect(isBlockedAddress(a), a).toBe(true)
+    expect(isBlockedAddress('100.101.102.103')).toBe(true)
+    expect(isBlockedAddress('fd7a:115c:a1e0::1')).toBe(true)
+    expect(isBlockedAddress('[fd7a:115c:a1e0::1]')).toBe(true)
+    expect(isBlockedHost('100.101.102.103')).toBe(true)
+    expect(isBlockedHost('fd7a:115c:a1e0::1')).toBe(true)
+    expect(corpus.core).toContain('100.64.0.1') // the shared 19 are untouched
+  })
+  it.each(corpus.tailnet.allowedOnFleetPath)('the fleet path allows %s', (a) => {
+    expect(isTailnetAddress(a)).toBe(true)
+    expect(isFleetLinkAddress(a)).toBe(true)
+  })
+  it.each(corpus.tailnet.stillRefusedOnFleetPath)('the fleet path still refuses %s', (a) => {
+    expect(isTailnetAddress(a)).toBe(false)
+    expect(isFleetLinkAddress(a)).toBe(false)
+  })
+  it('the addresses just outside 100.64.0.0/10 are public: not tailnet, allowed everywhere', () => {
+    for (const a of corpus.tailnet.publicNeighbours) {
+      expect(isTailnetAddress(a), a).toBe(false)
+      expect(isBlockedAddress(a), a).toBe(false)
+      expect(isFleetLinkAddress(a), a).toBe(true)
+    }
+  })
+  it('never lets loopback, link-local or the metadata address through, whatever the spelling', () => {
+    for (const a of [...corpus.core.filter((x) => x !== '100.64.0.1'), ...corpus.embedded, ...corpus.alsoBlocked]) {
+      if (isTailnetAddress(a)) continue
+      expect(isFleetLinkAddress(a), a).toBe(false)
+    }
+  })
+  it('public addresses stay allowed, and text that is not exactly an address stays refused', () => {
+    for (const a of corpus.public) expect(isFleetLinkAddress(a), a).toBe(true)
+    for (const a of corpus.notAnAddress) expect(isFleetLinkAddress(a), a).toBe(false)
+    for (const a of ['100.101.102', '100.101.102.103.4', '0x64.0x65.0x66.0x67', '1667457891', 'fd7a:115c:a1e0'])
+      expect(isFleetLinkAddress(a), a).toBe(false)
+  })
+  it('a MagicDNS name is recognised by suffix only; an address is never a name', () => {
+    for (const h of ['mac.tail1234.ts.net', 'MAC.Tail1234.TS.NET.', 'a.ts.net']) expect(isTailnetName(h), h).toBe(true)
+    for (const h of [
+      'ts.net',
+      'evilts.net',
+      'mac.ts.net.evil.com',
+      'mac.tail1234.ts.net.example.com',
+      '100.101.102.103',
+      '',
+    ])
+      expect(isTailnetName(h), h).toBe(false)
+  })
+})
+
+describe('isOnTailnet: a name under the own MagicDNS suffix', () => {
+  it('is true only for a name strictly under the suffix', () => {
+    expect(isOnTailnet('mac.tail1234.ts.net', 'tail1234.ts.net')).toBe(true)
+    expect(isOnTailnet('Mac.Tail1234.TS.NET.', 'tail1234.ts.net.')).toBe(true)
+    expect(isOnTailnet('a.b.tail1234.ts.net', 'tail1234.ts.net')).toBe(true)
+  })
+  it('is false for another tailnet, a lookalike, the suffix itself, no suffix, or a suffix that is not a MagicDNS name', () => {
+    for (const h of [
+      'mac.other99.ts.net',
+      'mac.tail1234.ts.net.evil.com',
+      'xtail1234.ts.net',
+      'tail1234.ts.net',
+      '100.101.102.103',
+      '',
+    ])
+      expect(isOnTailnet(h, 'tail1234.ts.net'), h).toBe(false)
+    expect(isOnTailnet('mac.tail1234.ts.net', undefined)).toBe(false)
+    for (const bad of ['', 'ts.net', 'net', 'example.com', '100.101.102.103', '.ts.net'])
+      expect(isOnTailnet('mac.tail1234.ts.net', bad), bad).toBe(false)
+    expect(isOnTailnet('mac.ts.net', 'ts.net')).toBe(false) // the bare suffix would cover every tailnet
   })
 })

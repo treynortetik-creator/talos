@@ -47,6 +47,7 @@ enum ProvisionOutcome: Equatable, Sendable {
 final class OnboardingCoordinator: ObservableObject {
   struct Deps {
     var home: String = NSHomeDirectory()
+    var choosePermissionMode: (PermissionMode) -> Void = { _ in }
     var now: () -> Date = Date.init
     /// Fetches Talos, makes the agent's folder (one installer run, the scheduler included). Reports the bar (0...100) and Apple's-tools states as it goes.
     /// `ignoreSpace`: skip the free-space check ("Try anyway"): Apple's own installer then has the final say.
@@ -68,6 +69,22 @@ final class OnboardingCoordinator: ObservableObject {
     /// Claude's state on this Mac after the download: signed in, or not (nil: could not tell), with what sign-in needs.
     var checkSignIn: () async -> SignInCheck = { SignInCheck(claude: nil, env: [:], signedIn: nil) }
     var signIn: ClaudeSignInCoordinator = .shared
+    /// Whether Main runs on the SDK. On the SDK, Claude's sign-in is read from `talos-app ready --json` (and polled after the code is sent);
+    /// on the terminal runtime the login's own screen decides, as before.
+    /// The live one reads `MainRuntimeChoice` (OnboardingLive); this default is the terminal path.
+    var isSdkRuntime: () -> Bool = { false }
+    /// `talos-app ready --json`, parsed. nil: it could not be run or read (no data, never "ready").
+    var readFacts: () async -> ReadyFacts? = { nil }
+    /// `talos-app claude install`: true when it exited 0.
+    var installClaude: () async -> Bool = { true }
+    /// How often the facts are read again while Claude is being checked or installed, and while a sign-in is polled.
+    var readinessPoll: TimeInterval = SignInPoll.interval
+    /// How often it is read again while the Claude row waits on the owner (a sign-in done in another window is noticed).
+    var settledPoll: TimeInterval = 10
+    /// How long reads may all fail before the row says Talos could not check Claude.
+    var readFailLimit: TimeInterval = 120
+    /// How long a sign-in is polled after the code was sent.
+    var signInPollLimit: TimeInterval = SignInPoll.limit
     var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
     /// Apple's installer helper, by bundle id: found, and brought in front of Talos's own window.
     var appleApps: any AppActivating = NoApps()
@@ -139,6 +156,9 @@ final class OnboardingCoordinator: ObservableObject {
   private var frontTask: Task<Void, Never>?
   private var holdTask: Task<Void, Never>?
   private var startTask: Task<Void, Never>?
+  private var readinessTask: Task<Void, Never>?
+  private var installTask: Task<Void, Never>?
+  private var signInPollTask: Task<Void, Never>?
   private var downloadStart = Date()
   private var signInToken: UUID?
   private var signInCheck = SignInCheck(claude: nil, env: [:], signedIn: nil)
@@ -177,12 +197,19 @@ final class OnboardingCoordinator: ObservableObject {
 
   var actions: OnboardingActions {
     OnboardingActions(
-      getStarted: { [weak self] in self?.send(.getStarted) },
+      getStarted: { [weak self] mode in
+        guard let self, flow.step == .welcome else { return }
+        deps.choosePermissionMode(mode)
+        send(.getStarted)
+      },
       tryAgain: { [weak self] in self?.send(.tryAgain) },
       continuePressed: { [weak self] in self?.send(.continuePressed) },
       signIn: { [weak self] in self?.send(.signInPressed) },
+      installClaude: { [weak self] in self?.send(.installPressed) },
+      retryReadiness: { [weak self] in self?.send(.readinessRetry) },
+      startTalos: { [weak self] in self?.send(.startPressed) },
       openSignInPage: { [weak self] in self?.openSignInPage() },
-      submitCode: { [weak self] c in self?.deps.signIn.submit(code: c) },
+      submitCode: { [weak self] c in self?.submitCode(c) },
       back: { [weak self] in self?.send(.back) },
       choosePhone: { [weak self] in self?.choosePhone() },
       chooseThisMacOnly: { [weak self] in self?.chooseThisMacOnly() },
@@ -228,7 +255,11 @@ final class OnboardingCoordinator: ObservableObject {
   /// closed on that step leaves the step (and its Try again) but gives the page's Start again no say over the pairing.
   var pageRestartBelongsToSetup: Bool { windowOpen && flow.step == .thisMac && flow.mac == .working }
   private var windowOpen = false
-  func windowOpened() { windowOpen = true }
+  func windowOpened() {
+    windowOpen = true
+    // a window opened again on the readiness screen looks at Claude again (closing stopped the looking)
+    if flow.step == .readiness { watchReadiness() }
+  }
 
   /// "Join a server": a fresh screen with the field empty.
   func chooseJoin() {
@@ -276,8 +307,12 @@ final class OnboardingCoordinator: ObservableObject {
       case .startDownload: runDownload()
       case .updateFolder(let dir): runUpdate(dir)
       case .holdReady: holdThenContinue()
+      case .checkReadiness: watchReadiness()
+      case .installClaude: runInstall()
       case .startSignIn: beginSignIn()
       case .cancelSignIn:
+        signInPollTask?.cancel()
+        signInPollTask = nil
         deps.signIn.cancel()
         stopWatchingSignIn()
       case .startPairing: deps.pairing.start()
@@ -340,10 +375,9 @@ final class OnboardingCoordinator: ObservableObject {
       // the install is not asked for yet: the screen says how much is free, and Try again runs the same check again
       send(.toolsNeedSpace(have: have))
     case .ok:
-      signInCheck = await deps.checkSignIn()
       guard !ended else { return }
       extras.downloadElapsed = deps.now().timeIntervalSince(downloadStart)
-      send(.downloadDone(signedIn: signInCheck.signedIn))
+      send(.downloadDone)
     case .failed(let message, let onTools):
       deps.log("setup stopped\(onTools ? " at Apple's tools" : ""): \(message)")
       if onTools {
@@ -447,14 +481,111 @@ final class OnboardingCoordinator: ObservableObject {
     if case .running = flow.download, flow.step == .ready { extras.downloadElapsed = deps.now().timeIntervalSince(downloadStart) }
   }
 
-  // MARK: 3: Sign in to Claude
+  // MARK: 3: the readiness screen (Claude row)
+
+  /// Reads `talos-app ready --json` now and again until the Claude row is Ready, and sends each answer to the flow. One
+  /// reader at a time: a new ask replaces the old. While this app's own install runs, the answers are held back (the status file may
+  /// not say "installing" yet, and a flicker back to "Install Claude" would invite a second press).
+  private func watchReadiness() {
+    readinessTask?.cancel()
+    let poll = deps.readinessPoll
+    let began = deps.now()
+    readinessTask = Task { [weak self] in
+      var lastAnswer = began
+      while !Task.isCancelled {
+        guard let self else { return }
+        // no look while an install of ours runs: its end asks again
+        if self.installTask == nil {
+          let facts = await self.deps.readFacts()
+          guard !Task.isCancelled, !self.ended, self.flow.step == .readiness else { return }
+          if self.installTask == nil {
+            if facts != nil { lastAnswer = self.deps.now() }
+            self.send(.readinessFacts(facts))
+            // a command that never answers: say so plainly after a while, and stop asking until the owner presses Try again
+            if facts == nil, self.deps.now().timeIntervalSince(lastAnswer) >= self.deps.readFailLimit {
+              self.send(.readinessFailed)
+              return
+            }
+          }
+        }
+        if self.flow.claude.allowsStart, self.installTask == nil { return }
+        // quick while Claude is being checked or installed; slow while it waits on the owner (a sign-in done in another window is noticed)
+        let busy = self.flow.claude == .checking || self.flow.claude == .installing
+        try? await Task.sleep(nanoseconds: UInt64((busy ? poll : self.deps.settledPoll) * 1_000_000_000))
+      }
+    }
+  }
+
+  /// "Install Claude": the one command behind the button; the screen shows Installing until it ends, then looks again.
+  private func runInstall() {
+    guard installTask == nil else { return }
+    extras.installFailed = false
+    installTask = Task { [weak self] in
+      guard let self else { return }
+      let ok = await self.deps.installClaude()
+      self.installTask = nil
+      guard !self.ended else { return }
+      self.extras.installFailed = !ok
+      self.watchReadiness()
+    }
+  }
+
+  // MARK: 3a: Sign in to Claude
 
   private func beginSignIn() {
+    signInPollTask?.cancel()
+    signInPollTask = nil
     watchSignIn()
-    let c = signInCheck
     deps.signIn.reset()
-    if !deps.signIn.start(claude: c.claude, env: c.env), !deps.signIn.isRunning {
-      send(.signInEnded(success: false, message: OnboardingCopy.signInCouldNot))
+    Task { [weak self] in
+      guard let self else { return }
+      signInCheck = await deps.checkSignIn()
+      guard flow.signIn == .waiting, !ended else { return }
+      let c = signInCheck
+      if !deps.signIn.start(claude: c.claude, env: c.env), !deps.signIn.isRunning {
+        send(.signInEnded(success: false, message: OnboardingCopy.signInCouldNot))
+      }
+    }
+  }
+
+  /// The code was typed. On the terminal runtime the login's own screen decides what follows; on the SDK `ready --json` is asked until it
+  /// says signed in, or the time is up.
+  private func submitCode(_ code: String) {
+    guard deps.signIn.submit(code: code) else { return }
+    if deps.isSdkRuntime() { pollSignIn() }
+  }
+
+  /// SDK runtime: `account.signedIn` from `ready --json`, every `readinessPoll`, until it is true or `signInPollLimit` passes. null is "unknown":
+  /// it keeps waiting. Nothing the login printed is read for this.
+  private func pollSignIn() {
+    signInPollTask?.cancel()
+    let began = deps.now()
+    let poll = deps.readinessPoll
+    let limit = deps.signInPollLimit
+    signInPollTask = Task { [weak self] in
+      while !Task.isCancelled {
+        guard let self else { return }
+        let facts = await self.deps.readFacts()
+        guard !Task.isCancelled, !self.ended, self.flow.step == .readiness, self.flow.signIn == .waiting else { return }
+        let waited = self.deps.now().timeIntervalSince(began)
+        switch SignInPoll.verdict(signedIn: facts?.account?.signedIn, waited: waited, limit: limit) {
+        case .signedIn:
+          self.send(.readinessFacts(facts))
+          if self.flow.signIn == .waiting {
+            self.deps.signIn.cancel()
+            self.stopWatchingSignIn()
+            self.send(.signInEnded(success: true, message: nil))
+          }
+          return
+        case .timedOut:
+          self.deps.signIn.cancel()
+          self.stopWatchingSignIn()
+          self.send(.signInEnded(success: false, message: OnboardingCopy.signInNotYet))
+          return
+        case .keepWaiting:
+          try? await Task.sleep(nanoseconds: UInt64(poll * 1_000_000_000))
+        }
+      }
     }
   }
 
@@ -482,7 +613,14 @@ final class OnboardingCoordinator: ObservableObject {
     case .finished(let o):
       extras.signInLink = nil
       extras.signInWantsCode = false
-      if o.isSuccess {
+      if deps.isSdkRuntime() {
+        // the login's own screen decides nothing here: `ready --json` does (pollSignIn). Only a login that never ran, or was cancelled, is told now.
+        switch o {
+        case .couldNotRun, .noClaude: send(.signInEnded(success: false, message: OnboardingCopy.signInCouldNot))
+        case .cancelled: if flow.signIn == .waiting { send(.signInEnded(success: false, message: nil)) }
+        default: if signInPollTask == nil { pollSignIn() }
+        }
+      } else if o.isSuccess {
         stopWatchingSignIn()
         send(.signInEnded(success: true, message: nil))
       } else if o == .cancelled {
@@ -516,7 +654,7 @@ final class OnboardingCoordinator: ObservableObject {
   /// The words on the failed screen, handed to Copy details with the step's name.
   private func copyDetails() {
     switch flow.step {
-    case .startTalos: if case .failed(let m) = flow.start { deps.copyDetails(m, OnboardingCopy.startTitle) }
+    case .readiness: if case .failed(let m) = flow.start { deps.copyDetails(m, OnboardingCopy.startTitle) }
     case .thisMac: if case .failed(let m) = flow.mac { deps.copyDetails(m, OnboardingCopy.macTitle) }
     default: return
     }
@@ -553,7 +691,7 @@ final class OnboardingCoordinator: ObservableObject {
     frontTask?.cancel()
     holdTask?.cancel()
     // Talos starting or this Mac connecting is not left running behind a window nobody sees: it ends here, and the screen offers it again
-    if flow.step == .startTalos, flow.start == .starting {
+    if flow.step == .readiness, flow.start == .starting {
       startTask?.cancel()
       send(.agentFailed(OnboardingCopy.startClosed))
     }
@@ -569,7 +707,11 @@ final class OnboardingCoordinator: ObservableObject {
       flow = next
       perform(effects)
     }
-    if flow.step == .signIn, flow.signIn == .waiting { deps.signIn.cancel() }
+    if flow.step == .readiness, flow.signIn == .waiting { deps.signIn.cancel() }
+    signInPollTask?.cancel()
+    signInPollTask = nil
+    readinessTask?.cancel()
+    readinessTask = nil
     stopWatchingSignIn()
   }
 }

@@ -628,6 +628,58 @@ export const SETTINGS_TABLE = defineSettingsTable({
     },
     default: undefined,
   },
+  // Absent in older files: the CLI stays the default.
+  // The four switches that live in the Mac app's desktop.json (DESKTOP_JSON_KEYS). The bridge does not write them to config.json:
+  // it hands the new value to the Mac app (docs/desktop-settings-handoff.md), and refuses it on a computer without that app. The
+  // current value is not in config.json, so the rows have no `read`/`whenAbsent` and a proposal is never "already that value".
+  sdk_default: {
+    phone: 'leaf',
+    agent: true,
+    risk: 'high',
+    agentRule: {
+      label: 'New threads use the SDK runtime',
+      phrase: 'whether new threads use the SDK runtime',
+      hint: 'true or false; the Mac app applies it',
+      value: z.boolean(),
+    },
+    default: undefined,
+  },
+  auto_update: {
+    phone: 'leaf',
+    agent: true,
+    risk: 'high',
+    agentRule: {
+      label: 'Update the Mac app by itself',
+      phrase: 'whether the Mac app updates itself',
+      hint: 'true or false; the Mac app applies it',
+      value: z.boolean(),
+    },
+    default: undefined,
+  },
+  unstick_main: {
+    phone: 'leaf',
+    agent: true,
+    risk: 'low',
+    agentRule: {
+      label: 'Unstick Main by itself',
+      phrase: 'whether the Mac app unsticks Main',
+      hint: 'true or false; the Mac app applies it',
+      value: z.boolean(),
+    },
+    default: undefined,
+  },
+  keep_awake_on_ac: {
+    phone: 'leaf',
+    agent: true,
+    risk: 'low',
+    agentRule: {
+      label: 'Keep the Mac awake on power',
+      phrase: 'whether the Mac stays awake on power',
+      hint: 'true or false; the Mac app applies it',
+      value: z.boolean(),
+    },
+    default: undefined,
+  },
   // The owner, not the agent: a signed tap in the app turns it on or off (no passkey since 2026-11-14), and
   // `talos-app trust on|off` still works at the computer. A proposal from the agent is refused by name.
   trust_mode: {
@@ -722,6 +774,10 @@ const rows = Object.entries(SETTINGS_TABLE) as Array<[SettingPath, SettingRow]>
 const topOf = (path: string) => path.split('.')[0] as string
 const unique = <T>(xs: T[]): T[] => [...new Set(xs)]
 
+/** The keys of the Mac app's desktop.json that a phone or the agent may set. The bridge hands them over; it never stores them. */
+export const DESKTOP_JSON_KEYS = ['sdk_default', 'auto_update', 'unstick_main', 'keep_awake_on_ac'] as const
+export type DesktopJsonKey = (typeof DESKTOP_JSON_KEYS)[number]
+
 /** What `config.patch` accepts: a whole section (`agent`) or one leaf (`work.thread`). */
 export const PHONE_PATCH_ENTRIES: readonly string[] = unique(
   rows.flatMap(([path, r]) => (r.phone === 'section' ? [topOf(path)] : r.phone === 'leaf' ? [path] : [])),
@@ -734,9 +790,15 @@ export const PHONE_PATCH_ENTRIES: readonly string[] = unique(
  * turning it off or sending the saved value back (Settings does, on any other edit) is fine. `risk: 'mac'` is the same word the
  * rows above use for a setting the agent never sets: an option that opens something a thread session is fenced from is the owner's, at the Mac.
  */
+export const SUPERVISOR_SETTING_ROWS = {
+  'main.runtime': { phone: false, agent: false, risk: 'mac', default: 'cli' },
+} as const
+
 export const THREAD_SESSION_OPT_ROWS = {
   /** The thread's own session may run `talos-app errors list` and `errors show`, and nothing else (apps/bridge worker/cli-refusal.ts). */
   ops_read: { phone: false, agent: false, risk: 'mac', default: false },
+  /** The thread is the fleet lead: it may call `fleet_send` over fleet links, and fleet messages land in it (apps/bridge peer/fleet.ts). */
+  fleet_lead: { phone: false, agent: false, risk: 'mac', default: false },
 } as const satisfies Record<string, { phone: false; agent: false; risk: 'high' | 'mac'; default: boolean }>
 
 /**
@@ -785,6 +847,7 @@ export const AGENT_REFUSED_NAMES: readonly string[] = unique([
       path.includes('.') || rows.some(([p, r]) => r.agent && topOf(p) === topOf(path)) ? path : topOf(path),
     ),
   ...HIGH_RISK_SETTING_PATHS,
+  ...Object.keys(SUPERVISOR_SETTING_ROWS),
 ])
 
 /** The refusal for a phone patch that sets `memory_browser`-style settings the wrong way round, or null. */

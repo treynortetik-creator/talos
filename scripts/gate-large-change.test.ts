@@ -80,7 +80,7 @@ function change(n: number, { gate, plan: planSh } = { gate: GATE, plan: PLAN }) 
   git('commit', '-qm', 'change')
   expect(git('diff', '--name-only', base, 'HEAD').split('\n')).toHaveLength(3 * n)
   const want = [
-    ...['typecheck', 'lint', 'personal', 'size', 'retries', 'timing', 'vitest'],
+    ...['typecheck', 'lint', 'notices', 'personal', 'size', 'retries', 'timing', 'vitest'],
     ...vit.sort().map((t) => `\t${t}`),
     ...['bun', '\tapps/bridge/test/scripts-named.test.ts'],
     ...['web-specs', '\ttest/foo/foo.spec.ts', 'web-specs-webkit', '\ttest/foo/foo.spec.ts'],
@@ -115,7 +115,7 @@ describe('the plan fails closed: a second count must agree with it, or the gate 
     expect(p.stdout).toBe('') // no plan printed: the stamp and the race check get nothing to trust
     expect(p.stderr).toContain(why)
   }
-  const END = "    WEBKIT=() # a change that wide is CI's to run on every browser\n  fi\n  return 0\n}\n" // plan_suites' end
+  const END = "    WEBKIT=() # a change that wide is CI's to run on every other browser\n  fi\n  return 0\n}\n" // plan_suites' end
   const DIFFER = 'gate: REFUSED: the planned suites differ from a second count of this change'
 
   it('the gate as it is agrees with the count', () => {

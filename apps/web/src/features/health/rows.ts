@@ -13,7 +13,7 @@ import { computerLabel, hostSteps, placeWords, startStep } from '../../lib/hostW
 
 export type Tone = 'ok' | 'warn' | 'bad' | 'idle'
 export type HealthRow = {
-  id: 'relay' | 'bridge' | 'mod' | 'disk' | 'scheduler' | 'voice' | 'alerts' | `typing:${string}`
+  id: 'relay' | 'bridge' | 'mod' | 'account' | 'claude' | 'disk' | 'scheduler' | 'voice' | 'alerts' | `typing:${string}`
   label: string
   tone: Tone
   detail: string
@@ -141,6 +141,26 @@ function macHealthRows(s: HealthStatusT, extra: { scheduler: { state: string | n
   const engine = s.beat?.tts_engine
   if (s.bridge.online && engine)
     rows.push({ id: 'voice', label: 'Read aloud', tone: 'ok', detail: VOICE_ENGINE_WORDS[engine] ?? engine })
+
+  // Claude account: the plan label ("Claude Max Subscription"), or the one sentence on why Talos won't start on this account
+  // (a bridge that reports it; SDK Main only). Usage windows are not shown here: no usage data reaches the web yet.
+  const account = s.beat?.account
+  if (s.bridge.online && account && (account.problem || account.plan_label))
+    rows.push(
+      account.problem
+        ? { id: 'account', label: 'Claude account', tone: 'bad', detail: account.problem }
+        : { id: 'account', label: 'Claude account', tone: 'ok', detail: account.plan_label ?? '' },
+    )
+
+  // Claude install: the owner pressed "Install Claude" on the computer (`talos-app claude install`). The phone only shows it:
+  // the sentence while it runs (the computer's own name for itself, via placeWords), and Talos's own reason when it failed.
+  const install = s.beat?.claude_install
+  if (s.bridge.online && install) {
+    if (install.phase === 'failed')
+      rows.push({ id: 'claude', label: 'Claude', tone: 'bad', detail: install.reason ?? 'The install did not finish.' })
+    else if (install.phase !== 'done')
+      rows.push({ id: 'claude', label: 'Claude', tone: 'warn', detail: 'Installing Claude on your Mac…' })
+  }
 
   // Scheduler (the cached schedule.status, when schedules/1 is on)
   if (extra.scheduler) {

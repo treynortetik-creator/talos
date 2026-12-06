@@ -28,6 +28,7 @@ type Step = {
 }
 type Job = {
   'runs-on'?: unknown
+  needs?: string | string[]
   if?: string
   'timeout-minutes'?: number
   steps?: Step[]
@@ -76,6 +77,29 @@ function publicOnly(cond: unknown): string | null {
   }
   return null
 }
+/** true when the job's `if:` makes it run only for a pull_request event (a top-level `github.event_name == 'pull_request'` term in an
+ * && chain, no top-level ||): the one kind of job allowed a hosted label, so a PR never takes a self-hosted slot */
+function prOnly(cond: unknown): boolean {
+  if (typeof cond !== 'string') return false
+  let depth = 0
+  let cur = ''
+  const terms: string[] = []
+  for (let i = 0; i < cond.length; i++) {
+    const c = cond[i]
+    if (c === '(') depth++
+    if (c === ')') depth--
+    if (depth === 0 && cond.startsWith('||', i)) return false
+    if (depth === 0 && cond.startsWith('&&', i)) {
+      terms.push(cur)
+      cur = ''
+      i++
+      continue
+    }
+    cur += c
+  }
+  terms.push(cur)
+  return terms.some((t) => t.trim() === "github.event_name == 'pull_request'")
+}
 /** why one job's runs-on breaks the rule, or null when it keeps it */
 function runnerWhy(job: Job): string | null {
   const r = job['runs-on']
@@ -87,10 +111,49 @@ function runnerWhy(job: Job): string | null {
     return null
   }
   const hosted = labels.find((l) => HOSTED.test(l.trim()))
+  // a switched-off job (`if: false`) never runs, so a hosted label costs no minutes; it still must not be self-hosted
+  if (job.if === false) return labels.includes('self-hosted') ? 'a self-hosted label on a switched-off job' : null
+  if (prOnly(job.if)) {
+    if (labels.includes('self-hosted')) return 'a self-hosted label on a job that runs for a pull request'
+    return hosted ? null : `a pull-request job must use a GitHub-hosted label (${JSON.stringify(r)})`
+  }
   if (hosted) return `a GitHub-hosted label (${hosted})`
   if (!Array.isArray(r) || labels[0] !== 'self-hosted')
     return `not a list that starts with self-hosted (${JSON.stringify(r)})`
   return null
+}
+
+const NON_PR = "github.event_name != 'pull_request'"
+const MAIN_PUSH = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+const MAIN_BROWSER_REDISPATCH =
+  "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.redispatch_of != '' && inputs.jobs == 'browser'"
+const DIRECT_PR_GUARDS = new Map([
+  ['plan', NON_PR],
+  ['ci', `!cancelled() && ${NON_PR}`],
+  ['inbox', `always() && ${NON_PR}`],
+  [
+    'green',
+    `!cancelled() && ((${MAIN_PUSH}) || (${MAIN_BROWSER_REDISPATCH})) && needs.ci.outputs.superseded != 'true'`,
+  ],
+  ['relays', `!cancelled() && ${MAIN_PUSH}`],
+])
+const PLAN_JOBS = ['delphi', 'cyclops', 'hestia', 'titan', 'browser-e2e', 'check-titan', 'browser-titan']
+const planOutputGuard = (name: string) => `needs.plan.outputs.${name.replaceAll('-', '_')} != ''`
+const CLOSE_PR_GUARD = `!cancelled() && needs.plan.result == 'success' && (${PLAN_JOBS.map(planOutputGuard).join(' || ')})`
+const SAME_REPO_PR =
+  'github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft'
+
+// Pin the whole conditions. A substring match cannot prove that a different branch of an || skips a PR.
+function skipsPullRequests(name: string, job: Job): boolean {
+  const condition = (job.if ?? '')
+    .trim()
+    .replace(/^\$\{\{([\s\S]*)\}\}$/, '$1')
+    .trim()
+  if (condition === DIRECT_PR_GUARDS.get(name)) return true
+  // These conditions depend on plan, which this same guard checks for a PR skip.
+  if (![job.needs].flat().includes('plan')) return false
+  if (name === 'close') return condition === CLOSE_PR_GUARD
+  return PLAN_JOBS.includes(name) && condition === `${planOutputGuard(name)} && (${NON_PR} || (${SAME_REPO_PR}))`
 }
 
 describe('no job of this repository runs on a GitHub-hosted runner', () => {
@@ -102,6 +165,67 @@ describe('no job of this repository runs on a GitHub-hosted runner', () => {
         expect(runnerWhy(job), `${f} ${name}: ${JSON.stringify(job['runs-on'])}`).toBeNull()
       }
     expect(n).toBeGreaterThanOrEqual(25)
+  })
+  it('the only hosted job of this repository is the pull-request one, and no job that runs for a pull request is self-hosted', () => {
+    const hosted = files.flatMap((f) =>
+      Object.entries(workflows[f]?.jobs ?? {})
+        .filter(([, j]) => !publicOnly(j.if) && [j['runs-on']].flat().some((l) => HOSTED.test(String(l))))
+        .map(([name, j]) => [f, name, j['runs-on']]),
+    )
+    expect(hosted).toEqual([['ci-runner.yml', 'pr-hosted', 'ubuntu-latest']])
+    const wf = workflows['ci-runner.yml'] as Workflow
+    // every other job of the PR-triggered workflow is skipped for a pull request: directly, or because plan (skipped) is its need
+    for (const [name, j] of Object.entries(wf.jobs)) {
+      if (name === 'pr-hosted') continue
+      expect(skipsPullRequests(name, j), `${name}: ${j.if}`).toBe(true)
+    }
+  })
+  it.each([
+    ['plan', "inputs.x || github.event_name != 'pull_request'"],
+    ['titan', "always() || needs.plan.outputs.titan != ''"],
+    ['close', "needs.plan.result == 'success' || inputs.x"],
+    ['inbox', 'always()'],
+    ['green', 'always()'],
+    ['relays', 'always()'],
+  ])('rejects a PR-capable condition for %s', (name, condition) => {
+    const job = (workflows['ci-runner.yml'] as Workflow).jobs[name]
+    expect(skipsPullRequests(name, { ...job, if: condition })).toBe(false)
+  })
+  it('checks that an output-dependent job really needs plan', () => {
+    const jobs = (workflows['ci-runner.yml'] as Workflow).jobs
+    const { if: condition } = jobs.titan as Job
+    expect(skipsPullRequests('titan', { if: condition })).toBe(false)
+  })
+  it('pr-hosted: the fork refusal comes before the checkout, nothing writes statuses or reads a secret, no heavy lock or runner cache', () => {
+    const j = (workflows['ci-runner.yml'] as Workflow).jobs['pr-hosted'] as Job & {
+      permissions?: Record<string, string>
+    }
+    expect(j.permissions).toEqual({ contents: 'read' })
+    const steps = j.steps ?? []
+    expect(steps[0]?.name).toBe('Refuse a fork before fetching anything of it')
+    const co = steps.findIndex((s) => String(s.uses).startsWith('actions/checkout@'))
+    expect(co).toBeGreaterThan(0)
+    expect(steps[co]?.with?.['persist-credentials']).toBe(false)
+    const body = JSON.stringify(j)
+    expect(body).not.toMatch(/secrets\.|GH_TOKEN|statuses|heavy-lock|talos-ci|ci-local\.sh|ci-runner\.sh|self-hosted/)
+  })
+  it('pr-hosted is switched off with `if: false` (hosted minutes ran out 2026-12-05), and no self-hosted job runs for a PR', () => {
+    const wf = workflows['ci-runner.yml'] as Workflow
+    expect((wf.jobs['pr-hosted'] as Job).if).toBe(false)
+    expect(text('ci-runner.yml')).toMatch(/^ {4}if: false /m)
+    for (const [name, j] of Object.entries(wf.jobs)) {
+      if (name === 'pr-hosted') continue
+      expect(prOnly(j.if), `${name} must not be a pull-request job`).toBe(false)
+      expect(
+        [j['runs-on']].flat().some((l) => HOSTED.test(String(l))),
+        `${name} is hosted`,
+      ).toBe(false)
+    }
+  })
+  it('a PR run is cancelled by the next push to that PR, and a push or a release run never is', () => {
+    const t = text('ci-runner.yml')
+    expect(t).toMatch(/group: ci-runner-\$\{\{ github\.event_name == 'pull_request' && format\('pr-\{0\}'/)
+    expect(t).toMatch(/cancel-in-progress: \$\{\{ github\.event_name != 'push' && github\.event_name != 'schedule'/)
   })
   it('the public-only job keeps its hosted label, and its if: is what makes it so', () => {
     const pub = files.flatMap((f) =>
@@ -144,6 +268,16 @@ describe('no job of this repository runs on a GitHub-hosted runner', () => {
       "jobs:\n  x:\n    if: github.repository != 'someone/talos'\n    runs-on: ubuntu-latest\n",
       'GitHub-hosted',
     ],
+    [
+      'a self-hosted label on a job that runs for a pull request',
+      "jobs:\n  x:\n    if: github.event_name == 'pull_request'\n    runs-on: [self-hosted, Linux, talos-ci-linux]\n",
+      'self-hosted label on a job that runs for a pull request',
+    ],
+    [
+      'a hosted label on a job whose if: lets a push through too',
+      "jobs:\n  x:\n    if: github.event_name == 'pull_request' || github.event_name == 'push'\n    runs-on: ubuntu-latest\n",
+      'GitHub-hosted',
+    ],
   ])('refuses %s', (_n, yaml, why) => {
     expect(runnerWhy(job(yaml))).toContain(why)
   })
@@ -158,6 +292,10 @@ describe('no job of this repository runs on a GitHub-hosted runner', () => {
     [
       'a hosted label on a public-only job',
       "jobs:\n  x:\n    if: github.repository == 'someone/talos' && (github.event_name == 'release' || github.ref == 'refs/heads/main')\n    runs-on: ubuntu-latest\n",
+    ],
+    [
+      'a hosted label on a pull-request-only job',
+      "jobs:\n  x:\n    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository\n    runs-on: ubuntu-latest\n",
     ],
   ])('accepts %s', (_n, yaml) => {
     expect(runnerWhy(job(yaml))).toBeNull()
@@ -383,5 +521,75 @@ describe('the held suites’ TMPDIR', () => {
     expect(readdirSync(r.dir)).toEqual([]) // an earlier attempt's leftovers are gone
     expect(statSync(r.dir).mode & 0o777).toBe(0o700)
     rmSync(r.dir, { recursive: true, force: true })
+  })
+})
+
+describe("ci-runner.yml: main's browser job runs on Titan's Linux runners, never on the Mac", () => {
+  const wf = workflows['ci-runner.yml'] as Workflow
+  const MAC = /macOS|ARM64|m5-max|talos-ci(?!-)/
+  const labelsOf = (j: Job) => [j['runs-on']].flat().map(String)
+  const bt = wf.jobs['browser-titan'] as Job & { permissions?: Record<string, string> }
+
+  it('browser-titan targets the Titan labels and none of the M5 ones', () => {
+    expect(bt).toBeDefined()
+    expect(labelsOf(bt)).toEqual(['self-hosted', 'Linux', 'talos-ci-linux'])
+    for (const l of labelsOf(bt)) expect(l).not.toMatch(MAC)
+  })
+  it('the only job that runs `browser` as its own context is browser-titan; no macOS job is handed it', () => {
+    const runsBrowser = Object.entries(wf.jobs)
+      .filter(([, j]) => j.env?.CI_RUN_JOBS === 'browser')
+      .map(([name]) => name)
+    expect(runsBrowser).toEqual(['browser-titan'])
+    for (const [name, j] of Object.entries(wf.jobs))
+      if (labelsOf(j).some((l) => MAC.test(l))) expect(j.env?.CI_RUN_JOBS, name).not.toBe('browser')
+  })
+  it('it posts local-ci/ only, under its own link, for a push or a dispatch and never a pull request', () => {
+    expect(bt.env?.CI_RUN_PREFIX).toMatch(/^\$\{\{ needs\.plan\.outputs\.browser_titan \}\}$/)
+    expect(bt.env?.CI_STATUS_URL).toMatch(/#browser-titan$/)
+    expect(bt.if).toMatch(/^needs\.plan\.outputs\.browser_titan != ''/)
+    expect(bt.permissions).toEqual({ statuses: 'write', contents: 'read', actions: 'write' })
+  })
+  it('the host switch is read from the repository variable by plan, by the Mac run (which refuses an unknown one) and by browser-titan', () => {
+    for (const name of ['plan', 'ci', 'browser-titan'])
+      expect(wf.jobs[name]?.env?.CI_BROWSER_HOST, name).toMatch(/^\$\{\{ vars\.CI_BROWSER_HOST \}\}$/)
+  })
+  it('a RUNNER fault is re-dispatched by a step that runs even when the run step failed, and never fails the commit itself', () => {
+    const step = (bt.steps ?? []).find((s) => s.run === 'bash scripts/ci-runner.sh redispatch')
+    expect(step?.if).toMatch(/^always\(\)/)
+    expect((step as { 'continue-on-error'?: boolean } | undefined)?.['continue-on-error']).toBe(true)
+  })
+  it('the ci job may cancel its own run (browser-wait, for a queued browser-titan close cannot reach because green needs it)', () => {
+    expect((wf.jobs.ci as Job & { permissions?: Record<string, string> }).permissions?.actions).toBe('write')
+  })
+  it('green needs browser-titan, so it never reads the commit before browser has ended', () => {
+    expect((wf.jobs.green as Job & { needs?: string[] }).needs).toContain('browser-titan')
+  })
+  it('the ci job waits for browser-titan in a step of its own (browser-wait), apart from the fallback that takes image', () => {
+    const steps = wf.jobs.ci?.steps ?? []
+    const wait = steps.find((s) => s.run === 'exec bash scripts/ci-runner.sh browser-wait')
+    const fb = steps.find((s) => s.run === 'exec bash scripts/ci-runner.sh fallback')
+    expect(wait?.if).toContain("needs.plan.outputs.browser_remote != ''")
+    expect(fb?.if).not.toContain('browser')
+    expect(steps.indexOf(wait as Step)).toBeGreaterThan(steps.indexOf(fb as Step))
+  })
+  it('the re-dispatch step comes after the sweep, so a killed run step closed as RUNNER is seen, and never runs for a cancel', () => {
+    const steps = bt.steps ?? []
+    const sweep = steps.findIndex((s) => (s.run ?? '').includes('ci-runner.sh sweep'))
+    const re = steps.findIndex((s) => s.run === 'bash scripts/ci-runner.sh redispatch')
+    expect(sweep).toBeGreaterThan(0)
+    expect(re).toBeGreaterThan(sweep)
+    expect(steps[re]?.if).toContain('!cancelled()')
+  })
+  it('close cancels a browser-titan that is still queued after its wait (no early exit that leaves it holding the group)', () => {
+    const close = (wf.jobs.close?.steps ?? []).map((s) => s.run ?? '').join('\n')
+    expect(close).not.toContain('is not cancelled')
+  })
+  it('browser-titan is not in close’s reach: a queued one is waited for, never cancelled with the run', () => {
+    const close = (wf.jobs.close?.steps ?? []).map((s) => s.run ?? '').join('\n')
+    expect(close).toContain('.name == "browser-titan"')
+    expect(close).toContain('$1 == "browser-titan" && $2 != "completed"')
+  })
+  it('pr-hosted stays off', () => {
+    expect((wf.jobs['pr-hosted'] as Job).if).toBe(false)
   })
 })

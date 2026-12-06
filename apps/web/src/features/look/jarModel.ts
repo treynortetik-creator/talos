@@ -22,7 +22,7 @@ import {
 import { AROUND, JAR_HEIGHT, radiusAt, SMOOTH } from './jarProfile.ts'
 import { SLOT_SPECS, type SlotSpec } from './jarSpec.ts'
 import { nameOnlyDraw, type PanelDraw, paintDraw, SMALL_TEXTURE } from './panelDraw.ts'
-import { MANIFEST, pickSet, type TextureFile, textureUrlsFor } from './textures.ts'
+import { IDLE_ART, MANIFEST, pickSet, type TextureFile, textureUrlsFor } from './textures.ts'
 
 export interface Jar {
   group: Group
@@ -167,7 +167,7 @@ async function load(url: string): Promise<Texture> {
   return tex
 }
 
-/** Fetches the texture set this device will load into the browser's cache (low priority), so the first switch finds it there. */
+/** Warms the browser cache at low priority for the first jar switch and the idle scene. */
 export function prefetchTextures(): void {
   const urls = textureUrlsFor(
     {
@@ -177,7 +177,9 @@ export function prefetchTextures(): void {
     },
     urls_,
   )
-  for (const url of urls) {
+  const idleUrls = Object.values(IDLE_ART).map((name) => urls_[`./assets/${name}`])
+  for (const url of [...urls, ...idleUrls]) {
+    if (!url) continue
     const img = new Image()
     img.fetchPriority = 'low'
     img.decoding = 'async'

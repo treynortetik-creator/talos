@@ -1,15 +1,18 @@
 // Entry points to thread settings: the "..." menu in a thread's header (it opens the thread's Overview page, overview/), and
 // "New thread" (the create sheet, manage/ThreadEditor.tsx).
 import type { ThreadT } from '@talos-app/protocol'
-import { type KeyboardEvent, type RefObject, useEffect, useRef, useState } from 'react'
+import { type RefObject, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { cn } from '../../ui/cn.ts'
 import { IconBook, IconBug, IconMore, IconPlus, IconSettings, IconTerminal } from '../../ui/icons.tsx'
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover.tsx'
 import { TileGlyph } from '../../ui/TileGlyph.tsx'
 import { openBugReport } from '../bugreport/store.ts'
+import { CURTAIN_TITLE, CurtainSheet } from '../curtain/CurtainSheet.tsx'
+import { useCurtainAvailable } from '../curtain/entry.tsx'
 import { usePaneMenuItems } from '../panes/Panes.tsx'
 import { ThreadEditor } from './manage/ThreadEditor.tsx'
+import { focusMenuItem, menuNavigation } from './menu-navigation.ts'
 import { overviewPath, useLegacySettingsLink } from './overview/paths.ts'
 
 /**
@@ -36,21 +39,11 @@ export function ThreadSettings({ thread, paneRows = false }: { thread: ThreadT; 
   const panes = usePaneMenuItems(thread.id)
   const nav = useNavigate()
   const [menu, setMenu] = useState(false)
+  const [curtain, setCurtain] = useState(false)
+  const curtainOn = useCurtainAvailable(thread.id)
   const btn = useRef<HTMLButtonElement>(null)
   const list = useRef<HTMLDivElement>(null)
   useLegacySettingsLink(thread.id)
-  const items = () => [
-    ...(list.current?.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]') ?? []),
-  ]
-  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    const all = items()
-    const i = all.indexOf(document.activeElement as HTMLElement)
-    const to =
-      e.key === 'ArrowDown' ? (i + 1) % all.length : e.key === 'ArrowUp' ? (i - 1 + all.length) % all.length : null
-    if (to === null) return
-    e.preventDefault()
-    all[to]?.focus()
-  }
   const item = 'flex min-h-11 w-full items-center gap-2.5 rounded-button px-3 text-left text-sm hover:bg-surface-2'
   return (
     <>
@@ -72,10 +65,10 @@ export function ThreadSettings({ thread, paneRows = false }: { thread: ThreadT; 
           className="w-56 p-1"
           onOpenAutoFocus={(e) => {
             e.preventDefault()
-            items()[0]?.focus()
+            focusMenuItem(list.current, 'first')
           }}
         >
-          <div ref={list} role="menu" aria-label={THREAD_MENU_TEXT.trigger} onKeyDown={onKey}>
+          <div ref={list} role="menu" aria-label={THREAD_MENU_TEXT.trigger} onKeyDown={menuNavigation}>
             <button
               type="button"
               role="menuitem"
@@ -112,6 +105,22 @@ export function ThreadSettings({ thread, paneRows = false }: { thread: ThreadT; 
                   {p.label}
                 </button>
               ))}
+            {/* an SDK thread keeps a trace of what its session did */}
+            {curtainOn && (
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="thread-menu-curtain"
+                className={item}
+                onClick={() => {
+                  setMenu(false)
+                  setCurtain(true)
+                }}
+              >
+                <IconBook width={18} height={18} aria-hidden="true" />
+                {CURTAIN_TITLE}
+              </button>
+            )}
             <button
               type="button"
               role="menuitem"
@@ -129,6 +138,9 @@ export function ThreadSettings({ thread, paneRows = false }: { thread: ThreadT; 
           </div>
         </PopoverContent>
       </Popover>
+      {curtainOn && (
+        <CurtainSheet threadId={thread.id} open={curtain} onOpenChange={setCurtain} onCloseAutoFocus={backTo(btn)} />
+      )}
     </>
   )
 }

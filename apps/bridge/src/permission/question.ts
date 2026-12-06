@@ -26,13 +26,20 @@ import type { BridgeContext } from '../context.ts'
 import { threadRef } from '../context.ts'
 import { cardCreateFrame, cardUpdateFrame } from '../frames-out.ts'
 import { assertFrameFits } from '../transport.ts'
-import { NO_ANSWER_YET, OTHER_LABEL, SENT_TEXT } from './question-words.ts'
+import {
+  NO_ANSWER_YET,
+  NOT_WAITING_TEXT,
+  OTHER_LABEL,
+  SDK_QUESTION_CARDS_MAX,
+  SDK_QUESTION_CHOICES_MAX,
+  SENT_TEXT,
+} from './question-words.ts'
 import type { HookDecision, HookRequest } from './relay.ts'
 
 /** How long a question may wait for the phone before the agent is unblocked. */
 export const QUESTION_UNBLOCK_MS = 10 * 60_000
 
-export type AskedQuestion = { question: string; options: string[] }
+export type AskedQuestion = { question: string; options: string[]; allowCustomAnswer?: boolean }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
@@ -55,6 +62,33 @@ export function parseQuestions(input: unknown): AskedQuestion[] | undefined {
   return out
 }
 
+/**
+ * The cards of an SDK thread's question (sdk-thread/ask-line.ts): up to SDK_QUESTION_CARDS_MAX cards, each with 1 to SDK_QUESTION_CHOICES_MAX labelled choices (the card adds its own
+ * "Other" button). The SDK side has already made one card per option of a multi-select question.
+ */
+export function parseSdkQuestions(input: unknown): AskedQuestion[] | undefined {
+  if (
+    !isObj(input) ||
+    !Array.isArray(input.questions) ||
+    input.questions.length < 1 ||
+    input.questions.length > SDK_QUESTION_CARDS_MAX
+  )
+    return undefined
+  const out: AskedQuestion[] = []
+  for (const q of input.questions) {
+    if (!isObj(q) || typeof q.question !== 'string' || q.question.trim() === '' || !Array.isArray(q.options))
+      return undefined
+    if (q.options.length < 1 || q.options.length > SDK_QUESTION_CHOICES_MAX) return undefined
+    const options: string[] = []
+    for (const o of q.options) {
+      if (!isObj(o) || typeof o.label !== 'string' || o.label.trim() === '') return undefined
+      options.push(o.label)
+    }
+    out.push({ question: q.question, options, ...(q.allowCustomAnswer === false ? { allowCustomAnswer: false } : {}) })
+  }
+  return out
+}
+
 type Ask = {
   thread: string
   questions: AskedQuestion[]
@@ -64,6 +98,12 @@ type Ask = {
   timer: unknown
   done: boolean
   finish(d: HookDecision): void
+  /** An SDK thread's ask: its cards read "Sent" only once the runner says it took the answer (see HookRequest.ack). */
+  ack?: () => Promise<boolean>
+  /** With `ack`: the cards the owner tapped, which stay open until the answer is taken (or is not). */
+  tapped: LedgerRow[]
+  /** With `ack`: the answer went to the runner, so the tapped cards wait for its ack, not for a withdraw. */
+  sent: boolean
 }
 
 export type QuestionPrecheck =
@@ -77,6 +117,7 @@ const RECENT_MS = 8_000
 
 export class QuestionAsks {
   private unblockMs = QUESTION_UNBLOCK_MS
+  private readonly open = new Set<Ask>()
   private readonly byCard = new Map<string, Ask>()
   /** thread -> when its last ask ended */
   private readonly finished = new Map<string, number>()
@@ -121,14 +162,15 @@ export class QuestionAsks {
       // the question is only SHOWN: hidden and control characters become visible markers, it is clipped, and it is never refused (the answer
       // goes back by position, so what the card says plays no part in it)
       const subject = clipUnits(dialogVisibleText(q.question).trim(), DIALOG_SUBJECT_MAX)
-      const options = [...q.options.map((o) => clipUnits(o, DIALOG_LABEL_MAX)), OTHER_LABEL]
+      const options = q.options.map((o) => clipUnits(o, DIALOG_LABEL_MAX))
+      if (q.allowCustomAnswer !== false) options.push(OTHER_LABEL)
       const dialog: WorkerDialogT = {
         id: `${DIALOG_PREFIX}${newUlid()}`,
         kind: 'agent_question',
         subject,
         options,
         cursor: null,
-        free_text: options.length - 1,
+        ...(q.allowCustomAnswer === false ? {} : { free_text: options.length - 1 }),
         seen_at: new Date(now).toISOString(),
         expires_at: new Date(now + this.unblockMs + 120_000).toISOString(),
       }
@@ -143,6 +185,7 @@ export class QuestionAsks {
       // a question no card can be made for is left to the terminal, but the agent is still released by the timer below
       if (card) cards.push({ card, index })
     }
+    if (req.sdk && cards.length !== questions.length) return none('send_failed')
     let finish: (d: HookDecision) => void = () => {}
     const decided = new Promise<HookDecision>((resolve) => {
       finish = resolve
@@ -155,6 +198,17 @@ export class QuestionAsks {
       timer: undefined,
       done: false,
       finish,
+      ...(req.ack ? { ack: req.ack } : {}),
+      tapped: [],
+      sent: false,
+    }
+    this.open.add(ask)
+    const sendFailed = () => {
+      if (ask.done) return
+      if (req.sdk) {
+        this.close(ask, 'send_failed')
+        finish(none('send_failed'))
+      } else this.dropCards(ask, 'send_failed')
     }
     // the timer runs from the start, whatever happens to the cards: the agent is ALWAYS released after `unblockMs`
     ask.timer = ctx.clock.setTimeout(() => this.unblock(ask), this.unblockMs)
@@ -171,19 +225,14 @@ export class QuestionAsks {
       }
       ctx.dialogs?.publishTabsWanted() // before anything is sent: the Mac must not read the tabs of a question that is carded here
       // sent at once, all together; if a card cannot be sent the others are taken back and the question waits for the timer alone
-      const sent = await Promise.all(
-        cards.map((c) =>
-          Promise.resolve(ctx.transport.sendDurable(cardCreateFrame(now, c.card))).then(
-            () => true,
-            () => false,
-          ),
-        ),
-      )
-      if (!ask.done && sent.some((ok) => !ok)) this.dropCards(ask, 'send_failed')
-      else ctx.expiry?.sync()
+      void Promise.all(cards.map((c) => ctx.transport.sendDurable(cardCreateFrame(now, c.card))))
+        .then(() => {
+          if (!ask.done) ctx.expiry?.sync()
+        })
+        .catch(sendFailed)
     } catch (e) {
       ctx.log.warn('question cards not made', { error: (e as Error).message })
-      this.dropCards(ask, 'send_failed')
+      sendFailed()
     }
     const d = await decided
     signal.removeEventListener('abort', onAbort)
@@ -194,8 +243,43 @@ export class QuestionAsks {
   private unblock(ask: Ask) {
     if (ask.done) return
     const answers = this.collect(ask, NO_ANSWER_YET)
+    ask.sent = true
     this.close(ask, 'unblocked')
     ask.finish({ decision: 'answer', reason: 'unblocked', answers })
+    this.afterAnswer(ask)
+  }
+
+  /** An SDK ask's answer went out: the tapped cards read "Sent" if the runner took it, "no longer waiting" if not. */
+  private afterAnswer(ask: Ask) {
+    if (!ask.ack || ask.tapped.length === 0) return
+    ask.ack().then(
+      (taken) => this.settleTapped(ask, taken),
+      () => this.settleTapped(ask, false),
+    )
+  }
+
+  /** The tapped cards of an SDK ask are over: sent (the ask took the answer) or no longer waiting. */
+  private settleTapped(ask: Ask, taken: boolean) {
+    const { ctx } = this
+    for (const row of ask.tapped.splice(0)) {
+      ctx.ledger.finish(row.id, taken)
+      const at = new Date(ctx.clock.now()).toISOString()
+      ctx.transport
+        .sendDurable(
+          cardUpdateFrame(
+            ctx.clock.now(),
+            taken
+              ? { card_id: row.id, state: 'done', result: { ok: true, text: SENT_TEXT, at } }
+              : {
+                  card_id: row.id,
+                  state: 'failed',
+                  reason: 'not_waiting',
+                  result: { ok: false, text: NOT_WAITING_TEXT, at },
+                },
+          ),
+        )
+        .catch((e) => ctx.log.warn('card.update not sent', { error: (e as Error).message }))
+    }
   }
 
   private collect(ask: Ask, fill: string | undefined): Record<string, string> {
@@ -211,8 +295,10 @@ export class QuestionAsks {
   private close(ask: Ask, reason: string) {
     if (ask.done) return
     ask.done = true
+    this.open.delete(ask)
     this.ctx.clock.clearTimeout(ask.timer)
     this.dropCards(ask, reason)
+    if (!ask.sent) this.settleTapped(ask, false) // withdrawn before the answer went: every tapped card reads "no longer waiting" too
     this.finished.set(ask.thread, this.ctx.clock.now())
   }
 
@@ -234,7 +320,7 @@ export class QuestionAsks {
 
   /** Closes every open question (the bridge is stopping): the hooks then end with no answer and the prompts stay. */
   closeAll() {
-    for (const ask of new Set(this.byCard.values())) {
+    for (const ask of this.open) {
       this.close(ask, 'bridge_stopped')
       ask.finish({ decision: 'none', reason: 'bridge_stopped' })
     }
@@ -285,9 +371,20 @@ export class QuestionAsks {
     const index = ask.cards.get(row.id)
     const p = row.binding.payload as { options?: string[]; free_text?: number }
     if (index === undefined || choice === null) return
-    const label = choice === p.free_text ? text : p.options?.[choice]
+    const label = choice === p.free_text ? text : ask.questions[index]?.options[choice]
     if (label === undefined) return
     ask.answers.set(index, label)
+    if (ask.ack) {
+      // an SDK ask: the card stays as tapped until the runner says whether it took the answer
+      ask.tapped.push(row)
+      if (ask.answers.size < ask.questions.length) return
+      const answers = this.collect(ask, undefined)
+      ask.sent = true
+      this.close(ask, 'answered')
+      ask.finish({ decision: 'answer', reason: 'owner', answers })
+      this.afterAnswer(ask)
+      return
+    }
     ctx.ledger.finish(row.id, true)
     ctx.transport
       .sendDurable(

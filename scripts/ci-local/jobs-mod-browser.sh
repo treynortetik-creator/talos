@@ -126,9 +126,61 @@ browser_e2e_fold() { # browser_e2e_fold <log>: the part's answer (its state from
   echo "e2e packages here: $m did not answer" > "$RESULTS/browser.where"
   run "$log" pnpm -r --workspace-concurrency=1 --no-bail --if-present "${E2E_THERE[@]}" test:e2e
 }
+# A failed browser job's own output (the GitHub job log: the full log stays on the runner, ~/.cache/talos-ci/logs): Playwright's
+# "N failed / flaky / passed / skipped" counts, then each failing test's title line with its first Error line, at most $2 lines
+# (60) in all, and a line that says how many failures were left out. The words are Playwright's list reporter ("  1) [project] ›
+# file:line › title" before the error, "  2 failed" at the end): re-check them when Playwright is bumped. Nothing is printed when
+# the log holds neither, so a job that failed some other way adds no noise.
+pw_fail_summary() { # pw_fail_summary <log> [max lines]
+  local max="${2:-60}"
+  [ -r "$1" ] || return 0
+  sed $'s/\x1b\\[[0-9;]*[A-Za-z]//g' "$1" | awk -v max="$max" '
+    /^ +[0-9]+ (failed|flaky|passed|skipped|did not run|interrupted)( |$|\()/ { sub(/^ +/, ""); c[++nc] = $0; next }
+    /^ +[0-9]+\) / { sub(/^ +/, ""); f[++nf] = substr($0, 1, 200); e[nf] = ""; want = 1; next }
+    want && /(Error|expect\(|Timeout)/ { sub(/^ +/, ""); e[nf] = "    " substr($0, 1, 200); want = 0 }
+    END {
+      if (nc + nf == 0) exit
+      print "browser failures (from the log; the full log is on the runner):"
+      room = max - nc; shown = 0
+      for (i = 1; i <= nc; i++) print "  " c[i]
+      for (i = 1; i <= nf; i++) {
+        need = (e[i] == "" ? 1 : 2)
+        if (room < need) break
+        print "  " f[i]; if (e[i] != "") print e[i]
+        room -= need; shown++
+      }
+      if (shown < nf) print "  ... " (nf - shown) " more failures not shown; see the log"
+    }'
+}
 BROWSER_STEPS="test:browser test:e2e" # for the NOT RUN lines of a browser job that could not start them
+# The browser job's tests, run under ci_mutex (job_browser): the same shell, so the globals BROWSER_T_* carry what it needs in
+# (the e2e packages to run, the shadow flag) and what happened back out (which part failed, where the tests' own output starts).
+browser_tests() { # browser_tests <log>: under the lock, mark that the tests started, say how long the lock took (0 too), run them
+  local log="$1" rc=0
+  : > "$RESULTS/browser.started"
+  # one line in the log, wait or not, as browser-e2e's: the tests' own time is told from the wait
+  echo "browser: lock wait $(($(date +%s) - ${BROWSER_T_ASKED:-$(date +%s)}))s"
+  BROWSER_T_MARK="$(wc -c < "$log" | tr -d ' ')" # the tests' own output starts here (the install lines before it say "playwright install")
+  # One failing part never hides the next: the protocol browser suite, then every e2e package (--no-bail, so a web
+  # failure does not stop the relay or e2e package after it). The job fails if any part did.
+  run "$log" pnpm test:browser || BROWSER_T_OTHER=1
+  if [ "${CI_BROWSER_LINUX:-}" = 1 ] && [ -z "${CI_BROWSER_E2E_PART:-}" ] && [ -z "$BROWSER_T_SHADOW" ]; then
+    # Titan's whole browser job (docs/CI-MACHINES.md, "Browser CI on Titan"): the @mac-only tests run nowhere on Linux, web without
+    # them and the other packages as they are
+    run "$log" pnpm -r --workspace-concurrency=1 --no-bail --if-present "${E2E_HERE[@]}" test:e2e --grep-invert "$MAC_ONLY_TAG" || { BROWSER_T_E2E=1; BROWSER_T_HERE=1; }
+    run "$log" pnpm -r --workspace-concurrency=1 --no-bail --if-present "${E2E_THERE[@]}" test:e2e || { BROWSER_T_E2E=1; BROWSER_T_HERE=1; }
+  else
+    run "$log" pnpm -r --workspace-concurrency=1 --no-bail --if-present ${BROWSER_T_ONLY[@]+"${BROWSER_T_ONLY[@]}"} test:e2e || { BROWSER_T_E2E=1; BROWSER_T_HERE=1; }
+  fi
+  if [ -n "$BROWSER_T_SHADOW" ]; then
+    echo "e2e-shadow: web ended at $(date +%s)" >> "$log"
+    run "$log" pnpm -r --workspace-concurrency=1 --no-bail --if-present "${E2E_THERE[@]}" test:e2e || { rc=$?; BROWSER_T_E2E=1; }
+    echo "e2e-shadow: the other e2e packages ended with exit $rc" >> "$log"
+  fi
+  return 0
+}
 job_browser() {
-  local log="$1" only=()
+  local log="$1" only=() runner
   [ -z "${CI_BROWSER_E2E_PART:-}" ] || only=("${E2E_HERE[@]}")
   # CI_BROWSER_E2E_SHADOW (Lemnos in e2e-shadow, docs/CI-MACHINES.md, "The e2e packages on Titan"): every package here, as today,
   # web first and the others in a call of their own, so the shadow comparison (ci-runner.sh e2e-shadow) reads when web ended
@@ -147,21 +199,34 @@ job_browser() {
   { if [ -n "${CI_CHECK_PART:-}" ]; then wait_for_job check quiet-done; else wait_for_job check; fi; } &&
   { browser_ready "$log" || { not_run "$log" "the browsers could not be made ready" $BROWSER_STEPS; false; }; } &&
   {
-    # One failing part never hides the next: the protocol browser suite, then every e2e package (--no-bail, so a web
-    # failure does not stop the relay or e2e package after it). The job fails if any part did.
-    local other=0 e2e=0 here=0
-    run "$log" pnpm test:browser || other=1
-    run "$log" pnpm -r --workspace-concurrency=1 --no-bail --if-present ${only[@]+"${only[@]}"} test:e2e || { e2e=1; here=1; }
-    [ -z "${CI_BROWSER_E2E_PART:-}" ] || browser_e2e_fold "$log" || e2e=1
-    if [ -n "$shadow" ]; then
-      local rc=0
-      echo "e2e-shadow: web ended at $(date +%s)" >> "$log"
-      run "$log" pnpm -r --workspace-concurrency=1 --no-bail --if-present "${E2E_THERE[@]}" test:e2e || { rc=$?; e2e=1; }
-      echo "e2e-shadow: the other e2e packages ended with exit $rc" >> "$log"
+    # The tests run under the heavy lock (the suites mutex, and the flock shared across Titan's WSL distros when CI_SHARED_LOCK
+    # is set), as browser-e2e's do: on Titan the run's turn is per distro, so Ubuntu's gate cannot see this job (load ~44 at
+    # cd229ae69). Only the tests are held, not setup, the wait for check (it holds the same mutex; waiting for it first is
+    # what keeps the two from deadlocking), the browser install or the fold (a wait for another machine, and a take-back there
+    # takes the turn, which must not happen while this holds the mutex). The lock not had in time ran no test: "not tested" (an
+    # error that ci-runner.sh redispatch asks for again), never a red and never green.
+    local other e2e here mark
+    BROWSER_T_ONLY=(${only[@]+"${only[@]}"}) BROWSER_T_SHADOW="$shadow" BROWSER_T_OTHER=0 BROWSER_T_E2E=0 BROWSER_T_HERE=0 BROWSER_T_MARK=0
+    rm -f "$RESULTS/browser.started"
+    BROWSER_T_ASKED=$(date +%s)
+    run "$log" ci_mutex "$LOCKS" suites browser_tests "$log"
+    if [ ! -f "$RESULTS/browser.started" ]; then
+      not_run "$log" "the heavy lock was not had in time" $BROWSER_STEPS
+      # RUNNER: so ci-runner.sh redispatch (main-queue.sh, ci_redispatch) asks for it again, within CI_REDISPATCH_MAX
+      echo "not tested: RUNNER: the heavy lock was not had in time on $WHERE" | tee -a "$log" > "$RESULTS/browser.refused"
+      return 1
     fi
+    other=$BROWSER_T_OTHER e2e=$BROWSER_T_E2E here=$BROWSER_T_HERE mark=$BROWSER_T_MARK
+    [ -z "${CI_BROWSER_E2E_PART:-}" ] || browser_e2e_fold "$log" || e2e=1
     # the part's own red, named, when nothing here failed first
     [ ! -s "$RESULTS/browser.e2e-why" ] || [ "$other$here" != 00 ] || cp "$RESULTS/browser.e2e-why" "$RESULTS/browser.why"
-    [ "$other$e2e" = 00 ]
+    [ "$other$e2e" = 00 ] && return 0
+    # A crash of the browser or the machine is a RUNNER fault, not an app failure: an error that says so (no answer, never green;
+    # ci-runner.sh redispatch asks for the job again), where an assertion stays a failure. The same table as red-triage's labels.
+    if [ "${CI_BROWSER_LINUX:-}" = 1 ] && runner="$(tail -c +"$((mark + 1))" "$log" | node "$CI_LOCAL_LIB/../runner-fault.ts" 2>/dev/null)"; then
+      echo "not tested: RUNNER: $runner on $WHERE (a runner fault, not a failed test)" | tee -a "$log" > "$RESULTS/browser.refused"
+    fi
+    return 1
   }
 }
 # The browser-e2e part (CI_TITAN_BROWSER=e2e: Titan, posted as ci-part/browser-e2e, or report-ci/ in shadow): every e2e package

@@ -52,6 +52,8 @@ class FakeMac {
   seen: Array<Record<string, unknown>> = []
   proofs: Array<Record<string, string>> = []
   running = true
+  /** The line the Mac adds to an allow reply when it started a new list. */
+  notice: string | undefined
   constructor(private readonly pinned: () => Record<string, JwkP256T>) {}
 
   async answer(req: Record<string, unknown>): Promise<ScreenAnswer> {
@@ -90,7 +92,10 @@ class FakeMac {
           }
         const b = JSON.parse(p.binding) as { payload: { screen_allow: { bundle_id: string } } }
         this.allowed.add(b.payload.screen_allow.bundle_id)
-        return { ok: true, body: { bundle_id: b.payload.screen_allow.bundle_id } }
+        return {
+          ok: true,
+          body: { bundle_id: b.payload.screen_allow.bundle_id, ...(this.notice ? { notice: this.notice } : {}) },
+        }
       }
       default:
         return { ok: false, code: 'unknown_op', text: '' }
@@ -317,6 +322,32 @@ describe('what can never be asked', () => {
     await eventually(() => expect(updates(x, card.id).some((u) => u.state === 'done')).toBe(true))
     expect(mac.proofs).toHaveLength(1)
     expect(mac.allowed.size).toBe(1)
+  })
+
+  test('the Mac started a new list for this Allow: its notice is on the card the owner reads', async () => {
+    const { x, mac } = await start()
+    mac.notice =
+      "This Mac's allowed-apps list was made by an earlier build of Talos and could not be read, so a new list was started.\u202e\nApps you allowed before need allowing again."
+    expect(text(await typeHi(x))).toBe(SCREEN_CONSENT_TEXT.asked('Notes Example'))
+    await eventually(() => expect(screenCards(x)).toHaveLength(1))
+    const card = screenCards(x)[0] as CardT
+    await x.app.resolveCard(card, 'primary', card.payload_hash)
+    await eventually(() => expect(updates(x, card.id).some((u) => u.state === 'done')).toBe(true))
+    const done = updates(x, card.id).find((u) => u.state === 'done') as { result: { text: string } }
+    expect(done.result.text).toBe(
+      `${SCREEN_CONSENT_TEXT.allowed('Notes Example')} This Mac's allowed-apps list was made by an earlier build of Talos and could not be read, so a new list was started. Apps you allowed before need allowing again.`,
+    )
+  })
+
+  test('an Allow that started no new list says only Allowed', async () => {
+    const { x } = await start()
+    expect(text(await typeHi(x))).toBe(SCREEN_CONSENT_TEXT.asked('Notes Example'))
+    await eventually(() => expect(screenCards(x)).toHaveLength(1))
+    const card = screenCards(x)[0] as CardT
+    await x.app.resolveCard(card, 'primary', card.payload_hash)
+    await eventually(() => expect(updates(x, card.id).some((u) => u.state === 'done')).toBe(true))
+    const done = updates(x, card.id).find((u) => u.state === 'done') as { result: { text: string } }
+    expect(done.result.text).toBe(SCREEN_CONSENT_TEXT.allowed('Notes Example'))
   })
 
   test('a relay without settings cards: the agent is told the owner could not be asked', async () => {

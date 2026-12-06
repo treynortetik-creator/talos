@@ -54,9 +54,11 @@ function setup(
     dedicated?: boolean
     postFails?: boolean
     warns?: string[]
+    awakeClock?: boolean
   } = {},
 ) {
   const clock = fakeClock('2031-03-10T12:00:00.000Z')
+  let suspendedMs = 0
   const claude = tmp()
   const path = transcriptPath(claude, CWD, SESSION)
   const seen = opts.seen ?? new Set<string>()
@@ -85,6 +87,7 @@ function setup(
   const watch = new StopWatch({
     ...common,
     clock,
+    monotonicNow: opts.awakeClock ? () => clock.now() - suspendedMs : undefined,
     file,
     dedicated,
     toldElsewhere: (_thread, since) => {
@@ -131,6 +134,10 @@ function setup(
     put,
     poll,
     run,
+    suspend: (ms: number) => {
+      suspendedMs += ms
+      clock.jump(ms)
+    },
     setEntry: (e: Entry) => {
       entry = { ...entry, ...e }
     },
@@ -325,6 +332,29 @@ describe('no doubles with the other paths', () => {
 
 describe('a step held by a prompt, or a bridge asleep, is not stuck', () => {
   const MIN = 60_000
+  test('slow polls while awake still count toward a stuck step', () => {
+    const s = setup({ entry: { state: 'busy' }, awakeClock: true })
+    s.put(fixture('tool-no-result'))
+    for (let elapsed = 0; elapsed <= STUCK_MS + MIN; elapsed += 45_000) {
+      s.poll()
+      s.clock.advance(45_000)
+    }
+    expect(s.posts.map((p) => p.line)).toEqual([expect.objectContaining({ kind: 'stuck', how: 'tool' })])
+  })
+
+  test('suspend resets the awake window even if a recheck fires before the next poll', () => {
+    const s = setup({ entry: { state: 'busy' }, awakeClock: true })
+    s.put(fixture('tool-no-result'))
+    s.run(MIN)
+    s.suspend(2 * 60 * MIN)
+    expect(s.posts).toHaveLength(0)
+    expect(s.watch.awakeFrom()).toBe(s.clock.now())
+    s.run(STUCK_MS - MIN)
+    expect(s.posts).toHaveLength(0)
+    s.run(2 * MIN)
+    expect(s.posts).toHaveLength(1)
+  })
+
   test('a permission card pending: nothing while it waits; the window starts again when it is answered', () => {
     let pending = true
     const s = setup({ entry: { state: 'busy' }, permission: () => pending })
@@ -394,7 +424,8 @@ describe('a step held by a prompt, or a bridge asleep, is not stuck', () => {
 })
 
 describe('the worker engine port: onWorkerStopped', () => {
-  const ended = (over: Partial<Extract<WorkerEvent, { kind: 'turn_ended' }>> = {}): WorkerEvent => ({
+  type TurnEnded = Extract<WorkerEvent, { kind: 'turn_ended' }>
+  const ended = (over: Partial<TurnEnded> = {}): TurnEnded => ({
     kind: 'turn_ended',
     at: '2031-03-10T12:00:00.000Z',
     thread: 'trip',
@@ -414,6 +445,33 @@ describe('the worker engine port: onWorkerStopped', () => {
     asked: null,
     transcriptPath: null,
     ...over,
+  })
+
+  test('an ended turn keeps its outcome even when the next turn has asked a question', () => {
+    const s = setup()
+    const event = ended()
+    const next = fixture('trailing-question').map((line) =>
+      JSON.stringify({ ...JSON.parse(line), timestamp: '2031-03-10T12:00:01.000Z' }),
+    )
+    s.put([...fixture('normal-end'), ...next])
+
+    expect(s.watch.reasonNow('trip', event)).toEqual({ kind: 'none' })
+    s.setEntry({ last_turn_at: event.at })
+    expect(s.watch.reasonNow('trip')).toEqual({ kind: 'none' })
+  })
+
+  test('reads farther back when a later turn fills the first transcript window', () => {
+    const s = setup()
+    const event = ended()
+    const later = JSON.stringify({
+      type: 'user',
+      timestamp: '2031-03-10T12:00:01.000Z',
+      uuid: 'later',
+      message: { content: 'a'.repeat(1024 * 1024) },
+    })
+    s.put([...fixture('trailing-question'), later])
+
+    expect(s.watch.reasonNow('trip', event)).toMatchObject({ kind: 'question', how: 'text' })
   })
 
   describe("an event's transcriptPath is used only inside the Claude projects folder", () => {

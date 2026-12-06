@@ -590,6 +590,23 @@ describe('AGENTS.md written by the agent', () => {
     expect(text(b)).toContain('To undo')
   })
 
+  test('the first write points to the Instructions tab and an empty save clears the file', async () => {
+    const x = await start()
+    const result = await setIt(x, 'other', '# First\n')
+    expect(result.isError, text(result)).toBeFalsy()
+    expect(text(result)).toContain(
+      "To undo: open the thread's Instructions tab, click Edit AGENTS.md, clear the text, and click Save instructions.",
+    )
+
+    const editor = x.bridge.ctx.agentsMd
+    if (!editor) throw new Error('Instructions editor is unavailable in the test bridge')
+    const loaded = await editor.read({ thread_id: 'other' })
+    expect(loaded).toMatchObject({ exists: true, text: '# First\n' })
+    const saved = await editor.write({ thread_id: 'other', text: '', base_sha: loaded.sha })
+    expect(saved).toMatchObject({ exists: true, text: '', saved: true })
+    expect(readFileSync(join(home, 'other', 'AGENTS.md'), 'utf8')).toBe('')
+  })
+
   test('refused: the shared agent folder, a link, over 32 KB, and a thread session for itself', async () => {
     const x = await start()
     const shared = await setIt(x, 'shared', 'x')

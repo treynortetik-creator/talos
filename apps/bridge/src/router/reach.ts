@@ -12,6 +12,7 @@ import {
   type WorkersReadT,
 } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
+import { configuredRuntime } from '../sdk-thread/default-runtime.ts'
 import { allowsStart, type GovernorReading } from './governor.ts'
 import { failureReason } from './reasons.ts'
 
@@ -65,8 +66,15 @@ export function reachThread(
   const entry = file.threads[thread]
   const state = entry?.state ?? 'off'
   if (state === 'failed' && entry) return { to: 'fallback', thread, reason: failureReason(entry) }
-  if (state === 'stopping')
+  if (state === 'stopping') {
+    // The pane records a config switch as an owner stop. Its runtime and the new config identify the handover.
+    if (entry?.runtime !== 'sdk') {
+      const target = ctx.config.thread(thread)
+      if (target && configuredRuntime(ctx.config.config, target, ctx.config.sdkDefault) === 'sdk')
+        return { to: 'worker', thread, cold: true }
+    }
     return d.hears && UNASKED_STOP.has(entry?.stopped_why) ? warm('entry_stopping_unasked') : gone
+  }
   // live/busy workers keep getting pointers under the governor; anything that would need a start or resume does not
   const live = state === 'live' || state === 'busy'
   if (!live && !allowsStart(d.governor(), { trust: trustOn(ctx.config.config) }))

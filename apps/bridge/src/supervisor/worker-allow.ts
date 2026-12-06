@@ -29,14 +29,36 @@ export function sharedMemoryAllowRules(agentDir: string): string[] {
 export const ownFolderMemoryRules = (i: Pick<WorkerInputs, 'cwd' | 'agentDir'>): string[] =>
   i.cwd !== null ? sharedMemoryAllowRules(i.agentDir) : []
 
-/** What a worker's `permissions.allow` is to hold: the thread-state file's rules (when that hook is registered) and the thread's stored rules. */
+/**
+ * The worker's two channel tools (the talos-app MCP server's inbox read and reply): exactly these, never the server's other tools.
+ * Without an allow rule a headless session has nobody to ask and the call is refused, so the session ends its turn without ever
+ * picking up the message (a real run, 2026-12). Claude Code's own rule strings, as for every other rule here.
+ */
+export const CHANNEL_TOOLS: readonly string[] = ['mcp__talos-app__read_inbound', 'mcp__talos-app__reply']
+
+/** `fleet_send`, pre-allowed for the fleet lead thread only: a non-bypass lead with no phone in reach would otherwise wait on a card nobody sees. */
+export const FLEET_SEND_TOOL = 'mcp__talos-app__fleet_send'
+export const FLEET_STATUS_TOOL = 'mcp__talos-app__fleet_status'
+export const fleetToolsFor = (i: { fleetLead?: boolean | undefined }): string[] =>
+  i.fleetLead === true ? [FLEET_SEND_TOOL, FLEET_STATUS_TOOL] : []
+
+/** What a worker's `permissions.allow` is to hold: the channel tools, the thread-state file's rules (when that hook is registered) and the thread's stored rules. */
 export function workerAllowRules(
   i: Pick<
     WorkerInputs,
-    'permissionHook' | 'rooted' | 'agentDir' | 'cwd' | 'threadId' | 'alwaysAllow' | 'osSandbox' | 'stateFence'
+    | 'permissionHook'
+    | 'rooted'
+    | 'agentDir'
+    | 'cwd'
+    | 'threadId'
+    | 'alwaysAllow'
+    | 'osSandbox'
+    | 'fleetLead'
+    | 'stateFence'
   >,
 ): string[] {
-  // a Talos distro's settings only narrow (rootedHookOnly): no allow rule is ever written there
+  // a Talos distro's settings only narrow (rootedHookOnly): no allow rule is ever written there (an SDK session passes the
+  // channel tools as `allowedTools` instead: sdk-thread/options.ts)
   if (i.rooted) return []
   const spot = i.permissionHook.state
     ? stateRuleSpot(i.cwd, i.agentDir, i.threadId, hookSharedState(i.permissionHook.state), i.stateFence)
@@ -44,15 +66,28 @@ export function workerAllowRules(
   const state = spot ? fileRules(spot.root, spot.rel, '') : []
   // a session in a folder of its own writes the shared memory in the agent folder; one in the agent folder loads Main's settings
   const memory = ownFolderMemoryRules(i)
-  return [...new Set([...state, ...memory, ...lockedAlwaysRules(i.alwaysAllow ?? [], !!i.osSandbox)])]
+  return [
+    ...new Set([
+      ...CHANNEL_TOOLS,
+      ...fleetToolsFor(i),
+      ...state,
+      ...memory,
+      ...lockedAlwaysRules(i.alwaysAllow ?? [], !!i.osSandbox),
+    ]),
+  ]
 }
 
-/** `perms.allow` with the shared-memory rules (a folder of its own) and the stored Always allow rules, filtered by the extra lock, added (a union); a reason when `allow` is not a list of rules. */
+/** `perms.allow` with the worker's channel tools, the shared-memory rules (a folder of its own) and the stored Always allow rules, filtered by the extra lock, added (a union); a reason when `allow` is not a list of rules. */
 export function addAlwaysAllow(
   perms: Json,
-  i: Pick<WorkerInputs, 'cwd' | 'agentDir' | 'alwaysAllow' | 'osSandbox'>,
+  i: Pick<WorkerInputs, 'cwd' | 'agentDir' | 'alwaysAllow' | 'osSandbox' | 'fleetLead'>,
 ): string | null {
-  const rules = [...ownFolderMemoryRules(i), ...lockedAlwaysRules(i.alwaysAllow ?? [], !!i.osSandbox)]
+  const rules = [
+    ...CHANNEL_TOOLS,
+    ...fleetToolsFor(i),
+    ...ownFolderMemoryRules(i),
+    ...lockedAlwaysRules(i.alwaysAllow ?? [], !!i.osSandbox),
+  ]
   if (rules.length === 0) return null
   const had = perms.allow
   if (had !== undefined && (!Array.isArray(had) || !had.every((r) => typeof r === 'string')))

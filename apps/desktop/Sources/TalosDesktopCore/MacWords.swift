@@ -89,6 +89,8 @@ public enum MacWords {
   public static var outsideAdvanced: [String] {
     [
       MacSettingsText.windowTitle, MacSettingsText.companionName, MacSettingsText.companionHint, ThreadChoices.note(.unreadable), tabAgent, tabPhone, tabAccess, tabGeneral, tabAdvanced,
+      SuperviseAgent.menuLine(.running(pid: 1)), SuperviseAgent.menuLine(.idle), SuperviseAgent.menuLine(.notLoaded),
+      SuperviseAgent.problemLine("x\ny") ?? "", SuperviseAgent.problemLine("launchctl failed") ?? "",
       startAgent, stopAgent, restartAgent, advancedMenu, signOutWindow, signOutTitle, signOutBody, signOutButton, thisMacSignedIn, thisMacSignedOut, needsServerAddress, shortcutNotSet, setShortcut, changeShortcut, screenRowTitle, appsItMayUse(3), agentScreenPath, finishSetup, SetupText.launchNeedsSetup, BlockedText.notSetUpLine, SupervisorNotice.noLogNotice(path: "/x/y"), anotherAgentRunning, quitKeepsAgent, quitStopsAgent, quitAndStop,
       threadAgentsTab, threadAgentsEmpty, quickMessage, quickMessageShortcut, privacyAndAccess, connectThisMac, connectAPhone, disconnectThisMac,
       MacSettingsText.noRelayYet, MacSettingsText.autoUpdateTitle, MacSettingsText.autoUpdateHelp, MacSettingsText.loginPending,

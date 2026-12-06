@@ -23,6 +23,8 @@ export type Pending = {
   armed?: ResultWatch
   /** Set on a channel card a hook's id was attached to (route H2): tool + input. A second request with that key ends the watch (see `seen`). */
   carriedKey?: string
+  /** An SDK card's ack (see HookRequest.ack): an allow marks the card done only when this says the ask took it. */
+  ack?: () => Promise<boolean>
 }
 
 /**
@@ -49,6 +51,14 @@ export type HookRequest = {
   tool_use_id?: string
   agent_id?: string
   transcript_path?: string
+  /** The SDK runner asks for a thread with no pane (hub/server.ts `proveSdkAsker`): no "Always allow" is offered, since no hook reads a stored rule. */
+  sdk?: true
+  /** With `sdk`: plain words the card shows with the call (what "for the session" would change, and the cautions). */
+  note?: string
+  /** With `sdk`: the SDK asked that the prompt not open on approve (no notification Approve, Deny first, no session choice). */
+  default_no?: true
+  /** With `sdk`: settles once the runner says whether the ask took an allow (`perm_ack`); false: no longer waiting. */
+  ack?: () => Promise<boolean>
 }
 /** `allow` and `deny` are only ever the owner's signed answer to the card; everything else is `none` (leave the prompt alone). */
 export type HookDecision = {

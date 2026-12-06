@@ -360,7 +360,9 @@ describe("the browser job's environment has no proxy, and localhost is never sen
     expect(ready.indexOf('ci_browser_env')).toBeGreaterThan(ready.indexOf('playwright install'))
     const job = fn('job_browser')
     expect(job.indexOf('browser_ready')).toBeGreaterThan(-1)
-    expect(job.indexOf('browser_ready')).toBeLessThan(job.indexOf('test:browser'))
+    // the tests are in browser_tests (run by job_browser under the heavy lock), started only after browser_ready
+    expect(fn('browser_tests')).toContain('test:browser')
+    expect(job.indexOf('browser_ready')).toBeLessThan(job.indexOf('suites browser_tests'))
   })
 })
 

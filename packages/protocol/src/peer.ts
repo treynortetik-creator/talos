@@ -3,7 +3,7 @@
 // is types and constants only; nothing sends or receives yet.
 import { z } from 'zod'
 import { wellFormed } from './fts-query.ts'
-import { ConnId, HttpsUrl, IsoTs, newUlid, PeerMessageId } from './ids.ts'
+import { ConnId, FleetJobId, HttpsUrl, IsoTs, newUlid, PeerMessageId } from './ids.ts'
 
 /** The hello feature of a Mac that takes `peer.message`: the relay holds linked-agent frames for one that does not list it. */
 export const PEER_FEATURE = 'peer/1'
@@ -61,6 +61,42 @@ export const PeerName = z
     message: 'reserved name', // the word itself, or it plus a hyphen at the start (owner-2) or end (the-owner)
   })
 export const newPeerMessageId = (): string => `msg_${newUlid()}`
+export const newFleetJobId = (): string => `fj_${newUlid()}`
+/** The `kind` of a message between machines of one owner's fleet (taken only on a link marked fleet; see PeerConfig.fleet). */
+export const PEER_KIND_FLEET = 'fleet'
+/**
+ * The `kind` of the one read-only job-status frame between fleet machines. One frame covers every open job to one machine: a request
+ * carries `jobs` (job ids, at most FLEET_STATUS_JOBS_MAX) and nothing else; the report that answers it carries `job_states`, one
+ * entry per job asked. It changes nothing on the far side except one queued report.
+ */
+export const PEER_KIND_FLEET_STATUS = 'fleet_status'
+/**
+ * What the far machine says about a job it was sent: `held` (the TASK is there and has no answer yet), `answered` or `blocked`
+ * (a RESULT or BLOCK has been sent for it), `unknown` (no such job from this machine, also for a job another machine sent).
+ */
+export const FLEET_JOB_STATES = ['held', 'answered', 'blocked', 'unknown'] as const
+export const FleetJobState = z.enum(FLEET_JOB_STATES)
+export type FleetJobStateT = z.infer<typeof FleetJobState>
+/** The most jobs one status request or report carries. */
+export const FLEET_STATUS_JOBS_MAX = 20
+/**
+ * One job in a report. `state` is read as an open string, not as FleetJobState: a value a newer machine adds degrades that one
+ * entry (the reader skips it), never the whole frame.
+ */
+export const FleetJobStatus = z.strictObject({ job: FleetJobId, state: z.string().min(1).max(32) })
+export type FleetJobStatusT = z.infer<typeof FleetJobStatus>
+/**
+ * How far a chain of fleet TASKs may go: a TASK sent while working on a fleet message carries that message's chain plus one, and
+ * one past this is refused (an A to B to A loop stops here). Shorter than PEER_CHAIN_MAX, which an answer may still reach.
+ */
+export const FLEET_CHAIN_MAX = 4
+/**
+ * The permission modes a fleet TASK may name as the caller's limit, narrowest first (plan and dontAsk are level). The sender's own
+ * mode, declared; the receiver runs the job at the narrower of this and its own, never wider. Any other word is refused, not guessed.
+ */
+export const FLEET_MODES = ['plan', 'dontAsk', 'default', 'acceptEdits', 'auto', 'bypassPermissions'] as const
+export const FleetMode = z.enum(FLEET_MODES)
+export type FleetModeT = z.infer<typeof FleetMode>
 
 // Refused in text: C0 controls except \n \r \t, DEL, C1, and the bidi embeddings/overrides/isolates (U+202A-202E, U+2066-2069), which
 // can make text read differently from what it is; the Unicode tag characters (U+E0000-E007F: invisible, yet a model reads them as ASCII,
@@ -100,8 +136,48 @@ export const PeerMessage = z
     /** True when the send happened while working on something a peer asked for (the no-chaining rule). */
     from_peer_task: z.boolean(),
     sent_at: IsoTs,
+    /** `fleet`: a message between fleet machines. Absent: an ordinary linked-agent message. */
+    kind: z.enum([PEER_KIND_FLEET, PEER_KIND_FLEET_STATUS]).optional(),
+    /**
+     * A fleet job's id (`fj_...`), made by the sender of the TASK. The receiver keeps one job per id, so a TASK sent again is
+     * one job. A RESULT or BLOCK carries the id of the job it answers.
+     */
+    job: FleetJobId.optional(),
+    /**
+     * A fleet TASK only: the permission mode the calling session runs in (its limit). The receiver can only narrow it further with its
+     * own mode (peer/fleet-mode.ts); it never widens. A TASK without one is from an older sender and is refused on arrival.
+     */
+    mode_limit: FleetMode.optional(),
+    /** Only on a `fleet_status` request: the jobs the sender asks about. */
+    jobs: z.array(FleetJobId).min(1).max(FLEET_STATUS_JOBS_MAX).optional(),
+    /** Only on a `fleet_status` report: what the far machine knows of each job asked. */
+    job_states: z.array(FleetJobStatus).min(1).max(FLEET_STATUS_JOBS_MAX).optional(),
   })
   .refine((m) => m.in_reply_to !== m.id, { path: ['in_reply_to'], message: 'a message cannot reply to itself' })
+  .refine((m) => (m.kind === PEER_KIND_FLEET) === (m.job !== undefined), {
+    path: ['job'],
+    message: 'a fleet message needs a job id, and only a fleet message has one',
+  })
+  .refine((m) => m.mode_limit === undefined || (m.kind === PEER_KIND_FLEET && m.label === 'TASK'), {
+    path: ['mode_limit'],
+    message: 'only a fleet TASK carries a mode limit',
+  })
+  .refine((m) => m.kind !== PEER_KIND_FLEET || m.label !== undefined, {
+    path: ['label'],
+    message: 'a fleet message is a TASK, RESULT or BLOCK',
+  })
+  .refine((m) => m.kind !== PEER_KIND_FLEET_STATUS || m.label === undefined, {
+    path: ['label'],
+    message: 'a job-status message has no label',
+  })
+  .refine((m) => m.kind !== PEER_KIND_FLEET_STATUS || (m.jobs === undefined) !== (m.job_states === undefined), {
+    path: ['jobs'],
+    message: 'a job-status message is a request (jobs) or a report (job_states), not both and not neither',
+  })
+  .refine((m) => m.kind === PEER_KIND_FLEET_STATUS || (m.jobs === undefined && m.job_states === undefined), {
+    path: ['jobs'],
+    message: 'only a job-status message has jobs or job states',
+  })
 export type PeerMessageT = z.infer<typeof PeerMessage>
 
 export const parsePeerMessage = (raw: unknown) => PeerMessage.safeParse(raw)
@@ -114,6 +190,12 @@ export const PeerConfig = z.object({
   name: PeerName,
   url: HttpsUrl.refine((u) => u.startsWith('https:'), { message: 'a peer URL must be https' }),
   daily_cap: z.number().int().min(1).max(PEER_DAILY_CAP_MAX).default(PEER_DAILY_CAP_DEFAULT),
+  /**
+   * A fleet link: the other install is another machine of the same owner's fleet. Only on such a link may a fleet lead send
+   * (`fleet_send`), and only on such a link is a fleet message taken. Set by the owner at the computer, in config.json, on both
+   * machines (`peers` is never the agent's to write). Absent, or anything but `true`: not fleet.
+   */
+  fleet: z.literal(true).optional().catch(undefined),
 })
 export type PeerConfigT = z.infer<typeof PeerConfig>
 

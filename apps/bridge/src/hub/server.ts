@@ -2,6 +2,7 @@
 // the only place their frames reach the relay over the socket, so
 // ordering, acks and the outbox stay in one process. The socket is 0600 in the 0700 data folder; each
 // `hello` must also name a pid in the recorded worker pane's process group and the nonce the supervisor wrote.
+
 import { execFileSync } from 'node:child_process'
 import { timingSafeEqual } from 'node:crypto'
 import { chmodSync, existsSync, lstatSync, mkdirSync, unlinkSync } from 'node:fs'
@@ -18,6 +19,7 @@ import {
   HubWorkerLine,
   MAX_FRAME_BYTES,
   parseFrame,
+  sdkNoteProblem,
   supervisorFresh,
   threadSessionMode,
 } from '@talos-app/protocol'
@@ -26,8 +28,14 @@ import { CliLine, runCliOp } from '../cli-ops.ts'
 import { settingsReadText } from '../config-propose/settings-read.ts'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import type { PublicKeyInfo } from '../keys.ts'
+import { wakeFleetLead } from '../peer/fleet-arrival.ts'
+import { peerInProcessTree } from '../permission/always-tools.ts'
+import { recordedSupervisor } from '../permission/main-sdk-proof.ts'
 import { NeedsYouNotices } from '../permission/needs-you-notice.ts'
 import { workerScheduleTool } from '../schedules/worker-scope.ts'
+import { configuredRuntime } from '../sdk-thread/default-runtime.ts'
+import { liveSdkWorker } from '../sdk-thread/live-worker.ts'
+import { MAIN_ASK_KEY, readMainLive } from '../sdk-thread/main-ask-proof.ts'
 import { setInstructionsAs } from '../tools/thread-setup.ts'
 import { runCreateThread } from '../tools/threads.ts'
 import { frameBytes } from '../transport.ts'
@@ -37,6 +45,7 @@ import {
   type CheckedFolder,
   type ProjectCheck,
   plainPath,
+  projectCheckMissing,
   readProjectCheck,
   sessionSettingsFolders,
   sessionSettingsProblem,
@@ -53,6 +62,8 @@ import { dropPage, FILE_TOOLS, type PageUp, runFileTool } from './worker-files.t
 export const HUB_OUT_TYPES = new Set(['reply', 'card.create', 'card.update', 'status', 'receipt'])
 const DURABLE = new Set(['reply', 'card.create', 'card.update'])
 const HELLO_WAIT_MS = 5_000
+/** How long an SDK allow waits for the runner's `perm_ack` before the card reads "no longer waiting". */
+const SDK_ACK_MS = 10_000
 
 /** The process group of a pid, or undefined when it is gone. */
 export function pgidOf(pid: number): number | undefined {
@@ -82,6 +93,7 @@ export type HubServerOptions = {
 
 type Conn = {
   sock: Socket
+  peer_pid?: number
   buf: string
   thread?: string
   features?: readonly string[]
@@ -90,6 +102,8 @@ type Conn = {
   /** The hook's request id and whether it said (`perm_over`) that its prompt has ended: its close then aborts with the reason `prompt_over`. */
   permId?: string
   permOver?: boolean
+  /** An sdk request's connection: the runner's `perm_ack` settles this (false when the connection closes first or no ack comes in time). */
+  permAck?: (taken: boolean) => void
   /** A Notification hook's connection: one `notify` line per connection (a second is ignored). */
   notified?: boolean
   /** A `talos-app` command's connection: one `cli` line per connection. The relay call may outlast the hello wait. */
@@ -100,7 +114,7 @@ type Conn = {
   page?: PageUp
 }
 
-/** Constant-time compare (the nonce is the real gate on `hello`; the pid is self-reported). */
+/** Constant-time comparison for the session nonce. */
 function sameText(a: string, b: string): boolean {
   const x = Buffer.from(a)
   const y = Buffer.from(b)
@@ -184,7 +198,7 @@ export class HubServer {
   }
 
   private onConn(sock: Socket) {
-    const c: Conn = { sock, buf: '' }
+    const c: Conn = { sock, ...peerPidField(sock), buf: '' }
     this.conns.add(c)
     sock.setEncoding('utf8')
     const t = setTimeout(() => {
@@ -217,6 +231,7 @@ export class HubServer {
       // the hook died or was stopped (the owner answered at the Mac): its card closes. With `perm_over` the hook said it KNEW the prompt
       // had ended, which the relay takes as "answered elsewhere, nothing to raise again"; a plain close is a crash or a wait that ran out.
       c.perm?.abort(c.permOver ? 'prompt_over' : undefined)
+      c.permAck?.(false)
       dropPage({ ctx: this.ctx }, c)
     })
   }
@@ -247,11 +262,12 @@ export class HubServer {
     const msg = m.data
     if (msg.t === 'perm') return this.onPerm(c, msg)
     if (msg.t === 'perm_over') return this.onPermOver(c, msg)
+    if (msg.t === 'perm_ack') return void (c.permId === msg.id && c.permAck?.(msg.taken))
     if (msg.t === 'ask_rule' || msg.t === 'rule_take') return this.onRule(c, msg)
     if (msg.t === 'rule_notice') return this.onRuleNotice(c, msg)
     if (msg.t === 'hello') {
       if (c.thread) return // one hello per connection
-      const why = this.checkHello(msg)
+      const why = this.checkHello(msg, c.peer_pid)
       if (why) return this.refuse(c, why.code, why.message)
       c.thread = msg.thread_id
       c.proof = { pid: msg.pid, nonce: msg.nonce }
@@ -271,6 +287,7 @@ export class HubServer {
       this.write(c, { t: 'welcome', thread_id: msg.thread_id })
       try {
         this.ctx.workerHello?.(msg.thread_id)
+        wakeFleetLead(this.ctx, this.o.store, msg.thread_id)
       } catch (e) {
         this.ctx.log.warn('hub: hello not passed on to the router', { error: (e as Error).message })
       }
@@ -306,8 +323,10 @@ export class HubServer {
         {
           ctx,
           hasKey: () => Boolean(this.o.keyInfo?.()),
-          prove: (_conn, what) =>
-            c.proof ? this.proveAsker({ thread_id: thread, ...c.proof }, what, { settings: false }) : 'not_owner',
+          prove: () =>
+            c.proof
+              ? (this.checkWorkerProof({ thread_id: thread, ...c.proof }, c.peer_pid, 'session')?.code ?? null)
+              : 'not_owner',
         },
         c,
         thread,
@@ -430,28 +449,42 @@ export class HubServer {
         t: 'perm_result',
         id: msg.id,
         decision,
-        reason: reason.slice(0, 120),
+        reason: reason.slice(0, 300),
         ...(decision === 'deny' && note ? { note } : {}),
         ...(decision === 'allow' && session ? { session: true, session_hash: session.hash } : {}),
         ...(decision === 'answer' && answers ? { answers } : {}),
       })
-      c.sock.end()
+      // an sdk allow keeps the connection until the runner says whether the ask took it (settled by `perm_ack`, the close or the clock)
+      if ((decision === 'allow' || decision === 'answer') && ack) void ack.afterAllow().then(() => c.sock.end())
+      else c.sock.end()
     }
     if (c.perm || c.thread) return // one request per connection, and a worker's own connection never carries one
     const ac = new AbortController()
     c.perm = ac
     c.permId = msg.id
     if (this.ctx.mode !== 'live') return answer('none', 'not_live')
-    const refused = this.proveAsker(msg, 'permission request')
+    const refused =
+      msg.sdk === true
+        ? (sdkNoteProblem(msg.note) ?? this.proveSdkAsker(msg, c.peer_pid))
+        : this.proveAsker(msg, 'permission request', c.peer_pid)
     if (refused) return answer('none', refused)
+    const ack = msg.sdk === true ? this.armAck(c) : undefined
     const r = await this.ctx.permission.onHookRequest(
       {
+        ...(msg.sdk === true
+          ? {
+              sdk: true as const,
+              ...(typeof msg.note === 'string' ? { note: msg.note } : {}),
+              ...(msg.default_to_no ? { default_no: true as const } : {}),
+              ...(ack ? { ack: ack.wait } : {}),
+            }
+          : {}),
         ...(msg.thread_id !== undefined ? { thread: msg.thread_id } : {}),
         tool_name: msg.tool_name,
         tool_input: msg.tool_input,
         ...(msg.pid !== undefined ? { pid: msg.pid } : {}),
         // the kernel's word for who is at the other end, for the proof of Main's scope (permission/always-tools.ts); never the hook's own
-        ...(msg.thread_id === undefined ? peerPidField(c.sock) : {}),
+        ...(msg.thread_id === undefined && c.peer_pid !== undefined ? { peer_pid: c.peer_pid } : {}),
         ...(msg.cwd !== undefined ? { cwd: msg.cwd } : {}),
         ...(msg.permission_mode !== undefined ? { mode: msg.permission_mode } : {}),
         ...(msg.suggest !== undefined ? { suggest: msg.suggest } : {}),
@@ -507,7 +540,8 @@ export class HubServer {
       // the proof of a thread session (nonce and pid in its pane), as its hello needs; a command asks for no settings folder check
       const why = this.checkWorkerProof(
         { thread_id: thread, pid: m.data.pid as number, nonce: m.data.nonce as string },
-        true,
+        c.peer_pid,
+        'session',
       )
       if (why) {
         this.ctx.log.security('hub: command line refused', { code: why.code, thread })
@@ -559,7 +593,7 @@ export class HubServer {
     }
     if (!m.success) return answer('bad_frame')
     if (this.ctx.mode !== 'live') return answer('not_live')
-    const refused = this.proveAsker(m.data, 'notification')
+    const refused = this.proveAsker(m.data, 'notification', c.peer_pid)
     if (refused) return answer(refused)
     answer((await this.ctx.needsYou?.tell(m.data.kind, m.data.thread_id)) ?? 'none')
   }
@@ -574,6 +608,56 @@ export class HubServer {
   }
 
   /**
+   * The project settings the session loads, again at every request, from the folders its start recorded: a file changed mid-session gets
+   * no card (the prompt stays with the session, the safe side) and the owner a line. This stops only an honest asker (a hijacked one never
+   * asks): the start's check and the clean environment are the controls.
+   */
+  private settingsRefusal(
+    thread: string,
+    what: string,
+    runtime: 'pane' | 'sdk',
+    platform = process.platform,
+  ): string | null {
+    const check = readProjectCheck(this.ctx.paths.home, thread)
+    // The Swift pane launcher does not write a project check. A record that exists must still be readable.
+    if (!check && runtime === 'pane' && platform === 'darwin' && projectCheckMissing(this.ctx.paths.home, thread))
+      return null
+    const settingsWhy = check
+      ? recheckSettings(check)
+      : thread === MAIN_ASK_KEY
+        ? "Main's settings folders could not be read when it started"
+        : 'this session has no readable folder check (restart the thread to check its folder)'
+    if (!settingsWhy) return null
+    this.ctx.log.security(`hub: ${what} refused`, { code: 'project_settings', thread })
+    this.tellProjectSettings(thread, settingsWhy)
+    return 'project_settings'
+  }
+
+  /**
+   * The connection waits for the SDK runner's `perm_ack`: `wait` is a promise of whether the ask took the answer. A close or the ack settles
+   * it at any time, but the clock runs only from the moment the hub writes the allow (`afterAllow`): an owner who taps late is not
+   * judged by how long the card waited for the tap. After ten seconds with no ack the answer counts as not taken.
+   */
+  private armAck(c: Conn): { wait: () => Promise<boolean>; afterAllow: () => Promise<boolean> } {
+    let settle: (taken: boolean) => void = () => {}
+    const p = new Promise<boolean>((r) => {
+      settle = r
+    })
+    let timer: unknown
+    c.permAck = (taken) => {
+      if (timer !== undefined) this.ctx.clock.clearTimeout(timer)
+      settle(taken)
+    }
+    return {
+      wait: () => p,
+      afterAllow: () => {
+        timer ??= this.ctx.clock.setTimeout(() => settle(false), SDK_ACK_MS)
+        return p
+      },
+    }
+  }
+
+  /**
    * WHO is asking, for a hook's one-shot request (`perm`, `ask_rule`, `rule_take`): with `thread_id` it must prove it is that
    * thread's session exactly as `hello` does, and that session's project settings are checked again; without one it is the main
    * session's, which shows no nonce. Returns the refusal code, or null.
@@ -581,40 +665,73 @@ export class HubServer {
   private proveAsker(
     msg: { thread_id?: string; pid?: number; nonce?: string },
     what: string,
-    o: { settings?: boolean } = {},
+    peerPid: number | undefined,
   ): string | null {
     if (msg.thread_id !== undefined) {
       const why =
         msg.pid === undefined || msg.nonce === undefined
           ? { code: 'not_owner', message: 'a thread session names its pid and nonce' }
-          : this.checkWorkerProof({ thread_id: msg.thread_id, pid: msg.pid, nonce: msg.nonce }, true)
+          : this.checkWorkerProof({ thread_id: msg.thread_id, pid: msg.pid, nonce: msg.nonce }, peerPid, 'pane-hook')
       if (why) {
         this.ctx.log.security(`hub: ${what} refused`, { code: why.code, thread: msg.thread_id })
         return why.code
       }
-      // a thread session's files and pages ask for no settings check: that is the permission cards' safe side, not a limit on sending
-      if (o.settings === false) return null
-      // the project settings the session loads, again at every request, from the folders its start recorded: a file changed
-      // mid-session gets no card (the prompt stays at the session's terminal, the safe side) and the owner a line. This stops only
-      // an honest hook (a hijacked one never asks): the start's check and the hook's clean environment are the controls. On
-      // Linux every start writes the record, so a session without one (started before it existed) is refused the same way; the
-      // Mac's supervisor does not write it yet, so there it is not judged.
-      const check = readProjectCheck(this.ctx.paths.home, msg.thread_id)
-      const settingsWhy = check
-        ? recheckSettings(check)
-        : process.platform === 'linux'
-          ? 'this session was started before its folder check existed (restart the thread to check its folder)'
-          : null
-      if (settingsWhy) {
-        this.ctx.log.security(`hub: ${what} refused`, { code: 'project_settings', thread: msg.thread_id })
-        this.tellProjectSettings(msg.thread_id, settingsWhy)
-        return 'project_settings'
-      }
+      return this.settingsRefusal(msg.thread_id, what, 'pane')
     } else if (msg.nonce !== undefined) {
       // a main-session hook has no nonce to show; one that sends one is not the shape of anything we ship
       return 'bad_frame'
     }
     return null
+  }
+
+  /**
+   * The SDK runner asks for a thread that has no pane (`sdk: true`). A tool child of the SDK session inherits the worker nonce, so the nonce
+   * alone proves nothing: the connection must also come from the supervisor's own process (the kernel's peer pid equals the pid in
+   * workers.json; a peer that cannot be read is refused), the thread must run on the SDK and have its own session, the supervisor must be
+   * alive, no pane may be recorded (a pane session proves itself by its pane group, `proveAsker`), the nonce must match, and the project
+   * settings are checked as for a pane session. The card goes to that thread only.
+   */
+  private proveSdkAsker(msg: { thread_id?: string; nonce?: string }, peer: number | undefined): string | null {
+    const { ctx } = this
+    const thread = msg.thread_id
+    const refuse = (code: string) => {
+      ctx.log.security('hub: sdk permission request refused', { code, ...(thread ? { thread } : {}) })
+      return code
+    }
+    if (msg.nonce === undefined) return refuse('not_owner')
+    if (thread === undefined) return this.proveSdkMain(msg.nonce, peer)
+    if (threadSessionMode(ctx.config.config, thread) !== 'dedicated') return refuse('not_owner')
+    const entry = ctx.config.config.threads.find((t) => t.id === thread)
+    if (!entry || configuredRuntime(ctx.config.config, entry, ctx.config.sdkDefault) !== 'sdk')
+      return refuse('not_owner')
+    const worker = liveSdkWorker(ctx.paths.home, thread, ctx.clock.now())
+    if (worker.refusal) return refuse(worker.refusal)
+    if (peer === undefined || peer !== worker.supervisor) return refuse('not_owner')
+    const nonce = readNonce(ctx.paths.home, thread)
+    if (!nonce || !sameText(nonce, msg.nonce)) return refuse('not_owner')
+    return this.settingsRefusal(thread, 'sdk permission request', 'sdk')
+  }
+
+  /**
+   * Main's own SDK ask (`sdk: true`, no thread_id). Main is not a dedicated thread, so the thread checks do not apply; what stands in for
+   * them: the supervisor's SDK host is running Main now (its live record exists: what runs, never what the config says), the connection
+   * comes from the supervisor's own process (the kernel's peer pid equals the pid in workers.json, whose heartbeat is fresh), Main's own
+   * nonce from that record matches (a thread's nonce is never read here), and the start's settings record passes the same check as a
+   * thread's (a refusal is told to the owner in the default thread). The card goes to the default thread, as any Main card does.
+   */
+  private proveSdkMain(nonce: string, peer: number | undefined): string | null {
+    const { ctx } = this
+    const refuse = (code: string) => {
+      ctx.log.security('hub: sdk permission request refused', { code, main: true })
+      return code
+    }
+    const live = readMainLive(ctx.paths.home)
+    if (!live) return refuse('not_owner')
+    const supervisor = recordedSupervisor(ctx.paths.home, ctx.clock.now())
+    if (supervisor === undefined) return refuse('worker_unavailable')
+    if (peer === undefined || peer !== supervisor) return refuse('not_owner')
+    if (!sameText(live.nonce, nonce)) return refuse('not_owner')
+    return this.settingsRefusal(MAIN_ASK_KEY, 'sdk permission request from Main', 'sdk')
   }
 
   /**
@@ -632,7 +749,7 @@ export class HubServer {
     c.perm = ac
     const asks = this.ctx.actionRuleAsks
     if (this.ctx.mode !== 'live' || !asks) return answer('none', 'not_live')
-    const refused = this.proveAsker(msg, 'action rule request')
+    const refused = this.proveAsker(msg, 'action rule request', c.peer_pid)
     if (refused) return answer('none', refused)
     const call = {
       ...(msg.thread_id !== undefined ? { thread: msg.thread_id } : {}),
@@ -676,7 +793,7 @@ export class HubServer {
     }
     if (c.perm || c.thread) return
     if (this.ctx.mode !== 'live') return answer('not_live')
-    const refused = this.proveAsker(msg, 'action rule notice')
+    const refused = this.proveAsker(msg, 'action rule notice', c.peer_pid)
     if (refused) return answer(refused)
     const seen = await inspectRuleFile(msg.file)
     if (seen.state === 'unknown') return answer('unknown')
@@ -718,15 +835,22 @@ export class HubServer {
     told.why = why
     told.at.push(now)
     this.settingsTold.set(thread, told)
-    const text = `This thread's session asked for a permission, and it was not sent to your phone: ${plainPath(why)}. Then restart the thread's session.`
-    void postSystemNotice(this.ctx, text, { thread: threadRef(this.ctx, thread) }).catch((e) =>
+    // Main's line goes to the default thread, in Main words (its own `_main` key keeps its rate limit apart from any thread's)
+    const main = thread === MAIN_ASK_KEY
+    const text = main
+      ? `Main's session asked for a permission, and it was not sent to your phone: ${plainPath(why)}. Then restart Main.`
+      : `This thread's session asked for a permission, and it was not sent to your phone: ${plainPath(why)}. Then restart the thread's session.`
+    void postSystemNotice(this.ctx, text, main ? {} : { thread: threadRef(this.ctx, thread) }).catch((e) =>
       this.ctx.log.warn('hub: project settings notice not posted', { error: (e as Error).message }),
     )
   }
 
   /** null when the hello is good, else why not. */
-  checkHello(h: { thread_id: string; pid: number; nonce: string }): { code: string; message: string } | null {
-    const why = this.checkWorkerProof(h, false)
+  checkHello(
+    h: { thread_id: string; pid: number; nonce: string },
+    peerPid: number | undefined,
+  ): { code: string; message: string } | null {
+    const why = this.checkWorkerProof(h, peerPid, 'hello')
     if (why) this.looks.maybe(h, this.workers.read()) // a session the record cannot place: the supervisor is asked to look, never told
     return why
   }
@@ -738,7 +862,8 @@ export class HubServer {
    */
   private checkWorkerProof(
     h: { thread_id: string; pid: number; nonce: string },
-    allowConnected: boolean,
+    peerPid: number | undefined,
+    kind: 'hello' | 'session' | 'pane-hook',
   ): { code: string; message: string } | null {
     const { ctx } = this
     if (ctx.mode !== 'live') return { code: 'worker_unavailable', message: 'this bridge is not live' }
@@ -752,11 +877,24 @@ export class HubServer {
       return { code: 'not_owner', message: `no worker is recorded for thread ${h.thread_id}` }
     const nonce = readNonce(ctx.paths.home, h.thread_id)
     if (!nonce || !sameText(nonce, h.nonce)) return { code: 'not_owner', message: 'wrong nonce' }
-    const g = this.pgid(h.pid)
-    if (g === undefined || g !== entry.pane_pid)
-      return { code: 'not_owner', message: `pid ${h.pid} is not in thread ${h.thread_id}'s pane group` }
+    if (this.pgid(h.pid) !== entry.pane_pid)
+      return { code: 'not_owner', message: 'the reported process is outside the recorded pane group' }
+    if (kind === 'pane-hook') {
+      // Claude Code runs hooks in a separate session. Their socket peer must trace back to the process in the pane.
+      if (!peerInProcessTree(peerPid, h.pid))
+        return { code: 'not_owner', message: 'the socket peer does not belong to the reported pane process' }
+      const thread = ctx.config.thread(h.thread_id)
+      if (
+        !thread ||
+        entry.runtime === 'sdk' ||
+        configuredRuntime(ctx.config.config, thread, ctx.config.sdkDefault) === 'sdk'
+      )
+        return { code: 'not_owner', message: 'SDK permission requests must come from the supervisor' }
+    } else if (peerPid === undefined || (peerPid !== h.pid && this.pgid(peerPid) !== entry.pane_pid)) {
+      return { code: 'not_owner', message: 'the socket peer is outside the recorded pane group' }
+    }
     // one worker per thread: a second start connects only after the first one's socket closed
-    if (!allowConnected && this.connectedThreads().includes(h.thread_id))
+    if (kind === 'hello' && this.connectedThreads().includes(h.thread_id))
       return { code: 'worker_unavailable', message: `thread ${h.thread_id} already has a connected session` }
     return null
   }
@@ -791,7 +929,11 @@ export class HubServer {
     // a dedicated thread's agent reply goes out with `push: false` while the relay takes turn pushes: its turn pushes once, at its end
     // (router/turn-push.ts). What the turn owes is written now, before the send: a slow ack must not put the reply after the turn's end.
     const owed = f.type === 'reply' ? ctx.turnPush?.take(thread, f.message, f.silent === true) : undefined
-    const out: Frame = owed?.mark === true && f.type === 'reply' ? { ...f, push: false } : f
+    const out: Frame = f.type === 'reply' ? { ...f } : f
+    if (out.type === 'reply') {
+      delete out.push // The hub sets this marker once the turn owes a push.
+      if (owed?.mark === true) out.push = false
+    }
     try {
       const r = await ctx.transport.sendDurable(out)
       return { ok: true, state: r.state === 'acked' ? 'sent' : 'queued' }

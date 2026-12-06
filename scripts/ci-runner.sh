@@ -2,10 +2,10 @@
 # The glue between .github/workflows/ci-runner.yml and scripts/ci-local.sh, on the self-hosted runner (label talos-ci).
 # Logic lives here, not in the workflow, so scripts/ci-runner.test.ts can run it. docs/CI-LOCAL.md, "On the self-hosted runner".
 #
-#   ci-runner.sh guard   refuse anything that is not a same-repo PR, a push to main or a dispatch of a plain ref (exit 1, says why)
+#   ci-runner.sh guard   refuse anything that is not a push to main, the nightly or a dispatch of a plain ref; a PR is always refused (exit 1, says why)
 #   ci-runner.sh tools   which pinned tools the runner already has at the pinned version (lines for $GITHUB_OUTPUT)
 #   ci-runner.sh size    CI_SLOTS and CI_MAX_LOAD for this machine, from its cores and memory now (lines for $GITHUB_ENV)
-#   ci-runner.sh run     guard, then scripts/ci-local.sh --pr N (or --ref REF; --ref <the pushed sha> for a push, plus --full nightly) with the runner's settings
+#   ci-runner.sh run     guard, then scripts/ci-local.sh --ref REF (--ref <the pushed sha> for a push, plus --full nightly) with the runner's settings
 #   ci-runner.sh plan    the split over machines (docs/CI-MACHINES.md): the commit, fixed once, and each machine's jobs from the
 #                        repository's switches CI_DELPHI, CI_CYCLOPS (on, shadow), CI_HESTIA (on) (lines for $GITHUB_OUTPUT)
 #   ci-runner.sh fallback  after Lemnos's own run: the gating jobs handed to another machine (CI_FALLBACK, "<machine>:<job,...>")
@@ -39,6 +39,9 @@
 #   CI_ATTEMPT_URL, GITHUB_RUN_ID, CI_FALLBACK, CI_REMOTE_DEADLINE (900 s), CI_RUN_STARTED, CI_DELPHI, CI_CYCLOPS, CI_HESTIA,
 #   and for Titan: CI_TITAN_IMAGE, CI_TITAN_BROWSER and CI_BROWSER_E2E_WAIT (plan), CI_RUN_PREFIX, CI_REMOTE_JOBS, CI_PART_E2E_WORKERS
 #   (its browser-e2e part), CI_BROWSER_E2E_PART, CI_BROWSER_E2E_WAIT and CI_BROWSER_E2E_SHADOW (Lemnos's own run only)
+#   ci-runner.sh browser-wait  after the fallback: local-ci/browser answered by browser-titan, or an error "not tested: RUNNER: ..." (never a Mac run)
+#   ci-runner.sh redispatch  Titan's browser job, after its run: a RUNNER fault it posted (error "not tested: RUNNER: ...") asks for browser again
+#                        (a dispatch of this workflow, same commit), at most CI_REDISPATCH_MAX times. CI_BROWSER_HOST: where browser runs (only titan)
 #   ci-runner.sh e2e-shadow  CI_TITAN_BROWSER=e2e-shadow: Titan's part beside Lemnos's own non-web e2e result, one row of
 #                        e2e-shadow.tsv (scripts/ci-runner/e2e-shadow.sh)
 #   ci-runner.sh check-shadow  CI_TITAN_CHECK=shadow: Titan's check-titan beside Lemnos's check, test by test, one row of
@@ -140,18 +143,10 @@ ci_guard() {
   local repo="${GITHUB_REPOSITORY:-}" ref
   case "${GITHUB_EVENT_NAME:-}" in
     pull_request)
-      case "${PR_NUMBER:-}" in '' | *[!0-9]*) echo "ci-runner: refusing: PR number '${PR_NUMBER:-}' is not a number" >&2; return 1 ;; esac
-      case "${PR_HEAD_SHA:-}" in
-        *[!0-9a-f]* | '') echo "ci-runner: refusing: PR head '${PR_HEAD_SHA:-}' is not a commit sha" >&2; return 1 ;;
-      esac
-      [ "${#PR_HEAD_SHA}" = 40 ] || { echo "ci-runner: refusing: PR head '$PR_HEAD_SHA' is not a full sha" >&2; return 1; }
-      # A fork's head repo is another repository. An empty one (a deleted fork) fails closed, the same way.
-      if [ -z "$repo" ] || [ "$(lower "${PR_HEAD_REPO:-}")" != "$(lower "$repo")" ]; then
-        echo "ci-runner: refusing: PR #$PR_NUMBER comes from '${PR_HEAD_REPO:-an unknown repository}', not from $repo. This runner only tests branches of $repo." >&2
-        return 1
-      fi
-      # the workflow's `if` skips a draft; this holds for a job copied without that `if`
-      [ "${PR_DRAFT:-false}" != true ] || { echo "ci-runner: refusing: PR #$PR_NUMBER is a draft" >&2; return 1; } ;;
+      # A PR runs only the hosted pr-hosted job. A branch cut before that change still carries a workflow that starts the
+      # self-hosted jobs; they check out the base's scripts, so this refusal holds for that stale copy too.
+      echo "ci-runner: refusing: a pull request runs on the hosted pr-hosted job (ci-runner.yml), never on a self-hosted runner; this workflow copy is older than that change: cut the branch from the current base" >&2
+      return 1 ;;
     push | schedule)
       # The nightly schedule is GitHub's run of main's tip, so it passes the same checks as a push to main.
       # Only main, and only as a full commit sha: the run tests that exact commit, never "whatever main is by then". The
@@ -181,8 +176,8 @@ ci_guard() {
   if [ -n "${CI_RUN_JOBS:-}" ]; then
     case "$CI_RUN_JOBS" in
       bridge-shard-1 | bridge-shard-2 | vitest | bridge-shard-1,vitest | vitest,bridge-shard-1 | bridge-shard-1,bridge-shard-2 | \
-        bridge-shard-2,bridge-shard-1 | bridge-shard-2,vitest | vitest,bridge-shard-2 | bridge-shard-1,bridge-shard-2,vitest | linux | image | browser-e2e | check) ;;
-      *) echo "ci-runner: refusing: CI_RUN_JOBS '$CI_RUN_JOBS' is not a list of check's parts, or one of linux, image, browser-e2e, check (Titan)" >&2; return 1 ;;
+        bridge-shard-2,bridge-shard-1 | bridge-shard-2,vitest | vitest,bridge-shard-2 | bridge-shard-1,bridge-shard-2,vitest | linux | image | browser | browser-e2e | check) ;;
+      *) echo "ci-runner: refusing: CI_RUN_JOBS '$CI_RUN_JOBS' is not a list of check's parts, or one of linux, image, browser, browser-e2e, check (Titan)" >&2; return 1 ;;
     esac
   fi
 }
@@ -202,10 +197,24 @@ ci_split_checks() {
   fi
   case "${CI_ATTEMPT_URL:-}" in '' | *'#') ;; *) echo "ci-runner: refusing: CI_ATTEMPT_URL must end in #" >&2; return 1 ;; esac
   # the jobs another machine runs (phase B: image on Titan), which Lemnos leaves out; only with a planned commit
-  case "${CI_REMOTE_JOBS:-}" in '' | image) ;; *) echo "ci-runner: refusing: CI_REMOTE_JOBS '$CI_REMOTE_JOBS' is not image" >&2; return 1 ;; esac
+  local rj
+  for rj in $(printf '%s' "${CI_REMOTE_JOBS:-}" | tr ',' ' '); do
+    case "$rj" in image | browser) ;; *) echo "ci-runner: refusing: CI_REMOTE_JOBS '$CI_REMOTE_JOBS' is not image or browser" >&2; return 1 ;; esac
+  done
   [ -z "${CI_REMOTE_JOBS:-}" ] || [ -n "${CI_PLAN_SHA:-}" ] || { echo "ci-runner: refusing: CI_REMOTE_JOBS needs the planned commit (CI_PLAN_SHA)" >&2; return 1; }
   case "${CI_REMOTE_DEADLINE:-900}" in '' | *[!0-9]*) echo "ci-runner: refusing: CI_REMOTE_DEADLINE is whole seconds" >&2; return 1 ;; esac
   case "${CI_FALLBACK_POLL:-30}" in '' | *[!0-9]* | 0*) echo "ci-runner: refusing: CI_FALLBACK_POLL is whole seconds, at least 1" >&2; return 1 ;; esac
+}
+
+# ---------- the browser job's host ----------
+# THE one line that says where main's browser job runs (docs/CI-MACHINES.md, "Browser CI on Titan"). Today only titan: Titan's Linux
+# runners (labels talos-ci-linux and talos-ci-linux-b), Chromium and the WebKit-engine projects both; never the Mac. CI_BROWSER_HOST
+# (a repository variable; empty is the default) picks from this list, and anything else is refused, never read as "the Mac".
+CI_BROWSER_HOSTS="titan" # supported hosts, the first is the default
+ci_browser_host() { # prints the host, or says why not (exit 1)
+  local h="${CI_BROWSER_HOST:-${CI_BROWSER_HOSTS%% *}}"
+  case " $CI_BROWSER_HOSTS " in *" $h "*) printf '%s\n' "$h" ;;
+    *) echo "ci-runner: refusing: CI_BROWSER_HOST '$h' is not one of: $CI_BROWSER_HOSTS (the browser job never falls back to the Mac)" >&2; return 1 ;; esac
 }
 
 # ---------- plan ----------
@@ -215,8 +224,9 @@ ci_split_checks() {
 # ci_known_tools <list>: the tools test-parallel.ts knows (only tmux), comma-joined, from a list split on commas and spaces
 ci_known_tools() { printf '%s\n' "$1" | tr ', ' '\n\n' | grep -x tmux | sort -u | paste -sd, -; }
 ci_plan() {
-  local marker sha parts="" delphi="" cyclops="" hestia="" check=1 titan="" titan_prefix="" remote_jobs="" fallback="" browser_e2e="" e2e_wait="" shard_tools="" t1 t2
+  local marker sha parts="" delphi="" cyclops="" hestia="" check=1 titan="" titan_prefix="" remote_jobs="" fallback="" browser_e2e="" e2e_wait="" shard_tools="" browser_titan="" browser_remote="" t1 t2
   ci_guard || return 1
+  ci_browser_host > /dev/null || return 1 # an unknown host fails the plan, loudly; ci_run refuses it too, so the Mac never runs browser instead
   case "${GITHUB_EVENT_NAME:-}" in
     pull_request) sha="$PR_HEAD_SHA" ;;
     push | schedule) sha="$GITHUB_SHA" ;;
@@ -269,6 +279,18 @@ ci_plan() {
       elif ci_wants browser; then browser_e2e=ci-part e2e_wait=$((10#$w)); fi ;;
     *) echo "::warning::plan: CI_TITAN_BROWSER '$CI_TITAN_BROWSER' is not off, e2e-shadow or e2e; taken as off (browser runs everything on Lemnos)" >&2 ;;
   esac
+  # The whole browser job on Titan (ci_browser_host): local-ci/browser is Titan's own, so Lemnos leaves it out (remote_jobs) and its
+  # e2e part has nothing to fold into. Never taken over: the fallback declines browser (a Mac never runs it), and a RUNNER fault
+  # is re-dispatched (ci_redispatch). The hostile nightly keeps its own conditions on Lemnos (below).
+  # Titan offline (no online runner with its label, scripts/ci-runner/online.sh): browser-titan is not started, because GitHub never
+  # moves a queued job and it would hold main's concurrency group; browser_remote still says browser is Titan's, so the run's own
+  # `browser-wait` step posts local-ci/browser as "not tested: RUNNER: titan offline" (an error, no Mac run, no queued job).
+  if [ "${CI_HOSTILE:-}" != 1 ] && ci_wants browser; then
+    browser_remote=browser-titan browser_e2e="" e2e_wait=""
+    remote_jobs="${remote_jobs:+$remote_jobs,}browser"
+    if ! declare -F ci_online > /dev/null || ci_online talos-ci-linux; then browser_titan=local-ci
+    else echo "plan: browser is Titan's, but no runner labelled talos-ci-linux is online ($CI_ONLINE_WHY): browser-titan is not started; local-ci/browser is posted as an error" >&2; fi
+  fi
   # check on Titan (docs/CI-MACHINES.md, "check on Titan"): check_titan is the check-titan part's prefix. shadow: report-ci, and
   # Lemnos runs its whole check (compared after, ci-runner.sh check-shadow); on: ci-part, folded into Lemnos's check, only with a
   # positive CI_CHECK_WAIT (check_wait). Never in remote_jobs or the fallback: ci-local.sh's fold takes check back itself.
@@ -317,10 +339,10 @@ ci_plan() {
   # the other machines' runners cannot see this machine's marker, so nothing is handed to them and their jobs do not run
   if [ "${GITHUB_EVENT_NAME:-}" = schedule ] && [ -z "${CI_DISPATCH_NIGHTLY:-}" ] && . "$HERE/ci-runner/schedule.sh" &&
     marker="$(ci_dispatch_marker "$([ "${CI_HOSTILE:-}" = 1 ] && echo hostile || echo nightly)")" && [ -e "$marker" ]; then
-    parts="" delphi="" cyclops="" hestia="" titan="" titan_prefix="" remote_jobs="" fallback="" browser_e2e="" e2e_wait="" shard_tools="" check_titan="" check_wait="" linux_label=""
+    parts="" delphi="" cyclops="" hestia="" titan="" titan_prefix="" remote_jobs="" fallback="" browser_e2e="" e2e_wait="" shard_tools="" check_titan="" check_wait="" linux_label="" browser_titan="" browser_remote=""
   fi
-  printf 'sha=%s\nremote_parts=%s\ndelphi=%s\ncyclops=%s\nhestia=%s\ntitan=%s\ntitan_prefix=%s\nremote_jobs=%s\nfallback=%s\nbrowser_e2e=%s\ne2e_wait=%s\nshard_tools=%s\ncheck_titan=%s\ncheck_wait=%s\nlinux_label=%s\n' \
-    "$sha" "$parts" "$delphi" "$cyclops" "$hestia" "$titan" "$titan_prefix" "$remote_jobs" "$fallback" "$browser_e2e" "$e2e_wait" "$shard_tools" "$check_titan" "$check_wait" "$linux_label"
+  printf 'sha=%s\nremote_parts=%s\ndelphi=%s\ncyclops=%s\nhestia=%s\ntitan=%s\ntitan_prefix=%s\nremote_jobs=%s\nfallback=%s\nbrowser_e2e=%s\ne2e_wait=%s\nshard_tools=%s\ncheck_titan=%s\ncheck_wait=%s\nlinux_label=%s\nbrowser_titan=%s\nbrowser_remote=%s\n' \
+    "$sha" "$parts" "$delphi" "$cyclops" "$hestia" "$titan" "$titan_prefix" "$remote_jobs" "$fallback" "$browser_e2e" "$e2e_wait" "$shard_tools" "$check_titan" "$check_wait" "$linux_label" "$browser_titan" "$browser_remote"
 }
 
 # The answer this workflow attempt already has for a context: the state of its oldest final status (a failure wins), or nothing.
@@ -461,10 +483,17 @@ ci_pr_gone() {
 ci_run() {
   local cache local_ci="${CI_LOCAL_SCRIPT:-$HERE/ci-local.sh}" args sha
   unset CI_SETTLE # asked for below, by a main push run alone
-  unset CI_TITAN_PART # set below for a gating Titan part alone
+  unset CI_TITAN_PART CI_BROWSER_LINUX # set below for a gating Titan part, and for Titan's browser job, alone
   ci_guard || return 1
   if [ "${GITHUB_EVENT_NAME:-}" = schedule ] && . "$HERE/ci-runner/schedule.sh" && CI_SCHEDULE_NO_YIELD=1 ci_schedule_skip; then return 0; fi # skipped (scripts/ci-runner/schedule.sh); only the yield step waits
   ci_split_checks run || return 1
+  ci_browser_host > /dev/null || return 1
+  # Lemnos never runs main's browser job (CI_BROWSER_HOST): left out here even when plan did not say so (a plan that failed or an
+  # older workflow), so a run with no plan posts no local-ci/browser at all, which is loud, never a Mac run. The part machine for
+  # browser (CI_RUN_JOBS=browser) alone runs it: the hostile nightly's own run drops browser too (no browser on the Mac, ever).
+  if [ -z "${CI_RUN_JOBS:-}" ]; then
+    case ",${CI_REMOTE_JOBS:-}," in *,browser,*) ;; *) export CI_REMOTE_JOBS="${CI_REMOTE_JOBS:+$CI_REMOTE_JOBS,}browser" ;; esac
+  fi
   # No run splits browser with the browser-mac part any more (phase C revised): so never with CI_BROWSER_E2E_PART either, which
   # ci-local.sh refuses. The e2e part's knobs are Lemnos's own run's (plan), its workers the part's.
   unset CI_BROWSER_MAC_PART CI_PUSH_BEFORE
@@ -506,7 +535,9 @@ ci_run() {
     sha="$CI_PLAN_SHA"
     # Titan's image: local-ci/ when it gates (on), report-ci/ in shadow; its browser-e2e part: ci-part/ (e2e) or report-ci/
     # (e2e-shadow). plan says which
-    if [ "$CI_RUN_JOBS" = image ]; then
+    if [ "$CI_RUN_JOBS" = browser ]; then # Titan's whole browser job: main's own context, never a part or a report
+      [ "${CI_RUN_PREFIX:-}" = local-ci ] || { echo "ci-runner: refusing: CI_RUN_PREFIX '${CI_RUN_PREFIX:-}' is not local-ci" >&2; return 1; }
+    elif [ "$CI_RUN_JOBS" = image ]; then
       case "${CI_RUN_PREFIX:-}" in local-ci | report-ci) ;; *) echo "ci-runner: refusing: CI_RUN_PREFIX '${CI_RUN_PREFIX:-}' is not local-ci or report-ci" >&2; return 1 ;; esac
     elif [ "$CI_RUN_JOBS" = browser-e2e ] || [ "$CI_RUN_JOBS" = check ]; then
       case "${CI_RUN_PREFIX:-}" in ci-part | report-ci) ;; *) echo "ci-runner: refusing: CI_RUN_PREFIX '${CI_RUN_PREFIX:-}' is not ci-part or report-ci" >&2; return 1 ;; esac
@@ -515,6 +546,7 @@ ci_run() {
     _owes=""
     # (the e2e part folds into browser: once browser is answered, nobody reads it; in shadow it is the comparison's, so it runs)
     case "$CI_RUN_JOBS" in linux) ;; image) [ "$CI_RUN_PREFIX" != local-ci ] || _owes=local-ci/image ;;
+      browser) _owes=local-ci/browser ;;
       browser-e2e) [ "$CI_RUN_PREFIX" != ci-part ] || _owes=local-ci/browser ;;
       check) [ "$CI_RUN_PREFIX" != ci-part ] || _owes=local-ci/check ;; *) _owes=local-ci/check ;; esac
     if [ -n "$_owes" ] && [ -n "${CI_ATTEMPT_URL:-}" ] &&
@@ -524,7 +556,8 @@ ci_run() {
     fi
     # A part that gates on Titan is told so (ci-local.sh, CI_TITAN_PART): its red is Linux's, and Lemnos's own run of the part decides
     case "$CI_RUN_JOBS:${CI_RUN_PREFIX:-}" in image:local-ci | browser-e2e:ci-part | check:ci-part) export CI_TITAN_PART=1 ;; esac
-    case "$CI_RUN_JOBS" in linux) export CI_STATUS_PREFIX=report-ci ;; image | browser-e2e | check) export CI_STATUS_PREFIX="$CI_RUN_PREFIX" ;; *) export CI_STATUS_PREFIX=ci-part ;; esac
+    [ "$CI_RUN_JOBS" != browser ] || export CI_BROWSER_LINUX=1 # ci-local.sh: the @mac-only tests run nowhere on Linux (jobs-mod-browser.sh)
+    case "$CI_RUN_JOBS" in linux) export CI_STATUS_PREFIX=report-ci ;; image | browser | browser-e2e | check) export CI_STATUS_PREFIX="$CI_RUN_PREFIX" ;; *) export CI_STATUS_PREFIX=ci-part ;; esac
     args+=(--jobs "$CI_RUN_JOBS")
   fi
   ci_exec_local "$cache" "$local_ci" "${args[@]}"
@@ -553,105 +586,6 @@ ci_exec_local() {
   exec bash "$local_ci" "$@"
 }
 
-# ---------- fallback ----------
-# After Lemnos's own ci-local.sh (green or red): each gating job handed to another machine (CI_FALLBACK, "<machine>:<job,...>"
-# per machine, from plan) that has no final answer in this attempt is run here: at once when its machine never picked its job up
-# or ended without answering, after CI_REMOTE_DEADLINE (900 s from the run's start) when it is still working. All of them in one
-# ci-local.sh call. GitHub never moves a queued job to another runner, so this is the only way a machine that is off still gets
-# a verdict (docs/CI-MACHINES.md, "How Lemnos decides"). A job in CI_DECLINE_JOBS (this machine's own setting, a comma list) is
-# never taken: when its machine has no answer, an `error` is posted on it instead (after the deadline, or at once when its machine
-# is not working on it), so the context never stays pending.
-ci_fallback() {
-  local spec m list j st final take="" declined="" waiting started deadline now cache local_ci="${CI_LOCAL_SCRIPT:-$HERE/ci-local.sh}" jobs sha
-  local notes="" why
-  if [ "${GITHUB_EVENT_NAME:-}" = schedule ] && . "$HERE/ci-runner/schedule.sh" && CI_SCHEDULE_NO_YIELD=1 ci_schedule_skip; then return 0; fi # skipped (scripts/ci-runner/schedule.sh); only the yield step waits
-  [ -n "${CI_FALLBACK:-}" ] || { echo "ci-runner: fallback: nothing was handed to another machine"; return 0; }
-  [ "$(ci_settled)" != superseded=true ] || { echo "ci-runner: fallback: this run stood aside for a newer push (settle); nothing is taken over"; return 0; }
-  for spec in $CI_FALLBACK; do
-    case "$spec" in
-      *[!a-z0-9:,-]* | :* | *: | *, | *,,* | *:*:*) echo "ci-runner: fallback: '$spec' is not <machine>:<job,...>" >&2; return 1 ;;
-      *:*) ;; *) echo "ci-runner: fallback: '$spec' is not <machine>:<job,...>" >&2; return 1 ;;
-    esac
-    for j in $(printf '%s' "${spec#*:}" | tr ',' ' '); do
-      case "$j" in check | mod | browser | image | desktop | mobile) ;; *) echo "ci-runner: fallback: '$j' is not a job" >&2; return 1 ;; esac
-    done
-  done
-  case "${CI_DECLINE_JOBS:-}" in
-    *[!a-z,]* | ,* | *, | *,,*) echo "ci-runner: fallback: CI_DECLINE_JOBS '$CI_DECLINE_JOBS' is not <job,...>" >&2; return 1 ;;
-  esac
-  for j in $(printf '%s' "${CI_DECLINE_JOBS:-}" | tr ',' ' '); do
-    case "$j" in check | mod | browser | image | desktop | mobile) ;; *) echo "ci-runner: fallback: CI_DECLINE_JOBS '$j' is not a job" >&2; return 1 ;; esac
-  done
-  ci_guard || return 1
-  ci_split_checks fallback || return 1
-  [ -n "${CI_ATTEMPT_URL:-}" ] || { echo "ci-runner: fallback needs CI_ATTEMPT_URL" >&2; return 1; }
-  sha="$CI_PLAN_SHA"
-  started="${CI_RUN_STARTED:-$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${GITHUB_RUN_ID:-0}" --jq .run_started_at 2>/dev/null)}"
-  started="$(date -u -d "$started" +%s 2>/dev/null || date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$started" +%s 2>/dev/null || date +%s)"
-  deadline=$((started + 10#${CI_REMOTE_DEADLINE:-900}))
-  while :; do
-    take="" declined="" waiting=0 now=$(date +%s)
-    jobs="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/${GITHUB_RUN_ID:-0}/jobs?per_page=100" --jq '.jobs[] | [.name, .status] | @tsv' 2>/dev/null)"
-    for spec in $CI_FALLBACK; do
-      m="${spec%%:*}" list="${spec#*:}"
-      st="$(printf '%s\n' "$jobs" | awk -F'\t' -v m="$m" '$1 == m { print $2; exit }')"
-      for j in $(printf '%s' "$list" | tr ',' ' '); do
-        final="$(ci_attempt_final "$GITHUB_REPOSITORY" "$sha" "$(ci_ns "local-ci/$j")" "$CI_ATTEMPT_URL")" || final=""
-        [ -z "$final" ] || continue # answered in this attempt, by anyone
-        if [ "$st" = in_progress ] && [ "$now" -lt "$deadline" ]; then waiting=1; continue; fi
-        case ",${CI_DECLINE_JOBS:-}," in *",$j,"*) declined="${declined:+$declined }$j:$m"; continue ;; esac # never taken here
-        take="${take:+$take,}$j" # queued (never picked up), completed without an answer, unreadable, or past the deadline
-      done
-    done
-    [ "$waiting" = 1 ] || break
-    sleep "${CI_FALLBACK_POLL:-30}"
-  done
-  [ -n "$take" ] || [ -n "$declined" ] || { echo "ci-runner: fallback: every job handed elsewhere is answered in this attempt"; return 0; }
-  # A PR that moved on or was closed: the run step and the other machine tested nothing for it, and neither does this.
-  if [ "${GITHUB_EVENT_NAME:-}" = pull_request ] && ci_pr_gone; then return 0; fi
-  local declfail=0
-  for spec in $declined; do
-    j="${spec%%:*}" m="${spec#*:}"
-    echo "ci-runner: fallback: $j is declined here (CI_DECLINE_JOBS) and $m did not answer; posting error, not running it"
-    gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state=error -f context="$(ci_ns "local-ci/$j")" \
-      -f description="not run: this machine declines $j (CI_DECLINE_JOBS) and $m did not answer" \
-      -f target_url="${CI_STATUS_URL:-$CI_ATTEMPT_URL}" >/dev/null 2>&1 || {
-        # a gating context left unreported is no quiet skip: with nothing to take back this step fails (when a job is taken, the exec
-        # below makes this process ci-local.sh, so the ::error:: line is what remains)
-        echo "::error::ci-runner: fallback: could not post the error for local-ci/$j; it stays unreported" >&2
-        declfail=1
-      }
-  done
-  [ -n "$take" ] || return "$declfail"
-  echo "ci-runner: fallback: taking $take here"
-  # why each one is answered here, for the end of its status (ci-local.sh): "titan errored" (it closed its pending as an error:
-  # stopped or cancelled), "titan did not answer in time" (still working at the deadline), else "titan did not answer"
-  for spec in $CI_FALLBACK; do
-    m="${spec%%:*}"
-    st="$(printf '%s\n' "$jobs" | awk -F'\t' -v m="$m" '$1 == m { print $2; exit }')"
-    for j in $(printf '%s' "${spec#*:}" | tr ',' ' '); do
-      case ",$take," in *",$j,"*) ;; *) continue ;; esac
-      if ci_attempt_errored "$GITHUB_REPOSITORY" "$sha" "$(ci_ns "local-ci/$j")" "$CI_ATTEMPT_URL$m"; then why="$m errored"
-      elif [ "$st" = in_progress ]; then why="$m did not answer in time"
-      else why="$m did not answer"; fi
-      notes="${notes:+$notes;}$j=$why"
-    done
-  done
-  export CI_FALLBACK_NOTES="$notes"
-  # what Lemnos's run left out for another machine is not left out again; a browser here is all of it, never folded or split
-  unset CI_REMOTE_JOBS CI_BROWSER_MAC_PART CI_PUSH_BEFORE CI_BROWSER_E2E_PART CI_BROWSER_E2E_WAIT CI_BROWSER_E2E_SHADOW CI_CHECK_PART CI_CHECK_WAIT CI_TITAN_PART
-  cache="$(ci_cache_dir)" || return 1
-  mkdir -p "$cache/wt" || return 1
-  # the nightly and a dispatch are full runs (and the nightly's fuzz is the long one), as Lemnos's own run was
-  case "${GITHUB_EVENT_NAME:-}" in
-    schedule) export TALOS_FUZZ_MS=60000; ci_exec_local "$cache" "$local_ci" --ref "$sha" --sha "$sha" --full --jobs "$take" ;;
-    workflow_dispatch) ci_exec_local "$cache" "$local_ci" --ref "$sha" --sha "$sha" --full --jobs "$take" ;;
-    # a PR's head is fetched from the PR (ci-local --pr) and pinned to the planned commit, as the run step did
-    pull_request) ci_exec_local "$cache" "$local_ci" --pr "$PR_NUMBER" --sha "$sha" --jobs "$take" ;;
-    *) ci_exec_local "$cache" "$local_ci" --ref "$sha" --sha "$sha" --jobs "$take" ;;
-  esac
-}
-
 # ---------- preflight ----------
 ci_preflight() { bash "${CI_LOCAL_SCRIPT:-$HERE/ci-local.sh}" --preflight; }
 
@@ -677,6 +611,8 @@ ci_sweep() {
   # (it died) keeps the plain error.
   words="run on ${CI_STATUS_WHERE:-ci-runner} ended before this job reported (cancelled or interrupted); re-run"
   [ "${CI_JOB_STATUS:-}" != cancelled ] || words="not tested: run cancelled before this job reported (on ${CI_STATUS_WHERE:-ci-runner}); re-run"
+  # Titan's browser job killed, timed out or lost its runner: a RUNNER fault, so redispatch may ask for it again
+  [ "${CI_RUN_JOBS:-}" != browser ] || [ "${CI_JOB_STATUS:-}" = cancelled ] || words="not tested: RUNNER: the run step ended before browser reported (killed, timed out or runner lost) on ${CI_STATUS_WHERE:-titan}"
   newest="$(gh api --paginate "repos/$repo/commits/$sha/statuses?per_page=100" --jq '.[] | [.context, .state, (.target_url // "")] | @tsv' 2>/dev/null \
     | awk -F'\t' '!seen[$1]++')" || newest=""
   while IFS=$'\t' read -r ctx state turl; do
@@ -967,6 +903,8 @@ case "${1:-}" in
   run) . "$HERE/ci-runner/main-queue.sh" && ci_run ;;
   plan) ci_plan ;;
   fallback) . "$HERE/ci-runner/main-queue.sh" && ci_fallback ;;
+  redispatch) . "$HERE/ci-runner/main-queue.sh" && ci_redispatch ;;
+  browser-wait) . "$HERE/ci-runner/main-queue.sh" && ci_browser_wait ;;
   settled) . "$HERE/ci-runner/main-queue.sh" && ci_settled ;;
   preflight) ci_preflight ;;
   sweep) ci_sweep ;;

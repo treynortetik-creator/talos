@@ -9,6 +9,12 @@ const PNG = Buffer.from(
   'base64',
 )
 
+// page.route cannot see a request the app's service worker answers. The worker takes control of the page a moment after load
+// (clients.claim), and from then on a /media/ request goes past the route to the preview server, which answers it with the app's
+// index.html: the thumbnail's <img> fails to decode, the app takes that for an expired file ("Loading ramp.png from your Mac…")
+// and replaces the thumb the test is about to click. WebKit reaches that moment in the middle of openViewer about 1 run in 20.
+test.use({ serviceWorkers: 'block' })
+
 // headDelayMs holds the media gate's HEAD check, to put the viewer in its "Checking…" state on purpose.
 async function openViewer(page: Page, headStatus = 200, headDelayMs = 0) {
   await page.route('**/media/**', async (r) => {

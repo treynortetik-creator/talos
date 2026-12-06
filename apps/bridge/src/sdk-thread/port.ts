@@ -1,0 +1,152 @@
+// What the SDK thread runner needs from the machine it runs on, as plain functions (a test fills each with a fake; the bridge's
+// wiring, step S2, fills them with the real ones). The runner never reads config, files or the clock any other way.
+import type { Options, SDKControlGetUsageResponse, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { SdkHostPort, WorkerEntryT, WorkerThread } from '@talos-app/protocol'
+import type { Handoff, WorkerEvent } from '../worker-lifecycle/index.ts'
+import type { ToolAskSink } from './can-use-tool.ts'
+import type { GroupBounds, GroupDeps } from './group.ts'
+import type { SdkOptionDeps } from './options.ts'
+import type { TurnRecord } from './rerun.ts'
+import type { SdkCommandInfo } from './slash.ts'
+import type { SpawnDeps } from './spawn.ts'
+
+/** The messages of a query the runner reads: its type, the init message's session id, a turn's result, the tool names a turn called or was refused. Nothing else is looked at. */
+export type SdkMessage = {
+  type: string
+  subtype?: string
+  parent_tool_use_id?: string | null
+  session_id?: string
+  /** The init message's command names (slash.ts). */
+  slash_commands?: unknown
+  /** An assistant message's content (its tool calls are read, unclaimed.ts) and a result's refused tools (names only). */
+  message?: unknown
+  /** A streamed event's body (a tool call that has begun to stream is seen in it, rerun.ts). */
+  event?: unknown
+  permission_denials?: unknown
+  /** A `rate_limit_event`'s body (usage/sdk-usage-recorder.ts reads it). */
+  rate_limit_info?: unknown
+  /** A result's usage counts, cost, duration and id (usage/turn-usage.ts reads them). */
+  usage?: unknown
+  total_cost_usd?: unknown
+  duration_ms?: unknown
+  uuid?: unknown
+}
+
+/** The part of the SDK's `Query` the runner uses (the real one has more: it fits). */
+export interface SdkQuery {
+  [Symbol.asyncIterator](): AsyncIterator<SdkMessage>
+  setPermissionMode?(mode: NonNullable<Options['permissionMode']>): Promise<void>
+  interrupt(): Promise<unknown>
+  close(): void
+  initializationResult(): Promise<unknown>
+  /** The SDK's `get_usage` probe (the plan's limit windows); the usage recorder asks it once at a session's start. */
+  usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?(opts?: {
+    skipBehaviors?: boolean
+  }): Promise<SDKControlGetUsageResponse>
+  /** The commands the session has (the real query has it; a fake may not). */
+  supportedCommands?(): Promise<SdkCommandInfo[]>
+}
+
+/** The SDK's `query`, as the runner calls it: always with a streaming input. Injectable. */
+export type SdkQueryFn = (p: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => SdkQuery
+
+/** What the runner keeps of one thread in workers.json: the entry (with `runtime: 'sdk'`) and the supervisor-side fields. */
+export type StoredSdk = {
+  entry: WorkerEntryT
+  reportedMode?: string
+  /** A message waits for a pointer (kept across a park, a stop and a restart: the next start delivers it once). */
+  owed: boolean
+  /** The start time (proc-identity.ts) of the process `entry.pane_pid` names: with the pid it names one process, so a recycled pid is never signalled. */
+  start: string | null
+  /** The end (ms) of the hold on a thread that left `sdk` while this runner still ends its turn: the router keeps its messages from Main until then. Absent or null: none. */
+  switchingUntil?: number | null
+  holdSince?: number
+  rerunNext?: boolean
+  /** The pointer turn that was running: whether it had called a tool (a cut one is run again once only if not), and whether it was a re-run. Absent: none. */
+  turn?: TurnRecord | null
+}
+
+export interface SdkStore {
+  /** The entries of runtime `sdk`, as the file has them now. */
+  load(): Record<string, StoredSdk>
+  /** Writes one thread's entry. False when the file cannot take it (torn, or this thread's own entry unreadable): the runner audits it and goes on. */
+  save(threadId: string, s: StoredSdk): boolean
+  /** Takes one thread's entry out (its session was handed to the pane engine). False when the file cannot be written. */
+  delete(threadId: string): boolean
+  /** What the file could not give back: it is torn (every thread's owner is unknown) or these threads' entries do not parse. None: all is readable. */
+  unreadable?(): { torn: boolean; ids: string[] }
+}
+
+export type Clock = {
+  now(): number
+  setTimeout(fn: () => void, ms: number): unknown
+  clearTimeout(h: unknown): void
+}
+
+/**
+ * What the runner needs from its machine. It extends the host contract (`SdkHostPort`, packages/protocol/src/sdk-host.ts) whole:
+ * `claudePath`, `loginEnv`, `sandboxProfilePath`, `homePaths`, `sealOk`, `plan`, `post` and `audit` are inherited with the contract's
+ * types, and the runner adds only what is its own below. `sealOk()` false: the runner starts nothing (fail closed).
+ */
+export interface SdkThreadPort extends SdkHostPort {
+  clock: Clock
+  queryFn: SdkQueryFn
+  /** The dedicated threads; null when config.json cannot be read. */
+  threads(): WorkerThread[] | null
+  /**
+   * The thread's runtime: `cli` (a pane, the default) or `sdk`. The runner starts nothing for a thread that is not `sdk`. Step S2
+   * reads config.json's `runtime` field behind this; until then it is `cli` for every thread.
+   */
+  runtime(threadId: string): 'cli' | 'sdk'
+  /**
+   * A reason to wait before this thread's start (the host's seal, or its profile for this folder, is not ready), or null: the start goes on.
+   * The runner holds the start for it as for the seal, and asks again after `retryMs` (default: the usual hold). It is asked only while the seal is intact. Absent: nothing to wait for (the Mac host's per-folder sandbox, host-gate.ts).
+   */
+  /** Why the host's seal is not intact, in the host's words (the hold's text); absent: a plain line. */
+  sealWhy?(): string
+  startGate?(thread: WorkerThread): { why: string; retryMs?: number } | null
+  /** Has Claude Code saved this session's transcript? (launch.sessionSaved) */
+  sessionSaved(cwd: string, sessionId: string, env: Record<string, string>): boolean
+  newSessionId(): string
+  /** Writes a new nonce for this start (the hub checks the worker's hello against it) and returns it. */
+  nonce(threadId: string): string
+  /** The session ended: its nonce and ready file go. */
+  release?(threadId: string): void
+  maxLive?(): number | null
+  /** Slots held by sessions this runner does not own (the pane engine's live count). */
+  liveElsewhere?(): number
+  /** Does the pane engine still hold this thread (a session, or a pid)? A start waits for it: one owner at a time. */
+  paneHolds?(threadId: string): boolean
+  /** The session id (and a message left owed) handed over between the runtimes (worker-lifecycle/switch.ts): taken at a start, given when a thread goes back to the pane engine. */
+  handoff?: {
+    peek(threadId: string): Handoff | null
+    take(threadId: string): Handoff | null
+    give(threadId: string, sessionId: string | null, owed: boolean): void
+  }
+  store: SdkStore
+  /** Every event a session gives off, in order (the same shape as the lifecycle's events()). */
+  onEvent?(e: WorkerEvent): void
+  /** What buildSdkThreadOptions reads besides the plan (the claude's real file, MCP files). */
+  options?: Omit<SdkOptionDeps, 'audit'>
+  /** The claude version the pinned SDK was built with (default: its package.json); null: unknown, no warning. */
+  pinnedClaudeVersion?(): string | null
+  /** Called once at a turn's result with the thread, the result and when the turn started (null: unknown); must not throw (usage/turn-usage.ts). */
+  turnUsage?(thread: string, result: SdkMessage, startedAt: string | null | undefined): void
+  /** Where each message of the stream is kept for the owner's "Behind the curtain" view (trace.ts); none: not kept. */
+  trace?: {
+    append(thread: string, msg: unknown): void
+    error(thread: string, text: string): void
+    /** A session starts: what an earlier one left half done (its streaming text) is cleared. */
+    begin?(thread: string): void
+  }
+  /** Every message of a thread's query, with the session id the entry holds and the query (usage/sdk-usage-recorder.ts). It never throws; none: no usage is recorded. */
+  usage?(thread: string, sessionId: string, m: SdkMessage, q: SdkQuery | null): void
+  /** Who shows a tool ask to the owner and takes it down again (#172). None: an ask is denied at once, as a session with no callback did. */
+  toolAsks?: ToolAskSink
+  /** The pointer line (default: WORKER_POINTER_TEXT, the one a pane gets). */
+  pointerText?: string
+  /** How the child is spawned and its group ended (defaults: node's spawn, /proc, real signals); a test fills what it needs. */
+  proc?: SpawnDeps & GroupDeps
+  /** The waits of an interrupt, a start, SIGTERM and SIGKILL (group.ts DEFAULT_BOUNDS). */
+  bounds?: Partial<GroupBounds>
+}

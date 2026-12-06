@@ -27,6 +27,12 @@ public enum MacSettingsText {
   public static let autoUpdateHelp =
     "Installs each new release by itself, only while your agent is not working, and says so in your default thread. Off: Talos never looks for one."
 
+  public static let sdkDefaultTitle = "Run your agent and threads without a window"
+  /// What the switch moves: Main (your agent) too, when desktop.json has no `main.runtime` of its own, and every thread with its own session that has no
+  /// choice. `main.runtime` set to "cli" keeps Main in its window. The toggle here, the phone and an agent may all change the switch.
+  public static let sdkDefaultHelp =
+    "Your agent and every thread that has no choice of its own run inside Talos, without a window. A thread already in a window moves over when it is quiet, never in the middle of a reply, and moves back the same way when this is off. It keeps the same conversation. Threads set up as fleet leads, or set to use a window, stay as they are. To keep your agent in its window, set \u{201C}main.runtime\u{201D} to \u{201C}cli\u{201D} in desktop.json. While your agent runs inside Talos it has no window to open."
+
   public static let unstickHelp =
     "When the agent's model request looks stuck on your message, Talos presses Esc once in its window and sends the message again, then says so in your thread. Only once per message, and never while you are typing there or a question is on screen. Off: Talos only tells you."
 
@@ -35,7 +41,7 @@ public enum MacSettingsText {
     case autoRestart, autoConfirmRestart, startSessionOnLaunch, openTerminalOnDialog
     case relayAddress, talosAppCommand
     case composeHotkey, captureHotkey
-    case startAtLogin, dockIcon, keepAwake, companion, openWindowAtLaunch, autoUpdate, unstickMain
+    case startAtLogin, dockIcon, keepAwake, companion, openWindowAtLaunch, autoUpdate, unstickMain, sdkDefault
   }
 
   /// When a change takes effect. Never empty: a setting that applies at once says "Applies now."
@@ -59,6 +65,7 @@ public enum MacSettingsText {
     case .companion: return "Applies now."
     case .openWindowAtLaunch: return "Applies the next time Talos starts."
     case .unstickMain: return "Applies now."
+    case .sdkDefault: return "Applies now. Your agent and a thread that is quiet move within a few seconds; one that is replying moves when it is done."
     case .autoUpdate: return "Applies now. Off stops a check or a waiting update; an update already being put in place finishes."
     }
   }

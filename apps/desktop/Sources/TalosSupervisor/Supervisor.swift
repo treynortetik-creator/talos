@@ -93,6 +93,8 @@ public final class Supervisor: @unchecked Sendable {
   var skipTakeoverOnce = false
   /// Restart and restore requests, and the automatic restore (SupervisorRecovery.swift).
   var recovery = RecoveryState()
+  /// Main's runtime and its switch (SupervisorMainRuntime.swift).
+  var mainRuntime = MainRuntimeState()
   var lastAgentsPollAt: Double = -.infinity
   var agentsPollInFlight = false
   private var cachedLaunchEnv: [String: String]?
@@ -176,7 +178,11 @@ public final class Supervisor: @unchecked Sendable {
   public func attachOrStart(allowColdStart: Bool) {
     q.async {
       self.detached = false
-      if self.attachLocked() { return }
+      if self.attachLocked() {
+        // a surviving pane is adopted even when the config says sdk (two Mains must never share the bridge): it switches at its idle
+        if self.options.readsMainRuntime { self.mainRuntime.decided = true; self.mainRuntime.active = .cli; self.readMainRuntime() }
+        return
+      }
       // tmux did not answer: nothing is running that we know of, and nothing is started over one that may be
       if self.doubt.attachUnknown {
         self.doubt.attachRetry = allowColdStart
@@ -185,7 +191,7 @@ public final class Supervisor: @unchecked Sendable {
         self.publish()
         return
       }
-      if allowColdStart { self.startColdLocked() }
+      if allowColdStart { self.startColdLocked() } else { _ = self.mainRuntimeBlocksPane() }
     }
   }
 
@@ -232,6 +238,7 @@ public final class Supervisor: @unchecked Sendable {
       self.timer?.cancel()
       self.timer = nil
       self.syncNapGuard()
+      self.releaseSwitchHold()  // the bridge holds Main's messages while it exists: never left behind by a quit
       self.host.detach()
       self.releaseLock()
     }
@@ -245,6 +252,15 @@ public final class Supervisor: @unchecked Sendable {
   private var lockFd: Int32 = -1
   var detached = false
   var passiveReattach = false
+  /// The SDK host's facts (SdkHostFactsTick.swift): Main's launch environment and folder as kept for the ticks, and when the seal was last checked.
+  var sdkFactsInput: (env: [String: String], cwd: String)?
+  var sdkFactsAt: Double?
+  /// The app is quitting: the seal flag is gone and no tick writes it again (set from the quit's thread, so under a lock, never the queue).
+  let sdkFactsWithdrawn = LockedFlag()
+  /// What the audit log was last told about the SDK facts (one row per change, not one per check).
+  var sdkFactsReported = SdkHostFacts.Reported()
+  /// The folders the bridge asked profiles for (`sdk-host-requests/`), kept for this run.
+  var sdkFactsRequested: [String] = []
   public var holdsSessionLock: Bool { statusLock.withLock { _holdsLock } }
   private var _holdsLock = false
 
@@ -415,6 +431,7 @@ public final class Supervisor: @unchecked Sendable {
     default: break
     }
     guard !refusesForUnreadableConfig("start") else { return }
+    if mainRuntimeBlocksPane() { return }  // Main runs on the SDK (or its runtime is unreadable): no pane
     guard tryLock() else { return fail(.startFailed(SupervisorNotice.anotherInstanceDetail)) }
     if holdsForUnansweredAttach() { return }
     doubt.attachRetry = nil
@@ -427,6 +444,7 @@ public final class Supervisor: @unchecked Sendable {
   }
 
   func launchLocked(kind: StartKind) {
+    if mainRuntimeBlocksPane() { return }
     let env = launchEnv()
     guard let claude = resolveClaude(env: env) else {
       if retriesRestart(.claudeMissing) { return }
@@ -438,6 +456,8 @@ public final class Supervisor: @unchecked Sendable {
       if retriesRestart(.folderMissing) { return }
       return fail(.startFailed("the agent folder \(cwd) does not exist"))
     }
+
+    resealAfterSignerChange(claude: claude, announce: true)  // a re-sign by the same team keeps the confirmed launch confirmed
 
     // "Start anyway" skips the check for exactly this cold launch; every launch attempt, of any kind, spends it.
     let skipCheck = skipTakeoverOnce && kind == .cold
@@ -494,6 +514,7 @@ public final class Supervisor: @unchecked Sendable {
     // (the OS sandbox switch rides in the same settings, and a start that cannot carry it does not happen: OsSandboxLaunch.swift)
     var mcpPlanned: (file: String, bytes: Data)?
     if let why = mainGuards(&args, env: env, cwd: cwd, mcp: &mcpPlanned) { return fail(.startFailed(why)) }
+    publishSdkHostFacts(env: env, cwd: cwd)  // the bridge's SDK host reads these (SdkHostFactsTick.swift)
     let version = probe.cliVersion(claude: claude, env: env)
     if let why = sandboxRecheck(env: env, cwd: cwd, args: args, mcp: mcpPlanned) { return fail(.startFailed(why)) }
 
@@ -718,6 +739,9 @@ public final class Supervisor: @unchecked Sendable {
     recoveryTick(now)
     restartCheckTick(now)
     guardHookTick(now)
+    mainRuntimeTick(now)
+    sdkHostRequestsTick()
+    sdkHostFactsTick(now)
     publish()
   }
 
@@ -953,7 +977,10 @@ public final class Supervisor: @unchecked Sendable {
       apiKeyDialog: launch?.apiKeyOffer, safetyDialog: launch?.safetyOffer, safetyPhoneTold: launch?.safetyPhoneTold ?? false,
       devPhoneTold: launch?.devCard.phoneTold ?? false, bridgeLive: launch?.bridgeSeenLive ?? false,
       configUnreadable: configUnreadable, mainNarrowed: launch?.narrowed, launchPending: launchPendingNow, agentUnreachable: doubt.unreachable.told || doubt.unreachable.ownerAsked, tmuxWait: tmuxWaitNow,
-      runningArgs: recovery.confirmedArgs, devStartMode: launchStartMode)
+      runningArgs: recovery.confirmedArgs, devStartMode: launchStartMode,
+      mainRuntime: options.readsMainRuntime ? mainRuntime.active : nil,
+      mainRuntimeChange: options.readsMainRuntime && mainRuntime.invalid == nil && mainRuntime.desired != mainRuntime.active ? mainRuntime.desired : nil,
+      mainWaitsOnSdkHost: mainRuntime.waitsOnSdk)
     statusLock.withLock { _status = s }
   }
 

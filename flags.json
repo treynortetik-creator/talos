@@ -8,6 +8,17 @@
   ],
   "flags": [
     {
+      "name": "TALOS_APP_MAIN_BYPASS_ALLOWED",
+      "surface": "bridge",
+      "default": "off",
+      "key": "mainBypassAllowed",
+      "readers": ["apps/bridge/src/config.ts"],
+      "test": "flag:TALOS_APP_MAIN_BYPASS_ALLOWED",
+      "owner": "bridge",
+      "added": "2026-12-05",
+      "removeBy": null
+    },
+    {
       "name": "TALOS_APP_BRIDGE",
       "surface": "bridge",
       "default": "off",
@@ -88,6 +99,16 @@
       "legacy": "older than flags.json (a recovery switch)",
       "owner": "relay",
       "added": "2026-11-12",
+      "removeBy": null
+    },
+    {
+      "name": "IGNORE_X_REAL_IP",
+      "surface": "relay",
+      "default": "off",
+      "readers": ["apps/relay/src/env.ts", "apps/relay/src/client-ip.ts"],
+      "test": "flag:IGNORE_X_REAL_IP",
+      "owner": "relay",
+      "added": "2026-12-04",
       "removeBy": null
     },
     {
@@ -200,6 +221,16 @@
       "test": "flag:TALOS_APP_JOIN_DEV",
       "owner": "bridge",
       "added": "2026-12-03",
+      "removeBy": null
+    },
+    {
+      "name": "TALOS_SUPERVISE_APP",
+      "surface": "bridge",
+      "default": "off",
+      "readers": ["apps/bridge/src/supervisor/cli.ts"],
+      "legacy": "not an owner switch: the mark the Mac app's LaunchAgent plist sets (launchd.ts APP_MARK) so the supervisor refuses a moved home; cli.ts reads it once and deletes it so nothing it starts inherits it (#293)",
+      "owner": "bridge",
+      "added": "2026-12-05",
       "removeBy": null
     }
   ]

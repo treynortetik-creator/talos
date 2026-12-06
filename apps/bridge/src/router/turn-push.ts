@@ -17,6 +17,7 @@
 import {
   type MessageT,
   markdownToPlain,
+  newUlid,
   type ReplyOutcome,
   TURN_PUSH_FEATURE,
   WORKER_LIVE_STATES,
@@ -35,7 +36,7 @@ const KEY = 'turn_push:'
 const PAID = 'turn_paid:'
 /** The words of the one push sent the old way when the relay stops listing turn-push/1 while a turn owes one (a plain notice in its thread). */
 export const OLD_WAY_TEXT = 'New replies in this thread.'
-/** `at`: the last marked reply reached the hub; `first`: the turn's first one (a card older than it is another turn's). */
+/** `at`: the last marked reply reached the hub; `first`: when a card starts counting toward this turn's notification. */
 type Owed = { thread: string; text: string; at: number; first: number; heardAt: number }
 
 export type TurnPushDeps = {
@@ -117,7 +118,7 @@ export class TurnPush {
    * The hub, BEFORE it sends a session's reply (so a slow ack never puts the reply after its turn's end): `mark` when the reply goes out
    * with `push: false` because its turn now owes the push. Only while the relay takes turn pushes, for a dedicated session, and for a reply
    * the agent did not send silent. If what is owed cannot be written, the reply goes with its own push (no mark): it never fails over this.
-   * `undo` (a send that failed outright) puts back what was owed before.
+   * `undo` (a send that failed outright) puts back what was owed before if this reply still owns the record.
    */
   take(
     session: string,
@@ -130,10 +131,11 @@ export class TurnPush {
     const text = m.format === 'markdown' ? markdownToPlain(raw) : raw
     const now = this.d.now()
     let before: string | undefined
+    let written: string
     try {
       before = this.d.kvGet(KEY + session)
-      const first = before !== undefined ? (this.read(session)?.first ?? now) : now
-      this.write(session, { thread: m.thread_id, text, at: now, first, heardAt: now })
+      const first = before === undefined ? this.cardWindowStart(session, now) : (this.read(session)?.first ?? now)
+      written = this.write(session, { thread: m.thread_id, text, at: now, first, heardAt: now })
     } catch (err) {
       this.d.warn('turn push not owed: the reply pushes itself', { thread: session, error: (err as Error).message })
       return none
@@ -143,6 +145,7 @@ export class TurnPush {
       mark: true,
       undo: () => {
         try {
+          if (this.d.kvGet(KEY + session) !== written) return
           if (before === undefined) this.d.kvDelete(KEY + session)
           else this.d.kvSet(KEY + session, before)
         } catch {
@@ -234,6 +237,15 @@ export class TurnPush {
     }
   }
 
+  private cardWindowStart(session: string, firstReply: number): number {
+    const worker = this.d.file()?.threads[session]
+    if (!worker || !WORKER_LIVE_STATES.includes(worker.state)) return firstReply
+    const started = Date.parse(worker.turn_started_at ?? '')
+    const lastEnd = Date.parse(worker.last_turn_at ?? '')
+    if (!Number.isFinite(started) || started > firstReply || lastEnd >= started) return firstReply
+    return started
+  }
+
   private read(session: string): Owed | undefined {
     const raw = this.d.kvGet(KEY + session)
     if (raw === undefined) return undefined
@@ -253,7 +265,10 @@ export class TurnPush {
     return { thread: session, text: '', at: 0, first: 0, heardAt: 0 }
   }
 
-  private write(session: string, o: Owed): void {
-    this.d.kvSet(KEY + session, JSON.stringify(o))
+  private write(session: string, o: Owed): string {
+    // Two replies can carry the same words and reach the hub in the same millisecond.
+    const written = JSON.stringify({ ...o, revision: newUlid() })
+    this.d.kvSet(KEY + session, written)
+    return written
   }
 }

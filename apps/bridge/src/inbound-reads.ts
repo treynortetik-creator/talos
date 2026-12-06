@@ -45,7 +45,7 @@ export const readsFrames = {
         ctx.store.markSeen(id, ctx.clock.now(), 'ok')
         // an upload fetches up to 50 MB: it runs beside the queue (verified and marked seen first), so the reads behind it
         // are not held, and its own cap of two at once (src/files/put.ts) is what limits it
-        if (it.frame.type === 'files.put') void this.answerRead(it.frame)
+        if (it.frame.type === 'files.put' || it.frame.type === 'readiness.request') void this.answerRead(it.frame)
         else await this.answerRead(it.frame)
       })
       .catch((e) => {
@@ -203,6 +203,24 @@ export const readsFrames = {
               say({ mac: 'Search is not available on this Mac.', linux: 'Search is not available on this computer.' }),
             )
           out = readAnswerFrame(now(), V2_READ_RESPONSE_FOR[f.type], f.request_id, await ctx.search.query(f))
+          break
+        }
+        case 'readiness.request': {
+          const { welcomeReport } = await import('./welcome-report.ts')
+          out = readAnswerFrame(now(), 'readiness.response', f.request_id, { report: await welcomeReport(ctx.env) })
+          break
+        }
+        case 'thread.trace.request': {
+          const t = ctx.threadTrace
+          if (!t?.available)
+            return fail(
+              'internal',
+              say({
+                mac: 'No thread runs on the SDK on this Mac.',
+                linux: 'No thread runs on the SDK on this computer.',
+              }),
+            )
+          out = readAnswerFrame(now(), 'thread.trace.response', f.request_id, t.page(f))
           break
         }
         case 'memory.tree':

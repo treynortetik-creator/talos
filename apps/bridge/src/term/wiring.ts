@@ -6,9 +6,12 @@
 import { MAIN_TMUX_SESSION, SHELL_OPENED_PREFIX, ThreadId, TMUX_SOCKET } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice } from '../context.ts'
 import { cleanDeviceName } from '../enrollment.ts'
+import { configuredRuntime } from '../sdk-thread/default-runtime.ts'
+import { TerminalFlip } from '../sdk-thread/terminal-flip.ts'
 import type { PaneIO } from '../session/typed-command.ts'
 import { resolveOnPath, SUPERVISOR_FILES, testSocket } from '../supervisor/cli.ts'
 import { processEnv } from '../supervisor/launch-env.ts'
+import { isMacAppHome } from '../supervisor/main-config.ts'
 import { runTool } from '../supervisor/proc.ts'
 import {
   isValidSessionName,
@@ -17,9 +20,10 @@ import {
   REMOTE_TYPED_OPTION,
   TmuxCommands,
 } from '../supervisor/tmux-commands.ts'
+import { writeControl } from '../worker/files.ts'
 import { TermAudit } from './audit.ts'
 import { cleanEnv, type OpenSource, tmuxSourceOpener } from './control.ts'
-import { TermService } from './service.ts'
+import { TermService, type TermServiceDeps } from './service.ts'
 import { type ShellOpener, shellOpener, shellSockPath } from './shell-link.ts'
 
 export type TermWiringOptions = {
@@ -41,8 +45,55 @@ export type TermWiringOptions = {
   platform?: string
   /** Test seam: no terminal service at all, as on a Mac without tmux. */
   off?: boolean
+  /** Test seam: the terminal-on-demand controller (default: the real one on this config; null: none). */
+  flip?: NonNullable<TermServiceDeps['flip']> | null
   idleS?: number
   maxS?: number
+}
+
+/** Terminal on demand (sdk-thread/terminal-flip.ts) on this bridge's config: the one field, `runtime`, written through the config's own update. */
+export function terminalFlip(ctx: BridgeContext, home: string): TerminalFlip {
+  const flip = new TerminalFlip({
+    home,
+    clock: ctx.clock,
+    mainSdk: () => ctx.env.mainSdk === true,
+    mainPaneIsApps: () => isMacAppHome(home, ctx.env.userHome),
+    runtime: (id) => {
+      ctx.config.reloadIfChanged() // the owner may have edited it by hand
+      const t = ctx.config.thread(id)
+      return t ? configuredRuntime(ctx.config.config, t, ctx.config.sdkDefault) : null
+    },
+    inherited: (id) => ctx.config.thread(id)?.runtime === undefined,
+    defaultOn: () => ctx.config.sdkDefault,
+    setRuntime: (id, to, restoreDefault) => {
+      ctx.config.update(
+        (c) => ({
+          ...c,
+          threads: c.threads.map((t) => {
+            if (t.id !== id) return t
+            const { runtime: _old, ...rest } = t
+            return restoreDefault ? rest : { ...rest, runtime: to }
+          }),
+        }),
+        { flip: true }, // not told to the flip itself: only someone else's write is the owner's choice
+      )
+      return true
+    },
+    // the Mac's own Resume: a control wake, which the pane engine turns into a start (held until the SDK side has let go of the thread)
+    startPane: (thread) =>
+      writeControl(home, {
+        v: 1,
+        thread_id: thread,
+        message_ids: [],
+        at: new Date(ctx.clock.now()).toISOString(),
+        reason: 'control',
+        action: 'resume',
+      }),
+    audit: (e, f) => ctx.log.info(e, f ?? {}),
+  })
+  // the owner (config.patch, drive config, Settings) set the runtime himself: the flip's record goes, and nothing is given back over it
+  ctx.config.onRuntimeSet = (id) => flip.ownerSet(id)
+  return flip
 }
 
 /** The tmux session of a target: `main` is the agent's own, a thread id is that thread's own session (`t-<id>`), else none. */
@@ -98,11 +149,11 @@ export function tmuxPaneIO(o: TmuxKeysOptions): PaneIO {
   const run = o.run ?? runTool
   const cmd = (session: string, paneId?: string) => new TmuxCommands(o.tmux, o.configPath, session, o.socket, paneId)
   return {
-    async livePane(session) {
+    async livePane(session, expectedPid) {
       if (!isValidSessionName(session)) return null
       const r = await run(cmd(session).paneState(), o.env, 5_000)
       const st = r.ok ? parsePaneState(r.out) : null
-      return st && !st.dead ? st.paneId : null
+      return st && !st.dead && (expectedPid === undefined || st.pid === expectedPid) ? st.paneId : null
     },
     write: (session, paneId, bytes) => keys.writeKeys(session, paneId, bytes),
     async captureEscaped(session, paneId) {
@@ -186,7 +237,9 @@ export function createTermService(
     send: (frame) => ctx.transport.sendEphemeral(frame),
     openSource,
     audit: new TermAudit(ctx.store.db),
+    mainSdk: ctx.env.mainSdk === true,
     sessionOf: (t) => sessionOfTarget(ctx, t),
+    ...(o.flip === null ? {} : { flip: o.flip ?? terminalFlip(ctx, home) }),
     typeViewOpening: () => ctx.dialogs?.publishTabsWanted(), // the Mac stops pressing arrows there
     deviceOk: (id) => ctx.devices.pinnedKey(id) !== undefined,
     ...(openShell ? { openShell } : {}),

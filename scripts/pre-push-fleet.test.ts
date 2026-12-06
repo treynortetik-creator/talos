@@ -54,7 +54,13 @@ function setup() {
     'fleet-stop.sh',
   ])
     cpSync(join(here, f), join(clone, 'scripts', f))
-  writeFileSync(join(clone, 'scripts/gate.sh'), '#!/bin/sh\necho "gate $*" >> "$CALLS"\nexit 1\n')
+  mkdirSync(join(clone, 'scripts/gate'))
+  cpSync(join(here, 'gate/checks-stamp.sh'), join(clone, 'scripts/gate/checks-stamp.sh'))
+  cpSync(join(here, 'gate/group-run.pl'), join(clone, 'scripts/gate/group-run.pl'))
+  writeFileSync(
+    join(clone, 'scripts/gate.sh'),
+    '#!/bin/sh\necho "gate $*" >> "$CALLS"\n[ -f "$CALLS.ok" ] && exit 0\nexit 1\n',
+  )
   cpSync(join(repoRoot, '.githooks'), join(clone, '.githooks'), { recursive: true })
   ok(clone, ['config', 'core.hooksPath', join(clone, '.githooks')])
   writeFileSync(join(clone, 'README.md'), 'x\n')
@@ -386,5 +392,158 @@ describe('scripts/fleet-stop.sh (through the real hook, never --no-verify)', () 
     expect(r.refs()).toBe('')
     // clearing a stop that is not there is an error, not a quiet success
     expect(r.helper('fleet-stop.sh', '--clear', 'all').code).not.toBe(0)
+  })
+})
+
+describe('pre-push hook: refs/checks-ok/*', () => {
+  const GATE = '0123456789abcdef'
+  /** The stamp tag of `tip`, made by the real helper in the clone (it is kept at refs/checks-ok/<tip>); returns the tag's id. */
+  const stamp = (r: ReturnType<typeof setup>, tip: string, version = GATE) => {
+    const w = spawnSync('bash', [join(r.clone, 'scripts/gate/checks-stamp.sh'), 'write', tip, version], {
+      cwd: r.clone,
+      env,
+      encoding: 'utf8',
+    })
+    if (w.status !== 0) throw new Error(`checks-stamp write: ${w.stderr}`)
+    return w.stdout.trim()
+  }
+  const mainTip = (r: ReturnType<typeof setup>) => r.ok(r.clone, ['rev-parse', 'HEAD'])
+
+  it('lets the stamp of a commit main already has through, and never starts the gate', () => {
+    const r = setup()
+    const tip = mainTip(r)
+    stamp(r, tip)
+    const p = r.push(`refs/checks-ok/${tip}:refs/checks-ok/${tip}`)
+    expect(p.code, p.err).toBe(0)
+    expect(p.gateCalled).toBe(false)
+    expect(r.ok(r.origin, ['for-each-ref', '--format=%(refname)', 'refs/checks-ok/'])).toBe(`refs/checks-ok/${tip}`)
+  })
+
+  it('refuses a stamp for a commit that is neither in the same push as a branch nor on main: a tag would carry it unscanned', () => {
+    const r = setup()
+    const base = mainTip(r)
+    const tree = r.ok(r.clone, ['rev-parse', 'HEAD^{tree}'])
+    const loose = r.ok(r.clone, ['commit-tree', tree, '-p', base, '-m', 'unscanned'])
+    stamp(r, loose)
+    const p = r.push(`refs/checks-ok/${loose}:refs/checks-ok/${loose}`)
+    expect(p.code).not.toBe(0)
+    expect(p.err).toContain('pre-push: REFUSED: refs/checks-ok/<sha> holds only a checks-only stamp')
+    expect(r.ok(r.origin, ['for-each-ref', 'refs/checks-ok/'])).toBe('')
+  })
+
+  it("refuses a ref under refs/checks-ok/ that is not a stamp tag of its own name: a commit, another commit's stamp, a tag with extra words", () => {
+    const r = setup()
+    const tip = mainTip(r)
+    const tree = r.ok(r.clone, ['rev-parse', 'HEAD^{tree}'])
+    const other = r.ok(r.clone, ['commit-tree', tree, '-p', tip, '-m', 'other'])
+    const good = stamp(r, tip)
+    const extra = r.ok(
+      r.clone,
+      ['mktag'],
+      `object ${tip}\ntype commit\ntag checks-ok-${tip.slice(0, 12)}\ntagger Talos Gate <gate@example.com> 1 +0000\n\nchecks-only PASS gate=${GATE}\nand more words\n`,
+    )
+    for (const [what, sha, name] of [
+      ['a plain commit', tip, tip],
+      ["another commit's stamp", good, other],
+      ['a tag with extra words', extra, tip],
+      ['a name that is not a sha', good, 'latest'],
+    ] as const) {
+      const p = r.push(`${sha}:refs/checks-ok/${name}`)
+      expect(p.code, what).not.toBe(0)
+      expect(p.err, what).toContain('pre-push: REFUSED: refs/checks-ok/<sha>')
+    }
+  })
+
+  /** A new commit on a side branch, not on main (no ref holds it yet). */
+  const sideCommit = (r: ReturnType<typeof setup>, msg: string) => {
+    const tree = r.ok(r.clone, ['rev-parse', 'HEAD^{tree}'])
+    return r.ok(r.clone, ['commit-tree', tree, '-p', mainTip(r), '-m', `${msg}\n\nVerified: none - fixture`])
+  }
+
+  it('lets a branch and its stamp go in one push (the branch is gated beside it)', () => {
+    const r = setup()
+    const tip = sideCommit(r, 'side')
+    stamp(r, tip)
+    writeFileSync(`${r.T}/calls.log.ok`, '')
+    const p = r.push(`${tip}:refs/heads/ready/m/side`, `refs/checks-ok/${tip}:refs/checks-ok/${tip}`)
+    expect(p.code, p.err).toBe(0)
+    expect(r.ok(r.origin, ['for-each-ref', '--format=%(refname)', 'refs/checks-ok/'])).toBe(`refs/checks-ok/${tip}`)
+  })
+
+  it('lets the stamp go after its branch is already on the remote (git leaves an up-to-date ref out of the hook input)', () => {
+    const r = setup()
+    const tip = sideCommit(r, 'side2')
+    expect(r.ok(r.clone, ['push', '-q', '--no-verify', 'origin', `${tip}:refs/heads/ready/m/side2`])).toBe('')
+    stamp(r, tip)
+    const p = r.push(`refs/checks-ok/${tip}:refs/checks-ok/${tip}`)
+    expect(p.code, p.err).toBe(0)
+    expect(p.gateCalled).toBe(false)
+    expect(r.ok(r.origin, ['for-each-ref', '--format=%(refname)', 'refs/checks-ok/'])).toBe(`refs/checks-ok/${tip}`)
+  })
+
+  it('refuses the after-the-branch stamp when the push url is not the fetch url: the branch is on the fetch repo only', () => {
+    const r = setup()
+    const tip = sideCommit(r, 'side3')
+    expect(r.ok(r.clone, ['push', '-q', '--no-verify', 'origin', `${tip}:refs/heads/ready/m/side3`])).toBe('')
+    const other = join(dirname(r.origin), 'other.git')
+    r.ok(dirname(r.origin), ['init', '-q', '--bare', '-b', 'main', other])
+    r.ok(r.clone, ['remote', 'set-url', '--push', 'origin', other])
+    stamp(r, tip)
+    const p = r.push(`refs/checks-ok/${tip}:refs/checks-ok/${tip}`)
+    expect(p.code).not.toBe(0)
+    expect(p.err).toContain('pre-push: REFUSED: refs/checks-ok/<sha>')
+    expect(r.ok(other, ['for-each-ref', 'refs/checks-ok/'])).toBe('')
+  })
+
+  it('lets the after-the-branch stamp through when a pushInsteadOf rewrite only respells the same repo', () => {
+    const r = setup()
+    const tip = sideCommit(r, 'side4')
+    expect(r.ok(r.clone, ['push', '-q', '--no-verify', 'origin', `${tip}:refs/heads/ready/m/side4`])).toBe('')
+    // the push url becomes file://<path>: the same repository, spelled another way
+    r.ok(r.clone, ['config', `url.file://${r.T}/.pushInsteadOf`, `${r.T}/`])
+    expect(r.ok(r.clone, ['remote', 'get-url', '--push', 'origin'])).toBe(`file://${r.origin}`)
+    stamp(r, tip)
+    const p = r.push(`refs/checks-ok/${tip}:refs/checks-ok/${tip}`)
+    expect(p.code, p.err).toBe(0)
+    expect(r.ok(r.origin, ['for-each-ref', '--format=%(refname)', 'refs/checks-ok/'])).toBe(`refs/checks-ok/${tip}`)
+  })
+
+  it('still refuses the after-the-branch stamp when a pushInsteadOf rewrite points at another repository', () => {
+    const r = setup()
+    const tip = sideCommit(r, 'side5')
+    expect(r.ok(r.clone, ['push', '-q', '--no-verify', 'origin', `${tip}:refs/heads/ready/m/side5`])).toBe('')
+    const other = join(r.T, 'other.git')
+    r.ok(r.T, ['init', '-q', '--bare', '-b', 'main', other])
+    r.ok(r.clone, ['config', `url.${r.T}/other.pushInsteadOf`, `${r.T}/origin`])
+    expect(r.ok(r.clone, ['remote', 'get-url', '--push', 'origin'])).toBe(other)
+    stamp(r, tip)
+    const p = r.push(`refs/checks-ok/${tip}:refs/checks-ok/${tip}`)
+    expect(p.code).not.toBe(0)
+    expect(p.err).toContain('pre-push: REFUSED: refs/checks-ok/<sha>')
+    expect(r.ok(other, ['for-each-ref', 'refs/checks-ok/'])).toBe('')
+  })
+
+  it('refuses a nested tag, and a tag on a blob or a tree, even under the right name', () => {
+    const r = setup()
+    const tip = mainTip(r)
+    const good = stamp(r, tip)
+    const tagOf = (obj: string, type: string) =>
+      r.ok(
+        r.clone,
+        ['mktag'],
+        `object ${obj}\ntype ${type}\ntag checks-ok-${obj.slice(0, 12)}\ntagger Talos Gate <gate@example.com> 1 +0000\n\nchecks-only PASS gate=${GATE}\n`,
+      )
+    const blob = r.ok(r.clone, ['hash-object', '-w', '--stdin'], 'x\n')
+    const tree = r.ok(r.clone, ['rev-parse', 'HEAD^{tree}'])
+    const cases: [string, string, string][] = [
+      ['a tag of the stamp', tagOf(good, 'tag'), good],
+      ['a tag on a blob', tagOf(blob, 'blob'), blob],
+      ['a tag on a tree', tagOf(tree, 'tree'), tree],
+    ]
+    for (const [what, sha, name] of cases) {
+      const p = r.push(`${sha}:refs/checks-ok/${name}`)
+      expect(p.code, what).not.toBe(0)
+      expect(p.err, what).toContain('pre-push: REFUSED: refs/checks-ok/<sha>')
+    }
   })
 })

@@ -6,33 +6,31 @@
 //   talos-app supervise stop       ask the running supervisor to stop Main (it stays stopped, across reboots, until `start`)
 //   talos-app supervise start      ask it to start Main again (--anyway: past another session holding the channels, once)
 // One supervisor per Talos home: supervisor.lock holds the pid and start token of the one that runs.
+
 import { randomBytes, randomUUID } from 'node:crypto'
 import {
-  appendFileSync,
-  closeSync,
-  constants,
   existsSync,
   mkdirSync,
-  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
   rmSync,
   statSync,
-  unlinkSync,
   writeFileSync,
-  writeSync,
 } from 'node:fs'
-import { delimiter, isAbsolute, join, resolve } from 'node:path'
-import { MAIN_TMUX_SESSION, type MainLaunchConfig, ThreadId, TMUX_SOCKET } from '@talos-app/protocol'
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
+import { MAIN_TMUX_SESSION, ThreadId, TMUX_SOCKET, type WorkerPort } from '@talos-app/protocol'
 import { mainClaudeDir } from '../claude-dir.ts'
+import { resolveClaude } from '../claude-path.ts'
 import type { CliIO } from '../cli-main.ts'
 import type { BridgeEnv } from '../config.ts'
 import { DeviceStore } from '../devices.ts'
-import { processStartTime } from '../proc-identity.ts'
+import { findTranscript } from '../session-transcript.ts'
 import { bridgeLiveness, readStatusFile } from '../status-file.ts'
 import { writeControl } from '../worker/files.ts'
+import { CONTROL_WORDS, queueControl, stoppedAfter } from './control-file.ts'
+import { holdsLock, lockHolder, releaseLock, SUPERVISOR_FILES, takeLock } from './lock.ts'
 import { ENV_MARKER, LoginEnvCache, loginShellEnvAsync, parseLoginEnv } from './login-env.ts'
 
 export { parseLoginEnv }
@@ -51,17 +49,23 @@ import {
 } from '../worker-lifecycle/index.ts'
 import { firstStartWiring } from './first-start-wiring.ts'
 import { buildLaunchEnv, processEnv } from './launch-env.ts'
-import { MainSupervisor } from './main.ts'
+import { isMacAppHome, readSupervisorConfig } from './main-config.ts'
+import { macMainWiring } from './main-mac-wiring.ts'
+import { mainPaneHost } from './main-pane-host.ts'
+import { MainRuntime } from './main-runtime.ts'
 import type { MainStateExtras } from './main-state.ts'
 import { ownerTeller, viewCommand } from './notices.ts'
-import { runTool, systemIdentity } from './proc.ts'
+import { systemIdentity } from './proc.ts'
 import { restartActorWiring } from './restart-wiring.ts'
 import { kitAnchor } from './rooted-kit.ts'
+import { startSupervisorSdk, superviseHost } from './sdk-mac-host.ts'
+import { makeSdkLink, realClock, restartAfterSignIn } from './sdk-wiring.ts'
+import { auditTo, refusedMoved, refusedSecond, refusedSettings } from './second-owner.ts'
 import type { SignInDriver } from './signin.ts'
 import { SignInDesk } from './signin-desk.ts'
 import { signInDriverFor } from './signin-wiring.ts'
 import { quitInOrder, startInOrder } from './supervise-order.ts'
-import { checkTakeover, parseAgents, procOf, readBotPid, readBridgePid } from './takeover.ts'
+import { checkTakeover, listClaudeAgents, procOf, readBotPid, readBridgePid } from './takeover.ts'
 import { superviseAttach, superviseThreads } from './thread-view.ts'
 import { TmuxPtyHost } from './tmux-host.ts'
 import { threadFolderReader, workerConfigReaders } from './worker-config.ts'
@@ -69,17 +73,7 @@ import { kitVendor, releaseHook } from './worker-hook.ts'
 import { workerPortFor } from './worker-port-wiring.ts'
 import { dedicatedThreads, MAIN_ENV_UNKNOWN } from './workers-wiring.ts'
 
-export const SUPERVISOR_FILES = {
-  config: 'supervisor.json',
-  status: 'supervisor-status.json',
-  log: 'supervisor.log',
-  lock: 'supervisor.lock',
-  control: 'supervisor-control',
-  /** The owner stopped Main: no start at the next supervisor start, until their `start`. */
-  stopped: 'supervisor-stopped',
-  tmuxConf: 'tmux.conf',
-  launchDir: 'launch',
-} as const
+export { holdsLock, lockHolder, releaseLock, SUPERVISOR_FILES, takeLock } from './lock.ts'
 
 /** The Mac's bundled tmux.conf (apps/desktop/Resources/tmux.conf), byte for byte; a test keeps the two the same. */
 export const TMUX_CONF = `# Used only by Talos: tmux -L talos -f <this file>. The owner's ~/.tmux.conf is never read.
@@ -118,73 +112,7 @@ bind-key -T root WheelDownPane select-pane -t = \\; send-keys -M
 
 // ---- settings ---------------------------------------------------------------------------------------------------------------
 
-/**
- * supervisor.json as the owner writes it; everything but `agent_dir` has a default. A field of the wrong type is an error,
- * never quietly the default (settings that cannot be read start nothing). Unknown fields are ignored.
- */
-export function readSupervisorConfig(home: string, userHome: string): MainLaunchConfig | { error: string } {
-  const path = join(home, SUPERVISOR_FILES.config)
-  let raw: unknown
-  try {
-    raw = JSON.parse(readFileSync(path, 'utf8'))
-  } catch {
-    return { error: existsSync(path) ? `${path} is not valid JSON` : `no ${path} (it needs at least "agent_dir")` }
-  }
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return { error: `${path} is not a JSON object` }
-  const o = raw as Record<string, unknown>
-  const bad = (field: string, want: string) => ({ error: `${path}: "${field}" must be ${want}` })
-  const isStrs = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === 'string')
-  for (const f of ['agent_dir', 'claude_path'] as const)
-    if (o[f] !== undefined && typeof o[f] !== 'string') return bad(f, 'a string')
-  for (const f of ['auto_restart', 'auto_confirm_restart', 'start_on_launch', 'workers'] as const)
-    if (o[f] !== undefined && typeof o[f] !== 'boolean') return bad(f, 'true or false')
-  if (o.args !== undefined && !isStrs(o.args)) return bad('args', 'a list of strings')
-  if (o.env !== undefined) {
-    if (o.env === null || typeof o.env !== 'object' || Array.isArray(o.env)) return bad('env', 'an object of strings')
-    if (!Object.values(o.env as Record<string, unknown>).every((v) => typeof v === 'string'))
-      return bad('env', 'an object of strings')
-    // the token is the tray's, read from its own file by the launch (oauth-token.ts): never named here
-    for (const k of ['CLAUDE_CODE_OAUTH_TOKEN', 'TALOS_APP_OAUTH_TOKEN_FILE'])
-      if (k in (o.env as Record<string, unknown>))
-        return {
-          error: `${path}: "env" may not set ${k} (the token comes from the tray's sign-in, ${'$'}TALOS_APP_HOME/claude-oauth-token)`,
-        }
-  }
-  const session = (o.session ?? {}) as Record<string, unknown>
-  if (typeof session !== 'object' || Array.isArray(session)) return bad('session', 'an object')
-  // a session id goes into Claude Code's argv: only ever a UUID, never something that could read as a flag (Fable R3-4)
-  if (session.id !== undefined && session.id !== null && !isSessionId(session.id))
-    return bad('session.id', "a session's id (a lowercase UUID)")
-  if (
-    session.previous_ids !== undefined &&
-    !(isStrs(session.previous_ids) && (session.previous_ids as string[]).every(isSessionId))
-  )
-    return bad('session.previous_ids', 'a list of session ids (lowercase UUIDs)')
-  // `conversation_seen` (the Mac's name, written here too); `had_turn` is what this supervisor wrote before, still read
-  for (const f of ['conversation_seen', 'had_turn'] as const)
-    if (session[f] !== undefined && typeof session[f] !== 'boolean') return bad(`session.${f}`, 'true or false')
-  const agentDir = o.agent_dir as string | undefined
-  if (!agentDir) return { error: `${path} has no "agent_dir"` }
-  const tilde = (p: string) => (p === '~' ? userHome : p.startsWith('~/') ? join(userHome, p.slice(2)) : p)
-  // a relative folder would mean "wherever the supervisor happened to start"
-  if (!isAbsolute(tilde(agentDir))) return bad('agent_dir', 'an absolute path (or one starting with ~/)')
-  return {
-    agentDir: resolve(tilde(agentDir)),
-    claudePath: tilde((o.claude_path as string | undefined) ?? 'auto'),
-    args: (o.args as string[] | undefined) ?? ['--dangerously-load-development-channels', 'server:talos-app'],
-    env: { ...((o.env as Record<string, string> | undefined) ?? {}) },
-    host: 'tmux',
-    autoRestart: (o.auto_restart as boolean | undefined) ?? true,
-    autoConfirmRestart: (o.auto_confirm_restart as boolean | undefined) ?? true,
-    startOnLaunch: (o.start_on_launch as boolean | undefined) ?? true,
-    workers: o.workers !== false,
-    session: {
-      id: (session.id as string | null | undefined) ?? null,
-      previousIds: (session.previous_ids as string[] | undefined) ?? [],
-      conversationSeen: session.conversation_seen === true || session.had_turn === true,
-    },
-  }
-}
+export { readSupervisorConfig } from './main-config.ts'
 
 /** The last session ids kept (the Mac keeps 5). */
 const PREVIOUS_IDS_KEPT = 5
@@ -215,78 +143,6 @@ function writePrivate(path: string, text: string): void {
   const tmp = `${path}.${process.pid}.tmp`
   writeFileSync(tmp, text, { mode: 0o600 })
   renameSync(tmp, path)
-}
-
-// ---- one supervisor per home ------------------------------------------------------------------------------------------------
-
-type LockHolder = { pid: number; start: string }
-
-function readLock(home: string): LockHolder | null {
-  try {
-    const held = JSON.parse(readFileSync(join(home, SUPERVISOR_FILES.lock), 'utf8')) as {
-      pid?: unknown
-      start?: unknown
-    }
-    return typeof held.pid === 'number' && typeof held.start === 'string' ? { pid: held.pid, start: held.start } : null
-  } catch {
-    return null
-  }
-}
-
-/** The supervisor that holds the lock, when it is still that process; null when none runs. */
-export function lockHolder(
-  home: string,
-  startOf: (pid: number) => string | null = (p) => processStartTime(p),
-): LockHolder | null {
-  const held = readLock(home)
-  return held && held.pid > 1 && startOf(held.pid) === held.start ? held : null
-}
-
-/**
- * Takes supervisor.lock: refused while another supervisor runs (its pid with the start token it wrote); a dead one's is taken
- * over. Two supervisors taking a stale lock at once both unlink and create, so the lock is read back after: only the one
- * whose pid and token it holds goes on (and each tick checks that again, `holdsLock`).
- */
-export function takeLock(home: string, startOf: (pid: number) => string | null = (p) => processStartTime(p)): boolean {
-  const path = join(home, SUPERVISOR_FILES.lock)
-  const mine = startOf(process.pid)
-  if (mine === null) return false // a lock nobody could check would read as stale to everyone
-  for (let i = 0; i < 2; i++) {
-    try {
-      const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600)
-      try {
-        writeSync(fd, JSON.stringify({ pid: process.pid, start: mine }))
-      } finally {
-        closeSync(fd)
-      }
-      return holdsLock(home, startOf)
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') return false
-    }
-    if (lockHolder(home, startOf)) return false
-    try {
-      unlinkSync(path)
-    } catch {
-      // another supervisor took it over first: the create above fails again, and its lock is read
-    }
-  }
-  return false
-}
-
-/** The lock still names this process (a supervisor that lost a takeover race finds out here and steps back). */
-export function holdsLock(home: string, startOf: (pid: number) => string | null = (p) => processStartTime(p)): boolean {
-  const held = readLock(home)
-  return held !== null && held.pid === process.pid && held.start === startOf(process.pid)
-}
-
-export function releaseLock(home: string, startOf: (pid: number) => string | null = (p) => processStartTime(p)): void {
-  if (holdsLock(home, startOf)) {
-    try {
-      unlinkSync(join(home, SUPERVISOR_FILES.lock))
-    } catch {
-      // gone
-    }
-  }
 }
 
 // ---- the owner's environment --------------------------------------------------------------------------------------------------
@@ -320,9 +176,13 @@ export function loginShellEnv(
   return parseLoginEnv(r.stdout?.toString() ?? '')
 }
 
-/** `auto` = `claude` on the launch PATH; an absolute path must be an executable file. */
+/**
+ * `auto` = `claude` on the launch PATH, else the installer's own folder under the launch HOME (claude-path.ts resolveClaude, the one
+ * resolver for it); an absolute path must be an executable file.
+ */
 export function resolveOnPath(program: string, env: Record<string, string>): string | null {
   const name = program === 'auto' ? 'claude' : program
+  if (name === 'claude') return resolveClaude(env.PATH, undefined, env.HOME) ?? null
   const isExec = (p: string) => {
     try {
       const st = statSync(p)
@@ -397,37 +257,8 @@ function mcpLogReasonIn(dir: string): string | null | undefined {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+export { findTranscript } from '../session-transcript.ts'
 export { mainClaudeDir }
-
-/**
- * Claude Code's transcript of `sessionId`: `<config>/projects/<folder name>/<id>.jsonl`, written once the session has its first
- * message (or an /exit). The folder name is the real path with non-alphanumerics as "-" (Claude Code shortens one over 200
- * characters with a hash), so the exact name is tried first and then every folder: the id is a UUID, so a hit anywhere is
- * this session (also after an agent_dir change, where resuming gives the explicit resume error instead of a quiet new
- * conversation under the old id). Null when there is none.
- */
-export function findTranscript(agentDir: string, sessionId: string, claudeDir: string): string | null {
-  const projects = join(claudeDir, 'projects')
-  let real = agentDir
-  try {
-    real = realpathSync(agentDir)
-  } catch {
-    // gone: the name as given
-  }
-  for (const d of new Set([real, agentDir])) {
-    const p = join(projects, d.replace(/[^A-Za-z0-9]/g, '-'), `${sessionId}.jsonl`)
-    if (existsSync(p)) return p
-  }
-  try {
-    for (const d of readdirSync(projects)) {
-      const p = join(projects, d, `${sessionId}.jsonl`)
-      if (existsSync(p)) return p
-    }
-  } catch {
-    // no projects folder yet
-  }
-  return null
-}
 
 /** Saved: a transcript exists anywhere. An id that is not a UUID is never looked up and counts as saved (it is resumed). */
 export function sessionSaved(agentDir: string, sessionId: string, claudeDir: string): boolean {
@@ -469,7 +300,10 @@ export function conversationEmpty(agentDir: string, sessionId: string, claudeDir
   }
 }
 
-/** The exit status of a supervisor refused because another one runs (the unit does not respawn it). */
+/**
+ * What an older supervisor exited with when another one ran. A supervisor now exits 0 then (with an audit line), so neither
+ * launchd (KeepAlive SuccessfulExit false) nor systemd respawns it; the unit keeps the status for such an older copy.
+ */
 export const ANOTHER_RUNS_EXIT = 3
 
 // ---- the systemd user unit ------------------------------------------------------------------------------------------------
@@ -492,7 +326,8 @@ Environment=TALOS_APP_HOME=${q(talosHome)}
 ExecStart=${q(bun)} ${q(cli)} supervise
 Restart=on-failure
 RestartSec=5
-# ${ANOTHER_RUNS_EXIT}: another supervisor already runs for this Talos home; respawning would only be refused again
+# ${ANOTHER_RUNS_EXIT}: what an older supervisor exited with when another one ran. A current one exits 0 then, which Restart=on-failure
+# does not respawn either; this line only keeps an older copy from being respawned
 RestartPreventExitStatus=${ANOTHER_RUNS_EXIT}
 KillMode=process
 
@@ -504,11 +339,12 @@ WantedBy=default.target
 // ---- the command ------------------------------------------------------------------------------------------------------------
 
 /** The OS `cmdSupervise` warns on (a test swaps it), and the warning. */
-export const superviseHost = { platform: process.platform as string }
+export { superviseHost }
 export const MAC_SUPERVISE_LINE = 'On a Mac, the Talos app runs thread sessions; this supervisor runs only Main.'
 export async function cmdSupervise(env: BridgeEnv, args: string[], io: CliIO): Promise<number> {
   const home = env.home
   const [sub] = args
+  if (sub === 'launchd') return (await import('./launchd.ts')).cmdSuperviseLaunchd(env, args.slice(1), io)
   if (sub === 'unit') {
     io.out(systemdUnit(process.execPath, resolve(import.meta.dir, '../cli.ts'), home))
     return 0
@@ -526,36 +362,49 @@ export async function cmdSupervise(env: BridgeEnv, args: string[], io: CliIO): P
     return 0
   }
   if (sub === 'stop' || sub === 'start') {
-    const ask = sub === 'start' && args.includes('--anyway') ? 'start-anyway' : sub
+    // who is stopping, on positive evidence only: inside Claude Code (CLAUDECODE) it is an agent session's stop; with a thread
+    // session's variables and no Claude Code, an agent's all the same. Anything else (a real terminal, ssh, a script) is the owner's
+    // own Stop, the plain `stop` word, which an agent's start can't clear: the restrictive default.
+    const agentVars = Boolean(process.env.TALOS_APP_WORKER_THREAD) || process.env.TALOS_SESSION_ROLE === 'worker'
     // Pantheon 2026-11-14: the agent may stop and start Main when asked; what stays the owner's is his own Stop. While it stands
     // (SUPERVISOR_FILES.stopped), the owner at a real terminal (a tty and not inside Claude Code) starts Main as before; from a
     // session (CLAUDECODE set, a faked tty or not: Fable R1-2) a start needs his recent words in a thread, or is refused in words.
-    const realTerminal = io.isTerminal !== false && !process.env.CLAUDECODE
-    if (
-      sub === 'start' &&
-      !realTerminal &&
-      existsSync(join(home, SUPERVISOR_FILES.stopped)) &&
-      !(await import('../on-request-cli.ts')).ownerAskedRecently(env)
-    ) {
+    const realTerminal = io.isTerminal !== false && !process.env.CLAUDECODE && !agentVars
+    const requestedAt = Date.now()
+    const agentStart = sub === 'start' && !realTerminal
+    const ownerStopped = agentStart && stopMarkerKind(home) === 'owner'
+    if (ownerStopped && !(await import('../on-request-cli.ts')).ownerAskedRecently(env)) {
       io.err(
         'talos-app: the owner stopped Main; he can start it from the phone, or ask for it in a thread first (a terminal alone does not count: one can be faked).',
       )
       return 1
     }
+    const stopWord = process.env.CLAUDECODE ? 'stop-session' : agentVars ? 'stop-terminal' : 'stop'
+    // Preserve the scope of a start authorized while no owner Stop stood until the supervisor takes it.
+    const startWord = agentStart && !ownerStopped ? 'start-agent' : 'start'
+    const ask = sub === 'stop' ? stopWord : args.includes('--anyway') ? (`${startWord}-anyway` as const) : startWord
     // the request is for the supervisor running NOW: one left for a later boot would act days after it was typed
     if (!lockHolder(home)) {
       io.err(`talos-app: no supervisor is running (start it with: systemctl --user start talos-supervisor)`)
       return 1
     }
     const control = join(home, SUPERVISOR_FILES.control)
-    writePrivate(control, `${ask}\n`)
-    // said as done only once the running supervisor took it (it looks every second): never claimed for a request it did not take
-    for (let i = 0; i < CONTROL_TAKE_WAIT_MS / 250 && existsSync(control); i++)
-      await new Promise((r) => setTimeout(r, 250))
-    if (existsSync(control)) {
-      rmSync(control, { force: true })
+    let timedOut = false
+    const queued = await queueControl(home, ask, requestedAt, async () => {
+      for (let i = 0; i < CONTROL_TAKE_WAIT_MS / 250 && existsSync(control); i++)
+        await new Promise((r) => setTimeout(r, 250))
+      if (existsSync(control)) {
+        rmSync(control, { force: true })
+        timedOut = true
+      }
+    })
+    if (!queued) {
+      io.err('talos-app: another supervisor request is pending. Try again.')
+      return 1
+    }
+    if (timedOut) {
       io.err(
-        `talos-app: the supervisor did not take the request in ${CONTROL_TAKE_WAIT_MS / 1000} s; nothing was asked (see: talos-app supervise status)`,
+        `talos-app: the supervisor did not take the request in ${CONTROL_TAKE_WAIT_MS / 1000} s (see: talos-app supervise status)`,
       )
       return 1
     }
@@ -567,7 +416,7 @@ export async function cmdSupervise(env: BridgeEnv, args: string[], io: CliIO): P
   if (sub === 'restart-thread') return superviseRestartThread(home, env.userHome, args.slice(1), io)
   if (sub !== undefined) {
     io.err(
-      `talos-app supervise: unknown ${sub} (status, unit, stop, start, attach, threads, restart-thread, or nothing to run it)`,
+      `talos-app supervise: unknown ${sub} (status, unit, launchd, stop, start, attach, threads, restart-thread, or nothing to run it)`,
     )
     return 2
   }
@@ -651,58 +500,39 @@ function releaseIdNow(): string {
 
 async function runSupervisor(home: string, userHome: string, io: CliIO): Promise<number> {
   mkdirSync(home, { recursive: true, mode: 0o700 })
+  const audit = auditTo(join(home, SUPERVISOR_FILES.log))
+  // the app's own helper (its plist is marked) never takes the Linux path: before the lock, any Main or any tmux
+  if (process.env.TALOS_SUPERVISE_APP === '1' && !isMacAppHome(home, userHome)) return refusedMoved(io, audit, home)
+  // the mark is the plist's word to this process alone: no login-shell read, thread session or tool below may inherit it
+  delete process.env.TALOS_SUPERVISE_APP
   const first = readSupervisorConfig(home, userHome)
-  if ('error' in first) {
-    io.err(`talos-app supervise: ${first.error}`)
-    return 1
-  }
-  if (!takeLock(home)) {
-    io.err('talos-app supervise: another supervisor already runs for this Talos home')
-    return ANOTHER_RUNS_EXIT
-  }
-  const audit = (event: string, fields: Record<string, string> = {}) => {
-    try {
-      appendFileSync(
-        join(home, SUPERVISOR_FILES.log),
-        `${JSON.stringify({ t: new Date().toISOString(), event, ...fields })}\n`,
-        {
-          mode: 0o600,
-        },
-      )
-    } catch {
-      // a full disk must not stop supervision
-    }
-  }
+  if ('error' in first) return refusedSettings(io, audit, first.error, superviseHost.platform === 'darwin')
+  if (!takeLock(home)) return refusedSecond(io, audit, lockHolder(home))
   const socket = testSocket(audit)
   if (socket === null) {
     releaseLock(home)
     io.err('talos-app supervise: TALOS_SUPERVISOR_TMUX_SOCKET must be a plain name, not default')
     return 1
   }
+  // a Mac's panes are the app's: this supervisor starts no tmux there. A Mac with none still runs (Main on the SDK needs none), and
+  // gets a host that refuses every call, never a tmux host named after a binary that is not there
+  const mac = isMacAppHome(home, userHome)
   const tmux = resolveOnPath('tmux', loginShellEnv() ?? processEnv())
-  if (!tmux || !(await TmuxPtyHost.usable(tmux))) {
+  if (!mac && (!tmux || !(await TmuxPtyHost.usable(tmux)))) {
     releaseLock(home)
     io.err('talos-app supervise: tmux 3.2 or newer is needed (install the tmux package)')
     return 1
   }
   const conf = join(home, SUPERVISOR_FILES.tmuxConf)
-  writePrivate(conf, TMUX_CONF)
-  const host = new TmuxPtyHost({
-    tmux,
-    configPath: conf,
-    session: MAIN_TMUX_SESSION,
-    ...(socket ? { socket } : {}),
-    identity: systemIdentity,
-    launchDir: join(home, SUPERVISOR_FILES.launchDir),
-  })
+  if (tmux) writePrivate(conf, TMUX_CONF)
+  const host = mainPaneHost({ tmux, conf, socket, launchDir: join(home, SUPERVISOR_FILES.launchDir) })
   const stoppedFlag = join(home, SUPERVISOR_FILES.stopped)
   /** `claude agents --json` of the owner's claude, with Main's environment; null when it cannot be read in 10 s. */
   const listAgents = async (mainEnv: Record<string, string>) => {
     const c = readSupervisorConfig(home, userHome)
     const claude = resolveOnPath('error' in c ? 'auto' : c.claudePath, mainEnv)
     if (!claude) return null
-    const r = await runTool([claude, 'agents', '--json'], mainEnv, 10_000)
-    return r.ok ? parseAgents(r.out) : null
+    return listClaudeAgents(claude, mainEnv)
   }
   /** A desktop notice (when this session has a notification service) and, for a stop, a line to the phone. Never waits. */
   const tellOwner = ownerTeller({
@@ -717,61 +547,71 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     statusPath: join(home, SUPERVISOR_FILES.status),
     writePrivate,
   })
+  let lifecycle: WorkerLifecycle | null = null
   let mainExtras: MainStateExtras | undefined
-  const main: MainSupervisor = new MainSupervisor({
-    host,
-    identity: systemIdentity,
-    session: MAIN_TMUX_SESSION,
-    // read at every start; settings that cannot be read start nothing (never quietly the defaults)
-    config: () => readSupervisorConfig(home, userHome),
-    saveSessionId: (id) => saveSessionId(home, id),
-    markConversationSeen: (id) => markConversationSeen(home, id),
-    // built again at every start: an owner who changes a profile and restarts gets the change
-    // Main's bridge uses this supervisor's Talos home (it writes the status.json read here), unless the settings name another
-    // the tray's sign-in, read at every start (oauth-token.ts): never logged
-    loginEnv: () => fsw.withToken({ ...(loginShellEnv() ?? processEnv()), TALOS_APP_HOME: home }),
-    resolveClaude: (p, e) => resolveOnPath(p, e),
-    isDir: (p) => {
-      try {
-        return statSync(p).isDirectory()
-      } catch {
-        return false
-      }
+  const macMain = mac ? macMainWiring(home, userHome, audit, { withToken: fsw.withToken, list: listAgents }) : undefined
+  const main = new MainRuntime(
+    home,
+    {
+      authExpired: () => signIn?.expired() ?? null, // the sign-in driver keeps who is waiting (signin.ts)
+      host,
+      identity: systemIdentity,
+      session: MAIN_TMUX_SESSION,
+      // read at every start; settings that cannot be read start nothing (never quietly the defaults)
+      config: () => readSupervisorConfig(home, userHome),
+      saveSessionId: (id) => saveSessionId(home, id),
+      markConversationSeen: (id) => markConversationSeen(home, id),
+      // built again at every start: an owner who changes a profile and restarts gets the change
+      // Main's bridge uses this supervisor's Talos home (it writes the status.json read here), unless the settings name another
+      // the tray's sign-in, read at every start (oauth-token.ts): never logged
+      loginEnv: () => fsw.withToken({ ...(macMain?.login() ?? loginShellEnv() ?? processEnv()), TALOS_APP_HOME: home }),
+      ...(macMain ? { macSdk: macMain.macSdk } : {}),
+      resolveClaude: (p, e) => resolveOnPath(p, e),
+      isDir: (p) => {
+        try {
+          return statSync(p).isDirectory()
+        } catch {
+          return false
+        }
+      },
+      newSessionId: () => randomUUID(),
+      now: () => performance.now() / 1000,
+      wallMs: () => Date.now(),
+      random: () => Math.random() * 2 - 1,
+      publish: (s, x) => {
+        mainExtras = x // what the restart actor reads Main waiting at (main-request.ts)
+        fsw.publish(s, x)
+      },
+      firstStart: fsw.firstStart,
+      notesShown: fsw.notesShown,
+      audit,
+      tell: (e) => tellOwner(e),
+      takeover: async (ours, mainEnv) =>
+        checkTakeover({
+          // the thread sessions this supervisor runs are ours too: never "another session holding the channel"
+          ourPgids: new Set([...ours, ...(lifecycle?.ownedPgids() ?? [])]),
+          botPid: readBotPid(
+            join(mainEnv.TELEGRAM_STATE_DIR || join(userHome, '.claude', 'channels', 'telegram'), 'bot.pid'),
+          ),
+          bridgePid: readBridgePid(join(mainEnv.TALOS_APP_HOME || home, 'bridge.pid')),
+          agents: await listAgents(mainEnv),
+          proc: (pid) => procOf(pid),
+        }),
+      listAgents: (mainEnv) => listAgents(mainEnv),
+      // Main's own config folder (its CLAUDE_CONFIG_DIR), never the supervisor's
+      sessionSaved: (dir, id, mainEnv) => sessionSaved(dir, id, mainClaudeDir(mainEnv, userHome)),
+      conversationEmpty: (dir, id, mainEnv) => conversationEmpty(dir, id, mainClaudeDir(mainEnv, userHome)),
+      readBridgeStatus: (talosHome) => readStatusFile(join(talosHome || home, 'status.json')),
+      // Claude Code in Main writes its log under Main's XDG_CACHE_HOME (from the login shell), not the supervisor's
+      mcpLogReason: (dir, mainEnv) => mcpLogReason(dir, mainEnv.XDG_CACHE_HOME || join(userHome, '.cache')),
     },
-    newSessionId: () => randomUUID(),
-    now: () => performance.now() / 1000,
-    wallMs: () => Date.now(),
-    random: () => Math.random() * 2 - 1,
-    publish: (s, x) => {
-      mainExtras = x // what the restart actor reads Main waiting at (main-request.ts)
-      fsw.publish(s, x)
-    },
-    firstStart: fsw.firstStart,
-    notesShown: fsw.notesShown,
-    audit,
-    tell: (e) => tellOwner(e),
-    takeover: async (ours, mainEnv) =>
-      checkTakeover({
-        // the thread sessions this supervisor runs are ours too: never "another session holding the channel"
-        ourPgids: new Set([...ours, ...(workersNow?.ownedPgids ?? [])]),
-        botPid: readBotPid(
-          join(mainEnv.TELEGRAM_STATE_DIR || join(userHome, '.claude', 'channels', 'telegram'), 'bot.pid'),
-        ),
-        bridgePid: readBridgePid(join(mainEnv.TALOS_APP_HOME || home, 'bridge.pid')),
-        agents: await listAgents(mainEnv),
-        proc: (pid) => procOf(pid),
-      }),
-    listAgents: (mainEnv) => listAgents(mainEnv),
-    // Main's own config folder (its CLAUDE_CONFIG_DIR), never the supervisor's
-    sessionSaved: (dir, id, mainEnv) => sessionSaved(dir, id, mainClaudeDir(mainEnv, userHome)),
-    conversationEmpty: (dir, id, mainEnv) => conversationEmpty(dir, id, mainClaudeDir(mainEnv, userHome)),
-    readBridgeStatus: (talosHome) => readStatusFile(join(talosHome || home, 'status.json')),
-    // Claude Code in Main writes its log under Main's XDG_CACHE_HOME (from the login shell), not the supervisor's
-    mcpLogReason: (dir, mainEnv) => mcpLogReason(dir, mainEnv.XDG_CACHE_HOME || join(userHome, '.cache')),
-  })
+    undefined,
+    undefined, // ask cards: the default (none)
+    macMain ? { paneGone: macMain.paneGone } : undefined,
+  )
   // Thread sessions (P3d2): the manager runs, publishes workers.json (workers_supported: false until P3d3; true only under the sandbox seam) and adopts what a
   // supervisor before it left running; with no dedicated thread it starts nothing.
-  const tokenRestart = fsw.tokenRestart(main, host, stoppedFlag)
+  const tokenRestart = fsw.tokenRestart(main, stoppedFlag)
   const loginEnv = new LoginEnvCache(
     () => loginShellEnvAsync(process.env.SHELL || '/bin/bash', processEnv()),
     () => performance.now() / 1000,
@@ -810,42 +650,41 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
   let signIn: SignInDriver | null = null // the supervisor's own sign-in (signin.ts)
   let signInDesk: SignInDesk | null = null
   // built after Main is attached (startInOrder), never before: its heartbeat runs on its own timer
-  const makeLifecycle = () =>
-    createWorkerLifecycle(
-      workerPortFor({
-        home,
-        userHome,
-        tmux: { bin: tmux, conf, socket, launchDir: join(home, SUPERVISOR_FILES.launchDir), identity: systemIdentity },
-        main,
-        launchCfg,
-        workersEnabled,
-        configReaders,
-        fencedFolders,
-        loginEnv,
-        withToken: fsw.withToken,
-        resolveOnPath,
-        claudeDirOf: mainClaudeDir,
-        sessionSaved,
-        findTranscript,
-        newSessionId: () => randomUUID(),
-        updateGovernor: () => updateGovernorOf(home),
-        releaseId: releaseIdNow,
-        signInCard: () => signInDesk?.cardState() ?? 'none',
-        pinnedKey: (id) => pairedDevices.pinnedKey(id),
-        holdsLock: () => holdsLock(home),
-        audit,
-      }),
-      {
-        now: () => Date.now(),
-        setTimeout: (f, ms) => setTimeout(f, ms),
-        clearTimeout: (h) => clearTimeout(h as never),
-      },
-    )
-  let lifecycle: WorkerLifecycle | null = null
-  let workersNow: WorkerSnapshot | null = null // workers.json as last published, and the process groups that are the lifecycle's
+  let workerPort: WorkerPort | null = null
+  const sdkLink = makeSdkLink() // the pane lifecycle's port and the SDK runner (built below) share one port and this link
+  const getWorkerPort = (): WorkerPort =>
+    (workerPort ??= workerPortFor({
+      home,
+      userHome,
+      tmux: tmux
+        ? { bin: tmux, conf, socket, launchDir: join(home, SUPERVISOR_FILES.launchDir), identity: systemIdentity }
+        : null,
+      main,
+      launchCfg,
+      workersEnabled,
+      configReaders,
+      fencedFolders,
+      loginEnv,
+      withToken: fsw.withToken,
+      resolveOnPath,
+      claudeDirOf: mainClaudeDir,
+      sessionSaved,
+      findTranscript,
+      newSessionId: () => randomUUID(),
+      listAgents,
+      updateGovernor: () => updateGovernorOf(home),
+      releaseId: releaseIdNow,
+      signInCard: () => signInDesk?.cardState() ?? 'none',
+      pinnedKey: (id) => pairedDevices.pinnedKey(id),
+      holdsLock: () => holdsLock(home),
+      sdk: sdkLink,
+      audit: configReaders.auditMove,
+    }))
+  const makeLifecycle = () => createWorkerLifecycle(getWorkerPort(), realClock)
+  let workersNow: WorkerSnapshot | null = null // workers.json as last published
   const workers = {
     entry: (id: string) => workersNow?.file.threads[id],
-    restart: async (id: string) => void (await lifecycle?.submit(`restart-${randomUUID()}`, id, { kind: 'restart' })),
+    restart: (id: string) => restartAfterSignIn(sdkLink, lifecycle, id),
   }
   signIn = signInDriverFor({
     home,
@@ -853,23 +692,18 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     claude: (env) => resolveOnPath(launchCfg()?.claudePath ?? 'auto', env),
     main,
     stoppedFlag,
+    runtime: () => launchCfg()?.runtime ?? null,
     threads: configReaders.threads,
     workers,
     audit,
   })
   // its link goes to the phone as a card, and the owner's signed code comes back (signin-desk.ts)
-  const desk = new SignInDesk({
-    home,
-    signIn,
-    pinnedKey: (id) => pairedDevices.pinnedKey(id),
-    audit,
-  })
+  const desk = new SignInDesk({ home, signIn, pinnedKey: (id) => pairedDevices.pinnedKey(id), audit })
   signInDesk = desk
   audit('supervisor_start', { pid: String(process.pid) })
   const control = join(home, SUPERVISOR_FILES.control)
   rmSync(control, { force: true }) // a request no supervisor was there to take is not this one's
-  // the owner's stop holds across supervisor restarts and reboots, until their start
-  // the lock is read back once more right before Main is touched (a takeover race settles here, not a tick later)
+  // the owner's stop holds across restarts and reboots, until their start; the lock is read back right before Main is touched (a takeover race settles here)
   const started = await startInOrder({
     holdsLock: () => holdsLock(home),
     lockLost: () => {
@@ -879,8 +713,25 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     attachMain: () => main.attachOrStart(first.startOnLaunch && !existsSync(stoppedFlag)),
     makeLifecycle,
   })
-  if (!started) return ANOTHER_RUNS_EXIT
+  if (!started) {
+    // lost the takeover race to another supervisor: it is the owner, so this one leaves quietly (see the lock check above)
+    audit('another_supervisor_running', { pid: String(process.pid) })
+    return 0
+  }
   lifecycle = started.lifecycle
+  const sdk = startSupervisorSdk(
+    {
+      home,
+      port: getWorkerPort,
+      configReaders,
+      audit: configReaders.auditMove,
+      link: sdkLink,
+      lifecycle: () => lifecycle,
+      resolveClaude: (e) => resolveOnPath(launchCfg()?.claudePath ?? 'auto', e),
+      authExpired: (thread) => signIn?.expired(thread) ?? null,
+    },
+    userHome,
+  )
   // the bridge is another process: what happens to a session reaches it as lines in worker-events.jsonl (event-log.ts)
   void logWorkerEvents(started.lifecycle, { home, audit })
   void (async () => {
@@ -905,11 +756,13 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
       mainIdle: () => main.idle(),
       mainDetach: () => main.detach(),
       lifecycleDetach: lc ? () => lc.detach() : null,
+      sdkStop: () => Promise.all([sdk.stop(), main.sdkIdle()]).then(() => {}),
     })
     audit('supervisor_exit', { why })
     releaseLock(home)
     done()
   }
+  const pollControl = mainControlPoll(home, main, audit)
   const timer = setInterval(async () => {
     if (stopping) return
     try {
@@ -919,15 +772,9 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
         await quit('lock lost')
         return
       }
-      const ask = claimControl(control, audit)
-      if (ask === 'stop') {
-        writePrivate(stoppedFlag, `${new Date().toISOString()}\n`)
-        await main.stop()
-      } else if (ask === 'start' || ask === 'start-anyway') {
-        rmSync(stoppedFlag, { force: true })
-        await main.start({ anyway: ask === 'start-anyway' })
-      }
+      if (!(await pollControl())) return
       await tokenRestart.tick()
+      sdk.tick() // its own in-flight guard (sdk-wiring.ts): a slow cold start never holds this loop
       await signIn?.tick()
       await desk.tick()
       await restartActor.tick()
@@ -955,7 +802,75 @@ const auditOnce = (audit: ((e: string, f?: Record<string, string>) => void) | un
 }
 
 /** The words `talos-app supervise start|stop` writes, each with one newline, and nothing else is ever acted on. */
-export const CONTROL_WORDS = ['start', 'start-anyway', 'stop'] as const
+export { CONTROL_WORDS }
+
+/**
+ * Who stopped Main, as the stop marker (SUPERVISOR_FILES.stopped) records it. The plain `stop` word is the owner's own Stop and
+ * writes only a time, which is also the format every marker had before agent stops existed, so any marker that does not say an
+ * agent wrote it is read as the owner's (the safe side: a terminal can't clear it).
+ */
+export function stopMarkerText(word: string, now: Date = new Date()): string {
+  const who = word === 'stop-session' ? 'session' : word === 'stop-terminal' ? 'terminal' : null
+  return who === null ? `${now.toISOString()}\n` : `${now.toISOString()}\nstopped-by: agent ${who}\n`
+}
+/**
+ * The stop marker to write for a stop word, or undefined to keep the one there: an agent's stop never turns the owner's standing
+ * Stop into one an agent can undo.
+ */
+export function stopMarkerAfter(home: string, word: string, now: Date = new Date()): string | undefined {
+  if (word !== 'stop' && stopMarkerKind(home) === 'owner') return undefined
+  return stopMarkerText(word, now)
+}
+function mainControlPoll(
+  home: string,
+  main: MainRuntime,
+  audit: (event: string, fields?: Record<string, string>) => void,
+) {
+  const path = join(home, SUPERVISOR_FILES.control)
+  let applying = false
+  return async () => {
+    if (applying) return false
+    const ask = main.status().phase === 'stopping' ? null : claimControl(path, audit)
+    if (ask) {
+      applying = true
+      try {
+        await applyControl(home, ask, main)
+      } finally {
+        applying = false
+      }
+    }
+    return true
+  }
+}
+
+export async function applyControl(
+  home: string,
+  ask: string | null,
+  main: Pick<MainRuntime, 'stop' | 'start'>,
+): Promise<void> {
+  const stoppedFlag = join(home, SUPERVISOR_FILES.stopped)
+  if (ask === 'stop' || ask === 'stop-session' || ask === 'stop-terminal') {
+    const text = stopMarkerAfter(home, ask)
+    if (text !== undefined) writePrivate(stoppedFlag, text)
+    await main.stop()
+  } else if (ask === 'start' || ask === 'start-anyway' || ask === 'start-agent' || ask === 'start-agent-anyway') {
+    if (ask.startsWith('start-agent') && stopMarkerKind(home) === 'owner') return
+    rmSync(stoppedFlag, { force: true })
+    await main.start({ anyway: ask.endsWith('-anyway') })
+  }
+}
+/** 'owner' (or an unreadable marker), 'agent' (a stop run from a session or a terminal), or 'none' when Main is not stopped. */
+export function stopMarkerKind(home: string): 'none' | 'owner' | 'agent' {
+  const path = join(home, SUPERVISOR_FILES.stopped)
+  if (!existsSync(path)) return 'none'
+  try {
+    return /^stopped-by: agent (?:session|terminal)$/m.test(readFileSync(path, 'utf8').slice(0, 256))
+      ? 'agent'
+      : 'owner'
+  } catch {
+    return 'owner'
+  }
+}
 const CONTROL_MAX_BYTES = 64
 
 /**
@@ -978,7 +893,15 @@ export function claimControl(path: string, audit?: (e: string, f?: Record<string
   try {
     const f = readSmallFile(mine, CONTROL_MAX_BYTES)
     const word = f.kind === 'data' ? /^([a-z-]+)\n?$/.exec(f.text)?.[1] : undefined
-    if (word !== undefined && (CONTROL_WORDS as readonly string[]).includes(word)) return word
+    if (word !== undefined && (CONTROL_WORDS as readonly string[]).includes(word)) {
+      // A later Stop can land between authorization and publication. The published inode
+      // carries the request time through the rename, including for an owner's signed Start.
+      if (word.startsWith('start') && stoppedAfter(dirname(path), Math.round(statSync(mine).mtimeMs))) {
+        audit?.('control_refused', { why: 'a newer Stop is standing' })
+        return null
+      }
+      return word
+    }
     audit?.('control_refused', { why: f.kind === 'data' ? 'not one of the control words' : 'not a small regular file' })
     return null
   } finally {

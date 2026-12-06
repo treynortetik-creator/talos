@@ -105,7 +105,8 @@ function mp3Frames(b: Buffer): { tag: Buffer; frames: Mp3Frame[]; xing: boolean 
   }
   if (frames.length === 0) return null
   const first = frames[0] as Mp3Frame
-  const at = first.off + 4 + first.side
+  const crcBytes = ((b[first.off + 1] as number) & 1) === 0 ? 2 : 0
+  const at = first.off + 4 + crcBytes + first.side
   const id = b.toString('latin1', at, at + 4)
   const xing = id === 'Xing' || id === 'Info' || b.toString('latin1', first.off + 36, first.off + 40) === 'VBRI'
   return { tag, frames, xing }
@@ -194,7 +195,7 @@ function joinWav(files: string[], out: string): boolean {
   return true
 }
 
-/** MP3 frames one after the other: the first file's tag, then every frame; a Xing/Info frame after the first piece is dropped. */
+/** Keep the first file's tag and every audio frame. A piece's duration header cannot describe the joined file. */
 function joinMp3(files: string[], out: string): boolean {
   const bufs: Buffer[] = []
   for (const [i, f] of files.entries()) {
@@ -202,8 +203,7 @@ function joinMp3(files: string[], out: string): boolean {
     const m = b ? mp3Frames(b) : null
     if (!b || !m) return false
     if (i === 0) bufs.push(m.tag)
-    for (const [j, fr] of m.frames.entries())
-      if (!(i > 0 && j === 0 && m.xing)) bufs.push(b.subarray(fr.off, fr.off + fr.len))
+    for (const fr of m.xing ? m.frames.slice(1) : m.frames) bufs.push(b.subarray(fr.off, fr.off + fr.len))
   }
   writeFileSync(out, Buffer.concat(bufs), { mode: 0o600 })
   return true

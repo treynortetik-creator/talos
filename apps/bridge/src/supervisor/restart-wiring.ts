@@ -55,7 +55,9 @@ type RestartInputsDeps = {
 /** The reasons' inputs this supervisor reads itself (config, approval, claude, the pane's clients). */
 export async function restartInputs(o: RestartInputsDeps): ReturnType<RestartActorDeps['inputs']> {
   const c = o.readCfg()
-  const clients = await o.host.clientActivities()
+  const started = o.main.launchEnv()
+  const sdk = started?.known ? started.env.TALOS_APP_MAIN_RUNTIME === 'sdk' : !('error' in c) && c.runtime === 'sdk'
+  const clients = sdk ? [] : await o.host.clientActivities()
   const attached = clients === null ? null : clients.length > 0
   const sessionId = o.main.status().sessionId
   if ('error' in c)
@@ -73,7 +75,7 @@ export async function restartInputs(o: RestartInputsDeps): ReturnType<RestartAct
   return {
     configOk: true,
     agentDirExists: existsSync(c.agentDir),
-    devChannels: c.args.includes(DEV_FLAG),
+    devChannels: c.runtime !== 'sdk' && c.args.includes(DEV_FLAG),
     approved: launchIsApproved(o.configPath, o.readCfg, c).ok,
     launchChannels: launchChannels(c.args),
     // the PATH Main starts with, not the service's own (systemd's is bare: a claude under ~/.local/bin reads as gone)
@@ -88,7 +90,7 @@ export function restartActorWiring(o: {
   home: string
   userHome: string
   audit: (e: string, f?: Record<string, string>) => void
-  main: MainSupervisor
+  main: Pick<MainSupervisor, 'status' | 'launchEnv' | 'start' | 'stop'>
   host: Pick<PtyHost, 'clientActivities'>
   stoppedFlag: string
   configPath: string

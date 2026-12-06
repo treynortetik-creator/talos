@@ -130,6 +130,8 @@ export const stopLabel = (r: StopReason): string => (r.kind === 'error' ? `error
 export type StopInput = {
   /** How long the file has been unchanged (ms). */
   quietMs: number
+  /** The end of the turn being classified, when the supervisor reported it. */
+  through?: number | undefined
   /** The session's process has exited: a tool_use without a result will never get one. */
   exited?: boolean
   /** workers.json says the session is in a turn: a repeat needs REPEAT_BUSY_N. */
@@ -139,7 +141,7 @@ export type StopInput = {
 type Rec = { row: Row; msg: Row; blocks: Row[] }
 
 /** The main chain's user and assistant records, oldest first. */
-function conversation(lines: readonly string[]): Rec[] {
+function conversation(lines: readonly string[], through?: number): Rec[] {
   const out: Rec[] = []
   for (const line of lines) {
     if (!line) continue
@@ -150,6 +152,7 @@ function conversation(lines: readonly string[]): Rec[] {
       continue
     }
     if (!isObj(row) || (row.type !== 'user' && row.type !== 'assistant') || row.isSidechain === true) continue
+    if (through !== undefined && (atOf(row) ?? Number.NEGATIVE_INFINITY) > through) continue
     const msg = isObj(row.message) ? row.message : {}
     const blocks = Array.isArray(msg.content) ? msg.content.filter(isObj) : []
     out.push({ row, msg, blocks })
@@ -285,8 +288,11 @@ function repeatRun(recs: readonly Rec[]): { count: number; run: Rec[]; open: boo
   return { count, run, open: true }
 }
 
-/** May the run of identical calls at the end of these lines (a file's end) have started before them? */
-export const runMayStartEarlier = (lines: readonly string[]): boolean => repeatRun(conversation(lines)).open
+/** Could an earlier read find the turn's records or the start of a repeated call sequence? */
+export function runMayStartEarlier(lines: readonly string[], through?: number): boolean {
+  const records = conversation(lines, through)
+  return (through !== undefined && records.length === 0) || repeatRun(records).open
+}
 
 type Pending = { name: string; input: unknown; uuid: string; at: number | undefined }
 /** The current turn's tool_uses that have no result yet, newest first. A turn starts at the last prompt and ends at an ended reply. */
@@ -329,7 +335,7 @@ function answerBefore(recs: readonly Rec[]): number | undefined {
 }
 
 export function classifyStop(lines: readonly string[], input: StopInput): StopReason {
-  const recs = conversation(lines)
+  const recs = conversation(lines, input.through)
   const last = recs[recs.length - 1]
   if (!last) return { kind: 'none' }
   const uuid = str(last.row.uuid)

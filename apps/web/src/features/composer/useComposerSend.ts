@@ -79,7 +79,8 @@ export function useComposerSend(o: {
   } = o
   const ready = chips.filter((c) => c.state === 'ready' && c.ref)
   const uploading = chips.some((c) => c.state === 'uploading')
-  const tooLong = text.length > MAX_MESSAGE_CHARS
+  // the trimmed text, as send() counts it: a full-length message with a trailing newline still goes as a message
+  const tooLong = text.trim().length > MAX_MESSAGE_CHARS
   const canSend = (text.trim().length > 0 || ready.length > 0) && !uploading
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: refs and state setters are stable; the list is kept as it was

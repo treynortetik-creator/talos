@@ -151,6 +151,8 @@ export const bridgeFrames = {
       case 'memory.file':
       case 'memory.results':
       case 'memory.graph_result':
+      case 'readiness.response':
+      case 'thread.trace.response':
       case 'speak.result':
       case 'fs.listing':
       case 'files.listing':
@@ -566,8 +568,12 @@ export const bridgeFrames = {
       via: 'app',
       created_at: new Date(this.d.clock.now()).toISOString(),
     }
-    const stamped = this.stampForApps(mkFrame(this.d.clock, 'message.stored', { client_msg_id: message.id, message }))
-    this.d.store.remember(`ef:${frame.ref}`, stamped.relay.seq)
+    const store = this.d.store
+    const stamped = store.db.transaction(() => {
+      const notice = this.stampForApps(mkFrame(this.d.clock, 'message.stored', { client_msg_id: message.id, message }))
+      store.remember(`ef:${frame.ref}`, notice.relay.seq)
+      return notice
+    })()
     this.fanOut(stamped)
     // The relay told the phone "ok" when it queued a notification tap. The Mac has now refused it, and the owner may be
     // away from the app: a row in the thread alone would leave them thinking it went through. Say so with a push.

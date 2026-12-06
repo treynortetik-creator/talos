@@ -40,7 +40,7 @@ const env = gateTestEnv({
   GIT_COMMITTER_NAME: 't',
   GIT_COMMITTER_EMAIL: 't@example.com',
 })
-const CHECKS = ['typecheck', 'lint', 'personal', 'size', 'retries', 'timing']
+const CHECKS = ['typecheck', 'lint', 'notices', 'personal', 'size', 'retries', 'timing']
 const SPEC = 'apps/web/test/threads/x.spec.ts'
 
 function repo() {
@@ -167,7 +167,7 @@ describe('the fast gate runs the change’s own browser specs on every project t
     expect(q.stdout).toContain('web-specs\n\ttest/threads/x.spec.ts')
   })
 
-  it('more changed specs than WEB_SPECS_MAX is the full gate, which names its own smoke-set cap; never a silent drop', () => {
+  it('more changed specs than WEB_SPECS_MAX is the full gate: every touched spec on Chromium, WebKit left to CI; never a silent drop', () => {
     const r = repo()
     r.commit({ [SPEC]: 'y\n', 'apps/web/test/threads/y.spec.ts': 'y\n', 'apps/web/test/threads/z.spec.ts': 'y\n' })
     const w = spawnSync('bash', ['scripts/gate.sh', '--plan', '--fast', '--base', r.base], {
@@ -183,7 +183,7 @@ describe('the fast gate runs the change’s own browser specs on every project t
   it('--checks-only plans no browser spec', () => {
     const r = repo()
     r.commit({ [SPEC]: 'y\n' })
-    expect(r.plan('--fast', '--checks-only').lines).toEqual(CHECKS)
+    expect(r.plan('--fast', '--checks-only').lines).toEqual([...CHECKS, 'pre-land'])
   })
 })
 
@@ -273,7 +273,13 @@ describe('gate.sh run: the browser step, its checks and the heavy lock', () => {
         env: { ...env, PATH: path },
         encoding: 'utf8',
       })
-    return { ...r, base, gate, lock: join(r.T, 'lock.log'), pnpmLog: join(bin, 'pnpm.log') }
+    const full = (extra: Record<string, string>) =>
+      spawnSync('bash', ['scripts/gate.sh', '--base', base], {
+        cwd: r.T,
+        env: { ...env, PATH: path, ...extra },
+        encoding: 'utf8',
+      })
+    return { ...r, base, gate, full, lock: join(r.T, 'lock.log'), pnpmLog: join(bin, 'pnpm.log') }
   }
 
   it('a fast gate with a spec takes the heavy lock (here refused it); one with no spec never calls it', () => {
@@ -310,6 +316,31 @@ describe('gate.sh run: the browser step, its checks and the heavy lock', () => {
     (existsSync(log) ? readFileSync(log, 'utf8') : '')
       .split('\n')
       .filter((l) => l.startsWith('pnpm exec playwright test'))
+
+  it(
+    'over the spec cap the Chromium run gets the full-set time limit; at the cap it keeps the planned one',
+    () => {
+      // a stand-in playwright that takes 3 s: past a 1 s planned limit, well inside a 60 s full-set limit
+      // timing-ok: the run time against the time limit is the behaviour under test
+      const slow = '#!/bin/sh\necho "pnpm $*" >> "$0.log"\ncase "$*" in *playwright*) sleep 3 ;; esac\nexit 0\n'
+      const limits = { WEB_SPECS_LIMIT: '1', WEB_SPECS_FULL_LIMIT: '60' }
+      const files = {
+        [SPEC]: 'y\n',
+        'apps/web/test/threads/y.spec.ts': 'y\n',
+        'apps/web/test/threads/z.spec.ts': 'y\n',
+      }
+      const over = runnable({ chromium: true, webkit: true }, { passThrough: true, pnpm: slow })
+      over.commit(files)
+      const o = over.full({ ...limits, WEB_SPECS_MAX: '2' }) // 3 specs: over the cap
+      expect(o.stderr).not.toContain('WEB_SPECS_LIMIT')
+      expect(o.stderr).toContain('tests (web browser specs, Chromium) ok')
+      const at = runnable({ chromium: true, webkit: true }, { passThrough: true, pnpm: slow })
+      at.commit(files)
+      const a = at.full({ ...limits, WEB_SPECS_MAX: '3' }) // exactly at the cap: the planned limit
+      expect(a.stderr).toContain('the web browser specs were stopped after 1 s (WEB_SPECS_LIMIT)')
+    },
+    scaled(120_000),
+  )
 
   it('the real run (a lock that passes through): desktop for every spec, iphone, iphone-se and pixel for the rest', () => {
     const r = runnable({ chromium: true, webkit: true }, { passThrough: true })

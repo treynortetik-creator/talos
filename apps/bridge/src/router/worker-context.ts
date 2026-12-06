@@ -215,10 +215,15 @@ export class WorkerContextFeed {
         session_id: e.session_id,
         scope: { thread_id: thread },
         source: 'hooks',
-        capabilities: [],
+        // an SDK thread's session is the runner's: the owner's Stop reaches it (session/sdk-stop.ts), so it says so; a pane's has none
+        capabilities: e.runtime === 'sdk' ? ['stop'] : [],
         rate_limits: [], // the plan's limits are one pool: main's state carries the newest reading of any session (usage-pool.ts)
         surfaces: [],
         at: reading?.at ?? e.started_at ?? e.last_turn_at ?? new Date(0).toISOString(),
+      }
+      if (e.runtime === 'sdk' && e.state === 'busy') {
+        state.busy = true
+        if (e.turn_started_at) state.turn_id = e.turn_started_at // the turn a Stop names
       }
       if (reading) {
         const reported = this.reportedWindow(thread, e.session_id)

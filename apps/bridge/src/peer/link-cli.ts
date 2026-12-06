@@ -5,6 +5,8 @@
 import {
   checkPeerInboxUrl,
   cleanPastedLinkCode,
+  isOnTailnet,
+  isTailnetName,
   PEER_DAILY_CAP_DEFAULT,
   PEER_DAILY_CAP_MAX,
   PEER_LINK_TTL_MS,
@@ -30,10 +32,16 @@ import {
   readInboundPeers,
   removeInboundPeer,
 } from './records.ts'
+import { readOwnTailnetSuffix, type TailnetSuffixReader } from './tailnet.ts'
 
 /** The redeem call: a fetch that takes a url and init (the real one is the guarded fetch). */
 export type RedeemFetch = (url: string, init: RequestInit) => Promise<Response>
-export type LinkCliDeps = { fetch?: RedeemFetch; resolve?: (host: string) => Promise<readonly string[]> }
+export type LinkCliDeps = {
+  fetch?: RedeemFetch
+  resolve?: (host: string) => Promise<readonly string[]>
+  /** Tests: the owner's own MagicDNS suffix (default: asked of the `tailscale` command). */
+  tailnetSuffix?: TailnetSuffixReader
+}
 
 export type LinkEnv = {
   env: BridgeEnv
@@ -51,6 +59,12 @@ const fail = (io: Pick<CliIO, 'err'>, text: string): number => {
   return 1
 }
 
+/** The line for a tailnet name that is not on the owner's own tailnet and resolved into a tailnet. */
+const NOT_OWN_TAILNET =
+  "This link points at a Tailscale machine that isn't on your own tailnet, so Talos didn't contact it. Nothing was linked."
+/** The line when Tailscale could not be read and the name resolved into a tailnet (a public answer, a Funnel host, still goes). */
+const COULDNT_READ_TAILNET =
+  "Talos couldn't read your Tailscale settings, so it didn't contact this Tailscale machine. Is Tailscale running? Nothing was linked."
 const REDEEM_TIMEOUT_MS = 10_000
 const REDEEM_BODY_MAX = 4096
 const TOO_MANY = (n: number): string => `this Talos already has ${n} linked agents.`
@@ -200,9 +214,17 @@ export async function cmdPeerAccept(
   }
 
   // 2. redeem at the other relay: https only, no redirects, no private addresses, ten seconds
+  // Tailnet addresses are allowed only for a name under the owner's OWN tailnet: a pasted code names a host chosen by someone else
+  const tailnetHost = isTailnetName(code.host)
+  const tailnet = tailnetHost ? await (e.deps.tailnetSuffix ?? readOwnTailnetSuffix)() : undefined
+  const ownTailnet = tailnet?.read === true && isOnTailnet(code.host, tailnet.suffix)
   const send: RedeemFetch =
     e.deps.fetch ??
-    createGuardedFetch({ timeoutMs: REDEEM_TIMEOUT_MS, ...(e.deps.resolve ? { resolve: e.deps.resolve } : {}) })
+    createGuardedFetch({
+      timeoutMs: REDEEM_TIMEOUT_MS,
+      ...(ownTailnet ? { allowTailnet: true } : {}),
+      ...(e.deps.resolve ? { resolve: e.deps.resolve } : {}),
+    })
   let status = 0
   let answer = ''
   try {
@@ -222,6 +244,8 @@ export async function cmdPeerAccept(
   } catch (err) {
     await undo()
     // only the host and the kind of failure: never the code, never what was sent
+    if (err instanceof BlockedAddressError && tailnetHost && !ownTailnet)
+      return fail(io, tailnet?.read === true ? NOT_OWN_TAILNET : COULDNT_READ_TAILNET)
     const why =
       err instanceof BlockedAddressError
         ? 'that host resolves to an address Talos will not contact'

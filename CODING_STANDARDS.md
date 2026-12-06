@@ -129,8 +129,12 @@ diff against every class below.
   `perl scripts/gate/group-run.pl <seconds> <cmd...>` (INT, then TERM, then KILL to the group; exit 142 at the limit), or the
   one-line form in the `talos-build` skill. After any run, check for your own leftover processes by pid. Enforced by: test
   `scripts/gate-group-run.test.ts` (the helper itself); using it: reviewer only.
-- **Copied text:** every string, comment and doc is your own wording; nothing from unlicensed sources. Enforced by: reviewer
-  only.
+- **Copied text:** every string, comment and doc is your own wording; nothing from unlicensed sources. One exception: a file
+  taken or ported from T3 Code (MIT, `github.com/pingdotgg/t3code`) keeps T3's wording. It starts with a one-line header naming
+  the T3 file and commit (`// Ported from t3code <path>, commit <sha8> (MIT, Copyright (c) 2026 T3 Tools Inc.; licence text:
+  THIRD_PARTY_NOTICES.md).`; `Adapted from` and `Taken from` count the same) and has a row in the "Adapted code" table of
+  `THIRD_PARTY_NOTICES.md`. No T3 names in anything a user sees. Enforced by: test `scripts/third-party-notices.test.ts`
+  (header and row both ways) for the exception; reviewer only for the rest.
 
 ## When a class repeats
 

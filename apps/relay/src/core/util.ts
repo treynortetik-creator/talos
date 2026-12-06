@@ -13,8 +13,9 @@ export function clientIp(
   headers: { realIp?: string | null | undefined; xff?: string | null | undefined },
   remote: string | undefined,
   hops: number,
+  ignoreRealIp = false,
 ): string {
-  return pickClientIp({ ...headers, remote, hops })
+  return pickClientIp({ ...headers, remote, hops, ignoreRealIp })
 }
 
 /** setTimeout that cannot exceed the 32-bit limit: re-arms itself for longer waits. */

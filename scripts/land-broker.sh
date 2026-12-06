@@ -18,6 +18,13 @@
 #   2. read-only checks in a throwaway worktree (<wt root>/broker-<name>): no merge commits, every commit carries a valid
 #      Verified: trailer (scripts/verified-trailer.sh in the mode the pre-push hook uses: TALOS_VERIFIED_TRAILER, else `git config
 #      talos.verifiedTrailer`, else observe: a miss is a log line, only enforce refuses), and the branch rebases onto origin/main.
+#   2b. the checks-only stamp: origin holds refs/checks-ok/<tip>, a tag that names exactly this tip and the gate version it was made with
+#      (scripts/gate/checks-stamp.sh: a hash of scripts/gate.sh and scripts/gate-inputs.txt): the gate of the merge base, the one the author
+#      ran; or, for a change that edits either file, the tip's own, and only while main's two files are what they were at the merge base
+#      (else REFUSED "the stamp is from an older gate than main's: rebase ..."). An origin that cannot be asked: WAITING. None, another
+#      tip's, or an old gate's: REFUSED "no checks-only stamp for <tip7>: run scripts/gate.sh
+#      --checks-only and push again". That refusal alone is not final for the tip (the stamp is pushed beside the same tip, so it is looked
+#      at again each pass). A stamp is not a pass: steps 4 and 5 still run in full.
 #   3. approval, for EVERY ready ref: a file $LAND_BROKER_APPROVE_DIR/<machine>__<name> (default ~/.talos-land/approve), one line
 #      "<tip> <base>" (full shas), written on this Mac by whoever read the diff; a remote machine cannot write it. The folder and
 #      the file must be this user's, not links, and not writable by group or others. It counts only when <tip> is the ready tip,
@@ -26,7 +33,8 @@
 #      the tip, looked at again every pass, and posted silently once per tip. The broker never writes or deletes an approval.
 #   4. the personal-data scan with the private list (scripts/check-ref-personal.sh, then scripts/stamp-personal-ok.sh): a list that
 #      is missing or empty is REFUSED, never skipped. Hits are logged as file:line only; no post or ref line carries any.
-#   5. the pre-land checks land.sh runs (tmp-sweep, setup-docs and pane-strings tests, biome, timing lint) under the heavy lock,
+#   5. the pre-land checks (tmp-sweep, setup-docs and pane-strings tests, biome, timing lint) under the heavy lock; the cheap ones also run
+#      in `gate.sh --checks-only` on the author's machine (scripts/land-broker.test.ts keeps the two lists equal), and still run here,
 #      then the gate (the tests run unwrapped; with LAND_BROKER_SEATBELT=1 they run inside the seatbelt, scripts/gate/broker-test.sb,
 #      through GATE_TEST_WRAP; the push never does): scripts/gate.sh --push of the rebased tree, in a clean environment (env -i, as land.sh): --full when the ref
 #      touches a gate input, apps/desktop/, e2e/ or a package.json, the fast gate otherwise. gate-push.sh owns the rebase, the
@@ -157,9 +165,12 @@ last_result() { # last_result <id> <tip>: "<verdict><TAB><text>" of the newest l
   [ -f "$RESULTS" ] || return 0
   awk -F'\t' -v id="$1" -v sha="$2" '$2 == id && $3 == sha { v = $4 "\t" $5 } END { if (v != "") print v }' "$RESULTS"
 }
-has_terminal() { # has_terminal <id> <tip>: 0 when that tip was LANDED or REFUSED once
+# has_terminal <id> <tip>: 0 when that tip was LANDED or REFUSED once. The one refusal that is not final is "no checks-only stamp":
+# the stamp is a ref pushed beside the same tip, so the answer to it comes without a new tip (it is looked at again each pass, and a
+# repeat of the same line is neither written nor posted again: record)
+has_terminal() {
   [ -f "$RESULTS" ] || return 1
-  awk -F'\t' -v id="$1" -v sha="$2" '$2 == id && $3 == sha && ($4 == "LANDED" || $4 == "REFUSED") { f = 1 } END { exit !f }' "$RESULTS"
+  awk -F'\t' -v id="$1" -v sha="$2" '$2 == id && $3 == sha && ($4 == "LANDED" || ($4 == "REFUSED" && $5 !~ /^no checks-only stamp/)) { f = 1 } END { exit !f }' "$RESULTS"
 }
 cmd_deliver() { # deliver <kind> <text>
   local kind="${1:-}" text silent=0 rc
@@ -496,6 +507,47 @@ run_in_wt() { # run_in_wt <logfile> <cmd...>: the command in the worktree, in th
   GATE_PID=""
   return "$rc"
 }
+# stamp_check <tip> <base>: the checks-only stamp of a ready ref (refs/checks-ok/<tip> on origin, made by scripts/gate/checks-stamp.sh from
+# the pin). A stamp is not a pass: the gate below still runs. Returns 0 (good); 1 (no stamp, or one that is not this tip's or its gate's:
+# STAMP_WHY is the one refusal line, the reason is in the broker log); 2 (origin could not be asked: STAMP_WHY is for a WAITING, as
+# stop_find's 2); 3 (the change edits the gate and main's gate moved since it was cut: STAMP_WHY says to rebase).
+# The gate version it must carry is the gate the author actually ran:
+#   - a change that leaves scripts/gate.sh and scripts/gate-inputs.txt alone was checked with the gate of its merge base; a branch cut before
+#     main's last gate edit is not refused for that (the broker's own rebase and gate are what keep it fresh);
+#   - a change that edits either file was checked with its own tip's gate, and only when main's two files are still what they were at the
+#     merge base: otherwise one edit to gate-inputs.txt would let an old gate.sh's stamp count, and the branch must rebase first.
+stamp_check() {
+  local tip="$1" base="$2" ref="refs/broker/checks-ok/$1" got want why="" rc f
+  STAMP_WHY="no checks-only stamp for ${tip:0:7}: run scripts/gate.sh --checks-only and push again"
+  g update-ref -d "$ref" >/dev/null 2>&1
+  g ls-remote --exit-code "$REMOTE" "refs/checks-ok/$tip" </dev/null >/dev/null 2>&1
+  rc=$?
+  if [ "$rc" = 2 ]; then log "stamp ${tip:0:7}: no refs/checks-ok/$tip on $REMOTE"; return 1; fi
+  if [ "$rc" != 0 ] || ! g fetch -q --no-tags "$REMOTE" "+refs/checks-ok/$tip:$ref" </dev/null >/dev/null 2>&1; then
+    STAMP_WHY="the checks-only stamp could not be read from origin: nothing was started; picked again next pass"
+    return 2
+  fi
+  got="$(cd "$REPO" && bash "$HELP/gate/checks-stamp.sh" form "$ref" "$tip" 2>/dev/null)" || why="the ref is not a stamp tag of this tip"
+  if [ -z "$why" ]; then
+    if [ -z "$(g diff --name-only "$base" "$tip" -- scripts/gate.sh scripts/gate-inputs.txt 2>/dev/null)" ]; then
+      want="$(cd "$REPO" && bash "$HELP/gate/checks-stamp.sh" version "$base" 2>/dev/null)" || why="the gate version of the merge base could not be read"
+    else
+      for f in scripts/gate.sh scripts/gate-inputs.txt; do
+        [ "$(g rev-parse "$REMOTE/main:$f" 2>/dev/null)" = "$(g rev-parse "$base:$f" 2>/dev/null)" ] && continue
+        g update-ref -d "$ref" >/dev/null 2>&1
+        log "stamp ${tip:0:7}: the change edits the gate and main's $f moved since it was cut"
+        STAMP_WHY="the stamp is from an older gate than main's: rebase onto main, run scripts/gate.sh --checks-only, push again"
+        return 3
+      done
+      want="$(cd "$REPO" && bash "$HELP/gate/checks-stamp.sh" version "$tip" 2>/dev/null)" || why="the gate version of the tip could not be read"
+    fi
+    [ -n "$why" ] || [ "$got" = "$want" ] || why="the stamp is from another gate version (stamp $got, wanted $want)"
+  fi
+  g update-ref -d "$ref" >/dev/null 2>&1
+  [ -z "$why" ] && return 0
+  log "stamp ${tip:0:7}: $why"
+  return 1
+}
 # scan_ref <tip> <base>: the personal-data scan with the private list. Prints nothing; sets SCAN_SAYS. 0 clean; 1 refused.
 scan_ref() {
   local tip="$1" base="$2" list="${LAND_BROKER_LIST:-}" out rc hits c
@@ -597,6 +649,14 @@ process_ref() {
     record "$id" "$tip" REFUSED "checks: a commit lacks a valid Verified: trailer (named in the broker log)"; wt_drop; return 0
   fi
   chk_int "$id" "$tip" "during the checks" || return 9
+  # the checks-only stamp: a branch that never ran scripts/gate.sh --checks-only does not get a lander pass in its place
+  stamp_check "$tip" "$base"
+  rc=$?
+  case "$rc" in
+    0) ;;
+    2) record "$id" "$tip" WAITING "$STAMP_WHY"; wt_drop; return 0 ;;
+    *) record "$id" "$tip" REFUSED "$STAMP_WHY"; wt_drop; return 0 ;;
+  esac
   if ! git -C "$WT" -c core.hooksPath=/dev/null rebase -q "$REMOTE/main" >/dev/null 2>&1; then
     git -C "$WT" -c core.hooksPath=/dev/null rebase --abort >/dev/null 2>&1
     record "$id" "$tip" REFUSED "checks: the branch does not rebase onto main (a conflict)"; wt_drop; return 0

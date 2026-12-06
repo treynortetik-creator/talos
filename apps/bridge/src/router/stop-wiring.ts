@@ -1,6 +1,7 @@
 // The router's side of "say why the agent stopped": builds the stop watch (stop-watch.ts) from the bridge's own pieces.
 import { threadSessionMode } from '@talos-app/protocol'
 import { claudeConfigDir } from '../claude-dir.ts'
+import { realClock } from '../clock.ts'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { WorkersReader } from '../worker/files.ts'
 import { lastRecordUuid, type SessionErrorWatch, SINCE_SLACK_MS } from './session-error-watch.ts'
@@ -94,6 +95,7 @@ export function wireStopWatch(
   return new StopWatch({
     claudeDir: () => claudeDirOf(ctx),
     clock: ctx.clock,
+    monotonicNow: ctx.clock === realClock ? () => performance.now() : undefined,
     file: () => workers().read(),
     dedicated: (t) => threadSessionMode(ctx.config.config, t) === 'dedicated',
     sinceMs: ctx.clock.now() - SINCE_SLACK_MS,

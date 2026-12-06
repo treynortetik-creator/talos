@@ -183,8 +183,15 @@ The owner asks his agent to change a Talos setting and it is done; he is told at
 
 ## An agent in Talos (owner ruling 2026-11-17)
 
-Talos.app can be put on the screen-control allowed list like any app (same consent card, same signature-bound entry), so an agent
-can look at, click and type in Talos's own window: open a thread, write, send. Two things are closed and have no switch:
+The Mac setting "Let my agent use any app" (`screen_any_app` in desktop.json, on by default) lets an agent see and drive any app
+on that Mac, Terminal, iTerm and Script Editor included, with no per-app card. It is global, and its off switch brings back the
+per-app allowed list below, which stays stored. Even with it on, these stay list-only (they work only if the owner added them to the
+allowed list): iPhone Mirroring, System Settings, Keychain Access, Passwords and every web browser (Safari, Chrome, Firefox, Arc,
+Edge, Brave, Chromium, Opera, Vivaldi, Orion, their beta and canary builds too), because a browser can show the Talos web app and
+its cards. Agents use the agent browser for the web. The lock screen and the system's password and permission prompts (`ScreenDenied`) are never usable,
+and macOS's own Screen Recording and Accessibility permissions still apply. With it off, Talos.app can be put on the allowed list
+like any app (same consent card, same signature-bound entry). Either way an agent can look at, click and type in Talos's own window:
+open a thread, write, send. Two things are closed and have no switch, in both modes:
 
 1. **Input an agent sends never answers an approval card or a permission prompt.** That covers Approve, Deny, Kill, Revise, Always
    allow, a dialog card's options, the needs-you popup, a sheet, an alert and any button that answers one, by click, by Return or
@@ -418,9 +425,13 @@ the backstop: it cannot stop a change, it tells the owner about one.
   installed their deny rules still keep a session from running `talos-app peer` and `talos-app devices` at all: the opt-in lock. A faked terminal (`script`) skips the lock and every agent check above (a terminal returns before them), so against a faked terminal only the guards (`install-guards`) hold. A keychain-wide key store (the macOS Keychain, the Secret Service) keys an item by name for the whole account, so the bridge keeps every peer secret under `com.talos.app.peer.<h>`, h being the first 16 hex of SHA-256 of the real path of the Talos home (`apps/bridge/src/secrets/home-scope.ts`): two homes on one account never share or overwrite a secret, and an agent may link from any home. A secret kept before this under the plain name is moved (written only if the home's own item is still missing, read back, then deleted) only by the account's default home (`~/.config/talos/app` of the password-database home, compared by real path); every other home never moves or deletes it, even when no default home exists yet. A home that is not the default may only COPY it (`apps/bridge/src/peer/secret-store.ts`): for a peer name that its own `config.json` lists, written to its own item only if still missing and read back, leaving the plain item untouched. The two homes' secrets cannot be told apart, so the copy is marked (`peer-copied.json`: name and time, never the secret) and a send the other side rejects with 401 or 403 says the link needs re-linking; the relink line is said once per peer, and the mark goes when the peer is linked again, removed, or a send to it lands. A home made up by any program of this user (for example with `TALOS_APP_HOME` and a config that names a peer) can copy a legacy peer secret; that gives it nothing new, because that user's programs can read the legacy item anyway, and the copy exists so a real second home keeps working. Moving or renaming a Talos home folder changes its name, so its key-store items are orphaned and the peers must be re-linked. The per-home file store is already per home. Everything
   else a person could ask the agent to do, it may (the kit's update, rollback and restore, adopt, apps scan, install-ask-rules,
   install-guards, supervise start and stop among them); `internal` rows (hook, start, supervise, guards refresh) are run by
-  Talos itself, which nothing enforces. One thing stays the owner's inside `supervise start`: while his own Stop stands, a start
-  from a session (no terminal, or one inside Claude Code: a faked one) needs his recent words in a thread; the owner at a real
-  terminal starts it as before. Off a real terminal (or inside Claude
+  Talos itself, which nothing enforces. One thing stays the owner's inside `supervise start`: while his own Stop stands (the plain `stop` control word,
+  or a `supervisor-stopped` file from before agent stops, which is read as his), a start from a session (no terminal, or one
+  inside Claude Code: a faked one) needs his recent words in a thread; the owner at a real terminal starts it as before. A
+  `supervise stop` run by an agent (inside Claude Code, or with a thread session's variables) is an agent stop: it stays across restarts, the
+  marker says who stopped Main (`stopped-by: agent session` or `agent terminal`), and an agent's `supervise start` clears it.
+  A bridge hosted independently of Main (no shipped host does this yet, so these controls are off) can accept phone Stop Main and Start Main through an `agent.recover` frame signed by a pinned device. The bridge sends the plain `stop` or `start` control word to the running TypeScript supervisor.
+  Any other `supervise stop` (a real terminal, ssh, a script) is the owner's own Stop (the plain word), and an agent's stop never overwrites it. Off a real terminal (or inside Claude
   Code) the kit's update, rollback and restore work only on the installed kit: `--vendor`, TALOS_KIT_HOME, TALOS_VENDOR_DIR, a
   moved XDG_DATA_HOME, or a HOME that is not the account's own (the passwd entry), which would let a caller bring its own signer,
   are refused (in `talos` and in the updater). `install-guards --remove` stays at a terminal: the agent may turn the guards on,
@@ -1235,6 +1246,22 @@ These are stated as they are. None is hidden behind a control that does not exis
    `apps/bridge/test/apps/connector-address.test.ts`). Side effect: a fake-IP proxy that answers with addresses in
    198.18.0.0/15 makes `apps login` fail, and `::ffff:8.8.8.8`-style addresses are judged by the public IPv4 inside and
    allowed.
+
+   Fleet links over Tailscale: the one exception to the shared-address rule, and only for the owner's OWN tailnet. The
+   guarded fetch has an opt-in `allowTailnet`. With it, a literal in 100.64.0.0/10 or fd7a:115c:a1e0::/48 is allowed, and a
+   `*.ts.net` name is allowed when all of its addresses are tailnet addresses or all are public (a Tailscale Funnel host,
+   which worked before); a mix, and any private, loopback, link-local or metadata answer, is refused, checked at connect
+   time on the address the socket opens. The option itself cannot tell one tailnet from another, so the two callers decide:
+   the linked-agent send and the one-paste link redeem pass it only for a name under the owner's own MagicDNS suffix, read
+   from `tailscale status --json` (`apps/bridge/src/peer/tailnet.ts`). A `.ts.net` name under any other tailnet, or any
+   `.ts.net` name when Tailscale is missing or unreadable, gets the general rule: it is refused if it resolves into the
+   tailnet (the redeem says "This link points at a Tailscale machine that isn't on your own tailnet"), and works as before
+   if it resolves to public addresses. A name that is not `.ts.net` never gets tailnet answers. Peer URLs must be https,
+   so an IP literal cannot be a peer address. Push, bug-report webhooks, link previews, the connector, the update feeds and
+   the address bar do not pass the option and keep refusing 100.64/10. One limit remains: any machine on the owner's own
+   tailnet is trusted to be named under that suffix, as it is for every other tailnet service (tests:
+   `packages/protocol/test/guarded-fetch.test.ts` "allowTailnet", `apps/bridge/test/peer/guard.test.ts`, `link.test.ts`,
+   `tailnet.test.ts`; the `tailnet` rows of `packages/protocol/fixtures/address-corpus.json`).
 
 2. **Keychain items are readable by the agent's own shell.** The wording we stand behind: Talos keeps app sign-in tokens
    and server headers in your login Keychain so they stay out of files, backups, sync folders and commits. The Keychain

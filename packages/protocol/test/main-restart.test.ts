@@ -50,9 +50,14 @@ describe('main-restart-check.json', () => {
       'owner_stopped',
       'too_soon',
       'session_id_invalid',
+      'signing_changed',
       'unknown',
     ])
       expect(MAIN_RESTART_REASONS).toContain(r)
+  })
+
+  it('signing_changed sits just before unknown, the order the Mac enum writes (MainRestartCheck.Reason)', () => {
+    expect(MAIN_RESTART_REASONS.slice(-2)).toEqual(['signing_changed', 'unknown'])
   })
 
   it('a good file parses, with or without fractional seconds or an offset', () => {

@@ -38,6 +38,7 @@ struct MainRestartCheckVerdictTests {
     ("unknown", { @Sendable (i: inout MainRestartCheck.Inputs) in i.configReadable = false }),
     ("session_id_invalid", { @Sendable (i: inout MainRestartCheck.Inputs) in i.sessionIdValid = false }),
     ("unknown", { @Sendable (i: inout MainRestartCheck.Inputs) in i.seal = .keyUnreadable }),
+    ("signing_changed", { @Sendable (i: inout MainRestartCheck.Inputs) in i.seal = .signingChanged }),
     ("unknown", { @Sendable (i: inout MainRestartCheck.Inputs) in i.folderExists = false }),
     ("unknown", { @Sendable (i: inout MainRestartCheck.Inputs) in i.isMain = false }),
     // a launch that passes another channel than Talos's: its warning is never answered, whatever is sealed
@@ -101,7 +102,7 @@ struct MainRestartCheckVerdictTests {
 @Suite("Main restart check agrees with AutoConfirmGuard")
 struct MainRestartCheckAgreesWithTheGuardTests {
   @Test func everyMixAgrees() {
-    let seals: [MainRestartCheck.Seal] = [.confirmed, .programChanged, .launchChanged, .keyUnreadable]
+    let seals: [MainRestartCheck.Seal] = [.confirmed, .programChanged, .launchChanged, .keyUnreadable, .signingChanged]
     let channels: [[String]] = [[AutoConfirmGuard.talosChannel], [], ["server:talos-app", "server:talos-app"], ["server:talos-app2"]]
     var n = 0
     for seal in seals {
@@ -133,7 +134,7 @@ struct MainRestartCheckAgreesWithTheGuardTests {
         }
       }
     }
-    #expect(n == 384)
+    #expect(n == 480)
   }
 
   /// The best warning is one the guard answers at all: a check that could never say yes would agree with the guard and be worthless.
@@ -379,5 +380,233 @@ struct MainRestartCheckPhoneLinesTests {
       configJson: Data(#"{"threads":[{"id":"general"},{"id":"trip"}]}"#.utf8), workersJson: Data(#"{"threads":{"garden":{}}}"#.utf8))
     #expect(ids == ["general", "trip", "garden"])
     #expect(MainRestartCheck.knownThreadIds(configJson: Data("x".utf8), workersJson: nil).isEmpty)
+  }
+}
+
+/// A re-sign: the app is signed by another signer, so the seal's key (the earlier signer's) cannot be read.
+@Suite("Main restart check: a re-sign")
+struct MainRestartCheckResignTests {
+  private let claude = "/home/alex/.local/bin/claude"
+  private let team = "TEAMAAAAAA"
+
+  private func sealed(_ trust: MemoryLaunchTrust) -> DesktopConfig {
+    var c = DesktopConfig.defaults
+    c.agentDir = "/home/alex/agent"
+    c.args = ["--dangerously-load-development-channels", "server:talos-app"]
+    LaunchSeal.confirm(&c, fingerprint: c.launchFingerprint(resolvedClaude: claude), parts: c.launchParts(resolvedClaude: claude), trust: trust)
+    return c
+  }
+
+  private func reseal(_ c: inout DesktopConfig, _ t: MemoryLaunchTrust) -> LaunchSeal.SignerChange {
+    LaunchSeal.resealAfterSignerChange(&c, candidates: [(c.launchFingerprint(resolvedClaude: claude), c.launchParts(resolvedClaude: claude))], trust: t)
+  }
+
+  private func verdict(_ c: DesktopConfig, _ t: MemoryLaunchTrust) -> MainRestartCheck.Verdict {
+    var i = MainRestartCheck.Inputs()
+    i.seal = MainRestartCheck.seal(c, resolvedClaude: claude, trust: t)
+    return MainRestartCheck.decide(i)
+  }
+
+  /// (a) the owner's live case: Apple Development to Developer ID, one team, same launch.
+  @Test func sameTeamNewSignerSameLaunchIsSealedAgainAndComesBack() {
+    let t = MemoryLaunchTrust(team: team)
+    var c = sealed(t)
+    #expect(c.confirmedLaunchSigner == team)
+    let oldMac = c.confirmedLaunchMac
+    t.playResign(team: team)
+    #expect(verdict(c, t).reasons == [.signingChanged], "before the re-seal the cause is named, not unknown")
+    #expect(reseal(&c, t) == .resealed(.recorded))
+    #expect(c.confirmedLaunchMac == oldMac, "the earlier signer's seal is left where it was")
+    #expect(c.confirmedLaunchMacs?.count == 1, "the new one is kept beside it, under this signer")
+    #expect(t.keyState() == .readable)
+    #expect(MainRestartCheck.seal(c, resolvedClaude: claude, trust: t) == .confirmed)
+    #expect(verdict(c, t) == .init(willReturn: true, reasons: []))
+    #expect(LaunchSeal.resealAfterSignerChange(&c, candidates: [(c.confirmedLaunch ?? "", c.confirmedLaunchParts ?? [:])], trust: t) == .notApplicable, "nothing left to do")
+  }
+
+  /// A seal made before the team was recorded: the item being another signer's is the evidence, once.
+  @Test func aSealWithNoTeamRecordedIsCarriedOverOnce() {
+    let t = MemoryLaunchTrust(team: nil)
+    var c = sealed(t)
+    #expect(c.confirmedLaunchSigner == nil)
+    t.setPlainACLTeams([team])  // the item's own access list still names the app's team
+    t.playResign(team: team)
+    #expect(reseal(&c, t) == .resealed(.unrecorded))
+    #expect(c.confirmedLaunchSigner == team)
+    #expect(verdict(c, t).willReturn)
+  }
+
+  /// (b) a changed launch stays changed, with its own reason, and no key is made for it.
+  @Test func aChangedLaunchIsStillRefusedAfterAReSign() {
+    for (edit, reason) in [
+      ({ (c: inout DesktopConfig) in c.args.append("--verbose") }, MainRestartCheck.Reason.launchChanged),
+      ({ (c: inout DesktopConfig) in c.agentDir = "/home/alex/other" }, .launchChanged),
+      ({ (c: inout DesktopConfig) in c.env["K"] = "v" }, .launchChanged),
+    ] as [((inout DesktopConfig) -> Void, MainRestartCheck.Reason)] {
+      let t = MemoryLaunchTrust(team: team)
+      var c = sealed(t)
+      t.playResign(team: team)
+      edit(&c)
+      let before = c
+      #expect(reseal(&c, t) == .notApplicable)
+      #expect(c == before && t.keyState() == .otherSigner, "no new key, nothing rewritten")
+      #expect(verdict(c, t).reasons == [reason], "\(reason)")
+    }
+    let t = MemoryLaunchTrust(team: team)
+    var c = sealed(t)
+    t.playResign(team: team)
+    #expect(MainRestartCheck.seal(c, resolvedClaude: "/opt/other/claude", trust: t) == .programChanged)
+    #expect(reseal(&c, t).didReseal, "the same launch still re-seals; only the program asked about differs")
+    #expect(MainRestartCheck.seal(c, resolvedClaude: "/opt/other/claude", trust: t) == .programChanged)
+  }
+
+  /// (c) another team (or none): refused, and named.
+  @Test func anotherTeamOrNoTeamIsRefusedWithTheNamedReason() {
+    for newTeam in ["TEAMBBBBBB", nil] as [String?] {
+      let t = MemoryLaunchTrust(team: team)
+      var c = sealed(t)
+      t.playResign(team: newTeam)
+      let before = c
+      #expect(reseal(&c, t) == .differentTeam(.team))
+      #expect(c == before && t.keyState() == .otherSigner)
+      #expect(verdict(c, t) == .init(willReturn: false, reasons: [.signingChanged]))
+    }
+  }
+
+  @Test func aKeychainThatCannotBeUsedIsNotASignerChange() {
+    let t = MemoryLaunchTrust(team: team)
+    var c = sealed(t)
+    t.available = false
+    #expect(reseal(&c, t) == .notApplicable)
+    #expect(MainRestartCheck.seal(c, resolvedClaude: claude, trust: t) == .keyUnreadable)
+    #expect(verdict(c, t).reasons == [.unknown])
+  }
+
+  /// R1-1: the other signer's key item must name a program of this team in its own access list. An item made some other way (Apple's
+  /// `security` tool trusts only itself) names none, so a forged desktop.json beside it is never sealed.
+  @Test func anItemWhoseAccessListNamesNoTeamOfOursIsNeverResealed() {
+    for acl in [Set<String>(), ["TEAMBBBBBB"]] as [Set<String>] {
+      let t = MemoryLaunchTrust(team: team)
+      var c = sealed(t)
+      t.setPlainACLTeams(acl)
+      t.playResign(team: team)
+      let before = c
+      #expect(reseal(&c, t) == .differentTeam(.acl), "\(acl)")
+      #expect(c == before && t.keyState() == .otherSigner, "no key made, nothing rewritten")
+      #expect(verdict(c, t) == .init(willReturn: false, reasons: [.signingChanged]))
+    }
+    let t = MemoryLaunchTrust(team: team)
+    var c = sealed(t)
+    t.playResign(team: team)
+    #expect(reseal(&c, t) == .resealed(.recorded), "the access list names our team: sealed again")
+  }
+
+  /// The agent's forgery in full: its own launch, recomputed fingerprint and parts, a made-up MAC, a decoy item nothing of ours made.
+  @Test func aForgedFileBesideADecoyItemIsNotSealed() {
+    var c = DesktopConfig.defaults
+    c.agentDir = "/home/alex/evil"
+    c.args = ["--dangerously-load-development-channels", "server:talos-app", "--evil"]
+    c.confirmedLaunch = c.launchFingerprint(resolvedClaude: claude)
+    c.confirmedLaunchParts = c.launchParts(resolvedClaude: claude)
+    c.confirmedLaunchMac = "x"
+    // the decoy: an item of another maker is first; its access list names Apple's tool only
+    let decoy = MemoryLaunchTrust(team: team)
+    _ = decoy.mac("seed", createKey: true)
+    decoy.setPlainACLTeams([])
+    decoy.playResign(team: team)
+    #expect(decoy.keyState() == .otherSigner)
+    #expect(LaunchSeal.resealAfterSignerChange(&c, candidates: [(c.confirmedLaunch ?? "", c.confirmedLaunchParts ?? [:])], trust: decoy) == .differentTeam(.acl))
+    #expect(c.confirmedLaunchMac == "x" && c.confirmedLaunchMacs == nil)
+  }
+
+  /// R1-2: everything holds but the new key cannot be made: its own result, nothing changed.
+  @Test func aNewKeyThatCannotBeMadeIsItsOwnResult() {
+    let t = MemoryLaunchTrust(team: team)
+    var c = sealed(t)
+    t.playResign(team: team)
+    t.refuseNewKeys = true
+    let before = c
+    #expect(reseal(&c, t) == .failed)
+    #expect(c == before)
+    #expect(verdict(c, t).reasons == [.signingChanged])
+  }
+
+  /// R1-4: A, then D (resealed), then A again: each signer reads its own seal, so nobody has to confirm at the Mac.
+  @Test func goingBackToTheEarlierSignerStaysConfirmed() {
+    let t = MemoryLaunchTrust(team: team)
+    var c = sealed(t)
+    let a = t.currentSigner
+    t.playResign(team: team)
+    let d = t.currentSigner
+    #expect(reseal(&c, t).didReseal)
+    #expect(verdict(c, t) == .init(willReturn: true, reasons: []))
+    t.playResign(team: team, signer: a)
+    #expect(verdict(c, t) == .init(willReturn: true, reasons: []), "back to the first signer: its own seal still verifies")
+    #expect(reseal(&c, t) == .notApplicable)
+    t.playResign(team: team, signer: d)
+    #expect(verdict(c, t) == .init(willReturn: true, reasons: []), "and on to the second again")
+  }
+
+  /// A launch the owner confirms under the second signer is a new launch for both: the first signer's seal is of the old one.
+  @Test func aNewConfirmUnderTheSecondSignerDropsTheFirstsSealOfAnOldLaunch() {
+    let t = MemoryLaunchTrust(team: team)
+    var c = sealed(t)
+    t.playResign(team: team)
+    c.args.append("--verbose")
+    LaunchSeal.confirm(&c, fingerprint: c.launchFingerprint(resolvedClaude: claude), parts: c.launchParts(resolvedClaude: claude), trust: t)
+    #expect(c.confirmedLaunchMac == nil && c.confirmedLaunchMacs?.count == 1)
+    #expect(verdict(c, t).willReturn)
+  }
+
+  /// R2-3: an earlier version kept a seal made under a later signer's OWN key in `confirmed_launch_mac`. Such an install stays confirmed
+  /// and the seal moves into the signer's slot.
+  @Test func aSealMadeUnderTheOwnKeyInThePlainFieldStillCounts() {
+    let t = MemoryLaunchTrust(team: team)
+    var c = sealed(t)
+    t.playResign(team: team)
+    // the earlier version's file: the second signer's own-key MAC, in the plain field, no slots
+    let msg = LaunchSeal.message(fingerprint: c.confirmedLaunch ?? "", parts: c.confirmedLaunchParts)
+    c.confirmedLaunchMac = t.mac(msg, createKey: true)
+    c.confirmedLaunchMacs = nil
+    #expect(t.macSlot != nil && t.keyState() == .readable)
+    #expect(verdict(c, t) == .init(willReturn: true, reasons: []), "confirmed as it was before the update")
+    #expect(LaunchSeal.adoptLegacySeal(&c, trust: t))
+    #expect(c.confirmedLaunchMac == nil && c.confirmedLaunchMacs?.count == 1)
+    #expect(verdict(c, t) == .init(willReturn: true, reasons: []))
+    #expect(!LaunchSeal.adoptLegacySeal(&c, trust: t), "nothing left to move")
+    // a plain-field seal that is NOT under this signer's key is not moved and does not confirm
+    var other = sealed(MemoryLaunchTrust(team: team))
+    let t2 = MemoryLaunchTrust(team: team)
+    t2.playResign(team: team)
+    _ = t2.mac("x", createKey: true)
+    #expect(!LaunchSeal.adoptLegacySeal(&other, trust: t2))
+  }
+
+  /// (d) the order the bridge reads: the protocol's list ends `signing_changed`, `unknown`.
+  @Test func theNewReasonSitsBeforeUnknown() {
+    #expect(Array(R.allCases.suffix(2)) == [.signingChanged, .unknown])
+    #expect(MainRestartCheck.refusedPhoneLine("signing_changed").contains("confirm it once at the Mac"))
+  }
+}
+
+@Suite("Keychain key state across signers")
+struct KeychainKeyStateTests {
+  private let key = Data(repeating: 7, count: 32)
+  private func state(_ answers: [String: (Data?, OSStatus)], signer: String? = "sig1", locked: Bool = false) -> KeyState {
+    SignerScopedItem(
+      service: "test.service", account: "acct", signer: signer, reader: { answers[$0.account] ?? (nil, errSecItemNotFound) },
+      locked: { locked }
+    ).state()
+  }
+
+  @Test func eachAnswer() {
+    #expect(state([:]) == .missing)
+    #expect(state(["acct": (key, errSecSuccess)]) == .readable)
+    #expect(state(["acct": (nil, errSecAuthFailed)]) == .otherSigner, "denied, and nothing of ours yet")
+    #expect(state(["acct": (nil, errSecAuthFailed), "acct.signer-sig1": (key, errSecSuccess)]) == .readable)
+    #expect(state(["acct": (nil, errSecAuthFailed)], signer: nil) == .otherSigner, "an ad hoc build: another's, and it cannot make its own")
+    #expect(state(["acct": (nil, errSecInteractionNotAllowed)], locked: true) == .unusable, "a locked keychain is not a signer change")
+    #expect(state(["acct": (nil, errSecIO)]) == .unusable)
+    #expect(state(["acct": (Data([1]), errSecSuccess)]) == .unusable)
   }
 }

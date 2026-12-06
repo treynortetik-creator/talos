@@ -8,6 +8,7 @@ import { ConfigFile, parseConfig } from '../src/config-file.ts'
 import { type McpEntry, mcpEntry, mergeMcpConfig } from '../src/mcp-config.ts'
 import { postSystemRow } from '../src/system-post.ts'
 import { type Harness, startHarness, tempHome, writeKit } from './helpers.ts'
+import { readyClaude } from './ready-claude.ts'
 
 let h: Harness | undefined
 afterEach(async () => {
@@ -195,7 +196,7 @@ describe('talos-app post, digest, status, doctor', () => {
     const inst = cliIO()
     await runCli(['install-mcp', '--agent-dir', agent], inst.io, env(h))
     const ok = cliIO()
-    expect(await runCli(['doctor', '--agent-dir', agent], ok.io, env(h))).toBe(0)
+    expect(await runCli(['doctor', '--agent-dir', agent], ok.io, env(h), { readReadiness: readyClaude })).toBe(0)
     expect(ok.out.some((l) => l.startsWith('ok') && l.includes('relay /healthz'))).toBe(true)
     expect(ok.out.some((l) => l.includes('MCP SDK version') && l.includes('1.32.2'))).toBe(true)
     expect(ok.out.some((l) => l.startsWith('FAIL'))).toBe(false)
@@ -206,27 +207,27 @@ describe('talos-app post, digest, status, doctor', () => {
     const { chmodSync } = await import('node:fs')
     chmodSync(paths(h.home).bridgeKey, 0o644)
     const bad = cliIO()
-    expect(await runCli(['doctor', '--agent-dir', agent], bad.io, env(h))).toBe(1)
+    expect(await runCli(['doctor', '--agent-dir', agent], bad.io, env(h), { readReadiness: readyClaude })).toBe(1)
     expect(bad.out.some((l) => l.startsWith('FAIL') && l.includes('bridge.key mode'))).toBe(true)
     chmodSync(paths(h.home).bridgeKey, 0o600)
     const { rmSync, writeFileSync } = await import('node:fs')
     rmSync(paths(h.home).devicesJson)
     const nodev = cliIO()
-    expect(await runCli(['doctor', '--agent-dir', agent], nodev.io, env(h))).toBe(0)
+    expect(await runCli(['doctor', '--agent-dir', agent], nodev.io, env(h), { readReadiness: readyClaude })).toBe(0)
     expect(nodev.out.some((l) => l.includes('devices.json: none pinned yet') && l.startsWith('ok'))).toBe(true)
     writeFileSync(paths(h.home).devicesJson, '{not json', { mode: 0o600 })
     const corrupt = cliIO()
-    expect(await runCli(['doctor', '--agent-dir', agent], corrupt.io, env(h))).toBe(1)
+    expect(await runCli(['doctor', '--agent-dir', agent], corrupt.io, env(h), { readReadiness: readyClaude })).toBe(1)
     expect(corrupt.out.some((l) => l.startsWith('FAIL') && l.includes('devices.json'))).toBe(true)
     writeFileSync(paths(h.home).devicesJson, '{"version":1,"devices":[]}')
     chmodSync(paths(h.home).devicesJson, 0o644)
     const perm = cliIO()
-    expect(await runCli(['doctor', '--agent-dir', agent], perm.io, env(h))).toBe(1)
+    expect(await runCli(['doctor', '--agent-dir', agent], perm.io, env(h), { readReadiness: readyClaude })).toBe(1)
     expect(perm.out.some((l) => l.startsWith('FAIL') && l.includes('devices.json mode'))).toBe(true)
     rmSync(paths(h.home).devicesJson)
     const empty = mkdtempSync(join(tmpdir(), 'talos-agent-'))
     const none = cliIO()
-    expect(await runCli(['doctor', '--agent-dir', empty], none.io, env(h))).toBe(1)
+    expect(await runCli(['doctor', '--agent-dir', empty], none.io, env(h), { readReadiness: readyClaude })).toBe(1)
     expect(none.out.some((l) => l.startsWith('FAIL') && l.includes('.mcp.json'))).toBe(true)
   })
 })

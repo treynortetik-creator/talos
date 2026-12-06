@@ -1,7 +1,7 @@
 // Meta of `notifications/claude/channel` (spec 4.3). Keys match /^[A-Za-z0-9_]+$/ (a hyphen is silently dropped by
 // Claude Code) and every value is a string. WP5 builds it, FakeClaude and the contract tests assert it, WP8 checks it.
 import { z } from 'zod'
-import { PeerMessageId } from './ids.ts'
+import { FleetJobId, PeerMessageId } from './ids.ts'
 import { PeerLabel, PeerName } from './peer.ts'
 
 export const CHANNEL_NOTIFICATION_METHOD = 'notifications/claude/channel' as const
@@ -27,6 +27,8 @@ export const CHANNEL_KINDS = [
   'wake',
   // Linked agents (peer.ts): a message from the owner's other Talos install, always trust=external, never the owner's word
   'peer_message',
+  // Fleet (peer.ts, kind=fleet): a message from another machine of the owner's fleet to the fleet lead thread, always trust=agent
+  'fleet',
   // Setup's one hello (apps/bridge/src/onboarding-hello.ts): a fixed template the bridge itself makes, always trust=system, never the owner's word
   'onboarding',
 ] as const
@@ -102,6 +104,10 @@ export const ChannelMeta = z
       .regex(/^[0-6]$/)
       .optional(), // PEER_CHAIN_MAX is 6
     from_peer_task: z.enum(['true', 'false']).optional(),
+    // fleet: the machine (the receiver's own name for the link), the job id and what the message is
+    fleet_from: PeerName.optional(),
+    fleet_job: FleetJobId.optional(),
+    fleet_type: PeerLabel.optional(),
   })
   .catchall(z.string()) // file_path_2 ... file_path_10
   .superRefine((meta, ctx) => {
@@ -119,6 +125,17 @@ export const ChannelMeta = z
       for (const k of PEER_META_KEYS)
         if (meta[k] !== undefined)
           ctx.addIssue({ code: 'custom', path: [k], message: `${k} is only for kind peer_message` })
+    }
+    // a fleet message is another session's words: data and a request, never the owner's
+    const fleetKeys = ['fleet_from', 'fleet_job', 'fleet_type'] as const
+    if (meta.kind === 'fleet') {
+      if (meta.trust !== 'agent')
+        ctx.addIssue({ code: 'custom', path: ['trust'], message: 'fleet must be trust agent' })
+      for (const k of fleetKeys)
+        if (meta[k] === undefined) ctx.addIssue({ code: 'custom', path: [k], message: `fleet needs ${k}` })
+    } else {
+      for (const k of fleetKeys)
+        if (meta[k] !== undefined) ctx.addIssue({ code: 'custom', path: [k], message: `${k} is only for kind fleet` })
     }
     // the setup hello is the bridge's own text: any other trust would make it somebody's words
     if (meta.kind === 'onboarding' && meta.trust !== 'system')

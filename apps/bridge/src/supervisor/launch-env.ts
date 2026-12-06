@@ -8,6 +8,7 @@
 import { readFileSync } from 'node:fs'
 import { MAIN_ENV } from '@talos-app/protocol'
 import { ALWAYS_DROP, isInheritedClaudeVar, SESSION_MARKERS } from '../claude-env.ts'
+import { parseProcArgs2Environ, readProcArgs2 } from './proc-args.ts'
 
 /** The terminal's own variables: never the agent's. */
 export const TERMINAL_ONLY = new Set([
@@ -101,14 +102,24 @@ export function buildLaunchEnv(
 }
 
 /**
- * The environment a running process was started with, from /proc/<pid>/environ (Linux, the same user): what an adopted Main
- * really runs under, never a rebuild from today's settings. Null when it cannot be read (no /proc, another user, gone).
+ * The environment a running process was started with, of the same user: /proc/<pid>/environ on Linux, the kernel's
+ * KERN_PROCARGS2 on a Mac (proc-args.ts). What an adopted Main really runs under, never a rebuild from today's settings.
+ * Null when it cannot be read (no /proc, another user, gone, a malformed buffer). `seams` is for tests.
  */
 export function processEnviron(
   pid: number,
   read: (path: string) => Buffer = (p) => readFileSync(p),
+  seams: { platform?: string; procArgs2?: (pid: number) => Uint8Array | null } = {},
 ): Record<string, string> | null {
   if (!Number.isInteger(pid) || pid <= 1) return null
+  if ((seams.platform ?? process.platform) === 'darwin') {
+    try {
+      const buf = (seams.procArgs2 ?? readProcArgs2)(pid)
+      return buf ? parseProcArgs2Environ(buf) : null
+    } catch {
+      return null
+    }
+  }
   let raw: Buffer
   try {
     raw = read(`/proc/${pid}/environ`)

@@ -45,6 +45,8 @@ function setup() {
     TALOS_NO_HOOKS: '0',
     // a landing that runs this suite under `gate.sh --full` exports GATE_FULL=1: the hook must see only what each test sets
     GATE_FULL: '',
+    // the light gate's vitest worker count is CI_WORKERS or 4: a runner that exports CI_WORKERS must not change what each test expects
+    CI_WORKERS: '',
     GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_CONFIG_SYSTEM: '/dev/null',
     GIT_AUTHOR_NAME: 't',
@@ -134,6 +136,7 @@ function setup() {
 // What the gate was asked to run, in order: the stand-ins write one line per call.
 const TYPECHECK = 'pnpm -s typecheck'
 const LINT = 'biome check .'
+const NOTICES = ['pnpm -s --filter @talos-app/web build', 'pnpm -s notices:check'] // the notices read the built web bundle
 const SIZE = 'pnpm exec vitest run --project scripts scripts/size-budget.test.ts'
 const RETRIES = 'pnpm exec vitest run --project scripts scripts/ci-no-retries.test.ts'
 const TIMING = 'pnpm -s timing-lint --changed <base>'
@@ -170,6 +173,7 @@ describe('pre-push hook', () => {
     expect(r.calls()).toEqual([
       TYPECHECK,
       LINT,
+      ...NOTICES,
       SIZE,
       RETRIES,
       TIMING,
@@ -327,7 +331,7 @@ describe('pre-push hook', () => {
     r.change({ 'docs/a.md': 'more\n' })
     const docs = r.push()
     expect(docs.code, docs.err).toBe(0)
-    expect(r.calls()).toEqual([TYPECHECK, LINT, SIZE, RETRIES, TIMING])
+    expect(r.calls()).toEqual([TYPECHECK, LINT, ...NOTICES, SIZE, RETRIES, TIMING])
     expect(docs.err).toContain('no test suite is touched')
 
     r.change({ 'packages/protocol/src/x.ts': 'y\n' })
@@ -335,6 +339,7 @@ describe('pre-push hook', () => {
     expect(r.calls()).toEqual([
       TYPECHECK,
       LINT,
+      ...NOTICES,
       SIZE,
       RETRIES,
       TIMING,
@@ -368,6 +373,7 @@ describe('pre-push hook', () => {
     expect(r.calls()).toEqual([
       TYPECHECK,
       LINT,
+      ...NOTICES,
       SIZE,
       RETRIES,
       'pnpm exec vitest run',
@@ -416,7 +422,15 @@ describe('pre-push hook', () => {
     r.install()
     r.change({}, ['apps/web/src/a.ts'])
     expect(r.push().code).toBe(0)
-    expect(r.calls()).toEqual([TYPECHECK, LINT, SIZE, RETRIES, TIMING, 'pnpm exec vitest run --project web'])
+    expect(r.calls()).toEqual([
+      TYPECHECK,
+      LINT,
+      ...NOTICES,
+      SIZE,
+      RETRIES,
+      TIMING,
+      'pnpm exec vitest run --project web',
+    ])
   })
 
   it("files on disk that aren't what is being pushed refuse the push", () => {
@@ -501,6 +515,200 @@ describe('pre-push hook', () => {
     expect(r.push().code).toBe(0)
     expect(r.push({ FAIL: 'biome' }, '--delete', 'feat').code).toBe(0)
     expect(r.calls()).toEqual([])
+  })
+})
+
+describe('pre-push hook: a push of refs/heads/sdk alone gets the light gate', () => {
+  const LIGHT_SAYS = 'pre-push: a push of refs/heads/sdk alone: the light gate'
+  // a change that the full path would run the whole bridge suite for (the protocol), and the related Vitest files for
+  const sdkSetup = () => {
+    const r = setup()
+    r.install()
+    r.change({ 'packages/protocol/src/x.ts': 'y\n' })
+    return r
+  }
+  const LIGHT_CALLS = [
+    TYPECHECK,
+    LINT,
+    ...NOTICES,
+    SIZE,
+    RETRIES,
+    TIMING,
+    'pnpm exec vitest related --run --maxWorkers=4 packages/protocol/src/x.ts',
+  ]
+
+  it('sdk alone runs the checks and the related tests, never the bridge suite', () => {
+    const r = sdkSetup()
+    const p = r.push({}, 'HEAD:refs/heads/sdk')
+    expect(p.code, p.err).toBe(0)
+    expect(p.err).toContain(LIGHT_SAYS)
+    expect(r.calls()).toEqual(LIGHT_CALLS)
+  })
+
+  it('sdk beside main takes the full path', () => {
+    const r = sdkSetup()
+    const p = r.push({}, 'HEAD:refs/heads/sdk', 'HEAD:refs/heads/main')
+    expect(p.code, p.err).toBe(0)
+    expect(p.err).not.toContain(LIGHT_SAYS)
+    expect(r.calls()).toContain('bun run scripts/test-parallel.ts')
+  })
+
+  it('main alone takes the full path', () => {
+    const r = sdkSetup()
+    const p = r.push({}, 'HEAD:refs/heads/main')
+    expect(p.code, p.err).toBe(0)
+    expect(p.err).not.toContain(LIGHT_SAYS)
+    expect(r.calls()).toContain('bun run scripts/test-parallel.ts')
+  })
+
+  it('another branch (a name that only starts with sdk too) takes today path', () => {
+    const r = sdkSetup()
+    for (const ref of ['HEAD:refs/heads/feat', 'HEAD:refs/heads/sdk-2', 'HEAD:refs/heads/x/sdk']) {
+      const p = r.push({}, ref)
+      expect(p.code, p.err).toBe(0)
+      expect(p.err).not.toContain(LIGHT_SAYS)
+      expect(r.calls()).toContain('bun run scripts/test-parallel.ts')
+    }
+  })
+
+  it('GATE_FULL=1 still asks for the full gate on an sdk push, and a failing check still stops the light one', () => {
+    const r = sdkSetup()
+    const full = r.push({ GATE_FULL: '1' }, 'HEAD:refs/heads/sdk')
+    expect(full.code, full.err).toBe(0)
+    expect(full.err).not.toContain(LIGHT_SAYS)
+    expect(full.err).toContain('pre-push: the full gate (GATE_FULL=1)')
+    expect(r.calls()).toContain('bun run scripts/test-parallel.ts')
+    r.change({ 'packages/protocol/src/x.ts': 'z\n' })
+    const red = r.push({ FAIL: 'biome' }, 'HEAD:refs/heads/sdk')
+    expect(red.code).not.toBe(0)
+    expect(red.err).toContain('gate: REFUSED: lint failed')
+  })
+
+  it('deleting sdk checks nothing, as deleting any branch', () => {
+    const r = sdkSetup()
+    expect(r.push({}, 'HEAD:refs/heads/sdk').code).toBe(0)
+    const d = r.push({ FAIL: 'biome' }, '--delete', 'sdk')
+    expect(d.code, d.err).toBe(0)
+    expect(d.err).not.toContain(LIGHT_SAYS)
+    expect(r.calls()).toEqual([])
+  })
+
+  it("a deleted web file still runs that app's whole Vitest project (the tests that read it cannot be found by import)", () => {
+    const r = setup()
+    r.install()
+    r.change({}, ['apps/web/src/a.ts'])
+    const p = r.push({}, 'HEAD:refs/heads/sdk')
+    expect(p.code, p.err).toBe(0)
+    expect(p.err).toContain(LIGHT_SAYS)
+    expect(r.calls()).toEqual([
+      TYPECHECK,
+      LINT,
+      ...NOTICES,
+      SIZE,
+      RETRIES,
+      TIMING,
+      'pnpm exec vitest run --maxWorkers=4 --project web',
+    ])
+  })
+
+  it('a light run takes no heavy lock: it never waits behind CI', () => {
+    const r = setup()
+    // a stand-in lock that writes down that it was asked, then runs the command (on main first: a change to it is a gate input)
+    r.change({ 'scripts/heavy-lock.sh': '#!/bin/sh\necho "heavy-lock $*" >> "$CALLS"\nshift 3\nexec "$@"\n' })
+    r.ok(r.clone, 'push', '-q', 'origin', 'HEAD:main') // before the install: no hook
+    r.install()
+    // a change with a browser spec in it too: the full path would take the lock for that; a light run still takes none
+    r.change({ 'packages/protocol/src/x.ts': 'y\n', 'apps/web/test/home/home.spec.ts': 'x\n' })
+    const p = r.push({}, 'HEAD:refs/heads/sdk')
+    expect(p.code, p.err).toBe(0)
+    expect(r.calls().some((c) => c.startsWith('heavy-lock'))).toBe(false)
+    expect(r.calls().slice(0, 4)).toEqual(LIGHT_CALLS.slice(0, 4))
+    expect(r.calls().filter((c) => c.startsWith('pnpm exec vitest related'))).toHaveLength(1)
+  })
+
+  it('a light run runs the affected bridge tests, niced, a few at a time, never the whole suite and never under the heavy lock', () => {
+    const r = setup()
+    r.change({ 'scripts/heavy-lock.sh': '#!/bin/sh\necho "heavy-lock $*" >> "$CALLS"\nshift 3\nexec "$@"\n' })
+    r.ok(r.clone, 'push', '-q', 'origin', 'HEAD:main') // before the install: no hook
+    r.install()
+    r.stub(join(r.T, 'bin/nice'), 'echo "nice $*" >> "$CALLS.nice"; shift 2; exec "$@"')
+    r.change({
+      'apps/bridge/test/x.test.ts': 'y\n',
+      'apps/bridge/src/x.ts': 'y\n',
+      'apps/bridge/test/real-file.test.ts': 'y\n', // one of the repo sweeps: it must be on disk to run
+    })
+    const p = r.push({}, 'HEAD:refs/heads/sdk')
+    expect(p.code, p.err).toBe(0)
+    const c = r.calls()
+    expect(c.some((l) => l.startsWith('heavy-lock'))).toBe(false)
+    expect(c.filter((l) => l.startsWith('bun run scripts/test-parallel.ts --jobs 2 --files '))).toHaveLength(1)
+    expect(c).not.toContain('bun run scripts/test-parallel.ts') // the whole suite's line
+    expect(c.some((l) => l.startsWith('bun test'))).toBe(false)
+    expect(readFileSync(`${r.T}/calls.log.nice`, 'utf8')).toContain('nice -n 10 bash -c')
+  })
+
+  it('a light run whose bridge tests fail refuses the push', () => {
+    const r = setup()
+    r.install()
+    r.change({ 'apps/bridge/test/x.test.ts': 'y\n' })
+    const p = r.push({ FAIL: 'bun' }, 'HEAD:refs/heads/sdk')
+    expect(p.code).not.toBe(0)
+    expect(p.err).toContain('gate: REFUSED: tests (1 bridge files')
+    expect(r.git(r.origin, 'rev-parse', '--verify', '-q', 'refs/heads/sdk').status).not.toBe(0) // it did not get there
+  })
+
+  it('a light run is niced and caps its Vitest workers: CI_WORKERS when set, else 4', () => {
+    const r = sdkSetup()
+    r.stub(join(r.T, 'bin/nice'), 'echo "nice $*" >> "$CALLS.nice"; shift 2; exec "$@"')
+    const nices = () => (existsSync(`${r.T}/calls.log.nice`) ? readFileSync(`${r.T}/calls.log.nice`, 'utf8') : '')
+    expect(r.push({ CI_WORKERS: '3' }, 'HEAD:refs/heads/sdk').code).toBe(0)
+    expect(r.calls().at(-1)).toBe('pnpm exec vitest related --run --maxWorkers=3 packages/protocol/src/x.ts')
+    expect(nices()).toContain('nice -n 10 pnpm exec vitest related')
+    r.change({ 'packages/protocol/src/x.ts': 'z\n' })
+    expect(r.push({ CI_WORKERS: '' }, 'HEAD:refs/heads/sdk').code).toBe(0)
+    expect(r.calls().at(-1)).toContain('--maxWorkers=4')
+  })
+
+  it('off a Mac it says nothing about Swift when the push has none', () => {
+    const r = sdkSetup()
+    r.stub(join(r.T, 'bin/uname'), '[ "$1" = -s ] && { echo Linux; exit 0; }\nexec /usr/bin/uname "$@"')
+    const p = r.push({}, 'HEAD:refs/heads/sdk')
+    expect(p.code, p.err).toBe(0)
+    expect(p.err).not.toContain('Swift skipped')
+  })
+
+  // a Swift package in the push: the stand-ins write down that swift ran; uname says which machine this is
+  const swiftPush = (os: string) => {
+    const r = setup()
+    r.install()
+    r.stub(join(r.T, 'bin/uname'), `[ "$1" = -s ] && { echo ${os}; exit 0; }\nexec /usr/bin/uname "$@"`)
+    for (const tool of ['swift', 'swiftc']) {
+      r.stub(join(r.T, 'bin', tool), 'echo "swift $*" >> "$CALLS"; echo "Executed 1 tests"; exit 0')
+    }
+    r.change({
+      'apps/mobile/ios/Pkg/Package.swift': '// swift-tools-version:5.9\n',
+      'apps/mobile/ios/Pkg/Sources/A.swift': 'let a = 1\n',
+    })
+    return { r, p: r.push({}, 'HEAD:refs/heads/sdk') }
+  }
+
+  it('off a Mac it skips the Swift tier with one line saying a Mac compiles the sdk tip later', () => {
+    const { r, p } = swiftPush('Linux')
+    expect(p.code, p.err).toBe(0)
+    expect(p.err).toContain(
+      'gate: light gate: Swift skipped, this machine is not a Mac; it is compiled later on a Mac on the sdk tip',
+    )
+    expect(p.err.split('light gate: Swift skipped').length - 1).toBe(1)
+    expect(r.calls().filter((c) => c.startsWith('swift '))).toEqual([])
+  })
+
+  it('on a Mac it builds and tests the Swift package, as the related tier does today', () => {
+    const { r, p } = swiftPush('Darwin')
+    expect(p.code, p.err).toBe(0)
+    expect(p.err).not.toContain('Swift skipped')
+    const swift = r.calls().filter((c) => c.startsWith('swift '))
+    expect(swift[0]).toContain('swift build --build-tests')
+    expect(swift.some((c) => c.startsWith('swift test --skip-build'))).toBe(true)
   })
 })
 

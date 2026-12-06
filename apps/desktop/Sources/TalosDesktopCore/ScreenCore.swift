@@ -115,7 +115,7 @@ public struct ScreenCore: Sendable {
     let id = bundleID.trimmingCharacters(in: .whitespaces)
     guard !id.isEmpty else { throw .badRequest("no app named") }
     guard let path = apps.appPath(bundleID: id) else {
-      throw allowed.entry(id) == nil ? .appNotAllowed(app: id) : .openFailed(app: id, detail: "no app with that id is installed")
+      throw !allowed.covers(bundleID: id) ? .appNotAllowed(app: id) : .openFailed(app: id, detail: "no app with that id is installed")
     }
     guard allowed.allowsInstalled(bundleID: id, appPath: path) else { throw .appNotAllowed(app: id, subject: .installed(path: path)) }
     do { try await apps.open(appPath: path) } catch let r as ScreenRefusal { throw r } catch {

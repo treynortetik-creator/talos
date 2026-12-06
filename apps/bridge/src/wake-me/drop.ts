@@ -3,7 +3,7 @@
 // dropped only when the session can never have it: its thread was deleted or went back to shared. A dropped wake is never handed
 // to main as if main had written it. The owner gets a plain line in that thread, and main a note that quotes the note as
 // THAT session's words (trust=agent). The note to main cancels the owner's earlier ask in the thread it lands in.
-import { supervisorFresh, threadSessionMode } from '@talos-app/protocol'
+import { supervisorFresh, threadSessionMode, type WorkersFileT } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { cleanMeta, type Notification } from '../notify.ts'
 import { noteOutsideText } from '../trust.ts'
@@ -39,6 +39,7 @@ export type WakeRouter = {
   arm(row: RouteRow): void
   wake(thread: string, reason: 'message'): void
   decide(n: Notification): { to: string }
+  supervisorGone(file: WorkersFileT | null): boolean
 }
 
 /**
@@ -71,11 +72,14 @@ export function keepWake(
 /** The claim deadline of a wake route passed: true when it is kept (looked at again later), false when the old rule applies. */
 export function recheckWake(r: WakeRouter, row: RouteRow): boolean {
   if (row.notification.meta.kind !== 'wake' || !wakeStays(r.ctx, row.thread_id)) return false
-  if (!r.store.unclaimed(row.thread_id).some((x) => x.message_id === row.message_id)) return true // its session took it
+  const waiting = r.store.unclaimed(row.thread_id)
+  if (!waiting.some((x) => x.message_id === row.message_id)) return true // its session took it
   const file = new WorkersReader(r.ctx.paths.home).read()
-  // a session that has failed for good (or whose supervisor is gone) holds the reminder for a long time: the owner is told once
-  if (!file || !supervisorFresh(file, r.ctx.clock.now()) || file.threads[row.thread_id]?.state === 'failed')
-    tellWaiting(r, row)
+  const failed = supervisorFresh(file, r.ctx.clock.now()) && file?.threads[row.thread_id]?.state === 'failed'
+  if (failed || r.supervisorGone(file)) {
+    const wakes = waiting.filter((x) => x.notification.meta.kind === 'wake').map((x) => x.message_id)
+    tellWaiting(r, row.thread_id, wakes)
+  }
   // not while a restore runs in the session's folder: a turn never starts in a folder being undone; the next look delivers it
   const folder = workerFolder(r.ctx, file, row.thread_id)
   if (!r.ctx.undo?.restoring.isActive(folder) && r.decide(row.notification).to === 'worker') {
@@ -86,10 +90,10 @@ export function recheckWake(r: WakeRouter, row: RouteRow): boolean {
   return true
 }
 
-/** One plain line in the thread, the first time a look finds the session unable to run (said once, kept in SQL across a restart). */
-function tellWaiting(r: WakeRouter, row: RouteRow): void {
-  if (!r.store.tellWakeOnce(row.message_id, r.ctx.clock.now())) return
-  void postSystemNotice(r.ctx, WAKE_WAITING_LINE, { thread: threadRef(r.ctx, row.thread_id) }).catch((e) =>
+/** One line covers the reminders already waiting in the thread, including after a restart. */
+function tellWaiting(r: WakeRouter, thread: string, wakes: string[]): void {
+  if (!r.store.tellWakesOnce(wakes, r.ctx.clock.now())) return
+  void postSystemNotice(r.ctx, WAKE_WAITING_LINE, { thread: threadRef(r.ctx, thread) }).catch((e) =>
     r.ctx.log.warn('wake waiting notice not posted', { error: (e as Error).message }),
   )
 }

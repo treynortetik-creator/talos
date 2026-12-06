@@ -92,6 +92,8 @@ describe.skipIf(process.getuid?.() === 0)('restore: a copy that cannot put one f
 })
 
 const STALE = '.talos-restore-0123456789ab'
+const OWNER_FILE = '.talos-restore-notes.md'
+const OWNER_BACKUP = `${STALE}.bak`
 const gitEnv = {
   ...env,
   GIT_AUTHOR_NAME: 'Alex Example',
@@ -112,9 +114,10 @@ describe('restore: a temp file a crash left behind', () => {
     const { row, undoDir } = await point(d)
     writeFileSync(join(d, 'made.txt'), 'new\n')
     writeFileSync(join(d, STALE), 'half a file')
+    writeFileSync(join(d, OWNER_BACKUP), 'a real backup')
     const plan = await planRestore(row, { ...trusted(), undoDir, env })
     if (!plan.ok) throw new Error(plan.why)
-    expect(plan.extra).toEqual(['made.txt'])
+    expect(plan.extra.sort()).toEqual([OWNER_BACKUP, 'made.txt'])
     expect(plan.leftInPlace).toEqual([])
   })
 
@@ -123,11 +126,17 @@ describe('restore: a temp file a crash left behind', () => {
     mkdirSync(join(d, 'sub', 'deeper'), { recursive: true })
     writeFileSync(join(d, 'a.txt'), 'a\n')
     writeFileSync(join(d, 'sub', 'deeper', STALE), 'half a file')
-    const { row } = await point(d)
+    const ownerPath = join(d, 'sub', 'deeper', OWNER_FILE)
+    writeFileSync(ownerPath, 'owner notes')
+    const { row, undoDir } = await point(d)
     expect(row.kind).toBe('copy')
     expect(existsSync(join(row.path as string, 'sub', 'deeper', STALE))).toBe(false)
     expect(existsSync(join(row.path as string, 'a.txt'))).toBe(true)
     expect(existsSync(join(d, 'sub', 'deeper', STALE))).toBe(true) // the stale file itself is left alone
+    rmSync(ownerPath)
+    const restored = await applyRestore(row, { ...trusted(), undoDir, env, deletes: [] })
+    expect(restored.ok).toBe(true)
+    expect(readFileSync(ownerPath, 'utf8')).toBe('owner notes')
   })
 
   test('in a git folder it is never committed into a point, listed as new, or left in place', async () => {
@@ -137,18 +146,22 @@ describe('restore: a temp file a crash left behind', () => {
     git(r, 'add', '-A')
     git(r, 'commit', '-q', '-m', 'one')
     writeFileSync(join(r, STALE), 'half a file')
+    writeFileSync(join(r, OWNER_FILE), 'owner notes')
     const points = new UndoPoints(new Database(':memory:'))
     const undoDir = fresh('store')
     const s = await snapshotFolder({ folder: r, thread: 'main', turn: 'm_1', undoDir, env: gitEnv })
     if (s.state !== 'ready' || s.kind !== 'git') throw new Error('no git point')
-    expect(git(r, 'ls-tree', '-r', '--name-only', s.commit)).not.toContain('.talos-restore-')
+    const names = git(r, 'ls-tree', '-r', '--name-only', s.commit).split('\n')
+    expect(names).not.toContain(STALE)
+    expect(names).toContain(OWNER_FILE)
     points.record({ message_id: 'm_1', thread_id: 'main', turn: 'm_1', snapshot: s, at: 1 })
     const row = points.get('m_1')
     if (row?.state !== 'ready') throw new Error('no point')
     writeFileSync(join(r, 'made.txt'), 'new\n')
+    writeFileSync(join(r, OWNER_BACKUP), 'a real backup')
     const plan = await planRestore(row, { ...trusted(), undoDir, env: gitEnv })
     if (!plan.ok) throw new Error(plan.why)
-    expect(plan.extra).toEqual(['made.txt'])
+    expect(plan.extra.sort()).toEqual([OWNER_BACKUP, 'made.txt'])
     expect(plan.leftInPlace).toEqual([])
   })
 })

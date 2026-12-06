@@ -321,6 +321,11 @@ const FOLDER_ONLY: Record<string, string[]> = {
     'return realpathSync(p)',
   ],
   'apps/cli.ts': ["import { readFileSync, realpathSync } from 'node:fs'", 'return realpathSync(p)'],
+  // a Talos home FOLDER (the fleet-home check: never the live home, inside it, or a link to it)
+  'worker/cli-refusal.ts': [
+    "import { existsSync, readFileSync, readlinkSync, realpathSync } from 'node:fs'",
+    'return realpathSync(p)',
+  ],
   // the deepest existing parent FOLDER of an edited path, to tell whether it sits under a Claude agents/skills/commands folder
   'peer/secret-store.ts': ["import { realpathSync } from 'node:fs'", 'return realpathSync(home)'],
   'permission/frontmatter-risk.ts': [
@@ -393,7 +398,11 @@ const FOLDER_ONLY: Record<string, string[]> = {
     'if (mine.nlink <= 1n) return realpathSync(`/dev/fd/${fd}`)',
     'realpathSync(folder) === folder &&',
   ],
-  'supervisor/cli.ts': ['realpathSync,', 'real = realpathSync(agentDir)', 'real = realpathSync(agentDir)'],
+  'session-transcript.ts': [
+    "import { existsSync, readdirSync, realpathSync } from 'node:fs'",
+    'real = realpathSync(agentDir)',
+  ],
+  'supervisor/cli.ts': ['realpathSync,', 'real = realpathSync(agentDir)'],
   'supervisor/worker-config.ts': ["import { readFileSync, realpathSync } from 'node:fs'", 'return realpathSync(p)'],
   // the agent folder and a session's launch folder (update-check.ts realOrSelf): folders only
   'supervisor/update-check.ts': ["import { readFileSync, realpathSync } from 'node:fs'", 'return realpathSync(p)'],
@@ -438,12 +447,12 @@ const FOLDER_ONLY: Record<string, string[]> = {
   // the same thread and parent FOLDERS as workers-wiring.ts (its plan helpers moved here unchanged)
   'supervisor/worker-thread-plan.ts': ["import { realpathSync, rmSync } from 'node:fs'", 'return realpathSync(p)'],
   'supervisor/workers-wiring.ts': [
-    "import { accessSync, constants, existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'",
+    "import { existsSync, readFileSync, realpathSync } from 'node:fs'",
     'return realpathSync(p)',
   ],
   'undo/busy.ts': ["import { realpathSync } from 'node:fs'", 'return realpathSync(p)'],
   'undo/snapshot.ts': [
-    "import { copyFile, lstat, mkdtemp, readdir, realpath, rename, rm, stat, utimes } from 'node:fs/promises'",
+    "import { chmod, copyFile, lstat, mkdtemp, readdir, realpath, rename, rm, stat, utimes } from 'node:fs/promises'",
     'const real = await realpath(folder)',
     'return await realpath(abs)',
     'root = await realpath(folder)',

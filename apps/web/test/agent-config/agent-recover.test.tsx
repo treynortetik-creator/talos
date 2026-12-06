@@ -1,4 +1,4 @@
-// Settings → Agent: Restart agent only. Restoring the last good setup is done at the computer, and the screen says where.
+// Settings → Agent: Restart agent and Main supervisor controls. Restoring the last good setup is done at the computer, and the screen says where.
 import { AgentRecoverFrame, RECOVER_SENT_TEXT } from '@talos-app/protocol'
 import { cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -13,6 +13,19 @@ afterEach(cleanup)
 const recoverFrames = (c: ReturnType<typeof setup>) => c.sent.filter((f) => f.type === 'agent.recover')
 
 describe('recover buttons', () => {
+  it('sends signed Start Main and Stop Main actions on a supporting home', async () => {
+    const c = setup()
+    c.store.setState((s) => ({ presence: { ...s.presence, features: ['main-control/1'] } }))
+    renderWith(<AgentSettingsSection readOnly={false} />, c)
+    for (const [label, action] of [
+      ['Stop Main', 'stop'],
+      ['Start Main', 'start'],
+    ]) {
+      await userEvent.click(await screen.findByRole('button', { name: label }))
+      await waitFor(() => expect(recoverFrames(c).at(-1)).toMatchObject({ action, osig: expect.any(String) }))
+    }
+  })
+
   it('Restart agent sends one signed frame and shows the Mac’s answer; there is no restore button and no line naming a Mac menu item that does not exist', async () => {
     const c = setup()
     renderWith(<AgentSettingsSection readOnly={false} />, c)
@@ -21,6 +34,7 @@ describe('recover buttons', () => {
     const [f] = recoverFrames(c)
     expect(AgentRecoverFrame.safeParse(f).success).toBe(true)
     expect(f).toMatchObject({ action: 'restart' })
+    expect(screen.queryByRole('button', { name: 'Stop Main' })).toBeNull()
     expect(f?.stepup_token).toBeUndefined()
     expect(screen.queryByRole('button', { name: /restore/i })).toBeNull()
     // the Mac has no such menu item, so nothing names one

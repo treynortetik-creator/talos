@@ -1,7 +1,7 @@
 // WP3: /hook/* endpoint and pipeline, claim routes, connections + inbox API, bridge raw/digest, pollers, quiet window.
 import { Hono } from 'hono'
 import { takeRate } from '../auth/contract.ts'
-import { pickClientIp } from '../client-ip.ts'
+import { clientIp } from '../auth/util.ts'
 import { FrameRejected } from '../core/hub.ts'
 import { hookGate } from '../core/upload-gate.ts'
 import type { AppEnv, RelayServices } from '../services.ts'
@@ -76,11 +76,6 @@ async function readGated(rt: ReturnType<typeof runtimeFor>, req: Request, ip: st
   }
 }
 
-/** The client address (see `pickClientIp`). Behind no socket info here, an unusable header reads as `unknown`. */
-function clientIp(c: { req: { header(n: string): string | undefined } }, hops: number): string {
-  return pickClientIp({ realIp: c.req.header('x-real-ip'), xff: c.req.header('x-forwarded-for'), hops })
-}
-
 function send(
   c: { body(data: string, status: number, headers: Record<string, string>): Response },
   r: HookResponse,
@@ -100,7 +95,7 @@ function hookRoutes(): Hono<AppEnv> {
 
   app.post('/hook/:integration/:connId/claim', async (c) => {
     const rt = runtimeFor(c.get('services'))
-    const ip = clientIp(c, rt.services.env.TRUST_PROXY_HOPS)
+    const ip = clientIp(c)
     const declared = Number(c.req.header('content-length'))
     return send(
       c,
@@ -127,7 +122,7 @@ function hookRoutes(): Hono<AppEnv> {
     c.req.raw.headers.forEach((v, k) => {
       headers[k.toLowerCase()] = v
     })
-    const ip = clientIp(c, rt.services.env.TRUST_PROXY_HOPS)
+    const ip = clientIp(c)
     const declared = Number(headers['content-length'])
     return send(
       c,

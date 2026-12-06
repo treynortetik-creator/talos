@@ -170,7 +170,9 @@ export function lastRecordUuid(claudeDir: string, cwd: string, sessionId: string
 
 type Look = { key: string; found: Found | undefined }
 /** The fields of a workers.json entry a look needs. */
-export type CheckEntry = Pick<WorkerEntryT, 'state' | 'session_id' | 'cwd' | 'started_at' | 'limit_wait'>
+export type CheckEntry = Pick<WorkerEntryT, 'state' | 'session_id' | 'cwd' | 'started_at' | 'limit_wait'> & {
+  runtime?: 'cli' | 'sdk'
+}
 export type CheckOpts = { quietMs?: number; anyState?: boolean; refusalOnly?: boolean; path?: string }
 type Located = { session: string; path: string | undefined; at: number }
 
@@ -250,6 +252,7 @@ export class SessionErrorWatch {
     const at = found.at ?? this.d.now()
     if (
       found.skip ||
+      (e.runtime === 'sdk' && found.kind === 'auth') || // an SDK thread tells it itself, and its sign-in card follows (sdk-thread/auth-expiry.ts)
       at < this.d.sinceMs ||
       this.d.ownerEndedSince(thread, at) ||
       (opts.refusalOnly && found.kind !== 'refusal')

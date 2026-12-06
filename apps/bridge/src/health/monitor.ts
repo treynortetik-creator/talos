@@ -8,7 +8,7 @@
 // itself stays untouched. `expected` = the mod synced at some point in the last 7 days (kv `mod_seen_at`, written at most
 // once a minute): it survives a restart, which is what lets "quiet" and "never installed" be told apart.
 import type { Database } from 'bun:sqlite'
-import { readFileSync, statfsSync, statSync } from 'node:fs'
+import { lstatSync, readFileSync, statfsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   DISK_LOW_BYTES,
@@ -18,9 +18,11 @@ import {
   mainStateOf,
   newUlid,
 } from '@talos-app/protocol'
+import { readInstallStatus } from '../claude-install-status.ts'
 import type { BridgeContext } from '../context.ts'
 import { mediaByAge } from '../media-retention.ts'
-import { MAIN_STATE_FILE } from '../supervisor/main-state.ts'
+import { type AccountProblemCode, accountSentence } from '../sdk-thread/checks.ts'
+import { MAIN_ACCOUNT_FILE, MAIN_STATE_FILE } from '../supervisor/main-state.ts'
 import type { HealthService } from '../v2-seams.ts'
 import { BRIDGE_VERSION } from '../version.ts'
 
@@ -182,6 +184,41 @@ export class HealthMonitor implements HealthService {
       ...(byAge ? { media_by_age: byAge } : {}),
       ...this.relayDeclaredField(),
       ...this.mainField(),
+      ...this.accountField(),
+      ...this.claudeInstallField(),
+    }
+  }
+
+  /**
+   * The plan label and the refusal code SDK Main wrote to run/main-account at its last start (a Mac and a CLI Main write none), as a plain
+   * small regular file, not from the future and not older than a week; anything else is left out. The file is write-denied to sessions,
+   * and still only what Talos can vouch for goes out: the code becomes Talos's own sentence (an unknown code is dropped), and the label
+   * must look like "Claude Max Subscription" (letters, digits, spaces). Never an email, an id or a link.
+   */
+  private accountField(): { account?: NonNullable<HealthBeatT['account']> } {
+    try {
+      const f = join(this.ctx.env.home, MAIN_ACCOUNT_FILE)
+      const st = lstatSync(f)
+      const age = Date.now() - st.mtimeMs
+      if (!st.isFile() || st.size > 2048 || age > 7 * 24 * 3600_000 || age < -2_000) return {}
+      const j = JSON.parse(readFileSync(f, 'utf8')) as { plan_label?: unknown; problem_code?: unknown }
+      const label =
+        typeof j.plan_label === 'string' && /^Claude [A-Za-z0-9 ]{1,80}$/.test(j.plan_label) ? j.plan_label : null
+      const sentence =
+        typeof j.problem_code === 'string' ? accountSentence(j.problem_code as AccountProblemCode) : undefined
+      return { account: { plan_label: label, problem: typeof sentence === 'string' ? sentence : null } }
+    } catch {
+      return {}
+    }
+  }
+
+  /** The install of Claude the owner started here (run/claude-install.json): phase and reason, only while it is fresh. */
+  private claudeInstallField(): { claude_install?: NonNullable<HealthBeatT['claude_install']> } {
+    try {
+      const s = readInstallStatus(this.ctx.env.home)
+      return s ? { claude_install: { phase: s.phase, reason: s.reason } } : {}
+    } catch {
+      return {}
     }
   }
 

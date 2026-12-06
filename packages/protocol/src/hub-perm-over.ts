@@ -26,3 +26,33 @@ export const HubPermToolUse = {
   agent_id: z.string().max(100).optional().catch(undefined),
   transcript_path: z.string().max(1000).optional().catch(undefined),
 }
+
+/**
+ * What a `perm` line says when it comes from the SDK runner for a thread that has no pane (sdk-thread/owner-card.ts). `sdk`: the hub proves
+ * it by the supervisor's own process, the thread's runtime and nonce (hub/server.ts `proveSdkAsker`). `note`: plain words the card shows with
+ * the call, at most `HUB_PERM_NOTE_MAX` UTF-16 units and well formed. It is kept raw here: the hub refuses an sdk request whose note fails
+ * (`sdkNoteProblem`), so a bad note never reads as no note. `default_to_no`: the SDK asked that the prompt not open on approve.
+ */
+export const HUB_PERM_NOTE_MAX = 4000
+export const HubPermSdk = {
+  sdk: z.literal(true).optional().catch(undefined),
+  note: z.unknown().optional(),
+  default_to_no: z.literal(true).optional().catch(undefined),
+}
+
+/** Why an sdk request's note is not acceptable, or null: text, in length, well formed. Same units as the sink's cut. */
+export function sdkNoteProblem(note: unknown): string | null {
+  if (note === undefined) return null
+  if (typeof note !== 'string') return 'bad_note'
+  return note.length <= HUB_PERM_NOTE_MAX && !/\p{Surrogate}/u.test(note) ? null : 'bad_note'
+}
+
+/**
+ * sdk runner -> hub, on the connection that carried its `perm`, after the owner's `allow` was handed to the thread: whether the ask took it
+ * (`taken`) or was no longer waiting (withdrawn, replaced, answered). The relay marks the card done only on `taken: true`.
+ */
+export const HubPermAck = z.looseObject({
+  t: z.literal('perm_ack'),
+  id: z.string().min(1).max(64),
+  taken: z.boolean(),
+})

@@ -50,7 +50,7 @@ const tmp = () => {
   return d
 }
 
-type Entry = { state?: string; session_id?: string | null; limit_wait?: unknown }
+type Entry = { state?: string; session_id?: string | null; limit_wait?: unknown; runtime?: 'cli' | 'sdk' }
 const fileOf = (e: Entry = {}): WorkersFileT =>
   ({
     v: 1,
@@ -113,6 +113,22 @@ describe('what counts as a turn that ended on an error', () => {
     s.watch.tick(fileOf(), s.dedicated)
     expect(s.raised).toHaveLength(1)
     expect(s.raised[0]).toMatchObject({ thread: 'trip', session: SESSION, found: { kind: 'auth' } })
+  })
+
+  test('a signed-out record of an SDK thread raises nothing (the thread has told the owner itself), and is remembered', () => {
+    const s = setup()
+    s.put(fixture('auth-failed'))
+    s.watch.tick(fileOf({ runtime: 'sdk' }), s.dedicated)
+    expect(s.raised).toHaveLength(0)
+    s.watch.tick(fileOf(), s.dedicated) // the same record is history now, whoever looks
+    expect(s.raised).toHaveLength(0)
+  })
+
+  test('an SDK thread’s other errors are still raised', () => {
+    const s = setup()
+    s.put([user(), rateLimit()])
+    s.watch.tick(fileOf({ runtime: 'sdk' }), s.dedicated)
+    expect(s.raised).toHaveLength(1)
   })
 
   test('a rate limit that is no plan limit (a 429): kind rate', () => {

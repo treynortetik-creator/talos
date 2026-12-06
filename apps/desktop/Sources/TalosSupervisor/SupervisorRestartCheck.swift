@@ -89,6 +89,7 @@ extension Supervisor {
     let enabled = config.autoConfirmRestart
     let launchArgs = withChannelsFlag(config.args)
     let expects = MainChannelFlag.passes(launchArgs)
+    if let claude { resealAfterSignerChange(claude: claude, announce: false) }
     let inputs = MainRestartCheck.Inputs(
       configReadable: true, claudeFound: claude != nil,
       folderExists: FileManager.default.fileExists(atPath: folder, isDirectory: &isDir) && isDir.boolValue,
@@ -307,6 +308,33 @@ extension Supervisor {
   /// The launch fingerprint and parts of `c`, over the flags as Main is launched with them (the channels flag included).
   func launchFingerprint(_ c: DesktopConfig, _ claude: String) -> String { c.launchFingerprint(resolvedClaude: claude, args: withChannelsFlag(c.args)) }
   func launchParts(_ c: DesktopConfig, _ claude: String) -> [String: String] { c.launchParts(resolvedClaude: claude, args: withChannelsFlag(c.args)) }
+
+  /// After a re-sign by the same team, the seal's key (made by the earlier signer) cannot be read: make the seal again under this signer's
+  /// own key when the launch it stands for is this one (`LaunchSeal.resealAfterSignerChange`), so the owner need not be at the Mac. Tried
+  /// over the launched flags and over the saved ones (an install from before the channels flag), as `migrateChannelsFlagSeal` is.
+  /// `announce`: audit a refusal (a start; the heartbeat asks every few seconds and must not fill the log).
+  @discardableResult
+  func resealAfterSignerChange(claude: String, announce: Bool) -> LaunchSeal.SignerChange {
+    if LaunchSeal.adoptLegacySeal(&config, trust: options.launchTrust) {
+      saveConfig()
+      audit("signer_seal_moved", [:])
+    }
+    let r = LaunchSeal.resealAfterSignerChange(
+      &config,
+      candidates: [
+        (launchFingerprint(config, claude), launchParts(config, claude)),
+        (config.launchFingerprint(resolvedClaude: claude), config.launchParts(resolvedClaude: claude)),
+      ], trust: options.launchTrust)
+    switch r {
+    case .resealed(let basis):
+      saveConfig()
+      audit("signer_reseal", ["basis": basis.rawValue, "acl_team": "matched"])
+    case .differentTeam(let why) where announce: audit("signer_reseal_refused", ["why": why.rawValue])
+    case .failed where announce: audit("signer_reseal_failed", [:])
+    default: break
+    }
+    return r
+  }
 
   /// An install whose launch was confirmed before the channels flag was added to every launch (so over its saved flags) is sealed once more
   /// over the flags it now launches with, with an audit row. Only when the old seal verifies; nothing is ever sealed that was not confirmed.

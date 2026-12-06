@@ -9,6 +9,7 @@ import {
   type BrowserEventT,
   createDeviceKey,
   newUlid,
+  READY_WIDE_FEATURE,
   signOwnerFrame,
   WIDE_FEATURES_FEATURE,
 } from '@talos-app/protocol'
@@ -255,7 +256,7 @@ describe('the browser through the bridge', () => {
   })
 
   test('browser-click-mods/1 is listed with the view, last of all (an older page goes without it first), and never without a browser', () => {
-    const all = bridgeFeatures({ browser: {} })
+    const all = bridgeFeatures({ browser: {} }).filter((f) => f !== READY_WIDE_FEATURE) // the relay's marker is last of all
     expect(all.at(-1)).toBe(BROWSER_CLICK_MODS_FEATURE)
     expect(all.at(-2)).toBe(BROWSER_VIEW_FEATURE)
     expect(bridgeFeatures({})).not.toContain(BROWSER_CLICK_MODS_FEATURE)

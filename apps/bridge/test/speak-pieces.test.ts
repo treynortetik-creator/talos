@@ -109,7 +109,7 @@ describe('joining and lengths (audio-join.ts)', () => {
     expect(await joinAudio(env, [a, b], 'wav', join(dir, 'x.wav'))).toBe(false)
   })
 
-  test('MP3 pieces: one tag at the front, every frame in order, the later Xing frames dropped; lengths from the frames', async () => {
+  test('MP3 pieces: one tag at the front, every audio frame in order, and no piece-level Xing header', async () => {
     const a = join(dir, 'a.mp3')
     const b = join(dir, 'b.mp3')
     writeFileSync(a, mp3('first piece', { id3: true, xing: true, frames: 10 }))
@@ -118,12 +118,30 @@ describe('joining and lengths (audio-join.ts)', () => {
     const out = join(dir, 'all.mp3')
     expect(await joinAudio(env, [a, b], 'mp3', out)).toBe(true)
     const o = readFileSync(out)
-    expect(o.length).toBe(12 + 31 * MP3_FRAME_BYTES) // one tag, the first Xing frame, 30 frames of sound
+    expect(o.length).toBe(12 + 30 * MP3_FRAME_BYTES) // one tag, 30 frames of sound
     expect(o.indexOf('ID3', 3)).toBe(-1)
-    expect(o.indexOf('Xing')).toBe(12 + 36) // only the first piece's
-    expect(o.indexOf('Xing', 12 + 37)).toBe(-1)
+    expect(o.indexOf('Xing')).toBe(-1)
     expect(mp3Payload(o)).toBe('first piecesecond piece')
     expect(audioDurationMs(out)).toBe(Math.round(30 * MP3_FRAME_MS))
+  })
+
+  test.each(['Xing', 'Info'])('recognizes a CRC-protected %s header when counting and joining MP3s', async (marker) => {
+    const a = join(dir, 'a.mp3')
+    const b = join(dir, 'b.mp3')
+    const out = join(dir, 'all.mp3')
+    writeFileSync(a, mp3('first piece'))
+    const protectedHeader = mp3('second piece', { xing: true, frames: 2 })
+    protectedHeader.writeUInt8(0xfa, 1) // MPEG-1 layer III, protection bit cleared
+    protectedHeader.fill(0, 36, 38)
+    protectedHeader.write(marker, 38, 'latin1') // 4 header bytes, 2 CRC bytes, 32 stereo side-info bytes
+    writeFileSync(b, protectedHeader)
+
+    expect(audioDurationMs(b)).toBe(Math.round(2 * MP3_FRAME_MS))
+    expect(await joinAudio(env, [a, b], 'mp3', out)).toBe(true)
+    const joined = readFileSync(out)
+    expect(joined.length).toBe(3 * MP3_FRAME_BYTES)
+    expect(joined.indexOf(marker)).toBe(-1)
+    expect(mp3Payload(joined)).toBe('first piecesecond piece')
   })
 
   test('the format is read from the bytes: WAV under .mp3 joins as WAV; text, or a mix, does not join', async () => {
@@ -197,14 +215,28 @@ function fakeClock() {
 
 const log = { debug() {}, info() {}, warn() {}, error() {}, security() {} }
 
-function rig(o: { maxParallel?: number; ext?: string; write?: (text: string, n: number) => Buffer } = {}) {
+function rig(
+  o: {
+    maxParallel?: number
+    ext?: string
+    write?: (text: string, n: number) => Buffer
+    ttsServe?: boolean
+    ffmpeg?: string
+  } = {},
+) {
   const clock = fakeClock()
   const messages = new Map<string, MessageT>()
   const kept = new Set<string>()
   const said: string[] = []
   const gates: Array<() => void> = []
   let gated = true
-  const env = { ttsCmd: ['say', '{text}'], ttsTimeoutS: 120, ttsExt: o.ext ?? 'mp3' } as unknown as BridgeEnv
+  const env = {
+    ttsCmd: ['say', '{text}'],
+    ttsTimeoutS: 120,
+    ttsExt: o.ext ?? 'mp3',
+    ttsServe: o.ttsServe,
+    ffmpeg: o.ffmpeg,
+  } as unknown as BridgeEnv
   const paths = { media: join(dir, 'media') } as unknown as BridgePaths
   const deps = {
     env,
@@ -269,6 +301,30 @@ const ask = (s: SpeakService, m: MessageT, fresh: boolean) =>
   s.request({ message_id: m.id, thread_id: m.thread_id, fresh })
 
 describe('a long message is read in pieces', () => {
+  const budgetText = LONG.slice(0, 800)
+  const attempts = speakChunks(budgetText).length + 1 // all pieces and a whole-message fallback
+
+  test.each([
+    ['warm voice startup and fallback', budgetText, { ttsServe: true }, attempts * (60 + 2 * 120) + 30],
+    [
+      'FFmpeg transcodes and both join attempts',
+      budgetText,
+      { ffmpeg: '/unused/ffmpeg' },
+      attempts * 2 * 120 + 2 * 120 + 30,
+    ],
+    ['the longest wait the request can advertise', LONG, { ttsServe: true }, 3600],
+  ] as const)('the advertised wait covers %s', async (_label, text, options, waitS) => {
+    const r = rig(options)
+    const m = r.add(text)
+    try {
+      expect(await ask(r.svc, m, false)).toMatchObject({ state: 'working', wait_s: waitS })
+    } finally {
+      r.open()
+      await settle()
+      r.svc.stop()
+    }
+  })
+
   test('the first piece is listed as soon as it is made; the rest follow in order; the end lists all plus one joined file', async () => {
     const r = rig()
     const m = r.add(LONG)

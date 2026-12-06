@@ -1,6 +1,8 @@
 // The five groups of a WorkerPort, flattened into the manager's own dependency record (worker-types.ts WorkerDeps). The record is
 // internal: nothing outside this folder builds one.
+
 import type { WorkerPort } from '@talos-app/protocol'
+import { workerRuntime } from '../sdk-thread/default-runtime.ts'
 import type { WorkerDeps } from './worker-types.ts'
 
 type Clock = { now(): number }
@@ -15,10 +17,20 @@ export function depsOf(
   on: { publish: WorkerDeps['onPublish']; event: WorkerDeps['onEvent'] },
 ): WorkerDeps {
   const { panes, config, launch, platform } = port
+  let sdkIds: ReadonlySet<string> = new Set()
   return {
     home: platform.home,
     hostFor: (id) => panes.hostFor(id),
-    threads: () => config.threads(),
+    // a thread whose runtime is `sdk` is the SDK runner's (apps/bridge/src/sdk-thread/): the pane engine never starts, adopts or lists it
+    threads: () => {
+      const all = config.threads()
+      // an unreadable config.json keeps the last known set: reset to empty, reviveOwed would drop a message owed to a thread flipped to sdk
+      if (all !== null) sdkIds = new Set(all.filter((t) => workerRuntime(t) === 'sdk').map((t) => t.id))
+      // the list itself when no thread is sdk (a caller may compare lists by identity); else the same list without them
+      return all && sdkIds.size > 0 ? all.filter((t) => workerRuntime(t) !== 'sdk') : all
+    },
+    sdkThreadIds: () => sdkIds,
+    ...(port.sdk ? { sdkOwns: port.sdk.owns, sdkLive: port.sdk.live } : {}),
     plan: (o) => launch.plan(o),
     loginEnv: launch.loginEnv,
     sessionSaved: (cwd, id, env) => launch.sessionSaved(cwd, id, env),
@@ -52,6 +64,7 @@ export function depsOf(
       reap: panes.processes?.reap,
       paneProof: panes.processes?.launchedHere,
       transcriptPath: launch.transcriptPath,
+      liveSessionId: launch.liveSessionId,
       onPublish: on.publish,
       onEvent: on.event,
     }),

@@ -1,0 +1,68 @@
+// The owner's Stop on an SDK thread (issue 249). The hub cannot reach the runner directly (it runs in the supervisor), so it writes a
+// `command` wake whose text is OWNER_STOP_TEXT; the runner's tick (wiring.ts) takes it and calls `ownerStop` here. A turn that is
+// running is interrupted (bounded by the interrupt wait of group.ts); an interrupt that is not answered in time ends the session
+// the way the owner's park does, so the child's group is proved gone. A session that is not in a turn is left as it is.
+import type { Rec } from './rec.ts'
+
+/** The text of the command wake: this word, a space and the id of the turn the owner tapped Stop on. No leading slash, so no typed command line can equal it. */
+export const OWNER_STOP_TEXT = 'owner-stop'
+export const ownerStopWake = (turn: string): string => `${OWNER_STOP_TEXT} ${turn}`
+
+/** The turn a stop wake names ('' when it names none), or undefined when the text is not a stop wake. */
+export function ownerStopTurn(text: string | undefined): string | undefined {
+  if (text === OWNER_STOP_TEXT) return ''
+  return text?.startsWith(`${OWNER_STOP_TEXT} `) ? text.slice(OWNER_STOP_TEXT.length + 1) : undefined
+}
+
+/** The one line the thread gets: the words the pane thread's owner stop already uses. */
+export const OWNER_STOP_LINE = 'You stopped your agent'
+
+/** The line for a stop that came after its turn ended. */
+export const LATE_STOP_LINE = 'That stop came after the turn ended, so nothing was stopped.'
+
+export type OwnerStopResult = 'late' | 'repeat' | 'interrupted' | 'ended'
+
+export type OwnerStopIo = {
+  /** `p`, or a rejection once the interrupt wait has run out. */
+  bound(p: Promise<unknown>): Promise<unknown>
+  /** Ends the session (interrupt, close, the child's group proved gone) and leaves it parked. */
+  end(rec: Rec, interrupted: boolean): Promise<void>
+  save(rec: Rec): void
+  cancelSteer(rec: Rec): void
+  say(text: string): void
+}
+
+/**
+ * Stops `turn` (its `turn_started_at`) if it is the turn that runs now. A stop for any other turn, or one that came when nothing ran,
+ * touches nothing and says so in one line; a second stop for a turn already stopped is silent and interrupts nothing.
+ */
+export async function ownerStop(rec: Rec | undefined, turn: string, io: OwnerStopIo): Promise<OwnerStopResult> {
+  if (rec && turn !== '' && rec.stoppedTurn === turn) return 'repeat'
+  const q = rec?.q
+  if (!rec || !q || rec.state !== 'running' || turn === '' || turn !== rec.entry.turn_started_at) {
+    io.say(LATE_STOP_LINE)
+    return 'late'
+  }
+  // this turn's result is the owner's doing: it is never judged as a turn that lost its message (runner.onMessage)
+  rec.stoppedTurn = turn
+  rec.turn = null // a child or bridge exit before the result must not retry this stopped turn
+  io.say(OWNER_STOP_LINE)
+  if (rec.steer.pending !== null) {
+    const queued = !rec.steer.started
+    rec.owed = rec.steer.after
+    io.cancelSteer(rec)
+    if (queued) {
+      await io.end(rec, false) // the SDK can still run the queued steer after interrupting the current turn
+      return 'ended'
+    }
+  }
+  io.save(rec)
+  try {
+    await io.bound(q.interrupt())
+    return 'interrupted'
+  } catch {
+    if (rec.q !== q || rec.state !== 'running' || rec.entry.turn_started_at !== turn) return 'interrupted'
+    await io.end(rec, true)
+    return 'ended'
+  }
+}

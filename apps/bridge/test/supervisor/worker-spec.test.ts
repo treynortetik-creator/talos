@@ -21,7 +21,8 @@ import { AUTO_CONTINUE_AT_LIMIT_DEFAULT } from '@talos-app/protocol'
 import { isInheritedClaudeVar } from '../../src/claude-env.ts'
 import { COMPACT_WINDOW_ENV, compactWindowEnv } from '../../src/supervisor/compact-window.ts'
 import { launchSpecHash } from '../../src/supervisor/launch-spec.ts'
-import { workerAllowRules } from '../../src/supervisor/worker-allow.ts'
+import { CHANNEL_TOOLS, workerAllowRules } from '../../src/supervisor/worker-allow.ts'
+import { checkProjectMcpApproval } from '../../src/supervisor/worker-mcp-spec.ts'
 import {
   absolutize,
   checkCeiling,
@@ -873,10 +874,23 @@ describe('shared-memory Edit rules: a worker in a folder of its own only', () =>
       expect(workerAllowRules(i)).toEqual(expect.arrayContaining(memoryRules(base.agentDir)))
     },
   )
-  onCaseExactTmp('agent folder and rooted: none', () => {
+  onCaseExactTmp(
+    'fleet_send and fleet_status are pre-allowed for the fleet lead thread only, in the file and in the rules it is held to',
+    () => {
+      const lead = inputs({ fleetLead: true })
+      const rules = ['mcp__talos-app__fleet_send', 'mcp__talos-app__fleet_status']
+      expect(allowOf(lead)).toEqual([...CHANNEL_TOOLS, ...rules])
+      expect(workerAllowRules(lead)).toEqual([...CHANNEL_TOOLS, ...rules])
+      for (const other of [inputs(), inputs({ fleetLead: false })]) {
+        expect(allowOf(other)).toEqual([...CHANNEL_TOOLS])
+        for (const rule of rules) expect(workerAllowRules(other)).not.toContain(rule)
+      }
+    },
+  )
+  onCaseExactTmp('agent folder: the channel tools only; rooted: none', () => {
     const a = inputs()
-    expect(allowOf(a)).toBeUndefined()
-    expect(workerAllowRules(a)).toEqual([])
+    expect(allowOf(a)).toEqual([...CHANNEL_TOOLS])
+    expect(workerAllowRules(a)).toEqual([...CHANNEL_TOOLS])
     const r = inputs({ rooted: true, cwd: tmp() })
     expect(allowOf(r)).toBeUndefined()
     expect(workerAllowRules(r)).toEqual([])
@@ -1040,5 +1054,62 @@ describe('compact_window in a worker’s launch', () => {
     expect(b).not.toBe(a)
     expect(hash(300000)).not.toBe(b)
     expect(hash(400000)).toBe(b)
+  })
+})
+
+// An agent folder nobody approved stops a worker pane on Claude Code's "approve a project MCP server" prompt, and the session never reads
+// its inbox (a real SDK-to-CLI run). The worker's settings approve Talos's own server in advance, and that one only.
+describe('the worker pane approves the project MCP server talos-app and no other', () => {
+  const approved = (i: WorkerInputs) => settingsOf(buildWorkerSpec(i)).enabledMcpjsonServers
+  const trustedOf = (i: WorkerInputs, cwd: string) => ({
+    talosHome: i.talosHome,
+    main: i.main,
+    claudePath: i.claudePath,
+    cwd,
+    settingSources: null,
+    rootedHookDir: null,
+  })
+  onCaseExactTmp('the agent folder and a folder of its own: exactly talos-app', () => {
+    expect(approved(inputs())).toEqual(['talos-app'])
+    expect(approved(inputs({ cwd: tmp() }))).toEqual(['talos-app'])
+  })
+  onCaseExactTmp('a Talos distro’s settings only narrow: none there', () => {
+    expect(approved(inputs({ rooted: true, cwd: tmp() }))).toBeUndefined()
+  })
+  onCaseExactTmp('the last check refuses a wider or a missing approval (another server, all of them, or none)', () => {
+    const i = inputs()
+    const spec = buildWorkerSpec(i)
+    const cwd = realpathSync(i.agentDir)
+    expect(() => validateSpec(spec, trustedOf(i, cwd))).not.toThrow()
+    for (const bad of [['talos-app', 'github'], ['github'], [], undefined]) {
+      const s = { ...JSON.parse(spec.settingsJSON), enabledMcpjsonServers: bad }
+      expect(() => validateSpec({ ...spec, settingsJSON: JSON.stringify(s) }, trustedOf(i, cwd))).toThrow(
+        /enabledMcpjsonServers/,
+      )
+    }
+    const all = { ...JSON.parse(spec.settingsJSON), enableAllProjectMcpServers: true }
+    // a switch that approves every project server is the owner's own setting to make, never this launch's: the file carries the one name
+    expect(all.enabledMcpjsonServers).toEqual(['talos-app'])
+  })
+})
+
+describe('checkProjectMcpApproval: what is valid for each kind of spec', () => {
+  const no = (_c: string, detail: string): never => {
+    throw new Error(detail)
+  }
+  const run = (have: unknown, rooted: boolean | undefined) =>
+    checkProjectMcpApproval(have === undefined ? {} : { enabledMcpjsonServers: have }, rooted, no as never)
+  it('a plain worker (rooted false) carries exactly talos-app', () => {
+    expect(() => run(['talos-app'], false)).not.toThrow()
+    for (const bad of [undefined, [], ['github'], ['talos-app', 'github']]) expect(() => run(bad, false)).toThrow()
+  })
+  it('a Talos distro (rooted true) carries none: its settings only narrow', () => {
+    expect(() => run(undefined, true)).not.toThrow()
+    expect(() => run(['talos-app'], true)).toThrow(/Talos distro/)
+  })
+  it('the planner’s internal call (distro unknown): present must be exact, absent is let through', () => {
+    expect(() => run(undefined, undefined)).not.toThrow()
+    expect(() => run(['talos-app'], undefined)).not.toThrow()
+    for (const bad of [[], ['github'], ['talos-app', 'github']]) expect(() => run(bad, undefined)).toThrow()
   })
 })

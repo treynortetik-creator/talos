@@ -92,6 +92,29 @@ public enum OnboardingCopy {
     }
   }
 
+  // 3 The readiness screen (replaces the separate sign-in and starting steps)
+  public static let readinessTitle = "Get Talos going"
+  public static let readinessBody = "Talos needs your Claude account. Everything else is set up for you."
+  public static let readinessStartHint = "Start lights up when Claude is ready."
+  public static let rowClaude = "Claude"
+  public static let rowPhone = "Phone"
+  public static let rowFolder = "Folder"
+  public static let rowChecking = "Checking\u{2026}"
+  public static let rowInstalling = "Installing Claude on this Mac\u{2026}"
+  public static let rowInstall = "Claude isn't on this Mac yet."
+  public static let rowUpdate = "Claude on this Mac is out of date."
+  public static let rowSignIn = "Sign in with your Claude account."
+  public static let rowAttention = "Talos can't use this Claude account."
+  public static let rowUnreadable = "Talos couldn't check Claude on this Mac."
+  public static let rowReady = "Ready"
+  public static func rowReadyPlan(_ plan: String) -> String { "Ready \u{B7} \(plan)" }
+  public static let rowPhoneNext = "You connect your phone after Start."
+  public static let rowFolderAuto = "Your agent's folder is set up for you."
+  public static let installButton = "Install Claude"
+  public static let updateButton = "Update Claude"
+  public static let startButton = "Start Talos"
+  public static let installFailed = "Claude didn't install. Press Install Claude to try again."
+
   // 3b Starting Talos (the agent starts before any pairing is offered)
   public static let startTitle = "Starting Talos"
   public static let startBody = "Talos is starting your agent on this Mac. This takes a moment."
@@ -195,6 +218,8 @@ public enum OnboardingCopy {
       startTitle, startBody, startConnecting, startFailedTitle, startAgain, copyDetails, copiedDetails, sendThis, startStopped, startSlow, startNoServer, startNoStatus,
       startNotStarted, startClosed, macTitle, macBody, macWorking, macFailed, macClosed, macNotSignedIn, doneNoServerTitle, openSettings, doneButton,
       MacSettingsText.noRelayYet,
+      readinessTitle, readinessBody, readinessStartHint, rowClaude, rowPhone, rowFolder, rowChecking, rowInstalling, rowInstall, rowUpdate,
+      rowSignIn, rowAttention, rowUnreadable, rowReady, rowReadyPlan("Claude Max"), rowPhoneNext, rowFolderAuto, installButton, updateButton, startButton, installFailed,
       helloGreetingNoPhone, helloStatusConnected, helloStatusNoPhone, readyDetail(pct: 62, secondsLeft: 70), readyDetail(pct: 62, secondsLeft: nil),
     ]
     s += welcomeSteps + appleWindowButtons + pairSteps + helloGreeting + helloOffers + helloChips + helloChipsNoPhone

@@ -48,6 +48,7 @@ describe("gate.sh and the land broker's seatbelt", () => {
     for (const needle of [
       'typecheck',
       'biome check',
+      'notices:check',
       'vitest run --project scripts scripts/size-budget',
       'timing-lint',
       'test-delta',

@@ -109,6 +109,7 @@ talos-rv-hk-
 talos-rv-world-
 talos-rv61-
 talos-screen-
+talos-screen-any-app-
 talos-scripts-
 talos-seal-
 talos-send-
@@ -262,6 +263,10 @@ talos-ai-slow-
 talos-marker-
 talos-pidfile-
 talos-repair-
+talos-sdkmac-
+talos-sdkhost-
+talos-handoff-
+talos-sdkdesc-
 talos-automem-
 
 # sdk handoff tests (a handoff built on sdk: the pre-push hook and gate-push --from; scripts/pre-push-handoff-sdk.test.ts)

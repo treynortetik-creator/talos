@@ -12,6 +12,7 @@
 // ends the flow and calls `onSignedIn` once, which is where the sessions that were waiting on the sign-in resume.
 import { cleanSignInCode, signInUrlAllowed } from '@talos-app/protocol'
 import type { Subprocess } from 'bun'
+import { AuthExpiry, type ExpiryLine } from '../sdk-thread/auth-expiry.ts'
 
 export interface SignInScreen {
   url: string | null
@@ -21,7 +22,7 @@ export interface SignInScreen {
 }
 
 const REJECTED =
-  /invalid (authorization )?code|oauth error|login failed|authentication failed|code (was )?(not accepted|expired)/i
+  /invalid (authorization )?code|oauth error|login failed|authentication failed|code (was )?(not accepted|expired)|request failed with status(?: code)? 400\b/i
 
 /** What the login's screen shows: the first official https link, whether it waits for a pasted code, whether it refused one. */
 export function parseSignInScreen(rows: readonly string[]): SignInScreen {
@@ -53,6 +54,8 @@ export interface LoginPty {
   rows(): string[]
   write(text: string): boolean
   alive(): boolean
+  /** The login's exit status once it has ended (0: it took the code and signed in); null while it runs or when not known. */
+  exitCode?(): number | null
   kill(): void
   pid: number | null
 }
@@ -91,7 +94,9 @@ export function bunLoginPty(claude: string, env: Record<string, string>): LoginP
     },
   })
   let done = false
-  void proc.exited.then(() => {
+  let code: number | null = null
+  void proc.exited.then((c) => {
+    code = c
     done = true
   })
   return {
@@ -106,6 +111,7 @@ export function bunLoginPty(claude: string, env: Record<string, string>): LoginP
       }
     },
     alive: () => !done,
+    exitCode: () => code,
     kill: () => {
       if (!done) proc.kill()
     },
@@ -144,6 +150,8 @@ const RESPAWN_MS = 5_000
 const CODE_WAIT_MS = 90_000
 /** After this many sign-ins that ended with no code typed, the next waits until the owner has been heard from. */
 const UNATTENDED_TRIES = 3
+/** How long a thread that was busy at the sign-in is waited for (the same as a report's window). */
+const REPORT_WINDOW_MS = 10 * 60_000
 
 export type SignInState =
   | { phase: 'idle' }
@@ -167,6 +175,12 @@ export interface SignInDeps {
   /** The wait before the first restart of a login that died with no code typed. */
   respawnMs?: number
   codeWaitMs?: number
+  /**
+   * A stamp of where Claude keeps its login, never its contents: the credentials file's mtime and size (Linux, WSL; '' when the file is
+   * not there), or the keychain item's modification date (Mac). null: the stamp cannot be read, so a login that follows a report is
+   * then done only on exit 0 (with the process ended, a code typed, no rejection and the probe saying signed in). Absent: the same.
+   */
+  tokenStamp?: () => string | null | Promise<string | null>
 }
 
 export class SignInFlow {
@@ -177,6 +191,15 @@ export class SignInFlow {
   private attempt = 1
   private error: 'wrong_code' | null = null
   private submitted = false
+  /** The credentials stamp taken just before this login's code was written (a new token is a change after it). */
+  private stampAtSubmit: string | null = null
+  /** A rejection was shown after a code was typed into this login. */
+  private rejectedSeen = false
+  /**
+   * This login was started because a session's turn failed to authenticate. The account probe says signed in for an expired or
+   * revoked token, so it cannot end this login: only the login's own end does, and then the probe must say signed in (the exit code is only a hint).
+   */
+  needExit = false
   /** A code was typed into one of this run's logins: somebody is there. */
   codeTyped = false
   private submittedAt = 0
@@ -228,6 +251,8 @@ export class SignInFlow {
       return false
     }
     this.submitted = false
+    this.rejectedSeen = false
+    this.stampAtSubmit = null
     this.checkedAfterEnd = false
     return true
   }
@@ -236,7 +261,7 @@ export class SignInFlow {
     const poll = this.d.pollMs ?? 250
     const deadline = this.endsAtMs
     // already signed in: nothing to do but resume
-    if ((await this.d.status()) === 'in') return this.finish()
+    if (!this.needExit && (await this.d.status()) === 'in') return this.finish()
     if (!this.begin()) {
       this.state = { phase: 'failed', why: 'could_not_start' }
       return
@@ -254,6 +279,8 @@ export class SignInFlow {
         }
         const pty = this.pty as LoginPty
         const screen = pty.alive() ? parseSignInScreen(pty.rows()) : { url: null, wantsCode: false, rejected: false }
+        // a rejection is read off the last rows even after the login has ended: its last words are often the refusal
+        if (this.submitted && parseSignInScreen(pty.rows()).rejected) this.rejectedSeen = true
         if (pty.alive()) {
           if (screen.rejected && this.submitted) this.error = 'wrong_code'
           this.state = {
@@ -270,7 +297,7 @@ export class SignInFlow {
           if (!this.checkedAfterEnd) {
             this.checkedAfterEnd = true
             const s = await this.d.status()
-            if (s === 'in') return this.finish()
+            if (this.needExit ? s === 'in' && (await this.provedSignIn(pty)) : s === 'in') return this.finish()
             // not signed in, or not known to be (a status check that timed out or crashed): the same way on, so a dead
             // login never sits on its old link. An idle one is started again with the backoff, and ends as login_ended
             // after IDLE_LOGINS starts; one that took a code starts afresh at once.
@@ -293,14 +320,32 @@ export class SignInFlow {
             continue
           }
         }
+        // a login that follows a report, still alive, whose credentials changed after the code: accepted without waiting for the hung-login
+        // kill, once the probe says signed in; the login is ended here
+        if (
+          this.needExit &&
+          this.submitted &&
+          pty.alive() &&
+          !this.rejectedSeen &&
+          Date.now() - this.lastStatusAt >= 2000
+        ) {
+          const now = this.d.tokenStamp ? await this.d.tokenStamp() : null
+          if (now !== null && this.stampAtSubmit !== null && now !== this.stampAtSubmit) {
+            this.lastStatusAt = Date.now()
+            if ((await this.d.status()) === 'in') {
+              pty.kill()
+              return this.finish()
+            }
+          }
+        }
         // after a code, ask Claude every couple of seconds (a login that took it may not have ended yet)
-        if (this.submitted && Date.now() - this.lastStatusAt >= 2000) {
+        if (!this.needExit && this.submitted && Date.now() - this.lastStatusAt >= 2000) {
           this.lastStatusAt = Date.now()
           if ((await this.d.status()) === 'in') return this.finish()
         }
         // hung on the code: a fresh login, so the owner gets a new link and not a card that never ends
         if (this.submitted && pty.alive() && Date.now() - this.submittedAt >= (this.d.codeWaitMs ?? CODE_WAIT_MS)) {
-          if ((await this.d.status()) === 'in') return this.finish()
+          if (!this.needExit && (await this.d.status()) === 'in') return this.finish()
           if (this.cancelled) continue
           pty.kill()
           this.error = null
@@ -318,6 +363,19 @@ export class SignInFlow {
       this.pty?.kill()
       this.pty = null
     }
+  }
+
+  /**
+   * Proof that a login that follows a report really signed in, since the probe says signed in for a stale token: the process ended, a
+   * code was typed into THIS login, no rejection was shown after it, and the stamp (credentials file, or the Mac's keychain item date)
+   * changed after the code went in. With no readable stamp the proof is exit code 0 with the rest; otherwise the exit code is a hint.
+   */
+  private async provedSignIn(pty: LoginPty): Promise<boolean> {
+    if (pty.alive() || !this.submitted || this.rejectedSeen) return false
+    const now = this.d.tokenStamp ? await this.d.tokenStamp() : null
+    // no stamp to compare (a Mac whose keychain item is missing or unreadable, or no reader): the exit code is the proof
+    if (now === null || this.stampAtSubmit === null) return pty.exitCode?.() === 0
+    return now !== this.stampAtSubmit
   }
 
   /** Waits `ms`, or until the run is cancelled or its time is up. */
@@ -342,7 +400,9 @@ export class SignInFlow {
     if (!s.wantsCode) return { ok: false, reason: 'not_asking' }
     const clean = code.trim()
     if (!validCode(clean)) return { ok: false, reason: 'bad_code' }
+    const stamp = this.d.tokenStamp ? await this.d.tokenStamp() : null // before the code goes in
     if (!pty.write(clean)) return { ok: false, reason: 'write_failed' }
+    this.stampAtSubmit = stamp
     this.submitted = true
     this.idleDeaths = 0 // somebody is there: the idle starts before this code do not count against what follows
     this.submittedAt = Date.now()
@@ -362,10 +422,18 @@ export interface SignInDriverDeps {
   signedOut: () => boolean
   /** The thread sessions waiting on a sign-in prompt. */
   signedOutThreads: () => string[]
+  /**
+   * SDK runtime only: does Claude's own no-call account probe (readiness-account.ts) say this machine is signed in? true / false, or null
+   * when it could not say. Present: "signed out" comes from it and never from a terminal screen. Absent (pane Main): the screens decide.
+   */
+  sdkAccount?: () => Promise<boolean | null>
+  /** See SignInDeps.tokenStamp. */
+  tokenStamp?: SignInDeps['tokenStamp']
   /** The owner stopped Main: nothing here starts it again. */
   ownerStopped: () => boolean
   restartMain: () => Promise<void>
-  restartThread: (id: string) => Promise<void>
+  /** 'busy': the session is mid-turn or starting, so it was left alone and is asked again later (SignInDriver.restartLater). */
+  restartThread: (id: string) => Promise<void | 'busy'>
   audit: (event: string, fields?: Record<string, string>) => void
   /** A line to the owner (once per spell): the sign-in did not clear what was signed out. */
   tell: (what: 'still_signed_out') => void
@@ -394,13 +462,23 @@ export class SignInDriver {
   /** A restart followed a sign-in and nobody has been seen signed in since: no second restart until that happens. */
   private needsClean = false
   private toldStuck = false
+  /** SDK sessions that read `authentication_failed` report here (sdk-thread/auth-expiry.ts); what a sign-in restarts is forgotten afterwards, and a report older than its window lapses. The probe never clears one. */
+  readonly expiry: AuthExpiry
+  /** Sessions left alone at a sign-in because they were in a turn, with when: restarted once idle, dropped after the report window. */
+  private readonly restartLater = new Map<string, number>()
+  private probed: { at: number; value: boolean | null } | null = null
+  private pending: Promise<boolean | null> | null = null
+  private outCount = 0
+  private outSince = 0
   /** Who needed the sign-in when it started, so they are the ones resumed. */
   private needed: { main: boolean; threads: string[] } = { main: false, threads: [] }
 
   constructor(private readonly d: SignInDriverDeps) {
+    this.expiry = new AuthExpiry(() => (d.now ?? Date.now)())
     this.flow = new SignInFlow({
       spawn: d.spawn,
       status: d.status,
+      ...(d.tokenStamp ? { tokenStamp: d.tokenStamp } : {}),
       onSignedIn: () => this.resume(),
       ...(d.pollMs !== undefined ? { pollMs: d.pollMs } : {}),
       ...(d.returnDelayMs !== undefined ? { returnDelayMs: d.returnDelayMs } : {}),
@@ -441,9 +519,25 @@ export class SignInDriver {
     this.flow.cancel()
   }
 
+  /** The sessions waiting to be restarted once they are idle (no card and no line: the sign-in already happened). */
+  pendingRestarts(): string[] {
+    return [...this.restartLater.keys()]
+  }
+
+  private async retryPending(): Promise<void> {
+    const now = (this.d.now ?? Date.now)()
+    for (const [id, since] of [...this.restartLater]) {
+      if (now - since > REPORT_WINDOW_MS) {
+        this.restartLater.delete(id)
+        this.d.audit('signin_restart_dropped', { thread: id })
+      } else if ((await this.d.restartThread(id)) !== 'busy') this.restartLater.delete(id)
+    }
+  }
+
   /** Never throws: a failure is audited, and the next tick looks again. */
   async tick(): Promise<void> {
     try {
+      await this.retryPending()
       await this.look()
     } catch (e) {
       this.d.audit('signin_tick_failed', { error: String((e as Error)?.message ?? e) })
@@ -451,24 +545,37 @@ export class SignInDriver {
   }
 
   private async look(): Promise<void> {
+    if (this.flow.pid === null && this.flow.state.phase !== 'waiting') this.expiry.lapse()
     const may = this.d.startLogins
     if (!(typeof may === 'function' ? may() : may)) return
     const now = (this.d.now ?? Date.now)()
-    const main = this.d.signedOut() && !this.d.ownerStopped()
-    const threads = this.d.signedOutThreads()
-    if (!main && threads.length === 0) {
-      // a clean spell: the last sign-in worked, and the next one may start
-      this.needsClean = false
-      this.toldStuck = false
-      this.unattended = 0
-      this.toldUsedUp = false
-      return
+    // a turn's own authentication_failed is the truth: the probe says "signed in" for a token file that is expired or revoked, so it
+    // cannot overrule a report. It only judges the flags, and a probe-only "signed out" starts a login but restarts nobody
+    const reported = this.expiry.main() || this.expiry.threads().length > 0
+    const flagged = this.d.signedOut() || this.d.signedOutThreads().length > 0
+    let main = (this.d.signedOut() || this.expiry.main()) && !this.d.ownerStopped()
+    let threads = [...new Set([...this.d.signedOutThreads(), ...this.expiry.threads()])]
+    let probeOnly = false
+    if (this.d.sdkAccount && !reported && this.flow.pid === null && this.flow.state.phase !== 'waiting') {
+      const seen = await this.account(now, flagged)
+      if (seen === true) {
+        main = false
+        threads = []
+      } else if (seen === false && this.outConfirmed(now) && !this.d.ownerStopped()) probeOnly = true
     }
-    const s = this.flow.state
-    if (s.phase === 'failed' && this.failedAt === 0) {
+    this.flow.needExit = reported
+    // noted before anything can return: a login that failed (nobody took its card) counts even when its report has lapsed since
+    if (this.flow.state.phase === 'failed' && this.failedAt === 0) {
       this.failedAt = now
       this.unattended = this.flow.codeTyped ? 0 : this.unattended + 1
     }
+    if (!main && threads.length === 0 && !probeOnly) {
+      // a clean spell: the last sign-in worked, and the next one may start
+      this.needsClean = false
+      this.toldStuck = false
+      return
+    }
+    const s = this.flow.state
     // after a success, the restart it caused gets two minutes to clear what was signed out. Still signed out after that (a refused token,
     // say): not another login and not another restart, one line instead
     if (this.needsClean) {
@@ -483,8 +590,7 @@ export class SignInDriver {
     if (this.flow.pid !== null || s.phase === 'waiting') return
     // nobody has typed a code in several tries: no more cards and pushes until the owner has been heard from again
     if (this.unattended >= UNATTENDED_TRIES) {
-      const heard = this.d.ownerActiveAt?.() ?? null
-      if (heard === null || heard <= this.failedAt) {
+      if (!this.ownerHeardSinceFailure()) {
         if (!this.toldUsedUp) {
           this.toldUsedUp = true
           this.d.audit('signin_tries_used_up', {})
@@ -495,18 +601,95 @@ export class SignInDriver {
       this.toldUsedUp = false
     } else if (s.phase === 'failed' && now - this.failedAt < 10 * 60_000) return // not a tight loop
     this.failedAt = 0
-    this.needed = { main, threads }
+    this.needed = { main, threads } // a probe-only login restarts nobody: no session said it was signed out
     if (this.flow.start()) this.d.audit('signin_started', { main: String(main), threads: String(threads.length) })
   }
 
+  /**
+   * The probe's answer, with one probe at a time: while one is out the last answer is returned and no second one starts. It is asked
+   * again after 15 seconds when something suggests signed out (a flag the probe has not cleared, or its own last "signed out"), and
+   * after 5 minutes otherwise, so a stale flag that the probe has cleared does not keep it running every 15 seconds.
+   */
+  private async account(now: number, flagged: boolean): Promise<boolean | null> {
+    const last = this.probed
+    if (this.pending) return last?.value ?? null
+    const quick = last?.value === false || (flagged && last?.value !== true)
+    if (last && now - last.at < (quick ? 15_000 : 300_000)) return last.value
+    const run = (async () => {
+      try {
+        return (await this.d.sdkAccount?.()) ?? null
+      } catch {
+        return null
+      }
+    })()
+    this.pending = run
+    try {
+      const value = await run
+      const at = (this.d.now ?? Date.now)()
+      this.probed = { at, value }
+      if (value === false) {
+        if (this.outCount === 0) this.outSince = at
+        this.outCount += 1
+      } else this.outCount = 0
+      return value
+    } finally {
+      this.pending = null
+    }
+  }
+
+  /** Two "signed out" answers in a row, the first at least 15 seconds before the latest. */
+  private outConfirmed(now: number): boolean {
+    return this.outCount >= 2 && now - this.outSince >= 15_000
+  }
+
+  private ownerHeardSinceFailure(): boolean {
+    const heard = this.d.ownerActiveAt?.() ?? null
+    return heard !== null && heard > this.failedAt
+  }
+
+  /** Could a sign-in card follow a report now? False: no phone to take a code, or the sign-in is spent or backing off. */
+  cardCanFollow(): boolean {
+    const may = this.d.startLogins
+    if (!(typeof may === 'function' ? may() : may)) return false
+    if (this.flow.pid !== null || this.flow.state.phase === 'waiting') return true
+    if (this.needsClean) return false
+    if (this.unattended >= UNATTENDED_TRIES) return this.ownerHeardSinceFailure()
+    if (this.flow.state.phase === 'failed')
+      return this.failedAt !== 0 && (this.d.now ?? Date.now)() - this.failedAt >= 10 * 60_000
+    return true
+  }
+
+  /** A session (a thread; none: Main) read `authentication_failed`: the line the owner is told, or null when another report already told. */
+  expired(thread?: string): ExpiryLine | null {
+    // held for a later login only when a card can follow: a 'computer' answer tells the owner to sign in there
+    const can = this.cardCanFollow()
+    const first = thread === undefined ? this.expiry.reportMain(can) : this.expiry.report(thread, can)
+    return first ? (can ? 'card' : 'computer') : null
+  }
+
   private async resume(): Promise<void> {
+    this.unattended = 0
+    this.toldUsedUp = false
+    this.probed = null
+    this.outCount = 0
     this.signedInAt = (this.d.now ?? Date.now)()
     this.needsClean = true
-    // who needed it when it started, and whoever signed out while it waited
-    const main = (this.needed.main || this.d.signedOut()) && !this.d.ownerStopped()
-    const threads = [...new Set([...this.needed.threads, ...this.d.signedOutThreads()])]
+    // who needed it when it started, and whoever signed out while it waited. What expiry reports are taken now is what is forgotten
+    // after: a report that comes in during the restarts stays for the next look
+    const taken = this.expiry.take()
+    const reportedMain = taken.main
+    const reportedThreads = taken.threads
+    const main = (this.needed.main || this.d.signedOut() || reportedMain) && !this.d.ownerStopped()
+    const threads = [...new Set([...this.needed.threads, ...this.d.signedOutThreads(), ...reportedThreads])]
     this.d.audit('signin_done', { main: String(main), threads: String(threads.length) })
-    if (main) await this.d.restartMain()
-    for (const id of threads) await this.d.restartThread(id)
+    try {
+      if (main) await this.d.restartMain()
+      for (const id of threads) {
+        // a thread in a turn is not cut, and may still hold the old token: it is restarted once it is idle
+        if ((await this.d.restartThread(id)) === 'busy') this.restartLater.set(id, this.signedInAt)
+      }
+    } finally {
+      this.expiry.clear(taken)
+    }
   }
 }

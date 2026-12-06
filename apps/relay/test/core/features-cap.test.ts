@@ -12,14 +12,21 @@ import {
   NATIVE_ACT_FEATURE,
   PROBLEMS_FEATURE,
   Presence,
+  READY_WIDE_FEATURE,
+  RELAY_FEATURES_V1,
   ReadyFrame,
+  readyFeaturesFor,
+  SHARE_FEATURE,
   signChallenge,
+  THREAD_TRACE_PAGE_FEATURE,
+  UNDO_FEATURE,
   WIDE_FEATURES_FEATURE,
   WS_CLOSE,
 } from '@talos-app/protocol'
 import { fakeClock, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it } from 'vitest'
-import { BridgeFeatures } from '../../src/core/features.ts'
+import { BridgeFeatures, registerRelayFeature, resetRelayFeatures } from '../../src/core/features.ts'
+import { uncappedReadyFeatures } from '../../src/core/hub-ready.ts'
 import { startTestRelay, type TestRelay } from './harness.ts'
 import { kit } from './helpers.ts'
 
@@ -60,6 +67,22 @@ async function helloWith(features: string[]) {
   await waitFor(() => sent.some((f) => f.type === 'ready') || closes.length > 0, 4000, 'an answer to the hello')
   return { sent, closes }
 }
+
+describe('the relay default feature budget', () => {
+  // sdk: the relay's list may pass the V1 cap; an older reader gets the frozen V1 twenty, a wide reader every feature
+  it.each(['0', '1'])('fits the legacy ready list with sharing=%s', async (sharing) => {
+    resetRelayFeatures()
+    try {
+      relay = await startTestRelay({ env: { SHARE_ENABLED: sharing } })
+      const features = uncappedReadyFeatures()
+      expect(features.includes(SHARE_FEATURE)).toBe(sharing === '1')
+      expect(readyFeaturesFor(features, [], false).length).toBeLessThanOrEqual(FEATURES_MAX_V1)
+      expect(readyFeaturesFor(features, [READY_WIDE_FEATURE], false)).toEqual(expect.arrayContaining(features))
+    } finally {
+      resetRelayFeatures()
+    }
+  })
+})
 
 describe('the features cap', () => {
   it(`takes a bridge hello with ${FEATURES_MAX} features`, async () => {
@@ -188,5 +211,76 @@ describe('the features cap', () => {
       await (await fetch(`${relay.httpBase}/api/status`, { headers: relay.appHeaders })).json(),
     )
     expect(status.apps).toEqual({ wide: 1, narrow: 2 })
+  })
+})
+
+describe('the relay feature list past 20 (ready-64/1)', () => {
+  const EXTRA = names(8).map((n) => `new-${n}`)
+  const readyFeatures = async (features: string[]) => {
+    const { sent, closes } = await helloWith(features)
+    expect(closes).toEqual([])
+    return ((sent.find((f) => f.type === 'ready')?.features ?? []) as string[]).slice()
+  }
+
+  it('21 or more reach a bridge that lists ready-64/1; an older bridge gets its first 20 unchanged, undo/1 included', async () => {
+    const before = await readyFeatures(['schedules/1'])
+    await (relay as TestRelay | null)?.stop()
+    relay = null
+    for (const f of EXTRA) registerRelayFeature(f)
+    const old = await readyFeatures(['schedules/1'])
+    await (relay as TestRelay | null)?.stop()
+    relay = null
+    const wide = await readyFeatures(['schedules/1', READY_WIDE_FEATURE])
+    expect(old).toEqual(before) // registering more changes nothing for an older bridge
+    expect(old).toHaveLength(FEATURES_MAX_V1)
+    expect(old).toContain(UNDO_FEATURE)
+    expect(wide.length).toBeGreaterThan(FEATURES_MAX_V1)
+    expect(wide.slice(0, FEATURES_MAX_V1)).toEqual(old)
+    for (const f of EXTRA) expect(wide).toContain(f)
+    expect(new Set(wide).size).toBe(wide.length)
+  })
+
+  it('a feature registered before undo/1 still leaves an older bridge the exact V1 twenty, undo included', async () => {
+    resetRelayFeatures()
+    registerRelayFeature('early/1')
+    const old = await readyFeatures(['schedules/1'])
+    await (relay as TestRelay | null)?.stop()
+    relay = null
+    const wide = await readyFeatures(['schedules/1', READY_WIDE_FEATURE])
+    expect(old).toEqual(RELAY_FEATURES_V1.filter((f) => old.includes(f)))
+    expect(old).toHaveLength(FEATURES_MAX_V1)
+    expect(old).toContain(UNDO_FEATURE)
+    expect(old).not.toContain('early/1')
+    expect(wide.slice(0, FEATURES_MAX_V1)).toEqual(old)
+    expect(wide).toContain('early/1')
+  })
+
+  it('an app whose hello lists features-64/1 also gets the relay features past 20; one without gets the same twenty as before', async () => {
+    resetRelayFeatures()
+    registerRelayFeature('early/1')
+    relay = await startTestRelay()
+    const k = kit(relay)
+    const bridge = await k.bridge({ features: ['schedules/1'] }).connect()
+    await bridge.expectFrame('ready', undefined, { direction: 'in' })
+    const wide = (await k.app({ features: [WIDE_FEATURES_FEATURE] }).connect()).features ?? []
+    const narrow = (await k.app().connect()).features ?? []
+    expect(narrow.filter((f) => !f.startsWith('browser-') && f !== THREAD_TRACE_PAGE_FEATURE)).toHaveLength(
+      FEATURES_MAX_V1,
+    )
+    expect(narrow).not.toContain('early/1')
+    expect(narrow).toContain(UNDO_FEATURE)
+    expect(wide).toContain('early/1')
+    expect(wide.slice(0, FEATURES_MAX_V1)).toEqual(narrow.slice(0, FEATURES_MAX_V1))
+  })
+
+  it('only an app is told thread-trace-page/1 (a bridge lists it itself)', async () => {
+    const { sent } = await helloWith([])
+    expect(
+      ((sent.find((f) => f.type === 'ready')?.features ?? []) as string[]).includes(THREAD_TRACE_PAGE_FEATURE),
+    ).toBe(false)
+    const appReady = await kit(relay as TestRelay)
+      .app()
+      .connect()
+    expect(appReady.features).toContain(THREAD_TRACE_PAGE_FEATURE)
   })
 })

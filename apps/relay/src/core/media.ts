@@ -118,12 +118,17 @@ export class FileMediaStore implements MediaStore {
 /** A file name safe to put in a header: no path, no control characters, at most 200 chars. */
 export function cleanName(raw: string): string {
   const base = raw.split(/[\\/]/).pop() ?? ''
-  const cleaned = [...base]
+  const kept = [...base]
     .filter((ch) => ch.charCodeAt(0) > 0x1f && ch.charCodeAt(0) !== 0x7f && ch !== '"')
     .join('')
     .trim()
-    .slice(0, 200)
-  return cleaned || 'upload'
+  // at most 200 UTF-16 units, cut at a whole character: half an emoji is not a name a header or a file system can carry
+  let cleaned = ''
+  for (const ch of kept) {
+    if (cleaned.length + ch.length > 200) break
+    cleaned += ch
+  }
+  return cleaned.trim() || 'upload'
 }
 
 /** `Content-Disposition` value with an RFC 5987 filename. */

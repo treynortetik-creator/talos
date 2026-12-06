@@ -4,6 +4,8 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 export type BridgeEnv = {
+  mainSdk?: boolean
+  mainBypassAllowed?: boolean
   home: string
   /** TALOS_APP_BUNDLE: where the Mac app that started this agent is installed (the Mac sets it; status.json's `app_path` is it, checked). */
   appBundle?: string | undefined
@@ -189,6 +191,11 @@ export function loadEnv(processEnv: Record<string, string | undefined> = process
     historyDays: historyDays(merged.TALOS_APP_HISTORY_DAYS),
     chronosJob: merged.CHRONOS_JOB || undefined,
     // never from bridge.env: only the supervisor's launch environment makes a worker
+    mainSdk:
+      processEnv.TALOS_APP_MAIN_RUNTIME === 'sdk' &&
+      processEnv.TALOS_APP_BRIDGE === '1' &&
+      !processEnv.TALOS_APP_WORKER_THREAD,
+    mainBypassAllowed: flag('TALOS_APP_MAIN_BYPASS_ALLOWED', [processEnv]),
     workerThread: processEnv.TALOS_APP_WORKER_THREAD || undefined,
     workerNonce: processEnv.TALOS_APP_WORKER_NONCE || undefined,
     alertNtfyUrl: merged.TALOS_APP_ALERT_NTFY_URL?.trim() || undefined,

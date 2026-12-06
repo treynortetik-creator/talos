@@ -153,7 +153,7 @@ describe('the row shows the pending revoke when the view is off', () => {
   })
 })
 
-describe('a refresh that was out before a tap does not overwrite the tap', () => {
+describe('a background refresh does not overwrite a tap', () => {
   it('Turn off finishes while an older refresh waits on the relay: the late answer does not bring the row back to on', async () => {
     const w = await world()
     localStorage.setItem('talos.nativePush.choice', 'on')
@@ -164,6 +164,30 @@ describe('a refresh that was out before a tap does not overwrite the tap', () =>
     expect(useNativePush.getState().view.kind).toBe('off')
     release()
     await late
+    expect(useNativePush.getState().view.kind).toBe('off')
+    expect(useNativePush.getState().note).toBe('Notifications are off.')
+  })
+
+  it('Turn off keeps its result when a background refresh starts during the tap', async () => {
+    const w = await world()
+    localStorage.setItem('talos.nativePush.choice', 'on')
+    await refreshNativePush(w.deps)
+    let release = () => {}
+    const answer = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const http = createHttp(async () => {
+      await answer
+      return Response.json({ configured: true, registered: true })
+    })
+
+    const turnOff = disableNativePush(w.deps)
+    expect(useNativePush.getState().busy).toBe(true)
+    const late = refreshNativePush({ ...w.deps, http })
+    await turnOff
+    release()
+    await late
+
     expect(useNativePush.getState().view.kind).toBe('off')
     expect(useNativePush.getState().note).toBe('Notifications are off.')
   })

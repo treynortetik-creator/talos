@@ -7,7 +7,7 @@
 //                 `dialog`), Claude Code is not in its own wait at a usage limit (`limit_wait`), and the supervisor's idle clock
 //                 (`last_active_at`: the screen above the input box last changed) is at least five minutes old. No idle clock: unknown,
 //                 so nothing.
-// Once per claimed message (kv `quiet_notice:<id>`, set before the post, so a restart or a slow send never repeats it). A session whose
+// Once per claimed message (kv `quiet_notice:<id>`, set before the post and cleared if it could not be queued). A session whose
 // run already ended is the "stopped before it answered" notice's job (router.ts reportUnanswered), not this one's. Main has no entry in
 // workers.json (no idle clock for the bridge to read), so only dedicated thread sessions are watched.
 import { supervisorFresh, type WorkersFileT } from '@talos-app/protocol'
@@ -30,10 +30,11 @@ export type QuietDeps = {
   store: () => WorkerStore
   seen: (key: string) => boolean
   mark: (key: string) => void
+  unmark: (keys: readonly string[]) => void
   /**
    * Posts the notice in `where` (the thread the owner asked in) with an action that opens `session`'s terminal. `lines` are the pane lines the
    * supervisor published for that session (shown in the app only, quiet-wiring.ts cleans them again); the notice's own words never hold them.
-   * Never throws.
+   * Rejects when the notice could not be queued.
    */
   post: (where: string, session: string, lines?: readonly unknown[]) => Promise<void>
   /**
@@ -47,6 +48,7 @@ export type QuietDeps = {
 export class QuietWatch {
   /** Keys already decided in this process (the kv is the record; this only saves lookups). */
   private done = new Set<string>()
+  private sending = new Set<string>()
 
   constructor(private readonly d: QuietDeps) {}
 
@@ -96,17 +98,29 @@ export class QuietWatch {
       toTell.set(c.message_thread, slot)
     }
     for (const [where, { session, stretch, ids, lines }] of toTell) {
-      for (const id of ids) {
-        this.d.mark(quietKey(id)) // BEFORE the post
-        this.done.add(quietKey(id))
+      const sk = stretchKey(where, session, stretch)
+      if (this.sending.has(sk)) continue
+      const keys = ids.map(quietKey)
+      for (const key of keys) {
+        this.d.mark(key) // BEFORE the post
+        this.done.add(key)
       }
       // several messages read at different times in ONE quiet stretch of one session give one row
-      const sk = stretchKey(where, session, stretch)
       if (this.d.seen(sk)) continue
       this.d.mark(sk)
+      this.sending.add(sk)
       void this.d
         .post(where, session, lines)
-        .catch((e) => this.d.warn?.('quiet notice not posted', { error: (e as Error).message }))
+        .catch((e) => {
+          this.d.warn?.('quiet notice not posted', { error: (e as Error).message })
+          try {
+            this.d.unmark([sk, ...keys])
+            for (const key of keys) this.done.delete(key)
+          } catch (err) {
+            this.d.warn?.('quiet notice could not be reset', { error: (err as Error).message })
+          }
+        })
+        .finally(() => this.sending.delete(sk))
     }
   }
 }

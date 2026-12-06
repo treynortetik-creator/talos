@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import type { AgentConfigT } from '@talos-app/protocol'
 import { fakeClock, t } from '@talos-app/testkit'
 import { createLogger } from '../src/log.ts'
+import { RelayRejectedError } from '../src/transport.ts'
 import type { TtsResult } from '../src/tts.ts'
 import { advanceSteps, fixture, type Harness, startHarness, tempHome, waitFor } from './helpers.ts'
 
@@ -34,9 +35,9 @@ async function delivered(body: string) {
 describe('reply with voice_text', () => {
   test('the tool schema explains what happens when files fill the attachment limit', async () => {
     h = await startHarness()
-    expect(h.bridge.tools.find((tool) => tool.name === 'reply')?.inputSchema.properties?.voice_text).toMatchObject({
-      description: expect.stringMatching(/10 files, the audio is sent as a separate message/),
-    })
+    const reply = h.bridge.tools.find((tool) => tool.name === 'reply')
+    const voiceText = reply?.inputSchema.properties.voice_text as { description: string } | undefined
+    expect(voiceText?.description).toContain('10 files, the audio is sent as a separate message')
   })
 
   test('spoken replies never, TTS set up: the audio is attached and the result carries no note', async () => {
@@ -252,18 +253,49 @@ describe('reply with voice_text and a slow TTS command', () => {
     expect(textFrames()).toHaveLength(1)
   })
 
-  test('audio that fails after the cut-off is logged and sends no second message', async () => {
-    const g = gated()
-    const { clock, lines } = await start(g)
-    const p = call()
-    await waitFor(() => g.started() === 1, 5000, 'the synthesis to start')
-    await advanceSteps(clock, 20_000, 20_000, h.bridge.client)
-    await p
-    g.finish({ ok: false, reason: 'command failed (exit 1)' })
-    await waitFor(() => lines.some((l) => l.includes('command failed (exit 1)')), 5000, 'the failure to be logged')
-    expect(voiceFrames()).toHaveLength(0)
-    expect(textFrames()).toHaveLength(1)
-  })
+  test.each(['synthesis', 'upload', 'send'] as const)(
+    'a late %s failure posts one silent notice in the reply thread',
+    async (stage) => {
+      const g = gated()
+      const { clock, lines } = await start(g)
+      const p = call()
+      await waitFor(() => g.started() === 1, 5000, 'the synthesis to start')
+      await advanceSteps(clock, 20_000, 20_000, h.bridge.client)
+      await p
+      const original = await delivered('full text')
+      if (stage === 'upload') {
+        h.bridge.ctx.media.upload = async () => {
+          throw new Error('audio upload refused')
+        }
+      }
+      if (stage === 'send') {
+        const transport = h.bridge.ctx.transport
+        const send = transport.sendDurable.bind(transport)
+        transport.sendDurable = async (frame) => {
+          if (frame.type === 'reply' && frame.message.attachments.some((a) => a.role === 'voice_reply'))
+            throw new RelayRejectedError('bad_frame', 'audio reply refused')
+          return send(frame)
+        }
+      }
+      g.finish(stage === 'synthesis' ? { ok: false, reason: 'command failed (exit 1)' } : g.audio())
+      const reason = { synthesis: 'command failed (exit 1)', upload: 'upload failed', send: 'audio reply refused' }[
+        stage
+      ]
+      await waitFor(() => lines.some((l) => l.includes(reason)), 5000, 'the failure to be logged')
+      const notice = await h.relay.expectFrame('reply', (r) => r.message.reply_to === original.id, {
+        direction: 'from_bridge',
+      })
+      expect(notice.silent).toBe(true)
+      expect(notice.message).toMatchObject({
+        thread_id: original.thread_id,
+        kind: 'text',
+        text: 'The spoken version could not be delivered. The text reply is available above.',
+        attachments: [],
+      })
+      expect(voiceFrames()).toHaveLength(0)
+      expect(textFrames()).toHaveLength(1)
+    },
+  )
 
   test('the wait is injectable: with 5 s the text goes out at 5 s', async () => {
     const g = gated()

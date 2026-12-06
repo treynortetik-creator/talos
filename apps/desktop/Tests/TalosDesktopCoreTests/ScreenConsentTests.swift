@@ -55,7 +55,22 @@ final class FakeListKeys: ScreenListKeyStore, @unchecked Sendable {
   private var items: [String: ScreenListState] = [:]
   var failure: String?
   var saveFailure: String?
+  /// Accounts whose record an earlier signer made: the real Keychain refuses this build's read of them (and never lets it replace them).
+  var foreign: Set<String> = []
+  private(set) var madeOwn = 0
+  func makeOwnRecord(account: String) -> Result<ScreenListState, ScreenListKeyError> {
+    lock.withLock {
+      foreign.remove(account)
+      madeOwn += 1
+      let k = ScreenListState(key: SymmetricKey(size: .bits256), generation: 0, scopedToSigner: true)
+      items[account] = k
+      return .success(k)
+    }
+  }
   func load(account: String) -> Result<ScreenListState, ScreenListKeyError> {
+    if lock.withLock({ foreign.contains(account) }) {
+      return .failure(ScreenListKeyError("the Keychain refused", kind: .notReadableByThisBuild))
+    }
     if let failure { return .failure(ScreenListKeyError(failure)) }
     return .success(lock.withLock {
       if let k = items[account] { return k }

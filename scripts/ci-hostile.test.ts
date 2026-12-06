@@ -541,7 +541,8 @@ describe('ci-runner.sh: the hostile nightly posts under hostile-ci/ and runs onl
         check_wait: '',
       })
       const push = plan({ ...on, CI_HOSTILE: '', GITHUB_EVENT_NAME: 'push', CI_TITAN_HOSTILE: 'shadow' }).out
-      expect(push).toMatchObject({ check_titan: 'ci-part', check_wait: '900', browser_e2e: 'ci-part', e2e_wait: '600' })
+      // (browser is whole on Titan since 2026-12-05, so a push plans no e2e part; the hostile run above keeps its report-only copy)
+      expect(push).toMatchObject({ check_titan: 'ci-part', check_wait: '900', browser_e2e: '', e2e_wait: '' })
     })
 
     it('the gaming pause (all three Titan switches off) keeps the hostile parts off Titan; each follows its own switch', () => {
@@ -709,10 +710,13 @@ describe('ci-runner.yml: the hostile nightly by its own schedule, or by hand', (
     expect(cancel(dispatch, { hostile: false })).toBe(true)
   })
 
-  it('the green job is for a push only, so a hostile run never moves green', () => {
+  it('the green job is for a push, or a marked browser re-dispatch, only, so a hostile run never moves green', () => {
     const green = yml.split('\n  green:\n')[1]?.split('\n  close:\n')[0] as string
-    expect(green).toMatch(
-      /if: \$\{\{ !cancelled\(\) && github\.event_name == 'push' && github\.ref == 'refs\/heads\/main' && needs\.ci\.outputs\.superseded != 'true' \}\}/,
+    const cond = green.match(/^    if: \$\{\{ (.*) \}\}/m)?.[1] ?? ''
+    expect(cond).toBe(
+      "!cancelled() && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.redispatch_of != '' && inputs.jobs == 'browser')) && needs.ci.outputs.superseded != 'true'",
     )
+    // a hostile run is a schedule, or a dispatch with jobs unset and no re-dispatch marker: neither passes the condition
+    expect(cond).not.toContain('schedule')
   })
 })

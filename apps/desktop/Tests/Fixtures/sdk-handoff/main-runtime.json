@@ -1,0 +1,124 @@
+{
+  "note": "Main's runtime on a Mac: the texts of desktop.json and config.json (the bridge's Talos home) and the platform, and the runtime both the bridge's readSupervisorConfig (apps/bridge/test/supervisor/main-mac.test.ts) and the app's MainRuntimeChoice read from them: cli, sdk or invalid (a value that is not cli or sdk starts nothing). A null desktop or config text means no such file; platform is darwin for every row, supervisor.json's `workers` switch is not an input (a Mac has none).",
+  "cases": [
+    {
+      "name": "nothing written",
+      "platform": "darwin",
+      "desktop": null,
+      "config": null,
+      "runtime": "cli"
+    },
+    {
+      "name": "explicit sdk",
+      "platform": "darwin",
+      "desktop": "{\"main\": {\"runtime\": \"sdk\"}}",
+      "config": null,
+      "runtime": "sdk"
+    },
+    {
+      "name": "explicit cli",
+      "platform": "darwin",
+      "desktop": "{\"main\": {\"runtime\": \"cli\"}}",
+      "config": null,
+      "runtime": "cli"
+    },
+    {
+      "name": "explicit cli beats sdk_default",
+      "platform": "darwin",
+      "desktop": "{\"sdk_default\": true, \"main\": {\"runtime\": \"cli\"}}",
+      "config": null,
+      "runtime": "cli"
+    },
+    {
+      "name": "sdk_default alone",
+      "platform": "darwin",
+      "desktop": "{\"sdk_default\": true}",
+      "config": null,
+      "runtime": "sdk"
+    },
+    {
+      "name": "sdk_default with an empty main",
+      "platform": "darwin",
+      "desktop": "{\"sdk_default\": true, \"main\": {}}",
+      "config": null,
+      "runtime": "sdk"
+    },
+    {
+      "name": "sdk_default that is not true",
+      "platform": "darwin",
+      "desktop": "{\"sdk_default\": \"yes\"}",
+      "config": null,
+      "runtime": "cli"
+    },
+    {
+      "name": "runtime not cli or sdk",
+      "platform": "darwin",
+      "desktop": "{\"main\": {\"runtime\": \"both\"}}",
+      "config": null,
+      "runtime": "invalid"
+    },
+    {
+      "name": "runtime a number",
+      "platform": "darwin",
+      "desktop": "{\"main\": {\"runtime\": 7}}",
+      "config": null,
+      "runtime": "invalid"
+    },
+    {
+      "name": "main a string",
+      "platform": "darwin",
+      "desktop": "{\"main\": \"sdk\"}",
+      "config": null,
+      "runtime": "invalid"
+    },
+    {
+      "name": "main a list",
+      "platform": "darwin",
+      "desktop": "{\"main\": []}",
+      "config": null,
+      "runtime": "invalid"
+    },
+    {
+      "name": "desktop.json that is not an object",
+      "platform": "darwin",
+      "desktop": "[1]",
+      "config": null,
+      "runtime": "cli"
+    },
+    {
+      "name": "desktop.json that cannot be read",
+      "platform": "darwin",
+      "desktop": "{",
+      "config": null,
+      "runtime": "cli"
+    },
+    {
+      "name": "fleet lead thread with its own session keeps sdk",
+      "platform": "darwin",
+      "desktop": "{\"main\": {\"runtime\": \"sdk\"}}",
+      "config": "{\"default_thread\": \"general\", \"dedicated\": {\"enabled\": true}, \"threads\": [{\"id\": \"general\", \"kind\": \"fixed\"}, {\"id\": \"trip\", \"kind\": \"user\", \"session\": \"dedicated\", \"session_opts\": {\"fleet_lead\": true}}]}",
+      "runtime": "sdk"
+    },
+    {
+      "name": "fleet lead marked on a shared thread: Main is the lead, so cli",
+      "platform": "darwin",
+      "desktop": "{\"main\": {\"runtime\": \"sdk\"}}",
+      "config": "{\"default_thread\": \"general\", \"dedicated\": {\"enabled\": true}, \"threads\": [{\"id\": \"general\", \"kind\": \"fixed\"}, {\"id\": \"trip\", \"kind\": \"user\", \"session_opts\": {\"fleet_lead\": true}}]}",
+      "runtime": "cli"
+    },
+    {
+      "name": "fleet lead marked on a shared thread, by sdk_default",
+      "platform": "darwin",
+      "desktop": "{\"sdk_default\": true}",
+      "config": "{\"default_thread\": \"general\", \"dedicated\": {\"enabled\": true}, \"threads\": [{\"id\": \"general\", \"kind\": \"fixed\"}, {\"id\": \"trip\", \"kind\": \"user\", \"session_opts\": {\"fleet_lead\": true}}]}",
+      "runtime": "cli"
+    },
+    {
+      "name": "config.json that cannot be read is no fleet lead",
+      "platform": "darwin",
+      "desktop": "{\"main\": {\"runtime\": \"sdk\"}}",
+      "config": "{",
+      "runtime": "sdk"
+    }
+  ]
+}

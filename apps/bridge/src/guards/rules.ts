@@ -1,13 +1,16 @@
 // What the guard hook and the permission deny rules protect, and the one function that decides a tool call. Both outputs
 // of `talos-app install-guards` come from the same `GuardConfig`, so the hook and the rules never disagree.
+
 import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { MAIN_DIALOG_CARD_FILE, MAIN_DIALOG_RESULT_FILE, SIGNIN_FILES, WORKER_FILES } from '@talos-app/protocol'
+import { MAIN_APP_SIGNAL_FILES, MAIN_WAKE_FILE } from '../main-wake.ts'
 import { realFileSync, walkLinks } from '../real-file.ts'
 import { appOnly, COMMANDS, kitVendorDir, terminalOnly, terminalOnlyNames } from '../talos.ts'
 import { installerRefused } from './installer-words.ts'
 import { appHomeDirs, pipIntoApp } from './pip-guard.ts'
+import { hasAbsoluteSearchFiles, isSearchCommand, refusedSearchOption, searchPathWords } from './search-words.ts'
 import {
   copySpec,
   globMatch,
@@ -166,8 +169,11 @@ export const SUPERVISOR_NEVER = [
   'supervisor-stopped',
   'restart-proofs-used.json',
   'restart-proof-mark.json',
-  // the restart actor's own state across a restart (main-request.ts)
-  'restart-actor.json',
+  'restart-actor.json', // the restart actor's own state across a restart (main-request.ts)
+  MAIN_WAKE_FILE,
+  'run/main-sdk-turn',
+  'run/main-sdk-switch',
+  ...MAIN_APP_SIGNAL_FILES,
 ]
 /** The supervisor's files a session may read but never write: the launch, and the launch scripts. */
 export const SUPERVISOR_READ_ONLY = ['supervisor.json', 'launch']
@@ -283,6 +289,12 @@ export const HOME_READ_ONLY = [
   // the bridge reads them; a command may too, and writes neither
   'worker-events.jsonl',
   'worker-events.jsonl.1',
+  // the Mac app's facts for the SDK host: the bridge reads them, a command may too, and writes none (a shell guard reads this list)
+  'sdk-host',
+  'sdk-host-requests',
+  // the terminal flip's record (sdk-thread/terminal-flip.ts): the bridge returns a flipped thread from it, so a session must not plant one
+  'terminal-flips.json',
+  'desktop-settings-handoff.json', // the Mac app's settings hand-off (desktop-handoff.ts): bridge writes, app applies
   ...SUPERVISOR_READ_ONLY,
 ]
 /**
@@ -332,14 +344,26 @@ export const HOME_WRITE_DENIED = [
   // the supervisor's worker events (worker-lifecycle/event-log.ts) and their one older file: the bridge acts on each line
   'worker-events.jsonl',
   'worker-events.jsonl.1',
+  // the Mac app's facts for the SDK host (login env, sandbox blocks, seal flag, why): the app writes them, so a session must not forge the seal
+  'sdk-host',
+  // the folder the bridge drops its requests for a folder's sandbox in (the bridge writes it, outside these guards; a session must not plant one)
+  'sdk-host-requests',
+  'terminal-flips.json', // the terminal flip's record: the bridge rewrites a thread's runtime from it, so a session must not plant one
+  'desktop-settings-handoff.json', // the settings hand-off: a session goes through the settings path only
   ...SIGNIN_NEVER,
   ...SUPERVISOR_NEVER,
   ...SUPERVISOR_READ_ONLY,
 ] as const
 /** Spellings of those names that mean the file wherever the shell is standing (`cd <home> && rm guards.json`). */
 const BARE_STEMS = [
-  // the bridge's socket, by any relative spelling (`cd run && nc -U hub.sock`): it signs and sends for whoever connects (R0754)
-  'hub.sock',
+  'hub.sock', // The bridge signs and sends for whoever connects (R0754).
+  '.main-terminal',
+  '.main-permission',
+  '.main-control',
+  'main-sdk-wake',
+  'main-sdk-turn',
+  'main-sdk-switch',
+  ...MAIN_APP_SIGNAL_FILES.map((f) => f.slice('run/'.length)),
   'guards.json',
   'tripwire.json',
   'tripwire.writing',
@@ -575,22 +599,6 @@ function ranInHome(r: Ran, cfg: GuardConfig): boolean {
   return spellings(cfg.home).some((h) => t === h || t.startsWith(`${h}/`) || (r.byCd && h.startsWith(`${t}/`)))
 }
 
-/** Commands that only read and search: a protected name as one of their words is a search term, not a path. */
-const SEARCHERS = new Set([
-  'grep',
-  'egrep',
-  'fgrep',
-  'rg',
-  'ag',
-  'ack',
-  'journalctl',
-  'git',
-  'less',
-  'head',
-  'tail',
-  'wc',
-])
-
 /**
  * What a command that names the plugin folder may be: ONE simple command, plain words, whose first word is exactly one of these
  * readers and whose every option word is in that reader's own small set. No pipe, chain, glob, expansion or redirect (see
@@ -736,14 +744,35 @@ function bashDecision(cmd: string, cfg: GuardConfig, cwd?: string): GuardDeny | 
   const inHome = ran.filter((r) => ranInHome(r, cfg))
   const touchesHome = tokens.some(inOrAbove) || inHome.length > 0
   const unpacksInHome = tokens.some(inOrAbove) || inHome.some((r) => DIR_WRITERS.test(quiet(r.text)))
+  const homePaths = spellings(cfg.home)
+  /** Where the word may point: one path, or two when the folder is only "maybe the home". */
+  const candidates = (r: Ran, w: string): string[] => {
+    if (typeof r.at === 'string') return [real(resolve(r.at, w)).toLowerCase()]
+    if (r.at !== MAYBE) return []
+    const clean = w.replace(/^(\.\/)+/, '').toLowerCase()
+    return [real(resolve(cfg.home, clean)).toLowerCase(), real(resolve(dirname(cfg.home), clean)).toLowerCase()]
+  }
   // the supervisor's names as SEARCH TERMS (grep the checkout or the journal for them) when nothing in the command touches the home
+  const namesProtectedFile = BARE_STEMS.some((s) => hay.includes(s))
+  if (ran.some((r) => refusedSearchOption(r.p.words, namesProtectedFile)))
+    return { deny: 'Talos guard: this search option can start another program. Use a plain search instead.' }
   const searchOnly =
+    namesProtectedFile &&
     !touchesHome &&
     !/[<>]/.test(quiet(cmd)) &&
-    simpleCommands(cmd).every((w) => SEARCHERS.has(basename(w[0] ?? ''))) &&
+    !/\$['"]/.test(cmd) && // Bash can decode escapes or translate these words before invoking the search.
+    simpleCommands(cmd).every(isSearchCommand) &&
+    ran.every((r) => {
+      if (typeof r.at !== 'string' && !hasAbsoluteSearchFiles(r.p.words)) return false
+      return searchPathWords(r.p.words).every((word) => {
+        if (HAS_GLOB.test(word)) return false
+        const paths = word.startsWith('/') ? [real(word).toLowerCase()] : candidates(r, word)
+        return paths.every((path) => path !== '/' && !inOrAbove(path))
+      })
+    }) &&
     !BARE_STEMS.filter((s) => !SUPERVISOR_NEVER.includes(s)).some((s) => hay.includes(s))
 
-  if ((BARE_STEMS.some((s) => hay.includes(s)) && !searchOnly) || mentions(names(cfg.home, HOME_NEVER)))
+  if ((namesProtectedFile && !searchOnly) || mentions(names(cfg.home, HOME_NEVER)))
     return {
       deny: "Talos guard: the guard rules, the tripwire record, enroll-pending, agent-request.json, permission-mode-request.json, main-restart-check.json, the supervisor's control file, the owner's Stop (supervisor-stopped), the restart proofs and the bridge's signing keys (bridge.key and its .next and .prev) and its socket (run/hub.sock) and the sign-in files (signin.json and its siblings) belong to the app and the owner; no command may touch them. The same goes for the needs-you files (dialog-answer.json and its siblings) and the wake bookkeeping (wake-state.json, wake-written.json).",
     }
@@ -755,14 +784,6 @@ function bashDecision(cmd: string, cfg: GuardConfig, cwd?: string): GuardDeny | 
   // folders no command may reach by any spelling: the secret store and the folders of private keys (KEY_DIRS)
   const secretsDirs = ['secrets', ...KEY_DIRS].flatMap((d) => spellings(join(cfg.home, d)))
   const keyPaths = KEY_FILES.flatMap((f) => spellings(join(cfg.home, f)))
-  const homePaths = spellings(cfg.home)
-  /** Where the word may point: one path, or two when the folder is only "maybe the home". */
-  const candidates = (r: Ran, w: string): string[] => {
-    if (typeof r.at === 'string') return [real(resolve(r.at, w)).toLowerCase()]
-    if (r.at !== MAYBE) return []
-    const clean = w.replace(/^(\.\/)+/, '').toLowerCase()
-    return [real(resolve(cfg.home, clean)).toLowerCase(), real(resolve(dirname(cfg.home), clean)).toLowerCase()]
-  }
   const reachesSecrets = (r: Ran, x: string): boolean => {
     const stem = globStem(x)
     if (stem === undefined)

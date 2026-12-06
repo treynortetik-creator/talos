@@ -314,6 +314,7 @@ refused() {
   exit 1
 }
 hold() {
+  echo $$ >"$R/dev/shm/talos-keepalive-$(id -u).pid" 2>/dev/null || true # the marker doctor-wsl.ts readKeepAlive reads (tmpfs)
   while true; do
     (isolation) >/dev/null 2>&1 || {
       stop_agent

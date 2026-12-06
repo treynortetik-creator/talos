@@ -5,9 +5,10 @@
 // note goes out as `kind=wake`, `trust=agent` (its own earlier words, never the owner's), then the job and the row are deleted.
 //
 // Everything that writes runs in the schedule service's serial queue, so a fire, a cancel and a set never overlap; each state
-// change is also one conditional row update, so a second process or a retry can't deliver a wake twice or lose one.
-import { randomBytes } from 'node:crypto'
+// change is also a conditional row update. A thread wake keeps its message ID when a send is interrupted.
+import { createHash, randomBytes } from 'node:crypto'
 import {
+  crockfordEncode,
   isWakeJobId,
   MAX_SCHEDULES_PER_SNAPSHOT,
   newUlid,
@@ -333,7 +334,8 @@ export class WakeMe {
       await this.ctx.emit(
         wakeNotification({
           thread: threadRef(this.ctx, thread),
-          messageId: `wk_${newUlid()}`,
+          // The worker's wake file expects a 26-character Crockford ID.
+          messageId: `wk_${crockfordEncode(createHash('sha256').update(row.id).digest().subarray(0, 16))}`,
           wakeId: row.id,
           note: row.note,
           setAt: new Date(row.set_at).toISOString(),
@@ -399,8 +401,8 @@ export class WakeMe {
 
   /**
    * Each runner tick, after the due jobs: settles what a crash or a missed window left. A row stuck in `creating` is kept when
-   * its job exists, else dropped; one stuck in `firing` is sent again (a crash after the send can repeat a wake, never lose
-   * one); a fired one has its job deleted; one the scheduler missed (asleep past its window) is sent late; one whose job the
+   * its job exists, else dropped; one stuck in `firing` is sent again with the same message ID; a fired one has its job
+   * deleted; one the scheduler missed (asleep past its window) is sent late; one whose job the
    * owner deleted in Schedules is dropped.
    */
   async sweep(): Promise<void> {

@@ -253,7 +253,7 @@ WHERE="$(ci_where)" # what a status says it ran on: the machine's own name (CI_S
 # These are for this script only. Left exported they reach every job: the test suites run ci-local.sh copies of their own (a fake
 # repo, a fake gh) and would post to the real repository's commit, write the real CI_SHA_FILE and say "ci-runner". Like TALOS_CI_CACHE
 # above they stay readable here and in the subshells, and no child process gets them.
-export -n CI_REPO CI_STATUS_WHERE CI_STATUS_URL CI_SHA_FILE CI_WT_BASE CI_SLEEP_GUARD TALOS_CI_FORCE_DESKTOP CI_ATTEMPT_URL CI_STATUS_PREFIX CI_REMOTE_JOBS CI_SHARD_TOOLS CI_FALLBACK_NOTES CI_BROWSER_E2E_PART CI_BROWSER_E2E_WAIT CI_PART_E2E_WORKERS CI_BROWSER_E2E_SHADOW CI_CHECK_PART CI_CHECK_WAIT CI_NIGHTLY CI_HOSTILE CI_SETTLE CI_PUSHED_AT CI_MOD_REAL CI_TITAN_PART
+export -n CI_REPO CI_STATUS_WHERE CI_STATUS_URL CI_SHA_FILE CI_WT_BASE CI_SLEEP_GUARD TALOS_CI_FORCE_DESKTOP CI_ATTEMPT_URL CI_STATUS_PREFIX CI_REMOTE_JOBS CI_SHARD_TOOLS CI_FALLBACK_NOTES CI_BROWSER_E2E_PART CI_BROWSER_E2E_WAIT CI_PART_E2E_WORKERS CI_BROWSER_E2E_SHADOW CI_CHECK_PART CI_CHECK_WAIT CI_NIGHTLY CI_HOSTILE CI_SETTLE CI_PUSHED_AT CI_MOD_REAL CI_TITAN_PART CI_BROWSER_LINUX
 case "${CI_RUN_ID:-}" in *[!0-9]*) echo "ci-local: CI_RUN_ID is a run number, not '$CI_RUN_ID'" >&2; exit 64 ;; esac
 # CI_BROWSER_E2E_PART=<machine> (CI_TITAN_BROWSER=e2e, docs/CI-MACHINES.md, "The e2e packages on Titan"): every e2e package but
 # the web one runs on that machine as ci-part/browser-e2e, so this run's browser job runs protocol and web only and folds that
@@ -892,7 +892,7 @@ report() { # report <job> <exit code> <seconds> <why it skipped>
     echo "::warning::ci-local: $(head -1 "$RESULTS/$j.refused")"
     REFUSED+=("$j")
   elif [ "$rc" != 0 ]; then
-    echo "  ✗ $j ($took), log: $log"; tail -25 "$log" | sed 's/^/    /'
+    echo "  ✗ $j ($took), log: $log"; tail -25 "$log" | sed 's/^/    /'; [ "$j" != browser ] || pw_fail_summary "$log" 60 | sed 's/^/    /'
     if [ -s "$RESULTS/$j.why" ]; then post "$j" failure "$(noted "$j" "$(head -1 "$RESULTS/$j.why")")"
     else post "$j" failure "$(noted "$j" "failed on $WHERE; see ~/.cache/talos-ci/logs${LOGS#"$CACHE/logs"}/$SHORT-$j.log")"; fi
     # held: the owner's pass stands for this job, so this run does not end red (the log above is kept)

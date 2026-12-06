@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { runCli } from '../src/cli.ts'
 import { paths } from '../src/config.ts'
 import { type Harness, startHarness, writeKit } from './helpers.ts'
+import { modClaudeFixture, readyClaude } from './ready-claude.ts'
 
 let h: Harness | undefined
 const REPO = resolve(import.meta.dir, '..', '..', '..')
@@ -30,7 +31,7 @@ function emptyHome(): string {
 }
 
 /** No process list (the real `ps` shows whatever channels this machine runs) and no WSL rows (only a WSL machine has them). */
-const OFF_THIS_MACHINE = { processes: () => [], wsl: { wsl: false } }
+const OFF_THIS_MACHINE = { ...modClaudeFixture(), processes: () => [], wsl: { wsl: false } }
 
 /** Replaces the parts that differ per run (temp paths, ports, the key, the Bun version) with fixed names. */
 function normalise(lines: string[], parts: Record<string, string>): string[] {
@@ -45,6 +46,7 @@ function normalise(lines: string[], parts: Record<string, string>): string[] {
 function stabilise(l: string): string {
   if (l.startsWith('ok    codex (optional):')) return 'ok    codex (optional): <varies>'
   return l
+    .replace(/^ok {4}Claude Agent SDK version: \S+$/, 'ok    Claude Agent SDK version: <sdk>')
     .replace(`bun version: ${Bun.version} `, 'bun version: <bun> ')
     .replace(/^(ok {4}\.mcp\.json entry: command )\S+\/bun,/, '$1<bun-path>,')
     .replace(/^(ok {4}|warn {2}|FAIL {2})MCP SDK version: \S+ /, '$1MCP SDK version: <sdk> ')
@@ -66,7 +68,12 @@ describe('talos-app doctor text', () => {
     }
     await runCli(['install-mcp', '--agent-dir', agent], { ...io, out: () => {} }, env)
     // No process list: the real `ps` would show whatever channels this machine happens to be running.
-    expect(await runCli(['doctor', '--agent-dir', agent, '--claude-dir', claudeDir], io, env, OFF_THIS_MACHINE)).toBe(0)
+    expect(
+      await runCli(['doctor', '--agent-dir', agent, '--claude-dir', claudeDir], io, env, {
+        ...OFF_THIS_MACHINE,
+        readReadiness: readyClaude,
+      }),
+    ).toBe(0)
     const key = JSON.parse(readFileSync(paths(h.home).bridgeKey, 'utf8')) as { public: string }
     const lines = normalise(out, {
       [h.relay.httpUrl]: '<relay>',

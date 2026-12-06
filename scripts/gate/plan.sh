@@ -87,7 +87,7 @@ web_spec_itself() {
   case "$1" in apps/web/test/*.spec.ts) [ ! -e "$1" ] || echo "${1#apps/web/}" ;; esac
   return 0
 }
-# web_specs_max: the most browser specs a gate runs by name (WEB_SPECS_MAX, 40; a value that is not a number is the default)
+# web_specs_max: the most browser specs a gate plans with WebKit and Pixel (over it: every touched spec on Chromium, WebKit left to CI) (WEB_SPECS_MAX, 40; a value that is not a number is the default)
 web_specs_max() {
   local max="${WEB_SPECS_MAX:-40}"
   case "$max" in '' | *[!0-9]*) max=40 ;; esac
@@ -295,14 +295,14 @@ plan_suites() {
   uniq_into VPROJ "${vproj[@]+"${vproj[@]}"}"
   uniq_into WEB "${web[@]+"${web[@]}"}"
   uniq_into WEBKIT "${webkit[@]+"${webkit[@]}"}"
-  # a change across many screens: the smoke set here, and CI's browser job runs them all (the whole set takes 7.5 min on
-  # Cyclops on Chromium; this keeps a wide refactor's push near the smoke set's half minute)
+  # a change across many screens runs EVERY spec it touches on Chromium (a batch crosses the cap; swapping them for the smoke set
+  # let a red Timeline change reach main). Only the WebKit and Pixel run is left to CI's browser job, for time. The fast gate
+  # never gets here over the cap: gate-fast.sh turns itself off and the full gate plans this.
   local max
   max="$(web_specs_max)"
   if [ "${#WEB[@]}" -gt "$max" ]; then
-    say "this change touches ${#WEB[@]} web browser specs: the gate runs the smoke set, and CI's browser job runs them all"
-    uniq_into WEB $(web_smoke)
-    WEBKIT=() # a change that wide is CI's to run on every browser
+    say "this change touches ${#WEB[@]} web browser specs: the gate runs all of them on Chromium, and CI's browser job runs WebKit and Pixel"
+    WEBKIT=() # a change that wide is CI's to run on every other browser
   fi
   return 0
 }

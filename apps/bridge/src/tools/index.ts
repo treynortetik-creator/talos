@@ -2,7 +2,8 @@ import { leadPostThreads, leadReadThreads, threadSessionMode } from '@talos-app/
 import type { BridgeContext } from '../context.ts'
 import { fail, type Tool, type ToolResult } from './common.ts'
 import { AGENT_TOOL_GROUPS, type AgentToolGroup, READ_THREAD_TOOLS, SUB_THREAD_POST_TOOLS } from './define.ts'
-import { workerStoreOf } from './read-inbound.ts'
+import { sdkPermissionWords } from './permission-mode.ts'
+import { readInboundTool, workerStoreOf } from './read-inbound.ts'
 import { AGENT_TOOLS, HEADLESS_BRIDGE_TOOLS, TOOL_RECORDS, tableProblems, WORKER_THREAD_LOCKED_TOOLS } from './table.ts'
 
 /** What does not fit in the table of agent tools (table.ts), for anything the types cannot see. Empty when all is well. server.ts calls it once its logger exists and refuses to start on any line, so the owner finds it in bridge.log (an error thrown at import came before the logger and never reached it). */
@@ -38,12 +39,19 @@ const WITHOUT_SCHEDULER = toolsOf(inGroups(...MAIN_GROUPS.filter((g) => !NEEDS_S
 const APPS = toolsOf(inGroups('apps'))
 
 export function toolsFor(env: {
+  mainSdk?: boolean
   scheduler: string
   workerThread?: string | undefined
   apps?: boolean | undefined
 }): Tool[] {
   if (env.workerThread) return env.scheduler === 'off' ? WORKER_WITHOUT_SCHEDULER : WORKER_TOOLS
   const base = env.scheduler === 'off' ? WITHOUT_SCHEDULER : ALL_TOOLS
+  if (env.mainSdk)
+    return [
+      ...base.map((t) => (t.name === 'permission_mode' ? { ...t, description: sdkPermissionWords } : t)),
+      readInboundTool,
+      ...(env.apps ? APPS : []),
+    ]
   return env.apps ? [...base, ...APPS] : base
 }
 

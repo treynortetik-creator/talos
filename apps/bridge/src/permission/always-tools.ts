@@ -32,6 +32,20 @@ export function ppidViaPs(pid: number): number | undefined {
   }
 }
 
+/** The socket peer may be the session process itself, or a hook launched through a shell wrapper. */
+export function peerInProcessTree(
+  peerPid: number | undefined,
+  root: number,
+  ppidOf: (pid: number) => number | undefined = ppidViaPs,
+): boolean {
+  let pid: number | undefined = peerPid
+  for (let hops = 0; hops < 8 && pid !== undefined && pid > 1; hops++) {
+    if (pid === root) return true
+    pid = ppidOf(pid)
+  }
+  return false
+}
+
 /**
  * Is this request the main session's own, PROVEN? The pid a hook reports about itself proves nothing, so the kernel's word is used: the
  * hub reads the pid at the other end of the socket (hub/peer-pid.ts), and that process must sit below the Claude Code this bridge is the
@@ -49,12 +63,7 @@ export function peerIsMainSession(
   const claude = sessionPids[0]
   if (peerPid === undefined || claimedPid === undefined || claude === undefined || claude <= 1) return false
   if (!sessionPids.includes(claimedPid)) return false
-  let pid: number | undefined = peerPid
-  for (let hops = 0; hops < 8 && pid !== undefined && pid > 1; hops++) {
-    if (pid === claude) return true
-    pid = ppidOf(pid)
-  }
-  return false
+  return peerInProcessTree(peerPid, claude, ppidOf)
 }
 
 /**

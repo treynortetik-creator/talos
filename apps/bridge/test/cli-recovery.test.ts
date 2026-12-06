@@ -10,6 +10,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -419,6 +420,35 @@ describe('D62 talos-app logs', () => {
     const text = c.out.join('\n')
     expect(text).toContain('later')
     expect(text).toContain('after rotate')
+  })
+
+  test('follow reads a replacement log of the same size from its first byte', async () => {
+    const home = tempHome()
+    seed(home)
+    const c = cliIO()
+    const log = paths(home).log
+    let ticks = 0
+    const io = {
+      ...c.io,
+      sleep: async () => {
+        ticks++
+        if (ticks === 1) {
+          // rotated, and the new log already has as many bytes as the old one had
+          const size = statSync(log).size
+          renameSync(log, `${log}.1`)
+          const base = JSON.stringify({ level: 'info', time: 3, msg: 'replacement' })
+          const pad = size - base.length - 8 // `,"p":""` and the newline
+          expect(pad).toBeGreaterThanOrEqual(0)
+          writeFileSync(log, `${JSON.stringify({ level: 'info', time: 3, msg: 'replacement', p: 'x'.repeat(pad) })}\n`)
+          expect(statSync(log).size).toBe(size)
+        }
+        if (ticks === 2) appendFileSync(log, `${JSON.stringify({ level: 'info', time: 4, msg: 'sentinel' })}\n`)
+      },
+    }
+    await runCli(['logs', '-n', '1', '-f'], io, envOf(home), { followUntil: () => ticks >= 3 })
+    const text = c.out.join('\n')
+    expect(text).toContain('replacement')
+    expect(text).toContain('sentinel')
   })
 
   test('formatLogLine passes a non-JSON line through', () => {

@@ -17,6 +17,8 @@ final class QuitCoordinator {
     var reply: (Bool) -> Void
     var uptime: () -> Double = { ProcessInfo.processInfo.systemUptime }
     var limit: Double = QuitPlan.stopLimit
+    /// Takes the SDK host's seal flag away (the supervisor's `withdrawSdkHostFacts`): a quit of any kind leaves no flag behind to go stale.
+    var withdraw: () -> Void = {}
   }
 
   var hooks: Hooks?
@@ -55,6 +57,7 @@ final class QuitCoordinator {
   func shouldTerminate() -> NSApplication.TerminateReply {
     if finished { return .terminateNow }
     guard let h = hooks else { return .terminateNow }
+    h.withdraw()  // the SDK host's seal flag goes with the app, however the quit goes on (a second Quit asks again: nothing to take twice)
     if let d = driver, d.isRunning { return .terminateLater }  // a second Quit joins the stop that is running
     var i = h.inputs()
     i.systemPowerOff = systemPowerOff

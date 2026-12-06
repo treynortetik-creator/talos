@@ -10,8 +10,11 @@
 import { join } from 'node:path'
 import type { MainStatus } from '@talos-app/protocol'
 import { writeFileAtomic } from '../fsutil.ts'
+import type { AccountProblemCode } from '../sdk-thread/checks.ts'
 
 export const MAIN_STATE_FILE = join('run', 'main-state')
+/** The account facts beside it, JSON: `{ plan_label, problem_code }` (a code, never a sentence: the health beat maps it), rewritten whenever SDK Main publishes. */
+export const MAIN_ACCOUNT_FILE = join('run', 'main-account')
 
 export type MainWaitingKind =
   | 'theme'
@@ -29,6 +32,8 @@ export interface MainStateExtras {
   signin?: boolean
   /** A first-start screen the supervisor saw and did not answer, by kind. */
   waiting?: MainWaitingKind
+  /** What the SDK said about the account at the last start (SDK Main only): written to run/main-account for the health beat. */
+  account?: { plan_label: string | null; problem_code: AccountProblemCode | null }
   /** The rows of the screen behind a `waiting:unknown`. */
   screen?: readonly string[]
 }

@@ -124,7 +124,9 @@ public final class SwiftTermPtyHost: PtyHost, LocalProcessDelegate, TerminalDele
     }
   }
 
-  public func close() {}
+  /// Gives back our own descriptor on the pty (`send(keys:)` answers `.failed` afterwards). The master and the write channel
+  /// belong to `LocalProcess`, which releases them when the child ends or the process object is freed.
+  public func close() { lock.withLock { closeKeysFd() } }
 
   /// The owned child can't outlive the app; detaching stops it (SIGTERM via LocalProcess, our own child).
   public func detach() { lock.withLock { process }?.terminate() }

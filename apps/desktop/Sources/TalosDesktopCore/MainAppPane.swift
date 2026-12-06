@@ -1,0 +1,14 @@
+import Foundation
+
+/// `<talos home>/run/main-app-pane`: what the app tells the bridge about Main's pane, JSON `{active, pane_pid, at}` (`at`: wall-clock ms). The bridge
+/// starts the SDK Main only when it says `active: "sdk"` with `pane_pid: 0` and is fresh (under 90 s old, not more than 5 s ahead), so the app
+/// rewrites it at least every `everySeconds`.
+public enum MainAppPane {
+  public static let file = "run/main-app-pane"
+  public static let everySeconds: Double = 30
+
+  /// `panePid`: the pane's child pid, 0 when no pane child is live.
+  public static func encode(active: MainRuntime, panePid: Int32, atMs: Double) -> Data {
+    Data(#"{"active":"\#(active.rawValue)","at":\#(Int64(atMs)),"pane_pid":\#(max(0, panePid))}"#.utf8)
+  }
+}

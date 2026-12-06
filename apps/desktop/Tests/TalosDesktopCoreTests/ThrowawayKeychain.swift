@@ -24,6 +24,15 @@ struct ThrowawayKeychain {
   let keychain: SecKeychain
   let path: String
   let dir: URL
+  /// The user's keychain search list when this keychain was made. Making and deleting a keychain must leave it exactly so.
+  var listBefore: [SecKeychain] = []
+
+  /// The user-domain search list, as paths (the owner's is the login keychain alone).
+  static func userListPaths() -> [String] {
+    var list: CFArray?
+    guard SecKeychainCopyDomainSearchList(.user, &list) == errSecSuccess, let l = list as? [SecKeychain] else { return [] }
+    return l.compactMap { LoginKeychain.pathOf($0) }
+  }
 
   /// Makes, configures and unlocks a keychain named `name`. Throws (the test fails) when any step does, before anything reads it.
   static func make(_ name: String, under base: URL = TestTemp.url) throws -> ThrowawayKeychain {
@@ -37,7 +46,9 @@ struct ThrowawayKeychain {
       try? FileManager.default.removeItem(at: dir)
       throw KeychainSetupError("SecKeychainCreate: \(created)")
     }
-    let k = ThrowawayKeychain(keychain: kc, path: path, dir: dir)
+    var k = ThrowawayKeychain(keychain: kc, path: path, dir: dir)
+    var before: CFArray?
+    if SecKeychainCopyDomainSearchList(.user, &before) == errSecSuccess, let l = before as? [SecKeychain] { k.listBefore = l }
     do {
       try k.neverAutoLock()
       try k.unlock()
@@ -76,6 +87,10 @@ struct ThrowawayKeychain {
   func remove() {
     SecKeychainDelete(keychain)
     try? FileManager.default.removeItem(at: dir)
+    // put the user's search list back if anything in between changed it
+    let now = Self.userListPaths()
+    let was = listBefore.compactMap { LoginKeychain.pathOf($0) }
+    if !listBefore.isEmpty, now != was { SecKeychainSetDomainSearchList(.user, listBefore as CFArray) }
   }
 
   /// Runs Apple's `security` tool against this keychain (unlocked first: the tool is another process, and this process's

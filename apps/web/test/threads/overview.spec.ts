@@ -17,17 +17,18 @@ async function open(page: Page, path = '/t/general/overview') {
 const fits = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)
 
-test('header, summary and every tab fit the width; each tab is axe clean in both themes', async ({ page }) => {
-  await open(page)
-  await expect(page.getByRole('heading', { level: 1, name: 'General' })).toBeVisible()
-  await expect(page.getByTestId('overview-summary')).toBeVisible()
-  for (const name of TABS) {
+// one test per tab: seven axe passes (each in both themes) in one test outran the 30 s limit on WebKit under Linux CI
+for (const name of TABS) {
+  test(`header, summary and the ${name} tab fit the width; the tab is axe clean in both themes`, async ({ page }) => {
+    await open(page)
+    await expect(page.getByRole('heading', { level: 1, name: 'General' })).toBeVisible()
+    await expect(page.getByTestId('overview-summary')).toBeVisible()
     await page.getByRole('tab', { name }).click()
     await expect(page.getByRole('tab', { name })).toHaveAttribute('data-state', 'active')
     expect(await fits(page), name).toBe(true)
     await expectAxeClean(page)
-  }
-})
+  })
+}
 
 test('the Overview tab shows the waiting card with its buttons, and the columns stack on a phone', async ({ page }) => {
   // the fake's waiting card expires on 2026-10-29: the page's clock is set to before then, so it is waiting on the owner
@@ -62,10 +63,16 @@ test('on a phone the tab list scrolls sideways inside itself, never the page', a
   expect(await fits(page)).toBe(true)
 })
 
-test('Open chat goes to the chat, and an unknown thread says so', async ({ page }) => {
+test('Open chat goes to the chat', async ({ page }) => {
   await open(page)
   await page.getByRole('button', { name: 'Open chat' }).click()
   await expect(page).toHaveURL(/\/t\/general$/)
+})
+
+// Its own test, so the unknown thread is the page's first load. A second full load in one test runs under the service worker,
+// which stamps the real CSP (style-src 'self') on its precached HTML (open()'s injected <style> is refused) and on WebKit the
+// navigation sometimes never commits.
+test('an unknown thread says so', async ({ page }) => {
   await open(page, '/t/not_a_thread/overview')
   await expect(page.getByText('That thread is not here.')).toBeVisible()
 })

@@ -369,8 +369,9 @@ names its thread, pid and nonce; the main session names none). It never sends th
 (`permission/needs-you-words.ts`), so nothing a session sends is ever shown as text.
 
 - **The notice** (`permission/needs-you-notice.ts`): one system row in the session's thread (Main: the default thread) with an `open_terminal` action
-  (the slice-3 message action: Main's is `main`, a thread's is its own id), fixed words ("The main agent asked you something at its terminal. Open it to
-  answer." for Main; "<thread> asked you something at its terminal. Open it to answer." for a thread), a normal (pushed) notice, at most ONE per thread
+  (Main's is `main`, a thread's is its own id). The app shows the action where it can open a terminal. The notice says
+  "The main agent asked you something at its terminal." for Main or "<thread> asked you something at its terminal." for a thread.
+  It is a normal (pushed) notice, at most one per thread
   per ten minutes (kv `needs_notice:ask:<thread>`, set before the post). The hub always answers `notify_result`, and the answer decides nothing. One
   `notify` per connection; a notify line on a connection that is already a worker's link or an open permission request is ignored, never answered or ended.
 - **The hook** exits 0 and prints nothing whatever happens, waits at most four seconds IN ALL (one monotonic deadline for the connect and the reads), does

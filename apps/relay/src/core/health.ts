@@ -354,6 +354,8 @@ export class HealthWatch {
               ...(beat.permission_relay_declared !== undefined && this.beatLive
                 ? { permission_relay_declared: beat.permission_relay_declared }
                 : {}),
+              ...(beat.account ? { account: beat.account } : {}),
+              ...(beat.claude_install ? { claude_install: beat.claude_install } : {}),
               ...(beat.search ? { search: beat.search } : {}),
               ...(beat.memory ? { memory: beat.memory } : {}),
             },

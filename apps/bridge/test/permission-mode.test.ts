@@ -623,3 +623,80 @@ describe('one request at a time, two minutes apart', () => {
     t(105_000),
   )
 })
+
+test('the Linux SDK bridge sends Ask me to its running supervisor', async () => {
+  h = await startHarness({ env: { TALOS_APP_MAIN_RUNTIME: 'sdk' } })
+  OWNER_HOST_TEST.host = 'linux'
+  const result = await call({ mode: 'ask' })
+  expect(result.error).toBe(false)
+  expect(result.text).not.toContain('Mac')
+  expect(existsSync(reqPath())).toBe(false)
+  expect(JSON.parse(readFileSync(join(h.home, 'sdk-host-requests', '.main-permission'), 'utf8')).mode).toBe('ask')
+})
+
+for (const mode of ['auto', 'bypass'] as const) {
+  test(`the SDK ${mode} card explains the scope across turns and restarts`, async () => {
+    h = await startHarness({
+      env: { TALOS_APP_MAIN_RUNTIME: 'sdk', TALOS_APP_MAIN_BYPASS_ALLOWED: '1' },
+      relay: { relayFeatures: [CONFIG_PROPOSE_FEATURE] },
+    })
+    await call({ mode })
+    await eventually(() => expect(cards()).toHaveLength(1))
+    const card = cards()[0]!
+    expect(card.warning).toContain('later turns')
+    expect(card.warning).toContain('stricter')
+    expect(card.warning).toContain('restart')
+    if (mode === 'bypass') expect(card.summary).toContain('without asking')
+  })
+}
+
+test('flag:TALOS_APP_MAIN_BYPASS_ALLOWED off refuses unavailable SDK bypass before a direct request or a consent card', async () => {
+  h = await startHarness({ env: { TALOS_APP_MAIN_RUNTIME: 'sdk' }, relay: { relayFeatures: [CONFIG_PROPOSE_FEATURE] } })
+  const refused = async () => {
+    const r = await call({ mode: 'bypass' })
+    expect(r).toEqual({ error: true, text: 'Bypass all needs Main started with bypass allowed.' })
+    expect(cards()).toHaveLength(0)
+    expect(existsSync(join(h!.home, 'sdk-host-requests/.main-permission'))).toBe(false)
+  }
+  await refused()
+  await ownerAsks()
+  await refused()
+})
+test('rechecks available SDK bypass when the signed approval arrives', async () => {
+  h = await startHarness({
+    env: { TALOS_APP_MAIN_RUNTIME: 'sdk', TALOS_APP_MAIN_BYPASS_ALLOWED: '1' },
+    relay: { relayFeatures: [CONFIG_PROPOSE_FEATURE] },
+  })
+  await call({ mode: 'bypass' })
+  await eventually(() => expect(cards()).toHaveLength(1))
+  const card = cards()[0]!
+  Object.assign(h.bridge.ctx.env, { mainBypassAllowed: false })
+  await h.app.resolveCard(card, 'primary', card.payload_hash)
+  await eventually(() => expect(updates(card.id).some((u) => u.state === 'failed' || u.state === 'done')).toBe(true))
+  expect(ended(card.id, 'failed')?.result?.text).toBe('Bypass all needs Main started with bypass allowed.')
+  expect(existsSync(join(h.home, 'sdk-host-requests/.main-permission'))).toBe(false)
+})
+
+for (const sameRuntime of [true, false]) {
+  test(`signed Auto approval ${sameRuntime ? 'reaches the SDK query request' : 'explains that Main changed runtimes'}`, async () => {
+    h = await startHarness({
+      env: { TALOS_APP_MAIN_RUNTIME: 'sdk' },
+      relay: { relayFeatures: [CONFIG_PROPOSE_FEATURE] },
+    })
+    await call({ mode: 'auto' })
+    await eventually(() => expect(cards()).toHaveLength(1))
+    const card = cards()[0]!
+    const path = join(h.home, 'sdk-host-requests/.main-permission')
+    h.bridge.ctx.env.mainSdk = sameRuntime
+    await h.app.resolveCard(card, 'primary', card.payload_hash)
+    await eventually(() => expect(updates(card.id).some((u) => u.state === 'failed' || u.state === 'done')).toBe(true))
+    if (sameRuntime) {
+      expect(ended(card.id, 'done')?.result?.text).toContain('Asked Main to switch this session to Auto')
+      expect(JSON.parse(readFileSync(path, 'utf8')).mode).toBe('auto')
+    } else {
+      expect(ended(card.id, 'failed')?.result?.text).toBe('Main changed runtimes before approval. Ask Main again.')
+      expect(existsSync(path)).toBe(false)
+    }
+    expect(existsSync(reqPath())).toBe(false)
+  })
+}

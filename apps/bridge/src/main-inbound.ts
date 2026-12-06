@@ -1,0 +1,223 @@
+import { Database } from 'bun:sqlite'
+import { randomUUID } from 'node:crypto'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { neutralizeControlTags } from '@talos-app/protocol'
+import { agentLockPath, lockHeld } from './app-managed.ts'
+import { type BridgeContext, postSystemNotice } from './context.ts'
+import { writeFileAtomic } from './fsutil.ts'
+import { redelivered } from './main-resend.ts'
+import { MAIN_SWITCH_TOLD_FILE, mainSwitchState, raiseMainWake } from './main-wake.ts'
+import type { Notification } from './notify.ts'
+import { notePeerTaint } from './peer/service.ts'
+import { readSmallFile } from './small-file.ts'
+import { BridgeStopping } from './stopping.ts'
+import { isMacAppHome } from './supervisor/main-config.ts'
+
+// The router has already decided these belong to Main, including handovers from a worker.
+const prepared = new WeakSet<Database>()
+function prepare(db: Database, now = Date.now()) {
+  if (prepared.has(db)) return
+  db.transaction(() => {
+    db.run(
+      'CREATE TABLE IF NOT EXISTS main_inbound (id INTEGER PRIMARY KEY AUTOINCREMENT, message_key TEXT UNIQUE, notification TEXT NOT NULL)',
+    )
+    const fields = db.query<{ name: string }, []>('PRAGMA table_info(main_inbound)').all()
+    if (!fields.some((f) => f.name === 'owner_at')) {
+      db.run('ALTER TABLE main_inbound ADD COLUMN owner_at INTEGER')
+      // Older rows have no delivery time. Start their quiet window when the bridge first sees them.
+      db.query(
+        "UPDATE main_inbound SET owner_at=? WHERE CASE WHEN json_valid(notification) THEN json_extract(notification,'$.meta.trust') END='owner'",
+      ).run(now)
+    }
+    if (!fields.some((f) => f.name === 'batch_id')) db.run('ALTER TABLE main_inbound ADD COLUMN batch_id TEXT')
+    if (!fields.some((f) => f.name === 'was_claimed')) db.run('ALTER TABLE main_inbound ADD COLUMN was_claimed INTEGER')
+    db.run('CREATE INDEX IF NOT EXISTS main_inbound_owner_at ON main_inbound(owner_at) WHERE owner_at IS NOT NULL')
+  }).immediate()
+  prepared.add(db)
+}
+
+/** Only owner deliveries count. Redelivery keeps the first time and acknowledging delivery deletes it with the message. */
+export class MainQueueAge {
+  private db?: Database
+  constructor(private readonly home: string) {}
+  oldest(): number | undefined {
+    try {
+      this.db ??= new Database(join(this.home, 'history.sqlite'), { readonly: true })
+      return this.db
+        .query<{ owner_at: number }, []>(
+          'SELECT owner_at FROM main_inbound WHERE owner_at IS NOT NULL ORDER BY owner_at LIMIT 1',
+        )
+        .get()?.owner_at
+    } catch {
+      return undefined
+    }
+  }
+  close() {
+    this.db?.close()
+  }
+}
+export function wakeUnreadMain(db: Database, home: string, now = Date.now()) {
+  prepare(db, now)
+  if (db.query('SELECT 1 FROM main_inbound LIMIT 1').get()) raiseMainWake(home)
+}
+export function queueMainInbound(db: Database, home: string, n: Notification, now = Date.now()) {
+  prepare(db, now)
+  db.transaction(() => {
+    const key = n.meta.message_id ? JSON.stringify([n.meta.thread_id, n.meta.kind, n.meta.message_id]) : null
+    db.query(
+      'INSERT INTO main_inbound(message_key,notification,owner_at) VALUES (?,?,?) ON CONFLICT(message_key) DO UPDATE SET notification=excluded.notification WHERE batch_id IS NULL',
+    ).run(key, JSON.stringify(n), n.meta.trust === 'owner' ? now : null)
+    raiseMainWake(home)
+  }).immediate()
+}
+export function claimMainInbound(db: Database, acknowledged?: string) {
+  prepare(db)
+  return db
+    .transaction(() => {
+      // Each token names the last row in a read. An older response may be acknowledged after a newer one.
+      if (acknowledged)
+        db.query(
+          'DELETE FROM main_inbound WHERE batch_id IS NOT NULL AND id <= (SELECT MAX(id) FROM main_inbound WHERE batch_id=?)',
+        ).run(acknowledged)
+      db.query('UPDATE main_inbound SET batch_id=? WHERE batch_id IS NULL').run(randomUUID())
+      const rows = db
+        .query<{ id: number; notification: string; batch_id: string }, []>(
+          'SELECT id,notification,batch_id FROM main_inbound ORDER BY id',
+        )
+        .all()
+      const messages = rows.map((row) => ({
+        ...(JSON.parse(row.notification) as Notification),
+        delivery_id: String(row.id),
+      }))
+      return { messages, batch_id: rows.at(-1)?.batch_id }
+    })
+    .immediate()
+}
+
+export const SWITCH_HOLD_CAP_LINE =
+  'Main has waited more than 15 minutes to switch how it runs, so your messages go to it now instead of waiting. The switch is still pending.'
+/** The holds whose notice is being posted right now (home + first time): a second look does not post it again. */
+const telling = new Set<string>()
+/** The first time of the hold the owner was last told about: a file, so a bridge restart does not tell again. */
+function toldFirst(home: string): number | undefined {
+  const f = readSmallFile(join(home, MAIN_SWITCH_TOLD_FILE), 32)
+  return f.kind === 'data' && /^\d{1,15}$/.test(f.text.trim()) ? Number(f.text.trim()) : undefined
+}
+
+/** Is Main's inbound held for a switch? On a Mac the app's own hold counts longer while the app's agent lock stands behind it, up to
+ * 15 minutes from its first time; past that it lets go and the owner is told once (a later, independent switch has its own first time). */
+export function heldForSwitch(ctx: BridgeContext, mac: boolean, lock: boolean | undefined, now = Date.now()) {
+  const state = mainSwitchState(ctx.paths.home, now, mac, lock, (event, fields) => ctx.log.warn(event, fields))
+  const first = state.capped
+  const key = `${ctx.paths.home}\0${first}`
+  if (first !== undefined && toldFirst(ctx.paths.home) !== first && !telling.has(key)) {
+    telling.add(key)
+    // marked as told only once the line is queued: a post that failed is tried again at the next look
+    postSystemNotice(ctx, SWITCH_HOLD_CAP_LINE, { throwIfUnsent: true, silent: true })
+      .then(() => writeFileAtomic(join(ctx.paths.home, MAIN_SWITCH_TOLD_FILE), String(first)))
+      .catch((e) => ctx.log.warn('switch hold notice not posted', { error: (e as Error).message }))
+      .finally(() => telling.delete(key))
+  }
+  return state.pending
+}
+async function switchPending(ctx: BridgeContext) {
+  const userHome = process.env.HOME || homedir()
+  const mac = isMacAppHome(ctx.paths.home, userHome, process.platform)
+  const lock = mac ? await lockHeld(agentLockPath(userHome)) : undefined
+  return heldForSwitch(ctx, mac, lock)
+}
+
+export function mainEmitter(ctx: BridgeContext, channel: (n: Notification) => Promise<void>) {
+  const sdk = ctx.mode === 'live' && ctx.env.mainSdk
+  if (sdk) wakeUnreadMain(ctx.store.db, ctx.paths.home, ctx.clock.now())
+  return async (n: Notification, replay = false) => {
+    const message = { content: neutralizeControlTags(n.content), meta: n.meta }
+    if (sdk || (ctx.mode === 'live' && !ctx.worker && (await switchPending(ctx)))) {
+      if (!replay) queueMainInbound(ctx.store.db, ctx.paths.home, message, ctx.clock.now())
+      return false
+    }
+    await channel(message)
+    return true
+  }
+}
+
+type MainEmitter = ReturnType<typeof mainEmitter>
+
+export async function deliverMain(ctx: BridgeContext, emit: MainEmitter | undefined, n: Notification, replay: boolean) {
+  if (ctx.closing) throw new BridgeStopping()
+  notePeerTaint(ctx, n)
+  ctx.seen.hold(n)
+  return emit ? emit(n, replay) : false
+}
+
+/** An SDK bridge can exit with unread messages while Main changes back to a pane.
+ * The pane takes over outstanding claims once the switch finishes and keeps each row until the channel accepts it. */
+const paneRecovered = new WeakSet<Database>()
+const replaying = new WeakSet<Database>()
+export async function replayMainInbound(ctx: BridgeContext, emit?: MainEmitter) {
+  if (!emit || ctx.mode !== 'live' || ctx.worker || ctx.env.mainSdk || ctx.closing) return
+  const db = ctx.store.db
+  if (replaying.has(db)) return
+  replaying.add(db)
+  try {
+    await switchPending(ctx) // the poll looks at the hold even with nothing queued: the 15-minute notice lands on time, not at the next message
+    await replay(ctx, emit)
+  } catch (e) {
+    ctx.log.warn('Main inbox replay failed', { error: (e as Error).message })
+  } finally {
+    replaying.delete(db)
+  }
+}
+async function replay(ctx: BridgeContext, emit: MainEmitter) {
+  const db = ctx.store.db
+  if (!db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='main_inbound'").get()) return
+  prepare(db, ctx.clock.now())
+  if (!paneRecovered.has(db)) {
+    if (await switchPending(ctx)) return
+    db.run('UPDATE main_inbound SET batch_id=NULL, was_claimed=1 WHERE batch_id IS NOT NULL')
+    paneRecovered.add(db)
+  }
+  const rows = db
+    .query<{ id: number; notification: string; was_claimed: number | null }, []>(
+      'SELECT id,notification,was_claimed FROM main_inbound WHERE batch_id IS NULL ORDER BY id',
+    )
+    .all()
+  for (const row of rows) {
+    if (await switchPending(ctx)) return
+    const message = decodeNotification(row.notification)
+    if (!message) {
+      db.transaction(() => {
+        db.run('CREATE TABLE IF NOT EXISTS main_inbound_dead (id INTEGER PRIMARY KEY, notification TEXT NOT NULL)')
+        db.query('INSERT INTO main_inbound_dead SELECT id,notification FROM main_inbound WHERE id=?').run(row.id)
+        db.query('DELETE FROM main_inbound WHERE id=?').run(row.id)
+      }).immediate()
+      await postSystemNotice(
+        ctx,
+        'Main could not read a queued message. Its original was saved on this computer. Please send the message again.',
+      )
+      continue
+    }
+    const notice = row.was_claimed
+      ? redelivered({ ...message, meta: { ...message.meta, delivery_id: String(row.id) } }, 'handoff')
+      : message
+    if (!(await deliverMain(ctx, emit, notice, true))) return
+    db.query('DELETE FROM main_inbound WHERE id=?').run(row.id)
+  }
+}
+
+function decodeNotification(raw: string): Notification | undefined {
+  try {
+    const n = JSON.parse(raw)
+    if (
+      typeof n?.content === 'string' &&
+      n.meta &&
+      typeof n.meta === 'object' &&
+      !Array.isArray(n.meta) &&
+      Object.values(n.meta).every((v) => typeof v === 'string')
+    )
+      return n
+  } catch {
+    /* A damaged row is kept in main_inbound_dead. */
+  }
+}

@@ -13,6 +13,8 @@ final class WorkerRig: @unchecked Sendable {
   let log: String
   let typed: String
   let envLog: String
+  /// The desktop.json stand-in the manager reads `sdk_default` from (absent until a test writes it: the switch is off).
+  var desktopJson: String { root + "/talos-desktop.json" }
   let socket: String
   var env: [String: String]
   var mgr: WorkerManager!
@@ -88,6 +90,7 @@ final class WorkerRig: @unchecked Sendable {
     o.sandboxTmpRoots = sandboxTmpRoots
     o.permissionHook = hookSource
     o.home = root + "/home"
+    o.desktopJson = desktopJson
     o.tick = 0.2
     o.heartbeat = 0.5
     o.readyTimeout = Self.startLimit

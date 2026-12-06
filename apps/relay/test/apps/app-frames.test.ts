@@ -2,6 +2,7 @@
 import { createDeviceKey, newId, newUlid, signBridgeHttp, signOwnerFrame, verifyOwnerFrame } from '@talos-app/protocol'
 import { FakeApp, type FakeBridge, type fakeClock, mkFrame, sleep, t, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { type BridgeFramesCtx, bridgeFrames } from '../../src/core/hub-bridge-frames.ts'
 import { ORIGIN, startTestRelay, type TestRelay } from '../core/harness.ts'
 import { kit } from '../core/helpers.ts'
 import { testAppHeaders } from '../helpers/test-auth.ts'
@@ -393,6 +394,31 @@ describe('an older bridge', () => {
     bridge.send({ type: 'error', ref: newUlid(), code: 'bad_frame', message: 'x' })
     await waitFor(() => JSON.stringify(inFrames(app)).includes('An action was rejected'), 3000, 'system row')
     expect(eventTypes(r)).toContain('message.stored')
+  })
+
+  it('rolls back a tap notice when its deduplication mark cannot be saved', async () => {
+    const r = await startTestRelay()
+    relay = r
+    const { store, hub } = r.runtime
+    const { bridgeFramesCtx } = hub as unknown as { bridgeFramesCtx: BridgeFramesCtx }
+    const ref = newUlid()
+    const frame = { ...mkFrame('error'), ref, code: 'bad_frame' as const, message: 'The action could not be applied.' }
+    const deliver = () => bridgeFrames.forwardError.call(bridgeFramesCtx, frame, frame)
+    const remember = vi.spyOn(store, 'remember').mockImplementationOnce(() => {
+      throw new Error('could not save the deduplication mark')
+    })
+    try {
+      expect(deliver).toThrow('could not save the deduplication mark')
+    } finally {
+      remember.mockRestore()
+    }
+    expect(store.seen(`ef:${ref}`)).toBeUndefined()
+    expect(eventTypes(r)).not.toContain('message.stored')
+
+    deliver()
+    deliver()
+    expect(store.seen(`ef:${ref}`)).toBeDefined()
+    expect(eventTypes(r).filter((type) => type === 'message.stored')).toHaveLength(1)
   })
 })
 

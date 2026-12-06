@@ -47,6 +47,10 @@ const PNPM = `echo "pnpm $*$([ -n "\${E2E_WORKERS:-}" ] && [[ "$*" == *"!@talos-
 case "$*" in *test:e2e*--list*) cat "$HOME/list" 2>/dev/null ;; esac
 # a host without the browsers' system libraries: playwright install warns and still exits 0
 case "$*" in *"playwright install"*) [ ! -f "$HOME/no-host-deps" ] || echo "║ Host system is missing dependencies to run browsers. ║" ;; esac
+# what a test run says before it fails (a crash, or an assertion), for the calls that hold $SAY_ON
+if [ -n "\${SAY_ON:-}" ] && [[ "$* " == *"$SAY_ON"* ]]; then echo "$SAY"; fi
+# what the lock looks like to a call: the suites mutex's folders, and whether the shared flock is free (PROBE, the lock tests)
+[ -z "\${PROBE:-}" ] || echo "$* | suites=$(ls -d "$HOME"/.cache/talos-ci/locks/mutex-suites* 2>/dev/null | wc -l | tr -d ' ') shared=$(flock -n "\${CI_SHARED_LOCK:-/nonexistent/x}" true 2>/dev/null && echo free || echo held)" >> "$PROBE"
 [ -n "\${FAIL_ON:-}" ] && [[ "$* " == *"$FAIL_ON"* ]] && exit 1
 exit 0`
 
@@ -69,6 +73,9 @@ function repo() {
   const copy = join(clone, 'scripts', 'ci-local.sh')
   writeFileSync(copy, readFileSync(script, 'utf8'))
   copyCiLocalParts(join(clone, 'scripts'))
+  // the RUNNER-fault reader the browser job calls (from ci-local.sh's own folder), with the one table it reads
+  for (const f of ['runner-fault.ts', 'red-triage-label.ts'])
+    writeFileSync(join(clone, 'scripts', f), readFileSync(join(here, f), 'utf8'))
   const bin = join(T, 'bin')
   mkdirSync(bin)
   const home = join(T, 'home')
@@ -421,7 +428,7 @@ describe('the browser job with CI_BROWSER_E2E_PART: web here, every other e2e pa
     r.set('jobs', ['titan-e2e\tin_progress'])
     const run = r.start(browserRun, fold)
     await vi.waitUntil(() => r.calls().some((l) => l === WEB), { timeout: 30_000, interval: 50 })
-    await new Promise((ok) => setTimeout(ok, 1500))
+    await new Promise((ok) => setTimeout(ok, scaled(1500)))
     r.set('rows', [partPass])
     r.set('jobs', ['titan-e2e\tcompleted'])
     expect(await run.done, run.out()).toBe(0)
@@ -677,6 +684,171 @@ describe('the browser-e2e part fails on Titan: the Mac runs the packages itself,
   })
 })
 
+describe("Titan's whole browser job (CI_BROWSER_LINUX=1): no @mac-only test, and a crash is a RUNNER fault, never an app failure", () => {
+  const titan = {
+    CI_BROWSER_LINUX: '1',
+    CI_ATTEMPT_URL: A,
+    CI_STATUS_URL: `${A}browser-titan`,
+    CI_RUN_ID: '9',
+  }
+  const WEB_LINUX = `${WEB} --grep-invert @mac-only`
+  const WEB_TEST = '--filter @talos-app/web test:e2e'
+
+  it('runs protocol, web without the @mac-only tests, then every other package as it is; green is green', async () => {
+    const r = repo()
+    const run = r.start(browserRun, titan)
+    expect(await run.done, run.out()).toBe(0)
+    expect(r.calls().filter((l) => l.startsWith('pnpm test:browser'))).toEqual(['pnpm test:browser'])
+    expect(e2eCalls(r)).toEqual([WEB_LINUX, THERE])
+    expect(r.posts('local-ci/browser')).toEqual([expect.stringMatching(/state=success .*description=passed on /)])
+  })
+
+  it('the Mac run (no CI_BROWSER_LINUX) is as before: one call, no grep', async () => {
+    const r = repo()
+    const run = r.start(browserRun, { CI_ATTEMPT_URL: A, CI_STATUS_URL: `${A}lemnos`, CI_RUN_ID: '9' })
+    expect(await run.done, run.out()).toBe(0)
+    expect(e2eCalls(r)).toEqual(['pnpm -r --workspace-concurrency=1 --no-bail --if-present test:e2e'])
+  })
+
+  for (const [name, text] of [
+    ['a page crash', 'Error: Page crashed'],
+    ['the browser dying under the test', 'Error: Browser closed unexpectedly'],
+    ['a segfault', 'Received signal SIGSEGV'],
+  ] as const)
+    it(`${name}: an error "not tested: RUNNER", never a failure and never green, and no stray success`, async () => {
+      const r = repo()
+      const run = r.start(browserRun, { ...titan, FAIL_ON: WEB_TEST, SAY_ON: WEB_TEST, SAY: text })
+      expect(await run.done, run.out()).toBe(0) // an error is no failure of the run; the status says what happened
+      const posts = r.posts('local-ci/browser')
+      expect(posts).toEqual([
+        expect.stringMatching(/state=error .*description=not tested: RUNNER: the browser crashed on /),
+      ])
+      expect(posts.join('\n')).not.toMatch(/state=(success|failure)/)
+      expect(r.log('browser')).toContain('not tested: RUNNER:')
+    })
+
+  it('a stray network line beside a failed test (the summary says N failed) stays a failure, never RUNNER', async () => {
+    const r = repo()
+    const run = r.start(browserRun, {
+      ...titan,
+      FAIL_ON: WEB_TEST,
+      SAY_ON: WEB_TEST,
+      SAY: '  1 failed\nError: getaddrinfo ENOTFOUND example.test',
+    })
+    expect(await run.done, run.out()).toBe(1)
+    expect(r.posts('local-ci/browser')).toEqual([expect.stringMatching(/state=failure /)])
+  })
+
+  it('an assertion that fails is a failure, not a RUNNER fault, even with the install lines in the log', async () => {
+    const r = repo()
+    const run = r.start(browserRun, {
+      ...titan,
+      FAIL_ON: WEB_TEST,
+      SAY_ON: WEB_TEST,
+      SAY: 'Error: expect(received).toBe(expected) // Object.is equality',
+    })
+    expect(await run.done, run.out()).toBe(1)
+    expect(r.posts('local-ci/browser')).toEqual([expect.stringMatching(/state=failure /)])
+  })
+
+  it('a crash in the protocol suite counts too (it is the first of the calls)', async () => {
+    const r = repo()
+    const run = r.start(browserRun, {
+      ...titan,
+      FAIL_ON: 'test:browser',
+      SAY_ON: 'test:browser',
+      SAY: 'Error: Page crashed',
+    })
+    expect(await run.done, run.out()).toBe(0)
+    expect(r.posts('local-ci/browser')).toEqual([
+      expect.stringMatching(/state=error .*not tested: RUNNER: the browser crashed/),
+    ])
+  })
+
+  it('off Titan (no CI_BROWSER_LINUX) a crash stays a failure: this reading is Titan job only', async () => {
+    const r = repo()
+    const run = r.start(browserRun, { FAIL_ON: 'test:e2e', SAY_ON: 'test:e2e', SAY: 'Error: Page crashed' })
+    expect(await run.done, run.out()).toBe(1)
+    expect(r.posts('local-ci/browser')).toEqual([expect.stringMatching(/state=failure /)])
+  })
+})
+
+describe('a failed browser job prints a bounded summary of the Playwright failures to its own output (the GitHub job log)', () => {
+  const titan = { CI_BROWSER_LINUX: '1', CI_ATTEMPT_URL: A, CI_STATUS_URL: `${A}browser-titan`, CI_RUN_ID: '9' }
+  const WEB_TEST = '--filter @talos-app/web test:e2e'
+  const SPEC = 'test/cards/always-allow-tools.spec.ts'
+  // what Playwright's list reporter ends with: each failure's block, then the counts, then (here) many lines after them, so the
+  // last 25 lines the job already prints cannot hold the titles
+  const failure = (n: number, project: string, title: string, err: string) =>
+    `  ${n}) [${project}] › ${SPEC}:58:1 › ${title} ─────\n\n    ${err}\n\n    Call log:\n      - waiting for it\n      at ${SPEC}:99:3\n`
+  const noise = Array.from({ length: 40 }, (_, i) => `    later noise line ${i}`).join('\n')
+  const say = (...blocks: string[]) =>
+    `${blocks.join('\n')}\n  2 failed\n    [iphone] › ${SPEC}:58:1 › one\n  1 flaky\n  35 passed (2.1m)\n  3 skipped\n${noise}`
+  const summaryOf = (out: string) => {
+    // the header and the indented lines under it (everything the job prints after is not the summary)
+    const ls = out.split('\n')
+    const at = ls.findIndex((l) => l.includes('browser failures'))
+    if (at < 0) return ''
+    let end = at + 1
+    while (end < ls.length && ls[end]?.startsWith('    ')) end++
+    return ls.slice(at, end).join('\n')
+  }
+
+  it('names the counts and each failing test with its first Error line, and leaves the stack and call log out', async () => {
+    const r = repo()
+    const run = r.start(browserRun, {
+      ...titan,
+      FAIL_ON: WEB_TEST,
+      SAY_ON: WEB_TEST,
+      SAY: say(
+        failure(1, 'iphone', 'one', 'Error: locator.screenshot: Element is not attached to the DOM'),
+        failure(2, 'pixel', 'two', 'Error: expect(locator).toBeVisible() failed'),
+      ),
+    })
+    expect(await run.done, run.out()).toBe(1)
+    const sum = summaryOf(run.out())
+    for (const want of [
+      '2 failed',
+      '1 flaky',
+      '35 passed',
+      '3 skipped',
+      `[iphone] › ${SPEC}:58:1 › one`,
+      'Error: locator.screenshot: Element is not attached to the DOM',
+      `[pixel] › ${SPEC}:58:1 › two`,
+      'Error: expect(locator).toBeVisible() failed',
+    ])
+      expect(sum, want).toContain(want)
+    expect(sum).not.toContain('Call log')
+    expect(sum).not.toContain('later noise line')
+  })
+
+  it('is capped at 60 lines, and says how many failures it left out', async () => {
+    const r = repo()
+    const blocks = Array.from({ length: 80 }, (_, i) => failure(i + 1, 'pixel', `t${i}`, `Error: boom ${i}`))
+    const run = r.start(browserRun, { ...titan, FAIL_ON: WEB_TEST, SAY_ON: WEB_TEST, SAY: say(...blocks) })
+    expect(await run.done, run.out()).toBe(1)
+    const lines = summaryOf(run.out())
+      .split('\n')
+      .filter((l) => l.trim() !== '')
+    // the header and the closing note are outside the 60
+    expect(lines.length).toBeLessThanOrEqual(62)
+    expect(lines.join('\n')).toContain('Error: boom 0')
+    expect(lines.join('\n')).not.toContain('Error: boom 79')
+    expect(lines.join('\n')).toMatch(/more .*see the log/)
+  })
+
+  it('a green browser job and a failure with no Playwright output print no summary', async () => {
+    const r = repo()
+    const green = r.start(browserRun, titan)
+    expect(await green.done, green.out()).toBe(0)
+    expect(green.out()).not.toContain('browser failures')
+    const r2 = repo()
+    const red = r2.start(browserRun, { ...titan, FAIL_ON: WEB_TEST })
+    expect(await red.done, red.out()).toBe(1)
+    expect(red.out()).not.toContain('browser failures')
+  })
+})
+
 describe('the split itself, with the real pnpm over this workspace', () => {
   // The fakes above only see the arguments. Here pnpm selects: every workspace package must fall on exactly one side, and the
   // workspace root on neither (its own test:e2e is `pnpm -r … test:e2e`: on the part's side it would run web there too).
@@ -701,4 +873,150 @@ describe('the split itself, with the real pnpm over this workspace', () => {
     expect(there).not.toContain(root)
     expect(here).toEqual([join(root, 'apps/web')])
   }, 60_000)
+})
+
+// The browser job's tests under the heavy lock (jobs-mod-browser.sh, browser_tests): on Titan the run's turn is per WSL distro, so
+// Ubuntu's gate beside the runner's browser job saw no CI run (load ~44 at cd229ae69). Setup and the browser install stay outside.
+describe('the browser job takes the heavy lock for its tests (the suites mutex, and the shared flock with CI_SHARED_LOCK)', () => {
+  const titan = { CI_BROWSER_LINUX: '1', CI_ATTEMPT_URL: A, CI_STATUS_URL: `${A}browser-titan`, CI_RUN_ID: '9' }
+  const hasFlock = spawnSync('bash', ['-c', 'command -v flock']).status === 0
+  // flock(1) is not on macOS: a stand-in on perl's flock(2) with the three forms the lock code uses (-n FD, -w SECS FD, FILE CMD...)
+  const flockShim = (r: ReturnType<typeof repo>) => {
+    if (hasFlock) return
+    fakeTool(
+      join(r.T, 'bin'),
+      'flock',
+      `#!/usr/bin/perl
+use Fcntl qw(:flock);
+$^F = 255; # a lock kept across exec (the holder form: FILE CMD...)
+my ($nb, $wait) = (0, undef);
+while (@ARGV && $ARGV[0] =~ /^-/) { my $o = shift @ARGV; if ($o eq '-n') { $nb = 1 } elsif ($o eq '-w') { $wait = shift @ARGV } }
+my $t = shift @ARGV; my $f;
+if ($t =~ /^[0-9]+$/) { open($f, '<&=', $t) or exit 1 } else { open($f, '>>', $t) or exit 1 }
+my $end = defined $wait ? time + $wait : undef;
+until (flock($f, LOCK_EX | LOCK_NB)) { exit 1 if $nb || (defined $end && time >= $end); select(undef, undef, undef, 0.05) }
+exec @ARGV if @ARGV; exit 0;
+`,
+    )
+  }
+  const probeLines = (r: ReturnType<typeof repo>) => {
+    const f = join(r.T, 'probe')
+    return existsSync(f) ? readFileSync(f, 'utf8').trim().split('\n') : []
+  }
+
+  it('pnpm test:browser and the e2e packages run with the suites mutex held; setup and the install run without it', async () => {
+    const r = repo()
+    const run = r.start(browserRun, { ...titan, PROBE: join(r.T, 'probe') })
+    expect(await run.done, run.out()).toBe(0)
+    const lines = probeLines(r)
+    const of = (what: string) => lines.filter((l) => l.startsWith(what)).map((l) => l.replace(/ shared=.*/, ''))
+    expect(of('test:browser')).toEqual(['test:browser | suites=1'])
+    expect(of('-r --workspace-concurrency=1 --no-bail --if-present')).toEqual([
+      expect.stringMatching(/--grep-invert @mac-only \| suites=1$/),
+      expect.stringMatching(/--filter !@talos-app\/web .*\| suites=1$/),
+    ])
+    expect(of('install')).toEqual([expect.stringMatching(/\| suites=0$/)])
+    expect(of('exec playwright install')).toEqual(Array(3).fill(expect.stringMatching(/\| suites=0$/)))
+    expect(run.out() + r.log('browser')).toMatch(/browser: lock wait [0-9]+s/)
+    expect(r.posts('local-ci/browser')).toEqual([expect.stringMatching(/state=success /)])
+  })
+
+  it('with CI_SHARED_LOCK the shared flock is held while the tests run, and free again after the job', async () => {
+    const r = repo()
+    flockShim(r)
+    const lockFile = join(r.T, 'shared.lock')
+    const run = r.start(browserRun, { ...titan, CI_SHARED_LOCK: lockFile, PROBE: join(r.T, 'probe') })
+    expect(await run.done, run.out()).toBe(0)
+    const tests = probeLines(r).filter((l) => l.includes('test:'))
+    expect(tests).toHaveLength(3)
+    for (const l of tests) expect(l).toMatch(/shared=held$/)
+    const setup = probeLines(r).filter((l) => l.startsWith('install'))
+    expect(setup).toEqual([expect.stringMatching(/shared=free$/)])
+    expect(
+      spawnSync('bash', ['-c', `${hasFlock ? 'flock' : join(r.T, 'bin/flock')} -n "$1" true`, 'x', lockFile]).status,
+    ).toBe(0)
+  })
+
+  it('the shared flock held by the other distro for a moment: the job waits, says how long, and runs its tests', async () => {
+    const r = repo()
+    flockShim(r)
+    const lockFile = join(r.T, 'shared.lock')
+    const flock = hasFlock ? 'flock' : join(r.T, 'bin/flock')
+    // held until the job is seen asking for it (a fixed hold races the job's setup on a loaded machine), then let go: its own
+    // process group, so the sleep that inherits the lock goes too
+    const other = spawn(flock, [lockFile, 'sleep', '60'], { stdio: 'ignore', detached: true })
+    live.push(other)
+    await new Promise((ok) => setTimeout(ok, scaled(300)))
+    const run = r.start(browserRun, { ...titan, CI_SHARED_LOCK: lockFile, CI_LOCK_TIMEOUT: '30' })
+    await vi.waitUntil(() => tryLog(() => r.log('browser')).includes('suites browser_tests'), {
+      timeout: scaled(30_000),
+      interval: 50,
+    })
+    await new Promise((ok) => setTimeout(ok, scaled(1500)))
+    process.kill(-(other.pid as number), 'SIGTERM')
+    expect(await run.done, run.out()).toBe(0)
+    expect(r.log('browser')).toMatch(/browser: lock wait [1-9]\d*s/)
+    expect(r.calls().filter((l) => l.startsWith('pnpm test:browser'))).toEqual(['pnpm test:browser'])
+  })
+
+  it('the shared flock not had in time: not tested (an error, a RUNNER refusal), no test run, never red and never green', async () => {
+    const r = repo()
+    flockShim(r)
+    const lockFile = join(r.T, 'shared.lock')
+    const flock = hasFlock ? 'flock' : join(r.T, 'bin/flock')
+    const other = spawn(flock, [lockFile, 'sleep', '60'], { stdio: 'ignore' })
+    live.push(other)
+    await new Promise((ok) => setTimeout(ok, scaled(300)))
+    const run = r.start(browserRun, { ...titan, CI_SHARED_LOCK: lockFile, CI_LOCK_TIMEOUT: '2' })
+    expect(await run.done, run.out()).toBe(0)
+    expect(run.out()).toContain('browser refused: not tested: RUNNER: the heavy lock was not had in time on')
+    expect(r.log('browser')).toContain('NOT RUN: test:browser (the heavy lock was not had in time)')
+    expect(r.log('browser')).toContain('NOT RUN: test:e2e (the heavy lock was not had in time)')
+    expect(r.calls().filter((l) => l.includes('test:'))).toEqual([])
+    const posts = r.posts('local-ci/browser')
+    expect(posts).toEqual([
+      expect.stringMatching(/state=error .*not tested: RUNNER: the heavy lock was not had in time/),
+    ])
+    expect(posts.join('\n')).not.toMatch(/state=(success|failure)/)
+  })
+
+  it('the suites mutex not had in time (no shared lock): the same, not tested', async () => {
+    const r = repo()
+    const copy = join(r.clone, 'scripts', 'ci-local.sh')
+    const code = `eval "real_$(declare -f ci_mutex)"
+ci_mutex() { [ "$2" = suites ] && { echo "ci-local: timed out waiting for suites" >&2; return 1; }; real_ci_mutex "$@"; }`
+    writeFileSync(copy, readFileSync(copy, 'utf8').replace('\ncd "$WT"\n', `\n${code}\ncd "$WT"\n`))
+    const run = r.start(browserRun, titan)
+    expect(await run.done, run.out()).toBe(0)
+    expect(r.calls().filter((l) => l.includes('test:'))).toEqual([])
+    expect(r.posts('local-ci/browser')).toEqual([
+      expect.stringMatching(/state=error .*not tested: RUNNER: the heavy lock was not had/),
+    ])
+  })
+
+  it('inside a holder of the shared flock (TALOS_SHARED_LOCK_HELD, a gate running CI): passes straight through, never waits on its own holder', async () => {
+    const r = repo()
+    flockShim(r)
+    const lockFile = join(r.T, 'shared.lock')
+    const flock = hasFlock ? 'flock' : join(r.T, 'bin/flock')
+    const other = spawn(flock, [lockFile, 'sleep', '60'], { stdio: 'ignore' }) // the holder this run is inside of
+    live.push(other)
+    await new Promise((ok) => setTimeout(ok, scaled(300)))
+    const run = r.start(browserRun, {
+      ...titan,
+      CI_SHARED_LOCK: lockFile,
+      TALOS_SHARED_LOCK_HELD: lockFile,
+      CI_LOCK_TIMEOUT: '2',
+    })
+    expect(await run.done, run.out()).toBe(0)
+    expect(r.calls().filter((l) => l.startsWith('pnpm test:browser'))).toEqual(['pnpm test:browser'])
+    expect(r.posts('local-ci/browser')).toEqual([expect.stringMatching(/state=success /)])
+  })
+
+  it('a test that fails under the lock is still a red (the lock changes nothing about the verdict)', async () => {
+    const r = repo()
+    const run = r.start(browserRun, { ...titan, FAIL_ON: 'test:browser' })
+    expect(await run.done, run.out()).toBe(1)
+    expect(r.posts('local-ci/browser')).toEqual([expect.stringMatching(/state=failure /)])
+  })
 })

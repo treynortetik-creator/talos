@@ -104,6 +104,22 @@ describe('kept warm', () => {
     expect(serveStarts()).toHaveLength(2)
   })
 
+  test('a crash during a piece stops the warm command’s child as well', async () => {
+    writeFileSync(join(logDir, 'spawn-child'), '')
+    const e = env(true)
+    const s = server(e)
+    expect(body(await synthesize(e, paths(), 'Warm up.', 'p0', s))).toBe('WARM:Warm up.')
+    const child = Number(readFileSync(join(logDir, 'child-pid'), 'utf8'))
+    expect(alive(child)).toBe(true)
+    try {
+      expect(body(await synthesize(e, paths(), 'CRASH now.', 'p1', s))).toBe('ONCE:CRASH now.')
+      expect(await gone(child)).toBe(true)
+    } finally {
+      // Reap the fixture even when the assertion above fails.
+      if (alive(child)) process.kill(child, 'SIGKILL')
+    }
+  })
+
   test('a line that is not the answer to this piece: the process is stopped and the piece runs the plain way', async () => {
     const e = env(true)
     const s = server(e)

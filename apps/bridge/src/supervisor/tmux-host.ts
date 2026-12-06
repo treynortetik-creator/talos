@@ -111,7 +111,8 @@ export type TmuxHostOptions = {
 
 type PaneRead = { kind: 'state'; state: PaneState } | { kind: 'gone' } | { kind: 'unknown' }
 
-const clean = (env: Record<string, string | undefined>): Record<string, string> => {
+/** The launch environment without the tmux client's own variables (the SDK runner starts its child from the same one). */
+export const clean = (env: Record<string, string | undefined>): Record<string, string> => {
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(env))
     if (v !== undefined && k !== 'TMUX' && k !== 'TMUX_PANE' && k !== 'TMUX_TMPDIR') out[k] = v
@@ -718,8 +719,11 @@ export class TmuxPtyHost implements PtyHost {
     this.timer = undefined
   }
 
+  /** The agent's pid while that process is alive (its pid and start time still match); null once it has gone, as it was never started. */
   childPid(): number | null {
-    return this.pid
+    const pid = this.pid
+    const started = this.started
+    return pid !== null && started !== null && this.identity.processStartTime(pid) === started ? pid : null
   }
 
   onExit(cb: (exit: PtyExit) => void): void {

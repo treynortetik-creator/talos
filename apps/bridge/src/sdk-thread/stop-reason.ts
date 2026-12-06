@@ -1,0 +1,139 @@
+// Ported from t3code apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts (resultUserFacingError, terminalResultError, terminalStatusFromResult), commit a22a4f9b (MIT, Copyright (c) 2026 T3 Tools Inc.; licence text: THIRD_PARTY_NOTICES.md).
+// Why an SDK thread's turn ended, read from the turn's own `result` message (subtype, terminal_reason, errors, api_error_status) and
+// from nothing else: never from the transcript file. The words follow the pane stop line's rules (router/stop-reason-words.ts): the
+// thread's name first, FIXED phrases only, and nothing from a result's text or errors is ever put in a line. A stream that ends with
+// no result (a crash) has no result to read: it is the runner's exit path (childEnded), not this file.
+import type { SDKResultMessage } from '@anthropic-ai/claude-agent-sdk'
+import { title } from '../router/session-error-words.ts'
+import type { SdkMessage } from './port.ts'
+
+type Terminal = SDKResultMessage['terminal_reason']
+
+/** Exclude CLI-internal "[ede_diagnostic] ..." telemetry from error banners. */
+export function resultUserFacingError(result: SDKResultMessage): string | undefined {
+  const errors = 'errors' in result && Array.isArray(result.errors) ? result.errors : []
+  if (result.subtype === 'success' && !result.is_error) {
+    return undefined
+  }
+  return errors.find((error): error is string => typeof error === 'string' && !error.startsWith('[ede_diagnostic]'))
+}
+
+const CONTEXT_WINDOW_FULL_ERROR =
+  "Claude stopped: the prompt exceeds the model's context window. Run /compact or start a new thread."
+
+export function terminalResultError(reason: Terminal, failureHint?: string): string | undefined {
+  switch (reason) {
+    case 'api_error':
+      return failureHint ?? 'Claude gave up after repeated API errors.'
+    case 'malformed_tool_use_exhausted':
+      return 'Claude gave up after repeated malformed tool calls.'
+    case 'budget_exhausted':
+      return "Claude stopped: the turn's token budget was exhausted."
+    case 'structured_output_retry_exhausted':
+      return 'Claude could not produce the requested structured output.'
+    case 'tool_deferred_unavailable':
+      return 'Claude could not resume a deferred tool call: the tool is no longer available.'
+    case 'turn_setup_failed':
+      return 'Claude could not start the turn.'
+    case 'blocking_limit':
+      // blocking_limit also means context exhaustion; only rate-limit evidence sets the hint.
+      return failureHint ?? CONTEXT_WINDOW_FULL_ERROR
+    case 'rapid_refill_breaker':
+      return 'Claude stopped: the context refilled too quickly after compaction.'
+    case 'prompt_too_long':
+      return CONTEXT_WINDOW_FULL_ERROR
+    case 'image_error':
+      return 'Claude stopped: an image in the conversation could not be processed.'
+    case 'model_error':
+      return 'Claude stopped: the model returned an error.'
+    default:
+      return undefined
+  }
+}
+
+function isOverloadedResult(result: SDKResultMessage): boolean {
+  return result.subtype === 'success' && result.api_error_status === 529
+}
+
+export type TurnStatus = 'completed' | 'interrupted' | 'failed' | 'cancelled'
+
+export function terminalStatusFromResult(message: SDKResultMessage, failureHint?: string): TurnStatus {
+  // Explicit abort reasons override success envelopes with is_error=false.
+  if (message.terminal_reason === 'aborted_tools' || message.terminal_reason === 'aborted_streaming') {
+    return 'interrupted'
+  }
+  if (message.stop_reason === 'refusal') return 'failed'
+  if (message.subtype === 'success') {
+    // The SDK can report API failures as subtype "success" with is_error set.
+    // Talos has no rate-limit evidence to pass as a hint, so an is_error success is a failure here (T3 needs the hint for that).
+    return isOverloadedResult(message) ||
+      message.api_error_status === 429 ||
+      terminalResultError(message.terminal_reason, failureHint) !== undefined ||
+      message.is_error
+      ? 'failed'
+      : 'completed'
+  }
+  const errorText = (Array.isArray(message.errors) ? message.errors : []).join('\n').toLowerCase()
+  if (errorText.includes('interrupt')) {
+    return 'interrupted'
+  }
+  if (errorText.includes('cancel')) {
+    return 'cancelled'
+  }
+  return 'failed'
+}
+
+/** What the owner reads when a thread's turn failed, by what the result says. `agent` is the thread's name as the app shows it. */
+export const SDK_STOP_LINE = {
+  /** A terminal_reason with words of its own (terminalResultError's text, fixed). */
+  reason: (agent: string, text: string) => `${agent} stopped early. ${text}`,
+  overloaded: (agent: string) =>
+    `${agent} stopped: Claude's servers are overloaded. That is usually temporary. Send a message to carry on.`,
+  rate: (agent: string) => `${agent} stopped: Claude wants a short pause. Send a message in a minute to try again.`,
+  maxTurns: (agent: string) =>
+    `${agent} stopped: it reached the limit of steps for one turn. Send "go on" to have it carry on.`,
+  maxBudget: (agent: string) => `${agent} stopped: it reached its spending limit for this turn.`,
+  structured: (agent: string) => `${agent} stopped: it could not produce the requested structured output.`,
+  other: (agent: string) => `${agent} stopped: its last request failed. Open its terminal to check on it.`,
+} as const
+
+/** The one line a result gets, or null when the turn went well or the owner (or an interrupt) ended it. */
+export function sdkStopLine(message: SdkMessage, agent: string, failureHint?: string): string | null {
+  if (message.type !== 'result') return null
+  const result = message as unknown as SDKResultMessage
+  if (terminalStatusFromResult(result, failureHint) !== 'failed') return null
+  if (result.stop_reason === 'refusal') return title(agent, 'refusal')
+  const text = terminalResultError(result.terminal_reason, failureHint)
+  if (text !== undefined) return SDK_STOP_LINE.reason(agent, text)
+  if (isOverloadedResult(result)) return SDK_STOP_LINE.overloaded(agent)
+  if (result.subtype === 'success') {
+    return result.api_error_status === 429 ? SDK_STOP_LINE.rate(agent) : SDK_STOP_LINE.other(agent)
+  }
+  switch (result.subtype) {
+    case 'error_max_turns':
+      return SDK_STOP_LINE.maxTurns(agent)
+    case 'error_max_budget_usd':
+      return SDK_STOP_LINE.maxBudget(agent)
+    case 'error_max_structured_output_retries':
+      return SDK_STOP_LINE.structured(agent)
+    default:
+      return SDK_STOP_LINE.other(agent)
+  }
+}
+
+/** A zero-turn task notification is a lifecycle acknowledgement, even during a foreground turn. */
+export function emptyTaskNotification(m: SdkMessage): boolean {
+  if (m.type !== 'result') return false
+  const result = m as unknown as SDKResultMessage
+  return (
+    result.origin?.kind === 'task-notification' &&
+    result.subtype === 'success' &&
+    result.num_turns === 0 &&
+    result.result === '' &&
+    terminalStatusFromResult(result) === 'completed'
+  )
+}
+
+/** The line the owner reads when Talos ends a child that went quiet while a message waited: nothing the owner did, and the message is delivered. */
+export const steerSilenceLine = (agent: string): string =>
+  `${agent} went quiet while your message was waiting, so Talos restarted its session to deliver it.`

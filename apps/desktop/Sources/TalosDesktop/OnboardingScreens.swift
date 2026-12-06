@@ -8,6 +8,8 @@ struct OnboardingExtras: Equatable {
   var downloadElapsed: TimeInterval = 0
   var signInLink: String?
   var signInWantsCode = false
+  /// `talos-app claude install` ended without Claude being there: the Claude row says so under its button.
+  var installFailed = false
   /// The agent folder is being updated ("Update it" was pressed): the ready screen says so.
   var updatingFolder = false
   var failureDetail: String?
@@ -19,10 +21,16 @@ struct OnboardingExtras: Equatable {
 
 /// The buttons and links of every screen, handed in by the coordinator (a screenshot passes empty ones).
 struct OnboardingActions {
-  var getStarted: () -> Void = {}
+  var getStarted: (PermissionMode) -> Void = { _ in }
   var tryAgain: () -> Void = {}
   var continuePressed: () -> Void = {}
   var signIn: () -> Void = {}
+  /// "Install Claude" / "Update Claude" on the Claude row.
+  var installClaude: () -> Void = {}
+  /// "Try again" when Talos could not check Claude.
+  var retryReadiness: () -> Void = {}
+  /// Start, lit only when the Claude row is Ready.
+  var startTalos: () -> Void = {}
   var openSignInPage: () -> Void = {}
   var submitCode: (String) -> Void = { _ in }
   var back: () -> Void = {}
@@ -75,8 +83,7 @@ struct OnboardingRootView: View {
         default: ReadyScreen(flow: flow, extras: extras, actions: actions)
         }
       case .appleTools: AppleToolsScreen(flow: flow, actions: actions)
-      case .signIn: SignInScreen(flow: flow, extras: extras, actions: actions)
-      case .startTalos: StartScreen(flow: flow, extras: extras, actions: actions)
+      case .readiness: ReadinessScreen(flow: flow, extras: extras, actions: actions)
       case .thisMac: ThisMacScreen(flow: flow, extras: extras, actions: actions)
       case .phone: PhoneScreen(flow: flow, actions: actions)
       case .pair: PairScreen(flow: flow, actions: actions)
@@ -107,13 +114,14 @@ private struct Robot: View {
   }
 }
 
-@MainActor private func muted(_ s: String, size: CGFloat = 16) -> some View {
+@MainActor func muted(_ s: String, size: CGFloat = 16) -> some View {
   Text(s).font(OB.body(size)).foregroundStyle(OB.muted).lineSpacing(size * 0.5 - 4).fixedSize(horizontal: false, vertical: true)
 }
 
 // MARK: 1 Welcome
 
 private struct WelcomeScreen: View {
+  @State private var permissionMode: PermissionMode = .auto
   var actions: OnboardingActions
   var body: some View {
     OBFrame(flow: nil) {
@@ -132,11 +140,15 @@ private struct WelcomeScreen: View {
             }
           }
           .padding(.top, 8)
+          Picker(PermissionModeSetting.title, selection: $permissionMode) {
+            ForEach(PermissionMode.allCases, id: \.self) { mode in Text(mode.label).tag(mode) }
+          }
+          Text(permissionMode.settingsBlurb).font(OB.body(14))
         }
       }
       .padding(.horizontal, 64)
     } footer: {
-      Button(OnboardingCopy.getStarted, action: actions.getStarted).buttonStyle(PillStyle()).keyboardShortcut(.defaultAction)
+      Button(OnboardingCopy.getStarted) { actions.getStarted(permissionMode) }.buttonStyle(PillStyle()).keyboardShortcut(.defaultAction)
     }
   }
 }
@@ -354,91 +366,6 @@ private struct StoppedScreen: View {
             .buttonStyle(PillStyle(kind: failure.primary == nil ? .primary : .outline))
         }
         Button(SetupFailure.reportBugLabel, action: actions.reportBug).buttonStyle(LinkStyle())
-      }
-    }
-  }
-}
-
-// MARK: 3 Sign in
-
-private struct SignInScreen: View {
-  var flow: OnboardingFlow
-  var extras: OnboardingExtras
-  var actions: OnboardingActions
-  @State private var code = ""
-
-  var body: some View {
-    OBFrame(flow: flow) {
-      VStack(spacing: 20) {
-        Image(systemName: "person").font(.system(size: 30, weight: .regular)).foregroundStyle(OB.ink)
-          .frame(width: 72, height: 72).background(RoundedRectangle(cornerRadius: 20).fill(OB.paper))
-          .overlay(RoundedRectangle(cornerRadius: 20).stroke(OB.line, lineWidth: 1)).accessibilityHidden(true)
-        Text(OnboardingCopy.signInTitle).font(OB.heading(30)).accessibilityAddTraits(.isHeader)
-        muted(OnboardingCopy.signInBody).multilineTextAlignment(.center).frame(maxWidth: 480)
-        switch flow.signIn {
-        case .waiting:
-          VStack(spacing: 12) {
-            HStack(spacing: 10) {
-              OBSpinner(size: 20)
-              Text(OnboardingCopy.signInWaiting).font(OB.body(15, .medium))
-            }
-            .accessibilityElement(children: .combine)
-            Button(OnboardingCopy.signInNoBrowser, action: actions.openSignInPage).buttonStyle(LinkStyle())
-            if extras.signInWantsCode {
-              HStack {
-                SecureField(OnboardingText.signInCodeLabel, text: $code).textFieldStyle(.roundedBorder).frame(width: 260)
-                  .onSubmit { actions.submitCode(code); code = "" }
-                Button(OnboardingCopy.signInCodeSend) { actions.submitCode(code); code = "" }.buttonStyle(PillStyle(kind: .outline, height: 36, padding: 16, size: 13))
-                  .disabled(code.trimmingCharacters(in: .whitespaces).isEmpty)
-              }
-            }
-          }
-        case .idle, .failed:
-          if case .failed(let m) = flow.signIn {
-            Text(m).font(OB.body(14)).foregroundStyle(OB.danger).multilineTextAlignment(.center).frame(maxWidth: 480)
-              .fixedSize(horizontal: false, vertical: true)
-          }
-          Button(OnboardingCopy.signInButton, action: actions.signIn)
-            .buttonStyle(PillStyle(height: 52, padding: 36, size: 17)).keyboardShortcut(.defaultAction)
-        }
-      }
-      .padding(.horizontal, 96)
-    } footer: {
-      Button(OnboardingCopy.back, action: actions.back).buttonStyle(.plain).font(OB.body(14)).foregroundStyle(OB.muted).frame(minHeight: 44)
-      Spacer()
-      Text(OnboardingCopy.signInFooter).font(OB.body(13)).foregroundStyle(OB.muted)
-    }
-  }
-}
-
-// MARK: 3b Starting Talos (before any pairing is offered)
-
-private struct StartScreen: View {
-  var flow: OnboardingFlow
-  var extras: OnboardingExtras
-  var actions: OnboardingActions
-
-  var body: some View {
-    OBFrame(flow: flow) {
-      VStack(alignment: .leading, spacing: 20) {
-        if case .failed(let why) = flow.start {
-          Text(OnboardingCopy.startFailedTitle).font(OB.heading(30)).accessibilityAddTraits(.isHeader)
-          Text(why).font(OB.body(15)).foregroundStyle(OB.danger).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-          muted(OnboardingCopy.sendThis, size: 14)
-        } else {
-          Text(OnboardingCopy.startTitle).font(OB.heading(30)).accessibilityAddTraits(.isHeader)
-          muted(OnboardingCopy.startBody)
-          HStack(spacing: 10) {
-            OBSpinner(size: 20)
-            Text(OnboardingCopy.startConnecting).font(OB.body(15, .medium))
-          }
-        }
-      }
-      .padding(.horizontal, 64)
-    } footer: {
-      if case .failed = flow.start {
-        Button(extras.detailsCopied ? OnboardingCopy.copiedDetails : OnboardingCopy.copyDetails, action: actions.copyDetails).buttonStyle(PillStyle(kind: .outline, padding: 20))
-        Button(OnboardingCopy.startAgain, action: actions.startAgain).buttonStyle(PillStyle()).keyboardShortcut(.defaultAction)
       }
     }
   }

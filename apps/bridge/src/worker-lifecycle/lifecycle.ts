@@ -114,6 +114,10 @@ export function createWorkerLifecycle(
   }
 
   const lifecycle: WorkerLifecycle = {
+    ownedPgids() {
+      return engine.ownedPgids()
+    },
+
     submit(id, thread, intent) {
       const seen = receipts.get(id)
       if (seen) return seen
@@ -176,6 +180,9 @@ export function createWorkerLifecycle(
         },
       }
     },
+
+    holds: (thread) => engine.holds(thread),
+    liveCount: () => engine.slotCount(),
 
     detach() {
       // once, and also while the passes are paused: the panes are let go all the same

@@ -5,18 +5,26 @@ import { buildMainEnv, MAIN_LOGIN_ENV, processEnviron } from '../../src/supervis
 describe('a process’s own environment', () => {
   it('reads /proc/<pid>/environ: NUL-separated name=value, a value that holds = kept whole', () => {
     const seen: string[] = []
-    const env = processEnviron(4242, (p) => {
-      seen.push(p)
-      return Buffer.from('PATH=/usr/bin\0CLAUDE_CODE_RESTRICTED=1\0X=a=b\0\0')
-    })
+    const env = processEnviron(
+      4242,
+      (p) => {
+        seen.push(p)
+        return Buffer.from('PATH=/usr/bin\0CLAUDE_CODE_RESTRICTED=1\0X=a=b\0\0')
+      },
+      { platform: 'linux' },
+    )
     expect(seen).toEqual(['/proc/4242/environ'])
     expect(env).toEqual({ PATH: '/usr/bin', CLAUDE_CODE_RESTRICTED: '1', X: 'a=b' })
   })
   it('one that cannot be read, or no real pid, is null (never an empty environment)', () => {
     expect(
-      processEnviron(4242, () => {
-        throw new Error('EACCES')
-      }),
+      processEnviron(
+        4242,
+        () => {
+          throw new Error('EACCES')
+        },
+        { platform: 'linux' },
+      ),
     ).toBeNull()
     expect(processEnviron(0)).toBeNull()
     expect(processEnviron(1)).toBeNull()

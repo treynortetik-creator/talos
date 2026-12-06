@@ -25,6 +25,7 @@ import {
 } from '@talos-app/protocol'
 import { withoutGoneThreadRules } from './always-rules.ts'
 import { saveConfigVersion } from './config-history.ts'
+import { DESKTOP_REFUSED_ELSEWHERE, splitDesktopPatch, writeDesktopHandoff } from './desktop-handoff.ts'
 import { mtimeMs, readJsonFile, writeJsonAtomic } from './fsutil.ts'
 import { rememberSwitch } from './guards/os-sandbox-record.ts'
 import {
@@ -37,6 +38,7 @@ import {
   stripRetired,
 } from './keep-unknown.ts'
 import type { Logger } from './log.ts'
+import { configuredRuntime, readSdkDefault, sdkDesktopPath } from './sdk-thread/default-runtime.ts'
 import { recordedWrite } from './tripwire.ts'
 import { defaultWorkerRoots, optionCPatchIssue, type WorkerRoots } from './worker/patch-check.ts'
 
@@ -89,6 +91,10 @@ export function supervisorFlagOpts(flag: (key: SubThreadFlag) => boolean) {
 
 export class ConfigFile {
   private current!: AgentConfigT
+  private defaultOn = false
+  get sdkDefault(): boolean {
+    return this.defaultOn
+  }
   private seenMtime = -1
   /** Canonical form of the last config the relay was told about. */
   private syncedKey = ''
@@ -96,6 +102,7 @@ export class ConfigFile {
   private readonly roots: WorkerRoots
   private readonly log: Pick<Logger, 'warn'> | undefined
   private readonly schema: ConfigSchema
+  private readonly macApp: () => boolean
   private readonly macSubThreads: () => boolean
   private readonly macOwnFolder: () => boolean
   private readonly macSharedFolder: () => boolean
@@ -105,6 +112,8 @@ export class ConfigFile {
     private readonly path: string,
     opts: {
       roots?: WorkerRoots
+      /** Is the Mac app here to take desktop.json settings (docs/desktop-settings-handoff.md)? Absent = this machine's platform is macOS. */
+      macApp?: () => boolean
       log?: Pick<Logger, 'warn'>
       schema?: ConfigSchema
       /** Does the Mac app check a sub-thread's folder before every start (workers.json, while its heartbeat is fresh)? Absent = no: no thread gets a parent. */
@@ -118,6 +127,7 @@ export class ConfigFile {
     } = {},
   ) {
     this.roots = opts.roots ?? defaultWorkerRoots(path)
+    this.macApp = opts.macApp ?? (() => process.platform === 'darwin')
     this.macSubThreads = opts.subthreadsSupported ?? (() => false)
     this.macOwnFolder = opts.subthreadsOwnFolder ?? (() => false)
     this.macSharedFolder = opts.subthreadsSharedFolder ?? (() => false)
@@ -151,6 +161,7 @@ export class ConfigFile {
     if (!r.ok) throw new Error(r.message)
     // no switch written, no thread on its own session (it never ran): written so on the next write (thread-sessions.ts)
     this.current = clearUnswitchedSessions(r.config)
+    this.defaultOn = readSdkDefault(this.current, sdkDesktopPath(this.roots.home))
     this.keepSwitch(this.current)
     this.seenMtime = mtimeMs(this.path)
     return this.current
@@ -171,6 +182,20 @@ export class ConfigFile {
 
   /** True (and reloaded) when another process or the owner edited the file. A hand edit that leaves `rev` alone bumps it. */
   reloadIfChanged(): boolean {
+    const base = this.current
+    const changed = this.reloadConfig()
+    this.noticeRuntime(base, changed)
+    return changed
+  }
+
+  private noticeRuntime(base: AgentConfigT | undefined, changed: boolean) {
+    if (!this.current) return
+    const previous = this.defaultOn
+    this.defaultOn = readSdkDefault(this.current, sdkDesktopPath(this.roots.home))
+    if (base && (changed || previous !== this.defaultOn)) this.runtimeSetBy(base, this.current, () => false, previous)
+  }
+
+  private reloadConfig(): boolean {
     const m = mtimeMs(this.path)
     if (m === this.seenMtime) return false
     const before = this.current ? jcs(this.current) : ''
@@ -199,11 +224,16 @@ export class ConfigFile {
    */
   refresh(): void {
     const m = mtimeMs(this.path)
-    if (m === this.seenMtime) return
+    if (m === this.seenMtime) {
+      this.noticeRuntime(this.current, false)
+      return
+    }
+    const base = this.current
     const raw = readJsonFile(this.path)
     const r = raw === undefined ? undefined : parseConfig(raw, this.schema)
     this.seenMtime = m
     if (r?.ok) this.current = clearUnswitchedSessions(r.config)
+    this.noticeRuntime(base, !!r?.ok)
   }
 
   markSynced(config: AgentConfigT) {
@@ -259,9 +289,44 @@ export class ConfigFile {
     }
   }
 
-  /** Writes `next` with rev bumped. */
-  update(mutate: (c: AgentConfigT) => AgentConfigT, opts: { setsTrustMode?: boolean } = {}): AgentConfigT {
+  /**
+   * Told the id of a thread whose `runtime` someone other than the terminal flip (sdk-thread/terminal-flip.ts) just set: a patch that
+   * NAMES `runtime` for it (even to the value it has: that is the owner's choice), or an update that changed it. The flip drops its record.
+   */
+  onRuntimeSet: ((threadId: string) => void) | undefined
+
+  private runtimeSetBy(
+    base: AgentConfigT,
+    now: AgentConfigT,
+    named: (id: string) => boolean,
+    previous = this.defaultOn,
+  ): void {
+    if (!this.onRuntimeSet) return
+    for (const t of now.threads) {
+      const before = base.threads.find((o) => o.id === t.id)
+      if (
+        named(t.id) ||
+        (before !== undefined &&
+          (before.runtime !== t.runtime ||
+            configuredRuntime(base, before, previous) !== configuredRuntime(now, t, this.defaultOn)))
+      ) {
+        try {
+          this.onRuntimeSet(t.id)
+        } catch (e) {
+          this.log?.warn('runtime-set notice failed', { error: (e as Error).message })
+        }
+      }
+    }
+  }
+
+  /** Writes `next` with rev bumped. `flip`: the write is the terminal flip's own (it is not told to the flip). */
+  update(
+    mutate: (c: AgentConfigT) => AgentConfigT,
+    opts: { setsTrustMode?: boolean; flip?: boolean } = {},
+  ): AgentConfigT {
+    this.reloadIfChanged()
     const base = this.config
+    const previous = this.defaultOn
     const next = mutate(structuredClone(base))
     const checked = parseConfig({ ...next, rev: base.rev + 1 }, this.schema)
     if (!checked.ok) throw new Error(checked.message)
@@ -278,6 +343,8 @@ export class ConfigFile {
       clearUnswitchedSessions(writeSwitchOnFirstUse(base, clearArchivedSessions(checked.config))),
       opts.setsTrustMode === true,
     )
+    this.defaultOn = readSdkDefault(this.current, sdkDesktopPath(this.roots.home))
+    if (!opts.flip) this.runtimeSetBy(base, this.current, () => false, previous)
     return this.current
   }
 
@@ -291,6 +358,34 @@ export class ConfigFile {
     patch: Record<string, unknown>,
     now: number = Date.now(),
     opts: { agent?: boolean } = {},
+  ): PatchResult {
+    // The four desktop.json switches are not config.json settings: they are checked here and handed to the Mac app (never stored).
+    const split = splitDesktopPatch(patch)
+    if (split.bad) return { ok: false, code: 'config_field_forbidden', message: `${split.bad} must be true or false` }
+    if (Object.keys(split.desktop).length === 0) return this.applyConfigPatch(baseRev, patch, now, opts)
+    if (!this.macApp()) return { ok: false, code: 'config_field_forbidden', message: DESKTOP_REFUSED_ELSEWHERE }
+    this.reloadIfChanged()
+    if (baseRev !== this.config.rev)
+      return { ok: false, code: 'config_conflict', message: `config is at rev ${this.config.rev}` }
+    const wrote = Object.keys(split.rest).length > 0 ? this.applyConfigPatch(baseRev, split.rest, now, opts) : null
+    if (wrote && !wrote.ok) return wrote
+    try {
+      writeDesktopHandoff(this.roots.talosHome, split.desktop, now)
+    } catch (e) {
+      return {
+        ok: false,
+        code: 'bad_frame',
+        message: `the Mac app setting was not handed over (${(e as Error).message})${wrote ? '; the other settings in this change were saved' : ''}`,
+      }
+    }
+    return { ok: true, config: this.current }
+  }
+
+  private applyConfigPatch(
+    baseRev: number,
+    patch: Record<string, unknown>,
+    now: number,
+    opts: { agent?: boolean },
   ): PatchResult {
     // A hand edit not yet picked up must not be judged against the copy in memory: Settings echoes the values it last saw, and a
     // stale `ops_read: true` would otherwise put back what the owner just took away.
@@ -348,6 +443,14 @@ export class ConfigFile {
       // the file on disk cannot be read, so nothing was written (see `write`)
       return { ok: false, code: 'bad_frame', message: (e as Error).message }
     }
+    const named = new Set(
+      Array.isArray(patch.threads)
+        ? (patch.threads as Array<Record<string, unknown> | null>).flatMap((t) =>
+            t && typeof t === 'object' && 'runtime' in t && typeof t.id === 'string' ? [t.id] : [],
+          )
+        : [],
+    )
+    this.runtimeSetBy(cur, this.current, (id) => named.has(id))
     return { ok: true, config: this.current }
   }
 

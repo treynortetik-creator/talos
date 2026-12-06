@@ -16,7 +16,9 @@
 //   plugin   `plugin:<plugin>:<server>`, from an installed plugin that is switched on in the owner's settings.json
 // Precedence is Claude Code's: local over user over project, so a `.mcp.json` the folder ships never shadows the owner's own.
 import {
+  accessSync,
   chmodSync,
+  constants,
   lstatSync,
   mkdirSync,
   readdirSync,
@@ -766,5 +768,19 @@ export function writeWorkerMcp(plan: WorkerMcpPlan): void {
       // never made
     }
     throw new WorkerMcpWriteError('failed', file)
+  }
+}
+
+/** A file could be written in `dir`: it is a writable folder of ours, or not there yet under one (ensureDir makes it). */
+export function writableFolder(dir: string): boolean {
+  for (let d = dir; ; d = dirname(d)) {
+    try {
+      const st = lstatSync(d)
+      if (!st.isDirectory() || st.isSymbolicLink()) return false
+      accessSync(d, constants.W_OK)
+      return true
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT' || dirname(d) === d) return false
+    }
   }
 }

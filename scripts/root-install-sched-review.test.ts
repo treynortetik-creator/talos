@@ -3,10 +3,22 @@
 // B1 state that cannot be written never fails a new install after the scheduler was refused; B3 a Chronos that was working before a
 // run is never unloaded by that run's failure; S1 a failed move keeps the previous record, so the next run repoints the hook; S2 a
 // Chronos made by hand after a run that stopped before its Chronos was in place is left alone, while one Talos kept is finished.
-import { chmodSync, cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { createHash } from 'node:crypto'
+import {
+  chmodSync,
+  copyFileSync,
+  cpSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
+import { REPO } from './root-install-harness.ts'
 import {
   BUNDLED,
   cfgPath,
@@ -16,6 +28,7 @@ import {
   flagOn,
   install,
   jobsOf,
+  KIT,
   lcCalls,
   loaded,
   macSandbox,
@@ -98,21 +111,51 @@ function otherClone(sb: SB) {
   return join(other, 'apps', 'chronos')
 }
 
+/** Mode and a short hash of the checkout's kit helper hook (the file a release refusal named): this test never writes it. */
+const kitHelperState = () => {
+  const f = join(KIT, 'hooks', '_talos_common.py')
+  return `${(statSync(f).mode & 0o777).toString(8)} ${createHash('sha256').update(readFileSync(f)).digest('hex').slice(0, 10)}`
+}
+
+/** A clone of this checkout for the installer to run from: install.sh, a COPY of kit/, and a link for every other top-level entry. */
+function privateClone(sb: SB) {
+  const clone = join(sb.root, 'private-clone')
+  mkdirSync(clone)
+  for (const n of readdirSync(REPO)) if (n !== 'kit' && n !== 'install.sh') symlinkSync(join(REPO, n), join(clone, n))
+  copyFileSync(join(REPO, 'install.sh'), join(clone, 'install.sh'))
+  cpSync(KIT, join(clone, 'kit'), { recursive: true })
+  return join(clone, 'install.sh')
+}
+
 describe('B3: a Chronos that worked before this run is not unloaded by its failure', () => {
   it(
     'agent 1 healthy and loaded; a new agent whose hook cannot be registered: the scheduler stays loaded, plists byte-identical',
     () => {
       const sb = macSandbox()
-      const first = install(sb)
+      // The installer builds the kit release from the kit beside its install.sh, twice here. It runs from a private clone whose
+      // kit/ is a copy and everything else a link to this checkout, so nothing running beside this test in the checkout can change
+      // what the second build reads (main went red twice on "release already exists with different content" for
+      // kit/hooks/_talos_common.py, from a writer nobody found).
+      const script = privateClone(sb)
+      const kitBefore = kitHelperState()
+      const first = install(sb, [], {}, script)
       expect(first.code, first.out).toBe(0)
-      expectFinished(sb, first.out, false)
+      expectFinished(sb, first.out, false, join(dirname(script), 'apps', 'chronos'))
       // the record names another Talos clone's Chronos (an older checkout of the same product): the second agent's run moves it here
       writeFileSync(recordPath(sb), `${otherClone(sb)}\n`)
       const before = ['tick', 'ui'].map((l) => readFileSync(plist(sb, l), 'utf8'))
       pyFails(sb, '*talos-jobs.py*hook-add*')
       const sb2 = { ...sb, agent: join(sb.home, 'talos-agent-2') }
-      const r = install(sb2)
-      expect(r.code, r.out).toBe(0)
+      const r = install(sb2, [], {}, script)
+      expect(
+        r.code,
+        `${r.out}\nthe checkout's kit helper before the first install: ${kitBefore}; after the second: ${kitHelperState()}`,
+      ).toBe(0)
+      // Not a failure: B3 installs from its own copy, so a writer elsewhere in the checkout cannot break it. CI caught one at 27d9b9e
+      // (the helper held content no commit has when B3 started, and its own content by the end); this line keeps naming it in the log.
+      const kitAfter = kitHelperState()
+      if (kitAfter !== kitBefore)
+        console.warn(`kit-helper-changed: kit/hooks/_talos_common.py ${kitBefore} -> ${kitAfter} during B3`)
       expect(r.out).toMatch(/was not added/)
       expect(loaded(sb)).toEqual(['io.github.chronos.tick', 'io.github.chronos.ui'])
       expect(['tick', 'ui'].map((l) => readFileSync(plist(sb, l), 'utf8'))).toEqual(before)

@@ -4,6 +4,7 @@
 // the probes below read /proc and `claude agents --json`.
 import { readFileSync, readlinkSync, statSync } from 'node:fs'
 import { BRIDGE_ENTRY, isOurBridge, type PidRecord } from '../lifecycle.ts'
+import { runTool } from './proc.ts'
 
 export type AgentEntry = {
   kind: string
@@ -44,6 +45,31 @@ export function parseAgents(text: string): AgentEntry[] | null {
   })
 }
 
+/** How long one reading of the agent list is reused by the next asker (ms). */
+export const AGENTS_REUSE_MS = 1000
+const readings = new Map<string, { at: number; read: Promise<AgentEntry[] | null> }>()
+
+/**
+ * `claude agents --json` of this claude with this environment; null when it cannot be read in 10 s. One reading is shared: whoever
+ * asks (Main's poll, the takeover check, several thread parks at once) while it runs, or within AGENTS_REUSE_MS after it started,
+ * gets that reading, not a command of their own.
+ */
+export function listClaudeAgents(
+  claude: string,
+  env: Record<string, string>,
+  run: typeof runTool = runTool,
+  now: () => number = () => performance.now(),
+): Promise<AgentEntry[] | null> {
+  const key = `${claude}\0${JSON.stringify(Object.entries(env).sort(([a], [b]) => (a < b ? -1 : 1)))}`
+  const at = now()
+  for (const [k, r] of readings) if (at - r.at >= AGENTS_REUSE_MS) readings.delete(k)
+  const have = readings.get(key)
+  if (have) return have.read
+  const read = run([claude, 'agents', '--json'], env, 10_000).then((r) => (r.ok ? parseAgents(r.out) : null))
+  readings.set(key, { at, read })
+  return read
+}
+
 /** The interactive entry for Main's pid. */
 export const interactiveEntry = (entries: AgentEntry[], pid: number) =>
   entries.find((e) => e.kind === 'interactive' && e.pid === pid) ?? null
@@ -58,8 +84,11 @@ const RESOURCE_WORDS: Record<Resource, string> = {
 }
 
 /** Telegram can never be taken over (it would deafen the other session), so `--anyway` is offered for the others only. */
-export const blockerText = (b: Blocker) =>
-  `Another Claude session (pid ${b.sessionPid}${b.folder ? `, folder ${b.folder}` : ''}) holds ${RESOURCE_WORDS[b.resource]}. Quit it first${b.resource === 'telegram' ? '' : ', or run: talos-app supervise start --anyway'}.`
+export const blockerText = (b: Blocker, sdk = false) => {
+  const cause = `Another Claude session (pid ${b.sessionPid}${b.folder ? `, folder ${b.folder}` : ''}) holds ${RESOURCE_WORDS[b.resource]}`
+  if (sdk) return `${cause}, so Main is waiting for it to quit.`
+  return `${cause}. Quit it first${b.resource === 'telegram' ? '' : ', or run: talos-app supervise start --anyway'}.`
+}
 
 /**
  * A `bot.pid` holder that started this long after the file was written cannot have written it (a recycled pid). The Mac uses

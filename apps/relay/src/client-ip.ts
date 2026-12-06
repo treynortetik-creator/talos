@@ -11,6 +11,8 @@ export type ClientIpInput = {
   remote?: string | undefined
   /** `TRUST_PROXY_HOPS`. 0 = no proxy in front: every forwarded header is ignored and the socket address is used. */
   hops: number
+  /** `IGNORE_X_REAL_IP`: X-Real-IP is client-controlled here (behind `tailscale serve`); only the proxy-appended X-Forwarded-For entry counts. */
+  ignoreRealIp?: boolean | undefined
 }
 
 /**
@@ -33,6 +35,14 @@ export function pickClientIp(i: ClientIpInput): string {
  */
 export function pickLockoutKey(i: ClientIpInput): string | null {
   if (i.hops > 0) {
+    if (i.ignoreRealIp) {
+      const hop = i.xff
+        ?.split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .at(-i.hops)
+      return hop && isIP(hop) !== 0 ? canonicalAddress(hop) : null // the entry our own proxy appended
+    }
     const real = i.realIp?.trim()
     return real && isIP(real) !== 0 ? canonicalAddress(real) : null
   }
@@ -41,7 +51,7 @@ export function pickLockoutKey(i: ClientIpInput): string | null {
 
 function pickRaw(i: ClientIpInput): string {
   if (i.hops > 0) {
-    const real = i.realIp?.trim()
+    const real = i.ignoreRealIp ? undefined : i.realIp?.trim()
     if (real && isIP(real) !== 0) return real
     if (i.xff) {
       const parts = i.xff

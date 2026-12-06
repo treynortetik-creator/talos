@@ -1,0 +1,280 @@
+// The SDK runner as the supervise command builds it, beside the pane lifecycle: the same pieces (the launch plan, the login
+// environment, the thread list, the governor, the notices), the runner's own file, and a tick that takes the hub's wakes for the
+// threads whose runtime is `sdk` (the pane engine's reader skips those threads, so nobody else would). Nothing starts for a thread
+// that is not `sdk`: the runner is built always, and `runtime()` is read from config.json through the same thread list.
+
+import { join } from 'node:path'
+import { query as sdkQuery } from '@anthropic-ai/claude-agent-sdk'
+import {
+  type SdkUsageEventT,
+  WAKE_MAX_AGE_MS,
+  WAKE_MAX_FUTURE_MS,
+  type WakeFileT,
+  type WorkerPort,
+  type WorkerThread,
+  wakeAudit,
+} from '@talos-app/protocol'
+import { BACKFILL_EVERY_MS, backfillAllThreads } from '../usage/ledger-backfill.ts'
+import { SdkUsageRecorder } from '../usage/sdk-usage-recorder.ts'
+import { TokenLedger } from '../usage/token-ledger.ts'
+import { createTurnUsageHook } from '../usage/turn-usage.ts'
+import { readNonce } from '../worker/files.ts'
+import {
+  decideControl,
+  giveSession,
+  newNonce,
+  peekHandoff,
+  releaseWorkerFiles,
+  takeHandoff,
+  takeWake,
+  type WorkerEvent,
+  writeNonce,
+} from '../worker-lifecycle/index.ts'
+import { type ExpiryLine, watchAuthExpiry } from './auth-expiry.ts'
+import { childConfigDir } from './checks.ts'
+import { workerRuntime } from './default-runtime.ts'
+import { createOwnerCardSink, type OwnerCardDeps } from './owner-card.ts'
+import { ownerStopTurn } from './owner-stop.ts'
+import type { Clock, SdkQueryFn, SdkThreadPort } from './port.ts'
+import { DRAIN_MS, SdkThreadRunner } from './runner.ts'
+import { SLASH_WORDS } from './slash.ts'
+import { fileSdkStore } from './store.ts'
+import { TraceStore, traceDir } from './trace.ts'
+import { mainTraceStore } from './trace-service.ts'
+
+export type SdkWiringPieces = {
+  home: string
+  /** Every dedicated thread in config.json, `runtime` included (null: config.json cannot be read; the last list is kept). */
+  threads: () => WorkerThread[] | null
+  plan: WorkerPort['launch']['plan']
+  loginEnv: SdkThreadPort['loginEnv']
+  /** The installed claude's file, when the host knows it (default: unknown, the plan's program is used). */
+  claudePath?: SdkThreadPort['claudePath']
+  sandboxProfilePath?: string
+  /** Is the host's seal intact? Required: a host with no seal (Linux) passes `() => true` itself, so a host never gets an open seal by omission. */
+  sealOk: SdkThreadPort['sealOk']
+  /** A reason to hold one thread's start, or null (default: none). */
+  startGate?: SdkThreadPort['startGate']
+  sealWhy?: SdkThreadPort['sealWhy']
+  sessionSaved: WorkerPort['launch']['sessionSaved']
+  newSessionId: () => string
+  maxLive: () => number | null
+  /** Slots the pane engine holds now. */
+  liveElsewhere: () => number
+  /** Does the pane engine still hold this thread? A start waits for it (one owner at a time). */
+  paneHolds?: (threadId: string) => boolean
+  audit: (event: string, fields?: Record<string, string>) => void
+  post: SdkThreadPort['post']
+  clock: Clock
+  queryFn?: SdkQueryFn
+  onEvent?: (e: WorkerEvent) => void
+  options?: SdkThreadPort['options']
+  proc?: SdkThreadPort['proc']
+  bounds?: SdkThreadPort['bounds']
+  /** Where each turn's tokens go as a W0 usage event (default: only the token ledger takes them). */
+  onUsage?: (e: SdkUsageEventT) => void
+  /** A session read `authentication_failed`: the line the owner is to be told, or null (auth-expiry.ts). */
+  authExpired?: (thread: string) => ExpiryLine | null
+  /** Claude Code's projects folders the token ledger backfills from (default: `projects` in the login env's CLAUDE_CONFIG_DIR, else its `$HOME/.claude`). */
+  projectsRoots?: () => string[]
+  /** The live bridge's hub socket: a tool ask of an SDK thread becomes the owner's card through it (owner-card.ts). None: every ask is denied at once. */
+  hubSock?: string
+  /** Test seam for the card's socket. */
+  ownerCard?: Pick<OwnerCardDeps, 'connect'>
+}
+
+/**
+ * A tick the supervisor's shared loop never waits for: a cold SDK start can take up to a minute (the child's initialization), and the loop
+ * also runs sign-in, the desk, restarts and Main. There is no guard over the whole pass: each thread has its own in-flight guard inside the
+ * tick (`serve`), so a hung start holds only that thread and the next pass serves the others. A failed pass goes to `onError`.
+ */
+export function detachedTick(tick: () => Promise<void>, onError: (e: unknown) => void): () => void {
+  return () => void tick().catch(onError)
+}
+
+export function createSdkRunner(p: SdkWiringPieces) {
+  // null until one good list has been read: an unreadable config at startup switches nothing out (the pane engine's haveList rule)
+  let last: WorkerThread[] | null = null
+  const all = (): WorkerThread[] => {
+    const now = p.threads()
+    if (now) last = now
+    return last ?? []
+  }
+  const haveList = () => last !== null
+  const mine = (): WorkerThread[] => all().filter((t) => workerRuntime(t) === 'sdk')
+  const trace = new TraceStore({ home: p.home, now: () => p.clock.now(), clock: p.clock, audit: p.audit })
+  const expired = p.authExpired
+    ? watchAuthExpiry(p.authExpired, (t, text) => void p.post(t, text).catch(() => {}))
+    : null
+  const usage = new SdkUsageRecorder({ home: p.home, clock: p.clock, audit: p.audit })
+  const ledger = new TokenLedger({ home: p.home, now: () => p.clock.now(), audit: p.audit })
+  const ownerCard = p.hubSock
+    ? createOwnerCardSink({
+        sockPath: p.hubSock,
+        nonce: (t) => readNonce(p.home, t) ?? null,
+        asks: (t) => runner.asksOf(t),
+        trace,
+        audit: p.audit,
+        ...p.ownerCard,
+      })
+    : undefined
+  const port: SdkThreadPort = {
+    clock: p.clock,
+    queryFn: p.queryFn ?? (sdkQuery as unknown as SdkQueryFn),
+    threads: mine,
+    runtime: (id) => workerRuntime(all().find((t) => t.id === id)),
+    plan: p.plan,
+    loginEnv: p.loginEnv,
+    claudePath: p.claudePath ?? (() => null),
+    ...(p.sandboxProfilePath ? { sandboxProfilePath: p.sandboxProfilePath } : {}),
+    homePaths: { home: p.home, threadsDir: traceDir(p.home), workersFile: join(p.home, 'sdk-workers.json') },
+    sealOk: p.sealOk,
+    ...(p.startGate ? { startGate: p.startGate } : {}),
+    ...(p.sealWhy ? { sealWhy: p.sealWhy } : {}),
+    post: p.post,
+    sessionSaved: p.sessionSaved,
+    newSessionId: p.newSessionId,
+    nonce: (id) => {
+      const n = newNonce()
+      writeNonce(p.home, id, n)
+      return n
+    },
+    release: (id) => releaseWorkerFiles(p.home, id),
+    maxLive: p.maxLive,
+    liveElsewhere: p.liveElsewhere,
+    ...(p.paneHolds ? { paneHolds: p.paneHolds } : {}),
+    handoff: {
+      peek: (id) => peekHandoff(p.home, id),
+      take: (id) => takeHandoff(p.home, id),
+      give: (id, sessionId, owed) => giveSession(p.home, id, sessionId, owed),
+    },
+    store: fileSdkStore(p.home),
+    trace: {
+      append: (t, m) => trace.append(t, m),
+      error: (t, x) => trace.error(t, x),
+      begin: (t) => trace.clearLive(t),
+    },
+    audit: p.audit,
+    usage: (t, s, m, q) => {
+      expired?.(t, m)
+      usage.onMessage(t, s, m, q)
+    },
+    turnUsage: createTurnUsageHook({
+      ledger,
+      now: () => p.clock.now(),
+      audit: p.audit,
+      ...(p.onUsage ? { emit: p.onUsage } : {}),
+    }),
+    ...(ownerCard ? { toolAsks: ownerCard } : {}),
+    ...(p.onEvent ? { onEvent: p.onEvent } : {}),
+    ...(p.options ? { options: p.options } : {}),
+    ...(p.proc ? { proc: p.proc } : {}),
+    ...(p.bounds ? { bounds: p.bounds } : {}),
+  }
+  const runner = new SdkThreadRunner(port)
+  // one thread at a time is looked after in its own turn: a thread whose stop or start is slow (a wedged child) is skipped by the
+  // next tick while the others go on, and its wake stays in the file until it is free
+  const inflight = new Set<string>()
+  const serve = async (id: string, work: () => Promise<void>): Promise<void> => {
+    if (inflight.has(id)) return
+    inflight.add(id)
+    try {
+      await work()
+    } finally {
+      inflight.delete(id)
+    }
+  }
+  // a slash command the hub wrote for this thread: refused when stale (an old tap never runs later), else run or answered; every
+  // answer is posted in the thread, where the phone shows it
+  const command = async (id: string, wake: WakeFileT): Promise<void> => {
+    const age = p.clock.now() - Date.parse(wake.at)
+    const fresh = age <= WAKE_MAX_AGE_MS && age >= -WAKE_MAX_FUTURE_MS
+    // the owner's Stop (owner-stop.ts): only from the owner's own control, never a stale one; it answers by its own line in the thread
+    const stopTurn = ownerStopTurn(wake.text)
+    if (stopTurn !== undefined) {
+      if (wake.by !== 'owner') return // not the owner's: dropped
+      if (fresh) await runner.interrupt(id, stopTurn)
+      else await p.post?.(id, SLASH_WORDS.stale)?.catch(() => undefined)
+      return
+    }
+    const text = !fresh ? SLASH_WORDS.stale : (await runner.slash(id, wake.text ?? '')).text
+    await p.post?.(id, text)?.catch(() => undefined)
+  }
+  let prunedAt = Number.NEGATIVE_INFINITY
+  let backfilledAt = Number.NEGATIVE_INFINITY
+  // the sessions run with the login env, so their transcripts are under that env's config folder (checks.ts resolves it for the child)
+  const roots =
+    p.projectsRoots ??
+    (() => {
+      const dir = childConfigDir(p.loginEnv() ?? {})
+      return dir ? [join(dir, 'projects')] : []
+    })
+  const controls = { home: p.home, wallMs: () => p.clock.now(), audit: p.audit }
+  let owedKicked = false
+  return {
+    runner,
+    ledger,
+    /** A planned stop of the supervisor: the turns that run are let end (a bound), then every child is let go. */
+    async stop(ms: number = DRAIN_MS): Promise<void> {
+      await runner.drain(ms)
+      runner.detach()
+    },
+    /** Reads the hub's wake and control files for the sdk threads, and ends a session whose thread is not `sdk` any more. */
+    async tick(): Promise<void> {
+      all()
+      if (!haveList()) return // no good thread list yet: nothing is started, and nothing is switched out on a guess
+      const ids = new Set(mine().map((t) => t.id))
+      if (!owedKicked) {
+        // the first good list: a message a restored record still owes (read before the list was known) is delivered, once
+        owedKicked = true
+        for (const id of runner.owedIds())
+          if (ids.has(id)) void serve(id, () => runner.notify(id).then(() => undefined))
+      }
+      // the token ledger reads the sessions' transcripts: at the first good list (a restart keeps the totals) and every ten minutes
+      if (p.clock.now() - backfilledAt >= BACKFILL_EVERY_MS) {
+        backfilledAt = p.clock.now()
+        void backfillAllThreads({ ledger, home: p.home, roots, audit: p.audit })
+      }
+      // the trace keeps seven days: swept at the start and every six hours
+      if (p.clock.now() - prunedAt >= 6 * 3_600_000) {
+        prunedAt = p.clock.now()
+        trace.pruneAll()
+        mainTraceStore({ home: p.home, now: () => p.clock.now(), audit: p.audit }).prune(['main'])
+      }
+      const work: Promise<void>[] = [...ids].map((id) =>
+        serve(id, async () => {
+          await runner.switchOut(id) // for an sdk thread this only takes away a stamp left from its time of leaving
+          await runner.checkLaunch(id)
+          await runner.acceptHandoff(id) // a message the pane engine left owed is delivered without a wake
+          // Recovery or a slow command can outlast a runtime switch. Leave the next wake for its current owner.
+          while (port.runtime(id) === 'sdk') {
+            const wake = takeWake(p.home, id)
+            if (!wake) break
+            if (wake.action !== 'pointer' && wake.action !== 'command') {
+              const state = runner.stateOf(id)
+              const decision = decideControl(
+                controls,
+                wake,
+                state !== 'running' && state !== 'starting' && state !== 'stopping',
+              )
+              if (!decision) continue
+              if (!decision.take) {
+                p.audit(decision.audit, { ...wakeAudit(wake, decision.why) })
+                if (decision.notice) await p.post?.(id, decision.notice)?.catch(() => undefined)
+                continue
+              }
+            }
+            if (wake.action === 'pointer') await runner.notify(id)
+            else if (wake.action === 'resume') await runner.notify(id, 'resume')
+            else if (wake.action === 'command') await command(id, wake)
+            else if (wake.action === 'park') await runner.park(id, wake.reason === 'governor' ? 'cap' : 'owner')
+            else await runner.requestRestart(id, wake.action === 'fresh')
+          }
+        }),
+      )
+      // flipped back to cli (or no longer dedicated): handed over to the pane engine, at idle, in order (runner.switchOut)
+      for (const id of runner.recIds()) if (!ids.has(id)) work.push(serve(id, () => runner.switchOut(id)))
+      await Promise.all(work)
+    },
+  }
+}

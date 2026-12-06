@@ -7,13 +7,16 @@ import { join } from 'node:path'
 import {
   AgentRequestFile,
   b64urlDecode,
+  createDeviceKey,
   fromUtf8,
   newUlid,
   ownerSignedString,
+  signOwnerFrame,
   verifyOwnerFrame,
 } from '@talos-app/protocol'
 import { mkFrame } from '@talos-app/testkit'
 import { buildGuardConfig, guardDecision } from '../src/guards/rules.ts'
+import * as supervisor from '../src/supervisor/cli.ts'
 import { type Harness, sleep, startHarness, tempHome } from './helpers.ts'
 
 let h: Harness | undefined
@@ -22,8 +25,8 @@ afterEach(async () => {
   h = undefined
 })
 
-async function up() {
-  h = await startHarness({ home: tempHome('ar') })
+async function up(independentOfMain = true) {
+  h = await startHarness({ home: tempHome('ar'), bridge: { independentOfMain } })
   return h
 }
 const requestFile = (hh: Harness) => join(hh.home, 'agent-request.json')
@@ -34,6 +37,126 @@ const results = (hh: Harness, id: unknown) =>
     .filter((f) => f.control_id === id)
 
 describe('agent.recover at the bridge', () => {
+  test('a signed Stop sent directly to Main’s MCP bridge leaves Main running', async () => {
+    // The production MCP entry point uses Bridge.create's default hosting mode.
+    h = await startHarness({ home: tempHome('ar') })
+    expect(supervisor.takeLock(h.home)).toBe(true)
+    const f = await h.app.sendAgentRecover('stop')
+    const result = await h.relay.expectFrame('agent.recover.result', (x) => x.control_id === f.control_id)
+    expect(result.ok).toBe(false)
+    expect(existsSync(join(h.home, supervisor.SUPERVISOR_FILES.control))).toBe(false)
+  })
+
+  test('the signed phone Stop holds through an agent stop until the signed Start', async () => {
+    const hh = await up()
+    expect(supervisor.takeLock(hh.home)).toBe(true)
+    const path = join(hh.home, supervisor.SUPERVISOR_FILES.control)
+    const main = { stop: async () => {}, start: async () => {} }
+    for (const action of ['stop', 'start']) {
+      const f = await hh.app.sign({ ...mkFrame('agent.recover'), control_id: newUlid(), action })
+      hh.relay.sendToBridge(f)
+      const result = await hh.relay.expectFrame('agent.recover.result', (x) => x.control_id === f.control_id)
+      expect(result.ok).toBe(true)
+      expect(readFileSync(path, 'utf8')).toBe(`${action}\n`)
+      await supervisor.applyControl(hh.home, supervisor.claimControl(path), main)
+      expect(supervisor.stopMarkerKind(hh.home)).toBe(action === 'stop' ? 'owner' : 'none')
+      if (action === 'stop') {
+        await supervisor.applyControl(hh.home, 'stop-session', main)
+        expect(supervisor.stopMarkerKind(hh.home)).toBe('owner')
+      }
+    }
+    expect(existsSync(requestFile(hh))).toBe(false)
+  })
+
+  test('a slow phone can start Main after an earlier local Stop', async () => {
+    const hh = await up()
+    expect(supervisor.takeLock(hh.home)).toBe(true)
+    await supervisor.applyControl(hh.home, 'stop', { start: async () => {}, stop: async () => {} })
+    const f = await hh.app.sign({
+      ...mkFrame('agent.recover'),
+      control_id: newUlid(),
+      action: 'start',
+      ts: new Date(Date.now() - 60_000).toISOString(),
+    })
+    hh.relay.sendToBridge(f)
+    const result = await hh.relay.expectFrame('agent.recover.result', (x) => x.control_id === f.control_id)
+    expect(result.ok).toBe(true)
+    expect(supervisor.claimControl(join(hh.home, supervisor.SUPERVISOR_FILES.control))).toBe('start')
+  })
+
+  test('an interrupted control publication reports uncertainty on replay without publishing twice', async () => {
+    const hh = await up()
+    expect(supervisor.takeLock(hh.home)).toBe(true)
+    const f = await hh.app.sign({ ...mkFrame('agent.recover'), control_id: newUlid(), action: 'stop' })
+    const store = hh.bridge.ctx.store
+    const controlKey = `arc:${f.control_id}`
+    const write = store.kvSet.bind(store)
+    let pending: string | undefined
+    store.kvSet = (k, value) => {
+      if (k === controlKey && value.startsWith('{')) pending = store.kvGet(k) ?? undefined
+      return write(k, value)
+    }
+    hh.relay.sendToBridge(f)
+    await hh.relay.expectFrame('agent.recover.result', (x) => x.control_id === f.control_id && x.ok)
+    expect(supervisor.claimControl(join(hh.home, supervisor.SUPERVISOR_FILES.control))).toBe('stop')
+    // Restore the state immediately before the bridge saved its answer.
+    if (!pending) throw new Error('control was published without a pending record')
+    write(controlKey, pending)
+    const retry = await hh.app.sign({ ...mkFrame('agent.recover'), control_id: f.control_id, action: 'stop' })
+    hh.relay.sendToBridge(retry)
+    const result = await hh.relay.expectFrame('agent.recover.result', (x) => x.control_id === f.control_id && !x.ok)
+    expect(result.ok).toBe(false)
+    expect(result.text).toContain('could not confirm')
+    expect(existsSync(join(hh.home, supervisor.SUPERVISOR_FILES.control))).toBe(false)
+    expect(JSON.parse(store.kvGet(`arc:${f.control_id}`) ?? 'null')).toMatchObject({ ok: false, text: result.text })
+  })
+
+  test('a signed Start delayed until after a local owner Stop cannot clear that Stop', async () => {
+    const hh = await up()
+    expect(supervisor.takeLock(hh.home)).toBe(true)
+    await supervisor.applyControl(hh.home, 'stop', { start: async () => {}, stop: async () => {} })
+    const f = await hh.app.sign({
+      ...mkFrame('agent.recover'),
+      control_id: newUlid(),
+      action: 'start',
+      ts: new Date(Date.now() - 60_000).toISOString(),
+    })
+    hh.relay.sendToBridge({ ...f, relay: { seq: 1, received_at: f.ts } })
+    const res = await hh.relay.expectFrame('agent.recover.result', (x) => x.control_id === f.control_id)
+    expect(res.ok).toBe(false)
+    expect(res.text).toContain('a newer Stop is standing')
+    expect(existsSync(join(hh.home, supervisor.SUPERVISOR_FILES.control))).toBe(false)
+  })
+
+  test('a session tool and a device outside enrollment cannot submit owner controls', async () => {
+    const hh = await up()
+    expect(supervisor.takeLock(hh.home)).toBe(true)
+    const other = await createDeviceKey()
+    for (const action of ['start', 'stop']) {
+      const f = await signOwnerFrame(
+        { ...mkFrame('agent.recover'), control_id: newUlid(), action, device_id: other.deviceId },
+        other.privateKey,
+      )
+      hh.relay.sendToBridge(f)
+      await hh.relay.expectFrame('error', (err) => err.ref === f.id && err.code === 'sig_invalid')
+      expect((await hh.bridge.callTool('restart_main', { action })).isError).toBe(true)
+      expect(existsSync(join(hh.home, supervisor.SUPERVISOR_FILES.control))).toBe(false)
+    }
+  })
+
+  test('a changed signature cannot stop Main, and the agent request file accepts only restart', async () => {
+    const hh = await up()
+    expect(supervisor.takeLock(hh.home)).toBe(true)
+    const signed = await hh.app.sign({ ...mkFrame('agent.recover'), control_id: newUlid(), action: 'restart' })
+    hh.relay.sendToBridge({ ...signed, action: 'stop' })
+    await hh.relay.expectFrame('error', (f) => f.ref === signed.id && f.code === 'sig_invalid')
+    expect(existsSync(join(hh.home, supervisor.SUPERVISOR_FILES.control))).toBe(false)
+    for (const action of ['start', 'stop'])
+      expect(AgentRequestFile.safeParse({ v: 1, control_id: signed.control_id, action, ts: Date.now() }).success).toBe(
+        false,
+      )
+  })
+
   test('an unsigned or altered one is refused: no file, no result', async () => {
     const hh = await up()
     const control_id = newUlid()

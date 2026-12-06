@@ -580,8 +580,13 @@ folder (`~/leads/<lane>/`), so it does not inherit the main agent's rules. The k
 
 ## Reading the problem folder from a thread
 
-A thread session is refused every `talos-app` command not on `WORKER_COMMANDS_OK` or `WORKER_READ_OK`
-(`apps/bridge/src/worker/cli-refusal.ts`). `WORKER_READ_OK` (Pantheon 2026-11-15) lets every lead read `status`, `doctor` and
+A thread session is refused every `talos-app` command not on `WORKER_COMMANDS_OK`, `WORKER_READ_OK`, `WORKER_AGENT_OK` or
+`WORKER_FLEET_OK` (`apps/bridge/src/worker/cli-refusal.ts`). `WORKER_FLEET_OK` (owner ruling 2026-12-05) opens fleet setup:
+`relay-local`, `reboot-test`, `peer` and `relay` with any subcommand, and `supervise unit` and `supervise status`, but only
+against a dedicated fleet home (`fleetHomeOk`: `TALOS_APP_HOME` set, its real path a folder named `fleet...`, not the default
+home, inside it or a link to it). Against the live home they stay refused, because `relay-local`'s service is one per machine
+and `reboot-test` writes into the home it is given. `supervise` itself and `supervise start`/`stop` stay refused, and the
+settings lock and terminal gate still apply. `WORKER_READ_OK` (2026-11-15) lets every lead read `status`, `doctor` and
 `logs`; `logs` shows a thread session only the lines that name its own thread (`thread` or `thread_id`), and nothing when its
 thread can't be told (no variable, a marker without one, or the two disagreeing). Like the rest of this fence it is a speed bump, not a lock: outside a lead's folder the variable is not checked against anything, so a session that sets `TALOS_APP_WORKER_THREAD` to another thread reads that thread's lines, and one that unsets it reads as the main session (the same gap as every other worker refusal, above).
 A scheduled triage job that runs inside a thread needs `talos-app errors list` and `errors show`, so there is a per-thread opt-in,

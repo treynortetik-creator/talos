@@ -30,16 +30,18 @@ describe('ChannelMeta', () => {
       const more =
         kind === 'peer_message'
           ? { trust: 'external', peer: 'work', peer_msg_id: 'msg_01HZX3K9M2Q4R5T6V7W8Y9ABCD', chain: '0' }
-          : kind === 'onboarding'
-            ? { trust: 'system' } // the setup hello is only ever the bridge's own text
-            : {} // peer_message needs these (peer.test.ts)
+          : kind === 'fleet'
+            ? { trust: 'agent', fleet_from: 'beta', fleet_job: 'fj_01HZX3K9M2Q4R5T6V7W8Y9ABCD', fleet_type: 'TASK' }
+            : kind === 'onboarding'
+              ? { trust: 'system' } // the setup hello is only ever the bridge's own text
+              : {} // peer_message needs these (peer.test.ts)
       expect(ChannelMeta.safeParse({ ...ok, kind, ...more }).success, kind).toBe(true)
     }
     for (const trust of CHANNEL_TRUSTS) expect(ChannelMeta.safeParse({ ...ok, trust }).success, trust).toBe(true)
     expect(ChannelMeta.safeParse({ ...ok, kind: 'telepathy' }).success).toBe(false)
     expect(ChannelMeta.safeParse({ ...ok, trust: 'admin' }).success).toBe(false)
-    // 7 of spec 4.3 (voice notes and live calls are archived) + schedule_run, schedule_held, spawn_request, share (V2 V1.3), handoff, wake (wake_me), peer_message, onboarding
-    expect(CHANNEL_KINDS).toHaveLength(15)
+    // 7 of spec 4.3 (voice notes and live calls are archived) + schedule_run, schedule_held, spawn_request, share (V2 V1.3), handoff, wake (wake_me), peer_message, fleet, onboarding
+    expect(CHANNEL_KINDS).toHaveLength(16)
   })
   it('the setup hello is trust system and nothing else', () => {
     expect(ChannelMeta.safeParse({ ...ok, kind: 'onboarding', trust: 'system' }).success).toBe(true)

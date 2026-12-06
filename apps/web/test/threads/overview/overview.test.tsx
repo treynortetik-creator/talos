@@ -4,7 +4,7 @@ import { AgentConfig, type AgentConfigT, THREAD_SESSIONS_FEATURE, type ThreadT }
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getSessionController } from '../../../src/features/session/store.ts'
 import { getThreadSessionsController } from '../../../src/features/thread-sessions/store.ts'
 import { ThreadOverviewPage, ThreadOverviewScreen } from '../../../src/features/threads/overview/ThreadOverview.tsx'
@@ -111,6 +111,23 @@ describe('entry: the thread "..." menu opens the Overview page', () => {
     await userEvent.click(screen.getByTestId('thread-settings-open'))
     expect(screen.getByTestId('location').textContent).toBe('/t/trip/overview')
     expect(screen.queryByTestId('thread-settings')).toBeNull()
+  })
+  it('Home and End move to the first and last thread menu items, with wrapping arrows', async () => {
+    const u = userEvent.setup()
+    menu(seed(), '/t/trip')
+    await u.click(screen.getByTestId('thread-settings-trigger'))
+    const first = screen.getByRole('menuitem', { name: 'Thread settings' })
+    const last = screen.getByRole('menuitem', { name: 'Report a bug' })
+    await waitFor(() => expect(document.activeElement).toBe(first))
+
+    await u.keyboard('{End}')
+    expect(document.activeElement).toBe(last)
+    await u.keyboard('{Home}')
+    expect(document.activeElement).toBe(first)
+    await u.keyboard('{ArrowUp}')
+    expect(document.activeElement).toBe(last)
+    await u.keyboard('{ArrowDown}')
+    expect(document.activeElement).toBe(first)
   })
   it('an old /t/:id?settings=1 link lands on the Settings tab of the Overview', async () => {
     const c = seed()
@@ -597,4 +614,48 @@ describe('a second Save on the same page', () => {
     expect(sent).not.toHaveProperty('name')
     expect(cfg(c).threads.find((t) => t.id === 'trip')?.name).toBe('Trip B')
   })
+})
+
+it('opens Main’s Behind the curtain view from the default thread and pages by sequence', async () => {
+  const c = seed()
+  c.store.setState((s) => ({ presence: { ...s.presence, features: ['thread-trace/1', 'main-trace/1'] } }))
+  const asked: number[] = []
+  c.readMainTrace = async (after) => {
+    asked.push(after)
+    return {
+      events: [
+        { seq: after + 1, at: '2026-01-01T00:00:00Z', kind: 'text', text: after ? 'second event' : 'first event' },
+      ],
+      next_seq: after + 1,
+      has_more: !after,
+    }
+  }
+  page(c, cfg(c).default_thread)
+  expect(asked).toEqual([])
+  await userEvent.click(screen.getByRole('button', { name: 'Behind the curtain' }))
+  expect(await screen.findByText('first event')).toBeTruthy()
+  await userEvent.click(screen.getByRole('button', { name: 'Next page' }))
+  expect(await screen.findByText('second event')).toBeTruthy()
+  expect(asked).toEqual([0, 1])
+})
+
+it('opens Main at its newest trace page and follows live activity while older history is available', async () => {
+  const c = seed()
+  const features = ['thread-trace/1', 'main-trace/1', 'thread-trace-page/1']
+  c.store.setState((s) => ({ presence: { ...s.presence, features }, relayFeatures: features }))
+  c.readMainTrace = async () => ({ events: [], next_seq: 0, has_more: false })
+  const read = vi.spyOn(c.trace, 'page')
+  page(c, cfg(c).default_thread)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await act(async () => screen.getByRole('button', { name: 'Behind the curtain' }).click())
+    expect(read).toHaveBeenCalledWith({ threadId: 'main', beforeSeq: 0, limit: 50, live: true })
+    expect(screen.getByRole('button', { name: 'Load earlier' })).toBeTruthy()
+    c.fakeTrace.stream('Main is writing')
+    await act(async () => vi.advanceTimersByTimeAsync(2000))
+    expect(read).toHaveBeenLastCalledWith(expect.objectContaining({ threadId: 'main', afterSeq: 60, live: true }))
+    expect(screen.getByText('Main is writing')).toBeTruthy()
+  } finally {
+    vi.useRealTimers()
+  }
 })

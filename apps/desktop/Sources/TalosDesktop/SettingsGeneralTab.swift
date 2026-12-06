@@ -28,8 +28,9 @@ extension SettingsView {
           isOn: Binding(
             get: { cfg.keepAwakeOnAC },
             set: { on in
-              save { $0.keepAwakeOnAC = on }
-              KeepAwake.shared.setEnabled(on)
+              guard loaded else { return }
+              model.setSwitch(.keepAwakeOnAC, on)
+              cfg = model.configNow
             }))
         if let n = KeepAwake.stateNote(awake.status) {
           SettingsCaption(n, color: SP.orange, size: 12).padding(.horizontal, 18).padding(.bottom, 10)
@@ -37,7 +38,13 @@ extension SettingsView {
         SettingsDivider()
         SettingsSwitchRow(
           title: MacSettingsText.autoUpdateTitle,
-          isOn: Binding(get: { cfg.autoUpdate }, set: { on in save { $0.autoUpdate = on } }))
+          isOn: Binding(
+            get: { cfg.autoUpdate },
+            set: { on in
+              guard loaded else { return }
+              model.setSwitch(.autoUpdate, on)
+              cfg = model.configNow
+            }))
       }
       SettingsCard {
         SettingsRow(title: VoiceSettingsPage.title) {

@@ -1,6 +1,12 @@
 // What FakeRelay's modules share: the option and record types, and the frame-type sets the relay routes by. No state.
 import type { IncomingMessage } from 'node:http'
-import { type AgentConfigT, FRAME_SETS } from '@talos-app/protocol'
+import {
+  type AgentConfigT,
+  BRIDGE_STANDBY_FEATURE,
+  FRAME_SETS,
+  READY_GATED_FEATURES,
+  readyFeaturesFor,
+} from '@talos-app/protocol'
 
 export type RelayDirection = 'from_app' | 'from_bridge' | 'to_app' | 'to_bridge'
 
@@ -89,4 +95,27 @@ export function safeJson(b: Buffer): unknown {
   } catch {
     return undefined
   }
+}
+
+/**
+ * What the real hub tells a bridge in `ready.features` (readyFeaturesFor): the V1 twenty, the rest only to a bridge listing
+ * ready-64/1. A gated extra (turn-push/1, card-code/1, ...) is named only when the test's list has it AND the hello lists its
+ * gate, so a list without it plays an older relay.
+ */
+export function bridgeReadyFeatures(opts: FakeRelayOptions, bridgeHello: readonly string[]): string[] {
+  return fakeReadyFeatures(
+    opts.relayFeatures ?? ['schedules/1', 'schedules/2', 'thread-sessions/1', BRIDGE_STANDBY_FEATURE],
+    bridgeHello,
+    false,
+  )
+}
+
+/** The same for an app, when the test gave it `appFeatures`: the rest only when its hello lists features-64/1. */
+export function appReadyFeatures(opts: FakeRelayOptions, hello: readonly string[], full: boolean) {
+  return opts.appFeatures ? { features: fakeReadyFeatures(opts.appFeatures, full ? hello : [], full) } : {}
+}
+
+function fakeReadyFeatures(own: readonly string[], hello: readonly string[], forApp: boolean): string[] {
+  const base = own.filter((f) => !READY_GATED_FEATURES.includes(f))
+  return readyFeaturesFor(base, hello, forApp).filter((f) => !READY_GATED_FEATURES.includes(f) || own.includes(f))
 }

@@ -8,7 +8,9 @@
 #      suites this push touches (all of them when the hook cannot tell what the push contains). It is the fast gate (gate.sh
 #      --fast, which falls back to the full gate where it must, and says which ran and why) unless GATE_FULL=1 asks for the full one.
 # A handoff branch (refs/heads/handoff/<machine>/<name>) gets part 1 only: a machine that cannot gate hands its work to one
-# that can, which lands it with `scripts/gate.sh --push --from` (the whole gate, then main). No other branch is spared part 2.
+# that can, which lands it with `scripts/gate.sh --push --from` (the whole gate, then main). No other branch is spared part 2,
+# but a plain cloud/* branch built on sdk is measured from sdk and gets the fast gate on that range (see the plain-branch block).
+# A push of refs/heads/sdk and nothing else gets the light gate (gate.sh --light: the checks, the related Vitest files and the affected bridge bun files; see the end).
 # The gate reads files on disk, so they must be the ones being pushed: uncommitted edits, or another branch checked out, refuse
 # the push. Git gives the hook one line per ref on stdin: <local ref> <local sha> <remote ref> <remote sha>.
 set -uo pipefail
@@ -20,13 +22,49 @@ REMOTE_MAIN=""
 git rev-parse --verify -q "refs/remotes/${1:-origin}/main" >/dev/null 2>&1 && REMOTE_MAIN="refs/remotes/${1:-origin}/main"
 # The remote's sdk branch, found the same way. A handoff built on it holds history main lacks (sdk's own merges) and lands by a plain
 # push to sdk, so it is measured from sdk (see the handoff block below).
+REMOTE_NAME="${1:-origin}"
+REMOTE_URL="${2:-$REMOTE_NAME}" # where the push goes (the push url, which may not be the url fetch reads)
 REMOTE_SDK=""
 git rev-parse --verify -q "refs/remotes/${1:-origin}/sdk" >/dev/null 2>&1 && REMOTE_SDK="refs/remotes/${1:-origin}/sdk"
+sdk_is_current() { # the local copy of the remote's sdk is the remote's real sdk now (a stale one would leave dropped commits unscanned)
+  local want got
+  want="$(git rev-parse --verify -q "$REMOTE_SDK^{commit}" 2>/dev/null)" && [ -f scripts/gate/group-run.pl ] || return 1
+  got="$(GIT_TERMINAL_PROMPT=0 perl scripts/gate/group-run.pl 20 git ls-remote "$REMOTE_NAME" refs/heads/sdk 2>/dev/null </dev/null |
+    awk '$2 == "refs/heads/sdk" { print $1 }')" || return 1
+  [ -n "$got" ] && [ "$got" = "$want" ]
+}
 sdk_base_of() { # sdk_base_of <tip>: the merge-base with sdk, when the tip holds sdk-only history (that base is not on main); else fails
-  local b
+  local b # fails (so the caller measures from main, the wider range) when sdk cannot be confirmed against the remote
   [ -n "$REMOTE_SDK" ] && [ -n "$REMOTE_MAIN" ] && b="$(git merge-base "$REMOTE_SDK" "$1" 2>/dev/null)" || return 1
   git merge-base --is-ancestor "$b" "$REMOTE_MAIN" 2>/dev/null && return 1
+  sdk_is_current || { echo "pre-push: the local copy of ${REMOTE_NAME}/sdk is not the remote's sdk (or it could not be read): measuring from main" >&2; return 1; }
   echo "$b"
+}
+# canonical_urls <urls>: one remote url per line, spelled so that two spellings of the same repo are equal: no scheme, no user@, an
+# scp-style host:path read as host/path, no trailing slash or .git. A pushInsteadOf rewrite (https to ssh, a path to file://) changes
+# only the spelling; a rewrite to another repo or host stays different, so the compare still refuses it.
+canonical_urls() {
+  printf '%s\n' "$1" | sed -E \
+    -e 's#^[A-Za-z][A-Za-z0-9+.-]*://##' \
+    -e 's#^[^/@]+@##' \
+    -e '/^[^/:]+:/ s#:#/#' \
+    -e 's#/+$##' -e 's#\.git$##'
+}
+# remote_branch_at <sha>: 0 when a branch of the remote is at that commit right now (asked of the remote itself, 20 s at most): the commit
+# was pushed, and scanned, on its own push. git leaves a ref that is already up to date out of the hook's input, so a stamp pushed after
+# its branch has no branch line beside it.
+remote_branch_at() {
+  local got fetch_urls push_urls
+  [ -f scripts/gate/group-run.pl ] || return 1
+  # a remote with a push url of its own: what fetch reads is not what this push reaches, so a branch seen there proves nothing
+  if git remote get-url --all "$REMOTE_NAME" >/dev/null 2>&1; then
+    fetch_urls="$(git remote get-url --all "$REMOTE_NAME" 2>/dev/null)" || return 1
+    push_urls="$(git remote get-url --push --all "$REMOTE_NAME" 2>/dev/null)" || return 1
+    [ "$(canonical_urls "$fetch_urls")" = "$(canonical_urls "$push_urls")" ] || return 1
+  fi
+  got="$(GIT_TERMINAL_PROMPT=0 perl scripts/gate/group-run.pl 20 git ls-remote "$REMOTE_URL" 'refs/heads/*' 2>/dev/null </dev/null |
+    awk -v t="$1" '$1 == t && $2 ~ /^refs\/heads\// { f = 1 } END { print f + 0 }')" || return 1
+  [ "$got" = 1 ]
 }
 base_of() { # base_of <local sha> <remote sha>: where this push starts from
   local b
@@ -222,6 +260,21 @@ ANY=0 ALL=0 SHAS="" GATE_BASE="" HANDOFF=0
 while read -r _lref lsha rref rsha; do
   [ -n "${lsha:-}" ] || continue
   [ "$lsha" = "$ZERO" ] && continue # deleting a branch: nothing to check
+  # a checks-only stamp (scripts/gate.sh --checks-only writes it, the land broker reads it): refs/checks-ok/<tip>, a tag on exactly
+  # that commit in the one fixed form (scripts/gate/checks-stamp.sh form: six lines, no free text, so nothing can ride on it
+  # unscanned), and only beside a branch in the same push that is that commit, or for a commit main has already, or one a branch of the remote is at (pushed before): a tag carries its commit and the history under it to
+  # the remote, so it may not be the way an unscanned commit gets there. A stamp is not a pass.
+  case "$rref" in refs/checks-ok/*)
+    if [ -f scripts/gate/checks-stamp.sh ] && bash scripts/gate/checks-stamp.sh form "$lsha" "${rref#refs/checks-ok/}" >/dev/null 2>&1 &&
+      { printf '%s\n' "$REFS_IN" | awk -v t="${rref#refs/checks-ok/}" 'NF >= 3 && $3 !~ /^refs\/checks-ok\// && $2 == t { f = 1 } END { exit !f }' ||
+        { [ -n "$REMOTE_MAIN" ] && git merge-base --is-ancestor "${rref#refs/checks-ok/}" "$REMOTE_MAIN" 2>/dev/null; } ||
+        remote_branch_at "${rref#refs/checks-ok/}"; }; then
+      continue
+    fi
+    echo "pre-push: REFUSED: refs/checks-ok/<sha> holds only a checks-only stamp for <sha> (scripts/gate.sh --checks-only writes it), pushed in the same push as a branch at <sha>, or after one that is on the remote" >&2
+    exit 1
+    ;;
+  esac
   # the push lease (scripts/gate.sh --push), never code: refs/locks/push, a commit (not a tag) with an empty tree, no parent
   # and a message in exactly the lease's form (so nothing else, personal data included, can ride on it unscanned); and the
   # queue for it, refs/locks/wait/<machine>, held to the same rules in its own form
@@ -347,7 +400,21 @@ while read -r _lref lsha rref rsha; do
   esac
   ANY=1
   SHAS="$SHAS $lsha"
-  if b="$(base_of "$lsha" "$rsha")"; then
+  # A plain cloud/* branch built on sdk (a Codex cloud job): measured from its merge base with sdk, not from main, whose range
+  # would hold sdk's own Swift changes. The gate below runs the fast path (checks and the affected tests) on that range; a gate
+  # input in it is handled as for a main-based cloud/* branch (the fast gate falls back to the full one), since the owner reads
+  # the diff before landing it.
+  CLOUD_SDK=0
+  case "$rref" in refs/heads/cloud/*) b="$(sdk_base_of "$lsha")" && CLOUD_SDK=1 ;; esac
+  if [ "$CLOUD_SDK" = 1 ]; then
+    # one gate base serves the whole push: with another ref beside it (main, say) that ref would be gated on this narrow range
+    [ "$(printf '%s\n' "$REFS_IN" | awk 'NF { n++ } END { print n + 0 }')" = 1 ] || {
+      echo "pre-push: REFUSED: push an sdk-based branch on its own (it is measured from sdk, and the other refs in this push would be gated on that range)" >&2
+      exit 1
+    }
+    echo "pre-push: a cloud branch built on sdk: measured from sdk, not main" >&2
+  fi
+  if [ "$CLOUD_SDK" = 1 ] || b="$(base_of "$lsha" "$rsha")"; then
     PUSHES="$PUSHES$lsha $b"$'\n'
     [ -n "$GATE_BASE" ] || GATE_BASE="$b"
     git diff --name-only -z --no-renames --diff-filter=d "$b" "$lsha" >> "$CHANGED" || ALL=1
@@ -428,10 +495,18 @@ if [ -f "$stamp" ] && [ -n "$at" ] && [ "$age" -ge 0 ] && [ "$age" -lt 1800 ] &&
 fi
 # The fast gate (gate.sh --fast: the full gate itself for a change on its keep-out list or one it cannot follow, saying why; CI
 # runs everything after the push), measured from GATE_BASE: the remote's old tip, or for a new branch its merge base with the
-# remote's main. A hook takes no flags: GATE_FULL=1 in the environment asks for the full gate (gate.sh --push --full sets it).
+# remote's main (a cloud/* branch built on sdk: its merge base with sdk, whatever the ref held before). A hook takes no flags:
+# GATE_FULL=1 in the environment asks for the full gate (gate.sh --push --full sets it).
 if [ "${GATE_FULL:-}" = 1 ]; then
   echo "pre-push: the full gate (GATE_FULL=1)" >&2
   exec bash scripts/gate.sh --base "$GATE_BASE"
+fi
+# A push of refs/heads/sdk and nothing else gets the light gate (gate.sh --light: the checks, the related Vitest files and the affected bridge bun files, never the
+# full gate). Read from the lines git handed over, never from the environment: every line must name refs/heads/sdk as the
+# remote ref and carry a commit (a delete is not a push of it), so a push of sdk beside any other ref takes the path below.
+if [ "$(printf '%s\n' "$REFS_IN" | awk -v z="$ZERO" 'NF { n++; if (NF < 4 || $3 != "refs/heads/sdk" || $2 == z) bad++ } END { print (n > 0 && !bad) ? 1 : 0 }')" = 1 ]; then
+  echo "pre-push: a push of refs/heads/sdk alone: the light gate (the checks, the related tests and the affected bridge bun files; GATE_FULL=1 for the full gate)" >&2
+  exec bash scripts/gate.sh --base "$GATE_BASE" --light
 fi
 echo "pre-push: the fast gate where this change allows it (GATE_FULL=1 for the full gate)" >&2
 exec bash scripts/gate.sh --base "$GATE_BASE" --fast

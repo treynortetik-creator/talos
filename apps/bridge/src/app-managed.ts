@@ -37,7 +37,7 @@ export function appManagedDir(userHome: string): string | undefined {
 type Flock = (fd: number, op: number) => number
 let flockFn: Flock | null | undefined
 /** libc's flock through bun:ffi (macOS and Linux), or null when it cannot be loaded. */
-async function loadFlock(): Promise<Flock | null> {
+export async function loadFlock(): Promise<Flock | null> {
   if (flockFn !== undefined) return flockFn
   try {
     const { dlopen, FFIType } = await import('bun:ffi')

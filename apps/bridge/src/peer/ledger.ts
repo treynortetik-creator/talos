@@ -2,10 +2,16 @@
 // from here and nowhere else: a peer's own claims about a conversation count for nothing.
 //   peer_messages  every message received (dir 'in') or accepted for sending (dir 'out'): id, peer, label, chain, in_reply_to
 //   peer_outbox    the messages still to be delivered, or finished, with the exact body that is signed on every try
+//   fleet_jobs     one row per fleet job, by its id (made by the sender of the TASK): who sent it, the thread it lives in, whether it
+//                  was answered. The receiver's idempotency key (a TASK sent again is one job) and what a later status read looks up.
 import type { Database } from 'bun:sqlite'
-import type { PeerLabelT } from '@talos-app/protocol'
+import type { FleetModeT, PeerLabelT } from '@talos-app/protocol'
+import type { Notification } from '../notify.ts'
+import { INBOUND_CLAIMS_SCHEMA } from '../worker/inbound-claims-schema.ts'
+import { landingMode, NARROWEST_FLEET_MODE } from './fleet-mode.ts'
 
 const SCHEMA = `
+${INBOUND_CLAIMS_SCHEMA}
 CREATE TABLE IF NOT EXISTS peer_messages (
   id TEXT PRIMARY KEY,
   peer TEXT NOT NULL,
@@ -27,8 +33,31 @@ CREATE TABLE IF NOT EXISTS peer_outbox (
   attempts INTEGER NOT NULL DEFAULT 0,
   state TEXT NOT NULL DEFAULT 'pending',
   detail TEXT,
-  url TEXT
+  url TEXT,
+  job TEXT,
+  thread TEXT
 );
+CREATE TABLE IF NOT EXISTS fleet_jobs (
+  job TEXT NOT NULL,
+  dir TEXT NOT NULL,
+  peer TEXT NOT NULL,
+  msg_id TEXT NOT NULL,
+  thread TEXT NOT NULL,
+  label TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  answered_at INTEGER,
+  answer TEXT,
+  answer_msg TEXT,
+  PRIMARY KEY (job, dir)
+);
+CREATE TABLE IF NOT EXISTS fleet_spoke (
+  msg_id TEXT PRIMARY KEY,
+  peer TEXT NOT NULL,
+  thread TEXT NOT NULL,
+  chain INTEGER NOT NULL,
+  at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS fleet_spoke_thread_at ON fleet_spoke(thread, at DESC, chain DESC);
 CREATE TABLE IF NOT EXISTS peer_state (
   peer TEXT PRIMARY KEY,
   revoked_at INTEGER
@@ -62,13 +91,234 @@ export type OutboxRow = {
   detail: string | null
   /** The address the message was queued for; null for one queued before this was kept (it goes to whatever is linked now). */
   url: string | null
+  /** The fleet job this message is about (the id the sender made for the TASK); null for an ordinary linked-agent message. */
+  job: string | null
+  /** The thread that queued a fleet message: it must still be the fleet lead when the message goes out. */
+  thread: string | null
 }
+/** `out`: this machine sent the TASK. `in`: it received the TASK. */
+export type FleetJobDir = 'out' | 'in'
+export type FleetJob = {
+  job: string
+  dir: FleetJobDir
+  peer: string
+  /** The id of the TASK message. */
+  msg_id: string
+  /** The fleet lead thread the job lives in. */
+  thread: string
+  label: PeerLabelT
+  at: number
+  /** When the RESULT or BLOCK was sent (dir `in`) or arrived (dir `out`); null while open. */
+  answered_at: number | null
+  /** `RESULT` or `BLOCK`. */
+  answer: PeerLabelT | null
+  /** The id of the RESULT or BLOCK queued for this job (dir `in`): set when queued, the job is answered once it is sent. */
+  answer_msg: string | null
+}
+
+export const FLEET_HANDOVER_MS = 30 * 60_000
+const handoverMinutes = FLEET_HANDOVER_MS / 60_000
+export const FLEET_HANDOVER_WINDOW = `${handoverMinutes} minute${handoverMinutes === 1 ? '' : 's'}`
+
+const UNHANDED = "dir = 'in' AND answered_at IS NULL AND answer_msg IS NULL AND handed_at IS NULL"
+
+// Older leads only write a worker claim. Main's informational fallback still leaves a job waiting.
+const NO_WORKER_CLAIM = `NOT EXISTS (SELECT 1 FROM inbound_claims
+  WHERE message_id = fleet_jobs.msg_id AND claimed_by LIKE 'worker:%')`
+const WAITING = `${UNHANDED} AND ${NO_WORKER_CLAIM}`
+
+const REDELIVERED = `dir = 'in' AND offered = 1 AND handed_at IS NOT NULL AND answered_at IS NULL AND answer_msg IS NULL`
 
 export class PeerLedger {
   constructor(private readonly db: Database) {
     db.exec(SCHEMA)
+    db.transaction(() => {
+      const cols = db.query<{ name: string }, []>('PRAGMA table_info(fleet_jobs)').all()
+      if (cols.some((c) => c.name === 'handed_at')) return
+      db.exec('ALTER TABLE fleet_jobs ADD COLUMN handed_at INTEGER')
+      db.exec('ALTER TABLE fleet_jobs ADD COLUMN notification TEXT')
+      db.exec('ALTER TABLE fleet_jobs ADD COLUMN offered INTEGER NOT NULL DEFAULT 0')
+      db.exec('ALTER TABLE fleet_jobs ADD COLUMN mode_limit TEXT')
+      // Recover the original route and claims made by earlier bridges when they are still on file.
+      const has = (table: string) => db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)
+      db.exec(`UPDATE fleet_jobs SET handed_at = (SELECT at FROM inbound_claims
+        WHERE message_id = fleet_jobs.msg_id AND claimed_by LIKE 'worker:%') WHERE dir = 'in'`)
+      if (has('worker_routes'))
+        db.exec(`UPDATE fleet_jobs SET notification = (SELECT notification_json FROM worker_routes
+        WHERE message_id = fleet_jobs.msg_id) WHERE ${WAITING}`)
+      if (has('main_inbound'))
+        db.exec(`UPDATE fleet_jobs SET notification = (SELECT notification FROM main_inbound
+        WHERE message_key = json_array(fleet_jobs.thread, 'fleet', fleet_jobs.msg_id)) WHERE ${WAITING} AND notification IS NULL`)
+      db.exec(`CREATE INDEX fleet_waiting ON fleet_jobs(at) WHERE ${UNHANDED}`)
+    }).immediate()
+    db.exec(`CREATE INDEX IF NOT EXISTS fleet_redelivered ON fleet_jobs(handed_at) WHERE ${REDELIVERED}`)
     const cols = db.query('PRAGMA table_info(peer_outbox)').all() as Array<{ name: string }>
     if (!cols.some((c) => c.name === 'url')) db.exec('ALTER TABLE peer_outbox ADD COLUMN url TEXT')
+    if (!cols.some((c) => c.name === 'job')) db.exec('ALTER TABLE peer_outbox ADD COLUMN job TEXT')
+    if (!cols.some((c) => c.name === 'thread')) db.exec('ALTER TABLE peer_outbox ADD COLUMN thread TEXT')
+  }
+
+  // ---- fleet jobs ------------------------------------------------------------------------------------------------------
+
+  /** Records a job; false when this id and direction are already recorded (the TASK came again). */
+  openJob(j: Omit<FleetJob, 'answered_at' | 'answer' | 'answer_msg'>): boolean {
+    return (
+      this.db
+        .query(
+          'INSERT OR IGNORE INTO fleet_jobs (job, dir, peer, msg_id, thread, label, at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        )
+        .run(j.job, j.dir, j.peer, j.msg_id, j.thread, j.label, j.at).changes > 0
+    )
+  }
+
+  /** Open and retain the notification together. A replay may finish an interrupted arrival for the same TASK. */
+  holdTask(
+    task: Parameters<PeerLedger['openJob']>[0],
+    note: Notification,
+    limit: string | undefined,
+    replay: boolean,
+  ): boolean {
+    return this.db
+      .transaction(() => {
+        if (!this.openJob(task) && !replay) return false
+        return (
+          this.db
+            .query(`UPDATE fleet_jobs SET notification = COALESCE(notification, ?), mode_limit = COALESCE(mode_limit, ?)
+        WHERE ${WAITING} AND job = ? AND msg_id = ? AND peer = ? AND thread = ?`)
+            .run(JSON.stringify(note), limit ?? null, task.job, task.msg_id, task.peer, task.thread).changes === 1
+        )
+      })
+      .immediate()
+  }
+
+  offerTasks(thread: string, now: number): string[] {
+    return this.db
+      .query<{ msg_id: string }, [string, number]>(
+        `UPDATE fleet_jobs SET offered = 1 WHERE ${WAITING} AND thread = ? AND at > ? AND notification IS NOT NULL RETURNING msg_id`,
+      )
+      .all(thread, now - FLEET_HANDOVER_MS)
+      .map((row) => row.msg_id)
+  }
+
+  waitingTasks(thread: string, now: number): Notification[] {
+    return this.db
+      .query<{ notification: string }, [string, number]>(
+        `SELECT notification FROM fleet_jobs WHERE ${WAITING} AND offered = 1 AND thread = ? AND at > ? AND notification IS NOT NULL ORDER BY at, job`,
+      )
+      .all(thread, now - FLEET_HANDOVER_MS)
+      .map((r) => JSON.parse(r.notification) as Notification)
+  }
+
+  takeTask(job: string, thread: string, now: number, mode: FleetModeT | undefined, ceiling: FleetModeT): boolean {
+    const held = this.db
+      .query<{ mode_limit: string | null }, [string]>("SELECT mode_limit FROM fleet_jobs WHERE job = ? AND dir = 'in'")
+      .get(job)
+    if (!held || !landingMode(held.mode_limit ?? NARROWEST_FLEET_MODE, mode, ceiling).ok) return false
+    const taken =
+      this.db
+        .query(`UPDATE fleet_jobs SET handed_at = ?, notification = NULL
+      WHERE ${WAITING} AND job = ? AND thread = ? AND at > ?`)
+        .run(now, job, thread, now - FLEET_HANDOVER_MS).changes === 1
+    if (taken)
+      this.db
+        .query(
+          `UPDATE fleet_spoke SET at = ? WHERE msg_id = (SELECT msg_id FROM fleet_jobs WHERE job = ? AND dir = 'in')`,
+        )
+        .run(now, job)
+    return taken
+  }
+
+  /** Jobs picked up on reconnect whose lead still owes an answer. */
+  redeliveredTasks(): (FleetJob & { handed_at: number })[] {
+    return this.db.query<FleetJob & { handed_at: number }, []>(`SELECT * FROM fleet_jobs WHERE ${REDELIVERED}`).all()
+  }
+
+  expiredTasks(now: number): FleetJob[] {
+    return this.db
+      .query<FleetJob, [number]>(`SELECT * FROM fleet_jobs WHERE ${WAITING} AND at <= ?`)
+      .all(now - FLEET_HANDOVER_MS)
+  }
+
+  nextHandoverDeadline(): number | undefined {
+    const first = this.db
+      .query<{ at: number }, []>(`SELECT at FROM fleet_jobs WHERE ${WAITING} ORDER BY at LIMIT 1`)
+      .get()
+    return first ? first.at + FLEET_HANDOVER_MS : undefined
+  }
+
+  job(job: string, dir: FleetJobDir): FleetJob | undefined {
+    return (
+      (this.db.query('SELECT * FROM fleet_jobs WHERE job = ? AND dir = ?').get(job, dir) as FleetJob | null) ??
+      undefined
+    )
+  }
+
+  /**
+   * A fleet message reached the lead (or Main) here: counts as another session's words for the "nothing but the owner since his
+   * words" checks, exactly as a lead's hand-off to Main does (worker/handoff.ts reads this table beside `handoffs`), and is the
+   * chain a TASK sent while working on it continues from.
+   */
+  noteFleetSpoke(r: { msg_id: string; peer: string; thread: string; chain: number; at: number }): void {
+    this.db
+      .query('INSERT OR IGNORE INTO fleet_spoke (msg_id, peer, thread, chain, at) VALUES (?, ?, ?, ?, ?)')
+      .run(r.msg_id, r.peer, r.thread, r.chain, r.at)
+  }
+
+  /** The latest fleet message that reached `thread` after `afterMs` (the owner's last words there), or undefined. */
+  latestFleetSpoke(thread: string, afterMs: number): { chain: number; at: number } | undefined {
+    return (
+      (this.db
+        .query('SELECT chain, at FROM fleet_spoke WHERE thread = ? AND at > ? ORDER BY at DESC, chain DESC LIMIT 1')
+        .get(thread, afterMs) as { chain: number; at: number } | null) ?? undefined
+    )
+  }
+
+  /**
+   * Settles the jobs whose answer was queued: once the RESULT or BLOCK has reached the other machine (its outbox row is `sent`) the
+   * job is answered; when it never will (refused, revoked, given up) the job is open again. Returns the ones reopened, with why.
+   */
+  settleAnswers(now: number): Array<{ job: FleetJob; why: string }> {
+    const rows = this.db
+      .query(
+        `SELECT j.job AS job, o.state AS state, o.detail AS detail, o.label AS label FROM fleet_jobs j JOIN peer_outbox o ON o.id = j.answer_msg
+         WHERE j.dir = 'in' AND j.answered_at IS NULL AND o.state != 'pending'`,
+      )
+      .all() as Array<{ job: string; state: OutboxState; detail: string | null; label: PeerLabelT }>
+    const reopened: Array<{ job: FleetJob; why: string }> = []
+    for (const r of rows) {
+      if (r.state === 'sent') {
+        this.db
+          .query("UPDATE fleet_jobs SET answered_at = ?, answer = ?, notification = NULL WHERE job = ? AND dir = 'in'")
+          .run(now, r.label, r.job)
+        continue
+      }
+      this.db.query("UPDATE fleet_jobs SET answer_msg = NULL WHERE job = ? AND dir = 'in'").run(r.job)
+      const job = this.job(r.job, 'in')
+      if (job) reopened.push({ job, why: r.detail ?? r.state })
+    }
+    return reopened
+  }
+
+  /** Marks a job answered; false when it was already (the first answer stands). */
+  answerJob(job: string, dir: FleetJobDir, answer: PeerLabelT, at: number): boolean {
+    return (
+      this.db
+        .query(
+          'UPDATE fleet_jobs SET answered_at = ?, answer = ?, notification = NULL WHERE job = ? AND dir = ? AND answered_at IS NULL',
+        )
+        .run(at, answer, job, dir).changes > 0
+    )
+  }
+
+  /** The oldest job `peer` sent this machine that has no answer yet. */
+  oldestOpenJobFrom(peer: string): FleetJob | undefined {
+    return (
+      (this.db
+        .query(
+          "SELECT * FROM fleet_jobs WHERE dir = 'in' AND peer = ? AND answered_at IS NULL AND answer_msg IS NULL ORDER BY at, job LIMIT 1",
+        )
+        .get(peer) as FleetJob | null) ?? undefined
+    )
   }
 
   get(id: string): PeerRecord | undefined {
@@ -95,6 +345,22 @@ export class PeerLedger {
     this.db.query('UPDATE peer_messages SET emitted = 1 WHERE id = ?').run(id)
   }
 
+  /**
+   * The TASKs received since `since` (ms), oldest first, each with whether a reply to it was DELIVERED: a message this bridge
+   * sent in reply (in_reply_to is the TASK's id) that the other relay took (outbox state `sent`). A reply still queued is not an answer.
+   */
+  tasksSince(since: number): Array<{ id: string; at: number; answered: boolean }> {
+    const rows = this.db
+      .query(
+        `SELECT m.id AS id, m.at AS at, EXISTS (
+           SELECT 1 FROM peer_messages o JOIN peer_outbox b ON b.id = o.id
+           WHERE o.dir = 'out' AND o.in_reply_to = m.id AND b.state = 'sent') AS answered
+         FROM peer_messages m WHERE m.dir = 'in' AND m.label = 'TASK' AND m.at >= ? ORDER BY m.at, m.id`,
+      )
+      .all(since) as Array<{ id: string; at: number; answered: number }>
+    return rows.map((r) => ({ id: r.id, at: r.at, answered: r.answered === 1 }))
+  }
+
   /** Messages accepted for sending to `peer` since `since` (the start of the UTC day). */
   sentSince(peer: string, since: number): number {
     return (
@@ -107,13 +373,76 @@ export class PeerLedger {
   }
 
   /** Records the message and queues it in one write. */
-  queue(rec: Omit<PeerRecord, 'emitted'>, body: string, url: string | null = null): void {
-    this.db.transaction(() => {
+  queue(
+    rec: Omit<PeerRecord, 'emitted'>,
+    body: string,
+    url: string | null = null,
+    fleet?: {
+      job: string
+      thread: string
+      open?: Omit<FleetJob, 'answered_at' | 'answer' | 'answer_msg'>
+      answers?: PeerLabelT
+      /**
+       * A refusal the bridge itself sends for a TASK it will not take (not the lead's answer): the row carries no job or thread, so
+       * the outbox's fleet-lead check does not apply to it, and the job is recorded as answered at once, never open again.
+       */
+      refusal?: 'new' | 'replay'
+    },
+  ): boolean {
+    return this.db.transaction(() => {
+      if (fleet?.open) {
+        const opened = this.openJob(fleet.open)
+        if (!opened && fleet.refusal) {
+          // A replay can refuse only its own still-unclaimed TASK. A handed-over job belongs to its worker.
+          if (
+            fleet.refusal !== 'replay' ||
+            !this.db
+              .query(`SELECT 1 FROM fleet_jobs WHERE ${WAITING} AND job = ? AND peer = ? AND msg_id = ?`)
+              .get(fleet.job, rec.peer, rec.in_reply_to)
+          )
+            return false
+        }
+      }
       this.record(rec)
       this.db
-        .query('INSERT INTO peer_outbox (id, peer, body, label, created_at, next_at, url) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .run(rec.id, rec.peer, body, rec.label, rec.at, rec.at, url)
+        .query(
+          'INSERT INTO peer_outbox (id, peer, body, label, created_at, next_at, url, job, thread) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        )
+        .run(
+          rec.id,
+          rec.peer,
+          body,
+          rec.label,
+          rec.at,
+          rec.at,
+          url,
+          fleet?.refusal ? null : (fleet?.job ?? null),
+          fleet?.refusal ? null : (fleet?.thread ?? null),
+        )
+      // the job record and the outbox row are one write: a job that was sent is always on file, and one on file was queued
+      // a refused job is answered by this very row: never open for a later RESULT to attach to, never reopened by settleAnswers
+      if (fleet?.refusal)
+        this.db
+          .query("UPDATE fleet_jobs SET answered_at = ?, answer = ?, notification = NULL WHERE job = ? AND dir = 'in'")
+          .run(rec.at, rec.label, fleet.job)
+      // an answer counts as given only once it is SENT (settleAnswers); until then the job holds it, so a second one is refused
+      if (fleet?.answers)
+        this.db.query("UPDATE fleet_jobs SET answer_msg = ? WHERE job = ? AND dir = 'in'").run(rec.id, fleet.job)
+      return true
     })()
+  }
+
+  /**
+   * Queues a message that is NOT recorded as one of this machine's sent messages and has no fleet job on its row: a job-status
+   * request or report (fleet-follower.ts). It goes out by the same sender loop, but it neither counts toward the sender's daily
+   * cap here nor takes part in a chain, and the lead-thread rule of a fleet message does not apply to it.
+   */
+  queueQuiet(r: { id: string; peer: string; at: number }, body: string, url: string | null): void {
+    this.db
+      .query(
+        'INSERT INTO peer_outbox (id, peer, body, label, created_at, next_at, url) VALUES (?, ?, ?, NULL, ?, ?, ?)',
+      )
+      .run(r.id, r.peer, body, r.at, r.at, url)
   }
 
   /** Messages still waiting for `peer` that were queued for another address than `url`. */
@@ -192,6 +521,15 @@ export class PeerLedger {
   prune(now: number): void {
     const old = now - PEER_RECORD_KEEP_MS
     this.db.query('DELETE FROM peer_messages WHERE at < ?').run(old)
+    // Keep the last chain even on a dormant thread: a new TASK continues it until the owner speaks.
+    this.db
+      .query(`
+      DELETE FROM fleet_spoke WHERE at < ? AND rowid != (
+        SELECT latest.rowid FROM fleet_spoke latest WHERE latest.thread = fleet_spoke.thread
+        ORDER BY at DESC, chain DESC, rowid LIMIT 1
+      )`)
+      .run(old)
+    this.db.query('DELETE FROM fleet_jobs WHERE at < ?').run(old)
     this.db.query("DELETE FROM peer_outbox WHERE state != 'pending' AND created_at < ?").run(old)
   }
 }

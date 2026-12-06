@@ -1,0 +1,126 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import type { Options } from '@anthropic-ai/claude-agent-sdk'
+import type { MainLaunchConfig } from '@talos-app/protocol'
+import { mainClaudeDir } from '../claude-dir.ts'
+import { mcpEntry } from '../mcp-config.ts'
+import { billingSettingLine, loadedBillingSettings } from '../sdk-thread/checks.ts'
+import { buildSdkThreadOptions } from '../sdk-thread/options.ts'
+import type { buildMainEnv } from './launch-env.ts'
+import type { MainDeps } from './main-deps.ts'
+import { bypassRuledOut, mainMode } from './main-mode.ts'
+import { stripSessionFlags } from './restart-rules.ts'
+import {
+  lastFlagValue,
+  mainArgsWithGuards,
+  mainSettings,
+  managedSettings,
+  managedSettingsDir,
+  settingSources,
+} from './worker-policy.ts'
+
+export function mainSdkOptions(
+  d: MainDeps,
+  home: string,
+  cfg: MainLaunchConfig,
+  id: string,
+  resume: boolean,
+  env: ReturnType<typeof buildMainEnv>,
+) {
+  const program = d.resolveClaude(cfg.claudePath, env)
+  if (!program) throw new Error('Main could not find its configured Claude executable.')
+  if (!d.isDir(cfg.agentDir)) throw new Error('Main could not find its configured agent folder.')
+  const guarded = mainArgsWithGuards(stripSessionFlags(cfg.args), home, cfg.agentDir, d, env)
+  const selected = settingSources(guarded.args, env)
+  const sources = [...(selected ?? ['user', 'project', 'local'])]
+  const inputs = { agentDir: cfg.agentDir, talosHome: home, claudeDir: mainClaudeDir(env, env.HOME ?? home) }
+  const own = mainSettings(guarded.args, cfg.agentDir, env)
+  const managed = managedSettings(managedSettingsDir(), cfg.agentDir)
+  const configured = mainMode(inputs, own, managed.modes, selected)
+  const argv = [program]
+  // Apply the settings default first so explicit launch flags still win.
+  if (configured) argv.push(`--permission-mode=${configured}`)
+  const allow: string[] = []
+  const deny: string[] = []
+  const args = guarded.args
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!
+    if (
+      a === '--remote-control' ||
+      a.startsWith('--remote-control=') ||
+      a.startsWith('--rc=') ||
+      a.startsWith('--dangerously-load-development-channels=') ||
+      a.startsWith('--channels=')
+    )
+      continue
+    if (a === '--rc' || a === '--dangerously-load-development-channels' || a === '--channels') {
+      while (args[i + 1] && !args[i + 1]!.startsWith('-')) i++
+      continue
+    }
+    if (a === '--allowedTools' || a === '--disallowedTools') {
+      const target = a === '--allowedTools' ? allow : deny
+      while (args[i + 1] && !args[i + 1]!.startsWith('-')) target.push(args[++i]!)
+      continue
+    }
+    if (['--model', '--effort', '--setting-sources'].includes(a)) {
+      i++
+      continue
+    }
+    if (['--model=', '--effort=', '--setting-sources='].some((flag) => a.startsWith(flag))) continue
+    if (a.startsWith('--settings=')) argv.push('--settings', a.slice(11))
+    else argv.push(a)
+  }
+  argv.push(`--setting-sources=${sources.join(',')}`, resume ? '--resume' : '--session-id', id)
+  const model = lastFlagValue(args, '--model')
+  if (model) argv.push(`--model=${model}`)
+  const settings = lastFlagValue(args, '--settings')
+  const settingsJSON = settings
+    ? settings.trimStart().startsWith('{')
+      ? settings
+      : readFileSync(resolve(cfg.agentDir, settings), 'utf8')
+    : '{}'
+  const options = buildSdkThreadOptions(
+    { cwd: cfg.agentDir, settingsJSON, launch: { cwd: cfg.agentDir, argv, session: 'main', env } },
+    d,
+  )
+  if (options.permissionMode === 'bypassPermissions') options.allowDangerouslySkipPermissions = true
+  if (
+    options.allowDangerouslySkipPermissions &&
+    bypassRuledOut(inputs, args, env, own, managed.bypassDisabled, selected)
+  ) {
+    delete options.allowDangerouslySkipPermissions
+    if (options.permissionMode === 'bypassPermissions') options.permissionMode = 'default'
+  }
+  const billing = loadedBillingSettings({
+    env: options.env ?? {},
+    cwd: cfg.agentDir,
+    sources,
+    planSettings: settingsJSON,
+  })
+  if (billing.length) throw new Error(billingSettingLine(billing, 'main'))
+  const effort = lastFlagValue(args, '--effort')
+  if (effort && !['low', 'medium', 'high', 'xhigh', 'max'].includes(effort))
+    throw new Error('Main has an unknown effort setting.')
+  if (effort) options.effort = effort as NonNullable<Options['effort']>
+  options.allowedTools = [...(options.allowedTools ?? []), ...allow]
+  options.disallowedTools = deny
+  // A guarded launch already has its checked MCP config. Its bridge inherits the runtime from Main.
+  const bridgeRuntime = {
+    TALOS_APP_MAIN_RUNTIME: 'sdk',
+    TALOS_APP_MAIN_BYPASS_ALLOWED: options.allowDangerouslySkipPermissions ? '1' : '0',
+  }
+  options.env = { ...options.env, ...bridgeRuntime }
+  const mcpFile = options.extraArgs?.['mcp-config']
+  if (mcpFile) {
+    const configured = JSON.parse(readFileSync(resolve(cfg.agentDir, mcpFile), 'utf8'))
+    if (!configured?.mcpServers?.['talos-app']) throw new Error('Main’s MCP config needs the talos-app server.')
+  } else {
+    const entry = mcpEntry(resolve(import.meta.dir, '../..'), home, cfg.agentDir)
+    options.mcpServers = {
+      'talos-app': { ...entry, env: { ...entry.env, TALOS_APP_BRIDGE: '1', ...bridgeRuntime } },
+    }
+  }
+  const refusal = guarded.start.beforeStart?.()
+  if (refusal) throw new Error(refusal)
+  return options
+}

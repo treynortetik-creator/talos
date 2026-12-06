@@ -44,6 +44,9 @@ public enum MainRestartCheck {
     case sessionIdInvalid = "session_id_invalid"
     /// Written only by the Linux supervisor (its cap on restarts acted on per rolling hour); the Mac reads it, never writes it.
     case restartLimit = "restart_limit"
+    /// The app was signed by another signer than the one that sealed the launch, and this one is not the same team's, so the seal cannot be
+    /// carried over (`LaunchSeal.resealAfterSignerChange`): the owner confirms the launch once at the Mac.
+    case signingChanged = "signing_changed"
     case unknown
   }
 
@@ -56,6 +59,8 @@ public enum MainRestartCheck {
     case launchChanged
     /// The fingerprint and its pieces are the sealed ones and a MAC is stored, but no key can be read to check it: not knowable.
     case keyUnreadable
+    /// The key is another signer's (the app was re-signed) and the seal could not be carried over: another team, or no team to compare.
+    case signingChanged
   }
 
   /// `LaunchSeal.isConfirmed` with the inputs a cold start would use (`launchLocked`: `launchFingerprint`/`launchParts` of the resolved
@@ -73,10 +78,10 @@ public enum MainRestartCheck {
       return .confirmed
     }
     if DesktopConfig.changedPieces(confirmed: c.confirmedLaunchParts, now: parts).contains("program") { return .programChanged }
-    if c.confirmedLaunch == fp, c.confirmedLaunchMac != nil, c.confirmedLaunchParts == (parts.isEmpty ? nil : parts),
+    if c.confirmedLaunch == fp, c.hasLaunchMac, c.confirmedLaunchParts == (parts.isEmpty ? nil : parts),
       trust.mac("talos-restart-check/key-probe", createKey: false) == nil
     {
-      return .keyUnreadable
+      return trust.keyState() == .otherSigner ? .signingChanged : .keyUnreadable
     }
     return .launchChanged
   }
@@ -178,6 +183,7 @@ public enum MainRestartCheck {
       switch seal {
       case .programChanged: return .claudePathChanged
       case .keyUnreadable: return .unknown
+      case .signingChanged: return .signingChanged
       case .confirmed, .launchChanged: return .launchChanged
       }
     // the channels are part of the launch (its flags): a launch passing anything but Talos's one channel is not one the warning answers
@@ -376,6 +382,8 @@ public enum MainRestartCheck {
     case .tooSoon?: return "Main was restarted less than 2 minutes ago."
     case .sessionIdInvalid?: return "the saved conversation id in desktop.json is not a session id, so Main would not start."
     case .restartLimit?: return "Main was already restarted on request 3 times in the last hour; the limit stops a session restarting it over and over."
+    case .signingChanged?:
+      return "the Talos app on the Mac could not carry your confirmation of Main's launch over to this build (it is signed by a different developer, or not signed for release, or the earlier build's key could not be checked), so Main would wait at its startup warning; confirm it once at the Mac."
     case .unknown?, nil: return "the Mac could not tell whether Main would come back."
     }
   }

@@ -16,12 +16,15 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { loadExampleConfig, testTmuxSocket } from '@talos-app/testkit'
+import { loadExampleConfig, t, testTmuxSocket, waitFor } from '@talos-app/testkit'
 import { openHistory } from '../../src/history-store.ts'
 import {
+  applyControl,
+  claimControl,
   cmdSupervise,
   conversationEmpty,
   holdsLock,
+  lockHolder,
   loginShellEnv,
   MAC_SUPERVISE_LINE,
   mainClaudeDir,
@@ -34,6 +37,9 @@ import {
   SUPERVISOR_FILES,
   saveSessionId,
   sessionSaved,
+  stopMarkerAfter,
+  stopMarkerKind,
+  stopMarkerText,
   superviseHost,
   systemdUnit,
   TMUX_CONF,
@@ -55,6 +61,7 @@ describe('supervisor.json', () => {
     const home = tmp()
     writeFileSync(join(home, SUPERVISOR_FILES.config), JSON.stringify({ agent_dir: '~/agent' }))
     expect(readSupervisorConfig(home, '/home/alex')).toEqual({
+      runtime: 'cli',
       agentDir: '/home/alex/agent',
       claudePath: 'auto',
       args: ['--dangerously-load-development-channels', 'server:talos-app'],
@@ -416,6 +423,60 @@ describe('supervise restart-thread and attach', () => {
     expect(existsSync(join(w.home, 'workers', 'trip', 'wake'))).toBe(false) // a control never writes a wake
     releaseLock(w.home)
   })
+  it('checks an agent start again if the owner stopped Main before the supervisor took it', async () => {
+    const w = world()
+    expect(takeLock(w.home)).toBe(true)
+    for (const flags of [[], ['--anyway']]) {
+      const c = io()
+      ;(c.io as { isTerminal?: boolean }).isTerminal = false
+      const result = cmdSupervise(w.env, ['start', ...flags], c.io)
+      await waitFor(() => existsSync(join(w.home, SUPERVISOR_FILES.control)))
+      const word = claimControl(join(w.home, SUPERVISOR_FILES.control))
+      expect(word).toBeTruthy()
+      const main = {
+        start: async () => {
+          throw new Error('started over the owner stop')
+        },
+        stop: async () => {},
+      }
+      await applyControl(w.home, 'stop', main)
+      await applyControl(w.home, word, main)
+      expect(stopMarkerKind(w.home)).toBe('owner')
+      expect(await result).toBe(0)
+      rmSync(join(w.home, SUPERVISOR_FILES.stopped))
+    }
+  })
+
+  it("a worker terminal cannot clear the owner's Stop just by having a tty", async () => {
+    const w = world()
+    writeFileSync(join(w.home, SUPERVISOR_FILES.stopped), stopMarkerText('stop'))
+    const previous = process.env.TALOS_SESSION_ROLE
+    try {
+      process.env.TALOS_SESSION_ROLE = 'worker'
+      const c = io()
+      expect(await cmdSupervise(w.env, ['start'], c.io)).toBe(1)
+      expect(c.err.join(' ')).toContain('the owner stopped Main')
+    } finally {
+      if (previous === undefined) delete process.env.TALOS_SESSION_ROLE
+      else process.env.TALOS_SESSION_ROLE = previous
+    }
+  })
+
+  it(
+    'a pending phone Stop cannot be replaced by a terminal command before the supervisor claims it',
+    async () => {
+      const w = world()
+      expect(takeLock(w.home)).toBe(true)
+      const control = join(w.home, SUPERVISOR_FILES.control)
+      writeFileSync(control, 'stop\n')
+      const c = io()
+      expect(await cmdSupervise(w.env, ['start'], c.io)).toBe(1)
+      expect(readFileSync(control, 'utf8')).toBe('stop\n')
+      expect(c.err.join(' ')).toContain('pending')
+    },
+    t(10_000),
+  )
+
   it('stop and start: said as taken only when the running supervisor took the request, else said not taken (Fable R1-4)', async () => {
     const w = world()
     expect(takeLock(w.home)).toBe(true)
@@ -483,6 +544,108 @@ describe('supervise restart-thread and attach', () => {
     expect(c.err.join('\n')).toContain('did not take the request')
     releaseLock(w.home)
   }, 20_000)
+  it(
+    "a stop typed in a session or a terminal is an agent stop: it says which, and the owner's own Stop keeps the old format",
+    async () => {
+      const w = world()
+      expect(takeLock(w.home)).toBe(true)
+      const control = join(w.home, SUPERVISOR_FILES.control)
+      const asked = async (claudecode: boolean, tty = false): Promise<string> => {
+        const was = process.env.CLAUDECODE
+        if (claudecode) process.env.CLAUDECODE = '1'
+        else delete process.env.CLAUDECODE
+        let word = ''
+        const took = setTimeout(() => {
+          word = readFileSync(control, 'utf8').trim()
+          rmSync(control, { force: true })
+        }, 400)
+        try {
+          const c = io()
+          ;(c.io as { isTerminal?: boolean }).isTerminal = tty
+          expect(await cmdSupervise(w.env, ['stop'], c.io)).toBe(0)
+        } finally {
+          clearTimeout(took)
+          if (was === undefined) delete process.env.CLAUDECODE
+          else process.env.CLAUDECODE = was
+        }
+        return word
+      }
+      const fromSession = await asked(true)
+      const fromOwnerTty = await asked(false, true)
+      expect(fromSession).toBe('stop-session')
+      // the owner at a real terminal: his own Stop, as before
+      expect(fromOwnerTty).toBe('stop')
+      expect(await asked(true, true)).toBe('stop-session')
+      // no tty and no sign of an agent (ssh, a script): the owner's too, the restrictive default
+      expect(await asked(false)).toBe('stop')
+      // a thread session's variables without Claude Code: an agent's
+      process.env.TALOS_SESSION_ROLE = 'worker'
+      let fromTerminal = ''
+      try {
+        fromTerminal = await asked(false)
+      } finally {
+        delete process.env.TALOS_SESSION_ROLE
+      }
+      expect(fromTerminal).toBe('stop-terminal')
+      // what the supervisor writes for each word
+      expect(stopMarkerText(fromSession)).toContain('stopped-by: agent session')
+      expect(stopMarkerText(fromTerminal)).toContain('stopped-by: agent terminal')
+      expect(stopMarkerText('stop')).not.toContain('agent')
+      releaseLock(w.home)
+    },
+    t(20_000),
+  )
+  it(
+    "stop then start by the same kind of caller works; the owner's Stop (and a marker from before this change) still refuses a terminal start",
+    async () => {
+      const w = world()
+      expect(takeLock(w.home)).toBe(true)
+      const marker = join(w.home, SUPERVISOR_FILES.stopped)
+      const piped = () => {
+        const c = io()
+        ;(c.io as { isTerminal?: boolean }).isTerminal = false
+        return c
+      }
+      // an agent's stop, from a session: a start from a session is not refused for it (it goes to the supervisor, which here never takes it)
+      const was = process.env.CLAUDECODE
+      try {
+        for (const word of ['stop-session', 'stop-terminal']) {
+          writeFileSync(marker, stopMarkerText(word))
+          expect(stopMarkerKind(w.home)).toBe('agent')
+          process.env.CLAUDECODE = '1'
+          let c = piped()
+          expect(await cmdSupervise(w.env, ['start'], c.io)).toBe(1)
+          expect(c.err.join('\n'), word).toContain('did not take the request')
+          delete process.env.CLAUDECODE
+          c = piped()
+          expect(await cmdSupervise(w.env, ['start'], c.io)).toBe(1)
+          expect(c.err.join('\n'), word).toContain('did not take the request')
+        }
+        // the owner's Stop (the plain word), and an old marker (a time alone, or an empty file): read as his; a terminal start refuses
+        for (const text of [stopMarkerText('stop'), `${new Date().toISOString()}\n`, '', 'garbage\n']) {
+          writeFileSync(marker, text)
+          expect(stopMarkerKind(w.home), JSON.stringify(text)).toBe('owner')
+          const c = piped()
+          expect(await cmdSupervise(w.env, ['start'], c.io)).toBe(1)
+          expect(c.err.join('\n'), JSON.stringify(text)).toContain('the owner stopped Main')
+        }
+      } finally {
+        if (was === undefined) delete process.env.CLAUDECODE
+        else process.env.CLAUDECODE = was
+      }
+      // an agent's stop never downgrades the owner's standing Stop; over an agent's own stop or none it is written
+      writeFileSync(marker, stopMarkerText('stop'))
+      for (const word of ['stop-session', 'stop-terminal']) expect(stopMarkerAfter(w.home, word), word).toBeUndefined()
+      expect(stopMarkerAfter(w.home, 'stop')).toMatch(/^\d{4}-\d\d-\d\dT[\d:.]+Z\n$/)
+      writeFileSync(marker, stopMarkerText('stop-terminal'))
+      expect(stopMarkerAfter(w.home, 'stop-session')).toContain('stopped-by: agent session')
+      rmSync(marker)
+      expect(stopMarkerKind(w.home)).toBe('none')
+      expect(stopMarkerAfter(w.home, 'stop-terminal')).toContain('stopped-by: agent terminal')
+      releaseLock(w.home)
+    },
+    t(30_000),
+  )
   it('refuses Main and shared threads, a thread id that is not one, and no running supervisor', async () => {
     const w = world()
     let c = io()
@@ -615,11 +778,80 @@ describe('supervise on a Mac', () => {
     expect(r.err.filter((l) => l === MAC_LINE)).toHaveLength(1)
     expect(r.err[0]).toBe(MAC_LINE)
     expect(r.err.join('\n')).toContain('supervisor.json')
-    expect(r.code).toBe(1)
+    expect(r.code).toBe(0) // R1-6: a Mac's LaunchAgent must not be respawned by KeepAlive on settings that never read
   })
   it('linux prints no such line', async () => {
     const r = await run('linux')
     expect(r.err.join('\n')).not.toContain('On a Mac')
     expect(r.err.join('\n')).toContain('supervisor.json')
+  })
+})
+
+describe('a second supervise on a home that is owned', () => {
+  const world = () => {
+    const home = tmp()
+    const agent = join(home, 'agent')
+    mkdirSync(agent)
+    writeFileSync(join(home, SUPERVISOR_FILES.config), JSON.stringify({ agent_dir: agent }))
+    return home
+  }
+  const run = async (home: string) => {
+    const out: string[] = []
+    const err: string[] = []
+    const code = await cmdSupervise({ home, userHome: home } as never, [], {
+      out: (l: string) => out.push(l),
+      err: (l: string) => err.push(l),
+    } as never)
+    return { code, out, err }
+  }
+  it('exits 0 with an audit line, so a LaunchAgent with KeepAlive SuccessfulExit=false does not respawn it', async () => {
+    const home = world()
+    expect(takeLock(home)).toBe(true) // this process is the owner
+    const r = await run(home)
+    expect(r.code).toBe(0)
+    expect(r.err.join('\n')).toContain('another supervisor already runs')
+    const lines = readFileSync(join(home, SUPERVISOR_FILES.log), 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l))
+    expect(lines.map((l) => l.event)).toEqual(['another_supervisor_running'])
+    expect(lines[0].holder).toBe(String(process.pid))
+    // the owner keeps the lock
+    expect(lockHolder(home)?.pid).toBe(process.pid)
+    releaseLock(home)
+  })
+})
+
+describe('R1-6: settings that never read, on a Mac', () => {
+  const run = async (platform: string) => {
+    const home = tmp()
+    writeFileSync(join(home, SUPERVISOR_FILES.config), JSON.stringify({ agent_dir: home, main: { runtime: 'bogus' } }))
+    const err: string[] = []
+    const was = superviseHost.platform
+    superviseHost.platform = platform
+    try {
+      const code = await cmdSupervise({ home, userHome: home } as never, [], {
+        out: () => {},
+        err: (l: string) => err.push(l),
+      } as never)
+      return { home, code, err }
+    } finally {
+      superviseHost.platform = was
+    }
+  }
+  it('exits 0 with an audit line and the reason, so KeepAlive SuccessfulExit=false does not spin on it', async () => {
+    const r = await run('darwin')
+    expect(r.code).toBe(0)
+    expect(r.err.join('\n')).toContain('main.runtime')
+    const lines = readFileSync(join(r.home, SUPERVISOR_FILES.log), 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l))
+    expect(lines.map((l) => l.event)).toEqual(['settings_unreadable'])
+    expect(lines[0].error).toContain('main.runtime')
+  })
+  it('on Linux it still fails (systemd Restart=on-failure retries it once the file is fixed)', async () => {
+    const r = await run('linux')
+    expect(r.code).toBe(1)
   })
 })

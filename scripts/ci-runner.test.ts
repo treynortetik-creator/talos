@@ -115,32 +115,40 @@ describe("a test never inherits the outer heavy-lock hold or the machine's slot 
   })
 })
 
-describe('ci-runner.sh guard: only same-repo PRs and plain refs', () => {
-  it('lets a same-repo PR and a plain dispatch through', () => {
-    expect(run('guard', prEnv).code).toBe(0)
+describe('ci-runner.sh guard: a PR never runs here, plain refs do', () => {
+  it('lets a plain dispatch through', () => {
     expect(run('guard', { GITHUB_EVENT_NAME: 'workflow_dispatch', INPUT_REF: 'ci/runner-test' }).code).toBe(0)
     expect(run('guard', { GITHUB_EVENT_NAME: 'workflow_dispatch', INPUT_REF: 'v1.2.3' }).code).toBe(0)
     expect(run('guard', { GITHUB_EVENT_NAME: 'workflow_dispatch', INPUT_REF: SHA }).code).toBe(0)
   })
 
-  it('refuses a fork, with the reason, whatever the case of the names', () => {
-    const r = run('guard', { ...prEnv, PR_HEAD_REPO: 'someone/talos-app' })
-    expect(r.code).toBe(1)
-    expect(r.err).toMatch(/refusing: PR #12 comes from 'someone\/talos-app', not from owner\/talos-app/)
-    // A fork with the same repository name, and a name that only differs by what is appended.
-    expect(run('guard', { ...prEnv, PR_HEAD_REPO: 'owner/talos-app-fork' }).code).toBe(1)
-    expect(run('guard', { ...prEnv, PR_HEAD_REPO: 'OWNER/Talos-App' }).code).toBe(0) // GitHub names are case-insensitive
+  it('refuses a well-formed same-repo PR, for guard and for plan, with the reason', () => {
+    // A branch cut before the PR move still carries a workflow that starts the self-hosted jobs; the base's script stops them.
+    for (const sub of ['guard', 'plan']) {
+      const r = run(sub, prEnv)
+      expect(r.code, sub).toBe(1)
+      expect(r.err, sub).toMatch(/refusing: a pull request runs on the hosted pr-hosted job \(ci-runner\.yml\)/)
+      expect(r.err, sub).toMatch(/cut the branch from the current base/)
+    }
   })
 
-  it('fails closed on a deleted fork (no head repo), a bad number, a short or odd sha, an unknown event', () => {
-    expect(run('guard', { ...prEnv, PR_HEAD_REPO: '' }).code).toBe(1)
-    expect(run('guard', { ...prEnv, PR_NUMBER: '12; id' }).code).toBe(1)
-    expect(run('guard', { ...prEnv, PR_NUMBER: '' }).code).toBe(1)
-    expect(run('guard', { ...prEnv, PR_HEAD_SHA: 'abc123' }).code).toBe(1)
-    expect(run('guard', { ...prEnv, PR_HEAD_SHA: `${'a'.repeat(39)}; ` }).code).toBe(1)
+  it('refuses every other PR too: a fork, a draft, a bad number or sha', () => {
+    for (const extra of [
+      { PR_HEAD_REPO: 'someone/talos-app' },
+      { PR_HEAD_REPO: '' },
+      { PR_DRAFT: 'true' },
+      { PR_NUMBER: '12; id' },
+      { PR_NUMBER: '' },
+      { PR_HEAD_SHA: 'abc123' },
+      { GITHUB_REPOSITORY: '' },
+    ]) {
+      expect(run('guard', { ...prEnv, ...extra }).code, JSON.stringify(extra)).toBe(1)
+    }
+  })
+
+  it('still refuses an event it does not handle', () => {
     expect(run('guard', { ...prEnv, GITHUB_EVENT_NAME: 'pull_request_target' }).code).toBe(1)
     expect(run('guard', { ...prEnv, GITHUB_EVENT_NAME: 'push' }).code).toBe(1)
-    expect(run('guard', { ...prEnv, GITHUB_REPOSITORY: '' }).code).toBe(1)
   })
 
   it('refuses a dispatch ref that could be an option or a command', () => {
@@ -477,14 +485,47 @@ describe('ci-runner.sh run: the call into ci-local.sh', () => {
   }
   const home = () => scratch()
 
-  it("a PR run calls ci-local.sh --pr N with the runner's settings, its scratch under the cache", () => {
+  it('a PR run never reaches ci-local.sh: it is refused before anything is fetched or started', () => {
+    const s = setup()
+    const r = run(
+      'run',
+      { ...prEnv, PR_HEAD_SHA: s.real, GH_TOKEN: 't', HOME: home(), CALLS: s.calls, CI_LOCAL_SCRIPT: s.fakeLocal },
+      s.b,
+      s.copy,
+    )
+    expect(r.code).toBe(1)
+    expect(r.err).toContain('refusing: a pull request runs on the hosted pr-hosted job')
+    expect(existsSync(s.calls)).toBe(false)
+  })
+
+  it('refuses to start ci-local.sh when the bun on PATH is not the pin and the cache has no copy of it', () => {
+    const s = setup()
+    const r = run(
+      'run',
+      {
+        ...{ GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REPOSITORY: 'owner/talos-app', INPUT_REF: 'feat/x' },
+        GH_TOKEN: 't',
+        HOME: home(),
+        CALLS: s.calls,
+        CI_LOCAL_SCRIPT: s.fakeLocal,
+      },
+      `${bin({ bun: 'echo 9.9.9' })}:${s.b}`,
+      s.copy,
+    )
+    expect(r.code).toBe(1)
+    expect(r.err).toContain('bun 9.9.9')
+    expect(existsSync(s.calls)).toBe(false)
+  })
+
+  it("a dispatch run calls it with --ref, with the runner's settings, its scratch under the cache", () => {
     const s = setup()
     const h = home()
     const r = run(
       'run',
       {
-        ...prEnv,
-        PR_HEAD_SHA: s.real,
+        GITHUB_EVENT_NAME: 'workflow_dispatch',
+        GITHUB_REPOSITORY: 'owner/talos-app',
+        INPUT_REF: 'feat/x',
         GH_TOKEN: 't',
         HOME: h,
         CALLS: s.calls,
@@ -494,11 +535,9 @@ describe('ci-runner.sh run: the call into ci-local.sh', () => {
       s.b,
       s.copy,
     )
-    // cwd is the clone for ls-remote
     expect(r.code).toBe(0)
     const c = readFileSync(s.calls, 'utf8')
-    expect(c).toContain('args: --pr 12')
-    expect(c).not.toContain('--full') // only a dispatch runs every job whatever the diff says
+    expect(c).toContain('args: --ref feat/x --full')
     expect(c).toContain('CI_REPO=owner/talos-app')
     expect(c).toContain('CI_STATUS_WHERE=ci-runner')
     expect(c).toContain(`TALOS_CI_CACHE=${h}/.cache/talos-ci`)
@@ -508,39 +547,6 @@ describe('ci-runner.sh run: the call into ci-local.sh', () => {
     const pin = /bun-version: ([\d.]+)/.exec(ciYml)?.[1] as string
     expect(c).toContain(`bun: ${pin} (${h}/.cache/talos-ci/bun-bin/${pin}/bun)`)
     expect(r.out).toContain(`ci-runner: bun: ${pin} (${h}/.cache/talos-ci/bun-bin/${pin}/bun)`)
-  })
-
-  it('refuses to start ci-local.sh when the bun on PATH is not the pin and the cache has no copy of it', () => {
-    const s = setup()
-    const r = run(
-      'run',
-      { ...prEnv, PR_HEAD_SHA: s.real, GH_TOKEN: 't', HOME: home(), CALLS: s.calls, CI_LOCAL_SCRIPT: s.fakeLocal },
-      `${bin({ bun: 'echo 9.9.9' })}:${s.b}`,
-      s.copy,
-    )
-    expect(r.code).toBe(1)
-    expect(r.err).toContain('bun 9.9.9')
-    expect(existsSync(s.calls)).toBe(false)
-  })
-
-  it('a dispatch run calls it with --ref', () => {
-    const s = setup()
-    const r = run(
-      'run',
-      {
-        GITHUB_EVENT_NAME: 'workflow_dispatch',
-        GITHUB_REPOSITORY: 'owner/talos-app',
-        INPUT_REF: 'feat/x',
-        GH_TOKEN: 't',
-        HOME: home(),
-        CALLS: s.calls,
-        CI_LOCAL_SCRIPT: s.fakeLocal,
-      },
-      s.b,
-      s.copy,
-    )
-    expect(r.code).toBe(0)
-    expect(readFileSync(s.calls, 'utf8')).toContain('args: --ref feat/x --full')
   })
 
   it('the nightly run tests the sha main had when it started, with --full, so nothing is skipped', () => {
@@ -1175,11 +1181,10 @@ esac`
     expect(c).toContain('TALOS_CI_FORCE_MOBILE=\n')
   })
 
-  it('no run (push, PR or dispatch) exports a force flag for the desktop or mobile job', () => {
+  it('no run (push or dispatch) exports a force flag for the desktop or mobile job', () => {
     const s = setup()
     const common = { GH_TOKEN: 't', HOME: home(), CALLS: s.calls, CI_LOCAL_SCRIPT: s.fakeLocal }
     const runs: Record<string, string>[] = [
-      { ...prEnv, PR_HEAD_SHA: s.real },
       { GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REPOSITORY: 'owner/talos-app', INPUT_REF: 'feat/x' },
       {
         GITHUB_EVENT_NAME: 'push',
@@ -1305,53 +1310,17 @@ esac`
     const s = setup()
     const r = run(
       'run',
-      { ...prEnv, PR_HEAD_SHA: s.real, HOME: home(), CALLS: s.calls, CI_LOCAL_SCRIPT: s.fakeLocal },
+      {
+        ...{ GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REPOSITORY: 'owner/talos-app', INPUT_REF: 'feat/x' },
+        HOME: home(),
+        CALLS: s.calls,
+        CI_LOCAL_SCRIPT: s.fakeLocal,
+      },
       s.b,
       s.copy,
     )
     expect(r.code).toBe(1)
     expect(r.err).toContain('GH_TOKEN is not set')
-    expect(existsSync(s.calls)).toBe(false)
-  })
-
-  it('a run that waited for the runner while the PR moved on tests nothing and posts nothing', () => {
-    const s = setup()
-    const r = run(
-      'run',
-      {
-        ...prEnv,
-        PR_HEAD_SHA: 'b'.repeat(40),
-        GH_TOKEN: 't',
-        HOME: home(),
-        CALLS: s.calls,
-        CI_LOCAL_SCRIPT: s.fakeLocal,
-      },
-      s.b,
-      s.copy,
-    )
-    expect(r.code).toBe(0)
-    expect(r.out).toContain('moved on')
-    expect(existsSync(s.calls)).toBe(false)
-  })
-
-  it('a PR that was closed while the run waited tests nothing and posts nothing', () => {
-    const s = setup()
-    const r = run(
-      'run',
-      {
-        ...prEnv,
-        PR_HEAD_SHA: s.real,
-        GH_TOKEN: 't',
-        GH_PR_STATE: 'closed',
-        HOME: home(),
-        CALLS: s.calls,
-        CI_LOCAL_SCRIPT: s.fakeLocal,
-      },
-      s.b,
-      s.copy,
-    )
-    expect(r.code).toBe(0)
-    expect(r.out).toContain('is closed')
     expect(existsSync(s.calls)).toBe(false)
   })
 
@@ -1398,11 +1367,10 @@ esac`
       expect(settleOf(readFileSync(s.calls, 'utf8'))).toBe('1')
     })
 
-    it('a PR, a dispatch, the nightly, the hostile nightly and a part machine never do', () => {
+    it('a dispatch, the nightly, the hostile nightly and a part machine never do', () => {
       const s = setup()
       const common = { GH_TOKEN: 't', HOME: home(), CALLS: s.calls, CI_LOCAL_SCRIPT: s.fakeLocal }
       const runs: [string, Record<string, string>][] = [
-        ['pull request', { ...prEnv, PR_HEAD_SHA: s.real }],
         [
           'dispatch',
           { GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REPOSITORY: 'owner/talos-app', INPUT_REF: 'feat/x' },
@@ -1462,8 +1430,7 @@ esac`
       const r = run(
         'run',
         {
-          ...prEnv,
-          PR_HEAD_SHA: s.real,
+          ...{ GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REPOSITORY: 'owner/talos-app', INPUT_REF: 'feat/x' },
           GH_TOKEN: 't',
           HOME: home(),
           CALLS: s.calls,
@@ -1615,6 +1582,21 @@ ${readFails ? 'exit 1' : `printf '%b' '${rows}'`}`,
       expect(posts, status).toHaveLength(1)
       expect(posts[0], status).toContain(`state=${state} `)
       expect(posts[0], status).toContain(`description=${words}`)
+    }
+  })
+
+  // Titan's browser job (CI_RUN_JOBS=browser) killed, timed out or on a lost runner leaves its pending: the sweep closes it as a RUNNER
+  // fault, which `ci-runner.sh redispatch` matches. A cancel by a person is not one.
+  it("Titan's browser job: a killed or timed-out step closes as a RUNNER error, a cancel does not", () => {
+    for (const [status, words] of [
+      ['failure', 'not tested: RUNNER: the run step ended before browser reported'],
+      ['', 'not tested: RUNNER: the run step ended before browser reported'],
+      ['cancelled', 'not tested: run cancelled before this job reported'],
+    ] as const) {
+      const g = fakeGh(`local-ci/browser\tpending\t${url}\n`)
+      const r = run('sweep', { ...envFor(g.T), CI_RUN_JOBS: 'browser', CI_JOB_STATUS: status }, g.b)
+      expect(r.code, status).toBe(0)
+      expect(g.posts()[0], status).toContain(`description=${words}`)
     }
   })
 
@@ -2415,7 +2397,7 @@ describe('the workflows', () => {
     'pin (unchanged by the push trigger): the job is not skipped for a push, and the runner scripts still guard it',
     () => {
       // The fork-skipping `if` only narrows pull_request, so it lets a push through; the guard step then runs for every event.
-      expect(runnerYml).toMatch(/if: github\.event_name != 'pull_request' \|\| /)
+      expect(runnerYml).toMatch(/if: github\.event_name != 'pull_request' # /)
       expect(runnerYml).toContain('scripts/ci-runner.sh guard')
     },
   )
@@ -2458,13 +2440,15 @@ describe('the workflows', () => {
       expect(runnerYml).toMatch(/^permissions: \{\}$/m)
       const want: Record<string, Record<string, string>> = {
         plan: { contents: 'read' },
-        ci: { statuses: 'write', contents: 'read', actions: 'read' }, // actions: read for the parts of check run elsewhere
+        'pr-hosted': { contents: 'read' }, // a PR's hosted job: fetch the PR head, nothing else (no statuses, no secret)
+        ci: { statuses: 'write', contents: 'read', actions: 'write' }, // actions: read for the parts of check run elsewhere; write for browser-wait's cancel of a queued browser-titan
         delphi: { statuses: 'write', contents: 'read' },
         cyclops: { statuses: 'write', contents: 'read' },
         hestia: { statuses: 'write', contents: 'read', actions: 'read' }, // actions: read for the earlier Hestia runs' state (sweep)
         titan: { statuses: 'write', contents: 'read' },
         'browser-e2e': { statuses: 'write', contents: 'read' }, // it never waits for Lemnos: no actions: read
         'check-titan': { statuses: 'write', contents: 'read' }, // nor does check's part
+        'browser-titan': { statuses: 'write', contents: 'read', actions: 'write' }, // main's browser job; actions: write only to re-dispatch itself after a RUNNER fault
         close: { actions: 'write' }, // cancel the run; it checks nothing out, so no code under test meets this token
         green: { contents: 'write', statuses: 'read', actions: 'read' }, // push refs/heads/green; actions: read for the run behind each status
         relays: { contents: 'read', deployments: 'read', statuses: 'read', actions: 'read' }, // reads each relay's deployments and the deployed commit's statuses after green; no write of any kind
@@ -2495,12 +2479,12 @@ describe('the workflows', () => {
     'only the steps that talk to GitHub get the token: superseded, dispatch-wait, schedule-yield, run, fallback, alert, sweep, close, green, relays and inbox',
     () => {
       const withToken = runnerYml.split('\n      - ').filter((s) => s.includes('GH_TOKEN'))
-      // run and sweep in ci and in each of the six remote jobs, ci's superseded, dispatch-wait, fallback, alert, e2e-shadow,
-      // check-shadow and both pairs, schedule-yield, close, green, relays, and inbox
-      expect(withToken).toHaveLength(27)
+      // run and sweep in ci and in each of the seven remote jobs (browser-titan too), ci's superseded, dispatch-wait, fallback, alert,
+      // e2e-shadow, check-shadow and both pairs, schedule-yield, close, green, relays, and inbox, and browser-titan's redispatch, and ci's browser-wait
+      expect(withToken).toHaveLength(31)
       for (const step of withToken)
         expect(step).toMatch(
-          /scripts\/ci-pair\.sh part|ci-runner\.sh e2e-shadow|ci-runner\.sh check-shadow|scripts\/ci-runner\.sh run|ci-runner\.sh superseded|ci-runner\.sh dispatch-wait|ci-runner\.sh schedule-yield|ci-runner\.sh fallback|ci-runner\.sh alert|ci-runner\.sh sweep|ci-runner\.sh green|ci-runner\.sh relays|lead-inbox\.sh flush|Cancel the run/,
+          /scripts\/ci-pair\.sh part|ci-runner\.sh e2e-shadow|ci-runner\.sh check-shadow|scripts\/ci-runner\.sh run|ci-runner\.sh superseded|ci-runner\.sh dispatch-wait|ci-runner\.sh schedule-yield|ci-runner\.sh fallback|ci-runner\.sh alert|ci-runner\.sh sweep|ci-runner\.sh redispatch|ci-runner\.sh browser-wait|ci-runner\.sh green|ci-runner\.sh relays|lead-inbox\.sh flush|Cancel the run/,
         )
     },
   )
@@ -2586,14 +2570,14 @@ describe('the workflows', () => {
     'a plan that failed never leaves a commit without a verdict: ci then runs as today; the remote jobs and close do not',
     () => {
       const j = jobs()
-      const fork =
-        "github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)"
-      // ci: whatever plan's result (success, failure), unless the run is cancelled, and never for a fork or a draft
-      expect(String((j.ci as { if: string }).if)).toBe(`\${{ !cancelled() && (${fork}) }}`)
+      // ci: whatever plan's result (success, failure), unless the run is cancelled, and never for a pull request (a PR runs
+      // the hosted pr-hosted job instead, which holds the fork and draft gate)
+      expect(String((j.ci as { if: string }).if)).toBe("${{ !cancelled() && github.event_name != 'pull_request' }}")
+      expect((j['pr-hosted'] as { if: unknown }).if).toBe(false) // switched off: hosted minutes ran out 2026-12-05
       // with no plan outputs its split inputs are empty: today's run (no --sha, the event's own commit)
       expect((j.ci as { env: Record<string, string> }).env.CI_PLAN_SHA).toBe('${{ needs.plan.outputs.sha }}')
       // the remote jobs and close keep the implicit success(): they need a plan that worked
-      for (const m of ['delphi', 'cyclops', 'hestia', 'titan', 'browser-e2e', 'check-titan'])
+      for (const m of ['delphi', 'cyclops', 'hestia', 'titan', 'browser-e2e', 'check-titan', 'browser-titan'])
         expect(String((j[m] as { if: string }).if), m).not.toContain('cancelled()')
       expect(String((j.close as { if: string }).if)).toContain("needs.plan.result == 'success'")
     },
@@ -2611,7 +2595,7 @@ describe('the workflows', () => {
       expect(pre).toBeLessThan(names.findIndex((n) => /Guard/.test(n)))
       expect(delphi.steps[pre]?.run).toBe('bash scripts/ci-runner.sh preflight')
       // every remote job refuses a fork in its first step and keeps the fork-and-draft if
-      for (const m of ['delphi', 'cyclops', 'hestia', 'titan', 'browser-e2e', 'check-titan']) {
+      for (const m of ['delphi', 'cyclops', 'hestia', 'titan', 'browser-e2e', 'check-titan', 'browser-titan']) {
         const job = j[m] as { if: string; steps: { name?: string }[] }
         expect(job.steps[0]?.name, m).toBe('Refuse a fork before fetching anything of it')
         expect(job.if, m).toContain(
@@ -3070,9 +3054,9 @@ jq -r "$q" "$f"`,
 
   itRunnerYml('runs on the self-hosted runner only, and a fork is refused twice over', () => {
     expect(runnerYml).toMatch(/runs-on: \[self-hosted, macOS, ARM64, talos-ci\]/)
-    expect(runnerYml).toMatch(
-      /if: github\.event_name != 'pull_request' \|\| \(github\.event\.pull_request\.head\.repo\.full_name == github\.repository && !github\.event\.pull_request\.draft\)/,
-    )
+    // the self-hosted plan never runs for a PR; a same-repo, non-draft PR runs only the hosted pr-hosted job (scripts/workflow-runners.test.ts)
+    expect(runnerYml).toMatch(/if: github\.event_name != 'pull_request' # a PR runs the hosted pr-hosted job/)
+    expect(runnerYml).toMatch(/^ {4}if: false /m) // pr-hosted is off
     expect(runnerYml).toMatch(/\$PR_HEAD_REPO" != "\$GITHUB_REPOSITORY"/)
     expect(runnerYml).toContain('scripts/ci-runner.sh guard')
     // The fork check comes before the checkout, so nothing of a fork is fetched to get refused.

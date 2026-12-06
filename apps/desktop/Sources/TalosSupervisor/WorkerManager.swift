@@ -45,6 +45,9 @@ public final class WorkerManager: @unchecked Sendable {
     public var sandboxTmpRoots: [String]?
     /// Where to write one line for every MCP server of a thread's own folder that a session is started with (nil = nowhere).
     public var auditLogPath: String?
+    /// The desktop.json that holds the `sdk_default` switch (`SdkDefault`), read at each tick; nil reads it as off, so a test never reads
+    /// the owner's.
+    public var desktopJson: String?
     public var tmux: String
     public var socket: String = TmuxCommands.defaultSocket
     public var tmuxConf: String
@@ -519,12 +522,17 @@ public final class WorkerManager: @unchecked Sendable {
 
   /// The same, and whether this very read worked.
   func readSettings() -> (settings: DedicatedSettings?, fresh: Bool) {
-    guard let d = FileManager.default.contents(atPath: configJson), let read = DedicatedSettings.readable(d) else { return (lastSettings, false) }
+    guard let d = FileManager.default.contents(atPath: configJson), let read = DedicatedSettings.readable(d, sdkDefault: sdkDefaultOn) else {
+      return (lastSettings, false)
+    }
     let s = read.judgedAgainstAgentFolder(options.agentDir)
     lastSettings = s
     noteDroppedEntries(s)
     return (s, true)
   }
+
+  /// The `sdk_default` switch as desktop.json says now: the bridge reads the same file at the same moments, so both sides agree on who has a thread.
+  var sdkDefaultOn: Bool { SdkDefault.read(atPath: options.desktopJson) }
 
   func fileModel() -> WorkersFile {
     var threads: [String: WorkersFile.Entry] = [:]
@@ -566,6 +574,7 @@ public final class WorkerManager: @unchecked Sendable {
     // first of all, before a cap victim could be stopped or a session name read: a pane that is this thread's own session is taken as it is
     // (WorkerLook.swift). A wake's `perform` has just looked: not again in the same call.
     if lookedInPerform != id, lookAtPane(id, settings, why: .start, now: t) { return }
+    if holdForSdk(id, resume: resume, now: t) { return }  // the runner still has the thread: never two sessions on one conversation
     // one worker per folder, except the agent folder (main's own; workers there don't touch git, OPTION-C 7.2)
     // a sub-thread that can't start says so before it is asked about folders (it never shares its parent's)
     if refuseUnderNarrowedMain(id) { return }  // before anything else: no slot is taken, and no other session is parked for it

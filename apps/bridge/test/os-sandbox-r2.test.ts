@@ -208,7 +208,13 @@ describe('R1-2 (refuse): a hook, status line or stdio MCP server from a project,
   test('nothing is denied by folder any more: only the protected names', () => {
     const w = world()
     put(join(w.folder, 'tools', 'x.sh'))
-    const p = osSandboxSettings({ talosHome: w.home, userHome: w.userHome, folder: w.folder, platform: 'linux' })
+    const p = osSandboxSettings({
+      talosHome: w.home,
+      userHome: w.userHome,
+      folder: w.folder,
+      platform: 'linux',
+      trusted: null, // only the session folder rules are under test
+    })
     expect(p.sandbox.filesystem.denyWrite.some((x) => x.includes('node_modules') || x.includes('__pycache__'))).toBe(
       false,
     )

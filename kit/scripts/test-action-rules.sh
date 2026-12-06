@@ -114,7 +114,7 @@ import importlib.util, re, sys, time
 spec = importlib.util.spec_from_file_location("ar", sys.argv[1] + "/action-rules.py"); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 rules = {r["id"]: r for r in m.load_rules()}
 text = "/tmp\n" + "(gh api repos/ " * 1500 + "; git push origin main"
-t = time.time(); hit = re.search(rules["github-repo-public-or-delete"]["command"], text); dt = time.time() - t
+t = time.process_time(); hit = re.search(rules["github-repo-public-or-delete"]["command"], text); dt = time.process_time() - t
 assert not hit, "no delete in that line"
 F = float(__import__("os").environ.get("TALOS_TEST_TIME_FACTOR") or 1)
 assert dt < 1 * F, "took %.2fs" % dt
@@ -130,7 +130,7 @@ spec = importlib.util.spec_from_file_location("ar", sys.argv[1] + "/action-rules
 rules = m.load_file(m.SHIPPED)
 assert len(rules) >= 10, len(rules)
 slow = []
-total = time.time()
+total = time.process_time()  # CPU time of this process: a slow rule costs it, a busy machine does not
 for r in rules:
     pats = [r.get(k) for k in ("tool", "command", "path") if r.get(k)]
     words = sorted({w for p in pats for w in re.findall(r"[A-Za-z][A-Za-z_]{2,}", re.sub(r"\\.", " ", p))})
@@ -156,12 +156,12 @@ for r in rules:
             if not pat:
                 continue
             subject = text if kind != "command" else "/tmp\n" + text
-            t = time.time(); fn(pat, subject); dt = time.time() - t
+            t = time.process_time(); fn(pat, subject); dt = time.process_time() - t
             if dt >= 0.5 * F:
                 slow.append("%s %s on %s: %.2fs" % (r["id"], kind, label, dt))
 assert not slow, slow
-assert time.time() - total < 20 * F, "the whole sweep took %.1fs" % (time.time() - total)
-print("every shipped rule: %d rules, whole sweep %.1fs" % (len(rules), time.time() - total))
+assert time.process_time() - total < 20 * F, "the whole sweep took %.1fs of CPU" % (time.process_time() - total)
+print("every shipped rule: %d rules, whole sweep %.1fs of CPU" % (len(rules), time.process_time() - total))
 PY
 expect allow "gh api repos GET"               "$(run Bash /tmp 'gh api repos/o/r')"
 grep -q "'github-repo-public-or-delete'" <<<"$(why 'gh repo delete me/x --yes')" && ok || no "a repo delete is not its own no-kind rule"

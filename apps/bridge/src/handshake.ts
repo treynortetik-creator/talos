@@ -22,6 +22,8 @@ import {
   HOST_MAC_FEATURE,
   HOST_WINDOWS_FEATURE,
   type Host,
+  MAIN_CONTROL_FEATURE,
+  MAIN_TRACE_FEATURE,
   MEMORY_FEATURE,
   MEMORY_GRAPH_FEATURE,
   MEMORY_ROOTS_FEATURE,
@@ -35,6 +37,8 @@ import {
   PROBLEMS_FEATURE,
   PROBLEMS_INSTALL_FEATURE,
   PROBLEMS_OWN_ATTACHED_FEATURE,
+  READINESS_FEATURE,
+  READY_WIDE_FEATURE,
   RUN_FEATURE,
   RUN_PANE_FEATURE,
   SCHEDULES_FEATURE,
@@ -51,6 +55,8 @@ import {
   TERM_VIEW_FEATURE,
   THEMES_V2_FEATURE,
   THREAD_SESSIONS_FEATURE,
+  THREAD_TRACE_FEATURE,
+  THREAD_TRACE_PAGE_FEATURE,
   THREADS_FEATURE,
   TURN_PUSH_FEATURE,
   USAGE_SPEND_FEATURE,
@@ -60,6 +66,7 @@ import { isLoopbackUrl } from './config.ts'
 
 import type { KeyMaterial } from './keys.ts'
 import { ownerHost } from './platform.ts'
+import { supportsPhoneMainControl } from './supervisor/lock.ts'
 
 /**
  * `hello.client.features`: what THIS bridge implements right now (docs/V2-FEATURES.md V1). Search and memory need the
@@ -75,8 +82,12 @@ export function hostFeature(host: Host = ownerHost()): string {
 }
 
 export function bridgeFeatures(svc: {
+  independentOfMain?: boolean
+  paths?: { home: string }
   search?: { available: boolean } | undefined
   memory?: { available: boolean } | undefined
+  /** An SDK thread's trace is kept (the runner is on): the app may offer "Behind the curtain". */
+  threadTrace?: { available: boolean; mainAvailable?: boolean } | undefined
   health?: { available: boolean } | undefined
   speak?: { available: boolean } | undefined
   /** Voice on this Mac (src/voice): a live main bridge on a Mac, the one that answers `voice.local`. */
@@ -162,6 +173,7 @@ export function bridgeFeatures(svc: {
     // asks the relay whether it takes a card of several questions (dialog-card.ts) and reads its answer past 20; only the relay reads it, like
     // the one above; before attest/1, which a test pins last
     ASK_TABS_FEATURE,
+    READINESS_FEATURE,
     // the same for the generic menu card (dialog-card.ts); before attest/1, which a test pins last
     GENERIC_SELECT_FEATURE,
     // asks the relay whether it reads the company spend meter's dollars (`rate_limits[].used_usd`, `limit_usd`, `period`) and reads its answer
@@ -190,6 +202,12 @@ export function bridgeFeatures(svc: {
     ...(svc.browser ? [BROWSER_CLICK_MODS_FEATURE] : []),
     // Settings > Voice shows its download, picker and sample only to a bridge that lists this (an older one would refuse the frame)
     ...(svc.voiceLocal?.available ? [VOICE_LOCAL_FEATURE] : []),
+    // an SDK thread's trace ("Behind the curtain"): newest, so an older page goes without it first
+    ...(svc.threadTrace?.available ? [THREAD_TRACE_FEATURE, THREAD_TRACE_PAGE_FEATURE] : []),
+    ...(svc.threadTrace?.mainAvailable ? [MAIN_TRACE_FEATURE] : []),
+    ...(supportsPhoneMainControl(svc) ? [MAIN_CONTROL_FEATURE] : []),
+    // reads a relay `ready` of up to 64 features (the relay's own list past 20); only the relay reads it, so last
+    READY_WIDE_FEATURE,
   ]
 }
 

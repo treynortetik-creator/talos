@@ -18,9 +18,12 @@ import { Bridge } from '../../src/bridge.ts'
 import { loadEnv } from '../../src/config.ts'
 import { pgidOf } from '../../src/hub/server.ts'
 import { nullLogger } from '../../src/log.ts'
+import { GoneWatch } from '../../src/router/rewake.ts'
 import { ownerAskedIn } from '../../src/trust.ts'
 import { workerActivity } from '../../src/undo/busy.ts'
+import { recheckWake, WAKE_WAITING_LINE } from '../../src/wake-me/drop.ts'
 import { WakeMeStore } from '../../src/wake-me/store.ts'
+import { WorkersReader } from '../../src/worker/files.ts'
 import { WorkerStore } from '../../src/worker/store.ts'
 import { noteStatusSent } from '../../src/worker/working-row.ts'
 import { eventually } from '../helpers.ts'
@@ -704,6 +707,93 @@ const systemLines = (re: RegExp) =>
 const wakeFile = () => join(h.home, 'workers', 'trip', 'wake')
 
 describe('a held wake, round two (review of T4)', () => {
+  test(
+    'recovering a wake interrupted after it was held leaves one reminder for its own session',
+    async () => {
+      await start()
+      const { trip } = await connected()
+      const id = idIn(text(await trip.callTool('wake_me', { in_minutes: 5, note: 'one reminder' })))
+      const wakeMe = h.bridge.ctx.schedules?.wakeMe
+      if (!wakeMe) throw new Error('no wake service')
+      writeWorkers(h, { trip: { state: 'stopping', stopped_why: 'owner' }, garden: { state: 'live' } })
+      const emit = h.bridge.ctx.emit
+      h.bridge.ctx.emit = async (note) => {
+        await emit(note)
+        if (note.meta.wake_id === id) throw new Error('interrupted after holding the wake')
+      }
+      try {
+        expect((await wakeMe.onDue(id)).ok).toBe(false)
+      } finally {
+        h.bridge.ctx.emit = emit
+      }
+      const routes = new WorkerStore(h.bridge.ctx.store.db)
+      expect(routes.unclaimed('trip')).toHaveLength(1)
+
+      expect(store().move(id, ['pending'], 'firing', h.clock.now())).toBe(true)
+      writeWorkers(h, { trip: { state: 'live' }, garden: { state: 'live' } })
+      await wakeMe.sweep()
+      expect(store().get(id)).toBeUndefined()
+      expect(h.notesOf('wake')).toHaveLength(0)
+      expect(routes.unclaimed('trip')).toHaveLength(1)
+      const { messages } = await inbound(trip)
+      expect(messages).toHaveLength(1)
+      expect(messages[0]?.content).toContain('one reminder')
+    },
+    SCHED_START_MS + t(60_000),
+  )
+
+  test(
+    'a single stale read stays quiet, then several held reminders in the thread share one notice',
+    async () => {
+      await start()
+      const { trip } = await connected()
+      const wakeMe = h.bridge.ctx.schedules?.wakeMe
+      if (!wakeMe) throw new Error('no wake service')
+      const ids = []
+      for (const note of ['first reminder', 'second reminder']) {
+        ids.push(idIn(text(await trip.callTool('wake_me', { in_minutes: 5, note }))))
+      }
+      writeWorkers(h, { trip: { state: 'stopping', stopped_why: 'owner' }, garden: { state: 'live' } })
+      for (const id of ids) expect((await wakeMe.onDue(id)).ok).toBe(true)
+
+      const ctx = h.bridge.ctx
+      const workersPath = join(h.home, 'workers.json')
+      const stale = JSON.parse(readFileSync(workersPath, 'utf8'))
+      stale.supervisor.heartbeat_at = new Date(h.clock.now() - MIN).toISOString()
+      writeFileSync(workersPath, JSON.stringify(stale))
+      const routes = new WorkerStore(ctx.store.db)
+      const [first, second] = routes.unclaimed('trip')
+      if (!first || !second) throw new Error('expected two held wakes')
+      const decide = () => ({ to: 'fallback' })
+      const watch = new GoneWatch(
+        decide,
+        () => {},
+        () => false,
+      )
+      const r = {
+        ctx,
+        store: routes,
+        decide,
+        wake: () => {},
+        arm: () => {},
+        supervisorGone: (file: ReturnType<WorkersReader['read']>) => watch.supervisorGone(file, h.clock.now()),
+      }
+      const noticeCount = () =>
+        ctx.store.db
+          .query("SELECT id FROM messages WHERE thread_id = 'trip' AND json_extract(json, '$.text') = ?")
+          .all(WAKE_WAITING_LINE).length
+
+      expect(recheckWake(r, first)).toBe(true)
+      const beforeConfirmation = noticeCount()
+      watch.rows(ctx, routes, new WorkersReader(h.home).read())
+      expect(recheckWake(r, first)).toBe(true)
+      expect(recheckWake(r, second)).toBe(true)
+      expect([beforeConfirmation, noticeCount()]).toEqual([0, 1])
+      expect(routes.unclaimed('trip')).toHaveLength(2)
+    },
+    SCHED_START_MS + t(60_000),
+  )
+
   test(
     'the re-look does not point the session at it while a restore runs in its folder; the next one delivers once',
     async () => {

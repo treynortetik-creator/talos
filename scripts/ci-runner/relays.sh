@@ -170,7 +170,7 @@ ci_relays_running() {
 # ci_relays_verdict <sha>: the commit's own six read as green.sh reads them: the list endpoint, only the TRUSTED local-ci/* statuses
 # (ci_green_trusted, green.sh), then ci_classify. Into $cls and $cdet; 2 (reason in $why) when they cannot be read.
 ci_relays_verdict() {
-  local sha="$1" short="${1:0:7}" rows="" trusted="" line runs_ok=" " runs_no=" " hand="" trust_fail=ci_relays_trust_fail trust_tag=relays
+  local sha="$1" short="${1:0:7}" rows="" trusted="" line runs_ok=" " runs_no=" " runs_re=" " hand="" trust_fail=ci_relays_trust_fail trust_tag=relays
   local bot='github-actions[bot]' workflow='.github/workflows/ci-runner.yml'
   cls="" cdet="" why=""
   if ! rows="$(gh api --paginate "repos/$repo/commits/$sha/statuses?per_page=100" --jq '.[] | [.context, .state, .description, .creator.login, .target_url] | @tsv' </dev/null 2>"$cache/.green-gh.err")"; then

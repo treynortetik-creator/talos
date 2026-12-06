@@ -5,12 +5,14 @@
 // never become a way to read the Talos home (Pantheon). The plan is the supervisor's own (plan-wiring.ts), from the same
 // settings; Main's environment is the one a supervisor rebuilds for a Main it adopted (the login shell's), which is what a
 // restarted supervisor would plan with too.
+
 import { readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { WorkerPlan, WorkerPort, WorkerThread } from '@talos-app/protocol'
 import { readWorkersFile, ThreadId, type WorkerEntryT } from '@talos-app/protocol'
 import type { BridgeEnv } from '../config.ts'
+import { readSdkDefault, sdkDesktopPath, workerRuntime } from '../sdk-thread/default-runtime.ts'
 import { workersJsonPath } from '../worker/files.ts'
 import { loginShellEnv, mainClaudeDir, readSupervisorConfig, resolveOnPath } from './cli.ts'
 import { buildLaunchEnv, processEnv } from './launch-env.ts'
@@ -178,7 +180,12 @@ export function cmdUpdateCheck(
   let threads: WorkerThread[] | null = null
   if (c) {
     try {
-      threads = dedicatedThreads(JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')), c.agentDir)
+      // an sdk thread has no pane to restart on update: it is the runner's
+      const raw = JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'))
+      threads =
+        dedicatedThreads(raw, c.agentDir, readSdkDefault(raw, sdkDesktopPath(userHome)))?.filter(
+          (t) => workerRuntime(t) !== 'sdk',
+        ) ?? null
     } catch {
       threads = null
     }

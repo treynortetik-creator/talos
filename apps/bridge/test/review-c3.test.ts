@@ -13,9 +13,12 @@ function rig(kv = new Map<string, string>()) {
   const sent: Array<Record<string, unknown>> = []
   const queue: ModControlT[] = []
   const ctx = {
+    paths: { home: '/home/alex/no-such-talos-home' }, // no config.json there: no thread is an SDK thread
     clock,
     log: { debug() {}, info() {}, warn() {}, error() {}, security() {} },
-    config: { config: { session_models: ['default', 'opus'] } },
+    config: {
+      config: { default_thread: 'general', threads: [{ id: 'general' }], session_models: ['default', 'opus'] },
+    },
     store: {
       kvGet: (k: string) => kv.get(k),
       kvSet: (k: string, v: string) => void kv.set(k, v),
@@ -43,6 +46,7 @@ const control = (clock: { now(): number }, action: 'compact' | 'clear', id = new
     type: 'session.control',
     id: newUlid(),
     control_id: id,
+    thread_id: 'general',
     action,
     ts: new Date(clock.now()).toISOString(),
   }) as never

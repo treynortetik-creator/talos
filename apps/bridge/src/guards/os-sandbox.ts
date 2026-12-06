@@ -55,7 +55,16 @@ export const SANDBOX_PLACEHOLDERS = [
 
 /** Names under the Talos home that are unwritable in the sandbox: every file the guards protect from writes, the launch files, and the excludes folder. */
 export const OS_SANDBOX_DENY_WRITE = [
-  ...new Set<string>([...HOME_WRITE_DENIED, ...HOME_READ_ONLY, SANDBOX_DIR, 'workers', 'workers.json']),
+  ...new Set<string>([
+    ...HOME_WRITE_DENIED,
+    ...HOME_READ_ONLY,
+    SANDBOX_DIR,
+    'workers',
+    'workers.json',
+    'sdk-workers.json',
+    // the traces (`threads/<id>.trace.jsonl` and `.1`): written by the bridge, never by a session (an agent could rewrite its own record)
+    'threads',
+  ]),
 ]
 /** Names under the Talos home that no command may read: the signing keys, the secret store, the supervisor's control files (HOME_NEVER). */
 export const OS_SANDBOX_DENY_READ = [...new Set<string>(HOME_NEVER)]
@@ -79,7 +88,11 @@ const WORKER_CONTROL_NAMES = [
   'settings.json',
   'mcp.json',
   'project-check.json',
+  // the live record of the SDK host running Main (workers/_main/): its nonce and child pid prove Main's asks and hooks
+  'live.json',
   'system-prompt.md',
+  // the hand-over between the runtimes (worker-lifecycle/switch.ts HANDOFF_FILE): a forged one would adopt a planted transcript
+  'session-handoff',
 ]
 
 /** The launch is refused: a path cannot be resolved, so nothing is emitted for it. */

@@ -9,9 +9,11 @@ import { postOutcome } from '../worker-lifecycle/index.ts'
 import { buildLaunchEnv, processEnv } from './launch-env.ts'
 import type { LoginEnvCache } from './login-env.ts'
 import type { MainSupervisor } from './main.ts'
+import { NoPaneHost } from './no-pane-host.ts'
 import { supervisorPlan } from './plan-wiring.ts'
 import { paneIsLaunch } from './proc-reap.ts'
 import type { SignInCardState } from './signin-desk.ts'
+import { type AgentEntry, interactiveEntry } from './takeover.ts'
 import { TmuxPtyHost } from './tmux-host.ts'
 import type { workerConfigReaders } from './worker-config.ts'
 import { MAIN_ENV_UNKNOWN } from './workers-wiring.ts'
@@ -20,7 +22,7 @@ export type WorkerPortPieces = {
   home: string
   userHome: string
   /** The tmux binary, its conf and (when the supervisor has one) its socket. */
-  tmux: {
+  tmux: null | {
     bin: string
     conf: string
     socket: string | undefined
@@ -41,12 +43,16 @@ export type WorkerPortPieces = {
   /** Claude Code's transcript of a session in a config folder, or null. */
   findTranscript: (agentDir: string, sessionId: string, claudeDir: string) => string | null
   newSessionId: () => string
+  /** `claude agents --json` with this environment; null when it cannot be read (cli.ts). Tells which conversation a pane runs. */
+  listAgents?: (env: Record<string, string>) => Promise<AgentEntry[] | null>
   updateGovernor: () => string | null
   releaseId: () => string
   signInCard: () => SignInCardState
   pinnedKey: (deviceId: string) => JwkP256T | undefined
   /** The lifecycle may run only while this process holds the supervisor's lock. */
   holdsLock: () => boolean
+  /** The SDK runner beside the lifecycle (sdk-wiring.ts): a switch of runtime waits for the side that has the thread. */
+  sdk?: WorkerPort['sdk']
   audit: (event: string, fields?: Record<string, string>) => void
 }
 
@@ -54,15 +60,20 @@ export function workerPortFor(a: WorkerPortPieces): WorkerPort {
   const { home, userHome } = a
   return {
     panes: {
-      hostFor: (id) =>
-        new TmuxPtyHost({
-          tmux: a.tmux.bin,
-          configPath: a.tmux.conf,
-          session: `t-${id}`,
-          ...(a.tmux.socket ? { socket: a.tmux.socket } : {}),
-          identity: a.tmux.identity,
-          launchDir: a.tmux.launchDir,
-        }),
+      // a Mac with no tmux: its panes are the app's, so the host refuses (no-pane-host.ts)
+      hostFor: (id) => {
+        const t = a.tmux
+        return t
+          ? new TmuxPtyHost({
+              tmux: t.bin,
+              configPath: t.conf,
+              session: `t-${id}`,
+              ...(t.socket ? { socket: t.socket } : {}),
+              identity: t.identity,
+              launchDir: t.launchDir,
+            })
+          : new NoPaneHost()
+      },
       processes: { launchedHere: (pid, nonce) => paneIsLaunch(pid, nonce) },
     },
     config: {
@@ -101,6 +112,12 @@ export function workerPortFor(a: WorkerPortPieces): WorkerPort {
       sessionSaved: (cwd, id, env) => a.sessionSaved(cwd, id, a.claudeDirOf(env, userHome)),
       transcriptPath: (cwd, id, env) => a.findTranscript(cwd, id, a.claudeDirOf(env, userHome)),
       newSessionId: a.newSessionId,
+      ...(a.listAgents
+        ? {
+            liveSessionId: async (pid: number, env: Record<string, string>) =>
+              interactiveEntry((await a.listAgents?.(env)) ?? [], pid)?.sessionId ?? null,
+          }
+        : {}),
     },
     platform: {
       home,
@@ -118,6 +135,7 @@ export function workerPortFor(a: WorkerPortPieces): WorkerPort {
     },
     // a worker's notice is a system row signed in this process, never `talos-app post` (an agent can run that)
     post: (thread, text) => postOutcome(() => postSystemRow({ ...processEnv(), TALOS_APP_HOME: home }, thread, text)),
+    ...(a.sdk ? { sdk: a.sdk } : {}),
     audit: a.audit,
   }
 }

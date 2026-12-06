@@ -85,7 +85,8 @@ describe('reading and saving', () => {
   })
 
   test('a save keeps the text before it in agents-md.prev, and its own text as the last save; the mode stays', async () => {
-    writeFileSync(md(), 'first\n', { mode: 0o640 })
+    writeFileSync(md(), 'first\n')
+    chmodSync(md(), 0o640)
     await svc.write({ thread_id: T, text: 'second\n', base_sha: sha('first\n') })
     const dir = join(home, 'threads', T)
     expect(readFileSync(join(dir, 'agents-md.prev'), 'utf8')).toBe('first\n')

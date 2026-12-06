@@ -1,5 +1,6 @@
 // WP-C1: `talos-app install-ask-rules` and the doctor warnings (docs/CLAUDE-CODE.md C3.1, C3.5). Every path is a temp dir:
 // nothing here reads or writes the real ~/.claude.
+
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -7,6 +8,7 @@ import { join } from 'node:path'
 import { runCli } from '../src/cli.ts'
 import { DEFAULT_ASK_RULES } from '../src/permission/ask-rules.ts'
 import { type Harness, startHarness, writeKit } from './helpers.ts'
+import { readyClaude } from './ready-claude.ts'
 
 const tmp = (p = 'cc-c1-cli-') => mkdtempSync(join(tmpdir(), p))
 function cliIO(answer = 'n') {
@@ -152,6 +154,7 @@ describe('doctor: the permission relay', () => {
       writeFileSync(join(agent, '.claude', 'settings.local.json'), JSON.stringify(opts.agentLocalSettings))
     const c = cliIO()
     const code = await runCli(['doctor', '--agent-dir', agent, '--claude-dir', claudeDir], c.io, env(h), {
+      readReadiness: readyClaude,
       processes: () => opts.procs ?? [],
     })
     return { code, text: c.out.join('\n') }

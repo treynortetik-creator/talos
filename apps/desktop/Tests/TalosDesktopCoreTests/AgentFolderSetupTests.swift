@@ -34,11 +34,23 @@ struct AgentFolderSetupTests {
 
   // MARK: what Talos runs
 
-  @Test func theLaunchFlagsAreTheModAndTheChannel() {
+  /// Advanced setup shows no picker, so it carries no choice: no permission flag, and the folder's own `defaultMode` rules.
+  @Test func aFlowWithNoPickerWritesNoPermissionFlag() {
+    let none = AgentFolderSetup.launchArgs(repo: "/home/alex/talos-app", permissionMode: nil)
+    #expect(none == ["--plugin-dir", "/home/alex/talos-app/plugins/talos-app-mod", "--dangerously-load-development-channels", "server:talos-app"])
+    #expect(AgentFolderSetup.launchArgs(repo: "/home/alex/talos-app") == none)
+    #expect(!none.contains("--permission-mode"))
+  }
+
+  @Test func thePickersChoiceIsWrittenAsThePermissionFlag() {
     #expect(
-      AgentFolderSetup.launchArgs(repo: "/home/alex/talos-app") == [
-        "--plugin-dir", "/home/alex/talos-app/plugins/talos-app-mod", "--dangerously-load-development-channels", "server:talos-app",
+      AgentFolderSetup.launchArgs(repo: "/home/alex/talos-app", permissionMode: .auto) == [
+        "--permission-mode", "auto", "--plugin-dir", "/home/alex/talos-app/plugins/talos-app-mod", "--dangerously-load-development-channels", "server:talos-app",
       ])
+    for mode in PermissionMode.allCases {
+      let args = AgentFolderSetup.launchArgs(repo: "/r", permissionMode: mode)
+      #expect(args.starts(with: PermissionModeSetting.flags(for: mode)))
+    }
   }
 
   @Test func createRunsTheClonesInstallerWithoutTheAppStepOrAQuestion() {

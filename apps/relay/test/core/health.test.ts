@@ -391,6 +391,38 @@ describe('V2.3 status', () => {
     expect(HealthStatus.parse((await status(r)).json).beat).not.toHaveProperty('permission_relay_declared')
   })
 
+  it('the Claude account rides the beat through to the status, and an older bridge leaves it out', async () => {
+    const { r, bridge } = await world()
+    sendBeat(bridge, beatOf())
+    await waitFor(() => r.runtime.store.getState('health_beat') !== null, 3000, 'beat stored')
+    expect(HealthStatus.parse((await status(r)).json).beat).not.toHaveProperty('account')
+    sendBeat(bridge, beatOf({ account: { plan_label: 'Claude Max Subscription', problem: null } }))
+    await vi.waitFor(
+      async () =>
+        expect(HealthStatus.parse((await status(r)).json).beat?.account).toEqual({
+          plan_label: 'Claude Max Subscription',
+          problem: null,
+        }),
+      { timeout: t(5000) },
+    )
+  })
+
+  it('the Claude install rides the beat through to the status, and an older bridge leaves it out', async () => {
+    const { r, bridge } = await world()
+    sendBeat(bridge, beatOf())
+    await waitFor(() => r.runtime.store.getState('health_beat') !== null, 3000, 'beat stored')
+    expect(HealthStatus.parse((await status(r)).json).beat).not.toHaveProperty('claude_install')
+    sendBeat(bridge, beatOf({ claude_install: { phase: 'installing', reason: null } }))
+    await vi.waitFor(
+      async () =>
+        expect(HealthStatus.parse((await status(r)).json).beat?.claude_install).toEqual({
+          phase: 'installing',
+          reason: null,
+        }),
+      { timeout: t(5000) },
+    )
+  })
+
   it('permission_relay_declared is never read from a previous process: gone, or reconnected before its first beat, it is left out', async () => {
     const { r, bridge, connectBridge } = await world()
     sendBeat(bridge, beatOf({ permission_relay_declared: true }))

@@ -145,6 +145,8 @@ final class AgentFolderFlow: ObservableObject {
   /// The new setup starts the agent itself once the owner reaches its end (sign-in and phone come first), so `finish` makes the folder
   /// and the setup file and starts nothing.
   var holdStart = false
+  /// nil until the owner picks one: a flow with no picker (Advanced setup, the menu) writes no permission flag.
+  var firstRunPermissionMode: PermissionMode?
   var busy: Bool {
     switch step {
     case .working, .provisioning: return true
@@ -585,7 +587,7 @@ final class AgentFolderFlow: ObservableObject {
   /// folder that was adopted (`kitUpdate`) also gets the update card; one Create just installed is current.
   private func finish(_ dir: String, repo: String, kitUpdate: Bool = false, schedulerLater: Bool = false) {
     let wasConfigured = model.configured
-    if let why = model.useAgentFolder(dir, launchArgs: AgentFolderSetup.launchArgs(repo: repo)) {
+    if let why = model.useAgentFolder(dir, launchArgs: AgentFolderSetup.launchArgs(repo: repo, permissionMode: firstRunPermissionMode)) {
       step = .failed(why)
       return
     }

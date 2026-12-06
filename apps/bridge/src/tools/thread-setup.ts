@@ -219,7 +219,7 @@ export async function setInstructionsAs(
       const line = `Changed the instructions of ${t.name} (AGENTS.md in its own folder, ${Buffer.byteLength(text)} bytes).${
         replaced
           ? " To undo: the text before is kept as agents-md.prev in the thread's records, and the thread's settings show what changed."
-          : " To undo: clear the instructions in the thread's settings."
+          : " To undo: open the thread's Instructions tab, click Edit AGENTS.md, clear the text, and click Save instructions."
       }`
       await postSystemNotice(ctx, line, {
         thread: threadRef(ctx, scope ?? id),

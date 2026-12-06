@@ -30,6 +30,7 @@ import type {
   MemoryService,
   SearchService,
   SpeakServiceSeam,
+  ThreadTraceService,
 } from './v2-seams.ts'
 
 /** kv key holding the ids the agent was told about and has not touched (D39). */
@@ -268,6 +269,7 @@ export class SeenTracker {
 }
 
 export type BridgeContext = {
+  independentOfMain?: boolean
   mode: 'live' | 'headless'
   /** Another bridge owns the key (4409) and this one has not rejoined: no tool prompts or live-only tools until it does. */
   superseded?: boolean
@@ -315,6 +317,8 @@ export type BridgeContext = {
   /** v2 features (docs/V2-FEATURES.md V8): set by WP-V2, WP-V5 and WP-V1; absent = the read answers a fixed error. */
   search?: SearchService
   memory?: MemoryService
+  /** The SDK thread's trace, for the signed `thread.trace.request` read. */
+  threadTrace?: ThreadTraceService
   health?: HealthService
   /** Read aloud on request (the play button): set by a live bridge; absent = the read answers a fixed error. */
   speak?: SpeakServiceSeam
@@ -425,6 +429,8 @@ export async function postSystemNotice(
     shellOpened?: string
     /** Posted to the thread without a phone notification (always-allow passes, owner 2026-11-15). */
     silent?: boolean
+    /** Let a caller retry a notice that the transport did not queue. */
+    throwIfUnsent?: boolean
   } = {},
 ) {
   const now = ctx.clock.now()
@@ -443,16 +449,19 @@ export async function postSystemNotice(
     ...(opts.actions ? { actions: opts.actions } : {}),
   }
   ctx.store.addMessage(message)
+  const frame = replyFrame(now, message, {
+    ...(opts.silent ? { silent: true } : {}),
+    ...(opts.settingsChanged ? { settings_changed: true } : {}),
+    ...(opts.sentAlwaysAllowed ? { sent_always_allowed: true } : {}),
+    ...(opts.shellOpened ? { shell_opened: opts.shellOpened } : {}),
+  }) as Frame
   try {
-    await ctx.transport.sendDurable(
-      replyFrame(now, message, {
-        ...(opts.silent ? { silent: true } : {}),
-        ...(opts.settingsChanged ? { settings_changed: true } : {}),
-        ...(opts.sentAlwaysAllowed ? { sent_always_allowed: true } : {}),
-        ...(opts.shellOpened ? { shell_opened: opts.shellOpened } : {}),
-      }) as Frame,
-    )
+    await ctx.transport.sendDurable(frame)
   } catch (e) {
+    if (opts.throwIfUnsent && !ctx.store.outboxGet(frame.id)) {
+      ctx.store.deleteMessage(message.id)
+      throw e
+    }
     ctx.log.warn('system notice not sent', { error: (e as Error).message })
   }
   if (opts.toAgent) {

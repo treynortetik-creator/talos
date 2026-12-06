@@ -83,14 +83,29 @@ const UNSAFE_NAME_CHARS = /[:/\\\u0000-\u001f\u007f-\u009f]/g
  * Without a usable title the file's own name is kept.
  */
 export function storedFileName(title: string | undefined, realPath: string, mime: string): string {
-  const own = basename(realPath)
   const cleaned = (title ?? '').replace(UNSAFE_NAME_CHARS, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+/, '').trim()
-  if (!cleaned) return own.slice(0, 200)
+  if (!cleaned) return ownFileName(realPath)
   const pathExt = extname(realPath).toLowerCase()
   const ext = /^\.[a-z0-9]{1,8}$/.test(pathExt) ? pathExt : (EXT_BY_MIME[mime] ?? '')
-  if (!ext || cleaned.toLowerCase().endsWith(ext)) return cleaned.slice(0, 200)
+  if (!ext || cleaned.toLowerCase().endsWith(ext)) return clipUnits(cleaned, 200)
   // cut the title, not the extension
-  return cleaned.slice(0, 200 - ext.length).trimEnd() + ext
+  return clipUnits(cleaned, 200 - ext.length).trimEnd() + ext
+}
+
+/** The file's own name, at most 200 UTF-16 units: a long one loses the end of its stem, never its extension. */
+export function ownFileName(realPath: string): string {
+  const own = basename(realPath)
+  if (own.length <= 200) return own
+  const ext = extname(own)
+  if (!/^\.[A-Za-z0-9]{1,8}$/.test(ext)) return clipUnits(own, 200)
+  return clipUnits(own.slice(0, -ext.length), 200 - ext.length).trimEnd() + ext
+}
+
+/** At most `max` UTF-16 units, cut at a whole character (half an emoji cannot be encoded for the upload). */
+function clipUnits(s: string, max: number): string {
+  if (s.length <= max) return s
+  const code = s.charCodeAt(max - 1)
+  return s.slice(0, code >= 0xd800 && code <= 0xdbff ? max - 1 : max)
 }
 
 export const mimeFor = (path: string) => MIME_BY_EXT[extname(path).toLowerCase()] ?? 'application/octet-stream'
@@ -335,7 +350,7 @@ export class MediaStore {
     const sha = sha256Hex(bytes)
     const mime = opts.mime ?? mimeFor(realPath)
     const id = newId('md')
-    const name = opts.name === undefined ? basename(realPath).slice(0, 200) : storedFileName(opts.name, realPath, mime)
+    const name = opts.name === undefined ? ownFileName(realPath) : storedFileName(opts.name, realPath, mime)
     await this.http.putMedia(id, bytes, sha, mime, name)
     const ref: AttachmentRefT = {
       media_id: id,

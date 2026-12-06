@@ -22,10 +22,12 @@ import {
   USAGE_SPEND_FEATURE,
   type WorkersFileT,
   withoutAsOf,
+  withoutSource,
   withoutSpend,
   workerUsagePath,
 } from '@talos-app/protocol'
 import type { Logger } from '../log.ts'
+import { mainSessionHome } from '../main-wake.ts'
 import type { SpendMeter } from '../usage/spend-meter.ts'
 
 type MainTrack = { session: string; key: string; busy: boolean; asOf: string | undefined }
@@ -91,8 +93,10 @@ export class UsagePool {
   }
 
   /** Reads each thread session's usage file (the hub's poll). */
-  readThreads(talosHome: string, file: WorkersFileT | null, nowMs: number): void {
+  readThreads(talosHome: string, file: WorkersFileT | null, nowMs: number, mainSession?: string): void {
     this.spend?.tick(nowMs) // the poll is the meter's clock
+    if (mainSession) this.readThread('#main', workerUsagePath(mainSessionHome(talosHome), 'main'), mainSession, nowMs)
+    else this.threads.delete('#main')
     if (!file) return
     const seen = new Set<string>()
     for (const [thread, e] of Object.entries(file.threads)) {
@@ -101,7 +105,7 @@ export class UsagePool {
       seen.add(thread)
       this.readThread(thread, workerUsagePath(talosHome, thread), e.session_id, nowMs)
     }
-    for (const t of [...this.threads.keys()]) if (!seen.has(t)) this.threads.delete(t)
+    for (const t of [...this.threads.keys()]) if (t !== '#main' && !seen.has(t)) this.threads.delete(t)
   }
 
   private readThread(thread: string, path: string, sessionId: string, nowMs: number): void {
@@ -158,6 +162,8 @@ export class UsagePool {
   forApp(state: SessionStateT, nowMs: number): SessionStateT {
     const pooled = this.readings(state, nowMs)
     const timed = this.asOfOk ? pooled : withoutAsOf(pooled)
-    return { ...state, rate_limits: this.spendOk ? timed : withoutSpend(timed) }
+    const dollars = this.spendOk ? timed : withoutSpend(timed)
+    // `source` is the bridge's own marker (usage.json): it never goes out
+    return { ...state, rate_limits: withoutSource(dollars) }
   }
 }

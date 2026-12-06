@@ -55,6 +55,10 @@ Use these paths in `config_propose`.
 - `settings_lock` (Lock Talos settings): true; only the owner turns it off. Small change. Only `true` is accepted. Only the owner turns the lock off.
 - `dedicated` (Thread sessions): true to let threads have their own sessions, false to turn them all off. Matters more: its card is marked high. Turning it on lets threads start sessions that use the owner's Claude plan.
 - `theme` (Colour theme): a whole custom theme object, see the talos-theme skill: only the allowed tokens, typed values and readable contrast; applied at once when the owner asked for it, else a card with a preview. Matters more: its card is marked high. Draft it with the `talos-theme` skill; do not build the value from this list.
+- `sdk_default` (New threads use the SDK runtime): true or false; the Mac app applies it. Matters more: its card is marked high.
+- `auto_update` (Update the Mac app by itself): true or false; the Mac app applies it. Matters more: its card is marked high.
+- `unstick_main` (Unstick Main by itself): true or false; the Mac app applies it. Small change.
+- `keep_awake_on_ac` (Keep the Mac awake on power): true or false; the Mac app applies it. Small change.
 
 ## One thread's fields
 

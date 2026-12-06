@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { alwaysAllowRules, withoutGoneThreadRules, workerAlwaysRules } from '../src/always-rules.ts'
 import { mainLaunchArgs, mainLaunchPath } from '../src/guards/main-launch.ts'
-import { allowProblem } from '../src/supervisor/worker-allow.ts'
+import { allowProblem, CHANNEL_TOOLS } from '../src/supervisor/worker-allow.ts'
 import { fsProbe, stateFileAllowRules } from '../src/supervisor/worker-policy.ts'
 import { buildWorkerSpec, validateSpec, type WorkerInputs, WorkerSpecRefused } from '../src/supervisor/worker-spec.ts'
 import { grantToolRules, recordedWrite, Tripwire } from '../src/tripwire.ts'
@@ -308,7 +308,7 @@ describe('a thread worker’s settings', () => {
   test('no stored rule: the file is exactly what it was', () => {
     const i = inputs()
     const spec = buildWorkerSpec(i)
-    expect(allowOf(settingsOf(spec))).toBeUndefined()
+    expect(allowOf(settingsOf(spec))).toEqual([...CHANNEL_TOOLS]) // the worker's two channel tools, nothing stored
     expect(buildWorkerSpec({ ...i, alwaysAllow: [] }).settingsJSON).toBe(spec.settingsJSON)
   })
 
@@ -316,7 +316,7 @@ describe('a thread worker’s settings', () => {
     const i = inputs({ alwaysAllow: ['Read(//srv/app/**)', 'Bash(echo \\(hi\\))'] })
     const spec = buildWorkerSpec(i)
     const s = settingsOf(spec) as { permissions: { allow: string[]; deny: string[] } }
-    expect(s.permissions.allow).toEqual(['Read(//srv/app/**)', 'Bash(echo \\(hi\\))'])
+    expect(s.permissions.allow).toEqual([...CHANNEL_TOOLS, 'Read(//srv/app/**)', 'Bash(echo \\(hi\\))'])
     expect(s.permissions.deny.length).toBeGreaterThan(0)
   })
 
@@ -337,7 +337,7 @@ describe('a thread worker’s settings', () => {
   test('validateSpec refuses a rule the supervisor did not write, and one it lost', () => {
     const i = inputs({ alwaysAllow: ['Bash(git status)'] })
     const spec = buildWorkerSpec(i)
-    const want = ['Bash(git status)']
+    const want = [...CHANNEL_TOOLS, 'Bash(git status)']
     expect(() => validateSpec(spec, trusted(i, spec.cwd, want))).not.toThrow()
     const s = settingsOf(spec) as { permissions: { allow: string[] } }
     const widened = {

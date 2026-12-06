@@ -124,6 +124,10 @@ describe('every settings row has a risk', () => {
       'settings_lock',
       'dedicated',
       'theme',
+      'sdk_default',
+      'auto_update',
+      'unstick_main',
+      'keep_awake_on_ac',
     ])
     const high = rows.filter(([, r]) => r.agent && r.risk === 'high').map(([p]) => p)
     expect(high).toEqual([
@@ -137,6 +141,8 @@ describe('every settings row has a risk', () => {
       'os_sandbox',
       'dedicated',
       'theme',
+      'sdk_default',
+      'auto_update',
     ])
   })
 

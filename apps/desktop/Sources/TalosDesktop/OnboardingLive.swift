@@ -18,6 +18,7 @@ enum OnboardingLive {
     deps.macPairing = LiveMacPairing(config: { model.supervisor.currentConfig() }, web: web)
     deps.thisMacPinned = { web.signedIn }
     deps.home = home
+    deps.choosePermissionMode = { agent.firstRunPermissionMode = $0 }
     deps.provision = { progress, tools, ignoreSpace in
       await provision(agent: agent, progress: progress, tools: tools, ignoreSpace: ignoreSpace, schedulerNote: { model.notice = $0 })
     }
@@ -35,6 +36,14 @@ enum OnboardingLive {
     // there is no Talos window yet to report from: a sheet says what to send and where it is
     deps.reportBug = { SetupReportSheet.present(talosWindow: web.hasRelay, openTalos: { web.show() }) }
     deps.checkSignIn = { await signInCheck(model: model) }
+    deps.readFacts = { await readFacts(model: model) }
+    deps.installClaude = { await installClaude(model: model) }
+    // read when asked: desktop.json can change while setup is open
+    deps.isSdkRuntime = {
+      isSdkRuntime(
+        desktop: FileManager.default.contents(atPath: SupervisorController.configPath),
+        bridgeConfig: FileManager.default.contents(atPath: model.workersHome + "/config.json"))
+    }
     deps.appleApps = LiveApps()
     deps.askAppleAgain = { _ = ProcessRunner.run(["/usr/bin/xcode-select", "--install"], timeout: 15) }
     deps.hasRelay = { web.hasRelay }
@@ -164,6 +173,32 @@ enum OnboardingLive {
     case .confirmClone: return .stopped(.needsChoice(log: "a recorded copy of Talos was not accepted"))
     default: return .stopped(.needsChoice(log: "setup ended in an unexpected state"))
     }
+  }
+
+  /// Whether Main runs on the SDK, by the same rule the supervisor uses (`MainRuntimeChoice`). A file that does not say, or says something
+  /// invalid, is the terminal path: nothing starts on the SDK by guess.
+  static func isSdkRuntime(desktop: Data?, bridgeConfig: Data?) -> Bool {
+    MainRuntimeChoice.read(desktop: desktop, bridgeConfig: bridgeConfig).runtime == .sdk
+  }
+
+  /// `talos-app ready --json`, read and parsed off the main thread. nil: the command was not found, did not finish, or said something else.
+  static func readFacts(model: SupervisorController) async -> ReadyFacts? {
+    let config = model.configNow
+    return await Task.detached {
+      guard let r = TalosAppCLI.resolve(config: config), let out = TalosAppCLI.run(r, ["ready", "--json"], timeout: 60), out.status == 0 else { return nil }
+      // the command prints one JSON object; the pty may add a carriage return and, rarely, a notice line before it
+      guard let start = out.text.firstIndex(of: "{") else { return nil }
+      return ReadyFacts.parse(Data(out.text[start...].utf8))
+    }.value
+  }
+
+  /// `talos-app claude install`: the one command behind the Install Claude button. true when it exited 0 (done, or already there).
+  static func installClaude(model: SupervisorController) async -> Bool {
+    let config = model.configNow
+    return await Task.detached {
+      guard let r = TalosAppCLI.resolve(config: config), let out = TalosAppCLI.run(r, ["claude", "install"], timeout: 660) else { return false }
+      return out.status == 0
+    }.value
   }
 
   static func signInCheck(model: SupervisorController) async -> OnboardingCoordinator.SignInCheck {

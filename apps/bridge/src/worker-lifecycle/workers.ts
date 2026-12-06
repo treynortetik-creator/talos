@@ -22,30 +22,22 @@ import { type CeilingAxis, subThreadCheck } from '../supervisor/worker-policy.ts
 import { takeLook, workersJsonPath } from '../worker/files.ts'
 import { CutTurns } from './cut-turn-wiring.ts'
 import type { WorkerAsked } from './interface.ts'
+import { checkLaunchChanges } from './launch-changes.ts'
 import { owe, persisted, restored, typeOwedPointer, wakeTooOld } from './owed-pointer.ts'
+import { handOverToSdk, holdForSdk, holdsThread, paneSlots, takeFromSdk } from './switch.ts'
 import { enterAt, legalMove, moveTo } from './transitions.ts'
 import { UpdateRestarts } from './update-restart.ts'
 import { WakeReader } from './wake-reader.ts'
-import { blankWorker } from './worker-blank.ts'
+import { blankWorker, newWorker } from './worker-blank.ts'
 import { declinedTrustText, forgetDeclined, type OfferTarget, WorkerDialogs } from './worker-dialogs.ts'
 import { askedOf, exitedEvent, turnEndedEvent } from './worker-events.ts'
 import { folderHeldBy, freedClaims } from './worker-folder.ts'
 import { activeNow, NEW_BUSY_WATCH, noteScreen } from './worker-idle.ts'
-import {
-  folderMoved,
-  folderOf,
-  lastFolder,
-  launchCheck,
-  launchedRecord,
-  refusedSubCheck,
-  stuck,
-  subFenceProblem,
-  unread,
-  wantedFolder,
-} from './worker-launch.ts'
+import { folderMoved, folderOf, lastFolder, launchedRecord, stuck, unread } from './worker-launch.ts'
+import { askLiveSession, keepLiveSession } from './worker-live-session.ts'
 import { promptName, stateAfterSignin, WorkerNotices } from './worker-notices.ts'
 import { offerTargetOf } from './worker-offer-target.ts'
-import { MISSING, readRegistry, refuseSetAside } from './worker-registry.ts'
+import { MISSING, type RegistryAside, readRegistry, refuseSetAside } from './worker-registry.ts'
 import { type LookWhy, lookAtPane, seedAttached } from './worker-repair.ts'
 import { reviveOwed } from './worker-revive.ts'
 import { WorkerSlots } from './worker-slots.ts'
@@ -66,6 +58,8 @@ import {
 } from './workers-file.ts'
 
 const PUBLISH_EVERY_S = 5
+/** How long a park waits for the pane's live conversation id before it signals anyway (monotonic s). */
+const LIVE_READ_S = 5
 
 export class WorkerManager {
   private queue: Promise<void> = Promise.resolve()
@@ -90,7 +84,7 @@ export class WorkerManager {
   /** The `threads` entries of threads also listed as set aside: not adopted or touched, written back as read. */
   private kept: Record<string, unknown> = {}
   /** Threads the Mac set aside as unreadable in the file read at start (`unreadable_threads`): written back as read, never started. */
-  private aside: Record<string, unknown> = {}
+  private aside: RegistryAside = { entries: {} }
 
   readonly notices: WorkerNotices // lifecycle testing hooks read when its posts are answered (testing.ts)
   private readonly wakes: WakeReader
@@ -121,6 +115,7 @@ export class WorkerManager {
       turnCut: (w, why) => this.notices.turnCut(w.id, w.notes, why),
       backgroundCut: (w, text) => this.notices.backgroundCut(w.id, w.notes, text),
       computerBusy: (w) => this.notices.computerBusy(w.id, w.notes),
+      sdkLive: () => d.sdkLive?.() ?? 0,
       procs: d,
     })
     this.dialogs = new WorkerDialogs({
@@ -158,6 +153,16 @@ export class WorkerManager {
     const run = this.queue.then(f, f)
     this.queue = run.catch((e) => this.d.audit('worker_error', { error: String((e as Error)?.message ?? e) }))
     return run
+  }
+
+  /** Does this engine hold the thread (before its first look, a session or pid, or the hand-over to the SDK not done)? The SDK starts only when not. */
+  holds(threadId: string): boolean {
+    return holdsThread(threadId, this.workers.get(threadId), this.adoptPending)
+  }
+
+  /** The panes holding a slot now, counted live (the SDK side reads this, not the last published file). */
+  slotCount(): number {
+    return paneSlots(this.workers.values())
   }
 
   /** The state of one thread's session ('off' when it has none). */
@@ -202,12 +207,22 @@ export class WorkerManager {
       await this.adopt()
       if (this.frozen) return
       const pending = (id: string) => this.adoptPending?.has(id) === true
+      const mine = { home: this.d.home, known: this.known, sdkOwns: this.d.sdkOwns, pending, wallMs: this.d.wallMs }
+      takeFromSdk({
+        ...mine,
+        pending: (id) => pending(id) || Object.hasOwn(this.aside, id),
+        get: (id) => this.workers.get(id),
+        make: (t) => this.worker(t),
+        publish: () => this.publish(),
+      })
       this.freeClaims(this.workers.values(), pending) // before a pointer owed to a failed thread is dropped for it
       await reviveOwed(this, pending)
       for (const t of this.known) {
         if (pending(t.id)) continue // a wake waits until the session is adopted or found gone
         if (takeLook(this.d.home, t.id)) await this.look(this.workers.get(t.id), 'nudge') // the hub refused a hello: only a look
-        const act = (w: WakeFileT) => this.onWake(t.id, w.action, Date.parse(w.at), w.reason)
+        const act = async (w: WakeFileT) => {
+          if (w.action !== 'command') await this.onWake(t.id, w.action, Date.parse(w.at), w.reason) // a command is an SDK session's (the reader drops it)
+        }
         await this.wakes.take(t.id, () => this.workers.get(t.id), act) // wake-reader.ts decides, has it done, says what was
       }
       // a thread no longer dedicated (or gone from config.json) has its session stopped; never before one good list was read
@@ -219,7 +234,10 @@ export class WorkerManager {
             (w.entry.state === 'live' || w.entry.state === 'busy' || w.turnWait)
           ) {
             // as the Mac: after its turn (an owner's switch: the owner's stop limit), never a running tool killed mid-turn
-            if (w.turnWait) {
+            if (this.d.sdkThreadIds?.().has(w.id) && !w.turnWait) {
+              // A runtime change can wait through a long turn. If the owner changes back while busy, the pane stays.
+              if (!(await this.slots.isBusy(w))) this.beginEnd(w.id, 'off', 'switched_off')
+            } else if (w.turnWait) {
               w.endAs = 'off'
               this.dirty = true
             } else this.slots.requestPark(w, 'switched_off', true, 'off')
@@ -227,9 +245,11 @@ export class WorkerManager {
       this.slots.noteClock(this.d.wallMs(), this.d.now()) // a wall clock that jumped never makes a session look idle
       if (this.d.mainNarrowed?.()) this.slots.parkRunning('main_narrowed') // Main narrowed beyond its sessions' reach
       for (const w of this.workers.values()) if (!pending(w.id)) await this.advance(w)
+      if (handOverToSdk(this.d.home, this.workers, this.d.sdkThreadIds?.() ?? new Set(), pending, this.d.audit))
+        this.dirty = true
       await this.slots.retryHeld()
       await this.slots.enforceCap()
-      this.checkLaunchChanges(pending)
+      checkLaunchChanges(this, pending)
       await this.updates.tick(pending) // after the sessions advanced, before workers.json is written
       this.publishIfDue()
     })
@@ -273,7 +293,7 @@ export class WorkerManager {
       const rawThreads = reg.rawThreads
       this.rawPrev = rawThreads
       for (const [id, e] of Object.entries(reg.prev?.threads ?? {})) {
-        if (Object.hasOwn(this.aside, id)) {
+        if (Object.hasOwn(this.aside.entries, id)) {
           this.kept[id] = rawThreads[id] ?? e // the hub reads it as unavailable: never probed, parked, re-checked or started
           continue
         }
@@ -361,12 +381,13 @@ export class WorkerManager {
     return (exit) => void this.serial(async () => this.onExit(w, pid, exit))
   }
 
-  /** workers.json is there and cannot be read: said once to the owner (the update line's way), audited once; the read is tried again each beat. */
+  /** Freeze and audit at once. Tell the owner once the file has stayed unreadable for two beats. */
   private freeze(): void {
-    if (!this.frozen) this.d.audit('workers_file_unreadable', { path: workersJsonPath(this.d.home) })
+    const alreadyFrozen = this.frozen
+    if (!alreadyFrozen) this.d.audit('workers_file_unreadable', { path: workersJsonPath(this.d.home) })
     this.frozen = true
     this.frozenThread ??= this.d.defaultThread?.() ?? null
-    if (this.frozenThread)
+    if (alreadyFrozen && this.frozenThread)
       this.notices.workersUnreadable(
         this.frozenThread,
         WORKERS_UNREADABLE_NOTICE.file.id,
@@ -410,22 +431,7 @@ export class WorkerManager {
   private worker(t: WorkerThread): WorkerRuntime {
     let w = this.workers.get(t.id)
     if (!w) {
-      w = blankWorker(
-        t.id,
-        enterAt('off', {
-          session_id: null,
-          previous_ids: [],
-          tmux: `t-${t.id}`,
-          pane_pid: 0,
-          cwd: t.cwd,
-          model: t.model,
-          started_at: null,
-          last_turn_at: null,
-          parked_at: null,
-          restarts: [],
-          error: null,
-        }),
-      )
+      w = newWorker(t)
       this.workers.set(t.id, w)
     }
     return w
@@ -462,10 +468,11 @@ export class WorkerManager {
     if (this.frozen)
       return this.d.audit('worker_start_refused', { thread: threadId, why: 'workers.json is unreadable' })
     if (this.adoptPending?.has(threadId)) return // its old session is still being looked for
-    if (Object.hasOwn(this.aside, threadId)) return refuseSetAside(this.d, threadId)
+    if (Object.hasOwn(this.aside.entries, threadId)) return refuseSetAside(this.d, threadId)
     const t = this.known.find((x) => x.id === threadId)
     if (!t) return this.d.audit('worker_start_refused', { thread: threadId, why: 'not a dedicated thread' })
     const w = this.worker(t)
+    if (this.d.sdkOwns?.(threadId)) return holdForSdk(w, this.d, opts.forPointer === true, opts.fresh === true) // the SDK side still ends its session
     const s = w.entry.state
     if (s !== 'off' && s !== 'parked' && s !== 'failed') return // starting, live or on its way down: nothing to do
     // a pane that is this thread's own session is taken as it is, before a start could clear it (worker-repair.ts)
@@ -552,6 +559,7 @@ export class WorkerManager {
     host.onExit((exit) => void this.serial(async () => this.onExit(w, pid, exit)))
     w.startedAt = this.d.now()
     w.parkAt = null
+    w.liveRead = null
     w.killed = false
     w.endAs = null
     w.asked = null
@@ -613,10 +621,38 @@ export class WorkerManager {
     } else if (!this.move(w, endAs === 'off' ? 'stopping' : 'parking')) return
     this.cuts.atRestart(w, s, why, endAs) // a restart that ran out of waiting on a working turn: run again after it
     w.endAs = endAs
-    w.parkAt = this.d.now()
+    w.parkAt = null // stamped when the SIGTERM really goes (terminate): the grace is never spent asking for the live id
     w.entry = status.withStopped(w.entry, why, w.afterPark !== null && endAs !== 'off')
     this.dirty = true
     this.slots.notePark(w, endAs, why) // its log line, the background work it cuts read before the signal
+    // a park keeps the conversation the pane runs NOW (an owner's /clear or /resume moved it off the launch's id): asked before
+    // the signal, since the pane's pid answers only while it lives; the next start resumes what was kept (BSUP-6). The read runs
+    // off the serial queue, so one pane's slow answer holds up no one else, and it waits LIVE_READ_S at most (advance() sends
+    // the signal when the wait is over)
+    const env = w.baseEnv ?? this.d.loginEnv.current()
+    const switchingToSdk = why === 'switched_off' && this.d.sdkThreadIds?.().has(threadId)
+    if ((endAs === 'parked' || switchingToSdk) && this.d.liveSessionId && w.entry.pane_pid > 0 && env) {
+      const pid = w.entry.pane_pid
+      w.liveRead = { since: this.d.now(), pid, sent: false }
+      void askLiveSession(this.d, pid, env).then((live) =>
+        this.serial(async () => {
+          this.dirty = keepLiveSession(w, pid, live, this.d.audit) || this.dirty
+          this.signalAfterRead(w)
+        }),
+      )
+    } else this.terminate(w)
+  }
+
+  /** The signal of a park that waited for the live id: once, when the answer is in or LIVE_READ_S has passed. */
+  private signalAfterRead(w: WorkerRuntime): void {
+    const r = w.liveRead
+    if (!r || r.sent) return
+    r.sent = true
+    if (w.entry.pane_pid === r.pid && (w.entry.state === 'parking' || w.entry.state === 'stopping')) this.terminate(w)
+  }
+
+  private terminate(w: WorkerRuntime): void {
+    w.parkAt = this.d.now()
     if (!w.host?.signal('SIGTERM')) w.killed = true // nothing to signal: the exit (or the probe) settles it
   }
 
@@ -679,7 +715,7 @@ export class WorkerManager {
     reason: 'message' | 'card_action' | 'control' | 'governor' = 'control',
   ): Promise<void> {
     this.d.audit('worker_wake', { thread: threadId, action, reason })
-    if (Object.hasOwn(this.aside, threadId)) return refuseSetAside(this.d, threadId) // nothing is done for it, whatever was asked
+    if (Object.hasOwn(this.aside.entries, threadId)) return refuseSetAside(this.d, threadId) // nothing is done for it, whatever was asked
     const w0 = this.workers.get(threadId)
     if (action !== 'park' && action !== 'pointer' && this.slots.staleWake(w0, wakeAtMs)) return
     if (action !== 'park') await this.look(w0, 'wake') // before a start, and before a failed entry drops a pointer
@@ -805,6 +841,7 @@ export class WorkerManager {
       }
       case 'parking':
       case 'stopping':
+        if (w.liveRead && !w.liveRead.sent && now - w.liveRead.since >= LIVE_READ_S) this.signalAfterRead(w)
         if (w.turnWait) return this.slots.waitTurn(w, w.turnWait)
         if (!w.killed && w.parkAt !== null && now - w.parkAt >= WORKER_TIMING.park_grace_s) {
           w.killed = true
@@ -921,52 +958,7 @@ export class WorkerManager {
   }
 
   /** Since when (monotonic s) a running sub-thread's settings have said its start would be refused (worker-launch.ts). */
-  private subRefusedSince = new Map<string, number>()
-
-  /**
-   * A running session whose folder, model, effort or MCP list differs from what it was started with, the difference having stood
-   * for launch_change_settle_s, is restarted (the Mac's checkLaunchChanges): after its turn, through `stopping` with the capped wait
-   * (not the owner's stop limit: a saved setting is not a tap), or at once when it is stuck. A new folder is a fresh conversation.
-   */
-  private checkLaunchChanges(pending: (id: string) => boolean): void {
-    for (const w of this.workers.values()) {
-      const t = this.known.find((x) => x.id === w.id)
-      const refused = refusedSubCheck(w, t, {
-        pending: pending(w.id),
-        now: this.d.now(),
-        since: this.subRefusedSince,
-        fence: (x, r) => subFenceProblem(x, r, this.d.parentFolderProblem),
-      })
-      if (refused === 'park') {
-        this.d.audit('worker_sub_refused', { thread: w.id })
-        w.afterPark = null
-        this.slots.requestPark(w, 'sub_refused', false)
-        this.dirty = true
-      }
-      if (refused !== 'none') continue
-      const fire = launchCheck(w, t, {
-        pending: pending(w.id),
-        now: this.d.now(),
-        real: (c) => (t && c === t.cwd ? folderOf(t, this.d.realFolder) : (this.d.realFolder ?? wantedFolder)(c)),
-      })
-      if (!fire) continue
-      this.d.audit('worker_launch_changed', {
-        thread: w.id,
-        changed: fire.kind === 'fresh' ? 'cwd' : fire.changed.join(','),
-      })
-      // the start after the park decides fresh or resume from the folder as it is then (startNow): a change back resumes
-      const after = { fresh: false }
-      if (stuck(w)) {
-        w.afterPark = after
-        this.beginEnd(w.id, 'parked', 'config')
-      } else {
-        this.slots.requestPark(w, 'config', false)
-        // only once it is on its way down: a move refused leaves nothing to start after
-        if (w.entry.state === 'stopping') w.afterPark = after
-      }
-      this.dirty = true
-    }
-  }
+  readonly subRefusedSince = new Map<string, number>() // read by launch-changes.ts
 
   private publishIfDue(): void {
     const needs = status.needsYouSignature(this.workers.values())
@@ -987,10 +979,10 @@ export class WorkerManager {
       mainPanePid: this.d.mainPanePid(),
       threads,
       own,
-      aside: this.aside,
+      aside: this.aside.entries,
       kept: this.kept,
     })
-    writeWorkersFile(this.d.home, file)
+    writeWorkersFile(this.d.home, file, this.aside.source)
     this.d.onPublish?.(file, this.ownedPgids())
     this.dirty = false
     this.needsPublished = status.needsYouSignature(this.workers.values())

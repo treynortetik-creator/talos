@@ -1,0 +1,234 @@
+import { join, resolve } from 'node:path'
+import { removeFile } from '../fsutil.ts'
+import { holdMainInbound, MAIN_SWITCH_REFRESH_MS, MAIN_TURN_FILE } from '../main-wake.ts'
+import type { MainAskCards } from '../sdk-thread/main-asks.ts'
+import type { SdkQueryFn } from '../sdk-thread/port.ts'
+import { holdMainTerminalHandover, mainTerminalRequested } from '../sdk-thread/terminal-flip.ts'
+import { escHintShown } from '../worker-lifecycle/index.ts'
+import { APP_PANE_WAIT_LINE, AppPaneMain, type PaneMain } from './app-pane-main.ts'
+import { type MainDeps, MainSupervisor } from './main.ts'
+import { restoredPaneArgs } from './main-permission-state.ts'
+import { MainSdkHost } from './main-sdk.ts'
+import { claudeIsReady, draftPresent } from './screen.ts'
+
+/** A Mac: the app runs Main's pane (`cli`), and this says whether that pane is gone (app-pane-main.ts appPaneGone). */
+export type MacMain = { paneGone: () => Promise<boolean> }
+
+export class MainRuntime {
+  private readonly cli: PaneMain
+  private readonly appPane?: AppPaneMain
+  private ownerStopped = false
+  private readonly sdk: MainSdkHost
+  private active: PaneMain | MainSdkHost
+  private queue = Promise.resolve()
+  private switching = false
+  private heldHome?: string
+  private heldAt = 0
+  private fleetRefusalReported = false
+  private halted = false
+  constructor(
+    private readonly home: string,
+    private readonly d: MainDeps,
+    queryFn?: SdkQueryFn,
+    cards: MainAskCards = {}, // Main on the SDK: its asks become the owner's cards through the live bridge's hub socket
+    private readonly mac?: MacMain,
+  ) {
+    this.appPane = mac ? new AppPaneMain(d) : undefined
+    this.cli =
+      this.appPane ??
+      new MainSupervisor({
+        ...d,
+        paneArgs: (args, dir, env, id) =>
+          restoredPaneArgs(resolve(dir, env.TALOS_APP_HOME ?? home), id, args, dir, env, d.tell),
+      })
+    this.sdk = new MainSdkHost(
+      d,
+      home,
+      queryFn,
+      undefined,
+      cards,
+      mac
+        ? async () => {
+            const c = d.config()
+            if ('error' in c || c.runtime !== 'sdk') return 'Main waits: the owner now wants the pane'
+            return (await mac.paneGone()) ? null : APP_PANE_WAIT_LINE
+          }
+        : undefined,
+    )
+    this.active = this.cli
+  }
+  private bridgeHome(cfg = this.d.config()) {
+    return 'error' in cfg
+      ? this.home
+      : resolve(cfg.agentDir, this.active.launchEnv()?.env.TALOS_APP_HOME ?? cfg.env.TALOS_APP_HOME ?? this.home)
+  }
+  /** A turn the SDK host left cut is not Main's to continue once Main has run on the pane; the pane's own session goes on. */
+  private clearCutMarkerOnPane() {
+    if (this.cli.status().panePid === null) return
+    removeFile(join(this.bridgeHome(), MAIN_TURN_FILE))
+  }
+  private writeHold(home: string) {
+    holdMainInbound(home, true)
+    this.heldHome = home
+    this.heldAt = this.d.wallMs()
+  }
+  private releaseHold() {
+    if (this.heldHome) holdMainInbound(this.heldHome, false)
+    this.heldHome = undefined
+  }
+  private desired() {
+    const c = this.d.config()
+    if ('error' in c) return this.active
+    if (c.sdkRefusedForFleetLead && !this.fleetRefusalReported) this.d.audit('main_sdk_fleet_lead_refused')
+    this.fleetRefusalReported = !!c.sdkRefusedForFleetLead
+    if (c.runtime !== 'sdk') return this.cli
+    // on the Mac app's home `cli` is the app's pane (AppPaneMain runs nothing): a terminal request never moves Main off the SDK here
+    if (this.mac) return this.sdk
+    return mainTerminalRequested(this.bridgeHome(c), this.d.wallMs()) ? this.cli : this.sdk
+  }
+  private serial(fn: () => Promise<void>) {
+    const next = this.queue.then(() => {
+      if (!this.halted) return fn()
+    })
+    this.queue = next.catch(() => {})
+    return next
+  }
+  status() {
+    return this.active.status()
+  }
+  clientActivities() {
+    return this.active === this.sdk ? Promise.resolve([]) : this.d.host.clientActivities()
+  }
+  signedOut() {
+    return this.active.signedOut()
+  }
+  launchEnv() {
+    return this.active.launchEnv()
+  }
+  halt() {
+    this.halted = true
+    this.releaseHold()
+    this.active.halt()
+  }
+  sdkIdle() {
+    return this.sdk.idle()
+  }
+  async idle() {
+    await this.queue
+    await this.active.idle()
+  }
+  detach() {
+    this.active.detach()
+  }
+  attachOrStart(allow: boolean) {
+    return this.serial(async () => {
+      this.ownerStopped = !allow
+      // Adopt a surviving pane before considering a switch. Two Main sessions must never share the bridge.
+      this.heldHome = this.bridgeHome()
+      this.releaseHold()
+      if (this.desired() === this.cli) {
+        await this.cli.attachOrStart(allow)
+        return this.clearCutMarkerOnPane()
+      }
+      await this.cli.attachOrStart(false)
+      if (this.cli.status().panePid !== null) return this.clearCutMarkerOnPane()
+      // a Mac: the app's pane may still be up (it is not ours to adopt, only to wait for)
+      if (this.mac && !(allow && (await this.paneGone()))) return this.waitForAppPane(allow)
+      this.active = this.sdk
+      await this.sdk.attachOrStart(allow)
+    })
+  }
+  start(opts: { anyway?: boolean } = {}) {
+    return this.serial(async () => {
+      this.ownerStopped = false
+      if (
+        this.active.status().panePid === null &&
+        ['idle', 'stopped', 'blocked'].includes(this.active.status().phase)
+      ) {
+        const next = this.desired()
+        if (this.mac && next === this.sdk && this.active === this.cli && !(await this.paneGone()))
+          return this.waitForAppPane(true)
+        this.active = next
+      }
+      if (this.active === this.cli) {
+        await this.sdk.bridge.close()
+        await this.cli.start(opts)
+        this.clearCutMarkerOnPane()
+      } else await this.sdk.start()
+    })
+  }
+  stop(opts: { quiet?: boolean } = {}) {
+    return this.serial(async () => {
+      this.ownerStopped = true
+      this.switching = false
+      this.releaseHold()
+      await this.active.stop(opts)
+    })
+  }
+  private paneGone() {
+    return this.mac ? this.mac.paneGone() : Promise.resolve(true)
+  }
+  private async waitForAppPane(wanted: boolean) {
+    await this.sdk.bridge.close()
+    this.active = this.cli
+    if (this.appPane) this.appPane.waiting = wanted
+    await this.cli.tick()
+  }
+  tick() {
+    return this.serial(async () => {
+      const desired = this.desired()
+      if (this.mac && this.active === this.cli && !this.switching) {
+        // cli to sdk on a Mac: nothing of ours stops. The SDK starts once the app's pane is gone, never before.
+        const wants = desired === this.sdk && !this.ownerStopped
+        if (wants && (await this.paneGone())) {
+          this.d.audit('main_runtime_sdk_after_app_pane')
+          this.active = this.sdk
+          this.releaseHold()
+          if (this.appPane) this.appPane.waiting = false
+          await this.sdk.start()
+        } else if (this.appPane) this.appPane.waiting = wants
+      }
+      if (!this.switching && desired === this.active) this.releaseHold()
+      if (
+        !this.switching &&
+        desired !== this.active &&
+        this.active === this.sdk &&
+        ['waiting_to_restart', 'starting', 'blocked'].includes(this.sdk.status().phase)
+      ) {
+        // a SDK that is not running (backing off after a crash, starting, or held for the app) and the owner now wants the pane:
+        // nothing runs, so nothing waits for idle, and it must not start again beside the pane
+        this.switching = true
+        await this.sdk.stop({ quiet: true })
+      }
+      if (!this.switching && desired !== this.active && this.active.status().phase === 'running') {
+        if (this.active === this.cli && !this.heldHome) {
+          const home = this.bridgeHome()
+          this.writeHold(home)
+        } else if (this.heldHome && this.d.wallMs() - this.heldAt >= MAIN_SWITCH_REFRESH_MS) {
+          // The bridge ignores an old hold, so one that still waits is written again.
+          this.writeHold(this.heldHome)
+        }
+        const idle = this.active === this.sdk ? this.sdk.turnIdle() : await this.cliTurnIdle()
+        if (idle) {
+          // The idle check can be slow; the stop that follows can be too. The hold must still be fresh for both.
+          if (this.heldHome) this.writeHold(this.heldHome)
+          if (this.active === this.sdk) holdMainTerminalHandover(this.bridgeHome(), this.d.wallMs())
+          this.switching = true
+          await this.active.stop({ quiet: true })
+        }
+      }
+      await this.active.tick()
+      if (this.switching && this.active.status().phase === 'stopped') {
+        this.switching = false
+        this.active = this.desired()
+        this.releaseHold()
+        if (this.active === this.cli) await this.sdk.bridge.close()
+        await this.active.start()
+      }
+    })
+  }
+  private async cliTurnIdle() {
+    const rows = await this.d.host.visibleRows()
+    return rows !== null && claudeIsReady(rows) && draftPresent(rows) === false && !escHintShown(rows)
+  }
+}

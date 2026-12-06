@@ -173,6 +173,8 @@ export type FakeWorkerPortOptions = {
   }
   /** Where a session's transcript is (none: not found). */
   transcript?: (cwd: string, sessionId: string) => string | null
+  /** The conversation the pane with this pid runs now (none: the port cannot tell). */
+  liveSessionId?: (pid: number) => Promise<string | null>
   /** False once the host may not run any more (its lock was taken). */
   mayRun?: () => boolean
   /** The process table the background-work look reads (none: an empty one). */
@@ -183,6 +185,8 @@ export type FakeWorkerPortOptions = {
   paneProof?: (pid: number, nonce: string) => boolean
   /** Where everything the lifecycle sends out is also recorded, in order (a golden trace). */
   trace?: (e: unknown[]) => void
+  /** The SDK runner beside it (WorkerPort.sdk). */
+  sdk?: NonNullable<WorkerPort['sdk']>
 }
 
 /**
@@ -306,6 +310,7 @@ export function fakeWorkerPort(base: FakeClock, o: FakeWorkerPortOptions) {
       },
       loginEnv,
       sessionSaved: (_cwd, id) => o.saved?.(id) ?? false,
+      ...(o.liveSessionId ? { liveSessionId: (pid: number) => o.liveSessionId?.(pid) ?? Promise.resolve(null) } : {}),
       ...(o.transcript ? { transcriptPath: (cwd: string, id: string) => o.transcript?.(cwd, id) ?? null } : {}),
       newSessionId: () => `11111111-2222-3333-4444-${String(++ids).padStart(12, '0')}`,
     },
@@ -325,6 +330,7 @@ export function fakeWorkerPort(base: FakeClock, o: FakeWorkerPortOptions) {
       if (out === 'sent') posts.push([thread, text])
       return out
     },
+    ...(o.sdk ? { sdk: o.sdk } : {}),
     audit: (e, f) => {
       trace(['audit', e, f ?? null])
       audit.push([e, f])

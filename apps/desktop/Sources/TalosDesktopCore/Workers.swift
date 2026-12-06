@@ -466,10 +466,15 @@ public struct ThreadSessionSettings: Equatable, Sendable {
   /// (it restarts nothing), and a start whose folder it hides is refused (`unreadFolderField`). The MCP list is not among them: one that
   /// cannot be read is the empty list, and a narrowing is never put off.
   public var optsUnread: [String] = []
+  /// `config.threads[].runtime` is `sdk`: the bridge runs this thread's session inside itself (the Agent SDK), not in a pane. Nothing here starts
+  /// it; the app only hands the SDK host its facts for the thread's folder (SdkHostFacts).
+  public var runtimeSdk = false
   public init(
     threadId: String, cwd: String? = nil, model: String = "inherit", effort: String? = nil, idleParkMin: Int = 30,
-    mcpAllow: [String]? = nil, sub: SubThreads.Launch? = nil, optsUnread: [String] = [], name: String? = nil, compactWindow: Int? = nil
+    mcpAllow: [String]? = nil, sub: SubThreads.Launch? = nil, optsUnread: [String] = [], name: String? = nil, compactWindow: Int? = nil,
+    runtimeSdk: Bool = false
   ) {
+    self.runtimeSdk = runtimeSdk
     self.compactWindow = compactWindow
     self.name = name
     self.optsUnread = optsUnread
@@ -559,6 +564,10 @@ public struct DedicatedSettings: Equatable, Sendable {
   public var maxLive: Int
   /// Dedicated threads, after the same front-door rules as the protocol's `threadSessionMode`.
   public var threads: [String: ThreadSessionSettings]
+  /// The dedicated threads whose `runtime` is `sdk`: the bridge's runner has them, not a pane. They are NOT in `threads`, so every pane path
+  /// (start, wake, adopt, restart on update, resume) treats them as not dedicated; the app only parks a pane left from before, hands the
+  /// session over (`SdkHandoff`, WorkerSdkHandover.swift) and gives the SDK host its facts for their folders.
+  public var sdkThreads: [String: ThreadSessionSettings] = [:]
   /// The `config.threads` entries that are not a thread (not an object, or an object with no text id or no text `kind`), by position from 1. Each is left
   /// out and the rest is read. Never "the whole config cannot be read": that would keep every session on the last good list, which can
   /// be wider than what the owner just wrote. Leaving one out can only remove threads, and a parent left out makes its sub-threads
@@ -589,10 +598,11 @@ public struct DedicatedSettings: Equatable, Sendable {
   }
 
   /// Parses the agent config. Anything missing or odd reads as off; a thread that can't be dedicated is left out.
-  public static func parse(_ data: Data) -> DedicatedSettings { readable(data) ?? .off }
+  public static func parse(_ data: Data, sdkDefault: Bool = false) -> DedicatedSettings { readable(data, sdkDefault: sdkDefault) ?? .off }
 
-  /// nil when the file isn't a JSON object: a half-saved hand edit must not read as "off" and park every worker.
-  public static func readable(_ data: Data) -> DedicatedSettings? {
+  /// nil when the file isn't a JSON object: a half-saved hand edit must not read as "off" and park every worker. `sdkDefault` is the
+  /// desktop.json switch (`SdkDefault`): with it on, a thread with no `runtime` of its own is the runner's, as on the bridge's side.
+  public static func readable(_ data: Data, sdkDefault: Bool = false) -> DedicatedSettings? {
     guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
     // present but not what we wrote: unreadable, not "off"
     if let raw = root["dedicated"], !(raw is [String: Any]) { return nil }
@@ -603,6 +613,7 @@ public struct DedicatedSettings: Equatable, Sendable {
     let maxLive = min(6, max(1, (d?["max_live"] as? Int) ?? 3))
     let defaultThread = root["default_thread"] as? String
     var out: [String: ThreadSessionSettings] = [:]
+    var sdkOut: [String: ThreadSessionSettings] = [:]
     // an entry that is not a thread is left out, by position; the rest is read
     let entries = (root["threads"] as? [Any]) ?? []
     let all = entries.compactMap { $0 as? [String: Any] }
@@ -625,13 +636,16 @@ public struct DedicatedSettings: Equatable, Sendable {
         cwd = sub?.parentCwd
         sub?.parentCwd = nil
       }
-      out[id] = ThreadSessionSettings(
+      let isSdk = SdkDefault.runtimeIsSdk(t, on: sdkDefault)
+      let made = ThreadSessionSettings(
         threadId: id, cwd: cwd, model: (sub == nil ? raw["model"] as? String : eff.model) ?? "inherit",
         effort: sub == nil ? raw["effort"] as? String : eff.effort, idleParkMin: idle, mcpAllow: eff.mcpAllow, sub: sub,
         optsUnread: sub == nil ? ThreadSessionSettings.unreadOpts(t) : [], name: t["name"] as? String,
-        compactWindow: SubThreads.compactWindow(t))
+        compactWindow: SubThreads.compactWindow(t), runtimeSdk: isSdk)
+      if isSdk { sdkOut[id] = made } else { out[id] = made }
     }
     var settings = DedicatedSettings(enabled: true, maxLive: maxLive, threads: out)
+    settings.sdkThreads = sdkOut
     settings.droppedEntries = dropped
     settings.restartOnUpdate = JSONValue.bool(d?["restart_on_update"]) ?? true
     if let name = defaultThread, WorkerSpec.isThreadId(name) { settings.defaultThread = name }

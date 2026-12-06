@@ -147,6 +147,13 @@ export function sessionAllowWords(rules: readonly SessionRuleT[]): string {
   return `Allow ${list} for the rest of this session`
 }
 
+/**
+ * The note on a card whose request asked not to open on approve (the SDK's `defaultToNo`). It keeps Allow in the app, where Deny comes
+ * first and there is no "for this session"; a notification offers no Approve for it (any note but another channel's does that).
+ */
+export const PERMISSION_DEFAULT_NO_WARNING =
+  'Claude Code asks you to look closely at this one, so it is not approved from a notification and Deny comes first.'
+
 /** The start of the note on a card that does not show all of its call (the parts that are not shown follow). */
 export const PERMISSION_HIDDEN_PREFIX = 'Not all of this call is shown: '
 /** Kept for older imports: the prefix is the start of every hidden note (permissionHiddenWarning). */
@@ -342,6 +349,8 @@ export type ComposePermissionCardInput = {
   explain?: boolean
   /** The prompt came through the PermissionRequest hook, whose deny answer can carry the owner's note: the card offers "Deny with a note". */
   deny_note?: boolean
+  /** The request asked not to open on approve (an SDK thread's `defaultToNo`): the card carries PERMISSION_DEFAULT_NO_WARNING. */
+  default_no?: boolean
   /** Why Claude Code asked, only when the bridge could prove it (PERMISSION_ASKED_WHY_TEXT); unset otherwise. */
   asked_why?: PermissionAskedWhy
   /**
@@ -404,6 +413,8 @@ export function composePermissionCard(input: ComposePermissionCardInput): CardT 
   if (input.explain) card.explain = { status: 'pending' }
   // Same: beside the card, outside the binding, so the hash below is the same with or without it
   if (input.deny_note) card.deny_note = true
+  // Same, and kept whatever note the card ends up with: a hidden or redacted call must not lose the caution
+  if (input.default_no) card.default_no = true
   // Same: beside the card, outside the binding. Only a clean offer for this call's own tool.
   const offered = input.session_allow ? validSessionOffer(r.tool_name, input.session_allow.rules) : undefined
   if (offered) card.session_allow = { rules: offered }
@@ -412,6 +423,7 @@ export function composePermissionCard(input: ComposePermissionCardInput): CardT 
   if (input.repeated) card.warning = PERMISSION_REPEAT_WARNING
   else if (hidden.length > 0) card.warning = permissionHiddenWarning(hidden)
   else if (!permissionClientVerified(input.client_version)) card.warning = PERMISSION_OLD_CLIENT_WARNING
+  else if (input.default_no) card.warning = PERMISSION_DEFAULT_NO_WARNING
   else if (input.other_channels && input.other_channels.length > 0)
     card.warning = permissionOtherChannelNote(input.other_channels)
   card.payload_hash = payloadHash(bindingFrom(card))
@@ -462,7 +474,9 @@ const noteKeepsAllow = (w: string | undefined, hidden: readonly PermissionHidden
     ? hidden.length === 0
     : hidden.length > 0
       ? w === permissionHiddenWarning(hidden)
-      : PERMISSION_OTHER_CHANNEL_NOTE.test(w) || w === PERMISSION_OLD_CLIENT_WARNING
+      : PERMISSION_OTHER_CHANNEL_NOTE.test(w) ||
+        w === PERMISSION_OLD_CLIENT_WARNING ||
+        w === PERMISSION_DEFAULT_NO_WARNING
 
 export function permissionCardAllowsPrimary(card: PermissionAllowView): boolean {
   try {

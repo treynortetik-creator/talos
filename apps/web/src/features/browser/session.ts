@@ -67,6 +67,7 @@ export class BrowserSession {
   private input: BrowserInput | null = null
   private inputState: BrowserInputState = { waiting: 0, notSent: 0 }
   private lastSeq = 0
+  private lastDrawnSeq = 0
   /** The newest frame that is waiting while another is drawn (older ones are skipped; the credit covers them). */
   private waiting: FrameIn | null = null
   private drawing = false
@@ -78,8 +79,8 @@ export class BrowserSession {
   private redraw: unknown = null
   /** The closes of views the owner ended that are still letting go of their keys: an open waits for every one of them. */
   private leaving = new Set<Promise<void>>()
-  /** Frames in a row that were empty or too big (never tried again): the credit they hold is never given back. */
-  private unusable = 0
+  /** Whether this window contains a frame that was empty or too big to retry. */
+  private sawUnusable = false
   /** The tab of the picture last drawn, and the tab strip as the Mac last said it. */
   private drawnTab: string | null = null
   private strip: BrowserTab[] = []
@@ -173,23 +174,28 @@ export class BrowserSession {
       leaveDone = resolve
     })
     this.leaving.add(leaving)
-    const bye = () => {
+    const bye = (sendClose: boolean) => {
       input?.stop()
-      if (id && tell) void this.d.client.browser?.close(id).catch(() => {})
+      if (id && sendClose) void this.d.client.browser?.close(id).catch(() => {})
       this.leaving.delete(leaving)
       leaveDone()
     }
-    if (!input || input.isIdle()) return bye()
+    if (!input || input.isIdle()) return bye(tell)
     let done = false
-    const once = () => {
+    const once = (sendClose: boolean) => {
       if (done) return
       done = true
       this.clear(limit)
-      bye()
+      off()
+      bye(sendClose)
     }
     // a link that never answers must not keep the view open for good
-    const limit = this.timer(once, KEYS_WAIT_MS)
-    void input.settled().then(once)
+    const limit = this.timer(() => once(tell), KEYS_WAIT_MS)
+    // Keep hearing about this view while its keyups drain, even after the screen has stopped watching it.
+    const off = this.d.client.onFrame('browser.closed', (frame) => {
+      if (frame.view_id === id) once(false)
+    })
+    void input.settled().then(() => once(tell))
   }
 
   private timer(fn: () => void, ms: number): unknown {
@@ -310,7 +316,8 @@ export class BrowserSession {
           if (over()) return
         }
         if (got === 'drawn') {
-          this.unusable = 0
+          this.lastDrawnSeq = f.seq
+          this.sawUnusable = false
           this.drawnTab = f.tab_id
           const v = this.view as Extract<BrowserViewState, { phase: 'watching' }>
           this.set({ ...v, url: f.url, title: f.title, w: f.w, h: f.h, tabs: this.marked() })
@@ -320,12 +327,13 @@ export class BrowserSession {
         }
         // A frame that was not drawn moves nothing the owner sees (the size clicks are scaled by, the address, the title) and is NOT
         // acked: the bridge aims clicks by the pictures it knows were drawn, so an ack here would make it aim by one that was not.
-        if (got === 'unusable') {
-          // never tried again, and its credit is never given back: three in a row would freeze the picture, so the view ends
-          if (++this.unusable >= BROWSER_WINDOW_FRAMES) return this.onBroken(BROWSER_WORDS.unusable)
-          continue
-        }
-        // Try the newest undrawn frame again until it draws, a newer frame replaces it, or the view ends.
+        if (got === 'unusable') this.sawUnusable = true
+        // Empty or oversized frames and failed decodes both keep their credit until a newer frame draws.
+        // If that window is full and nothing newer is waiting, end the view instead of leaving a frozen picture.
+        if (this.sawUnusable && f.seq - this.lastDrawnSeq >= BROWSER_WINDOW_FRAMES && this.waiting === null)
+          return this.onBroken(BROWSER_WORDS.unusable)
+        if (got === 'unusable') continue
+        // a decoder that failed (twice): the newest such frame is tried again until it draws, a newer frame replaces it, or the view ends
         if (this.waiting === null) {
           this.failed = f
           this.redraw = this.timer(() => {
@@ -425,7 +433,8 @@ export class BrowserSession {
     this.offs = []
     this.waiting = null
     this.dropRedraw()
-    this.unusable = 0
+    this.lastDrawnSeq = 0
+    this.sawUnusable = false
     this.drawnTab = null
     this.strip = []
     this.held.clear()

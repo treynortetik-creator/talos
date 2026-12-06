@@ -93,9 +93,13 @@ public struct ScreenAllowedApp: Sendable, Equatable, Codable {
 public struct ScreenAllowed: Sendable {
   public let apps: [ScreenAllowedApp]
   let signing: any ScreenCodeSigning
+  /// Setting "Let my agent use any app" is on: no per-app list applies (the lock screen and the system's security prompts, in
+  /// `ScreenDenied`, still do).
+  public let anyApp: Bool
   private let memo = PidMemo()
 
-  public init(apps: [ScreenAllowedApp], signing: any ScreenCodeSigning) {
+  public init(apps: [ScreenAllowedApp], signing: any ScreenCodeSigning, anyApp: Bool = false) {
+    self.anyApp = anyApp
     self.apps = apps.compactMap { a in
       var a = a
       a.bundleID = a.bundleID.trimmingCharacters(in: .whitespaces)
@@ -111,7 +115,20 @@ public struct ScreenAllowed: Sendable {
     return apps.first { $0.bundleID == b }
   }
 
+  /// With "Let my agent use any app" on, every app with an id counts except the lock screen and the system's security prompts (the
+  /// same `ScreenDenied` rule that keeps them off the list). A missing or empty id is refused as before.
+  /// The apps in `ScreenListOnly` (system apps and every browser) stay LIST-ONLY while it is on: they work only if the owner added
+  /// them through the allowed list. Every verb goes through the app's bundle id, so this holds for keys and typing too.
+  private func anyAppPermits(_ bundleID: String?) -> Bool {
+    guard anyApp, let b = bundleID?.trimmingCharacters(in: .whitespacesAndNewlines), !b.isEmpty else { return false }
+    return !ScreenDenied.contains(b) && !ScreenListOnly.contains(b)
+  }
+
+  /// The app is on the list or the setting makes the list moot (no signature check: used only to pick the words of a refusal).
+  func covers(bundleID: String) -> Bool { anyAppPermits(bundleID) || entry(bundleID) != nil }
+
   public func allows(bundleID: String?, pid: Int32) -> Bool {
+    if anyAppPermits(bundleID) { return true }
     guard let e = entry(bundleID) else { return false }
     return memo.get(pid: pid, bundleID: e.bundleID) { signing.matches(pid: pid, app: e) }
   }
@@ -122,6 +139,7 @@ public struct ScreenAllowed: Sendable {
   }
 
   public func allowsInstalled(bundleID: String, appPath: String) -> Bool {
+    if anyAppPermits(bundleID) { return true }
     guard let e = entry(bundleID) else { return false }
     return signing.matches(appPath: appPath, app: e)
   }
@@ -136,5 +154,23 @@ public struct ScreenAllowed: Sendable {
       lock.withLock { seen[k] = v }
       return v
     }
+  }
+}
+
+/// Apps that stay list-only while "Let my agent use any app" is on: iPhone Mirroring, System Settings, Keychain Access, Passwords and
+/// every web browser (agents use the agent browser for the web, and a browser can show the Talos web app and its cards). They work
+/// only if the owner added them through the allowed list. Browsers match by prefix, so beta, canary and developer builds count.
+public enum ScreenListOnly {
+  public static let bundleIDs: [String] = [
+    "com.apple.ScreenContinuity", "com.apple.systempreferences", "com.apple.keychainaccess", "com.apple.Passwords",
+  ]
+  /// Browser ids; a trailing "." or letters after the name (".beta", "firefoxdeveloperedition") are variants of the same browser.
+  public static let browserPrefixes: [String] = [
+    "com.apple.safari", "com.google.chrome", "org.mozilla.firefox", "company.thebrowser.browser", "com.microsoft.edgemac",
+    "com.brave.browser", "org.chromium.chromium", "com.operasoftware.opera", "com.vivaldi.vivaldi", "com.kagi.kagimacos",
+  ]
+  public static func contains(_ bundleID: String) -> Bool {
+    let b = bundleID.lowercased()
+    return bundleIDs.contains { $0.lowercased() == b } || browserPrefixes.contains { b.hasPrefix($0) }
   }
 }

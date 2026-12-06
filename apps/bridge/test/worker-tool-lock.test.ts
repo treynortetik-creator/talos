@@ -40,6 +40,8 @@ const HOW = {
   settings_read: 'via-main',
   set_thread_instructions: 'via-main',
   restart_main: 'lead-only',
+  fleet_send: 'lead-only',
+  fleet_status: 'lead-only',
   screen_shot: 'own-mac',
   screen_click: 'own-mac',
   screen_type: 'own-mac',

@@ -5,10 +5,9 @@ import Security
 /// folder you have. The pure pieces: what to run, what a result means, and which folders Choose refuses. The app runs the
 /// processes (`AgentFolderFlow`).
 public enum AgentFolderSetup {
-  /// What Talos starts claude with for a folder it set up: the Talos mod and the channel, the same flags `install.sh` gives
-  /// `desktop.json`.
-  public static func launchArgs(repo: String) -> [String] {
-    ["--plugin-dir", "\(repo)/plugins/talos-app-mod", "--dangerously-load-development-channels", "server:talos-app"]
+  /// The first launch saves the owner's permission choice (when one was made; nil writes no flag) alongside the Talos mod and channel.
+  public static func launchArgs(repo: String, permissionMode: PermissionMode? = nil) -> [String] {
+    (permissionMode.map(PermissionModeSetting.flags(for:)) ?? []) + ["--plugin-dir", "\(repo)/plugins/talos-app-mod", "--dangerously-load-development-channels", "server:talos-app"]
   }
 
   /// Create runs the clone's own `install.sh`: no Mac app step (this app is already running), no question (the owner

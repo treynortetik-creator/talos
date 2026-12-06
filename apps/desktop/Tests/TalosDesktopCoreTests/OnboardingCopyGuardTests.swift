@@ -57,7 +57,7 @@ struct OnboardingCopyGuardTests {
     let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
       .appendingPathComponent("Sources/TalosDesktop")
     var checked = 0
-    for f in ["OnboardingScreens.swift", "OnboardingTheme.swift", "OnboardingCoordinator.swift", "OnboardingLive.swift"] {
+    for f in ["OnboardingScreens.swift", "OnboardingReadinessScreen.swift", "OnboardingTheme.swift", "OnboardingCoordinator.swift", "OnboardingLive.swift"] {
       let text = try String(contentsOf: sources.appendingPathComponent(f), encoding: .utf8)
       for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
         let t = line.trimmingCharacters(in: .whitespaces)

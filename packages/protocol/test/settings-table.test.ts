@@ -162,10 +162,10 @@ describe('the agent column: a setting the agent may propose carries everything t
 
   it('the words the agent is told are built from the rows, in row order', () => {
     expect(AGENT_SETTINGS_PHRASE).toBe(
-      "agent name, the owner's name, threads, the default thread, timezone, quiet hours, notifications on or off, thread names in notifications, spoken replies, driving mode, the work alert thread, the work section name, the work note, the model list, the memory browser, how long attachments are kept, which kinds of approvals are always allowed, the thread fence (developer), the notes lookup for thread sessions (developer), the extra lock on protected files (OS sandbox), continuing at the usage limit, the settings lock (on only), thread sessions and the app theme",
+      "agent name, the owner's name, threads, the default thread, timezone, quiet hours, notifications on or off, thread names in notifications, spoken replies, driving mode, the work alert thread, the work section name, the work note, the model list, the memory browser, how long attachments are kept, which kinds of approvals are always allowed, the thread fence (developer), the notes lookup for thread sessions (developer), the extra lock on protected files (OS sandbox), continuing at the usage limit, the settings lock (on only), thread sessions, the app theme, whether new threads use the SDK runtime, whether the Mac app updates itself, whether the Mac app unsticks Main and whether the Mac stays awake on power",
     )
     expect(AGENT_VALUE_HINTS.startsWith('agent.name (1-32 chars), owner.display_name (1-40 chars)')).toBe(true)
-    expect(AGENT_VALUE_HINTS.endsWith('else a card with a preview)')).toBe(true)
+    expect(AGENT_VALUE_HINTS.endsWith('keep_awake_on_ac (true or false; the Mac app applies it)')).toBe(true)
   })
 
   it('the spec quotes the same list of settings the agent is told', () => {

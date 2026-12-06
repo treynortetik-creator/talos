@@ -179,7 +179,9 @@ export function createSocketRequests(c: SocketCtx) {
       | 'files.put_result'
       | 'files.sent_list'
       | 'memory.folders_result'
-      | 'voice.local_result',
+      | 'voice.local_result'
+      | 'readiness.response'
+      | 'thread.trace.response',
     timeoutMs = 20_000,
   ): Promise<Record<string, unknown>> {
     if (!c.canSend()) throw new TalosClientError('mac_offline', "You're offline.")

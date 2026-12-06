@@ -4,6 +4,8 @@
 
 import { lookup as dnsLookup } from 'node:dns/promises'
 import {
+  isOnTailnet,
+  isTailnetName,
   newPeerMessageId,
   PEER_CHAIN_MAX,
   PEER_RETRY_HOURS,
@@ -13,19 +15,25 @@ import {
   PeerName,
   parsePeerMessage,
   type SecretStore,
+  type WorkersFileT,
 } from '@talos-app/protocol'
 import { BlockedAddressError, createGuardedFetch } from '@talos-app/protocol/guarded-fetch'
 import type { Clock } from '../clock.ts'
-import { type BridgeContext, defaultThreadRef, postSystemNotice, type threadRef } from '../context.ts'
+import { type BridgeContext, defaultThreadRef, postSystemNotice, threadRef } from '../context.ts'
 import { redact } from '../redact.ts'
+import { runEnded } from '../router/reasons.ts'
 import { openSecretStore } from '../secrets/store.ts'
+import { WorkersReader } from '../worker/files.ts'
 import { cleanHandoffText } from '../worker/handoff.ts'
 import { PeerAddressAsk } from './address-ask.ts'
-import { PeerLedger } from './ledger.ts'
+import { fleetLeadThread, refuseFleetTask } from './fleet.ts'
+import { FleetFollower, isStatusBody } from './fleet-follower.ts'
+import { FLEET_HANDOVER_WINDOW, type FleetJob, PeerLedger } from './ledger.ts'
 import { PEER_SECRET_SERVICE, peerSecretAccount } from './records.ts'
 import { relinkLine } from './relink.ts'
 import { clearPeerCopied, markPeerRejected, peerCopyState, peerScopedStore } from './secret-store.ts'
 import { signPeerMessage } from './sign.ts'
+import { readOwnTailnetSuffix, type TailnetSuffixReader } from './tailnet.ts'
 import { readTaint } from './taint.ts'
 
 const DAY_MS = 24 * 3600_000
@@ -49,6 +57,8 @@ export type PeerServiceOptions = {
   clock?: Clock
   /** Tests: the name lookup of the real guarded fetch. */
   resolve?: (host: string) => Promise<readonly string[]>
+  /** Tests: the owner's own MagicDNS suffix (default: asked of the `tailscale` command). */
+  tailnetSuffix?: TailnetSuffixReader
 }
 export type SendArgs = {
   peer: string
@@ -78,6 +88,8 @@ function redactedCount(before: string, after: string): number {
 
 export class PeerService {
   readonly ledger: PeerLedger
+  /** Follows the fleet jobs this machine sent until they are answered (fleet-follower.ts). */
+  readonly follower: FleetFollower
   private readonly clock: Clock
   private readonly fetchFn: PeerFetch
   private secrets: SecretStore | undefined
@@ -93,8 +105,19 @@ export class PeerService {
   ) {
     this.ledger = new PeerLedger(ctx.store.db)
     this.clock = opts.clock ?? ctx.clock
+    this.follower = new FleetFollower({
+      db: ctx.store.db,
+      ledger: this.ledger,
+      now: () => this.clock.now(),
+      peer: (name) => this.peerConfig(name),
+      lead: () => {
+        ctx.config.refresh()
+        return fleetLeadThread(ctx.config.config)
+      },
+      log: ctx.log,
+    })
     this.secrets = opts.secrets
-    this.fetchFn = opts.fetch ?? guardedWith(opts.resolve)
+    this.fetchFn = opts.fetch ?? guardedWith(opts.resolve, opts.tailnetSuffix ?? readOwnTailnetSuffix)
     ctx.peerAddressAsk = new PeerAddressAsk(ctx, {
       currentUrl: (peer) => this.peerConfig(peer)?.url,
       waiting: (peer, url) => this.ledger.waitingElsewhere(peer, url),
@@ -113,6 +136,7 @@ export class PeerService {
   start(): void {
     this.stopped = false
     try {
+      this.expireUnreadTasks()
       this.ledger.prune(this.clock.now())
     } catch (e) {
       this.ctx.log.warn('peer records not pruned', { error: (e as Error).message })
@@ -263,6 +287,27 @@ export class PeerService {
     }
   }
 
+  /**
+   * The quiet "Sent to" row of a fleet message, in the fleet thread. A thread's own session queues the message from another process
+   * and cannot post it, so the live bridge shows it once, when it first picks the message up.
+   */
+  private async showFleetSend(row: NonNullable<ReturnType<PeerLedger['outbox']>>): Promise<void> {
+    if (row.attempts > 0 || row.job === null || this.ledger.get(row.id)?.emitted) return
+    this.ledger.markEmitted(row.id)
+    try {
+      const body = JSON.parse(row.body) as { text?: string; label?: PeerLabelT }
+      const job = this.ledger.job(row.job, 'out') ?? this.ledger.job(row.job, 'in')
+      await this.row(
+        `Sent to ${row.peer} (fleet ${body.label ?? 'message'}, job ${row.job}): ${glimpse(body.text ?? '')}`,
+        body.label,
+        `Talos → ${row.peer}`,
+        job ? threadRef(this.ctx, job.thread) : undefined,
+      )
+    } catch (e) {
+      this.ctx.log.warn('fleet row not posted', { error: (e as Error).message })
+    }
+  }
+
   private notice(text: string): Promise<void> {
     return postSystemNotice(this.ctx, text, { silent: true }).catch((e) =>
       this.ctx.log.warn('peer notice not posted', { error: (e as Error).message }),
@@ -275,8 +320,10 @@ export class PeerService {
     if (this.timer) this.clock.clearTimeout(this.timer)
     this.timer = null
     if (this.stopped) return
-    const next = this.ledger.nextDueAt()
-    if (next === undefined) return
+    const due = this.ledger.nextDueAt()
+    const follow = this.follower.nextAt()
+    const next = Math.min(due ?? Infinity, follow ?? Infinity, this.ledger.nextHandoverDeadline() ?? Infinity)
+    if (!Number.isFinite(next)) return
     this.timer = this.clock.setTimeout(() => void this.drain(), Math.max(0, next - this.clock.now()))
   }
 
@@ -291,21 +338,108 @@ export class PeerService {
     try {
       do {
         this.again = false
+        this.expireUnreadTasks()
+        this.followJobs()
         for (const row of this.ledger.due(this.clock.now())) {
           if (this.stopped || this.ctx.closing) return
-          await this.attempt(row)
+          await this.attempt(row.id)
         }
       } while (this.again)
     } catch (e) {
       this.ctx.log.warn('peer sender failed', { error: (e as Error).message })
     } finally {
       this.running = false
+      await this.settleAnswers()
+      this.followJobs()
       this.arm()
     }
   }
 
-  private async attempt(row: NonNullable<ReturnType<PeerLedger['outbox']>>): Promise<void> {
+  private expireUnreadTasks(): void {
     const now = this.clock.now()
+    if ((this.ledger.nextHandoverDeadline() ?? Infinity) > now) return
+    const workers = new WorkersReader(this.ctx.paths.home).read()
+    this.ctx.config.refresh()
+    this.ctx.store.db
+      .transaction(() => {
+        for (const job of this.ledger.expiredTasks(now)) {
+          const error = workers?.threads[job.thread]?.error?.code
+          const reason = `this machine's fleet lead did not pick up the job within ${FLEET_HANDOVER_WINDOW}${error ? ` (${error})` : ''}; the job was not run`
+          this.blockTask(job, reason, now)
+        }
+      })
+      .immediate()
+  }
+
+  /** The router has a fresh supervisor report. A fallback pickup can have no worker route to report unanswered. */
+  blockInterruptedTasks(workers: WorkersFileT): void {
+    const ended = this.ledger.redeliveredTasks().filter((job) => {
+      const lead = workers.threads[job.thread]
+      return lead && Date.parse(workers.supervisor.heartbeat_at) >= job.handed_at && runEnded(lead, job.handed_at)
+    })
+    if (!ended.length) return
+    this.ctx.config.refresh()
+    this.ctx.store.db
+      .transaction(() => {
+        for (const job of ended) {
+          // A separate lead process may have queued its answer since the supervisor check.
+          const current = this.ledger.job(job.job, 'in')
+          if (current && current.answered_at === null && current.answer_msg === null)
+            this.blockTask(job, "the fleet lead's session stopped before it answered", this.clock.now(), true)
+        }
+      })
+      .immediate()
+    void this.drain()
+  }
+
+  private blockTask(job: FleetJob, reason: string, now: number, interrupted = false): void {
+    const queued = refuseFleetTask(
+      this.ctx,
+      {
+        peer: job.peer,
+        msg: { job: job.job, id: job.msg_id },
+        chain: this.ledger.get(job.msg_id)?.chain ?? 0,
+        thread: job.thread,
+        reason,
+        interrupted,
+      },
+      now,
+    )
+    // A removed link has no destination. Still close the job so a later lead cannot run it.
+    if (!queued) this.ledger.answerJob(job.job, 'in', 'BLOCK', now)
+  }
+
+  /** The follower asks about the jobs this machine sent that are not answered yet; its asks go out with the next pass of the loop. */
+  private followJobs(): void {
+    try {
+      this.follower.tick(this.clock.now())
+    } catch (e) {
+      this.ctx.log.warn('fleet jobs not followed', { error: (e as Error).message })
+    }
+  }
+
+  /**
+   * An answer (RESULT or BLOCK) to a fleet job counts as given once it is SENT. One that never will be (refused, revoked, given up)
+   * leaves the job open again, and the lead's thread is told so it can answer again.
+   */
+  private async settleAnswers(): Promise<void> {
+    try {
+      for (const { job, why } of this.ledger.settleAnswers(this.clock.now()))
+        await postSystemNotice(
+          this.ctx,
+          `The answer to job ${job.job} for ${job.peer} did not reach it (${why}). The job is open again: answer it again with fleet_send.`,
+          { silent: true, thread: threadRef(this.ctx, job.thread) },
+        )
+    } catch (e) {
+      this.ctx.log.warn('fleet answers not settled', { error: (e as Error).message })
+    }
+  }
+
+  private async attempt(id: string): Promise<void> {
+    const now = this.clock.now()
+    const row = this.ledger.outbox(id)
+    if (row?.state !== 'pending' || row.next_at > now) return
+    if (this.ledger.isRevoked(row.peer)) return this.ledger.finish(id, 'revoked', 'revoked')
     const cfg = this.peerConfig(row.peer)
     let secret: string | undefined
     try {
@@ -319,7 +453,26 @@ export class PeerService {
     }
     if (!cfg || !secret) {
       this.ledger.finish(row.id, 'refused', 'not_linked')
+      if (isStatusBody(row.body)) return // a job-status frame says nothing to the owner when it is refused
       return void (await this.notice(`A message to ${row.peer} was not sent: ${row.peer} is no longer linked.`))
+    }
+    if (cfg.fleet !== true && isStatusBody(row.body)) return this.ledger.finish(row.id, 'refused', 'not_fleet')
+    if (row.job !== null) {
+      // a fleet message goes over a fleet link only: the owner may have unmarked it since the message was queued
+      if (cfg.fleet !== true) {
+        this.ledger.finish(row.id, 'refused', 'not_fleet')
+        return void (await this.notice(
+          `A fleet message to ${row.peer} was not sent: that link is not a fleet link any more.`,
+        ))
+      }
+      // and only the thread that queued it, still the fleet lead, may send it
+      if (fleetLeadThread(this.ctx.config.config) !== row.thread) {
+        this.ledger.finish(row.id, 'refused', 'not_fleet_lead')
+        return void (await this.notice(
+          `A fleet message to ${row.peer} was not sent: the thread that wrote it is not the fleet lead any more.`,
+        ))
+      }
+      await this.showFleetSend(row)
     }
     if (row.url !== null && row.url !== cfg.url) {
       // The address behind this name changed while the message waited: it was written for the old one. Hold it and ask once;
@@ -343,6 +496,7 @@ export class PeerService {
     } catch (e) {
       if (e instanceof BlockedAddressError) {
         this.ledger.finish(row.id, 'refused', 'blocked_address')
+        if (isStatusBody(row.body)) return
         return void (await this.notice(
           `A message to ${row.peer} was not sent: its address is one Talos will not contact.`,
         ))
@@ -389,10 +543,12 @@ export class PeerService {
     // 404 and 410 without the relay's code are a platform page, and a 408 is a slow server: all retried like a 5xx
     if (status >= 400 && status < 500 && ![404, 408, 410, 429].includes(status)) {
       this.ledger.finish(row.id, 'refused', code)
+      if (isStatusBody(row.body)) return // an older relay refuses the frame (bad_body): the follower reads that, the owner is not told
       return void (await this.notice(`${row.peer} refused a message (${code}). It was not retried.`))
     }
     if (status >= 300 && status < 400) {
       this.ledger.finish(row.id, 'refused', `http_${status}`)
+      if (isStatusBody(row.body)) return
       return void (await this.notice(
         `${row.peer} answered a message with a redirect (${status}). It was not followed or retried.`,
       ))
@@ -408,22 +564,55 @@ export class PeerService {
 
   private async giveUp(row: NonNullable<ReturnType<PeerLedger['outbox']>>, why = 'daily_cap'): Promise<void> {
     this.ledger.finish(row.id, 'gave_up', why)
+    if (isStatusBody(row.body)) return
     await this.notice(`Gave up sending a message to ${row.peer} after ${PEER_RETRY_HOURS} hours (${why}).`)
   }
 }
 
-/** The guarded fetch. A name that resolves to nothing is an error (retried), not a blocked address: only a real private or loopback address stops a message at once. */
-function guardedWith(resolve?: PeerServiceOptions['resolve']): PeerFetch {
+/**
+ * The guarded fetch. A name that resolves to nothing is an error (retried), not a blocked address: only a real private or loopback
+ * address stops a message at once. A peer on the owner's OWN tailnet (a `*.ts.net` name under the owner's MagicDNS suffix) may
+ * answer tailnet addresses; a `.ts.net` name under any other tailnet gets the general rule, because an address handed over by the
+ * other install must not aim this bridge at the owner's tailnet. When the owner's tailnet could not be READ (Tailscale not
+ * running, a slow answer), a `.ts.net` name that would only be refused for resolving into the tailnet is a plain error instead,
+ * so the message is retried with the normal backoff; a name that was read and does not match stays a final refusal.
+ */
+export function guardedWith(
+  resolve: PeerServiceOptions['resolve'],
+  suffix: TailnetSuffixReader,
+  create: typeof createGuardedFetch = createGuardedFetch,
+): PeerFetch {
   const lookup = resolve ?? (async (host: string) => (await dnsLookup(host, { all: true })).map((a) => a.address))
-  const fetchGuarded = createGuardedFetch({
-    timeoutMs: TRY_TIMEOUT_MS,
-    resolve: async (host) => {
-      const addrs = await lookup(host)
-      if (addrs.length === 0) throw new Error(`no addresses for ${host}`)
-      return addrs
-    },
-  })
-  return (url, init) => fetchGuarded(url, init)
+  const make = (allowTailnet: boolean) =>
+    create({
+      timeoutMs: TRY_TIMEOUT_MS,
+      ...(allowTailnet ? { allowTailnet: true } : {}),
+      resolve: async (host) => {
+        const addrs = await lookup(host)
+        if (addrs.length === 0) throw new Error(`no addresses for ${host}`)
+        return addrs
+      },
+    })
+  const general = make(false)
+  const own = make(true)
+  return async (url, init) => {
+    let host = ''
+    try {
+      host = new URL(url).hostname
+    } catch {
+      // the guarded fetch rejects a url it cannot read
+    }
+    if (!isTailnetName(host)) return general(url, init)
+    const tailnet = await suffix()
+    if (tailnet.read) return isOnTailnet(host, tailnet.suffix) ? own(url, init) : general(url, init)
+    try {
+      return await general(url, init)
+    } catch (e) {
+      if (e instanceof BlockedAddressError)
+        throw new Error('could not read the Tailscale settings; the send is tried again later')
+      throw e
+    }
+  }
 }
 
 /** The relay's error code (`daily_cap`, `bad_body`...), or `http_<status>`: only short lower-case words are shown. */

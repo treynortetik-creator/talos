@@ -74,7 +74,7 @@ function record(hh: Harness, state: string, o: { pane?: number; stale?: boolean;
 
 const lookPath = (hh: Harness) => join(hh.home, 'workers', 'trip', 'look')
 const hello = (hh: Harness, nonce = NONCE) =>
-  hh.bridge.hub?.checkHello({ thread_id: 'trip', pid: process.pid, nonce }) ?? null
+  hh.bridge.hub?.checkHello({ thread_id: 'trip', pid: process.pid, nonce }, process.pid) ?? null
 
 describe('the hub nudges the supervisor after a refused hello', () => {
   for (const state of ['parked', 'failed']) {

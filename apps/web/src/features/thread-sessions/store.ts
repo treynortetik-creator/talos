@@ -8,6 +8,7 @@ import {
   newUlid,
   THREAD_SESSIONS_FEATURE,
   type ThreadSessionActionT,
+  type ThreadT,
   threadSessionMode,
   threadSessionsAllowed,
   type WorkerStatusItemT,
@@ -119,6 +120,12 @@ export function useThreadSessionsController(): ThreadSessionsController {
 
 export function useWorkersStatus(): WorkersStatusT | undefined {
   return useStore(useThreadSessionsController().store, (s) => s.status)
+}
+
+/** Older bridges omit the resolved runtime. An explicit thread setting still works with them. */
+export function hasSdkSession(thread: ThreadT | undefined, status: Pick<WorkersStatusT, 'threads'> | null | undefined) {
+  if (!thread || thread.archived || thread.session !== 'dedicated') return false
+  return (thread.runtime ?? status?.threads.find((row) => row.thread_id === thread.id)?.runtime) === 'sdk'
 }
 
 /** What the app shows for one thread. */

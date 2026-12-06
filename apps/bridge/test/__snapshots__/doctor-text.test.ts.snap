@@ -3,6 +3,11 @@
 exports[`talos-app doctor text prints exactly these lines for a healthy setup 1`] = `
 "ok    bun version: <bun> (needs 1.4.4 or newer)
 ok    MCP SDK version: <sdk> (must be 1.x, never 2.x)
+ok    Claude Code: 2.1.304 (needs 2.1.304 or newer)
+ok    Claude account: Claude Pro Subscription (token source: claude.ai, provider: firstParty)
+ok    Main runtime: sdk
+ok    Claude Agent SDK version: <sdk>
+warn  tmux (optional): not found
 ok    Talos kit: installed in <agent>
 ok    .mcp.json entry: command <bun-path>, points at this checkout
 ok    OS sandbox: off (the extra lock on protected files is not turned on)
@@ -35,6 +40,11 @@ Phones paired before going back to an older key have to pair again."
 exports[`talos-app doctor text prints these lines, and exits 1, when the relay is down and nothing is set up 1`] = `
 "ok    bun version: <bun> (needs 1.4.4 or newer)
 ok    MCP SDK version: <sdk> (must be 1.x, never 2.x)
+FAIL  Claude Code: not found. Install Claude Code or check Main’s configured Claude path.
+warn  Claude account: could not check sign-in
+warn  Main runtime: could not read Main’s supervisor configuration
+ok    Claude Agent SDK version: <sdk>
+warn  tmux (optional): not found
 FAIL  Talos kit: This folder has no Talos kit: run <repo>/install.sh --agent-dir <a new folder> for an agent with the full Talos kit, or start with --no-kit to connect <agent> as a plain Claude Code folder
 FAIL  .mcp.json entry: no talos-app server in <agent>/.mcp.json. Fix it with: talos-app repair-agent-folder <agent> --yes
 ok    OS sandbox: off (the extra lock on protected files is not turned on)

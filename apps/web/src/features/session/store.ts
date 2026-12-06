@@ -5,6 +5,7 @@ import {
   type AgentsSnapshotT,
   agentsForSession,
   canStopAgent,
+  checkSdkMainTurnControl,
   checkSessionControl,
   DEFAULT_SESSION_MODELS,
   type ErrorCodeT,
@@ -26,7 +27,14 @@ import { useEffect, useMemo } from 'react'
 import { type StoreApi, useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
 import { NotSentError, type TalosClient, TalosClientError, useTalosClient } from '../../lib/client.ts'
-import { CONTROL_TIMEOUT_MS, isModOnline, NEEDS_UPDATE_TEXT, NO_ANSWER_TEXT, SLOW_CONTROL_TIMEOUT_MS } from './logic.ts'
+import {
+  CONTROL_TIMEOUT_MS,
+  isModOnline,
+  NEEDS_UPDATE_TEXT,
+  NO_ANSWER_TEXT,
+  SLOW_CONTROL_TIMEOUT_MS,
+  sdkMainControls,
+} from './logic.ts'
 
 export type Outcome = {
   kind: 'ok' | 'pending' | 'error'
@@ -215,18 +223,25 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     const pre =
       f.action === 'agent_stop'
         ? ({ ok: true } as const)
-        : checkSessionControl(
-            {
-              action: f.action,
-              ts: new Date(now()).toISOString(),
-              ...(f.action === 'stop' ? { turn_id: f.turn_id } : {}),
-              ...(f.action === 'command' || f.action === 'type_command'
-                ? { command: f.command, source: 'builtin' }
-                : {}),
-              ...('args' in f && f.args !== undefined ? { args: f.args } : {}),
-            },
-            { now: now(), state: s.state, inventory: s.inventory, allowedModels: allowedModels() },
-          )
+        : (f.action === 'stop' || f.action === 'compact') && sdkMainControls(s.state) && !ownSession(threadId)
+          ? checkSdkMainTurnControl(
+              { ...f, ts: new Date(now()).toISOString() },
+              now(),
+              !!s.state?.busy,
+              s.state?.turn_id,
+            )
+          : checkSessionControl(
+              {
+                action: f.action,
+                ts: new Date(now()).toISOString(),
+                ...(f.action === 'stop' ? { turn_id: f.turn_id } : {}),
+                ...(f.action === 'command' || f.action === 'type_command'
+                  ? { command: f.command, source: 'builtin' }
+                  : {}),
+                ...('args' in f && f.args !== undefined ? { args: f.args } : {}),
+              },
+              { now: now(), state: s.state, inventory: s.inventory, allowedModels: allowedModels() },
+            )
     if (!pre.ok) return local(pre.message, pre.code)
     const send_ = client.sendOwnerFrame
     if (!send_) return local('This version of the app can’t control your agent.')
@@ -267,7 +282,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     const plan = planPaletteRun(pick, {
       inventory: s.inventory,
       allowedModels: allowedModels(),
-      modOnline: s.modOnline && !ownSession(threadId),
+      modOnline: (s.modOnline || (pick.name === 'compact' && sdkMainControls(s.state))) && !ownSession(threadId),
     })
     if (!plan.ok) return local(plan.message, plan.code)
     // an older bridge reads type_command as a forged frame: sent only when the Mac lists it

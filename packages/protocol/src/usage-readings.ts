@@ -120,7 +120,8 @@ export type UsageFileResult = { ok: true; readings: RateLimitT[] } | { ok: false
 /**
  * The readings in a worker's usage file. They count only for the session the bridge launched in that thread (`sessionId`, from
  * workers.json): a file left by an earlier session, or naming another, gives none. The time is the earlier of the file's own
- * `at` and its modification time, and one ahead of the clock is refused. The windows are read by the status-line parser, so an
+ * `at` and its modification time, and one ahead of the clock is refused. A window may carry its own `at` (epoch seconds, when that
+ * window was last reported); its time is then the earliest of the three, so a rewrite of the file never makes an old window newer. The windows are read by the status-line parser, so an
  * odd window loses itself (or its percent), never the others.
  */
 export function readingsFromUsageFile(
@@ -139,7 +140,20 @@ export function readingsFromUsageFile(
   const asOf = new Date(at).toISOString()
   const parsed = sessionStateFromStatusline({ session_id: sid, rate_limits: raw.rate_limits }, { at: asOf })
   if (!parsed.ok) return { ok: false, reason: parsed.reason }
-  return { ok: true, readings: parsed.state.rate_limits.map((r) => ({ ...r, as_of: asOf })) }
+  // a file the SDK runner wrote says so (the pane's recorder never writes `source`)
+  const source = raw.source === 'sdk' ? ({ source: 'sdk' } as const) : {}
+  const windows = isObj(raw.rate_limits) ? raw.rate_limits : {}
+  const readings: RateLimitT[] = []
+  for (const r of parsed.state.rate_limits) {
+    // a window may carry the time it was last reported (`at`, epoch seconds: the SDK runner writes it); it counts when earlier
+    const w = windows[r.kind]
+    const own = isObj(w) ? Date.parse(toIsoTs(w.at) ?? '') : Number.NaN
+    if (Number.isFinite(own) && own > o.nowMs + USAGE_FUTURE_SKEW_MS)
+      return { ok: false, reason: 'time ahead of the clock' }
+    const t = Number.isFinite(own) ? Math.min(own, at) : at
+    readings.push({ ...r, ...source, as_of: new Date(t).toISOString() })
+  }
+  return { ok: true, readings }
 }
 
 export type ContextFileResult = { ok: true; window: number } | { ok: false; reason: string }
@@ -224,3 +238,25 @@ export const withoutAsOf = (readings: readonly RateLimitT[]): RateLimitT[] => re
 /** `readings` without the spend fields, for a relay that does not list USAGE_SPEND_FEATURE (its app refuses them). */
 export const withoutSpend = (readings: readonly RateLimitT[]): RateLimitT[] =>
   readings.map(({ used_usd: _u, limit_usd: _l, period: _p, ...r }) => r)
+
+/** `readings` without `source`: what every frame to a relay carries (the field is the bridge's own; an older app refuses it). */
+export const withoutSource = (readings: readonly RateLimitT[]): RateLimitT[] =>
+  readings.map(({ source: _s, ...r }) => r)
+
+const PLAN_LIMIT_IDS: Readonly<Record<string, string>> = { five_hour: 'session', seven_day: 'weekly' }
+const WEEKLY_KIND_PREFIX = 'seven_day_'
+const WEEKLY_ID_PREFIX = 'weekly_'
+
+/**
+ * The id an SDK usage window (`SdkLimitWindow.id`, sdk-host.ts) has for a reading's `kind`: five_hour is `session`, seven_day is
+ * `weekly`, seven_day_<model> is `weekly_<model>`, and any other kind (spend_limit, extra) keeps its name.
+ */
+export const limitIdOfKind = (kind: string): string =>
+  PLAN_LIMIT_IDS[kind] ??
+  (kind.startsWith(WEEKLY_KIND_PREFIX) ? `${WEEKLY_ID_PREFIX}${kind.slice(WEEKLY_KIND_PREFIX.length)}` : kind)
+
+/** The reading kind of an SDK window id: the inverse of limitIdOfKind. */
+export const kindOfLimitId = (id: string): string => {
+  for (const [kind, windowId] of Object.entries(PLAN_LIMIT_IDS)) if (windowId === id) return kind
+  return id.startsWith(WEEKLY_ID_PREFIX) ? `${WEEKLY_KIND_PREFIX}${id.slice(WEEKLY_ID_PREFIX.length)}` : id
+}

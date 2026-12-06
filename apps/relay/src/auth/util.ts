@@ -62,6 +62,7 @@ function clientIpInput(c: Context<AppEnv>) {
     xff: c.req.header('x-forwarded-for'),
     remote,
     hops: c.get('services').env.TRUST_PROXY_HOPS,
+    ignoreRealIp: c.get('services').env.IGNORE_X_REAL_IP,
   }
 }
 

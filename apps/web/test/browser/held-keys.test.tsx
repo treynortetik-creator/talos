@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import BrowserScreen from '../../src/features/browser/BrowserScreen.tsx'
+import { RATE_PAUSE_MS } from '../../src/features/browser/input.ts'
 import { BrowserSession, type BrowserViewState } from '../../src/features/browser/session.ts'
 import type { BrowserEv } from '../../src/features/browser/types.ts'
 import { ClientProvider } from '../../src/lib/client.ts'
@@ -219,6 +220,25 @@ describe('the session, with a slow or failing link', () => {
     gate?.release()
     await flush()
     expect(order).toEqual(['click', 'Shift:up', 'close'])
+  })
+
+  it('does not replay a rate-limited input after the Mac ends a view that is closing', async () => {
+    await watching()
+    session.act(key('Shift', 'ShiftLeft', true, ['shift']))
+    await flush()
+    let refuse: (() => void) | undefined
+    vi.spyOn(client.fakeBrowser, 'input').mockImplementation((_id, _n, ev, hooks) => {
+      order.push(name(ev))
+      refuse = () => hooks?.refused('rate_limited', RATE_PAUSE_MS)
+      return Promise.resolve()
+    })
+    session.act(click)
+    session.close() // The Shift up is waiting behind the click.
+    client.fakeBrowser.end('ended') // The Mac ended the view before the page could send its close.
+    refuse?.()
+    await vi.advanceTimersByTimeAsync(2 * RATE_PAUSE_MS)
+    expect(order).toEqual(['click'])
+    expect(client.fakeBrowser.sent.some((frame) => frame.type === 'browser.close')).toBe(false)
   })
 
   it('a link that never answers holds the close for 2 s, and no longer', async () => {

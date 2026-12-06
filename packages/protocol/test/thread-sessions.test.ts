@@ -456,7 +456,7 @@ describe('frames, errors, meta', () => {
     }
     expect(ChannelMeta.safeParse(meta).success).toBe(true)
     expect(ChannelMeta.safeParse({ ...meta, routed: 'worker' }).success).toBe(false)
-    expect(CHANNEL_KINDS).toHaveLength(15) // 12, `wake` (wake_me), `peer_message` (linked agents) and `onboarding` (the setup hello, trust system): none of them is a fallback kind
+    expect(CHANNEL_KINDS).toHaveLength(16) // 12, `wake` (wake_me), `peer_message` (linked agents), `fleet` (another fleet machine, trust agent) and `onboarding` (the setup hello, trust system): none of them is a fallback kind
   })
 
   it('session.state may say which session it describes; absent = main', () => {

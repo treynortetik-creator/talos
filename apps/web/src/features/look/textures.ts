@@ -28,6 +28,8 @@ export const MANIFEST: TextureManifest = {
   normal: { hi: 'normal_2048.webp', lo: 'normal_1024.webp', hiWidth: 2048, loWidth: 1024 },
 }
 
+export const IDLE_ART = { atlas: 'idle_atlas.webp', patch: 'idle_patch.webp' } as const
+
 /** The most one set of textures may weigh on the wire, for any one device: 1.2 MB. */
 export const TEXTURE_BUDGET_BYTES = 1_200_000
 

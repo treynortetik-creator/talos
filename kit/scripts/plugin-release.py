@@ -189,6 +189,30 @@ def content_sha(root):
     return h.hexdigest()
 
 
+def content_files(root):
+    """{path: (executable, sha256 of the bytes)} under the same rules as content_sha: what a refusal names when two differ."""
+    out = {}
+    for dp, dn, fn in os.walk(root):
+        dn[:] = [d for d in dn if d != "__pycache__"]
+        for n in fn:
+            p = os.path.join(dp, n)
+            rel = os.path.relpath(p, root).replace(os.sep, "/")
+            if n.endswith(".pyc") or rel == ".talos-release":
+                continue
+            with open(p, "rb") as fh:
+                out[rel] = (os.access(p, os.X_OK), hashlib.sha256(fh.read()).hexdigest())
+    return out
+
+
+def how_differs(name, have, now):
+    """One file's difference, from two content_files() values: which side lacks it, its executable bit, or its bytes (short hashes)."""
+    if have is None or now is None:
+        return "%s: only in the %s" % (name, "new build" if have is None else "existing release")
+    if have[0] != now[0]:
+        return "%s: executable bit %s in the existing release, %s now" % (name, "set" if have[0] else "clear", "set" if now[0] else "clear")
+    return "%s: bytes %s in the existing release, %s now" % (name, have[1][:10], now[1][:10])
+
+
 def make_read_only(path):
     for dp, dn, fn in os.walk(path, topdown=False):
         for n in fn:
@@ -259,6 +283,18 @@ def build(src, vendor):
                         have = line.strip().split("=", 1)[1]
             except OSError:
                 pass
+            why = ""
+            if have != sha:  # said in the refusal, so a red names its cause: an unreadable record, or which files differ
+                if not have:
+                    why = " (the existing release's .talos-release has no content_sha256: it could not be read)"
+                else:
+                    try:
+                        a, b = content_files(os.path.join(final_top, PLUGIN_DIR)), content_files(tmp)
+                        diff = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
+                        why = " (%d file(s) differ: %s%s; %s)" % (len(diff), ", ".join(diff[:5]), ", ..." if len(diff) > 5 else "",
+                                                                 "; ".join(how_differs(k, a.get(k), b.get(k)) for k in diff[:5]))
+                    except OSError as e:
+                        why = " (the files could not be compared: %s)" % e
             make_writable(tmp_top)
             shutil.rmtree(tmp_top)
             if have == sha:
@@ -266,7 +302,7 @@ def build(src, vendor):
                 print("plugin-release: %s is already built (same content), nothing to do" % final_top)
                 return version
             raise SystemExit("plugin-release: release %s already exists with different content. A release is immutable: "
-                             "bump the kit's VERSION, or remove %s yourself." % (version, final_top))
+                             "bump the kit's VERSION, or remove %s yourself.%s" % (version, final_top, why))
         # rename first, then seal: on a stock macOS APFS volume rename(2) of a directory whose own mode is read-only fails
         # with EACCES (it must rewrite the directory's '..'), so a release sealed before the move could never be put in place
         os.rename(tmp_top, final_top)

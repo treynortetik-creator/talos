@@ -114,6 +114,8 @@ const ENDED: Record<string, string> = {
   max: 'The terminal closed after an hour, the longest one stays open.',
   pane_gone: "The agent's terminal ended.",
   no_pane: 'That agent has no terminal running right now.',
+  switching:
+    'That agent is finishing what it is doing. Its terminal opens as soon as it is done: tap Open terminal again in a moment.',
   resized: 'The terminal was resized on your Mac, so it closed.',
   socket_closed: 'The connection dropped, so the terminal closed.',
   mac_offline: 'Your Mac went away, so the terminal closed.',

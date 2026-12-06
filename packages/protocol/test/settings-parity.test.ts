@@ -14,6 +14,8 @@
 // owner's); the config gained a `memory` section, with no default address.
 // Changed on purpose (2026-11-29, Always allow on tool rules): always_allow_tools is a phone leaf the agent is refused by name; the
 // config gained an optional list, absent by default.
+// Changed on purpose (2026-12-05, #247): sdk_default, auto_update, unstick_main and keep_awake_on_ac are phone leaves the agent may propose
+// (true or false); the bridge hands them to the Mac app. The golden's agent words list them, and the config gained three optional booleans.
 // Refresh the file only on purpose: WRITE_GOLDEN=1 vitest run packages/protocol/test/settings-parity.test.ts
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

@@ -222,8 +222,8 @@ Cost: the desktop job starts when the subset ends (330-450 s alone) and has the 
 before Titan took check (2026-11-14..16: 640-780 s wall) and 1,100-1,250 s with the subset beside them, so the run is expected to
 finish about as before (desktop was already its longest job), with the subset itself faster. Browser's own wall time is 400-570 s,
 shorter than desktop, so it ends before desktop does. The cross-run case is not covered: another run's Swift job (one at a time,
-machine-wide) and another run's Playwright (`pnpm test:browser` and `pnpm test:e2e` take no mutex) can still run beside this run's
-subset. The new load lines will show whether the subset ever needs to wait on the desktop mutex.
+machine-wide) can still run beside this run's
+subset; another run's browser tests no longer can (they take the `suites` mutex since 2026-12-05, and the subset holds every slot of it). The new load lines will show whether the subset ever needs to wait on the desktop mutex.
 
 To compare before and after from real runs, read-only: `node scripts/ci-subset-report.ts --since 2026-11-20 --until 2026-11-21`
 (one row per run: the subset step's seconds, 20 s timeouts, the slowest tests, Vitest's seconds, check/desktop/browser/mobile wall
@@ -767,7 +767,8 @@ the other's holder. `CI_SHARED_LOCK=/mnt/wsl/talos-ci-suites.lock` (`/mnt/wsl` i
 runner's `.env` and in the gate's environment, adds a kernel flock on that file around the `suites` mutex's command, so a heavy
 run on one side waits for the other. The kernel frees it with its holder; the command runs without the lock's fd, so a server a
 test leaves behind never keeps it; a holder's descendants (`TALOS_SHARED_LOCK_HELD`) pass straight through. Titan's
-`browser-e2e` part takes the `suites` mutex around its tests for this. Unset (every other machine): nothing changes.
+`browser-e2e` part and the browser job (Titan's `browser-titan` included) take the `suites` mutex around their tests for this: setup, the wait for `check`, the browser install and the fold of a part are outside it. The browser job's lock not had in time runs no test and is `not tested: RUNNER:` (an `error` with `browser.refused` and NOT RUN lines, which `ci-runner.sh redispatch` asks for again, within `CI_REDISPATCH_MAX`), never a red or a green, and its log says `browser: lock wait Ns`. Unset (every other machine): nothing changes.
+On Titan, every heavy run in Ubuntu starts from a shell that sourced `~/Talos/gate/wsl-env.sh`, which sets `CI_SHARED_LOCK`. That covers a gate, a push, and a landing's own typecheck or test run (`~/Talos/gate/bin/titan-heavy <name> -- <cmd>` wraps `heavy-lock.sh run`). A bare `bun test` or `vitest` there runs beside a CI job: on 2026-12-05 that turned main's `browser-titan` run red with timeouts.
 
 Load testing (N runs under a CPU burner, for flake hunting) goes through `scripts/cpu-burn.sh [--cores N] [--seconds S] --
 <cmd>` and nothing else: it takes the heavy lock itself (or refuses with exit 75 and never burns), caps the run at 600 s,
@@ -878,7 +879,7 @@ that sets them comes with phase A step 4.
   no final answer in this attempt is run here, in one `ci-local.sh` call: at once when its machine never picked it up or ended
   without answering, after `CI_REMOTE_DEADLINE` (900 s from the run's start) when it is still working.
 - `preflight`: the owner's-Mac check (`ci-local.sh --preflight`), the first step of the Delphi job.
-- `guard` refuses a draft PR (`PR_DRAFT`) and a `CI_RUN_JOBS` that is not check's parts or `linux` alone.
+- `guard` refuses every pull request (a PR runs only the hosted `pr-hosted` job) and a `CI_RUN_JOBS` that is not check's parts or `linux` alone.
 
 **The workflow (phase A step 4).** `.github/workflows/ci-runner.yml` has six jobs: `plan` (fixes the commit and reads the
 repository variables `CI_DELPHI`, `CI_CYCLOPS`, `CI_HESTIA`; a base whose `ci-runner.sh` has no `plan` plans nothing, so the run

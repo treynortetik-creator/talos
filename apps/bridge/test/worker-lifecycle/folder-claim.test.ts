@@ -49,6 +49,41 @@ async function movedIntoHeldFolder() {
 }
 
 describe('a folder conflict follows the folder the thread wants now', () => {
+  it('keeps a competing message out of the folder while the owner’s restart waits for a slot', async () => {
+    let cap = 2
+    const x = setup({
+      threads: [TRIP, { ...TRIP, id: 'other' }, { ...TRIP, id: 'occupied', cwd: THIRD_FOLDER }],
+      maxLive: () => cap,
+    })
+    await x.tick()
+    await x.m.start('trip')
+    x.ready('trip')
+    await x.m.start('occupied')
+    x.ready('occupied')
+    await x.tick()
+    await x.m.start('other')
+    expect(x.m.entry('other')?.error?.code).toBe('folder_claimed')
+
+    x.host('occupied').output = x.wall() + 3600_000
+    x.host('trip').output = x.wall() + 3600_000
+    cap = 1
+    await x.tick()
+    await x.m.restart('trip')
+    x.host('trip').exit(0)
+    await x.tick()
+    expect(x.m.state('trip')).toBe('parked')
+    expect(x.events()).toContain('worker_start_held')
+    expect(x.m.entry('other')?.error?.code).toBe('folder_claimed')
+
+    pointerFor(x, 'other')
+    await x.tick()
+    expect(x.m.entry('other')?.error?.code).toBe('folder_claimed')
+    cap = 2
+    await x.tick()
+    expect(x.m.state('trip')).toBe('starting')
+    expect(x.hosts.has('other')).toBe(false)
+  })
+
   it('stays failed while the other thread holds the folder, then is parked with no error once it is free, and a message starts it', async () => {
     const { x } = await movedIntoHeldFolder()
     await x.m.start('other')

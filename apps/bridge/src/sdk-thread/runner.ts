@@ -1,0 +1,986 @@
+// The SDK thread runner: one long-lived Agent SDK `query()` per thread whose runtime is `sdk`, inside the bridge, next to (never inside)
+// the pane engine. The thread gets the same inputs and outputs as a pane thread: the hub queues its messages, the runner types the
+// same pointer line into the session's input stream, and the agent reads its inbox and replies with the same talos-app tools. It
+// follows the pane engine's rules where they apply (docs: specs/sdk-ab-thread.md, Decision 4): the live cap (one count with the panes),
+// the idle park, the crash loop. The usage governor is the router's own decision, taken before a message is handed over. A turn that a
+// crash or restart cut is run again once if text only (rerun.ts). A thread that is not `sdk` is never started here; it changes owner only through `switchOut`.
+import {
+  CAP_HOLD_MS,
+  DEFAULT_IDLE_PARK_MIN,
+  WORKER_BACKOFF_S,
+  WORKER_POINTER_TEXT,
+  type WorkerEntryT,
+  type WorkerThread,
+} from '@talos-app/protocol'
+import { crashLooping, type Handoff, type WorkerAsked, type WorkerEvent } from '../worker-lifecycle/index.ts'
+import { askCallbacks, type ToolAsks, withoutCanUseToolShadowedWarning } from './ask-wire.ts'
+import { accountProblem, accountSentence, childConfigDir, olderVersion, pinnedClaudeVersion } from './checks.ts'
+import { isNativeMaintenanceCommand } from './command-policy.ts'
+import { DEFAULT_BOUNDS, type GroupBounds, stopGroup } from './group.ts'
+import { sdkInput, userText } from './input.ts'
+import { SdkOptionsRefused } from './options.ts'
+import { ownerStop } from './owner-stop.ts'
+import type { SdkMessage, SdkQuery, SdkThreadPort, StoredSdk } from './port.ts'
+import {
+  clearTimer,
+  clearTimers,
+  deferPark,
+  dropChild,
+  forgetChild,
+  freshEntry,
+  makeRec,
+  openTurn,
+  type Rec,
+  recAsks,
+  recordReportedMode,
+  restoreRec,
+  stoppedWhyOf,
+  turnStamp,
+} from './rec.ts'
+import { cutTurn, recordToolUse } from './rerun.ts'
+import { savedResumeBoundary } from './resume-at.ts'
+import type { NotifyResult } from './runner-util.ts'
+import {
+  bounded,
+  exitedEvent,
+  idleVictim,
+  isoOf,
+  isUuid,
+  SDK_HOLD_S,
+  storedOf,
+  TimedOut,
+  withSessionId,
+} from './runner-util.ts'
+import { reapChild, spawnChild } from './session-child.ts'
+import { checkedSessionOptions, launchChanged, launchChangeSettled, prepareSession } from './session-launch.ts'
+import { answerSlash, initCommandNames, type SdkCommandInfo, type SlashAnswer, slashSeat } from './slash.ts'
+import { FILE_STATE, moveTo, SDK_SLOT_STATES, type SdkState, stateFromFile } from './states.ts'
+import { noSteer, releaseSteer, steerEcho, steerInto, steerResult } from './steer.ts'
+import { emptyTaskNotification, sdkStopLine, steerSilenceLine } from './stop-reason.ts'
+import { judgeTurn, toolsCalled } from './unclaimed.ts'
+
+export type { NotifyResult } from './runner-util.ts'
+
+const HOLD_RETRY_MS = 30_000
+const SWITCH_RETRY_MS = 2_000 // a start that waits for the pane engine to end its session asks again this soon
+/** A planned stop of the supervisor waits this long for the turns that are running to end. */
+export const DRAIN_MS = 15_000
+
+export class SdkThreadRunner {
+  private readonly recs = new Map<string, Rec>()
+  private restoreDone: Promise<void> | null = null
+  private readonly restoring = new Map<string, Promise<void>>()
+  private detached = false
+  private draining = false
+  /** Threads whose registry entry could not be read and that were told so (once each, until it reads again). */
+  private readonly heldBad = new Set<string>()
+  private readonly p: SdkThreadPort
+  private readonly bounds: GroupBounds
+
+  /** Every audit line carries the runtime (its thread is in each call), so spend and analysis can split sdk from cli. */
+  constructor(port: SdkThreadPort) {
+    this.p = { ...port, audit: (e, f) => port.audit(e, { ...f, runtime: 'sdk' }) }
+    this.bounds = { ...DEFAULT_BOUNDS, ...port.bounds }
+  }
+
+  // ---- what the host sees ----
+
+  /** The tool asks of one thread's session (the owner's card answers through `answer`, #172); null: never seen. */
+  asksOf(threadId: string): ToolAsks | null {
+    return this.recs.get(threadId)?.asks ?? null
+  }
+
+  /** The state of one thread's session (`off` for one never seen). */
+  stateOf(threadId: string): SdkState {
+    return this.recs.get(threadId)?.state ?? 'off'
+  }
+
+  /** The thread's entry as workers.json has it now (null: never seen). */
+  entryOf(threadId: string): WorkerEntryT | null {
+    return this.recs.get(threadId)?.entry ?? null
+  }
+
+  /** Sessions that hold a slot under max_live. */
+  liveCount(): number {
+    let n = 0
+    for (const r of this.recs.values()) if (SDK_SLOT_STATES.includes(r.state)) n++
+    return n
+  }
+
+  /** Every thread this runner holds: a session, or an entry waiting to be handed over. */
+  recIds(): string[] {
+    return [...this.recs.keys()]
+  }
+
+  /** Does the runner hold this thread (until a switch has handed it over)? The pane engine starts only when not. */
+  owns(threadId: string): boolean {
+    return this.restoring.has(threadId) || this.recs.has(threadId)
+  }
+
+  /** The owner's restart (or a fresh start: a new conversation, the old id kept in previous_ids): a busy restart waits for the turn. */
+  async requestRestart(threadId: string, fresh: boolean): Promise<NotifyResult> {
+    if (this.restoring.has(threadId)) await this.restoring.get(threadId)
+    const rec = this.recs.get(threadId)
+    if (rec?.state === 'running') {
+      if (fresh) return 'unavailable'
+      this.waitToPark(rec, 'restart')
+      return 'held'
+    }
+    return this.restart(threadId, fresh)
+  }
+
+  async restart(threadId: string, fresh: boolean): Promise<NotifyResult> {
+    if (this.restoring.has(threadId)) await this.restoring.get(threadId)
+    const rec = this.recs.get(threadId)
+    if (rec && (rec.state === 'running' || rec.state === 'idle' || rec.state === 'starting'))
+      await this.endChild(rec, 'restart', 'parked')
+    else if (rec?.state === 'stopping') await rec.ending?.done
+    if (rec && fresh) rec.entry = withSessionId(rec.entry, null)
+    return this.notify(threadId, 'resume')
+  }
+
+  // ---- the host's asks ----
+
+  /** Claim every saved id before checking old process groups. Each thread waits for its own recovery.
+   * Resume an owed pointer or replay an interrupted text-only turn once (cutTurn). */
+  async restore(): Promise<void> {
+    if (this.restoreDone) return this.restoreDone
+    // Fence every saved id before cleanup can yield to the pane engine or an incoming wake.
+    for (const [id, saved] of Object.entries(this.p.store.load())) {
+      const ready = Promise.resolve()
+        .then(() => this.restoreThread(id, saved))
+        .then(() => {
+          this.restoring.delete(id)
+        })
+      this.restoring.set(id, ready)
+    }
+    this.restoreDone = Promise.all(this.restoring.values()).then(() => undefined)
+    return this.restoreDone
+  }
+
+  private async readyFor(threadId: string): Promise<void> {
+    // A wake can reach the runner before the supervisor's explicit restore call.
+    if (!this.restoreDone) void this.restore().catch((e) => this.p.audit('sdk_restore_failed', { error: String(e) }))
+    await this.restoring.get(threadId)
+  }
+
+  private async restoreThread(id: string, s: StoredSdk): Promise<void> {
+    let stuck = false
+    // a child the last bridge left: its group is ended first (by pid and start time), so a resume never runs a second child
+    if (s.entry.pane_pid > 0) {
+      const old = s.start ? await stopGroup(s.entry.pane_pid, s.start, this.bounds, this.p.proc) : 'gone'
+      stuck = old === 'alive'
+      if (!stuck) s = { ...s, entry: { ...s.entry, pane_pid: 0 }, start: null }
+    }
+    if (this.detached) return
+    const was = stateFromFile(s.entry.state)
+    const rec = this.newRec(id, { ...s.entry, runtime: 'sdk' }, stuck ? 'failed' : was, s.start)
+    restoreRec(rec, s)
+    if (stuck) {
+      rec.entry = {
+        ...rec.entry,
+        error: {
+          code: 'start_failed',
+          detail: 'a session this thread had before is still running',
+          at: isoOf(this.p.clock.now()),
+        },
+      }
+      this.p.audit('sdk_old_group_alive', { thread: id, pid: String(s.entry.pane_pid) })
+      return
+    }
+    rec.owed = s.owed
+    const childGone = was === 'starting' || was === 'running' || was === 'idle' || was === 'stopping'
+    if (childGone) {
+      if (was === 'running') cutTurn(rec, this.p.audit, (line) => this.say(rec.id, line)) // run again once if text only, else the thread is told (rerun.ts)
+      rec.entry = {
+        ...rec.entry,
+        stopped_why: 'interrupted',
+        parked_at: isoOf(this.p.clock.now()),
+        turn_started_at: null,
+      }
+      // `starting` has no move to parked of its own (a child that dies while starting is a failed start); one the bridge died with ends through `stopping`
+      if (rec.state === 'starting') this.go(rec, 'stopping')
+      this.go(rec, 'parked')
+    }
+    if (!rec.owed || this.p.runtime(id) !== 'sdk') return
+    const thread = this.thread(id)
+    if (thread) await this.begin(rec, thread)
+    else this.p.audit('sdk_restore_no_thread', { thread: id })
+  }
+
+  /** Starts or wakes a session. Only an incoming message creates new inbox work. */
+  async notify(threadId: string, cause: 'message' | 'resume' = 'message'): Promise<NotifyResult> {
+    await this.readyFor(threadId)
+    if (this.detached) return 'unavailable'
+    const thread = this.thread(threadId)
+    if (!thread || this.p.runtime(threadId) !== 'sdk') return 'not_sdk'
+    const rec = this.recOf(thread)
+    // a registry that cannot be read does not say who owns this thread: it waits (the others go on)
+    const bad = this.p.store.unreadable?.()
+    if (bad && (bad.torn || bad.ids.includes(threadId))) {
+      if (!this.heldBad.has(threadId)) {
+        this.heldBad.add(threadId)
+        this.p.audit('sdk_registry_unreadable', { thread: threadId, torn: String(bad.torn) })
+        this.say(
+          threadId,
+          'The saved sessions file could not be read, so this thread waits until it is fixed or removed.',
+        )
+      }
+      return 'held'
+    }
+    this.heldBad.delete(threadId)
+    if (cause === 'resume') {
+      if (rec.state === 'off' || rec.state === 'parked' || rec.state === 'failed') return this.begin(rec, thread)
+      return 'delivered'
+    }
+    if (rec.steer.pending !== null) rec.steer.after = true // every message owed while a steer is in flight is a later one
+    if (this.draining || (rec.state === 'running' && rec.stoppedTurn === rec.entry.turn_started_at)) {
+      // A stop is in progress. Keep the pointer for delivery after the interrupted turn.
+      rec.owed = true
+      this.save(rec)
+      return 'delivered'
+    }
+    if (
+      (rec.state === 'running' || rec.state === 'idle') &&
+      (rec.parkAfterTurn === 'update' || launchChanged(rec, thread))
+    ) {
+      rec.owed = true
+      this.save(rec)
+      await this.parkForUpdate(rec)
+      return 'delivered'
+    }
+    // a message in the middle of a turn goes into it (steer.ts); not taken by the turn's end, it is the next pointer
+    if (rec.state === 'running' && steerInto(rec, this.p.pointerText ?? WORKER_POINTER_TEXT) && this.save(rec))
+      return 'delivered' // into the turn (steer.ts); not taken by its end, the next pointer
+    switch (rec.state) {
+      case 'running':
+      case 'starting':
+      case 'stopping':
+        // the pointer is owed: after the turn that runs, or to the next start when this session is on its way out
+        if (!rec.owed) {
+          rec.owed = true
+          this.save(rec)
+        }
+        return 'delivered'
+      case 'idle':
+        this.pointer(rec)
+        return 'delivered'
+      default: {
+        rec.owed = true
+        return this.begin(rec, thread)
+      }
+    }
+  }
+
+  /** The supervisor observes settled launch changes even when no message arrives. */
+  async checkLaunch(threadId: string): Promise<void> {
+    const rec = this.recs.get(threadId)
+    const thread = this.thread(threadId)
+    if (!rec || !thread || rec.parkAfterTurn) return
+    if (launchChangeSettled(rec, thread, this.p.clock.now())) await this.parkForUpdate(rec)
+  }
+
+  private async parkForUpdate(rec: Rec): Promise<void> {
+    if (rec.state === 'running' && !rec.parkAfterTurn) this.waitToPark(rec, 'update')
+    else if (rec.state === 'idle') await this.endChild(rec, 'update', 'parked')
+  }
+
+  /** Starts (once) or ends the switch hold the router reads (`sdk_switching_until`), bounded by SDK_HOLD_S. */
+  private switchHold(rec: Rec, on: boolean): void {
+    const until = on ? (rec.switchingUntil ?? this.p.clock.now() + SDK_HOLD_S * 1000) : null
+    if (until === rec.switchingUntil) return
+    rec.switchingUntil = until
+    this.save(rec)
+  }
+
+  /** The owner's park (or the cap's): after the turn that is running, if one is. */
+  async park(threadId: string, why: 'owner' | 'cap' | 'idle'): Promise<void> {
+    if (this.restoring.has(threadId)) await this.restoring.get(threadId)
+    const rec = this.recs.get(threadId)
+    if (!rec) return
+    if (rec.state === 'running') {
+      if (why !== 'idle') this.waitToPark(rec, why)
+      return
+    }
+    if (rec.state === 'idle') await this.endChild(rec, why, 'parked')
+    else if (rec.state === 'stopping') await rec.ending?.done
+  }
+
+  /** The owner's Stop on the turn that is running: interrupted, or the session ended when that is not answered in time (owner-stop.ts). */
+  interrupt(threadId: string, turn: string) {
+    return ownerStop(this.recs.get(threadId), turn, {
+      bound: (p) => this.bounded(p, this.bounds.interruptMs),
+      say: (t) => this.say(threadId, t),
+      save: (r) => this.save(r),
+      cancelSteer: (r) => releaseSteer(r, this.p.clock),
+      end: (r, interrupted) => this.endChild(r, 'owner', 'parked', interrupted),
+    })
+  }
+
+  /** The owner's stop: interrupt, end the stream, entry off. */
+  async stop(threadId: string): Promise<void> {
+    if (this.restoring.has(threadId)) await this.restoring.get(threadId)
+    const rec = this.recs.get(threadId)
+    if (!rec) return
+    clearTimers(rec, this.p.clock)
+    rec.holdSince = null // the owed pointer is kept: the next start delivers it
+    this.switchHold(rec, false) // the owner ended it: the router's message is not kept from Main for a hold that no longer runs
+    if (rec.state === 'running' || rec.state === 'idle' || rec.state === 'starting') {
+      await this.endChild(rec, 'stop', 'off')
+    } else if (rec.state === 'stopping') {
+      if (rec.ending) rec.ending.endAs = 'off'
+      await rec.ending?.done
+    } else {
+      // A start can be waiting for another session to release a slot before it owns a query.
+      rec.gen++
+      if (rec.child && (await reapChild(rec, this.p, this.bounds))) forgetChild(rec)
+      rec.entry = { ...rec.entry, error: null, stopped_why: null }
+      this.go(rec, 'off')
+    }
+  }
+
+  /** The bridge is going away: every child is let go and nothing is written, so the next bridge finds the entries as they were. */
+  detach(): void {
+    this.detached = true
+    for (const rec of this.recs.values()) {
+      clearTimers(rec, this.p.clock)
+      rec.gen++
+      rec.ending?.finish()
+      rec.ending = null
+      rec.asks.withdrawAll()
+      try {
+        rec.input?.end()
+        rec.q?.close()
+      } catch {
+        // already closed
+      }
+      // A child still in a turn when the drain is over is ended too (SIGTERM at once, SIGKILL after the bound), never left to run on
+      // unattended: its stream is gone with this bridge, and a restart finds it by pid and ends it first anyway (restore).
+      if (rec.child) void reapChild(rec, this.p, this.bounds)
+    }
+  }
+
+  /**
+   * The thread is not an sdk thread any more (config.json says `cli` or it is gone): hand it over to the pane engine. Only at idle, or
+   * on the owner's stop: a turn that is running is let finish first. In order: the session ends (the child's group is proved gone, by
+   * pid and start time), the session id is left for the pane engine, the entry is deleted, and only then does the thread stop being
+   * this runner's (`owns`), which is what lets a pane start. Asked again each tick until it is done.
+   */
+  async switchOut(threadId: string): Promise<void> {
+    if (this.restoring.has(threadId)) await this.restoring.get(threadId)
+    const rec = this.recs.get(threadId)
+    if (!rec) return
+    if (this.p.runtime(threadId) === 'sdk') return void (rec.holdSince === null && this.switchHold(rec, false)) // the SDK's again, no pane awaited: no stamp
+    this.switchHold(rec, true) // the router is told (in the file): its messages wait for the hold, not for Main's deadline
+    clearTimer(rec, this.p.clock, 'holdTimer')
+    clearTimer(rec, this.p.clock, 'resumeTimer')
+    if (rec.state === 'running') return
+    if (rec.state === 'idle') await this.endChild(rec, 'owner', 'parked')
+    else if (rec.state === 'stopping') await rec.ending?.done
+    if (rec.state !== 'parked' && rec.state !== 'off' && rec.state !== 'failed') return
+    if (rec.child) {
+      if (!(await reapChild(rec, this.p, this.bounds)))
+        return this.p.audit('sdk_switch_waits', { thread: threadId, why: 'group alive' })
+      forgetChild(rec)
+    }
+    // the session id and a message still owed go to the pane engine, which starts for it (a message is never left for Main)
+    // Order: the id is left BEFORE the entry goes. A crash or a failed delete between the two leaves the id (and an entry still ours, so the
+    // pane engine's takeFromSdk, which skips an owned thread, cannot use it yet); the reverse order could leave an entry gone with no id, a new conversation.
+    if (this.p.runtime(threadId) === 'sdk') return
+    this.p.handoff?.give(threadId, rec.entry.session_id, rec.owed)
+    if (!this.p.store.delete(threadId)) return this.p.audit('sdk_switch_waits', { thread: threadId, why: 'file' })
+    this.recs.delete(threadId)
+    this.p.audit('sdk_switched_out', { thread: threadId })
+  }
+
+  /**
+   * The pane engine handed this thread over (a switch to sdk): its session id is taken, and a message it left owed is delivered by a
+   * start, with no wake and no message having to come. Asked by the tick each pass; nothing happens when nothing was left.
+   */
+  async acceptHandoff(threadId: string): Promise<void> {
+    await this.readyFor(threadId)
+    const thread = this.thread(threadId)
+    if (!thread || this.p.runtime(threadId) !== 'sdk' || this.detached || this.draining) return
+    const rec = this.recOf(thread)
+    const h = this.takeHandoff(rec)
+    if (h === null || h === 'unwritable') return
+    if (h.owed) await this.notify(threadId)
+  }
+
+  /** The threads this runner restored with a message still owed and no session up: started once, when the thread list is known. */
+  owedIds(): string[] {
+    return [...this.recs.values()].filter((r) => r.owed && (r.state === 'off' || r.state === 'parked')).map((r) => r.id)
+  }
+
+  /** Takes what the pane engine left for this thread: the conversation to go on with, and a message left owed. */
+  private takeHandoff(rec: Rec): Handoff | null | 'unwritable' {
+    // a session that runs keeps its own id: a hand-over that comes late is left alone
+    if (rec.state !== 'off' && rec.state !== 'parked' && rec.state !== 'failed') return null
+    const h = this.p.handoff?.peek(rec.id) ?? null
+    if (h === null) return null
+    if (h.sessionId !== null && h.sessionId !== rec.entry.session_id) {
+      rec.entry = withSessionId(rec.entry, h.sessionId)
+    }
+    if (h.owed) rec.owed = true
+    if (!this.save(rec)) return 'unwritable'
+    this.p.handoff?.take(rec.id)
+    return h
+  }
+
+  /** A planned stop: wait (at most `ms`) for the turns that are running to end, so none is cut. Nothing new is started meanwhile. */
+  async drain(ms: number = DRAIN_MS): Promise<void> {
+    this.draining = true
+    const until = this.p.clock.now() + ms
+    const busy = () => [...this.recs.values()].some((r) => r.state === 'running' || r.state === 'starting')
+    while (busy() && this.p.clock.now() < until) await new Promise<void>((r) => this.p.clock.setTimeout(r, 200))
+  }
+
+  // ---- one start ----
+
+  private async begin(rec: Rec, thread: WorkerThread): Promise<NotifyResult> {
+    const p = this.p
+    const generation = rec.gen
+    const cancelled = (): NotifyResult | null => {
+      if (this.detached) return 'unavailable'
+      if (this.recs.get(rec.id) !== rec || p.runtime(rec.id) !== 'sdk') return 'not_sdk'
+      if (this.draining || rec.gen !== generation) return 'delivered'
+      return null
+    }
+    const skipped = cancelled()
+    if (skipped) return skipped
+    const now = p.clock.now()
+    if (rec.holdSince === null) {
+      rec.holdSince = now
+      this.save(rec)
+    }
+    const hold = (why: string, retryMs = HOLD_RETRY_MS, limitMs = CAP_HOLD_MS): NotifyResult => {
+      if (now - rec.holdSince! > limitMs) {
+        // the hub's own deadline has handed the message to main by now (for a start that waits for the pane engine: the switch hold ended)
+        p.audit('sdk_hold_expired', { thread: rec.id, why })
+        rec.owed = false
+        rec.rerunNext = false
+        rec.holdSince = null
+        this.switchHold(rec, false)
+        this.save(rec)
+        return 'held'
+      }
+      if (limitMs !== CAP_HOLD_MS) this.switchHold(rec, true) // waiting for the pane engine: the router keeps the message from Main too
+      p.audit('sdk_start_held', { thread: rec.id, why })
+      clearTimer(rec, this.p.clock, 'holdTimer')
+      rec.holdTimer = p.clock.setTimeout(() => {
+        rec.holdTimer = null
+        const t = this.thread(rec.id)
+        if (t && (rec.state === 'parked' || rec.state === 'off' || rec.state === 'failed')) void this.begin(rec, t)
+      }, retryMs)
+      return 'held'
+    }
+    // one owner at a time: while the pane engine still has this thread (its turn may run minutes), the message waits, owed, for SDK_HOLD_S
+    if (p.paneHolds?.(rec.id))
+      return hold('the pane engine still holds this thread', SWITCH_RETRY_MS, SDK_HOLD_S * 1000)
+    const wait = p.sealOk() ? p.startGate?.(thread) : { why: p.sealWhy?.() ?? 'the host seal is not intact' }
+    if (wait) return hold(wait.why, wait.retryMs)
+    const env = p.loginEnv()
+    if (!env) return hold('no login environment')
+    if (crashLooping(rec.entry.restarts, now)) {
+      this.go(rec, 'starting') // a failure is a move from a start (the table has no parked -> failed); a restored entry can meet this
+      this.fail(rec, 'crash_loop', `${rec.entry.restarts.length} exits in a short time`)
+      return 'failed'
+    }
+    // the live cap: a quiet SDK session of ours makes room; none to park, hold
+    const max = p.maxLive?.() ?? null
+    if (max !== null && this.liveCount() + (p.liveElsewhere?.() ?? 0) >= max) {
+      const victim = idleVictim(this.recs.values())
+      if (!victim) return hold('cap')
+      await this.endChild(victim, 'cap', 'parked')
+      return cancelled() ?? this.begin(rec, thread)
+    }
+    this.switchHold(rec, false)
+    clearTimer(rec, this.p.clock, 'holdTimer')
+    clearTimer(rec, this.p.clock, 'resumeTimer')
+    // a group of an earlier child that could not be ended is ended now: never two children for one thread
+    if (rec.child) {
+      const gone = await reapChild(rec, this.p, this.bounds)
+      const skipped = cancelled()
+      if (skipped) return skipped
+      if (!gone) return hold('an earlier session is still running')
+      forgetChild(rec)
+    }
+    // a session id the pane engine left for this thread (a switch to sdk) is the conversation to go on with
+    if (this.takeHandoff(rec) === 'unwritable') return hold('the session handoff could not be recorded')
+    rec.holdSince = null
+    const { sessionId, resume } = prepareSession(rec, thread, p, env, now)
+    this.go(rec, 'starting')
+
+    p.trace?.begin?.(rec.id)
+    const plan = p.plan({
+      thread,
+      sessionId,
+      resume,
+      nonce: p.nonce(rec.id),
+      baseEnv: env,
+      sdk: true,
+    })
+    if ('refused' in plan) {
+      this.fail(rec, plan.refused.code, plan.refused.detail)
+      return 'failed'
+    }
+    let options: ReturnType<typeof checkedSessionOptions>
+    const input = sdkInput()
+    const gen = ++rec.gen
+    try {
+      options = checkedSessionOptions(plan, thread, rec, p)
+      // the child is spawned detached by this hook, and its pid is stored before it can say hello (spawn.ts)
+      delete rec.reportedMode
+      rec.mode = options.permissionMode
+      options = {
+        ...options,
+        ...askCallbacks(rec.asks, () => rec.gen === gen, p.audit, rec.id),
+        spawnClaudeCodeProcess: (o) => {
+          if (rec.gen !== gen || rec.ending || this.detached) throw new Error('this start was replaced')
+          return spawnChild(rec, o, p, this.bounds)
+        },
+      }
+    } catch (e) {
+      if (!(e instanceof SdkOptionsRefused)) throw e
+      this.fail(rec, 'start_failed', e.message)
+      return 'failed'
+    }
+    const configDir = childConfigDir(options.env ?? {})
+    if (options.resume && isUuid(options.resume) && configDir) {
+      try {
+        const boundary = await savedResumeBoundary(plan.cwd, options.resume, configDir)
+        if (boundary) options.resumeSessionAt = boundary
+      } catch {
+        p.audit('sdk_resume_boundary_unreadable', { thread: rec.id })
+      }
+      if (rec.gen !== gen || rec.state !== 'starting' || this.detached) return 'unavailable'
+    }
+    rec.input = input
+    rec.steer = noSteer()
+    rec.exitedTold = false
+    // the CLI plan's last check (the OS sandbox and MCP file once more), as the last step before the session starts
+    const refusal = plan.launch.beforeStart?.() ?? null
+    if (refusal !== null) {
+      this.fail(rec, 'start_failed', refusal)
+      return 'failed'
+    }
+    let q: SdkQuery
+    try {
+      q = withoutCanUseToolShadowedWarning(() => p.queryFn({ prompt: input.iterable, options }))
+    } catch (e) {
+      await this.failStart(rec, (e as Error).message)
+      return 'failed'
+    }
+    rec.q = q
+    void this.pump(rec, q, gen)
+    // the account is read BEFORE the first pointer (or a replayed turn): only the owner's own paid login goes on
+    try {
+      const init = (await this.bounded(q.initializationResult(), this.bounds.initMs)) as
+        | { claude_code_version?: string; account?: unknown }
+        | undefined
+      const problem = accountProblem(init?.account, { fileToken: Boolean(options.env?.CLAUDE_CODE_OAUTH_TOKEN) })
+      if (problem !== null) {
+        if (rec.gen === gen && (rec.state === 'starting' || rec.state === 'running')) {
+          p.audit('sdk_account_refused', { thread: rec.id, why: problem })
+          this.say(rec.id, accountSentence(problem))
+          await this.failStart(rec, `the account is not the owner's paid plan (${problem})`)
+        }
+        return 'failed'
+      }
+      // an installed claude older than the one the pinned SDK was built with: a warning, never a refusal
+      const pinned = (p.pinnedClaudeVersion ?? pinnedClaudeVersion)()
+      if (olderVersion(init?.claude_code_version, pinned))
+        p.audit('sdk_claude_older', {
+          thread: rec.id,
+          installed: String(init?.claude_code_version),
+          sdk_wants: String(pinned),
+        })
+    } catch (e) {
+      if (rec.gen === gen && (rec.state === 'starting' || rec.state === 'running'))
+        await this.failStart(
+          rec,
+          e instanceof TimedOut ? 'the session did not finish starting in time' : (e as Error).message,
+        )
+      return 'failed'
+    }
+    if (rec.gen === gen && rec.state === 'starting') {
+      // the message that started this goes in now (the pointer); with none owed the session waits
+      const current = this.thread(rec.id)
+      if (current && launchChanged(rec, current)) await this.endChild(rec, 'update', 'parked')
+      else if (rec.owed) this.pointer(rec)
+      else {
+        this.go(rec, 'idle')
+        this.armIdle(rec)
+      }
+    }
+    return rec.state === 'failed' ? 'failed' : 'started'
+  }
+
+  /** Types the pointer line into the session's stream; the session is in a turn from here. */
+  private pointer(rec: Rec): void {
+    if (!rec.input || rec.input.ended) return
+    rec.owed = false
+    rec.turn = { tools: false, rerun: rec.rerunNext }
+    rec.rerunNext = false
+    this.intoTurn(rec, this.p.pointerText ?? WORKER_POINTER_TEXT, true)
+  }
+
+  /** One user message that starts a turn: the idle timer is cleared, the turn's tools start empty, the session is running. */
+  private intoTurn(rec: Rec, text: string, pointerTurn: boolean): void {
+    clearTimer(rec, this.p.clock, 'idleTimer')
+    rec.seen = { tools: [] }
+    rec.pointerTurn = pointerTurn
+    rec.input?.push(userText(text))
+    const now = turnStamp(rec, this.p.clock.now())
+    rec.entry = { ...rec.entry, turn_started_at: now, last_active_at: now }
+    this.go(rec, 'running')
+  }
+
+  private async pump(rec: Rec, q: SdkQuery, gen: number): Promise<void> {
+    const finishedResults = new Set<string>()
+    let err: unknown = null
+    try {
+      for await (const m of q as AsyncIterable<SdkMessage>) {
+        if (rec.gen !== gen) return
+        if (typeof m?.type !== 'string' || emptyTaskNotification(m)) continue
+        if (m.type === 'result' && typeof m.uuid === 'string' && m.uuid.length > 0) {
+          if (finishedResults.has(m.uuid)) continue
+          finishedResults.add(m.uuid)
+        }
+        this.onMessage(rec, m)
+      }
+    } catch (e) {
+      err = e
+    }
+    if (rec.gen !== gen) return
+    // the stream's end is not the child's: its group is ended and proved gone first
+    const pid = rec.child?.pid ?? 0
+    const gone = rec.child ? await reapChild(rec, this.p, this.bounds) : true
+    if (rec.gen !== gen) return
+    this.childEnded(rec, err, pid, gone)
+  }
+
+  private onMessage(rec: Rec, m: SdkMessage): void {
+    const echo = steerEcho(rec, m, this.p.clock, this.late)
+    if (echo.started) openTurn(rec, turnStamp(rec, this.p.clock.now()))
+    if (echo.changed) this.save(rec)
+    if (echo.dropped) this.steerLate(rec, false)
+    this.p.usage?.(rec.id, rec.entry.session_id ?? '', m, rec.q) // never throws (usage/sdk-usage-recorder.ts)
+    try {
+      this.p.trace?.append(rec.id, m)
+    } catch {
+      // a trace that cannot be written never stops the session
+    }
+    if (m.parent_tool_use_id != null) return
+    if (recordReportedMode(rec, m)) this.save(rec)
+    if (m.type === 'system' && m.subtype === 'init') {
+      rec.initCommands = initCommandNames(m.slash_commands)
+      if (typeof m.session_id === 'string' && isUuid(m.session_id) && m.session_id !== rec.entry.session_id) {
+        // the session id the child really runs: kept, and the one it replaced is not lost
+        rec.entry = withSessionId(rec.entry, m.session_id)
+        this.save(rec)
+      }
+      return
+    }
+    if (m.type === 'assistant') rec.seen.tools.push(...toolsCalled(m))
+    if (recordToolUse(rec, m)) this.save(rec)
+    if (m.type !== 'result') {
+      // a turn Claude starts by itself while idle (a background task ended): it is a turn, so no idle park or switch cuts it
+      if (rec.state === 'idle' && (m.type === 'assistant' || m.type === 'user' || m.type === 'stream_event')) {
+        clearTimer(rec, this.p.clock, 'idleTimer')
+        const now = turnStamp(rec, this.p.clock.now())
+        rec.entry = { ...rec.entry, turn_started_at: now, last_active_at: now }
+        this.go(rec, 'running')
+      }
+      return
+    }
+    // a turn that ended with its message unclaimed (a channel tool refused, or the inbox never read) is told at once, by names only; one the owner's own park or stop interrupted is not judged
+    rec.asks.withdrawAll() // the turn is over: an ask that is still open never outlives it, whatever comes next
+    const ownersEnd = !!rec.ending || rec.stoppedTurn === (rec.entry.turn_started_at ?? '') // an end or Stop the owner asked for
+    const steer = steerResult(rec, m, this.p.clock, this.late, ownersEnd)
+    const unclaimed = ownersEnd ? null : judgeTurn(rec.seen, m, rec.pointerTurn)
+    rec.seen = { tools: [] }
+    rec.pointerTurn = false
+    rec.turn = null
+    if (unclaimed) {
+      this.p.audit('sdk_turn_unclaimed', {
+        thread: rec.id,
+        reason: unclaimed.reason,
+        denied: unclaimed.denied.join(','),
+        tools: unclaimed.tools.join(','),
+      })
+      this.say(rec.id, unclaimed.line)
+    }
+    this.p.turnUsage?.(rec.id, m, rec.entry.turn_started_at)
+    if (!ownersEnd) this.say(rec.id, sdkStopLine(m, this.thread(rec.id)?.name || rec.id)) // the result's own words, never the transcript
+    const at = isoOf(this.p.clock.now())
+    rec.entry = { ...rec.entry, last_turn_at: at, last_active_at: at, turn_started_at: null }
+    this.event({
+      kind: 'turn_ended',
+      at,
+      thread: rec.id,
+      sessionId: rec.entry.session_id,
+      transcriptPath: null,
+    })
+    if (rec.state !== 'running' || steer === 'hold') {
+      this.save(rec)
+      return
+    }
+    const current = this.thread(rec.id)
+    if (rec.owed && current && launchChanged(rec, current)) rec.parkAfterTurn ??= 'update'
+    if (rec.parkAfterTurn || steer === 'restart' || this.p.runtime(rec.id) !== 'sdk') {
+      const why = rec.parkAfterTurn ?? (steer === 'restart' ? 'restart' : 'owner')
+      this.finishPark(rec, why)
+      return
+    }
+    if (rec.owed && !this.draining) {
+      this.pointer(rec)
+      return
+    }
+    this.go(rec, 'idle')
+    this.armIdle(rec)
+  }
+
+  /** The held turn lost its steer. Dropped: the pointer goes in, through the same gate as a turn's end. Silent (the CLI may still run it): the child ends first, the message stays owed and a start delivers it once. */
+  private steerLate(rec: Rec, silent: boolean): void {
+    releaseSteer(rec, this.p.clock)
+    if (rec.state !== 'running' || rec.ending) return
+    if (silent) this.p.audit('sdk_steer_silence', { thread: rec.id }) // the owner did nothing: Talos ends a silent child to deliver
+    if (silent) this.say(rec.id, steerSilenceLine(this.thread(rec.id)?.name || rec.id))
+    if (silent || rec.parkAfterTurn || this.p.runtime(rec.id) !== 'sdk') {
+      const why = rec.parkAfterTurn ?? (silent ? 'steer_silence' : 'owner')
+      this.finishPark(rec, why)
+    } else if (this.draining) {
+      this.go(rec, 'idle')
+      this.armIdle(rec)
+    } else this.pointer(rec)
+  }
+
+  private waitToPark(rec: Rec, why: NonNullable<Rec['parkAfterTurn']>): void {
+    deferPark(rec, why, this.p.clock, () => {
+      if (rec.state === 'running' && rec.parkAfterTurn) this.finishPark(rec, rec.parkAfterTurn)
+    })
+  }
+
+  private finishPark(rec: Rec, why: WorkerAsked): void {
+    if (rec.parkAfterTurn === 'restart' && !this.draining && this.p.runtime(rec.id) === 'sdk')
+      void this.restart(rec.id, false)
+    else void this.endChild(rec, why, 'parked')
+  }
+
+  private readonly late = (rec: Rec): void => this.steerLate(rec, true)
+
+  /** The command list of one thread's session: the SDK's own (`supportedCommands()`), else the names its init message gave. */
+  commandList(threadId: string): Promise<SdkCommandInfo[]> {
+    return this.seat(this.recs.get(threadId)).commands()
+  }
+
+  /** A slash command typed on the phone for this thread: run, or answered in words (never dropped). */
+  slash(threadId: string, text: string): Promise<SlashAnswer> {
+    return answerSlash(this.seat(this.recs.get(threadId)), text)
+  }
+
+  private seat(rec: Rec | undefined) {
+    return slashSeat(
+      rec ?? null,
+      (q) => this.bounded(q, this.bounds.initMs),
+      (text) => (rec ? this.typeLine(rec, text) : false),
+    )
+  }
+
+  /** One user line that is not the pointer goes into an idle session as its own turn (no pointer, no re-run if cut). */
+  private typeLine(rec: Rec, text: string): boolean {
+    if (rec.state !== 'idle' || !rec.input || rec.input.ended) return false
+    rec.steer.maintenance = isNativeMaintenanceCommand({ text: text.split(/\s/, 1)[0] ?? '', attachments: [] })
+    this.intoTurn(rec, text, false)
+    return true
+  }
+
+  // ---- the end of a child ----
+
+  /** An asked end: interrupt, end the stream, close; the entry settles when the child is gone. */
+  private async endChild(rec: Rec, asked: WorkerAsked, endAs: 'parked' | 'off', interrupted = false): Promise<void> {
+    if (rec.ending) return rec.ending.done
+    if (!rec.q) {
+      // A resume may still be reading history. Invalidate that start before releasing its slot.
+      rec.gen++
+      this.go(rec, 'stopping')
+      this.go(rec, endAs)
+      return
+    }
+    clearTimers(rec, this.p.clock)
+    let finish: () => void = () => {}
+    const done = new Promise<void>((r) => {
+      finish = r
+    })
+    rec.ending = { asked, endAs, done, finish }
+    rec.entry = { ...rec.entry, stopped_why: stoppedWhyOf(asked) }
+    this.go(rec, 'stopping')
+    const { q, input } = rec
+    const gen = rec.gen
+    try {
+      if (!interrupted) await this.bounded(Promise.race([q.interrupt(), done]), this.bounds.interruptMs) // an owner's stop has asked already
+    } catch {
+      // the child may be gone already, or it never answered: close it and end its group
+    }
+    if (rec.gen !== gen) return // detach closed this query and released the waiters
+    input?.end()
+    try {
+      q.close()
+    } catch {
+      // already closed
+    }
+    const pid = rec.child?.pid ?? 0
+    const gone = await Promise.race([reapChild(rec, this.p, this.bounds, this.bounds.graceMs), done])
+    if (gone === undefined) return // the pump settled the end, or detach took over cleanup
+    // Even a query without a registered process may leave its iterator open after close.
+    await this.bounded(done, this.bounds.interruptMs).catch(() => undefined)
+    if (rec.ending?.done === done && rec.gen === gen) {
+      rec.gen++
+      this.childEnded(rec, null, pid, gone)
+    }
+    await done
+  }
+
+  private bounded<T>(p: Promise<T>, ms: number): Promise<T> {
+    return bounded(this.p.clock, p, ms)
+  }
+
+  /** A start that failed after its child may have been spawned: the stream is let go, the group ended, and the thread is `failed`. */
+  private async failStart(rec: Rec, detail: string): Promise<void> {
+    dropChild(rec)
+    if (await reapChild(rec, this.p, this.bounds)) forgetChild(rec)
+    this.fail(rec, 'start_failed', detail)
+  }
+
+  private childEnded(rec: Rec, err: unknown, pid: number, gone: boolean): void {
+    const p = this.p
+    const now = p.clock.now()
+    const at = isoOf(now)
+    const asked = rec.ending?.asked ?? null
+    const wasState = rec.state
+    rec.parkAfterTurn = null
+    clearTimers(rec, this.p.clock)
+    rec.q = null
+    rec.input = null
+    p.release?.(rec.id)
+    if (gone) forgetChild(rec)
+    else rec.reaping = null // its group is still there: the entry keeps the pid, and the next start ends it first
+    if (!rec.exitedTold) {
+      rec.exitedTold = true
+      const text = err instanceof Error ? err.message : ''
+      if (text && !rec.ending) this.p.trace?.error(rec.id, text)
+      this.event(exitedEvent(rec, at, pid, err, asked))
+    }
+    if (!gone) {
+      rec.ending?.finish()
+      rec.ending = null
+      this.fail(rec, 'start_failed', 'the session ended, but some of its processes did not')
+      return
+    }
+    if (rec.ending) {
+      const { endAs, finish } = rec.ending
+      rec.ending = null
+      rec.turn = null // the owner's own park or stop is not a cut to run again
+      // the pointer owed stays owed: a park starts again for it once, as the pane engine does; the owner's stop leaves it for the next start
+      rec.entry = { ...rec.entry, parked_at: endAs === 'parked' ? at : null, turn_started_at: null }
+      this.go(rec, endAs)
+      finish()
+      if ((rec.owed || asked === 'update') && endAs === 'parked' && asked !== 'stop')
+        this.startAgain(rec, 0, asked === 'update')
+      return
+    }
+    if (wasState === 'starting') {
+      this.fail(rec, 'start_failed', 'the session ended while it was starting')
+      return
+    }
+    // an unasked end of a session that was up: a crash. It parks at once and counts toward the crash loop. A text-only turn it cut is run
+    // again once, one that had called a tool is not (cutTurn); a message still owed and untouched is delivered, once.
+    if (wasState === 'running')
+      cutTurn(rec, this.p.audit, (line) => this.say(rec.id, line)) // run again once if text only, else the thread is told (rerun.ts)
+    else rec.turn = null
+    const restarts = [...rec.entry.restarts, at].slice(-10)
+    rec.entry = { ...rec.entry, restarts, stopped_why: 'crash', parked_at: at, turn_started_at: null }
+    if (crashLooping(restarts, now)) {
+      this.fail(rec, 'crash_loop', `${restarts.length} exits in a short time`)
+      return
+    }
+    this.go(rec, 'parked')
+    if (rec.owed)
+      this.startAgain(rec, (WORKER_BACKOFF_S[Math.min(restarts.length, WORKER_BACKOFF_S.length) - 1] ?? 60) * 1000)
+  }
+
+  /** A start for the pointer that is still owed, after `ms` (the crash backoff, or none after a cap or idle park). */
+  private startAgain(rec: Rec, ms: number, updated = false): void {
+    clearTimer(rec, this.p.clock, 'resumeTimer')
+    rec.resumeTimer = this.p.clock.setTimeout(() => {
+      rec.resumeTimer = null
+      const t = this.thread(rec.id)
+      if (t && (rec.owed || updated) && !this.draining && rec.state === 'parked' && this.p.runtime(rec.id) === 'sdk')
+        void this.begin(rec, t)
+    }, ms)
+  }
+
+  private fail(rec: Rec, code: 'start_failed' | 'crash_loop' | string, detail: string): void {
+    dropChild(rec)
+    clearTimers(rec, this.p.clock)
+    rec.owed = false
+    rec.rerunNext = false
+    rec.turn = null
+    rec.entry = {
+      ...rec.entry,
+      error: { code: code as 'start_failed', detail, at: isoOf(this.p.clock.now()) },
+      turn_started_at: null,
+    }
+    this.p.audit('sdk_failed', { thread: rec.id, code })
+    this.go(rec, 'failed')
+    this.p.release?.(rec.id)
+  }
+
+  private armIdle(rec: Rec): void {
+    clearTimer(rec, this.p.clock, 'idleTimer')
+    const min = this.thread(rec.id)?.idleParkMin ?? DEFAULT_IDLE_PARK_MIN
+    rec.idleTimer = this.p.clock.setTimeout(() => {
+      rec.idleTimer = null
+      if (rec.state === 'idle' && !rec.owed) void this.endChild(rec, 'idle', 'parked')
+    }, min * 60_000)
+  }
+
+  /** The one place a state is written (through moveTo), and the file's word with it. */
+  private go(rec: Rec, to: SdkState): void {
+    if (!moveTo(rec, to, (e, f) => this.p.audit(e, f))) return
+    if (to !== 'running') rec.asks.withdrawAll() // a turn that ended, a park, a stop or a child that left: no ask outlives it
+    rec.entry = { ...rec.entry, state: FILE_STATE[to] }
+    this.save(rec)
+  }
+
+  private save(rec: Rec): boolean {
+    if (this.p.store.save(rec.id, storedOf(rec))) return true
+    this.p.audit('sdk_store_unwritable', { thread: rec.id })
+    return false
+  }
+
+  private event(e: WorkerEvent): void {
+    this.p.onEvent?.(Object.assign({}, e, { runtime: 'sdk' }) as WorkerEvent)
+  }
+
+  private say(thread: string, text: string | null): void {
+    if (text) void this.p.post(thread, text).catch(() => undefined)
+  }
+
+  private thread(id: string): WorkerThread | undefined {
+    return this.p.threads()?.find((t) => t.id === id)
+  }
+
+  /** A session's record, made `off` the first time a thread is seen. */
+  private recOf(thread: WorkerThread): Rec {
+    return this.recs.get(thread.id) ?? this.newRec(thread.id, freshEntry(thread), 'off', null)
+  }
+
+  private newRec(id: string, entry: WorkerEntryT, state: SdkState, start: string | null): Rec {
+    const asks = recAsks(this.recs, id, this.p.toolAsks, this.p.homePaths.home, (r) => this.save(r))
+    const rec = makeRec(id, entry, state, start, asks)
+    this.recs.set(id, rec)
+    return rec
+  }
+}

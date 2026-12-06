@@ -69,6 +69,7 @@ export async function lookAtPane(r: RepairPort, w: WorkerRuntime | undefined, wh
   w.host = host
   w.held = null
   w.parkAt = null
+  w.liveRead = null
   w.killed = false
   w.endAs = null
   w.asked = null

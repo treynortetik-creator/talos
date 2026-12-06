@@ -8,7 +8,6 @@
 //   hub-status.ts         the derived `queued` status and stale `working` rows
 //   hub-ready.ts          the `ready` frame;  hub-helpers.ts  pure helpers;  bridge-frames.ts  recalling queued frames for a module
 import {
-  FILES_PUT_ANSWER_MS,
   type Frame,
   type FrameOf,
   type FrameType,
@@ -44,7 +43,7 @@ import type { ConfigCtx } from './hub-config.ts'
 import { countsUnread, errName, HubTimers, resendPass, runHooks, threadOf } from './hub-helpers.ts'
 import type { HistoryCtx } from './hub-history.ts'
 import { historyFrames } from './hub-history.ts'
-import { type ReadyCtx, readyFrames } from './hub-ready.ts'
+import { appReader, type ReadyCtx, readyFrames } from './hub-ready.ts'
 import { StatusTimers } from './hub-status.ts'
 import {
   type AppConn,
@@ -70,7 +69,7 @@ import {
 } from './hub-types.ts'
 import type { UndeliveredCtx } from './hub-undelivered.ts'
 import { undeliveredFrames } from './hub-undelivered.ts'
-import { READ_BUCKETS } from './read-buckets.ts'
+import { READ_ANSWER_MS, READ_BUCKETS } from './read-buckets.ts'
 import { ScheduleRouter } from './schedules.ts'
 import type { Store, StoredFrame } from './store.ts'
 import { TermRouter } from './term.ts'
@@ -171,12 +170,7 @@ export class Hub implements Bus {
     this.term = new TermRouter(streamHost)
     this.browser = new BrowserRouter(streamHost)
     for (const t of V2_READ_OWNER_FRAME_TYPES)
-      this.ephemeral.register(
-        t,
-        V2_READ_RESPONSE_FOR[t],
-        READ_BUCKETS[t] ?? 'memory',
-        t === 'files.put' ? FILES_PUT_ANSWER_MS : undefined,
-      )
+      this.ephemeral.register(t, V2_READ_RESPONSE_FOR[t], READ_BUCKETS[t] ?? 'memory', READ_ANSWER_MS[t])
     this.appRouter = new AppRouter({
       clock: d.clock,
       log: d.log,
@@ -306,7 +300,7 @@ export class Hub implements Bus {
       sendApp: (a, frame) => this.sendApp(a, frame),
       appError: (a, code, message, ref) => this.appError(a, code, message, ref),
       refreshPairing: (a) => this.refreshPairing(a),
-      ready: (forApp) => this.ready(forApp),
+      ready: (forApp, readerFeatures) => this.ready(forApp, readerFeatures),
       sendCatchup: (a, since) => this.sendCatchup(a, since),
       onAppFrameBuiltin: (a, frame, raw) => appFrames.onAppFrameBuiltin.call(this.appFramesCtx, a, frame, raw),
       runAppHandlers: (a, frame, raw, strict) => this.runAppHandlers(a, frame, raw, strict),
@@ -595,7 +589,7 @@ export class Hub implements Bus {
   private refreshPairing(a: AppConn): void {
     if (!a.limited || !sessionPinned(a.session)) return
     a.limited = false
-    this.sendApp(a, this.ready(true))
+    this.sendApp(a, this.ready(true, appReader(a)))
     if (a.helloSeq > 0) this.sendCatchup(a, a.helloSeq)
   }
 

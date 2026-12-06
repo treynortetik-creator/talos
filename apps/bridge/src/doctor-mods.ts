@@ -14,7 +14,7 @@ const MOD_MANIFEST = resolve(dirname(import.meta.path), '../../../plugins/talos-
 
 type RunResult = { ok: true; out: string } | { ok: false; why: string }
 
-type RunOpts = { cwd: string; claudeDir: string | undefined }
+type RunOpts = { cwd: string; bin: string | null; env: NodeJS.ProcessEnv; claudeDir: string | undefined }
 
 /** Kills claude and everything it started (it runs in its own process group). */
 function killGroup(pid: number) {
@@ -28,11 +28,9 @@ function killGroup(pid: number) {
 }
 
 /** Runs `claude <args>` in the agent folder with no stdin and a time limit. Never throws and never waits past the limit. */
-async function runClaude(args: string[], o: RunOpts): Promise<RunResult> {
-  const bin = Bun.which('claude', { PATH: process.env.PATH ?? '' })
-  if (!bin) return { ok: false, why: 'claude is not on PATH' }
+async function runClaude(bin: string, args: string[], o: RunOpts): Promise<RunResult> {
   try {
-    const env = { ...process.env, ...(o.claudeDir ? { CLAUDE_CONFIG_DIR: o.claudeDir } : {}) }
+    const env = { ...o.env, ...(o.claudeDir ? { CLAUDE_CONFIG_DIR: o.claudeDir } : {}) }
     const proc = Bun.spawn([bin, ...args], {
       stdin: 'ignore',
       stdout: 'pipe',
@@ -151,12 +149,13 @@ const NONE_TEXT = /\b(no|zero|none)\b.*\b(plugins?|mods?)\b|\bnone installed\b/i
 type Listed = { mods: Mod[] } | { why: string } | { unreadable: true }
 
 async function listMods(o: RunOpts): Promise<Listed> {
-  const asJson = await runClaude(['plugin', 'list', '--json'], o)
+  if (!o.bin) return { why: 'Claude Code was not found' }
+  const asJson = await runClaude(o.bin, ['plugin', 'list', '--json'], o)
   if (asJson.ok) {
     const parsed = parseModsJson(asJson.out)
     if (parsed) return parsed.mods.length === 0 && parsed.entries > 0 ? { unreadable: true } : { mods: parsed.mods }
-  } else if (asJson.why === 'claude is not on PATH' || asJson.why.startsWith('no answer')) return { why: asJson.why }
-  const asText = await runClaude(['plugin', 'list'], o)
+  } else if (asJson.why.startsWith('no answer')) return { why: asJson.why }
+  const asText = await runClaude(o.bin, ['plugin', 'list'], o)
   if (!asText.ok) return { why: asText.why }
   const mods = parseModsText(asText.out)
   if (mods.length === 0 && asText.out.trim() && !NONE_TEXT.test(asText.out)) return { unreadable: true }
@@ -279,9 +278,8 @@ async function kitRow(agentDir: string, add: Add) {
  * stable wording (2026-11-03 review: a pattern match read a real warning as "ran without problems"), so Talos does not
  * run or grade it. It only points the owner at it.
  */
-export async function modDoctorChecks(agentDir: string, add: Add, claudeDir?: string): Promise<void> {
-  const o: RunOpts = { cwd: agentDir, claudeDir }
+export async function modDoctorChecks(o: RunOpts, add: Add): Promise<void> {
   modRows(await listMods(o), add)
-  await kitRow(agentDir, add)
+  await kitRow(o.cwd, add)
   add('ok', 'claude doctor', "not run here: run `claude doctor` in Terminal for Claude Code's own checks")
 }

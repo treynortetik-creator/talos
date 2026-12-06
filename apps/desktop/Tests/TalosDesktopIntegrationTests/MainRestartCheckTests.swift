@@ -178,6 +178,62 @@ struct MainRestartCheckAgreesWithTheStartTests {
     #expect(r.autoConfirms == 2)
   }
 
+  /// The owner's re-sign (same team, new signer): the seal's key is unreadable, so the app seals the same launch again and the start is
+  /// answered with nobody at the Mac.
+  @Test func aReSignByTheSameTeamStillComesBack() throws {
+    let r = try Rig(.direct, scenario: "dev-dialog.sh")
+    defer { r.teardown() }
+    r.trust.playResign(team: "TEAMAAAAAA")
+    r.start()
+    #expect(r.runningAfter(starts: 1), "\(r.phase()), audit: \(r.audit)")
+    #expect(r.audit.contains("signer_reseal acl_team=matched basis=recorded"), "audit: \(r.audit)")
+    r.nextWrite()
+    #expect(r.willReturn == true && r.reasons == [], "\(String(describing: r.readCheck()))")
+    #expect(r.autoConfirms == 1)
+  }
+
+  /// A file the earlier version wrote after a re-sign (the second signer's own-key seal in the plain field) comes back with nobody at the Mac.
+  @Test func aSealMadeUnderTheOwnKeyByAnEarlierVersionStillComesBack() throws {
+    let r = try Rig(.direct, scenario: "dev-dialog.sh")
+    defer { r.teardown() }
+    r.trust.playResign(team: "TEAMAAAAAA")
+    var c = try #require(try ConfigFile.load(r.configPath))
+    c.confirmedLaunchMac = r.trust.mac(LaunchSeal.message(fingerprint: c.confirmedLaunch ?? "", parts: c.confirmedLaunchParts), createKey: true)
+    try ConfigFile.save(c, to: r.configPath)
+    r.makeSupervisor()
+    r.start()
+    #expect(r.runningAfter(starts: 1), "\(r.phase()), audit: \(r.audit)")
+    #expect(r.audit.contains("signer_seal_moved"), "audit: \(r.audit)")
+    #expect(r.autoConfirms == 1)
+    #expect(r.config.confirmedLaunchMac == nil && r.config.confirmedLaunchMacs?.count == 1)
+  }
+
+  /// The earlier signer's key item carries no team of ours in its partition list (made some other way): the start waits and says why.
+  @Test func anItemWithNoTeamOfOursInItsAccessListIsNotResealed() throws {
+    let r = try Rig(.direct, scenario: "dev-dialog.sh")
+    defer { r.teardown() }
+    r.trust.setPlainACLTeams([])
+    r.trust.playResign(team: "TEAMAAAAAA")
+    r.start()
+    r.expectHeldAtNeedsYou("launchChanged")
+    r.nextWrite()
+    #expect(r.willReturn == false && r.reasons == ["signing_changed"], "\(String(describing: r.readCheck()))")
+    #expect(r.audit.contains("signer_reseal_refused why=acl"), "audit: \(r.audit)")
+  }
+
+  /// Another team's build: the start waits for the owner, and the file names the cause.
+  @Test func aReSignByAnotherTeamIsNamed() throws {
+    let r = try Rig(.direct, scenario: "dev-dialog.sh")
+    defer { r.teardown() }
+    #expect(r.config.confirmedLaunchSigner == "TEAMAAAAAA", "the rig's own seal records its team")
+    r.trust.playResign(team: "TEAMBBBBBB")
+    r.start()
+    r.expectHeldAtNeedsYou("launchChanged")
+    r.nextWrite()
+    #expect(r.willReturn == false && r.reasons == ["signing_changed"], "\(String(describing: r.readCheck()))")
+    #expect(r.audit.contains("signer_reseal_refused"), "audit: \(r.audit)")
+  }
+
   @Test func autoConfirmOffIsANoAndTheStartWaits() throws {
     let r = try Rig(.direct, scenario: "dev-dialog.sh") { $0.autoConfirmRestart = false }
     defer { r.teardown() }

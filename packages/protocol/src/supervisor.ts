@@ -223,7 +223,14 @@ export interface MainStatus {
   bridgeLive: boolean
   /** Phase blocked: who holds what (the takeover check). */
   blockers?: Array<{ resource: 'telegram' | 'bridge' | 'channels'; sessionPid: number; folder: string | null }>
+  /** On a Mac with Main on `cli`: the Mac app runs the pane and this supervisor runs nothing for Main (MAIN_PANE_BY_APP_LINE). */
+  paneRunBy?: 'app'
+  /** Why Main is not going on, in words: a start held for the host's seal or the app's folder profile, a wait for the app's pane to end, or settings that cannot be read. */
+  note?: string
 }
+
+/** The one line a Mac's status shows while the app, not this supervisor, runs Main's pane. */
+export const MAIN_PANE_BY_APP_LINE = 'Main: pane run by the app'
 
 /** Main's restart rules (the worker's are WORKER_BACKOFF_S and WORKER_CRASH_LOOP in thread-sessions.ts). */
 export const MAIN_RESTART = {
@@ -308,6 +315,9 @@ export const MAIN_RESTART = {
 
 /** What starts Main: read from the supervisor's own config (desktop.json on the Mac). */
 export interface MainLaunchConfig {
+  /** An explicit SDK choice was refused because Main handles fleet messages. */
+  sdkRefusedForFleetLead?: boolean
+  runtime?: 'cli' | 'sdk'
   agentDir: string
   /** `auto` = the `claude` on the owner's login PATH. */
   claudePath: string

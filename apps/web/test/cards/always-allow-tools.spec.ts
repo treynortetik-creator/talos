@@ -47,6 +47,16 @@ const go = (page: Page, path: string) =>
     window.history.pushState({}, '', p)
     window.dispatchEvent(new PopStateEvent('popstate'))
   }, path)
+// Open /card/:id after the card was raised. A card raised by the agent is already a row of its thread on screen, and /card/:id
+// REMOUNTS that thread's view for the new id (App.tsx: CardRoute keys the screen by id). A locator that matches during that gap
+// finds the old row, and a screenshot taken of it then fails with "Element is not attached to the DOM" (a loaded machine stretches
+// the gap to some hundred ms). So the old rows are named before the move and waited on until they are gone: the tree that
+// replaces them is the one that stays.
+const openCard = async (page: Page, id: string) => {
+  const old = await page.getByTestId('timeline-card').elementHandles()
+  await go(page, `/card/${id}`)
+  for (const row of old) await page.waitForFunction((el) => !el.isConnected, row)
+}
 const raise = (page: Page, card: CardT) =>
   page.evaluate((c) => (window as unknown as { __talos: Talos }).__talos.raisePermissionCard(c), card)
 const frames = (page: Page) => page.evaluate(() => (window as unknown as { __talos: Talos }).__talos.sent)
@@ -77,7 +87,7 @@ test('Always allow on a tool rule: one tap, a broad rule warns, Settings says wh
 
   // 1. the card: Always allow in plain words, with a look the session button does not have, and no warning on a narrow rule
   await raise(page, FIRST)
-  await go(page, `/card/${FIRST.id}`)
+  await openCard(page, FIRST.id)
   const face = page.locator(`[data-card-id="${FIRST.id}"]`)
   await expect(face).toBeVisible()
   const always = face.getByRole('button', { name: 'Always allow: run `git status` in the main agent' })
@@ -100,7 +110,7 @@ test('Always allow on a tool rule: one tap, a broad rule warns, Settings says wh
 
   // 3. a broad rule: the warning is on the button itself, in words
   await raise(page, BROAD_CARD)
-  await go(page, `/card/${BROAD_CARD.id}`)
+  await openCard(page, BROAD_CARD.id)
   const broadFace = page.locator(`[data-card-id="${BROAD_CARD.id}"]`)
   await expect(broadFace).toBeVisible()
   const broad = broadFace.locator('[data-card-always-broad]')
@@ -134,7 +144,7 @@ test('Always allow on a tool rule: one tap, a broad rule warns, Settings says wh
 
   // 5. the bridge never answers a call itself: the same call raises its card, and the card offers Always allow again
   await raise(page, AGAIN)
-  await go(page, `/card/${AGAIN.id}`)
+  await openCard(page, AGAIN.id)
   const again = page.locator(`[data-card-id="${AGAIN.id}"]`)
   await expect(again).toBeVisible()
   await expect(again.getByRole('button', { name: 'Always allow: run `git status` in the main agent' })).toBeVisible()

@@ -301,37 +301,50 @@ export async function voiceAttachment(ctx: BridgeContext, spoken: string): Promi
 
 /**
  * Driving mode's spoken follow-up (V4.1.2): its own message, `reply_to` the text it reads, with a `voice_reply`
- * attachment. Sent `silent` so a driving reply pushes once, not twice (review note B). Failures only log.
+ * attachment. The audio or its failure notice is silent so a driving reply only pushes once.
  */
 export const sendVoiceFollowUp = (ctx: BridgeContext, replyTo: MessageT, spoken: string): Promise<void> =>
   detachedCall(() => deliverVoiceFollowUp(ctx, replyTo, voiceAttachment(ctx, spoken)))
 
-/** The audio that comes after its text (driving mode, or a reply whose audio missed the wait): one silent message. Failures only log. */
+/** The audio that comes after its text, or a notice that the spoken version could not be delivered. */
 export async function deliverVoiceFollowUp(
   ctx: BridgeContext,
   replyTo: MessageT,
   voiceP: Promise<VoiceResult>,
 ): Promise<void> {
+  const post = (content: Pick<MessageT, 'kind' | 'text' | 'attachments'>) =>
+    deliverAgentMessage(
+      ctx,
+      {
+        id: newId('m'),
+        thread_id: replyTo.thread_id,
+        author: 'agent',
+        format: 'plain',
+        reply_to: replyTo.id,
+        via: replyTo.via,
+        created_at: new Date(ctx.clock.now()).toISOString(),
+        ...content,
+      },
+      { silent: true, settles: false },
+    )
   try {
     const voice = await voiceP
-    if (!voice.ok) {
-      ctx.log.info('voice follow-up skipped', { reason: voice.reason })
+    if (voice.ok) {
+      await post({ kind: 'file', attachments: [voice.ref] })
       return
     }
-    const message: MessageT = {
-      id: newId('m'),
-      thread_id: replyTo.thread_id,
-      author: 'agent',
-      kind: 'file',
-      format: 'plain',
-      reply_to: replyTo.id,
-      attachments: [voice.ref],
-      via: replyTo.via,
-      created_at: new Date(ctx.clock.now()).toISOString(),
-    }
-    await deliverAgentMessage(ctx, message, { silent: true, settles: false })
+    ctx.log.info('voice follow-up skipped', { reason: voice.reason })
   } catch (e) {
     ctx.log.warn('voice follow-up failed', { error: (e as Error).message })
+  }
+  try {
+    await post({
+      kind: 'text',
+      text: 'The spoken version could not be delivered. The text reply is available above.',
+      attachments: [],
+    })
+  } catch (e) {
+    ctx.log.warn('voice follow-up notice failed', { error: (e as Error).message })
   }
 }
 

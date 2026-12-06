@@ -164,6 +164,40 @@
     "2002:c0a8:ffff::1",
     "2001:0:4136:e378:8000:63bf:3f57:0"
   ],
+  "tailnet": {
+    "_note": "Tailscale's own ranges, allowed ONLY on the fleet-link path (isFleetLinkAddress, guarded-fetch allowTailnet). Every entry in `core`/`alsoBlocked` stays blocked for everyone, including 100.64.0.1. `allowedOnFleetPath` are the tailnet addresses (first and last of 100.64.0.0/10 and of fd7a:115c:a1e0::/48 included); `stillRefusedOnFleetPath` are the blocked neighbours of those ranges and the forms that must not slip through (loopback, link-local, the metadata address, and tailnet addresses wrapped in IPv6 forms). `publicNeighbours` sit just outside 100.64.0.0/10: public, so allowed on every path, and not tailnet.",
+    "allowedOnFleetPath": [
+      "100.64.0.0",
+      "100.64.0.1",
+      "100.101.102.103",
+      "100.127.255.255",
+      "fd7a:115c:a1e0::",
+      "fd7a:115c:a1e0::1",
+      "fd7a:115c:a1e0:ab12:4843:cd96:6265:5f6a",
+      "fd7a:115c:a1e0:ffff:ffff:ffff:ffff:ffff"
+    ],
+    "stillRefusedOnFleetPath": [
+      "127.0.0.1",
+      "169.254.169.254",
+      "169.254.1.1",
+      "10.0.0.5",
+      "0.0.0.0",
+      "::1",
+      "::",
+      "fe80::1",
+      "fd7a:115c:a1df:ffff:ffff:ffff:ffff:ffff",
+      "fd7a:115c:a1e1::",
+      "fd7a:115d:a1e0::1",
+      "fd00::1",
+      "::ffff:100.101.102.103",
+      "::ffff:6465:6667",
+      "64:ff9b::6465:6667",
+      "2002:6465:6667::",
+      "::ffff:127.0.0.1",
+      "::ffff:a9fe:a9fe"
+    ],
+    "publicNeighbours": ["100.63.255.255", "100.128.0.0"]
+  },
   "rangeEdges": [
     {
       "range": "0.0.0.0/8",

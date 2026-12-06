@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { runCli } from '../src/cli.ts'
-import { bunPath, mcpEntry, mergeMcpConfig } from '../src/mcp-config.ts'
+import { bunPath, isBunExecutable, mcpEntry, mergeMcpConfig } from '../src/mcp-config.ts'
 import { type Harness, startHarness } from './helpers.ts'
 
 const BRIDGE_DIR = resolve(import.meta.dir, '..')
@@ -37,7 +37,7 @@ describe('the entry written for the talos-app MCP server', () => {
   test('names bun by its absolute path, carries NO PATH (the session keeps its own: ~/.local/bin, /opt/homebrew/bin), and runs server.ts directly', () => {
     const e = mcpEntry(BRIDGE_DIR, '/home/app', '/agent')
     expect(isAbsolute(e.command)).toBe(true)
-    expect(e.command.endsWith('/bun')).toBe(true)
+    expect(e.command).toBe(Bun.which('bun') ?? process.execPath)
     expect(e.args).toEqual(['--no-env-file', `--config=${BRIDGE_DIR}/bunfig.toml`, `${BRIDGE_DIR}/src/server.ts`])
     expect(e.env.PATH).toBeUndefined()
     expect(e.env.TALOS_APP_HOME).toBe('/home/app')
@@ -53,6 +53,23 @@ describe('the entry written for the talos-app MCP server', () => {
     } finally {
       process.env.PATH = was
     }
+  })
+
+  test('a bare session PATH falls back to the running Bun executable', () => {
+    const previous = process.env.PATH
+    process.env.PATH = '/nonexistent'
+    try {
+      expect(bunPath()).toBe(process.execPath)
+    } finally {
+      if (previous === undefined) delete process.env.PATH
+      else process.env.PATH = previous
+    }
+  })
+
+  test('recognizes the npm Bun executable without accepting a suffix after its name', () => {
+    expect(isBunExecutable('/opt/node_modules/bun/bin/bun.exe')).toBe(true)
+    expect(isBunExecutable('/opt/node_modules/bun/bin/bun.exe.old')).toBe(false)
+    expect(isBunExecutable('bun.exe')).toBe(false)
   })
 
   test('a bun path can be given (the install picks the one that is running)', () => {

@@ -57,6 +57,19 @@ describe('Enter in the message box', () => {
     expect(box.value).toBe('some words\n')
   })
 
+  it.each([
+    { coarse: false, keys: '{Shift>}{Enter}{/Shift}' },
+    { coarse: true, keys: '{Enter}' },
+  ])('keeps a newline with slash suggestions open ($keys, coarse=$coarse)', async ({ coarse, keys }) => {
+    const { box, send } = await setup(coarse)
+    await userEvent.clear(box)
+    await userEvent.type(box, '/comp')
+    expect(screen.getByRole('listbox', { name: 'Commands' })).toBeTruthy()
+    await userEvent.keyboard(keys)
+    expect(box.value).toBe('/comp\n')
+    expect(send).not.toHaveBeenCalled()
+  })
+
   it('does not send with Shift held, on a computer', async () => {
     const { box, send } = await setup(false)
     await userEvent.keyboard('{Shift>}{Enter}{/Shift}')

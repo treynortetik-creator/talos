@@ -174,7 +174,7 @@
         "v": 1,
         "propose": {
           "ok": false,
-          "error": "<534 chars>"
+          "error": "<592 chars>"
         },
         "card": {
           "ok": false,
@@ -185,7 +185,7 @@
         "v": 5,
         "propose": {
           "ok": false,
-          "error": "<534 chars>"
+          "error": "<592 chars>"
         },
         "card": {
           "ok": false,
@@ -196,7 +196,7 @@
         "v": "x",
         "propose": {
           "ok": false,
-          "error": "<534 chars>"
+          "error": "<592 chars>"
         },
         "card": {
           "ok": false,
@@ -207,7 +207,7 @@
         "v": true,
         "propose": {
           "ok": false,
-          "error": "<534 chars>"
+          "error": "<592 chars>"
         },
         "card": {
           "ok": false,
@@ -218,7 +218,7 @@
         "v": false,
         "propose": {
           "ok": false,
-          "error": "<534 chars>"
+          "error": "<592 chars>"
         },
         "card": {
           "ok": false,
@@ -229,7 +229,7 @@
         "v": null,
         "propose": {
           "ok": false,
-          "error": "<534 chars>"
+          "error": "<592 chars>"
         },
         "card": {
           "ok": false,
@@ -240,7 +240,7 @@
         "v": [],
         "propose": {
           "ok": false,
-          "error": "<534 chars>"
+          "error": "<592 chars>"
         },
         "card": {
           "ok": false,
@@ -251,7 +251,7 @@
         "v": {},
         "propose": {
           "ok": false,
-          "error": "<534 chars>"
+          "error": "<592 chars>"
         },
         "card": {
           "ok": false,
@@ -262,7 +262,7 @@
         "v": "<5000 chars>",
         "propose": {
           "ok": false,
-          "error": "<534 chars>"
+          "error": "<592 chars>"
         },
         "card": {
           "ok": false,
@@ -273,7 +273,7 @@
         "v": "Not/AZone",
         "propose": {
           "ok": false,
-          "error": "<534 chars>"
+          "error": "<592 chars>"
         },
         "card": {
           "ok": false,
@@ -287,7 +287,7 @@
         },
         "propose": {
           "ok": false,
-          "error": "<534 chars>"
+          "error": "<592 chars>"
         },
         "card": {
           "ok": false,
@@ -471,7 +471,7 @@
         "v": 1,
         "propose": {
           "ok": false,
-          "error": "<530 chars>"
+          "error": "<588 chars>"
         },
         "card": {
           "ok": false,
@@ -482,7 +482,7 @@
         "v": 5,
         "propose": {
           "ok": false,
-          "error": "<530 chars>"
+          "error": "<588 chars>"
         },
         "card": {
           "ok": false,
@@ -493,7 +493,7 @@
         "v": "x",
         "propose": {
           "ok": false,
-          "error": "<530 chars>"
+          "error": "<588 chars>"
         },
         "card": {
           "ok": false,
@@ -504,7 +504,7 @@
         "v": true,
         "propose": {
           "ok": false,
-          "error": "<530 chars>"
+          "error": "<588 chars>"
         },
         "card": {
           "ok": false,
@@ -515,7 +515,7 @@
         "v": false,
         "propose": {
           "ok": false,
-          "error": "<530 chars>"
+          "error": "<588 chars>"
         },
         "card": {
           "ok": false,
@@ -526,7 +526,7 @@
         "v": null,
         "propose": {
           "ok": false,
-          "error": "<530 chars>"
+          "error": "<588 chars>"
         },
         "card": {
           "ok": false,
@@ -537,7 +537,7 @@
         "v": [],
         "propose": {
           "ok": false,
-          "error": "<530 chars>"
+          "error": "<588 chars>"
         },
         "card": {
           "ok": false,
@@ -548,7 +548,7 @@
         "v": {},
         "propose": {
           "ok": false,
-          "error": "<530 chars>"
+          "error": "<588 chars>"
         },
         "card": {
           "ok": false,
@@ -559,7 +559,7 @@
         "v": "<5000 chars>",
         "propose": {
           "ok": false,
-          "error": "<530 chars>"
+          "error": "<588 chars>"
         },
         "card": {
           "ok": false,
@@ -570,7 +570,7 @@
         "v": "Not/AZone",
         "propose": {
           "ok": false,
-          "error": "<530 chars>"
+          "error": "<588 chars>"
         },
         "card": {
           "ok": false,
@@ -584,7 +584,7 @@
         },
         "propose": {
           "ok": false,
-          "error": "<530 chars>"
+          "error": "<588 chars>"
         },
         "card": {
           "ok": false,
@@ -1536,7 +1536,7 @@
         ],
         "propose": {
           "ok": false,
-          "error": "<534 chars>"
+          "error": "<592 chars>"
         },
         "card": {
           "ok": false,
@@ -1547,7 +1547,7 @@
         "v": 5,
         "propose": {
           "ok": false,
-          "error": "<534 chars>"
+          "error": "<592 chars>"
         },
         "card": {
           "ok": false,
@@ -1558,7 +1558,7 @@
         "v": "x",
         "propose": {
           "ok": false,
-          "error": "<534 chars>"
+          "error": "<592 chars>"
         },
         "card": {
           "ok": false,
@@ -1569,7 +1569,7 @@
         "v": true,
         "propose": {
           "ok": false,
-          "error": "<534 chars>"
+          "error": "<592 chars>"
         },
         "card": {
           "ok": false,
@@ -1580,7 +1580,7 @@
         "v": false,
         "propose": {
           "ok": false,
-          "error": "<534 chars>"
+          "error": "<592 chars>"
         },
         "card": {
           "ok": false,
@@ -1591,7 +1591,7 @@
         "v": null,
         "propose": {
           "ok": false,
-          "error": "<534 chars>"
+          "error": "<592 chars>"
         },
         "card": {
           "ok": false,
@@ -1602,7 +1602,7 @@
         "v": [],
         "propose": {
           "ok": false,
-          "error": "<534 chars>"
+          "error": "<592 chars>"
         },
         "card": {
           "ok": false,
@@ -1613,7 +1613,7 @@
         "v": {},
         "propose": {
           "ok": false,
-          "error": "<534 chars>"
+          "error": "<592 chars>"
         },
         "card": {
           "ok": false,
@@ -1624,7 +1624,7 @@
         "v": "<5000 chars>",
         "propose": {
           "ok": false,
-          "error": "<534 chars>"
+          "error": "<592 chars>"
         },
         "card": {
           "ok": false,
@@ -1635,7 +1635,7 @@
         "v": "Not/AZone",
         "propose": {
           "ok": false,
-          "error": "<534 chars>"
+          "error": "<592 chars>"
         },
         "card": {
           "ok": false,
@@ -1649,7 +1649,7 @@
         },
         "propose": {
           "ok": false,
-          "error": "<534 chars>"
+          "error": "<592 chars>"
         },
         "card": {
           "ok": false,
@@ -4008,7 +4008,7 @@
         "v": ["gmail"],
         "propose": {
           "ok": false,
-          "error": "<493 chars>"
+          "error": "<551 chars>"
         },
         "card": {
           "ok": false,
@@ -4019,7 +4019,7 @@
         "v": 5,
         "propose": {
           "ok": false,
-          "error": "<493 chars>"
+          "error": "<551 chars>"
         },
         "card": {
           "ok": false,
@@ -4030,7 +4030,7 @@
         "v": "x",
         "propose": {
           "ok": false,
-          "error": "<493 chars>"
+          "error": "<551 chars>"
         },
         "card": {
           "ok": false,
@@ -4041,7 +4041,7 @@
         "v": true,
         "propose": {
           "ok": false,
-          "error": "<493 chars>"
+          "error": "<551 chars>"
         },
         "card": {
           "ok": false,
@@ -4052,7 +4052,7 @@
         "v": false,
         "propose": {
           "ok": false,
-          "error": "<493 chars>"
+          "error": "<551 chars>"
         },
         "card": {
           "ok": false,
@@ -4063,7 +4063,7 @@
         "v": null,
         "propose": {
           "ok": false,
-          "error": "<493 chars>"
+          "error": "<551 chars>"
         },
         "card": {
           "ok": false,
@@ -4074,7 +4074,7 @@
         "v": [],
         "propose": {
           "ok": false,
-          "error": "<493 chars>"
+          "error": "<551 chars>"
         },
         "card": {
           "ok": false,
@@ -4085,7 +4085,7 @@
         "v": {},
         "propose": {
           "ok": false,
-          "error": "<493 chars>"
+          "error": "<551 chars>"
         },
         "card": {
           "ok": false,
@@ -4096,7 +4096,7 @@
         "v": "<5000 chars>",
         "propose": {
           "ok": false,
-          "error": "<493 chars>"
+          "error": "<551 chars>"
         },
         "card": {
           "ok": false,
@@ -4107,7 +4107,7 @@
         "v": "Not/AZone",
         "propose": {
           "ok": false,
-          "error": "<493 chars>"
+          "error": "<551 chars>"
         },
         "card": {
           "ok": false,
@@ -4121,7 +4121,7 @@
         },
         "propose": {
           "ok": false,
-          "error": "<493 chars>"
+          "error": "<551 chars>"
         },
         "card": {
           "ok": false,
@@ -5271,7 +5271,7 @@
         "v": "buffer",
         "propose": {
           "ok": false,
-          "error": "<495 chars>"
+          "error": "<553 chars>"
         },
         "card": {
           "ok": false,
@@ -5282,7 +5282,7 @@
         "v": 5,
         "propose": {
           "ok": false,
-          "error": "<495 chars>"
+          "error": "<553 chars>"
         },
         "card": {
           "ok": false,
@@ -5293,7 +5293,7 @@
         "v": "x",
         "propose": {
           "ok": false,
-          "error": "<495 chars>"
+          "error": "<553 chars>"
         },
         "card": {
           "ok": false,
@@ -5304,7 +5304,7 @@
         "v": true,
         "propose": {
           "ok": false,
-          "error": "<495 chars>"
+          "error": "<553 chars>"
         },
         "card": {
           "ok": false,
@@ -5315,7 +5315,7 @@
         "v": false,
         "propose": {
           "ok": false,
-          "error": "<495 chars>"
+          "error": "<553 chars>"
         },
         "card": {
           "ok": false,
@@ -5326,7 +5326,7 @@
         "v": null,
         "propose": {
           "ok": false,
-          "error": "<495 chars>"
+          "error": "<553 chars>"
         },
         "card": {
           "ok": false,
@@ -5337,7 +5337,7 @@
         "v": [],
         "propose": {
           "ok": false,
-          "error": "<495 chars>"
+          "error": "<553 chars>"
         },
         "card": {
           "ok": false,
@@ -5348,7 +5348,7 @@
         "v": {},
         "propose": {
           "ok": false,
-          "error": "<495 chars>"
+          "error": "<553 chars>"
         },
         "card": {
           "ok": false,
@@ -5359,7 +5359,7 @@
         "v": "<5000 chars>",
         "propose": {
           "ok": false,
-          "error": "<495 chars>"
+          "error": "<553 chars>"
         },
         "card": {
           "ok": false,
@@ -5370,7 +5370,7 @@
         "v": "Not/AZone",
         "propose": {
           "ok": false,
-          "error": "<495 chars>"
+          "error": "<553 chars>"
         },
         "card": {
           "ok": false,
@@ -5384,7 +5384,7 @@
         },
         "propose": {
           "ok": false,
-          "error": "<495 chars>"
+          "error": "<553 chars>"
         },
         "card": {
           "ok": false,
@@ -5557,7 +5557,7 @@
         "v": true,
         "propose": {
           "ok": false,
-          "error": "<497 chars>"
+          "error": "<555 chars>"
         },
         "card": {
           "ok": false,
@@ -5568,7 +5568,7 @@
         "v": 5,
         "propose": {
           "ok": false,
-          "error": "<497 chars>"
+          "error": "<555 chars>"
         },
         "card": {
           "ok": false,
@@ -5579,7 +5579,7 @@
         "v": "x",
         "propose": {
           "ok": false,
-          "error": "<497 chars>"
+          "error": "<555 chars>"
         },
         "card": {
           "ok": false,
@@ -5590,7 +5590,7 @@
         "v": true,
         "propose": {
           "ok": false,
-          "error": "<497 chars>"
+          "error": "<555 chars>"
         },
         "card": {
           "ok": false,
@@ -5601,7 +5601,7 @@
         "v": false,
         "propose": {
           "ok": false,
-          "error": "<497 chars>"
+          "error": "<555 chars>"
         },
         "card": {
           "ok": false,
@@ -5612,7 +5612,7 @@
         "v": null,
         "propose": {
           "ok": false,
-          "error": "<497 chars>"
+          "error": "<555 chars>"
         },
         "card": {
           "ok": false,
@@ -5623,7 +5623,7 @@
         "v": [],
         "propose": {
           "ok": false,
-          "error": "<497 chars>"
+          "error": "<555 chars>"
         },
         "card": {
           "ok": false,
@@ -5634,7 +5634,7 @@
         "v": {},
         "propose": {
           "ok": false,
-          "error": "<497 chars>"
+          "error": "<555 chars>"
         },
         "card": {
           "ok": false,
@@ -5645,7 +5645,7 @@
         "v": "<5000 chars>",
         "propose": {
           "ok": false,
-          "error": "<497 chars>"
+          "error": "<555 chars>"
         },
         "card": {
           "ok": false,
@@ -5656,7 +5656,7 @@
         "v": "Not/AZone",
         "propose": {
           "ok": false,
-          "error": "<497 chars>"
+          "error": "<555 chars>"
         },
         "card": {
           "ok": false,
@@ -5670,7 +5670,7 @@
         },
         "propose": {
           "ok": false,
-          "error": "<497 chars>"
+          "error": "<555 chars>"
         },
         "card": {
           "ok": false,
@@ -7112,7 +7112,7 @@
         "v": true,
         "propose": {
           "ok": false,
-          "error": "<491 chars>"
+          "error": "<549 chars>"
         },
         "card": {
           "ok": false,
@@ -7123,7 +7123,7 @@
         "v": 5,
         "propose": {
           "ok": false,
-          "error": "<491 chars>"
+          "error": "<549 chars>"
         },
         "card": {
           "ok": false,
@@ -7134,7 +7134,7 @@
         "v": "x",
         "propose": {
           "ok": false,
-          "error": "<491 chars>"
+          "error": "<549 chars>"
         },
         "card": {
           "ok": false,
@@ -7145,7 +7145,7 @@
         "v": true,
         "propose": {
           "ok": false,
-          "error": "<491 chars>"
+          "error": "<549 chars>"
         },
         "card": {
           "ok": false,
@@ -7156,7 +7156,7 @@
         "v": false,
         "propose": {
           "ok": false,
-          "error": "<491 chars>"
+          "error": "<549 chars>"
         },
         "card": {
           "ok": false,
@@ -7167,7 +7167,7 @@
         "v": null,
         "propose": {
           "ok": false,
-          "error": "<491 chars>"
+          "error": "<549 chars>"
         },
         "card": {
           "ok": false,
@@ -7178,7 +7178,7 @@
         "v": [],
         "propose": {
           "ok": false,
-          "error": "<491 chars>"
+          "error": "<549 chars>"
         },
         "card": {
           "ok": false,
@@ -7189,7 +7189,7 @@
         "v": {},
         "propose": {
           "ok": false,
-          "error": "<491 chars>"
+          "error": "<549 chars>"
         },
         "card": {
           "ok": false,
@@ -7200,7 +7200,7 @@
         "v": "<5000 chars>",
         "propose": {
           "ok": false,
-          "error": "<491 chars>"
+          "error": "<549 chars>"
         },
         "card": {
           "ok": false,
@@ -7211,7 +7211,7 @@
         "v": "Not/AZone",
         "propose": {
           "ok": false,
-          "error": "<491 chars>"
+          "error": "<549 chars>"
         },
         "card": {
           "ok": false,
@@ -7225,7 +7225,7 @@
         },
         "propose": {
           "ok": false,
-          "error": "<491 chars>"
+          "error": "<549 chars>"
         },
         "card": {
           "ok": false,
@@ -7261,7 +7261,7 @@
     "agent": [
       {
         "ok": false,
-        "error": "<533 chars>"
+        "error": "<591 chars>"
       }
     ]
   },
@@ -7292,7 +7292,7 @@
     "agent": [
       {
         "ok": false,
-        "error": "<535 chars>"
+        "error": "<593 chars>"
       }
     ]
   },
@@ -7320,7 +7320,7 @@
     "agent": [
       {
         "ok": false,
-        "error": "<543 chars>"
+        "error": "<601 chars>"
       }
     ]
   },
@@ -7351,7 +7351,7 @@
     "agent": [
       {
         "ok": false,
-        "error": "<540 chars>"
+        "error": "<598 chars>"
       }
     ]
   },
@@ -7379,7 +7379,7 @@
     "agent": [
       {
         "ok": false,
-        "error": "<547 chars>"
+        "error": "<605 chars>"
       }
     ]
   },
@@ -7410,7 +7410,7 @@
     "agent": [
       {
         "ok": false,
-        "error": "<540 chars>"
+        "error": "<598 chars>"
       }
     ]
   },
@@ -7582,7 +7582,11 @@
       "auto_continue_at_limit",
       "settings_lock",
       "dedicated",
-      "theme"
+      "theme",
+      "sdk_default",
+      "auto_update",
+      "unstick_main",
+      "keep_awake_on_ac"
     ],
     "agent_refused": [
       "notifications.web_message_text",
@@ -7594,7 +7598,9 @@
       "trust_mode",
       "bug_webhook_url",
       "peers",
-      "threads.session_opts.ops_read"
+      "threads.session_opts.ops_read",
+      "threads.session_opts.fleet_lead",
+      "main.runtime"
     ],
     "card_lines": [
       "Agent name: Talos → Atlas",
@@ -7620,7 +7626,11 @@
       "Continue at the usage limit: on → undefined",
       "Lock Talos settings: off → undefined",
       "Thread sessions: on → [object Object]",
-      "Colour theme: talos → paper"
+      "Colour theme: talos → paper",
+      "New threads use the SDK runtime: undefined → undefined",
+      "Update the Mac app by itself: undefined → undefined",
+      "Unstick Main by itself: undefined → undefined",
+      "Keep the Mac awake on power: undefined → undefined"
     ],
     "read_default": [
       "Talos",
@@ -7646,7 +7656,11 @@
       true,
       false,
       true,
-      "talos"
+      "talos",
+      "__undefined__",
+      "__undefined__",
+      "__undefined__",
+      "__undefined__"
     ],
     "patch_for_all": {
       "agent": {
@@ -7690,7 +7704,11 @@
           "enabled": true
         }
       },
-      "theme": "paper"
+      "theme": "paper",
+      "sdk_default": "__undefined__",
+      "auto_update": "__undefined__",
+      "unstick_main": "__undefined__",
+      "keep_awake_on_ac": "__undefined__"
     }
   },
   "unknown_from_newer_peer": {

@@ -480,6 +480,28 @@ describe('snapshotFolder: a folder that is not git', () => {
     }
   })
 
+  // skip: root can remove a file from a read-only directory, so it cannot reproduce the cleanup failure.
+  test.skipIf(process.getuid?.() === 0)('a restore temp in a read-only folder leaves no partial copy', async () => {
+    const d = fresh('plain')
+    const store = fresh('store')
+    const copies = join(store, 'main')
+    const folder = join(d, 'sub')
+    const temp = join(folder, '.talos-restore-0123456789ab')
+    mkdirSync(folder)
+    writeFileSync(temp, 'half a restore')
+    chmodSync(folder, 0o555)
+    try {
+      const s = await snap({ folder: d, thread: 'main', turn: 'm_1', undoDir: store })
+      expect(s).toMatchObject({ state: 'not_saved', kind: 'copy' })
+      expect(readdirSync(copies)).toEqual([])
+      expect(readFileSync(temp, 'utf8')).toBe('half a restore')
+      expect(statSync(folder).mode & 0o777).toBe(0o555)
+    } finally {
+      chmodSync(folder, 0o755)
+      for (const entry of readdirSync(copies)) chmodSync(join(copies, entry, 'sub'), 0o755)
+    }
+  })
+
   test("a copy holding exactly the folder's names, byte for byte, is saved", async () => {
     const d = plain()
     writeFileSync(join(d, 'Ä.txt'), 'nfc\n')

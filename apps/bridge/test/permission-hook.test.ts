@@ -26,6 +26,7 @@ import {
 import { t } from '@talos-app/testkit'
 import { pgidOf } from '../src/hub/server.ts'
 import { foldWhitespace } from '../src/permission/hook-render.ts'
+import { TOO_LONG_AGENT_CHANGE } from '../src/permission/relay.ts'
 import { eventually, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 
 // the waits of one test (the harness's start, an owner answer, the hook's reply) add up past bun's 5 s default
@@ -747,6 +748,8 @@ describe('the real hook script, end to end', () => {
     })
   function runHook(env: Record<string, string>, stdin: string) {
     const p = Bun.spawn(['python3', HOOK], {
+      // Claude Code starts its hooks with setsid on macOS and Linux.
+      detached: true,
       env: {
         PATH: process.env.PATH ?? '',
         HOME: env.HOME ?? '/nonexistent',
@@ -791,7 +794,7 @@ describe('the real hook script, end to end', () => {
     expect(r.code).toBe(0)
   })
 
-  test('a thread session: the hook sends its own env proof and the card is in the thread', async () => {
+  test('a detached pane hook gets its thread’s card and returns the owner’s approval', async () => {
     const x = await start()
     const run = runHook(
       {
@@ -804,9 +807,27 @@ describe('the real hook script, end to end', () => {
       callJson(),
     )
     const card = await cardWith(x, 'rm -rf')
+    expect(pgidOf(run.p.pid)).toBe(run.p.pid)
+    expect(run.p.pid).not.toBe(myPgid())
     expect(card.thread_id).toBe('trip')
     await approve(x, card)
     expect(JSON.parse((await run.out).stdout).hookSpecificOutput.decision.behavior).toBe('allow')
+  })
+
+  test('pane membership alone does not establish hook ancestry', async () => {
+    const x = await start()
+    const sibling = Bun.spawn(['sleep', '60'])
+    try {
+      const hub = x.bridge.hub
+      if (!hub) throw new Error('expected a live hub')
+      expect(pgidOf(sibling.pid)).toBe(myPgid())
+      const proof = { ...workerProof, pid: sibling.pid }
+      expect(hub['checkWorkerProof'](proof, process.pid, 'pane-hook')?.code).toBe('not_owner')
+      expect(hub['checkWorkerProof'](proof, undefined, 'pane-hook')?.code).toBe('not_owner')
+    } finally {
+      sibling.kill()
+      await sibling.exited
+    }
   })
 
   test('a thread session with the wrong nonce: no card, no output, exit 0', async () => {
@@ -976,20 +997,36 @@ describe('a thread session whose folder’s project settings changed mid-session
     expect(text.text).toContain('sets LD_PRELOAD in env')
     expect(text.text).toContain("remove it or move this thread's folder")
   })
-  test.skipIf(process.platform !== 'linux')(
-    'Linux: a session with no record (started before the check existed) is refused the same way, and told to restart',
-    async () => {
-      const x = await start()
-      rmSync(join(x.home, 'workers', 'trip', 'project-check.json'))
-      const a = await rawCall(x.home, permLine({ ...workerProof, id: 'req-old' })).result
-      expect(a).toMatchObject({ decision: 'none', reason: 'project_settings' })
-      expect(permissionCards(x)).toHaveLength(0)
-      await eventually(() => expect(systemLines(x)).toHaveLength(1))
-      const line = systemLines(x)[0]
-      if (!line) throw new Error('control: one line')
-      expect((line.frame as { message: { text: string } }).message.text).toContain('restart the thread')
-    },
-  )
+  test('Mac pane hooks can ask without a launch record while SDK requests require it', async () => {
+    const x = await start()
+    rmSync(join(x.home, 'workers', 'trip', 'project-check.json'))
+    const hub = x.bridge.hub
+    if (!hub) throw new Error('expected a live hub')
+    expect(hub['settingsRefusal']('trip', 'permission request', 'pane', 'darwin')).toBeNull()
+    expect(hub['settingsRefusal']('trip', 'permission request', 'sdk', 'darwin')).toBe('project_settings')
+    expect(hub['settingsRefusal']('_main', 'permission request', 'sdk', 'darwin')).toBe('project_settings')
+    writeFileSync(join(x.home, 'workers', 'trip', 'project-check.json'), '{')
+    expect(hub['settingsRefusal']('trip', 'permission request', 'pane', 'darwin')).toBe('project_settings')
+  })
+
+  test('a pane with no launch record can ask on Mac and is told to restart on Linux', async () => {
+    const x = await start()
+    rmSync(join(x.home, 'workers', 'trip', 'project-check.json'))
+    const call = rawCall(x.home, permLine({ ...workerProof, id: 'req-old' }))
+    if (process.platform === 'darwin') {
+      await hookCard(x)
+      call.close()
+      expect(systemLines(x)).toHaveLength(0)
+      return
+    }
+    const a = await call.result
+    expect(a).toMatchObject({ decision: 'none', reason: 'project_settings' })
+    expect(permissionCards(x)).toHaveLength(0)
+    await eventually(() => expect(systemLines(x)).toHaveLength(1))
+    const line = systemLines(x)[0]
+    if (!line) throw new Error('control: one line')
+    expect((line.frame as { message: { text: string } }).message.text).toContain('restart the thread')
+  })
   test('a thread that writes a new key each request cannot flood the thread: at most 3 lines an hour', async () => {
     const x = await start()
     const folder = folderWith({})
@@ -1081,7 +1118,7 @@ describe('an edit of an agent, skill or command file: the card says first when i
     const call = rawCall(x.home, permLine({ ...workerProof, tool_name: 'Write' }, { file_path: file, content }))
     const r = await call.result
     expect(r).toMatchObject({ decision: 'deny' })
-    expect(r?.reason).toContain('too long to show the owner on a card')
+    expect(r?.reason).toBe(TOO_LONG_AGENT_CHANGE)
     expect(permissionCards(x)).toHaveLength(0)
     rmSync(dir, { recursive: true, force: true })
   })

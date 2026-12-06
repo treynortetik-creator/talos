@@ -1,7 +1,8 @@
 // The order the supervisor starts and quits in (supervise-order.ts): the worker lifecycle exists only after Main is attached, and is
 // stopped before Main's queue is waited for, so no worker pass runs while the supervisor starts or quits.
 import { describe, expect, it } from 'bun:test'
-import { quitInOrder, startInOrder } from '../../src/supervisor/supervise-order.ts'
+import { DRAIN_MS } from '../../src/sdk-thread/runner.ts'
+import { quitInOrder, SDK_QUIT_WAIT_MS, startInOrder } from '../../src/supervisor/supervise-order.ts'
 
 const deferred = () => {
   let resolve: () => void = () => {}
@@ -88,5 +89,48 @@ describe('quit', () => {
       lifecycleDetach: null,
     })
     expect(log).toEqual(['timers', 'main.halt', 'main.idle', 'main.detach'])
+  })
+})
+
+describe('quit with an SDK side', () => {
+  it('gives the SDK side more than its own drain of running turns, so the drain is not cut at the panes’ 5 s', () => {
+    expect(SDK_QUIT_WAIT_MS).toBeGreaterThan(DRAIN_MS)
+  })
+
+  it('detaches the panes first and in parallel with the SDK drain, and waits for the SDK side for its own, longer time', async () => {
+    const log: string[] = []
+    const t0 = Date.now()
+    await quitInOrder({
+      stopTimers: () => log.push('timers'),
+      mainHalt: () => log.push('main.halt'),
+      mainIdle: async () => void log.push('main.idle'),
+      mainDetach: () => log.push('main.detach'),
+      lifecycleDetach: async () => void log.push('lifecycle.detach'),
+      sdkStop: async () => {
+        log.push('sdk.start')
+        await new Promise((r) => setTimeout(r, 120)) // timing-ok: the drain under test, longer than the panes' wait on purpose
+        log.push('sdk.done')
+      },
+      waitMs: 30, // timing-ok: the panes' own, shorter wait
+      sdkWaitMs: 2_000,
+    })
+    // both started right after Main was halted, the panes did not wait for the SDK, and the quit waited for the SDK side
+    expect(log.slice(0, 4)).toEqual(['timers', 'main.halt', 'lifecycle.detach', 'sdk.start'])
+    expect(log.at(-1)).toBe('sdk.done')
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(100)
+  })
+
+  it('does not wait for ever for an SDK side that never settles', async () => {
+    await quitInOrder({
+      stopTimers: () => {},
+      mainHalt: () => {},
+      mainIdle: async () => {},
+      mainDetach: () => {},
+      lifecycleDetach: async () => {},
+      sdkStop: () => new Promise<void>(() => {}),
+      waitMs: 10, // timing-ok: the bound under test
+      sdkWaitMs: 40, // timing-ok: the bound under test
+    })
+    expect(true).toBe(true)
   })
 })

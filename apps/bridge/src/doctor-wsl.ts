@@ -3,7 +3,8 @@
 // runs without a login shell open), and the Talos folders must be on the Linux disk: on a Windows drive file modes are not
 // enforced (a 0600 file is readable by anything) and every file call crosses to Windows.
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
 import { isWsl, pathIssue } from './secrets/platform.ts'
 
 type Add = (level: 'ok' | 'warn' | 'FAIL', name: string, detail: string) => void
@@ -14,6 +15,8 @@ export type WslProbe = {
   distro?: string
   pid1?: string
   linger?: 'yes' | 'no' | null
+  /** Whether a Windows process holds this distro (the keep-alive task's marker, see readKeepAlive). Not given in a test: no row. */
+  keepAlive?: KeepAlive
   pathIssue?: (path: string) => 'windows_drive' | null
   /** One real lookup of a name, as the system resolver does it (getent: glibc, /etc/resolv.conf). */
   lookup?: (host: string) => { ok: boolean; ms: number }
@@ -23,6 +26,52 @@ export type WslProbe = {
   talosDistro?: boolean
   /** That installed script already writes the public fallbacks (it names DNS_PUBLIC). */
   installedHasFallback?: boolean
+}
+
+/** Whether something on Windows holds the distro, and the pid of the process doing it here. */
+export type KeepAlive = { held: true; pid: number; trigger?: 'startup' | 'logon' } | { held: false }
+
+/**
+ * WSL stops a distro nothing on Windows holds, and the systemd user units (the supervisor, the relay) stop with it. What holds it
+ * is `wsl.exe -d <distro> --exec ... sleep infinity` from the logon task (apps/windows/keepalive-task.ps1), or the Talos distro's
+ * own keep-alive (`talos-wsl.sh hold`). Each starts by writing its pid to /dev/shm/talos-keepalive-<uid>.pid (/dev/shm is a
+ * tmpfs: a marker from before a restart is gone). A marker counts only while its pid is still that program, so a pid the system
+ * handed to something else never reads as held.
+ */
+export function readKeepAlive(
+  shm = '/dev/shm',
+  proc = '/proc',
+  ids: { self: number; uidOf: (path: string) => number } = {
+    self: process.getuid?.() ?? -1,
+    uidOf: (path) => statSync(path).uid,
+  },
+): KeepAlive {
+  let names: string[] = []
+  try {
+    names = readdirSync(shm).filter((n) => /^talos-keepalive-\d+\.pid$/.test(n))
+  } catch {
+    return { held: false }
+  }
+  for (const n of names) {
+    try {
+      // "<pid>" and, from the Windows task, " <trigger>": what started it (logon, or startup before anyone signed in)
+      const [raw, trig] = readFileSync(join(shm, n), 'utf8').trim().split(/\s+/)
+      if (!raw || !/^\d{1,9}$/.test(raw)) continue
+      const argv = readFileSync(join(proc, raw, 'cmdline'), 'utf8').split('\0')
+      const sleeping = argv.includes('sleep') && argv.includes('infinity')
+      const script = argv.some((a) => a.endsWith('talos-wsl.sh')) && argv.includes('hold')
+      if (!sleeping && !script) continue
+      // the marker is the holder's own: its file belongs to the process it names, and that user is root or this one
+      const owner = ids.uidOf(join(proc, raw))
+      if (ids.uidOf(join(shm, n)) !== owner || (owner !== 0 && owner !== ids.self)) continue
+      // and the holder was started by WSL itself (wsl.exe --exec): its parent is WSL's /init, not someone's shell
+      const stat = readFileSync(join(proc, raw, 'stat'), 'utf8')
+      const ppid = /\) \S+ (\d+)/.exec(stat)?.[1]
+      if (!ppid || readFileSync(join(proc, ppid, 'cmdline'), 'utf8').split('\0')[0] !== '/init') continue
+      return { held: true, pid: Number(raw), ...(trig === 'startup' || trig === 'logon' ? { trigger: trig } : {}) }
+    } catch {}
+  }
+  return { held: false }
 }
 
 /** The names Claude Code needs: the sign-in's code exchange, the API, the sign-in page. */
@@ -103,7 +152,7 @@ function readPid1(): string {
   }
 }
 
-function readLinger(): 'yes' | 'no' | null {
+export function readLinger(): 'yes' | 'no' | null {
   const user = process.env.USER || process.env.LOGNAME
   if (!user) return null
   try {
@@ -138,6 +187,20 @@ export function wslDoctorChecks(add: Add, places: { name: string; path: string }
   else if (linger === 'no')
     add('warn', 'WSL linger', 'off: Talos stops when the last WSL window closes. Run: loginctl enable-linger "$USER"')
   else if (pid1 === 'systemd') add('warn', 'WSL linger', 'loginctl could not say whether lingering is on')
+  // a test that runs the doctor on WSL without saying who holds the distro gets no row, not a read of this machine
+  const keep = probe.keepAlive ?? (process.env.NODE_ENV === 'test' ? undefined : readKeepAlive())
+  if (keep?.held)
+    add(
+      'ok',
+      'WSL keep-alive',
+      `a Windows process holds the distro (pid ${keep.pid} here${keep.trigger ? `, started at ${keep.trigger}` : ''})`,
+    )
+  else if (keep)
+    add(
+      'warn',
+      'WSL keep-alive',
+      `nothing on Windows holds this distro, and WSL stops an idle distro: the supervisor and the relay stop with it. In Windows run apps\\windows\\keepalive-task.ps1 -Distro ${distro || '<this distro>'} (docs/windows/README.md).`,
+    )
   const issue = probe.pathIssue ?? ((p: string) => pathIssue(p))
   for (const { name, path } of places) {
     if (issue(path) === 'windows_drive')

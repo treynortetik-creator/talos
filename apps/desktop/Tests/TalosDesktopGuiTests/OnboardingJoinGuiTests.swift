@@ -63,6 +63,7 @@ struct OnboardingJoinGuiTests {
     d.home = h
     d.provision = { _, _, _ in .ok }
     d.checkSignIn = { .init(claude: nil, env: [:], signedIn: true) }
+    d.readFacts = { .fake() }
     d.startTalos = { needsServer in
       c.agentStarts += 1
       c.startNeedsServer.append(needsServer)
@@ -92,7 +93,9 @@ struct OnboardingJoinGuiTests {
       },
       addressChanged: { w.addressChanges += 1 }, bridgeEnv: { w.env }, copy: { w.copied.append($0) }, log: { w.logs.append($0) },
       scrubPasteboard: { w.scrubbed.append($0) })
-    return (OnboardingCoordinator(deps: d), calls, w, c, h)
+    let co = OnboardingCoordinator(deps: d)
+    pressStartWhenLit(co)
+    return (co, calls, w, c, h)
   }
 
   func atJoin(_ co: OnboardingCoordinator) async {

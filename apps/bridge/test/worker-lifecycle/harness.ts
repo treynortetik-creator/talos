@@ -59,8 +59,12 @@ export type SetupOptions = {
   /** Is this pid the pane of a launch with this nonce (none: the port offers no proof, nothing is taken). */
   paneProof?: (pid: number, nonce: string) => boolean
   transcript?: (cwd: string, sessionId: string) => string | null
+  /** The conversation the pane with this pid runs now (BSUP-6). */
+  liveSessionId?: (pid: number) => Promise<string | null>
   /** How many events the stream keeps (default 200). */
   eventBuffer?: number
+  /** The SDK runner beside the lifecycle (WorkerPort.sdk). */
+  sdk?: { owns(id: string): boolean; live(): number }
 }
 
 export function setup(o: SetupOptions = {}) {
@@ -96,6 +100,8 @@ export function setup(o: SetupOptions = {}) {
     ...(o.mayRun ? { mayRun: o.mayRun } : {}),
     ...(o.paneProof ? { paneProof: o.paneProof } : {}),
     ...(o.transcript ? { transcript: o.transcript } : {}),
+    ...(o.liveSessionId ? { liveSessionId: o.liveSessionId } : {}),
+    ...(o.sdk ? { sdk: o.sdk } : {}),
     trace: (e) => rec.add(e),
   })
   monoS = fake.port.platform.monoS

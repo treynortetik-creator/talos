@@ -1,0 +1,124 @@
+// The SDK runner's own file, `<home>/sdk-workers.json`: the entries of the threads whose runtime is `sdk`, in the shape of a
+// workers.json entry (with `runtime: 'sdk'`), 0600, written atomically by the runner and by nothing else. workers.json is not
+// shared: the supervisor (the Swift one on a Mac) publishes it whole and would drop another writer's keys, and two writers would
+// race. A thread is in exactly one of the two files while its config says so (the reader overlays this file only for threads whose
+// runtime is `sdk` now, worker/files.ts); an entry is deleted when the runner hands the thread over to the pane engine. The
+// runner-side fields (the pointer owed, the child's start time) ride in the entry as flat keys; the hub's schema strips them.
+//
+// A file that cannot be read is never written over: a torn file, or an entry that does not parse, is reported (`unreadable`) and the
+// runner holds those threads until ownership is known; every other thread's entry is kept as it is.
+import { readFileSync } from 'node:fs'
+import { ThreadId, WorkerEntry } from '@talos-app/protocol'
+import { writeFileAtomic } from '../fsutil.ts'
+import { sdkWorkersPath } from '../worker/files.ts'
+import type { SdkStore, StoredSdk } from './port.ts'
+import { readTurn } from './rerun.ts'
+
+export { SDK_WORKERS_FILE, sdkWorkersPath } from '../worker/files.ts'
+
+type Raw = { v?: number; threads?: Record<string, Record<string, unknown>> }
+type Read = { kind: 'absent' } | { kind: 'torn' } | { kind: 'ok'; raw: Raw }
+
+/** The file as it is: not there, torn (there but not a registry), or its JSON. */
+function readState(home: string): Read {
+  let text: string
+  try {
+    text = readFileSync(sdkWorkersPath(home), 'utf8')
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? { kind: 'absent' } : { kind: 'torn' }
+  }
+  try {
+    const raw = JSON.parse(text) as unknown
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { kind: 'torn' }
+    const t = (raw as Raw).threads
+    if (t !== undefined && (!t || typeof t !== 'object' || Array.isArray(t))) return { kind: 'torn' }
+    return { kind: 'ok', raw: raw as Raw }
+  } catch {
+    return { kind: 'torn' }
+  }
+}
+
+/** The file's JSON; `{}` when there is none or it cannot be read (nothing here ever writes from this). */
+export function readSdkWorkersRaw(home: string): Raw {
+  const r = readState(home)
+  return r.kind === 'ok' ? r.raw : {}
+}
+
+/** The ids of the threads this file holds: a thread is in exactly one of workers.json and this. */
+export function sdkThreadIds(home: string): string[] {
+  const t = readSdkWorkersRaw(home).threads
+  return t && typeof t === 'object' ? Object.keys(t).filter((id) => ThreadId.safeParse(id).success) : []
+}
+
+const parses = (raw: unknown) => WorkerEntry.safeParse({ ...(raw as object), runtime: 'sdk' })
+
+export function fileSdkStore(home: string): SdkStore {
+  return {
+    load() {
+      const out: Record<string, StoredSdk> = {}
+      const threads = readSdkWorkersRaw(home).threads
+      if (!threads) return out
+      for (const [id, raw] of Object.entries(threads)) {
+        if (!ThreadId.safeParse(id).success || !raw) continue
+        const entry = parses(raw)
+        if (!entry.success) continue
+        out[id] = {
+          entry: entry.data,
+          owed: raw.sdk_owed === true,
+          start: typeof raw.pane_start === 'string' ? raw.pane_start : null,
+          switchingUntil: typeof raw.sdk_switching_until === 'number' ? raw.sdk_switching_until : null,
+          ...(typeof raw.sdk_hold_since === 'number' ? { holdSince: raw.sdk_hold_since } : {}),
+          ...(raw.sdk_rerun_next === true ? { rerunNext: true } : {}),
+          turn: readTurn(raw.sdk_turn),
+        }
+      }
+      return out
+    },
+    unreadable() {
+      const s = readState(home)
+      if (s.kind === 'torn') return { torn: true, ids: [] }
+      const ids = Object.entries(s.kind === 'ok' ? (s.raw.threads ?? {}) : {})
+        .filter(([id, raw]) => ThreadId.safeParse(id).success && !parses(raw).success)
+        .map(([id]) => id)
+      return { torn: false, ids }
+    },
+    save(id, s) {
+      if (!ThreadId.safeParse(id).success) return false
+      try {
+        const state = readState(home)
+        if (state.kind === 'torn') return false // never written over: the owner looks first
+        const threads = { ...(state.kind === 'ok' ? (state.raw.threads ?? {}) : {}) }
+        if (threads[id] !== undefined && !parses(threads[id]).success) return false // this thread's own entry is kept as it is
+        threads[id] = {
+          ...s.entry,
+          ...(s.reportedMode ? { sdk_reported_mode: s.reportedMode } : {}),
+          ...(s.holdSince !== undefined ? { sdk_hold_since: s.holdSince } : {}),
+          ...(s.owed ? { sdk_owed: true } : {}),
+          ...(s.switchingUntil ? { sdk_switching_until: s.switchingUntil } : {}),
+          ...(s.rerunNext ? { sdk_rerun_next: true } : {}),
+          ...(s.turn ? { sdk_turn: s.turn } : {}),
+          ...(s.start && s.entry.pane_pid > 0 ? { pane_start: s.start } : {}),
+          runtime: 'sdk',
+        }
+        writeFileAtomic(sdkWorkersPath(home), `${JSON.stringify({ v: 1, threads }, null, 2)}\n`, 0o600)
+        return true
+      } catch {
+        return false
+      }
+    },
+    delete(id) {
+      try {
+        const state = readState(home)
+        if (state.kind === 'torn') return false
+        if (state.kind === 'absent') return true
+        const threads = { ...(state.raw.threads ?? {}) }
+        if (!(id in threads)) return true
+        delete threads[id]
+        writeFileAtomic(sdkWorkersPath(home), `${JSON.stringify({ v: 1, threads }, null, 2)}\n`, 0o600)
+        return true
+      } catch {
+        return false
+      }
+    },
+  }
+}

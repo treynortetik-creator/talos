@@ -73,6 +73,7 @@ export const TERM_CLOSE_WHY = [
   'max', // TERM_MAX_S in all
   'lag', // the relay dropped output for this socket; the page resumes by offset (the view is still open)
   'no_pane', // that session has no pane running
+  'switching', // an SDK thread was put on the CLI for this terminal and its pane has not come yet: ask again (the switch waits for the turn to end)
   'pane_gone', // the agent's pane ended
   'resized', // the pane's size changed under the view
   'socket_closed', // the page's connection went away

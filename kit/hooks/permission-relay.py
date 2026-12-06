@@ -74,8 +74,8 @@ def wait_seconds():
 
 
 def claude_pid():
-    """The Claude Code process this hook belongs to. The hook runs in a session of its own, so its own process group is not
-    the worker's; the hub checks the pane's group against this pid, and the nonce is the real proof."""
+    """The Claude Code process this hook belongs to. For a pane worker the hub checks the nonce, places this pid in the
+    recorded pane group, and follows the socket peer’s parents back to it even when the hook runs in a separate session."""
     try:
         n = int(os.environ.get("CLAUDE_PID", ""))
         if n > 0:

@@ -1,0 +1,5 @@
+{
+  "name": "crash",
+  "prompt": "Write three short sentences about the sea.",
+  "abortAfterFirstDelta": true
+}

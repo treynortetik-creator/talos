@@ -22,6 +22,7 @@
 import { randomBytes } from 'node:crypto'
 import {
   closeSync,
+  fchmodSync,
   fstatSync,
   mkdirSync,
   openSync,
@@ -196,7 +197,13 @@ function writeTrust(i: FolderTrustInput, file: string, beforeRename?: () => void
     const text = `${JSON.stringify(next, null, 2)}${cur.raw.endsWith('\n') ? '\n' : ''}`
     const tmp = join(dirname(file), `.claude.json.tmp.${process.pid}.${randomBytes(6).toString('hex')}`)
     try {
-      writeFileSync(tmp, text, { mode: cur.mode, flag: 'wx' })
+      const fd = openSync(tmp, 'wx', 0o600)
+      try {
+        writeFileSync(fd, text)
+        fchmodSync(fd, cur.mode)
+      } finally {
+        closeSync(fd)
+      }
       beforeRename?.()
       // another writer (Claude Code rewrites this file itself): what is there now must be what this was made from
       const now = readConfig(file)
@@ -204,7 +211,7 @@ function writeTrust(i: FolderTrustInput, file: string, beforeRename?: () => void
         rmSync(tmp, { force: true })
         return { ok: false, why: now.problem }
       }
-      if (now.raw !== cur.raw) {
+      if (now.raw !== cur.raw || now.mode !== cur.mode) {
         rmSync(tmp, { force: true })
         continue
       }

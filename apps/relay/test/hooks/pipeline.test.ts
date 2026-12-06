@@ -1,6 +1,7 @@
 import { signStandard } from '@talos-app/integrations'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resetAuthImplementation } from '../../src/auth/contract.ts'
+import { hookGate } from '../../src/core/upload-gate.ts'
 import { expectValidFrames, framesOf, type Setup, setup } from './harness.ts'
 
 afterEach(() => resetAuthImplementation())
@@ -21,6 +22,18 @@ const nothingStored = (s: Setup) => {
 }
 
 describe('POST /hook/:integration/:connection_id', () => {
+  it.each(['', '/claim'])('uses the socket address for hook%s reads without a proxy', async (suffix) => {
+    const s = setup({ env: { TRUST_PROXY_HOPS: '0' } })
+    const c = await s.create('gmail')
+    const enter = vi.spyOn(hookGate(s.f.services), 'enter')
+    await s.app.request(
+      `/hook/gmail/${c.id}${suffix}`,
+      { method: 'POST', body: '{}', headers: { 'x-real-ip': '192.0.2.1' } },
+      { incoming: { socket: { remoteAddress: '192.0.2.2' } } },
+    )
+    expect(enter).toHaveBeenCalledWith('192.0.2.2')
+  })
+
   it('a signed generic webhook becomes an Inbox item, a bridge event and a push', async () => {
     const s = setup()
     const { id, secret } = await conn(s)

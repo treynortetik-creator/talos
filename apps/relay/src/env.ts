@@ -89,6 +89,11 @@ const base = z.object({
   /** 0 = no proxy: socket address. Above 0: X-Real-IP (Railway), else the entry this many hops from the right of X-Forwarded-For. */
   TRUST_PROXY_HOPS: int(1, 0, 10),
   /**
+   * 1 = never trust an X-Real-IP header: use the last (proxy-appended) X-Forwarded-For entry. For a relay behind `tailscale serve`,
+   * which appends to X-Forwarded-For but passes a client's own X-Real-IP through. Default 0: Railway's edge sets X-Real-IP.
+   */
+  IGNORE_X_REAL_IP: flag01,
+  /**
    * 1 = a sign-in that names a device must always carry that device's proof. Default 0: a device that has never signed a
    * proof (an older web build) still signs in without one until its first proven sign-in, after which a proof is required.
    */

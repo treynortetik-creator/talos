@@ -2,6 +2,7 @@
 // own from cli.ts (no relay, sqlite or MCP SDK), because it sits in the path of a tool call. Always exits 0: the gate
 // speaks through its JSON (`deny`), and a hook that crashed would only be a different way to fail.
 import { defaultHome, flag } from '../config.ts'
+import { createLogger, type Logger } from '../log.ts'
 import { HOOK_STDIN_MAX, parseHookArgv, runHook } from './hooks.ts'
 import { appPaths } from './paths.ts'
 import { appsSwitch } from './switch.ts'
@@ -30,10 +31,19 @@ export async function mainHook(argv: string[], io: HookIO): Promise<number> {
   // Apps switched off: the post hooks write nothing and tell the agent nothing (it has no app tools then). The gate stays on, so a
   // request that was waiting for a card when the switch went off still cannot be run by a late agent call.
   if (event !== 'pre-tool-use' && !appsSwitch(home, io.env)) return 0
+  let log: Logger | undefined
   const out = runHook(event, stdin, {
     paths: appPaths(home),
     now: io.now,
     live,
+    warn: (message) => {
+      try {
+        log ??= createLogger(home)
+        log.warn(message)
+      } catch {
+        // An unavailable log must not interrupt the hook response.
+      }
+    },
   })
   if (out) io.write(`${JSON.stringify(out)}\n`)
   return 0

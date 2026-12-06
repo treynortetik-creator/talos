@@ -1,4 +1,5 @@
 // gate-reads: apps/bridge/src/cli-main.ts apps/bridge/src/talos.ts kit/*
+
 import { afterEach, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import {
@@ -18,6 +19,7 @@ import { join, resolve } from 'node:path'
 import { runCli } from '../src/cli.ts'
 import { ACCOUNT_HOME_TEST, COMMANDS, runTalos, terminalOnly } from '../src/talos.ts'
 import { type Harness, startHarness, writeKit } from './helpers.ts'
+import { readyClaude } from './ready-claude.ts'
 
 /** The terminal-only refusal, from a CLI this test spawns: it speaks for the computer it runs on (owner-words.ts), a Mac or not. */
 const TERMINAL_ONLY = /only runs in (?:Terminal|a terminal)/
@@ -52,7 +54,7 @@ function cliIO() {
 /** What a doctor run is given so it reads neither the machine's process list nor its own ~/.claude. */
 const hermetic = () => ({
   claudeDir: mkdtempSync(join(tmpdir(), 'talos-claude-')),
-  deps: { processes: () => [] as string[] },
+  deps: { readReadiness: readyClaude, processes: () => [] as string[] },
 })
 const envOf = (hh: Harness) => ({ TALOS_APP_HOME: hh.home, TALOS_APP_RELAY_URL: hh.relay.httpUrl })
 
@@ -79,6 +81,14 @@ describe('talos commands', () => {
       expect(byName.get(name)?.agent_may_run, name).toBe(true)
   })
 
+  test('R1-8: the supervise entry lists launchd and is not "Linux:" only', () => {
+    const row = COMMANDS.find((c) => c.name === 'supervise')
+    expect(row?.args).toBe('[status | unit | start | stop | launchd]')
+    expect(row?.summary.startsWith('Linux:')).toBe(false)
+    expect(row?.summary).toContain('launchd install')
+    expect(row?.summary).toContain('Mac')
+  })
+
   test('who runs what: the agent (when the owner asks), Talos itself, or the owner at a terminal (2026-11-14)', async () => {
     const { out, io } = cliIO()
     expect(await runTalos(['commands', '--json'], io, {})).toBe(0)
@@ -103,6 +113,7 @@ describe('talos commands', () => {
       'install-mcp',
       'supervise start',
       'supervise stop',
+      'claude install',
       'init',
       'apps list',
       'memory show',
@@ -138,6 +149,7 @@ describe('talos commands', () => {
   const unknown = /Unknown option/
   const PROBES: Record<string, Probe> = {
     status: { argv: ['status', '--no-such-flag'], says: unknown, code: 1 },
+    ready: { argv: ['ready', '--no-such-flag'], says: unknown, code: 1 },
     facts: { argv: ['facts', '--no-such-flag'], says: unknown, code: 1 },
     doctor: { argv: ['doctor', '--no-such-flag'], says: unknown, code: 1 },
     logs: { argv: ['logs', '--no-such-flag'], says: unknown, code: 1 },
@@ -209,7 +221,15 @@ describe('talos commands', () => {
     // the owner's Stop and Start (terminal-only): with no supervisor running in the probe's home, they say so and ask nothing
     'supervise start': { argv: ['supervise', 'start'], says: /no supervisor is running/, code: 1 },
     'supervise stop': { argv: ['supervise', 'stop'], says: /no supervisor is running/, code: 1 },
+    // installing Claude Code: a bad flag is a usage error and starts nothing
+    'claude install': {
+      argv: ['claude', 'install', '--no-such-flag'],
+      says: /usage: talos-app claude install/,
+      code: 2,
+    },
     'update-check': { argv: ['update-check', '--dry'], says: /the saved sessions cannot be read/, code: 1 },
+    'relay-local': { argv: ['relay-local', '--no-such-flag'], says: /usage: talos-app relay-local/, code: 2 },
+    'reboot-test': { argv: ['reboot-test', '--no-such-flag'], says: /reboot-test: before, after/, code: 2 },
   }
   // Answered by talos itself, or too tied to stdin to run in this process; the next tests drive these two for real.
   const NOT_PROBED = new Set(['commands', 'subagent-tee'])

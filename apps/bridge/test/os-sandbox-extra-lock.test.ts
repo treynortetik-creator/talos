@@ -10,7 +10,7 @@ import { mainLaunchArgs, mainLaunchPath } from '../src/guards/main-launch.ts'
 import type { OsSandboxPieces } from '../src/guards/os-sandbox.ts'
 import { folderLaunchProblem, folderSettingsProblem } from '../src/guards/os-sandbox-folder.ts'
 import { onceTold, sayLaunch } from '../src/supervisor/launch-notes.ts'
-import { workerAllowRules } from '../src/supervisor/worker-allow.ts'
+import { CHANNEL_TOOLS, workerAllowRules } from '../src/supervisor/worker-allow.ts'
 import { foldsCase } from '../src/supervisor/worker-policy.ts'
 import { buildWorkerSpec, type WorkerInputs } from '../src/supervisor/worker-spec.ts'
 import { grantToolRules, recordedWrite } from '../src/tripwire.ts'
@@ -314,11 +314,11 @@ describe('3. stored Always allow path edit rules while the lock is on', () => {
       (JSON.parse(buildWorkerSpec(i).settingsJSON).permissions as { allow: string[] }).allow
     const on = base({ osSandbox: pieces })
     const off = base({})
-    expect(workerAllowRules(on)).toEqual(['Bash(git status)'])
-    expect(workerAllowRules(off)).toEqual(['Edit(~/**)', 'Bash(git status)'])
+    expect(workerAllowRules(on)).toEqual([...CHANNEL_TOOLS, 'Bash(git status)'])
+    expect(workerAllowRules(off)).toEqual([...CHANNEL_TOOLS, 'Edit(~/**)', 'Bash(git status)'])
     // a thread spec refuses a talos home on a case-folding disk, which a Mac's temp folder is: the spec half runs on Linux
     if (foldsCase(realpathSync(tmpdir()))) return
-    expect(allowIn(on)).toEqual(['Bash(git status)'])
-    expect(allowIn(off)).toEqual(['Edit(~/**)', 'Bash(git status)'])
+    expect(allowIn(on)).toEqual([...CHANNEL_TOOLS, 'Bash(git status)'])
+    expect(allowIn(off)).toEqual([...CHANNEL_TOOLS, 'Edit(~/**)', 'Bash(git status)'])
   })
 })

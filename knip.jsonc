@@ -24,7 +24,12 @@
       "project": ["src/**/*.ts", "scripts/**/*.ts", "test/**/*.ts", "test-contract/**/*.ts"],
       // System tools: `shortcuts` (macOS Shortcuts CLI) in src/share/shortcut.ts; `openssl` in test/apps/guarded-fetch-tls.test.ts;
       // `mkfifo` in test/review-memory-recheck.test.ts.
-      "ignoreBinaries": ["shortcuts", "openssl", "mkfifo"]
+      "ignoreBinaries": ["shortcuts", "openssl", "mkfifo"],
+      // Taken from T3 Code whole. turn-usage.ts calls normalizeClaudeTurnTokenUsage; the file's other exports with no caller outside it
+      // (claudeReportedContextWindows, addClaudeLedgerUsage) stay until something reads them.
+      "ignoreIssues": {
+        "src/usage/claude-turn-token-usage.ts": ["exports"]
+      }
     },
     "apps/relay": {
       "entry": ["src/index.ts", "scripts/*.{ts,mjs}", "test/**/*.ts"],

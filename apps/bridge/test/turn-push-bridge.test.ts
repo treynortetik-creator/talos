@@ -120,12 +120,13 @@ const crashed = (x: Harness) =>
   })
 
 /** What the session's `reply` tool sends, through main's hub. */
-const sessionReply = (x: Harness, text: string) =>
+const sessionReply = (x: Harness, text: string, flags?: { push?: boolean; silent?: boolean }) =>
   x.bridge.hub?.onOut('trip', {
     v: 1,
     type: 'reply',
     id: newUlid(),
     ts: new Date().toISOString(),
+    ...flags,
     message: {
       id: `m_${newUlid()}`,
       thread_id: 'trip',
@@ -255,13 +256,15 @@ describe('one push per turn end, through the hub', () => {
     }
     try {
       expect(await sessionReply(x, 'Pushed itself.')).toMatchObject({ ok: true })
+      expect(await sessionReply(x, 'Worker marked its reply.', { push: false })).toMatchObject({ ok: true })
+      expect(await sessionReply(x, 'Silent reply.', { push: false, silent: true })).toMatchObject({ ok: true })
     } finally {
       store.kvSet = real
     }
     turnEnded(x)
     x.bridge.optionCTick()
     await quiet()
-    expect(pushes(x)).toEqual(['reply trip: Pushed itself.'])
+    expect(pushes(x)).toEqual(['reply trip: Pushed itself.', 'reply trip: Worker marked its reply.'])
   })
 
   test('the relay stops listing turn-push/1 while a turn owes its push: paid at once, the old way (a plain notice), never dropped', async () => {

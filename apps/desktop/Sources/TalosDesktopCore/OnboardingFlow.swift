@@ -12,7 +12,7 @@ import Foundation
 /// Skips, all decided here: Apple's tools present means the Apple step never shows; Claude already signed in skips the sign-in step;
 /// a chat window that is already signed in skips this Mac's step; "Just this Mac for now" skips the phone's pairing step. An Mac that is already set up never starts this (`isNeeded`).
 public struct OnboardingFlow: Equatable, Sendable {
-  public enum Step: Equatable, Sendable { case welcome, ready, appleTools, signIn, startTalos, thisMac, phone, pair, join, hello }
+  public enum Step: Equatable, Sendable { case welcome, ready, appleTools, readiness, thisMac, phone, pair, join, hello }
 
   public enum Download: Equatable, Sendable {
     case running(pct: Int)
@@ -42,6 +42,8 @@ public struct OnboardingFlow: Equatable, Sendable {
   }
 
   public enum Start: Equatable, Sendable {
+    /// Start has not been pressed (or the owner came back to this screen).
+    case idle
     /// Talos is starting (or already runs and the connection to the server is being waited for).
     case starting
     /// It did not come up (plain words, the supervisor's own reason when it gave one): Start again, or Report a bug.
@@ -78,14 +80,22 @@ public struct OnboardingFlow: Equatable, Sendable {
     /// "Update it" on the update card.
     case updateFolderPressed
     case tryAgain
-    /// The download and setup finished. `signedIn`: Claude is signed in on this Mac (nil: could not tell, which asks for sign-in).
-    case downloadDone(signedIn: Bool?)
+    /// The download and setup finished: the readiness screen shows and Claude is looked at.
+    case downloadDone
+    /// What `talos-app ready --json` said (nil: it could not be read, which is no data, never ready).
+    case readinessFacts(ReadyFacts?)
+    /// The check could not run for a long while (no answer at all): the row says so and offers Try again.
+    case readinessFailed
+    /// "Try again" on that failure.
+    case readinessRetry
+    /// "Install Claude" / "Update Claude" on the Claude row.
+    case installPressed
+    /// Start: only when the Claude row is Ready.
+    case startPressed
     case continuePressed
     case signInPressed
     /// Claude's sign-in ended; `message` is the plain reason when it did not succeed.
     case signInEnded(success: Bool, message: String?)
-    /// Talos noticed on its own that Claude is signed in.
-    case signedInNoticed
     case back
     /// Whether a phone link can be made now (the Mac already has a place to connect phones through). Said before `choosePhone`.
     case phoneLinkKnown(Bool)
@@ -121,6 +131,10 @@ public struct OnboardingFlow: Equatable, Sendable {
     /// The setup finished while the owner was on Apple's step: "Getting Talos ready" shows with its ticks done and Continue lit, and
     /// goes on by itself after a short hold (the owner can press Continue sooner). It never skips straight to sign-in.
     case holdReady
+    /// Read `talos-app ready --json` and answer with `readinessFacts` (the coordinator keeps looking while an install or a sign-in runs).
+    case checkReadiness
+    /// Run `talos-app claude install`.
+    case installClaude
     case startSignIn
     case cancelSignIn
     /// Start the agent and wait for it (never from anywhere but the start step, and always before any pairing is offered).
@@ -147,10 +161,16 @@ public struct OnboardingFlow: Equatable, Sendable {
   /// Apple's step was shown in this run (the download then finished behind it, and the owner has not yet seen the finished screen).
   public private(set) var toolsShown = false
   public private(set) var pair: Pair = .starting
-  public private(set) var start: Start = .starting
+  public private(set) var start: Start = .idle
   public private(set) var mac: Mac = .working
-  /// Claude is signed in on this Mac (set when the download finishes).
-  public private(set) var signedIn = false
+  /// The Claude row of the readiness screen.
+  public private(set) var claude: ClaudeRowState = .checking
+  /// The check could not run for a long while.
+  public private(set) var readFailed = false
+  /// The Claude account's plan, for the row's detail when it is Ready.
+  public private(set) var planLabel: String?
+  /// The refused-account sentence, for the row's detail when it needs attention.
+  public private(set) var problem: String?
   /// A phone was connected in this run. "They don't match" and "Just this Mac" never set it.
   public private(set) var phoneConnected = false
   /// A phone link can be made on this Mac (nothing is asked of the owner for it). A fresh Mac has none: "Yes, on my phone too" then goes
@@ -167,8 +187,8 @@ public struct OnboardingFlow: Equatable, Sendable {
     switch step {
     case .welcome, .hello: return nil
     case .ready, .appleTools: return 1
-    case .signIn: return 2
-    case .startTalos, .thisMac, .phone, .pair, .join: return 3
+    case .readiness: return 2
+    case .thisMac, .phone, .pair, .join: return 3
     }
   }
 
@@ -184,7 +204,7 @@ public struct OnboardingFlow: Equatable, Sendable {
   public var isActive: Bool {
     switch step {
     case .welcome, .hello: return false
-    case .appleTools, .signIn, .startTalos, .thisMac, .phone, .pair, .join: return true
+    case .appleTools, .readiness, .thisMac, .phone, .pair, .join: return true
     case .ready:
       switch download {
       case .running, .offline: return true
@@ -263,9 +283,8 @@ public struct OnboardingFlow: Equatable, Sendable {
       default: return []
       }
 
-    case .downloadDone(let signed):
+    case .downloadDone:
       guard step == .ready || step == .appleTools else { return [] }
-      signedIn = signed == true
       download = .done
       if toolsShown {
         // Apple's step took the owner's attention while the download ran: show "Getting Talos ready" finished, never skip past it
@@ -279,40 +298,74 @@ public struct OnboardingFlow: Equatable, Sendable {
       guard continueLit else { return [] }
       return advanceFromReady()
 
+    case .readinessFacts(let facts):
+      guard step == .readiness else { return [] }
+      if facts != nil { readFailed = false }
+      planLabel = facts?.account?.planLabel
+      problem = facts?.account?.problem
+      if signIn == .waiting {
+        // a login in progress keeps its row (and its code box) through a read that knows nothing or only a problem; only "signed in"
+        // says it is over. The facts are asked for again so a read that was already in flight cannot put the row back.
+        guard facts?.account?.signedIn == true else { return [] }
+        signIn = .idle
+        claude = ClaudeReadiness.state(facts)
+        return [.cancelSignIn, .checkReadiness]
+      }
+      claude = ClaudeReadiness.state(facts)
+      return []
+
+    case .readinessFailed:
+      guard step == .readiness else { return [] }
+      readFailed = true
+      return []
+
+    case .readinessRetry:
+      guard step == .readiness, readFailed else { return [] }
+      readFailed = false
+      claude = .checking
+      return [.checkReadiness]
+
+    case .installPressed:
+      guard step == .readiness, claude == .install || claude == .update else { return [] }
+      claude = .installing
+      return [.installClaude]
+
     case .signInPressed:
-      guard step == .signIn, signIn != .waiting else { return [] }
+      guard step == .readiness, claude == .signIn, signIn != .waiting else { return [] }
       signIn = .waiting
       return [.startSignIn]
 
     case .signInEnded(let ok, let message):
-      guard step == .signIn else { return [] }
+      guard step == .readiness else { return [] }
       if ok {
-        signedIn = true
+        // the login ended well, but only the facts say Ready: Start stays dark until they do
         signIn = .idle
-        return enterStart()
+        return [.checkReadiness]
       } else {
         signIn = .failed(message ?? "Claude isn't signed in yet. Press Sign in with Claude to try again.")
       }
       return []
 
-    case .signedInNoticed:
-      guard step == .signIn else { return [] }
-      signedIn = true
-      signIn = .idle
-      return [.cancelSignIn] + enterStart()
+    case .startPressed:
+      guard startEnabled else { return [] }
+      start = .starting
+      return [.startAgent]
 
     case .back:
       switch step {
-      case .signIn:
+      case .readiness:
+        // Talos is starting: the start is not left running behind a Back
+        if start == .starting { return [] }
         let was = signIn
         signIn = .idle
         step = .ready
         download = .done
         return was == .waiting ? [.cancelSignIn] : []
       case .phone:
-        step = signedIn ? .ready : .signIn
-        if step == .ready { download = .done }
-        return []
+        step = .readiness
+        start = .idle
+        claude = .checking
+        return [.checkReadiness]
       case .pair:
         step = .phone
         pair = .starting
@@ -328,7 +381,7 @@ public struct OnboardingFlow: Equatable, Sendable {
       return []
 
     case .agentUp(let hasServer, let pinned):
-      guard step == .startTalos else { return [] }
+      guard step == .readiness, start == .starting else { return [] }
       phoneLinkAvailable = hasServer
       if hasServer, !pinned {
         step = .thisMac
@@ -339,12 +392,12 @@ public struct OnboardingFlow: Equatable, Sendable {
       return []
 
     case .agentFailed(let message):
-      guard step == .startTalos else { return [] }
+      guard step == .readiness, start == .starting else { return [] }
       start = .failed(message)
       return []
 
     case .startAgainPressed:
-      guard step == .startTalos, case .failed = start else { return [] }
+      guard step == .readiness, case .failed = start else { return [] }
       start = .starting
       return [.startAgent]
 
@@ -480,20 +533,58 @@ public struct OnboardingFlow: Equatable, Sendable {
     }
   }
 
-  /// Sign-in is behind us: Talos starts now, before any pairing is offered.
+  /// Joined: the agent restarts onto the new server and the readiness screen goes on from Starting.
   private mutating func enterStart(restart: Bool = false) -> [Effect] {
-    step = .startTalos
+    step = .readiness
     start = .starting
     return restart ? [.restartAgent, .startAgent] : [.startAgent]
   }
 
   private mutating func advanceFromReady() -> [Effect] {
-    if signedIn {
-      return enterStart()
-    } else {
-      step = .signIn
-      signIn = .idle
-    }
-    return []
+    step = .readiness
+    signIn = .idle
+    start = .idle
+    claude = .checking
+    readFailed = false
+    return [.checkReadiness]
+  }
+
+  /// Start is lit only when the Claude row is Ready (and it has not been pressed already).
+  public var startEnabled: Bool {
+    guard step == .readiness, claude.allowsStart else { return false }
+    if case .starting = start { return false }
+    if case .failed = start { return false }
+    return true
+  }
+
+  public enum RowID: Equatable, Sendable { case claude, phone, folder }
+  public enum RowTone: Equatable, Sendable { case ok, warn, bad, idle }
+  public struct ReadinessRow: Equatable, Sendable {
+    public var id: RowID
+    public var label: String
+    public var tone: RowTone
+    public var detail: String
+  }
+
+  /// The three rows of the readiness screen, in order: Claude, Phone, Folder.
+  public var readinessRows: [ReadinessRow] {
+    let claudeRow: ReadinessRow = {
+      let l = OnboardingCopy.rowClaude
+      switch claude {
+      case .checking where readFailed: return .init(id: .claude, label: l, tone: .bad, detail: OnboardingCopy.rowUnreadable)
+      case .checking: return .init(id: .claude, label: l, tone: .idle, detail: OnboardingCopy.rowChecking)
+      case .installing: return .init(id: .claude, label: l, tone: .warn, detail: OnboardingCopy.rowInstalling)
+      case .install: return .init(id: .claude, label: l, tone: .bad, detail: OnboardingCopy.rowInstall)
+      case .update: return .init(id: .claude, label: l, tone: .bad, detail: OnboardingCopy.rowUpdate)
+      case .signIn: return .init(id: .claude, label: l, tone: .bad, detail: OnboardingCopy.rowSignIn)
+      case .attention: return .init(id: .claude, label: l, tone: .warn, detail: problem ?? OnboardingCopy.rowAttention)
+      case .ready:
+        return .init(id: .claude, label: l, tone: .ok, detail: planLabel.map { OnboardingCopy.rowReadyPlan($0) } ?? OnboardingCopy.rowReady)
+      }
+    }()
+    let phoneRow = ReadinessRow(id: .phone, label: OnboardingCopy.rowPhone, tone: .idle, detail: OnboardingCopy.rowPhoneNext)
+    let folderRow = ReadinessRow(
+      id: .folder, label: OnboardingCopy.rowFolder, tone: download == .done ? .ok : .idle, detail: OnboardingCopy.rowFolderAuto)
+    return [claudeRow, phoneRow, folderRow]
   }
 }

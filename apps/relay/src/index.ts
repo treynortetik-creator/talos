@@ -127,12 +127,19 @@ export async function startRelay(
   }
 }
 
+/** RELAY_BIND_HOST unset: every address (the container). Set, even empty: that host, and empty means loopback, never every address. */
+export function bindHostFromEnv(v: string | undefined): string | undefined {
+  return v === undefined ? undefined : v.trim() || '127.0.0.1'
+}
+
 async function main(): Promise<void> {
   const env = loadEnv()
   installConsoleScrub(console, logHashKeyFor(env.DATA_KEY, env.RELAY_LOG_HASH_KEY)) // whatever a dependency prints is scrubbed too, hashed with the logger's key
   const webDir = process.env.TALOS_WEB_DIR
   installFatalHandlers({ dataDir: env.DATA_DIR })
-  const relay = await startRelay({ env, ...(webDir ? { webDir } : {}) })
+  // RELAY_BIND_HOST (the machine's own relay sets 127.0.0.1; unset keeps listening on every address, as the container does)
+  const host = bindHostFromEnv(process.env.RELAY_BIND_HOST)
+  const relay = await startRelay({ env, ...(webDir ? { webDir } : {}), ...(host ? { host } : {}) })
   // One line when the platform stops this container and one when it is down: with "relay listening" from the next one, the
   // logs give each deploy's real outage (Pantheon 2026-11-15, the "disconnected" flashes). No ids, no addresses.
   let stopping = false

@@ -25,6 +25,7 @@ import {
   explainChip,
   explainShown,
   PERMISSION_ASKED_WHY_TEXT,
+  PERMISSION_DEFAULT_NO_WARNING,
   PERMISSION_DENY_NOTE_MAX,
   PERMISSION_MAYBE_ANSWERED,
   PERMISSION_MAYBE_ANSWERED_MS,
@@ -88,7 +89,10 @@ export function PermissionCardLive(props: Props) {
   const showable = body !== '' && body !== PERMISSION_TOO_LONG_BODY && body !== LEGACY_TOO_LONG_BODY
   const preview = [...body].length > PREVIEW_CHARS ? `${[...body].slice(0, PREVIEW_CHARS).join('')}…` : body
   const shown = explainShown(card.explain, card.created_at, now)
-  const mismatch = shown.kind === 'ready' && shown.explain.mismatch
+  const mismatch =
+    card.default_no === true ||
+    card.warning === PERMISSION_DEFAULT_NO_WARNING || // a card from an older bridge carries the note but not the field
+    (shown.kind === 'ready' && shown.explain.mismatch)
   const sessionWords = sessionWordsOf(card, allowable, mismatch, props.onAllowSession)
   const call = (
     <>
@@ -141,6 +145,11 @@ export function PermissionCardLive(props: Props) {
         <p role="status" className="mt-3 flex items-start gap-1.5 text-sm text-warn">
           <IconAlert width={16} height={16} className="mt-0.5 shrink-0" />
           {revealHidden(reason)}
+        </p>
+      ) : null}
+      {card.default_no && card.warning !== PERMISSION_DEFAULT_NO_WARNING ? (
+        <p role="status" data-testid="permission-default-no" className="mt-2 text-sm text-warn">
+          {PERMISSION_DEFAULT_NO_WARNING}
         </p>
       ) : null}
       <AskedWhy card={card} />
@@ -404,7 +413,10 @@ function ApprovalSheet({
   now,
 }: Props & { summaryValue: string | undefined; onClose: () => void }) {
   const shown = explainShown(card.explain, card.created_at, now)
-  const mismatch = shown.kind === 'ready' && shown.explain.mismatch
+  const mismatch =
+    card.default_no === true ||
+    card.warning === PERMISSION_DEFAULT_NO_WARNING || // a card from an older bridge carries the note but not the field
+    (shown.kind === 'ready' && shown.explain.mismatch)
   const sessionWords = sessionWordsOf(card, true, mismatch, onAllowSession)
   const vv = useVisualViewport()
   const body = card.body ?? ''
@@ -451,6 +463,11 @@ function ApprovalSheet({
               <p data-testid="approval-note" role="status" className="mb-2 flex items-start gap-1.5 text-sm text-warn">
                 <IconAlert width={16} height={16} className="mt-0.5 shrink-0" />
                 {revealHidden(card.warning)}
+              </p>
+            ) : null}
+            {card.default_no && card.warning !== PERMISSION_DEFAULT_NO_WARNING ? (
+              <p data-testid="approval-default-no" role="status" className="mb-2 text-sm text-warn">
+                {PERMISSION_DEFAULT_NO_WARNING}
               </p>
             ) : null}
             <AskedWhy card={card} />

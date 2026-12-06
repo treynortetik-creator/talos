@@ -73,6 +73,8 @@ describe('registration', () => {
       'thread_session',
       'restart_main',
       'permission_mode',
+      'fleet_send',
+      'fleet_status',
       ...SCREEN_BRIDGE_TOOLS,
       ...BROWSER_BRIDGE_TOOLS,
     ])
@@ -84,7 +86,7 @@ describe('registration', () => {
         CONFIG_BRIDGE_TOOLS.length +
         ATTACHMENT_BRIDGE_TOOLS.length +
         PAGE_BRIDGE_TOOLS.length +
-        5 + // handoff, peer_send, thread_session, restart_main, permission_mode
+        7 + // handoff, peer_send, thread_session, restart_main, permission_mode, fleet_send, fleet_status
         SCREEN_BRIDGE_TOOLS.length +
         BROWSER_BRIDGE_TOOLS.length,
     )

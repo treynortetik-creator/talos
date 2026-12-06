@@ -1,0 +1,6 @@
+{
+  "note": "The terminal-on-demand flip's record as the bridge's TerminalFlip (sdk-thread/terminal-flip.ts) reads it and as the Mac's SdkTerminalFlip writes it.",
+  "returnMs": 900000,
+  "file": "terminal-flips.json",
+  "record": { "by": "terminal", "from": "sdk", "wrote": "cli" }
+}

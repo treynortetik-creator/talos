@@ -14,18 +14,68 @@ const input = (over: Record<string, unknown> = {}) => ({
 
 // The release's source tarball leaves out the Agent SDK's bundled Claude binary (one per CPU, about 250 MB each), so one tarball
 // serves both Mac CPUs. That holds only while every SDK session is handed the installed claude: the SDK looks for its own binary
-// only when no path is given. So sdk-source.ts stays the one place that imports the SDK at runtime.
+// only when no path is given. So the SDK is named in exactly these files, and each is held to that rule below:
+//  - apps/sdk-source.ts: the apps scan's runtime import (its options carry `pathToClaudeCodeExecutable`, tested in the next block);
+//  - readiness-account.ts: the account check passes the installed executable (readiness.test.ts checks its query options).
+//  - sdk-thread/wiring.ts: the SDK thread runner's runtime import (a second use, on purpose: an SDK thread's session). Its query only ever
+//    gets options from sdk-thread/options.ts, which sets `pathToClaudeCodeExecutable` from the plan's program, and the runner adds a spawn
+//    hook that runs that same file (sdk-thread/launch-parity.test.ts asserts the command the real SDK hands its spawn hook);
+//  - sdk-thread/checks.ts: not an import: it resolves the package's own package.json to read the claude version it was built with.
+//  - sdk-thread/resume-at.ts: reads saved messages with getSessionMessages, without launching a session.
+// Types alone (`import type`) are fine anywhere.
+//  - supervisor/sdk-wiring.ts and supervisor/main-sdk.ts (#218): the supervisor's own thread runner and Main on the SDK. Both take
+//    their options from buildSdkThreadOptions (the installed claude) and spawn through spawnDetached, as wiring.ts does.
+const SDK_USERS = [
+  'apps/sdk-source.ts',
+  'readiness-account.ts',
+  'sdk-thread/checks.ts',
+  'sdk-thread/resume-at.ts',
+  'sdk-thread/wiring.ts',
+  'supervisor/main-sdk.ts',
+  'supervisor/sdk-wiring.ts',
+]
+
 describe('the Agent SDK is used in one place only, always with the installed claude', () => {
+  const src = join(import.meta.dir, '..', '..', 'src')
+  // any mention in a string: a static or dynamic import, a require, a re-export, a subpath, either quote
+  const named = /['"`]@anthropic-ai\/claude-agent-sdk(\/[^'"`]*)?['"`]/
+  const mentions = (file: string) =>
+    readFileSync(join(src, file), 'utf8')
+      .split('\n')
+      .filter((l) => named.test(l) && !/^import type /.test(l.trim()))
+
   it('no other file in apps/bridge/src imports @anthropic-ai/claude-agent-sdk (types alone are fine)', () => {
-    const src = join(import.meta.dir, '..', '..', 'src')
     const users: string[] = []
-    // any mention in a string: a static or dynamic import, a require, a re-export, a subpath, either quote
-    const named = /['"`]@anthropic-ai\/claude-agent-sdk(\/[^'"`]*)?['"`]/
-    for (const f of new Bun.Glob('**/*.{ts,tsx,js,mjs,cjs,mts}').scanSync(src)) {
-      const text = readFileSync(join(src, f), 'utf8')
-      for (const line of text.split('\n')) if (named.test(line) && !/^import type /.test(line.trim())) users.push(f)
-    }
-    expect([...new Set(users)]).toEqual(['apps/sdk-source.ts'])
+    for (const f of new Bun.Glob('**/*.{ts,tsx,js,mjs,cjs,mts}').scanSync(src))
+      if (mentions(f).length > 0) users.push(f)
+    expect([...new Set(users)].sort()).toEqual(SDK_USERS)
+  })
+
+  it('checks.ts only resolves the package to read its version: it never loads the SDK’s code', () => {
+    for (const l of mentions('sdk-thread/checks.ts')) expect(l).toMatch(/resolve\(|pkg\.name ===/)
+  })
+
+  it('every runtime use of the SDK goes through options that name the installed claude, never the bundled one', () => {
+    // The resume boundary reads history and imports no session launcher.
+    expect(mentions('sdk-thread/resume-at.ts')).toEqual([
+      "import { getSessionMessages, type SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk'",
+    ])
+    // the scan: its options are built in sdk-source.ts and carry the path (tested below)
+    const scan = readFileSync(join(src, 'apps/sdk-source.ts'), 'utf8')
+    expect(scan).toMatch(/pathToClaudeCodeExecutable:\s*i\.claudePath/)
+    // the runner: the only caller of its query is the runner, which builds the options with buildSdkThreadOptions and refuses a plan
+    // with no program; those options always set the path, and the runner always adds the spawn hook
+    const options = readFileSync(join(src, 'sdk-thread/options.ts'), 'utf8')
+    expect(options).toMatch(/pathToClaudeCodeExecutable:\s*realFile\(program\)/)
+    expect(options).toMatch(/the plan has no program/)
+    const runner = readFileSync(join(src, 'sdk-thread/runner.ts'), 'utf8')
+    const launch = readFileSync(join(src, 'sdk-thread/session-launch.ts'), 'utf8')
+    expect(runner).toMatch(/options = checkedSessionOptions\(plan,/)
+    expect(launch).toMatch(/buildSdkThreadOptions\(plan,/)
+    expect(runner).toMatch(/spawnClaudeCodeProcess:/)
+    // and nothing else in the bridge calls the runner's port with its own options: the query function is wired in one place
+    const wiring = readFileSync(join(src, 'sdk-thread/wiring.ts'), 'utf8')
+    expect((wiring.match(/sdkQuery/g) ?? []).length).toBe(2) // the import and the default queryFn
   })
 })
 

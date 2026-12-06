@@ -1,0 +1,391 @@
+// Ported from T3 Code (MIT) apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts @ a22a4f9bba (canUseToolEffect; the shadowed-warning wrapper). MIT, Copyright (c) 2026 T3 Tools Inc.; licence text: THIRD_PARTY_NOTICES.md
+// The `canUseTool` every SDK query of a thread is given: the SDK calls it when no hook decided a tool call. Rules, as T3 has them:
+//  - no turn is running: denied at once (nothing could answer, and a tool must never run between turns);
+//  - an ask is kept in a map by its tool use id until the owner's answer comes (`answer`), or it is withdrawn (the SDK's abort signal
+//    fired, or the turn ended, the session parked, stopped or died: `withdrawAll`), which answers it as "User cancelled tool execution.";
+//  - nobody listening (no `toolAsks` on the port): denied at once, as a session with no callback did.
+// AskUserQuestion is an ask of its own kind (a question card, ask-line.ts): the owner's answers become the tool's `answers`, as T3 returns them.
+// ExitPlanMode is still refused. The card that shows an ask and brings the answer back is not here (owner-card.ts): the port's `toolAsks.ask` gets each ask, and the answer comes in
+// through `answer` with the owner's decision, which becomes the SDK's result through `permissionResultFromDecision` (permissions.ts).
+import { randomUUID } from 'node:crypto'
+import { homedir } from 'node:os'
+import { dirname, join, resolve, sep } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
+import type { CanUseTool, PermissionResult, PermissionUpdate } from '@anthropic-ai/claude-agent-sdk'
+import type { SdkApprovalDecisionT, SdkElicitationT, SdkQuestionT } from '@talos-app/protocol'
+import { realFileSync } from '../real-file.ts'
+import { sdkUserInputAnswers, userInputQuestions } from './ask-questions.ts'
+import { permissionResultFromDecision, toSessionPermissionUpdates } from './permissions.ts'
+
+type CallbackOptions = Parameters<CanUseTool>[2]
+
+/** One tool request that waits for the owner. */
+export type ToolAsk = {
+  cwd?: string
+  thread: string
+  toolUseID: string
+  toolName: string
+  toolInput: Record<string, unknown>
+  /** What the SDK says about the request (the card's text). */
+  title?: string
+  description?: string
+  decisionReason?: string
+  /** The SDK's own flags: no standing grant may be offered; the prompt must not open on approve. */
+  suppressAlwaysAllowRule?: boolean
+  defaultToNo?: boolean
+  /** The permission mode the session ran in when the ask came (the card's words about a bypass read it). */
+  mode?: string
+  /** The owner's own ask rule that stopped the call, when the SDK says one did (the card says so). */
+  matchedAskRule?: { source: string; toolName: string; ruleContent?: string }
+  /** What "allow for the session" would add, exactly (the card shows it): the CLI's own suggestions, as T3 passes them. */
+  updates: PermissionUpdate[]
+  /** Short plain-English notes on `updates` for the card. They block nothing. */
+  warnings: string[]
+  /** Fresh for each ask: `answer` needs it, so an answer meant for an ask that was replaced never lands on the new one. */
+  nonce: string
+  /** Not a tool approval: the agent's own question (`questions`) or an MCP server's form (`elicitation`). Absent: an approval. */
+  kind?: 'question' | 'elicitation'
+  questions?: SdkQuestionT[]
+  elicitation?: SdkElicitationT
+}
+
+/** What the owner gave back for a question or an elicitation: a decision, and for a question the answers by question id. */
+export type AskOutcome = {
+  decision: SdkApprovalDecisionT
+  feedback?: string
+  answers?: Record<string, string | string[]>
+}
+
+/** What the card needs to know about the thread: its folder, its mode, and the owner's home. */
+export type ToolAskContext = {
+  cwd(): string
+  /** The permission mode the session runs in (T3's removal guard reads it). */
+  mode?(): string | undefined
+  /** An accepted answer changed the session's mode: the live mode from now on. */
+  setMode?(mode: string): void
+  /** The owner's home folder (default: the process's). */
+  userHome?: string
+  /** The Talos/bridge home. */
+  talosHome?: string
+}
+
+const READ_ONLY = new Set(['Read', 'Glob', 'Grep', 'LS'])
+const FILE_TOOLS = new Set(['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Glob', 'Grep', 'LS'])
+const isInside = (child: string, dir: string): boolean =>
+  child === dir || child.startsWith(dir === sep ? dir : dir + sep)
+
+/** The real path of a place, or of its nearest folder that exists, with the rest put back. */
+function canon(p: string): string {
+  const rest: string[] = []
+  let cur = resolve(p)
+  for (;;) {
+    try {
+      return join(realFileSync(cur), ...rest)
+    } catch {
+      const up = dirname(cur)
+      if (up === cur) return resolve(p)
+      rest.unshift(cur.slice(up.length + 1))
+      cur = up
+    }
+  }
+}
+
+/** The place a rule's content or a directory names: `~` expanded, relative to the thread folder, Claude's `//abs` form and trailing globs read. */
+function placeOf(raw: string, cwd: string, home: string, rule: boolean): string {
+  let t = raw.trim()
+  if (t.startsWith('//')) t = t.slice(1)
+  else if (t === '~' || t.startsWith('~/')) t = join(home, t.slice(1))
+  else if (rule && t.startsWith('/')) t = join(cwd, t) // in a rule, `/x` is relative to the settings root
+  const parts = t.split('/')
+  const at = parts.findIndex((x) => /[*?[{]/.test(x))
+  if (at >= 0) t = parts.slice(0, at).join('/')
+  return canon(resolve(cwd || '/', t === '' ? '.' : t))
+}
+
+/** Short plain-English notes on what the CLI's updates would add. They are for the owner's card; nothing is refused for them. */
+export function warningsFor(updates: PermissionUpdate[], ctx: ToolAskContext): string[] {
+  const home = canon(ctx.userHome ?? homedir())
+  const cwd = ctx.cwd()
+  const keys = [
+    join(home, '.claude'),
+    join(home, '.ssh'),
+    join(home, '.config'),
+    ...(ctx.talosHome ? [ctx.talosHome] : []),
+  ].map(canon)
+  const out = new Set<string>()
+  const touches = (raw: string, what: string, rule: boolean) => {
+    const p = placeOf(raw, cwd, home, rule)
+    if (keys.some((k) => isInside(p, k) || isInside(k, p)))
+      out.add(`${what} reaches your keys, settings or Talos data (~/.claude, ~/.ssh, ~/.config, the Talos home).`)
+  }
+  for (const u of updates) {
+    if (u.type === 'setMode') out.add(`This changes the permission mode to ${u.mode}.`)
+    if (u.type === 'addDirectories') for (const d of u.directories) touches(d, 'A folder this adds', false)
+    if (u.type !== 'addRules' && u.type !== 'replaceRules') continue
+    if (u.type === 'replaceRules') out.add("This replaces the session's permission rules.")
+    for (const r of u.rules) {
+      if (r.toolName === 'Bash')
+        out.add(r.ruleContent ? 'A shell command rule is added.' : 'Every shell command would be allowed.')
+      else if (u.behavior === 'allow' && !r.ruleContent && !READ_ONLY.has(r.toolName))
+        out.add(
+          FILE_TOOLS.has(r.toolName)
+            ? `Every use of ${r.toolName} would be allowed, on every path, including your keys and settings.`
+            : `Every use of ${r.toolName} would be allowed.`,
+        )
+      if (FILE_TOOLS.has(r.toolName) && r.ruleContent) touches(r.ruleContent, 'A rule this adds', true)
+    }
+  }
+  return [...out]
+}
+
+/** Who shows the asks (the owner's card, #172). `withdrawn` is told when an ask ends without an answer, so its card can be taken down. */
+export type ToolAskSink = {
+  ask(a: ToolAsk): void
+  withdrawn(thread: string, toolUseID: string): void
+}
+
+export type ToolAsks = {
+  canUseTool: CanUseTool
+  /** The owner's answer to one ask. False when no such ask is waiting, or the nonce is not the one of the ask that waits (it was withdrawn, replaced or answered already). */
+  answer(
+    toolUseID: string,
+    nonce: string,
+    decision: SdkApprovalDecisionT,
+    feedback?: string,
+    answers?: Record<string, string | string[]>,
+  ): boolean
+  /**
+   * Shows the owner a question or a form (not a tool approval) and waits. Null: nobody could be asked, or the ask was withdrawn (the signal
+   * fired, the turn ended, the session parked, stopped or died). The key must not be a tool use id of a pending approval.
+   */
+  askOwner(
+    a: Pick<ToolAsk, 'toolUseID' | 'toolName' | 'toolInput' | 'kind' | 'questions' | 'elicitation'>,
+    signal: AbortSignal,
+  ): Promise<AskOutcome | null>
+  /** Ends every ask that waits as cancelled (a turn that ended, a park, a stop, a child that left). Returns how many. */
+  withdrawAll(): number
+  /** Is a turn running now (an ask can be shown)? */
+  active(): boolean
+  /** The tool use ids that wait now, in the order they came. */
+  pending(): string[]
+  /** The ask that waits for this tool use id (its nonce, updates and warnings), if one does. */
+  get(toolUseID: string): ToolAsk | undefined
+}
+
+export const NO_TURN_MESSAGE = 'Claude V2 adapter has no active turn for this tool request.'
+export const CANCELLED_MESSAGE = 'User cancelled tool execution.'
+export const NO_ANSWER_CARD_MESSAGE = 'Plan approval comes as its own card; not yet on this thread.'
+export const NO_QUESTIONS_MESSAGE = 'The question had nothing the owner could be asked.'
+const NOT_LISTENED = 'No one is there to approve this tool request.'
+
+type Waiting = {
+  ask: ToolAsk
+  options: CallbackOptions
+  settle: (r: PermissionResult) => void
+  unlisten: () => void
+  /** A question or form: settles with the owner's outcome, or null when withdrawn. */
+  custom?: (o: AskOutcome | null) => void
+}
+
+export function createToolAsks(
+  sink: ToolAskSink | undefined,
+  thread: string,
+  hasTurn: () => boolean,
+  ctx: ToolAskContext,
+): ToolAsks {
+  const waiting = new Map<string, Waiting>()
+
+  const withdraw = (id: string): boolean => {
+    const w = waiting.get(id)
+    if (!w) return false
+    waiting.delete(id)
+    w.unlisten()
+    if (w.custom) w.custom(null)
+    else w.settle({ behavior: 'deny', message: CANCELLED_MESSAGE, toolUseID: id })
+    try {
+      sink?.withdrawn(thread, id)
+    } catch {
+      // a card that cannot be taken down never holds the session
+    }
+    return true
+  }
+
+  const askOwner: ToolAsks['askOwner'] = (a, signal) => {
+    if (!sink || !hasTurn() || signal.aborted) return Promise.resolve(null)
+    const toolUseID = a.toolUseID
+    withdraw(toolUseID) // the same key asked again: the first one is over
+    return new Promise<AskOutcome | null>((resolve) => {
+      const onAbort = () => void withdraw(toolUseID)
+      signal.addEventListener('abort', onAbort, { once: true })
+      const unlisten = () => signal.removeEventListener('abort', onAbort)
+      const ask: ToolAsk = { ...a, thread, cwd: ctx.cwd(), updates: [], warnings: [], nonce: randomUUID() }
+      waiting.set(toolUseID, {
+        ask,
+        options: { signal } as CallbackOptions,
+        settle: () => {},
+        unlisten,
+        custom: resolve,
+      })
+      try {
+        sink.ask(ask)
+      } catch {
+        if (waiting.delete(toolUseID)) {
+          unlisten()
+          resolve(null)
+        }
+      }
+    })
+  }
+
+  // T3's AskUserQuestion branch: the owner's answers become the tool's own input (`answers`); nothing answered is a refusal that says so
+  const askQuestion = async (
+    toolInput: Record<string, unknown>,
+    options: CallbackOptions,
+  ): Promise<PermissionResult> => {
+    const toolUseID = options.toolUseID
+    if (!sink) return { behavior: 'deny', message: NOT_LISTENED, toolUseID }
+    const questions = userInputQuestions(toolInput)
+    if (questions.length === 0) return { behavior: 'deny', message: NO_QUESTIONS_MESSAGE, toolUseID }
+    const got = await askOwner(
+      { toolUseID, toolName: 'AskUserQuestion', toolInput, kind: 'question', questions },
+      options.signal,
+    )
+    if (options.signal.aborted || got === null) return { behavior: 'deny', message: CANCELLED_MESSAGE, toolUseID }
+    if (got.decision !== 'accept' || got.answers === undefined)
+      return { behavior: 'deny', message: got.feedback ?? CANCELLED_MESSAGE, toolUseID }
+    return {
+      behavior: 'allow',
+      updatedInput: { questions: toolInput.questions, answers: sdkUserInputAnswers(got.answers) },
+      toolUseID,
+    }
+  }
+
+  const canUseTool: CanUseTool = (toolName, toolInput, options) => {
+    const toolUseID = options.toolUseID
+    if (!hasTurn()) return Promise.resolve({ behavior: 'deny', message: NO_TURN_MESSAGE, toolUseID })
+    if (toolName === 'AskUserQuestion') return askQuestion(toolInput, options)
+    if (toolName === 'ExitPlanMode')
+      return Promise.resolve({ behavior: 'deny', message: NO_ANSWER_CARD_MESSAGE, toolUseID })
+    // T3's removal guard: under bypassPermissions the CLI's own removal check denies; this says so, and the owner is not asked
+    const reason = stripVTControlCharacters(options.decisionReason ?? '').trim()
+    if (
+      toolName === 'Bash' &&
+      ctx.mode?.() === 'bypassPermissions' &&
+      (options as { matchedAskRule?: unknown }).matchedAskRule === undefined &&
+      (/^Dangerous rm(?:dir)?\b/i.test(reason) ||
+        /\bdangerous removal\b/i.test(reason) ||
+        reason === 'This shell -c script runs rm and could not be checked' ||
+        reason === 'A permission rule denies a command in this shell -c script')
+    )
+      return Promise.resolve({
+        behavior: 'deny',
+        message: `Claude Code's removal safety check denied this command; the user did not reject it. The command did not run. Do not bypass the check by splitting the removal, putting it in a script, or using another tool or shell. If the warning below supplies a safe rewrite, use it and let the same check evaluate it. Otherwise continue the rest of the task without the removal and tell the user what you needed to delete and why. Warning: ${reason}`,
+        toolUseID,
+      })
+    if (!sink) return Promise.resolve({ behavior: 'deny', message: NOT_LISTENED, toolUseID })
+    if (options.signal.aborted) return Promise.resolve({ behavior: 'deny', message: CANCELLED_MESSAGE, toolUseID })
+    withdraw(toolUseID) // the same id asked again: the first one is over
+    return new Promise<PermissionResult>((resolve) => {
+      const onAbort = () => void withdraw(toolUseID)
+      options.signal.addEventListener('abort', onAbort, { once: true })
+      const updates = toSessionPermissionUpdates(toolName, options.suggestions)
+      const matched = (options as { matchedAskRule?: ToolAsk['matchedAskRule'] }).matchedAskRule
+      const ask: ToolAsk = {
+        thread,
+        cwd: ctx.cwd(),
+        toolUseID,
+        toolName,
+        toolInput,
+        ...(options.title !== undefined ? { title: options.title } : {}),
+        ...(options.description !== undefined ? { description: options.description } : {}),
+        ...(options.decisionReason !== undefined ? { decisionReason: options.decisionReason } : {}),
+        ...(options.suppressAlwaysAllowRule === true ? { suppressAlwaysAllowRule: true } : {}),
+        ...(options.defaultToNo === true ? { defaultToNo: true } : {}),
+        ...(matched ? { matchedAskRule: matched } : {}),
+        ...(ctx.mode?.() !== undefined ? { mode: ctx.mode() as string } : {}),
+        updates,
+        warnings: warningsFor(updates, ctx),
+        nonce: randomUUID(),
+      }
+      waiting.set(toolUseID, {
+        ask,
+        options,
+        settle: resolve,
+        unlisten: () => options.signal.removeEventListener('abort', onAbort),
+      })
+      try {
+        sink.ask(ask)
+      } catch {
+        // the card could not be made: the ask must not hang
+        if (waiting.has(toolUseID)) {
+          waiting.delete(toolUseID)
+          options.signal.removeEventListener('abort', onAbort)
+          resolve({ behavior: 'deny', message: NOT_LISTENED, toolUseID })
+        }
+      }
+    })
+  }
+
+  return {
+    canUseTool,
+    askOwner,
+    answer(toolUseID, nonce, decision, feedback, answers) {
+      const w = waiting.get(toolUseID)
+      if (!w || w.ask.nonce !== nonce) return false
+      waiting.delete(toolUseID)
+      w.unlisten()
+      if (w.custom) {
+        w.custom({ decision, ...(feedback === undefined ? {} : { feedback }), ...(answers ? { answers } : {}) })
+        return true
+      }
+      if (decision === 'acceptForSession')
+        for (const u of w.ask.updates) if (u.type === 'setMode') ctx.setMode?.(u.mode)
+      // as T3 passes it: the CLI's own suggestions, whatever they are (the ask carries them, with warnings, for the owner to see)
+      w.settle(
+        permissionResultFromDecision({
+          toolName: w.ask.toolName,
+          decision,
+          toolInput: w.ask.toolInput,
+          toolUseID,
+          suggestions: w.ask.updates, // the list the ask showed, computed once
+          ...(feedback === undefined ? {} : { feedback }),
+        }),
+      )
+      return true
+    },
+    withdrawAll() {
+      let n = 0
+      for (const id of [...waiting.keys()]) if (withdraw(id)) n++
+      return n
+    },
+    active: hasTurn,
+    pending: () => [...waiting.keys()],
+    get: (id) => waiting.get(id)?.ask,
+  }
+}
+
+const CAN_USE_TOOL_SHADOWED_WARNING = 'CLAUDE_SDK_CAN_USE_TOOL_SHADOWED'
+
+// query() warns when canUseTool meets bypassPermissions or bare allowedTools. The runner installs canUseTool in every mode on purpose,
+// so the warning is per-session noise.
+export function withoutCanUseToolShadowedWarning<A>(run: () => A): A {
+  const emitWarning = process.emitWarning
+  process.emitWarning = function (this: NodeJS.Process, ...args: Parameters<typeof emitWarning>) {
+    const [, options] = args
+    if (typeof options === 'object' && options.code === CAN_USE_TOOL_SHADOWED_WARNING) return
+    return Reflect.apply(emitWarning, this, args)
+  } as typeof emitWarning
+  try {
+    return run()
+  } finally {
+    process.emitWarning = emitWarning
+  }
+}
+
+/** The `canUseTool` of one start: the thread's asks, but only while that start's child is the live one (a callback of a child that was replaced is denied). */
+export function canUseToolFor(asks: ToolAsks, live: () => boolean): CanUseTool {
+  return (toolName, toolInput, options) =>
+    live()
+      ? asks.canUseTool(toolName, toolInput, options)
+      : Promise.resolve({ behavior: 'deny', message: NO_TURN_MESSAGE, toolUseID: options.toolUseID })
+}

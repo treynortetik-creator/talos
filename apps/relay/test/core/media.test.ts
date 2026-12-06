@@ -181,6 +181,18 @@ describe('media', () => {
     expect(ref.mime).toBe('text/plain')
   })
 
+  it('clips a long upload name at a whole Unicode character and serves it under the same name', async () => {
+    relay = await startTestRelay()
+    const prefix = 'a'.repeat(199)
+    const res = await upload(relay, text('notes'), { 'x-talos-name': encodeURIComponent(`${prefix}🌱.txt`) })
+    expect(res.status).toBe(200)
+    const ref = (await res.json()) as { media_id: string; name: string }
+    expect(ref.name).toBe(prefix)
+    const download = await get(relay, `/media/${ref.media_id}`)
+    expect(download.status).toBe(200)
+    expect(download.headers.get('content-disposition')).toContain(`filename*=UTF-8''${prefix}`)
+  })
+
   it('stores the bytes encrypted on the volume', async () => {
     relay = await startTestRelay()
     const secret = text('the meeting is at the old lighthouse, bring the blue folder')

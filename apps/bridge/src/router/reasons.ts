@@ -42,6 +42,10 @@ export function runEnded(e: WorkerEntryT, at: number): boolean {
 /** A supervisor whose heartbeat is stale this long beyond SUPERVISOR_STALE_MS is gone; sooner may be a restart in progress. */
 export const SUPERVISOR_GONE_GRACE_MS = 30_000
 
+export function heartbeatPastGrace(heartbeat: string, now: number): boolean {
+  return now - Date.parse(heartbeat) > SUPERVISOR_STALE_MS + SUPERVISOR_GONE_GRACE_MS
+}
+
 /**
  * The waiting messages whose session is now dead: routing a new message to its thread would go straight to Main (failed,
  * stopping, unavailable, the supervisor gone), with the reason that would give. A cold start (`off`, `parked`) is expected before
@@ -56,9 +60,8 @@ export function goneRows(
   staleSeenBefore = false,
 ): [RouteRow, ErrorCodeT][] {
   if (!file) return []
-  const beat = Date.parse(file.supervisor.heartbeat_at)
   // a stale heartbeat counts only when this same one was also stale at an earlier poll: one slow read of the file proves nothing
-  if (!supervisorFresh(file, now) && !(now - beat > SUPERVISOR_STALE_MS + SUPERVISOR_GONE_GRACE_MS && staleSeenBefore))
+  if (!supervisorFresh(file, now) && !(staleSeenBefore && heartbeatPastGrace(file.supervisor.heartbeat_at, now)))
     return []
   const out: [RouteRow, ErrorCodeT][] = []
   for (const row of rows) {

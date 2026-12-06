@@ -3,11 +3,13 @@
 // the same `redact` as `talos-app report` and `talos-app logs`, with the same two folders shown as `~` and `$TALOS_APP_HOME`.
 // Nothing is stored and nothing is sent anywhere but back to the asking device.
 import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { BUG_REPORT_LIMITS, type FrameOf } from '@talos-app/protocol'
 import { formatLogLine, tailLines } from '../log-tail.ts'
 import { listProblems } from '../problems/store.ts'
 import { redact } from '../redact.ts'
 import type { BugContextBody, BugContextSeam } from '../v2-seams.ts'
+import { BRIDGE_VERSION } from '../version.ts'
 
 /** The answer is cut to this many bytes as JSON, well under the relay's 256 KiB frame cap. */
 export const CONTEXT_MAX_BYTES = 200 * 1024
@@ -64,3 +66,13 @@ export class BugContextService implements BugContextSeam {
     return body
   }
 }
+
+/** The live main bridge's service: its home and log file, this Mac's user home, and the Claude Code version once reported. */
+export const bugContextFor = (p: { home: string; log: string }, claudeCodeVersion: () => string | undefined) =>
+  new BugContextService({
+    home: p.home,
+    userHome: homedir(),
+    logFile: p.log,
+    bridgeVersion: BRIDGE_VERSION,
+    claudeCodeVersion,
+  })

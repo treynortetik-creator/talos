@@ -40,6 +40,8 @@ const flush = () => vi.advanceTimersByTimeAsync(0)
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
   document.body.innerHTML = ''
 })
 
@@ -134,18 +136,24 @@ describe('a quiet page', () => {
     )
   })
 
-  it("a spec's __talosLookQuietMs replaces the spell (to prove order, not speed, in a browser)", async () => {
-    ;(globalThis as Record<string, unknown>).__talosLookQuietMs = 5000
-    try {
-      const r = rig()
-      r.track(r.watch.wait())
-      await vi.advanceTimersByTimeAsync(4999)
-      expect(r.idles).toHaveLength(0)
-      await vi.advanceTimersByTimeAsync(1)
-      expect(r.idles).toHaveLength(1)
-    } finally {
-      delete (globalThis as Record<string, unknown>).__talosLookQuietMs
-    }
+  it("a fake build uses the browser spec's quiet period", async () => {
+    vi.stubEnv('VITE_FAKE', '1')
+    vi.stubGlobal('__talosLookQuietMs', 5000)
+    const r = rig()
+    r.track(r.watch.wait())
+    await vi.advanceTimersByTimeAsync(4999)
+    expect(r.idles).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(r.idles).toHaveLength(1)
+  })
+
+  it('a real build uses the normal quiet period even if the test hook is set', async () => {
+    vi.stubEnv('VITE_FAKE', '0')
+    vi.stubGlobal('__talosLookQuietMs', 5000)
+    const r = rig()
+    r.track(r.watch.wait())
+    await vi.advanceTimersByTimeAsync(QUIET_MS)
+    expect(r.idles).toHaveLength(1)
   })
 })
 

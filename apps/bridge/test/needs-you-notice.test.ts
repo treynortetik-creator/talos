@@ -88,7 +88,7 @@ describe('the Notification hook through the hub', () => {
     await eventually(() => expect(noticesIn(x, general(x))).toHaveLength(1))
     const n = noticesIn(x, general(x))[0] as MessageT
     expect(n.text).toBe(NEEDS_YOU_NOTICE.askMain)
-    expect(n.text).toBe('The main agent asked you something at its terminal. Open it to answer.')
+    expect(n.text).toBe('The main agent asked you something at its terminal.')
     expect(n.actions).toEqual([{ kind: 'open_terminal', thread: 'main' }])
     expect(everything(x)).not.toContain(MARK)
   })
@@ -193,6 +193,7 @@ describe('the Notification hook through the hub', () => {
     expect(told).toBe('told')
     const n = noticesIn(x, 'trip')[0] as MessageT
     expect(n.text).toBe(NEEDS_YOU_NOTICE.ask('Trip'))
+    expect(n.text).toBe('Trip asked you something at its terminal.')
     expect(n.actions).toEqual([{ kind: 'open_terminal', thread: 'trip' }])
   })
 

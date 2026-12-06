@@ -33,6 +33,11 @@ export function mcpEntryState(entry: unknown, bridgeDir: string): 'current' | 'o
 /** Set for every bun Talos runs outside the sandbox (the guard hook, the talos-app server): bun's compiled-code cache in ~/.bun/install/cache is not read. */
 export const BUN_CACHE_OFF = { name: 'BUN_RUNTIME_TRANSPILER_CACHE_PATH', value: '0' } as const
 
+// The npm distribution can install bun.exe on Unix as well as Windows.
+export function isBunExecutable(path: string): boolean {
+  return isAbsolute(path) && /^bun(?:-|$|\.exe$)/.test(basename(path))
+}
+
 /**
  * bun by absolute path: Claude Code starts the MCP server with the PATH of its own session, and Main can start with a bare one
  * (2026-11-09: "Executable not found in $PATH: bun", the bridge never ran). The bun on PATH comes first (a stable path like
@@ -41,7 +46,7 @@ export const BUN_CACHE_OFF = { name: 'BUN_RUNTIME_TRANSPILER_CACHE_PATH', value:
 export function bunPath(): string {
   const found = typeof Bun !== 'undefined' ? Bun.which('bun', { PATH: process.env.PATH ?? '' }) : null
   if (found && isAbsolute(found)) return found
-  if (isAbsolute(process.execPath) && /^bun(-|$)/.test(basename(process.execPath))) return process.execPath
+  if (isBunExecutable(process.execPath)) return process.execPath
   return 'bun'
 }
 

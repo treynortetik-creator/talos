@@ -482,6 +482,41 @@ describe('Main’s first start with nobody at the pane', () => {
     expect(x.state()).toBe('main=signin\n')
     expect(x.sup.signedOut()).toBe(true)
   })
+  it('an adopted Main sitting at the sign-in screen never reads running (PARKED 1): starting, main=signin, no key', async () => {
+    const x = setup({ first: 'login' })
+    const c = Bun.spawn(['sleep', '300'], { detached: true } as never)
+    children.push(c)
+    x.host.adopt = c.pid
+    await x.sup.attachOrStart(false)
+    expect(x.status().phase).not.toBe('running')
+    expect(x.state()).toBe('main=signin\n')
+    for (let i = 0; i < 3; i++) {
+      await x.advance(1)
+      expect(x.status().phase).not.toBe('running')
+    }
+    expect(x.host.keys).toEqual([])
+    expect(x.host.launches).toBe(0)
+  })
+  it('an adopted Main at a first-start screen is read, never answered (nothing is pressed for an adopted pane)', async () => {
+    const x = setup({ first: 'theme' })
+    const c = Bun.spawn(['sleep', '300'], { detached: true } as never)
+    children.push(c)
+    x.host.adopt = c.pid
+    await x.sup.attachOrStart(false)
+    for (let i = 0; i < 4; i++) await x.advance(1)
+    expect(x.host.keys).toEqual([])
+    expect(x.status().phase).not.toBe('running')
+    expect(x.state()).toBe('main=waiting:theme\n')
+  })
+  it('an adopted Main at its input box reads running at once, and is not told as a crash restart', async () => {
+    const x = setup({ first: 'ready' })
+    const c = Bun.spawn(['sleep', '300'], { detached: true } as never)
+    children.push(c)
+    x.host.adopt = c.pid
+    await x.sup.attachOrStart(false)
+    expect(x.status().phase).toBe('running')
+    expect(x.told).toEqual([])
+  })
   it('the supervisor’s own quiet stop (to start again with a new token) tells the owner nothing (Fable)', async () => {
     const x = setup({ first: 'ready' })
     await x.sup.start()

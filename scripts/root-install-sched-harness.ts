@@ -121,8 +121,8 @@ export function cpOk(sb: SB) {
 
 export const TEST_ENV = { CHRONOS_TEST_MODE: '1', CHRONOS_PRINT_TRIES: '1', TALOS_INSTALL_MEMSEARCH_DEFAULT: 'on' }
 export const BASE = ['--no-app', '--yes']
-export const install = (sb: SB, extra: string[] = [], env: Record<string, string> = {}) =>
-  run(sb, ['--agent-dir', sb.agent, ...BASE, ...extra], { ...TEST_ENV, ...env }, { chronos: true })
+export const install = (sb: SB, extra: string[] = [], env: Record<string, string> = {}, script?: string) =>
+  run(sb, ['--agent-dir', sb.agent, ...BASE, ...extra], { ...TEST_ENV, ...env }, { chronos: true, script })
 
 /** The kit installer called directly (what an explicit ask or a script would do). */
 export function kitRun(sb: SB, args: string[], env: Record<string, string> = {}) {
@@ -203,7 +203,7 @@ export function expectNotAdded(sb: SB, reason: string, out: string) {
 }
 
 /** After the finishing run: loaded, no marker, one job each, one hook, the record is this clone's Chronos. */
-export function expectFinished(sb: SB, out: string, memoryJob = true) {
+export function expectFinished(sb: SB, out: string, memoryJob = true, chronosDir = BUNDLED) {
   expect(loaded(sb), out).toEqual(['io.github.chronos.tick', 'io.github.chronos.ui'])
   expect(
     markerThere(sb),
@@ -227,7 +227,7 @@ INDEX:${existsSync(join(sb.agent, '.index')) ? readdirSync(join(sb.agent, '.inde
       : ['talos-weekly-snapshot', 'talos-weekly-wiki-lint'],
   )
   expect(hookCount(sb)).toBe(1)
-  expect(readFileSync(recordPath(sb), 'utf8').trim()).toBe(BUNDLED)
+  expect(readFileSync(recordPath(sb), 'utf8').trim()).toBe(chronosDir)
   expect(out).toMatch(/Chronos: +installed/)
 }
 

@@ -18,7 +18,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { seedThreadState, threadStatePath, threadStateTemplate } from '../../src/supervisor/thread-state-seed.ts'
-import { sharedMemoryAllowRules } from '../../src/supervisor/worker-allow.ts'
+import { CHANNEL_TOOLS, sharedMemoryAllowRules } from '../../src/supervisor/worker-allow.ts'
 import { PYTHON_RULES, STATE_HOOK, workerHookDir } from '../../src/supervisor/worker-hook.ts'
 import { foldsCase, stateFileAllowRules, stateFileDenyRules } from '../../src/supervisor/worker-policy.ts'
 import { STATE_HOOK_CLEAN_LINE, threadStateHookCommand } from '../../src/supervisor/worker-spec.ts'
@@ -149,7 +149,11 @@ describe('what the generated settings register', () => {
         const w = start({ own })
         const perms = (w.settings as Settings).permissions
         // a session in a folder of its own also carries the shared-memory rules; one in the agent folder does not
-        expect(perms.allow).toEqual([...stateRules(w.agentDir), ...(own ? sharedMemoryAllowRules(w.agentDir) : [])])
+        expect(perms.allow).toEqual([
+          ...stateRules(w.agentDir),
+          ...CHANNEL_TOOLS,
+          ...(own ? sharedMemoryAllowRules(w.agentDir) : []),
+        ])
         for (const r of stateRules(w.agentDir)) expect(perms.deny).toContain(r.replace(/\)$/, '/*)'))
         // a `/**` deny names the file itself too (Claude Code strips only a trailing `/**`): it made Edit refuse the file
         expect(perms.deny.filter((r) => r.includes('state.md') && r.endsWith('/**)'))).toEqual([])
@@ -163,13 +167,16 @@ describe('what the generated settings register', () => {
       for (const tool of ['Edit', 'Write'])
         if (rule.startsWith(`${ruleTool(tool)}(`)) expect(names(rulePath(rule), file), rule).toBe(false)
   })
-  onCaseExactTmp('with the hook not staged (an older kit) there are no hook entries and no allow rules', () => {
-    const w = start({ state: false })
-    const s = w.settings as Settings
-    expect(s.hooks.SessionStart).toBeUndefined()
-    expect(s.hooks.PreCompact).toBeUndefined()
-    expect(s.permissions.allow).toBeUndefined()
-  })
+  onCaseExactTmp(
+    'with the hook not staged (an older kit) there are no hook entries and no allow rules but the channel tools',
+    () => {
+      const w = start({ state: false })
+      const s = w.settings as Settings
+      expect(s.hooks.SessionStart).toBeUndefined()
+      expect(s.hooks.PreCompact).toBeUndefined()
+      expect(s.permissions.allow).toEqual([...CHANNEL_TOOLS])
+    },
+  )
   onCaseExactTmp('the launch spec moves with the staged state hook (an update restarts sessions)', () => {
     const a = start({ state: false }).p
     const b = start().p
@@ -191,7 +198,7 @@ describe('the allow rule covers the state file; its children and every sibling s
   }
   onCaseExactTmp('the allow is exactly one absolute path, the deny is its children', () => {
     const { agent, allow, deny } = w()
-    expect(allow).toEqual([`Edit(/${agent}/threads/trip.state.md)`])
+    expect(allow).toEqual([`Edit(/${agent}/threads/trip.state.md)`, ...CHANNEL_TOOLS])
     expect(deny).toContain(`Edit(/${agent}/threads/trip.state.md/*)`)
     expect(stateFileDenyRules('/home/user/agent', 'trip')).toEqual(['Edit(//home/user/agent/threads/trip.state.md/*)'])
     expect(stateFileAllowRules('/home/user/agent', 'trip')).toEqual(['Edit(//home/user/agent/threads/trip.state.md)'])

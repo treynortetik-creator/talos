@@ -47,6 +47,7 @@ export type HookOutput = Record<string, unknown> | undefined
 export type HookDeps = {
   paths: AppPaths
   now: () => number
+  warn?: (message: string) => void
   /** `TALOS_APP_BRIDGE` from the hook's environment. */
   live: boolean
 }
@@ -181,7 +182,7 @@ function post(event: 'post-tool-use' | 'post-tool-use-failure', stdin: string, d
     ...('too_large' in norm ? { too_large: true } : {}),
     at: new Date(now).toISOString(),
   })
-  pruneCapturesInUse(d.paths, now, [id]) // another call's result still in use is kept too; none goes when that is not known
+  pruneCapturesInUse(d.paths, now, [id], d.warn) // keep results still in use, or keep everything when that is not known
   if (claimed) {
     const owner = cat.catalog.servers
       .find((s) => s === hit.server)

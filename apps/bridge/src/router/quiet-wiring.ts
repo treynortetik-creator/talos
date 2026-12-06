@@ -80,17 +80,27 @@ export function wireQuiet(
     store,
     seen: (key) => ctx.store.kvGet(key) !== undefined,
     mark: (key) => ctx.store.kvSet(key, String(ctx.clock.now())),
+    unmark: (keys) =>
+      ctx.store.db.transaction(() => {
+        for (const key of keys) ctx.store.kvDelete(key)
+      })(),
     post: async (where, session, lines) => {
       const id = newId('m')
       await postSystemNotice(ctx, QUIET.text(threadRef(ctx, session).name), {
         id,
         thread: threadRef(ctx, where),
         actions: [{ kind: 'open_terminal', thread: session }],
+        throwIfUnsent: true,
       })
       // the pane lines go in app only, in a frame of their own (never in the notice, which is stored and pushed), cleaned again here
       const shown = sanitizePaneLines(lines)
-      if (linesOk && shown.length > 0)
-        ctx.transport.sendEphemeral(quietLinesFrame(ctx.clock.now(), id, threadRef(ctx, where).id, shown))
+      if (linesOk && shown.length > 0) {
+        try {
+          ctx.transport.sendEphemeral(quietLinesFrame(ctx.clock.now(), id, where, shown))
+        } catch (e) {
+          ctx.log.warn('quiet lines not sent', { error: (e as Error).message })
+        }
+      }
     },
     stopToldSince: (thread, at) => stopToldSince(ctx, thread, at),
     warn: (msg, f) => ctx.log.warn(msg, f),

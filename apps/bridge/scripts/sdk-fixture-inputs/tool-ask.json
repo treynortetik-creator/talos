@@ -1,0 +1,7 @@
+{
+  "name": "tool-ask",
+  "prompt": "Create a file named note.txt in the current folder containing the single word hello, using the Write tool. Then say done.",
+  "tools": ["Write"],
+  "ask": "allow",
+  "maxTurns": 4
+}

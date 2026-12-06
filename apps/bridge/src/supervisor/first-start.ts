@@ -299,7 +299,7 @@ export async function firstStartStep(
      * not be kept, and the Enter is withheld (a notice meant for a person is never answered unseen). */
     notesShown?: (text: string[]) => boolean
   },
-  l: { agentDir: string; kind: string },
+  l: { agentDir: string; kind: string; readOnly?: boolean },
   f: FirstStartState,
   rows: string[],
   sinceS: number,
@@ -336,6 +336,11 @@ export async function firstStartStep(
     answered: f.answered,
     moves: f.moves,
   })
+  if ('key' in step && l.readOnly) {
+    // an adopted pane is read, never answered: what is on its screen is said (main-state), and nothing is pressed
+    f.extras = { waiting: step.kind }
+    return false
+  }
   if ('key' in step) {
     if (!stable) return false
     if (f.unsentOn === seen && (f.unsentCount ?? 0) >= UNSENT_KEYS) return false

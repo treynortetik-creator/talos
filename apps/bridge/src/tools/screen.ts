@@ -34,7 +34,7 @@ export const screenShot: ToolRecord = {
   ...base,
   name: 'screen_shot',
   description:
-    "Take a screenshot of this Mac's screen through Talos.app. Only windows of apps on this Mac's allowed list show, plus the desktop; every other window is a blank gap. No arguments: the main display. display_id: another display. region: {x, y, width, height} in screen points. The answer is the image and a line saying how its pixels map to screen points for screen_click.",
+    "Take a screenshot of this Mac's screen through Talos.app. With \"Let my agent use any app\" on (the default) every app's windows show, except the list-only apps (iPhone Mirroring, System Settings, Keychain Access, Passwords and every web browser: use the agent browser for the web) and the lock screen and password prompts (so a browser's windows are blank gaps); with it off only windows of apps on this Mac's allowed list show. The desktop always shows. A window that doesn't show is a blank gap. No arguments: the main display. display_id: another display. region: {x, y, width, height} in screen points. The answer is the image and a line saying how its pixels map to screen points for screen_click.",
   inputSchema: {
     type: 'object',
     properties: {
@@ -90,7 +90,7 @@ export const screenShot: ToolRecord = {
     ]
     if (hidden > 0)
       lines.push(
-        `${hidden} window${hidden === 1 ? ' is' : 's are'} blank: their apps aren't on this Mac's allowed list yet.`,
+        `${hidden} window${hidden === 1 ? ' is' : 's are'} blank: the app isn't usable here (a list-only app, a password prompt, or, with "Let my agent use any app" off, not on this Mac's allowed list yet).`,
       )
     return {
       content: [
@@ -129,7 +129,7 @@ function inputTool(
 
 export const screenClick = inputTool(
   'screen_click',
-  "Click at a point on this Mac's screen (screen points, as screen_shot explains). Refused unless the app in front, and the window under the point, are on this Mac's allowed list. Talos itself can be on that list like any app, but a click or key never answers an approval card or a permission prompt. button: left (default), right or middle; count: 1-3.",
+  'Click at a point on this Mac\'s screen (screen points, as screen_shot explains). Works in any app while "Let my agent use any app" is on (the default), except the list-only apps (iPhone Mirroring, System Settings, Keychain Access, Passwords and every web browser: use the agent browser for the web), which need the owner\'s allowed list; with it off, refused unless the app in front and the window under the point are on that list. Terminal and other apps are usable, but a click or key never answers an approval card or a permission prompt. button: left (default), right or middle; count: 1-3.',
   { ...point, button: { type: 'string', enum: ['left', 'right', 'middle'] }, count: { type: 'number' } },
   ['x', 'y'],
   (a) => {
@@ -148,7 +148,7 @@ export const screenClick = inputTool(
 
 export const screenType = inputTool(
   'screen_type',
-  'Type text into the app in front on this Mac (characters go in as key presses). A newline in the text IS the Return key: it submits forms, sends messages and runs commands, so only include one when you mean to press Return. Refused unless that app is on this Mac\'s allowed list; if another app comes to the front mid-way, typing stops there. The reply says whether the text was checked: "verified" means the field now shows it; "could not verify" means this app\'s text can\'t be read (or the text included Return, which may have cleared the field), so the text may NOT have landed (look with screen_shot before relying on it); "did not land" is an error: the field did not change.',
+  'Type text into the app in front on this Mac (characters go in as key presses). A newline in the text IS the Return key: it submits forms, sends messages and runs commands, so only include one when you mean to press Return. Works in any app except the list-only apps (iPhone Mirroring, System Settings, Keychain Access, Passwords and every web browser: use the agent browser for the web), which need the owner\'s allowed list, while "Let my agent use any app" is on (the default); with it off, refused unless that app is on the list. Never answers an approval card or a permission prompt. If another app comes to the front mid-way, typing stops there. The reply says whether the text was checked: "verified" means the field now shows it; "could not verify" means this app\'s text can\'t be read (or the text included Return, which may have cleared the field), so the text may NOT have landed (look with screen_shot before relying on it); "did not land" is an error: the field did not change.',
   { text: { type: 'string', maxLength: 10_000 } },
   ['text'],
   (a) => (typeof a.text === 'string' && a.text !== '' ? { op: 'type', text: a.text } : 'text is required.'),
@@ -172,7 +172,7 @@ export const screenType = inputTool(
 
 export const screenKey = inputTool(
   'screen_key',
-  'Press a key or a shortcut in the app in front on this Mac, like "return", "cmd+s" or "cmd+shift+t". Refused unless that app is on this Mac\'s allowed list.',
+  'Press a key or a shortcut in the app in front on this Mac, like "return", "cmd+s" or "cmd+shift+t". Works in any app except the list-only apps (iPhone Mirroring, System Settings, Keychain Access, Passwords and every web browser: use the agent browser for the web), which need the owner\'s allowed list, while "Let my agent use any app" is on (the default); with it off, refused unless that app is on the list. Never answers an approval card or a permission prompt.',
   { keys: { type: 'string', maxLength: 60 } },
   ['keys'],
   (a) =>
@@ -182,7 +182,7 @@ export const screenKey = inputTool(
 
 export const screenScroll = inputTool(
   'screen_scroll',
-  "Scroll at a point on this Mac's screen, in pixels: dy positive scrolls up, negative down; dx positive left. Refused unless the app in front and the window under the point are on this Mac's allowed list.",
+  'Scroll at a point on this Mac\'s screen, in pixels: dy positive scrolls up, negative down; dx positive left. Works in any app except the list-only apps (iPhone Mirroring, System Settings, Keychain Access, Passwords and every web browser: use the agent browser for the web), which need the owner\'s allowed list, while "Let my agent use any app" is on (the default); with it off, refused unless the app in front and the window under the point are on that list.',
   { ...point, dx: { type: 'number' }, dy: { type: 'number' } },
   ['x', 'y'],
   (a) => {
@@ -197,7 +197,7 @@ export const screenApps: ToolRecord = {
   ...base,
   name: 'screen_apps',
   description:
-    "List the apps running on this Mac, and which of them are on this Mac's allowed list (the ones the screen tools may show and control).",
+    'List the apps running on this Mac, and which of them the screen tools may show and control (allowed: any app, except the list-only ones, while "Let my agent use any app" is on; otherwise the apps on this Mac\'s allowed list).',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   async handler(ctx): Promise<ToolResult> {
     const a = await send(ctx, { op: 'apps' })
@@ -213,7 +213,7 @@ export const screenApps: ToolRecord = {
 
 export const screenOpenApp = inputTool(
   'screen_open_app',
-  "Open (or bring to the front) an app on this Mac by its bundle id, like com.apple.TextEdit. Refused unless it is on this Mac's allowed list.",
+  'Open (or bring to the front) an app on this Mac by its bundle id, like com.apple.TextEdit. Works for any app except the list-only apps (iPhone Mirroring, System Settings, Keychain Access, Passwords and every web browser: use the agent browser for the web), which need the owner\'s allowed list, while "Let my agent use any app" is on (the default); with it off, refused unless it is on the list.',
   { bundle_id: { type: 'string', maxLength: 255 } },
   ['bundle_id'],
   (a) =>

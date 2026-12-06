@@ -493,6 +493,23 @@ describe('isolation from Windows (R1-3, R2-1, R2-2, R2-4, R2-9: interop, drives,
     expect(err).toContain('refused: talos-wsl: Windows drives are mounted: /mnt/c')
   })
 
+  it('hold writes its pid to the keep-alive marker the doctor reads, while it holds', async () => {
+    proc()
+    mkdirSync(join(root, 'dev', 'shm'), { recursive: true })
+    const { spawn } = await import('node:child_process')
+    const child = spawn('bash', [SCRIPT, 'hold'], { env: { ...baseEnv(), TALOS_WSL_HOLD_CHECK_S: '0.2' } })
+    const marker = join(root, 'dev', 'shm', `talos-keepalive-${process.getuid?.() ?? 0}.pid`)
+    let said = ''
+    for (let i = 0; i < 50 && said === ''; i++) {
+      await new Promise((r) => setTimeout(r, 40))
+      try {
+        said = readFileSync(marker, 'utf8').trim()
+      } catch {}
+    }
+    child.kill('SIGKILL')
+    expect(said).toBe(String(child.pid))
+  })
+
   it('run -- <command> runs it only while isolated; a shell through the login check is refused while broken (R4-1, R4-5)', () => {
     proc()
     const ok = run('run', '--', 'sh', '-c', 'echo ran')

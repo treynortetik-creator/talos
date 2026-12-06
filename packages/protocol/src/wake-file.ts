@@ -3,6 +3,9 @@
 import { z } from 'zod'
 import { IsoTs, ThreadId } from './ids.ts'
 
+/** The longest slash command line a `command` wake carries (a name and the 500 chars of arguments a control may have). */
+export const WAKE_COMMAND_MAX = 600
+
 // ---- the wake file (hub writes `workers/<thread>/wake`, supervisor consumes) ------------------------------------------
 
 /**
@@ -20,7 +23,12 @@ export const WakeFile = z
     at: IsoTs,
     /** Why the worker is woken: an owner message, a card action for a card it raised, or a control. */
     reason: z.enum(['message', 'card_action', 'control', 'governor']).default('message'),
-    action: z.enum(['pointer', 'park', 'restart', 'fresh', 'resume']).default('pointer'),
+    action: z.enum(['pointer', 'park', 'restart', 'fresh', 'resume', 'command']).default('pointer'),
+    /**
+     * With `command` only: one slash command line for an SDK thread's session (`/compact`, `/context all`), at most
+     * WAKE_COMMAND_MAX chars on one line with no control characters. The supervisor answers it in the thread.
+     */
+    text: z.string().min(1).max(WAKE_COMMAND_MAX).optional(),
     /**
      * Who asked for a control: the owner's button or the main session's `thread_session` tool. For the log only; nothing acts
      * on it. Optional and added late: a supervisor that predates it ignores the key (zod strips unknown keys; the Mac's
@@ -33,8 +41,16 @@ export const WakeFile = z
      */
     counter: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional().catch(undefined),
   })
+  .refine((w) => w.action !== 'command' || (w.text !== undefined && !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(w.text)), {
+    path: ['text'],
+    message: 'a command wake carries one line of text',
+  })
   .refine((w) => w.action !== 'pointer' || w.message_ids.length > 0, {
     path: ['message_ids'],
     message: 'a pointer wake names at least one message',
   })
+  // only a command carries text: on any other action it is stripped, as it always was (a wake never carries content)
+  .transform(({ text, ...w }): typeof w & { text?: string | undefined } =>
+    w.action === 'command' ? { ...w, text } : w,
+  )
 export type WakeFileT = z.infer<typeof WakeFile>

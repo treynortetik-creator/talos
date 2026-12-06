@@ -41,6 +41,7 @@ import {
   TermResizeFrame,
   TermResumeFrame,
 } from './frames-term.ts'
+import { ThreadTraceRequestFrame, ThreadTraceResponseFrame } from './frames-thread-trace.ts'
 import { VoiceLocalFrame, VoiceLocalResultFrame } from './frames-voice-local.ts'
 import { MAX_QUERY_CHARS, MAX_QUERY_TERMS } from './fts-query.ts'
 import { HealthBeat } from './health.ts'
@@ -81,6 +82,7 @@ import { PluginAddRequestFrame, PluginAddResultFrame } from './plugin-add.ts'
 import { Problem } from './problems.ts'
 import { NativeActWire } from './push-rich.ts'
 import { QuietLinesFrame } from './quiet-lines.ts'
+import { ReadinessRequestFrame, ReadinessResponseFrame } from './readiness.ts'
 import { RunBlockRef } from './run.ts'
 import {
   RunId,
@@ -701,7 +703,7 @@ export const ThreadSessionControlFrame = ownerFrame('thread.session.control', {
 export const WorkersStatusFrame = frame('workers.status', { status: WorkersStatus })
 
 // ---- Phone recovery -----------------------------------------------------------------------------------------------
-// `agent.recover` is the owner's "restart the agent" from the phone. It follows
+// `agent.recover` carries the owner’s restart, stop and start actions from the phone. It follows
 // `thread.session.control`: signed, durable until the bridge records its result, answered with `agent.recover.result`
 // under the same `control_id`. No agent is involved: the bridge hands the request to the Mac app through a file.
 // Putting back the last good setup is not a phone action: the Mac cannot tell a restore the phone asked for from one the
@@ -710,7 +712,8 @@ export const WorkersStatusFrame = frame('workers.status', { status: WorkersStatu
 // refuse it in words (RECOVER_NEEDS_MAC_TEXT) instead of dropping the frame. `stepup_token` is still accepted from an
 // old app and is stripped and ignored.
 
-export const AgentRecoverAction = z.enum(['restart'])
+export const MAIN_CONTROL_FEATURE = 'main-control/1'
+export const AgentRecoverAction = z.enum(['restart', 'stop', 'start'])
 export type AgentRecoverActionT = z.infer<typeof AgentRecoverAction>
 export const RECOVER_NEEDS_MAC_TEXT =
   'This needs the Mac now. To put back the last good setup, use the Talos menu on your Mac: Restore last good setup.'
@@ -719,7 +722,7 @@ export const RECOVER_SENT_TEXT =
   'Sent to your Mac, where the Talos app decides. It skips the restart if you stopped the agent there, or did a phone restart in the last 2 minutes. Nothing happens if the app is not running.'
 export const AgentRecoverFrame = ownerFrame('agent.recover', {
   control_id: Ulid,
-  action: z.string().min(1).max(40), // 'restart'; anything else is refused by the receiver
+  action: z.string().min(1).max(40), // unknown actions are refused by the receiver
   stepup_token: z.string().max(200).optional(), // old apps only: ignored and stripped, not signed
 })
 export const AgentRecoverResultFrame = frame('agent.recover.result', {
@@ -758,7 +761,7 @@ export const AgentRequestFile = z
   .strictObject({
     v: z.literal(1),
     control_id: Ulid,
-    action: AgentRecoverAction,
+    action: z.literal('restart'),
     ts: z.number().int().nonnegative(), // unix ms
     /** The phone's request: the owner's signature (above). None for `restart_main`. */
     proof: AgentRequestProof.optional(),
@@ -1078,6 +1081,8 @@ export const V2_READ_RESPONSE_FOR = {
   'memory.read': 'memory.file',
   'memory.search': 'memory.results',
   'memory.graph': 'memory.graph_result',
+  'readiness.request': 'readiness.response',
+  'thread.trace.request': 'thread.trace.response',
   'speak.request': 'speak.result',
   'fs.list': 'fs.listing',
   'files.list': 'files.listing',
@@ -1177,6 +1182,10 @@ export const frameSchemas = {
   'memory.results': MemoryResultsFrame,
   'memory.graph': MemoryGraphFrame,
   'memory.graph_result': MemoryGraphResultFrame,
+  'readiness.request': ReadinessRequestFrame,
+  'readiness.response': ReadinessResponseFrame,
+  'thread.trace.request': ThreadTraceRequestFrame,
+  'thread.trace.response': ThreadTraceResponseFrame,
   'speak.request': SpeakRequestFrame,
   'speak.result': SpeakResultFrame,
   'fs.list': FsListFrame,

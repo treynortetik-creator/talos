@@ -12,11 +12,15 @@ struct OnboardingFlowTests {
     return f
   }
 
-  private let toSignIn: [OnboardingFlow.Event] = [.getStarted, .downloadProgress(pct: 50), .downloadDone(signedIn: false)]
-  private let toPhone: [OnboardingFlow.Event] = [.getStarted, .downloadDone(signedIn: false), .signInPressed, .signInEnded(success: true, message: nil), .agentUp(hasServer: false, thisMacPinned: true)]
-  private let toConfirm: [OnboardingFlow.Event] = [
-    .getStarted, .downloadDone(signedIn: true), .agentUp(hasServer: true, thisMacPinned: true), .phoneLinkKnown(true), .choosePhone, .pairLink("https://r.example/enroll#abc"), .pairWords(["amber", "falcon", "river", "stone"]),
-  ]
+  private let signedOut = ReadyFacts(claude: .init(found: true, version: "2.2.0", tooOld: false), account: .init(signedIn: false))
+  private let claudeReady = ReadyFacts(claude: .init(found: true, version: "2.2.0", tooOld: false), account: .init(signedIn: true))
+  private var toSignIn: [OnboardingFlow.Event] { [.getStarted, .downloadProgress(pct: 50), .downloadDone, .readinessFacts(signedOut)] }
+  private var toPhone: [OnboardingFlow.Event] {
+    [.getStarted, .downloadDone, .readinessFacts(signedOut), .signInPressed, .signInEnded(success: true, message: nil), .readinessFacts(claudeReady), .startPressed, .agentUp(hasServer: false, thisMacPinned: true)]
+  }
+  private var toConfirm: [OnboardingFlow.Event] { [
+    .getStarted, .downloadDone, .readinessFacts(claudeReady), .startPressed, .agentUp(hasServer: true, thisMacPinned: true), .phoneLinkKnown(true), .choosePhone, .pairLink("https://r.example/enroll#abc"), .pairWords(["amber", "falcon", "river", "stone"]),
+  ] }
 
   // MARK: closing the window on the phone step
 
@@ -36,10 +40,10 @@ struct OnboardingFlowTests {
   }
 
   @Test func closingSetupWhileACodeIsStillBeingMadeOrAfterAFailureAlsoGoesBack() {
-    var making = at(Array(toConfirm.prefix(5)))  // choosePhone sent, no link yet
+    var making = at(Array(toConfirm.prefix(7)))  // choosePhone sent, no link yet
     #expect(making.pair == .starting)
     #expect(making.closedMidPairing() == [.cancelPairing] && making.step == .phone)
-    var failed = at(Array(toConfirm.prefix(5)) + [.pairFailed("no")])
+    var failed = at(Array(toConfirm.prefix(7)) + [.pairFailed("no")])
     #expect(failed.closedMidPairing() == [.cancelPairing] && failed.step == .phone)
   }
 
@@ -87,36 +91,39 @@ struct OnboardingFlowTests {
     #expect(!f.continueLit)
     #expect(f.apply(.continuePressed).isEmpty)
     #expect(f.step == .ready)
-    f.apply(.downloadDone(signedIn: false))
-    #expect(f.step == .signIn)  // it went on by itself
+    f.apply(.downloadDone)
+    #expect(f.step == .readiness)  // it went on by itself
   }
 
   // MARK: skips
 
-  @Test func notSignedInShowsTheSignInStep() {
+  @Test func notSignedInShowsSignInOnTheReadinessScreen() {
     let f = at(toSignIn)
-    #expect(f.step == .signIn)
+    #expect(f.step == .readiness)
+    #expect(f.claude == .signIn)
     #expect(f.segments == [.done, .current, .todo])
     #expect(f.stepNumber == 2)
   }
 
-  @Test func alreadySignedInSkipsStepThree() {
-    var f = at([.getStarted, .downloadDone(signedIn: true)])
-    #expect(f.step == .startTalos, "signed in already: straight on to starting Talos")
+  @Test func aReadyClaudeStillShowsTheScreenAndStartGoesOn() {
+    var f = at([.getStarted, .downloadDone, .readinessFacts(claudeReady)])
+    #expect(f.step == .readiness && f.startEnabled)
+    #expect(f.apply(.startPressed) == [.startAgent])
     f.apply(.agentUp(hasServer: false, thisMacPinned: true))
     #expect(f.step == .phone)
     #expect(f.segments == [.done, .done, .current])
   }
 
-  @Test func anUnknownSignInStateAsksRatherThanAssumes() {
-    #expect(at([.getStarted, .downloadDone(signedIn: nil)]).step == .signIn)
+  @Test func noDataAboutClaudeAsksRatherThanAssumes() {
+    let f = at([.getStarted, .downloadDone])
+    #expect(f.step == .readiness && f.claude == .checking && !f.startEnabled)
   }
 
   @Test func toolsPresentNeverShowsTheAppleStep() {
     // the provisioner says nothing about Apple's window when the tools are there: only progress and done arrive
     var f = OnboardingFlow()
     var seen: [OnboardingFlow.Step] = []
-    for e in [OnboardingFlow.Event.getStarted, .toolsDone, .downloadProgress(pct: 10), .downloadProgress(pct: 60), .downloadDone(signedIn: true)] {
+    for e in [OnboardingFlow.Event.getStarted, .toolsDone, .downloadProgress(pct: 10), .downloadProgress(pct: 60), .downloadDone] {
       f.apply(e)
       seen.append(f.step)
     }
@@ -141,35 +148,35 @@ struct OnboardingFlowTests {
     var f = at([.getStarted, .toolsAsked])
     var steps: [OnboardingFlow.Step] = [f.step]
     // the download finishes while the Apple step is still the one on screen (toolsDone had not arrived yet)
-    let fx = f.apply(.downloadDone(signedIn: false))
+    let fx = f.apply(.downloadDone)
     steps.append(f.step)
     #expect(f.step == .ready && f.download == .done && f.continueLit, "ticks done, Continue lit")
     #expect(fx == [.holdReady], "it goes on by itself after a short hold, and the app is told to hold")
     #expect(f.stepNumber == 1 && f.segments == [.current, .todo, .todo], "the counter says Step 1 of 3 on both screens")
     f.apply(.continuePressed)
     steps.append(f.step)
-    #expect(steps == [.appleTools, .ready, .signIn])
+    #expect(steps == [.appleTools, .ready, .readiness])
   }
 
   @Test func afterAppleToolsTheDoneSignalThenTheFinishAlsoHoldsOnReady() {
     var f = at([.getStarted, .toolsAsked, .toolsDone, .downloadProgress(pct: 70)])
     #expect(f.step == .ready)
-    #expect(f.apply(.downloadDone(signedIn: true)) == [.holdReady])
-    #expect(f.step == .ready, "signed in already, still shows the finished screen first")
+    #expect(f.apply(.downloadDone) == [.holdReady])
+    #expect(f.step == .ready, "still shows the finished screen first")
     f.apply(.continuePressed)
-    #expect(f.step == .startTalos)
+    #expect(f.step == .readiness)
   }
 
   @Test func withoutAppleToolsThereIsNoHoldAndTheOldOrderStands() {
     var f = at([.getStarted])
-    #expect(f.apply(.downloadDone(signedIn: false)).isEmpty)
-    #expect(f.step == .signIn)
+    #expect(f.apply(.downloadDone) == [.checkReadiness])
+    #expect(f.step == .readiness)
   }
 
   @Test func theAppleStepIgnoresEventsFromOtherSteps() {
-    var f = at([.getStarted, .downloadDone(signedIn: true)])
+    var f = at([.getStarted, .downloadDone])
     f.apply(.toolsAsked)
-    #expect(f.step == .startTalos)  // a late message from the download never pulls the owner back
+    #expect(f.step == .readiness)  // a late message from the download never pulls the owner back
   }
 
   @Test func justThisMacSkipsPairingAndFinishes() {
@@ -200,40 +207,39 @@ struct OnboardingFlowTests {
 
   // MARK: sign-in
 
-  @Test func signInWaitsThenContinuesWhenClaudeIsSignedIn() {
+  @Test func signInWaitsThenAsksForTheFactsWhenTheLoginEnds() {
     var f = at(toSignIn)
     #expect(f.apply(.signInPressed) == [.startSignIn])
     #expect(f.signIn == .waiting)
     #expect(f.apply(.signInPressed).isEmpty)  // never a second login
-    #expect(f.apply(.signInEnded(success: true, message: nil)) == [.startAgent])
-    #expect(f.step == .startTalos)
-    #expect(f.signedIn)
+    #expect(f.apply(.signInEnded(success: true, message: nil)) == [.checkReadiness])
+    #expect(f.step == .readiness)
   }
 
   @Test func aFailedSignInStaysWithOneButton() {
     var f = at(toSignIn)
     f.apply(.signInPressed)
     f.apply(.signInEnded(success: false, message: OnboardingCopy.signInNotYet))
-    #expect(f.step == .signIn)
+    #expect(f.step == .readiness)
     #expect(f.signIn == .failed(OnboardingCopy.signInNotYet))
     #expect(f.apply(.signInPressed) == [.startSignIn])  // the same button tries again
   }
 
-  @Test func talosNoticingTheSignInByItselfMovesOnAndStopsTheLogin() {
+  @Test func theFactsSayingReadyStopTheLogin() {
     var f = at(toSignIn)
     f.apply(.signInPressed)
-    #expect(f.apply(.signedInNoticed) == [.cancelSignIn, .startAgent])
-    #expect(f.step == .startTalos)
+    #expect(f.apply(.readinessFacts(claudeReady)) == [.cancelSignIn, .checkReadiness])
+    #expect(f.step == .readiness && f.startEnabled)
   }
 
-  @Test func backFromSignInCancelsAWaitingLogin() {
+  @Test func backFromReadinessCancelsAWaitingLogin() {
     var f = at(toSignIn)
     f.apply(.signInPressed)
     #expect(f.apply(.back) == [.cancelSignIn])
     #expect(f.step == .ready)
     #expect(f.continueLit)  // the ready screen is done: Continue is lit
     f.apply(.continuePressed)
-    #expect(f.step == .signIn)
+    #expect(f.step == .readiness)
   }
 
   // MARK: offline
@@ -267,10 +273,10 @@ struct OnboardingFlowTests {
     var g = at([.getStarted, .downloadFailed(.download(log: "x"))])
     g.apply(.downloadProgress(pct: 90))
     if case .failed = g.download {} else { Issue.record("a late report flipped a failure back to running") }
-    var h = at([.getStarted, .downloadDone(signedIn: true)])
+    var h = at([.getStarted, .downloadDone])
     h.apply(.downloadProgress(pct: 10))
     h.apply(.toolsAsked)
-    #expect(h.step == .startTalos)
+    #expect(h.step == .readiness)
   }
 
   @Test func offlineDuringAppleInstallReturnsToTheDownloadScreen() {
@@ -349,16 +355,13 @@ struct OnboardingFlowTests {
     #expect(f.step == .phone)
   }
 
-  @Test func backFromPhoneNeverReturnsToASignInThatIsAlreadyDone() {
-    var f = at(toPhone)  // signed in during this run
-    f.apply(.back)
-    #expect(f.step == .ready)
-    #expect(f.continueLit)
-    f.apply(.continuePressed)
-    #expect(f.step == .startTalos)  // Continue goes forward again, past the finished sign-in
-    var g = at([.getStarted, .downloadDone(signedIn: true), .agentUp(hasServer: false, thisMacPinned: true)])  // sign-in was skipped
-    g.apply(.back)
-    #expect(g.step == .ready)
+  @Test func backFromPhoneReturnsToTheReadinessScreen() {
+    var f = at(toPhone)
+    #expect(f.apply(.back) == [.checkReadiness])
+    #expect(f.step == .readiness)
+    #expect(f.claude == .checking)
+    f.apply(.readinessFacts(claudeReady))
+    #expect(f.startEnabled)
   }
 
   // MARK: pieces
@@ -565,7 +568,7 @@ struct OnboardingFlowTests {
     f.apply(.downloadFailed(.updateFailed(dir: "/h/agent-a", why: nil, log: "")))
     guard case .failed(let pct, let failure) = f.download else { Issue.record("not back on a categorised stop"); return }
     #expect(pct == 80 && failure.kind == .updateFailed)
-    f.apply(.downloadDone(signedIn: true))
+    f.apply(.downloadDone)
     #expect(f.download == .done)
   }
 

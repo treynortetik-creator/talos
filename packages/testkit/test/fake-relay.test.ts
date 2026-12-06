@@ -3,6 +3,8 @@ import {
   createDeviceKey,
   generateBridgeKey,
   payloadHash,
+  READY_WIDE_FEATURE,
+  RELAY_FEATURES_V1,
   signBridgeHttp,
   signRotation,
 } from '@talos-app/protocol'
@@ -209,5 +211,30 @@ describe('FakeRelay behaviour the contract cannot reach', () => {
     } finally {
       await relay.stop()
     }
+  })
+})
+
+describe('FakeRelay ready.features cap (parity with the real hub)', () => {
+  // a feature registered before the V1 twenty must not displace any of them
+  const extra = Array.from({ length: 10 }, (_, i) => `r${String(i).padStart(2, '0')}/1`)
+  const list = [...extra, ...[...RELAY_FEATURES_V1].reverse()]
+  const readyFor = async (features: string[]) => {
+    const relay = await new FakeRelay({ relayFeatures: list }).start()
+    try {
+      const bridge = await new FakeBridge({ relayWs: relay.wsBase, key: relay.bridgeKey, features }).connect()
+      const ready = (await bridge.expectFrame('ready', () => true, { direction: 'in' })) as unknown as {
+        features: string[]
+      }
+      await bridge.close()
+      return ready.features
+    } finally {
+      await relay.stop()
+    }
+  }
+  it('an older bridge gets the first 20; one listing ready-64/1 gets them all, the same 20 first', async () => {
+    const old = await readyFor(['schedules/1'])
+    const wide = await readyFor(['schedules/1', READY_WIDE_FEATURE])
+    expect(old).toEqual(RELAY_FEATURES_V1)
+    expect(wide).toEqual([...RELAY_FEATURES_V1, ...extra])
   })
 })

@@ -112,9 +112,29 @@ export type TermServiceDeps = {
   openShell?: ShellOpener
   /** A shell was opened by this device (it passed the app's own checks and started): the notice to Main and the other devices. */
   shellOpened?(deviceId: string): void
+  /**
+   * Terminal on demand for an SDK thread (sdk-thread/terminal-flip.ts): an open of a thread that has no pane asks it to put the thread on the
+   * CLI, and the open waits (FLIP_WAIT_MS) for the pane the switch starts. A word from a view, and the last view of a thread ending, are told to it.
+   */
+  mainSdk?: boolean
+  flip?: {
+    open(target: string): 'flipped' | 'native'
+    touch(target: string): void
+    released(target: string): void
+    /** Returns the threads whose deadline passed; read from the controller's own file, so a restart loses nothing. */
+    tick(): void
+  }
   idleS?: number
   maxS?: number
 }
+
+/** How long an open waits for the pane of a thread it just put on the CLI (the page's own wait for `term.opened` is 20 s). */
+export const FLIP_WAIT_MS = 15_000
+const FLIP_POLL_MS = 1000
+/** The ends of a view that give a flipped thread back at once: the owner's close, and the view's own idle and total limits. */
+const RELEASE_WHY: ReadonlySet<string> = new Set(['closed', 'idle', 'max'])
+/** How often the flip controller is asked to return a thread whose deadline has passed. */
+export const TERMINAL_TICK_MS = 30_000
 
 /** A keyframe asked for sooner than this after the last one waits; a viewer that keeps asking is closed (why `keyframe`). */
 export const KEY_MIN_GAP_MS = 2000
@@ -150,8 +170,22 @@ export class TermService {
   /** Opens that passed their check and are waiting for a control client to start, by session: a watch they are about to join is not idle. */
   private starting = new Map<string, number>()
 
+  private flipTimer: unknown = null
+
   constructor(private d: TermServiceDeps) {
     d.audit.closeOrphans(d.clock.now())
+    if (d.flip) this.flipTick()
+  }
+
+  /** At once (a restarted bridge reads the old deadlines) and then every TERMINAL_TICK_MS, until the service stops. */
+  private flipTick(): void {
+    if (this.stopped) return
+    try {
+      this.d.flip?.tick()
+    } catch (e) {
+      this.d.log.warn('terminal flip tick failed', { error: (e as Error).message })
+    }
+    this.flipTimer = this.d.clock.setTimeout(() => this.flipTick(), TERMINAL_TICK_MS)
   }
 
   // ---- what a test or the status line may read --------------------------------------------------------------------
@@ -206,19 +240,33 @@ export class TermService {
     if (tier === 'shell') return this.openShell(termId, deviceId, raw)
     const session = frame.target === undefined ? null : d.sessionOf(frame.target)
     if (!session || frame.target === undefined) return void this.sendClosed(termId, 'no_pane')
+    // a thread with no pane because it runs on the SDK: put it on the CLI (at idle, by the switch) and wait for its pane below
+    const flipped = d.flip?.open(frame.target) === 'flipped'
+    // The SDK owns this bridge. Only the replacement pane's bridge may open Main's terminal.
+    if (frame.target === 'main' && d.mainSdk) return void this.sendClosed(termId, flipped ? 'switching' : 'no_pane')
     // Counted before the first await: two opens at once must not both pass the limit.
     const reserve = this.reserve(termId, deviceId, frame.target, tier)
     this.views.set(termId, reserve)
     if (tier === 'type') d.typeViewOpening?.() // before the first await, so before the view is announced or takes a key
     this.starting.set(session, (this.starting.get(session) ?? 0) + 1)
-    const watch = await this.watchFor(session)
+    let watch = await this.watchFor(session)
+    if (watch === 'no_pane' && flipped) watch = await this.waitForPane(session, termId)
     const stillStarting = (this.starting.get(session) ?? 1) - 1
     if (stillStarting > 0) this.starting.set(session, stillStarting)
     else this.starting.delete(session)
     if (watch === 'no_pane' || watch === 'unavailable' || this.stopped || reserve.closed) {
       if (this.views.get(termId) === reserve) this.views.delete(termId)
       if (!reserve.closed)
-        this.sendClosed(termId, watch === 'no_pane' ? 'no_pane' : watch === 'unavailable' ? 'unsupported' : 'restart')
+        this.sendClosed(
+          termId,
+          watch === 'no_pane'
+            ? flipped
+              ? 'switching'
+              : 'no_pane'
+            : watch === 'unavailable'
+              ? 'unsupported'
+              : 'restart',
+        )
       // the viewer left (or the Mac stopped) while the control client was starting: it must not be left running for nobody
       if (watch !== 'no_pane' && watch !== 'unavailable') this.dropIfEmpty(watch)
       return
@@ -242,6 +290,28 @@ export class TermService {
       max_s: d.maxS ?? TERM_MAX_S,
     })
     this.pump(reserve)
+  }
+
+  /** Asks again for the pane of a thread just put on the CLI, each second, until it comes or FLIP_WAIT_MS has passed (or the page left). */
+  private async waitForPane(session: string, termId: string): Promise<Watch | 'no_pane' | 'unavailable'> {
+    const until = this.d.clock.now() + FLIP_WAIT_MS
+    for (;;) {
+      await new Promise<void>((r) => this.d.clock.setTimeout(r, FLIP_POLL_MS))
+      const left = this.gone.has(termId) || this.stopped
+      const w = left ? 'no_pane' : await this.watchFor(session)
+      if (w !== 'no_pane' || left || this.d.clock.now() >= until) return w
+    }
+  }
+
+  /**
+   * The thread's last view ended: the flip controller may take it back, but only for an end the owner (or a timer) chose. A dropped
+   * connection, the Mac going offline, a revoke or a bridge stop is not a close: the record stays and its deadline decides.
+   */
+  private releaseTarget(target: string, why: string): void {
+    if (!RELEASE_WHY.has(why)) return
+    if (!target || !this.d.flip) return
+    if ([...this.views.values()].some((v) => v.target === target && !v.closed)) return
+    this.d.flip.released(target)
   }
 
   /** A view that is counted at once (before the first await), and not yet attached to a watch. */
@@ -537,6 +607,7 @@ export class TermService {
   /** The bridge is stopping: every view ends, each page is told while it still can be, and no new one opens. */
   stopAll(why = 'restart'): void {
     this.stopped = true
+    this.d.clock.clearTimeout(this.flipTimer)
     this.endAll(why, true)
   }
 
@@ -716,6 +787,7 @@ export class TermService {
 
   /** Any word from the page moves the idle time on. */
   private touch(v: View): void {
+    if (v.tier !== 'shell') this.d.flip?.touch(v.target)
     this.d.clock.clearTimeout(v.idle)
     v.idle = this.d.clock.setTimeout(() => this.closeView(v, 'idle', true), (this.d.idleS ?? TERM_IDLE_S) * 1000)
   }
@@ -728,7 +800,10 @@ export class TermService {
     this.d.clock.clearTimeout(v.keyWait)
     if (this.views.get(v.termId) === v) this.views.delete(v.termId)
     if (tell) this.sendClosed(v.termId, why)
-    if (!v.watch) return
+    if (!v.watch) {
+      this.releaseTarget(v.target, why)
+      return
+    }
     // a shell ends with a word to the app; the connection closing is what stops the shell there, whatever the word
     if (v.tier === 'shell') (v.watch.source as ShellSource).end(why)
     this.d.audit.close(v.termId, this.d.clock.now(), why, v.bytes, v.frames, v.bytesIn, v.framesIn)
@@ -738,5 +813,6 @@ export class TermService {
       this.d.clearTyping?.(v.watch.session)
     }
     this.dropIfEmpty(v.watch) // the last viewer left: the control client stops
+    this.releaseTarget(v.target, why)
   }
 }

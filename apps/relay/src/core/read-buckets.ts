@@ -1,5 +1,11 @@
-// Each signed read's rate bucket (auth/limits.ts); a read not listed here uses 'memory'. An upload also waits longer: the Mac
-// fetches up to 50 MB first (FILES_PUT_ANSWER_MS, set where the reads are registered in hub.ts).
+// Per-socket rate buckets and timeouts for the relay's signed reads. Other reads use the default memory bucket and timeout.
+import { FILES_PUT_ANSWER_MS, READINESS_ANSWER_MS } from '@talos-app/protocol'
+
+export const READ_ANSWER_MS: Partial<Record<string, number>> = {
+  'files.put': FILES_PUT_ANSWER_MS,
+  'readiness.request': READINESS_ANSWER_MS,
+}
+
 export const READ_BUCKETS: Partial<Record<string, string>> = {
   'search.query': 'search',
   'files.sent': 'search', // a query over the Mac's history, like search
@@ -12,4 +18,5 @@ export const READ_BUCKETS: Partial<Record<string, string>> = {
   'agents_md.write': 'files',
   'files.put': 'files',
   'bug.context': 'bug_context',
+  'thread.trace.request': 'trace', // polled every couple of seconds while the sheet is open
 }

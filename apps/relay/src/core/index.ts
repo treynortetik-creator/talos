@@ -35,6 +35,7 @@ import {
   PushSubscriptionJson,
   parseFrame,
   routes as protocolRoutes,
+  READINESS_FEATURE,
   RELAY_DESCRIPTOR_PATH,
   sha256Hex,
   TERM_SHELL_FEATURE,
@@ -111,6 +112,7 @@ export function register(services: RelayServices): void {
   registerProblems(services)
   registerBugReports(services) // the Mac's `consumed` for a report marks it filed
   registerShare(services) // docs/V2-FEATURES.md V4: share/1 is a relay feature (works with the Mac offline)
+  registerRelayFeature(READINESS_FEATURE)
   registerRelayFeature(TERM_VIEW_FEATURE) // the terminal view's stream (core/term.ts); the Mac lists the same name when it can show a pane
   registerRelayFeature(TERM_TYPE_FEATURE) // typing into a pane (piece 2): the Mac lists it too, or a type open is `unsupported`
   registerRelayFeature(TERM_SHELL_FEATURE) // a shell on the Mac app (piece 3): the Mac lists it too, or a shell open is `unsupported`
@@ -224,11 +226,9 @@ function connOf(ws: WSContext): Conn {
 
 function ipOf(c: Context<AppEnv>): string {
   const incoming = (c.env as { incoming?: IncomingMessage } | undefined)?.incoming
-  return clientIp(
-    { realIp: c.req.header('x-real-ip'), xff: c.req.header('x-forwarded-for') },
-    incoming?.socket?.remoteAddress,
-    c.get('services').env.TRUST_PROXY_HOPS,
-  )
+  const { TRUST_PROXY_HOPS: hops, IGNORE_X_REAL_IP: ignore } = c.get('services').env
+  const headers = { realIp: c.req.header('x-real-ip'), xff: c.req.header('x-forwarded-for') }
+  return clientIp(headers, incoming?.socket?.remoteAddress, hops, ignore)
 }
 
 const wsSessions = new WeakMap<Request, Session>()

@@ -314,3 +314,30 @@ describe('a view tier has no typing path', () => {
     }
   })
 })
+
+it('finishes opening Main on its replacement bridge with a fresh signed open', async () => {
+  client.fakeTerm.refuseNext('switching')
+  await session.start('main')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(view().phase).toBe('opening')
+  // Main can be busy for longer than the first provisional lease.
+  for (let i = 0; i < 7; i++) {
+    client.fakeTerm.refuseNext('switching')
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(view().phase).toBe('opening')
+  }
+  await vi.advanceTimersByTimeAsync(5_000)
+  expect(view().phase).toBe('watching')
+  expect(sentOf('term.open')).toHaveLength(9)
+  expect(sentOf('term.open')[0]?.term_id).not.toEqual(sentOf('term.open')[1]?.term_id)
+  expect(sentOf('term.input')).toEqual([])
+})
+
+it('cancels a pending Main open when the owner leaves during the switch', async () => {
+  client.fakeTerm.refuseNext('switching')
+  await session.start('main')
+  await vi.advanceTimersByTimeAsync(0)
+  session.close()
+  await vi.advanceTimersByTimeAsync(5_000)
+  expect(sentOf('term.open')).toHaveLength(1)
+})

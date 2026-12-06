@@ -117,6 +117,12 @@ export const SessionState = z.strictObject({
         used_usd: z.number().min(0).max(1e9).optional(),
         limit_usd: z.number().min(0).max(1e9).optional(),
         period: z.enum(['daily', 'weekly', 'monthly']).optional(),
+        /**
+         * `sdk`: the reading came from an SDK thread's own events, not a pane's status line. Bridge-side only (usage.json and the
+         * bridge's own readings): the bridge strips it from every frame (`withoutSource`), so no relay or app ever sees it. A relay
+         * feature for it would not fit: the relay's `ready` to a bridge is already at FEATURES_MAX_V1, and a new one there drops undo/1.
+         */
+        source: z.literal('sdk').optional(),
       }),
     )
     .max(6)
@@ -541,10 +547,35 @@ const NEEDS: Record<Exclude<SessionControlActionT, 'type_command'>, SessionCapab
  * boundary is the bridge"). Uses only bridge-held data: the last mod-reported state is used to refuse, never to allow
  * something the policy would not.
  */
-export function checkSessionControl(c: SessionControlCheckInput, ctx: SessionControlCheckContext): { ok: true } | Fail {
-  const ts = Date.parse(c.ts)
-  if (!Number.isFinite(ts) || ctx.now - ts > CONTROL_STALE_MS || ts - ctx.now > CONTROL_CLOCK_SKEW_MS)
+/** A control is fresh when it was stamped at most 2 minutes ago and not more than the skew ahead. Every control path asks this first. */
+export function checkControlFresh(tsIso: string, now: number): { ok: true } | Fail {
+  const ts = Date.parse(tsIso)
+  if (!Number.isFinite(ts) || now - ts > CONTROL_STALE_MS || ts - now > CONTROL_CLOCK_SKEW_MS)
     return fail('control_stale', 'That tap is more than 2 minutes old. Try again.')
+  return { ok: true }
+}
+
+export function checkSdkMainTurnControl(
+  c: { action: string; ts: string; turn_id?: string | undefined; args?: string | undefined },
+  now: number,
+  busy: boolean,
+  turnId: string | undefined,
+): { ok: true } | Fail {
+  const fresh = checkControlFresh(c.ts, now)
+  if (!fresh.ok) return fresh
+  if (c.action !== 'stop' && c.action !== 'compact') return fail('capability_missing', 'Main cannot run this control.')
+  if (!argsWellFormed(c.args) || (c.action === 'stop' && c.args !== undefined))
+    return fail('args_invalid', 'Stop takes no arguments. Compact accepts one line of instructions.')
+  if (c.action === 'stop' && (!busy || !turnId || c.turn_id !== turnId))
+    return fail('turn_mismatch', 'Main’s turn changed. Try again from its current session.')
+  if (c.action === 'compact' && busy)
+    return fail('already_running', 'Wait for Main to finish its turn before compacting.')
+  return { ok: true }
+}
+
+export function checkSessionControl(c: SessionControlCheckInput, ctx: SessionControlCheckContext): { ok: true } | Fail {
+  const fresh = checkControlFresh(c.ts, ctx.now)
+  if (!fresh.ok) return fresh
   const s = ctx.state
   if (c.action === 'type_command') return checkTyped(c, ctx)
   if (s?.source !== 'mod') return fail('capability_missing', 'Session controls need the Talos mod.')

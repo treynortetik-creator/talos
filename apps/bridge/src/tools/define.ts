@@ -63,4 +63,5 @@ export type Audience = 'main' | 'worker'
  * after them, in table order, so a new tool's words reach the agent without touching that file. A record missing any field
  * fails typecheck.
  */
-export type ToolRecord = Tool & ToolMembership & { instructions: string | null; told: readonly Audience[] }
+export type ToolRecord = Tool &
+  ToolMembership & { instructions: string | null; sdkMainInstructions?: string; told: readonly Audience[] }

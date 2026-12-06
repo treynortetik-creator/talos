@@ -86,6 +86,36 @@ const config = (threads: unknown[], enabled = true) => ({
   threads: [{ id: 'general', kind: 'fixed' }, { id: 'inbox', kind: 'system' }, ...threads],
 })
 
+describe('the fleet lead (session_opts.fleet_lead)', () => {
+  const thread = (id: string, opts: unknown) => ({
+    id,
+    name: id,
+    kind: 'user',
+    session: 'dedicated',
+    session_opts: opts,
+  })
+  it('is marked on the thread the owner flagged, and on no other (a value that is not true is none)', () => {
+    const got = dedicatedThreads(
+      config([
+        thread('lead', { fleet_lead: true }),
+        thread('plain', {}),
+        thread('odd', { fleet_lead: 'yes' }),
+        thread('off', { fleet_lead: false }),
+      ]),
+      '/home/alex/agent',
+    )
+    expect(got?.find((x) => x.id === 'lead')?.fleetLead).toBe(true)
+    for (const id of ['plain', 'odd', 'off']) expect(got?.find((x) => x.id === id)?.fleetLead).toBeUndefined()
+  })
+  it('a sub-thread has its own flag, never its parent’s', () => {
+    const parent = thread('dash', { fleet_lead: true })
+    const child = { ...thread('well', {}), parent_id: 'dash' }
+    const got = dedicatedThreads(config([parent, child]), '/home/alex/agent')
+    expect(got?.find((x) => x.id === 'dash')?.fleetLead).toBe(true)
+    expect(got?.find((x) => x.id === 'well')?.fleetLead).toBeUndefined()
+  })
+})
+
 describe('a sub-thread with a folder of its own under a parent with none', () => {
   it('is judged against the agent folder, where that parent runs', () => {
     const parent = { id: 'dash', name: 'Dash', kind: 'user', session: 'dedicated' }

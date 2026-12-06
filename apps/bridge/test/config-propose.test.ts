@@ -79,7 +79,7 @@ const approve = async (x: Harness, card: CardT) => x.app.resolveCard(card, 'prim
 const noCardMinted = (x: Harness) => expect(cards(x).filter((c) => c.kind === 'config')).toHaveLength(0)
 
 describe('what the list is', () => {
-  test('the agent rows are the ones the table turns on (twenty-three), none of them a device, key, enrollment or security setting', () => {
+  test('the agent rows are the ones the table turns on (twenty-seven), none of them a device, key, enrollment or security setting', () => {
     expect([...AGENT_CONFIG_ALLOWLIST]).toEqual([
       'agent.name',
       'owner.display_name',
@@ -105,6 +105,10 @@ describe('what the list is', () => {
       'settings_lock',
       'dedicated',
       'theme',
+      'sdk_default',
+      'auto_update',
+      'unstick_main',
+      'keep_awake_on_ac',
     ])
     // what proves who the owner is, or opens a door off the Mac, stays the owner's (the relay's passkey rows among them)
     for (const refused of ['permission_relay', 'work.enabled', 'work.retention', 'trust_mode', 'bug_webhook_url'])

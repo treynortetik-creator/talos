@@ -101,6 +101,15 @@ extension Supervisor {
     /// The app already found `desktop.json` unreadable (it chose the host from the defaults then): this supervisor starts and saves
     /// nothing, even if the file reads fine a moment later. The supervisor also checks for itself.
     public var configKnownUnreadable = false
+    /// Main's runtime is read from desktop.json (`MainRuntimeChoice`): on `sdk` no pane is launched or adopted. Off unless the app turns it on, like
+    /// `checksBridge`: a supervisor with no bridge behind it (tests, a thread session) is always a pane.
+    public var readsMainRuntime = false
+    /// Whether the SDK host's Main has stopped running (`MainSdkLive`), asked before a switch back to a pane (sdk to cli). nil: nothing hosts Main on the Mac yet
+    /// (the bridge's SDK host there is W8-Mac-1, #238), so there is nothing to wait for. #238 hands in the real answer.
+    public var sdkMainIdle: (@Sendable () -> Bool)?
+    /// Read the bridge's live file (`MainSdkLive`) under the supervisor's own talos home, on its own clocks, when `sdkMainIdle` is nil. Off for a
+    /// supervisor with no bridge behind it. A pane never starts, and a switch back never happens, while it says the SDK Main runs.
+    public var readsSdkLive = false
     /// Told `true` when the owner's reset of the background window begins and `false` when it ends: whatever else keeps a tmux server busy
     /// (the thread sessions' manager) holds still in between, so nothing starts on a server that is being ended.
     public var resetHold: (@Sendable (Bool) -> Void)?
@@ -114,6 +123,14 @@ extension Supervisor {
     public var appPid: Int32 = getpid()
     /// A Claude counts as the owner's only with a controlling terminal. A test whose fake agents have none turns this off.
     public var requireTerminal = true
+    /// The app's own permission hook, whose seal the SDK host's facts check (SdkHostFactsTick.swift). A test hands over its own source.
+    public var sdkHostHook: WorkerHook.BundleSource? = WorkerHook.appSource
+    /// TESTS ONLY, as `WorkerManager.Options`: the folders a session can write for the extra lock's checks (nil: the shared temp folders), and the temp
+    /// roots a recorded bridge may not sit in (nil: the real ones). The SDK host's sandbox blocks are built with the same arguments a thread start uses.
+    /// TESTS ONLY: runs inside a seal check, after its other work and just before the flag is written (a quit lands here).
+    public var sdkFactsBeforeSeal: (@Sendable () -> Void)?
+    public var sandboxWritableRoots: [String]?
+    public var sandboxTmpRoots: [String]?
     public init(name: String, configPath: String, home: String, talosAppHome: String? = nil, auditLogPath: String? = nil) {
       self.name = name
       self.configPath = configPath
@@ -269,6 +286,12 @@ extension Supervisor {
     /// The permission mode of the launch now running or waiting (its own arguments at the spawn, never the saved ones): what Main's
     /// startup popup names. nil when the arguments read as no one mode or are not known.
     public var devStartMode: String?
+    /// What Main runs as now (`MainRuntimeChoice`). nil when this supervisor does not read the runtime (`Options.readsMainRuntime`).
+    public var mainRuntime: MainRuntime?
+    /// The runtime a change waits to switch Main to (it applies at Main's idle); nil when none waits.
+    public var mainRuntimeChange: MainRuntime?
+    /// A start that wants a pane waits because the SDK host's Main still runs (the live file says so): the menu says why, and the tick tries again.
+    public var mainWaitsOnSdkHost = false
   }
 
   struct Holder: Equatable {

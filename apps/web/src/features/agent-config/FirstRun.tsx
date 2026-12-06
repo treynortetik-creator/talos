@@ -1,6 +1,7 @@
 // First run on screen: the gate that opens the Setup thread once (firstRun.ts), and the card at the top of that thread.
+import { READINESS_FEATURE } from '@talos-app/protocol'
 import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { Button } from '../../ui/index.ts'
 import { firstRunReady, runFirstRun, setCard, useFirstRun } from './firstRun.ts'
@@ -10,10 +11,25 @@ import { SETUP_KICKOFF, SETUP_SKIP, SETUP_THREAD_ID, skipSetup } from './setupTh
 export function FirstRunGate() {
   const client = useTalosClient()
   const nav = useNavigate()
+  const { pathname } = useLocation()
+  const welcome = useTalos(
+    (s) => s.relayFeatures.includes(READINESS_FEATURE) && s.presence.features?.includes(READINESS_FEATURE),
+  )
+  const bridgeOnline = useTalos((s) => s.presence.bridge_online)
   const due = useFirstRun((s) => s.stage !== null)
   const ready = useTalos(() => firstRunReady(client))
   useEffect(() => {
-    if (!due || !ready) return
+    if (!due || !ready || !bridgeOnline) return
+    if (
+      welcome &&
+      !(
+        useFirstRun.getState().stage === 'pending' &&
+        client.store.getState().threads.some((t) => t.id === SETUP_THREAD_ID)
+      )
+    ) {
+      if (pathname === '/') nav('/welcome', { replace: true })
+      return
+    }
     void runFirstRun(client)
       .then((opened) => {
         if (opened) nav(`/t/${SETUP_THREAD_ID}`)
@@ -21,7 +37,7 @@ export function FirstRunGate() {
       .catch(() => {
         // offline or refused: nothing to show; Settings → Agent still starts it
       })
-  }, [due, ready, client, nav])
+  }, [due, ready, bridgeOnline, welcome, pathname, client, nav])
   return null
 }
 

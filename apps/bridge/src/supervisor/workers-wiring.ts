@@ -3,8 +3,8 @@
 // knows (Trusted): the Talos home, Main's ceiling read now, the claude it resolved, and the folder it checked on its own. A thread
 // with an MCP allow list (session_opts.mcp_allow) gets its plan from worker-mcp.ts, written before the launch (P3d3, part 7).
 import { randomBytes } from 'node:crypto'
-import { accessSync, constants, existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
-import { dirname, isAbsolute, join } from 'node:path'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { isAbsolute, join } from 'node:path'
 import {
   AUTO_CONTINUE_AT_LIMIT_DEFAULT,
   dedicatedSettings,
@@ -21,6 +21,7 @@ import { ensureDir, writeFileAtomic } from '../fsutil.ts'
 import { planOsSandbox, SWITCH_UNREADABLE_NOTE } from '../guards/os-sandbox.ts'
 import { PATH_ALLOW, PATH_EDIT_OFF_LINE } from '../guards/os-sandbox-folder.ts'
 import { mcpConfigFiles } from '../guards/os-sandbox-mcp.ts'
+import { effectiveRuntime, readSdkDefault } from '../sdk-thread/default-runtime.ts'
 import { workerDir } from '../worker/files.ts'
 import {
   FIX,
@@ -36,6 +37,7 @@ import { claimLeftOut, claimOnce, mcpLeftOutLine } from './launch-notes.ts'
 import { INSTRUCTIONS_ENTRY, instructionsDigest, type LaunchSpecInputs, launchSpecHash } from './launch-spec.ts'
 import { writeLockedMcp } from './locked-mcp.ts'
 import { mainAutoMemory } from './main-auto-memory.ts'
+import { bypassRuledOut, mainMode } from './main-mode.ts'
 import { rootedHookDir } from './rooted-kit.ts'
 import { rootedTrust } from './rooted-trust.ts'
 import { strictlyInside } from './sub-thread-folder.ts'
@@ -51,28 +53,24 @@ import {
   visibleMcpNames,
   type WorkerMcpPlan,
   WorkerMcpWriteError,
+  writableFolder,
   writeWorkerMcp,
 } from './worker-mcp.ts'
 import {
   absolutize,
   agentScriptDenyRules,
   type CeilingAxis,
-  chainBypassLocked,
   existingSubThreadFolder,
   FOLDER_NOT_NAMEABLE,
   fenceSafe,
-  knownMode,
   lastFlagValue,
   type MainCeiling,
   type MainSettings,
-  mainDefaultMode,
   mainDenyRules,
   mainNarrowedMode,
   mainSettings,
   managedSettings,
-  narrowestMode,
   prepareSubThreadFolder,
-  restricted,
   settingSources,
   settingsFileRules,
   workerFolderProblem,
@@ -98,6 +96,7 @@ type RawThread = {
   session_opts?: unknown
   parent_id?: unknown
   plugins?: unknown
+  runtime?: unknown
 }
 
 /** The thread's own `plugins` list, when it is one the schema reads (a list it cannot read is none: the launch is as before). */
@@ -109,12 +108,12 @@ const ownPlugins = (t: { plugins?: unknown }): { threadPlugins?: string[] } => {
 const isRawObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
 
-/**
- * The threads that have their own session by config alone (threadSessionMode: the master switch on, the thread asking, and
- * allowed to). Null when config.json cannot be read (the manager keeps the last good list). A sub-thread (parent_id) takes its
- * settings by the Mac's rules (worker-subthreads.ts), and its start is refused when they say so.
- */
-export function dedicatedThreads(raw: unknown, agentDir: string): WorkerThread[] | null {
+/** Dedicated sessions with their resolved runtime and launch settings. A failed read keeps the manager's last good list. */
+export function dedicatedThreads(
+  raw: unknown,
+  agentDir: string,
+  sdkDefault = readSdkDefault(raw),
+): WorkerThread[] | null {
   const c = raw as { threads?: unknown; default_thread?: unknown; dedicated?: unknown } | null
   if (!c || !Array.isArray(c.threads) || typeof c.default_thread !== 'string') return null
   const threads = (c.threads as RawThread[]).filter(
@@ -135,6 +134,7 @@ export function dedicatedThreads(raw: unknown, agentDir: string): WorkerThread[]
   const out: WorkerThread[] = []
   for (const t of threads) {
     if (threadSessionMode(like, t.id) !== 'dedicated') continue
+    const runtime = effectiveRuntime(c, t, sdkDefault)
     const opts = ThreadSessionOpts.safeParse(t.session_opts ?? {})
     // a sub-thread (any parent_id that is there, even one that cannot be read): the Mac's rules (worker-subthreads.ts). Its
     // folder is its own, never its parent's; its model, effort and MCP list are the effective ones; its idle time its own
@@ -151,8 +151,10 @@ export function dedicatedThreads(raw: unknown, agentDir: string): WorkerThread[]
         // a parent with no folder runs in the agent folder: a child with a folder of its own is judged against that
         parentCwd: sub.shares ? null : (sub.parentCwd ?? (sub.ownCwd && !sub.refusal ? agentDir : null)),
         name: typeof t.name === 'string' ? t.name : null,
+        ...(runtime === 'sdk' ? { runtime } : {}),
         idleParkMin: opts.success ? opts.data.idle_park_min : ThreadSessionOpts.parse({}).idle_park_min,
         ...(opts.success && opts.data.compact_window !== undefined ? { compactWindow: opts.data.compact_window } : {}),
+        ...(opts.success && opts.data.fleet_lead === true ? { fleetLead: true as const } : {}),
         ...(eff.mcpAllow !== undefined ? { mcpAllow: eff.mcpAllow } : {}),
         ...ownPlugins(t),
         sub: {
@@ -175,8 +177,10 @@ export function dedicatedThreads(raw: unknown, agentDir: string): WorkerThread[]
       effort: o.effort ?? null,
       parentCwd: null,
       name: typeof t.name === 'string' ? t.name : null,
+      ...(runtime === 'sdk' ? { runtime } : {}),
       idleParkMin: o.idle_park_min,
       ...(o.compact_window !== undefined ? { compactWindow: o.compact_window } : {}),
+      ...(o.fleet_lead === true ? { fleetLead: true as const } : {}),
       ...(mcpAllow !== undefined ? { mcpAllow } : {}),
       ...ownPlugins(t),
       ...unreadOpts(t.session_opts, opts.success),
@@ -298,12 +302,15 @@ export function mainCeiling(i: PlannerInputs, read: MainRead = mainRead(i)): Mai
   if (managed.unreadable > 0) i.audit?.('managed_settings_unreadable', { files: String(managed.unreadable) })
   // bypass ruled out (managed disableBypassPermissionsMode, or restricted mode): Main falls through every bypass flag, so the
   // ceiling does not count them
-  const noBypass =
-    managed.bypassDisabled ||
-    restricted(args, read.env) ||
-    ((own.kind === 'mode' || own.kind === 'no_mode') && own.bypassOff) ||
-    chainBypassLocked(i.agentDir, i.talosHome, mainDir, own.kind === 'none', settingSources(args, read.env))
-  const mode = mainMode({ ...i, claudeDir: mainDir }, own, args, managed.modes, read.env)
+  const noBypass = bypassRuledOut(
+    { ...i, claudeDir: mainDir },
+    args,
+    read.env,
+    own,
+    managed.bypassDisabled,
+    settingSources(args, read.env),
+  )
+  const mode = mainMode({ ...i, claudeDir: mainDir }, own, managed.modes, settingSources(args, read.env))
   return {
     permissionArgs: noBypass ? withoutBypass(args) : args,
     // bypass ruled out: a bypass mode from settings is skipped as well, and Main runs in default
@@ -385,45 +392,6 @@ export function mainSettingsRefusal(i: PlannerInputs, threadId: string, read: Ma
   }
 }
 
-/** The mode no Main runs below (plan and dontAsk rank 0); `default` would be wider than a Main in plan mode. */
-const NARROWEST_MODE = 'plan'
-
-/**
- * The mode Main runs in when its arguments name none. With Main's own --settings, that file's mode (flag settings outrank the
- * project's and the user's); the guards' file is then not Main's settings and is not read (the Mac's guardsActive). A --settings
- * that cannot be read, or any mode that is not one Claude Code knows, is never guessed at: the narrowest mode, `plan` (rank 0,
- * below `default`: Main may well be in plan mode), and an audit line. Never the Mac's looser readings (it reads neither file then).
- */
-function mainMode(
-  i: PlannerInputs,
-  own: MainSettings,
-  args: string[],
-  managedModes: string[],
-  env: Record<string, string>,
-): string | null {
-  if (own.kind === 'unreadable') {
-    i.audit?.('worker_ceiling_narrowed', { why: 'main_settings_unreadable', settings: own.what.slice(0, 200) })
-    return NARROWEST_MODE
-  }
-  // Main's own --settings, then the sources Main loads (--setting-sources)
-  const chain =
-    own.kind === 'mode'
-      ? own.mode
-      : mainDefaultMode(i.agentDir, i.talosHome, i.claudeDir, own.kind === 'none', settingSources(args, env))
-  if (chain !== null && !knownMode(chain)) {
-    i.audit?.('worker_ceiling_narrowed', { why: 'unknown_mode', mode: chain.slice(0, 40) })
-    return NARROWEST_MODE
-  }
-  // managed settings outrank those, but a higher managed source this cannot see (server-managed, MDM) can set the file aside
-  // ("first-wins"): so the narrowest of every managed document's mode and the chain's, never wider than what Main runs
-  const mode = managedModes.length > 0 ? narrowestMode([...managedModes, chain ?? 'default']) : chain
-  if (mode !== null && !knownMode(mode)) {
-    i.audit?.('worker_ceiling_narrowed', { why: 'unknown_mode', mode: mode.slice(0, 40) })
-    return NARROWEST_MODE
-  }
-  return mode
-}
-
 /**
  * The deny and ask rules of a sub-thread's parent folder (its own project settings and its repo roots'), made absolute where they
  * were written: carried into a sub-thread that keeps its own folder outside the parent's, so the parent's fence (a lead's
@@ -499,6 +467,16 @@ function workerMemory(i: PlannerInputs, read: ReturnType<typeof mainRead>, threa
   return memory
 }
 
+/**
+ * An SDK session is strict and runs on its own talos-app file; with no entry to give it, the start is refused with this plain line, never
+ * started beside the folder's other project servers (a headless child would start them unasked).
+ */
+const NO_TALOS_APP_FOR_SDK =
+  'this thread has no talos-app server entry to give its session (the agent folder .mcp.json)'
+
+/** Only an SDK plan the Mac host's gate marked may take a case-folding disk (case-folding.ts); a CLI plan never. */
+const macHostOnly = (p: PlanRequest): boolean => p.sdk === true && p.macHost === true
+
 /** The plan function WorkerManager takes: one start's launch, or why it may not start. */
 export function workerPlanner(given: PlannerInputs) {
   return (p: PlanRequest): WorkerPlan => {
@@ -536,7 +514,7 @@ export function workerPlanner(given: PlannerInputs) {
       if (!p.thread.sub.ownCwd || parentCwd === null)
         return refuse("sub-thread folder: it has none of its own inside its parent's")
       if (realOrNull(parentCwd) !== realOrNull(i.agentDir)) {
-        const why = workerFolderProblem(parentCwd, i.userHome, i.talosHome)
+        const why = workerFolderProblem(parentCwd, i.userHome, i.talosHome, macHostOnly(p))
         if (why) return refuse(`sub-thread folder: the parent's folder: ${why}`)
       }
       const made = p.dry ? existingSubThreadFolder(wanted, parentCwd) : prepareSubThreadFolder(wanted, parentCwd)
@@ -546,7 +524,7 @@ export function workerPlanner(given: PlannerInputs) {
       ownOutside = !strictlyInside(made.folder, realOrNull(parentCwd) ?? parentCwd)
     }
     // the folder, checked here on its own and resolved: the path checked is the path launched, and validateSpec is handed it
-    const problem = workerFolderProblem(wanted, i.userHome, i.talosHome)
+    const problem = workerFolderProblem(wanted, i.userHome, i.talosHome, macHostOnly(p))
     if (problem && realOrNull(wanted) !== realOrNull(i.agentDir))
       return refuse(`the thread folder ${wanted}: ${problem}`)
     const folder = realOrNull(wanted)
@@ -633,6 +611,8 @@ export function workerPlanner(given: PlannerInputs) {
     const planned = threadMcp(i, p, !!sw.osSandbox, folder, isAgentFolder, others, threadPlugins)
     if ('refusal' in planned) return refuse(planned.refusal)
     const mcp = planned.mcp
+    const mcpFile = mcp ? null : talosOnlyMcpConfig(i, p.thread.id, folder, p.dry === true, p.sdk === true)
+    if (p.sdk && !mcp && mcpFile === null) return refuse(NO_TALOS_APP_FOR_SDK)
     const main = withOwnPluginServers(mainCeiling(i, read), i.claudeDir, folder, threadPlugins)
     const memory = workerMemory(i, read, p.thread.id)
     const permissionFlag = main.permissionArgs.find((a) => PERMISSION_FLAGS.test(a)) ?? null
@@ -656,6 +636,7 @@ export function workerPlanner(given: PlannerInputs) {
         model: p.thread.model,
         effort: p.thread.effort,
         compactWindow: p.thread.compactWindow,
+        ...(p.thread.fleetLead ? { fleetLead: true } : {}),
         ...(threadPlugins.length > 0 ? { threadPlugins } : {}),
         nonce: p.nonce,
         permissionFlag,
@@ -663,14 +644,12 @@ export function workerPlanner(given: PlannerInputs) {
         settingSources: sources,
         // outside the agent folder the preamble and the thread's instruction files come from the worker's own file
         systemPromptFile: !isAgentFolder,
-        // no list, in a folder of its own: the agent folder's talos-app server, or the session never hears from its thread
-        mcpConfigPath: mcp ? null : talosOnlyMcpConfig(i, p.thread.id, folder, p.dry === true),
+        mcpConfigPath: mcpFile,
         main,
         mcp,
         userHome: i.userHome,
         // no file-tool edit of a settings file any session loads: every fenced folder's, ~/.claude and Main's config folder
-        // outside the agent folder its own deny and ask rules, which it does not load, copied in (they only narrow)
-        // with the thread fence off, a config folder's agents, skills, commands and the like ask the owner by card instead
+        // outside the agent folder its own deny and ask rules, copied in (they only narrow); with the thread fence off, agents, skills and the like ask by card
         settingsAsk: [...new Set([...parentRules.ask, ...narrowing.ask, ...sessionRules.ask])],
         settingsDeny: [...new Set([...parentRules.deny, ...narrowing.deny, ...sessionRules.deny])],
         osSandbox: sw.osSandbox,
@@ -679,7 +658,7 @@ export function workerPlanner(given: PlannerInputs) {
         alwaysAllow: workerAlwaysRules(i.talosHome, p.thread.id),
         ...(memory ? { autoMemory: memory } : {}),
       }
-      const spec = buildWorkerSpec(inputs) // checks the sandbox block too (validateSpec's osSandbox)
+      const spec = buildWorkerSpec({ ...inputs, macHostSdk: macHostOnly(p) }) // checks the sandbox block too (validateSpec's osSandbox)
       validateSpec(spec, {
         talosHome: i.talosHome,
         parentDeny: parentRules.deny,
@@ -870,36 +849,28 @@ function sortedJSON(v: unknown): string {
  * `--mcp-config` for a session with no MCP list in a folder outside the agent folder (the Mac's WorkerManager.mcpConfig):
  * the agent folder's `talos-app` server entry, nothing else, and nothing in its env a worker must never have. Claude Code
  * reads a project .mcp.json from the session's own folder, so without this a thread folder has no talos-app server. Null in
- * the agent folder (its .mcp.json is read there), or when there is no such entry to give (the launch is as before).
+ * the agent folder (its .mcp.json is read there) unless the plan is an SDK session's: that reads this file strictly instead, or when there is no such entry to give (the launch is as before).
  */
-export function talosOnlyMcpConfig(i: PlannerInputs, threadId: string, folder: string, dry = false): string | null {
-  if (folder === realOrNull(i.agentDir)) return null
+export function talosOnlyMcpConfig(
+  i: PlannerInputs,
+  id: string,
+  folder: string,
+  dry = false,
+  sdk = false,
+): string | null {
+  if (!sdk && folder === realOrNull(i.agentDir)) return null
   const text = talosMcpText(i.agentDir)
   if (text === null) return null
-  const path = join(workerDir(i.talosHome, threadId), 'mcp.json')
+  const path = join(workerDir(i.talosHome, id), 'mcp.json')
   // a dry plan writes nothing, but answers as the real start would: none when the file could not be written there (R1-3)
-  if (dry) return writableAt(workerDir(i.talosHome, threadId)) ? path : null
+  if (dry) return writableFolder(workerDir(i.talosHome, id)) ? path : null
   try {
-    ensureDir(workerDir(i.talosHome, threadId))
+    ensureDir(workerDir(i.talosHome, id))
     writeFileAtomic(path, text, 0o600)
   } catch {
     return null
   }
   return path
-}
-
-/** A file could be written in `dir`: it is a writable folder of ours, or not there yet under one (ensureDir makes it). */
-function writableAt(dir: string): boolean {
-  for (let d = dir; ; d = dirname(d)) {
-    try {
-      const st = lstatSync(d)
-      if (!st.isDirectory() || st.isSymbolicLink()) return false
-      accessSync(d, constants.W_OK)
-      return true
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT' || dirname(d) === d) return false
-    }
-  }
 }
 
 /** The agent folder's `talos-app` server entry, cleaned, as a config of its own (sorted), or null when there is none. */
@@ -925,7 +896,6 @@ function realOrNull(p: string): string | null {
   }
 }
 
-/** The folder of Main's own .claude.json, from the environment Main runs under (as mainCeiling reads it). */
 /**
  * The edit-only rules every session gets on what other sessions load: the deny on the scripts the agent folder's own settings run
  * (its hooks and status line, kit/hooks and hooks: a PreToolUse hook can answer "allow", so no session may edit what one runs), and

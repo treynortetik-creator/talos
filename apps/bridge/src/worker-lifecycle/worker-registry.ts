@@ -8,6 +8,9 @@ import { parseWorkersFile, WORKERS_UNREADABLE_KEY, type WorkersFileT } from '@ta
 import { workersJsonPath } from '../worker/files.ts'
 import type { WorkerDeps } from './worker-types.ts'
 
+/** The lookup for set-aside threads and the original object text for the next publish. */
+export type RegistryAside = { entries: Record<string, unknown>; source?: string | undefined }
+
 export type Registry =
   | {
       ok: true
@@ -15,19 +18,44 @@ export type Registry =
       prev: WorkersFileT | null
       /** The file's own thread entries as written (this supervisor's own fields are in them, not in `prev`). */
       rawThreads: Record<string, Record<string, unknown>>
-      /** `unreadable_threads` as read, key by key in the file's order (each value the entry's JSON text); none when absent. */
-      aside: Record<string, unknown>
+      aside: RegistryAside
     }
   | { ok: false; empty?: true }
 
 /** No file: an empty list. A zero-byte file reads as this too (the shared contract, workers-unreadable.ts), with the guard in adopt(). */
-export const MISSING: Registry = { ok: true, prev: null, rawThreads: {}, aside: {} }
+export const MISSING: Registry = { ok: true, prev: null, rawThreads: {}, aside: { entries: {} } }
+
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+
+/** Extract the top-level set-aside object from validated JSON without reordering or re-encoding its entries. */
+function asideSource(text: string): string | undefined {
+  const objectStart = /\s*:\s*\{/y
+  let depth = 0
+  let start: number | undefined
+  let source: string | undefined
+  for (const m of text.matchAll(/"(?:[^"\\]|\\.)*"|[{}[\]]/g)) {
+    const token = m[0]
+    if (depth === 1 && token.startsWith('"') && JSON.parse(token) === WORKERS_UNREADABLE_KEY) {
+      objectStart.lastIndex = m.index + token.length
+      if (objectStart.test(text)) start = objectStart.lastIndex - 1
+    }
+    if (token === '{' || token === '[') depth++
+    if (token === '}' || token === ']') {
+      depth--
+      if (depth === 1 && start !== undefined) {
+        source = text.slice(start, m.index + 1)
+        start = undefined
+      }
+    }
+  }
+  return source
+}
 
 /** The file now: missing (ENOENT, and only that), read, or not readable. */
 export function readRegistry(home: string): Registry {
   let text: string
   try {
-    text = readFileSync(workersJsonPath(home), 'utf8')
+    text = utf8.decode(readFileSync(workersJsonPath(home)))
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return MISSING
     return { ok: false } // no permission, a folder, anything else: it is there, and what it says is not known
@@ -46,7 +74,15 @@ export function readRegistry(home: string): Registry {
   }
   // not an object: the file is refused as a whole, as the Mac's writer does (WORKERS_FILE_REFUSED_WHEN)
   if (aside !== undefined && (typeof aside !== 'object' || aside === null || Array.isArray(aside))) return { ok: false }
-  return { ok: true, prev, rawThreads, aside: (aside as Record<string, unknown> | undefined) ?? {} }
+  return {
+    ok: true,
+    prev,
+    rawThreads,
+    aside: {
+      entries: (aside as Record<string, unknown> | undefined) ?? {},
+      source: aside === undefined ? undefined : asideSource(text),
+    },
+  }
 }
 
 /** A thread whose saved session a Mac set aside unread: not started, not touched, said in the audit. */

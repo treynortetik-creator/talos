@@ -19,8 +19,8 @@
 //     reports (`needs_you`, `dialog`), or a needs-you notice posted since the stop's record was written: remembered as told, not posted;
 //   - the needs-you notice, in turn, skips a thread whose stop line is about the session's current last record (stop-wiring.ts).
 // A step with no result is stuck only after STUCK_MS of time it was free to run: while a permission card, a prompt or a dialog holds
-// it nothing is said and its window starts again, and a gap in the polls longer than ASLEEP_GAP_MS (the bridge or the machine asleep)
-// starts every window again.
+// it nothing is said and its window starts again. Wall time that advances ASLEEP_GAP_MS beyond the monotonic clock starts every
+// window again. Slow polls with both clocks advancing count as awake time.
 //   - the quiet notice (quiet-watch.ts) skips a message of this thread told a stop after it was read (kv `stop_told:<thread>`),
 //     while the session is still at that stop (stop-wiring.ts stopToldSince).
 import { statSync } from 'node:fs'
@@ -50,10 +50,10 @@ const TAIL_BYTES = 1024 * 1024
 const RUN_MAX_BYTES = 32 * TAIL_BYTES
 
 /** The transcript's end, read further back while a run of identical calls reaches the start of what was read. */
-export function readRun(path: string): ReturnType<typeof readEnd> {
+export function readRun(path: string, through?: number): ReturnType<typeof readEnd> {
   for (let bytes = TAIL_BYTES; ; bytes *= 2) {
     const r = readEnd(path, bytes)
-    if (!r || r.whole || bytes >= RUN_MAX_BYTES || !runMayStartEarlier(r.lines)) return r
+    if (!r || r.whole || bytes >= RUN_MAX_BYTES || !runMayStartEarlier(r.lines, through)) return r
   }
 }
 
@@ -72,6 +72,8 @@ export type StopAt = { event?: 'turn_ended' | 'exited'; busy: boolean }
 export type StopWatchDeps = {
   claudeDir: () => string | undefined
   clock: Pick<Clock, 'now' | 'setTimeout' | 'clearTimeout'>
+  /** Monotonic milliseconds, from the same environment as the wall clock. */
+  monotonicNow?: (() => number) | undefined
   /** workers.json now (the timer and the event read it fresh). */
   file: () => WorkersFileT | null
   dedicated: (thread: string) => boolean
@@ -100,7 +102,7 @@ export const stopKey = (session: string, uuid: string) => `stop_reason:${session
 export const stopToldKey = (thread: string) => `stop_told:${thread}`
 
 type Look = { key: string; reason: StopReason; last: string | undefined }
-/** Polls further apart than this mean the bridge (or the machine) was asleep: three poll intervals (bridge.ts POLL_MS is 10 s). */
+/** Wall time beyond the monotonic clock that counts as a sleep gap, kept at three normal poll intervals. */
 export const ASLEEP_GAP_MS = 3 * 10_000
 type Mode = { event?: 'turn_ended' | 'exited'; asked?: boolean; path?: string; session?: string }
 
@@ -112,8 +114,8 @@ export class StopWatch implements StopPort {
   private heldAt = new Map<string, number>()
   /** The last event path told as ignored: one warn for it, though several looks read the same event. */
   private ignoredPath: string | undefined
-  private lastPollAt: number | undefined
-  /** When the bridge last woke from a gap in its polls: no step's stuck window counts the time before it. */
+  private lastPoll: { wall: number; monotonic: number | undefined } | undefined
+  /** When the bridge last woke: no step's stuck window counts the time before it. */
   private awakeSince = Number.NEGATIVE_INFINITY
 
   constructor(private readonly d: StopWatchDeps) {}
@@ -121,8 +123,9 @@ export class StopWatch implements StopPort {
   /** The poll: every dedicated thread session that is up. */
   tick(file: WorkersFileT | null, dedicated: (thread: string) => boolean = this.d.dedicated): void {
     const now = this.d.clock.now()
-    if (this.lastPollAt !== undefined && now - this.lastPollAt > ASLEEP_GAP_MS) this.awakeSince = now
-    this.lastPollAt = now
+    const monotonic = this.d.monotonicNow?.()
+    if (this.hasSleepGap(now, monotonic)) this.awakeSince = now
+    this.lastPoll = { wall: now, monotonic }
     if (!file) return
     const live = new Set<string>()
     for (const [thread, e] of Object.entries(file.threads)) {
@@ -135,9 +138,15 @@ export class StopWatch implements StopPort {
   }
 
   /** When the bridge's polls last resumed after a gap (now, when this look comes after one): no window counts time before it. The main session's stop watch reads it. */
-  awakeFrom(): number {
-    const now = this.d.clock.now()
-    return this.lastPollAt !== undefined && now - this.lastPollAt > ASLEEP_GAP_MS ? now : this.awakeSince
+  awakeFrom(now = this.d.clock.now()): number {
+    return this.hasSleepGap(now, this.d.monotonicNow?.()) ? now : this.awakeSince
+  }
+
+  private hasSleepGap(wall: number, monotonic: number | undefined): boolean {
+    const previous = this.lastPoll
+    if (!previous) return false
+    const elapsed = monotonic !== undefined && previous.monotonic !== undefined ? monotonic - previous.monotonic : 0
+    return wall - previous.wall - elapsed > ASLEEP_GAP_MS
   }
 
   /** The worker engine's event: the stop check for that thread, now (see the header). */
@@ -199,8 +208,7 @@ export class StopWatch implements StopPort {
   }
 
   /**
-   * How this session thread's turn ended, read from its transcript now, the way a line is decided (the turn push, turn-push.ts). Undefined: no
-   * session or no transcript to read.
+   * How this session thread's turn ended, using transcript records through the supervisor's reported end.
    */
   reasonNow(thread: string, evt?: Exclude<WorkerEvent, { kind: 'dropped' }>): StopReason | undefined {
     const e = this.d.file()?.threads[thread]
@@ -216,9 +224,16 @@ export class StopWatch implements StopPort {
     } catch {
       return undefined
     }
-    const r = readRun(path)
+    const ended = Date.parse(evt?.at ?? e?.last_turn_at ?? '')
+    const through = Number.isFinite(ended) ? ended : undefined
+    const r = readRun(path, through)
     if (!r) return undefined
-    return classifyStop(r.lines, { quietMs: this.d.clock.now() - mtimeMs, exited: evt?.kind === 'exited', busy: false })
+    return classifyStop(r.lines, {
+      through,
+      quietMs: this.d.clock.now() - Math.min(mtimeMs, through ?? mtimeMs),
+      exited: evt?.kind === 'exited',
+      busy: false,
+    })
   }
 
   /** Every re-check timer stopped (the router closing). */
@@ -252,12 +267,7 @@ export class StopWatch implements StopPort {
     // again at every look, so it is never stuck (nor remembered as told) while a prompt holds it
     const held = Boolean(e.needs_you || e.dialog || this.d.permissionPending?.(thread))
     if (held) this.heldAt.set(thread, now)
-    const asleep = this.lastPollAt !== undefined && now - this.lastPollAt > ASLEEP_GAP_MS // a timer firing before the first poll after a wake
-    const from = Math.max(
-      st.mtimeMs,
-      this.heldAt.get(thread) ?? Number.NEGATIVE_INFINITY,
-      asleep ? now : this.awakeSince,
-    )
+    const from = Math.max(st.mtimeMs, this.heldAt.get(thread) ?? Number.NEGATIVE_INFINITY, this.awakeFrom(now))
     const busy = !m.event && e.state === 'busy'
     const { reason, last } = this.look(
       thread,

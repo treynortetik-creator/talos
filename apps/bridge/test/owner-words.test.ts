@@ -118,6 +118,9 @@ const MAC_ONLY_FILES = new Set([
   'apps/keychain.ts', // the macOS Keychain
   'voice/local-voice.ts', // the voice download: Apple Silicon Macs only
   'voice/service.ts', // Settings, Voice on this Mac: only created on a Mac
+  'sdk-thread/host-gate.ts', // the Mac host's sandbox gate: it runs only for an SDK plan the Mac app hosts
+  'supervisor/launchd.ts', // installs and manages the Mac LaunchAgent, including explaining its availability elsewhere
+  'supervisor/no-pane-host.ts', // only the Mac app owns Main's pane
   'pane-run.ts', // Run in Terminal: the terminal pane exists only in the Mac app, so every refusal there is about the Mac
 ])
 /** What a non-Mac sentence must not say (Fable: macOS and System Settings too, not only "Mac"). */
@@ -139,6 +142,8 @@ const MAC_ONLY_TEXT = [
   'could not ask the Mac app to check for a new version', // and its failure, the same guard
   'Macintosh; Intel Mac OS X 10_15_7', // the browser's user agent: what websites read, never a sentence for the owner
   'The Mac app re-pins it', // and says what to do without it
+  'this setting belongs to the Mac app, and this computer does not run it', // a desktop-only setting (#247): it is the Mac app's
+  'the Mac app setting was not handed over', // the hand-over to the Mac app's file failed (#247)
   'offer `browser_import_logins`', // the Chrome-login import: it reads the Mac's Chrome and Keychain, so every word is about the Mac
   "Offer to import the owner's Chrome logins", // its tool description, the same
   'The browser panel is not running on this Mac', // its refusal, in the tool and the card
@@ -148,6 +153,10 @@ const MAC_ONLY_TEXT = [
   'macOS or Linux (or a WSL distro you set up yourself): bun upgrade', // bun-floor.ts: names each platform, one line each
   'the Mac may be busy', // a scheduler that does not answer is Chronos
   'Your Mac is already making audio', // BUSY_MESSAGE, the Mac's branch
+  '[--restart (Mac)]', // relay-local's usage: names the one flag that only means something on a Mac
+  "is no longer the Mac app's Talos home", // a helper installed by the app detects that its home moved
+  'on a Mac the background-helper LaunchAgent', // supervise help names the service for each platform
+  '(systemd on Linux/WSL, a launchd agent on a Mac)', // relay-local's summary: names each platform's service
   'Your Mac has no voice set up yet', // NO_TTS_MESSAGE, the Mac's branch
   'It needs macOS 12+ with an iCloud sign-in', // iOS Shortcuts are signed on a Mac
   'This machine is not macOS, so it was not signed here', // and say so off one

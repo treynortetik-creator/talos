@@ -102,7 +102,7 @@ final class Rig: @unchecked Sendable {
   private(set) var seededLaunch: String?
   let clock = JumpClock()
   /// The key store that seals the confirmed launch: in memory, shared by every supervisor this rig makes (an app relaunch on the same Mac).
-  let trust = MemoryLaunchTrust()
+  let trust = MemoryLaunchTrust(team: "TEAMAAAAAA")
   /// How many times the restore child or a phone post was handed to `Options.background`.
   let backgroundRuns = RunCounter()
   /// Every `claude agents --json` call the current supervisor's probe made (see `RecordingProbe`).
@@ -432,6 +432,7 @@ final class Rig: @unchecked Sendable {
     } else if let pid = host?.childPid, ProcessInspect.alive(pid), ProcessInspect.basic(pid)?.pgid == pid {
       killpg(pid, SIGKILL)  // the owned pty child this test started (its own group)
     }
+    host?.close()  // our own descriptor on the owned pty (a no-op for tmux)
     // Helpers this test spawned: their Process objects are ours, so the pid can't have been reused while running.
     for p in lock.withLock({ processes }) where p.isRunning { kill(p.processIdentifier, SIGKILL) }
     // Holders our fake sessions spawned: only a process that started after this rig and still carries the fake's

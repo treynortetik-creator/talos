@@ -17,8 +17,18 @@ const texts = (c: ReturnType<typeof setup>, text: string) =>
 const setupThread = (c: ReturnType<typeof setup>) => c.store.getState().threads.find((t) => t.id === SETUP_THREAD_ID)
 
 describe('first run', () => {
+  it('opens welcome before sending a kickoff when the computer can check readiness', async () => {
+    const c = setup()
+    c.store.setState((s) => ({ presence: { ...s.presence, features: ['readiness/1'] } }))
+    markFirstRun()
+    renderWith(<FirstRunGate />, c)
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/welcome'))
+    expect(texts(c, SETUP_KICKOFF)).toHaveLength(0)
+  })
+
   it('pending and ready: the gate opens the Setup thread and sends the kickoff once', async () => {
     const c = setup()
+    c.store.setState({ relayFeatures: [] }) // older relay: use the original setup flow
     markFirstRun()
     renderWith(<FirstRunGate />, c)
     await waitFor(() => expect(screen.getByTestId('location').textContent).toBe(`/t/${SETUP_THREAD_ID}`))
@@ -37,6 +47,7 @@ describe('first run', () => {
 
   it('waits until the app is ready (pinned, online, config in), then runs', async () => {
     const c = setup()
+    c.store.setState({ relayFeatures: [] }) // older relay: use the original setup flow
     c.store.setState({ devicePinned: false })
     markFirstRun()
     renderWith(<FirstRunGate />, c)
@@ -96,6 +107,7 @@ describe('first run', () => {
 
   it('the client heard `first` (lib/firstPin.ts): first run is due, and the gate runs it', async () => {
     const c = setup()
+    c.store.setState({ relayFeatures: [] }) // older relay: use the original setup flow
     firstPinned()
     expect(sessionStorage.getItem('talos.firstRun')).toBe('pending')
     renderWith(<FirstRunGate />, c)

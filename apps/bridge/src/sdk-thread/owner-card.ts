@@ -1,0 +1,268 @@
+// The owner's card for an SDK thread's tool ask (#172). A tool request the SDK cannot decide by itself (can-use-tool.ts) reaches the
+// owner as the SAME permission card a pane thread's hook raises: this sink sends one `perm` line to the live bridge's hub socket (hub/server.ts,
+// `sdk: true`), the relay makes the card (permission/relay.ts), the owner's signed tap comes back as the line's answer, and that answer is
+// handed to the thread's `ToolAsks.answer` with the ask's own nonce. Nothing here can allow a call: only an `allow` the hub reports from the
+// owner's signed tap becomes an accept. A refusal, a closed card, no answer, a hub that is not there, or a withdrawn ask is a decline.
+import { createConnection, type Socket } from 'node:net'
+import type { PermissionUpdate } from '@anthropic-ai/claude-agent-sdk'
+import {
+  HUB_PERM_NOTE_MAX,
+  HubPermResult,
+  type SdkApprovalDecisionT,
+  type SdkPermissionAskT,
+} from '@talos-app/protocol'
+import { NO_ANSWER_YET } from '../permission/question-words.ts'
+import { approvalPresentation, approvalPrompt, describeSuggestions } from './ask-card.ts'
+import { otherLine } from './ask-line.ts'
+import { answersFromCard, anyAnswered } from './ask-questions.ts'
+import type { ToolAsk, ToolAskSink, ToolAsks } from './can-use-tool.ts'
+import { cutUtf16 } from './text-cut.ts'
+import type { ApprovalState } from './trace.ts'
+
+const LINE_MAX = 600_000
+
+export type OwnerCardDeps = {
+  /** The live bridge's hub socket (`run/hub.sock`). */
+  sockPath: string
+  /** This sink is Main's: its lines name no thread (the hub reads a thread-less SDK line as Main's, hub/server.ts `proveSdkMain`). */
+  main?: boolean
+  /** The supervisor's nonce for this thread, when one is on file (the hub's proof for a thread with no pane). */
+  nonce: (thread: string) => string | null
+  /** The thread's asks, as the runner holds them now (null: the session is gone). */
+  asks: (thread: string) => Pick<ToolAsks, 'answer'> | null
+  trace?: {
+    approval(
+      thread: string,
+      a: {
+        requestId: string
+        toolUseId?: string
+        tool?: string
+        state: ApprovalState
+        prompt?: string
+        reason?: string
+      },
+    ): void
+  }
+  audit?: (event: string, fields?: Record<string, string>) => void
+  /** Test seam: how the socket is opened (default: node's). */
+  connect?: (path: string) => Socket
+}
+
+/** The updates as the card's third choice can show them: allow rules of the call's own tool, each with its text. Anything else: none. */
+function offerOf(a: ToolAsk): { tool: string; content: string }[] | undefined {
+  if (a.suppressAlwaysAllowRule === true || a.updates.length === 0) return undefined
+  const out: { tool: string; content: string }[] = []
+  for (const u of a.updates as PermissionUpdate[]) {
+    if (u.type !== 'addRules' || u.behavior !== 'allow') return undefined
+    for (const r of u.rules) {
+      if (r.toolName !== a.toolName || typeof r.ruleContent !== 'string' || r.ruleContent.trim() === '')
+        return undefined
+      out.push({ tool: r.toolName, content: r.ruleContent })
+    }
+  }
+  return out.length > 0 ? out : undefined
+}
+
+const asRequest = (a: ToolAsk): SdkPermissionAskT => ({
+  requestId: a.toolUseID.slice(0, 200),
+  thread: a.thread,
+  toolUseId: a.toolUseID.slice(0, 200),
+  tool: a.toolName,
+  input: a.toolInput,
+  kind: 'approval',
+  ...(a.title ? { title: a.title.slice(0, 2000) } : {}),
+  ...(a.description ? { description: a.description.slice(0, 4000) } : {}),
+  ...(a.decisionReason ? { decisionReason: a.decisionReason.slice(0, 4000) } : {}),
+  ...(a.suppressAlwaysAllowRule ? { suppressAlwaysAllowRule: true } : {}),
+  ...(a.defaultToNo ? { defaultToNo: true } : {}),
+  ...(a.matchedAskRule ? { matchedAskRule: a.matchedAskRule } : {}),
+  suggestions: a.updates.slice(0, 20) as Record<string, unknown>[],
+})
+
+const REASON_CAP = 400
+const HEAD_CAP = HUB_PERM_NOTE_MAX - REASON_CAP - 1
+const ONCE_ONLY = 'This can only be allowed once.'
+const LOOK_CLOSELY = 'Claude Code asks you to look closely at this one: approve it only if you are sure.'
+
+/**
+ * The words shown on the card with the call. What the owner must weigh comes first (the caution, the warnings, what "for the session"
+ * would change); the reason it asked comes last, with a small cap of its own, so it can never push those out. When the warnings and
+ * changes cannot be shown whole, or the SDK asked not to open on approve, there is no session choice: allowed once only.
+ */
+export function cardNote(a: ToolAsk): { note: string; prompt: string; session: boolean } {
+  const req = asRequest(a)
+  const prompt = approvalPrompt(req)
+  const shown = approvalPresentation({ permissionMode: a.mode ?? 'default', prompt, ask: req })
+  const sessionAllowed = shown.options === undefined || shown.options.some((o) => o.decision === 'acceptForSession')
+  const changes = describeSuggestions(a.updates)
+  const override =
+    shown.fullAccessOverride === undefined
+      ? null
+      : shown.fullAccessOverride === 'ask_rule'
+        ? 'One of your own "ask first" rules stopped this call.'
+        : "Claude Code's own check stopped this call, even with full access."
+  const build = (withSession: boolean): string =>
+    [
+      a.defaultToNo ? LOOK_CLOSELY : null,
+      withSession ? null : ONCE_ONLY,
+      changes.warning ?? null,
+      ...a.warnings,
+      changes.lines.length > 0 ? `Allowing it for the session would: ${changes.lines.join('; ')}.` : null,
+      override,
+    ]
+      .filter((x): x is string => x !== null)
+      .join(' ')
+  let session = offerOf(a) !== undefined && sessionAllowed && a.defaultToNo !== true
+  let head = build(session)
+  if (head.length > HEAD_CAP) {
+    session = false
+    head = cutUtf16(build(false), HEAD_CAP)
+  }
+  const why = shown.reason ? cutUtf16(`Why it asked: ${shown.reason}.`, REASON_CAP) : ''
+  return { note: [head, why].filter(Boolean).join(' '), prompt, session }
+}
+
+export function createOwnerCardSink(d: OwnerCardDeps): ToolAskSink {
+  const open = new Map<string, { sock: Socket; stop: () => void }>()
+  const key = (thread: string, id: string) => `${thread}\u0000${id}`
+  const open_connect = d.connect ?? ((p: string) => createConnection(p))
+
+  const say = (event: string, a: ToolAsk, extra: Record<string, string> = {}) =>
+    d.audit?.(event, { thread: a.thread, tool: a.toolName.slice(0, 60), ...extra })
+
+  return {
+    ask(a) {
+      const k = key(a.thread, a.toolUseID)
+      // a question or an MCP form rides the same line as an approval (ask-line.ts); only a tool approval can be allowed for the session
+      const other = a.kind === undefined ? null : otherLine(a)
+      const { note, prompt, session } =
+        other === null
+          ? cardNote(a)
+          : {
+              note: 'problem' in other ? '' : (other.note ?? ''),
+              prompt: 'problem' in other ? '' : other.prompt,
+              session: false,
+            }
+      const trace = (state: ApprovalState, reason?: string) =>
+        d.trace?.approval(a.thread, {
+          requestId: a.toolUseID,
+          toolUseId: a.toolUseID,
+          tool: a.toolName,
+          state,
+          prompt,
+          ...(reason ? { reason } : {}),
+        })
+      const nonce = d.nonce(a.thread)
+      let finished = false
+      const lineId = `sdk-${a.nonce}`.slice(0, 64)
+      const finish = (
+        decision: SdkApprovalDecisionT,
+        feedback?: string,
+        why?: string,
+        answers?: Record<string, string | string[]>,
+      ) => {
+        if (finished) return
+        finished = true
+        const entry = open.get(k)
+        open.delete(k)
+        // the ask's own nonce: an answer meant for an ask that was replaced or withdrawn never lands on a newer one
+        const taken = d.asks(a.thread)?.answer(a.toolUseID, a.nonce, decision, feedback, answers) ?? false
+        if (taken) trace(decision, why)
+        else say('sdk_ask_answer_stale', a, { decision })
+        if (!entry) return
+        // an allow tells the hub, on the same connection, whether the ask took it: the card reads "done" only then, else "no longer waiting"
+        // (an answered question and a resume answer are acked the same way: their cards read "Sent" only once the ask took the answer)
+        if ((decision === 'accept' || decision === 'acceptForSession') && !entry.sock.destroyed) {
+          entry.sock.end(`${JSON.stringify({ t: 'perm_ack', id: lineId, taken })}\n`)
+        } else entry.sock.destroy()
+      }
+      // an MCP form nobody answered is dismissed ("cancel"); "decline" is the owner's own no
+      const declined = (why: string) =>
+        finish(
+          a.kind === 'elicitation' ? 'cancel' : 'decline',
+          `Talos could not get the owner's answer for this call (${why}). It was not allowed.`,
+          why,
+        )
+      if (other !== null && 'problem' in other) {
+        say('sdk_ask_refused', a, { problem: other.problem })
+        trace('pending')
+        return declined(other.problem)
+      }
+      if (nonce === null) {
+        trace('pending')
+        return declined('no_proof')
+      }
+      let sock: Socket
+      try {
+        sock = open_connect(d.sockPath)
+      } catch {
+        trace('pending')
+        return declined('no_hub')
+      }
+      open.set(k, {
+        sock,
+        stop: () => {
+          finished = true
+        },
+      })
+      trace('pending')
+      sock.setEncoding('utf8')
+      let buf = ''
+      sock.on('connect', () => {
+        const line = {
+          t: 'perm',
+          id: lineId,
+          ...(d.main ? {} : { thread_id: a.thread }),
+          nonce,
+          sdk: true,
+          cwd: a.cwd,
+          ...(a.defaultToNo ? { default_to_no: true } : {}),
+          tool_name: other !== null && !('problem' in other) ? other.tool_name : a.toolName,
+          tool_input: other !== null && !('problem' in other) ? other.tool_input : a.toolInput,
+          ...(note ? { note } : {}),
+          ...(session ? { suggest: { rules: offerOf(a) } } : {}),
+        }
+        sock.write(`${JSON.stringify(line)}\n`)
+      })
+      sock.on('data', (chunk: string) => {
+        buf += chunk
+        if (buf.length > LINE_MAX) return declined('too_large')
+        const nl = buf.indexOf('\n')
+        if (nl < 0) return
+        let parsed: ReturnType<typeof HubPermResult.safeParse>
+        try {
+          parsed = HubPermResult.safeParse(JSON.parse(buf.slice(0, nl)))
+        } catch {
+          return declined('unreadable')
+        }
+        if (!parsed.success) return declined('unreadable')
+        const r = parsed.data
+        if (a.kind === 'question') {
+          // the owner's answers, by card position; none of them is "no answer yet" (nothing is made up for the agent)
+          if (r.decision !== 'answer') return declined(r.reason ?? r.decision)
+          const mapped = answersFromCard(r.answers ?? {}, a.questions ?? [])
+          return anyAnswered(mapped)
+            ? finish('accept', undefined, 'owner', mapped)
+            : finish('decline', NO_ANSWER_YET, 'no_answer')
+        }
+        // only the hub's `allow` (the owner's signed tap) accepts; "for the session" only on a card that offered it
+        if (r.decision === 'allow') return finish(r.session === true && session ? 'acceptForSession' : 'accept')
+        if (r.decision === 'deny')
+          return finish('decline', r.note ?? (r.reason === 'owner' ? undefined : r.reason), r.reason ?? 'owner')
+        declined(r.reason ?? r.decision)
+      })
+      sock.on('error', () => declined('no_hub'))
+      sock.on('close', () => declined('closed'))
+    },
+    withdrawn(thread, toolUseID) {
+      const k = key(thread, toolUseID)
+      const entry = open.get(k)
+      if (!entry) return
+      open.delete(k)
+      entry.stop() // the ask is over: the close that follows answers nothing
+      // closing the connection closes the card on every device (the hub treats it as the hook leaving)
+      entry.sock.destroy()
+      d.trace?.approval(thread, { requestId: toolUseID, toolUseId: toolUseID, state: 'cancel' })
+    },
+  }
+}

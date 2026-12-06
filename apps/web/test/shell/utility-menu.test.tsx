@@ -5,6 +5,7 @@
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as bugReport from '../../src/features/bugreport/store.ts'
 import { Sidebar } from '../../src/features/threads/Nav.tsx'
 import { UTILITY_GRACE_MS } from '../../src/features/threads/utilityGrace.ts'
 import { renderWith, setup } from '../cards/helpers.tsx'
@@ -125,6 +126,61 @@ describe('the folded utility group', () => {
     expect(menu()).toBeNull()
   })
 
+  it('a tap outside closes the menu even when focus stays put', async () => {
+    const u = user()
+    render()
+    await u.pointer({ keys: '[TouchA]', target: trigger() })
+    expect(menu()).not.toBeNull()
+    const focus = document.activeElement
+
+    // Dispatch only pointerdown so jsdom does not perform a focus change that could also close it.
+    fireEvent.pointerDown(screen.getByRole('navigation', { name: 'Primary' }), { pointerType: 'touch' })
+    expect(menu()).toBeNull()
+    expect(document.activeElement).toBe(focus)
+  })
+
+  it('clears its hover grace timeout on unmount', async () => {
+    const u = user()
+    const { unmount } = render()
+    const setTimer = vi.spyOn(globalThis, 'setTimeout')
+    const clearTimer = vi.spyOn(globalThis, 'clearTimeout')
+    try {
+      await u.hover(trigger())
+      await u.unhover(trigger())
+      const at = setTimer.mock.calls.findLastIndex(([, ms]) => ms === UTILITY_GRACE_MS)
+      const grace = setTimer.mock.results[at]?.value
+      expect(grace).toBeDefined()
+      clearTimer.mockClear()
+
+      unmount()
+      expect(clearTimer).toHaveBeenCalledWith(grace)
+    } finally {
+      setTimer.mockRestore()
+      clearTimer.mockRestore()
+    }
+  })
+
+  it('does not leave pending focus for the next hover if a key-open is dismissed before it draws', async () => {
+    const u = user()
+    render({ extra: <input aria-label="Composer" /> })
+    const composer = screen.getByLabelText('Composer')
+    await u.click(document.body)
+    act(() => trigger().focus())
+    expect(menu()).toBeNull()
+
+    const button = trigger()
+    act(() => {
+      fireEvent.keyDown(button, { key: 'ArrowDown' })
+      composer.focus()
+    })
+    expect(menu()).toBeNull()
+    expect(document.activeElement).toBe(composer)
+
+    await u.hover(button)
+    expect(menu()).not.toBeNull()
+    expect(document.activeElement).toBe(composer)
+  })
+
   it('closes when Tab takes focus out of the group', async () => {
     const u = user()
     render()
@@ -160,6 +216,40 @@ describe('the folded utility group', () => {
     await u.unhover(trigger())
     await pastGrace()
     expect(document.activeElement).toBe(screen.getByLabelText('Composer'))
+  })
+
+  it('a pointer click after leaving the row during Space does not step into the menu', async () => {
+    const u = user()
+    render({ extra: <input aria-label="Composer" /> })
+    act(() => trigger().focus())
+    fireEvent.keyDown(trigger(), { key: ' ' })
+    await u.click(screen.getByLabelText('Composer'))
+    fireEvent.keyUp(screen.getByLabelText('Composer'), { key: ' ' })
+
+    await u.click(trigger())
+    expect(document.activeElement).toBe(trigger())
+  })
+
+  it('a mouse click while Space is held does not step into the menu', () => {
+    render()
+    act(() => trigger().focus())
+    fireEvent.keyDown(trigger(), { key: ' ' })
+    fireEvent.click(trigger(), { detail: 1 })
+    expect(document.activeElement).toBe(trigger())
+  })
+
+  it('a later assistive activation after leaving during Space does not step into the menu', async () => {
+    const u = user()
+    render({ extra: <input aria-label="Composer" /> })
+    act(() => trigger().focus())
+    fireEvent.keyDown(trigger(), { key: ' ' })
+    const composer = screen.getByLabelText('Composer')
+    await u.click(composer)
+    fireEvent.keyUp(composer, { key: ' ' })
+
+    fireEvent.click(trigger())
+    expect(menu()).not.toBeNull()
+    expect(document.activeElement).toBe(composer)
   })
 
   it('a click on an open row closes it unless a hover opened it (a screen reader sends no pointer events)', async () => {
@@ -227,6 +317,55 @@ describe('the folded utility group', () => {
     await u.click(screen.getByRole('menuitem', { name: /^Schedules/ }))
     expect(where()).toBe('/schedules')
     expect(menu()).toBeNull()
+  })
+
+  it('a keyboard pick returns focus to the Settings row when the menu closes', async () => {
+    const u = user()
+    render()
+    act(() => trigger().focus())
+    await u.keyboard('{ArrowDown}')
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: /^Inbox/ }))
+
+    await u.keyboard('{Enter}')
+    expect(where()).toBe('/t/inbox')
+    expect(menu()).toBeNull()
+    expect(document.activeElement).toBe(trigger())
+  })
+
+  it('the hover grace returns focus to the Settings row if a menu item is still focused', async () => {
+    const u = user()
+    render()
+    await u.hover(trigger())
+    const inbox = screen.getByRole('menuitem', { name: /^Inbox/ })
+    act(() => inbox.focus())
+    await u.unhover(trigger())
+
+    expect(document.activeElement).toBe(inbox)
+    pastGrace()
+    expect(menu()).toBeNull()
+    expect(document.activeElement).toBe(trigger())
+  })
+
+  it('a mouse press on Report a bug leaves the item available for the click', async () => {
+    const u = user()
+    const open = vi.spyOn(bugReport, 'openBugReport').mockResolvedValue(undefined)
+    try {
+      render()
+      act(() => trigger().focus())
+      await u.keyboard('{ArrowDown}')
+      const inbox = screen.getByRole('menuitem', { name: /^Inbox/ })
+      expect(document.activeElement).toBe(inbox)
+      const report = screen.getByRole('menuitem', { name: 'Report a bug' })
+      // WebKit can blur the old item without focusing a tabIndex=-1 button on mouse down.
+      if (fireEvent.mouseDown(report, { button: 0 })) fireEvent.blur(inbox, { relatedTarget: null })
+
+      expect(screen.queryByRole('menuitem', { name: 'Report a bug' })).toBe(report)
+      fireEvent.click(report)
+      expect(open).toHaveBeenCalledOnce()
+      expect(menu()).toBeNull()
+    } finally {
+      open.mockRestore()
+    }
   })
 
   it('Settings is the last menu item and opens the settings screen', async () => {

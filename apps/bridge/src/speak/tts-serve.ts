@@ -131,6 +131,9 @@ export class TtsServer {
       if (this.proc === p) {
         this.proc = null
         this.ready = null
+        this.clearIdle()
+        // The wrapper can exit while a converter is still running in its group.
+        this.killProcess(p)
         this.wake?.()
       }
     })
@@ -201,7 +204,10 @@ export class TtsServer {
     this.proc = null
     this.ready = null
     this.lines = []
-    if (!p) return
+    if (p) this.killProcess(p)
+  }
+
+  private killProcess(p: Subprocess<'pipe', 'pipe', 'ignore'>): void {
     try {
       p.stdin.end()
     } catch {

@@ -53,6 +53,9 @@ import { Button } from './ui/index.ts'
 import { Mascot } from './ui/Mascot.tsx'
 import { Meander } from './ui/Meander.tsx'
 
+const WelcomeScreen = lazy(() =>
+  import('./features/onboarding/WelcomeScreen.tsx').then((m) => ({ default: m.WelcomeScreen })),
+)
 const ThreadFilesScreen = lazy(() =>
   import('./features/files/ThreadFiles.tsx').then((m) => ({ default: m.ThreadFilesScreen })),
 )
@@ -343,6 +346,14 @@ export function App({ client, storage }: { client: TalosClient; storage: Storage
                     element={
                       <Suspense fallback={null}>
                         <HomeScreen />
+                      </Suspense>
+                    }
+                  />
+                  <Route
+                    path="welcome"
+                    element={
+                      <Suspense fallback={<Splash />}>
+                        <WelcomeScreen />
                       </Suspense>
                     }
                   />

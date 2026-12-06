@@ -32,7 +32,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { basename, isAbsolute, join, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { homeAsAgentDir } from './apps/cli.ts'
 import { BUN_FLOOR, bunAtLeast } from './bun-floor.ts'
@@ -45,6 +45,7 @@ import {
   bridgeServer,
   bunPath,
   installMcp,
+  isBunExecutable,
   mcpEntry,
   mcpEntryState,
   mcpProtectedRoots,
@@ -225,7 +226,7 @@ function pinnedBun(): string {
     const r = spawnSync(onPath, ['--version'], { encoding: 'utf8', timeout: 5000 })
     if (r.status === 0 && r.stdout.trim() === Bun.version) return onPath
   }
-  return /^bun(-|$)/.test(basename(process.execPath)) ? currentBun() : onPath
+  return isBunExecutable(process.execPath) ? currentBun() : onPath
 }
 
 /** The PATH Claude Code starts an MCP server with when the entry sets none: the folders a Mac login shell puts bun and claude in. */

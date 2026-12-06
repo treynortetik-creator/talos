@@ -70,6 +70,17 @@ export const PATTERNS: Pattern[] = [
     re: /Page crashed|Browser closed unexpectedly|browser has crashed|SIGSEGV/i,
     why: 'the browser crashed',
   },
+  {
+    kind: 'RUNNER',
+    re: /Target crashed|Failed to launch the browser process|Process failed to launch/i,
+    why: 'the browser crashed',
+  },
+  {
+    // the same words come up when a test closes its own page, so only with the browser process's own end beside them
+    kind: 'RUNNER',
+    re: /(?:Target page, context or browser has been closed|Browser closed|Pipe has been closed)[\s\S]{0,800}?signal=SIG(?:KILL|SEGV|ABRT|BUS|ILL)/i,
+    why: 'the browser crashed',
+  },
   { kind: 'RUNNER', re: /did not die after SIGKILL/i, why: 'a process would not die after SIGKILL' },
   { kind: 'RUNNER', re: /ENOTFOUND|EAI_AGAIN/i, why: 'the network name lookup failed' },
   { kind: 'TEST', re: /has been disposed|Request context disposed/i, why: 'a response was used after its test ended' },

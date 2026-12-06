@@ -189,6 +189,7 @@
               "problems-own/1",
               "turn-push/1",
               "ask-tabs/1",
+              "readiness/1",
               "generic-select/1",
               "usage-spend/1",
               "native_act_device/1",
@@ -198,7 +199,8 @@
               "term-view/1",
               "term-type/1",
               "term-shell/1",
-              "voice-local/1"
+              "voice-local/1",
+              "ready-64/1"
             ]
           },
           "agent_config_rev": 0
@@ -257,6 +259,7 @@
               "problems-own/1",
               "turn-push/1",
               "ask-tabs/1",
+              "readiness/1",
               "generic-select/1",
               "usage-spend/1",
               "native_act_device/1",
@@ -266,10 +269,11 @@
               "term-view/1",
               "term-type/1",
               "term-shell/1",
-              "voice-local/1"
+              "voice-local/1",
+              "ready-64/1"
             ]
           },
-          "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
+          "features": ["schedules/1", "schedules/2", "bridge-standby/1", "thread-sessions/1"]
         }
       },
       {
@@ -318,6 +322,7 @@
             "problems-own/1",
             "turn-push/1",
             "ask-tabs/1",
+            "readiness/1",
             "generic-select/1",
             "usage-spend/1",
             "native_act_device/1",
@@ -327,7 +332,8 @@
             "term-view/1",
             "term-type/1",
             "term-shell/1",
-            "voice-local/1"
+            "voice-local/1",
+            "ready-64/1"
           ]
         }
       },
@@ -804,6 +810,7 @@
               "problems-own/1",
               "turn-push/1",
               "ask-tabs/1",
+              "readiness/1",
               "generic-select/1",
               "usage-spend/1",
               "native_act_device/1",
@@ -813,7 +820,8 @@
               "term-view/1",
               "term-type/1",
               "term-shell/1",
-              "voice-local/1"
+              "voice-local/1",
+              "ready-64/1"
             ]
           },
           "agent_config_rev": 0
@@ -872,6 +880,7 @@
               "problems-own/1",
               "turn-push/1",
               "ask-tabs/1",
+              "readiness/1",
               "generic-select/1",
               "usage-spend/1",
               "native_act_device/1",
@@ -881,10 +890,11 @@
               "term-view/1",
               "term-type/1",
               "term-shell/1",
-              "voice-local/1"
+              "voice-local/1",
+              "ready-64/1"
             ]
           },
-          "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
+          "features": ["schedules/1", "schedules/2", "bridge-standby/1", "thread-sessions/1"]
         }
       },
       {
@@ -933,6 +943,7 @@
             "problems-own/1",
             "turn-push/1",
             "ask-tabs/1",
+            "readiness/1",
             "generic-select/1",
             "usage-spend/1",
             "native_act_device/1",
@@ -942,7 +953,8 @@
             "term-view/1",
             "term-type/1",
             "term-shell/1",
-            "voice-local/1"
+            "voice-local/1",
+            "ready-64/1"
           ]
         }
       },
@@ -1701,6 +1713,7 @@
               "problems-own/1",
               "turn-push/1",
               "ask-tabs/1",
+              "readiness/1",
               "generic-select/1",
               "usage-spend/1",
               "native_act_device/1",
@@ -1710,7 +1723,8 @@
               "term-view/1",
               "term-type/1",
               "term-shell/1",
-              "voice-local/1"
+              "voice-local/1",
+              "ready-64/1"
             ]
           },
           "agent_config_rev": 0
@@ -1769,6 +1783,7 @@
               "problems-own/1",
               "turn-push/1",
               "ask-tabs/1",
+              "readiness/1",
               "generic-select/1",
               "usage-spend/1",
               "native_act_device/1",
@@ -1778,10 +1793,11 @@
               "term-view/1",
               "term-type/1",
               "term-shell/1",
-              "voice-local/1"
+              "voice-local/1",
+              "ready-64/1"
             ]
           },
-          "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
+          "features": ["schedules/1", "schedules/2", "bridge-standby/1", "thread-sessions/1"]
         }
       },
       {
@@ -1830,6 +1846,7 @@
             "problems-own/1",
             "turn-push/1",
             "ask-tabs/1",
+            "readiness/1",
             "generic-select/1",
             "usage-spend/1",
             "native_act_device/1",
@@ -1839,7 +1856,8 @@
             "term-view/1",
             "term-type/1",
             "term-shell/1",
-            "voice-local/1"
+            "voice-local/1",
+            "ready-64/1"
           ]
         }
       },
@@ -2609,6 +2627,7 @@
               "problems-own/1",
               "turn-push/1",
               "ask-tabs/1",
+              "readiness/1",
               "generic-select/1",
               "usage-spend/1",
               "native_act_device/1",
@@ -2618,7 +2637,8 @@
               "term-view/1",
               "term-type/1",
               "term-shell/1",
-              "voice-local/1"
+              "voice-local/1",
+              "ready-64/1"
             ]
           },
           "agent_config_rev": 0
@@ -2677,6 +2697,7 @@
               "problems-own/1",
               "turn-push/1",
               "ask-tabs/1",
+              "readiness/1",
               "generic-select/1",
               "usage-spend/1",
               "native_act_device/1",
@@ -2686,10 +2707,11 @@
               "term-view/1",
               "term-type/1",
               "term-shell/1",
-              "voice-local/1"
+              "voice-local/1",
+              "ready-64/1"
             ]
           },
-          "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
+          "features": ["schedules/1", "schedules/2", "bridge-standby/1", "thread-sessions/1"]
         }
       },
       {
@@ -2738,6 +2760,7 @@
             "problems-own/1",
             "turn-push/1",
             "ask-tabs/1",
+            "readiness/1",
             "generic-select/1",
             "usage-spend/1",
             "native_act_device/1",
@@ -2747,7 +2770,8 @@
             "term-view/1",
             "term-type/1",
             "term-shell/1",
-            "voice-local/1"
+            "voice-local/1",
+            "ready-64/1"
           ]
         }
       },
@@ -3353,6 +3377,7 @@
               "problems-own/1",
               "turn-push/1",
               "ask-tabs/1",
+              "readiness/1",
               "generic-select/1",
               "usage-spend/1",
               "native_act_device/1",
@@ -3362,7 +3387,8 @@
               "term-view/1",
               "term-type/1",
               "term-shell/1",
-              "voice-local/1"
+              "voice-local/1",
+              "ready-64/1"
             ]
           },
           "agent_config_rev": 0
@@ -3421,6 +3447,7 @@
               "problems-own/1",
               "turn-push/1",
               "ask-tabs/1",
+              "readiness/1",
               "generic-select/1",
               "usage-spend/1",
               "native_act_device/1",
@@ -3430,10 +3457,11 @@
               "term-view/1",
               "term-type/1",
               "term-shell/1",
-              "voice-local/1"
+              "voice-local/1",
+              "ready-64/1"
             ]
           },
-          "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
+          "features": ["schedules/1", "schedules/2", "bridge-standby/1", "thread-sessions/1"]
         }
       },
       {
@@ -3482,6 +3510,7 @@
             "problems-own/1",
             "turn-push/1",
             "ask-tabs/1",
+            "readiness/1",
             "generic-select/1",
             "usage-spend/1",
             "native_act_device/1",
@@ -3491,7 +3520,8 @@
             "term-view/1",
             "term-type/1",
             "term-shell/1",
-            "voice-local/1"
+            "voice-local/1",
+            "ready-64/1"
           ]
         }
       },
@@ -4040,6 +4070,7 @@
               "problems-own/1",
               "turn-push/1",
               "ask-tabs/1",
+              "readiness/1",
               "generic-select/1",
               "usage-spend/1",
               "native_act_device/1",
@@ -4049,7 +4080,8 @@
               "term-view/1",
               "term-type/1",
               "term-shell/1",
-              "voice-local/1"
+              "voice-local/1",
+              "ready-64/1"
             ]
           },
           "agent_config_rev": 0
@@ -4108,6 +4140,7 @@
               "problems-own/1",
               "turn-push/1",
               "ask-tabs/1",
+              "readiness/1",
               "generic-select/1",
               "usage-spend/1",
               "native_act_device/1",
@@ -4117,10 +4150,11 @@
               "term-view/1",
               "term-type/1",
               "term-shell/1",
-              "voice-local/1"
+              "voice-local/1",
+              "ready-64/1"
             ]
           },
-          "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
+          "features": ["schedules/1", "schedules/2", "bridge-standby/1", "thread-sessions/1"]
         }
       },
       {
@@ -4169,6 +4203,7 @@
             "problems-own/1",
             "turn-push/1",
             "ask-tabs/1",
+            "readiness/1",
             "generic-select/1",
             "usage-spend/1",
             "native_act_device/1",
@@ -4178,7 +4213,8 @@
             "term-view/1",
             "term-type/1",
             "term-shell/1",
-            "voice-local/1"
+            "voice-local/1",
+            "ready-64/1"
           ]
         }
       },
@@ -4688,6 +4724,7 @@
               "problems-own/1",
               "turn-push/1",
               "ask-tabs/1",
+              "readiness/1",
               "generic-select/1",
               "usage-spend/1",
               "native_act_device/1",
@@ -4697,7 +4734,8 @@
               "term-view/1",
               "term-type/1",
               "term-shell/1",
-              "voice-local/1"
+              "voice-local/1",
+              "ready-64/1"
             ]
           },
           "agent_config_rev": 0
@@ -4756,6 +4794,7 @@
               "problems-own/1",
               "turn-push/1",
               "ask-tabs/1",
+              "readiness/1",
               "generic-select/1",
               "usage-spend/1",
               "native_act_device/1",
@@ -4765,10 +4804,11 @@
               "term-view/1",
               "term-type/1",
               "term-shell/1",
-              "voice-local/1"
+              "voice-local/1",
+              "ready-64/1"
             ]
           },
-          "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
+          "features": ["schedules/1", "schedules/2", "bridge-standby/1", "thread-sessions/1"]
         }
       },
       {
@@ -4817,6 +4857,7 @@
             "problems-own/1",
             "turn-push/1",
             "ask-tabs/1",
+            "readiness/1",
             "generic-select/1",
             "usage-spend/1",
             "native_act_device/1",
@@ -4826,7 +4867,8 @@
             "term-view/1",
             "term-type/1",
             "term-shell/1",
-            "voice-local/1"
+            "voice-local/1",
+            "ready-64/1"
           ]
         }
       },
@@ -5323,6 +5365,7 @@
               "problems-own/1",
               "turn-push/1",
               "ask-tabs/1",
+              "readiness/1",
               "generic-select/1",
               "usage-spend/1",
               "native_act_device/1",
@@ -5332,7 +5375,8 @@
               "term-view/1",
               "term-type/1",
               "term-shell/1",
-              "voice-local/1"
+              "voice-local/1",
+              "ready-64/1"
             ]
           },
           "agent_config_rev": 0
@@ -5391,6 +5435,7 @@
               "problems-own/1",
               "turn-push/1",
               "ask-tabs/1",
+              "readiness/1",
               "generic-select/1",
               "usage-spend/1",
               "native_act_device/1",
@@ -5400,10 +5445,11 @@
               "term-view/1",
               "term-type/1",
               "term-shell/1",
-              "voice-local/1"
+              "voice-local/1",
+              "ready-64/1"
             ]
           },
-          "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
+          "features": ["schedules/1", "schedules/2", "bridge-standby/1", "thread-sessions/1"]
         }
       },
       {
@@ -5452,6 +5498,7 @@
             "problems-own/1",
             "turn-push/1",
             "ask-tabs/1",
+            "readiness/1",
             "generic-select/1",
             "usage-spend/1",
             "native_act_device/1",
@@ -5461,7 +5508,8 @@
             "term-view/1",
             "term-type/1",
             "term-shell/1",
-            "voice-local/1"
+            "voice-local/1",
+            "ready-64/1"
           ]
         }
       },
@@ -5848,7 +5896,7 @@
               "agents-md/1"
             ]
           },
-          "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
+          "features": ["schedules/1", "schedules/2", "bridge-standby/1", "thread-sessions/1"]
         }
       },
       {
@@ -6209,6 +6257,7 @@
               "problems-own/1",
               "turn-push/1",
               "ask-tabs/1",
+              "readiness/1",
               "generic-select/1",
               "usage-spend/1",
               "native_act_device/1",
@@ -6218,7 +6267,8 @@
               "term-view/1",
               "term-type/1",
               "term-shell/1",
-              "voice-local/1"
+              "voice-local/1",
+              "ready-64/1"
             ]
           },
           "agent_config_rev": 0
@@ -6277,6 +6327,7 @@
               "problems-own/1",
               "turn-push/1",
               "ask-tabs/1",
+              "readiness/1",
               "generic-select/1",
               "usage-spend/1",
               "native_act_device/1",
@@ -6286,10 +6337,11 @@
               "term-view/1",
               "term-type/1",
               "term-shell/1",
-              "voice-local/1"
+              "voice-local/1",
+              "ready-64/1"
             ]
           },
-          "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
+          "features": ["schedules/1", "schedules/2", "bridge-standby/1", "thread-sessions/1"]
         }
       },
       {
@@ -6338,6 +6390,7 @@
             "problems-own/1",
             "turn-push/1",
             "ask-tabs/1",
+            "readiness/1",
             "generic-select/1",
             "usage-spend/1",
             "native_act_device/1",
@@ -6347,7 +6400,8 @@
             "term-view/1",
             "term-type/1",
             "term-shell/1",
-            "voice-local/1"
+            "voice-local/1",
+            "ready-64/1"
           ]
         }
       },
@@ -6869,6 +6923,7 @@
               "problems-own/1",
               "turn-push/1",
               "ask-tabs/1",
+              "readiness/1",
               "generic-select/1",
               "usage-spend/1",
               "native_act_device/1",
@@ -6878,7 +6933,8 @@
               "term-view/1",
               "term-type/1",
               "term-shell/1",
-              "voice-local/1"
+              "voice-local/1",
+              "ready-64/1"
             ]
           },
           "agent_config_rev": 0
@@ -6937,6 +6993,7 @@
               "problems-own/1",
               "turn-push/1",
               "ask-tabs/1",
+              "readiness/1",
               "generic-select/1",
               "usage-spend/1",
               "native_act_device/1",
@@ -6946,10 +7003,11 @@
               "term-view/1",
               "term-type/1",
               "term-shell/1",
-              "voice-local/1"
+              "voice-local/1",
+              "ready-64/1"
             ]
           },
-          "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
+          "features": ["schedules/1", "schedules/2", "bridge-standby/1", "thread-sessions/1"]
         }
       },
       {
@@ -6998,6 +7056,7 @@
             "problems-own/1",
             "turn-push/1",
             "ask-tabs/1",
+            "readiness/1",
             "generic-select/1",
             "usage-spend/1",
             "native_act_device/1",
@@ -7007,7 +7066,8 @@
             "term-view/1",
             "term-type/1",
             "term-shell/1",
-            "voice-local/1"
+            "voice-local/1",
+            "ready-64/1"
           ]
         }
       },
@@ -7601,6 +7661,7 @@
               "problems-own/1",
               "turn-push/1",
               "ask-tabs/1",
+              "readiness/1",
               "generic-select/1",
               "usage-spend/1",
               "native_act_device/1",
@@ -7610,7 +7671,8 @@
               "term-view/1",
               "term-type/1",
               "term-shell/1",
-              "voice-local/1"
+              "voice-local/1",
+              "ready-64/1"
             ]
           },
           "agent_config_rev": 0
@@ -7669,6 +7731,7 @@
               "problems-own/1",
               "turn-push/1",
               "ask-tabs/1",
+              "readiness/1",
               "generic-select/1",
               "usage-spend/1",
               "native_act_device/1",
@@ -7678,10 +7741,11 @@
               "term-view/1",
               "term-type/1",
               "term-shell/1",
-              "voice-local/1"
+              "voice-local/1",
+              "ready-64/1"
             ]
           },
-          "features": ["schedules/1", "schedules/2", "thread-sessions/1", "bridge-standby/1"]
+          "features": ["schedules/1", "schedules/2", "bridge-standby/1", "thread-sessions/1"]
         }
       },
       {
@@ -7730,6 +7794,7 @@
             "problems-own/1",
             "turn-push/1",
             "ask-tabs/1",
+            "readiness/1",
             "generic-select/1",
             "usage-spend/1",
             "native_act_device/1",
@@ -7739,7 +7804,8 @@
             "term-view/1",
             "term-type/1",
             "term-shell/1",
-            "voice-local/1"
+            "voice-local/1",
+            "ready-64/1"
           ]
         }
       },
@@ -8496,6 +8562,7 @@
               "problems-own/1",
               "turn-push/1",
               "ask-tabs/1",
+              "readiness/1",
               "generic-select/1",
               "usage-spend/1",
               "native_act_device/1",
@@ -8505,7 +8572,8 @@
               "term-view/1",
               "term-type/1",
               "term-shell/1",
-              "voice-local/1"
+              "voice-local/1",
+              "ready-64/1"
             ]
           },
           "agent_config_rev": 0
@@ -8564,6 +8632,7 @@
               "problems-own/1",
               "turn-push/1",
               "ask-tabs/1",
+              "readiness/1",
               "generic-select/1",
               "usage-spend/1",
               "native_act_device/1",
@@ -8573,7 +8642,8 @@
               "term-view/1",
               "term-type/1",
               "term-shell/1",
-              "voice-local/1"
+              "voice-local/1",
+              "ready-64/1"
             ]
           },
           "features": ["schedules/1", "card-code/1"]
@@ -8625,6 +8695,7 @@
             "problems-own/1",
             "turn-push/1",
             "ask-tabs/1",
+            "readiness/1",
             "generic-select/1",
             "usage-spend/1",
             "native_act_device/1",
@@ -8634,7 +8705,8 @@
             "term-view/1",
             "term-type/1",
             "term-shell/1",
-            "voice-local/1"
+            "voice-local/1",
+            "ready-64/1"
           ]
         }
       },

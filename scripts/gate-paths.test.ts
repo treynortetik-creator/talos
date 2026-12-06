@@ -114,6 +114,7 @@ describe('gate.sh: the plan and its second count take every name, whatever core.
     expect(p.stdout.trim().split('\n')).toEqual([
       'typecheck',
       'lint',
+      'notices',
       'personal',
       'size',
       'retries',

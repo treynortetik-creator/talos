@@ -23,13 +23,14 @@ import {
 } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import type { Notification } from '../notify.ts'
+import { effectiveRuntime } from '../sdk-thread/default-runtime.ts'
 import { BridgeStopping, isStopping } from '../stopping.ts'
 import { noteHandOver, pointBefore, waitForRestore, workerFolder } from '../undo/route-point.ts'
 import { BRIDGE_COMMIT } from '../version.ts'
 import { dropWake, keepWake, recheckWake } from '../wake-me/drop.ts'
 import { pendingOf } from '../wake-me/service.ts'
 import { WakeMeStore } from '../wake-me/store.ts'
-import { deadlineLine, ownersOwn, syncWaitLines } from '../worker/busy-line.ts'
+import { syncWaitLines } from '../worker/busy-line.ts'
 import { WorkersReader, writeControl } from '../worker/files.ts'
 import {
   cleanHandoffText,
@@ -44,13 +45,15 @@ import { placeFilesInInbox } from '../worker/inbox.ts'
 import { type RouteRow, SupersededByMain, WorkerStore } from '../worker/store.ts'
 import { settleWorkingRows, startRow } from '../worker/working-row.ts'
 import { deafStatus, noteMainHandled } from './deaf.ts'
+import { fleetFallbackLine, postFallbackNotice } from './fallback-notice.ts'
 import { type GovernorReading, governorNow } from './governor.ts'
 import { tellOldSupervisor } from './old-supervisor-notice.ts'
 import { unansweredLine, wireQuiet } from './quiet-wiring.ts'
 import { type Decision, HubLiveNotes, reachThread } from './reach.ts'
 import { failureReason, REASON_TEXT, runEnded, wakeDropReason } from './reasons.ts'
 import { GoneWatch } from './rewake.ts'
-import { mainNeedsYou, statusLine } from './status-line.ts'
+import { mainNeedsYou, workerStatusItem } from './status-line.ts'
+import { switchStep } from './switch-hold.ts'
 import {
   type InterruptedList,
   OFFER_MAX_MESSAGES,
@@ -81,9 +84,11 @@ const REDELIVER_ATTEMPTS = 3
 export class ThreadRouter {
   /** Threads already told their supervisor is older than their settings, this run (old-supervisor-notice.ts). */
   private readonly oldSupervisorTold = new Set<string>()
-  private readonly gone = new GoneWatch(this.reach.bind(this), this.wake.bind(this))
+  private readonly gone = new GoneWatch(this.reach.bind(this), this.wake.bind(this), (thread) => this.switching(thread))
   readonly store: WorkerStore
   readonly workers: WorkersReader
+  /** Messages whose deadline waited for a switch hold (router/switch-hold.ts). */
+  private readonly switchSeen = new Map<string, 'held' | 'graced'>()
   readonly handoffs: HandoffLedger
   /** The agents' wake_me timers, read for `workers.status` (the Schedules service writes them). */
   private readonly wakes: WakeMeStore
@@ -130,7 +135,7 @@ export class ThreadRouter {
     } = {},
   ) {
     this.startedAt = ctx.clock.now()
-    ctx.workerHello = () => this.workers.refresh() // a verified hello (hub/server.ts): the supervisor's file is read again, whatever its time and size say
+    ctx.workerHello = () => this.workers.refresh()
     ctx.updateResend = new UpdateResendCards(ctx, {
       held: (id) => this.store.route(id)?.notification,
       route: (n) => this.route(n),
@@ -298,6 +303,11 @@ export class ThreadRouter {
       if (!t || t.archived || threadSessionMode(ctx.config.config, thread) !== 'dedicated')
         return { to: 'fallback', thread, reason: 'worker_unavailable' }
       return this.reach(thread)
+    } else if (kind === 'fleet') {
+      // to the fleet lead's own session (wakes it if parked, like a hand-off); Main only when that thread has no session
+      const own = n.meta.trust === 'agent' && threadSessionMode(ctx.config.config, thread) === 'dedicated'
+      if (own) return this.reach(thread)
+      return n.meta.fleet_type === 'TASK' ? { to: 'fallback', thread, reason: 'worker_unavailable' } : { to: 'main' }
     } else if (!WORKER_KINDS.has(kind) || n.meta.trust !== 'owner') return { to: 'main' }
     if (kind === 'schedule_run') {
       // a job runs in its own thread's session only; a sub-thread without a lead of its own leaves its jobs to main
@@ -316,8 +326,13 @@ export class ThreadRouter {
     return this.reach(lead)
   }
 
+  private switching(thread: string): boolean {
+    return (this.workers.switchingUntil(thread) ?? 0) > this.ctx.clock.now()
+  }
+
   /** Can the thread's session take something now? Not-reachable becomes a fallback to main; a cold one is started by the wake (reach.ts). */
   private reach(thread: string): Decision {
+    if (this.switching(thread)) return { to: 'worker', thread, cold: true }
     const hears = this.workerFeatures(thread) !== undefined
     return reachThread(
       { ctx: this.ctx, file: this.workers.read(), hears, governor: () => this.governor(), notes: this.hubLive },
@@ -334,6 +349,8 @@ export class ThreadRouter {
       this.ctx,
       first.to === 'worker' ? { worker: workerFolder(this.ctx, this.workers.read(), first.thread) } : 'main',
     )
+    const messageId = n.meta.message_id ?? ''
+    if (n.meta.kind === 'wake' && messageId && this.store.route(messageId)) return
     const d = this.decide(n)
     if (supersedes !== undefined && this.store.claimedBy(supersedes) === 'main') throw new SupersededByMain() // main answered the original while this waited
     // an owner message's undo point is taken of the folder its turn runs in, right before each hand-over
@@ -341,7 +358,6 @@ export class ThreadRouter {
       await pointBefore(this.ctx, n, 'main')
       return this.mainEmit(n)
     }
-    const messageId = n.meta.message_id ?? ''
     if (d.to === 'fallback')
       return keepWake(this, n, d.thread, () => this.routeFallback(n, d.thread, d.reason, messageId))
     // the thread's session reads files from its own inbox only: copy them there, or let main have the whole message
@@ -373,6 +389,7 @@ export class ThreadRouter {
     // the same id routed before: never hold it twice. Main runs it now: its point is taken only when the one recorded
     // is of another folder (main may already have run it, and a point of its folder now could hold that turn's edits)
     if (!this.store.addRoute(row, supersedes)) {
+      if (n.meta.kind === 'wake') return // a wake already held for its own session stays there
       // the earlier route row may still wait for the thread's worker: main takes the claim first (with its intent row, in the
       // same step), so only one of them runs it and a stop or crash mid-emit leaves the hand-over for `resume`
       if (!this.claimLate(messageId)) return this.notHandedOver(messageId, d.thread)
@@ -413,9 +430,9 @@ export class ThreadRouter {
     writeThreadWake(this.ctx, this.store, thread, reason)
   }
 
-  arm(row: RouteRow) {
+  arm(row: RouteRow, afterMs?: number) {
     if (row.notification.meta.kind === 'handoff') return // main wrote it: no deadline, and main never answers it for the lead
-    const wait = Math.max(0, row.deadline_at - this.ctx.clock.now())
+    const wait = afterMs ?? Math.max(0, row.deadline_at - this.ctx.clock.now())
     const t = this.ctx.clock.setTimeout(() => {
       this.timers.delete(row.message_id)
       void this.onDeadline(row).catch((e) => {
@@ -425,8 +442,20 @@ export class ThreadRouter {
     this.timers.set(row.message_id, t)
   }
 
+  supervisorGone(file: WorkersFileT | null): boolean {
+    return this.gone.supervisorGone(file, this.ctx.clock.now())
+  }
+
   private async onDeadline(row: RouteRow) {
     if (recheckWake(this, row)) return // a thread session's wake is kept for it (wake-me/drop.ts)
+    // a thread that is changing runtime keeps its message queued until the hold ends (switch-hold.ts)
+    const step = switchStep(
+      this.switchSeen,
+      row.message_id,
+      this.workers.switchingUntil(row.thread_id),
+      this.ctx.clock.now(),
+    )
+    if (step.kind !== 'fall') return this.arm(row, step.ms)
     if (!this.claimLate(row.message_id)) return // the worker got it
     const entry = this.workers.read()?.threads[row.thread_id]
     const reason: ErrorCodeT = entry?.state === 'failed' ? failureReason(entry) : 'worker_unavailable'
@@ -588,22 +617,16 @@ export class ThreadRouter {
     ctx.log.info('thread session fallback', { thread, lead, reason })
     // main has it now: a main session that dies with it in flight must be reported (D39). A scheduled run is not an owner message:
     // the Schedules service reports a run nobody finished.
-    if (n.meta.message_id && n.meta.kind !== 'schedule_run' && n.meta.kind !== 'wake')
+    if (n.meta.message_id && n.meta.kind !== 'schedule_run' && n.meta.kind !== 'wake' && n.meta.kind !== 'fleet')
       ctx.seen.heldForMain(thread, n.meta.message_id)
-    await this.mainEmit({ content: n.content, meta: { ...n.meta, routed: 'fallback', reason } })
+    const fleetWait = fleetFallbackLine(n)
+    await this.mainEmit({
+      content: fleetWait ? `${fleetWait}\n\n${n.content}` : n.content,
+      meta: { ...n.meta, routed: 'fallback', reason },
+    })
     delivered?.()
     noteMainHandled(ctx, n, lead, thread) // what Main took of this thread's own session (deaf.ts)
-    try {
-      // the deadline of a live session says what it was doing (busy, waiting for the owner); any other reason keeps its usual row
-      const said = entry && ownersOwn(n) ? deadlineLine(threadRef(ctx, thread).name, entry) : null
-      await postSystemNotice(
-        ctx,
-        said ?? `Thread session didn't pick this up (${REASON_TEXT[reason] ?? reason}). Main answered.`,
-        { thread: threadRef(ctx, thread) },
-      )
-    } catch (e) {
-      ctx.log.warn('fallback notice not posted', { error: (e as Error).message })
-    }
+    await postFallbackNotice(ctx, n, thread, reason, entry, fleetWait)
   }
 
   /** A session that died while a message waited (failed, stopping, supervisor gone): Main takes it now, as at the deadline. */
@@ -632,6 +655,7 @@ export class ThreadRouter {
         row.notification.meta.kind === 'handoff' ||
         row.notification.meta.kind === 'schedule_run' ||
         row.notification.meta.kind === 'wake' ||
+        row.notification.meta.kind === 'fleet' ||
         !msgThread ||
         leadThreadFor(ctx.config.config, msgThread) === row.thread_id
       if (threadSessionMode(ctx.config.config, row.thread_id) === 'dedicated' && answers) continue
@@ -819,12 +843,12 @@ export class ThreadRouter {
   }
 
   /** Called from the bridge's poll: governor park-all, workers.status and each worker's context (`sendState`). */
-  tick(send: (status: WorkersStatusT) => void, sendState?: (state: SessionStateT) => void): void {
+  tick(send: (status: WorkersStatusT) => void, sendState?: (state: SessionStateT) => void, mainSession?: string): void {
     const { ctx } = this
     const now = ctx.clock.now()
     const file = this.workers.read()
     // every thread session's latest usage reading first, so the governor below sees the newest
-    ctx.usage?.readThreads(ctx.paths.home, file, now)
+    ctx.usage?.readThreads(ctx.paths.home, file, now, mainSession)
     const g = this.governor()
     this.noteSessionStarts(file)
     tellOldSupervisor(ctx, file, this.oldSupervisorTold)
@@ -839,7 +863,10 @@ export class ThreadRouter {
       if (threadSessionMode(ctx.config.config, lead) !== 'dedicated') this.handoffs.closeLead(lead)
     this.expireUnclaimedHandoffs(now)
     void this.deliverHandoffs().catch((e) => ctx.log.warn('hand-offs not delivered', { error: (e as Error).message }))
-    if (file && supervisorFresh(file, now)) this.reportUnanswered(file, now)
+    if (file && supervisorFresh(file, now)) {
+      ctx.peers?.blockInterruptedTasks(file)
+      this.reportUnanswered(file, now)
+    }
     if (g.state === 'park_all' && file && supervisorFresh(file, now)) {
       for (const [id, e] of Object.entries(file.threads)) {
         if (!WORKER_LIVE_STATES.includes(e.state)) {
@@ -881,7 +908,6 @@ export class ThreadRouter {
     if (this.relayListsFeature && sendState)
       this.contextFeed.tick(file, (t) => threadSessionMode(ctx.config.config, t) === 'dedicated', sendState)
   }
-
   /**
    * A thread session that started since the last look (a new session id, or the same one started again; after a bridge
    * restart, each live one once): when its AGENTS.md was changed outside Settings, one quiet line in its thread. Never waited on, never holds it.
@@ -908,13 +934,11 @@ export class ThreadRouter {
         .catch((err) => ctx.log.warn('AGENTS.md start line not posted', { thread, error: (err as Error).message }))
     }
   }
-
   /** Forget the last status so the next tick sends it again (after `ready`). */
   resendStatus(): void {
     this.lastStatusKey = ''
     this.contextFeed.reset()
   }
-
   status(file: WorkersFileT | null, g: GovernorReading, now: number): WorkersStatusT {
     const fresh = supervisorFresh(file, now)
     const cfg = this.ctx.config.config
@@ -923,16 +947,7 @@ export class ThreadRouter {
     for (const t of cfg.threads) {
       if (threadSessionMode(cfg, t.id) !== 'dedicated') continue
       const e = file?.threads[t.id]
-      const item: WorkerStatusItemT = { thread_id: t.id, state: e?.state ?? 'off' }
-      if (e?.model) item.model = e.model
-      if (e?.cwd) item.cwd = e.cwd
-      if (e?.last_turn_at) item.last_turn_at = e.last_turn_at
-      if (e?.parked_at) item.parked_at = e.parked_at
-      if (e?.error) {
-        item.error = e.error.code
-        item.error_at = e.error.at
-      }
-      if (e) Object.assign(item, statusLine(e, now))
+      const item = workerStatusItem(t.id, effectiveRuntime(cfg, t, this.ctx.config.sdkDefault), e, now)
       Object.assign(item, deaf?.get(t.id))
       const w = pendingOf(this.wakes, t.id)
       if (w.total > 0) Object.assign(item, { wakes: w.wakes, wakes_total: w.total })
@@ -952,7 +967,6 @@ export class ThreadRouter {
       ...(mainWakes.total > 0 ? { main_wakes: mainWakes.wakes, main_wakes_total: mainWakes.total } : {}),
     }
   }
-
   private mainWakes(cfg: typeof this.ctx.config.config): ReturnType<typeof pendingOf> {
     const lanes = new Set(this.wakes.allOpen().map((r) => r.lane))
     const all: ReturnType<typeof pendingOf> = { wakes: [], total: 0 }
@@ -966,7 +980,6 @@ export class ThreadRouter {
     all.wakes = all.wakes.slice(0, WAKE_STATUS_MAX)
     return all
   }
-
   close(): void {
     for (const t of this.timers.values()) this.ctx.clock.clearTimeout(t)
     this.timers.clear()

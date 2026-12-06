@@ -59,7 +59,7 @@ extension WorkerManager {
   /// What arrived while a worker was on its way out, once it has gone, however it went.
   func runQueued(_ id: String, after: String?, settings: DedicatedSettings, now t: Double) {
     guard let s = settings.threads[id] else {
-      rt[id]?.pendingPointer = false
+      if settings.sdkThreads[id] == nil { rt[id]?.pendingPointer = false }  // an SDK thread's owed message goes with the hand-over
       return
     }
     if let after {

@@ -187,6 +187,32 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own si
     expect(s.ghCalls()).not.toContain('git/ref') // no branch is read: green's tip does not matter
   })
 
+  it('a commit green reached through a re-dispatched browser pass is six-green for the relays too, with no alert', () => {
+    const s = setup()
+    s.six(A, { browser: 'error' }) // the push run's browser hit a RUNNER fault
+    s.deploy(BETA, [ok(11, A)])
+    s.one()
+    const f = join(s.T, 'status', A)
+    const re = 'https://github.com/owner/talos-app/actions/runs/9001/attempts/1#browser-titan'
+    // the browser row is now the dispatch run's (newest first); the other five stay the push run's
+    writeFileSync(
+      f,
+      `local-ci/browser\tsuccess\tpassed on titan in 9s\tgithub-actions[bot]\t${re}\n${readFileSync(f, 'utf8')}`,
+    )
+    const wf = '.github/workflows/ci-runner.yml'
+    writeFileSync(
+      join(s.T, 'runs', '9001'),
+      `9001\t${wf}\tworkflow_dispatch\tmain\tgithub-actions[bot]\tgithub-actions[bot]\n`,
+    )
+    const r = s.run()
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toContain('its own six statuses read green: ok')
+    expect(s.alerts()).toEqual([])
+    // the same row from a dispatch a person started is not trusted: the commit reads as not six-green
+    writeFileSync(join(s.T, 'runs', '9001'), `9001\t${wf}\tworkflow_dispatch\tmain\tsome-person\tsome-person\n`)
+    expect(s.run().code).not.toBe(0)
+  })
+
   it('a six-green commit that is neither the tip of anything nor newest on main is ok too', () => {
     const s = setup()
     s.six(A)
@@ -788,7 +814,7 @@ describe('where the check runs', () => {
       expect(body).toContain('vars.CI_RELAY_HAND_DEPLOYS')
       expect(body).not.toContain('ci-local.sh')
       expect(JSON.stringify(rel)).not.toContain('continue-on-error') // a failing check is a failed step, visible
-      expect(j.green?.needs).toEqual(['plan', 'ci']) // green waits for nothing of relays: it can never block the move
+      expect(j.green?.needs).toEqual(['plan', 'ci', 'browser-titan']) // green waits for nothing of relays: it can never block the move
       expect(j.close?.needs).toContain('relays')
     },
   )

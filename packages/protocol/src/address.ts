@@ -168,3 +168,48 @@ export function isLoopbackHost(host: string): boolean {
   if (g.slice(0, 7).every((x) => x === 0) && g[7] === 1) return true
   return g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff && (g[6] as number) >> 8 === 127
 }
+
+// ---- the fleet-link allowance ---------------------------------------------------------------------------------------------
+// Tailscale hands out addresses from 100.64.0.0/10 (the carrier-grade NAT range) and fd7a:115c:a1e0::/48, and names ending
+// `.ts.net`. Both ranges are blocked for everyone above. A link between two of the owner's own machines is the one caller
+// that may reach them. Nothing here changes `isBlockedAddress`; a caller opts in by name, and loopback, link-local and the
+// metadata address are outside both ranges, so no spelling of them passes.
+
+/**
+ * True for an address in Tailscale's own ranges: dotted IPv4 inside 100.64.0.0/10, or IPv6 inside fd7a:115c:a1e0::/48.
+ * One spelling per range: a mapped, compatible, NAT64 or 6to4 form of a 100.x address is not tailnet (it stays blocked), and a
+ * zone id or anything that is not exactly an address is false.
+ */
+export function isTailnetAddress(addr: string): boolean {
+  const host = addr.replace(/^\[|\]$/g, '')
+  if (host.includes('%')) return false
+  const v4 = parseIPv4(host)
+  if (v4) return v4[0] === 100 && (v4[1] as number) >= 64 && (v4[1] as number) <= 127
+  const g = parseIPv6(host)
+  return g !== null && g[0] === 0xfd7a && g[1] === 0x115c && g[2] === 0xa1e0
+}
+
+/** A Tailscale MagicDNS name: at least one label, then `.ts.net` (case and a trailing dot ignored). An address is never a name. */
+export function isTailnetName(host: string): boolean {
+  const h = normalizeHost(host)
+  return !isIpLiteral(h) && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+ts\.net$/.test(h)
+}
+
+/**
+ * True when `host` is a MagicDNS name strictly under `suffix`, the owner's own tailnet (`mac.tail1234.ts.net` under
+ * `tail1234.ts.net`). The suffix must itself be a MagicDNS name, so a bare `ts.net`, an empty or missing suffix, or anything
+ * else never matches: with no known own tailnet, no name counts as the owner's.
+ */
+export function isOnTailnet(host: string, suffix: string | undefined): boolean {
+  if (suffix === undefined) return false
+  const s = normalizeHost(suffix)
+  return isTailnetName(s) && isTailnetName(host) && normalizeHost(host).endsWith(`.${s}`)
+}
+
+/**
+ * The fleet-link version of "may Talos contact this address": a public address, or an address in Tailscale's ranges. Only a
+ * caller that makes a link between the owner's own machines asks this; every other caller keeps `isBlockedAddress`.
+ */
+export function isFleetLinkAddress(addr: string): boolean {
+  return isTailnetAddress(addr) || !isBlockedAddress(addr)
+}

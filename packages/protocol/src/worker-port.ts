@@ -67,6 +67,8 @@ export type WorkerThread = {
   model: string
   effort: string | null
   parentCwd: string | null
+  /** What runs the thread: `cli` (a pane; absent too) or `sdk` (the SDK runner, apps/bridge/src/sdk-thread/): the pane engine skips an sdk thread. */
+  runtime?: 'cli' | 'sdk'
   /** The thread's name in config.json, for its notices (its id when it has none). */
   name?: string | null
   /** Minutes of no activity before the session is parked. */
@@ -75,6 +77,8 @@ export type WorkerThread = {
   compactWindow?: number
   /** session_opts.mcp_allow: absent = no list; a list, even empty = strict. */
   mcpAllow?: string[]
+  /** session_opts.fleet_lead is on: the thread's session is pre-allowed `fleet_send` (nothing else is). Absent: not the fleet lead. */
+  fleetLead?: true
   /** The plugins switched on at the owner's user scope now (`<name>@<marketplace>`): a change restarts the session after its turn. */
   plugins?: string[]
   /** The thread's own `plugins` list in config.json (`<name>@<marketplace>`), as written: switched on for this thread's launch only, when installed. Absent: none. */
@@ -135,6 +139,16 @@ export type WorkerPlanRequest = {
   baseEnv: Record<string, string>
   /** The update check's plan: the same launch and spec hash, nothing written. */
   dry?: boolean
+  /**
+   * The plan is for an SDK session: with no MCP list its launch names the worker's own talos-app-only file even in the agent folder, which
+   * the SDK child then reads strictly (a headless child starts every project server nobody answered for, where a pane asks first).
+   */
+  sdk?: true
+  /**
+   * Set only by the Mac host's gate (macGate.plan), on an SDK plan, after the seal holds and the app's sandbox profile for the folder is in
+   * force: the one plan that may take a case-folding disk (a Mac's own). A CLI plan never has it.
+   */
+  macHost?: true
 }
 
 /** Why a start is going to be refused whatever happens (so a doomed start never parks another session to make room). */
@@ -197,6 +211,11 @@ export interface WorkerPort {
     newSessionId(): string
     /** Where Claude Code kept this session's transcript (the worker's own config folder), or null when it cannot be found. */
     transcriptPath?(cwd: string, sessionId: string, env: Record<string, string>): string | null
+    /**
+     * The conversation the pane with this pid really runs now (it moves on the owner's /clear or /resume, and the launch's own
+     * id is then stale), or null when it cannot be told. Asked before a park so the next start resumes the right one.
+     */
+    liveSessionId?(pid: number, env: Record<string, string>): Promise<string | null>
   }
   /** The platform's own facts and the hooks the owner's answers come through. */
   platform: {
@@ -215,5 +234,11 @@ export interface WorkerPort {
   }
   /** One system row into a thread; none: the notices are recorded and not sent. */
   post?(thread: string, text: string): Promise<WorkerPostOutcome>
+  /**
+   * The SDK runner beside this lifecycle (the TypeScript supervisor only; apps/bridge/src/sdk-thread/): a thread is owned by one side at
+   * a time, and a switch waits for the side that has it. `owns`: the runner still holds this thread (a session, or its hand-over not done),
+   * so no pane starts for it. `live`: SDK sessions that hold a slot under max_live, counted with the panes.
+   */
+  sdk?: { owns(threadId: string): boolean; live(): number }
   audit(event: string, fields?: Record<string, string>): void
 }

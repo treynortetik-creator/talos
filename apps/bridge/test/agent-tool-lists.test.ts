@@ -66,6 +66,8 @@ describe('agent tool name lists', () => {
       'read_inbound',
       'memory_note_read',
       'handoff',
+      'fleet_send',
+      'fleet_status',
       'restart_main',
       'screen_shot',
       'screen_click',

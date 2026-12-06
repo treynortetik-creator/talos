@@ -2,16 +2,24 @@
 // owner's `session.control {action:'type_command'}` after osig, dedupe and checkSessionControl. The line goes through the
 // same writer the phone terminal types with (term/wiring.ts), `/<name> <args>` first and one Enter after. What the pane
 // then printed comes back as ONE system row in the thread. Nothing here is a second way to write to a pane.
-import { isInteractiveBuiltin, leadThreadFor, MAIN_TMUX_SESSION, redact, typedCommandLine } from '@talos-app/protocol'
+import {
+  isInteractiveBuiltin,
+  leadThreadFor,
+  MAIN_TMUX_SESSION,
+  redact,
+  typedCommandLine,
+  WAKE_COMMAND_MAX,
+} from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { keyRefusal } from '../supervisor/key-guard.ts'
 import { inputBox, stripEscapes } from '../supervisor/screen.ts'
 import { sessionOfTarget } from '../term/wiring.ts'
+import { configSdkIds, writeControl } from '../worker/files.ts'
 
 /** The pane of a tmux session, as far as typing a command needs it (a real tmux in production, a fake in tests). */
 export interface PaneIO {
   /** The session's live pane id, or null when there is no session or its pane is dead. */
-  livePane(session: string): Promise<string | null>
+  livePane(session: string, expectedPid?: number): Promise<string | null>
   /** The owner's keys: the normal `send-keys -H` after leaving copy mode, as the terminal view's typing does. */
   write(session: string, paneId: string, bytes: Uint8Array): Promise<boolean>
   /** The screen and a little history as rows, or null when tmux did not answer. */
@@ -25,6 +33,7 @@ export const TYPED_WORDS = {
   threadGone: 'That thread is gone or archived, so nothing was typed.',
   busy: 'A turn is running in the session. Send this again when the turn ends.',
   typeFailed: "Couldn't type into the session.",
+  tooLong: 'That command is too long to send.',
   enterFailed: "Couldn't press Enter in the session, so the command was not run. The line was cleared.",
   inputNotClear: "The session's input isn't clear: open the terminal to check.",
   interactive: "Opened in the session's terminal: finish it there.",
@@ -88,6 +97,11 @@ export function threadGone(ctx: BridgeContext, thread: string): boolean {
   return !t || t.archived === true
 }
 
+export function sdkLeadFor(ctx: BridgeContext, thread: string): string | undefined {
+  const lead = leadThreadFor(ctx.config.config, thread)
+  return lead && configSdkIds(ctx.paths.home).has(lead) ? lead : undefined
+}
+
 type Plan = { session: string; paneId: string; main: boolean }
 
 /**
@@ -104,7 +118,7 @@ export async function findPane(ctx: BridgeContext, io: PaneIO, thread: string): 
 }
 
 export type TypedOutcome = {
-  result: { ok: boolean; code?: 'worker_unavailable' | 'internal'; text: string }
+  result: { ok: boolean; code?: 'worker_unavailable' | 'internal' | 'args_invalid'; text: string }
   /** Reads what the pane printed and posts the one row. Run after the result is recorded; never rejects. */
   after?: () => Promise<void>
 }
@@ -120,6 +134,9 @@ export async function typeCommand(
 ): Promise<TypedOutcome> {
   const io = ctx.panes
   if (threadGone(ctx, f.thread_id)) return { result: { ok: false, text: TYPED_WORDS.threadGone } }
+  // an SDK thread has no pane: the command goes to its runner as a wake, and the runner answers in the thread (sdk-thread/wiring.ts)
+  const lead = sdkLeadFor(ctx, f.thread_id)
+  if (lead) return sendToSdkThread(ctx, { ...f, thread_id: lead })
   const plan = io ? await findPane(ctx, io, f.thread_id) : null
   if (!io || !plan) return { result: { ok: false, code: 'worker_unavailable', text: TYPED_WORDS.notRunning } }
   const { session, paneId } = plan
@@ -159,6 +176,35 @@ export async function typeCommand(
       }
     },
   }
+}
+
+/**
+ * A command for an SDK thread: written as a `command` wake the SDK runner reads on its next tick, which types it into the session (or
+ * answers why not, in the thread). The owner's answer here is the same "typed" line a pane gives; a line too long to carry is refused.
+ */
+function sendToSdkThread(ctx: BridgeContext, f: { thread_id: string; command: string; args?: string }): TypedOutcome {
+  const line = typedCommandLine(f.command, f.args)
+  if (line.length > WAKE_COMMAND_MAX) return { result: { ok: false, code: 'args_invalid', text: TYPED_WORDS.tooLong } }
+  try {
+    writeControl(
+      ctx.paths.home,
+      {
+        v: 1,
+        thread_id: f.thread_id,
+        message_ids: [],
+        at: new Date(ctx.clock.now()).toISOString(),
+        reason: 'control',
+        action: 'command',
+        text: line,
+        by: 'owner',
+      },
+      (msg, fields) => ctx.log.warn(msg, fields),
+    )
+  } catch (e) {
+    ctx.log.warn('slash command not written', { error: (e as Error).message })
+    return { result: { ok: false, code: 'internal', text: TYPED_WORDS.typeFailed } }
+  }
+  return { result: { ok: true, text: TYPED_WORDS.typed(line) } }
 }
 
 /** Reads the pane until two reads in a row agree (and differ from before the Enter), at most SETTLE_POLLS reads. */

@@ -79,7 +79,7 @@ export const REDELIVERED_PREFIX =
   "(Talos sent this again because the last turn ended without an answer. If you already acted on it, don't do it twice.)"
 
 /** The notice as it goes out the second time: the same owner trust and ids, marked in meta and in its first line. Never mutates the held one. */
-export function redelivered(n: Notification, why: 'missed' | 'stall' | 'update' | 'retry'): Notification {
+export function redelivered(n: Notification, why: 'missed' | 'stall' | 'update' | 'retry' | 'handoff'): Notification {
   const prefix =
     why === 'update' ? UPDATE_REDELIVERED_PREFIX : why === 'retry' ? RETRY_REDELIVERED_PREFIX : REDELIVERED_PREFIX
   return { content: `${prefix}\n${n.content}`, meta: { ...n.meta, redelivered: why } }

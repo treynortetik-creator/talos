@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { CARD_CODE_FEATURE } from '@talos-app/protocol'
 import { fakeClock, mkFrame } from '@talos-app/testkit'
 import { type Harness, startHarness } from '../helpers.ts'
+import { fakeOpener } from '../term/fake-source.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 export const START_ISO = '2026-10-28T15:00:00.000Z'
@@ -44,26 +45,33 @@ export async function startReplay(
   const clock = fakeClock(START_ISO)
   const h = await startHarness({
     clock,
-    // the shell tier is a Mac's: the golden's feature list must not depend on the machine it was recorded on
-    // and Voice on this Mac is a Mac's too (voice-local/1): both pinned, so Linux CI records the same golden
-    bridge: { term: { platform: 'darwin' }, voice: { mac: true } },
     ...(opts.pinApp === false ? { pinApp: false } : {}),
-    // a `peer link` card: the relay lists card-code/1 and the command is a stand-in that prints the code (the real one calls the relay's HTTP API)
-    ...(opts.peerLink
-      ? {
-          relay: { relayFeatures: ['schedules/1', CARD_CODE_FEATURE] },
-          bridge: {
-            term: { platform: 'darwin' as const },
-            voice: { mac: true }, // this block replaces the pinned bridge above, so the Voice pin goes here too (Linux recorded tts:false)
+    bridge: {
+      // Replay the recorded Mac's capabilities even on machines without tmux.
+      term: {
+        platform: 'darwin',
+        openSource: fakeOpener().open,
+        writeKeys: async () => false,
+        panes: {
+          livePane: async () => null,
+          write: async () => false,
+          capture: async () => null,
+          captureEscaped: async () => null,
+        },
+      },
+      voice: { mac: true },
+      ...(opts.peerLink
+        ? {
             inbound: {
               runCli: async (_a: string[], io: { out(l: string): void }) => {
                 if (_a[1] === 'link') io.out(REPLAY_LINK_CODE)
                 return 0
               },
             },
-          },
-        }
-      : {}),
+          }
+        : {}),
+    },
+    ...(opts.peerLink ? { relay: { relayFeatures: ['schedules/1', CARD_CODE_FEATURE] } } : {}),
     ...(opts.permissionRelay ? { config: (c) => ({ ...c, permission_relay: true }) } : {}),
   })
   const marks: Array<{ frames: number; notes: number; text: string }> = []

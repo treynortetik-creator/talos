@@ -75,7 +75,8 @@ export const WAKE_NOTICE = {
   stale: `Talos did not {what}: the request was more than ${WAKE_MAX_AGE_MS / 60_000} minutes old when it was read. Ask again if it is still needed.`,
 } as const
 
-export type WakeControlActionT = Exclude<WakeFileT['action'], 'pointer'>
+/** The taps of a thread's session; a `command` is a line for an SDK session's input, not a tap, and has no gap, cap or notice of its own. */
+export type WakeControlActionT = Exclude<WakeFileT['action'], 'pointer' | 'command'>
 type ControlAction = WakeControlActionT
 /** `{done}`: what was carried out. */
 export const WAKE_DONE: Record<Exclude<ControlAction, 'fresh'>, string> = {
@@ -151,7 +152,7 @@ export function wakeDoneNotice(
   wake: WakeFileT,
   o: { transcriptPath?: string; busy?: boolean } = {},
 ): string | undefined {
-  if (wake.action === 'pointer') return undefined
+  if (wake.action === 'pointer' || wake.action === 'command') return undefined
   const reason = WAKE_REASON_TEXT[wake.reason]
   if (wake.action === 'restart' && o.busy) return fill(WAKE_NOTICE.restart_after_turn, { reason })
   if (wake.action !== 'fresh') return fill(WAKE_NOTICE.done, { done: WAKE_DONE[wake.action], reason })
@@ -160,16 +161,29 @@ export function wakeDoneNotice(
     : fill(WAKE_NOTICE.fresh_done_no_path, { reason })
 }
 
+export function wakeAgeRefusal(
+  action: ControlAction,
+  stamp: string,
+  now: number,
+): Extract<WakeDecisionT, { take: false }> | undefined {
+  const at = Date.parse(stamp)
+  if (!Number.isFinite(at) || now - at > WAKE_MAX_AGE_MS)
+    return {
+      take: false,
+      audit: 'wake_stale',
+      why: 'too_old',
+      notice: fill(WAKE_NOTICE.stale, { what: WAKE_WHAT[action] }),
+    }
+  if (at - now > WAKE_MAX_FUTURE_MS) return { take: false, audit: 'wake_stale', why: 'in_future' }
+}
+
 export function wakeDecision(i: WakeDecisionInputT): WakeDecisionT {
   const w = i.wake
-  if (w.action === 'pointer') return { take: true, counted: false }
+  // a `command` is the SDK runner's own (it checks its age itself); a pane reader drops it before it gets here (wake-reader.ts)
+  if (w.action === 'pointer' || w.action === 'command') return { take: true, counted: false }
   const action: ControlAction = w.action
-  const what = WAKE_WHAT[action]
-
-  const at = Date.parse(w.at)
-  if (!Number.isFinite(at) || i.now - at > WAKE_MAX_AGE_MS)
-    return { take: false, audit: 'wake_stale', why: 'too_old', notice: fill(WAKE_NOTICE.stale, { what }) }
-  if (at - i.now > WAKE_MAX_FUTURE_MS) return { take: false, audit: 'wake_stale', why: 'in_future' }
+  const stale = wakeAgeRefusal(action, w.at, i.now)
+  if (stale) return stale
 
   if ((WAKE_IDLE_ONLY_ACTIONS as readonly string[]).includes(action) && !i.threadIdle)
     return { take: false, audit: 'wake_refused', why: 'busy', notice: WAKE_NOTICE.busy }

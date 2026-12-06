@@ -8,7 +8,7 @@
 import { z } from 'zod'
 import { CompactWindowRead, CompactWindowStrict } from './compact-window.ts'
 import { TABS_WANTED_FILE, WorkerDialog } from './dialog-files.ts'
-import { HubPermOver, HubPermToolUse } from './hub-perm-over.ts'
+import { HubPermAck, HubPermOver, HubPermSdk, HubPermToolUse } from './hub-perm-over.ts'
 import { IsoTs, ThreadId } from './ids.ts'
 import { ThreadPluginList } from './plugin-name.ts'
 import { SpecHash } from './spec-hash.ts'
@@ -22,6 +22,13 @@ import { WORKERS_UNREADABLE_KEY } from './workers-unreadable.ts'
 /** `shared` = the main session answers (option B, the default). `dedicated` = the thread's own worker session. */
 export const ThreadSessionMode = z.enum(['shared', 'dedicated'])
 export type ThreadSessionModeT = z.infer<typeof ThreadSessionMode>
+
+/**
+ * What runs a thread's session (specs/sdk-ab-thread.md): `cli` = a Claude Code pane (the default; absent reads the same), `sdk` = the
+ * Agent SDK runner in the bridge. A value this build cannot read is `cli`. The pane engines skip an `sdk` thread.
+ */
+export const ThreadRuntime = z.enum(['cli', 'sdk'])
+export type ThreadRuntimeT = z.infer<typeof ThreadRuntime>
 
 /** A `--model` value for a worker: `inherit` (same as main) or an alias / model id. Same grammar as ModelValue. */
 export const WorkerModel = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._[\]-]{0,79}$/)
@@ -72,6 +79,8 @@ export const ThreadSessionOptsStrict = z.object({
   mcp_allow: McpAllowList.optional(),
   /** Mac-only (`THREAD_SESSION_OPT_ROWS`): the thread's session may run `errors list` and `errors show`. */
   ops_read: z.boolean().optional(),
+  /** Mac-only (`THREAD_SESSION_OPT_ROWS`): the fleet lead (`fleet_send`; fleet messages land here). */
+  fleet_lead: z.boolean().optional(),
 })
 
 /**
@@ -87,6 +96,7 @@ export const ThreadSessionOpts = z.object({
   mcp_allow: McpAllowRead,
   /** A value this build cannot read is absent (off), never on. */
   ops_read: z.boolean().optional().catch(undefined),
+  fleet_lead: z.boolean().optional().catch(undefined),
 })
 export type ThreadSessionOptsT = z.infer<typeof ThreadSessionOpts>
 
@@ -395,9 +405,10 @@ export type WorkerLaunchedT = z.infer<typeof WorkerLaunched>
 /**
  * Why a session is parked or on its way out (`stopped_why`), as the supervisor recorded it at the park or stop: the idle limit,
  * the live cap (another thread needed the slot), the owner (a tap, a park), a crash, an interruption (the Mac or the app went
- * away mid-turn), a restart, or the usage governor. A value this build does not know reads as `unknown` for that entry only.
+ * away mid-turn), a restart, the usage governor, or `steer_silence` (Talos ended a silent SDK child to deliver a waiting message; the owner did nothing). A value this build does not know reads as `unknown` for that entry only.
  */
-export const WORKER_STOPPED_WHY = ['idle', 'cap', 'owner', 'crash', 'interrupted', 'restart', 'governor'] as const
+const PANE_STOPPED_WHY = ['idle', 'cap', 'owner', 'crash', 'interrupted', 'restart', 'governor'] as const
+export const WORKER_STOPPED_WHY = [...PANE_STOPPED_WHY, 'steer_silence'] as const
 export const WorkerStoppedWhy = z.enum([...WORKER_STOPPED_WHY, 'unknown'])
 export type WorkerStoppedWhyT = z.infer<typeof WorkerStoppedWhy>
 /** `needs_you.kind`, in UTF-16 units: what the session waits on the owner for, in the supervisor's words (a dialog's name). */
@@ -550,6 +561,12 @@ export const WorkerEntry = z.object({
   pointer_hold: WorkerPointerHold.nullish().catch(undefined),
   /** Claude Code's own wait at a usage limit, first seen on the pane (worker-limit-wait.ts). A value that does not fit reads as none. */
   limit_wait: WorkerLimitWait.nullish().catch(undefined),
+  /**
+   * What runs this entry: `sdk` = an Agent SDK session inside the bridge (apps/bridge/src/sdk-thread/), no tmux pane; absent = a
+   * Claude Code pane, as always. An older reader strips the key (it is not in its schema) and reads the entry as a pane that is
+   * not there; a value this build does not know reads as none.
+   */
+  runtime: z.literal('sdk').optional().catch(undefined),
 })
 export type WorkerEntryT = z.infer<typeof WorkerEntry>
 
@@ -643,7 +660,7 @@ export function supervisorFresh(file: WorkersFileT | null, now: number): boolean
 }
 
 // The wake file's schema lives in wake-file.ts (moved out to keep this file under 1,000 lines); re-exported for its readers.
-export { WakeFile, type WakeFileT } from './wake-file.ts'
+export { WAKE_COMMAND_MAX, WakeFile, type WakeFileT } from './wake-file.ts'
 
 /**
  * Files under `$TALOS_APP_HOME/workers/<thread>/`: `wake` and `control` (hub writes, supervisor consumes and deletes), `nonce` (the
@@ -776,7 +793,7 @@ export const HubPerm = z
       .optional()
       .catch(undefined),
   })
-  .extend(HubPermToolUse)
+  .extend({ ...HubPermToolUse, ...HubPermSdk })
 export type HubPermT = z.infer<typeof HubPerm>
 /**
  * hook → hub: the kit's action rules (kit/hooks/action-rules.py, audit item 28). An "ask first" rule's approval is the owner's
@@ -830,6 +847,7 @@ export const HubWorkerLine = z.discriminatedUnion('t', [
   HubRpc,
   HubPerm,
   HubPermOver,
+  HubPermAck,
   HubAskRule,
   HubRuleTake,
   HubRuleNotice,
@@ -911,6 +929,7 @@ export const StatusNeedsYou = z.object({
 export type StatusNeedsYouT = z.infer<typeof StatusNeedsYou>
 
 export const WorkerStatusItem = z.object({
+  runtime: ThreadRuntime.optional().catch(undefined),
   thread_id: ThreadId,
   state: WorkerStatusState,
   model: WorkerModel.optional().catch(undefined),
@@ -918,9 +937,7 @@ export const WorkerStatusItem = z.object({
   last_turn_at: IsoTs.optional().catch(undefined),
   parked_at: IsoTs.optional().catch(undefined),
   error: WorkerStatusFailure.optional(),
-  // Added for the app's status line (what the session is doing, in words). Each is optional and reads as none when it does not
-  // fit, so an older bridge (none sent) and a newer one (a value this build cannot read) never cost the frame. An older page
-  // strips them.
+  // Optional status details preserve compatibility with older bridges and pages.
   /** When the failure was recorded. Its detail stays on the Mac (it can name paths). */
   error_at: IsoTs.optional().catch(undefined),
   /** What the session waits on the owner for: `kind` one of WORKER_NEEDS_YOU_KINDS, else "a prompt"; `step` what to do at the Mac when "answer it" is wrong. */

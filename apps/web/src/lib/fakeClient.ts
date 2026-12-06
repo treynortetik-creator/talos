@@ -41,6 +41,7 @@ import {
   newUlid,
   ownValue,
   payloadHash,
+  READINESS_FEATURE,
   RECOVER_SENT_TEXT,
   type RouteRes,
   resolveThreadsPatch,
@@ -54,6 +55,8 @@ import {
   TERM_SHELL_FEATURE,
   TERM_TYPE_FEATURE,
   TERM_VIEW_FEATURE,
+  THREAD_TRACE_FEATURE,
+  THREAD_TRACE_PAGE_FEATURE,
   textTypeOfFile,
   threadPatchIssue,
   writeSwitchOnFirstUse,
@@ -82,6 +85,7 @@ import { createFakeMemoryFolders } from './fakeMemoryFolders.ts'
 import { createFakeSchedules, type FakeSchedulesClient } from './fakeSchedules.ts'
 import { createFakeSession, type FakeAgentsMode, type FakeModMode, type FakeSession } from './fakeSession.ts'
 import { createFakeTerm, type FakeTerm } from './fakeTerm.ts'
+import { createFakeTrace, type FakeTrace } from './fakeTrace.ts'
 import {
   createFakeFiles,
   createFakeFolders,
@@ -95,6 +99,7 @@ import {
 } from './fakeV2.ts'
 import { createFakeVoiceLocal, type FakeVoiceLocal } from './fakeVoiceLocal.ts'
 import { HttpError } from './http.ts'
+import type { TraceClient } from './traceClient.ts'
 import type {
   AgentsMdClient,
   BugReportClient,
@@ -175,6 +180,9 @@ export function seedState(): ClientState {
         'files-put/1',
         'files-sent/1',
         'memory-roots/1',
+        READINESS_FEATURE,
+        THREAD_TRACE_FEATURE, // the fake Mac keeps an SDK thread's trace (lib/fakeTrace.ts)
+        THREAD_TRACE_PAGE_FEATURE, // and pages it back from the newest
         'voice-local/1',
         'run/1',
         'themes/2',
@@ -187,6 +195,8 @@ export function seedState(): ClientState {
       features_at: '2026-10-28T15:00:00.000Z',
     },
     relayFeatures: [
+      READINESS_FEATURE,
+      THREAD_TRACE_PAGE_FEATURE,
       'schedules/1',
       'schedules/2',
       'heartbeat/1',
@@ -294,6 +304,9 @@ export type FakeClient = TalosClient & {
   readonly session: FakeSession
   /** The made-up tmux pane behind the terminal view: print into it, make the relay drop output, end the view. */
   readonly fakeTerm: FakeTerm
+  /** The made-up trace behind "Behind the curtain": add an item, set the streaming text, fail the next read. */
+  readonly fakeTrace: FakeTrace
+  readonly trace: TraceClient
   /** The made-up browser behind the Browser panel: its tabs and pages, what it was sent, closing the view. */
   readonly fakeBrowser: FakeBrowser
   /** The fake bridge raises a tool-permission card for the agent's call (a stored Always allow never answers it: Claude Code does, from its settings file). */
@@ -394,6 +407,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
     const frame = { v: 1, type, id: newUlid(), ts: iso(), ...fields }
     for (const l of listeners.get(type) ?? []) l(frame as never)
   }
+  const fakeTrace = createFakeTrace({ macOnline: () => store.getState().presence.bridge_online })
   const fakeTerm = createFakeTerm({ emit, macOnline: () => store.getState().presence.bridge_online })
   const fakeBrowser = createFakeBrowser({ emit, macOnline: () => store.getState().presence.bridge_online })
   const alwaysTools = createFakeAlwaysTools({
@@ -553,6 +567,12 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
   })
 
   const client: FakeClient = {
+    async readReadiness() {
+      return {
+        claude: { found: true, tooOld: false },
+        account: { signedIn: true, planLabel: 'Claude Pro Subscription', problem: null },
+      }
+    },
     store,
     session,
     async sendOwnerFrame(frame) {
@@ -580,7 +600,8 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
       if (frame.type === 'agent.recover') {
         const failed = failNextRecover
         failNextRecover = null
-        const text = failed ?? RECOVER_SENT_TEXT
+        const text =
+          failed ?? (frame.action === 'restart' ? RECOVER_SENT_TEXT : `Asked the supervisor to ${frame.action} Main.`)
         queueMicrotask(() =>
           emit('agent.recover.result', { control_id: frame.control_id, ok: failed === null, text, at: iso() }),
         )
@@ -621,6 +642,8 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
     raisePermissionCard: alwaysTools.raise,
     term: fakeTerm,
     fakeTerm,
+    trace: fakeTrace,
+    fakeTrace,
     browser: fakeBrowser,
     fakeBrowser,
     fakeFolders,

@@ -215,6 +215,10 @@ PL_OUT="$(mktemp)"
 if bash scripts/path-leak-test.sh >"$PL_OUT" 2>&1; then ok "path-leak-test.sh: $(grep -c '^  ok' "$PL_OUT") cases green"
 else bad "path-leak-test.sh is red"; grep 'FAIL' "$PL_OUT" | head -20; fi
 rm -f "$PL_OUT"
+KA_OUT="$(mktemp)"
+if bash scripts/keychain-acl-check-test.sh >"$KA_OUT" 2>&1; then ok "keychain-acl-check-test.sh: $(grep -c '^  ok' "$KA_OUT") cases green"
+else bad "keychain-acl-check-test.sh is red"; grep 'FAIL' "$KA_OUT" | head -20; fi
+rm -f "$KA_OUT"
 NC_OUT="$(mktemp)"
 if bash scripts/nested-code-test.sh >"$NC_OUT" 2>&1; then ok "nested-code-test.sh: $(grep -c '^  ok' "$NC_OUT") cases green"
 else bad "nested-code-test.sh is red"; grep 'FAIL' "$NC_OUT" | head -20; fi

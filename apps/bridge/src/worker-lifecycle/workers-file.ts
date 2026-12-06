@@ -88,9 +88,15 @@ export function setWorkersOn(read: () => boolean): void {
   workersOn = read
 }
 
-export function writeWorkersFile(home: string, file: WorkersFileT): void {
+export function writeWorkersFile(home: string, file: WorkersFileT, asideSource?: string): void {
   ensureDir(home)
-  writeFileAtomic(workersJsonPath(home), `${JSON.stringify(file, null, 2)}\n`, 0o600)
+  const published: Record<string, unknown> = { ...file }
+  if (asideSource !== undefined) delete published[WORKERS_UNREADABLE_KEY]
+  const json = JSON.stringify(published, null, 2)
+  // Insert the validated object before the final newline and closing brace.
+  const text =
+    asideSource === undefined ? json : `${json.slice(0, -2)},\n  "${WORKERS_UNREADABLE_KEY}": ${asideSource}\n}`
+  writeFileAtomic(workersJsonPath(home), `${text}\n`, 0o600)
 }
 
 const isThread = (id: string) => ThreadId.safeParse(id).success

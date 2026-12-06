@@ -88,6 +88,37 @@ function readState(home: string, threadId: string): { st: WakeStateT; unreadable
   return { st: none, unreadable: true }
 }
 
+/** Decide a control on the current session and record counted requests before either runtime acts. */
+export function decideControl(
+  d: { home: string; wallMs(): number; audit(event: string, fields: Record<string, string>): void },
+  wake: WakeFileT,
+  idle: boolean,
+) {
+  const threadId = wake.thread_id
+  const { st, unreadable } = readState(d.home, threadId)
+  if (unreadable) d.audit('wake_state_unreadable', { thread: threadId })
+  const recentTaken = st.taken.map((t) => t.at)
+  const dec = wakeDecision({ wake, now: d.wallMs(), recentTaken, threadIdle: idle })
+  if (dec.take && dec.counted) {
+    // recorded before it is carried out: a restart or fresh start whose count cannot be written down is not carried out (the
+    // cap must hold). A park or resume writes nothing and is never refused but as stale (a lost governor park costs plan usage).
+    // Counted whatever it then does: the count bounds a loop of requests, and a held start is part of one too.
+    const taken = [...st.taken, { at: Date.parse(wake.at), action: wake.action as WakeCappedActionT }]
+    const next: WakeStateT = { v: 1, taken: taken.slice(-WAKE_STATE_TAKEN_MAX) }
+    try {
+      writeFileAtomic(join(workerDir(d.home, threadId), WORKER_FILES.wakeState), JSON.stringify(next), 0o600)
+    } catch (e) {
+      d.audit('wake_state_not_written', {
+        thread: threadId,
+        action: wake.action,
+        error: String((e as Error)?.message ?? e),
+      })
+      return null
+    }
+  }
+  return dec
+}
+
 /**
  * What the reader needs of a thread's session: its state, a park waiting for its turn (and its deadline), a start queued after a
  * park, a start held for a session slot.
@@ -168,34 +199,17 @@ export class WakeReader {
       return this.d.audit('wake_dropped', f)
     }
     const wake = got.wake
+    // a slash command is for an SDK session's input: a pane thread never gets one, and one that is here is not carried out
+    if (wake.action === 'command') return this.d.audit('wake_dropped', { thread: threadId, why: 'not_sdk' })
     if (wake.action === 'pointer') return act(wake) // always taken, never counted, no line (its staleness is onWake's)
     const w0 = session()
     const idle = w0?.entry.state !== 'busy' && !w0?.turnWait
-    const { st, unreadable } = readState(this.d.home, threadId)
-    if (unreadable) this.d.audit('wake_state_unreadable', { thread: threadId })
-    const recentTaken = st.taken.map((t) => t.at)
-    const dec = wakeDecision({ wake, now: this.d.wallMs(), recentTaken, threadIdle: idle })
+    const dec = decideControl(this.d, wake, idle)
+    if (!dec) return
     if (!dec.take) {
       this.d.audit(dec.audit, { ...wakeAudit(wake, dec.why) })
       if (dec.notice) this.sayRefusal(threadId, wake.action, dec.notice)
       return
-    }
-    if (dec.counted) {
-      // recorded before it is carried out: a restart or fresh start whose count cannot be written down is not carried out (the
-      // cap must hold). A park or resume writes nothing and is never refused but as stale (a lost governor park costs plan usage).
-      // Counted whatever it then does: the count bounds a loop of requests, and a held start is part of one too.
-      const taken = [...st.taken, { at: Date.parse(wake.at), action: wake.action as WakeCappedActionT }]
-      const next: WakeStateT = { v: 1, taken: taken.slice(-WAKE_STATE_TAKEN_MAX) }
-      try {
-        writeFileAtomic(join(workerDir(this.d.home, threadId), WORKER_FILES.wakeState), JSON.stringify(next), 0o600)
-      } catch (e) {
-        this.d.audit('wake_state_not_written', {
-          thread: threadId,
-          action: wake.action,
-          error: String((e as Error)?.message ?? e),
-        })
-        return
-      }
     }
     const before = look(w0)
     await act(wake)

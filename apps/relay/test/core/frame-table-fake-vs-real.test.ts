@@ -4,12 +4,42 @@
 // refused or not (and the code), acked, stored (stamped with a relay seq), passed on to the Mac, passed on to the
 // other apps, kept for a Mac that reconnects after it said "delivered" (consumable), and whether a foreign device's
 // signature was refused. The two must agree on every one of them.
+import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { createDeviceKey, DIRECTION_TYPES, FRAME_TYPES, signChallenge } from '@talos-app/protocol'
-import { FakeRelay, mkFrame, NodeWebSocket, TEST_DEVICE_HEADER, TEST_UNPINNED_HEADER, t } from '@talos-app/testkit'
+import {
+  ASK_TABS_FEATURE,
+  BROWSER_CLICK_MODS_FEATURE,
+  BROWSER_VIEW_FEATURE,
+  CARD_CODE_FEATURE,
+  createDeviceKey,
+  DIRECTION_TYPES,
+  FEATURES_MAX_V1,
+  FRAME_TYPES,
+  GENERIC_SELECT_FEATURE,
+  READY_GATED_FEATURES,
+  READY_WIDE_FEATURE,
+  signChallenge,
+  TURN_PUSH_FEATURE,
+  USAGE_SPEND_FEATURE,
+  WIDE_FEATURES_FEATURE,
+} from '@talos-app/protocol'
+import {
+  FakeApp,
+  FakeBridge,
+  type FakeBridgeOptions,
+  FakeRelay,
+  mkFrame,
+  NodeWebSocket,
+  sleep,
+  TEST_DEVICE_HEADER,
+  TEST_UNPINNED_HEADER,
+  t,
+} from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { registerRelayFeature, resetRelayFeatures } from '../../src/core/features.ts'
 import { type Replay, START_ISO, startReplay, uid } from '../replay/replay-harness.ts'
+import { startTestRelay, type TestRelay } from './harness.ts'
 
 vi.setConfig({ testTimeout: t(600_000) })
 
@@ -72,6 +102,7 @@ async function realRig(): Promise<Rig & { replay: Replay }> {
         rp.clock.advance(100)
         const sock = a as Parameters<Replay['appSend']>[0]
         await rp.appSend(sock, f)
+        await settle()
       },
       async close() {
         a.at.onClose()
@@ -97,30 +128,49 @@ async function realRig(): Promise<Rig & { replay: Replay }> {
 
 // ---- the kit's fake relay -----------------------------------------------------------------------------------------
 
+type ProbeSocket = InstanceType<typeof NodeWebSocket>
+
+async function roundTrip(ws: ProbeSocket): Promise<void> {
+  if (ws.readyState === ws.CLOSED) return
+  const controller = new AbortController()
+  const options = { signal: controller.signal }
+  // Socket events arrive on a later turn. A close also settles a probe that the relay refused by closing.
+  if (ws.readyState === ws.OPEN) ws.ping()
+  try {
+    await Promise.race([once(ws, 'pong', options), once(ws, 'close', options)])
+  } finally {
+    controller.abort()
+  }
+}
+
 async function fakeRig(): Promise<Rig> {
   const relay = await new FakeRelay().start()
   const deviceId = (await createDeviceKey()).deviceId
-  const open = async (
-    path: string,
-    headers: Record<string, string> = {},
-  ): Promise<Peer & { ws: InstanceType<typeof NodeWebSocket> }> => {
+  const sockets = new Set<ProbeSocket>()
+  const open = async (path: string, headers: Record<string, string> = {}): Promise<Peer> => {
     const ws = new NodeWebSocket(`${relay.wsBase}${path}`, { headers })
     const got: Frame[] = []
+    sockets.add(ws)
+    ws.once('close', () => sockets.delete(ws))
     ws.on('message', (d) => got.push(JSON.parse(d.toString())))
     await new Promise<void>((res, rej) => {
       ws.once('open', () => res())
       ws.once('error', rej)
     })
     return {
-      ws,
       got,
       async send(f) {
         ws.send(JSON.stringify(f))
-        await pause(15)
+        // Routing is synchronous once the fake has accepted hello. The sender's pong follows the
+        // route, and each recipient's own pong follows any frames queued by that route.
+        await roundTrip(ws)
+        await Promise.all([...sockets].filter((peer) => peer !== ws).map(roundTrip))
       },
       async close() {
+        if (ws.readyState === ws.CLOSED) return
+        const closed = once(ws, 'close')
         ws.close()
-        await pause(10)
+        await closed
       },
     }
   }
@@ -237,7 +287,6 @@ async function appProbe(c: Cast, type: string, paired: boolean, device: 'own' | 
   const w0 = c.witness.got.length
   const m0 = c.mac.got.length
   await sender.send(f)
-  await settle()
   const mine = sender.got.slice(s0)
   const errs = mine.filter((x) => x.type === 'error')
   const ack = mine.find((x) => x.type === 'ack' && x.ref === f.id)
@@ -248,7 +297,6 @@ async function appProbe(c: Cast, type: string, paired: boolean, device: 'own' | 
     const s1 = sender.got.length
     const m1 = c.mac.got.length
     await sender.send(f)
-    await settle()
     again = {
       acked: sender.got.slice(s1).some((x) => x.type === 'ack' && x.ref === f.id),
       toBridge: c.mac.got.slice(m1).some((x) => x.type === type),
@@ -286,7 +334,6 @@ async function bridgeProbe(c: Cast, type: string): Promise<BridgeDecision> {
   const u0 = c.unpaired.got.length
   const m0 = c.mac.got.length
   await c.mac.send(f)
-  await settle()
   const mine = c.mac.got.slice(m0)
   const errs = mine.filter((x) => x.type === 'error')
   const ack = mine.find((x) => x.type === 'ack' && x.ref === f.id)
@@ -339,6 +386,54 @@ afterEach(async () => {
   rigs = []
 })
 
+async function flushPeer(peer: Peer): Promise<void> {
+  const nonce = uid()
+  await peer.send(mkFrame('ping', { nonce }, START_ISO))
+  await vi.waitFor(() => expect(peer.got).toContainEqual(expect.objectContaining({ type: 'pong', nonce })), {
+    timeout: t(3000),
+  })
+}
+
+describe.each([
+  { name: 'real', start: realRig },
+  { name: 'fake', start: fakeRig },
+])('$name relay history pages', ({ start }) => {
+  it('sends the requested page to the asking tab and drops a page no tab requested', async () => {
+    const rig = await start()
+    rigs.push(rig)
+    const asker = await rig.app(true)
+    const other = await rig.app(true)
+    const mac = await rig.bridge()
+    const requestId = uid()
+    const request = mkFrame(
+      'history.request',
+      {
+        request_id: requestId,
+        thread_id: 'general',
+        around_id: `m_${uid()}`,
+        limit: 50,
+      },
+      START_ISO,
+    )
+    await asker.send(request)
+    await vi.waitFor(() => expect(mac.got).toContainEqual(expect.objectContaining({ id: request.id })), {
+      timeout: t(3000),
+    })
+
+    const page = fresh('history.page', { request_id: requestId })
+    await mac.send(fresh('history.page', { request_id: uid() }))
+    await mac.send(page)
+    // The bridge's pong proves both pages were handled. Each app's pong is behind any queued pages for that socket.
+    await flushPeer(mac)
+    await Promise.all([flushPeer(asker), flushPeer(other)])
+    const pages = (peer: Peer) => peer.got.filter((frame) => frame.type === 'history.page')
+    expect(pages(asker)).toEqual([
+      expect.objectContaining({ id: page.id, request_id: requestId, messages: page.messages }),
+    ])
+    expect(pages(other)).toEqual([])
+  })
+})
+
 describe('the fake relay decides every frame the way the real relay does', () => {
   it('from the Mac: refused or not, acked, stored, and which apps are told', async () => {
     const real = await cast(await realRig())
@@ -384,6 +479,24 @@ describe('the fake relay decides every frame the way the real relay does', () =>
     expect(disagree).toEqual([])
   })
 
+  it('waits for the fake relay reply when the old probe delay expires before socket I/O', async () => {
+    const rig = await fakeRig()
+    rigs = [rig]
+    const app = await rig.app(true)
+    const frame = fresh('term.resize', { device_id: foreignDevice })
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let refused: Promise<unknown>
+    try {
+      refused = app.send(frame).then(() => app.got.find((f) => f.type === 'error' && f.ref === frame.id)?.code)
+      // Advance only timers. The response is still queued on the socket.
+      vi.advanceTimersByTime(t(15))
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(await refused).toBe('unauthorized')
+  })
+
   it('the probe covers the frames each direction lists', () => {
     for (const ty of DIRECTION_TYPES.app_to_relay.filter((x) => !SKIP.has(x) && !NEEDS_STATE.has(x)))
       expect(appTypes, ty).toContain(ty)
@@ -391,3 +504,83 @@ describe('the fake relay decides every frame the way the real relay does', () =>
       expect(bridgeTypes, ty).toContain(ty)
   })
 })
+
+// ---- ready.features: the same relay list and the same hello through the real hub and FakeRelay ----------------------
+
+describe('ready.features, fake vs real', () => {
+  let real: TestRelay | null = null
+  let fake: FakeRelay | null = null
+  afterEach(async () => {
+    await real?.stop()
+    await fake?.stop()
+    real = fake = null
+  })
+
+  const GATES = [
+    TURN_PUSH_FEATURE,
+    ASK_TABS_FEATURE,
+    GENERIC_SELECT_FEATURE,
+    USAGE_SPEND_FEATURE,
+    BROWSER_VIEW_FEATURE,
+    BROWSER_CLICK_MODS_FEATURE,
+    CARD_CODE_FEATURE,
+  ]
+  const OLD_BRIDGE = ['schedules/1']
+  const BRIDGES = [
+    OLD_BRIDGE,
+    [...OLD_BRIDGE, READY_WIDE_FEATURE],
+    [...OLD_BRIDGE, ...GATES],
+    [...OLD_BRIDGE, READY_WIDE_FEATURE, ...GATES],
+  ]
+  const APPS = [[], [WIDE_FEATURES_FEATURE]]
+
+  it('a bridge and an app get the same list from both, with a feature registered early, past 20 and past the gates', async () => {
+    resetRelayFeatures()
+    registerRelayFeature('early/1')
+    for (let i = 0; i < 30; i++) registerRelayFeature(`late${i}/1`)
+    real = await startTestRelay()
+    // the relay's whole own list, as a marker bridge with no gate sees it
+    const whole = await bridgeReady(real.wsBase, real.bridgeKey, [...OLD_BRIDGE, READY_WIDE_FEATURE])
+    expect(whole.length).toBeGreaterThan(FEATURES_MAX_V1)
+    // a fake names a gated extra only when its list has it: this one plays the real relay, which has them all
+    const all = [...whole, ...READY_GATED_FEATURES]
+    fake = await new FakeRelay({ relayFeatures: all, appFeatures: all }).start()
+    for (const hello of BRIDGES) {
+      expect(await bridgeReady(fake.wsBase, fake.bridgeKey, hello), `bridge ${hello.join(',')}`).toEqual(
+        await bridgeReady(real.wsBase, real.bridgeKey, hello),
+      )
+      await sleep(50) // the relay frees the bridge slot
+    }
+    const bridge = await new FakeBridge({ relayWs: real.wsBase, key: real.bridgeKey, features: OLD_BRIDGE }).connect()
+    await bridge.expectFrame('ready', () => true, { direction: 'in' })
+    const fakeBridge = await new FakeBridge({
+      relayWs: fake.wsBase,
+      key: fake.bridgeKey,
+      features: OLD_BRIDGE,
+    }).connect()
+    await fakeBridge.expectFrame('ready', () => true, { direction: 'in' })
+    for (const hello of APPS) {
+      const r = (await new FakeApp({ relayWs: real.wsBase, headers: real.appHeaders, features: hello }).connect())
+        .features
+      const f = (await new FakeApp({ relayWs: fake.wsBase, features: hello }).connect()).features
+      expect(f, `app ${hello.join(',')}`).toEqual(r)
+    }
+    await bridge.close()
+    await fakeBridge.close()
+  })
+
+  it('a fake whose list leaves the gated extras out plays an older relay: it does not name them, whatever the hello lists', async () => {
+    fake = await new FakeRelay({ relayFeatures: ['schedules/1'], appFeatures: ['schedules/1'] }).start()
+    const got = await bridgeReady(fake.wsBase, fake.bridgeKey, [...OLD_BRIDGE, READY_WIDE_FEATURE, ...GATES])
+    expect(got).toEqual(['schedules/1'])
+    const app = await new FakeApp({ relayWs: fake.wsBase, features: [WIDE_FEATURES_FEATURE] }).connect()
+    expect(app.features).toEqual(['schedules/1'])
+  })
+})
+
+async function bridgeReady(wsBase: string, key: FakeBridgeOptions['key'], features: string[]): Promise<string[]> {
+  const b = await new FakeBridge({ relayWs: wsBase, key, features }).connect()
+  const ready = (await b.expectFrame('ready', () => true, { direction: 'in' })) as unknown as { features: string[] }
+  await b.close()
+  return ready.features
+}

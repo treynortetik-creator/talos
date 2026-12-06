@@ -1,0 +1,396 @@
+// A fake Agent SDK `query()` for the bridge's sdk-thread runner: the same shape the runner uses of the real one (apps/bridge/src/
+// sdk-thread/port.ts SdkQueryFn), with no process and no model. It models what the runner depends on and nothing else:
+//  - the prompt stream: every user message the runner yields is recorded in `inputs`; the first one makes the child say `init`
+//    (the session id as the real init message carries it: the resumed id, the id asked for, or a fresh one);
+//  - a `result` message per turn, which the TEST ends with `finishTurn()` (a turn lasts until the test says so);
+//  - `interrupt()` (counted; with `interruptEndsTurn` it also ends the turn with a result, as the real one does), `close()`;
+//  - a child exit (`exit(code, signal)`: the iterator throws the error the SDK throws when its child dies) and a plain error (`fail`).
+// The scripted kit (claude-sdk-kit.ts: stream builders, `script` turns, canUseTool drivers) plays on this same child: a start's
+// `abortController` and `includePartialMessages` are honoured, and a `script` turn is played when its user message arrives.
+// Types are structural (no import of the SDK): testkit never depends on it.
+
+export type FakeSdkMessage = { type: string; subtype?: string; session_id?: string; [k: string]: unknown }
+
+export type FakeSdkOptions = {
+  /** Say `init` when the first user message arrives (default true). */
+  autoInit?: boolean
+  /** An interrupt ends the running turn with a result, as the real one does (default true). */
+  interruptEndsTurn?: boolean
+  /** The session id a start with neither `resume` nor `sessionId` gets. */
+  freshId?: () => string
+  /** `initializationResult()` rejects with this (a child that cannot start). */
+  initFails?: string
+  /** The claude version `initializationResult()` reports. */
+  claudeVersion?: string
+  /** The account `initializationResult()` reports (default: a paid claude.ai login, as the owner's Max login reads); null: none is reported. */
+  account?: Record<string, unknown> | null
+  /** `interrupt()` never answers (a wedged child). */
+  interruptNever?: boolean
+  /** `initializationResult()` never answers (a child that hangs while it starts). */
+  initNever?: boolean
+  /** The commands the session lists: in the init message (`slash_commands`) and from `supportedCommands()`. Absent: none listed. */
+  commands?: Array<{ name: string; description?: string; argumentHint?: string }>
+  /** Results name the prompt uuids the turn answered (default true, as the real CLI does with replay off); false: a CLI that never does. */
+  echo?: boolean
+  /** Scripted turns: the Nth user message plays `script[N]` (after init). A turn with no `result` step stays open until `finishTurn()`. */
+  script?: ScriptStep[][]
+}
+
+/** One step of a scripted turn: a message the child says, a `canUseTool` request, a hold until the test releases it, or the child's end. */
+export type ScriptStep =
+  | FakeSdkMessage
+  | { ask: { tool: string; input?: Record<string, unknown>; toolUseID?: string } }
+  | { hold: string }
+  | { exit: number | null; signal?: string }
+  | { end: true }
+
+/** What the runner's `canUseTool` answered one `ask` step with (or the error it threw, or that there was no callback). */
+export type AskOutcome = {
+  tool: string
+  input: Record<string, unknown>
+  toolUseID: string
+  /** The signal handed to `canUseTool` was already aborted when the answer came back. */
+  abortedWhenAnswered: boolean
+  result?: unknown
+  error?: string
+}
+
+/** What the real SDK throws out of an iterator whose `abortController` was aborted. */
+export class FakeAbortError extends Error {
+  constructor() {
+    super('Claude Code process aborted by user')
+    this.name = 'AbortError'
+  }
+}
+
+/** What the SDK reports for the owner's own paid login (the probe's v6 reading of a Max login). */
+export const PAID_LOGIN = {
+  apiProvider: 'firstParty',
+  subscriptionType: 'Claude Ultra',
+  tokenSource: 'claude.ai',
+  apiKeySource: 'none',
+}
+
+export class FakeSdkChild {
+  readonly inputs: unknown[] = []
+  readonly permissionModes: string[] = []
+  async setPermissionMode(mode: string) {
+    this.permissionModes.push(mode)
+  }
+  interrupts = 0
+  closed = false
+  /** The prompt stream ended (the runner ended its input). */
+  inputEnded = false
+  /** Messages the child has said, in order. */
+  readonly said: FakeSdkMessage[] = []
+  private out: FakeSdkMessage[] = []
+  private waiting: Array<{ resolve: (r: IteratorResult<FakeSdkMessage>) => void; reject: (e: Error) => void }> = []
+  private done = false
+  private failure: Error | null = null
+  private inited = false
+  private open = false
+  readonly sessionId: string
+  /** The `abortController` the start was given fired. */
+  aborted = false
+  /** Every `ask` step's outcome, in order. */
+  readonly asks: AskOutcome[] = []
+  private readonly partial: boolean
+  private turns = 0
+  /** Priority messages the child has read and not folded into a turn yet (uuids): it runs each as its own turn after the one that runs. */
+  private unfolded: string[] = []
+  /** The uuids the turn that runs answers: its result names them (`user_message_uuids`), as the real CLI's does with replay off. */
+  private answered: string[] = []
+  private holds = new Map<string, { released: boolean; wake: Array<() => void> }>()
+  private aborts: Array<() => void> = []
+
+  constructor(
+    readonly index: number,
+    prompt: unknown,
+    readonly options: Record<string, unknown>,
+    private readonly o: FakeSdkOptions,
+    fresh: () => string,
+  ) {
+    this.sessionId =
+      (typeof options.resume === 'string' && options.resume) ||
+      (typeof options.sessionId === 'string' && options.sessionId) ||
+      fresh()
+    this.partial = options.includePartialMessages === true
+    const ac = options.abortController as AbortController | undefined
+    if (ac) {
+      const onAbort = () => {
+        this.aborted = true
+        for (const w of this.aborts.splice(0)) w()
+        this.fail(new FakeAbortError())
+      }
+      if (ac.signal.aborted) onAbort()
+      else ac.signal.addEventListener('abort', onAbort, { once: true })
+    }
+    void this.readPrompt(prompt)
+  }
+
+  /** The `canUseTool` the start was given, if any. */
+  get canUseTool():
+    | ((tool: string, input: Record<string, unknown>, o: Record<string, unknown>) => Promise<unknown>)
+    | undefined {
+    const f = this.options.canUseTool
+    return typeof f === 'function' ? (f as never) : undefined
+  }
+
+  /** Lets a script's `{ hold: label }` go on (a hold released before it is reached does not wait). */
+  release(label: string): void {
+    const h = this.holds.get(label) ?? { released: false, wake: [] }
+    h.released = true
+    this.holds.set(label, h)
+    for (const w of h.wake.splice(0)) w()
+  }
+
+  private async play(steps: ScriptStep[]): Promise<void> {
+    for (const step of steps) {
+      if (this.aborted || this.done) return
+      // a message has a `type`; the other steps never do (the message type's index signature hides that from the compiler)
+      if ('type' in step && typeof step.type === 'string') {
+        this.say({ session_id: this.sessionId, ...(step as FakeSdkMessage) })
+        continue
+      }
+      const other = step as Exclude<ScriptStep, FakeSdkMessage>
+      if ('ask' in other) await this.ask(other.ask)
+      else if ('hold' in other) await this.hold(other.hold)
+      else if ('exit' in other) this.exit(other.exit, other.signal ?? null)
+      else this.end()
+    }
+  }
+
+  private hold(label: string): Promise<void> {
+    const h = this.holds.get(label) ?? { released: false, wake: [] }
+    this.holds.set(label, h)
+    if (h.released || this.aborted) return Promise.resolve()
+    return new Promise((resolve) => {
+      h.wake.push(resolve)
+      this.aborts.push(resolve)
+    })
+  }
+
+  private async ask(a: { tool: string; input?: Record<string, unknown>; toolUseID?: string }): Promise<void> {
+    const input = a.input ?? {}
+    const toolUseID = a.toolUseID ?? `toolu_${this.asks.length + 1}`
+    const out: AskOutcome = { tool: a.tool, input, toolUseID, abortedWhenAnswered: false }
+    const f = this.canUseTool
+    if (!f) {
+      out.error = 'the start gave no canUseTool'
+      this.asks.push(out)
+      return
+    }
+    const ac = this.options.abortController as AbortController | undefined
+    const signal = ac?.signal ?? new AbortController().signal
+    try {
+      out.result = await f(a.tool, input, { signal, toolUseID, requestId: toolUseID })
+    } catch (e) {
+      out.error = e instanceof Error ? e.message : String(e)
+    }
+    out.abortedWhenAnswered = signal.aborted
+    this.asks.push(out)
+  }
+
+  private async readPrompt(prompt: unknown): Promise<void> {
+    if (!prompt || typeof (prompt as AsyncIterable<unknown>)[Symbol.asyncIterator] !== 'function') return
+    try {
+      for await (const m of prompt as AsyncIterable<unknown>) {
+        this.inputs.push(m)
+        const u = (m as { priority?: unknown; uuid?: unknown }).uuid
+        if (typeof u === 'string') {
+          if ((m as { priority?: unknown }).priority !== undefined && this.open) this.unfolded.push(u)
+          else this.answered.push(u) // a prompt that starts a turn is answered by it
+        }
+        this.open = true
+        if (!this.inited && this.o.autoInit !== false) this.init()
+        const turn = this.o.script?.[this.turns++]
+        if (turn) void this.play(turn)
+      }
+    } catch {
+      // a prompt that throws ends the child
+    }
+    this.inputEnded = true
+  }
+
+  /** Says the init message (the session id the child runs). */
+  init(sessionId: string = this.sessionId): void {
+    this.inited = true
+    this.say({
+      type: 'system',
+      subtype: 'init',
+      session_id: sessionId,
+      ...(this.o.commands ? { slash_commands: this.o.commands.map((c) => c.name) } : {}),
+    })
+  }
+
+  say(m: FakeSdkMessage): void {
+    // the real child sends streamed events only when the start asked for them
+    // a malformed envelope (null) is passed through as is: the runner must ignore it
+    if (m?.type === 'stream_event' && !this.partial) return
+    if (m?.type === 'result') this.open = false
+    this.said.push(m)
+    if (this.done) return
+    const w = this.waiting.shift()
+    if (w) w.resolve({ value: m, done: false })
+    else this.out.push(m)
+  }
+
+  assistant(text: string): void {
+    this.say({
+      type: 'assistant',
+      parent_tool_use_id: null,
+      session_id: this.sessionId,
+      message: { role: 'assistant', content: [{ type: 'text', text }] },
+    })
+  }
+
+  /** The turn that runs takes a priority message in (at a tool boundary): its result will name the uuid. */
+  fold(uuid: string): void {
+    this.unfolded = this.unfolded.filter((u) => u !== uuid)
+    this.answered.push(uuid)
+  }
+
+  /**
+   * Ends the turn that is running: one result message, naming the prompt uuids the turn answered. A priority message the turn did not
+   * fold in is run by the child as its own turn right after (the turn is open again; the next `finishTurn` ends it), as the real CLI does.
+   */
+  finishTurn(
+    over: { is_error?: boolean; subtype?: string; permission_denials?: unknown[]; num_turns?: number } = {},
+  ): void {
+    this.open = false
+    const answered = this.o.echo === false ? this.answered.splice(0).slice(0, 0) : this.answered.splice(0)
+    this.say({
+      type: 'result',
+      subtype: over.subtype ?? 'success',
+      is_error: over.is_error ?? false,
+      session_id: this.sessionId,
+      ...(answered.length > 0 ? { user_message_uuids: answered } : {}),
+      ...(over.permission_denials ? { permission_denials: over.permission_denials } : {}),
+      ...(over.num_turns !== undefined ? { num_turns: over.num_turns } : {}),
+    })
+    const next = this.unfolded.shift() // after any result: the CLI still holds the message it queued
+    if (next !== undefined) {
+      this.answered.push(next) // (fold() already filtered it from `unfolded`)
+      this.open = true
+    }
+  }
+
+  /** A turn is on (a user message came in and no result followed). */
+  get turnOpen(): boolean {
+    return this.open
+  }
+
+  /** The child dies: the iterator throws what the SDK throws, then ends. */
+  exit(code: number | null, signal: string | null = null): void {
+    this.fail(
+      new Error(
+        signal ? `Claude Code process terminated by signal ${signal}` : `Claude Code process exited with code ${code}`,
+      ),
+    )
+  }
+
+  /** A stream error. */
+  fail(e: Error): void {
+    if (this.done) return
+    this.done = true
+    const w = this.waiting.shift()
+    if (w) w.reject(e)
+    else this.failure = e
+    for (const rest of this.waiting.splice(0)) rest.resolve({ value: undefined, done: true })
+  }
+
+  /** The child ends cleanly. */
+  end(): void {
+    if (this.done) return
+    this.done = true
+    for (const w of this.waiting.splice(0)) w.resolve({ value: undefined, done: true })
+  }
+
+  // ---- what the runner calls ----
+  async interrupt(): Promise<undefined> {
+    this.interrupts++
+    if (this.o.interruptNever) return new Promise<undefined>(() => {})
+    if (this.o.interruptEndsTurn !== false && this.open) this.finishTurn({ subtype: 'error_during_execution' })
+    return undefined
+  }
+
+  async supportedCommands(): Promise<Array<{ name: string; description: string; argumentHint: string }>> {
+    return (this.o.commands ?? []).map((c) => ({ description: '', argumentHint: '', ...c }))
+  }
+
+  close(): void {
+    this.closed = true
+    this.end()
+  }
+
+  async initializationResult(): Promise<Record<string, unknown>> {
+    if (this.o.initNever) return new Promise<Record<string, unknown>>(() => {})
+    if (this.o.initFails) throw new Error(this.o.initFails)
+    const account = this.o.account === undefined ? PAID_LOGIN : this.o.account
+    return { claude_code_version: this.o.claudeVersion ?? '0.0.0-fake', ...(account ? { account } : {}) }
+  }
+
+  next(): Promise<IteratorResult<FakeSdkMessage>> {
+    const m = this.out.shift()
+    if (m) return Promise.resolve({ value: m, done: false })
+    if (this.failure) {
+      const e = this.failure
+      this.failure = null
+      return Promise.reject(e)
+    }
+    if (this.done) return Promise.resolve({ value: undefined, done: true })
+    return new Promise((resolve, reject) => this.waiting.push({ resolve, reject }))
+  }
+
+  async return(): Promise<IteratorResult<FakeSdkMessage>> {
+    this.end()
+    return { value: undefined, done: true }
+  }
+
+  [Symbol.asyncIterator](): this {
+    return this
+  }
+}
+
+export type FakeSdk = {
+  /** The function the runner takes as its `queryFn`. */
+  queryFn: (p: { prompt: unknown; options?: Record<string, unknown> }) => FakeSdkChild
+  /** Every child started, oldest first. */
+  children: FakeSdkChild[]
+  last(): FakeSdkChild
+}
+
+export function fakeSdkQuery(o: FakeSdkOptions = {}): FakeSdk {
+  const children: FakeSdkChild[] = []
+  let n = 0
+  const fresh =
+    o.freshId ??
+    (() => {
+      n++
+      return `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+    })
+  return {
+    children,
+    queryFn: (p) => {
+      // the real SDK (0.3.299) throws at once when `sandbox` comes with a settings FILE PATH (a settings value that is not a JSON
+      // object text); a test that passes both must fail as the real thing does
+      const st = p.options?.settings
+      if (
+        p.options?.sandbox !== undefined &&
+        typeof st === 'string' &&
+        !(st.trim().startsWith('{') && st.trim().endsWith('}'))
+      )
+        throw new Error(
+          'Cannot use both a settings file path and the sandbox option. Include the sandbox configuration in your settings file instead.',
+        )
+      const c = new FakeSdkChild(children.length, p.prompt, p.options ?? {}, o, fresh)
+      children.push(c)
+      return c
+    },
+    last: () => {
+      const c = children[children.length - 1]
+      if (!c) throw new Error('no fake child started yet')
+      return c
+    },
+  }
+}

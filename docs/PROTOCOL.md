@@ -328,7 +328,7 @@ with no `.default()`, so a frame that parses is exactly what was sent.
 - **Limits.** 4 views open at once on the relay. One `term_id` per open, never reused. The relay answers an open at once with
   `error{mac_offline}` when the Mac is away, and with `term.closed{why:'unsupported'}` when the Mac does not list `term-view/1`. An open the Mac does not answer within 30 s (`TERM_OPEN_ANSWER_MS`) frees its place: the page gets `error{mac_offline}` ("Your Mac did not answer.") and the Mac `term.closed{why:'socket_closed'}`. An open whose handling fails at the Mac is answered `error{internal}` with fixed words, and anything it had started is ended.
 - **Why a view ends** (`term.closed{why}`, a word and not a closed list): `closed`, `idle`, `max`, `lag` (resumable, see above),
-  `no_pane`, `pane_gone`, `resized`, `socket_closed`, `restart`, `mac_offline`, `unsupported`, `too_many`, `refused`, `no_mac_app`, `open_timeout`, `closed_at_mac`, `revoked` (the
+  `no_pane`, `switching` (an SDK thread was put on the CLI for this terminal and its pane is not up yet: tap again), `pane_gone`, `resized`, `socket_closed`, `restart`, `mac_offline`, `unsupported`, `too_many`, `refused`, `no_mac_app`, `open_timeout`, `closed_at_mac`, `revoked` (the
   device that opened it was revoked: the Mac ends its views at once, or within a second of output when the revoke was made in the
   devices file), `keyframe` (a picture could not be made small enough, or the page needed new ones again and again), `input_failed` (typing into the pane failed: see "Typing"). When the viewing
   socket closes, the relay sends the Mac `term.closed{why:'socket_closed'}` (it cannot sign a `term.close` for the owner), and the view

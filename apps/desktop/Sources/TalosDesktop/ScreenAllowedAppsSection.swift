@@ -1,15 +1,23 @@
 import SwiftUI
 import TalosDesktopCore
 
-/// Settings → Permissions → "Apps your agent may control": the apps the owner let agents see and drive on this Mac (screen helper
+/// Settings → Permissions: the switch "Let my agent use any app", then "Apps your agent may control": the apps the owner let agents see and drive on this Mac (screen helper
 /// lane 3), each with Remove. Adding happens only from the owner's card on the phone; this section only shows and takes away.
 struct ScreenAllowedAppsSection: View {
-  @State private var model: ScreenAllowedAppsModel?
+  @ObservedObject var model: SupervisorController
+  @State private var list: ScreenAllowedAppsModel?
   @State private var tick = 0
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
       let _ = tick
+      SettingsSwitchRow(
+        title: ScreenAllowedAppsModel.anyAppTitle,
+        isOn: Binding(get: { model.configNow.screenAnyApp }, set: { v in model.saveSetting { $0.screenAnyApp = v } }), size: 14
+      )
+      .accessibilityIdentifier("screen-any-app")
+      SettingsCaption(ScreenAllowedAppsModel.anyAppHelp, size: 12)
+      SettingsDivider()
       HStack {
         Text(ScreenAllowedAppsModel.title).font(.headline)
         Spacer()
@@ -18,9 +26,15 @@ struct ScreenAllowedAppsSection: View {
           tick += 1
         }
       }
-      Text(ScreenAllowedAppsModel.explainer).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      if model.configNow.screenAnyApp {
+        Text(ScreenAllowedAppsModel.listNotNeeded).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("screen-list-not-needed")
+      }
+      if let e = ScreenAllowedAppsModel.explainerText(anyApp: model.configNow.screenAnyApp) {
+        Text(e).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      }
       Text(ScreenAllowedAppsModel.knownGap).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-      if let m = model {
+      if let m = list {
         ForEach(m.notes, id: \.self) { n in
           Text(n).font(.caption).foregroundStyle(m.unreadable ? Color.orange : Color.secondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -60,9 +74,9 @@ struct ScreenAllowedAppsSection: View {
 
   private func load() {
     guard let store = ScreenHelperHost.shared.store else {
-      model = nil
+      list = nil
       return
     }
-    if let m = model, m.store === store { m.refresh() } else { model = ScreenAllowedAppsModel(store: store) }
+    if let m = list, m.store === store { m.refresh() } else { list = ScreenAllowedAppsModel(store: store) }
   }
 }

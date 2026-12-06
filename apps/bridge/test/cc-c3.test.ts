@@ -169,9 +169,12 @@ describe('SessionControls backstop', () => {
     const kv = new Map<string, string>()
     const queue: ModControlT[] = []
     const ctx = {
+      paths: { home: '/home/alex/no-such-talos-home' }, // no config.json there: no thread is an SDK thread
       clock,
       log: { debug() {}, info() {}, warn() {}, error() {}, security() {} },
-      config: { config: { session_models: ['default', 'opus'] } },
+      config: {
+        config: { default_thread: 'general', threads: [{ id: 'general' }], session_models: ['default', 'opus'] },
+      },
       store: {
         kvGet: (k: string) => kv.get(k),
         kvSet: (k: string, v: string) => void kv.set(k, v),
@@ -195,7 +198,13 @@ describe('SessionControls backstop', () => {
     const id = newUlid()
     let finished = 0
     s.onControl(
-      { type: 'session.control', control_id: id, action: 'compact', ts: new Date(clock.now()).toISOString() } as never,
+      {
+        type: 'session.control',
+        control_id: id,
+        thread_id: 'general',
+        action: 'compact',
+        ts: new Date(clock.now()).toISOString(),
+      } as never,
       () => finished++,
     )
     expect(queue).toHaveLength(1)

@@ -78,6 +78,7 @@ route: ask IT for them. The full walk-through, with who does what and the questi
 
 An iPhone needs iOS 18.4 or newer for notifications from the Home Screen app. An Android phone or a desktop browser works too.
 Linux works for the terminal-only agent (`./install.sh --no-app`); the Mac app and the scheduler need macOS.
+On Linux, Claude Code can be installed once Talos is built: `talos-app claude install` runs the official installer as you, with no terminal output to read, then checks the result (`talos-app ready --json`, `claude.install`, shows how it went). Your agent may run it for you; it asks you first.
 
 **CHECKPOINT 1:** every row's check command prints a version. `claude` has been run once and is signed in ([YOU], in a browser).
 

@@ -24,7 +24,7 @@ const resolveClaude = (_p: string, env: Record<string, string>) =>
 
 const base = {
   readCfg: () => cfg,
-  main: { status: () => ({ sessionId: null }) } as never,
+  main: { status: () => ({ sessionId: null }), launchEnv: () => null } as never,
   host: { clientActivities: async () => [] },
   configPath: '/nonexistent/supervisor.json',
   resolveClaude,

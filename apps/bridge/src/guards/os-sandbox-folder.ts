@@ -12,7 +12,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { CACHE_ENV } from '../lead/settings.ts'
-import { BUN_CACHE_OFF, bridgeBunfig, bridgeServer, bunPath } from '../mcp-config.ts'
+import { BUN_CACHE_OFF, bridgeBunfig, bridgeServer, bunPath, isBunExecutable } from '../mcp-config.ts'
 import { realFileSync } from '../real-file.ts'
 import { kitVendorDir } from '../talos.ts'
 import { gitRoots } from '../worker/project-settings.ts'
@@ -341,10 +341,9 @@ export type TrustedBridge = {
  * pure folder checks (which take the record as given, so a test or the Mac's recipe can name another); `temps` is for tests.
  */
 export function trustedBridge(temps: string[] = tempRoots()): TrustedBridge | null {
-  const isBun = (b: string) => isAbsolute(b) && /^bun(-|$)/.test(basename(b))
   const inTemp = (p: string) => temps.some((t) => under(p, t))
   // the bun on the PATH and the running one (the hook is pinned to the second, the server entry to the first): both are Talos's
-  const buns = [...new Set([bunPath(), process.execPath].filter(isBun).map(realOf))]
+  const buns = [...new Set([bunPath(), process.execPath].filter(isBunExecutable).map(realOf))]
   if (buns.length === 0 || inTemp(realOf(BRIDGE_DIR))) return null
   const [bun, ...others] = buns as [string, ...string[]]
   const extra = others.filter((b) => !inTemp(b))

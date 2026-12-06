@@ -9,11 +9,9 @@ export function writeThreadWake(
   store: WorkerStore,
   thread: string,
   reason: 'message' | 'card_action',
+  fleetIds: string[] = [],
 ) {
-  const ids = store
-    .unclaimed(thread)
-    .map((r) => r.message_id)
-    .slice(-50)
+  const ids = [...new Set([...store.unclaimed(thread).map((r) => r.message_id), ...fleetIds])].slice(-50)
   if (!ids.length) return
   try {
     writeWake(

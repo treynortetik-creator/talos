@@ -2,7 +2,7 @@
 
 name: talos-build
 description: The shared rules for building, reviewing and landing changes to this repository (Talos), on any machine. Use for every Talos build, fix, test run, review or landing - before writing code, before running a suite or a time-limited command, and before any push, handoff or worktree removal. A builder brief can say "load talos-build" instead of pasting these rules.
-version: 1.3.2
+version: 1.4.0
 ---
 
 # talos-build: how every builder works in this repo
@@ -100,7 +100,9 @@ session.
 - Type or store a password. Echo a secret, key or token into output, a file or a commit.
 - Read the real Talos home from a test.
 - Push to `main` with a plain `git push`, or force-push `main`.
-- Copy text from unlicensed sources. Every string, comment and doc is your own wording.
+- Copy text from unlicensed sources. Every string, comment and doc is your own wording. One exception: files taken or
+  ported from T3 Code (MIT) keep T3's wording, with a one-line header and a notices row; `CODING_STANDARDS.md`
+  ("Copied text") is the one home of that rule. Any other upstream stays own-wording.
 - Put personal data anywhere, tests included: no real names, emails, chat ids, host names, employers or home paths
   (`AGENTS.md`, "Safety rules that are easy to break").
 
@@ -196,6 +198,7 @@ newest copy.
 
 ## Changelog
 
+- 1.4.0: section 4: T3 Code (MIT) files may be taken or ported with T3's wording, a one-line header and a notices row.
 - 1.3.2: the failure classes moved to `CODING_STANDARDS.md`; section 2 points there.
 - 1.3.1: the test leak guard (a test file that leaves cwd, env, the clock or timers changed fails, naming it).
 - 1.3.0: a pointer to the verify skill (drive the real app, evidence, the `Verified:` trailer) in landing and reporting.

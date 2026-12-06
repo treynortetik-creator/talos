@@ -22,8 +22,16 @@ export function isModOnline(state: SessionStateT | undefined, nowMs: number): bo
 
 /** absent: nothing known · other: hooks/statusline data, read-only · offline: a mod that lapsed · live. */
 export type Phase = 'absent' | 'other' | 'offline' | 'live'
-export function phaseOf(state: SessionStateT | undefined, modOnline: boolean): Phase {
+export function sdkMainControls(state: SessionStateT | undefined) {
+  return (
+    state?.scope === 'main' &&
+    state.source === 'hooks' &&
+    (state.capabilities.includes('stop') || state.capabilities.includes('compact'))
+  )
+}
+export function phaseOf(state: SessionStateT | undefined, modOnline: boolean, now = Date.now()): Phase {
   if (!state) return 'absent'
+  if (sdkMainControls(state)) return now - Date.parse(state.at) <= MOD_FRESH_MS ? 'live' : 'offline'
   if (state.source !== 'mod') return 'other'
   return modOnline ? 'live' : 'offline'
 }

@@ -329,6 +329,25 @@ describe('post hooks', () => {
     expect(cap?.result?.structuredContent).toEqual({ ok: true, secret: 'result-body-xyz' })
     expect(cap?.tool_input).toEqual({ id: 'n1', body: 'hi' })
   })
+  it('logs a post-hook capture prune warning without changing the hook response', async () => {
+    const s = await setup()
+    await claimed(s)
+    writeFileSync(join(s.fx.P.claimed, 'ar_broken.json'), '{not json')
+    const stdout: string[] = []
+    const result = await mainHook(['post-tool-use'], {
+      readStdin: async () => s.input({ tool_response: '{"ok":true}' }),
+      write: (line) => stdout.push(line),
+      env: { TALOS_APP_BRIDGE: '1', TALOS_APP_APPS: '1', TALOS_APP_HOME: s.home },
+      now: () => NOW,
+    })
+    expect(result).toBe(0)
+    expect(stdout).toHaveLength(1)
+    expect(JSON.parse(stdout[0] as string).hookSpecificOutput.hookEventName).toBe('PostToolUse')
+    expect(readCapture(s.fx.P, 'toolu_01', NOW)?.ok).toBe(true)
+    const log = join(s.home, 'bridge.log')
+    expect(existsSync(log)).toBe(true)
+    expect(readFileSync(log, 'utf8')).toContain('captures not pruned: the claimed requests could not be read')
+  })
   it('the failure event also hands off, with ok:false', async () => {
     const s = await setup()
     await claimed(s)

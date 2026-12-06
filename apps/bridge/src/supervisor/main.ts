@@ -273,7 +273,9 @@ export class MainSupervisor {
           ? newFirstStart({ approved: () => false, talosFolder: () => false }, cfg, [])
           : null,
     }
-    this.phase = 'running'
+    // never 'running' before the screen is read: superviseLive below moves it to running only at the ready input box, so an
+    // adopted Main at Claude's sign-in screen (or any first-start screen) is never shown green (PARKED 1)
+    this.phase = 'starting'
     this.needsYou = undefined
     this.stuckByUnseen = false
     this.relayDownSince = null
@@ -283,9 +285,7 @@ export class MainSupervisor {
     // a pane launched with another conversation keeps running, but its next restart is cold
     if (markerSession === null || markerSession !== configured) this.nextRestartIsCold = true
     this.d.audit('attach', { pid: String(pid) })
-    // the warning may be on its screen right now (a supervisor that died mid-start): read it at once
-    const rows = await this.d.host.visibleRows()
-    if (this.launch?.pid === pid && rows !== null && liveDevChannels(rows)) this.phase = 'starting'
+    // the screen is read at once (the warning may be on it: a supervisor that died mid-start; or a sign-in screen)
     await this.superviseLive(this.d.now())
     this.publish()
     return true
@@ -361,7 +361,7 @@ export class MainSupervisor {
           env,
         )
       : { args: withSession(cfg.args, mode), warning: null, start: {} }
-    const args = guarded.args
+    const args = this.d.paneArgs?.(guarded.args, cfg.agentDir, env, sessionId) ?? guarded.args
     const ptyLaunch = { session: this.d.session, argv: [claude, ...args], cwd: cfg.agentDir, env, ...guarded.start }
     let pid: number
     try {
@@ -563,7 +563,7 @@ export class MainSupervisor {
       rows !== null &&
       this.phase === 'starting' &&
       l.firstStart &&
-      (await firstStartStep(this.d, l, l.firstStart, rows, since))
+      (await firstStartStep(this.d, { ...l, readOnly: l.kind === 'attached' }, l.firstStart, rows, since))
     )
       return
     if (rows !== null && l.firstStart)
@@ -605,7 +605,7 @@ export class MainSupervisor {
         if (!l.expectsWarning || since * 1000 >= AUTO_CONFIRM.gone_within_ms) {
           this.phase = 'running'
           // told once Main is running again (not at the spawn, and not after a clean exit); "resumed" only when it did
-          if (l.afterCrash && !l.afterClean)
+          if (l.afterCrash && !l.afterClean && l.kind !== 'attached')
             this.tellOwner({ kind: 'restarted_after_crash', resumed: l.resumeId !== null })
           // a warning that was expected and never came: the bridge's wait starts now (the Mac's "ready without dialog")
           if (l.expectsWarning && !l.warningSeen) l.answeredAt ??= now

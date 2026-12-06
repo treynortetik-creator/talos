@@ -1,0 +1,69 @@
+// Taken from t3code apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts, commit a22a4f9b (MIT, Copyright (c) 2026 T3 Tools Inc.; licence text: THIRD_PARTY_NOTICES.md); decision type is the protocol's SdkApprovalDecisionT
+import type { CanUseTool, PermissionResult, PermissionUpdate } from '@anthropic-ai/claude-agent-sdk'
+import type { SdkApprovalDecisionT } from '@talos-app/protocol'
+
+export function permissionResultFromDecision(input: {
+  readonly toolName: string
+  readonly decision: SdkApprovalDecisionT
+  readonly toolInput: Record<string, unknown>
+  readonly toolUseID: string
+  readonly suggestions?: Parameters<CanUseTool>[2]['suggestions']
+  readonly feedback?: string
+  /** Under an administrator's ceiling, T3 Code's mode is the only one; Claude cannot switch it. */
+  readonly managedCeiling?: boolean
+}): PermissionResult {
+  if (input.decision === 'accept' || input.decision === 'acceptForSession') {
+    return {
+      behavior: 'allow',
+      updatedInput: input.toolInput,
+      toolUseID: input.toolUseID,
+      decisionClassification: input.decision === 'acceptForSession' ? 'user_permanent' : 'user_temporary',
+      ...(input.decision === 'acceptForSession'
+        ? {
+            updatedPermissions: toSessionPermissionUpdates(
+              input.toolName,
+              input.managedCeiling === true
+                ? input.suggestions?.filter((suggestion) => suggestion.type !== 'setMode')
+                : input.suggestions,
+            ),
+          }
+        : {}),
+    }
+  }
+
+  const feedback = input.feedback?.trim()
+  return {
+    behavior: 'deny',
+    message: feedback
+      ? `The user declined this tool call and said:\n${feedback}`
+      : input.decision === 'cancel'
+        ? 'User cancelled tool execution.'
+        : 'User declined tool execution.',
+    toolUseID: input.toolUseID,
+    decisionClassification: 'user_reject',
+    ...(input.decision === 'cancel' ? { interrupt: true } : {}),
+  }
+}
+
+export function toSessionPermissionUpdates(
+  toolName: string,
+  suggestions: ReadonlyArray<PermissionUpdate> | undefined,
+): Array<PermissionUpdate> {
+  const updates = (suggestions ?? []).map(
+    (suggestion): PermissionUpdate => ({
+      ...suggestion,
+      destination: 'session',
+    }),
+  )
+  if (updates.length > 0) {
+    return updates
+  }
+  return [
+    {
+      type: 'addRules',
+      rules: [{ toolName }],
+      behavior: 'allow',
+      destination: 'session',
+    },
+  ]
+}

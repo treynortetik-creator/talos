@@ -74,6 +74,8 @@ const MAC_REASONS: Record<MainRestartReasonT, string> = {
     'The saved conversation id in the Mac app’s desktop.json is not a session id, so Main would not start again; the owner must start a new conversation from the Talos menu.',
   restart_limit:
     'Main was already restarted on request 3 times in the last hour; the limit stops a session restarting it over and over.',
+  signing_changed:
+    'The Mac app could not carry the owner’s confirmation of Main’s launch over to this build (it is signed by a different developer, or not signed for release, or the earlier build’s key could not be checked), so Main would wait at its startup warning until the owner confirms it once at the Mac.',
   unknown: 'The Talos app gave a reason this bridge does not know (it is newer than this bridge).',
 }
 const MAC: RestartWords = {
@@ -127,6 +129,8 @@ const LINUX_REASONS: Record<MainRestartReasonT, string> = {
     'The saved conversation id is not a session id, so Main would not start again; the owner must start a new conversation on this computer.',
   restart_limit:
     'Main was already restarted on request 3 times in the last hour; the limit stops a session restarting it over and over.',
+  signing_changed:
+    'The approval of Main’s launch could not be carried over to the program now installed here, so Main would wait at its startup warning.',
   unknown:
     'The Talos supervisor on this computer gave a reason this bridge does not know (it is newer than this bridge).',
 }

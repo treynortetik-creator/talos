@@ -94,7 +94,7 @@
   bridge sends its whole list first and dials once. A dial past 20 that ends before `ready` (a 4401, or any close after the
   hello went out: a proxy's 1006, the handshake timeout) sends the 20 any relay takes next, at most once per start. After
   that the relay's last `ready` decides, kept across restarts (`relay-features.json`, for the same relay URL only; a 4401
-  keeps the empty list, so the next start sends 20 first). A second dial drops the socket the apps see, and what an app had
+  keeps the empty list, so the next start sends 20 first). The relay's own `ready.features` follows the same split: the first 20 go to every bridge, and the rest only to a bridge whose hello lists `ready-64/1` (`readyFeaturesFor`, features-cap.ts), so a new relay feature never costs an old bridge one. A second dial drops the socket the apps see, and what an app had
   asked on it goes unanswered, so the whole list must fit one hello: `test/features-budget.test.ts` fails past 64.
 
 ### V1.1 Ids and primitives (adds to 3.2; `ids.ts`)

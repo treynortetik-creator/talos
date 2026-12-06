@@ -1,8 +1,7 @@
 // The pid of the process at the other end of a connected unix socket, as the KERNEL reports it (macOS LOCAL_PEERPID, Linux SO_PEERCRED),
 // never a number the caller wrote in its own request. Bun's node:net does not expose it, so it is read with getsockopt on the socket's
 // file descriptor through bun:ffi. Any failure (no descriptor, no ffi, another platform, an error code) is `undefined`: the caller then
-// proves nothing, which is the safe side. Used for one thing: proving a request comes from below the main session's Claude Code
-// (permission/always-tools.ts peerIsMainSession).
+// proves nothing, which is the safe side. Used for worker connections and Main session proofs.
 import type { Socket } from 'node:net'
 
 type GetSockOpt = (fd: number, level: number, name: number, value: Uint8Array, len: Uint32Array) => number

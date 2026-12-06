@@ -7,6 +7,7 @@ import { DEFAULT_IDLE_PARK_MIN, DEFAULT_MAX_LIVE, WORKER_LIVE_STATES, WORKER_TIM
 import { type BgFound, cutLine, found, NO_BG, type Proc, procArgv, procTable } from '../supervisor/bg-work.ts'
 import { limitWaitDeadlineMs, limitWaitResetIso, readLimitWait } from '../supervisor/limit-wait.ts'
 import { NOTHING_OWED } from './owed-pointer.ts'
+import { SDK_HOLD_S } from './switch.ts'
 import {
   capVictims,
   draftHeld,
@@ -54,6 +55,8 @@ export type SlotDeps = {
   backgroundCut(w: WorkerRuntime, text: string): void
   /** A start over the limit (every quiet session has background work): one plain line to the starting thread. */
   computerBusy(w: WorkerRuntime): void
+  /** SDK sessions holding a slot (the runner's): counted, never chosen to park from here. */
+  sdkLive?(): number
   /** The process table and one process's argv (bg-work.ts reads /proc when none is given). */
   procs?: { procTable?(): Proc[] | null; procArgv?(pid: number): string[] | null }
 }
@@ -242,7 +245,8 @@ export class WorkerSlots {
    */
   async holders(except: string | null): Promise<Live[]> {
     const holders = [...this.m.workers()].filter((w) => w.id !== except && SLOT_STATES.includes(w.entry.state))
-    const full = holders.length >= this.maxLive
+    const sdk = this.m.sdkLive?.() ?? 0
+    const full = holders.length + sdk >= this.maxLive
     const out: Live[] = []
     for (const w of holders) {
       const running = (w.entry.state === 'live' || w.entry.state === 'busy') && !this.m.pending(w.id)
@@ -261,6 +265,8 @@ export class WorkerSlots {
       // ranked on the monotonic clock: after a clock set back the wall times stand still and would rank the session in use first
       out.push({ threadId: w.id, busy, lastActive: w.idle.activeMono, background })
     }
+    // an SDK session holds a slot and is busy as far as this side can tell: it is never the one parked to make room
+    for (let i = 0; i < sdk; i++) out.push({ threadId: `sdk:${i}`, busy: true, lastActive: 0, background: false })
     return out
   }
 
@@ -319,7 +325,7 @@ export class WorkerSlots {
       const s = w.entry.state
       if (this.m.pending(w.id) || !this.m.thread(w.id) || (s !== 'off' && s !== 'parked' && s !== 'failed')) {
         w.held = null
-      } else if (holdExpired(h.since, this.m.now())) {
+      } else if (h.sdk ? this.m.now() - h.since > SDK_HOLD_S : holdExpired(h.since, this.m.now())) {
         // every slot stayed busy: the hub's deadline hands the message to Main (worker_cap), so nothing is owed here any more
         w.held = null
         w.owed = NOTHING_OWED
@@ -341,9 +347,10 @@ export class WorkerSlots {
   async enforceCap(): Promise<void> {
     const live = (w: WorkerRuntime | undefined) =>
       w !== undefined && WORKER_LIVE_STATES.includes(w.entry.state) && !this.m.pending(w.id)
-    if ([...this.m.workers()].filter(live).length <= this.maxLive) return
+    const sdk = this.m.sdkLive?.() ?? 0
+    if ([...this.m.workers()].filter(live).length + sdk <= this.maxLive) return
     const staying = (await this.holders(null)).filter((l) => live(this.m.get(l.threadId)))
-    for (const id of capVictims(staying, this.maxLive)) this.m.beginEnd(id, 'parked', 'cap')
+    for (const id of capVictims(staying, Math.max(0, this.maxLive - sdk))) this.m.beginEnd(id, 'parked', 'cap')
   }
 
   /** Park after the current turn: `stopping` until the pane is quiet. A tap's (byOwner) gives up on the turn at owner_stop_s. */

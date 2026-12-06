@@ -23,6 +23,15 @@ export function readFixtures({ env, ulid, msgId, mdId, owner, SHA }: FixtureHelp
     card_id: `c_${ulid(153)}`,
     code: `talos-link:relay.example.com/cn_${ulid(154).slice(0, 22).toLowerCase()}/${'A'.repeat(43)}`,
   }
+  signed['readiness.request'] = { ...env('readiness.request', 410), request_id: ulid(411), ...owner }
+  unsigned['readiness.response'] = {
+    ...env('readiness.response', 412),
+    request_id: ulid(411),
+    report: {
+      claude: { found: true, tooOld: false },
+      account: { signedIn: true, planLabel: 'Claude Pro Subscription', problem: null },
+    },
+  }
   signed['speak.request'] = {
     ...env('speak.request', 132),
     request_id: ulid(133),
@@ -230,6 +239,33 @@ export function readFixtures({ env, ulid, msgId, mdId, owner, SHA }: FixtureHelp
     has_command: false,
     need_mb: 1500,
     free_mb: 200000,
+  }
+  // an SDK thread's trace (Behind the curtain): a signed read and its answer, never stored
+  signed['thread.trace.request'] = {
+    ...env('thread.trace.request', 258),
+    request_id: ulid(259),
+    thread_id: 'general',
+    after_seq: 0,
+    limit: 50,
+    ...owner,
+  }
+  unsigned['thread.trace.response'] = {
+    ...env('thread.trace.response', 260),
+    request_id: ulid(259),
+    thread_id: 'general',
+    events: [
+      { seq: 1, at: '2026-01-01T00:00:00.000Z', kind: 'text', text: 'Reading the inbox.' },
+      {
+        seq: 2,
+        at: '2026-01-01T00:00:01.000Z',
+        kind: 'tool_use',
+        id: 'toolu_1',
+        name: 'Read',
+        input: { file_path: '/home/alex/a.txt' },
+      },
+    ],
+    next_seq: 2,
+    has_more: false,
   }
   unsigned['files.sent_list'] = {
     ...env('files.sent_list', 170),

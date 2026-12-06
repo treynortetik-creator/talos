@@ -7,6 +7,7 @@ import { createServer, type Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Frame, MainStatus } from '@talos-app/protocol'
+import { t } from '@talos-app/testkit'
 import { callHeldMs, callNote, callSignal, detachedCall, heldNote, progressNotify, runCall } from '../src/call-note.ts'
 import { SeenTracker } from '../src/context.ts'
 import { type HubAckT, HubClient } from '../src/hub/client.ts'
@@ -296,6 +297,61 @@ describe('a call that ends while its send waits', () => {
 })
 
 describe('order: a later send never overtakes a held one', () => {
+  test('time behind an earlier send is included in the final held note', async () => {
+    const r = rig({ backAt: 30_000 })
+    const first = r.transport.sendDurable(frame('f_a'))
+    const second = runCall({}, () => result(() => r.transport.sendDurable(frame('f_b'))))
+    const [, answer] = await Promise.all([first, second])
+    expect(answer.content.map((c) => c.text)).toEqual(['sent', heldNote(30_000)])
+    expect(r.outs).toEqual(['f_a', 'f_b'])
+  })
+
+  test('a send that spent its budget in line stays unsent when the hub comes back', async () => {
+    const oldTimeout = process.env.MCP_TOOL_TIMEOUT
+    process.env.MCP_TOOL_TIMEOUT = '60000'
+    try {
+      const r = rig({ backAt: 30_000 })
+      const first = r.hub.turn(() => r.hub.out(frame('f_a')), 0)
+      const second = runCall({}, () => result(() => r.hub.turn(() => r.hub.out(frame('f_b')), 30_000))).catch(
+        (error: unknown) => error,
+      )
+      const [, failure] = await Promise.all([first, second])
+      expect(failure).toBeInstanceOf(MainNotAnsweringError)
+      expect(r.outs).toEqual(['f_a'])
+    } finally {
+      if (oldTimeout === undefined) delete process.env.MCP_TOOL_TIMEOUT
+      else process.env.MCP_TOOL_TIMEOUT = oldTimeout
+    }
+  })
+
+  test('the queue deadline rejects a send while the earlier send is still held', async () => {
+    const oldTimeout = process.env.MCP_TOOL_TIMEOUT
+    process.env.MCP_TOOL_TIMEOUT = '45001'
+    const r = rig()
+    const earlier = Promise.withResolvers<void>()
+    r.hub.hold = async () => {
+      await earlier.promise
+      return { back: true, heldMs: 0 }
+    }
+    const first = r.hub.turn(() => r.hub.out(frame('f_a')), 0)
+    const abort = new AbortController()
+    const watchdog = setTimeout(() => abort.abort(), t(1000))
+    try {
+      const second = runCall({ signal: abort.signal }, () =>
+        result(() => r.hub.turn(() => r.hub.out(frame('f_b')), 30_000)),
+      )
+      await expect(second).rejects.toThrow(MainNotAnsweringError)
+      expect(r.outs).toEqual([])
+    } finally {
+      clearTimeout(watchdog)
+      earlier.resolve()
+      await first
+      if (oldTimeout === undefined) delete process.env.MCP_TOOL_TIMEOUT
+      else process.env.MCP_TOOL_TIMEOUT = oldTimeout
+    }
+    expect(r.outs).toEqual(['f_a'])
+  })
+
   test('sends held together go in the order they came, and one made while they drain goes last', async () => {
     let late: Promise<unknown> | undefined
     const r = rig({

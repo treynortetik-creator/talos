@@ -44,6 +44,14 @@ export function writeProjectCheck(talosHome: string, threadId: string, c: Projec
 /** The record's bytes as written (the launch spec hashes exactly these). */
 export const projectCheckText = (c: ProjectCheck): string => `${JSON.stringify(c)}\n`
 
+export function projectCheckMissing(home: string, thread: string): boolean {
+  try {
+    return !lstatSync(join(workerDir(home, thread), CHECK_FILE), { throwIfNoEntry: false })
+  } catch {
+    return false
+  }
+}
+
 /** The start's record, or null when there is none (a session started by a build before it) or it is not that shape. */
 export function readProjectCheck(talosHome: string, threadId: string): ProjectCheck | null {
   try {

@@ -145,6 +145,7 @@ export class CardReminder {
 
     for (const card of store.openCards(now)) {
       if (this.stopped) return
+      if (card.kind === 'dialog') continue // a question still on the screen does not have an action deadline
       const expires = store.cardExpiresAt(card.id) ?? Date.parse(card.expires_at)
       const created = Date.parse(card.created_at)
       if (!Number.isFinite(expires) || !Number.isFinite(created)) continue

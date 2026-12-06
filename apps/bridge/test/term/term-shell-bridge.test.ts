@@ -9,6 +9,7 @@ import {
   b64urlDecode,
   createDeviceKey,
   newUlid,
+  READY_WIDE_FEATURE,
   TERM_SHELL_FEATURE,
   TERM_TYPE_FEATURE,
   TERM_VIEW_FEATURE,
@@ -75,7 +76,7 @@ describe('the Mac lists the shell', () => {
     expect(f.indexOf(TERM_SHELL_FEATURE)).toBeGreaterThan(f.indexOf(TERM_TYPE_FEATURE))
     expect(f.indexOf(TERM_TYPE_FEATURE)).toBeGreaterThan(f.indexOf(TERM_VIEW_FEATURE))
     // the features added after it (the browser panel, Voice on this Mac) come later still
-    expect(f.filter((x) => x !== VOICE_LOCAL_FEATURE).at(-1)).toBe(TERM_SHELL_FEATURE)
+    expect(f.filter((x) => x !== VOICE_LOCAL_FEATURE && x !== READY_WIDE_FEATURE).at(-1)).toBe(TERM_SHELL_FEATURE)
   })
 
   test('a computer that is not a Mac does not list it, and a shell open is answered unsupported', async () => {

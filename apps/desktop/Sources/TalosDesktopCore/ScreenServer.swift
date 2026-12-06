@@ -48,6 +48,30 @@ public protocol PaneRunService: Sendable {
 /// Where the allow list comes from (`ScreenAllowStore`, the owner's signed approvals). Read-only here.
 public protocol ScreenAllowListProvider: Sendable {
   func allowedApps() -> [ScreenAllowedApp]
+  /// The setting "Let my agent use any app", read for each request. A provider that says nothing keeps the per-app list.
+  func anyAppAllowed() -> Bool
+}
+
+extension ScreenAllowListProvider {
+  public func anyAppAllowed() -> Bool { false }
+}
+
+/// The owner's allowed list plus the setting "Let my agent use any app", asked again for each request so a switch in Settings counts
+/// at once. `anyApp` reads desktop.json; a file that cannot be read counts as the default (on).
+public struct ScreenAllowListWithSetting: ScreenAllowListProvider {
+  let base: any ScreenAllowListProvider
+  let anyApp: @Sendable () -> Bool
+  public init(base: any ScreenAllowListProvider, anyApp: @escaping @Sendable () -> Bool) {
+    self.base = base
+    self.anyApp = anyApp
+  }
+  public func allowedApps() -> [ScreenAllowedApp] { base.allowedApps() }
+  public func anyAppAllowed() -> Bool { anyApp() }
+
+  /// The setting as `desktop.json` says now.
+  public static func anyAppSetting(configPath: String) -> Bool {
+    ((try? ConfigFile.load(configPath)) ?? nil)?.screenAnyApp ?? DesktopConfig.defaults.screenAnyApp
+  }
 }
 
 /// No app allowed: what the socket uses when it has no store.
@@ -113,7 +137,7 @@ public struct ScreenProtocol: Sendable {
     if let v = obj["v"], (v as? Int) != Self.version {
       return Self.error(id: id, code: ServerCode.unsupportedVersion, text: "This Talos app speaks version 1 of the screen socket.")
     }
-    let allowed = ScreenAllowed(apps: allowList.allowedApps(), signing: signing)
+    let allowed = ScreenAllowed(apps: allowList.allowedApps(), signing: signing, anyApp: allowList.anyAppAllowed())
     do {
       switch obj["op"] as? String {
       case "shot":
@@ -177,8 +201,11 @@ public struct ScreenProtocol: Sendable {
           return Self.error(id: id, code: ServerCode.allowRefused, text: "This Talos app keeps no allowed list, so nothing was allowed.")
         }
         guard let proof = ScreenAllowProof.parse(obj["proof"]) else { throw ScreenRefusal.badRequest("allow needs the owner's proof") }
-        switch store.add(proof) {
-        case .success(let app): return Self.ok(id: id, ["bundle_id": app.bundleID, "name": app.name])
+        switch store.addWithNotice(proof) {
+        case .success(let added):
+          var reply: [String: Any] = ["bundle_id": added.app.bundleID, "name": added.app.name]
+          if let notice = added.notice { reply["notice"] = notice }
+          return Self.ok(id: id, reply)
         case .failure(let e): return Self.error(id: id, code: ServerCode.allowRefused, text: e.text)
         }
       case "pane_status":

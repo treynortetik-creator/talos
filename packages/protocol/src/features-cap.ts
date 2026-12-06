@@ -5,9 +5,16 @@
 //     `ready` (it then reads the marker as all of IMPLIED_BRIDGE_FEATURES). An older relay still gets them by name.
 // Apps read every other bridge feature (presence.features), and the owner's phone build updates slowly, so none of those
 // is retired.
-import { FEATURES_MAX, FEATURES_MAX_V1, WIDE_FEATURES_FEATURE } from './models.ts'
+import { ASK_TABS_FEATURE, GENERIC_SELECT_FEATURE } from './dialog-card.ts'
+import { BROWSER_CLICK_MODS_FEATURE, BROWSER_VIEW_FEATURE } from './frames-browser.ts'
+import { CARD_CODE_FEATURE } from './frames-cards.ts'
+import { THREAD_TRACE_PAGE_FEATURE } from './frames-thread-trace.ts'
+import { FEATURES_MAX, FEATURES_MAX_V1, READY_WIDE_FEATURE, WIDE_FEATURES_FEATURE } from './models.ts'
 import { PROBLEMS_FEATURE } from './problems.ts'
 import { NATIVE_ACT_FEATURE } from './push-rich.ts'
+import { USAGE_SPEND_FEATURE } from './session.ts'
+import { SIGNIN_CARD_FEATURE } from './signin-rules.ts'
+import { TURN_PUSH_FEATURE } from './turn-push.ts'
 
 /** In `ready.features`: this relay reads a bridge hello's FEATURES_IMPLIED_FEATURE as all of IMPLIED_BRIDGE_FEATURES. */
 export const FEATURES_IMPLIED_FEATURE = 'features-implied/1'
@@ -25,6 +32,69 @@ export function helloFeatures(all: readonly string[], relay: readonly string[] |
     ? [FEATURES_IMPLIED_FEATURE, ...all.filter((f) => !IMPLIED_BRIDGE_FEATURES.includes(f))]
     : [...all]
   return list.slice(0, relay?.includes(WIDE_FEATURES_FEATURE) ? FEATURES_MAX : FEATURES_MAX_V1)
+}
+
+/**
+ * The twenty features every relay told a bridge before ready-64/1, by name, in the order it told them. Frozen: an older bridge
+ * (or app) refuses a `ready` longer than 20, so it still gets exactly these (the ones this relay has), however many more the
+ * relay registers and in whatever order. A new relay feature is never added here.
+ */
+export const RELAY_FEATURES_V1: readonly string[] = [
+  'schedules/1',
+  'schedules/2',
+  'heartbeat/1',
+  'config-propose/1',
+  'custom-themes/1',
+  'needs-you/1',
+  'quiet-lines/1',
+  'bridge-standby/1',
+  'features-64/1',
+  'features-implied/1',
+  'health/1',
+  'problems/1',
+  'share/1',
+  'term-view/1',
+  'term-type/1',
+  'term-shell/1',
+  'agents/1',
+  'thread-sessions/1',
+  'usage-as-of/1',
+  'undo/1',
+]
+
+/**
+ * Past the V1 twenty, the relay names a feature only to a bridge whose hello lists its gate (that bridge reads a longer `ready`),
+ * and `forApp` ones to every app (this relay routes it; the Mac's own `presence.features` says whether the Mac has it).
+ */
+const READY_GATED: ReadonlyArray<{ gate: string; features: readonly string[]; forApp?: true }> = [
+  { gate: TURN_PUSH_FEATURE, features: [TURN_PUSH_FEATURE, SIGNIN_CARD_FEATURE] },
+  { gate: ASK_TABS_FEATURE, features: [ASK_TABS_FEATURE] },
+  { gate: GENERIC_SELECT_FEATURE, features: [GENERIC_SELECT_FEATURE] },
+  { gate: USAGE_SPEND_FEATURE, features: [USAGE_SPEND_FEATURE] },
+  { gate: BROWSER_VIEW_FEATURE, features: [BROWSER_VIEW_FEATURE], forApp: true },
+  { gate: BROWSER_CLICK_MODS_FEATURE, features: [BROWSER_CLICK_MODS_FEATURE], forApp: true },
+  { gate: CARD_CODE_FEATURE, features: [CARD_CODE_FEATURE] },
+  // the paged trace read (`before_seq`, `live`): this relay's strict request schema takes them
+  { gate: THREAD_TRACE_PAGE_FEATURE, features: [THREAD_TRACE_PAGE_FEATURE], forApp: true },
+]
+
+/** Every name READY_GATED can add: not part of the relay's own list, so a fake that plays an older relay leaves them out. */
+export const READY_GATED_FEATURES: readonly string[] = READY_GATED.flatMap((g) => g.features)
+
+/**
+ * `ready.features` for one reader. `relay` is every feature this relay has. `reader` is the reader's hello features: a bridge's
+ * (read for READY_WIDE_FEATURE and the gates) or, with `forApp`, an app's (read for WIDE_FEATURES_FEATURE).
+ * The V1 twenty the relay has come first, in RELAY_FEATURES_V1 order. The rest of `relay` follows only for a reader that reads
+ * a longer list, then the gated extras; at most FEATURES_MAX.
+ */
+export function readyFeaturesFor(relay: readonly string[], reader: readonly string[], forApp: boolean): string[] {
+  const first = RELAY_FEATURES_V1.filter((f) => relay.includes(f))
+  const wide = reader.includes(forApp ? WIDE_FEATURES_FEATURE : READY_WIDE_FEATURE)
+  const rest = wide ? relay.filter((f) => !RELAY_FEATURES_V1.includes(f)) : []
+  const extras = READY_GATED.filter((g) => (forApp ? g.forApp === true : reader.includes(g.gate))).flatMap(
+    (g) => g.features,
+  )
+  return [...new Set([...first, ...rest, ...extras])].slice(0, FEATURES_MAX)
 }
 
 /** True when `features` (a bridge hello's) has `feature`, by name or through FEATURES_IMPLIED_FEATURE. */

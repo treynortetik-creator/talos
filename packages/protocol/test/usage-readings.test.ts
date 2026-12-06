@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import {
   IsoTs,
+  kindOfLimitId,
+  limitIdOfKind,
   newestReadings,
   type RateLimitT,
   readingsFromUsageFile,
@@ -17,6 +19,7 @@ import {
   usageRecorderCommand,
   windowFromContextFile,
   withoutAsOf,
+  withoutSource,
   workerContextPath,
 } from '../src/index.ts'
 
@@ -99,6 +102,34 @@ describe('a worker’s usage file', () => {
         { kind: 'five_hour', percent: 12.5, resets_at: LATER, as_of: ago(1) },
         { kind: 'seven_day', percent: 35, resets_at: LATER, as_of: ago(1) },
       ],
+    })
+  })
+
+  it('a window’s own `at` caps its time; the file’s `at` and the mtime still cap it too; a later own `at` changes nothing', () => {
+    const own = (ago_: number) => ({
+      five_hour: { used_percentage: 12.5, resets_at: Date.parse(LATER) / 1000, at: (NOW - ago_ * 60_000) / 1000 },
+      seven_day: { used_percentage: 35, resets_at: Date.parse(LATER) / 1000 },
+    })
+    const early = readingsFromUsageFile(file({ rate_limits: own(30) }), { sessionId: SID, nowMs: NOW })
+    expect(early.ok && early.readings.map((r) => r.as_of)).toEqual([ago(30), ago(1)])
+    // later than the file's own `at` (1 minute ago): the file's time stays
+    const late = readingsFromUsageFile(file({ rate_limits: own(0) }), { sessionId: SID, nowMs: NOW })
+    expect(late.ok && late.readings.map((r) => r.as_of)).toEqual([ago(1), ago(1)])
+    // the mtime caps a window's own time as it caps the file's
+    const m = readingsFromUsageFile(file({ rate_limits: own(30) }), {
+      sessionId: SID,
+      nowMs: NOW,
+      mtimeMs: NOW - 45 * 60_000,
+    })
+    expect(m.ok && m.readings.map((r) => r.as_of)).toEqual([ago(45), ago(45)])
+    // a time that is not a time is ignored (the file's time is used), and one ahead of the clock is refused like the file's
+    const odd = { five_hour: { used_percentage: 1, at: 'soon' } }
+    const o = readingsFromUsageFile(file({ rate_limits: odd }), { sessionId: SID, nowMs: NOW })
+    expect(o.ok && o.readings[0]?.as_of).toBe(ago(1))
+    const ahead = { five_hour: { used_percentage: 1, at: (NOW + 10 * 60_000) / 1000 } }
+    expect(readingsFromUsageFile(file({ rate_limits: ahead }), { sessionId: SID, nowMs: NOW })).toEqual({
+      ok: false,
+      reason: 'time ahead of the clock',
     })
   })
 
@@ -447,5 +478,48 @@ describe('windowFromContextFile', () => {
   })
   it('the path sits beside the usage file', () => {
     expect(workerContextPath('/home/alex/.talos', 'trip')).toBe('/home/alex/.talos/workers/trip/context.json')
+  })
+})
+
+describe('an SDK thread’s reading: source, and the SDK window ids', () => {
+  const sdkFile = (extra: Record<string, unknown> = {}) => ({
+    v: 1,
+    session_id: SID,
+    at: NOW / 1000,
+    rate_limits: { five_hour: { used_percentage: 12, resets_at: LATER_S } },
+    ...extra,
+  })
+  const LATER_S = Date.parse(LATER) / 1000
+  const o = { sessionId: SID, nowMs: NOW }
+
+  it('a file that says source sdk gives readings marked sdk; a pane’s file (no source) gives none marked', () => {
+    const sdk = readingsFromUsageFile(sdkFile({ source: 'sdk' }), o)
+    expect(sdk.ok && sdk.readings).toEqual([expect.objectContaining({ kind: 'five_hour', source: 'sdk' })])
+    const pane = readingsFromUsageFile(sdkFile(), o)
+    expect(pane.ok && pane.readings[0]).not.toHaveProperty('source')
+    // only the one word counts: anything else a file says is not carried
+    const other = readingsFromUsageFile(sdkFile({ source: 'pane' }), o)
+    expect(other.ok && other.readings[0]).not.toHaveProperty('source')
+  })
+  it('the state parses with source, and an app that predates the field (strict, no source) refuses it unless it is stripped', () => {
+    const reading = { kind: 'seven_day', percent: 1, source: 'sdk' as const }
+    const state = { session_id: 'm', source: 'mod', capabilities: [], at: ago(1), rate_limits: [reading] }
+    expect(SessionState.safeParse(state).success).toBe(true)
+    // the old app's schema: this one's reading object without `source`
+    const old = z.strictObject({ kind: z.string(), percent: z.number().optional() })
+    expect(old.safeParse(reading).success).toBe(false)
+    expect(old.safeParse(withoutSource([reading])[0]).success).toBe(true)
+  })
+  it('maps plan kinds to W0’s window ids and back, and leaves other kinds alone', () => {
+    const kinds = ['five_hour', 'seven_day', 'seven_day_opus', 'seven_day_fable', 'spend_limit', 'extra']
+    expect(kinds.map(limitIdOfKind)).toEqual([
+      'session',
+      'weekly',
+      'weekly_opus',
+      'weekly_fable',
+      'spend_limit',
+      'extra',
+    ])
+    expect(kinds.map(limitIdOfKind).map(kindOfLimitId)).toEqual(kinds)
   })
 })

@@ -105,6 +105,17 @@ describe('what a pre-accept writes', () => {
     // no temp file left beside it
     expect(readdirSync(w.home).filter((n) => n.startsWith('.claude.json.tmp.'))).toEqual([])
   })
+  it('preserves the config mode under a restrictive creation mask', () => {
+    const w = world()
+    chmodSync(w.configFile, 0o640)
+    const previous = process.umask(0o077)
+    try {
+      expect(preAcceptFolderTrust(w.input())).toEqual({ ok: true, wrote: true })
+      expect(statSync(w.configFile).mode & 0o777).toBe(0o640)
+    } finally {
+      process.umask(previous)
+    }
+  })
   it('a folder that already has an entry keeps its other keys and only gains the one; an accepted one is not rewritten', () => {
     const w = world()
     const cfg = w.read()

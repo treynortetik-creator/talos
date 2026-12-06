@@ -1,6 +1,8 @@
 // The interface itself: submit (idempotent, with a reason when it refuses), observe (a snapshot first, then newer ones) and detach.
 // The behaviour behind it is tested by the scenario files; these are about what a host sees.
 import { afterEach, describe, expect, it } from 'bun:test'
+import { mkdirSync, rmSync } from 'node:fs'
+import { workersJsonPath } from '../../src/worker/files.ts'
 import type { Receipt, WorkerSnapshot } from '../../src/worker-lifecycle/index.ts'
 import { cleanupHomes, live, setup } from './harness.ts'
 import { discardTraces } from './trace.ts'
@@ -58,6 +60,22 @@ describe('submit', () => {
     expect(park.status).toBe('accepted')
     const stop = await x.lifecycle.submit('s', 'trip', { kind: 'stop' })
     expect(stop).toMatchObject({ status: 'accepted' })
+  })
+})
+
+describe('live process group ownership', () => {
+  it('sees a newly started group even when the registry cannot be written', async () => {
+    const x = setup()
+    await x.tick()
+    const registry = workersJsonPath(x.home)
+    rmSync(registry)
+    mkdirSync(registry)
+
+    await expect(x.lifecycle.submit('start-with-bad-registry', 'trip', { kind: 'start' })).rejects.toThrow()
+    expect(x.host().running).toBe(true)
+    const last = await next(x.lifecycle.observe()[Symbol.asyncIterator]())
+    expect(last?.ownedPgids).toEqual([])
+    expect(x.lifecycle.ownedPgids()).toEqual([x.host().pid])
   })
 })
 

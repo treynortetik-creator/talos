@@ -4,6 +4,7 @@
 import type { Database } from 'bun:sqlite'
 import type { Notification } from '../notify.ts'
 import { leadAnsweredSince } from './handoff.ts'
+import { INBOUND_CLAIMS_SCHEMA } from './inbound-claims-schema.ts'
 
 // Tables the Telegram mirror used; databases written before its removal still hold them.
 const MIGRATIONS = `
@@ -21,11 +22,7 @@ CREATE TABLE IF NOT EXISTS worker_routes (
   cold INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS worker_routes_thread ON worker_routes(thread_id, woke_at);
-CREATE TABLE IF NOT EXISTS inbound_claims (
-  message_id TEXT PRIMARY KEY,
-  claimed_by TEXT NOT NULL,
-  at INTEGER NOT NULL
-);
+${INBOUND_CLAIMS_SCHEMA}
 CREATE TABLE IF NOT EXISTS claim_settled (
   message_id TEXT PRIMARY KEY,
   at INTEGER NOT NULL
@@ -214,7 +211,8 @@ export class WorkerStore {
     const rows = this.db
       .query(
         `SELECT r.message_id FROM worker_routes r JOIN inbound_claims c ON c.message_id = r.message_id
-         WHERE r.thread_id = ? AND c.claimed_by = 'main' AND c.at > ? ORDER BY c.at`,
+         WHERE r.thread_id = ? AND c.claimed_by = 'main' AND c.at > ?
+         AND COALESCE(json_extract(r.notification_json, '$.meta.fleet_type'), '') != 'TASK' ORDER BY c.at`,
       )
       .all(threadId, since) as Array<{ message_id: string }>
     return rows.map((r) => r.message_id)
@@ -355,11 +353,14 @@ export class WorkerStore {
     return r?.thread_id
   }
 
-  /** True the first time it is asked for a held wake: the owner has not yet been told it waits for a session that cannot run. */
-  tellWakeOnce(messageId: string, now: number): boolean {
-    return (
-      this.db.query('INSERT OR IGNORE INTO wake_told (message_id, at) VALUES (?, ?)').run(messageId, now).changes === 1
-    )
+  /** Mark every wake in this group as announced. True if none had already been announced. */
+  tellWakesOnce(messageIds: readonly string[], now: number): boolean {
+    const mark = this.db.query('INSERT OR IGNORE INTO wake_told (message_id, at) VALUES (?, ?)')
+    return this.db.transaction(() => {
+      let first = true
+      for (const id of messageIds) if (mark.run(id, now).changes === 0) first = false
+      return first
+    })()
   }
 
   prune(now: number): void {

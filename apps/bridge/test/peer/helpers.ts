@@ -56,7 +56,16 @@ export const startOf = (): string => new Date().toISOString()
  * other install's FakeRelay, which holds the peer inbox).
  */
 export async function install(
-  opts: { clock?: FakeClock; startBridge?: boolean; to?: (url: string) => Harness | undefined; cap?: number } = {},
+  opts: {
+    clock?: FakeClock
+    startBridge?: boolean
+    to?: (url: string) => Harness | undefined
+    cap?: number
+    /** The config the install starts with (fleet tests add their threads here). */
+    config?: NonNullable<Parameters<typeof startHarness>[0]>['config']
+    /** Bridge options beyond the peers one (a short poll, so a message a thread's session queued is sent soon). */
+    bridge?: NonNullable<Parameters<typeof startHarness>[0]>['bridge']
+  } = {},
 ): Promise<Install> {
   const clock = opts.clock ?? fakeClock(startOf())
   const secrets = memorySecrets()
@@ -82,7 +91,8 @@ export async function install(
   const h = await startHarness({
     relay: { now: () => clock.now() },
     ...(opts.startBridge === false ? { startBridge: false } : {}),
-    bridge: { peers: { secrets, clock, fetch: fetchFn } },
+    ...(opts.config ? { config: opts.config } : {}),
+    bridge: { peers: { secrets, clock, fetch: fetchFn }, ...opts.bridge },
   })
   return Object.defineProperties(
     Object.assign(h, { clock, secrets, calls, peerNotes: () => h.notes.filter((n) => n.meta.kind === 'peer_message') }),
@@ -111,7 +121,7 @@ export async function link(
   from: Install,
   to: Install,
   names: { fromCalls: string; toCalls: string },
-  o: { cap?: number } = {},
+  o: { cap?: number; fleet?: boolean } = {},
 ): Promise<{ conn: string; url: string }> {
   const made = to.relay.peers.create({ name: names.toCalls }).body as {
     conn_id: string
@@ -124,7 +134,7 @@ export async function link(
     ...c,
     peers: [
       ...c.peers.filter((p) => p.name !== names.fromCalls),
-      { name: names.fromCalls, url, daily_cap: o.cap ?? 50 },
+      { name: names.fromCalls, url, daily_cap: o.cap ?? 50, ...(o.fleet ? { fleet: true as const } : {}) },
     ],
   }))
   await from.secrets.set(PEER_SECRET_SERVICE, peerSecretAccount(names.fromCalls), made.secret)
@@ -132,7 +142,7 @@ export async function link(
 }
 
 /** Both directions: A calls B `work` and B calls A `home`. */
-export async function linkBoth(a: Install, b: Install, o: { cap?: number } = {}) {
+export async function linkBoth(a: Install, b: Install, o: { cap?: number; fleet?: boolean } = {}) {
   return {
     ab: await link(a, b, { fromCalls: 'work', toCalls: 'home' }, o),
     ba: await link(b, a, { fromCalls: 'home', toCalls: 'work' }, o),

@@ -121,3 +121,19 @@ describe('cleanPastedLinkCode', () => {
     expect(parsePeerLinkCode(cleanPastedLinkCode(`http://a.example.com/x/${'A'.repeat(43)}`)).ok).toBe(false)
   })
 })
+
+describe('a tailnet relay (fleet): the host rules', () => {
+  it('a MagicDNS name makes a link code and an inbox url; a tailnet IP literal does not (https needs a name)', () => {
+    const host = 'mac.tail1234.ts.net'
+    const code = formatPeerLinkCode(`https://${host}`, CONN, TOKEN)
+    expect(code).toBe(`talos-link:${host}/${CONN}/${TOKEN}`)
+    expect(parsePeerLinkCode(code as string).ok).toBe(true)
+    const u = peerInboxUrl(`https://${host}`, CONN)
+    expect(checkPeerInboxUrl(u)).toBe(u)
+    for (const lit of ['100.101.102.103', '[fd7a:115c:a1e0::1]']) {
+      expect(formatPeerLinkCode(`https://${lit}`, CONN, TOKEN), lit).toBeNull()
+      expect(parsePeerLinkCode(`talos-link:${lit}/${CONN}/${TOKEN}`).ok, lit).toBe(false)
+      expect(checkPeerInboxUrl(peerInboxUrl(`https://${lit}`, CONN)), lit).toBeNull()
+    }
+  })
+})

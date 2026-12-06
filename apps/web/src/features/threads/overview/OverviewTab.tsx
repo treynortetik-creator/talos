@@ -14,6 +14,7 @@ import { StatusWord } from '../StatusPill.tsx'
 import { ActivityList } from './ActivityList.tsx'
 import { Panel } from './Card.tsx'
 import { recentActivity, runsLine } from './data.ts'
+import { MainTrace } from './MainTrace.tsx'
 import { useThreadJobs, useThreadMessages } from './useOverview.ts'
 
 export function OverviewTab({ thread }: { thread: ThreadT }) {
@@ -21,6 +22,7 @@ export function OverviewTab({ thread }: { thread: ThreadT }) {
     <div data-testid="overview-columns" className="grid grid-cols-1 gap-4 md:grid-cols-[2fr_1fr]">
       <div className="flex min-w-0 flex-col gap-4">
         <Doing thread={thread} />
+        <MainTrace threadId={thread.id} />
         <Recent thread={thread} />
       </div>
       <div className="flex min-w-0 flex-col gap-4">

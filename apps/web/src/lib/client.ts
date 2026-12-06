@@ -14,16 +14,19 @@ import type {
   InboxItemT,
   MessageT,
   PresenceT,
+  ReadinessReport,
   RouteReq,
   RouteRes,
   ThreadStatusT,
   ThreadT,
+  ThreadTraceResponseT,
 } from '@talos-app/protocol'
 import { createContext, createElement, type ReactNode, useContext } from 'react'
 import { type StoreApi, useStore } from 'zustand'
 import type { BrowserClient } from './browserClient.ts'
 import { initialSchedulesSlice, type SchedulesClient, type SchedulesSlice } from './schedulesClient.ts'
 import type { TermClient } from './termClient.ts'
+import type { TraceClient } from './traceClient.ts'
 import type {
   AgentsMdClient,
   BugReportClient,
@@ -182,6 +185,8 @@ export type SendResult = { clientMsgId: string; state: 'sent' | 'queued' | 'held
 export type FrameMeta = { catchup?: boolean }
 
 export interface TalosClient {
+  readReadiness?(): Promise<ReadinessReport>
+  readMainTrace?(after: number): Promise<Pick<ThreadTraceResponseT, 'events' | 'next_seq' | 'has_more'>>
   /** zustand vanilla store; `useTalos` subscribes through it. */
   readonly store: StoreApi<ClientState>
 
@@ -241,6 +246,8 @@ export interface TalosClient {
   readonly memory?: MemoryClient
   /** Read aloud (the play button on an agent message). Absent on a client that cannot ask the Mac. */
   readonly speak?: SpeakClient
+  /** "Behind the curtain": an SDK thread's kept items, paged by seq. Absent on a client that cannot ask the Mac. */
+  readonly trace?: TraceClient
   /** The folder picker: folder names on the Mac. Absent on a client that cannot ask the Mac. */
   readonly folders?: FolderClient
   /** The Files pane: a read-only look at a thread's folder on the Mac. Absent on a client that cannot ask the Mac. */

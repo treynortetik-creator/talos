@@ -8,7 +8,15 @@ import { lookup as dnsLookup } from 'node:dns'
 import http from 'node:http'
 import https from 'node:https'
 import { Readable } from 'node:stream'
-import { isBlockedAddress, isBlockedHost, isLoopbackHost, parseIPv4 } from './address.ts'
+import {
+  isBlockedAddress,
+  isBlockedHost,
+  isIpLiteral,
+  isLoopbackHost,
+  isTailnetAddress,
+  isTailnetName,
+  parseIPv4,
+} from './address.ts'
 
 export class BlockedAddressError extends Error {
   constructor(
@@ -28,6 +36,15 @@ export type GuardedFetchOptions = {
    * approved; every other blocked range stays blocked.
    */
   allowLoopback?: boolean
+  /**
+   * Named exception for the links between the owner's own machines (a fleet link over Tailscale), and for nobody else. Off by
+   * default. With it on: a literal in 100.64.0.0/10 or fd7a:115c:a1e0::/48 is allowed, and a `*.ts.net` name is allowed when
+   * ALL of its addresses are tailnet addresses (a machine on the tailnet) or ALL are public (a Tailscale Funnel host, which
+   * worked before this option existed). A mix, and any private, loopback, link-local or metadata answer, is refused, even
+   * with `allowLoopback`. A name that is not `*.ts.net` gets no tailnet answers: it keeps the general rule. The caller decides
+   * WHOSE tailnet may use this (the owner's own: see apps/bridge/src/peer/tailnet.ts); this option cannot tell tailnets apart.
+   */
+  allowTailnet?: boolean
   /** The error text for a refused address. */
   message?: string
   /**
@@ -54,13 +71,16 @@ type LookupCb = (err: Error | null, addr: string | Array<{ address: string; fami
 export function checkedLookup(opts: GuardedFetchOptions = {}) {
   const resolve = opts.resolve ?? systemResolve
   const message = opts.message ?? DEFAULT_MESSAGE
-  const allowed = (a: string) => !isBlockedAddress(a) || (opts.allowLoopback === true && isLoopbackHost(a))
+  const general = (a: string) => !isBlockedAddress(a) || (opts.allowLoopback === true && isLoopbackHost(a))
   return (host: string, o: unknown, cb: LookupCb): void => {
+    // a `.ts.net` name answers all-tailnet or all-public; every other name keeps the general rule, address by address
+    const tailnetName = opts.allowTailnet === true && isTailnetName(host)
+    const allowed = (addrs: readonly string[]) =>
+      tailnetName ? addrs.every(isTailnetAddress) || addrs.every((a) => !isBlockedAddress(a)) : addrs.every(general)
     const wantAll = typeof o === 'object' && o !== null && (o as { all?: boolean }).all === true
     resolve(host).then(
       (addrs) => {
-        const bad = addrs.length === 0 ? '' : addrs.find((a) => !allowed(a))
-        if (addrs.length === 0 || bad !== undefined) return cb(new BlockedAddressError(message, host), '', 4)
+        if (addrs.length === 0 || !allowed(addrs)) return cb(new BlockedAddressError(message, host), '', 4)
         const list = addrs.map((address) => ({ address, family: parseIPv4(address) ? 4 : 6 }))
         if (wantAll) return cb(null, list)
         const first = list[0] as { address: string; family: number }
@@ -100,7 +120,10 @@ export function createGuardedFetch(opts: GuardedFetchOptions = {}): GuardedFetch
       return Promise.reject(new TypeError(`guarded fetch: ${url.protocol} is not http(s)`))
     const literal = url.hostname
     // A literal never reaches `lookup` (the socket connects straight to it), so it is judged here.
-    const literalBlocked = isBlockedHost(literal) && !(opts.allowLoopback === true && isLoopbackHost(literal))
+    const literalBlocked =
+      isBlockedHost(literal) &&
+      !(opts.allowLoopback === true && isLoopbackHost(literal)) &&
+      !(opts.allowTailnet === true && isIpLiteral(literal) && isTailnetAddress(literal))
     if (literalBlocked) return Promise.reject(new BlockedAddressError(message, literal))
     let payload: Uint8Array | string | undefined
     try {

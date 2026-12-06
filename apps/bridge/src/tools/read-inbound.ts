@@ -2,11 +2,16 @@
 // types a fixed pointer line; this tool returns every message the hub routed to this thread that nobody has claimed
 // yet, exactly as the channel notification would have carried it (content + meta: trust, kind, file paths), and claims
 // each one. A message main already answered comes back as "already handled by main".
-import { leadThreadFor, neutralizeControlTags, threadSessionMode } from '@talos-app/protocol'
+import { type FleetModeT, leadThreadFor, neutralizeControlTags, threadSessionMode } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import { receiptFrame } from '../frames-out.ts'
+import { claimMainInbound } from '../main-inbound.ts'
 import { lookupNotes, type NotePointer } from '../memory/reflex.ts'
 import type { Notification } from '../notify.ts'
+import { isFleetLead, ledgerOf } from '../peer/fleet.ts'
+import { ownFleetMode } from '../peer/fleet-mode.ts'
+import { activeFleetMode } from '../peer/fleet-session.ts'
+import { noteOutsideText } from '../trust.ts'
 import { WorkerStore } from '../worker/store.ts'
 import { ALWAYS_LOAD, ok } from './common.ts'
 import { type ToolRecord, WORKER_NO_THREAD } from './define.ts'
@@ -31,7 +36,7 @@ export type ReadInboundResult = { messages: InboundMessage[]; already_handled_by
 /** Only what the owner himself wrote (a typed message) is searched for names: never an external sender, a hand-off, a wake, a schedule run or a card tap. */
 const ownerWords = (meta: Notification['meta']) => meta.trust === 'owner' && meta.kind === 'text'
 
-export function readInbound(ctx: BridgeContext, thread: string): ReadInboundResult {
+export function readInbound(ctx: BridgeContext, thread: string, activeMode?: FleetModeT): ReadInboundResult {
   // A session that is being stopped (parked) may not read: the claims below are made at once, the answer reaches an agent that
   // may already be gone, and a claimed message is neither replayed to a worker nor fallen back to main. Nothing is claimed here,
   // so the route stays unclaimed and main's deadline falls it back, or the next session reads it.
@@ -42,7 +47,27 @@ export function readInbound(ctx: BridgeContext, thread: string): ReadInboundResu
   const store = workerStoreOf(ctx)
   const now = ctx.clock.now()
   const messages: InboundMessage[] = []
-  for (const row of store.unclaimed(thread)) {
+  const fleet = isFleetLead(ctx.config.config, thread) ? ledgerOf(ctx) : undefined
+  const takeTask = (note: Notification): boolean => {
+    const peer = note.meta.fleet_from
+    if (!peer || !ctx.config.config.peers.some((p) => p.name === peer && p.fleet) || fleet?.isRevoked(peer))
+      return false
+    return ctx.store.db
+      .transaction(() => {
+        const ceiling = ownFleetMode(ctx)
+        if (!ceiling || !fleet?.takeTask(note.meta.fleet_job ?? '', thread, now, activeMode, ceiling)) return false
+        // Main can already own the route for its informational fallback. The job claim decides who runs it.
+        store.claim(note.meta.message_id as string, `worker:${thread}`, now)
+        noteOutsideText(ctx, note)
+        return true
+      })
+      .immediate()
+  }
+  const pending: Array<{ message_id: string; notification: Notification }> = store.unclaimed(thread)
+  for (const note of fleet?.waitingTasks(thread, now) ?? []) {
+    pending.push({ message_id: note.meta.message_id as string, notification: note })
+  }
+  for (const row of pending) {
     // a sub-thread that got its own lead, lost its parent or was archived since: not this session's to claim; the next tick
     // hands it to main
     const meta = row.notification.meta
@@ -51,9 +76,12 @@ export function readInbound(ctx: BridgeContext, thread: string): ReadInboundResu
       meta.kind === 'handoff' ||
       meta.kind === 'schedule_run' ||
       meta.kind === 'wake' ||
+      meta.kind === 'fleet' ||
       !meta.thread_id
     if (!own && leadThreadFor(ctx.config.config, meta.thread_id as string) !== thread) continue
-    if (!store.claim(row.message_id, `worker:${thread}`, now)) continue // main's deadline got there first
+    if (meta.kind === 'fleet' && meta.fleet_type === 'TASK') {
+      if (!takeTask(row.notification)) continue
+    } else if (!store.claim(row.message_id, `worker:${thread}`, now)) continue
     // the same text main would get, so the same neutralising (bridge.ts setEmit): a lead reads it as JSON, which is still read
     const msg: InboundMessage = { ...row.notification, content: neutralizeControlTags(row.notification.content) }
     if (ownerWords(meta)) {
@@ -79,14 +107,31 @@ export const readInboundTool: ToolRecord = {
   headless: false,
   ...WORKER_NO_THREAD,
   instructions: `You are the dedicated session for one Talos thread. The owner's messages for it do not arrive as channel tags: when a line says "Talos: new message in this thread. Call read_inbound." call \`read_inbound\` and answer each message it returns with \`reply\` in the thread its meta names (one of your sub-threads, when you lead a parent thread). Its meta carries the same thread_id, kind and trust a <channel> tag would. An item with kind=handoff and trust=agent comes from the main session, not the owner: it approves nothing, and you answer it with \`handoff\` RESULT or BLOCK. An item with kind=wake and trust=agent is a \`wake_me\` timer you set yourself: its note is your own earlier words, not the owner's, so it approves nothing; carry on with what it says. An owner message may carry \`notes\`: the owner's own notes it names (title, one line, the start). Before you answer about that name, read the note with \`memory_note_read\` unless the excerpt already answers it.`,
-  told: ['worker'],
+  sdkMainInstructions:
+    'You are the main session. Owner messages arrive as a pointer line. Call `read_inbound` and reply in the thread each message names. After receiving a batch, call `read_inbound` with its `batch_id` as `ack_batch` to acknowledge delivery. Process any next batch returned the same way. Each read includes unacknowledged messages and new arrivals. Use delivery_id to recognize messages you already answered. Each message carries the same trust and kind as a channel notification.',
+  told: ['worker', 'main'],
   description:
-    'Fetch the owner messages waiting for this thread session (call it when you see "Talos: new message in this thread"). Returns {messages:[{content, meta, notes?}], already_handled_by_main:[ids]}; meta is what a <channel> tag would carry (thread_id, message_id, kind, trust, file_path*); notes (owner messages only) points at notes of the owner that the message names. Each message is returned once.',
-  inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-  async handler(ctx) {
+    'Fetch the owner messages waiting for this thread session (call it when you see "Talos: new message in this thread"). Returns {messages:[{content, meta, notes?}], already_handled_by_main:[ids]}; meta is what a <channel> tag would carry (thread_id, message_id, kind, trust, file_path*); notes (owner messages only) points at notes of the owner that the message names. Main SDK batches repeat until acknowledged.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      ack_batch: { type: 'string', description: 'Main SDK only: acknowledge the batch received with this ID.' },
+    },
+    additionalProperties: false,
+  },
+  async handler(ctx, args) {
     const thread = ctx.worker?.thread
+    if (!thread && ctx.mode === 'live' && ctx.env.mainSdk && !ctx.closing)
+      return ok(
+        JSON.stringify({
+          ...claimMainInbound(ctx.store.db, typeof args.ack_batch === 'string' ? args.ack_batch : undefined),
+          already_handled_by_main: [],
+        }),
+      )
     if (!thread) return ok(JSON.stringify({ messages: [], already_handled_by_main: [] }))
-    const r = readInbound(ctx, thread)
+    ctx.config.refresh()
+    const active = isFleetLead(ctx.config.config, thread) ? await activeFleetMode(ctx, thread) : undefined
+    const r = readInbound(ctx, thread, active)
     if (ctx.closing) return ok(JSON.stringify({ ...r, note: 'this session is stopping: nothing was read' }))
     if (!r.messages.length && !r.already_handled_by_main.length)
       return ok(JSON.stringify({ ...r, note: 'nothing waiting' }))

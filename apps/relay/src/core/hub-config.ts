@@ -2,7 +2,13 @@
 // Handlers of the Hub class (hub.ts), which forwards to them. Dispatch and the first trust checks (session, pairing,
 // schema) are in hub-app-conn.ts and hub-app-frames.ts; some handlers here run their own device, seen-id, step-up
 // or card-state checks, so read both when auditing trust.
-import { BUG_WEBHOOK_URL_RULE, checkConfigPatch, type FrameOf, RECOVER_NEEDS_MAC_TEXT } from '@talos-app/protocol'
+import {
+  AgentRecoverAction,
+  BUG_WEBHOOK_URL_RULE,
+  checkConfigPatch,
+  type FrameOf,
+  RECOVER_NEEDS_MAC_TEXT,
+} from '@talos-app/protocol'
 import { checkWebhookUrl } from './bug-reports.ts'
 import type { AppConn, Hub, HubDeps } from './hub.ts'
 import type { StoredFrame } from './store.ts'
@@ -59,7 +65,7 @@ export const configFrames = {
   },
 
   /**
-   * The `agent.recover` frame (restart the agent). Queued once for the Mac, like a session control. Any other action,
+   * The `agent.recover` frame (restart, stop or start Main). Queued once for the Mac, like a session control. Any other action,
    * including `restore_last_good` from an old app, is refused in words and never queued: restoring is done at the Mac.
    * A token an old app sends is never spent and never forwarded.
    */
@@ -73,7 +79,8 @@ export const configFrames = {
     const store = this.d.store
     const seenKey = `ar:${frame.id}`
     if (store.seen(seenKey) !== undefined) return this.sendApp(a, mkFrame(this.d.clock, 'ack', { ref: frame.id }))
-    if (frame.action !== 'restart') return this.appError(a, 'bad_frame', RECOVER_NEEDS_MAC_TEXT, frame.id)
+    if (!AgentRecoverAction.safeParse(frame.action).success)
+      return this.appError(a, 'bad_frame', RECOVER_NEEDS_MAC_TEXT, frame.id)
     if (!this.bridgeOnline()) return this.appError(a, 'mac_offline', 'your Mac is offline', frame.id)
     const { stepup_token: _drop, ...clean } = raw
     // The id is marked seen and the frame queued in ONE transaction: a failed write leaves the id unseen, and two copies

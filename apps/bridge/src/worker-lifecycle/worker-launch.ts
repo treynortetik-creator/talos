@@ -185,7 +185,7 @@ export function stuck(w: WorkerRuntime): boolean {
  * (stopping, parking) never gets a second one, and a session that is not running takes the settings at its next start.
  */
 export function launchCheck(
-  w: WorkerRuntime,
+  w: Pick<WorkerRuntime, 'entry' | 'launchChange'>,
   thread: WorkerThread | undefined,
   o: { pending: boolean; now: number; real?: (cwd: string) => string | null },
 ): Exclude<LaunchChange, { kind: 'none' }> | null {

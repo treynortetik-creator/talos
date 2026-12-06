@@ -17,7 +17,7 @@ export async function reviveOwed(
   for (const w of m.workers.values()) {
     // any owed pointer on a worker with no pane: read back from workers.json, or owed by a wake that came while the session
     // was on its way down, or whose start was held (no login environment yet): it is started once, while still wanted
-    if (!w.owed.pending || pending(w.id)) continue
+    if (!w.owed.pending || pending(w.id) || m.d.sdkThreadIds?.().has(w.id)) continue // an sdk thread's is handed over (switch.ts)
     const s = w.entry.state
     if (s === 'starting' || s === 'live' || s === 'busy' || s === 'parking' || s === 'stopping') continue
     if (s === 'failed' || nowMs > (w.owed.until ?? 0) || !m.known.some((t) => t.id === w.id)) {

@@ -144,6 +144,10 @@ final class SupervisorController: ObservableObject {
     opts.addsChannelsFlag = true  // a saved or imported command without the channels flag still starts Main with it
     opts.managedDir = MainManagedSettings.systemDir
     opts.checksBridge = true  // Main's Talos bridge must show a live status after the warning is answered, or the owner is told
+    opts.readsMainRuntime = true  // desktop.json's `main.runtime`: on the SDK there is no pane (MainRuntimeChoice)
+    // The bridge's live file (`<talos home>/run/main-sdk-live`) says whether Main's SDK child still runs (MainSdkLive). The supervisor reads it from its own
+    // talos home, the one the pane file and the hold use, so a home the config moves to is followed and the app's process env never decides.
+    opts.readsSdkLive = true
     opts.configKnownUnreadable = start.unreadable
     opts.tmuxPath = foundTmux  // the takeover check asks every tmux server of this user which panes run in the agent folder
     opts.resetHold = { [box] on in box.manager?.holdForReset(on) }  // the thread sessions' manager holds still while the server is reset
@@ -178,10 +182,12 @@ final class SupervisorController: ObservableObject {
       supervisor.attachOrStart(allowColdStart: cfg.startSessionOnLaunch && !RelaunchWatchdog.isRelaunch(CommandLine.arguments))
       workers?.startTicking()
       startAutoUpdater()
+      startSuperviseAgent()
     }
     // A tap on a banner opens the pane before any menu button has attached a model to it.
     Self.current = self
     TerminalWindowController.shared.attach(model: self)
+    applyDesktopHandoff()  // the bridge may have left a file while the app was quit
   }
 
   /// The once-a-second look: the supervisor's status, whether a thread session runs, the thread sessions' menu line, and whether
@@ -193,6 +199,7 @@ final class SupervisorController: ObservableObject {
     }
     refreshThreadNotice()
     followTalosHome()
+    applyDesktopHandoff()
     let appHome = Self.talosHome(cfg: supervisor.currentConfig(), env: launchEnv)
     ScreenHelperHost.shared.follow(home: appHome)
     RemoteShellController.shared.follow(home: appHome)
@@ -341,6 +348,7 @@ final class SupervisorController: ObservableObject {
     o.mainArgs = cfg.args
     o.managedDir = MainManagedSettings.systemDir
     o.auditLogPath = auditPath
+    o.desktopJson = supportDir + "/desktop.json"
     // the app bundle's own sealed copy: never the checkout (a thread working there could edit the script that answers its own
     // prompts), and never a path guessed inside the agent folder (an older one keeps its hooks elsewhere)
     o.permissionHook = WorkerHook.appSource
@@ -476,6 +484,7 @@ final class SupervisorController: ObservableObject {
     let host = s.host == .tmux ? "tmux" : "owned pty"
     switch s.phase {
     case .idle:
+      if s.mainRuntime == .sdk { return MacWords.agentLine(MainRuntimeChoice.agentLineOnSdk) }
       if case .starting = s.tmuxWait { return "Agent: waiting. \(TmuxUnansweredText.waitingToStart)" }
       if s.tmuxWait == .checking { return "Agent: checking. \(TmuxUnansweredText.checking)" }
       return "Agent: not started · \(host)"
@@ -559,7 +568,8 @@ final class SupervisorController: ObservableObject {
         if case .stopped = phase { return true }
         return phase == .idle
       },
-      reply: { NSApp.reply(toApplicationShouldTerminate: $0) })
+      reply: { NSApp.reply(toApplicationShouldTerminate: $0) },
+      withdraw: { [weak self] in self?.supervisor.withdrawSdkHostFacts() })
   }
 
   func restart() {
@@ -645,6 +655,7 @@ final class SupervisorController: ObservableObject {
     configured = true
     configRevision += 1
     startAutoUpdater()  // setup finished in this session: the updater's timer must not wait for a relaunch
+    startSuperviseAgent()
     // setup finished: own-session threads must not wait for a relaunch (D10). Not while the manager is being replaced for a new
     // Talos home: this one is being let go, and the one that replaces it is started when the move ends.
     if !movingHome { workers?.startTicking() }
@@ -711,6 +722,33 @@ final class SupervisorController: ObservableObject {
     guard !refusedForUnreadableConfig() else { return }
     self.edit(edit)
     if !configured { PreSetup.record(configNow, in: store) }
+  }
+
+  /// The four switches the phone and the agent may hand over (`DesktopHandoff`), set by the one code the toggles run: the Advanced and General
+  /// toggles call this, and so does the applier below, so a hand-off changes the toggles and everything that follows them as a tap would.
+  /// `sdk_default` is written to desktop.json as that one key (`Supervisor.setSdkDefault`), never through the config's own save, so no stale copy
+  /// of it can be written back; the other three are config fields saved like any setting. Keep-awake also tells the power assertion.
+  func setSwitch(_ key: DesktopHandoff.Key, _ on: Bool) {
+    switch key {
+    case .sdkDefault:
+      // before setup there is no file and a toggle must not make it (nothing runs to be moved yet); an unreadable file is the supervisor's refusal
+      guard configured, !refusedForUnreadableConfig() else { return }
+      supervisor.setSdkDefault(on) { [weak self] _ in Task { @MainActor in self?.configRevision += 1 } }  // the windows read the file again
+    case .autoUpdate, .unstickMain, .keepAwakeOnAC:
+      saveSetting { key.apply(on, to: &$0) }
+      if key == .keepAwakeOnAC { KeepAwake.shared.setEnabled(on) }
+    }
+  }
+
+  /// Applies what the bridge handed over (docs/desktop-settings-handoff.md), at launch and from the once-a-second look (`refreshNow`): the app
+  /// already looks at the Talos home that often, a stat of one name costs nothing, and a file watch would have to be rebuilt every time the home
+  /// moves. Not before setup and not with an unreadable desktop.json: the file waits where it is, and the first look after either ends applies it.
+  func applyDesktopHandoff() {
+    guard configured, !supervisor.status.configUnreadable else { return }
+    let home = Self.talosHome(cfg: supervisor.currentConfig(), env: launchEnv)
+    guard DesktopHandoff.isPending(talosHome: home) else { return }
+    DesktopHandoff.consume(talosHome: home) { key, on in setSwitch(key, on) }
+    configRevision += 1
   }
 
   /// The compose hotkey, after setup (before it the hotkey lives in the app's own defaults: `HotkeyView`).

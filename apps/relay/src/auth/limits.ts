@@ -60,6 +60,8 @@ export const LIMITS: Record<string, Limit[]> = {
   history: [{ capacity: 60, windowMs: MIN }],
   // The bug reporter's read of the Mac's versions, errors and cleaned log: one per time the owner opens the report form.
   bug_context: [{ capacity: 12, windowMs: MIN }],
+  // "Behind the curtain": one poll every 2 s while its sheet is open (30 a minute), plus a page per scroll back.
+  trace: [{ capacity: 90, windowMs: MIN }],
   media_fetch: [{ capacity: 120, windowMs: MIN }],
   // MCP Apps (spec M4.6): app.request, one budget for the owner (sockets and reconnects share it), on top of the 30/s app-frame bucket.
   app_request: [{ capacity: 60, windowMs: MIN }],

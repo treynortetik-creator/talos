@@ -10,6 +10,8 @@ import {
   type AgentConfigT,
   badgeCount,
   buildPushPayload,
+  composeDialogCard,
+  newId,
   PUSH_TTL_S,
   pushTtlSeconds,
   quietSummaryBody,
@@ -154,6 +156,38 @@ const quietReply = async (r: TestRelay, b: FakeBridge, threadId: string, n = 1) 
 
 // ---------------------------------------------------------------------------------------------------------------------
 describe('O2: card_expiring, one reminder about an hour before a card dies', () => {
+  it('reminds an ordinary day-long card without reminding a dialog question', async () => {
+    const looks = countReminderLooks()
+    const c = fakeClock(utc5('09:00'))
+    const r = await relayOn(c)
+    const b = await bridgeFor(r)
+    await applyConfig(r, b)
+    const start = c.now()
+    const dialog = composeDialogCard({
+      card_id: newId('c'),
+      thread_id: 'general',
+      thread_name: 'General',
+      now: start,
+      dialog: {
+        id: 'k3Xv9QpT2mLw8ZrNa5HdBe',
+        kind: 'agent_question',
+        subject: 'Which approach?',
+        options: ['Simple', 'Detailed'],
+        cursor: 0,
+        seen_at: new Date(start).toISOString(),
+        expires_at: new Date(start + 24 * HOUR).toISOString(),
+      },
+    })
+    if (!dialog) throw new Error('expected a valid dialog card')
+    b.send({ type: 'card.create', card: dialog })
+    await waitFor(() => r.runtime.store.getCard(dialog.id) !== null, 3000, 'dialog card stored')
+    const ordinary = await card(r, b, c, 24 * HOUR)
+    await gone(r, b)
+
+    await lookAt(c, looks, start + 23 * HOUR + 30 * 60_000)
+    expect(reminders(r).map((entry) => entry.payload.notification.navigate)).toEqual([`/card/${ordinary.id}`])
+  })
+
   it('a 24 h card gets exactly one reminder inside its last hour, with fixed text and no card title', async () => {
     const looks = countReminderLooks()
     const c = fakeClock(utc5('09:00'))

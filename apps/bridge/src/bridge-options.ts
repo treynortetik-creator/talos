@@ -8,6 +8,8 @@ import type { FetchFn } from './relay-http.ts'
 import type { SpeakOptions } from './speak/service.ts'
 
 export type BridgeOptions = {
+  /** The host keeps this bridge and its relay connection alive when Main stops. Main’s MCP server uses the default, false. */
+  independentOfMain?: boolean
   env: BridgeEnv
   clock?: Clock
   fetchFn?: FetchFn

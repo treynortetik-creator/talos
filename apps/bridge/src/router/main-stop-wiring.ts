@@ -5,6 +5,7 @@
 import { claudeConfigDir } from '../claude-dir.ts'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { type MainLine, MainStopWatch, type MainTarget } from './main-stop.ts'
+import { claimMainStop } from './main-stop-claim.ts'
 import { lastConversationRecord, readEnd, SINCE_SLACK_MS } from './session-error-watch.ts'
 import { LONG_TOOL_CAP_MS } from './stop-reason.ts'
 import { MAIN_AGENT, MAIN_ERROR_LINE, STOP_LINE } from './stop-reason-words.ts'
@@ -144,6 +145,7 @@ export function wireMainStop(ctx: BridgeContext): MainStopWatch {
       return s?.busy === true || s?.compacting === true
     },
     sinceMs: ctx.clock.now() - SINCE_SLACK_MS,
+    claim: (key) => claimMainStop(ctx.store.db, key, ctx.clock.now()),
     seen: (key) => ctx.store.kvGet(key) !== undefined,
     mark: (key) => ctx.store.kvSet(key, String(ctx.clock.now())),
     held: () => ctx.permission.pendingFor(where()) || promptOpen(ctx),

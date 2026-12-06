@@ -2,7 +2,8 @@
 // first 20 (FEATURES_MAX_V1) of the bridge's list, as the deployed relay gets it. Going past 20 is allowed, but the tail is
 // what such a page goes without, so the keep-list (what an older page cannot do without) must stay inside the first 20.
 // The count is printed on every run, so a list nearing the line is visible before it bites.
-import { expect, test } from 'bun:test'
+import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { rmSync } from 'node:fs'
 import {
   bridgeHasFeature,
   DRIVING_FEATURE,
@@ -10,7 +11,9 @@ import {
   FEATURES_MAX,
   FEATURES_MAX_V1,
   helloFeatures,
+  MAIN_CONTROL_FEATURE,
   ORIGINAL_TS_FEATURE,
+  READY_WIDE_FEATURE,
   RUN_FEATURE,
   SESSION_FEATURE,
   SUBTHREADS_FEATURE,
@@ -19,6 +22,23 @@ import {
   WIDE_FEATURES_FEATURE,
 } from '@talos-app/protocol'
 import { bridgeFeatures, hostFeature } from '../src/handshake.ts'
+import { takeLock } from '../src/supervisor/lock.ts'
+import { tempHome } from './helpers.ts'
+
+const home = tempHome('features')
+beforeAll(() => {
+  expect(takeLock(home)).toBe(true)
+})
+afterAll(() => rmSync(home, { recursive: true, force: true }))
+
+test('Main’s MCP bridge keeps phone Main control off even with a live supervisor', () => {
+  expect(bridgeFeatures({ paths: { home } })).not.toContain(MAIN_CONTROL_FEATURE)
+})
+
+test('a bridge hosted independently of Main advertises controls for a running supervisor', () => {
+  expect(bridgeFeatures({ independentOfMain: true })).not.toContain(MAIN_CONTROL_FEATURE)
+  expect(bridgeFeatures({ paths: { home }, independentOfMain: true })).toContain(MAIN_CONTROL_FEATURE)
+})
 
 /**
  * What an older page cannot do without: the thread list and its sessions, the session and run controls, re-signing a
@@ -39,6 +59,8 @@ test(`with every optional feature on, an older page still gets the keep-list wit
   const on = { available: true }
   // every option named, by type: a feature behind a new option cannot be left off here by mistake
   const everything: Required<Parameters<typeof bridgeFeatures>[0]> = {
+    paths: { home },
+    independentOfMain: true,
     search: on,
     memory: on,
     health: on,
@@ -57,6 +79,7 @@ test(`with every optional feature on, an older page still gets the keep-list wit
     paneRun: on,
     term: { available: true, canType: true, canShell: true },
     browser: on,
+    threadTrace: on,
     config: { subthreadsSupported: () => true },
   }
   const all = bridgeFeatures(everything)
@@ -81,6 +104,8 @@ test(`with every optional feature on, an older page still gets the keep-list wit
 test(`with every optional feature on, the first hello carries every feature (at most ${FEATURES_MAX})`, () => {
   const on = { available: true }
   const everything: Required<Parameters<typeof bridgeFeatures>[0]> = {
+    paths: { home },
+    independentOfMain: true,
     search: on,
     memory: on,
     health: on,
@@ -99,6 +124,7 @@ test(`with every optional feature on, the first hello carries every feature (at 
     paneRun: on,
     term: { available: true, canType: true, canShell: true },
     browser: on,
+    threadTrace: on,
     config: { subthreadsSupported: () => true },
   }
   const all = bridgeFeatures(everything)
@@ -112,4 +138,9 @@ test(`with every optional feature on, the first hello carries every feature (at 
     expect(cut).toEqual([])
   }
   expect(all.length).toBeLessThanOrEqual(FEATURES_MAX)
+})
+
+test('a bridge lists ready-64/1, last, so a relay sends it the relay features past 20', () => {
+  const all = bridgeFeatures({})
+  expect(all[all.length - 1]).toBe(READY_WIDE_FEATURE)
 })

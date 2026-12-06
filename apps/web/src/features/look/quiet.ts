@@ -20,6 +20,7 @@ export interface QuietDeps {
 
 /** Browser specs set this before the page loads (addInitScript), to prove the order of events independently of machine speed. */
 const quietMsNow = (): number => {
+  if (import.meta.env.VITE_FAKE !== '1') return QUIET_MS
   const v = (globalThis as Record<string, unknown>).__talosLookQuietMs
   return typeof v === 'number' && v > 0 ? v : QUIET_MS
 }

@@ -352,6 +352,7 @@ function ipOf(c: Context<AppEnv>): string {
     { realIp: c.req.header('x-real-ip'), xff: c.req.header('x-forwarded-for') },
     incoming?.socket?.remoteAddress,
     c.get('services').env.TRUST_PROXY_HOPS,
+    c.get('services').env.IGNORE_X_REAL_IP,
   )
 }
 

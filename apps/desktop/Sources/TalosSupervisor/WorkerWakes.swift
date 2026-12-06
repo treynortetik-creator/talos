@@ -8,6 +8,9 @@ extension WorkerManager {
   /// `wakes.apply.park`, `wakes.retryHeld`, ...). Step names are fixed words, never an id, a path or text from a file.
   func wakesRound(settings: DedicatedSettings?, fresh: Bool, now t: Double) {
     guard let settings else { return }
+    wakeStep("sdkHandover")
+    handOverToSdk(settings, now: t)  // a pane that has ended for the runner's thread (the panes advanced just before)
+    takeFromSdk(settings, now: t)  // what the runner handed back: before any wake can start the thread
     wakeStep("freeFolderClaims")
     freeFolderClaims(settings, now: t)  // before a pointer owed to a failed thread is dropped for it
     wakeStep("reviveOwed")
@@ -43,6 +46,7 @@ extension WorkerManager {
     let base = options.talosHome + "/workers"
     guard let ids = try? FileManager.default.contentsOfDirectory(atPath: base) else { return }
     for id in ids.sorted() where WorkerSpec.isThreadId(id) {
+      if settings.sdkThreads[id] != nil { continue }  // the runner's: its wake and nudge files stay for it, never taken here
       // the hub's nudge carries nothing: taken once and deleted whatever the thread is, and only a look follows, when the thread may be touched
       let nudged = takeLookFile(id)
       // a thread whose saved entry could not be read is never started under a new id: its wake waits for the file to be fixed

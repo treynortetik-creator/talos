@@ -1,0 +1,28 @@
+{
+  "v": 1,
+  "type": "thread.trace.response",
+  "id": "01JBF3V7Q8K2M4N6P8R0S2T484",
+  "ts": "2026-10-28T15:32:10.120Z",
+  "request_id": "01JBF3V7Q8K2M4N6P8R0S2T483",
+  "thread_id": "general",
+  "events": [
+    {
+      "seq": 1,
+      "at": "2026-01-01T00:00:00.000Z",
+      "kind": "text",
+      "text": "Reading the inbox."
+    },
+    {
+      "seq": 2,
+      "at": "2026-01-01T00:00:01.000Z",
+      "kind": "tool_use",
+      "id": "toolu_1",
+      "name": "Read",
+      "input": {
+        "file_path": "/home/alex/a.txt"
+      }
+    }
+  ],
+  "next_seq": 2,
+  "has_more": false
+}

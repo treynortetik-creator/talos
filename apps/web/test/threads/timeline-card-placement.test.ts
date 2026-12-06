@@ -151,6 +151,62 @@ describe('timeline card placement', () => {
     expect(keys([...stored, row], [card('c_x', 15, 'done')])).toEqual(['m_1', 'm_2', 'm_card', 'm_3', 'm_4'])
   })
 
+  it('keeps the first pending card targeted by Needs You between its stored message neighbors', () => {
+    const first = card('c_first', 5, 'pending')
+    const second = card('c_second', 25, 'pending')
+    const firstRow = { ...msg(2, 5), id: 'm_first_card', kind: 'card', card_id: first.id } as MessageT
+    const secondRow = { ...msg(4, 25), id: 'm_second_card', kind: 'card', card_id: second.id } as MessageT
+    const messages = [msg(5, 30), secondRow, msg(1, 0), firstRow, msg(3, 20)]
+    const rows = orderTimelineRows(messages, [first, second], Date.parse(at(30)))
+    expect(rows.map((r) => r.key)).toEqual(['m_1', 'm_first_card', 'm_3', 'm_second_card', 'm_5'])
+    expect(rows[1]).toMatchObject({ at: firstRow.created_at, message: { card_id: first.id, seq: 2 } })
+  })
+
+  it('keeps the sequence position when a pending history card locally reaches its expiry', () => {
+    const pending = { ...card('c_pending', 5, 'pending'), expires_at: at(10) }
+    const row = { ...msg(2, 5), id: 'm_card', kind: 'card', card_id: pending.id } as MessageT
+    const messages = [msg(1, 8), row, msg(3, 15)]
+    expect(orderTimelineRows(messages, [pending], Date.parse(at(9))).map((r) => r.key)).toEqual([
+      'm_1',
+      'm_card',
+      'm_3',
+    ])
+    expect(orderTimelineRows(messages, [pending], Date.parse(at(11))).map((r) => r.key)).toEqual([
+      'm_1',
+      'm_card',
+      'm_3',
+    ])
+  })
+
+  it('keeps a sequenced card in its stored position while its card data is missing', () => {
+    const row = { ...msg(2, 5), id: 'm_card', kind: 'card', card_id: 'c_loading' } as MessageT
+    const messages = [msg(1, 10), row, msg(3, 20)]
+    expect(keys(messages, [])).toEqual(['m_1', 'm_card', 'm_3'])
+    expect(keys(messages, [card('c_loading', 5, 'pending')])).toEqual(['m_1', 'm_card', 'm_3'])
+  })
+
+  it.each([undefined, 1])('uses the decision time for a history card with seq %s and keeps its paging seq', (seq) => {
+    const row = { ...msg(1, 5), id: 'm_card', kind: 'card', card_id: 'c_decided' } as MessageT
+    if (seq === undefined) delete row.seq
+    const rows = orderTimelineRows([...stored.slice(1), row], [acted('c_decided', 5, 'done', 'primary', 15)])
+    expect(rows.map((r) => r.key)).toEqual(['m_2', 'm_card', 'm_3', 'm_4'])
+    expect(rows[1]).toMatchObject({ at: at(15), message: row })
+    expect(oldestStoredKey(rows)).toBe(seq === undefined ? 'm_2' : 'm_card')
+  })
+
+  it('keeps tied decisions in card order when history rows and card data arrive in different orders', () => {
+    const first = acted('c_alpha', 5, 'done', 'revise', 15)
+    const second = acted('c_beta', 6, 'resolved', 'kill', 15)
+    const firstRow = { ...msg(5, 5), id: 'm_z', kind: 'card', card_id: first.id } as MessageT
+    const secondRow = { ...msg(6, 6), id: 'm_a', kind: 'card', card_id: second.id } as MessageT
+    const order = (messages: MessageT[], cards: CardT[]) =>
+      orderTimelineRows(messages, cards).map((r) => r.message?.card_id ?? r.key)
+    const expected = ['m_1', 'm_2', 'c_alpha', 'c_beta', 'm_3', 'm_4']
+    expect(order([...stored, secondRow], [second, first])).toEqual(expected)
+    expect(order([...stored, secondRow, firstRow], [first, second])).toEqual(expected)
+    expect(order([firstRow, secondRow, ...stored], [second, first])).toEqual(expected)
+  })
+
   it('a card that has its own message is not shown twice', () => {
     const row = { ...msg(7, 15), id: 'm_card', kind: 'card', card_id: 'c_x' } as MessageT
     expect(keys([...stored, row], [card('c_x', 15, 'done')]).filter((k) => k === 'c_x')).toEqual([])

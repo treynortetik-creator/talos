@@ -66,6 +66,79 @@ sees the quiet "Sent to ..." row). It answers "queued for work" at once; deliver
 Before anything leaves, the text goes through the same redaction as `talos-app report` (secrets, tokens, home paths), and the
 answer says how many items were redacted. Finances, health and family content do not go to a peer unless the owner asks.
 
+## Fleet messages (the owner's own machines)
+
+When every machine of the owner's fleet runs its own Talos and they are linked, one thread on each is the **fleet lead**. The owner
+marks them at the computer; neither the agent nor a phone can turn either mark on:
+
+- `threads[].session_opts.fleet_lead: true` in config.json: the thread that may send, and where fleet messages land. It needs its own
+  session (`session: "dedicated"`). The first such thread is the lead.
+- `peers[].fleet: true` in config.json, on BOTH machines: a **fleet link**. Fleet text goes over no other link: the sender refuses it,
+  and a machine drops a fleet message that comes in over a link it did not mark.
+
+`fleet_send {machine, type: TASK|RESULT|BLOCK, text, task?}` is a tool of a thread's own session (SDK or CLI alike), and the lead's only:
+any other thread, and the main session, are refused with a plain line. `machine` is the name of the link. It queues at once and goes
+over the same signed route as `peer_send`, with the same outbox, retries, 8 KB limit, redaction and daily cap.
+
+- A TASK gets a job id (`fj_...`), made on the sender, kept in the outbox row, signed into the message and the same on every retry.
+  A RESULT or BLOCK carries the id of the job it answers (`task`; left out, the oldest open job from that machine).
+- The receiver keeps one job per id (`fleet_jobs` in history.sqlite: who sent it, which thread, whether it was answered). A TASK that
+  comes again with an id it holds is one job and is not handed over twice, and a second machine cannot take over an id another one used.
+  The stored job is what a later job-status read looks up.
+- A fleet message lands in the lead's thread as `kind=fleet`, `trust=agent` (meta `fleet_from`, `fleet_job`, `fleet_type`), and wakes the lead's session
+  the way a hand-off wakes a lead. It is another session's words, never the owner's: it approves nothing. With no session for the lead
+  (unflagged, archived, or none ever) it still arrives: Main gets it, as the same `kind=fleet`, `trust=agent` note on the marked thread (else the
+  default thread); Main cannot answer it, so the job stays open.
+- It counts as outside text, like a lead's hand-off to Main: after it, the "nothing but the owner since his words" checks fail (gated
+  `talos-app` commands are refused, and `config_propose` and `thread_session` no longer count the owner as having asked) until he speaks again.
+  `fleet_send` itself is not gated.
+- A job is answered when its RESULT or BLOCK has been SENT (the other machine's relay took it), not when it is queued. One that is refused or
+  given up leaves the job open again, with a line in the lead's thread, and the lead may answer again. A second answer is refused while the first is on its way.
+- A TASK sent while working on a fleet message (one that reached the thread since the owner last spoke there) carries that message's chain plus
+  one, with `from_peer_task` set. One past 4 is refused, so a loop between machines stops; a receiver drops a TASK that arrives past it.
+- A TASK carries the **caller's mode limit** (`mode_limit`). Talos reads the permission mode reported by the running SDK query or shown in the lead's live Claude Code pane. Main's local launch policy caps the limit. If the mode or policy is unknown, the sender uses `plan`.
+- The receiving bridge checks the current lead before handing over the TASK. For a parked, off, or failed lead with no running query, the bridge checks the next launch’s ceiling and wakes the lead when the TASK allows that mode. A lead picking up a retained TASK must still be running within both limits. If a running lead's mode is unknown, exceeds local policy, or exceeds the sender's limit, the bridge closes the job with a BLOCK explaining the refusal. A missing or unrecognised limit also gets a BLOCK. RESULT and BLOCK messages can still arrive when the lead is parked.
+- A queued message is sent only while the thread that queued it is still the fleet lead; otherwise it is refused (`not_fleet_lead`) with a line.
+- `fleet_send` is pre-allowed (no card) in the session of the fleet lead thread only, on a pane and on the SDK; it applies from the session's next start.
+- **Following a job.** The job id is also the other machine's idempotency key (a TASK sent again is one job there). Until a job is
+  answered, the sending bridge asks the other machine now and then what it knows of it: one read-only `kind=fleet_status` frame per
+  machine over the same signed link, not one per job. The request lists the open jobs to that machine (`jobs`, at most 20); the report
+  carries one entry per job (`job_states`: `{job, state}`, with `state` one of `held`, `answered`, `blocked` or `unknown`). Every frame
+  counts against the link's daily cap, so the pace is slow: the first ask 5 minutes after the first open job, the next 30 minutes
+  later, then every 3 hours, and at most 8 asks to one machine in a UTC day (so at most 16 of the cap's frames, both ways). `fleet_status`
+  may bring an ask forward, at most once every 10 minutes per machine. A machine that cannot be reached is no news: the ask is dropped
+  after 10 minutes and made again later. A machine that has not answered 3 asks in a row (an older Talos that refuses or drops the
+  frame, or a link the other side has not marked fleet) is not asked any more and the jobs simply wait for their RESULT; a later report
+  or RESULT from it makes the follower ask again. A refused ask says nothing to the owner. The follow ends only on a final refusal (the
+  link revoked, removed or unmarked, the TASK refused or given up, two reports of "no such job", the sending thread no longer the
+  fleet lead, or 7 days without an answer). It is kept in the bridge's database, so it survives a restart. `fleet_status {machine?}`
+  (the lead only, pre-allowed like `fleet_send`) shows each job as queued, at far side, running, answered, or failed with the reason.
+- It does not count as the "peer taint": two fleet machines may answer at once, and the lead can send to either. `peer_send` keeps its rule
+  for every link, and a fleet link carries ordinary `peer_send` messages too.
+
+## Fleet relay on a Mac
+
+A Mac of your fleet can run its own relay, so linked machines reach it over your tailnet without the shared hosted relay. It is
+the same command as on Linux (`docs/linux/RELAY-LOCAL.md`); on a Mac it uses a launchd agent instead of systemd. The bridge's own
+relay link is not touched: installing this relay changes nothing in `config.json` or `bridge.env`, so a Mac that already uses
+another relay keeps using it.
+
+1. Sign in to Tailscale and turn on HTTPS certificates for the tailnet (https://login.tailscale.com/admin/dns).
+2. Build the relay and the web app (`pnpm --filter @talos-app/relay build`, `pnpm --filter @talos-app/web build`) and have Node 24
+   installed; the agent runs that Node by its full path (a Homebrew `node@24` is found by itself, or set `TALOS_NODE`).
+3. `talos-app relay-local install`. It writes `~/Library/LaunchAgents/com.talos.relay-local.plist` (no keys in it), the keys in
+   `relay-local/relay.env` (mode 600) and the data in `relay-local/data`, both under this install's Talos home; logs go to
+   `~/Library/Logs/Talos/`. It starts the agent on 127.0.0.1, waits up to 15 seconds for `/healthz`, then runs `tailscale serve`.
+4. Run it again whenever Tailscale was not ready: a rerun with nothing changed only publishes (keys are kept, the agent is left
+   alone). After an update, `talos-app relay-local install --restart` restarts the agent on the new code.
+5. `talos-app relay-local status` shows whether the agent is loaded (and its pid), `/healthz`, and whether it is published.
+   `talos-app relay-local off` stops publishing, stops the agent and removes the plist; it keeps the data and `relay.env`.
+
+Then link the machines as above (`peer link` / `peer accept`, with the fleet mark on both sides). Sending between the fleet
+leads is the lead thread's `fleet_send` tool; there is no terminal command for it. The morning script `fleet-relay-mac-morning.sh`
+checks Tailscale, runs `install` and `status`, and checks the other machine's relay and the link; the message itself is then
+one `fleet_send` from the lead.
+
 ## Limits and loop guards
 
 All of them are enforced by the Mac from its OWN records of what it received and sent, never from what a peer claims.

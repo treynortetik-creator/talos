@@ -8,7 +8,7 @@ import Testing
 struct OnboardingJoinStepTests {
   private func atPhone() -> OnboardingFlow {
     var f = OnboardingFlow()
-    for e in [OnboardingFlow.Event.getStarted, .downloadDone(signedIn: true), .agentUp(hasServer: false, thisMacPinned: true)] { f.apply(e) }
+    for e in [OnboardingFlow.Event.getStarted, .downloadDone, .readinessFacts(ReadyFacts(claude: .init(found: true, version: "2.2.0", tooOld: false), account: .init(signedIn: true))), .startPressed, .agentUp(hasServer: false, thisMacPinned: true)] { f.apply(e) }
     return f
   }
 
@@ -26,14 +26,14 @@ struct OnboardingJoinStepTests {
     f.apply(.chooseJoin)
     #expect(f.apply(.back) == [])
     #expect(f.step == .phone)
-    #expect(f.signedIn)
+    #expect(f.claude == .ready)
   }
 
   @Test func startTalosRestartsTheAgentOntoTheNewServerAndGoesOnFromStartingTalos() {
     var f = atPhone()
     f.apply(.chooseJoin)
     #expect(f.apply(.joinDone) == [.restartAgent, .startAgent])
-    #expect(f.step == .startTalos && f.start == .starting)
+    #expect(f.step == .readiness && f.start == .starting)
     // then as for a Mac that had a server from the start: this Mac's chat window, then the phone
     #expect(f.apply(.agentUp(hasServer: true, thisMacPinned: false)) == [.startMacPairing])
     #expect(f.step == .thisMac)

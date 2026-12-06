@@ -7,7 +7,13 @@
 // handlers), the inbox queue (socket-inbox), the outbox (socket-outbox-*), the connection (socket-connection), requests
 // that wait for an answer (socket-requests), media upload (socket-upload), page lifecycle (socket-lifecycle) and the
 // client methods (socket-client-*).
-import { routes } from '@talos-app/protocol'
+import {
+  newUlid,
+  READINESS_ANSWER_MS,
+  ReadinessResponseFrame,
+  routes,
+  ThreadTraceResponseFrame,
+} from '@talos-app/protocol'
 import type { TalosApi } from './client.ts'
 import { createClientOwner } from './socket-client-owner.ts'
 import { createClientSend } from './socket-client-send.ts'
@@ -36,6 +42,7 @@ import { createSocketSchedules, NO_ANSWER_MS } from './socketSchedules.ts'
 import { createSocketSearch } from './socketSearch.ts'
 import { createSocketSpeak } from './socketSpeak.ts'
 import { createSocketTerm } from './socketTerm.ts'
+import { createSocketTrace } from './socketTrace.ts'
 import { createSocketVoiceLocal } from './socketVoiceLocal.ts'
 
 export { MAX_MESSAGE_CHARS, MAX_UPLOAD_BYTES } from './socket-constants.ts'
@@ -112,6 +119,11 @@ export function createSocketClient(opts: SocketClientOptions): SocketClient {
   })
 
   const memory = createSocketMemory({ ask: (frame, answer) => c.askRead(frame, answer) as never })
+  const trace = createSocketTrace({
+    ask: (frame) => c.askRead(frame, 'thread.trace.response'),
+    features: () => store.getState().presence.features,
+    relayFeatures: () => store.getState().relayFeatures,
+  })
   const speak = createSocketSpeak({ ask: (frame) => c.askRead(frame, 'speak.result') })
   const folders = createSocketFolders({ ask: (frame) => c.askRead(frame, 'fs.listing') })
   const files = createSocketFiles({
@@ -141,7 +153,25 @@ export function createSocketClient(opts: SocketClientOptions): SocketClient {
     schedules,
     search,
     memory,
+    async readReadiness() {
+      const frame = await c.askRead(
+        { type: 'readiness.request', request_id: newUlid() },
+        'readiness.response',
+        READINESS_ANSWER_MS,
+      )
+      return ReadinessResponseFrame.parse(frame).report
+    },
+    async readMainTrace(after) {
+      const frame = await c.askRead(
+        { type: 'thread.trace.request', request_id: newUlid(), thread_id: 'main', after_seq: after, limit: 50 },
+        'thread.trace.response',
+      )
+      const page = ThreadTraceResponseFrame.parse(frame)
+      if (page.thread_id !== 'main') throw new Error('Main’s trace could not be read.')
+      return page
+    },
     speak,
+    trace,
     folders,
     files,
     agentsMd,

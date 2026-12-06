@@ -8,7 +8,8 @@ import { join } from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
 import { UTILITY_GRACE_MS } from '../../src/features/threads/utilityGrace.ts'
 
-test.use({ viewport: { width: 1100, height: 760 } })
+// no service worker: its registration and activation can stall a WebKit page.goto on a slow runner, and nothing here needs one
+test.use({ serviceWorkers: 'block', viewport: { width: 1100, height: 760 } })
 
 const sidebar = (page: Page) => page.getByRole('complementary', { name: 'Sidebar' })
 const trigger = (page: Page) => sidebar(page).getByTestId('utility-trigger')
@@ -140,6 +141,9 @@ test.describe('the utility menu', () => {
       "WebKit's focus-visible after a script focus varies run to run; the unit test pins the guard",
     )
     await page.goto('/threads')
+    // the app has to be drawn before the press: a press the page was not yet ready for (a slow runner) leaves the browser's
+    // "last input" at nothing, and the script focus below then counts as keyboard focus
+    await expect(trigger(page)).toBeVisible()
     await page.mouse.click(700, 300) // the last input was a pointer
     await trigger(page).focus()
     await expect(trigger(page)).toBeFocused()
@@ -167,17 +171,21 @@ test.describe('the utility menu', () => {
     await expect(box).toHaveValue('hello')
   })
 
-  test('the row is lit on the screens the menu leads to, and names where you are', async ({ page }) => {
-    for (const [path, name] of [
-      ['/t/inbox', 'Inbox'],
-      ['/schedules', 'Schedules'],
-      ['/memory', 'Nyx'],
-      ['/files', 'Thread files'],
-    ] as const) {
+  // one page load per test: five loads in one test used up the 30 s budget when a runner was slow to load WebKit
+  for (const [path, name] of [
+    ['/t/inbox', 'Inbox'],
+    ['/schedules', 'Schedules'],
+    ['/memory', 'Nyx'],
+    ['/files', 'Thread files'],
+  ] as const) {
+    test(`the row is lit on ${path}, and names where you are`, async ({ page }) => {
       await page.goto(path)
       await expect(trigger(page)).toHaveClass(/bg-chrome-active/)
       await expect(trigger(page)).toHaveAccessibleName(new RegExp(`now in ${name}`))
-    }
+    })
+  }
+
+  test('the row is not lit on a thread', async ({ page }) => {
     await page.goto('/t/general')
     await expect(trigger(page)).not.toHaveClass(/bg-chrome-active/)
   })

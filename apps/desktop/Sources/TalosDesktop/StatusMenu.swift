@@ -13,6 +13,7 @@ struct StatusMenuContent: View {
   @ObservedObject var companion: CompanionController
   @ObservedObject var updates: UpdateController
   @ObservedObject var allowUpdates: CloneConfirmCenter
+  @ObservedObject var helper = SuperviseAgentHost.shared
   @Binding var companionOn: Bool
   @Environment(\.openWindow) private var openWindow
 
@@ -28,8 +29,16 @@ struct StatusMenuContent: View {
     } else {
       Text(MacWords.agentLine("not set up"))
     }
+    if model.configured, let runtime = model.status.mainRuntime {
+      Text(MainRuntimeChoice.menuLine(runtime, advanced: false))
+      if let next = model.status.mainRuntimeChange { Text(MainRuntimeChoice.changeLine(to: next)) }
+      if model.status.mainWaitsOnSdkHost { Text(MainRuntimeChoice.waitsOnSdkHostLine) }
+    }
     let card = model.notRunningCard
     ForEach(Array(StatusMenuModel.noticeLines(card: card?.reason, liveNotice: model.liveNotice).enumerated()), id: \.offset) { _, l in Text(l) }
+    if model.configured {
+      ForEach(Array(SuperviseAgent.menuLines(helper.state, problem: helper.lastProblem).enumerated()), id: \.offset) { _, l in Text(l) }
+    }
     // a thread session's line, apart from Main's: it shows while that thread still waits or is still failed
     if !model.threadNotice.isEmpty { Text(model.threadNotice) }
     Divider()
@@ -105,6 +114,8 @@ struct StatusMenuContent: View {
       // ONE reason line above, ONE button here; a bounded wait or a reset shows no button and ends in a stated reason. A blocked start
       // whose answer the section above gives (Stop it, or Start anyway) adds no second button.
       if offer == nil, let action = card.action, let title = card.button { Button(title) { model.perform(action) }.disabled(!model.configured) }
+    } else if model.mainOnSdk {
+      // the bridge runs Main: no pane to start or stop from here
     } else if model.sessionIsUp {
       Button(MacWords.stopAgent) { model.stop() }.disabled(!model.configured || !model.supervisor.holdsSessionLock)
     } else {
@@ -113,7 +124,7 @@ struct StatusMenuContent: View {
       }
       if model.failedStop { Button("Start a new conversation") { model.startNewConversation() } }
     }
-    Button(MacWords.restartAgent) { model.restart() }.disabled(!model.configured || (model.sessionIsUp && !model.supervisor.holdsSessionLock))
+    Button(MacWords.restartAgent) { model.restart() }.disabled(!model.configured || model.mainOnSdk || (model.sessionIsUp && !model.supervisor.holdsSessionLock))
     Divider()
     Button("Settings…") {
       openWindow(id: "settings")
@@ -141,7 +152,7 @@ struct StatusMenuContent: View {
     if allowUpdates.pending != nil {
       Button("Allow updates\u{2026}") { allowUpdates.showAgain() }
     }
-    AdvancedMenuItems(model: model, openWindow: { openWindow(id: $0) })
+    AdvancedMenuItems(model: model, openWindow: { openWindow(id: $0) }, sdk: status.sdk)
     Divider()
     if model.hostKind == .tmux {
       Button(MacWords.quitKeepsAgent) { model.quitFromMenu() }

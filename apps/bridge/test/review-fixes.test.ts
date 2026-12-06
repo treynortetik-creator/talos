@@ -224,7 +224,7 @@ describe('#17 writing into the agent folder', () => {
     const r = installMcp(agent, mcpEntry('/opt/talos/bridge', '/tmp/home'), false)
     expect(r.changed).toBe(true)
     expect(statSync(agent).mode & 0o777).toBe(0o755)
-    expect(statSync(join(agent, '.mcp.json')).mode & 0o777).toBe(0o644)
+    expect(statSync(join(agent, '.mcp.json')).mode & 0o777).toBe(0o644 & ~process.umask())
   })
 
   test('install-mcp writes a symlinked .mcp.json through the link and keeps a private file private (bug hunt core #8)', () => {

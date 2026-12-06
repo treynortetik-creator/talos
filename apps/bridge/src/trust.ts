@@ -27,7 +27,8 @@ const OUTSIDE_KEY = (thread: string) => `outside_text_at:${thread}`
  */
 export function noteOutsideText(ctx: Pick<BridgeContext, 'store' | 'clock'>, n: { meta: Record<string, string> }) {
   const thread = n.meta.thread_id
-  if ((n.meta.trust !== 'external' && n.meta.kind !== 'wake') || !thread) return
+  // a fleet message is another machine's session talking (peer/fleet-arrival.ts): its words may carry what it read
+  if ((n.meta.trust !== 'external' && n.meta.kind !== 'wake' && n.meta.kind !== 'fleet') || !thread) return
   try {
     ctx.store.kvSet(OUTSIDE_KEY(thread), String(ctx.clock.now()))
   } catch {

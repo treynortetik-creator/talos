@@ -452,6 +452,24 @@ describe('the sweep and the day-6 warning read queued frames', () => {
     expect(r.runtime.store.getCard((cards[1] as { id: string }).id)).not.toBeNull()
   })
 
+  it.each([7, 90])('retains tap notice deduplication for a %i-day replay buffer', async (days) => {
+    const clock = fakeClock()
+    relay = await startTestRelay({ clock, env: { BUFFER_DAYS: String(days) } })
+    const { store, hub } = relay.runtime
+    const start = clock.now()
+    store.rememberSeen('ef:tap')
+    store.rememberSeen('unrelated')
+
+    clock.set(start + 9 * DAY)
+    hub.sweep()
+    expect(store.seen('unrelated')).toBeUndefined()
+    expect(store.seen('ef:tap')).toBe(days === 90 ? 0 : undefined)
+
+    clock.set(start + 91 * DAY)
+    hub.sweep()
+    expect(store.seen('ef:tap')).toBeUndefined()
+  })
+
   it('the sweep opens only frames that decide a card', async () => {
     const { c, r, app } = await world()
     await app.sendMessage('general', 'a message waits too')

@@ -1,0 +1,122 @@
+{
+  "note": "One table for the sdk_default rule. The bridge reads it in apps/bridge/test/sdk-thread/default-runtime-vectors.test.ts (default-runtime.ts), the Mac in apps/desktop/Tests/TalosDesktopCoreTests/SdkDefaultTests.swift (SdkDefault.swift).",
+  "runtime": [
+    { "name": "explicit sdk, switch off", "on": false, "thread": { "runtime": "sdk" }, "want": "sdk" },
+    { "name": "explicit sdk, switch on", "on": true, "thread": { "runtime": "sdk" }, "want": "sdk" },
+    { "name": "explicit cli beats the switch", "on": true, "thread": { "runtime": "cli" }, "want": "cli" },
+    {
+      "name": "explicit sdk beats fleet lead",
+      "on": false,
+      "thread": { "runtime": "sdk", "session_opts": { "fleet_lead": true } },
+      "want": "sdk"
+    },
+    {
+      "name": "explicit cli with fleet lead",
+      "on": true,
+      "thread": { "runtime": "cli", "session_opts": { "fleet_lead": true } },
+      "want": "cli"
+    },
+    { "name": "no runtime, switch off", "on": false, "thread": {}, "want": "cli" },
+    { "name": "no runtime, switch on", "on": true, "thread": {}, "want": "sdk" },
+    {
+      "name": "fleet lead stays cli with the switch on",
+      "on": true,
+      "thread": { "session_opts": { "fleet_lead": true } },
+      "want": "cli"
+    },
+    {
+      "name": "fleet lead false follows the switch",
+      "on": true,
+      "thread": { "session_opts": { "fleet_lead": false } },
+      "want": "sdk"
+    },
+    {
+      "name": "fleet lead as a number is not a lead",
+      "on": true,
+      "thread": { "session_opts": { "fleet_lead": 1 } },
+      "want": "sdk"
+    },
+    {
+      "name": "fleet lead as text is not a lead",
+      "on": true,
+      "thread": { "session_opts": { "fleet_lead": "true" } },
+      "want": "sdk"
+    },
+    { "name": "session_opts not an object", "on": true, "thread": { "session_opts": "x" }, "want": "sdk" },
+    { "name": "session_opts null", "on": true, "thread": { "session_opts": null }, "want": "sdk" },
+    {
+      "name": "unknown runtime word follows the switch (on)",
+      "on": true,
+      "thread": { "runtime": "pane" },
+      "want": "sdk"
+    },
+    {
+      "name": "unknown runtime word follows the switch (off)",
+      "on": false,
+      "thread": { "runtime": "pane" },
+      "want": "cli"
+    },
+    { "name": "runtime null follows the switch", "on": true, "thread": { "runtime": null }, "want": "sdk" },
+    {
+      "name": "runtime of the wrong case follows the switch",
+      "on": true,
+      "thread": { "runtime": "SDK" },
+      "want": "sdk"
+    },
+    {
+      "name": "unknown runtime word and fleet lead",
+      "on": true,
+      "thread": { "runtime": 5, "session_opts": { "fleet_lead": true } },
+      "want": "cli"
+    }
+  ],
+  "desktop": [
+    { "name": "true", "text": "{\"sdk_default\":true}", "want": true },
+    { "name": "false", "text": "{\"sdk_default\":false}", "want": false },
+    { "name": "absent key", "text": "{\"v\":1}", "want": false },
+    { "name": "text true", "text": "{\"sdk_default\":\"true\"}", "want": false },
+    { "name": "number one", "text": "{\"sdk_default\":1}", "want": false },
+    { "name": "null", "text": "{\"sdk_default\":null}", "want": false },
+    { "name": "not JSON", "text": "{\"sdk_default\":tru", "want": false },
+    { "name": "an array", "text": "[true]", "want": false },
+    { "name": "empty file", "text": "", "want": false },
+    { "name": "no file", "text": null, "want": false },
+    { "name": "other keys around it", "text": "{\"v\":1,\"auto_update\":true,\"sdk_default\":true}", "want": true }
+  ],
+  "config": [
+    {
+      "name": "dedicated threads follow the switch, the rest do not",
+      "on": true,
+      "threads": [
+        { "id": "general", "kind": "fixed" },
+        { "id": "trip", "kind": "fixed", "session": "dedicated" },
+        { "id": "shared_one", "kind": "fixed" },
+        { "id": "lead", "kind": "fixed", "session": "dedicated", "session_opts": { "fleet_lead": true } },
+        { "id": "pinned", "kind": "fixed", "session": "dedicated", "runtime": "cli" },
+        { "id": "own_sdk", "kind": "fixed", "session": "dedicated", "runtime": "sdk" },
+        { "id": "sys", "kind": "system", "session": "dedicated" },
+        { "id": "old", "kind": "fixed", "session": "dedicated", "archived": true }
+      ],
+      "want": {
+        "general": "cli",
+        "trip": "sdk",
+        "shared_one": "cli",
+        "lead": "cli",
+        "pinned": "cli",
+        "own_sdk": "sdk",
+        "sys": "cli",
+        "old": "cli"
+      }
+    },
+    {
+      "name": "switch off leaves unmarked threads on panes",
+      "on": false,
+      "threads": [
+        { "id": "general", "kind": "fixed" },
+        { "id": "trip", "kind": "fixed", "session": "dedicated" },
+        { "id": "own_sdk", "kind": "fixed", "session": "dedicated", "runtime": "sdk" }
+      ],
+      "want": { "general": "cli", "trip": "cli", "own_sdk": "sdk" }
+    }
+  ]
+}

@@ -70,6 +70,7 @@ function repo() {
   put('scripts/thing.sh')
   put('scripts/old-client.sh') // the old-client step is there to run (it runs only when this file and e2e/ exist)
   put('scripts/thing.test.ts', "const script = 'scripts/thing.sh'\n")
+  for (const n of ['tmp-sweep', 'setup-docs-public', 'pane-strings']) put(`scripts/${n}.test.ts`, 'x\n') // the broker's pre-land tests: --checks-only runs them
   git('add', '-A')
   git('commit', '-qm', 'base')
   const base = git('rev-parse', 'HEAD')
@@ -93,7 +94,7 @@ function repo() {
   return { T, git, put, commit, gate, plan, base }
 }
 
-const CHECKS = ['typecheck', 'lint', 'personal', 'size', 'retries', 'timing']
+const CHECKS = ['typecheck', 'lint', 'notices', 'personal', 'size', 'retries', 'timing']
 
 describe('gate.sh picks the suites from the changed paths', () => {
   it('every gate runs the four checks; a docs-only change runs no suite', () => {
@@ -506,6 +507,222 @@ describe('gate.sh picks the suites from the changed paths', () => {
     const broken = run()
     expect(broken.stderr).not.toContain('test-delta:')
     expect(broken.status, broken.stderr).toBe(0)
+  })
+
+  describe("--checks-only: the land broker's cheap checks, and the checks-only stamp", () => {
+    const PRE_LAND = ['tmp-sweep', 'setup-docs-public', 'pane-strings']
+    // a repo whose steps are stand-ins (pnpm: exits 0, logs its words, exits 1 when they hold $FAIL_ON), everything committed
+    const checksRepo = () => {
+      const r = repo()
+      r.put('node_modules/.bin/biome', '#!/bin/sh\nexit 0\n')
+      chmodSync(join(r.T, 'node_modules/.bin/biome'), 0o755)
+      const bin = join(r.T, 'bin')
+      mkdirSync(bin)
+      writeFileSync(
+        join(bin, 'pnpm'),
+        '#!/bin/sh\necho "$*" >> "$0.log"\ncase "$*" in *"$FAIL_ON"*) exit 1 ;; esac\ncase "$*" in *typecheck*) [ -z "$COMMIT_DURING" ] || git commit --allow-empty -qm during ;; esac\nexit 0\n',
+        { mode: 0o755 },
+      )
+      for (const f of ['check-no-personal.sh', 'denylist.generic.txt', 'gate-inputs.txt'])
+        cpSync(join(here, f), join(r.T, 'scripts', f))
+      r.put('.gitignore', 'node_modules\nbin\n')
+      for (const f of PRE_LAND) r.put(`scripts/${f}.test.ts`, "it('x', () => {})\n")
+      r.commit({ 'docs/a.md': 'changed\n' })
+      const run = (failOn = '@@none@@', commitDuring = '') =>
+        spawnSync('bash', ['scripts/gate.sh', '--checks-only', '--base', r.base], {
+          cwd: r.T,
+          env: { ...env, PATH: `${bin}:${process.env.PATH}`, FAIL_ON: failOn, COMMIT_DURING: commitDuring },
+          encoding: 'utf8',
+        })
+      const stampOf = (sha: string) => {
+        try {
+          return r.git('cat-file', '-p', `refs/checks-ok/${sha}`)
+        } catch {
+          return null
+        }
+      }
+      const version = () =>
+        spawnSync('bash', ['scripts/gate/checks-stamp.sh', 'version'], {
+          cwd: r.T,
+          env,
+          encoding: 'utf8',
+        }).stdout.trim()
+      return { ...r, bin, run, stampOf, version }
+    }
+
+    it("runs the broker's three pre-land test files in one vitest run, and each one failing refuses", () => {
+      const r = checksRepo()
+      const ok = r.run()
+      expect(ok.status, ok.stderr).toBe(0)
+      expect(readFileSync(join(r.bin, 'pnpm.log'), 'utf8')).toContain(
+        `exec vitest run --project scripts ${PRE_LAND.map((f) => `scripts/${f}.test.ts`).join(' ')}\n`,
+      )
+      for (const f of PRE_LAND) {
+        const bad = r.run(`${f}.test.ts`)
+        expect(bad.status, f).toBe(1)
+        expect(bad.stderr, f).toContain('REFUSED: pre-land failed')
+      }
+    })
+
+    it('the notices check runs after lint, and a stale notices file (pnpm notices:check failing) refuses the gate and writes no stamp', () => {
+      const r = checksRepo()
+      const ok = r.run()
+      expect(ok.status, ok.stderr).toBe(0)
+      const calls = readFileSync(join(r.bin, 'pnpm.log'), 'utf8').split('\n')
+      expect(calls).toContain('-s --filter @talos-app/web build') // the notices read the built bundle
+      expect(calls).toContain('-s notices:check')
+      expect(ok.stderr.indexOf('lint ok')).toBeGreaterThan(-1)
+      expect(ok.stderr.indexOf('notices ok')).toBeGreaterThan(ok.stderr.indexOf('lint ok'))
+      expect(ok.stderr.indexOf('personal ok')).toBeGreaterThan(ok.stderr.indexOf('notices ok'))
+      const tip = r.git('rev-parse', 'HEAD')
+      r.git('update-ref', '-d', `refs/checks-ok/${tip}`)
+      const bad = r.run('notices:check')
+      expect(bad.status).toBe(1)
+      expect(bad.stderr).toContain('REFUSED: notices failed')
+      expect(r.stampOf(tip)).toBeNull()
+    })
+
+    it('a passed run on a clean tree writes a stamp for HEAD: its tip and the gate version; another tip has none', () => {
+      const r = checksRepo()
+      const first = r.git('rev-parse', 'HEAD')
+      expect(r.stampOf(first)).toBeNull()
+      const ok = r.run()
+      expect(ok.status, ok.stderr).toBe(0)
+      expect(r.stampOf(first)).toContain(`object ${first}\n`)
+      expect(r.stampOf(first)).toContain(`checks-only PASS gate=${r.version()}`)
+      expect(ok.stderr).toContain(`checks-only stamp for ${first.slice(0, 7)}`)
+      // a later commit that never ran checks-only has no stamp; the one that did has its own, for its own tip
+      r.commit({ 'docs/b.md': 'b\n' })
+      const second = r.git('rev-parse', 'HEAD')
+      expect(r.stampOf(second)).toBeNull()
+      expect(r.run().status).toBe(0)
+      expect(r.stampOf(second)).toContain(`object ${second}\n`)
+      expect(r.stampOf(first)).toContain(`object ${first}\n`)
+    })
+
+    it('a base that is HEAD, HEAD by sha, or on another branch writes no stamp and says so; the checks still pass', () => {
+      const r = checksRepo()
+      const tip = r.git('rev-parse', 'HEAD')
+      // a sibling commit (same parent as the branch's first change, never on it), made without touching the work tree
+      const sideTip = r.git('commit-tree', `${r.base}^{tree}`, '-p', r.base, '-m', 'side')
+      r.git('branch', 'side', sideTip)
+      const withBase = (...args: string[]) =>
+        spawnSync('bash', ['scripts/gate.sh', '--checks-only', ...args], {
+          cwd: r.T,
+          env: { ...env, PATH: `${r.bin}:${process.env.PATH}`, FAIL_ON: '@@none@@' },
+          encoding: 'utf8',
+        })
+      for (const base of ['HEAD', tip, 'side', sideTip]) {
+        const p = withBase('--base', base)
+        expect(p.status, `${base}: ${p.stderr}`).toBe(0)
+        expect(p.stderr, base).toContain('no READY stamp: the base is HEAD or not behind it')
+        expect(r.stampOf(tip), base).toBeNull()
+      }
+      // a failing check still fails, stamp or not
+      const failed = spawnSync('bash', ['scripts/gate.sh', '--checks-only', '--base', 'HEAD'], {
+        cwd: r.T,
+        env: { ...env, PATH: `${r.bin}:${process.env.PATH}`, FAIL_ON: 'typecheck' },
+        encoding: 'utf8',
+      })
+      expect(failed.status).toBe(1)
+    })
+
+    it('the default base and --base origin/main, both behind HEAD, still stamp', () => {
+      const r = checksRepo()
+      const tip = r.git('rev-parse', 'HEAD')
+      r.git('update-ref', 'refs/remotes/origin/main', r.base)
+      const withBase = (...args: string[]) =>
+        spawnSync('bash', ['scripts/gate.sh', '--checks-only', ...args], {
+          cwd: r.T,
+          env: { ...env, PATH: `${r.bin}:${process.env.PATH}`, FAIL_ON: '@@none@@' },
+          encoding: 'utf8',
+        })
+      for (const args of [[], ['--base', 'origin/main']]) {
+        r.git('update-ref', '-d', `refs/checks-ok/${tip}`)
+        const p = withBase(...args)
+        expect(p.status, p.stderr).toBe(0)
+        expect(p.stderr).not.toContain('no READY stamp')
+        expect(r.stampOf(tip), args.join(' ')).toContain(`object ${tip}\n`)
+      }
+    })
+
+    it('a stamp names its gate: a changed gate.sh or gate-inputs.txt makes the next stamp another version', () => {
+      const r = checksRepo()
+      const before = r.version()
+      r.run()
+      const first = r.git('rev-parse', 'HEAD')
+      r.commit({ 'scripts/gate.sh': `${readFileSync(join(r.T, 'scripts/gate.sh'), 'utf8')}# a newer gate\n` })
+      const mid = r.version()
+      r.commit({
+        'scripts/gate-inputs.txt': `${readFileSync(join(r.T, 'scripts/gate-inputs.txt'), 'utf8')}^new-input$\n`,
+      })
+      const after = r.version()
+      expect(new Set([before, mid, after]).size).toBe(3)
+      expect(r.run().status).toBe(0)
+      expect(r.stampOf(first)).toContain(`gate=${before}`) // the old stamp still says the old gate
+      expect(r.stampOf(r.git('rev-parse', 'HEAD'))).toContain(`gate=${after}`)
+    })
+
+    it('a missing pre-land test file refuses (the broker runs it, so checks-only must), whether one or all three are gone', () => {
+      const r = checksRepo()
+      r.git('rm', '-q', 'scripts/pane-strings.test.ts')
+      r.git('commit', '-qm', 'drop one')
+      const one = r.run()
+      expect(one.status).toBe(1)
+      expect(one.stderr).toContain('REFUSED: pre-land: scripts/pane-strings.test.ts is missing')
+      r.git('rm', '-q', 'scripts/tmp-sweep.test.ts', 'scripts/setup-docs-public.test.ts')
+      r.git('commit', '-qm', 'drop the rest')
+      const all = r.run()
+      expect(all.status).toBe(1)
+      expect(all.stderr).toContain('REFUSED: pre-land: scripts/tmp-sweep.test.ts is missing')
+    })
+
+    it('a commit made while the checks ran is not stamped: the stamp is for the state the steps began from', () => {
+      const r = checksRepo()
+      const start = r.git('rev-parse', 'HEAD')
+      const p = r.run('@@none@@', '1')
+      expect(p.status, p.stderr).toBe(0)
+      expect(p.stderr).toContain('no checks-only stamp: the commit or the work tree changed while the checks ran')
+      expect(r.stampOf(start)).toBeNull()
+      expect(r.stampOf(r.git('rev-parse', 'HEAD'))).toBeNull()
+    })
+
+    it('a checks-only run with no base skips timing and exec bits, says so, and writes no stamp', () => {
+      const r = checksRepo()
+      const p = spawnSync('bash', ['scripts/gate.sh', '--full', '--checks-only'], {
+        cwd: r.T,
+        env: { ...env, PATH: `${r.bin}:${process.env.PATH}`, FAIL_ON: '@@none@@', COMMIT_DURING: '' },
+        encoding: 'utf8',
+      })
+      expect(p.stderr).toContain('timing: no base to diff against, skipped')
+      expect(p.stderr).toContain('no checks-only stamp: a step was skipped above (timing exec bits)')
+      expect(r.stampOf(r.git('rev-parse', 'HEAD'))).toBeNull()
+    })
+
+    it('the pre-land step belongs to --checks-only alone: a plain plan does not list it', () => {
+      const r = checksRepo()
+      expect(r.plan()).not.toContain('pre-land')
+      expect(r.plan('--checks-only')).toContain('pre-land')
+    })
+
+    it('no stamp from a run that failed, or from a tree that is not exactly the commit (a change, a stray file)', () => {
+      const r = checksRepo()
+      const tip = r.git('rev-parse', 'HEAD')
+      expect(r.run('pane-strings.test.ts').status).toBe(1)
+      expect(r.stampOf(tip)).toBeNull()
+      writeFileSync(join(r.T, 'stray.txt'), 'x\n') // untracked and not ignored
+      const stray = r.run()
+      expect(stray.status, stray.stderr).toBe(0) // the checks pass; the stamp is what is withheld
+      expect(stray.stderr).toContain('no checks-only stamp: the work tree is not exactly the commit')
+      expect(r.stampOf(tip)).toBeNull()
+      rmSync(join(r.T, 'stray.txt'))
+      writeFileSync(join(r.T, 'docs/a.md'), 'edited, not committed\n')
+      expect(r.run().status).toBe(0)
+      expect(r.stampOf(tip)).toBeNull()
+      writeFileSync(join(r.T, 'docs/a.md'), 'changed\n')
+      expect(r.run().status).toBe(0)
+      expect(r.stampOf(tip)).not.toBeNull()
+    })
   })
 
   it("a gate run sweeps its $TMPDIR's old test folders once, first (tmp-sweep.sh); --plan touches nothing", () => {
@@ -966,7 +1183,7 @@ describe('gate.sh picks the suites from the changed paths', () => {
     r.git('rm', '-q', 'docs/GUIDE.md', 'apps/web/src/a.ts')
     r.git('commit', '-qm', 'rm')
     expect(plan().out).toContain('vitest-project')
-    expect(plan('--checks-only').out).toEqual(CHECKS)
+    expect(plan('--checks-only').out).toEqual([...CHECKS, 'pre-land'])
   })
 
   it('a doc no test names still runs no suite', () => {
@@ -1079,20 +1296,24 @@ describe('gate.sh picks the suites from the changed paths', () => {
     const sh = r.gate('--plan', '--base', noShell).stdout.trim().split('\n')
     expect(sh.slice(sh.indexOf('web-specs') + 1).filter((l) => l.startsWith('\t'))).toEqual(SMOKE)
     r.git('reset', '-q', '--hard', base)
-    // a change across more screens than WEB_SPECS_MAX: the smoke set, and a note
+    // a change across more screens than WEB_SPECS_MAX: every spec it touches on Chromium, never the smoke set, and a note
     const wide = run(
       { 'apps/web/src/features/help/HelpAbout.tsx': 'y\n', 'apps/web/src/features/cards/Card.tsx': 'y\n' },
       { WEB_SPECS_MAX: '2' },
     )
-    expect(wide.stderr).toContain('this change touches 3 web browser specs: the gate runs the smoke set')
+    expect(wide.stderr).toContain('this change touches 3 web browser specs: the gate runs all of them on Chromium')
     const wideOut = wide.stdout.trim().split('\n')
-    expect(wideOut.slice(wideOut.indexOf('web-specs') + 1).filter((l) => l.startsWith('\t'))).toEqual(SMOKE)
+    expect(wideOut.slice(wideOut.indexOf('web-specs') + 1).filter((l) => l.startsWith('\t'))).toEqual([
+      '\ttest/cards/cards.spec.ts',
+      '\ttest/cards/setup.spec.ts',
+      '\ttest/help/help.spec.ts',
+    ])
     // exactly at the cap is not over it; a cap that is not a number is the default, never off
     const atCap = run(
       { 'apps/web/src/features/help/HelpAbout.tsx': 'y\n', 'apps/web/src/features/cards/Card.tsx': 'y\n' },
       { WEB_SPECS_MAX: '3' },
     )
-    expect(atCap.stderr).not.toContain('web browser specs: the gate runs the smoke set')
+    expect(atCap.stderr).not.toContain('web browser specs: the gate runs all of them')
     const bad = run({ 'apps/web/src/features/help/HelpAbout.tsx': 'y\n' }, { WEB_SPECS_MAX: 'lots' })
     expect(bad.status).toBe(0)
     expect(bad.stderr).not.toContain('integer expression')

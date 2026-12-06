@@ -262,6 +262,28 @@ describe('controls build the right signed frame', () => {
     expect(typeof f.control_id).toBe('string')
     await waitFor(() => expect(screen.getByTestId('session-outcome')).toHaveTextContent('Stopped.'))
   })
+  it('offers idle Compact and a turn-bound Stop for SDK Main without the mod', async () => {
+    const client = mount()
+    await screen.findByTestId('session-controls')
+    const state = {
+      session_id: 'main-session',
+      scope: 'main',
+      source: 'hooks',
+      rate_limits: [],
+      surfaces: [],
+      at: new Date().toISOString(),
+    } as const
+    client.emit('session.state', {
+      state: { ...state, rate_limits: [], surfaces: [], busy: false, capabilities: ['compact'] },
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Compact' }))
+    await waitFor(() => expect(sentControls(client)[0]).toMatchObject({ action: 'compact' }))
+    client.emit('session.state', {
+      state: { ...state, rate_limits: [], surfaces: [], busy: true, turn_id: 'shown', capabilities: ['stop'] },
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Stop' }))
+    await waitFor(() => expect(sentControls(client)[1]).toMatchObject({ action: 'stop', turn_id: 'shown' }))
+  })
   it('Compact says "Compacts after this turn" while busy', async () => {
     const client = mount()
     await screen.findByTestId('session-controls')

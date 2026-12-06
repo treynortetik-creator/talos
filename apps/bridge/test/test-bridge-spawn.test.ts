@@ -148,6 +148,22 @@ describe('the scan: each spawn is judged by its own env', () => {
       expect(scan(call), call).toHaveLength(1)
   })
 
+  test('checks calls through either child_process namespace import', () => {
+    const out = scanSource(
+      `import * as proc from 'node:child_process'
+        import * as tasks from "child_process"
+        import * as other from './spawn-stub'
+        proc.spawn('bun', ['run', 'src/server.ts'])
+        tasks.execFileSync('bun', ['run', 'src/cli.ts'], { env: bridgeChildEnv(argv, {}).env })
+        other.spawn('bun', ['run', 'src/server.ts'])`,
+      'fixture.test.ts',
+      {},
+    )
+    expect(out.seen).toBe(2)
+    expect(out.bad).toHaveLength(1)
+    expect(out.bad[0]).toContain('proc.spawn(')
+  })
+
   test('an env from bridgeChildEnv passes, directly or through the value it was kept in; any other value does not', () => {
     expect(
       scan(`const child = bridgeChildEnv(argv, {})
@@ -232,6 +248,18 @@ ${lines}
     expect(scan('const found = /x/.exec(line)')).toEqual([]) // a regex's exec is not a spawn
   })
 
+  test('checks whether HOME inherits the process home through aliases', () => {
+    const bad = scan(`
+      const realHome = process.env.HOME ?? tmpdir()
+      const childHome = realHome
+      const tempHome = mkdtempSync(join(tmpdir(), 'talos-test-'))
+      spawn('bun', ['run', 'src/server.ts'], { env: { HOME: childHome } })
+      spawn('bun', ['run', 'src/server.ts'], { env: { HOME: tempHome, PATH: process.env.PATH } })
+    `)
+    expect(bad).toHaveLength(1)
+    expect(bad[0]).toContain('fixture.test.ts:5')
+  })
+
   test('a HOME key alone proves nothing: its value must be a throw-away folder of the test’s own', () => {
     const spawnWith = (home: string, decl = '') =>
       scan(`${decl}
@@ -241,7 +269,7 @@ ${lines}
     expect(spawnWith('process.env.HOME')).toHaveLength(1)
     expect(spawnWith("mkdtempSync(join(tmpdir(), 'x-'))")).toEqual([])
     expect(spawnWith('home', "const home = mkdtempSync(join(tmpdir(), 'x-'))")).toEqual([])
-    expect(spawnWith('sb.home', 'const sb = sandbox()')).toEqual([])
+    expect(spawnWith('sb.home', "const sb = { home: testTempDir('x-') }")).toEqual([])
     expect(spawnWith('join(root, "home")', "const root = testTempDir('x-')")).toEqual([])
   })
 
@@ -251,6 +279,19 @@ ${lines}
       scanSource(text, 'x/up.ts', { 'x/up.ts': 'sandbox: real claude runs with the owner HOME on purpose' }).bad,
     ).toEqual([])
     expect(scanSource(text, 'x/other.ts', { 'x/up.ts': 'sandbox' }).bad).toHaveLength(1)
+  })
+
+  test('a shared temp folder or a familiar name does not prove HOME is isolated', () => {
+    for (const [declaration, value] of [
+      ['const home = tmpdir()', 'home'],
+      ["const files = { home: '/shared' }", 'files.home'],
+      ["const world = '/shared'", 'world'],
+      ["const sandbox = '/shared'", 'sandbox'],
+      ["const tempHome = '/shared'", 'tempHome'],
+    ]) {
+      const source = `${declaration}\nspawn('bun', ['run', 'src/server.ts'], { env: { HOME: ${value} } })`
+      expect(scan(source), source).toHaveLength(1)
+    }
   })
 })
 

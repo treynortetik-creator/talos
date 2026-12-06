@@ -7,8 +7,7 @@
 //            header and Origin checks (`appAuth`, `origin`) like the real upgrade guard.
 //   HTTP     the bridge-signed routes (/bridge/post, /bridge/media/:id, ...), checked with the real signature scheme,
 //            and /api/media for uploads.
-// Step-up: none since 2026-11-14 (the owner's "zero Face ID approvals"). `mintStepup(purpose)` still hands out a token for
-// tests that model an older app; like the real relay it is never checked, and it is stripped before the frame goes on.
+// Step-up: none since 2026-11-14. `mintStepup(purpose)` still hands out a token for tests that model an older app; it is never checked.
 // Two-stage ack: a bridge-bound consumable frame stays in the replay buffer until the bridge acks it with stage
 // 'consumed'. On every bridge `hello` the relay re-sends all unconsumed frames in `relay.seq` order (delivered or not),
 // so a crash never reorders messages; `replay.request` is an optional hint that re-sends the named ids in the same order.
@@ -16,7 +15,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import {
   type AgentConfigT,
-  BRIDGE_STANDBY_FEATURE,
+  AgentRecoverAction,
   type BridgeKeyPair,
   b64urlDecode,
   bridgeKeyId,
@@ -40,10 +39,12 @@ import { CARD_CLOSED_ON_MAC, cardProblem, RelayCards } from './fake-relay-cards.
 import { RelayHttp } from './fake-relay-http.ts'
 import { FakePeers } from './fake-relay-peers.ts'
 import {
+  appReadyFeatures,
   BRIDGE_DURABLE,
   BRIDGE_STORED,
   BRIDGE_TO_APPS,
   type BufferEntry,
+  bridgeReadyFeatures,
   CATCHUP_PAGE,
   CONSUMABLE,
   DEVICE_CHECKED,
@@ -106,6 +107,7 @@ export class FakeRelay {
   /** The peer inboxes (linked agents): setup routes and /hook/peer/:connId. */
   readonly peers: FakePeers
   /** Pairing-only app sockets: the device is not pinned yet (hub.ts `limited`). */
+  private appHello = new WeakMap<WebSocket, readonly string[]>()
   private limited = new Set<WebSocket>()
   /** Per app socket: the device the session belongs to (X-Test-Device) and whether the Mac must pin it first (X-Test-Unpinned). */
   private sessions = new WeakMap<
@@ -469,12 +471,7 @@ export class FakeRelay {
             ws,
             'to_bridge',
             this.ready({
-              features: this.opts.relayFeatures ?? [
-                'schedules/1',
-                'schedules/2',
-                'thread-sessions/1',
-                BRIDGE_STANDBY_FEATURE,
-              ],
+              features: bridgeReadyFeatures(this.opts, this.bridgeFeatures),
             }),
           )
           this.broadcastPresence()
@@ -527,7 +524,9 @@ export class FakeRelay {
       case 'agents_md.file':
       case 'files.put_result':
       case 'voice.local_result':
-      case 'files.sent_list': {
+      case 'files.sent_list':
+      case 'readiness.response':
+      case 'thread.trace.response': {
         const p = this.readReqs.get(frame.request_id)
         if (!p || p.want !== frame.type) return // unknown, expired or the wrong answer type: dropped
         this.readReqs.delete(frame.request_id)
@@ -654,9 +653,9 @@ export class FakeRelay {
   // ---- app socket ----------------------------------------------------------------------------------------------
 
   /** What the app gets as `ready`: the full one, or (device not pinned yet) the handshake part only (hub.ts ready(forApp)). */
-  private appReady(full: boolean) {
+  private appReady(full: boolean, helloFeatures: readonly string[]) {
     return this.ready({
-      ...(this.opts.appFeatures ? { features: this.opts.appFeatures } : {}),
+      ...appReadyFeatures(this.opts, helloFeatures, full),
       ...(full
         ? {
             agent_config: this.config,
@@ -679,7 +678,7 @@ export class FakeRelay {
   private refreshPairing(ws: WebSocket) {
     if (!this.limited.has(ws) || !this.isPinned(ws)) return
     this.limited.delete(ws)
-    this.sendTo(ws, 'to_app', this.appReady(true))
+    this.sendTo(ws, 'to_app', this.appReady(true, this.appHello.get(ws) ?? []))
     const since = this.sessions.get(ws)?.helloSeq ?? 0
     if (since > 0) this.sendCatchup(ws, since)
   }
@@ -739,7 +738,8 @@ export class FakeRelay {
         // Pairing only until the Mac pins the device: the handshake `ready`, no owner data, no frame but the handshake ones.
         const pinned = this.isPinned(ws)
         if (!pinned) this.limited.add(ws)
-        this.sendTo(ws, 'to_app', this.appReady(pinned))
+        this.appHello.set(ws, frame.client.features ?? [])
+        this.sendTo(ws, 'to_app', this.appReady(pinned, frame.client.features ?? []))
         if (pinned && frame.last_seq > 0) this.sendCatchup(ws, frame.last_seq)
         return
       }
@@ -871,8 +871,9 @@ export class FakeRelay {
       case 'thread.session.control':
         return this.acceptOwnerFrame(ws, frame.id, raw)
       case 'agent.recover':
-        // Like the real relay: only a restart goes on; a restore from an old app is told it needs the Mac now
-        if (frame.action !== 'restart') return this.error(ws, 'to_app', 'bad_frame', RECOVER_NEEDS_MAC_TEXT, frame.id)
+        // Like the real relay: only supported recovery actions go on; a restore from an old app is told it needs the Mac now
+        if (!AgentRecoverAction.safeParse(frame.action).success)
+          return this.error(ws, 'to_app', 'bad_frame', RECOVER_NEEDS_MAC_TEXT, frame.id)
         if (!this.bridgeConnected) return this.error(ws, 'to_app', 'mac_offline', 'your Mac is offline', frame.id)
         return this.acceptOwnerFrame(ws, frame.id, raw)
       case 'plugin.add.request':
@@ -991,7 +992,6 @@ export class FakeRelay {
     this.sendTo(ws, 'to_app', mkFrame('ack', { ref: id, seq }))
     this.forwardOwnerFrame(stamped)
   }
-
   /** Strips `stepup_token` (an older app's, never checked; the bridge never sees it) and buffers for the bridge. */
   private forwardOwnerFrame(stamped: Record<string, unknown>) {
     const { stepup_token: _drop, ...forwarded } = stamped

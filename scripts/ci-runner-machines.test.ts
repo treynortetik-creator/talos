@@ -58,7 +58,7 @@ function setup(tools: Record<string, string> = {}) {
   writeFileSync(
     fakeLocal,
     `#!/bin/bash
-{ echo "args: $*"; for v in CI_STATUS_PREFIX CI_REMOTE_PARTS CI_REMOTE_JOBS CI_ATTEMPT_URL CI_RUN_ID CI_STATUS_URL TALOS_FUZZ_MS CI_FALLBACK_NOTES CI_BROWSER_MAC_PART CI_PUSH_BEFORE CI_BROWSER_E2E_PART CI_BROWSER_E2E_WAIT CI_BROWSER_E2E_SHADOW CI_PART_E2E_WORKERS CI_CHECK_PART CI_CHECK_WAIT CI_WORKERS CI_TITAN_PART; do echo "$v=\${!v}"; done; } > "${calls}"\n`,
+{ echo "args: $*"; for v in CI_STATUS_PREFIX CI_REMOTE_PARTS CI_REMOTE_JOBS CI_ATTEMPT_URL CI_RUN_ID CI_STATUS_URL TALOS_FUZZ_MS CI_FALLBACK_NOTES CI_BROWSER_MAC_PART CI_PUSH_BEFORE CI_BROWSER_E2E_PART CI_BROWSER_E2E_WAIT CI_BROWSER_E2E_SHADOW CI_PART_E2E_WORKERS CI_CHECK_PART CI_CHECK_WAIT CI_WORKERS CI_TITAN_PART CI_BROWSER_LINUX; do echo "$v=\${!v}"; done; } > "${calls}"\n`,
   )
   const bin = join(T, 'bin')
   mkdirSync(bin)
@@ -68,6 +68,8 @@ function setup(tools: Record<string, string> = {}) {
   tool(
     'gh',
     `case "$*" in
+  *"workflow run"*) echo "$*" >> "${T}/gh-workflow-calls"; [ ! -f "${T}/workflow-fail" ] || exit 1 ;;
+  *"-X POST"*) echo "$*" >> "${T}/gh-posts" ;;
   *"/statuses?"*) cat "${T}/rows" 2>/dev/null ;;
   *"/jobs"*) cat "${T}/jobs" 2>/dev/null ;;
   *"/pulls/"*) echo "\${GH_PR_STATE:-open}" ;;
@@ -109,6 +111,10 @@ exit 0`,
   const runnerCalls = () =>
     existsSync(join(T, 'gh-runners-calls')) ? readFileSync(join(T, 'gh-runners-calls'), 'utf8') : ''
   const jobs = (lines: string[]) => writeFileSync(join(T, 'jobs'), `${lines.join('\n')}\n`)
+  const workflowCalls = () =>
+    existsSync(join(T, 'gh-workflow-calls')) ? readFileSync(join(T, 'gh-workflow-calls'), 'utf8') : ''
+  const workflowFails = () => writeFileSync(join(T, 'workflow-fail'), '')
+  const ghPosts = () => (existsSync(join(T, 'gh-posts')) ? readFileSync(join(T, 'gh-posts'), 'utf8') : '')
   mkdirSync(join(T, 'home'))
   return {
     T,
@@ -123,11 +129,14 @@ exit 0`,
     authCalls,
     runnerCalls,
     jobs,
+    workflowCalls,
+    workflowFails,
+    ghPosts,
     local: join(clone, 'scripts/ci-local.sh'),
   }
 }
 const push = (sha: string) => ({ GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main', GITHUB_SHA: sha })
-const outputs = (out: string) =>
+const outputsAll = (out: string) =>
   Object.fromEntries(
     out
       .trim()
@@ -135,6 +144,18 @@ const outputs = (out: string) =>
       .filter((l) => l.includes('='))
       .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]),
   )
+// The plans of the older describes are about image, the e2e part and check: browser's own fields (it is Titan's since 2026-12-05,
+// see the last describe) are taken out so those tests keep saying what they always said.
+const outputs = (out: string) => {
+  const o = outputsAll(out)
+  delete o.browser_titan
+  o.remote_jobs = (o.remote_jobs ?? '')
+    .split(',')
+    .filter((j) => j && j !== 'browser')
+    .join(',')
+  delete o.browser_remote
+  return o
+}
 
 describe('ci-runner.sh guard: drafts and the jobs a machine is handed', () => {
   const pr = {
@@ -143,17 +164,19 @@ describe('ci-runner.sh guard: drafts and the jobs a machine is handed', () => {
     PR_HEAD_SHA: SHA,
     PR_HEAD_REPO: 'owner/talos-app',
   }
-  it('a draft PR is refused here too, not only by the workflow if', () => {
+  it('a PR is refused, draft or not (it runs on the hosted job only); a push passes', () => {
     const s = setup()
-    expect(s.run('guard', { ...pr, PR_DRAFT: 'true' }).code).toBe(1)
-    expect(s.run('guard', { ...pr, PR_DRAFT: 'true' }).err).toContain('is a draft')
-    expect(s.run('guard', { ...pr, PR_DRAFT: 'false' }).code).toBe(0)
-    expect(s.run('guard', pr).code).toBe(0)
+    for (const draft of ['true', 'false', '']) {
+      const r = s.run('guard', { ...pr, PR_DRAFT: draft })
+      expect(r.code, draft).toBe(1)
+      expect(r.err).toContain('refusing: a pull request runs on the hosted pr-hosted job')
+    }
+    expect(s.run('guard', push(SHA)).code).toBe(0)
   })
 
   it('CI_RUN_JOBS holds only the part and report-only jobs, of one kind', () => {
     const s = setup()
-    for (const ok of ['bridge-shard-1,vitest', 'bridge-shard-2', 'linux', 'image', 'browser-e2e', 'check'])
+    for (const ok of ['bridge-shard-1,vitest', 'bridge-shard-2', 'linux', 'image', 'browser', 'browser-e2e', 'check'])
       expect(s.run('guard', { ...push(SHA), CI_RUN_JOBS: ok }).code, ok).toBe(0)
     for (const bad of [
       'check,vitest',
@@ -167,8 +190,7 @@ describe('ci-runner.sh guard: drafts and the jobs a machine is handed', () => {
       'image,browser',
       'browser,browser-mac',
       'mod',
-      // step 6's whole browser on Titan and its @mac-only part are gone (phase C revised)
-      'browser',
+      // (browser alone is Titan's own job since 2026-12-05; browser-mac stays gone)
       'browser-mac',
       'browser-e2e,image',
     ])
@@ -274,7 +296,7 @@ describe('ci-runner.sh plan: one commit, and which machine runs what', () => {
     expect(o).toMatchObject({ delphi: '', cyclops: '', remote_parts: '' })
   })
 
-  it('the commit: a PR its head, a push its sha, a dispatch its ref resolved once', () => {
+  it('the commit: a push its sha, a dispatch its ref resolved once; a PR is refused', () => {
     const s = setup()
     const pr = {
       GITHUB_EVENT_NAME: 'pull_request',
@@ -282,7 +304,8 @@ describe('ci-runner.sh plan: one commit, and which machine runs what', () => {
       PR_HEAD_SHA: 'b'.repeat(40),
       PR_HEAD_REPO: 'owner/talos-app',
     }
-    expect(outputs(s.run('plan', pr).out).sha).toBe('b'.repeat(40))
+    expect(s.run('plan', pr).code).toBe(1)
+    expect(outputs(s.run('plan', push('c'.repeat(40))).out).sha).toBe('c'.repeat(40))
     expect(outputs(s.run('plan', { GITHUB_EVENT_NAME: 'workflow_dispatch', INPUT_REF: 'main' }).out).sha).toBe(s.real)
     expect(s.run('plan', { GITHUB_EVENT_NAME: 'workflow_dispatch', INPUT_REF: 'no-such-branch' }).code).toBe(1)
   })
@@ -465,23 +488,6 @@ describe('ci-runner.sh: git never waits for a person', () => {
     expect(r.err).toMatch(/it left \S*\.git\/shallow\.lock \(not removed/)
     expect(existsSync(lock)).toBe(true)
   })
-
-  it.each(['prompt', 'hang'])(
-    'run of a PR whose ls-remote would %s: goes on to test the head it was given',
-    async (how) => {
-      const s = setup({ git: askingGit })
-      const r = await runAsync(s, 'run', {
-        GITHUB_EVENT_NAME: 'pull_request',
-        PR_NUMBER: '12',
-        PR_HEAD_SHA: s.real,
-        PR_HEAD_REPO: 'owner/talos-app',
-        GIT_FAKE_NET: how,
-      })
-      expect(r.code, r.err).toBe(0)
-      expect(s.called()).toContain('args: --pr 12')
-      expect(r.err).toMatch(/ci-runner: git ls-remote of \S*origin\.git (stopped after 2s|failed)/)
-    },
-  )
 })
 
 // Phase B (docs/CI-MACHINES.md): Titan runs `image`. CI_TITAN_IMAGE=shadow: Titan posts report-ci/image and Lemnos still runs
@@ -573,24 +579,29 @@ describe('ci-runner.sh plan: the e2e packages on Titan (phase C revised, CI_TITA
     }
   })
 
-  it('e2e-shadow: the part runs as report-ci/browser-e2e; Lemnos keeps its whole browser, folds nothing, takes nothing over', () => {
+  // Since 2026-12-05 the whole browser job is Titan's (CI_BROWSER_HOST), so the e2e part has nothing to fold into: on a push, the
+  // nightly and a dispatch these modes plan no part (a part beside browser-titan would only load Titan twice). The hostile nightly,
+  // whose browser stays on Lemnos, still has its report-only copy (below, and in ci-hostile.test.ts).
+  it('e2e-shadow: no part on a push any more (browser is whole on Titan); the hostile nightly keeps its report-only copy', () => {
     const s = setup()
     for (const w of [undefined, '300']) {
       const r = plan(s, { CI_TITAN_BROWSER: 'e2e-shadow', ...(w ? { CI_BROWSER_E2E_WAIT: w } : {}) })
-      expect(r.o).toMatchObject({ titan: '', browser_e2e: 'report-ci', e2e_wait: '', remote_jobs: '', fallback: '' })
+      expect(r.o).toMatchObject({ titan: '', browser_e2e: '', e2e_wait: '', remote_jobs: '', fallback: '' })
       expect(r.err).toBe('')
     }
     // beside image on Titan: each keeps its own mode, and the fallback is image's alone
     expect(plan(s, { CI_TITAN_BROWSER: 'e2e-shadow', CI_TITAN_IMAGE: 'on' }).o).toMatchObject({
       titan: 'image',
       titan_prefix: 'local-ci',
-      browser_e2e: 'report-ci',
+      browser_e2e: '',
       remote_jobs: 'image',
       fallback: 'titan:image',
     })
+    const h = plan(s, { CI_TITAN_BROWSER: 'e2e-shadow', CI_HOSTILE: '1', CI_TITAN_HOSTILE: 'shadow' })
+    expect(h.o).toMatchObject({ browser_e2e: 'report-ci', remote_jobs: '' })
   })
 
-  it("e2e with a positive wait: the part is ci-part/browser-e2e and Lemnos folds it; never in remote_jobs or the fallback (ci-local's take-back is the only one)", () => {
+  it('e2e with a positive wait: no part either on a push (browser is whole on Titan), whatever the wait', () => {
     const s = setup()
     for (const [w, n] of [
       ['300', '300'],
@@ -598,9 +609,9 @@ describe('ci-runner.sh plan: the e2e packages on Titan (phase C revised, CI_TITA
       ['1', '1'],
     ]) {
       const r = plan(s, { CI_TITAN_BROWSER: 'e2e', CI_BROWSER_E2E_WAIT: w as string })
-      expect(r.o, w).toMatchObject({
-        browser_e2e: 'ci-part',
-        e2e_wait: n,
+      expect(r.o, `${w} ${n}`).toMatchObject({
+        browser_e2e: '',
+        e2e_wait: '',
         remote_jobs: '',
         fallback: '',
         remote_parts: '',
@@ -609,7 +620,7 @@ describe('ci-runner.sh plan: the e2e packages on Titan (phase C revised, CI_TITA
     }
     expect(plan(s, { CI_TITAN_BROWSER: 'e2e', CI_BROWSER_E2E_WAIT: '300', CI_TITAN_IMAGE: 'on' }).o).toMatchObject({
       titan: 'image',
-      browser_e2e: 'ci-part',
+      browser_e2e: '',
       remote_jobs: 'image',
       fallback: 'titan:image',
     })
@@ -644,7 +655,7 @@ describe('ci-runner.sh plan: the e2e packages on Titan (phase C revised, CI_TITA
     }
   })
 
-  it('a dispatch: the part runs only when its job list has browser (or is empty)', () => {
+  it('a dispatch: no part whatever its job list says (browser, when listed, is Titan whole)', () => {
     const s = setup()
     const d = (jobs: string, mode: string) =>
       outputs(
@@ -658,8 +669,8 @@ describe('ci-runner.sh plan: the e2e packages on Titan (phase C revised, CI_TITA
       )
     for (const mode of ['e2e', 'e2e-shadow']) {
       expect(d('mod', mode), mode).toMatchObject({ browser_e2e: '', e2e_wait: '' })
-      expect(d('mod,browser', mode).browser_e2e, mode).not.toBe('')
-      expect(d('', mode).browser_e2e, mode).not.toBe('')
+      expect(d('mod,browser', mode).browser_e2e, mode).toBe('')
+      expect(d('', mode).browser_e2e, mode).toBe('')
     }
   })
 })
@@ -711,13 +722,13 @@ describe('ci-runner.sh run on Titan, and Lemnos when image is on Titan', () => {
     expect(s.called()).toBe('')
   })
 
-  it('Lemnos is told which jobs another machine runs (CI_REMOTE_JOBS); anything but image, or no planned commit, is refused', () => {
+  it('Lemnos is told which jobs another machine runs (CI_REMOTE_JOBS); anything but image and browser, or no planned commit, is refused', () => {
     const s = setup()
     s.run('run', { ...push(s.real), CI_PLAN_SHA: s.real, CI_REMOTE_JOBS: 'image' })
-    expect(s.called()).toContain('CI_REMOTE_JOBS=image\n')
+    expect(s.called()).toContain('CI_REMOTE_JOBS=image,browser\n') // and browser, which is never Lemnos's
     expect(s.called()).toContain(`args: --ref ${s.real} --sha ${s.real}\n`) // no --jobs: Lemnos still plans its own skips
-    // browser never goes to another machine whole any more (step 6's on is gone): only its e2e packages, folded by ci-local.sh
-    for (const bad of ['image,check', 'browser,image', 'x', 'browser-mac', 'browser', 'image,browser', 'browser-e2e'])
+    // browser may join image (the 2026-12-05 move to Titan); the e2e part and the dropped browser-mac never go whole
+    for (const bad of ['image,check', 'x', 'browser-mac', 'browser-e2e', 'image,mod'])
       expect(s.run('run', { ...push(s.real), CI_PLAN_SHA: s.real, CI_REMOTE_JOBS: bad }).code, bad).toBe(1)
     expect(s.run('run', { ...push(s.real), CI_REMOTE_JOBS: 'image' }).code).toBe(1)
   })
@@ -785,17 +796,10 @@ describe("ci-runner.sh run: Titan's browser-e2e part, and Lemnos's browser with 
       expect(s.called()).toContain(`CI_STATUS_PREFIX=${prefix}\n`)
       expect(s.called()).toContain('CI_PART_E2E_WORKERS=8\n')
     }
-    // a PR and the nightly too: always --jobs browser-e2e, never a plain run that ci-affected.sh could skip
-    const pr = {
-      GITHUB_EVENT_NAME: 'pull_request',
-      PR_NUMBER: '12',
-      PR_HEAD_SHA: s.real,
-      PR_HEAD_REPO: 'owner/talos-app',
-    }
-    for (const ev of [pr, { ...push(s.real), GITHUB_EVENT_NAME: 'schedule' }]) {
-      expect(s.run('run', { ...part(s, 'ci-part'), ...ev }).code).toBe(0)
-      expect(s.called(), ev.GITHUB_EVENT_NAME).toMatch(/ --jobs browser-e2e\n/)
-    }
+    // the nightly too: always --jobs browser-e2e, never a plain run that ci-affected.sh could skip
+    const ev = { ...push(s.real), GITHUB_EVENT_NAME: 'schedule' }
+    expect(s.run('run', { ...part(s, 'ci-part'), ...ev }).code).toBe(0)
+    expect(s.called(), ev.GITHUB_EVENT_NAME).toMatch(/ --jobs browser-e2e\n/)
     for (const bad of ['', 'local-ci', 'x']) expect(s.run('run', part(s, bad)).code, bad).toBe(1)
   })
 
@@ -1126,7 +1130,7 @@ describe('ci-runner.sh run: the planned commit is the one tested, and nothing is
     expect(r.code).toBe(1)
   })
 
-  it('a PR part machine still does the PR checks, then runs on the planned commit', () => {
+  it('a PR part machine is refused: nothing is run for a PR', () => {
     const s = setup()
     const pr = {
       GITHUB_EVENT_NAME: 'pull_request',
@@ -1134,8 +1138,8 @@ describe('ci-runner.sh run: the planned commit is the one tested, and nothing is
       PR_HEAD_SHA: s.real,
       PR_HEAD_REPO: 'owner/talos-app',
     }
-    expect(s.run('run', { ...pr, CI_PLAN_SHA: s.real, CI_RUN_JOBS: 'bridge-shard-2' }).code).toBe(0)
-    expect(s.called()).toContain(`args: --pr 12 --sha ${s.real} --jobs bridge-shard-2\n`)
+    expect(s.run('run', { ...pr, CI_PLAN_SHA: s.real, CI_RUN_JOBS: 'bridge-shard-2' }).code).toBe(1)
+    expect(s.called()).toBe('')
   })
 })
 
@@ -1146,7 +1150,7 @@ describe('ci-runner.sh fallback: Lemnos takes a gating job another machine did n
     CI_ATTEMPT_URL: ATTEMPT,
     CI_STATUS_URL: `${ATTEMPT}lemnos`,
     GITHUB_RUN_ID: '9',
-    CI_FALLBACK: 'titan:image,browser',
+    CI_FALLBACK: 'titan:image,mod',
     CI_FALLBACK_POLL: '1',
     ...extra,
   })
@@ -1162,7 +1166,7 @@ describe('ci-runner.sh fallback: Lemnos takes a gating job another machine did n
     const s = setup()
     s.rows([
       `local-ci/image\tsuccess\t${ATTEMPT}titan\tpassed on titan`,
-      `local-ci/browser\tfailure\t${ATTEMPT}titan\tfailed on titan`,
+      `local-ci/mod\tfailure\t${ATTEMPT}titan\tfailed on titan`,
     ])
     s.jobs(['titan\tqueued'])
     expect(s.run('fallback', env(s)).code).toBe(0)
@@ -1174,44 +1178,24 @@ describe('ci-runner.sh fallback: Lemnos takes a gating job another machine did n
     s.rows([`local-ci/image\tsuccess\t${ATTEMPT}titan\tpassed on titan`])
     s.jobs(['titan\tqueued'])
     expect(s.run('fallback', env(s)).code).toBe(0)
-    expect(s.called()).toContain(`args: --ref ${s.real} --sha ${s.real} --jobs browser\n`)
+    expect(s.called()).toContain(`args: --ref ${s.real} --sha ${s.real} --jobs mod\n`)
   })
 
-  // A PR's run step tests nothing when the PR moved on or was closed while the run waited; Titan's run does the same, so it ends
-  // with no answer. The fallback must not post over a head nobody tests any more.
-  describe('on a PR', () => {
-    const pr = (s: { real: string }, extra: Record<string, string> = {}) =>
+  it('on a PR: refused, nothing taken (a PR never runs on a self-hosted machine)', () => {
+    const s = setup()
+    s.jobs(['titan\tcompleted'])
+    const r = s.run(
+      'fallback',
       env(s, {
         GITHUB_EVENT_NAME: 'pull_request',
         PR_NUMBER: '12',
         PR_HEAD_SHA: s.real,
         PR_HEAD_REPO: 'owner/talos-app',
         CI_FALLBACK: 'titan:image',
-        ...extra,
-      })
-    it('open: it takes image over as a PR run of the planned head (--pr, so the head is fetched and pinned)', () => {
-      const s = setup()
-      s.jobs(['titan\tcompleted'])
-      expect(s.run('fallback', pr(s)).code).toBe(0)
-      expect(s.called()).toContain(`args: --pr 12 --sha ${s.real} --jobs image\n`)
-    })
-    it('closed: nothing taken, nothing posted', () => {
-      const s = setup()
-      s.jobs(['titan\tcompleted'])
-      const r = s.run('fallback', pr(s, { GH_PR_STATE: 'closed' }))
-      expect(r.code).toBe(0)
-      expect(r.out).toContain('is closed')
-      expect(s.called()).toBe('')
-    })
-    it('moved on: nothing taken (the newer push has its own run)', () => {
-      const s = setup()
-      s.jobs(['titan\tcompleted'])
-      execFileSync('git', ['-C', s.clone, 'push', '-q', 'origin', `${s.real}:refs/pull/12/head`])
-      const r = s.run('fallback', pr(s, { PR_HEAD_SHA: 'f'.repeat(40), CI_PLAN_SHA: 'f'.repeat(40) }))
-      expect(r.code).toBe(0)
-      expect(r.out).toContain('moved on')
-      expect(s.called()).toBe('')
-    })
+      }),
+    )
+    expect(r.code).toBe(1)
+    expect(s.called()).toBe('')
   })
 
   // A Titan stopped (cancelled, timed out, its runner stopped) closes its pending as `error` on its way out: that is no answer, and
@@ -1253,20 +1237,20 @@ describe('ci-runner.sh fallback: Lemnos takes a gating job another machine did n
     expect(s.called()).toContain('CI_REMOTE_JOBS=\n')
   })
 
-  it("the fallback's run never folds or splits browser: no CI_BROWSER_E2E_*, CI_BROWSER_MAC_PART or CI_PUSH_BEFORE", () => {
+  it("the fallback's run never folds or splits mod: no CI_BROWSER_E2E_*, CI_BROWSER_MAC_PART or CI_PUSH_BEFORE", () => {
     const s = setup()
     s.jobs(['titan\tqueued'])
     s.run(
       'fallback',
       env(s, {
-        CI_BROWSER_MAC_PART: 'browser-mac',
+        CI_BROWSER_MAC_PART: 'mod-mac',
         CI_PUSH_BEFORE: 'b'.repeat(40),
-        CI_BROWSER_E2E_PART: 'browser-e2e',
+        CI_BROWSER_E2E_PART: 'mod-e2e',
         CI_BROWSER_E2E_WAIT: '300',
         CI_BROWSER_E2E_SHADOW: '1',
       }),
     )
-    expect(s.called()).toContain('--jobs image,browser\n')
+    expect(s.called()).toContain('--jobs image,mod\n')
     expect(s.called()).toContain('CI_BROWSER_MAC_PART=\n')
     expect(s.called()).toContain('CI_PUSH_BEFORE=\n')
     expect(s.called()).toContain('CI_BROWSER_E2E_PART=\nCI_BROWSER_E2E_WAIT=\nCI_BROWSER_E2E_SHADOW=\n')
@@ -1276,34 +1260,34 @@ describe('ci-runner.sh fallback: Lemnos takes a gating job another machine did n
     const s = setup()
     s.jobs(['titan\tcompleted'])
     s.run('fallback', env(s))
-    expect(s.called()).toContain('--jobs image,browser\n')
+    expect(s.called()).toContain('--jobs image,mod\n')
   })
 
   it('its job working past CI_REMOTE_DEADLINE: taken', () => {
     const s = setup()
     s.jobs(['titan\tin_progress'])
     s.run('fallback', env(s, { CI_REMOTE_DEADLINE: '0', CI_RUN_STARTED: '2000-01-01T00:00:00Z' }))
-    expect(s.called()).toContain('--jobs image,browser\n')
+    expect(s.called()).toContain('--jobs image,mod\n')
   })
 
   // the job's status says why Lemnos answered it (ci-local.sh appends the note): its machine errored, never answered, or was
   // still working at the deadline
   it('each job it takes carries why, for its status text (CI_FALLBACK_NOTES)', () => {
     const cases: [string, string[], string, Record<string, string>, string][] = [
-      ['never picked up', [], 'titan\tqueued', {}, 'image=titan did not answer;browser=titan did not answer'],
+      ['never picked up', [], 'titan\tqueued', {}, 'image=titan did not answer;mod=titan did not answer'],
       [
         'its machine errored on one',
         [`local-ci/image\terror\t${ATTEMPT}titan\trun on titan ended before this job reported`],
         'titan\tcompleted',
         {},
-        'image=titan errored;browser=titan did not answer',
+        'image=titan errored;mod=titan did not answer',
       ],
       [
         'still working at the deadline',
         [],
         'titan\tin_progress',
         { CI_REMOTE_DEADLINE: '0', CI_RUN_STARTED: '2000-01-01T00:00:00Z' },
-        'image=titan did not answer in time;browser=titan did not answer in time',
+        'image=titan did not answer in time;mod=titan did not answer in time',
       ],
     ]
     for (const [name, rows, job, extra, notes] of cases) {
@@ -1320,23 +1304,23 @@ describe('ci-runner.sh fallback: Lemnos takes a gating job another machine did n
     s.rows(['local-ci/image\tsuccess\thttps://example.test/r/runs/9/attempts/0#titan\tpassed'])
     s.jobs(['titan\tqueued'])
     s.run('fallback', env(s))
-    expect(s.called()).toContain('--jobs image,browser\n')
+    expect(s.called()).toContain('--jobs image,mod\n')
   })
 
   it('a pending status of this attempt is no answer: the job is taken', () => {
     const s = setup()
-    s.rows([`local-ci/image\tpending\t${ATTEMPT}titan\trunning`, `local-ci/browser\terror\t${ATTEMPT}titan\tcancelled`])
+    s.rows([`local-ci/image\tpending\t${ATTEMPT}titan\trunning`, `local-ci/mod\terror\t${ATTEMPT}titan\tcancelled`])
     s.jobs(['titan\tcompleted'])
     s.run('fallback', env(s))
-    // and browser's error from Titan is no answer either (Titan was stopped): both are taken
-    expect(s.called()).toContain('--jobs image,browser\n')
+    // and mod's error from Titan is no answer either (Titan was stopped): both are taken
+    expect(s.called()).toContain('--jobs image,mod\n')
   })
 
   it('its job working, answered before the deadline: nothing taken (the loop waits, then reads again)', () => {
     const s = setup({
       gh: `case "$*" in
   *"/statuses?"*) n=$(cat "$HOME/n" 2>/dev/null || echo 0); echo $((n + 1)) > "$HOME/n"
-    if [ "$n" -ge 2 ]; then printf 'local-ci/image\\tsuccess\\t${ATTEMPT}titan\\nlocal-ci/browser\\tsuccess\\t${ATTEMPT}titan\\n'; fi ;;
+    if [ "$n" -ge 2 ]; then printf 'local-ci/image\\tsuccess\\t${ATTEMPT}titan\\nlocal-ci/mod\\tsuccess\\t${ATTEMPT}titan\\n'; fi ;;
   *"/jobs"*) printf 'titan\\tin_progress\\n' ;;
 esac
 exit 0`,
@@ -1354,7 +1338,7 @@ exit 0`,
     const s = setup()
     s.jobs(['titan\tqueued'])
     s.run('fallback', env(s, { GITHUB_EVENT_NAME: 'schedule', TALOS_CI_SCHEDULE_QUIET_HOURS: 'off' }))
-    expect(s.called()).toContain(`--sha ${s.real} --full --jobs image,browser\n`)
+    expect(s.called()).toContain(`--sha ${s.real} --full --jobs image,mod\n`)
     expect(s.called()).toContain('TALOS_FUZZ_MS=60000\n')
   })
 
@@ -1440,10 +1424,10 @@ exit 0`,
     it('only the declined job is held back: another unanswered job is still taken', () => {
       const s = setup({ gh: ghPosting })
       s.jobs(['titan\tcompleted'])
-      expect(s.run('fallback', dec(s, { CI_FALLBACK: 'titan:image,browser' })).code).toBe(0)
-      expect(s.called()).toContain('--jobs browser\n')
+      expect(s.run('fallback', dec(s, { CI_FALLBACK: 'titan:image,mod' })).code).toBe(0)
+      expect(s.called()).toContain('--jobs mod\n')
       expect(posts(s)).toContain('context=local-ci/image')
-      expect(posts(s)).not.toContain('context=local-ci/browser')
+      expect(posts(s)).not.toContain('context=local-ci/mod')
     })
 
     it('a job not declined: taken as today, nothing posted', () => {
@@ -1456,7 +1440,7 @@ exit 0`,
 
     it('a malformed or unknown CI_DECLINE_JOBS is refused before any read', () => {
       const s = setup({ gh: ghPosting })
-      for (const bad of ['image,', ',image', 'image,,browser', 'image;x', 'nope', 'IMAGE', 'image browser'])
+      for (const bad of ['image,', ',image', 'image,,mod', 'image;x', 'nope', 'IMAGE', 'image mod'])
         expect(s.run('fallback', dec(s, { CI_DECLINE_JOBS: bad })).code, bad).toBe(1)
       expect(s.called()).toBe('')
       expect(posts(s)).toBe('')
@@ -1520,8 +1504,8 @@ describe('ci-runner.sh plan: a part is never handed to a machine that is not onl
     expect(outputs(r.out)).toMatchObject({
       check_titan: 'ci-part',
       check_wait: '1800',
-      browser_e2e: 'ci-part',
-      e2e_wait: '1800',
+      browser_e2e: '', // browser is whole on Titan now, so there is no e2e part to hand over
+      e2e_wait: '',
     })
     expect(r.err).not.toContain('is online')
   })
@@ -1599,9 +1583,9 @@ describe('ci-runner.sh plan: a part is never handed to a machine that is not onl
     })
   })
 
-  it('every switch off: the runners are not asked at all', () => {
+  it("every switch off: the runners are not asked at all (browser, which is Titan's, is the one thing that asks, so a run without it does not)", () => {
     const s = setup()
-    const r = s.run('plan', push(s.real))
+    const r = s.run('plan', { GITHUB_EVENT_NAME: 'workflow_dispatch', INPUT_REF: 'main', INPUT_JOBS: 'mod' })
     expect(r.code, r.err).toBe(0)
     expect(s.runnerCalls()).toBe('')
   })
@@ -1634,7 +1618,7 @@ describe('ci-runner.sh plan: a part is never handed to a machine that is not onl
     const s = setup()
     s.runners(['offline\tself-hosted,Linux,X64,talos-ci-linux', 'online\tself-hosted,Linux,X64,Talos-CI-Linux'])
     const r = s.run('plan', { ...push(s.real), ...titan })
-    expect(outputs(r.out)).toMatchObject({ check_titan: 'ci-part', browser_e2e: 'ci-part' })
+    expect(outputs(r.out)).toMatchObject({ check_titan: 'ci-part', browser_e2e: '' })
   })
 
   it('a dispatch that lists only some jobs: the runners are still asked, and a part its list leaves out is not planned either way', () => {
@@ -1655,5 +1639,308 @@ describe('ci-runner.sh plan: a part is never handed to a machine that is not onl
     const r = s.run('plan', { ...push(s.real), ...titan, CI_HOSTILE: '1' })
     expect(outputs(r.out)).toMatchObject({ check_titan: '', browser_e2e: '', linux_label: '' })
     expect(s.runnerCalls()).toBe('')
+  })
+})
+
+describe('main CI browser job: it runs on Titan only (CI_BROWSER_HOST), never on the Mac', () => {
+  const plan = (s: ReturnType<typeof setup> & { real: string }, env: Record<string, string> = {}) => {
+    const r = s.run('plan', { ...push(s.real), ...env })
+    return { o: outputsAll(r.out), err: r.err, code: r.code, out: r.out }
+  }
+  const browserPlan = {
+    browser_titan: 'local-ci',
+    remote_jobs: 'browser',
+    browser_remote: 'browser-titan',
+    fallback: '',
+    browser_e2e: '',
+    e2e_wait: '',
+  }
+
+  it('the host defaults to titan: unset, empty and titan plan the same; browser is Titan job, left out on Lemnos, never a part', () => {
+    const s = setup()
+    const base = plan(s)
+    expect(base.code, base.err).toBe(0)
+    expect(base.o).toMatchObject(browserPlan)
+    for (const v of ['', 'titan']) expect(plan(s, { CI_BROWSER_HOST: v }).o).toEqual(base.o)
+    // the e2e part and its wait have nothing to fold into any more; image still goes its own way beside it
+    expect(plan(s, { CI_TITAN_BROWSER: 'e2e', CI_BROWSER_E2E_WAIT: '300' }).o).toMatchObject(browserPlan)
+    expect(plan(s, { CI_TITAN_IMAGE: 'on' }).o).toMatchObject({
+      titan: 'image',
+      remote_jobs: 'image,browser',
+      fallback: 'titan:image',
+      browser_titan: 'local-ci',
+    })
+  })
+
+  it('any other host is refused loudly, and the plan prints nothing to run: never "the Mac, then"', () => {
+    const s = setup()
+    for (const v of ['mac', 'm5-max', 'lemnos', 'TITAN', ' titan', 'titan,mac', 'macos']) {
+      const r = plan(s, { CI_BROWSER_HOST: v })
+      expect(r.code, v).toBe(1)
+      expect(r.err, v).toContain(`CI_BROWSER_HOST '${v}' is not one of: titan`)
+      expect(r.out, v).toBe('')
+    }
+  })
+
+  it('a dispatch for other jobs, and the hostile nightly, do not hand browser to Titan', () => {
+    const s = setup()
+    const d = { GITHUB_EVENT_NAME: 'workflow_dispatch', INPUT_REF: 'main', INPUT_JOBS: 'check' }
+    expect(plan(s, d).o).toMatchObject({ browser_titan: '', browser_remote: '', remote_jobs: '', fallback: '' })
+    expect(plan(s, { ...d, INPUT_JOBS: 'check,browser' }).o).toMatchObject(browserPlan)
+    expect(plan(s, { CI_HOSTILE: '1' }).o).toMatchObject({ browser_titan: '', browser_remote: '', remote_jobs: '' })
+  })
+
+  it('Lemnos run: an unknown host is refused before anything runs', () => {
+    const s = setup()
+    const r = s.run('run', { ...push(s.real), CI_BROWSER_HOST: 'mac' })
+    expect(r.code).toBe(1)
+    expect(r.err).toContain("CI_BROWSER_HOST 'mac' is not one of: titan")
+    expect(s.called()).toBe('')
+    // with image already left out by plan: browser joins it
+    const planned = s.run('run', { ...push(s.real), CI_PLAN_SHA: s.real, CI_REMOTE_JOBS: 'image' })
+    expect(planned.code, planned.err).toBe(0)
+    expect(s.called()).toContain('CI_REMOTE_JOBS=image,browser\n')
+  })
+
+  it('Lemnos run with no plan: CI_REMOTE_JOBS carries browser to ci-local.sh', () => {
+    const s = setup()
+    const r = s.run('run', { ...push(s.real), CI_PLAN_SHA: s.real })
+    expect(r.code, r.err).toBe(0)
+    expect(s.called()).toContain('CI_REMOTE_JOBS=browser\n')
+  })
+
+  it('the hostile nightly drops browser from Lemnos too (the M5 never runs browser)', () => {
+    const s = setup()
+    s.run('run', { ...push(s.real), CI_HOSTILE: '1' })
+    expect(s.called()).toContain('CI_REMOTE_JOBS=browser\n')
+  })
+
+  it("Titan offline: no browser-titan job is planned (it would queue and hold the group), browser stays Titan's, and no Mac run", () => {
+    const s = setup()
+    s.runners([
+      'online\tself-hosted,macOS,ARM64,talos-ci',
+      'offline\tself-hosted,Linux,X64,talos-ci-linux',
+      'online\tself-hosted,Linux,X64,talos-ci-linux-b',
+    ])
+    const r = plan(s)
+    expect(r.code, r.err).toBe(0)
+    expect(r.o).toMatchObject({
+      browser_titan: '',
+      browser_remote: 'browser-titan',
+      remote_jobs: 'browser',
+      fallback: '',
+    })
+    expect(r.err).toContain('browser-titan is not started')
+    // an unreadable runner list reads as offline too
+    const u = setup()
+    u.runnersFail()
+    expect(plan(u).o).toMatchObject({ browser_titan: '', browser_remote: 'browser-titan' })
+  })
+
+  it("Titan's browser job: local-ci/ prefix only, the Linux switch on, and not a gating part (a red there is main's red)", () => {
+    const s = setup()
+    const env = { ...push(s.real), CI_PLAN_SHA: s.real, CI_RUN_JOBS: 'browser', CI_RUN_PREFIX: 'local-ci' }
+    const r = s.run('run', env)
+    expect(r.code, r.err).toBe(0)
+    const c = s.called()
+    expect(c).toContain(`args: --ref ${s.real} --sha ${s.real} --jobs browser\n`)
+    expect(c).toContain('CI_STATUS_PREFIX=local-ci\n')
+    expect(c).toContain('CI_BROWSER_LINUX=1\n')
+    expect(c).toContain('CI_TITAN_PART=\n') // the Mac never "re-runs it": a Titan red is not converted
+    for (const prefix of ['report-ci', 'ci-part', '']) {
+      const bad = setup().run('run', { ...env, CI_RUN_PREFIX: prefix })
+      expect(bad.code, prefix).toBe(1)
+      expect(bad.err, prefix).toContain('is not local-ci')
+    }
+  })
+
+  describe('browser-wait: browser is never taken by the Mac, and its error says RUNNER', () => {
+    const bw = (s: { real: string }, extra: Record<string, string> = {}) => ({
+      ...push(s.real),
+      CI_PLAN_SHA: s.real,
+      CI_ATTEMPT_URL: ATTEMPT,
+      CI_STATUS_URL: `${ATTEMPT}lemnos`,
+      GITHUB_RUN_ID: '9',
+      CI_RUN_STARTED: new Date().toISOString().replace(/\.\d+Z$/, 'Z'),
+      CI_BROWSER_JOB: 'browser-titan',
+      CI_FALLBACK_POLL: '1',
+      ...extra,
+    })
+    it('no browser-titan job at all (Titan offline): an error "titan offline" at once, and no ci-local.sh call', () => {
+      const s = setup()
+      s.jobs(['delphi\tcompleted'])
+      const r = s.run('browser-wait', bw(s))
+      expect(r.code, r.err).toBe(0)
+      expect(s.called()).toBe('')
+      expect(s.ghPosts()).toContain('state=error')
+      expect(s.ghPosts()).toContain('context=local-ci/browser')
+      expect(s.ghPosts()).toContain('not tested: RUNNER: titan offline')
+    })
+    it('the job ended with no answer: an error that says so', () => {
+      const s = setup()
+      s.jobs(['browser-titan\tcompleted'])
+      expect(s.run('browser-wait', bw(s)).code).toBe(0)
+      expect(s.ghPosts()).toContain('not tested: RUNNER: browser-titan ended with no answer')
+      expect(s.ghPosts()).not.toContain('/cancel') // finished: nothing to release
+      expect(s.called()).toBe('')
+    })
+    it("Titan's own RUNNER error of this attempt is not overwritten by the generic one", () => {
+      const s = setup()
+      s.rows([`local-ci/browser\terror\t${ATTEMPT}browser-titan\tnot tested: RUNNER: the browser crashed on titan`])
+      s.jobs(['browser-titan\tcompleted'])
+      expect(s.run('browser-wait', bw(s)).code).toBe(0)
+      expect(s.ghPosts()).toBe('')
+    })
+    it('queued past its start wait: an error (close then cancels the job); in_progress past its deadline likewise', () => {
+      for (const [st, env, text] of [
+        ['queued', { CI_BROWSER_START_WAIT: '0' }, 'titan did not start browser-titan in 0s (queued)'],
+        ['in_progress', { CI_BROWSER_DEADLINE: '0' }, 'browser-titan did not finish in 0s'],
+      ] as const) {
+        const s = setup()
+        s.jobs([`browser-titan\t${st}`])
+        expect(s.run('browser-wait', bw(s, { ...env, CI_RUN_STARTED: '2000-01-01T00:00:00Z' })).code, st).toBe(0)
+        expect(s.ghPosts(), st).toContain(`not tested: RUNNER: ${text}`)
+        // only a job that never started is cancelled (with this run, after the error is posted); a working one never is
+        const cancelled = s.ghPosts().includes('actions/runs/9/cancel')
+        expect(cancelled, st).toBe(st === 'queued')
+        if (cancelled) expect(s.ghPosts().indexOf('state=error')).toBeLessThan(s.ghPosts().indexOf('/cancel'))
+      }
+    })
+    it('answered in this attempt (green or red): nothing posted', () => {
+      const s = setup()
+      s.rows([`local-ci/browser\tfailure\t${ATTEMPT}browser-titan\tfailed on titan`])
+      s.jobs(['browser-titan\tcompleted'])
+      expect(s.run('browser-wait', bw(s)).code).toBe(0)
+      expect(s.ghPosts()).toBe('')
+    })
+    it('a queued job within its start wait is waited for (image is not held: it is not in this step), then an answer ends the wait', async () => {
+      const s = setup()
+      s.jobs(['browser-titan\tqueued'])
+      const child = spawn('bash', [join(s.clone, 'scripts/ci-runner.sh'), 'browser-wait'], {
+        cwd: s.clone,
+        env: {
+          PATH: `${join(s.T, 'bin')}:${process.env.PATH}`,
+          HOME: join(s.T, 'home'),
+          TMPDIR: s.T,
+          GH_TOKEN: 't',
+          GITHUB_REPOSITORY: 'owner/talos-app',
+          ...bw(s),
+        },
+      })
+      const done = new Promise<number | null>((r) => child.on('exit', (c) => r(c)))
+      await new Promise((r) => setTimeout(r, scaled(2500)))
+      expect(child.exitCode).toBeNull() // still waiting
+      s.rows([`local-ci/browser\tsuccess\t${ATTEMPT}browser-titan\tpassed on titan in 900s`])
+      expect(await done).toBe(0)
+      expect(s.ghPosts()).toBe('')
+    })
+  })
+
+  describe('ci-runner.sh redispatch: a RUNNER fault is asked for again, a failure never', () => {
+    const own = `${ATTEMPT}browser-titan`
+    const rd = (s: { real: string }, extra: Record<string, string> = {}) => ({
+      ...push(s.real),
+      CI_PLAN_SHA: s.real,
+      CI_STATUS_URL: own,
+      ...extra,
+    })
+    const runner = (url = own) => `local-ci/browser\terror\t${url}\tnot tested: RUNNER: the browser crashed on titan`
+    it('the first RUNNER fault: one dispatch of this workflow, this commit, only browser', () => {
+      const s = setup()
+      s.rows([runner()])
+      const r = s.run('redispatch', rd(s))
+      expect(r.code, r.err).toBe(0)
+      expect(s.workflowCalls()).toBe(
+        `workflow run ci-runner.yml --repo owner/talos-app --ref main -f ref=${s.real} -f jobs=browser\n`,
+      )
+    })
+    it('the dispatch names the push run it stands in for (redispatch_of); a re-dispatch of a re-dispatch keeps it; a hand dispatch has none', () => {
+      const s = setup()
+      s.rows([runner()])
+      expect(s.run('redispatch', rd(s, { GITHUB_RUN_ID: '4242' })).code).toBe(0)
+      expect(s.workflowCalls()).toBe(
+        `workflow run ci-runner.yml --repo owner/talos-app --ref main -f ref=${s.real} -f jobs=browser -f redispatch_of=4242\n`,
+      )
+      const t = setup()
+      t.rows([runner()])
+      const dispatch = { GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_RUN_ID: '9000' }
+      expect(t.run('redispatch', rd(t, { ...dispatch, CI_REDISPATCH_OF: '4242' })).code).toBe(0)
+      expect(t.workflowCalls()).toContain('-f redispatch_of=4242') // the push run, not this dispatch's own id
+      expect(t.workflowCalls()).not.toContain('9000')
+      const h = setup()
+      h.rows([runner()])
+      expect(h.run('redispatch', rd(h, dispatch)).code).toBe(0)
+      expect(h.workflowCalls()).not.toContain('redispatch_of')
+      const o = setup() // a push run of an older commit than the one re-dispatched, or a non-numeric marker: none
+      o.rows([runner()])
+      expect(o.run('redispatch', rd(o, { GITHUB_RUN_ID: '4242', GITHUB_SHA: 'f'.repeat(40) })).code).toBe(0)
+      expect(o.workflowCalls()).not.toContain('redispatch_of')
+    })
+    it('a second RUNNER fault is asked for again (the second re-dispatch)', () => {
+      const s = setup()
+      const two = `${ATTEMPT.replace('attempts/1', 'attempts/2')}browser-titan`
+      s.rows([runner(two), runner('https://example.test/r/runs/8/attempts/1#browser-titan')])
+      const r = s.run('redispatch', rd(s, { CI_STATUS_URL: two }))
+      expect(r.code, r.err).toBe(0)
+      expect(s.workflowCalls()).toContain('-f jobs=browser')
+    })
+    it('a schedule (the nightly) and the hostile run are never re-dispatched, even with a RUNNER error in their own context', () => {
+      for (const [extra, ctx] of [
+        [
+          { GITHUB_EVENT_NAME: 'schedule', GITHUB_REF: 'refs/heads/main', TALOS_CI_SCHEDULE_QUIET_HOURS: 'off' },
+          'nightly-ci/browser',
+        ],
+        [{ CI_HOSTILE: '1' }, 'hostile-ci/browser'],
+        [{ GITHUB_EVENT_NAME: 'pull_request' }, 'local-ci/browser'],
+      ] as const) {
+        const s = setup()
+        s.rows([runner().replace('local-ci/browser', ctx)])
+        const r = s.run('redispatch', { ...rd(s), ...extra })
+        expect(r.code, r.err).toBe(0)
+        expect(s.workflowCalls(), ctx).toBe('')
+      }
+    })
+    it('the third RUNNER fault of this commit: not again, a loud ::error::, still an error status', () => {
+      const s = setup()
+      s.rows([
+        runner(`${ATTEMPT.replace('attempts/1', 'attempts/2')}browser-titan`),
+        runner('https://example.test/r/runs/7/attempts/1#browser-titan'),
+        runner('https://example.test/r/runs/8/attempts/1#browser-titan'),
+      ])
+      const r = s.run(
+        'redispatch',
+        rd(s, { CI_STATUS_URL: `${ATTEMPT.replace('attempts/1', 'attempts/2')}browser-titan` }),
+      )
+      expect(r.code, r.err).toBe(0)
+      expect(s.workflowCalls()).toBe('')
+      expect(r.out).toContain('::error::ci-runner: browser hit a RUNNER fault 3 times')
+    })
+    it('a failure, a pass, or an error that is no RUNNER fault: never re-dispatched', () => {
+      for (const row of [
+        `local-ci/browser\tfailure\t${own}\tfailed on titan`,
+        `local-ci/browser\tsuccess\t${own}\tpassed on titan in 900s`,
+        `local-ci/browser\terror\t${own}\tnot tested: setup failed`,
+        runner('https://example.test/r/runs/9/attempts/1#lemnos'), // another job's RUNNER error
+      ]) {
+        const s = setup()
+        s.rows([row])
+        expect(s.run('redispatch', rd(s)).code, row).toBe(0)
+        expect(s.workflowCalls(), row).toBe('')
+      }
+    })
+    it('the dispatch itself fails: the step fails loudly', () => {
+      const s = setup()
+      s.rows([runner()])
+      s.workflowFails()
+      const r = s.run('redispatch', rd(s))
+      expect(r.code).toBe(1)
+      expect(r.err).toContain('could not re-dispatch browser')
+    })
+    it('unreadable statuses: not re-dispatched blindly, the step fails', () => {
+      const s = setup({ gh: 'exit 1' })
+      const r = s.run('redispatch', rd(s))
+      expect(r.code).toBe(1)
+      expect(s.workflowCalls()).toBe('')
+    })
   })
 })

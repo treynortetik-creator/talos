@@ -46,6 +46,24 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 
+// A test may leave a folder it made read-only in its TMPDIR: rm then fails with EACCES, and an uncaught throw here took down the
+// whole suite after every file had passed (Delphi gate, 2026-12-06). Make the tree writable and try once more; a folder that still
+// will not go is a warning, never a failed run (a later run prunes it).
+function removeTmp(dir: string): void {
+  try {
+    rmSync(dir, { recursive: true, force: true })
+    return
+  } catch {}
+  spawnSync('chmod', ['-R', 'u+rwx', dir], { stdio: 'ignore' })
+  try {
+    rmSync(dir, { recursive: true, force: true })
+  } catch (e) {
+    process.stderr.write(
+      `test-parallel: could not remove ${dir} (${(e as NodeJS.ErrnoException).code ?? e}); a later run prunes it\n`,
+    )
+  }
+}
+
 // Bun's own default: *.test.*, *_test.*, *.spec.*, *_spec.* with these extensions, anywhere but node_modules. A test in
 // scripts/test-parallel.test.ts compares this list with what `bun test` itself picks up.
 const TEST_FILE = /(\.test|_test|\.spec|_spec)\.(js|jsx|ts|tsx|mjs|cjs|mts|cts)$/
@@ -279,7 +297,7 @@ async function runFile(root: string, file: string, tmp: string, limitSeconds: nu
     )
   }
   const stuck = code === null || survivors.length > 0
-  if (!stuck) rmSync(runTmp, { recursive: true, force: true }) // a stuck one may still write there: a later run prunes it
+  if (!stuck) removeTmp(runTmp) // a stuck one may still write there: a later run prunes it
   const killed = timedOut
     ? `\n${file}: killed, it ran past the file limit of ${limitSeconds} s${code === null ? `; it did not die after SIGKILL (pid ${p.pid} left running)` : ''}${survivors.length ? `; ${survivors.length === 1 ? 'a process it started' : 'processes it started'} did not die after SIGKILL (pid ${survivors.join(', ')} left running)` : ''}\n`
     : ''
@@ -427,7 +445,7 @@ async function main(argv: string[]): Promise<number> {
     process.stdout.write(`\n${r.file}: exit ${r.code}\n${r.output}`)
   })
   const failed = (r: Result) => r.timedOut || r.code !== 0 || !r.ran
-  rmSync(tmp, { recursive: true, force: true })
+  removeTmp(tmp)
   const bad = results
     .filter(failed)
     .map((r) =>

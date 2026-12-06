@@ -42,6 +42,7 @@ export type MainStopDeps = {
   sinceMs: number
   seen: (key: string) => boolean
   mark: (key: string) => void
+  claim?: (key: string) => boolean
   /** A permission card for Main waits on the owner now: the step is held, not stuck. */
   held: () => boolean
   /** When the relay last declined a Main prompt (ms): it waits at Main's terminal until the transcript moves. */
@@ -123,7 +124,9 @@ export class MainStopWatch {
       return
     }
     const at = reason.at ?? now
-    this.d.mark(own) // BEFORE the post (and for a stop that is history or told by another path: remembered, never posted)
+    if (this.d.claim) {
+      if (!this.d.claim(own)) return
+    } else this.d.mark(own)
     carry()
     if (at < this.d.sinceMs || this.d.toldElsewhere(at)) return
     const lastUuid = lastConversationRecord(this.cache.lines)?.uuid

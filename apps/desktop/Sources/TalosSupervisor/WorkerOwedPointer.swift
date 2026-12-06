@@ -155,6 +155,7 @@ extension WorkerManager {
   func reviveOwed(settings: DedicatedSettings, now t: Double) {
     for (id, r) in rt where r.owed.restored && !r.adoptPending && !Self.hasPane.contains(r.entry.state) {
       let state = r.entry.state
+      if settings.sdkThreads[id] != nil { continue }  // on its way to the runner: the owed message goes with the hand-over (WorkerSdkHandover.swift)
       guard t <= (r.owed.until ?? 0), let s = settings.threads[id], state != "failed" else { dropOwed(id); continue }
       if r.owed.enterUncertain { continue }  // held: nothing will be typed, so nothing is started for it; dropped at its deadline
       // still restored after the start: the deadline is checked again when the line is about to be typed

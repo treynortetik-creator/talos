@@ -1,40 +1,113 @@
 // The supervisor's own sign-in, wired to Main and the thread sessions (signin.ts has the flow; cli.ts calls this once).
 
-import { existsSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { existsSync, statSync } from 'node:fs'
+import { join } from 'node:path'
 import type { WorkerEntryT } from '@talos-app/protocol'
+import { claudeConfigDir } from '../claude-dir.ts'
+import { probeAccount } from '../readiness-account.ts'
 import type { MainSupervisor } from './main.ts'
-import { bunLoginPty, claudeAuthStatus, SignInDriver } from './signin.ts'
+import { bunLoginPty, claudeAuthStatus, type LoginPty, SignInDriver } from './signin.ts'
 import { appTakesSignInCode, ownerActiveAt } from './signin-desk.ts'
+
+const realProbe = async (claude: string, env: Record<string, string>) => (await probeAccount(claude, env)).signedIn
+
+/** mtime and size of `<CLAUDE_CONFIG_DIR or ~/.claude>/.credentials.json` ('' when it is not there). Never its contents. */
+export function credentialsStamp(env: Record<string, string>): string {
+  try {
+    const st = statSync(join(claudeConfigDir(env.HOME ?? '/', env.CLAUDE_CONFIG_DIR || undefined), '.credentials.json'))
+    return `${st.mtimeMs}:${st.size}`
+  } catch {
+    return ''
+  }
+}
+
+export const KEYCHAIN_SERVICE = 'Claude Code-credentials'
+export type KeychainRun = (
+  file: string,
+  args: string[],
+  opts: { timeout: number },
+) => Promise<{ code: number; stdout: string }>
+
+const realKeychainRun: KeychainRun = (file, args, opts) =>
+  new Promise((resolve) => {
+    // execFile, no shell; stderr is never read
+    execFile(file, args, { timeout: opts.timeout, maxBuffer: 65_536, encoding: 'utf8' }, (err, stdout) => {
+      const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : 1) : 0
+      resolve({ code, stdout: typeof stdout === 'string' ? stdout : '' })
+    })
+  })
+
+/**
+ * The Mac: the modification date of the keychain item Claude Code keeps its login in (`"mdat"<timedate>="..."` in the attributes the
+ * `security` tool prints). Never `-g` or `-w`: those read the secret. Only stdout is read, and nothing it printed is kept or logged.
+ * null: the item is missing, the command failed or timed out, or no date was in the output (the exit code is then the proof).
+ */
+export async function keychainStamp(run: KeychainRun = realKeychainRun): Promise<string | null> {
+  try {
+    const r = await run('/usr/bin/security', ['find-generic-password', '-s', KEYCHAIN_SERVICE], { timeout: 5_000 })
+    if (r.code !== 0) return null
+    return /"mdat"<timedate>="([^"]+)"/.exec(r.stdout)?.[1] ?? null
+  } catch {
+    return null
+  }
+}
 
 export function signInDriverFor(a: {
   env: () => Record<string, string>
   claude: (env: Record<string, string>) => string | null
   main: Pick<MainSupervisor, 'signedOut' | 'status' | 'stop' | 'start'>
   stoppedFlag: string
+  /** Main's runtime, read each time. On 'sdk' the account probe says who is signed out; on 'cli' the pane's screen does. */
+  runtime?: () => 'cli' | 'sdk' | null
+  /** The no-call account probe: true signed in, false signed out, null unknown (default: readiness-account.ts). */
+  /** Test seam: the login process (default: `claude auth login` on a pty of its own, signin.ts bunLoginPty: no tmux pane). */
+  login?: (claude: string, env: Record<string, string>) => LoginPty
+  /** Test seam: the credentials stamp (default: the credentials file under Claude's config folder; on a Mac the keychain item's modification date). */
+  tokenStamp?: () => string | null | Promise<string | null>
+  probe?: (claude: string, env: Record<string, string>) => Promise<boolean | null>
   threads: () => { id: string }[] | null
   workers: {
     entry(id: string): WorkerEntryT | undefined
-    restart(id: string): Promise<void>
+    restart(id: string): Promise<void | 'busy'>
   }
   audit: (event: string, fields?: Record<string, string>) => void
   /** The Talos home: without a given `startLogins`, a login starts only while its signin-app.json says a phone can take the code. */
   home: string
-  startLogins?: boolean
+  startLogins?: boolean | (() => boolean)
+  /** Test seam: the driver's clock (ms). */
+  now?: () => number
   /** The whole sign-in gets this long (default 15 minutes). */
   limitMs?: number
 }): SignInDriver {
+  const sdk = () => a.runtime?.() === 'sdk'
+  const probe = a.probe ?? realProbe
+  const probeNow = async (): Promise<boolean | null> => {
+    const env = a.env()
+    const claude = a.claude(env)
+    return claude ? probe(claude, env) : null
+  }
+  const stamp =
+    a.tokenStamp ?? (process.platform === 'darwin' ? () => keychainStamp() : () => credentialsStamp(a.env()))
   return new SignInDriver({
+    ...(stamp ? { tokenStamp: stamp } : {}),
     spawn: () => {
       const env = a.env()
       const claude = a.claude(env)
       if (!claude) throw new Error('no claude')
-      return bunLoginPty(claude, env)
+      return (a.login ?? bunLoginPty)(claude, env)
     },
     status: async () => {
       const env = a.env()
       const claude = a.claude(env)
+      if (sdk()) {
+        // the SDK's account answer, not a call to the CLI's status command
+        const seen = await probeNow()
+        return seen === null ? 'unknown' : seen ? 'in' : 'out'
+      }
       return claude ? claudeAuthStatus(claude, env) : 'unknown'
     },
+    ...(a.runtime ? { sdkAccount: () => (sdk() ? probeNow() : Promise.resolve(null)) } : {}),
     signedOut: () => a.main.signedOut(),
     // the thread sessions whose pane waits on a sign-in prompt
     signedOutThreads: () =>
@@ -51,6 +124,7 @@ export function signInDriverFor(a: {
     // the owner sees the thread line and the tray's `main=signin`; this records why no restart followed
     tell: (what) => a.audit(what),
     startLogins: a.startLogins ?? (() => appTakesSignInCode(a.home)),
+    ...(a.now ? { now: a.now } : {}),
     ...(a.limitMs !== undefined ? { limitMs: a.limitMs } : {}),
   })
 }

@@ -1,0 +1,284 @@
+import Foundation
+import TalosDesktopCore
+
+/// Main's runtime as the supervisor keeps it (SupervisorMainRuntime.swift). Queue-confined, like the rest of the supervisor.
+struct MainRuntimeState {
+  /// What Main runs as right now: a pane (`cli`), or the bridge's SDK host (`sdk`, nothing of ours runs).
+  var active: MainRuntime = .cli
+  /// What the config names now (desktop.json, read again every `Supervisor.mainRuntimeReadEvery` seconds and at every start).
+  var desired: MainRuntime = .cli
+  /// A `main.runtime` that is not `cli` or `sdk`: nothing starts, and the line names the field.
+  var invalid: String?
+  /// A start or an attach has asked for the runtime: before that the tick decides nothing.
+  var decided = false
+  var lastReadAt: Double = -.infinity
+  /// The stop (cli to sdk) or the start (sdk to cli) of a switch is under way.
+  var switching = false
+  /// `run/main-sdk-switch` is ours and written.
+  var held = false
+  /// When `run/main-sdk-switch` was last written (the supervisor's clock): the bridge honours it only while the file is under 120 s old.
+  var heldAt: Double = -.infinity
+  /// When (wall clock, epoch ms) this hold was FIRST written. Every rewrite carries it, so the bridge's 15-minute cap runs from the start of
+  /// the switch's wait, not from the latest refresh. Cleared at the release: the next switch is a new hold with a new time.
+  var heldFirstMs: Double?
+  /// `run/main-app-pane` as last written: the runtime and pane pid it said, and when (the supervisor's clock).
+  var paneFile: (active: MainRuntime, pid: Int32)?
+  var paneFileAt: Double = -.infinity
+  var fleetRefusalTold = false
+  /// The wait for Main to be idle (cli to sdk): the agent-list looks that count began after `since`.
+  var since: Double?
+  var quietLooks = 0
+  /// A start wanted a pane but the SDK host's Main still runs: the tick asks again and starts it once the live file says it is gone.
+  var waitsOnSdk = false
+  /// `MainSdkLive`: when (the supervisor's clock) the live file was first seen stale with a live pid, and whether a future stamp was audited.
+  var sdkStaleSince: Double?
+  /// The live file's `at` that `sdkStaleSince` was counted for (MainSdkLive.Look.staleAt).
+  var sdkStaleAt: Double?
+  var futureTold = false
+  var lastLook: Double = -.infinity
+}
+
+extension Supervisor {
+  /// How often the tick reads desktop.json again for a change of runtime (seconds on the supervisor's clock).
+  static let mainRuntimeReadEvery: Double = 5
+  /// The bridge holds Main's inbound while this file exists (`MAIN_SWITCH_FILE`, apps/bridge/src/main-wake.ts), so no message lands in a pane
+  /// that is about to stop. Its content is the bare word `queue` (a bridge that only knows the word still sees the hold); the hold's first time is beside it.
+  static let switchFile = "run/main-sdk-switch"
+  /// How often the hold is written again while Main waits for its idle (seconds): the bridge lets the file lapse at 120 s (`MAIN_SWITCH_STALE_MS`).
+  static let switchHoldRewriteEvery: Double = 30
+
+  /// The epoch ms of the hold's first write, in a file of its own so `run/main-sdk-switch` stays the bare word. Written with every refresh (so its
+  /// time stays fresh) and removed with the hold. The bridge measures its 15-minute cap from it (`MAIN_SWITCH_FIRST_FILE`).
+  static let switchFirstFile = "run/main-sdk-switch-first"
+  /// A first-time file older than this (seconds) is a leftover of an earlier hold, not one to carry on (the bridge's `MAIN_SWITCH_MAX_AGE_MS`).
+  static let switchFirstAdoptWithin: Double = 120
+
+  var switchFilePath: String { talosAppHome + "/" + Self.switchFile }
+  var switchFirstPath: String { talosAppHome + "/" + Self.switchFirstFile }
+
+  /// The first time of a hold an earlier run of the app left (a restart or an update mid-wait): only a fresh file whose time is not ahead of now,
+  /// so the 15-minute clock goes on instead of starting again.
+  private func adoptableFirstMs() -> Double? {
+    guard let data = probe.readFile(switchFirstPath), let text = String(data: data, encoding: .utf8), let ms = Double(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+      let st = try? FileManager.default.attributesOfItem(atPath: switchFirstPath), let at = st[.modificationDate] as? Date
+    else { return nil }
+    let wall = options.wallClock()
+    guard ms <= wall, abs(wall / 1000 - at.timeIntervalSince1970) <= Self.switchFirstAdoptWithin else { return nil }
+    return ms
+  }
+
+  // MARK: reading
+
+  /// Reads the two files again. A runtime the file does not allow keeps what runs and starts nothing (`mainRuntime.invalid`).
+  func readMainRuntime() {
+    guard options.readsMainRuntime else { return }
+    mainRuntime.lastReadAt = clock.now()
+    let outcome = MainRuntimeChoice.read(desktop: probe.readFile(options.configPath), bridgeConfig: probe.readFile(talosAppHome + "/config.json"))
+    switch outcome {
+    case .invalid(let why):
+      if mainRuntime.invalid != why { audit("main_runtime_invalid", [:]) }
+      mainRuntime.invalid = why
+    case .runtime(let r, let refused):
+      mainRuntime.invalid = nil
+      if r != mainRuntime.desired { audit("main_runtime_read", ["runtime": r.rawValue]) }
+      mainRuntime.desired = r
+      if refused, !mainRuntime.fleetRefusalTold { audit("main_sdk_fleet_lead_refused", [:]) }
+      mainRuntime.fleetRefusalTold = refused
+    }
+  }
+
+  // MARK: starts
+
+  /// Asked by every way a pane is launched (the cold start, the restart after a crash, Restart, a new conversation): true when the
+  /// runtime says there is no pane to start, and the start is over. It reads the file now, so a start never acts on a stale answer.
+  func mainRuntimeBlocksPane() -> Bool {
+    guard options.readsMainRuntime else { return false }
+    mainRuntime.decided = true
+    readMainRuntime()
+    if let why = mainRuntime.invalid {
+      fail(.startFailed(why))
+      return true
+    }
+    guard mainRuntime.desired == .sdk else {
+      // a pane beside a live SDK Main would be two Mains on one conversation: wait, say why, and let the tick start it
+      guard sdkMainRunning() else { mainRuntime.waitsOnSdk = false; return false }
+      waitOnSdkHost()
+      return true
+    }
+    mainRuntime.waitsOnSdk = false
+    settleOnSdk()
+    return true
+  }
+
+  /// Whether the SDK host's Main still runs: the test hook if there is one, else the live file under this supervisor's talos home (the home the
+  /// pane file and the hold use), read on the supervisor's clocks.
+  func sdkMainRunning() -> Bool {
+    if let idle = options.sdkMainIdle { return !idle() }
+    guard options.readsSdkLive else { return false }
+    let l = MainSdkLive.look(
+      probe.readFile(talosAppHome + "/" + MainSdkLive.file), nowMs: options.wallClock(), staleSince: mainRuntime.sdkStaleSince,
+      staleAt: mainRuntime.sdkStaleAt, monoNow: clock.now())
+    mainRuntime.sdkStaleSince = l.staleSince
+    mainRuntime.sdkStaleAt = l.staleAt
+    if l.future, !mainRuntime.futureTold { audit("main_sdk_live_future", [:]) }
+    mainRuntime.futureTold = l.future
+    return l.running
+  }
+
+  /// No pane is started; nothing runs of ours, so the phase is idle with the reason in the status.
+  private func waitOnSdkHost() {
+    if !mainRuntime.waitsOnSdk { audit("main_pane_waits_on_sdk", [:]) }
+    mainRuntime.waitsOnSdk = true
+    restartAt = nil
+    if phase != .idle { phase = .idle }
+    publish()
+  }
+
+  /// Main runs on the SDK through the bridge: no pane, nothing launched, nothing adopted; the status says so.
+  func settleOnSdk() {
+    let wasSwitching = mainRuntime.switching
+    mainRuntime.active = .sdk
+    mainRuntime.switching = false
+    mainRuntime.since = nil
+    mainRuntime.quietLooks = 0
+    // The agent lock stays held on purpose: other checks read it as "the app owns Main", and on the SDK the app still does (the bridge hosts
+    // the conversation, but the app decides its runtime). Releasing it here would tell them nobody does.
+    releaseSwitchHold()
+    needsYou = nil
+    restartAt = nil
+    if phase != .idle { phase = .idle }
+    // no pane will ever publish the SDK host's facts: do it here, with the environment and folder a pane start would use (SdkHostFactsTick.swift)
+    publishSdkHostFacts(env: launchEnv(), cwd: config.expandedAgentDir(home: options.home))
+    writeAppPane(clock.now(), force: true)
+    audit("main_runtime_sdk", ["switch": wasSwitching ? "yes" : "no"])
+    publish()
+  }
+
+  // MARK: the switch file
+
+  /// Writes the hold, and again every `switchHoldRewriteEvery` seconds while it is wanted, so a long turn does not let the bridge's 120 s lapse
+  /// release Main's inbound into a pane that is about to stop.
+  func holdMainInbound(_ now: Double) {
+    guard !mainRuntime.held || now < mainRuntime.heldAt || now - mainRuntime.heldAt >= Self.switchHoldRewriteEvery else { return }
+    do {
+      let firstMs = mainRuntime.heldFirstMs ?? adoptableFirstMs() ?? options.wallClock()
+      try AtomicFile.write(Data("\(Int64(firstMs))".utf8), to: switchFirstPath, mode: 0o600)  // first: a reader that sees the hold finds its time
+      try AtomicFile.write(Data("queue".utf8), to: switchFilePath, mode: 0o600)
+      mainRuntime.held = true
+      mainRuntime.heldAt = now
+      mainRuntime.heldFirstMs = firstMs
+    } catch { audit("main_switch_hold_failed", [:]) }
+  }
+
+  func releaseSwitchHold() {
+    guard mainRuntime.held else { return }
+    try? FileManager.default.removeItem(atPath: switchFilePath)
+    try? FileManager.default.removeItem(atPath: switchFirstPath)
+    mainRuntime.held = false
+    mainRuntime.heldFirstMs = nil
+  }
+
+  // MARK: the pane file
+
+  var appPanePath: String { talosAppHome + "/" + MainAppPane.file }
+
+  /// Tells the bridge what Main runs as and whether a pane child is live (`MainAppPane`). Written at every decision (`force`), whenever what it says
+  /// changes (the tick sees a pane start or stop), and at least every `MainAppPane.everySeconds`, so the bridge never reads it as old.
+  func writeAppPane(_ now: Double, force: Bool = false) {
+    guard options.readsMainRuntime, mainRuntime.decided else { return }
+    let pid: Int32 = isLive ? (launch?.childPid ?? 0) : 0
+    let same = mainRuntime.paneFile.map { $0.active == mainRuntime.active && $0.pid == pid } ?? false
+    guard force || !same || now < mainRuntime.paneFileAt || now - mainRuntime.paneFileAt >= MainAppPane.everySeconds else { return }
+    do {
+      try AtomicFile.write(MainAppPane.encode(active: mainRuntime.active, panePid: pid, atMs: options.wallClock()), to: appPanePath, mode: 0o600)
+      mainRuntime.paneFile = (mainRuntime.active, pid)
+      mainRuntime.paneFileAt = now
+    } catch { audit("main_app_pane_failed", [:]) }
+  }
+
+  // MARK: the tick
+
+  /// One look at the runtime. A change applies only at Main's idle (the permission change's rule: no turn, no draft, no question, no
+  /// background work, a few quiet looks in a row), through the quiet stop that `restart_main` uses, or a start that resumes the id.
+  func mainRuntimeTick(_ now: Double) {
+    guard options.readsMainRuntime, mainRuntime.decided, !detached, !configUnreadable else { return }
+    defer { writeAppPane(now) }
+    // a pane that is live means Main runs as one, whatever was settled before (an adopted pane)
+    if isLive, mainRuntime.active == .sdk, !mainRuntime.switching { mainRuntime.active = .cli }
+    if now - mainRuntime.lastReadAt >= Self.mainRuntimeReadEvery { readMainRuntime() }
+    // a start that waited on the SDK host's Main goes on once it is gone (a runtime that turned sdk meanwhile ends the wait: the tick settles it; on the sdk side the switch back asks for itself)
+    if mainRuntime.waitsOnSdk, !isLive, !detached {
+      if mainRuntime.desired == .sdk || mainRuntime.active == .sdk { mainRuntime.waitsOnSdk = false } else if !sdkMainRunning() { startColdLocked(); return }
+    }
+    // the file is held only for a stop that is in flight, or while Main is waiting to be idle for it
+    let waiting = mainRuntime.active == .cli && mainRuntime.desired == .sdk && mainRuntime.invalid == nil && phase == .running
+    if !waiting, !mainRuntime.switching {
+      mainRuntime.since = nil
+      releaseSwitchHold()
+    }
+    guard mainRuntime.invalid == nil, !mainRuntime.switching, mainRuntime.desired != mainRuntime.active else {
+      if mainRuntime.desired == mainRuntime.active { mainRuntime.since = nil; mainRuntime.quietLooks = 0 }
+      return
+    }
+    switch mainRuntime.desired {
+    case .sdk: cliToSdk(now)
+    case .cli: sdkToCli()
+    }
+  }
+
+  private func cliToSdk(_ now: Double) {
+    switch phase {
+    case .idle, .blocked, .stopped:
+      settleOnSdk()  // no pane is running (never started, stopped, failed): nothing to wait for
+    case .starting, .cleaningUp, .waitingToRestart, .stopping:
+      break
+    case .running:
+      holdMainInbound(now)
+      guard holdsSessionLock, !ownerStopped else { return }
+      if mainRuntime.since == nil { mainRuntime.since = now }
+      guard mainIsQuiet() else { return }
+      mainRuntime.switching = true
+      audit("main_runtime_switch", ["to": "sdk"])
+      afterStop = { [weak self] in
+        guard let me = self else { return }
+        me.settleOnSdk()
+      }
+      beginStop(reason: .user, closeHost: true)
+      if phase == .running {  // the stop did not begin (it waits on something else): not a switch in flight
+        mainRuntime.switching = false
+        afterStop = nil
+      }
+    }
+  }
+
+  /// The pane is for Main again: the same session id, so `--resume` (`launchLocked` reads `session.id`). The SDK host is idle when nothing
+  /// of ours says otherwise: nothing hosts it on the Mac yet (`Options.sdkMainIdle`).
+  private func sdkToCli() {
+    guard !sdkMainRunning() else { return }
+    mainRuntime.switching = true
+    audit("main_runtime_switch", ["to": "cli"])
+    mainRuntime.active = .cli
+    writeAppPane(clock.now(), force: true)  // before the pane exists: the bridge must stop hosting Main on the SDK
+    startColdLocked()
+    mainRuntime.switching = false
+  }
+
+  /// The same rule as the saved permission change that waits for Main to finish (`permissionPendingTick`): `pendingQuietLooks` agent-list
+  /// looks in a row, each newer than the last, that began after the wait did.
+  private func mainIsQuiet() -> Bool {
+    func notYet() { mainRuntime.quietLooks = 0 }
+    let look = quietLookLocked()
+    guard look.notQuiet.isEmpty, status.agentActivity == "idle" else { notYet(); return false }
+    if let pane = look.pane, ProcTable.reason(panes: [pane], table: recovery.procTable()) != nil {
+      notYet()
+      return false
+    }
+    let fresh = recovery.freshPollStart
+    guard let since = mainRuntime.since, fresh > since else { return false }
+    if fresh != mainRuntime.lastLook {
+      mainRuntime.lastLook = fresh
+      mainRuntime.quietLooks += 1
+    }
+    return mainRuntime.quietLooks >= Self.pendingQuietLooks
+  }
+}

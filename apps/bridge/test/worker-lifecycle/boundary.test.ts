@@ -4,6 +4,7 @@ import { describe, expect, it } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '../../src')
 
@@ -19,13 +20,57 @@ function tsFiles(dir: string): string[] {
 
 const outside = tsFiles(SRC).filter((f) => !relative(SRC, f).startsWith('worker-lifecycle/'))
 
+function deepLifecycleImports(text: string): string[] {
+  const file = ts.createSourceFile('source.ts', text, ts.ScriptTarget.Latest, true)
+  const found: string[] = []
+  function visit(node: ts.Node): void {
+    let specifier: ts.Node | undefined
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      specifier = node.moduleSpecifier
+    } else if (ts.isExternalModuleReference(node)) {
+      specifier = node.expression
+    } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
+      specifier = node.argument.literal
+    } else if (
+      ts.isCallExpression(node) &&
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(node.expression) && node.expression.text === 'require'))
+    ) {
+      specifier = node.arguments[0]
+    }
+    if (specifier && ts.isStringLiteralLike(specifier)) {
+      const path = /(?:^|\/)worker-lifecycle\/(.+)$/.exec(specifier.text)?.[1]
+      const target = path?.replace(/\.(?:ts|js)$/, '')
+      if (target && target !== 'index') found.push(target)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(file)
+  return found
+}
+
 describe('the worker-lifecycle module from outside', () => {
+  it('finds internal imports regardless of spelling', () => {
+    expect(
+      deepLifecycleImports(`
+        import { WorkerManager } from "../worker-lifecycle/workers.ts"
+        const implementation = await import("../worker-lifecycle/worker-repair")
+        const hook = require("../worker-lifecycle/nested/testing")
+        export { privateHelper } from "../worker-lifecycle/worker-launch.ts"
+      `),
+    ).toEqual(['workers', 'worker-repair', 'nested/testing', 'worker-launch'])
+    expect(
+      deepLifecycleImports(`
+        // import "../worker-lifecycle/workers.ts"
+        await import("../worker-lifecycle/index")
+      `),
+    ).toEqual([])
+  })
+
   it('is imported through index.ts only', () => {
-    const into = /from '[^']*worker-lifecycle\/([a-z-]+)\.ts'/g
     const found: string[] = []
     for (const f of outside)
-      for (const m of readFileSync(f, 'utf8').matchAll(into))
-        if (m[1] !== 'index') found.push(`${relative(SRC, f)} -> ${m[1]}`)
+      for (const target of deepLifecycleImports(readFileSync(f, 'utf8'))) found.push(`${relative(SRC, f)} -> ${target}`)
     expect(found).toEqual([])
   })
 

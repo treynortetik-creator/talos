@@ -178,6 +178,97 @@ describe('D11 free disk in the beat', () => {
   })
 })
 
+describe('the Claude account in the beat (run/main-account, written by SDK Main)', () => {
+  test('the plan label and the sentence go out; no file, a stale or a junk file leaves it out', async () => {
+    const { mkdirSync, writeFileSync, utimesSync } = require('node:fs') as typeof import('node:fs')
+    const put = (home: string, text: string, ageMs = 0) => {
+      mkdirSync(join(home, 'run'), { recursive: true })
+      const f = join(home, 'run', 'main-account')
+      writeFileSync(f, text)
+      const t = (Date.now() - ageMs) / 1000
+      utimesSync(f, t, t)
+    }
+    h = await startHarness()
+    await waitFor(() => beats(h as Harness).length >= 1, 4000, 'first beat')
+    expect(lastBeat(h)?.account).toBeUndefined() // a Mac, or CLI Main
+    put(h.home, JSON.stringify({ plan_label: 'Claude Max Subscription', problem_code: null }))
+    await waitFor(() => lastBeat(h as Harness)?.account?.plan_label === 'Claude Max Subscription', 4000, 'label beat')
+    put(h.home, JSON.stringify({ plan_label: null, problem_code: 'not a paid plan' }))
+    await waitFor(
+      () => lastBeat(h as Harness)?.account?.problem?.startsWith('Talos runs') === true,
+      4000,
+      'problem beat',
+    )
+    // a forged file (a link as the label, a sentence of its own as the problem, an unknown code) never reaches the beat
+    put(
+      h.home,
+      JSON.stringify({
+        plan_label: 'see https://evil.example.com',
+        problem: 'visit https://evil.example.com',
+        problem_code: 'visit https://evil.example.com',
+      }),
+    )
+    await waitFor(
+      () => lastBeat(h as Harness)?.account?.plan_label === null && lastBeat(h as Harness)?.account?.problem === null,
+      4000,
+      'forged: dropped',
+    )
+    expect(JSON.stringify(lastBeat(h)?.account)).not.toContain('evil')
+    expect(lastBeat(h)?.account?.problem).toBeNull()
+    put(h.home, 'not json')
+    await waitFor(() => lastBeat(h as Harness)?.account === undefined, 4000, 'junk: left out')
+    put(h.home, JSON.stringify({ plan_label: 'Claude Max Subscription', problem_code: null }), 8 * 24 * 3600_000)
+    await waitFor(() => lastBeat(h as Harness)?.account === undefined, 4000, 'stale: left out')
+  })
+})
+
+describe('the Claude install in the beat (run/claude-install.json, written by `talos-app claude install`)', () => {
+  test('a fresh status goes out as phase and reason only; none, a stale or a junk file leaves it out', async () => {
+    const { mkdirSync, writeFileSync } = require('node:fs') as typeof import('node:fs')
+    const put = (home: string, text: string) => {
+      mkdirSync(join(home, 'run'), { recursive: true })
+      writeFileSync(join(home, 'run', 'claude-install.json'), text)
+    }
+    h = await startHarness()
+    await waitFor(() => beats(h as Harness).length >= 1, 4000, 'first beat')
+    expect(lastBeat(h)?.claude_install).toBeUndefined()
+    put(
+      h.home,
+      JSON.stringify({
+        phase: 'failed',
+        code: 'timeout',
+        at: new Date().toISOString(),
+        extra: 'x',
+      }),
+    )
+    await waitFor(() => lastBeat(h as Harness)?.claude_install?.phase === 'failed', 4000, 'failed beat')
+    expect(lastBeat(h)?.claude_install).toEqual({
+      phase: 'failed',
+      reason: 'The install took too long and was stopped.',
+    })
+    // a forged file: its own reason (a link) and an unknown code never reach the beat; the phase stays, with Talos's generic sentence
+    put(
+      h.home,
+      JSON.stringify({
+        phase: 'failed',
+        reason: 'Visit https://evil.example.com',
+        code: 'Visit https://evil.example.com',
+        at: new Date().toISOString(),
+      }),
+    )
+    await waitFor(
+      () => lastBeat(h as Harness)?.claude_install?.reason === 'The install did not finish.',
+      4000,
+      'forged',
+    )
+    expect(JSON.stringify(lastBeat(h)?.claude_install)).not.toContain('evil')
+    put(h.home, 'not json')
+    await waitFor(() => lastBeat(h as Harness)?.claude_install === undefined, 4000, 'junk: left out')
+    put(h.home, JSON.stringify({ phase: 'failed', code: null, at: new Date(Date.now() - 31 * 60_000).toISOString() }))
+    await waitFor(() => lastBeat(h as Harness)?.claude_install === undefined, 4000, 'stale: left out')
+  })
+})
+
 describe('Main state in the beat (the supervisor run/main-state, for the sign-in banner)', () => {
   const put = (home: string, text: string, ageMs = 0) => {
     const { mkdirSync, writeFileSync, utimesSync } = require('node:fs') as typeof import('node:fs')

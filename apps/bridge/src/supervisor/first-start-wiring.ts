@@ -2,10 +2,18 @@
 // the status and one-line state it publishes, root's launch approval read at each start, the security notes kept for the
 // owner, the tray's token handed to each launch, and the restart a new token makes.
 import { existsSync } from 'node:fs'
-import type { MainLaunchConfig, MainStatus, PtyHost } from '@talos-app/protocol'
+import { join } from 'node:path'
+import type { MainLaunchConfig, MainStatus } from '@talos-app/protocol'
+import { writeFileAtomic } from '../fsutil.ts'
 import { isTalosFolder, launchIsApproved } from './launch-approval.ts'
-import type { MainSupervisor } from './main.ts'
-import { type MainStateExtras, mainStateText, writeFirstStartNotes, writeMainState } from './main-state.ts'
+import type { MainRuntime } from './main-runtime.ts'
+import {
+  MAIN_ACCOUNT_FILE,
+  type MainStateExtras,
+  mainStateText,
+  writeFirstStartNotes,
+  writeMainState,
+} from './main-state.ts'
 import {
   readOAuthToken,
   type TokenRead,
@@ -44,8 +52,11 @@ export function firstStartWiring(
         deps.statusPath,
         `${JSON.stringify({ ...s, supervisor: { pid: process.pid, updated: new Date().toISOString() } })}\n`,
       )
-      // the one line the Windows tray reads (main-state.ts), from the same status
-      writeMainState(home, mainStateText(s, extras))
+      // the one line the Windows tray reads (main-state.ts), from the same status. A Mac whose Main's pane is the app's writes none:
+      // health/monitor.ts and worker/hub-hold.ts read "a Mac writes none" and fall back to the heartbeat
+      if (s.paneRunBy !== 'app') writeMainState(home, mainStateText(s, extras))
+      // #300's account facts are not the tray's line: written whoever runs the pane, so the app's home keeps them
+      if (extras?.account) writeFileAtomic(join(home, MAIN_ACCOUNT_FILE), `${JSON.stringify(extras.account)}\n`, 0o600)
     },
     firstStart: {
       approved: (cfg: Parameters<typeof launchIsApproved>[2]) => {
@@ -66,14 +77,17 @@ export function firstStartWiring(
       }
     },
     /** A new token from the tray while Main shows it is signed out: Main starts again with it (oauth-token.ts TokenRestart). */
-    tokenRestart: (main: MainSupervisor, host: Pick<PtyHost, 'clientActivities'>, stoppedFlag: string) =>
+    tokenRestart: (
+      main: Pick<MainRuntime, 'status' | 'signedOut' | 'start' | 'stop' | 'clientActivities'>,
+      stoppedFlag: string,
+    ) =>
       new TokenRestart({
         identity: () => tokenIdentity(readOAuthToken(home)),
         eligible: () => {
           const st = main.status()
           return main.signedOut() || (st.phase === 'stopped' && st.stopReason !== 'user' && !existsSync(stoppedFlag))
         },
-        clients: () => host.clientActivities(),
+        clients: () => main.clientActivities(),
         phase: () => main.status().phase,
         stopped: () => existsSync(stoppedFlag),
         stop: () => main.stop({ quiet: true }),

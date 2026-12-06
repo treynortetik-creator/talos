@@ -631,6 +631,8 @@ async function cmdStatus(env: BridgeEnv, args: string[], io: CliIO, deps: CliDep
 
 /** Injection points for tests; the real CLI passes none. */
 export type CliDeps = {
+  modClaudePath?: string
+  readReadiness?: typeof import('./readiness.ts').readReadiness
   processes?: () => string[]
   /** `doctor` on WSL: what the WSL rows read (default: this machine); tests that print the whole doctor turn them off. */
   wsl?: import('./doctor-wsl.ts').WslProbe
@@ -677,7 +679,7 @@ export type CliDeps = {
   cwd?: string
 }
 
-async function cmdDoctor(env: BridgeEnv, args: string[], io: CliIO, deps: CliDeps) {
+async function cmdDoctor(env: BridgeEnv, args: string[], io: CliIO, deps: CliDeps, raw: NodeJS.ProcessEnv) {
   const { values } = parseArgs({
     args,
     options: {
@@ -702,6 +704,7 @@ async function cmdDoctor(env: BridgeEnv, args: string[], io: CliIO, deps: CliDep
     },
     io,
     deps,
+    raw,
   )
   // --json (the Windows tray's "Check Talos"): the rows only, one JSON line, exit 0 whatever they say (the levels carry it).
   // No key line: the tray copies the relay key from root's own record (talos-wsl.sh relay-key), never from talos's output.
@@ -850,17 +853,25 @@ async function cmdLogs(env: BridgeEnv, args: string[], io: CliIO, deps: CliDeps,
   for (const l of own === null ? tailLines(file, n) : tailLines(file, Number.MAX_SAFE_INTEGER).filter(mine).slice(-n))
     show(l)
   if (!values.follow) return
-  let offset = statSync(file).size
+  const first = statSync(file)
+  let offset = first.size
+  let ino = first.ino
   let partial = ''
   while (!deps.followUntil?.()) {
     await io.sleep(1000)
     let size = 0
     try {
-      size = statSync(file).size
+      const st = statSync(file)
+      size = st.size
+      // rotated: the new file starts over, even when it has already grown as large as the old one
+      if (st.ino !== ino || size < offset) {
+        ino = st.ino
+        offset = 0
+        partial = ''
+      }
     } catch {
       continue
     }
-    if (size < offset) offset = 0 // rotated: the new file starts over
     if (size === offset) continue
     const chunk = await Bun.file(file).slice(offset, size).text()
     offset = size
@@ -870,7 +881,7 @@ async function cmdLogs(env: BridgeEnv, args: string[], io: CliIO, deps: CliDeps,
   }
 }
 
-async function cmdReport(env: BridgeEnv, args: string[], io: CliIO, deps: CliDeps) {
+async function cmdReport(env: BridgeEnv, args: string[], io: CliIO, deps: CliDeps, raw: NodeJS.ProcessEnv) {
   const { values } = parseArgs({
     args,
     options: {
@@ -897,7 +908,7 @@ async function cmdReport(env: BridgeEnv, args: string[], io: CliIO, deps: CliDep
     ...(values['claude-dir'] ? ['--claude-dir', values['claude-dir']] : []),
   ]
   try {
-    await cmdDoctor(env, doctorArgs, cap, deps)
+    await cmdDoctor(env, doctorArgs, cap, deps, raw)
   } catch (e) {
     buf.push(`(doctor stopped: ${(e as Error).message})`)
   }
@@ -1537,6 +1548,10 @@ export async function runCli(
       case 'status':
         await cmdStatus(env, rest, io, deps)
         break
+      case 'claude':
+        return await (await import('./claude-install.ts')).cmdClaude(rest, io, env, raw)
+      case 'ready':
+        return await (await import('./readiness.ts')).cmdReady(rest, io, env, raw)
       case 'facts':
         return await (await import('./facts.ts')).cmdFacts(env, rest, io, deps.facts)
       case 'start':
@@ -1545,10 +1560,10 @@ export async function runCli(
         await cmdLogs(env, rest, io, deps, threadOfCaller(raw, deps.cwd))
         break
       case 'report':
-        await cmdReport(env, rest, io, deps)
+        await cmdReport(env, rest, io, deps, raw)
         break
       case 'doctor':
-        await cmdDoctor(env, rest, io, deps)
+        await cmdDoctor(env, rest, io, deps, raw)
         break
       case 'update':
         await cmdUpdate(rest, io, deps, envOverride ?? process.env, env.home)
@@ -1597,6 +1612,10 @@ export async function runCli(
         return await (await import('./apps/cli.ts')).cmdApps(env, rest, io, deps.apps)
       case 'supervise':
         return await (await import('./supervisor/cli.ts')).cmdSupervise(env, rest, io)
+      case 'relay-local':
+        return await (await import('./relay-local.ts')).cmdRelayLocal(env, rest, io)
+      case 'reboot-test':
+        return await (await import('./reboot-test.ts')).cmdRebootTest(env, rest, io)
       case 'update-check':
         return (await import('./supervisor/update-check.ts')).cmdUpdateCheck(env, rest, io)
       case 'install-guards':

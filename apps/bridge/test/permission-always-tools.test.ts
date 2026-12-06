@@ -13,6 +13,10 @@ import { t } from '@talos-app/testkit'
 import { alwaysAllowRules } from '../src/always-rules.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { peerIsMainSession, toolScope } from '../src/permission/always-tools.ts'
+import { processStartTime } from '../src/proc-identity.ts'
+import { mainTarget } from '../src/router/main-stop-wiring.ts'
+import { clearMainLive, writeMainLive } from '../src/sdk-thread/main-ask-proof.ts'
+import { releaseLock, takeLock } from '../src/supervisor/lock.ts'
 import { eventually, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 
 setDefaultTimeout(t(30_000))
@@ -174,6 +178,70 @@ describe('the card offers Always allow only where a tap could keep the rules', (
     expect((await nextCard(x)).session_allow).toEqual({ rules: GIT, always_scope: 'main' })
     rawCall(x.home, line(worker, GIT, 'req-2'))
     expect((await nextCard(x, 2)).session_allow).toEqual({ rules: GIT, always_scope: 'trip' })
+  })
+
+  test('a retained bridge scopes offers to the current SDK Main, excluding a sibling under the supervisor', async () => {
+    const x = await start({ sessionPids: [process.pid] })
+    const { ctx } = x.bridge
+    ctx.independentOfMain = true
+    ctx.env.mainSdk = true
+    writeFileSync(
+      join(x.home, 'workers.json'),
+      JSON.stringify({
+        v: 1,
+        supervisor: { pid: process.pid, heartbeat_at: new Date().toISOString(), workers_supported: true },
+        threads: {},
+      }),
+    )
+    expect(takeLock(x.home)).toBe(true)
+    const first = Bun.spawn(['cat'], { stdin: 'pipe' })
+    const second = Bun.spawn(['cat'], { stdin: 'pipe' })
+    const record = (child: number, start = processStartTime(child)!) =>
+      writeMainLive(x.home, { v: 1, nonce: NONCE, child, start })
+    const offer = async (pid: number, peer: number, n: number) => {
+      const controller = new AbortController()
+      const call = ctx.permission.onHookRequest({ ...line({ pid }, GIT), pid, peer_pid: peer }, controller.signal)
+      try {
+        return (await nextCard(x, n)).session_allow?.always_scope
+      } finally {
+        controller.abort()
+        await call
+      }
+    }
+    try {
+      expect(ctx.permission.mainPid()).toBeUndefined()
+      record(first.pid)
+      expect(ctx.permission.mainPid()).toBe(first.pid)
+      const session = '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41'
+      await ctx.permission.onHookRequest(
+        {
+          tool_name: '',
+          tool_input: {},
+          session_id: session,
+          pid: first.pid,
+          peer_pid: first.pid,
+        },
+        new AbortController().signal,
+      )
+      expect(mainTarget(ctx)?.session).toBe(session)
+      expect(await offer(first.pid, first.pid, 1)).toBe('main')
+      expect(await offer(first.pid, second.pid, 2)).toBeUndefined()
+      expect(await offer(process.pid, second.pid, 3)).toBeUndefined()
+      clearMainLive(x.home)
+      expect(ctx.permission.mainPid()).toBeUndefined()
+      expect(mainTarget(ctx)).toBeUndefined()
+      record(second.pid)
+      expect(ctx.permission.mainPid()).toBe(second.pid)
+      record(second.pid, 'old-start')
+      expect(ctx.permission.mainPid()).toBeUndefined()
+      record(process.pid)
+      expect(ctx.permission.mainPid()).toBeUndefined()
+    } finally {
+      first.kill()
+      second.kill()
+      await Promise.all([first.exited, second.exited])
+      releaseLock(x.home)
+    }
   })
 
   test('Main is proven by the socket peer, not by the pid the hook reports: a hook that only says so gets no Always allow', async () => {

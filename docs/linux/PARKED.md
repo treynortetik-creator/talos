@@ -18,11 +18,13 @@ tray reads. Tests: `apps/bridge/test/supervisor/*.test.ts` (fake host and clock,
 
 ## Open bugs and unfinished work (none started unless said)
 
-1. **False green on adopt** (found in a WSL run, 2026-11-18). After a supervisor restart while Main sits at Claude's sign-in screen,
+1. **FIXED 2026-12-04 (#206): false green on adopt** (found in a WSL run, 2026-11-18). After a supervisor restart while Main sits at Claude's sign-in screen,
    `attach()` sets `phase = 'running'` before the screen is read (`main.ts` ~276), so the tray shows green, then `main=signin`
    a tick later. Fix idea: adopt into `starting` and let `superviseLive` classify the screen (ready → running, sign-in → signin);
-   test: adopt a pane at the sign-in screen. Tier 2 + an Opus look. Never press Enter at a sign-in screen.
-2. **BSUP-6** (outside review 11-16): `workers.ts` ~510 should persist the pane's live session id before a park.
+   test: adopt a pane at the sign-in screen. Tier 2 + an Opus look. Never press Enter at a sign-in screen. Done: `attach()` adopts
+   into `starting`, an adopted pane's screens are read and never answered, `main-first-start.test.ts` holds the tests.
+2. **FIXED 2026-12-04 (#206): BSUP-6** (outside review 11-16): a park now keeps the pane's live session id (`workers.ts` `beginEnd`,
+   `keepLiveSession`; `claude agents --json`, as Main's poll reads it) before it signals the pane.
 3. **BSUP-5** writer half (shared): Restart/Fresh/Park controls can be overwritten by a message wake; the fix puts controls in a
    second file read first. The reader is the Mac's Swift `WorkerWakes.swift` and the Linux `wake-reader.ts`: the Linux reader
    half is parked.
@@ -41,3 +43,9 @@ tray reads. Tests: `apps/bridge/test/supervisor/*.test.ts` (fake host and clock,
 2. Run `cd apps/bridge && bun scripts/test-parallel.ts --jobs 2 test/supervisor` in the clean env to see where it stands.
 3. Take the list above in order 1 → 7, each with tests red first; the lead decides the order and the review tier.
 4. Get a real WSL run (Ubuntu, dash `/bin/sh`) before calling a supervisor change done.
+
+## Added 2026-12-04 (#206)
+
+The WSL keep-alive for a distro Setup did not make (`apps/windows/keepalive-task.ps1`, `talos-app doctor`'s `WSL keep-alive` row)
+and the restart test (`docs/linux/REBOOT-TEST.md`, `talos-app reboot-test`) are in. The real restarts of the Linux and Windows fleet machines are
+the coordinator's first run of them.

@@ -5,6 +5,9 @@ import { readFileSync, renameSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   readWorkersFile,
+  supervisorFresh,
+  ThreadId,
+  type threadSessionMode,
   WAKE_CAPPED_ACTIONS,
   WAKE_STATE_TAKEN_MAX,
   WakeFile,
@@ -13,17 +16,35 @@ import {
   WakeTaken,
   type WakeTakenT,
   WORKER_FILES,
+  WorkerEntry,
+  type WorkerEntryT,
   WorkerReady,
   type WorkerReadyT,
   type WorkersReadT,
 } from '@talos-app/protocol'
 import { ensureDir, readJsonFile, writeFileAtomic } from '../fsutil.ts'
 
+import { configuredRuntime, readSdkDefault, sdkDesktopPath } from '../sdk-thread/default-runtime.ts'
+
 export const workersJsonPath = (home: string) => join(home, 'workers.json')
 export const workerDir = (home: string, threadId: string) => join(home, 'workers', threadId)
 /** The live bridge's hub socket, in its own folder (config.ts `hubSock`); `hubSockLegacyPath` is where it was before. */
 export const hubSockPath = (home: string) => join(home, 'run', 'hub.sock')
 export const hubSockLegacyPath = (home: string) => join(home, 'hub.sock')
+
+/** A stopped receiver has a known next launch only when neither registry still names a running query. */
+export function workerAwaitingLaunch(home: string, thread: string, runtime: 'cli' | 'sdk', now: number): boolean {
+  const panes = readSupervisorWorkers(home)
+  if (!panes || !supervisorFresh(panes, now) || panes.unavailable.includes(thread)) return false
+  const sdk = readSdkEntries(home, new Set([thread]))
+  if (sdk.unavailable.includes(thread)) return false
+  const pane = panes.threads[thread]
+  const query = sdk.threads[thread]
+  const resting = (e: WorkerEntryT) =>
+    e.pane_pid === 0 && (e.state === 'parked' || e.state === 'off' || e.state === 'failed')
+  const owner = runtime === 'sdk' ? query : pane
+  return !!owner && (!pane || resting(pane)) && (!query || resting(query))
+}
 
 /**
  * workers.json, re-read only when its mtime or size changed. A torn or invalid file reads as null; an entry the hub cannot
@@ -40,28 +61,114 @@ export class WorkersReader {
     this.cached = null
   }
 
+  /** When the SDK runner's hold on this thread ends (ms), if it still holds it while the thread changes runtime; null: no hold. Read fresh. */
+  switchingUntil(thread: string): number | null {
+    return sdkSwitchingUntil(this.home, thread)
+  }
+
+  /**
+   * The supervisor's workers.json with the SDK runner's own file (`sdk-workers.json`) read in, for the threads whose runtime is `sdk`
+   * in config.json NOW and for no other: a thread is in exactly one of them, and an entry left in the runner's file for a thread that is
+   * a pane's again proves nothing. A missing or unreadable supervisor file reads as null.
+   * A runner file that cannot be read makes its threads unavailable.
+   */
   read(): WorkersReadT | null {
-    const path = workersJsonPath(this.home)
-    let k: string
-    try {
-      const s = statSync(path)
-      k = `${s.mtimeMs}:${s.size}`
-    } catch {
-      this.key = ''
+    const stat = (p: string): string => {
+      try {
+        const s = statSync(p)
+        return `${s.mtimeMs}:${s.size}`
+      } catch {
+        return ''
+      }
+    }
+    const desktop = sdkDesktopPath()
+    const k = `${desktop ? stat(desktop) : ''}|${stat(workersJsonPath(this.home))}|${stat(sdkWorkersPath(this.home))}|${stat(join(this.home, 'config.json'))}`
+    if (k === this.key) return this.cached
+    const base = readSupervisorWorkers(this.home)
+    this.key = k
+    if (!base) {
       this.cached = null
       return null
     }
-    if (k === this.key) return this.cached
-    let text = ''
-    try {
-      text = readFileSync(path, 'utf8')
-    } catch {
-      return null
+    const sdk = readSdkEntries(this.home)
+    this.cached = {
+      ...base,
+      threads: { ...base.threads, ...sdk.threads },
+      unavailable: [...new Set([...base.unavailable, ...sdk.unavailable])],
     }
-    this.key = k
-    this.cached = readWorkersFile(text)
     return this.cached
   }
+}
+
+export function readSupervisorWorkers(home: string): WorkersReadT | null {
+  try {
+    return readWorkersFile(readFileSync(workersJsonPath(home), 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+export const SDK_WORKERS_FILE = 'sdk-workers.json'
+/** The SDK runner's own file: the entries of the threads whose runtime is `sdk` (apps/bridge/src/sdk-thread/store.ts writes it). */
+export const sdkWorkersPath = (home: string) => join(home, SDK_WORKERS_FILE)
+
+/**
+ * The end of the runner's switch hold on a thread (sdk-workers.json `sdk_switching_until`, ms), or null. Not filtered by config: the
+ * hold exists exactly while the thread has left `sdk` and the runner has not yet let go.
+ */
+export function sdkSwitchingUntil(home: string, thread: string): number | null {
+  try {
+    const all = (JSON.parse(readFileSync(sdkWorkersPath(home), 'utf8')) as { threads?: Record<string, unknown> })
+      .threads
+    const v = (all?.[thread] as { sdk_switching_until?: unknown } | undefined)?.sdk_switching_until
+    return typeof v === 'number' && Number.isFinite(v) ? v : null
+  } catch {
+    return null
+  }
+}
+
+/** The threads whose runtime is `sdk` in config.json now (none when it cannot be read: nothing is then the runner's to prove). */
+export function configSdkIds(home: string): Set<string> {
+  const out = new Set<string>()
+  try {
+    const config = readJsonFile<Parameters<typeof threadSessionMode>[0]>(join(home, 'config.json'))
+    if (!Array.isArray(config?.threads)) return out
+    const on = readSdkDefault(config, sdkDesktopPath())
+    const valid = { ...config, threads: config.threads.filter((t) => t && typeof t.id === 'string') }
+    for (const t of valid.threads) {
+      if (ThreadId.safeParse(t.id).success && configuredRuntime(valid, t, on) === 'sdk') out.add(t.id)
+    }
+  } catch {
+    // unreadable: none
+  }
+  return out
+}
+
+/**
+ * The entries of sdk-workers.json for these threads that the hub can read, and the threads it could not (their session is neither off
+ * nor guessed at): an entry that does not parse, or every one of these threads when the file itself is torn.
+ */
+export function readSdkEntries(
+  home: string,
+  only = configSdkIds(home),
+): { threads: Record<string, WorkerEntryT>; unavailable: string[] } {
+  const out: Record<string, WorkerEntryT> = {}
+  const bad: string[] = []
+  let raw: unknown
+  try {
+    raw = JSON.parse(readFileSync(sdkWorkersPath(home), 'utf8'))
+  } catch (e) {
+    return { threads: out, unavailable: (e as NodeJS.ErrnoException).code === 'ENOENT' ? bad : [...only] }
+  }
+  const threads = (raw as { threads?: unknown } | null)?.threads
+  if (!threads || typeof threads !== 'object' || Array.isArray(threads)) return { threads: out, unavailable: [...only] }
+  for (const [id, e] of Object.entries(threads)) {
+    if (!only.has(id)) continue
+    const r = WorkerEntry.safeParse({ ...(e as object), runtime: 'sdk' })
+    if (r.success) out[id] = r.data
+    else bad.push(id)
+  }
+  return { threads: out, unavailable: bad }
 }
 
 /** Logs a bookkeeping failure that must not stop a wake (the caller's logger). */
@@ -111,11 +218,7 @@ export function writeWake(home: string, wake: WakeFileT, warn: WakeWarn = () => 
 
 /** Does the supervisor say, in workers.json (`supervisor.reads_control`), that its reader takes `control`? Missing, torn or unreadable: no. */
 export function supervisorReadsControl(home: string): boolean {
-  try {
-    return readWorkersFile(readFileSync(workersJsonPath(home), 'utf8'))?.supervisor.reads_control === true
-  } catch {
-    return false
-  }
+  return readSupervisorWorkers(home)?.supervisor.reads_control === true
 }
 
 /**

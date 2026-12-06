@@ -63,7 +63,7 @@ export {
 }
 
 import type { WorkerMcpPlan } from './worker-mcp.ts'
-import { checkMcpArgs, checkMcpSettings, connectorsOff, mcpArgs } from './worker-mcp-spec.ts'
+import { checkMcpArgs, checkMcpSettings, connectorsOff, mcpArgs, projectMcp } from './worker-mcp-spec.ts'
 
 /**
  * A best-effort layer: a thread session's shell is not to run `talos-app post`, since a post from there speaks in any thread
@@ -85,12 +85,12 @@ import {
   addingDeny,
   anchoring,
   type CeilingAxis,
+  caseFoldingRefused,
   checkCeiling,
   fenceDenyRules,
   fenceMissing,
   fenceSafe,
   fileRules,
-  foldsCase,
   guardsPath,
   INSTRUCTION_PLUGINS,
   type MainCeiling,
@@ -162,6 +162,7 @@ export function cleanMcpEntry(entry: Record<string, unknown>): Record<string, un
 }
 
 export type WorkerInputs = {
+  macHostSdk?: boolean // an SDK plan the Mac host's gate passed: a case-folding disk is no refusal (case-folding.ts)
   threadId: string
   sessionId: string
   /** `--resume` (true) or `--session-id` (false): the manager decides (the session-not-saved rule). */
@@ -191,6 +192,8 @@ export type WorkerInputs = {
   model: string
   effort: string | null
   compactWindow?: number | null
+  /** The thread is the fleet lead (session_opts.fleet_lead): its allow rules also carry `fleet_send` (worker-allow.ts). */
+  fleetLead?: boolean
   /** The thread's own plugins (<name>@<marketplace>), already checked installed: on for this launch only (worker-plugins.ts). */
   threadPlugins?: readonly string[]
   nonce: string
@@ -620,7 +623,11 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
       return i.talosHome
     }
   })()
-  if (pathIssue(i.talosHome) !== null || foldsCase(i.talosHome) || foldsCase(realHome))
+  if (
+    pathIssue(i.talosHome) !== null ||
+    caseFoldingRefused(i.talosHome, i.macHostSdk) ||
+    caseFoldingRefused(realHome, i.macHostSdk)
+  )
     no('unsafe_talos_home', `${i.talosHome} is on a file system that ignores letter case`)
   if (i.permissionFlag !== null && !PERMISSION_FLAGS.test(i.permissionFlag)) no('forbidden_arg', i.permissionFlag)
   if (i.mcpConfigPath !== null && (!i.mcpConfigPath.startsWith('/') || i.mcpConfigPath.includes('\0')))
@@ -771,6 +778,7 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
       padding: 0,
     },
   }
+  if (!i.rooted) settings = projectMcp.apply(settings) // Talos's own project server, no other
   // the opt-in OS sandbox rides in the same file (the switch is on: the supervisor built it for this start)
   if (i.osSandbox) settings = withOsSandbox(settings, i.osSandbox)
   // an MCP server of the thread folder the owner has not approved there is not launched
@@ -929,6 +937,7 @@ export function validateSpec(spec: WorkerSpec, trusted: Trusted): void {
       state: trusted.rootedHook?.state ?? null,
     })
   }
+  projectMcp.check(settings, trusted.rootedHookDir === undefined ? undefined : trusted.rootedHookDir !== null, no)
   // a setting that switches every hook off drops the guards' hook and the permission relay: wider than Main
   if (settings.disableAllHooks !== undefined && settings.disableAllHooks !== false) no('escalation', 'disableAllHooks')
   const plugins = (settings.enabledPlugins ?? {}) as Json

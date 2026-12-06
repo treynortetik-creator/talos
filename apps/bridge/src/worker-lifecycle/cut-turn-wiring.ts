@@ -75,22 +75,20 @@ export class CutTurns {
       s === 'live' || s === 'busy'
         ? s === 'busy' || Boolean(w.entry.turn_started_at)
         : s === 'stopping' && why === 'stop_limit'
-    if (midTurn && why === 'stop_limit' && w.afterPark !== null && endAs !== 'off')
-      this.noteCut(w, w.entry.session_id, { turnStartBoot: this.wallToBoot(w.entry.turn_started_at) })
+    if (midTurn && why === 'stop_limit' && w.afterPark !== null && endAs !== 'off') this.noteCut(w, w.entry.session_id)
   }
 
   /** Read at the top of an exit, before the files go and withTurnLost forgets the turn: what the exit handler needs later. */
-  exiting(w: WorkerRuntime): { midTurn: boolean; turnStartBoot: number | undefined; nonce: string | null } {
+  exiting(w: WorkerRuntime): { midTurn: boolean; nonce: string | null } {
     return {
       midTurn: w.entry.state === 'busy' || Boolean(w.entry.turn_started_at),
-      turnStartBoot: this.wallToBoot(w.entry.turn_started_at),
       nonce: w.nonce ?? readNonce(this.d.home, w.id),
     }
   }
 
   /** An exit nobody asked for, in the middle of a turn (the caller checked): that turn did not finish. */
   crashed(w: WorkerRuntime, x: ReturnType<CutTurns['exiting']>): void {
-    this.noteCut(w, w.entry.session_id, { nonce: x.nonce, turnStartBoot: x.turnStartBoot })
+    this.noteCut(w, w.entry.session_id, { nonce: x.nonce })
   }
 
   /** The pointer's Enter went: a turn typed in began now, on the boot clock, no earlier than a bound already kept. */
@@ -208,16 +206,15 @@ export class CutTurns {
       return
     }
     const n = nonce ?? w.nonce ?? readNonce(this.d.home, w.id) // the dead launch's: what its children inherited
-    // when the cut turn began: the typed-in start, or the last quiet look before the pane went busy, whichever is earlier. The reap
-    // ends only what started at or after it, never a server an earlier turn of this launch left running.
-    const starts = [o.turnStartBoot, w.turnFromBoot].filter((t): t is number => t !== undefined && Number.isFinite(t))
-    const fromBoot = starts.length > 0 ? Math.min(...starts) : undefined
+    // Keep the bound observed on the boot clock. Only a worker found gone on adoption can fall back to its saved wall time.
+    // A wall-clock correction during a known turn must never widen the set of processes the reap can reach.
+    const fromBoot = Number.isFinite(w.turnFromBoot) ? w.turnFromBoot : o.turnStartBoot
     w.cut = {
       session,
       at: new Date(atMs).toISOString(),
       plan: w.planSeen === true,
       ...(n ? { nonce: n } : {}),
-      ...(fromBoot !== undefined ? { fromBoot } : {}),
+      ...(fromBoot !== undefined && Number.isFinite(fromBoot) ? { fromBoot } : {}),
     }
     this.changed()
     this.d.audit('worker_turn_cut', { thread: w.id, session, plan: w.cut.plan ? 'yes' : 'no' })

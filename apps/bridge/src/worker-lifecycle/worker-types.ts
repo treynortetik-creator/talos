@@ -39,6 +39,12 @@ export type WorkerDeps = {
   hostFor(threadId: string): WorkerHost
   /** The dedicated threads; null when config.json cannot be read (the last good list is kept). */
   threads(): WorkerThread[] | null
+  /** The threads whose runtime is `sdk` (the SDK runner's): never started here; a pane left running for one is adopted and ended (switch.ts). */
+  sdkThreadIds?(): ReadonlySet<string>
+  /** The SDK runner still holds this thread (switch.ts): no pane starts for it. */
+  sdkOwns?(threadId: string): boolean
+  /** SDK sessions that hold a slot under max_live: counted with the panes. */
+  sdkLive?(): number
   /** dedicated.max_live; null when config.json cannot be read (the last good one is kept). None: DEFAULT_MAX_LIVE. */
   maxLive?(): number | null
   plan(o: {
@@ -115,6 +121,8 @@ export type WorkerDeps = {
   onEvent?(e: Exclude<WorkerEvent, { kind: 'dropped' }>): void
   /** Where Claude Code kept a session's transcript, or null (WorkerPort launch.transcriptPath). */
   transcriptPath?(cwd: string, sessionId: string, env: Record<string, string>): string | null
+  /** The conversation the pane with this pid runs now, or null (WorkerPort launch.liveSessionId): kept before a park. */
+  liveSessionId?(pid: number, env: Record<string, string>): Promise<string | null>
   /** What was just published to workers.json, and the process groups that are ours (lifecycle.ts's observe). */
   onPublish?(file: WorkersFileT, ownedPgids: number[]): void
   /** Ends what a launch left running, found by its nonce (proc-reap.ts reapLaunch when none is given). Tests give a recorder. */
@@ -131,6 +139,8 @@ export type WorkerRuntime = {
   /** Monotonic time of the start (the ready timer), of the park (its grace), of the owner's stop. */
   startedAt: number | null
   parkAt: number | null
+  /** A park waiting for the pane's live conversation id (workers.ts): when it began, whose pane, and whether the signal went. */
+  liveRead?: { since: number; pid: number; sent: boolean } | null
   killed: boolean
   /** What to do once parked: a restart (fresh: a new session id) goes through park. */
   afterPark: { fresh: boolean } | null
@@ -191,7 +201,7 @@ export type WorkerRuntime = {
    * A start waiting for a slot (worker-cap.ts): since when (monotonic s), how, the worker parked to make room for it, and whether it
    * is held only to type an owed pointer (dropped with the pointer) or for a start someone asked for (the owner, a restart).
    */
-  held: { since: number; fresh: boolean; victim: string | null; forPointer: boolean } | null
+  held: { since: number; fresh: boolean; victim: string | null; forPointer: boolean; sdk?: true } | null
   /** A park waiting for the current turn to end (`stopping` until the pane is quiet): why, and the owner's stop limit. */
   turnWait: TurnWait | null
   /** A change to what the running session was started with, waiting out its settle time (worker-launch.ts). */

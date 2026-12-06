@@ -1,6 +1,7 @@
 // A revoke is the relay's own 404 `not_found`; anything else with that status is a platform page and is retried. A revoke is
 // remembered: peer_send refuses until `peer add` links it again.
 import { afterEach, describe, expect, test } from 'bun:test'
+import { newPeerMessageId } from '@talos-app/protocol'
 import { waitFor } from '@talos-app/testkit'
 import { runCli } from '../../src/cli.ts'
 import { FAKE_SECRET, type Install, install, linkBoth, rowsOf, text } from './helpers.ts'
@@ -37,6 +38,22 @@ describe('what counts as a revoke', () => {
       await waitFor(() => a.calls.length === 2, 4000, 'retried')
       expect(rowsOf(a).some((t) => t.includes('no longer accepts'))).toBe(false)
     })
+
+  test('revoking the first due message also stops the next queued message', async () => {
+    const { a } = await pair()
+    const service = a.bridge.ctx.peers!
+    const ids = [newPeerMessageId(), newPeerMessageId()]
+    for (const id of ids)
+      service.ledger.queue(
+        { id, peer: 'work', dir: 'out', label: null, chain: 0, in_reply_to: null, at: a.clock.now() },
+        '{}',
+      )
+    a.override = { status: 404, body: '{"error":"not_found"}' }
+    await service.drain()
+    expect(ids.map((id) => service.ledger.outbox(id)?.state)).toEqual(['revoked', 'revoked'])
+    expect(a.calls).toHaveLength(1)
+    expect(rowsOf(a).filter((row) => row.includes('no longer accepts'))).toHaveLength(1)
+  })
 
   test('a 408 is retried', async () => {
     const { a } = await pair()

@@ -117,7 +117,16 @@ function setup(o: { sdkMerge?: boolean } = {}) {
       encoding: 'utf8',
     })
   }
-  return { T, other, clone, ok, commit, merged, handOff, land }
+  /** push HEAD of `other` as `ref` (and any `more` refspecs) through the hook, the gate replaced by a stub that prints its arguments */
+  const cloud = (ref = 'cloud/n', more: string[] = []) => {
+    writeFileSync(join(other, 'scripts/gate.sh'), '#!/bin/sh\necho "GATE-ARGS $*" >&2\nexit 0\n')
+    return spawnSync('git', ['push', '-q', 'origin', `HEAD:refs/heads/${ref}`, ...more], {
+      cwd: other,
+      env: hook,
+      encoding: 'utf8',
+    })
+  }
+  return { T, other, clone, ok, commit, merged, handOff, land, cloud }
 }
 
 describe('a handoff built on sdk', () => {
@@ -240,6 +249,135 @@ describe('a handoff built on main', () => {
     r.commit(r.other, { 'apps/web/src/m1.ts': 'm\n' })
     const p = r.handOff()
     expect(p.status, p.stderr).toBe(0)
+    expect(p.stderr).not.toContain('an sdk handoff')
+  })
+})
+
+describe('a plain cloud/* branch', () => {
+  it('built on sdk is measured from the sdk base and runs the fast gate on that range only', () => {
+    const r = setup()
+    r.ok(r.other, 'checkout', '-q', '-b', 'c')
+    r.commit(r.other, { 'apps/web/src/c1.ts': 'c\n' })
+    const base = r.ok(r.other, 'rev-parse', 'origin/sdk')
+    const p = r.cloud()
+    expect(p.status, p.stderr).toBe(0)
+    expect(p.stderr).toContain('a cloud branch built on sdk')
+    expect(p.stderr).toContain(`GATE-ARGS --base ${base} --fast`)
+  })
+
+  it('built on sdk still fails closed on personal data in its own commits', () => {
+    const r = setup()
+    r.commit(r.other, { 'docs/n.md': `mail ${['jo.smith', '@', 'gmail.com'].join('')}\n` })
+    const p = r.cloud()
+    expect(p.status, p.stderr).not.toBe(0)
+    expect(p.stderr).toContain('a cloud branch built on sdk') // the new path was taken, then the scan refused
+    expect(p.stderr).toContain('the personal-data check failed')
+    expect(p.stderr).not.toContain('GATE-ARGS')
+  })
+
+  it('built on sdk may touch a gate input, as a main-based cloud branch may (the gate decides)', () => {
+    const r = setup()
+    r.commit(r.other, { '.githooks/post-commit': '#!/bin/sh\necho hi\n' })
+    const p = r.cloud()
+    expect(p.status, p.stderr).toBe(0)
+    expect(p.stderr).toContain('a cloud branch built on sdk')
+    expect(p.stderr).toContain(`GATE-ARGS --base ${r.ok(r.other, 'rev-parse', 'origin/sdk')} --fast`)
+  })
+
+  it('built on main is measured from main as before', () => {
+    const r = setup()
+    r.ok(r.other, 'checkout', '-q', '-b', 'm', 'origin/main')
+    r.commit(r.other, { 'apps/web/src/m1.ts': 'm\n' })
+    const base = r.ok(r.other, 'rev-parse', 'origin/main')
+    const p = r.cloud()
+    expect(p.status, p.stderr).toBe(0)
+    expect(p.stderr).not.toContain('a cloud branch built on sdk')
+    expect(p.stderr).toContain(`GATE-ARGS --base ${base} --fast`)
+  })
+
+  it('a handoff built on sdk is unchanged', () => {
+    const r = setup()
+    r.commit(r.other, { 'apps/web/src/h1.ts': 'h\n' })
+    const p = r.handOff()
+    expect(p.status, p.stderr).toBe(0)
+    expect(p.stderr).toContain('an sdk handoff')
+    expect(p.stderr).not.toContain('a cloud branch')
+  })
+
+  it('built on sdk, when its sdk ref is stale, falls back to main (the remote is asked, not the local ref)', () => {
+    const r = setup()
+    r.commit(r.other, { 'apps/web/src/c1.ts': 'c\n' })
+    const main = r.ok(r.other, 'rev-parse', 'origin/main')
+    r.ok(r.other, 'update-ref', 'refs/remotes/origin/sdk', r.ok(r.other, 'rev-parse', 'origin/sdk^1')) // an older sdk than the remote's
+    const p = r.cloud()
+    expect(p.status, p.stderr).toBe(0)
+    expect(p.stderr).not.toContain('a cloud branch built on sdk')
+    expect(p.stderr).toContain(`GATE-ARGS --base ${main} --fast`)
+  })
+
+  it('built on sdk, when the remote cannot be asked, falls back to main', () => {
+    const r = setup()
+    r.commit(r.other, { 'apps/web/src/c1.ts': 'c\n' })
+    const main = r.ok(r.other, 'rev-parse', 'origin/main')
+    // pushes go to the real origin; reads (ls-remote) go to a url that does not exist
+    r.ok(r.other, 'config', 'remote.origin.pushurl', r.ok(r.other, 'config', 'remote.origin.url'))
+    r.ok(r.other, 'config', 'remote.origin.url', join(r.T, 'nowhere.git'))
+    const p = r.cloud()
+    expect(p.status, p.stderr).toBe(0)
+    expect(p.stderr).not.toContain('a cloud branch built on sdk')
+    expect(p.stderr).toContain(`GATE-ARGS --base ${main} --fast`)
+  })
+
+  it('with no remote sdk ref at all is measured from main', () => {
+    const r = setup()
+    r.commit(r.other, { 'apps/web/src/c1.ts': 'c\n' })
+    const main = r.ok(r.other, 'rev-parse', 'origin/main')
+    r.ok(r.other, 'update-ref', '-d', 'refs/remotes/origin/sdk')
+    const p = r.cloud()
+    expect(p.status, p.stderr).toBe(0)
+    expect(p.stderr).toContain(`GATE-ARGS --base ${main} --fast`)
+  })
+
+  it('built on sdk, updating an existing cloud ref, is still measured from the sdk base', () => {
+    const r = setup()
+    r.commit(r.other, { 'apps/web/src/c1.ts': 'c\n' })
+    r.ok(r.other, 'push', '-q', '--no-verify', 'origin', 'HEAD:refs/heads/cloud/n')
+    r.commit(r.other, { 'apps/web/src/c2.ts': 'c\n' })
+    const p = r.cloud()
+    expect(p.status, p.stderr).toBe(0)
+    expect(p.stderr).toContain(`GATE-ARGS --base ${r.ok(r.other, 'rev-parse', 'origin/sdk')} --fast`)
+  })
+
+  it('on a plain ref that is not cloud/* (feature/x), sdk history still measures from main', () => {
+    const r = setup()
+    r.commit(r.other, { 'apps/web/src/f1.ts': 'f\n' })
+    const main = r.ok(r.other, 'rev-parse', 'origin/main')
+    const p = r.cloud('feature/x')
+    expect(p.status, p.stderr).toBe(0)
+    expect(p.stderr).not.toContain('a cloud branch built on sdk')
+    expect(p.stderr).toContain(`GATE-ARGS --base ${main} --fast`)
+  })
+
+  it('built on sdk is refused when pushed together with another ref', () => {
+    const r = setup()
+    r.ok(r.other, 'checkout', '-q', '-b', 'c')
+    r.commit(r.other, { 'apps/web/src/c1.ts': 'c\n' })
+    r.ok(r.other, 'branch', '-q', '-f', 'main', 'origin/main')
+    r.ok(r.other, 'checkout', '-q', 'main')
+    r.commit(r.other, { 'apps/web/src/m1.ts': 'm\n' })
+    r.ok(r.other, 'checkout', '-q', 'c')
+    const p = r.cloud('cloud/y', ['main:refs/heads/main'])
+    expect(p.status, p.stderr).not.toBe(0)
+    expect(p.stderr).toContain('push an sdk-based branch on its own')
+    expect(p.stderr).not.toContain('GATE-ARGS')
+  })
+
+  it('an sdk handoff with a stale sdk ref is measured from main (so its merge commits refuse it)', () => {
+    const r = setup()
+    r.commit(r.other, { 'apps/web/src/h1.ts': 'h\n' })
+    r.ok(r.other, 'update-ref', 'refs/remotes/origin/sdk', r.ok(r.other, 'rev-parse', 'origin/sdk^1'))
+    const p = r.handOff()
+    expect(p.status, p.stderr).not.toBe(0)
     expect(p.stderr).not.toContain('an sdk handoff')
   })
 })

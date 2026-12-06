@@ -14,7 +14,7 @@ const shown = new WeakMap<BridgeContext, Map<string, string>>() // thread -> the
 
 /** The owner's own messages (and card taps): not a scheduled run, a session's own wake timer or a hand-off. */
 export const ownersOwn = (n: Notification): boolean =>
-  n.meta.kind !== 'schedule_run' && n.meta.kind !== 'wake' && n.meta.kind !== 'handoff'
+  n.meta.kind !== 'schedule_run' && n.meta.kind !== 'wake' && n.meta.kind !== 'handoff' && n.meta.kind !== 'fleet'
 
 /** A status label is at most 80 UTF-16 units (ThreadStatus.label): a longer one drops the whole frame at the relay. */
 const LABEL_MAX = 80

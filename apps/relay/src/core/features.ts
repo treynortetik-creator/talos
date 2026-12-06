@@ -54,7 +54,7 @@ export function registerRelayFeature(feature: string): void {
   relayFeatures.add(feature)
 }
 export function relayFeatureList(): string[] {
-  return [...relayFeatures].slice(0, FEATURES_MAX_V1)
+  return [...relayFeatures]
 }
 /** Tests only. */
 export function resetRelayFeatures(): void {

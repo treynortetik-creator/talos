@@ -155,6 +155,16 @@ export const AgentConfig = z.object({
     .union([z.enum(STOCK_THEME_IDS), CustomTheme])
     .optional()
     .catch(undefined),
+  /** The default runtime for dedicated threads on computers without the Mac app. */
+  sdk_default: z.boolean().optional().catch(undefined),
+  /**
+   * The Mac app's own switches that live in its desktop.json (docs/desktop-settings-handoff.md). They are accepted in a patch from
+   * the phone or the agent, but the bridge never writes them into config.json: it hands them to the Mac app, which owns the file.
+   * Read from config.json they mean nothing. `sdk_default` is the fourth; on the Mac it is read from desktop.json too.
+   */
+  auto_update: z.boolean().optional().catch(undefined),
+  unstick_main: z.boolean().optional().catch(undefined),
+  keep_awake_on_ac: z.boolean().optional().catch(undefined),
   /**
    * Trust mode (docs/SECURITY.md "Trust mode"). Absent or anything but `true` = off, the public default. Written by
    * the owner only: `talos-app trust on|off` on the Mac, or a signed `config.patch` from the app (off is free; on needs the

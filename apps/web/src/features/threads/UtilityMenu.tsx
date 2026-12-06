@@ -3,7 +3,15 @@
 // It closes on mouse-leave (after a short grace so the pointer can cross from the row into the menu), Escape, a tap outside,
 // focus leaving, and a pick. Settings is the menu's last item; the row itself never navigates, so a first touch tap opens the
 // menu instead of going to Settings. A dot on the folded row says when Inbox or Schedules need you.
-import { type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useRef, useState } from 'react'
+import {
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import { NavLink, useLocation } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { getShell } from '../../lib/native/shell.ts'
@@ -21,6 +29,7 @@ import { PANES_QUERY } from '../panes/Panes.tsx'
 import { useSchedulesDot } from '../schedules/sync.ts'
 import { useMediaQuery } from '../settings/useMedia.ts'
 import { useTermViewListed } from '../terminal/openTerminal.ts'
+import { focusMenuItem, menuNavigation } from './menu-navigation.ts'
 import { UTILITY_GRACE_MS } from './utilityGrace.ts'
 
 export { UTILITY_GRACE_MS }
@@ -92,14 +101,11 @@ export function UtilityMenu({ collapsed, iconPx }: { collapsed: boolean; iconPx:
     button.current?.focus()
     quiet.current = false
   }
-  const items = () => [...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])]
-  const move = (to: 'first' | 'last' | 1 | -1) => {
-    const all = items()
-    if (all.length === 0) return
-    const at = all.indexOf(document.activeElement as HTMLElement)
-    const next = to === 'first' ? 0 : to === 'last' ? all.length - 1 : (at + to + all.length) % all.length
-    all[next]?.focus()
+  const closeWithFocus = () => {
+    if (menu.current?.contains(document.activeElement)) focusRow()
+    hide()
   }
+  const move = (to: 'first' | 'last') => focusMenuItem(menu.current, to)
 
   // a key press opened it: the item to focus exists only once the menu is drawn
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the menu appears
@@ -139,7 +145,7 @@ export function UtilityMenu({ collapsed, iconPx }: { collapsed: boolean; iconPx:
   const onLeave = (e: PointerEvent) => {
     if (e.pointerType !== 'mouse' || opener.current === 'key') return
     cancelClose()
-    timer.current = setTimeout(() => setOpen(false), UTILITY_GRACE_MS)
+    timer.current = setTimeout(closeWithFocus, UTILITY_GRACE_MS)
   }
   const onRowFocus = () => {
     if (quiet.current) return
@@ -149,8 +155,8 @@ export function UtilityMenu({ collapsed, iconPx }: { collapsed: boolean; iconPx:
     } catch {}
     if (visible) show('key')
   }
-  const onRowClick = () => {
-    const fromKey = keyPress.current
+  const onRowClick = (e: MouseEvent<HTMLButtonElement>) => {
+    const fromKey = e.detail === 0 && keyPress.current
     keyPress.current = false
     if (fromKey) {
       // Enter or Space on the row: open and step in, or step in when it is open already
@@ -174,23 +180,17 @@ export function UtilityMenu({ collapsed, iconPx }: { collapsed: boolean; iconPx:
       show('key')
     }
   }
-  const onMenuKey = (e: KeyboardEvent) => {
-    if (e.key === 'ArrowDown') move(1)
-    else if (e.key === 'ArrowUp') move(-1)
-    else if (e.key === 'Home') move('first')
-    else if (e.key === 'End') move('last')
-    else if (e.key === 'Escape') {
-      e.stopPropagation()
-      hide()
-      focusRow()
-    } else return
+  const onMenuKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Escape') return menuNavigation(e)
     e.preventDefault()
+    e.stopPropagation()
+    hide()
+    focusRow()
   }
   const onBlur = (e: { relatedTarget: EventTarget | null }) => {
     if (!wrap.current?.contains(e.relatedTarget as Node | null)) hide()
   }
 
-  const pick = () => hide()
   const item = 'flex min-h-11 w-full items-center gap-3 rounded-button px-2.5 text-sm outline-offset-[-2px]'
   const cls = ({ isActive }: { isActive: boolean }) =>
     cn(
@@ -206,7 +206,7 @@ export function UtilityMenu({ collapsed, iconPx }: { collapsed: boolean; iconPx:
       role="menuitem"
       tabIndex={-1}
       className={cls}
-      onClick={pick}
+      onClick={closeWithFocus}
       {...(testid ? { 'data-testid': testid } : {})}
     >
       <span className={slot}>{icon}</span>
@@ -232,6 +232,9 @@ export function UtilityMenu({ collapsed, iconPx }: { collapsed: boolean; iconPx:
           if (!open && e.pointerType === 'mouse') show('hover')
         }}
         onFocus={onRowFocus}
+        onBlur={() => {
+          keyPress.current = false
+        }}
         onClick={onRowClick}
         onKeyDown={onRowKey}
         className={cn(
@@ -312,8 +315,12 @@ export function UtilityMenu({ collapsed, iconPx }: { collapsed: boolean; iconPx:
                 tabIndex={-1}
                 data-testid="bug-button"
                 data-no-capture=""
+                // Keep the current focus until click. WebKit may blur it without focusing this button on mouse down.
+                onMouseDown={(e) => {
+                  if (e.button === 0) e.preventDefault()
+                }}
                 onClick={() => {
-                  pick()
+                  closeWithFocus()
                   void openBugReport()
                 }}
                 className={cn(cls({ isActive: false }))}

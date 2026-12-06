@@ -17,6 +17,7 @@ import {
 } from 'three'
 import motion from '../assets/idle_motion.json'
 import { JAR_HEIGHT, radiusAt, slopeAt } from '../jarProfile.ts'
+import { IDLE_ART } from '../textures.ts'
 import { drawRig, type Rig } from './rig.ts'
 import { PATCH_U0, PATCH_U1, PATCH_Z0, PATCH_Z1 } from './timeline.ts'
 
@@ -93,7 +94,7 @@ export async function buildDecal(
   maps: { normal: Texture | null; orm: Texture | null },
   maxAnisotropy: number,
 ): Promise<Decal> {
-  const [atlas, clay] = await Promise.all([image('idle_atlas.webp'), image('idle_patch.webp')])
+  const [atlas, clay] = await Promise.all([image(IDLE_ART.atlas), image(IDLE_ART.patch)])
   const [W, H] = rig.size
   const clayCanvas = document.createElement('canvas')
   clayCanvas.width = W

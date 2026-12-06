@@ -1,0 +1,763 @@
+import { Database } from 'bun:sqlite'
+import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { query } from '@anthropic-ai/claude-agent-sdk'
+import { MAIN_RESTART, type MainStatus, type MainStopReason } from '@talos-app/protocol'
+import { realClock } from '../clock.ts'
+import { readJsonFile, removeFile, writeJsonAtomic } from '../fsutil.ts'
+import { MainQueueAge } from '../main-inbound.ts'
+import {
+  MAIN_LIVE_FILE,
+  MAIN_LIVE_REFRESH_MS,
+  MAIN_POINTER,
+  MAIN_TURN_FILE,
+  mainSessionHome,
+  mainWake,
+} from '../main-wake.ts'
+import { accountReport } from '../readiness-account.ts'
+import { claimSdkStop } from '../router/main-stop-claim.ts'
+import { withoutCanUseToolShadowedWarning } from '../sdk-thread/ask-wire.ts'
+import { expiryText } from '../sdk-thread/auth-expiry.ts'
+import { type AccountProblemCode, accountProblem, accountSentence } from '../sdk-thread/checks.ts'
+import { DEFAULT_BOUNDS, stopGroup } from '../sdk-thread/group.ts'
+import { type SdkInput, sdkInput, userText } from '../sdk-thread/input.ts'
+import { type MainAskCards, MainAsks } from '../sdk-thread/main-asks.ts'
+import { SdkOptionsRefused } from '../sdk-thread/options.ts'
+import type { SdkQuery, SdkQueryFn } from '../sdk-thread/port.ts'
+import { bounded, exitOf, TimedOut } from '../sdk-thread/runner-util.ts'
+import { spawnDetached } from '../sdk-thread/spawn.ts'
+import { classifyClaudeStartError } from '../sdk-thread/start-errors.ts'
+import { echoedUuids } from '../sdk-thread/steer.ts'
+import { mainTraceStore } from '../sdk-thread/trace-service.ts'
+import { takeMainControl } from '../session/sdk-main-control.ts'
+import { SdkUsageRecorder } from '../usage/sdk-usage-recorder.ts'
+import { TokenLedger } from '../usage/token-ledger.ts'
+import { createTurnUsageHook } from '../usage/turn-usage.ts'
+import { isSessionId } from './launch-approval.ts'
+import { buildMainEnv } from './launch-env.ts'
+import { MainBridge } from './main-bridge.ts'
+import { CONTINUE_PROMPT, cutMarkerFresh, MainContinuation } from './main-continuation.ts'
+import type { MainDeps } from './main-deps.ts'
+import { MAIN_HOLD_RETRY_S } from './main-mac-host.ts'
+import { restoredMainMode } from './main-permission-state.ts'
+import { applyMainPermission, mainResultLine } from './main-sdk-control.ts'
+import { mainSdkOptions } from './main-sdk-options.ts'
+import { MainStreamWatch } from './main-stream-watch.ts'
+import { backoffDelay, CrashLoop, nextAttempt } from './restart-rules.ts'
+import { blockerText } from './takeover.ts'
+import { lastFlagValue } from './worker-policy.ts'
+
+/** How often the cut-turn marker is written again while a turn streams (well inside the five-minute continuation window). */ const MARKER_REFRESH_MS = 60_000
+
+function ownerRequestPending(home: string) {
+  // Questions also have ledger cards. Worker-raised cards belong to the worker.
+  let db: Database | undefined
+  try {
+    db = new Database(join(home, 'history.sqlite'), { readonly: true })
+    return !!db
+      .query(
+        "SELECT 1 FROM cards c WHERE state='pending' AND NOT EXISTS (SELECT 1 FROM card_raisers r WHERE r.card_id=c.id) LIMIT 1",
+      )
+      .get()
+  } catch {
+    return true
+  } finally {
+    db?.close()
+  }
+}
+
+function startRefusalLine(error: unknown, stage: string): string {
+  if (error instanceof TimedOut) return 'Claude timed out while starting Main.'
+  if (stage === 'SDK initialization') {
+    const { code, signal } = exitOf(error)
+    if (error instanceof SdkOptionsRefused) return error.message
+    if (signal) return `Claude stopped on signal ${signal} while starting Main.`
+    if (code !== null) return `Claude exited with code ${code} while starting Main.`
+    return 'Claude could not initialize Main’s SDK session.'
+  }
+  if (error instanceof SyntaxError) return 'Main could not read a launch file because it contains invalid JSON.'
+  if (!(error instanceof Error) || !error.message) return 'Main could not read its launch settings.'
+  if (error.message.startsWith('a stray argument in the plan:'))
+    return 'Main has an unexpected argument in its launch settings.'
+  return /[.!?]$/.test(error.message) ? error.message : `${error.message}.`
+}
+
+type EndReason = MainStopReason | 'model_changed'
+
+export class MainSdkHost {
+  private state: MainStatus = { phase: 'idle', sessionId: null, panePid: null, bridgeLive: false, restarts: [] }
+  private process: { pid: number; start: string } | null = null
+  private readonly processFile: string
+  private recheckUntil = 0
+  private reapInFlight = false
+  private blockedStop: EndReason | undefined
+  private reaping: Promise<boolean> = Promise.resolve(true)
+  private child: SdkQuery | null = null
+  private readonly asked: MainAsks
+  private input: SdkInput | null = null
+  private env: Record<string, string> | null = null
+  private lastWake: string | null = null
+  private owed = false
+  private queuedPointer: string | undefined
+  private epoch = randomUUID()
+  readonly bridge = new MainBridge()
+  private busy = false
+  private markedAt = 0
+  private turnFile: string | undefined
+  /** `run/main-sdk-live` (main-wake.ts): the child's pid and when it was last said, for the Mac app. */
+  private liveFile: string | undefined
+  private liveAt = 0
+  private liveSaid = false
+  private drained: (() => void) | undefined
+  private shutdown: Promise<unknown> | undefined
+  private assistantUuid: unknown
+  private model: string | undefined
+  private watch = new MainStreamWatch()
+  private queueAge?: MainQueueAge
+  private trace?: ReturnType<typeof mainTraceStore>
+  private permissionLife = new AbortController()
+  private changingPermission: SdkQuery | null = null
+  private startedWallMs = 0
+  private started = 0
+  private due = 0
+  private attempt = -1
+  private cleanExits: number[] = []
+  private seen = false
+  private clean = false
+  private halted = false
+  /** Why the start waits for the Mac app (seal, login environment, folder profile): '' when it does not. */
+  private heldWhy = ''
+  private readonly loop = new CrashLoop()
+  private readonly chain = new MainContinuation()
+  constructor(
+    private readonly d: MainDeps,
+    private readonly home: string,
+    private readonly queryFn: SdkQueryFn = query,
+    private readonly reap: typeof stopGroup = stopGroup,
+    cards?: MainAskCards,
+    /** A Mac: asked right before the spawn, after every await. A reason says the start must not go on (runtime or app pane changed). */
+    private readonly mayLaunch?: () => Promise<string | null>,
+  ) {
+    this.processFile = join(home, 'launch/main-sdk-child.json')
+    this.asked = new MainAsks(cards, () => this.busy && !!this.child && this.state.phase === 'running', d.audit)
+  }
+  status() {
+    return { ...this.state, restarts: [...this.state.restarts] }
+  }
+  private publish() {
+    try {
+      this.d.publish(this.status(), { signin: this.signedOut(), ...(this.account ? { account: this.account } : {}) })
+    } catch {
+      this.d.audit('publish_failed')
+    }
+  }
+  /** What the SDK said about the account at the last start: the plan label and the refusal code (Health shows the code's sentence). */
+  private account: { plan_label: string | null; problem_code: AccountProblemCode | null } | undefined
+  signedOut() {
+    return this.state.needsYou?.kind === 'dialog' && this.state.needsYou.dialog === 'login'
+  }
+  launchEnv() {
+    return this.env ? { known: true, env: { ...this.env } } : null
+  }
+  turnIdle() {
+    return !this.busy && !this.owed
+  }
+  halt() {
+    if (this.halted) return
+    this.halted = true
+    if (this.busy) this.markBusy()
+    const wait = this.busy
+      ? bounded(
+          realClock,
+          new Promise<void>((r) => {
+            this.drained = r
+          }),
+          DEFAULT_BOUNDS.graceMs,
+        ).catch(() => {})
+      : Promise.resolve()
+    this.shutdown = wait.then(() => this.close(DEFAULT_BOUNDS.graceMs)).finally(() => this.bridge.close())
+  }
+  detach() {
+    if (!this.shutdown) void this.close()
+  }
+  idle() {
+    return (this.shutdown ?? this.reaping).then(() => {})
+  }
+  attachOrStart(allow: boolean) {
+    return allow ? this.start() : Promise.resolve()
+  }
+  async start() {
+    if (this.child || this.halted || this.state.phase === 'starting') return
+    if (!(await this.reaping) && !(await this.close())) return
+    this.blockedStop = undefined
+    this.attempt = -1
+    this.recheckUntil = 0
+    await this.launch()
+  }
+  private restoreProcess() {
+    let raw: string
+    try {
+      raw = readFileSync(this.processFile, 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+      throw error
+    }
+    const proc = JSON.parse(raw)
+    if (!Number.isSafeInteger(proc?.pid) || proc.pid <= 1 || typeof proc.start !== 'string' || !proc.start)
+      throw new Error('Main could not verify the previous session’s process record.')
+    this.process = { pid: proc.pid, start: proc.start }
+    this.state.panePid = proc.pid
+  }
+  private waitForChannel(note: string) {
+    const now = this.d.now()
+    if (!this.recheckUntil) this.recheckUntil = now + 30 * 60
+    this.due = now + 60
+    this.releaseHold()
+    this.state.note = note
+    this.state.phase = 'blocked'
+    this.publish()
+  }
+  private async launch() {
+    const cfg = this.d.config()
+    const previousPhase = this.state.phase
+    const hadBlockers = !!this.state.blockers?.length
+    delete this.state.blockers
+    this.state = { ...this.state, phase: 'starting', bridgeLive: false }
+    delete this.state.stopReason
+    delete this.state.needsYou
+    if (!this.heldWhy) delete this.state.note
+    if (!this.heldWhy && previousPhase !== 'blocked') this.publish() // a start that waits asks again every few seconds: it says so once, not each time
+    let stage = 'launch settings'
+    let launchClaim: string | undefined
+    try {
+      if ('error' in cfg) throw new Error(cfg.error)
+      const mac = this.d.macSdk
+      const wait = mac?.hold(cfg.agentDir)
+      if (wait) return this.hold(wait)
+      const env = buildMainEnv(this.d.loginEnv(), cfg.env)
+      this.restoreProcess()
+      if (this.process && !(await this.close()))
+        return this.waitForChannel('Main is waiting for its previous process group to stop.')
+      if (this.halted) return
+      const holders = await this.d.takeover?.(new Set(), env)
+      const blockers = holders?.filter((b) => b.resource !== 'bridge' || !this.bridge.owns(b.holderPid))
+      if (this.halted) return
+      if (blockers?.length) {
+        this.state.blockers = blockers.map(({ resource, sessionPid, folder }) => ({ resource, sessionPid, folder }))
+        if (!hadBlockers) this.d.tell?.({ kind: 'blocked', blockers, sdk: true })
+        return this.waitForChannel(blockerText(blockers[0]!, true))
+      }
+      this.recheckUntil = 0
+      // The checks above can take a while: a switch to cli, or the app's pane coming back, must not find a second Main spawned.
+      const bridgeHome = resolve(cfg.agentDir, env.TALOS_APP_HOME ?? this.home)
+      this.liveFile = join(bridgeHome, MAIN_LIVE_FILE)
+      if (this.mayLaunch) {
+        // Claim Main before reading the pane. The app checks this file before starting its own child.
+        writeJsonAtomic(this.liveFile, { pid: process.pid, at: this.d.wallMs() }, 0o600)
+        launchClaim = this.liveFile
+      }
+      const refused = await this.mayLaunch?.()
+      if (this.halted) return
+      if (refused) return this.hold(refused)
+      const id = cfg.session.id ?? this.d.newSessionId()
+      if (!cfg.session.id) this.d.saveSessionId(id)
+      const saved = this.d.sessionSaved(cfg.agentDir, id, env)
+      if (saved && !cfg.session.conversationSeen) this.d.markConversationSeen?.(id)
+      this.seen = saved || !!cfg.session.conversationSeen
+      this.state.sessionId = id
+      let options = mainSdkOptions(this.d, bridgeHome, cfg, id, this.seen, env)
+      const restored = restoredMainMode(bridgeHome, id, () => options.permissionMode ?? 'default', this.d.tell)
+      if (restored) options.permissionMode = restored
+      if (mac) {
+        const made = mac.prepare(options, cfg.agentDir, bridgeHome)
+        if ('reason' in made) return this.hold(made.reason)
+        options = made.options
+      }
+      await this.bridge.attach(options, bridgeHome)
+      if (this.halted) {
+        await this.bridge.close()
+        return
+      }
+      if (this.mayLaunch && options.mcpServers?.['talos-app']?.type === 'sdk') {
+        const wait = await this.mayLaunch()
+        if (wait || this.halted) {
+          await this.bridge.close()
+          if (wait) return this.hold(wait)
+          return
+        }
+      }
+      // Bind status and cleanup to this child. Closing a query alone can leave its bridge running.
+      this.asked.prepare(bridgeHome, cfg.agentDir, options.settingSources ?? [], options.permissionMode)
+      let started: SdkQuery | undefined
+      Object.assign(
+        options,
+        this.asked.callbacks(() => started !== undefined && started === this.child),
+      )
+      const input = sdkInput()
+      options.spawnClaudeCodeProcess = (o) => {
+        if (this.halted || this.input !== input) throw new Error('Main’s SDK launch is no longer active.')
+        const child = spawnDetached(o, { audit: this.d.audit })
+        if (child.pid !== null && child.start === null) {
+          child.proc.kill('SIGTERM')
+          throw new SdkOptionsRefused('Main’s process identity could not be verified.')
+        }
+        if (child.pid !== null && child.start !== null) {
+          this.process = { pid: child.pid, start: child.start }
+          try {
+            writeJsonAtomic(this.processFile, this.process, 0o600, { durable: true })
+          } catch {
+            child.proc.kill('SIGKILL')
+            throw new SdkOptionsRefused('Main could not save its process record.')
+          }
+          this.state.panePid = child.pid
+          this.asked.setChild(child.pid)
+          this.writeLive()
+        }
+        return child.proc
+      }
+      this.turnFile = join(bridgeHome, MAIN_TURN_FILE)
+      const marker = readJsonFile<{ session?: string; times?: unknown; at?: unknown }>(this.turnFile)
+      const cut = marker?.session === id && cutMarkerFresh(marker.at, this.d.wallMs())
+      if (cut) this.chain.restore(marker.times)
+      this.assistantUuid = undefined
+      this.model = lastFlagValue(cfg.args, '--model')
+      this.trace = mainTraceStore({ home: bridgeHome, now: this.d.wallMs, audit: this.d.audit })
+      this.queueAge = new MainQueueAge(bridgeHome)
+      this.watch = new MainStreamWatch()
+      this.lastWake = mainWake(bridgeHome)
+      this.startedWallMs = this.d.wallMs()
+      stage = 'SDK initialization'
+      this.input = input
+      const child = withoutCanUseToolShadowedWarning(() => this.queryFn({ prompt: input.iterable, options }))
+      this.permissionLife = new AbortController()
+      started = child
+      this.child = child
+      this.env = { ...env, TALOS_APP_HOME: bridgeHome, TALOS_APP_MAIN_RUNTIME: 'sdk' }
+      this.started = this.d.now()
+      const info = (await bounded(realClock, child.initializationResult(), DEFAULT_BOUNDS.initMs)) as
+        | { account?: unknown }
+        | undefined
+      if (child !== this.child || this.halted) return
+      const problem = accountProblem(info?.account, { fileToken: !!options.env?.CLAUDE_CODE_OAUTH_TOKEN })
+      const report = accountReport(info?.account as Parameters<typeof accountReport>[0], {
+        fileToken: !!options.env?.CLAUDE_CODE_OAUTH_TOKEN,
+      })
+      this.account = { plan_label: report.planLabel, problem_code: problem }
+      if (problem) {
+        stage = 'Claude sign-in'
+        this.d.audit('main_account_refused', { why: problem })
+        if (problem === 'no account report' || problem === 'not the claude.ai login')
+          this.state.needsYou = { kind: 'dialog', dialog: 'login' }
+        throw new Error(accountSentence(problem))
+      }
+      this.state.phase = 'running'
+      this.newTurnState()
+      this.releaseHold()
+      this.publish()
+      void this.pump(child, cfg.agentDir, bridgeHome)
+      if (cut && cutMarkerFresh(marker.at, this.d.wallMs())) {
+        const decision = this.chain.decide(this.d.wallMs() / 1000, ownerRequestPending(bridgeHome))
+        if (decision.refusal) {
+          removeFile(this.turnFile)
+          this.d.audit('main_continuation_refused', { why: decision.refusal })
+        } else {
+          this.d.audit('main_continuation', { count: String(decision.count) })
+          this.send(CONTINUE_PROMPT)
+        }
+      }
+    } catch (error) {
+      this.releaseHold()
+      const initError = stage === 'SDK initialization' ? classifyClaudeStartError(error, '', false) : undefined
+      if (
+        stage === 'SDK initialization' &&
+        !(error instanceof SdkOptionsRefused) &&
+        initError?.retry !== false &&
+        !('error' in cfg) &&
+        cfg.autoRestart &&
+        !this.halted
+      ) {
+        if (!(await this.close())) return this.finish('start_failed')
+        const now = this.d.now()
+        this.d.audit('main_sdk_init_failed')
+        if (!this.loop.mayRestart(now)) return this.finish('crash_loop')
+        this.clean = false
+        this.attempt++
+        this.due = now + backoffDelay(this.attempt, this.d.random())
+        this.state.phase = 'waiting_to_restart'
+        this.publish()
+        return
+      }
+      const note = initError?.message ?? startRefusalLine(error, stage)
+      this.state.note = note
+      this.d.tell?.({ kind: 'sdk_line', text: note })
+      this.d.audit('main_sdk_start_refused', { stage })
+      await this.finish('start_failed')
+    } finally {
+      if (launchClaim && !this.process) removeFile(launchClaim)
+    }
+  }
+  /** The start waits for the Mac app: one status with its words, one audit line per reason, and the next try a few seconds on. */
+  private hold(why: string) {
+    this.due = this.d.now() + MAIN_HOLD_RETRY_S
+    if (why === this.heldWhy) return
+    this.heldWhy = why
+    this.state.note = why
+    this.d.audit('main_sdk_hold', { why })
+    this.publish()
+  }
+  private releaseHold() {
+    this.heldWhy = ''
+    delete this.state.note
+  }
+  /** Does a start wait for the Mac app now? */
+  held() {
+    return this.heldWhy !== ''
+  }
+  private newTurnState() {
+    this.epoch = randomUUID()
+    this.writeLive()
+  }
+  /** Says the SDK child is up (pid and wall time). Written when it starts and again every MAIN_LIVE_REFRESH_MS from tick, turn or none. */
+  private writeLive() {
+    if (!this.process || !this.liveFile) return
+    this.liveAt = this.d.wallMs()
+    try {
+      writeJsonAtomic(
+        this.liveFile,
+        {
+          pid: this.process.pid,
+          at: this.liveAt,
+          session: this.state.sessionId,
+          ...(this.state.phase === 'running' ? { epoch: this.epoch, busy: this.busy } : {}),
+        },
+        0o600,
+      )
+    } catch {
+      if (!this.liveSaid) this.d.audit('main_live_write_failed')
+      this.liveSaid = true
+    }
+  }
+  private markBusy() {
+    if (!this.turnFile) return
+    this.markedAt = this.d.wallMs()
+    writeJsonAtomic(
+      this.turnFile,
+      { session: this.state.sessionId, times: this.chain.snapshot(), at: this.d.wallMs() },
+      0o600,
+      {
+        durable: true,
+      },
+    )
+  }
+  // A turn longer than the continuation window must still read as fresh after a halt, so the marker is written again as it streams.
+  private touchBusy() {
+    if (this.turnFile && this.d.wallMs() - this.markedAt >= MARKER_REFRESH_MS) this.markBusy()
+  }
+  private send(text: string) {
+    if (!this.input || !this.turnFile) return false
+    this.markBusy()
+    if (this.input.push(userText(text))) {
+      this.busy = true
+      this.newTurnState()
+      this.assistantUuid = undefined
+      this.watch.begin(this.d.now())
+      return true
+    }
+    removeFile(this.turnFile)
+    return false
+  }
+
+  private async pump(child: SdkQuery, agentDir: string, bridgeHome: string) {
+    const deps = { home: mainSessionHome(bridgeHome), now: this.d.wallMs, audit: this.d.audit }
+    const usage = new SdkUsageRecorder({
+      ...deps,
+      closed: this.permissionLife.signal,
+      clock: { ...realClock, now: deps.now },
+    })
+    const turnUsage = createTurnUsageHook({ ...deps, ledger: new TokenLedger(deps) })
+    let error: unknown
+    const finishedResults = new Set<string>()
+    try {
+      for await (const msg of child) {
+        if (this.child !== child) return
+        if (msg.type === 'result' && typeof msg.uuid === 'string' && msg.uuid) {
+          if (finishedResults.has(msg.uuid)) continue
+          finishedResults.add(msg.uuid)
+        }
+        usage.onMessage('main', this.state.sessionId ?? '', msg, child)
+        const rootOutput = (msg.type === 'assistant' || msg.type === 'stream_event') && msg.parent_tool_use_id === null
+        if (!this.busy && rootOutput) {
+          this.busy = true
+          this.newTurnState()
+          this.assistantUuid = undefined
+          this.watch.begin(this.d.now())
+          this.markBusy()
+        } else if (this.busy) this.touchBusy()
+        if (
+          msg.type === 'system' &&
+          msg.subtype === 'init' &&
+          isSessionId(msg.session_id) &&
+          msg.session_id !== this.state.sessionId
+        ) {
+          const cfg = this.d.config()
+          if (!('error' in cfg) && cfg.agentDir === agentDir && cfg.session.id === this.state.sessionId) {
+            this.d.saveSessionId(msg.session_id)
+            this.d.audit('session_followed', { from: this.state.sessionId ?? '', to: msg.session_id })
+            this.state.sessionId = msg.session_id
+            this.writeLive()
+            if (this.busy) this.markBusy()
+            this.seen = false
+            this.publish()
+          }
+        }
+        if (msg.type === 'system' && (msg.subtype === 'init' || msg.subtype === 'status'))
+          this.asked.setMode((msg as { permissionMode?: unknown }).permissionMode)
+        if (msg.type === 'assistant' && rootOutput) this.assistantUuid = msg.uuid
+        if (msg.type === 'assistant' && (msg as { error?: unknown }).error === 'authentication_failed') {
+          try {
+            const line = this.d.authExpired?.()
+            if (line) this.d.tell?.({ kind: 'sdk_line', text: expiryText(line) })
+          } catch {
+            this.d.audit('main_auth_expired_failed')
+          }
+        }
+        this.trace?.append('main', msg)
+        if (msg.parent_tool_use_id == null && this.watch.event(msg, this.d.now(), this.d.wallMs())) this.stuck(false)
+        if (!this.seen && (msg.type === 'assistant' || msg.type === 'result')) {
+          this.seen = true
+          if (this.state.sessionId) this.d.markConversationSeen?.(this.state.sessionId)
+        }
+        if (msg.type === 'result') {
+          turnUsage('main', msg, null) // the result carries its duration
+          this.asked.withdrawAll() // a card of the turn that ended is not the owner's to answer any more
+          const line = mainResultLine(msg)
+          if (line) {
+            let report = true
+            try {
+              report = claimSdkStop(
+                this.env?.TALOS_APP_HOME ?? this.home,
+                this.state.sessionId,
+                this.assistantUuid ?? msg.uuid,
+                this.d.wallMs(),
+              )
+            } catch {
+              this.d.audit('main_sdk_stop_line_failed')
+            }
+            if (report) this.d.tell?.({ kind: 'sdk_line', text: line })
+          }
+          this.busy = !!this.queuedPointer && !echoedUuids(msg).includes(this.queuedPointer)
+          this.newTurnState()
+          this.queuedPointer = undefined
+          if (this.busy) {
+            this.assistantUuid = undefined
+            this.watch.begin(this.d.now())
+            this.markBusy()
+            continue
+          }
+          if (this.turnFile) removeFile(this.turnFile)
+          this.drained?.()
+          this.drained = undefined
+          if (this.owed && !this.halted) {
+            this.owed = false
+            this.send(MAIN_POINTER)
+          }
+        }
+      }
+    } catch (e) {
+      error = e
+    }
+    if (this.child !== child || this.halted) return
+    if (error) this.trace?.error('main', 'Main’s connection to Claude ended.')
+    if (this.busy) this.markBusy()
+    this.state.phase = 'cleaning_up'
+    if (!(await this.close())) return this.finish('start_failed')
+    if (this.state.phase !== 'cleaning_up' || this.halted) return
+    const cfg = this.d.config()
+    if ('error' in cfg || !cfg.autoRestart) return this.finish('crashed_no_auto_restart')
+    const now = this.d.now()
+    this.clean = exitOf(error).code === 0
+    if (this.clean) {
+      this.cleanExits = this.cleanExits.filter((t) => now - t < 3600)
+      this.cleanExits.push(now)
+      if (this.cleanExits.length > MAIN_RESTART.clean_exits_per_hour) return this.finish('clean_exit_loop')
+      this.attempt = -1
+    } else {
+      if (!this.loop.mayRestart(now)) return this.finish('crash_loop')
+      this.attempt = nextAttempt(this.attempt, this.started, now)
+    }
+    this.due = now + backoffDelay(this.attempt, this.d.random())
+    this.state.phase = 'waiting_to_restart'
+    this.publish()
+  }
+  private stuck(value: boolean) {
+    if (value && !this.state.needsYou) {
+      this.state.needsYou = { kind: 'stuck' }
+      this.d.tell?.({ kind: 'needs_you', needs: this.state.needsYou })
+      this.publish()
+    } else if (!value && this.state.needsYou?.kind === 'stuck') {
+      delete this.state.needsYou
+      this.publish()
+    }
+  }
+  async tick() {
+    if (this.halted) return
+    if (this.process && this.d.wallMs() - this.liveAt >= MAIN_LIVE_REFRESH_MS) this.writeLive()
+    if (this.heldWhy && this.state.phase === 'starting' && this.d.now() >= this.due) await this.launch()
+    if (this.state.phase === 'blocked' && this.blockedStop) {
+      const reason = this.blockedStop
+      if (await this.close()) await this.finish(reason)
+      return
+    }
+    if (this.state.phase === 'blocked' && this.d.now() >= this.due && this.due <= this.recheckUntil) {
+      await this.launch()
+      return
+    }
+    if (this.state.phase === 'waiting_to_restart' && this.d.now() >= this.due) {
+      if (!this.clean) this.loop.recordRestart(this.d.now())
+      this.state.restarts = [...this.state.restarts, new Date(this.d.wallMs()).toISOString()].slice(-10)
+      this.d.audit('main_sdk_restart', { session: this.state.sessionId ?? '' })
+      await this.launch()
+    }
+    if (this.state.phase !== 'running') return
+    // the app reads the marker as "a turn is running" (MAIN_TURN_FILE): a long quiet tool call must not let it age out
+    if (this.busy) this.touchBusy()
+    const wake = mainWake(this.env?.TALOS_APP_HOME ?? this.home)
+    if (wake && wake !== this.lastWake) {
+      this.lastWake = wake
+      this.owed = true
+    }
+    if (this.owed && !this.queuedPointer) {
+      if (!this.busy) {
+        this.owed = false
+        this.send(MAIN_POINTER)
+      } else {
+        const pointer = userText(MAIN_POINTER)
+        if (this.input?.push(pointer)) {
+          this.queuedPointer = pointer.uuid
+          this.owed = false
+        }
+      }
+    }
+    const home = this.env?.TALOS_APP_HOME ?? this.home
+    const active = this.child
+    if (active)
+      void takeMainControl(
+        home,
+        this.d.wallMs,
+        () =>
+          this.child === active && !this.halted && this.state.phase === 'running'
+            ? { epoch: this.epoch, busy: this.busy }
+            : undefined,
+        () => active.interrupt(),
+        (text) => this.send(text),
+      ).catch(() => this.d.audit('main_turn_control_failed'))
+    const cfg = this.d.config()
+    if (!('error' in cfg) && this.turnIdle() && lastFlagValue(cfg.args, '--model') !== this.model) {
+      this.d.audit('main_sdk_model_changed')
+      this.state.phase = 'cleaning_up'
+      await this.finish('model_changed')
+      return
+    }
+    this.stuck(this.watch.stalled(this.busy, this.d.now(), this.d.wallMs(), this.queueAge?.oldest()))
+    const child = this.child
+    if (child && this.state.sessionId && this.changingPermission !== child) {
+      this.changingPermission = child
+      // A stuck control call must leave tick, restart and stop available.
+      void applyMainPermission(home, child, this.startedWallMs, this.d.wallMs(), this.state.sessionId, {
+        closed: this.permissionLife.signal,
+        asks: this.asked,
+        tell: this.d.tell,
+      })
+        .then((text) => {
+          if (child === this.child && text) this.d.tell?.({ kind: 'sdk_line', text })
+        })
+        .catch(() => this.d.audit('main_sdk_permission_request_failed'))
+        .finally(() => {
+          if (this.changingPermission === child) this.changingPermission = null
+        })
+    }
+    const status = this.d.readBridgeStatus?.(this.env?.TALOS_APP_HOME)
+    const stamp = Date.parse(status?.updated_at ?? '')
+    const live =
+      !!this.process &&
+      status?.mode === 'live' &&
+      status.relay?.connected === true &&
+      stamp >= this.startedWallMs &&
+      this.d.wallMs() - stamp < MAIN_RESTART.bridge_status_max_age_s * 1000 &&
+      (this.bridge.owns(status.pid) || this.d.identity.processGroup(status.pid) === this.process.pid)
+    if (live !== this.state.bridgeLive) {
+      this.state.bridgeLive = live
+      this.publish()
+    }
+  }
+  private close(graceMs = 0) {
+    this.bridge.endSession()
+    this.queueAge?.close()
+    this.queueAge = undefined
+    this.trace?.close()
+    this.trace = undefined
+    const q = this.child
+    this.permissionLife.abort()
+    this.child = null
+    this.asked.withdrawAll()
+    this.asked.clear()
+    this.input?.end()
+    this.input = null
+    q?.close()
+    this.queuedPointer = undefined
+    this.busy = false
+    this.env = null
+    this.state.bridgeLive = false
+    const proc = this.process
+    if (proc && !this.reapInFlight) {
+      this.reapInFlight = true
+      this.reaping = this.reap(proc.pid, proc.start, DEFAULT_BOUNDS, { identity: this.d.identity }, graceMs).then(
+        (result) => {
+          this.reapInFlight = false
+          if (result !== 'alive') {
+            removeFile(this.processFile)
+            this.process = null
+            this.state.panePid = null
+            // only now: the app reads the file as "the child is running", so it goes after the child has
+            if (this.liveFile) removeFile(this.liveFile)
+          }
+          return result !== 'alive'
+        },
+      )
+    }
+    return this.reaping
+  }
+  private async finish(reason: EndReason): Promise<void> {
+    const gone = await this.close(reason === 'user' || reason === 'model_changed' ? DEFAULT_BOUNDS.graceMs : 0)
+    if (!gone) {
+      if (!this.blockedStop) {
+        this.d.audit('main_sdk_group_still_running')
+        this.d.tell?.({ kind: 'needs_you', needs: { kind: 'start_stalled' } })
+      }
+      this.blockedStop = reason
+      this.state.phase = 'blocked'
+      this.state.needsYou = { kind: 'start_stalled' }
+      this.publish()
+      return
+    }
+    if (this.blockedStop) delete this.state.needsYou
+    this.blockedStop = undefined
+    if (reason === 'model_changed') return this.start()
+    this.state.phase = 'stopped'
+    this.state.stopReason = reason
+    this.publish()
+    if (reason !== 'user' && !(reason === 'start_failed' && this.state.note)) this.d.tell?.({ kind: 'stopped', reason })
+  }
+  async stop(opts: { quiet?: boolean } = {}) {
+    if (this.turnFile) removeFile(this.turnFile)
+    this.owed = false
+    this.releaseHold()
+    delete this.state.needsYou
+    delete this.state.blockers
+    this.recheckUntil = 0
+    this.state.phase = 'stopping'
+    await this.finish('user')
+    if (!opts.quiet) this.d.tell?.({ kind: 'stopped', reason: 'user' })
+  }
+}

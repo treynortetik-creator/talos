@@ -5,6 +5,8 @@ import { PEER_CHAIN_MAX } from '@talos-app/protocol'
 import { defaultThreadRef } from './context.ts'
 import type { Inbound } from './inbound.ts'
 import type { Item, Of } from './inbound-shared.ts'
+import { landFleet } from './peer/fleet-arrival.ts'
+import { landFleetStatus } from './peer/fleet-follower.ts'
 import { peerMessageNotification } from './peer/notify.ts'
 import { inboundPeerByConn, PEER_ROTATE_GRACE_MS } from './peer/records.ts'
 import { deletePeerSecretFile } from './peer/secret-file.ts'
@@ -55,14 +57,22 @@ export const peerFrames = {
         in_reply_to: msg.in_reply_to ?? null,
         at: ctx.clock.now(),
       })
-    const thread = defaultThreadRef(ctx)
-    await svc.row(
-      `From ${peer}${msg.label ? ` (${msg.label})` : ''}: ${glimpse(msg.text)}`,
-      msg.label,
-      `${peer} → Talos`,
-      thread,
-    )
-    await ctx.emit(peerMessageNotification({ thread, peer, msg, chain, ts: f.received_at }))
+    if (msg.kind === 'fleet') {
+      // a fleet message goes to the fleet lead's thread as trust=agent (fleet-arrival.ts), never to Main as outside text
+      await landFleet(ctx, svc, { peer, msg, ts: f.received_at, replay: had !== undefined, chain })
+    } else if (msg.kind === 'fleet_status') {
+      // a job-status request or report: read-only, shown to nobody, and no thread is woken (fleet-follower.ts)
+      landFleetStatus(ctx, svc, { peer, msg })
+    } else {
+      const thread = defaultThreadRef(ctx)
+      await svc.row(
+        `From ${peer}${msg.label ? ` (${msg.label})` : ''}: ${glimpse(msg.text)}`,
+        msg.label,
+        `${peer} → Talos`,
+        thread,
+      )
+      await ctx.emit(peerMessageNotification({ thread, peer, msg, chain, ts: f.received_at }))
+    }
     svc.ledger.markEmitted(msg.id)
     // The first message of this connection has arrived: the creator's secret file (an agent run of `peer create`) has done its job.
     // After a `peer rotate` the old secret works for 24 hours, so a message inside that window may still be signed with it and

@@ -188,15 +188,21 @@ describe('OC1: the hub socket', () => {
     writeNonce(hh.home, 'trip')
     const hubServer = hh.bridge.hub
     expect(hubServer).toBeDefined()
-    expect(hubServer?.checkHello({ thread_id: 'trip', pid: process.pid, nonce: NONCE })?.code).toBe('not_owner')
-    writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() } })
-    expect(hubServer?.checkHello({ thread_id: 'trip', pid: process.pid, nonce: NONCE })).toBeNull()
-    expect(hubServer?.checkHello({ thread_id: 'trip', pid: process.pid, nonce: 'x'.repeat(20) })?.code).toBe(
+    expect(hubServer?.checkHello({ thread_id: 'trip', pid: process.pid, nonce: NONCE }, process.pid)?.code).toBe(
       'not_owner',
     )
-    expect(hubServer?.checkHello({ thread_id: 'shared_one', pid: process.pid, nonce: NONCE })?.code).toBe('not_owner')
+    writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() } })
+    expect(hubServer?.checkHello({ thread_id: 'trip', pid: process.pid, nonce: NONCE }, process.pid)).toBeNull()
+    expect(
+      hubServer?.checkHello({ thread_id: 'trip', pid: process.pid, nonce: 'x'.repeat(20) }, process.pid)?.code,
+    ).toBe('not_owner')
+    expect(hubServer?.checkHello({ thread_id: 'shared_one', pid: process.pid, nonce: NONCE }, process.pid)?.code).toBe(
+      'not_owner',
+    )
     // a dead pid (no process group) is refused
-    expect(hubServer?.checkHello({ thread_id: 'trip', pid: 2 ** 22 + 17, nonce: NONCE })?.code).toBe('not_owner')
+    expect(hubServer?.checkHello({ thread_id: 'trip', pid: 2 ** 22 + 17, nonce: NONCE }, process.pid)?.code).toBe(
+      'not_owner',
+    )
     // the real path: the client gets `refused`, not `welcome`
     writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() + 999_999 } })
     const w = await startWorker(hh.home, hh.relay.httpUrl, false)
@@ -843,6 +849,20 @@ describe("OC1: workers.status carries Main's own wait", () => {
         ...(needs_you ? { needs_you } : {}),
       }),
     )
+
+  test('worker status reports the inherited runtime even before the first start', async () => {
+    const hh = await hub()
+    for (const on of [true, false]) {
+      Object.defineProperty(hh.bridge.ctx.config, 'sdkDefault', { value: on, configurable: true })
+      hh.bridge.optionCTick()
+      const frame = await hh.relay.expectFrame(
+        'workers.status',
+        (f) => f.status.threads.some((t) => t.thread_id === 'trip' && t.runtime === (on ? 'sdk' : 'cli')),
+        { direction: 'from_bridge' },
+      )
+      expect(frame.status.threads.find((t) => t.thread_id === 'trip')?.state).toBe('off')
+    }
+  })
 
   test('a fresh main-restart-check.json with needs_you: main_needs_you, known kinds only; stale or none: nothing', async () => {
     const hh = await hub()

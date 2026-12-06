@@ -57,7 +57,7 @@ extension Supervisor {
   /// Whether this launch is not the one the owner confirmed, and what differs (names only). nil = it is the confirmed one.
   func launchChangedPieces(_ l: Launch) -> [String]? {
     guard !LaunchSeal.isConfirmed(config, fingerprint: l.fingerprint, parts: l.parts, trust: options.launchTrust) else { return nil }
-    guard config.confirmedLaunch != nil, config.confirmedLaunchMac != nil, config.confirmedLaunch != l.fingerprint else { return [] }
+    guard config.confirmedLaunch != nil, config.hasLaunchMac, config.confirmedLaunch != l.fingerprint else { return [] }
     return DesktopConfig.changedPieces(confirmed: config.confirmedLaunchParts, now: l.parts)
   }
 

@@ -173,7 +173,8 @@ describe('a worker is held to its own thread, tool by tool (callTool -> workerRe
     'set_thread_instructions',
   ]
   // takes no thread id; lead-only, checked by its handler (worker-tool-lock.test.ts, restart-main.test.ts)
-  const LEAD_ONLY_TOOLS = ['restart_main']
+  // fleet_send and fleet_status check the owner's fleet_lead mark themselves (test/peer/fleet*.test.ts)
+  const LEAD_ONLY_TOOLS = ['restart_main', 'fleet_send', 'fleet_status']
   // take no thread id; they talk to this Mac's Talos app over its screen socket (screen-tools.test.ts)
   const SCREEN_TOOLS = [
     'screen_shot',

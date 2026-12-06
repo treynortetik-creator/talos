@@ -41,12 +41,9 @@ const EMPTY: MessageT[] = []
  */
 export function orderTimelineRows(messages: MessageT[], cards: CardT[], nowMs: number = Date.now()): Row[] {
   const withMessage = new Set(messages.filter((m) => m.kind === 'card' && m.card_id).map((m) => m.card_id))
-  // Messages order by the relay's seq only (one clock). Rows with no seq yet (optimistic or queued local items) go after
-  // the last stored row; the client's own time orders only those. A card is the exception. Only a card that still needs
-  // the owner (pending, not expired) stays at the bottom, where it cannot be missed. Every other card (killed, revised,
-  // approved and waiting on the agent, finished, failed, expired, replaced) is past: it takes its place among the stored
-  // rows by the time the owner acted on it, or by its creation time when they never did. Its row time is that same time,
-  // so the day divider agrees with where it sits.
+  // Stored messages, including pending cards, follow the relay's sequence. Local messages and waiting cards without
+  // a sequence follow the stored rows. Decided cards sit in history at their action time (or creation time if nobody
+  // acted), and that same time puts the day divider in the right place.
   const stored: Row[] = []
   const local: Row[] = []
   const past: Row[] = []
@@ -54,10 +51,11 @@ export function orderTimelineRows(messages: MessageT[], cards: CardT[], nowMs: n
   const waiting = (c: CardT | undefined) => c !== undefined && needsOwnerNow(c, nowMs)
   for (const m of messages) {
     const c = m.kind === 'card' && m.card_id ? byId.get(m.card_id) : undefined
-    if (m.seq !== undefined) stored.push({ key: m.id, at: m.created_at, message: m })
-    else if (m.kind === 'card' && m.card_id && !waiting(c))
-      past.push({ key: m.id, at: c ? placedAt(c) : m.created_at, message: m })
-    else local.push({ key: m.id, at: m.created_at, message: m })
+    const row = { key: m.id, at: m.created_at, message: m }
+    // A sequenced card stays in place until we know its state has left pending.
+    if (m.seq !== undefined && (c === undefined || c.state === 'pending')) stored.push(row)
+    else if (m.kind === 'card' && m.card_id && !waiting(c)) past.push({ ...row, at: c ? placedAt(c) : row.at })
+    else local.push(row)
   }
   for (const c of cards) {
     if (withMessage.has(c.id)) continue
@@ -66,7 +64,15 @@ export function orderTimelineRows(messages: MessageT[], cards: CardT[], nowMs: n
   }
   stored.sort((a, b) => (a.message?.seq ?? 0) - (b.message?.seq ?? 0))
   local.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)) // stable: ties keep insertion order
-  past.sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+  past.sort((a, b) => {
+    const byTime = Date.parse(a.at) - Date.parse(b.at)
+    if (byTime) return byTime
+    // A card's ID stays the same when its history message arrives. Use it to break time ties across sources.
+    const aId = a.message?.card_id ?? a.key
+    const bId = b.message?.card_id ?? b.key
+    if (aId === bId) return 0
+    return aId < bId ? -1 : 1
+  })
   const merged: Row[] = []
   let i = 0
   for (const r of stored) {
@@ -89,7 +95,18 @@ export function orderTimelineRows(messages: MessageT[], cards: CardT[], nowMs: n
 }
 
 /** Key of the oldest stored message row: it changes on every page of older messages, even when a card stays first. */
-export const oldestStoredKey = (rows: Row[]): string | undefined => rows.find((r) => r.message?.seq !== undefined)?.key
+export function oldestStoredKey(rows: Row[]): string | undefined {
+  let oldest: string | undefined
+  let firstSeq = Infinity
+  for (const row of rows) {
+    const seq = row.message?.seq
+    if (seq !== undefined && seq < firstSeq) {
+      firstSeq = seq
+      oldest = row.key
+    }
+  }
+  return oldest
+}
 
 /** The thread's rows: its messages plus its cards, ordered by `orderTimelineRows`. */
 export function useTimelineRows(threadId: string): { rows: Row[]; messages: MessageT[]; cards: CardT[] } {

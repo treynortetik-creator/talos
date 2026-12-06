@@ -15,7 +15,7 @@
 // clone on macOS and a reflink where Linux has one (a plain copy otherwise). A folder over the cap is not copied.
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { copyFile, lstat, mkdtemp, readdir, realpath, rename, rm, stat, utimes } from 'node:fs/promises'
+import { chmod, copyFile, lstat, mkdtemp, readdir, realpath, rename, rm, stat, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { ensureDir } from '../fsutil.ts'
@@ -285,7 +285,7 @@ type IgnoredRecord = {
 /** The names a listing is about: a restore's own probe and temp files are nobody's. */
 const ownNames = (p: string) => {
   const name = p.split('/').pop() ?? ''
-  return !!p && !name.startsWith(PROBE_PREFIX) && !name.startsWith(RESTORE_TMP_PREFIX)
+  return !!p && !name.startsWith(PROBE_PREFIX) && !isRestoreTmpName(name)
 }
 
 /** [size, digest] of each file now (the digest only within ignored-digest.ts's bounds). `gone`: one was gone while listed, so its state then is not known. */
@@ -495,9 +495,14 @@ export async function copyIndex(from: string, to: string): Promise<void> {
 export const PROBE_PREFIX = '.talos-undo-probe-'
 /** A restore's temp file, written next to the file it puts back: one a kill leaves behind is nobody's file. */
 export const RESTORE_TMP_PREFIX = '.talos-restore-'
+export const RESTORE_TMP_BYTES = 6
+const RESTORE_TMP_HEX = '[0-9a-f]'.repeat(RESTORE_TMP_BYTES * 2)
+const RESTORE_TMP_SUFFIX = new RegExp(`^${RESTORE_TMP_HEX}$`, 'u')
+export const isRestoreTmpName = (name: string): boolean =>
+  name.startsWith(RESTORE_TMP_PREFIX) && RESTORE_TMP_SUFFIX.test(name.slice(RESTORE_TMP_PREFIX.length))
 /** The pathspecs that keep probe files and a restore's temp files out of a git point, at any depth. */
 const NO_PROBES = `:(exclude,glob)**/${PROBE_PREFIX}*`
-const NO_RESTORE_TMPS = `:(exclude,glob)**/${RESTORE_TMP_PREFIX}*`
+const NO_RESTORE_TMPS = `:(exclude,glob)**/${RESTORE_TMP_PREFIX}${RESTORE_TMP_HEX}`
 
 /** True when `p` is `dir` or anywhere under it. */
 export const inside = (p: string, dir: string) => p === dir || p.startsWith(dir.endsWith(sep) ? dir : dir + sep)
@@ -541,7 +546,7 @@ async function namesOf(dir: string): Promise<Set<string>> {
       const name = Buffer.from(raw)
       const text = name.toString('utf8')
       // a restore's own temp file, left by a crash, is nobody's file at any depth (the copy drops it)
-      if ((!rel.length && text.startsWith(PROBE_PREFIX)) || text.startsWith(RESTORE_TMP_PREFIX)) continue
+      if ((!rel.length && text.startsWith(PROBE_PREFIX)) || isRestoreTmpName(text)) continue
       const p = rel.length ? Buffer.concat([rel, Buffer.from('/'), name]) : name
       out.add(p.toString('hex'))
       // a name gone since its folder was read is still a name (the compare then fails on it), never a folder to walk
@@ -557,7 +562,7 @@ async function namesOf(dir: string): Promise<Set<string>> {
 async function dropRestoreTmps(dir: string): Promise<void> {
   for (const e of await readdir(dir, { withFileTypes: true })) {
     const p = join(dir, e.name)
-    if (e.name.startsWith(RESTORE_TMP_PREFIX)) await rm(p, { recursive: !e.isSymbolicLink(), force: true })
+    if (isRestoreTmpName(e.name)) await rm(p, { recursive: !e.isSymbolicLink(), force: true })
     else if (e.isDirectory()) await dropRestoreTmps(p)
   }
 }
@@ -567,12 +572,34 @@ async function sameNames(a: string, b: string): Promise<boolean> {
   return x.size === y.size && [...x].every((n) => y.has(n))
 }
 
+/** A partial copy can inherit modes that prevent its removal. Only change directories inside that copy. */
+async function discardPartialCopy(part: string): Promise<void> {
+  try {
+    await rm(part, { recursive: true, force: true })
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code
+    // Bun reports a read-only folder it could not empty as ENOTEMPTY, Node as EACCES or EPERM
+    if (code !== 'EACCES' && code !== 'EPERM' && code !== 'ENOTEMPTY') throw e
+    const makeRemovable = async (path: string): Promise<void> => {
+      const info = await lstat(path)
+      if (!info.isDirectory()) return
+      if ((info.mode & 0o700) !== 0o700) await chmod(path, info.mode | 0o700)
+      for (const entry of await readdir(path, { withFileTypes: true })) {
+        if (entry.isDirectory()) await makeRemovable(join(path, entry.name))
+      }
+    }
+    await makeRemovable(part)
+    await rm(part, { recursive: true, force: true })
+  }
+}
+
 async function copySnapshot(
   o: SnapshotOpts,
   folder: string,
   env: Record<string, string | undefined>,
 ): Promise<Snapshot> {
   let root = folder
+  let part: string | undefined
   const notSaved = (why: string): Snapshot => ({ state: 'not_saved', kind: 'copy', root, why })
   try {
     root = await realpath(folder)
@@ -583,7 +610,7 @@ async function copySnapshot(
     ensureDir(o.undoDir)
     ensureDir(join(o.undoDir, o.thread))
     const dest = join(o.undoDir, o.thread, o.turn)
-    const part = `${dest}.part-${randomBytes(4).toString('hex')}`
+    part = `${dest}.part-${randomBytes(4).toString('hex')}`
     // cp by full path: the PATH given may not have it. A clone first; a plain copy where the disk or cp cannot clone.
     const cp = ['/bin/cp', '/usr/bin/cp'].find((c) => existsSync(c))
     if (!cp) return notSaved('no cp')
@@ -609,7 +636,7 @@ async function copySnapshot(
         // and a.txt, and a restore would then take the other for a new file. Not trusted, so not saved
         const same = await sameNames(root, part).catch(() => undefined)
         if (same !== true) {
-          await rm(part, { recursive: true, force: true })
+          await discardPartialCopy(part)
           return notSaved(same === false ? NAMES_DIFFER : 'the names could not be compared')
         }
         await rm(dest, { recursive: true, force: true })
@@ -617,11 +644,19 @@ async function copySnapshot(
         return { state: 'ready', kind: 'copy', root, path: dest }
       }
       last = r.stderr || `cp exited ${r.code}`
-      await rm(part, { recursive: true, force: true })
+      await discardPartialCopy(part)
       if (o.signal?.aborted) return notSaved('stopped')
     }
     return notSaved(last)
   } catch (e) {
-    return notSaved((e as Error).message)
+    const why = (e as Error).message
+    if (part) {
+      try {
+        await discardPartialCopy(part)
+      } catch (cleanup) {
+        return notSaved(`${why}. Could not remove the partial copy: ${(cleanup as Error).message}`)
+      }
+    }
+    return notSaved(why)
   }
 }

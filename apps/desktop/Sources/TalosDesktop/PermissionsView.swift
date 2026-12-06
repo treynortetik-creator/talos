@@ -94,6 +94,7 @@ enum ScreenSetupShared {
 /// no (with a button to allow it) and Not asked yet (folded away; macOS asks the first time a task needs it). Live checks where macOS
 /// has a read-only one; folder and Automation prompts only when the owner presses Ask now. Every row is a warning; nothing blocks (D10).
 struct PermissionsView: View {
+  @ObservedObject var model: SupervisorController
   @State private var asked: Set<PermissionsModel.Kind> = []
   @State private var tick = 0
   /// What macOS says about notifications; nil until it has answered (or when there is no app bundle to ask for).
@@ -328,7 +329,7 @@ struct PermissionsView: View {
             Spacer()
           }
           SettingsDivider()
-          ScreenAllowedAppsSection()
+          ScreenAllowedAppsSection(model: model)
         }
         .padding(.horizontal, 18).padding(.vertical, 14)
       }

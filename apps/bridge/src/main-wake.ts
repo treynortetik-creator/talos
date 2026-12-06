@@ -1,0 +1,251 @@
+import { randomUUID } from 'node:crypto'
+import { lstatSync } from 'node:fs'
+import { join } from 'node:path'
+import type { SessionStateT } from '@talos-app/protocol'
+import { readJsonFile, removeFile, writeFileAtomic } from './fsutil.ts'
+import { readSmallFile } from './small-file.ts'
+export const MAIN_POINTER = 'Talos: new message for the main session. Call read_inbound.'
+export const MAIN_WAKE_FILE = 'run/main-sdk-wake'
+/** The cut-turn marker the SDK host leaves while a turn runs (supervisor/main-sdk.ts). */
+export const MAIN_TURN_FILE = 'run/main-sdk-turn'
+/**
+ * What a reader (the Mac app: "the SDK Main has a turn running") treats as running: the file is there and its `at` (wall-clock ms) is
+ * younger than this. The host writes it again at least every 60 s while a turn runs, even with no stream event, so an older one is a
+ * supervisor that left mid-turn (the file stays then, for the restart continuation) and no turn is running.
+ */
+export const MAIN_TURN_STALE_MS = 150_000
+
+export function raiseMainWake(home: string) {
+  writeFileAtomic(join(home, MAIN_WAKE_FILE), randomUUID())
+}
+export function mainWake(home: string) {
+  const f = readSmallFile(join(home, MAIN_WAKE_FILE), 36)
+  return f.kind === 'data' ? f.text : null
+}
+
+/**
+ * The two files the Mac app and this supervisor read of each other for Main (both under `<home>/run/`, JSON with a wall-clock `at` in ms):
+ *  - `main-sdk-live` (ours): `{pid, at}`, the supervisor's pid while claiming a Mac launch, then the SDK query child's pid. Refreshed every
+ *    MAIN_LIVE_REFRESH_MS while it lives; removed only after the child is gone. The app reads "SDK Main is running" from it.
+ *  - `main-app-pane` (the app's): `{active: "cli"|"sdk", pane_pid, at}`, written again at least every 30 s while the app runs.
+ */
+export const MAIN_LIVE_FILE = 'run/main-sdk-live'
+export const MAIN_LIVE_REFRESH_MS = 30_000
+export const MAIN_APP_PANE_FILE = 'run/main-app-pane'
+/** Beside it, the app writes the epoch milliseconds of the hold's FIRST write (every refresh writes it again, unchanged). The cap below is
+ * measured from it, not from the latest rewrite of the word. Absent, unreadable or left over: the file's own time, as before (#371 item 3). */
+export const MAIN_SWITCH_FIRST_FILE = 'run/main-sdk-switch-first'
+/** The first time of the hold the owner was last told about (the 15-minute notice), so a restart does not tell again. */
+export const MAIN_SWITCH_TOLD_FILE = 'run/main-sdk-switch-told'
+/** All four, for the guards' write-deny lists (guards/rules.ts), in the order they follow `run/main-sdk-switch` there and in the OS sandbox: the switch hold's first-time and told files, and the pane and live files
+ * (writing 0 to the first-time file would release the hold at once). */
+export const MAIN_APP_SIGNAL_FILES = [
+  MAIN_SWITCH_FIRST_FILE,
+  MAIN_SWITCH_TOLD_FILE,
+  MAIN_APP_PANE_FILE,
+  MAIN_LIVE_FILE,
+] as const
+/** A stamp older than this is stale (both files above). */
+export const STAMP_MAX_AGE_MS = 90_000
+/** A stamp more than this ahead of our clock is not trusted: a clock that jumped, or a file written to outlast its time. */
+export const STAMP_FUTURE_SLACK_MS = 5_000
+
+export type StampAge = 'fresh' | 'stale' | 'future'
+export function stampAge(at: unknown, now: number, maxAge = STAMP_MAX_AGE_MS): StampAge | 'invalid' {
+  if (typeof at !== 'number' || !Number.isFinite(at)) return 'invalid'
+  if (at - now > STAMP_FUTURE_SLACK_MS) return 'future'
+  return now - at <= maxAge ? 'fresh' : 'stale'
+}
+const toldFuture = new Set<string>()
+/** A stamp from the future is audited once per file and value, then treated as absent. */
+export function futureOnce(file: string, at: number, audit?: (event: string, fields?: Record<string, string>) => void) {
+  const key = `${file}\0${at}`
+  if (toldFuture.has(key)) return
+  if (toldFuture.size > 64) toldFuture.clear()
+  toldFuture.add(key)
+  audit?.('main_stamp_in_future', { file })
+}
+
+export const MAIN_SWITCH_FILE = 'run/main-sdk-switch'
+/** A hold older than this is ignored. The supervisor writes it again well inside this while it still waits. */
+export const MAIN_SWITCH_MAX_AGE_MS = 120_000
+export const MAIN_SWITCH_REFRESH_MS = 30_000
+/** The app's hold: it rewrites the file every 30 s while its agent lock is held, so on a Mac a hold the lock stands behind counts up to this. */
+export const APP_HOLD_LOCKED_MAX_AGE_MS = 15 * 60_000
+
+function pidAlive(pid: number) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+/** What the Mac app writes into the same file while it stops its pane for a switch (SupervisorMainRuntime.swift `holdMainInbound`): the word,
+ * nothing else, so a bridge that only knows the word (an adopted pane's child after an app update) still sees the hold. */
+export const APP_HOLD_WORD = 'queue'
+/** A hold the app keeps refreshing is let go after this long, measured from its first time. */
+export const APP_HOLD_CAP_MS = APP_HOLD_LOCKED_MAX_AGE_MS
+/**
+ * The app's hold: the file holds exactly its word. `at` is the file's own time (the app writes it again every 30 s while it waits and
+ * removes it when its stop is done); `firstAt` is the time the first-time file names when that file is usable: a number, written within
+ * the hold's own bound before the hold's last write (so one left by an earlier switch does not count), and not ahead of `now` (audited
+ * once, then the file time counts). A time more than STAMP_FUTURE_SLACK_MS ahead of `now` is not trusted: audited once, and no hold.
+ */
+export function appSwitchHold(
+  home: string,
+  now = Date.now(),
+  audit?: (event: string, fields?: Record<string, string>) => void,
+): { at: number; firstAt?: number } | null {
+  const path = join(home, MAIN_SWITCH_FILE)
+  const f = readSmallFile(path, 128)
+  if (f.kind !== 'data' || f.text.trim() !== APP_HOLD_WORD) return null
+  try {
+    const at = lstatSync(path).mtimeMs
+    if (stampAge(at, now) === 'future') {
+      futureOnce(MAIN_SWITCH_FILE, at, audit)
+      return null
+    }
+    return { at, ...firstOf(home, at, now, audit) }
+  } catch {
+    return null
+  }
+}
+function firstOf(
+  home: string,
+  at: number,
+  now: number,
+  audit?: (event: string, fields?: Record<string, string>) => void,
+): { firstAt?: number } {
+  const path = join(home, MAIN_SWITCH_FIRST_FILE)
+  const f = readSmallFile(path, 32)
+  if (f.kind !== 'data' || !/^\d{1,15}$/.test(f.text.trim())) return {}
+  try {
+    if (lstatSync(path).mtimeMs < at - MAIN_SWITCH_MAX_AGE_MS) return {} // left by an earlier switch
+  } catch {
+    return {}
+  }
+  const named = Number(f.text.trim())
+  if (named - now > STAMP_FUTURE_SLACK_MS) {
+    futureOnce(MAIN_SWITCH_FIRST_FILE, named, audit)
+    return {}
+  }
+  return named > now ? {} : { firstAt: named }
+}
+
+/** Is the app's hold standing, and has it run past the cap? `capped` is the hold's first time when it is fresh but older than the cap. */
+export type MainSwitchState = { pending: boolean; capped?: number }
+
+/** The hold names the supervisor that wrote it and when. A hold from a supervisor that is gone (a crash never released it),
+ * one nobody has written again within the bound, or one in an unknown shape, does not count.
+ * `appLock`: on a Mac, whether the app's agent lock is held now (the caller asks; undefined = cannot tell). */
+export function mainSwitchPending(
+  home: string,
+  now = Date.now(),
+  macApp = process.platform === 'darwin',
+  appLock?: boolean,
+  audit?: (event: string, fields?: Record<string, string>) => void,
+) {
+  return mainSwitchState(home, now, macApp, appLock, audit).pending
+}
+/** `mainSwitchPending` and, for the app's hold, whether the cap released it (so the caller can tell the owner once). */
+export function mainSwitchState(
+  home: string,
+  now = Date.now(),
+  macApp = process.platform === 'darwin',
+  appLock?: boolean,
+  audit?: (event: string, fields?: Record<string, string>) => void,
+): MainSwitchState {
+  // a Mac only: the app's own hold counts while it is fresh, and, with the app's lock held (the app runs and rewrites it), up to a
+  // longer bound: a slow stop must not let the bridge deliver into a pane that is being stopped. The longer bound is measured from the
+  // hold's FIRST time (the app carries it across its rewrites), else from the file's time (the older format).
+  const app = macApp ? appSwitchHold(home, now, audit) : null
+  if (app) {
+    const fresh = now - app.at <= (appLock === true ? APP_HOLD_LOCKED_MAX_AGE_MS : MAIN_SWITCH_MAX_AGE_MS)
+    if (!fresh) return { pending: false }
+    if (app.firstAt !== undefined && now - app.firstAt > APP_HOLD_CAP_MS) return { pending: false, capped: app.firstAt }
+    return { pending: true }
+  }
+  const pending = legacyHoldPending(home, now, audit)
+  return { pending }
+}
+function legacyHoldPending(
+  home: string,
+  now: number,
+  audit?: (event: string, fields?: Record<string, string>) => void,
+): boolean {
+  const f = readSmallFile(join(home, MAIN_SWITCH_FILE), 128)
+  if (f.kind !== 'data') return false
+  let hold: { pid?: unknown; at?: unknown }
+  try {
+    hold = JSON.parse(f.text)
+  } catch {
+    return false
+  }
+  if (typeof hold?.pid !== 'number' || !Number.isInteger(hold.pid) || hold.pid <= 0) return false
+  if (typeof hold.at !== 'number' || now - hold.at > MAIN_SWITCH_MAX_AGE_MS) return false
+  if (hold.at - now > STAMP_FUTURE_SLACK_MS) {
+    futureOnce(MAIN_SWITCH_FILE, hold.at, audit)
+    return false
+  }
+  return pidAlive(hold.pid)
+}
+export function holdMainInbound(home: string, hold: boolean, now = Date.now()) {
+  const path = join(home, MAIN_SWITCH_FILE)
+  if (hold) return writeFileAtomic(path, JSON.stringify({ pid: process.pid, at: now }))
+  // only a hold that is ours, or one whose writer is gone: the app's word, or a live supervisor's hold, is never removed here
+  const f = readSmallFile(path, 128)
+  if (f.kind !== 'data') return
+  try {
+    const pid = (JSON.parse(f.text) as { pid?: unknown } | null)?.pid
+    if (typeof pid === 'number' && Number.isInteger(pid) && pid > 0 && (pid === process.pid || !pidAlive(pid)))
+      removeFile(path)
+  } catch {
+    // the app's word (not JSON) or anything unknown stays
+  }
+}
+
+/** A worker may itself be named main. Keep Main's own trace, limits and ledger in its own directory. */
+export const mainSessionHome = (home: string) => join(home, 'threads', 'main-session')
+
+export function sdkMainState(home: string, now: number): { epoch?: string; state: SessionStateT } | undefined {
+  const live = readJsonFile<{ session?: string; at?: number; epoch?: string; busy?: boolean }>(
+    join(home, MAIN_LIVE_FILE),
+  )
+  if (
+    typeof live?.session !== 'string' ||
+    !live.session ||
+    live.session.length > 64 ||
+    typeof live.at !== 'number' ||
+    stampAge(live.at, now) !== 'fresh'
+  )
+    return
+  const epoch = typeof live.epoch === 'string' && live.epoch.length === 36 ? live.epoch : undefined
+  return {
+    ...(epoch ? { epoch } : {}),
+    state: {
+      session_id: live.session,
+      scope: 'main',
+      source: 'hooks',
+      capabilities: epoch ? [live.busy ? 'stop' : 'compact'] : [],
+      busy: live.busy === true,
+      ...(epoch && live.busy ? { turn_id: epoch } : {}),
+      surfaces: [],
+      rate_limits: [],
+      at: new Date(live.at).toISOString(),
+    },
+  }
+}
+
+/** A live mod can still report context, inventory capabilities and model. Only the SDK host knows the interruptible turn. */
+export function withSdkMainTurn(mod: SessionStateT | undefined, sdk: SessionStateT | undefined) {
+  if (!sdk) return mod
+  if (!mod || mod.session_id !== sdk.session_id) return sdk
+  const { turn_id: _turn, ...rest } = mod
+  return {
+    ...rest,
+    ...(sdk.turn_id ? { turn_id: sdk.turn_id } : {}),
+    busy: sdk.busy === true,
+    capabilities: [...mod.capabilities.filter((c) => c !== 'stop' && c !== 'compact'), ...sdk.capabilities],
+  }
+}

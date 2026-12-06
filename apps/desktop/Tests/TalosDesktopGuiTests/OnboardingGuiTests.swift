@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import SwiftUI
 import Testing
@@ -65,6 +66,7 @@ final class FakeApps: AppActivating, @unchecked Sendable {
 final class Counts {
   var reinstalls = 0
   var provisions = 0
+  var permissionChoices: [PermissionMode] = []
   var agentStarts = 0
   var startNeedsServer: [Bool] = []
   /// What the next starts answer: each is a reason the start failed; empty means the start works.
@@ -81,6 +83,32 @@ final class Counts {
   var markerDuringProvision: [Bool] = []
   var ignoredSpace: [Bool] = []
   var hellos: [Bool] = []
+  /// What `talos-app ready --json` answers (nil: it could not be read).
+  var facts: ReadyFacts?
+  var factReads = 0
+  var installs = 0
+  var installOk = true
+  /// Held install: the command does not end until this is cleared.
+  var installHeld = false
+  var bag: [AnyCancellable] = []
+}
+
+/// The owner pressing Start the moment it lights.
+@MainActor private var pressers: [AnyCancellable] = []
+@MainActor func pressStartWhenLit(_ co: OnboardingCoordinator) {
+  pressers.append(
+    co.$flow.sink { f in
+      guard f.startEnabled else { return }
+      Task { @MainActor in if co.flow.startEnabled { co.actions.startTalos() } }
+    })
+}
+
+extension ReadyFacts {
+  static func fake(found: Bool = true, tooOld: Bool? = false, install: String? = nil, signedIn: Bool? = true, problem: String? = nil) -> ReadyFacts {
+    ReadyFacts(
+      claude: .init(found: found, version: found ? "2.2.0" : nil, tooOld: tooOld, installPhase: install),
+      account: .init(signedIn: signedIn, planLabel: nil, problem: problem))
+  }
 }
 
 /// The coordinator on scratch deps: nothing here starts claude, opens a browser or touches the network.
@@ -94,13 +122,15 @@ struct OnboardingCoordinatorGuiTests {
   func make(
     provisions: [ProvisionOutcome], signedIn: Bool? = true, online: @escaping () -> Bool = { true }, signIn: ClaudeSignInCoordinator = .init(),
     claude: String? = nil, tools: [OnboardingCoordinator.ToolsSignal] = [], toolsInstalling: @escaping () -> Bool = { false },
-    gate: (@MainActor () async -> Void)? = nil, relay: Bool = true, apps: FakeApps = FakeApps(), macPinned: Bool = true
+    gate: (@MainActor () async -> Void)? = nil, relay: Bool = true, apps: FakeApps = FakeApps(), macPinned: Bool = true,
+    autoStart: Bool = true, sdk: Bool = false, pollLimit: TimeInterval = 1, settledPoll: TimeInterval = 0.25, readFailLimit: TimeInterval = 120, factsOverride: (@MainActor () -> ReadyFacts?)? = nil
   ) -> (OnboardingCoordinator, FakePairing, Counts, String) {
     let c = Counts()
     let h = home()
     let pairing = FakePairing()
     var d = OnboardingCoordinator.Deps(pairing: pairing)
     d.home = h
+    d.choosePermissionMode = { c.permissionChoices.append($0) }
     var queue = provisions
     d.provision = { progress, toolsSignal, ignoreSpace in
       c.provisions += 1
@@ -116,6 +146,23 @@ struct OnboardingCoordinatorGuiTests {
     d.isOnline = { online() }
     d.checkSignIn = { .init(claude: claude, env: ProcessInfo.processInfo.environment, signedIn: signedIn) }
     d.signIn = signIn
+    c.facts = .fake(signedIn: signedIn == true)
+    d.readFacts = {
+      await MainActor.run {
+        c.factReads += 1
+        return factsOverride?() ?? c.facts
+      }
+    }
+    d.installClaude = {
+      await MainActor.run { c.installs += 1 }
+      while await MainActor.run(body: { c.installHeld }) { try? await Task.sleep(nanoseconds: 10_000_000) }
+      return await MainActor.run { c.installOk }
+    }
+    d.isSdkRuntime = { sdk }
+    d.readinessPoll = 0.05
+    d.settledPoll = settledPoll
+    d.readFailLimit = readFailLimit
+    d.signInPollLimit = pollLimit
     d.startTalos = { needsServer in
       c.agentStarts += 1
       c.startNeedsServer.append(needsServer)
@@ -141,13 +188,17 @@ struct OnboardingCoordinatorGuiTests {
     d.askAppleAgain = { c.reinstalls += 1 }
     d.readyHold = 0.15
     d.frontInterval = 0.02
-    return (OnboardingCoordinator(deps: d), pairing, c, h)
+    let co = OnboardingCoordinator(deps: d)
+    // the owner pressing Start the moment it lights, so the older tests keep reading as before; `autoStart: false` is the real screen
+    if autoStart { pressStartWhenLit(co) }
+    return (co, pairing, c, h)
   }
 
   @Test func alreadySignedInGoesWelcomeToPhoneToDoneAndStartsTheAgentOnce() async throws {
     let (co, pairing, c, h) = make(provisions: [.ok], signedIn: true)
     defer { try? FileManager.default.removeItem(atPath: h) }
-    co.send(.getStarted)
+    co.actions.getStarted(.ask)
+    #expect(c.permissionChoices == [.ask])
     #expect(await pumpUntil(3) { co.flow.step == .phone })
     #expect(c.markerDuringProvision == [true])  // a quit while it runs reopens setup
     co.actions.chooseThisMacOnly()
@@ -300,10 +351,10 @@ struct OnboardingCoordinatorGuiTests {
     co.send(.getStarted)
     #expect(await pumpUntil(3) { co.flow.step == .appleTools })
     release = true
-    #expect(await pumpUntil(5) { co.flow.step == .signIn })
+    #expect(await pumpUntil(5) { co.flow.step == .readiness })
     await pump(0.05)  // the watcher takes its turn
     watch.cancel()
-    #expect(Array(seen.suffix(3)) == [.appleTools, .ready, .signIn], "\(seen): the ready screen sits between Apple's step and sign-in")
+    #expect(Array(seen.suffix(3)) == [.appleTools, .ready, .readiness], "\(seen): the ready screen sits between Apple's step and sign-in")
   }
 
   @Test func theFinishedScreensHoldEndsWhenTheOwnerPressesContinueOrBackSoItNeverFiresOnALaterScreen() async throws {
@@ -315,7 +366,7 @@ struct OnboardingCoordinatorGuiTests {
     release = true
     #expect(await pumpUntil(5) { co.flow.step == .ready && co.flow.continueLit })  // held on the finished screen
     co.actions.continuePressed()  // the owner goes on before the hold is up
-    #expect(co.flow.step == .signIn)
+    #expect(co.flow.step == .readiness)
     co.actions.back()  // and straight back: the finished screen again, Continue lit
     #expect(co.flow.step == .ready && co.flow.continueLit)
     await pump(0.5)  // well past the 0.15 s hold the first time round
@@ -326,12 +377,12 @@ struct OnboardingCoordinatorGuiTests {
     let (co, _, _, h) = make(provisions: [.ok], signedIn: false, claude: nil)
     defer { try? FileManager.default.removeItem(atPath: h) }
     co.send(.getStarted)
-    #expect(await pumpUntil(3) { co.flow.step == .signIn })
+    #expect(await pumpUntil(3) { co.flow.step == .readiness })
     co.actions.signIn()
     #expect(await pumpUntil(3) { if case .failed = co.flow.signIn { return true } else { return false } })
     guard case .failed(let m) = co.flow.signIn else { return }
     #expect(m == OnboardingCopy.signInCouldNot)
-    #expect(co.flow.step == .signIn)  // never moves on without Claude signed in
+    #expect(co.flow.step == .readiness)  // never moves on without Claude signed in
     #expect(OnboardingCopy.forbiddenWords(in: m).isEmpty)
   }
 
@@ -351,14 +402,16 @@ struct OnboardingCoordinatorGuiTests {
       fi
       exit 0
       """)
-    let (co, _, _, h) = make(provisions: [.ok], signedIn: false, claude: dir + "/claude")
+    let (co, _, _, h) = make(
+      provisions: [.ok], signedIn: false, claude: dir + "/claude",
+      factsOverride: { .fake(signedIn: FileManager.default.fileExists(atPath: dir + "/in")) })
     defer { try? FileManager.default.removeItem(atPath: h) }
     co.send(.getStarted)
-    #expect(await pumpUntil(3) { co.flow.step == .signIn })
+    #expect(await pumpUntil(3) { co.flow.step == .readiness })
     co.actions.signIn()
     #expect(co.flow.signIn == .waiting)
     #expect(await pumpUntil(20) { co.flow.step == .phone })
-    #expect(co.flow.signedIn)
+    #expect(co.flow.claude == .ready)
   }
 
   @Test func theyDontMatchDeclinesOnceMakesANewCodeAndConnectsNothing() async throws {
@@ -453,7 +506,7 @@ struct OnboardingCoordinatorGuiTests {
     #expect(await pumpUntil(3) { c.provisions == 1 })
     co.windowClosed()  // the window was closed
     co.send(.getStarted)  // and opened again, finding the same coordinator
-    co.actions.getStarted()
+    co.actions.getStarted(.auto)
     co.actions.tryAgain()
     await pump(0.3)
     #expect(c.provisions == 1)
@@ -512,9 +565,9 @@ struct OnboardingCoordinatorGuiTests {
     defer { try? FileManager.default.removeItem(atPath: h) }
     c.startHeld = true
     co.send(.getStarted)
-    #expect(await pumpUntil(3) { co.flow.step == .startTalos })
+    #expect(await pumpUntil(3) { co.flow.step == .readiness })
     co.actions.choosePhone()
-    #expect(co.flow.step == .startTalos && pairing.starts == 0 && c.mac.starts == 0)
+    #expect(co.flow.step == .readiness && pairing.starts == 0 && c.mac.starts == 0)
     c.startHeld = false
     #expect(await pumpUntil(3) { co.flow.step == .thisMac })
     #expect(c.mac.starts == 1 && pairing.starts == 0)
@@ -567,7 +620,7 @@ struct OnboardingCoordinatorGuiTests {
     c.startReasons = ["Another agent is already using this account."]
     co.send(.getStarted)
     #expect(await pumpUntil(3) { if case .failed = co.flow.start { return true } else { return false } })
-    #expect(co.flow.step == .startTalos && co.flow.start == .failed("Another agent is already using this account."))
+    #expect(co.flow.step == .readiness && co.flow.start == .failed("Another agent is already using this account."))
     #expect(c.closed == 0 && c.shown == 0)
     co.actions.startAgain()
     #expect(await pumpUntil(3) { co.flow.step == .phone })
@@ -592,11 +645,11 @@ struct OnboardingCoordinatorGuiTests {
     defer { try? FileManager.default.removeItem(atPath: h) }
     c.startHeld = true
     co.send(.getStarted)
-    #expect(await pumpUntil(3) { co.flow.step == .startTalos })
+    #expect(await pumpUntil(3) { co.flow.step == .readiness })
     co.windowClosed()
     c.startHeld = false
     await pump(0.3)
-    #expect(co.flow.step == .startTalos && co.flow.start == .failed(OnboardingCopy.startClosed), "a late answer does not move a closed setup on")
+    #expect(co.flow.step == .readiness && co.flow.start == .failed(OnboardingCopy.startClosed), "a late answer does not move a closed setup on")
     co.actions.startAgain()
     #expect(await pumpUntil(3) { co.flow.step == .phone })
   }

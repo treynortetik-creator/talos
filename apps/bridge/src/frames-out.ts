@@ -18,6 +18,12 @@ import {
 type Of<T extends Frame['type']> = Extract<Frame, { type: T }>
 const env = (now: number) => ({ v: 1 as const, id: newUlid(), ts: new Date(now).toISOString() })
 
+export const workersStatusFrame = (now: number, status: Of<'workers.status'>['status']): Of<'workers.status'> => ({
+  ...env(now),
+  type: 'workers.status',
+  status,
+})
+
 export const replyFrame = (
   now: number,
   message: MessageT,
@@ -215,6 +221,8 @@ type ReadAnswer =
   | 'memory.file'
   | 'memory.results'
   | 'memory.graph_result'
+  | 'readiness.response'
+  | 'thread.trace.response'
   | 'speak.result'
   | 'fs.listing'
   | 'files.listing'

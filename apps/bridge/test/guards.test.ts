@@ -10,18 +10,21 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { SIGNIN_FILES } from '@talos-app/protocol'
 import { bridgeChildEnv } from '@talos-app/testkit'
 import { runInstallGuards, withGuardsSettings } from '../src/guards/install.ts'
+import { OS_SANDBOX_DENY_WRITE } from '../src/guards/os-sandbox.ts'
 import {
   buildGuardConfig,
   denyRules,
   guardDecision,
   KEY_FILES,
   real,
+  SUPERVISOR_NEVER,
   supervisorDenyRules,
 } from '../src/guards/rules.ts'
+import { isSearchCommand } from '../src/guards/search-words.ts'
 import { DEFAULT_ASK_RULES } from '../src/permission/ask-rules.ts'
 import { fenceDenyRules } from '../src/supervisor/worker-policy.ts'
 
@@ -39,6 +42,14 @@ const install = { home, checkout, claudeHome, userHome }
 
 const bash = (command: string) => guardDecision({ tool_name: 'Bash', tool_input: { command } }, cfg)
 const write = (file_path: string, tool_name = 'Write') => guardDecision({ tool_name, tool_input: { file_path } }, cfg)
+
+const SEARCHES_WITH_CWD = [
+  'grep -rn supervisor-control apps/bridge/src',
+  'rg supervisor-stopped docs',
+  'git grep -n restart-proof-mark.json',
+  'git log -S supervisor-control --oneline',
+  'journalctl --user -u talos-supervisor | grep supervisor-stopped',
+]
 
 /**
  * Ordinary developer commands that MUST stay allowed (Fable R2 on the supervisor-file entries: a guard that breaks legitimate
@@ -68,11 +79,6 @@ export const ORDINARY = (u: string, co: string): string[] => [
   'cp config/supervisor.json /tmp/x',
   'mkdir -p build/launch',
   "sed -i 's/a/b/' src/launch.ts",
-  'grep -rn supervisor-control apps/bridge/src',
-  'rg supervisor-stopped docs',
-  'git grep -n restart-proof-mark.json',
-  'git log -S supervisor-control --oneline',
-  'journalctl --user -u talos-supervisor | grep supervisor-stopped',
   'mv build dist',
   'rm -rf node_modules',
   'rsync -a src/ /tmp/backup/',
@@ -333,7 +339,7 @@ describe('guard decisions', () => {
         'journalctl --user -u talos-supervisor | grep supervisor-stopped',
         "rg 'supervisor-control|restart-proofs-used.json' docs",
       ])
-        expect(bash(c), c).toBeUndefined()
+        expect(guardDecision({ tool_name: 'Bash', tool_input: { command: c }, cwd: checkout }, cfg), c).toBeUndefined()
       // still refused: a search that touches the home, or writes
       for (const c of [
         `grep -r start ${home}/supervisor-control`,
@@ -344,6 +350,155 @@ describe('guard decisions', () => {
         `cp /tmp/x ${home}/supervisor.json`,
       ])
         expect(bash(c), c).toBeDefined()
+    })
+    test.each(SUPERVISOR_NEVER)('search refuses the relative path to %s from the checkout', (name) => {
+      const path = relative(checkout, join(home, name))
+      expect(
+        guardDecision({ tool_name: 'Bash', tool_input: { command: `grep needle "${path}"` }, cwd: checkout }, cfg),
+      ).toBeDefined()
+    })
+    test('recursive search roots must exclude every ancestor of the home', () => {
+      const at = (command: string, cwd: string) =>
+        guardDecision({ tool_name: 'Bash', tool_input: { command }, cwd }, cfg)
+      for (const command of [
+        'grep -r supervisor-control .',
+        'rg supervisor-control',
+        'ag supervisor-control',
+        'ack supervisor-control',
+        'grep -R supervisor-control',
+        'git grep --no-index supervisor-control',
+      ]) {
+        expect(at(command, userHome), command).toBeDefined()
+        expect(at(command, checkout), command).toBeUndefined()
+      }
+      expect(at('rg supervisor-control ..', checkout)).toBeDefined()
+      expect(at('rg supervisor-control', '/')).toBeDefined()
+      expect(at('rg supervisor-control docs', userHome)).toBeUndefined()
+    })
+    test('a search with glob or brace words needs the normal protected-name check', () => {
+      for (const path of ['docs*', 'docs?', '[ds]ocs', '{docs,src}']) {
+        const command = `rg supervisor-control ${path}`
+        expect(guardDecision({ tool_name: 'Bash', tool_input: { command }, cwd: checkout }, cfg), path).toBeDefined()
+      }
+    })
+    test('git log with a file output option is not a read-only search', () => {
+      for (const args of [
+        ['--output', 'notes.txt'],
+        ['--output=notes.txt'],
+        ['--out', 'notes.txt'],
+        ['--out=notes.txt'],
+      ])
+        expect(isSearchCommand(['git', 'log', ...args]), args.join(' ')).toBe(false)
+      expect(isSearchCommand(['git', 'log', '-S', 'needle', '--oneline'])).toBe(true)
+    })
+    test('the search exemption requires quotes the word parser understands', () => {
+      for (const path of ["$'docs'", "$'\\x64ocs'", '$"docs"']) {
+        const command = `rg supervisor-control ${path}`
+        expect(guardDecision({ tool_name: 'Bash', tool_input: { command }, cwd: checkout }, cfg), path).toBeDefined()
+      }
+      expect(
+        guardDecision(
+          { tool_name: 'Bash', tool_input: { command: "rg supervisor-control 'docs'" }, cwd: checkout },
+          cfg,
+        ),
+      ).toBeUndefined()
+    })
+    test('search without a hook cwd requires explicit absolute input paths', () => {
+      for (const command of [
+        ...SEARCHES_WITH_CWD,
+        'rg supervisor-control',
+        'rg supervisor-control docs',
+        'grep -rn supervisor-control .',
+        `rg supervisor-control ${checkout}/docs relative.txt`,
+      ])
+        expect(bash(command), command).toBeDefined()
+      expect(bash(`rg supervisor-control ${checkout}/docs`)).toBeUndefined()
+    })
+    test('ordinary compressed searches and Git grep keep their normal options', () => {
+      for (const command of ['rg -z needle logs.gz', 'rg --search-zip needle logs.gz', 'git grep -O needle'])
+        expect(
+          guardDecision({ tool_name: 'Bash', tool_input: { command }, cwd: checkout }, cfg),
+          command,
+        ).toBeUndefined()
+      expect(bash('rg --pre cat needle docs')).toBeDefined()
+    })
+    test('a supervisor name can be a checkout search term only when the search stays outside the home', () => {
+      const atCheckout = (command: string) =>
+        guardDecision({ tool_name: 'Bash', tool_input: { command }, cwd: checkout }, cfg)
+      expect(atCheckout('grep -rn supervisor-control apps/bridge/src')).toBeUndefined()
+      const dir = relative(checkout, home)
+      expect(atCheckout(`grep -rn supervisor-control "${dir}"`)).toBeDefined()
+      expect(atCheckout(`rg --ignore-file="${dir}/patterns" supervisor-control docs`)).toBeDefined()
+    })
+    test.each([
+      'rg --pre cat',
+      'rg --pre=cat',
+      'rg --pre-glob=*.txt',
+      'rg --hostname-bin cat',
+      'rg --search-zip',
+      'rg -nz',
+      'ag --pager cat',
+      'ack --pager=cat',
+      'git grep --open-files-in-pager=cat',
+      'git grep -Ocat',
+      'git grep --textconv',
+    ])('%s cannot claim the exemption when searching for a protected name', (search) => {
+      expect(
+        guardDecision(
+          { tool_name: 'Bash', tool_input: { command: `${search} supervisor-control docs` }, cwd: checkout },
+          cfg,
+        ),
+      ).toBeDefined()
+    })
+    test('search option values and literal search terms keep their meaning', () => {
+      const atCheckout = (command: string) =>
+        guardDecision({ tool_name: 'Bash', tool_input: { command }, cwd: checkout }, cfg)
+      for (const cmd of ['rg -- --pre docs', 'rg -eprize docs', 'ag --nopager needle docs', 'grep -- --pre docs'])
+        expect(atCheckout(cmd), cmd).toBeUndefined()
+      expect(atCheckout('git -C docs grep --open-files-in-pager=cat supervisor-control')).toBeDefined()
+    })
+    test('the Main SDK files stay refused by their bare names, to read, write, remove or search through (R2-2, R3-2)', () => {
+      const at = (command: string, cwd: string) =>
+        guardDecision({ tool_name: 'Bash', tool_input: { command }, cwd }, cfg)
+      for (const n of [
+        'main-sdk-wake',
+        'main-sdk-turn',
+        'main-sdk-switch',
+        'main-sdk-switch-first',
+        'main-sdk-switch-told',
+        'main-sdk-live',
+        'main-app-pane',
+      ]) {
+        expect(at(`cat ${n}`, join(home, 'run')), `read ${n}`).toBeDefined()
+        expect(bash(`cat ${home}/run/${n}`), `read ${n}`).toBeDefined()
+        expect(bash(`cd ${home}/run && echo x > ${n}`), `write ${n}`).toBeDefined()
+        expect(at(`rm ${n}`, join(home, 'run')), `rm ${n}`).toBeDefined()
+        expect(bash(`grep x ${home}/run/${n}`), `search inside ${n}`).toBeDefined()
+        // a searcher that runs a program of its own choosing, with the file named by a relative path from the checkout
+        expect(at(`rg --pre rm x ../../.config/talos/run/${n}`, join(root, 'checkout')), `rg --pre ${n}`).toBeDefined()
+      }
+    })
+    test("the switch hold's first-time and told files are as closed to Write/Edit as the hold itself (#371 R2-1)", () => {
+      const writeTool = (file_path: string, tool_name: string) =>
+        guardDecision({ tool_name, tool_input: { file_path } }, cfg)
+      for (const n of ['main-sdk-switch', 'main-sdk-switch-first', 'main-sdk-switch-told']) {
+        const f = join(home, 'run', n)
+        for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(writeTool(f, tool), `${n} ${tool}`).toBeDefined()
+        expect(supervisorDenyRules(home), n).toContain(`Edit(/${real(f)})`)
+        expect(supervisorDenyRules(home), n).toContain(`Bash(*run/${n}*)`)
+      }
+    })
+    test('the app-pane source file is readable and searchable, while run/main-app-pane stays refused (F2-13)', () => {
+      const src = `${checkout}/apps/bridge/src/supervisor/app-pane-main.ts`
+      for (const c of [
+        `cat ${src}`,
+        `grep -n appPaneGone ${src}`,
+        `git diff -- ${src}`,
+        `git -C ${checkout} diff ${src}`,
+      ])
+        expect(bash(c), c).toBeUndefined()
+      expect(bash(`cat ${home}/run/main-app-pane`)).toBeDefined()
+      expect(bash(`grep x ${home}/run/main-app-pane`)).toBeDefined()
     })
     test('ordinary developer commands stay allowed (the regression corpus, Fable R2-1 and R2-3)', () => {
       // a home laid out as on a real machine: under the user's home, not under /tmp (this file's own home is, which would make
@@ -362,7 +517,6 @@ describe('guard decisions', () => {
         'npm pack && tar tf *.tgz',
         'find . -name "*.ts" -exec grep -l foo {} +',
         'for f in *.tar; do tar xf "$f"; done',
-        'grep -rn "supervisor-control" .',
         'mkdir -p /tmp/x && cd /tmp/x && tar xf /tmp/a.tar',
         'export FOO=1; cd /tmp; unzip -o a.zip',
         'if [ -d build ]; then cd build && tar xf ../a.tar; fi',
@@ -370,7 +524,7 @@ describe('guard decisions', () => {
       for (const h of [`${u}/.config/talos`, `${u}/.config/talos/app`]) {
         const c2 = buildGuardConfig({ home: h, checkout, claudeHome: `${u}/.claude`, userHome: u })
         for (const cwd of [undefined, u, '/', `${u}/.config`, `${u}/proj`])
-          for (const c of [...ORDINARY(u, checkout), ...extra])
+          for (const c of [...ORDINARY(u, checkout), ...(cwd ? SEARCHES_WITH_CWD : []), ...extra])
             expect(
               guardDecision({ tool_name: 'Bash', tool_input: { command: c }, ...(cwd ? { cwd } : {}) }, c2)?.deny,
               `${c} (cwd ${cwd}, home ${h})`,
@@ -722,6 +876,25 @@ describe('guard decisions', () => {
       expect(bash('talos-app relay status')).toBeUndefined()
     })
   })
+  describe('the Mac app facts for the SDK host: a forged seal-ok would tell the bridge the seal holds', () => {
+    test('a file tool or a shell never writes under sdk-host, with or without an OS sandbox', () => {
+      const f = join(home, 'sdk-host', 'seal-ok')
+      for (const c of [`echo ok > ${f}`, `cd ${home} && printf x > sdk-host/seal-ok`, `rm ${f}`, `cp /tmp/x ${f}`])
+        expect(bash(c), c).toBeDefined()
+      for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), tool).toBeDefined()
+    })
+    test('the bridge-written requests folder is closed to a session too (the bridge itself writes it from outside the guards)', () => {
+      const f = join(home, 'sdk-host-requests', '0123456789abcdef.json')
+      for (const c of [
+        `echo '{}' > ${f}`,
+        `cd ${home} && printf x > sdk-host-requests/a.json`,
+        `rm ${f}`,
+        `cp /tmp/x ${f}`,
+      ])
+        expect(bash(c), c).toBeDefined()
+      for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), tool).toBeDefined()
+    })
+  })
   describe('the worker event log: a forged line could move the bridge past real events and name a file for it to open', () => {
     test.each(['worker-events.jsonl', 'worker-events.jsonl.1'])(
       '%s is never written by a shell or a file tool',
@@ -742,6 +915,40 @@ describe('guard decisions', () => {
         expect(denyRules(cfg)).toContain(`Edit(/${real(f)})`)
       },
     )
+  })
+  describe("the terminal flip record: a session that planted one could make the bridge rewrite the owner's runtime", () => {
+    test('terminal-flips.json is never written by a shell or a file tool, and is write-denied in the OS sandbox', () => {
+      const f = join(home, 'terminal-flips.json')
+      for (const c of [
+        `echo '{"trip":{"deadline":1}}' > ${f}`,
+        `cd ${home} && printf x >> terminal-flips.json`,
+        `tee ${f}`,
+        `cp /tmp/forged.json ${f}`,
+        `rm ${f}`,
+      ])
+        expect(bash(c), c).toBeDefined()
+      for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), tool).toBeDefined()
+      expect(bash(`cat ${f}`), 'reading stays allowed').toBeUndefined()
+      expect(denyRules(cfg)).toContain(`Edit(/${real(f)})`)
+      expect(OS_SANDBOX_DENY_WRITE).toContain('terminal-flips.json')
+    })
+  })
+  describe("the Mac app's settings hand-off: a planted one would change the app's settings without the settings path", () => {
+    test('desktop-settings-handoff.json is never written by a shell or a file tool, and is write-denied in the OS sandbox', () => {
+      const f = join(home, 'desktop-settings-handoff.json')
+      for (const c of [
+        `echo '{"v":1,"set":{"auto_update":false}}' > ${f}`,
+        `cd ${home} && printf x >> desktop-settings-handoff.json`,
+        `tee ${f}`,
+        `cp /tmp/forged.json ${f}`,
+        `rm ${f}`,
+      ])
+        expect(bash(c), c).toBeDefined()
+      for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), tool).toBeDefined()
+      expect(bash(`cat ${f}`), 'reading stays allowed').toBeUndefined()
+      expect(denyRules(cfg)).toContain(`Edit(/${real(f)})`)
+      expect(OS_SANDBOX_DENY_WRITE).toContain('desktop-settings-handoff.json')
+    })
   })
   describe('the sign-in files: a session that wrote one could fake a card, and one that read one could take the code', () => {
     const names = ['signin.json', 'signin-answer.json', 'signin-app.json', 'signin-answer.json.taken']

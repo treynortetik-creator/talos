@@ -66,6 +66,8 @@ export class TermSession {
   private beat: ReturnType<typeof setInterval> | null = null
   private offs: Array<() => void> = []
   private gen = 0
+  private switchTimer: ReturnType<typeof setTimeout> | null = null
+  private switchUntil = 0
   private input: TermInput | null = null
   private inputState: InputState = { waiting: 0, notSent: 0, maybe: 0, rateLimited: false }
   private wantTier: 'view' | 'type' | 'shell' = 'view'
@@ -93,6 +95,13 @@ export class TermSession {
   /** The owner tapped Watch (tier 'view'), Open (tier 'type') or Open shell (tier 'shell': `target` is only a label, the open carries none). */
   async start(target: string, tier: 'view' | 'type' | 'shell' = 'view'): Promise<void> {
     if (this.view.phase === 'opening' || this.view.phase === 'watching') return
+    this.switchUntil = 0
+    this.openingLost = 0
+    this.set({ phase: 'opening', target })
+    await this.openAttempt(target, tier)
+  }
+
+  private async openAttempt(target: string, tier: 'view' | 'type' | 'shell') {
     const term = this.d.client.term
     const termId = `tm_${newUlid()}`
     const gen = ++this.gen
@@ -102,10 +111,8 @@ export class TermSession {
     this.written = 0
     this.unackedFrames = this.unackedBytes = 0
     this.wantTier = tier
-    this.openingLost = 0
     this.inputState = { waiting: 0, notSent: 0, maybe: 0, rateLimited: false }
     this.input = null
-    this.set({ phase: 'opening', target })
     if (!term) return this.fail(target, TERM_WORDS.needsUpdate)
     const on = this.d.client.onFrame.bind(this.d.client)
     this.offs = [
@@ -119,6 +126,8 @@ export class TermSession {
       await term.open({ termId, ...(tier === 'shell' ? {} : { target }), cols: 80, rows: 24, tier })
     } catch (e) {
       if (gen !== this.gen) return
+      if (e instanceof TalosClientError && e.code === 'mac_offline' && this.switchUntil && this.retrySwitch(target))
+        return
       this.fail(target, openErrorWords(e))
     }
   }
@@ -283,8 +292,24 @@ export class TermSession {
     if (this.view.phase === 'watching' && this.view.lagging) this.set({ ...this.view, lagging: false })
   }
 
+  // Only a switching response to an owner-opened Main view starts retries. Keys are never sent while opening.
+  private retrySwitch(target: string) {
+    if (target !== 'main' || this.wantTier === 'shell' || this.view.phase !== 'opening') return false
+    const now = this.now()
+    this.switchUntil ||= now + TERM_IDLE_S * 1000
+    if (now >= this.switchUntil) return false
+    this.teardown()
+    this.termId = null
+    this.switchTimer = setTimeout(() => void this.openAttempt(target, this.wantTier), 5_000)
+    return true
+  }
   private onClosed(target: string, why: TermCloseWhy | string) {
     if (this.view.phase === 'ended' || this.view.phase === 'idle') return
+    if (
+      (why === 'switching' || (this.switchUntil && ['restart', 'mac_offline'].includes(why))) &&
+      this.retrySwitch(target)
+    )
+      return
     if (why === 'lag' && this.view.phase === 'watching') {
       // the relay dropped output for this page, and the view is still open: ask again from the offset drawn
       this.set({ ...this.view, lagging: true })
@@ -338,6 +363,8 @@ export class TermSession {
   }
 
   private teardown() {
+    if (this.switchTimer) clearTimeout(this.switchTimer)
+    this.switchTimer = null
     for (const o of this.offs) o()
     this.offs = []
     if (this.ackTimer) clearTimeout(this.ackTimer)

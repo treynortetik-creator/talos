@@ -238,7 +238,7 @@ describe('the tools, through callTool', () => {
     expect(r.content[0]).toEqual({ type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' })
     expect(r.content[1]?.type).toBe('text')
     expect(textOf(r)).toBe(
-      "Screenshot 1568×980 pixels of the screen area x 0, y 0, width 3136, height 1960 (points). To click a pixel (px, py): screen_click x = 0 + px × 2, y = 0 + py × 2. Shows: com.example.notes. 3 windows are blank: their apps aren't on this Mac's allowed list yet.",
+      'Screenshot 1568×980 pixels of the screen area x 0, y 0, width 3136, height 1960 (points). To click a pixel (px, py): screen_click x = 0 + px × 2, y = 0 + py × 2. Shows: com.example.notes. 3 windows are blank: the app isn\'t usable here (a list-only app, a password prompt, or, with "Let my agent use any app" off, not on this Mac\'s allowed list yet).',
     )
     expect(seen).toEqual([{ v: 1, op: 'shot', area: { kind: 'full' } }])
     await callTool(ctxFor(h), 'screen_shot', { region: { x: 1, y: 2, width: 3, height: 4 } })

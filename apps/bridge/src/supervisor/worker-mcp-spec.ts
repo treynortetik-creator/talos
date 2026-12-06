@@ -2,12 +2,49 @@
 // A plan with a list is `--strict-mcp-config --mcp-config=<file> --no-chrome` with the connectors off. With the extra lock on (the OS
 // sandbox) the file is Talos's own locked one (protocol lockedWorkerMcpConfigPath), and a plan with no list (`all`) is only
 // `--strict-mcp-config --mcp-config=<file>`: the owner's servers are all in it, so no deny rule, plugin switch or connector switch goes with it.
-import { lockedWorkerMcpConfigPath, MCP_CONNECTOR_DENY, MCP_NEVER_OPEN, workerMcpConfigPath } from '@talos-app/protocol'
+import {
+  lockedWorkerMcpConfigPath,
+  MCP_CONNECTOR_DENY,
+  MCP_NEVER_OPEN,
+  WORKER_MCP_APP,
+  workerMcpConfigPath,
+} from '@talos-app/protocol'
 import type { WorkerMcpPlan } from './worker-mcp.ts'
 import type { WorkerSpecError } from './worker-spec.ts'
 
 type Json = Record<string, unknown>
 type No = (code: WorkerSpecError, detail: string) => never
+
+/**
+ * The project MCP servers a worker pane approves in advance (settings `enabledMcpjsonServers`): Talos's own server and nothing else.
+ * An agent folder nobody approved would otherwise stop the pane on Claude Code's "approve a project MCP server" prompt, and the
+ * session never reads its inbox (a real SDK-to-CLI run). Any other project server still asks. A Talos distro's settings only narrow,
+ * so it carries none.
+ */
+export const PROJECT_MCP_APPROVED: readonly string[] = [WORKER_MCP_APP]
+
+/** `settings` with the project-server approval a plain worker carries. */
+export const withProjectMcpApproval = (settings: Json): Json => ({
+  ...settings,
+  enabledMcpjsonServers: [...PROJECT_MCP_APPROVED],
+})
+
+/**
+ * The last check on a spec's `enabledMcpjsonServers`. Wherever it is present it is exactly PROJECT_MCP_APPROVED (never wider, never another
+ * server). `rooted` is the supervisor's own word: true on a Talos distro (settings only narrow: none), false on a plain worker (must carry
+ * it), undefined in the planner's internal call, which does not know the distro (present must be exact, absent is allowed).
+ */
+export function checkProjectMcpApproval(settings: Json, rooted: boolean | undefined, no: No): void {
+  const have = settings.enabledMcpjsonServers
+  if (have !== undefined && JSON.stringify(have) !== JSON.stringify(PROJECT_MCP_APPROVED))
+    no('forbidden_env', 'enabledMcpjsonServers must approve talos-app and no other project server')
+  if (rooted === true && have !== undefined)
+    no('forbidden_env', 'a Talos distro’s settings carry no enabledMcpjsonServers')
+  if (rooted === false && have === undefined) no('forbidden_env', 'enabledMcpjsonServers must approve talos-app')
+}
+
+/** The two uses of the project-server approval in worker-spec.ts: written into the settings, and held by the last check. */
+export const projectMcp = { apply: withProjectMcpApproval, check: checkProjectMcpApproval }
 
 /** The arguments a plan adds, in their place. */
 export const mcpArgs = (mcp: WorkerMcpPlan): string[] => [

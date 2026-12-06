@@ -1,6 +1,9 @@
 // `talos-app doctor` on WSL (src/doctor-wsl.ts): the distro, systemd, lingering and where the Talos folders live.
-import { describe, expect, test } from 'bun:test'
-import { type WslProbe, wslDoctorChecks } from '../src/doctor-wsl.ts'
+import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { readKeepAlive, type WslProbe, wslDoctorChecks } from '../src/doctor-wsl.ts'
 
 type Row = { level: string; name: string; detail: string }
 function rows(probe: WslProbe, places = [{ name: 'Talos home', path: '/home/alex/.config/talos/app' }]): Row[] {
@@ -14,6 +17,7 @@ const good: WslProbe = {
   distro: 'Ubuntu',
   pid1: 'systemd',
   linger: 'yes',
+  keepAlive: { held: true, pid: 4242 },
   pathIssue: () => null,
   lookup: fast,
   resolvConf: 'nameserver 10.255.255.254\nnameserver 1.1.1.1\n',
@@ -28,7 +32,7 @@ describe('doctor on WSL', () => {
 
   test('a ready distro: every row ok, and the distro named the way Windows must start it', () => {
     const r = rows(good)
-    expect(r.map((x) => x.level)).toEqual(['ok', 'ok', 'ok', 'ok', 'ok'])
+    expect(r.map((x) => x.level)).toEqual(['ok', 'ok', 'ok', 'ok', 'ok', 'ok'])
     expect(r[0]?.detail).toContain('wsl -d Ubuntu')
   })
 
@@ -128,6 +132,116 @@ describe('doctor on WSL', () => {
       })
       expect(r?.level).toBe('FAIL')
       expect(r?.detail).toContain('add "nameserver 1.1.1.1" to /etc/resolv.conf')
+    })
+  })
+
+  // The distro stops when nothing on Windows holds it, and the supervisor and the relay (systemd user units) stop with it.
+  describe('WSL keep-alive: a Windows process that holds the distro (docs/windows/README.md)', () => {
+    const row = (probe: WslProbe) => rows({ ...good, ...probe }).find((x) => x.name === 'WSL keep-alive')
+
+    test('held: ok, naming the holder', () => {
+      const r = row({ keepAlive: { held: true, pid: 4242 } })
+      expect(r?.level).toBe('ok')
+      expect(r?.detail).toContain('4242')
+    })
+
+    test('not held: a warning that says what stops and the one step that fixes it', () => {
+      const r = row({ keepAlive: { held: false } })
+      expect(r?.level).toBe('warn')
+      expect(r?.detail).toContain('stops an idle distro')
+      expect(r?.detail).toContain('keepalive-task.ps1')
+    })
+
+    test('a test that runs the doctor on WSL without saying who holds it gets no row (nothing is read from the machine)', () => {
+      expect(rows({ ...good, keepAlive: undefined }).some((x) => x.name === 'WSL keep-alive')).toBe(false)
+    })
+  })
+
+  describe('readKeepAlive: the holder the Windows task (or the distro script) left a marker for', () => {
+    const dirs: string[] = []
+    afterEach(() => {
+      for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
+    })
+    type Proc = { args: string[]; ppid?: number }
+    /** A fake /dev/shm and /proc: marker files by name, and each pid's argv and parent. Pid 100 is WSL's /init unless given. */
+    function world(markers: Record<string, string>, procs: Record<number, Proc>) {
+      const d = mkdtempSync(join(tmpdir(), 'talos-keepalive-'))
+      dirs.push(d)
+      const shm = join(d, 'shm')
+      mkdirSync(shm)
+      for (const [name, body] of Object.entries(markers)) writeFileSync(join(shm, name), body)
+      const all: Record<number, Proc> = { 100: { args: ['/init'], ppid: 1 }, ...procs }
+      for (const [pid, p] of Object.entries(all)) {
+        mkdirSync(join(d, 'proc', pid), { recursive: true })
+        writeFileSync(join(d, 'proc', pid, 'cmdline'), `${p.args.join('\0')}\0`)
+        writeFileSync(
+          join(d, 'proc', pid, 'stat'),
+          `${pid} (${p.args[0]?.split('/').pop()}) S ${p.ppid ?? 100} 0 0 0\n`,
+        )
+      }
+      return { shm, proc: join(d, 'proc') }
+    }
+    /** Who owns what: the marker files, and the processes (by pid). */
+    const owners = (file: number, procOwner: Record<number, number>, self = 1000) => ({
+      self,
+      uidOf: (path: string) => (path.includes('/shm/') ? file : (procOwner[Number(path.split('/').at(-1))] ?? file)),
+    })
+    const SLEEP: Proc = { args: ['sleep', 'infinity'] }
+
+    test('a marker whose pid is a live sleep infinity under WSL’s /init, owned by the same user: held', () => {
+      const w = world({ 'talos-keepalive-1000.pid': '77\n' }, { 77: SLEEP })
+      expect(readKeepAlive(w.shm, w.proc, owners(1000, { 77: 1000 }))).toEqual({ held: true, pid: 77 })
+    })
+
+    test('the task writes its trigger after the pid, and the reading carries it (R1-7)', () => {
+      const w = world({ 'talos-keepalive-1000.pid': '77 startup\n' }, { 77: SLEEP })
+      expect(readKeepAlive(w.shm, w.proc, owners(1000, { 77: 1000 }))).toEqual({
+        held: true,
+        pid: 77,
+        trigger: 'startup',
+      })
+      const odd = world({ 'talos-keepalive-1000.pid': '77 whatever\n' }, { 77: SLEEP })
+      expect(readKeepAlive(odd.shm, odd.proc, owners(1000, { 77: 1000 }))).toEqual({ held: true, pid: 77 })
+    })
+
+    test('the distro script’s own hold counts too: root’s marker, root’s process', () => {
+      const w = world(
+        { 'talos-keepalive-0.pid': '88\n' },
+        { 88: { args: ['bash', '/opt/talos-wsl/talos-wsl.sh', 'hold'] } },
+      )
+      expect(readKeepAlive(w.shm, w.proc, owners(0, { 88: 0 }))).toEqual({ held: true, pid: 88 })
+    })
+
+    test('a marker whose file belongs to someone else than the process it names: not held (R1-5)', () => {
+      const w = world({ 'talos-keepalive-1000.pid': '77\n' }, { 77: SLEEP })
+      expect(readKeepAlive(w.shm, w.proc, owners(1000, { 77: 0 }))).toEqual({ held: false })
+    })
+
+    test('a marker of a user who is neither root nor this one: not held (R1-5)', () => {
+      const w = world({ 'talos-keepalive-2000.pid': '77\n' }, { 77: SLEEP })
+      expect(readKeepAlive(w.shm, w.proc, owners(2000, { 77: 2000 }))).toEqual({ held: false })
+    })
+
+    test('a sleep infinity that is not a child of WSL’s /init (a reused pid, someone’s own shell): not held (R1-5)', () => {
+      const w = world(
+        { 'talos-keepalive-1000.pid': '77\n' },
+        { 50: { args: ['bash'] }, 77: { args: ['sleep', 'infinity'], ppid: 50 } },
+      )
+      expect(readKeepAlive(w.shm, w.proc, owners(1000, { 77: 1000 }))).toEqual({ held: false })
+    })
+
+    test('a marker left from before a restart (its pid is gone, or is another program now): not held', () => {
+      const gone = world({ 'talos-keepalive-1000.pid': '77\n' }, {})
+      expect(readKeepAlive(gone.shm, gone.proc, owners(1000, {}))).toEqual({ held: false })
+      const reused = world({ 'talos-keepalive-1000.pid': '77\n' }, { 77: { args: ['vim', 'notes.txt'] } })
+      expect(readKeepAlive(reused.shm, reused.proc, owners(1000, { 77: 1000 }))).toEqual({ held: false })
+    })
+
+    test('no marker, a junk marker, or no /dev/shm at all: not held, never a throw', () => {
+      expect(readKeepAlive(world({}, {}).shm, '/nonexistent')).toEqual({ held: false })
+      const junk = world({ 'talos-keepalive-1.pid': 'not a pid' }, {})
+      expect(readKeepAlive(junk.shm, junk.proc)).toEqual({ held: false })
+      expect(readKeepAlive('/nonexistent', '/nonexistent')).toEqual({ held: false })
     })
   })
 })

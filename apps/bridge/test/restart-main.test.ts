@@ -886,6 +886,7 @@ describe('the Mac’s words are exactly the ones it had (Fable R1-8: every sente
         'The saved conversation id in the Mac app’s desktop.json is not a session id, so Main would not start again; the owner must start a new conversation from the Talos menu.',
       unknown: 'The Talos app gave a reason this bridge does not know (it is newer than this bridge).',
     }
+    expect(mac.reasons.signing_changed).toContain('confirms it once at the Mac')
     for (const [k, v] of Object.entries(was)) expect(mac.reasons[k as keyof typeof mac.reasons], k).toBe(v)
     expect(mac.ownerCanRestart).toBe(
       'The owner can still restart Main from the phone (Restart agent) or from the Talos menu on the Mac.',

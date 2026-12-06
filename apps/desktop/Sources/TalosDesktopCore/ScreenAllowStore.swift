@@ -54,6 +54,12 @@ public enum ScreenAllowProofCheck {
     case denied
   }
 
+  /// When the owner's device signed the tap (ms); nil if the frame has no usable time.
+  public static func signedAtMs(_ p: ScreenAllowProof) -> Double? {
+    guard let signed = object(p.signed) else { return nil }
+    return (signed["ts"] as? String).flatMap(ISOTime.parse).map { $0 * 1000 }
+  }
+
   /// `nowMs` nil: no time check (an entry read back from the file stays good after a day).
   public static func verify(
     _ p: ScreenAllowProof, nowMs: Double?, pinnedKey: (String) -> P256.Signing.PublicKey?
@@ -119,6 +125,21 @@ public final class ScreenAllowStore: ScreenAllowListProvider, @unchecked Sendabl
     public var unverified: Int
     /// The file cannot be read or does not check out: nothing on it is used.
     public var unreadable: Bool
+    /// Unreadable because an earlier build (another signer) made the list: the seal key is not this build's to read.
+    public var signerChanged: Bool = false
+  }
+
+  /// Said once, with the Allow that had to start a new list because an earlier build made the old one.
+  public static let signerChangedLine =
+    "This Mac's allowed-apps list was made by an earlier build of Talos and could not be read, so a new list was started. Apps you allowed before need allowing again."
+  /// Settings' line for such a list before any new one was started (it must not say a list was started before one was).
+  public static let signerChangedSettingsLine =
+    "This Mac's allowed-apps list was made by an earlier build of Talos and can't be read. Allowing an app starts a new list; apps you allowed before need allowing again."
+
+  /// The success of an add: the app, and the plain line to say with it when this add started a new list (nil otherwise).
+  public struct Added: Equatable, Sendable {
+    public var app: ScreenAllowedApp
+    public var notice: String?
   }
 
   public enum AddError: Error, Equatable, Sendable {
@@ -148,6 +169,11 @@ public final class ScreenAllowStore: ScreenAllowListProvider, @unchecked Sendabl
   /// Every approval this process removed or replaced: kept even when the file is replaced by a new list.
   private var removedHere: [String] = []
 
+  /// When the list is unreadable because of a signer change, its only record of what was removed is out of reach, so the tap that
+  /// starts the new list must be one signed just now. Five minutes: the card round trip (tap, relay, bridge, Mac) takes seconds, so a
+  /// slow phone or a retry still fits, while an old proof that was captured or left in a file is out of date almost at once.
+  public static let signerChangeMaxAgeMs: Double = 5 * 60_000
+
   public init(
     path: String, pinnedKey: @escaping (String) -> P256.Signing.PublicKey?, nowMs: @escaping () -> Double, keys: any ScreenListKeyStore
   ) {
@@ -175,15 +201,34 @@ public final class ScreenAllowStore: ScreenAllowListProvider, @unchecked Sendabl
   /// Checks a tap and puts its app on the list. An earlier approval for the same app is remembered as replaced, so it cannot be
   /// handed over again later. Never throws.
   @discardableResult
-  public func add(_ proof: ScreenAllowProof) -> Result<ScreenAllowedApp, AddError> {
+  public func add(_ proof: ScreenAllowProof) -> Result<ScreenAllowedApp, AddError> { addWithNotice(proof).map(\.app) }
+
+  /// `add`, with the notice for the owner when this add started a new list. The notice travels in the result, never in the store, so
+  /// two Allows at once cannot swap them.
+  public func addWithNotice(_ proof: ScreenAllowProof) -> Result<Added, AddError> {
     lock.withLock {
       var f = read()
-      if f.unreadable { return .failure(.write("the list on this Mac doesn't check out; start a new list in Settings")) }
+      let startsNew = f.unreadable && f.signerChanged
+      if f.unreadable && !startsNew { return .failure(.write("the list on this Mac doesn't check out; start a new list in Settings")) }
+      // everything about the tap is checked BEFORE a new list is started: a refused tap leaves the file, the record and the notice alone
       if f.removed.contains(proof.key) || removedHere.contains(proof.key) { return .failure(.proof(.removed)) }
       let id: ScreenCodeIdentity
       switch ScreenAllowProofCheck.verify(proof, nowMs: nowMs(), pinnedKey: pinnedKey) {
       case .failure(let s): return .failure(.proof(s))
       case .success(let i): id = i
+      }
+      guard let signedMs = ScreenAllowProofCheck.signedAtMs(proof) else { return .failure(.proof(.frame)) }
+      // a tap signed before this list was started never passes (its removal may not be remembered any more)
+      if signedMs < f.since { return .failure(.proof(.time)) }
+      var notice: String?
+      if startsNew {
+        if nowMs() - signedMs > Self.signerChangeMaxAgeMs { return .failure(.proof(.time)) }
+        // the seal's key is an earlier build's: start a new, EMPTY list (as Settings' "start a new list" does) whose start time is this
+        // tap's own, so it passes and every older one is refused; then add it
+        if let e = startNewListLocked(since: signedMs) { return .failure(.write(e)) }
+        f = read()
+        if f.unreadable { return .failure(.write("the list on this Mac doesn't check out; start a new list in Settings")) }
+        notice = Self.signerChangedLine
       }
       let replaced = f.entries.filter { ($0["bundle_id"] as? String) == id.bundleID }.compactMap { ScreenAllowProof.parse($0["proof"])?.key }
         .filter { $0 != proof.key }
@@ -192,7 +237,7 @@ public final class ScreenAllowStore: ScreenAllowListProvider, @unchecked Sendabl
       let at = ISOTime.string(nowMs() / 1000)
       f.entries.append(["bundle_id": id.bundleID, "added_at": at, "proof": proof.json])
       if let e = commit(f, removing: replaced) { return .failure(.write(e)) }
-      return .success(Self.app(id, addedAt: at))
+      return .success(Added(app: Self.app(id, addedAt: at), notice: notice))
     }
   }
 
@@ -213,25 +258,32 @@ public final class ScreenAllowStore: ScreenAllowListProvider, @unchecked Sendabl
   /// `read` would take as one change behind) can be put back; and every approval found in the file there now is remembered as
   /// removed. Asks the owner for nothing; the owner allows apps again card by card.
   public func startNewList() throws(AddError) {
-    let failed: String? = lock.withLock {
-      var found: [String] = []
-      if case .data(let d) = SmallFile.read(path: path, maxBytes: Self.maxBytes),
-        let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
-        let body = (o["body"] as? String).flatMap({ try? JSONSerialization.jsonObject(with: Data($0.utf8)) }) as? [String: Any]
-          ?? (o["apps"] != nil ? o : nil)
-      {
-        for e in (body["apps"] as? [Any]) ?? [] {
-          // only an approval the owner really gave is worth remembering (the file is unsealed: anyone may have written it)
-          if let p = ScreenAllowProof.parse((e as? [String: Any])?["proof"]),
-            case .success = ScreenAllowProofCheck.verify(p, nowMs: nil, pinnedKey: pinnedKey)
-          {
-            found.append(p.key)
-          }
+    let failed: String? = lock.withLock { startNewListLocked() }
+    if let failed { throw .write(failed) }
+  }
+
+  /// `startNewList` with the lock held. nil when done; the reason when not.
+  private func startNewListLocked(since: Double? = nil) -> String? {
+    var found: [String] = []
+    if case .data(let d) = SmallFile.read(path: path, maxBytes: Self.maxBytes),
+      let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+      let body = (o["body"] as? String).flatMap({ try? JSONSerialization.jsonObject(with: Data($0.utf8)) }) as? [String: Any]
+        ?? (o["apps"] != nil ? o : nil)
+    {
+      for e in (body["apps"] as? [Any]) ?? [] {
+        // only an approval the owner really gave is worth remembering (the file is unsealed: anyone may have written it)
+        if let p = ScreenAllowProof.parse((e as? [String: Any])?["proof"]),
+          case .success = ScreenAllowProofCheck.verify(p, nowMs: nil, pinnedKey: pinnedKey)
+        {
+          found.append(p.key)
         }
       }
-      return commit(File(entries: [], removed: [], unreadable: false), removing: found, newKey: true, onlyRoomLeft: true)
     }
-    if let failed { throw .write(failed) }
+    // a record this build cannot read is left alone; the list gets one of its own
+    if case .failure(let e) = keys.load(account: account), e.kind == .notReadableByThisBuild {
+      if case .failure(let m) = keys.makeOwnRecord(account: account) { return "the record that seals it can't be made: \(m.why)" }
+    }
+    return commit(File(entries: [], removed: [], unreadable: false), removing: found, newKey: true, onlyRoomLeft: true, since: since)
   }
 
   // MARK: file
@@ -241,6 +293,9 @@ public final class ScreenAllowStore: ScreenAllowListProvider, @unchecked Sendabl
     /// The removal memory, from the sealed record.
     var removed: [String]
     var unreadable: Bool
+    var signerChanged = false
+    /// When the list was started (ms): no tap signed before this is used.
+    var since: Double = 0
   }
 
   static let sealTag = "talos-screen-allow/v2\n"
@@ -249,8 +304,15 @@ public final class ScreenAllowStore: ScreenAllowListProvider, @unchecked Sendabl
 
   func read() -> File {
     let bad = File(entries: [], removed: [], unreadable: true)
-    guard case .success(let st) = keys.load(account: account) else { return bad }
-    let ok = { (entries: [[String: Any]]) in File(entries: entries, removed: st.removed, unreadable: false) }
+    let st: ScreenListState
+    switch keys.load(account: account) {
+    case .success(let v): st = v
+    case .failure(let e):
+      var b = bad
+      b.signerChanged = e.kind == .notReadableByThisBuild
+      return b
+    }
+    let ok = { (entries: [[String: Any]]) in File(entries: entries, removed: st.removed, unreadable: false, since: st.since) }
     switch SmallFile.read(path: path, maxBytes: Self.maxBytes) {
     case .absent:
       // a list was written before (the generation moved): a missing file is a removed one, not an empty list
@@ -261,8 +323,14 @@ public final class ScreenAllowStore: ScreenAllowListProvider, @unchecked Sendabl
         let bodyText = o["body"] as? String, let mac = (o["mac"] as? String).flatMap({ Data(base64Encoded: $0) })
       else { return bad }
       let body = Data(bodyText.utf8)
-      guard HMAC<SHA256>.isValidAuthenticationCode(mac, authenticating: sealed(body), using: st.key),
-        let b = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], let g = JSONValue.int(b["generation"]), g >= 0,
+      guard HMAC<SHA256>.isValidAuthenticationCode(mac, authenticating: sealed(body), using: st.key) else {
+        // a record made for this build after the file was sealed (generation 0: nothing was ever written under it) is a signer
+        // change; a record that has written before is not, so a file put back over it stays refused
+        var b = bad
+        b.signerChanged = st.scopedToSigner && st.generation == 0
+        return b
+      }
+      guard let b = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], let g = JSONValue.int(b["generation"]), g >= 0,
         let apps = b["apps"] as? [Any]
       else { return bad }
       // the record's generation, or the one before it: the record is saved first, so a stop before the file was written leaves
@@ -279,14 +347,15 @@ public final class ScreenAllowStore: ScreenAllowListProvider, @unchecked Sendabl
       guard let p = ScreenAllowProof.parse(e["proof"]), !f.removed.contains(p.key), !removedHere.contains(p.key),
         case .success(let id) = ScreenAllowProofCheck.verify(p, nowMs: nil, pinnedKey: pinnedKey),
         e["bundle_id"] as? String == id.bundleID, !apps.contains(where: { $0.bundleID == id.bundleID }),
-        let added = (e["added_at"] as? String).flatMap(ISOTime.parse).map({ $0 * 1000 }), Self.timely(p, addedMs: added, nowMs: nowMs())
+        let added = (e["added_at"] as? String).flatMap(ISOTime.parse).map({ $0 * 1000 }), Self.timely(p, addedMs: added, nowMs: nowMs()),
+        let signedMs = ScreenAllowProofCheck.signedAtMs(p), signedMs >= f.since
       else {
         bad += 1
         continue
       }
       apps.append(Self.app(id, addedAt: (e["added_at"] as? String) ?? ""))
     }
-    return Snapshot(apps: apps.sorted { $0.name.lowercased() < $1.name.lowercased() }, unverified: bad, unreadable: f.unreadable)
+    return Snapshot(apps: apps.sorted { $0.name.lowercased() < $1.name.lowercased() }, unverified: bad, unreadable: f.unreadable, signerChanged: f.signerChanged)
   }
 
   /// An entry's times hang together: the tap was signed before it was added (by at most the tap's own window) and it was not added
@@ -302,7 +371,7 @@ public final class ScreenAllowStore: ScreenAllowListProvider, @unchecked Sendabl
   /// Saves a change: the sealed record first (the new generation and the approvals taken away), then the file. nil when both were
   /// written; the reason when not. A stop between the two leaves the file one generation behind, which `read` accepts.
   /// `onlyRoomLeft`: what `removing` adds never pushes out a removal already remembered (it fills the room left, if any).
-  func commit(_ f: File, removing: [String], newKey: Bool = false, onlyRoomLeft: Bool = false) -> String? {
+  func commit(_ f: File, removing: [String], newKey: Bool = false, onlyRoomLeft: Bool = false, since: Double? = nil) -> String? {
     let dir = (path as NSString).deletingLastPathComponent
     mkdir(dir, 0o700)
     guard SafePath.isRealFolder(dir) else { return "\(dir) is not a folder of Talos's" }
@@ -312,7 +381,10 @@ public final class ScreenAllowStore: ScreenAllowListProvider, @unchecked Sendabl
     case .success(let v): st = v
     }
     st.generation += 1
-    if newKey { st.key = SymmetricKey(size: .bits256) }
+    if newKey {
+      st.key = SymmetricKey(size: .bits256)
+      st.since = since ?? nowMs()
+    }
     if onlyRoomLeft {
       let fresh = Self.dedup(removing).filter { !st.removed.contains($0) }
       st.removed += fresh.prefix(max(0, Self.keepRemoved - st.removed.count))

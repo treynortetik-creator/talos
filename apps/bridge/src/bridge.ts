@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, type FSWatcher } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { AGENTS_FEATURE, drivingActive, neutralizeControlTags, newUlid, supervisorFresh } from '@talos-app/protocol'
+import { AGENTS_FEATURE, drivingActive, neutralizeControlTags, supervisorFresh } from '@talos-app/protocol'
 import { defaultKeychainRunner, ServerSecrets } from './apps/keychain.ts'
 import { AppService } from './apps/service.ts'
 import { pruneAttachmentRetries } from './attachment-retry.ts'
@@ -12,7 +12,7 @@ import { attestHandler } from './attest.ts'
 import { backfillCardRows, tellOwnerHistoryKeptAside } from './bridge-housekeeping.ts'
 import type { BridgeOptions } from './bridge-options.ts'
 import { createBrowserService } from './browser/wiring.ts'
-import { BugContextService } from './bug-context/service.ts'
+import { bugContextFor } from './bug-context/service.ts'
 import { CardExpiry } from './card-expiry.ts'
 import { CardLedger } from './cards-ledger.ts'
 import { BridgeTransport, type CallOptions, proofFromEnv } from './cli-link.ts'
@@ -31,7 +31,7 @@ import { Enrollment } from './enrollment.ts'
 import { filesSentFor } from './files/sent.ts'
 import { installFiles } from './files/wiring.ts'
 import { FolderService, folderDeps } from './folders/service.ts'
-import { configSyncFrame, sessionAgentsFrame, sessionInventoryFrame, sessionStateFrame } from './frames-out.ts'
+import * as frames from './frames-out.ts'
 import { quietWatchEach } from './fs-watch.ts'
 import { ensureDir, mtimeMs } from './fsutil.ts'
 import { bridgeFeatures } from './handshake.ts'
@@ -47,7 +47,9 @@ import { commitRotation, type KeyMaterial, loadBridgeKey, loadKeyFile } from './
 import { agentDirFromEnv } from './last-good.ts'
 import { createLogger, type Logger } from './log.ts'
 import { startMainCards } from './main-cards-wiring.ts'
+import { deliverMain, mainEmitter, replayMainInbound } from './main-inbound.ts'
 import { bugReportWake, inboxRef, makeMainWake, retryMainWake } from './main-wake/wiring.ts'
+import { sdkMainState, withSdkMainTurn } from './main-wake.ts'
 import { MediaStore } from './media.ts'
 import { MediaRetention } from './media-retention.ts'
 import { installMemory } from './memory/install.ts'
@@ -56,7 +58,7 @@ import { fileKeyStore, ModLink } from './mod/link.ts'
 import { type Notification, systemNotification, withDrivingMeta } from './notify.ts'
 import { tellAgentOfDrop } from './outbox-drop.ts'
 import { withPaneRun } from './pane-run.ts'
-import { notePeers, notePeerTaint } from './peer/service.ts'
+import { notePeers } from './peer/service.ts'
 import { PermissionRelay, type VerdictSender } from './permission/relay.ts'
 import { defaultApprovingPlugins } from './plugins/agent-plugins.ts'
 import { ProblemService } from './problems/service.ts'
@@ -69,11 +71,12 @@ import { governorState } from './router/governor.ts'
 import { ThreadRouter } from './router/router.ts'
 import { UsagePool } from './router/usage-pool.ts'
 import { ScheduleService } from './schedules/service.ts'
+import { threadTraceService } from './sdk-thread/trace-service.ts'
 import { createSearchService, type SearchServiceHandle } from './search/install.ts'
 import { SessionControls } from './session/controls.ts'
 import { StatusWriter, statusStartFacts } from './status-file.ts'
-import { BridgeStopping, PendingResults, within } from './stopping.ts'
-import { createTermService } from './term/wiring.ts'
+import { PendingResults, within } from './stopping.ts'
+import { createPaneIO, createTermService } from './term/wiring.ts'
 import { callTool, toolsFor } from './tools/index.ts'
 import { workerStoreOf } from './tools/read-inbound.ts'
 import { HttpTransport, LiveTransport } from './transport.ts'
@@ -176,7 +179,7 @@ export class Bridge {
   private silence: RelaySilence | undefined
   /** D47: status.json for the menu bar. Live bridge only; a worker or headless process never has one. */
   private statusWriter: StatusWriter | undefined
-  private emitFn: (n: Notification) => Promise<void> = async () => {}
+  private emitFn?: ReturnType<typeof mainEmitter>
   /** The relay's last `ready` listed `agents/1` (docs/SUBAGENTS.md): an older relay answers `session.agents` bad_frame. */
   private relayAgents = false
   /** The readings in the last main state sent to the app (so a poll sends it again only when they change). */
@@ -283,20 +286,23 @@ export class Bridge {
           if (!live) return
           const now = this.clock.now()
           // an offline state (the mod lapsed) goes as it is: no readings, just who and when
-          const out = usage && modLink.liveState() ? usage.forApp(state, now) : state
+          const sdk = env.mainSdk ? sdkMainState(p.home, now)?.state : undefined
+          const main = withSdkMainTurn(modLink.liveState(), sdk)
+          const out = usage && main ? usage.forApp(main, now) : state
           this.usageSentKey = JSON.stringify(out.rate_limits)
-          transport.sendEphemeral(sessionStateFrame(now, out))
+          transport.sendEphemeral(frames.sessionStateFrame(now, out))
         },
         inventory: (inventory) => {
-          if (live) transport.sendEphemeral(sessionInventoryFrame(this.clock.now(), inventory))
+          if (live) transport.sendEphemeral(frames.sessionInventoryFrame(this.clock.now(), inventory))
         },
         agents: (agents) => {
-          if (live && this.relayAgents) transport.sendEphemeral(sessionAgentsFrame(this.clock.now(), agents))
+          if (live && this.relayAgents) transport.sendEphemeral(frames.sessionAgentsFrame(this.clock.now(), agents))
         },
         result: (r) => this.ctx.session.onModResult(r),
       },
     })
     this.ctx = {
+      independentOfMain: live && !worker && opts.independentOfMain === true,
       mode: live ? 'live' : 'headless',
       env,
       paths: p,
@@ -380,6 +386,7 @@ export class Bridge {
       this.ctx.apps = new AppService(this.ctx, { secrets: new ServerSecrets(keychain), ...(opts.apps ?? {}) })
     }
     // The remote terminal's read-only view of the agent's pane: the live main bridge, with tmux on this Mac (src/term)
+    if (worker) this.ctx.panes = createPaneIO(p.home, opts.term)
     if (live && !worker) this.ctx.term = createTermService(this.ctx, p.home, opts.term)
     // The one browser the owner watches and the agent uses (src/browser)
     if (live && !worker) this.ctx.browser = createBrowserService(this.ctx, env, opts.browser)
@@ -388,19 +395,13 @@ export class Bridge {
     if (live && !worker) this.ctx.memoryRoots = memoryRootsFor(this.ctx, opts.undo?.agentDir) // Settings > Memory folders
     // the play button on agent messages: reads a stored message aloud with the owner's own TTS command
     if (live) installVoice(this.ctx, Boolean(worker), opts)
+    if (live && !worker) this.ctx.threadTrace = threadTraceService(p.home, () => this.clock.now(), this.ctx.env.mainSdk) // Behind the curtain
     // the folder picker: folder names under home for the owner's signed device (never in a thread session's process)
     if (live && !worker) this.ctx.folders = new FolderService(folderDeps(env.home, process.env, opts.folders))
     // the Files pane, the AGENTS.md editor and uploads, for the owner's signed device (never in a thread session's process)
     if (live && !worker) installFiles(this.ctx, { talosHome: env.home, now: () => this.clock.now() }, opts)
     // the bug reporter's read: versions, filed errors and the cleaned log tail, for the owner's signed device only
-    if (live && !worker)
-      this.ctx.bugContext = new BugContextService({
-        home: p.home,
-        userHome: homedir(),
-        logFile: p.log,
-        bridgeVersion: BRIDGE_VERSION,
-        claudeCodeVersion: () => this.claudeCodeVersion(),
-      })
+    if (live && !worker) this.ctx.bugContext = bugContextFor(p, () => this.claudeCodeVersion())
     // Wakes Main on the bridge's own account (a bug report, a failed job): written down first, so a restart keeps them
     if (live && !worker) this.ctx.mainWake = makeMainWake(this.ctx, store.db, this.clock, this.log)
     // Problem reports: the live main bridge files them, and sees its own `error` log lines (never a worker or a headless run)
@@ -433,7 +434,7 @@ export class Bridge {
       client = new RelayClient({
         relayUrl: env.relayUrl as string,
         loadKeys: () => this.loadKeyCandidates(),
-        client: { name: BRIDGE_CLIENT_NAME, version: BRIDGE_VERSION },
+        client: { name: BRIDGE_CLIENT_NAME, version: BRIDGE_VERSION.slice(0, 40) },
         // read at each hello: search/memory/health appear once their services are installed (docs/V2-FEATURES.md V1)
         features: () => bridgeFeatures(withPaneRun(this.ctx, () => void this.client?.restartNow({ keepKey: true }))),
         agentConfigRev: () => this.ctx.config.config.rev,
@@ -521,7 +522,7 @@ export class Bridge {
    * neutralised here, so only Claude Code's own wrapper is a real tag, whatever path the text came by.
    */
   setEmit(fn: (n: Notification) => Promise<void>) {
-    this.emitFn = (n) => fn({ content: neutralizeControlTags(n.content), meta: n.meta })
+    this.emitFn = mainEmitter(this.ctx, fn)
   }
 
   /**
@@ -544,11 +545,8 @@ export class Bridge {
   }
 
   /** Every hand-over to the agent's channel; refused once stop has begun, so a held message is neither delivered nor acked (stopping.ts). */
-  private deliver(n: Notification): Promise<void> {
-    if (this.ctx.closing) return Promise.reject(new BridgeStopping())
-    notePeerTaint(this.ctx, n) // a linked agent's message taints main until the owner speaks (peer/taint.ts)
-    this.ctx.seen.hold(n)
-    return this.emitFn(n)
+  private async deliver(n: Notification): Promise<void> {
+    await deliverMain(this.ctx, this.emitFn, n, false)
   }
 
   /** Wires the relay's verdicts to the MCP connection (server.ts). */
@@ -602,6 +600,7 @@ export class Bridge {
     this.ctx.permission.sweepStale()
     this.inbound?.sweepInterrupted() // before the socket: a replayed tap must find its marker already settled
     this.ctx.config.markSynced({ ...this.ctx.config.config, rev: -1 }) // force the first config.sync after ready
+    void replayMainInbound(this.ctx, this.emitFn)
     this.client.start()
     this.statusWriter?.start()
     this.health?.start()
@@ -624,7 +623,6 @@ export class Bridge {
         }),
       )
   }
-
   private async loadKeyCandidates(): Promise<KeyMaterial[]> {
     if (this.after.keyless) return [] // a key-less process (a thread session, a command) never reads a key
     const out: KeyMaterial[] = []
@@ -735,7 +733,7 @@ export class Bridge {
     if (!ctx.config.needsSync()) return
     const cfg = ctx.config.config
     ctx.transport
-      .sendDurable(configSyncFrame(this.clock.now(), cfg))
+      .sendDurable(frames.configSyncFrame(this.clock.now(), cfg))
       .catch((e) => this.log.warn('config.sync not sent', { error: (e as Error).message }))
     ctx.config.markSynced(cfg)
   }
@@ -797,6 +795,9 @@ export class Bridge {
         this.log.warn('media retention tick failed', { error: (e as Error).message })
       }
       this.ctx.permission.reconcile()
+      // a fleet message a thread's own session queued (another process) is sent now, not at the outbox's next timer
+      void this.ctx.peers?.drain()
+      await replayMainInbound(this.ctx, this.emitFn)
       if (this.statusWriter) await this.ctx.seen.resendToMain(this.ctx, (n) => this.deliver(n))
       await retryMainWake(this.ctx, this.log) // a wake Main's channel refused is sent again
       this.tellRelayNeedsRestart()
@@ -827,27 +828,22 @@ export class Bridge {
     const r = this.router
     if (!r || this.ctx.mode !== 'live') return
     this.ctx.dialogs?.tick()
+    this.ctx.session.pollMain()
     const now = this.clock.now()
+    const sdk = this.ctx.env.mainSdk ? sdkMainState(this.ctx.paths.home, now)?.state : undefined
     r.tick(
-      (status) => {
-        this.ctx.transport.sendEphemeral({
-          v: 1,
-          type: 'workers.status',
-          id: newUlid(),
-          ts: new Date(now).toISOString(),
-          status,
-        } as never)
-      },
-      (state) => this.ctx.transport.sendEphemeral(sessionStateFrame(now, state)),
+      (status) => this.ctx.transport.sendEphemeral(frames.workersStatusFrame(now, status)),
+      (state) => this.ctx.transport.sendEphemeral(frames.sessionStateFrame(now, state)),
+      sdk?.session_id,
     )
     // a thread session's newer usage reading changes what main's state says: send it now, not at the mod's next change
-    const main = this.ctx.mod.liveState()
+    const main = withSdkMainTurn(this.ctx.mod.liveState(), sdk)
     if (main && this.ctx.usage) {
       const out = this.ctx.usage.forApp(main, now)
-      const key = JSON.stringify(out.rate_limits)
+      const key = JSON.stringify(sdk ? out : out.rate_limits)
       if (key !== this.usageSentKey) {
         this.usageSentKey = key
-        this.ctx.transport.sendEphemeral(sessionStateFrame(now, out))
+        this.ctx.transport.sendEphemeral(frames.sessionStateFrame(now, out))
       }
     }
   }

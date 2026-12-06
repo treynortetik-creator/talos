@@ -3,7 +3,16 @@
 // what it did. Real bridge + FakeRelay + a signing FakeApp; the Mac is played by the test writing the files it writes.
 
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -781,7 +790,8 @@ describe('links are refused', () => {
     await start()
     const x = h as Harness
     const target = join(x.home, 'target-folder')
-    mkdirSync(target, { mode: 0o755 })
+    mkdirSync(target)
+    chmodSync(target, 0o755)
     mkdirSync(join(x.home, 'workers'), { recursive: true })
     symlinkSync(target, join(x.home, 'workers', 'trip'))
     const card = await show(x, trust(x))
@@ -799,7 +809,8 @@ describe('links are refused', () => {
     await start()
     const x = h as Harness
     const target = join(x.home, 'other-workers')
-    mkdirSync(target, { mode: 0o755 })
+    mkdirSync(target)
+    chmodSync(target, 0o755)
     symlinkSync(target, join(x.home, 'workers'))
     await show(x, trust(x))
     // timing-ok: negative window: nothing is written through the link

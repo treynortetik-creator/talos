@@ -84,7 +84,7 @@ describe('talos-app start, as a real process', () => {
     chmodSync(join(dir, 'claude'), 0o755)
     const run = Bun.spawnSync(
       [
-        'bun',
+        process.execPath,
         '--no-env-file',
         'run',
         '--no-install',
@@ -95,7 +95,7 @@ describe('talos-app start, as a real process', () => {
       ],
       {
         env: {
-          PATH: `${dir}:/usr/bin:/bin:${process.execPath.replace(/\/bun$/, '')}`,
+          PATH: `${dir}:/usr/bin:/bin`,
           HOME: dir,
           TALOS_APP_HOME: join(dir, 'app'),
           ...POLLUTED,

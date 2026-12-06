@@ -51,6 +51,22 @@ const asRoot = (process.getuid?.() ?? 1) === 0
 const said = (x: ReturnType<typeof setup>) => x.posts.filter(([, text]) => text === SAID)
 
 describe('a workers.json this process cannot read', () => {
+  it('freezes immediately but says nothing if the next beat can read the file', async () => {
+    const x = quiet()
+    const torn = '{"v": 1, "threads": {"trip": {"sta'
+    writeFileSync(workersJsonPath(x.home), torn)
+    await x.tick()
+    await x.m.start('trip')
+    expect(readFileSync(workersJsonPath(x.home), 'utf8')).toBe(torn)
+    expect(x.hosts.size).toBe(0)
+    expect(x.events()).toContain('workers_file_unreadable')
+    expect(said(x)).toEqual([])
+    seed(x)
+    await x.tick()
+    expect(x.m.entry('trip')?.session_id).toBe(SESSION)
+    expect(said(x)).toEqual([])
+  })
+
   // skip: as root a chmod 000 file is still readable, so this machine cannot make the unreadable case
   it.skipIf(asRoot)(
     'keeps the saved sessions: nothing is written, started or stopped, the owner is told once, and it is adopted when it reads',
@@ -99,12 +115,22 @@ describe('a workers.json this process cannot read', () => {
   it('a post that failed is tried again; a restart while still frozen says nothing more; a read that works forgets it, so a later freeze says it again', async () => {
     const torn = '{"v": 1, "threads": {"trip": {"sta'
     let outcome: 'failed' | 'sent' = 'failed'
-    const x = quiet({ postOutcome: () => outcome })
+    let attempts = 0
+    const x = quiet({
+      postOutcome: () => {
+        attempts++
+        return outcome
+      },
+    })
     writeFileSync(workersJsonPath(x.home), torn)
     await x.tick()
+    expect(attempts).toBe(0)
+    await x.tick()
+    expect(attempts).toBe(1)
     expect(said(x)).toEqual([]) // refused by the relay: nothing sent
     outcome = 'sent'
     await x.tick(WORKER_TIMING.notice_retry_s)
+    expect(attempts).toBe(2)
     expect(said(x)).toEqual([['general', SAID]])
     await x.tick(WORKER_TIMING.notice_retry_s)
     expect(said(x)).toHaveLength(1)
@@ -121,6 +147,8 @@ describe('a workers.json this process cannot read', () => {
     writeFileSync(workersJsonPath(x.home), torn)
     const z = quiet({ home: x.home })
     await z.tick()
+    expect(said(z)).toEqual([])
+    await z.tick()
     expect(said(z)).toEqual([['general', SAID]])
     // the owner fixes it and a new process reads it at once (it never froze): the record goes then too, so the next break is told
     seed(z)
@@ -129,6 +157,8 @@ describe('a workers.json this process cannot read', () => {
     expect(readNotices(x.home, 'general')[WORKERS_UNREADABLE_NOTICE.file.id]).toBeUndefined()
     writeFileSync(workersJsonPath(x.home), torn)
     const c = quiet({ home: x.home })
+    await c.tick()
+    expect(said(c)).toEqual([])
     await c.tick()
     expect(said(c)).toEqual([['general', SAID]])
   })

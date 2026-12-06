@@ -12,6 +12,7 @@ import {
   generateBridgeKey,
   newUlid,
   parseFrame,
+  READY_WIDE_FEATURE,
   signRotationCert,
 } from '@talos-app/protocol'
 import { AttestResponder, appendRotation, chainFrom, readRotations } from '../src/attest.ts'
@@ -233,10 +234,13 @@ describe('the chain in the answer', () => {
   })
 })
 
+/** The relay's marker (ready-64/1) is last of all and read by no page: the order that matters is the rest. */
+const noMarker = (l: string[]) => l.filter((f) => f !== READY_WIDE_FEATURE)
+
 describe('hello', () => {
   test('attest/1 is the last feature, with nothing optional on and with everything on', () => {
     expect(ATTEST_FEATURE).toBe('attest/1')
-    expect(bridgeFeatures({}).at(-1)).toBe(ATTEST_FEATURE)
+    expect(noMarker(bridgeFeatures({})).at(-1)).toBe(ATTEST_FEATURE)
     const on = { available: true }
     const all = bridgeFeatures({
       search: on,
@@ -252,7 +256,7 @@ describe('hello', () => {
       problems: {},
       config: { subthreadsSupported: () => true },
     })
-    expect(all.at(-1)).toBe(ATTEST_FEATURE)
+    expect(noMarker(all).at(-1)).toBe(ATTEST_FEATURE)
     expect(all.filter((f) => f === ATTEST_FEATURE)).toHaveLength(1)
   })
 })
@@ -599,7 +603,15 @@ describe('a real bridge behind the fake relay', () => {
     expect(
       hello.client.features
         .filter(
-          (f) => !['term-view/1', 'term-type/1', 'term-shell/1', 'session-type-command/1', 'voice-local/1'].includes(f),
+          (f) =>
+            ![
+              READY_WIDE_FEATURE,
+              'term-view/1',
+              'term-type/1',
+              'term-shell/1',
+              'session-type-command/1',
+              'voice-local/1',
+            ].includes(f),
         )
         .at(-1),
     ).toBe(ATTEST_FEATURE)

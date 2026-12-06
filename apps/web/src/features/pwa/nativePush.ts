@@ -279,8 +279,15 @@ function describeFailure(e: unknown): NativePushView {
   return { kind: 'error', message: "Couldn't reach your server. Try again." }
 }
 
-/** Reads the truth: shell plugin, relay configuration, iOS permission, and whether the relay has this phone's token. */
+/** A tap owns the row until it finishes, including its own read after the change. */
 export async function refreshNativePush(d: Deps): Promise<NativePushView> {
+  const { busy, view } = useNativePush.getState()
+  if (busy) return view
+  return readNativePushView(d)
+}
+
+/** Reads the truth: shell plugin, relay configuration, iOS permission, and whether the relay has this phone's token. */
+async function readNativePushView(d: Deps): Promise<NativePushView> {
   textPref() // classify an older page before anything below records a choice on it
   const scope = d.scope ?? globalThis
   const started = epoch
@@ -388,7 +395,7 @@ export async function enableNativePush(d: Deps): Promise<void> {
       if (ok && gen === choiceGeneration() && choice() !== 'off') setTextChoice('on')
       else textFailed = true
     }
-    await refreshNativePush(d)
+    await readNativePushView(d)
     const rich = useNativePush.getState().rich
     set({
       textFailed: textFailed || (wantText && rich === false),
@@ -469,7 +476,7 @@ export async function disableNativePush(d: Deps): Promise<void> {
     await postSigned(d, { op: 'unregister' })
     await unregisterNative(d.scope ?? globalThis)
     set({ rich: false, pendingRevoke: !gone })
-    await refreshNativePush(d)
+    await readNativePushView(d)
     set({ note: 'Notifications are off.' })
   } catch (e) {
     set({ view: describeFailure(e) })

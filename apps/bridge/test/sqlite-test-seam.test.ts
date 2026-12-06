@@ -10,6 +10,7 @@ import { fakeClock } from '@talos-app/testkit'
 import { openHistory } from '../src/history-store.ts'
 import { nullLogger } from '../src/log.ts'
 import { MemoryBrowser } from '../src/memory/service.ts'
+import { claimSdkStop } from '../src/router/main-stop-claim.ts'
 import { applyDurableSync } from '../src/sqlite-sync.ts'
 import { SQLITE_TEST } from '../src/sqlite-test-seam.ts'
 import { tempHome } from './helpers.ts'
@@ -52,6 +53,23 @@ describe('the bridge’s own SQLite files: syncing as the product runs, and in t
     SQLITE_TEST.synchronous = null
     expect(historySync()).toEqual(PRODUCT)
     expect(memoryIndexSync()).toEqual(PRODUCT)
+  })
+  it('the SDK stop claim uses durable settings on its own write connection', () => {
+    const home = tempHome()
+    const store = openHistory(join(home, 'history.sqlite'))
+    try {
+      store.db.exec(`
+        CREATE TABLE observed_sync (synchronous INTEGER, fullfsync INTEGER, checkpoint_fullfsync INTEGER);
+        CREATE TRIGGER observe_claim AFTER INSERT ON kv BEGIN
+          INSERT INTO observed_sync SELECT synchronous, fullfsync, checkpoint_fullfsync
+            FROM pragma_synchronous, pragma_fullfsync, pragma_checkpoint_fullfsync;
+        END
+      `)
+      expect(claimSdkStop(home, 'test-session', 'test-record', 1)).toBe(true)
+      expect(store.db.query('SELECT * FROM observed_sync').get()).toEqual(PRODUCT)
+    } finally {
+      store.close()
+    }
   })
   it('the shared helper sets that value on any connection, whatever the platform default was', () => {
     const db = new Database(join(tempHome(), 'any.sqlite'), { create: true })
@@ -146,7 +164,11 @@ describe('every SQLite open under src/ that can write uses the product value', (
       'history-recover.ts durable',
       'history-recover.ts read-only',
       'history-store.ts durable',
+      'main-inbound.ts read-only',
       'memory/service.ts durable',
+      'router/main-stop-claim.ts durable',
+      'session/sdk-main-control.ts durable',
+      'supervisor/main-sdk.ts read-only',
     ])
   })
   it('the audit sees every form of open, and a comment counts for nothing', () => {
