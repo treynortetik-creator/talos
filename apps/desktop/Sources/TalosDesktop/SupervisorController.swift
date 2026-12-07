@@ -746,6 +746,11 @@ final class SupervisorController: ObservableObject {
   func applyDesktopHandoff() {
     guard configured, !supervisor.status.configUnreadable else { return }
     let home = Self.talosHome(cfg: supervisor.currentConfig(), env: launchEnv)
+    if DesktopSessionHandoff.isPending(talosHome: home) {
+      supervisor.applySessionHandoff(talosHome: home) { [weak self] changed in
+        if changed { Task { @MainActor in self?.configRevision += 1 } }
+      }
+    }
     guard DesktopHandoff.isPending(talosHome: home) else { return }
     DesktopHandoff.consume(talosHome: home) { key, on in setSwitch(key, on) }
     configRevision += 1

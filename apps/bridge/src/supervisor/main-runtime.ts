@@ -11,8 +11,11 @@ import { restoredPaneArgs } from './main-permission-state.ts'
 import { MainSdkHost } from './main-sdk.ts'
 import { claudeIsReady, draftPresent } from './screen.ts'
 
-/** A Mac: the app runs Main's pane (`cli`), and this says whether that pane is gone (app-pane-main.ts appPaneGone). */
-export type MacMain = { paneGone: () => Promise<boolean> }
+/**
+ * A Mac: the app runs Main's pane (`cli`), and this says whether that pane is gone (app-pane-main.ts appPaneGone). `ours`: is this pid
+ * a bridge this supervisor spawned itself (MainBridge.owns)? Its bridge.pid is not the app's pane.
+ */
+export type MacMain = { paneGone: (ours?: (pid: number) => boolean) => Promise<boolean> }
 
 export class MainRuntime {
   private readonly cli: PaneMain
@@ -51,7 +54,8 @@ export class MainRuntime {
         ? async () => {
             const c = d.config()
             if ('error' in c || c.runtime !== 'sdk') return 'Main waits: the owner now wants the pane'
-            return (await mac.paneGone()) ? null : APP_PANE_WAIT_LINE
+            // the bridge this supervisor just spawned writes bridge.pid too: it must not read as the app’s pane coming back
+            return (await mac.paneGone((pid) => this.sdk.bridge.owns(pid))) ? null : APP_PANE_WAIT_LINE
           }
         : undefined,
     )

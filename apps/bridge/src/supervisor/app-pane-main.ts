@@ -142,6 +142,8 @@ export function appPaneSignals(
     /** The takeover check's agent list: is a claude process up for Main's session id? */
     mainClaudeUp?: () => Promise<boolean | undefined>
     now?: () => number
+    /** A bridge.pid naming a bridge this supervisor spawned itself is not the app’s pane: it does not count as alive. */
+    ours?: (pid: number) => boolean
   } = {},
 ): AppPaneSignals {
   const now = o.now ?? (() => Date.now())
@@ -151,7 +153,9 @@ export function appPaneSignals(
     bridgeAlive: () => {
       try {
         const rec = JSON.parse(readFileSync(join(bridgeHome(), 'bridge.pid'), 'utf8')) as PidRecord
-        return typeof rec?.pid === 'number' && typeof rec.started_at === 'string' && isOurBridge(rec)
+        return (
+          typeof rec?.pid === 'number' && typeof rec.started_at === 'string' && isOurBridge(rec) && !o.ours?.(rec.pid)
+        )
       } catch {
         return false
       }

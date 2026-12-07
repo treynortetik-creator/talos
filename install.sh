@@ -46,7 +46,7 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-KIT="$REPO/kit"; . "$REPO/scripts/install-memory.sh"; . "$REPO/scripts/install-js.sh"; . "$REPO/scripts/install-old-kit.sh"   # a new agent's memory defaults; how the packages are installed
+KIT="$REPO/kit"; . "$REPO/scripts/install-memory.sh"; . "$REPO/scripts/install-js.sh"; . "$REPO/scripts/install-old-kit.sh"; . "$REPO/scripts/install-kit-release.sh"   # a new agent's memory defaults; how the packages are installed
 MOD="$REPO/plugins/talos-app-mod"
 CLI=(bun --no-env-file run "$REPO/apps/bridge/src/cli.ts")
 DESKTOP="${TALOS_INSTALL_DESKTOP_SCRIPTS:-$REPO/apps/desktop/scripts}"
@@ -716,6 +716,7 @@ else
   fi
   did "installed the kit into $AGENT_DIR"
 fi
+ensure_sealed_kit   # scripts/install-kit-release.sh: a sealed kit release for threads to start from
 HAS_COMMIT=0
 if [ "$DRY" != 1 ] && [ -d "$AGENT_DIR/.git" ] && git -C "$AGENT_DIR" rev-parse --verify -q HEAD >/dev/null 2>&1; then HAS_COMMIT=1; fi
 # The day-zero commit made over the placeholder (an install that stopped before the render): once the files are rendered they

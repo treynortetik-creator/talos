@@ -918,6 +918,99 @@ describe('gate.sh plans every test that reads a changed file (90eda966 and bc690
     expect(r.stderr).toContain('corepack missing')
   })
 
+  // the bootstrap cases: fakes on PATH, never a real network install. `--help` after the test files makes the last step a
+  // Vitest help print instead of the three real test files
+  const PIN = '0.37.0'
+  const bootstrapRun = (opts: { npm?: 'installs' | 'fails' | 'none'; cached?: string; onPath?: boolean }) => {
+    const bin = mkdtempSync(join(tmpdir(), 'boot-corepack-'))
+    const cache = join(mkdtempSync(join(tmpdir(), 'boot-cache-')), 'corepack-dir')
+    const log = join(bin, 'calls.log')
+    dirs.push(bin, join(cache, '..'))
+    for (const tool of [
+      'bash',
+      'dirname',
+      'mktemp',
+      'rm',
+      'node',
+      'chmod',
+      'mkdir',
+      'cat',
+      'env',
+      'cp',
+      'ln',
+      'sed',
+      'uname',
+    ]) {
+      const at = spawnSync('bash', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).stdout.trim()
+      symlinkSync(at, join(bin, tool))
+    }
+    // a corepack that answers --version and, for `enable --install-directory <dir> pnpm`, links <dir>/pnpm to itself
+    const fakeCorepack = (version: string) =>
+      `#!/bin/bash\nif [ "$1" = "--version" ]; then echo ${version}; exit 0; fi\necho "corepack $*" >> ${log}\nln -s "$0" "$3/pnpm"\n`
+    if (opts.cached) {
+      mkdirSync(join(cache, 'bin'), { recursive: true })
+      writeFileSync(join(cache, 'bin', 'corepack'), fakeCorepack(opts.cached), { mode: 0o755 })
+    }
+    writeFileSync(join(bin, 'corepack-template'), fakeCorepack(PIN), { mode: 0o755 })
+    if (opts.onPath) writeFileSync(join(bin, 'corepack'), fakeCorepack('9.9.9'), { mode: 0o755 })
+    if (opts.npm && opts.npm !== 'none') {
+      const install =
+        opts.npm === 'fails'
+          ? 'exit 7'
+          : `prefix=""; while [ $# -gt 0 ]; do [ "$1" = "--prefix" ] && prefix="$2"; shift; done\nmkdir -p "$prefix/bin"\ncp "${bin}/corepack-template" "$prefix/bin/corepack"\nchmod +x "$prefix/bin/corepack"`
+      writeFileSync(join(bin, 'npm'), `#!/bin/bash\necho "npm $*" >> ${log}\n${install}\n`, { mode: 0o755 })
+    }
+    const r = spawnSync(join(bin, 'bash'), [join(root, 'scripts/corepack-install-tests.sh'), '--help'], {
+      env: { PATH: bin, TALOS_COREPACK_DIR: cache },
+      encoding: 'utf8',
+    })
+    const calls = existsSync(log) ? readFileSync(log, 'utf8') : ''
+    return { r, calls }
+  }
+
+  it('no corepack on PATH: the script installs the pinned one with the npm on PATH, uses it, and runs', () => {
+    const { r, calls } = bootstrapRun({ npm: 'installs' })
+    expect(r.stderr, r.stderr).toContain('using ')
+    expect(r.status, r.stderr + r.stdout).toBe(0)
+    expect(calls).toContain(`npm install -g --prefix`)
+    expect(calls).toContain(`corepack@${PIN}`)
+    expect(calls).toMatch(/corepack enable --install-directory \S+ pnpm/)
+  })
+
+  it('no corepack, and the npm install fails: exit 1 with a reason that names the bootstrap', () => {
+    const { r } = bootstrapRun({ npm: 'fails' })
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain('corepack missing')
+    expect(r.stderr).toContain('bootstrap failed')
+  })
+
+  it('no corepack and no npm: exit 1 with a reason that names the bootstrap', () => {
+    const { r } = bootstrapRun({ npm: 'none' })
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain('bootstrap failed')
+  })
+
+  it('a cached corepack at the pinned version is reused: npm is not called', () => {
+    const { r, calls } = bootstrapRun({ npm: 'installs', cached: PIN })
+    expect(r.status, r.stderr + r.stdout).toBe(0)
+    expect(calls).not.toContain('npm ')
+    expect(calls).toContain('corepack enable')
+  })
+
+  it('a cached corepack at another version is not reused: npm installs the pin', () => {
+    const { r, calls } = bootstrapRun({ npm: 'installs', cached: '0.1.0' })
+    expect(r.status, r.stderr + r.stdout).toBe(0)
+    expect(calls).toContain(`corepack@${PIN}`)
+  })
+
+  it('corepack already on PATH: no bootstrap, npm is not called', () => {
+    const { r, calls } = bootstrapRun({ npm: 'installs', onPath: true })
+    expect(r.status, r.stderr + r.stdout).toBe(0)
+    expect(r.stderr).not.toContain('using ')
+    expect(calls).not.toContain('npm ')
+    expect(calls).toContain('corepack enable')
+  })
+
   it('the corepack step fails loudly when the pnpm shim corepack made is not a corepack one', () => {
     const bin = mkdtempSync(join(tmpdir(), 'fake-corepack-'))
     dirs.push(bin)

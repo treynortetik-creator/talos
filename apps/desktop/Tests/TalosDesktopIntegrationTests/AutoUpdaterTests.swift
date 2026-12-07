@@ -789,7 +789,7 @@ struct AutoUpdaterTests {
   }
 
   /// A process named claude with an MCP-like child (a sleep) is not work; a Bash-tool-like child (a shell) is.
-  @Test func claudesOwnChildrenAreNotWorkItsShellsAre() throws {
+  @Test(.enabled(if: HostProbe.runsAdHocAppleCopies, Comment(rawValue: HostProbe.adHocCopyRefusal))) func claudesOwnChildrenAreNotWorkItsShellsAre() throws {
     let r = try Rig()
     let claude = r.root + "/bin/claude"
     try FileManager.default.createDirectory(atPath: r.root + "/bin", withIntermediateDirectories: true)

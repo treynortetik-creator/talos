@@ -81,7 +81,7 @@ export class WorkersReader {
         return ''
       }
     }
-    const desktop = sdkDesktopPath()
+    const desktop = sdkDesktopPath(this.home)
     const k = `${desktop ? stat(desktop) : ''}|${stat(workersJsonPath(this.home))}|${stat(sdkWorkersPath(this.home))}|${stat(join(this.home, 'config.json'))}`
     if (k === this.key) return this.cached
     const base = readSupervisorWorkers(this.home)
@@ -133,7 +133,7 @@ export function configSdkIds(home: string): Set<string> {
   try {
     const config = readJsonFile<Parameters<typeof threadSessionMode>[0]>(join(home, 'config.json'))
     if (!Array.isArray(config?.threads)) return out
-    const on = readSdkDefault(config, sdkDesktopPath())
+    const on = readSdkDefault(config, sdkDesktopPath(home))
     const valid = { ...config, threads: config.threads.filter((t) => t && typeof t.id === 'string') }
     for (const t of valid.threads) {
       if (ThreadId.safeParse(t.id).success && configuredRuntime(valid, t, on) === 'sdk') out.add(t.id)

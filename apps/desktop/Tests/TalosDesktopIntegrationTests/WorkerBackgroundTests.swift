@@ -11,7 +11,7 @@ import TalosTestSupport
 /// Real private tmux (`talos-test-…`, never `-L talos`), the real process table, and the fake claude run the way Claude Code's native
 /// install runs: through a `claude` link to a file named for its version, so the kernel names the process "2.1.325" (measured on a
 /// real session). Its Bash tool command is a real `zsh -c` with the CLI's shape; its MCP server stand-in is a plain `sleep`.
-@Suite("Background work holds the idle park", .serialized, .enabled(if: Rig.hasTmux))
+@Suite("Background work holds the idle park", .serialized, .enabled(if: Rig.hasTmux), .enabled(if: HostProbe.runsAdHocAppleCopies, Comment(rawValue: HostProbe.adHocCopyRefusal)))
 struct WorkerBackgroundTests {
   /// `<dir>/versions/2.1.325` (bash, re-signed ad hoc: a moved platform binary is refused) and `<dir>/bin/claude` linking to it.
   /// Made once and kept in one shared folder, so runs do not pile up copies: built in a folder of this process's own and renamed

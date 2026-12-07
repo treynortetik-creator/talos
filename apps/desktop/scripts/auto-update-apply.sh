@@ -599,9 +599,19 @@ fi
 # swap: still the prepared commit, still clean, or nothing is swapped (the checkout goes back to REF). With --archive: the prepared
 # DIR.next goes in place of DIR (DIR becomes DIR.previous), and a way out puts them back.
 DONE=0
+# The kit's `current` link as it was before ensure_kit moved it ("none" when there was no link): fail_back and roll_back put it back, so an update that
+# does not happen leaves the kit on the release the old app runs from. Set only once ensure_kit has run; nothing here can fail the way out.
+KIT_RELINK_SCRIPT="" KIT_PY="" KIT_VENDOR="" KIT_PREV=""
+kit_current_back() {
+  [ -n "$KIT_PREV" ] && [ -n "$KIT_PY" ] && [ -f "$KIT_RELINK_SCRIPT" ] || return 0
+  kit_py "$KIT_PY" -I -B "$KIT_RELINK_SCRIPT" relink --vendor "$KIT_VENDOR" --target "$KIT_PREV" >/dev/null 2>&1 \
+    || say "could not put the kit's current link back on $KIT_PREV" >&2
+  KIT_PREV=""
+}
 put_back() { if [ "$ARCHIVE" = 1 ]; then archive_put_back; else move_back "$TO"; fi; }
 fail_back() {
   DONE=1
+  kit_current_back
   if put_back; then result false "$1" true; else result false "$1" false; fi
 }
 trap '[ "$DONE" = 1 ] || { fail_back stopped; exit 21; }' EXIT
@@ -663,6 +673,7 @@ stop_new_app() {
 roll_back() {  # roll_back <reason> [why for the result, default unhealthy] [the line to say instead of the health line]
   local rb why="${2:-unhealthy}"
   DONE=1
+  kit_current_back
   say "${3:-the new app did not report healthy ($1); putting the previous one back}" >&2
   stop_new_app
   "$BASH_BIN" "$CHECKOUT/apps/desktop/scripts/install.sh" --rollback --dest "$DEST" --no-open </dev/null
@@ -683,6 +694,110 @@ on_stop() {
   exit 21
 }
 trap on_stop EXIT
+# The sealed kit release of the new tree, before the app is quit or swapped: every SDK thread starts from `current` (worker-hook.ts checkRelease), so
+# no new app should start without one. An update moves forward on purpose, hence --activate. A kit problem NEVER blocks the update (a blocked updater
+# can never deliver the fix): it is said in one line here, written to the result as kit_warning, and the update goes on. The bridge tells the owner
+# how to install the kit when it is really missing. Before ensure moves `current`, its target is kept: fail_back and roll_back put it back.
+kit_warn() {  # kit_warn <one line>: the log line and the result's extra field (one line, nothing that would break the JSON)
+  local w="${1%%$'\n'*}"
+  w="$(printf '%s' "$w" | LC_ALL=C "$TR" -cd ' !#-[]-~' | "$HEAD" -c 300)"   # printable ASCII only (no quote, no backslash): a cut can never split a character
+  say "kit: $w" >&2
+  RESULT_EXTRA="${RESULT_EXTRA:-},\"kit_warning\":\"$w\""
+}
+# The python3 for the kit step, found the way the bridge does (apps/bridge/src/supervisor/worker-hook.ts appPython, then the PATH): TALOS_PYTHON only
+# when it is an absolute executable file whose real name is python3[.N], not a #! script, and either root's own or inside the real
+# <TALOS_APP_HOME>/python, with no folder above it that anyone but root or this user owns or group/others can write (a sticky root folder aside);
+# else the first python3 on PATH that is not Apple's stub (no command line tools) and passes the same file and folder checks, with a real path outside $HOME.
+# Prints the path, or nothing.
+kit_real_file() {  # the file with every link followed
+  local p="$1" t n=0 d
+  while [ -L "$p" ] && [ "$n" -lt 40 ]; do
+    t="$(readlink "$p")" || return 1
+    case "$t" in /*) p="$t" ;; *) p="$("$DIRNAME" "$p")/$t" ;; esac
+    n=$((n + 1))
+  done
+  d="$(cd -P "$("$DIRNAME" "$p")" 2>/dev/null && pwd -P)" || return 1
+  printf '%s/%s' "$d" "${p##*/}"
+}
+kit_owner_mode() { "$STAT" -c '%u %a %g' "$1" 2>/dev/null || "$STAT" -f '%u %Mp%Lp %g' "$1" 2>/dev/null; }
+# kit_vet_python <path> <app|path>: the checks both sources share (real name python3[.N], not a #! script, no folder above it that anyone but root or
+# this user owns, or others or a group other than admin (gid 80) can write, a sticky root folder aside; and the file itself owned by root or this user and
+# not writable by group or others, with no admin exception). This is the updater's own rule: the threat here is other accounts on the Mac, so stock Homebrew
+# (user:admin 775 folders) is fine. The bridge's worker-hook.ts is stricter on purpose (its threat is the session's own agent) and has no gid-80 exception; issue #425, closed. Kind app (TALOS_PYTHON) adds: root's own, or inside the real <TALOS_APP_HOME>/python.
+# Kind path (a PATH candidate) adds: not inside $HOME (the bridge fences HOME, worker-hook.ts). Prints the real path, or returns 1.
+kit_vet_python() {
+  local p="$1" kind="$2" real tree u m g me d home n
+  [[ "$p" = /* ]] && [ -f "$p" ] && [ -x "$p" ] || return 1
+  real="$(kit_real_file "$p")" || return 1
+  [[ "${real##*/}" =~ ^python3(\.[0-9]+)*$ ]] || return 1
+  [ "$("$HEAD" -c 2 "$real" 2>/dev/null | "$TR" -d '\000')" != '#!' ] || return 1
+  me="$(/usr/bin/id -u)"
+  read -r u m g < <(kit_owner_mode "$real") || return 1
+  (( (8#$m & 8#022) == 0 )) || return 1   # the file itself: nobody but its owner can write it, and no admin exception
+  [ "$u" = 0 ] || [ "$u" = "$me" ] || return 1
+  if [ "$kind" = app ]; then
+    if [ "$u" != 0 ]; then
+      [[ "${TALOS_APP_HOME:-}" = /* ]] && tree="$(cd -P "$TALOS_APP_HOME/python" 2>/dev/null && pwd -P)" || return 1
+      case "$real" in "$tree"/*) ;; *) return 1 ;; esac
+    fi
+  elif [ -n "${HOME:-}" ]; then
+    home="$(cd -P "$HOME" 2>/dev/null && pwd -P)" || home="$HOME"
+    case "$real" in "${home%/}"/*) return 1 ;; esac
+  fi
+  d="$real"
+  for ((n = 0; n < 64; n++)); do
+    d="$("$DIRNAME" "$d")"
+    read -r u m g < <(kit_owner_mode "$d") || return 1
+    # group-writable is allowed for exactly one stock case: the admin group (gid 80, by number, never by name) on a folder that root or this user owns
+    # (Homebrew's /opt/homebrew/Cellar is user:admin 775). World-writable stays refused, a sticky root folder aside. (The bridge differs on purpose, see above.)
+    if (( (8#$m & 8#002) != 0 )) && ! { (( (8#$m & 8#1000) != 0 )) && [ "$u" = 0 ]; }; then return 1; fi
+    if (( (8#$m & 8#020) != 0 )) && ! { [ "$g" = 80 ] && { [ "$u" = 0 ] || [ "$u" = "$me" ]; }; } && ! { (( (8#$m & 8#1000) != 0 )) && [ "$u" = 0 ]; }; then return 1; fi
+    [ "$u" = 0 ] || [ "$u" = "$me" ] || return 1
+    [ "$d" != / ] || break
+  done
+  printf '%s\n' "$real"
+}
+# kit_is_stub <file>: the stub look (talos_is_shim, paths and xcode-select only; nothing is run) in a clean subshell: the system folders for PATH, and none of
+# the caller's DEVELOPER_DIR (it makes `xcode-select -p` succeed on a Mac with no tools, so the stub would count as real) or the test seams of _talos_py.sh.
+kit_is_stub() { ( unset DEVELOPER_DIR SDKROOT TOOLCHAINS TALOS_TEST_SHIM_PYTHON TALOS_TEST_SHIM_GIT; PATH="$TOOL_PATH"; talos_is_shim "$1" ); }
+KIT_SYSTEM_PYTHON=/usr/bin/python3   # the last choice of kit_python (a test rewrites this line, as it does TOOL_DIRS)
+kit_python() {
+  local lib="$CHECKOUT/kit/scripts/_talos_py.sh" dir cand real
+  if [ -n "${TALOS_PYTHON:-}" ] && real="$(kit_vet_python "$TALOS_PYTHON" app)"; then printf '%s\n' "$real"; return 0; fi
+  [ -f "$lib" ] && . "$lib" 2>/dev/null || return 1
+  while IFS= read -r -d ':' dir || [ -n "$dir" ]; do
+    [[ "$dir" = /* ]] || { dir=""; continue; }
+    cand="$dir/python3"
+    if [ -f "$cand" ] && [ -x "$cand" ] && ! kit_is_stub "$cand" && real="$(kit_vet_python "$cand" path)"; then printf '%s\n' "$real"; return 0; fi
+    dir=""
+  done <<< "$PATH:"
+  # nothing on PATH passed: Apple's own /usr/bin/python3, but only when it is a real interpreter and not the command line tools stub. talos_is_shim only
+  # looks at paths and asks xcode-select; the file is never run to find out (on a Mac without the tools it would open the install dialog).
+  cand="$KIT_SYSTEM_PYTHON"
+  if [ -f "$cand" ] && [ -x "$cand" ] && ! kit_is_stub "$cand" && real="$(kit_vet_python "$cand" path)"; then printf '%s\n' "$real"; return 0; fi
+  return 1
+}
+# /usr/bin/python3 is an xcrun launcher that obeys DEVELOPER_DIR, SDKROOT and TOOLCHAINS: the kit's python runs without them (also under the archive modes' env -i, which has none)
+kit_py() { /usr/bin/env -u DEVELOPER_DIR -u SDKROOT -u TOOLCHAINS "$@"; }
+ensure_kit() {
+  local py out script="$CHECKOUT/kit/scripts/plugin-release.py" vendor prev
+  py="$(kit_python)" || py=""
+  if [ -z "$py" ]; then kit_warn "no python3 for the kit release"; return 0; fi
+  if [ ! -f "$script" ] || [ -L "$script" ]; then kit_warn "the new tree has no kit/scripts/plugin-release.py"; return 0; fi
+  vendor="$(kit_py "$py" -I -B "$script" paths 2>/dev/null </dev/null | "$SED" -n 's/^vendor=//p')"
+  if [ -n "$vendor" ]; then
+    if [ -L "$vendor/current" ]; then prev="$(readlink "$vendor/current")"; else prev=none; fi
+    [ -n "$prev" ] || prev=none
+    KIT_PY="$py" KIT_RELINK_SCRIPT="$script" KIT_VENDOR="$vendor" KIT_PREV="$prev"
+  fi
+  out="$(kit_py "$py" -I -B "$script" ensure --source "$CHECKOUT/kit" --activate </dev/null 2>&1)" \
+    || { kit_warn "the sealed kit release could not be made: $out"; return 0; }
+  case "$out" in
+    *"sealed with other content"*) kit_warn "$(printf '%s\n' "$out" | "$GREP" -m1 'sealed with other content')" ;;   # also when current was moved (the note is then on stderr, after the change line)
+    *) say "$out" ;;
+  esac
+}
+ensure_kit
 "$BASH_BIN" "$CHECKOUT/apps/desktop/scripts/install.sh" --from-release "$ZIP" --sha256 "$PIN" --team "$TEAM" --dest "$DEST" --no-relay-wait </dev/null
 rc=$?
 if [ "$rc" = 0 ]; then

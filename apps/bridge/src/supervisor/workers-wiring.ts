@@ -595,7 +595,14 @@ export function workerPlanner(given: PlannerInputs) {
     const hook = threadHook(i, p, fences)
     if ('problem' in hook) {
       audit?.('worker_hook_missing', { thread: p.thread.id, why: hook.problem })
-      return { refused: { code: 'start_failed', detail: hook.problem, hookMissing: hook.problem } }
+      return {
+        refused: {
+          code: 'start_failed',
+          detail: hook.problem,
+          hookMissing: hook.problem,
+          ...('absent' in hook && hook.absent ? { hookAbsent: true as const } : {}),
+        },
+      }
     }
     const stateFolder = isAgentFolder ? null : folder
     const where = stateWhere(i, p.thread.id, hook.state, stateFolder, loaded, ownOutside && parentCwd, audit)

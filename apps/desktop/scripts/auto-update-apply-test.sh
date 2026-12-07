@@ -11,9 +11,9 @@ fail=0
 ok() { echo "  ok   $1"; }
 bad() { echo "  FAIL $1" >&2; fail=1; }
 T="$(mktemp -d "${TMPDIR:-/tmp}/talos-au-apply-test-XXXXXX")"
-LINKDIR=""
-trap 'chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"; [ -z "$LINKDIR" ] || { rm -f "$LINKDIR"/*; rmdir "$LINKDIR"; }' EXIT
-unset TALOS_APP_HOME TALOS_RELEASE_TEAM
+LINKDIR=""; PYXTRA=""   # PYXTRA: a folder in /private/tmp for the python3 folder cases when $T's volume ignores groups (kit cases)
+trap 'chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"; [ -z "$PYXTRA" ] || rm -rf "$PYXTRA"; [ -z "$LINKDIR" ] || { rm -f "$LINKDIR"/*; rmdir "$LINKDIR"; }' EXIT
+unset TALOS_APP_HOME TALOS_RELEASE_TEAM TALOS_KIT_HOME TALOS_VENDOR_DIR XDG_DATA_HOME
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 export HOME="$T/home"; mkdir -p "$HOME" "$T/tmp"; export TMPDIR="$T/tmp"
 
@@ -69,6 +69,9 @@ mkdir -p "$SRC/apps/desktop/scripts"
 stub_install() {
   printf '#!/bin/bash\necho "install %s $*" >> "$STUBLOG"\n[ "$1" = --rollback ] && { [ -n "${STUB_PLIST:-}" ] && [ -n "${ROLLBACK_UNDO:-}" ] && /usr/libexec/PlistBuddy -c "Delete :CFBundleShortVersionString" "$STUB_PLIST" >/dev/null; exit ${ROLLBACK_RC:-0}; }\nrc=${INSTALL_RC:-0}\nif [ -n "${STUB_PLIST:-}" ]; then /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string 9.9.9" "$STUB_PLIST" >/dev/null; sleep "${INSTALL_SLEEP:-0}"; fi\nif [ "$rc" = 0 ] && [ -n "${HEALTH_AFTER:-}" ]; then ( sleep "$HEALTH_AFTER"; echo "{\\"v\\":1}" > "$HEALTH_OUT" ) & fi\nexit $rc\n' "$1" > "$SRC/apps/desktop/scripts/install.sh"
 }
+# the kit: every tree carries a stand-in plugin-release.py (logs its arguments, exits ENSURE_RC when set) and the real _talos_py.sh; commit K swaps in the real one
+ENSURE_STUB="$T/ensure-stub.py"; mkdir -p "$SRC/kit/scripts"; cp "$HERE/../../kit/scripts/_talos_py.sh" "$SRC/kit/scripts/"
+printf 'import os, sys\nif sys.argv[1:2] == ["paths"]:\n    print("vendor=" + os.environ.get("STUB_VENDOR", "")); sys.exit(0)\nif os.environ.get("STUBLOG"): open(os.environ["STUBLOG"], "a").write("kit-ensure " + " ".join(sys.argv[1:]) + "\\n")\nif os.environ.get("ENSURE_RC"): print(os.environ.get("ENSURE_MSG") or "stand-in ensure refused"); sys.exit(int(os.environ["ENSURE_RC"]))\n' > "$ENSURE_STUB"; cp "$ENSURE_STUB" "$SRC/kit/scripts/plugin-release.py"
 stub_install A; echo '{}' > "$SRC/package.json"; echo 'node_modules/' > "$SRC/.gitignore"
 git -C "$SRC" add -A; git -C "$SRC" commit -qm A; A="$(git -C "$SRC" rev-parse HEAD)"
 stub_install B; echo '{"v":2}' > "$SRC/package.json"
@@ -81,7 +84,10 @@ git -C "$SRC" add -A; git -C "$SRC" commit -qm R; R="$(git -C "$SRC" rev-parse H
 mkdir -p "$SRC/apps/chronos"; echo v2 > "$SRC/apps/chronos/lib.txt"
 printf '#!/bin/bash\necho "refresh ran" >> "$STUBLOG"\nexit ${REFRESH_RC:-0}\n' > "$SRC/apps/chronos/refresh-live.sh"
 git -C "$SRC" add -A; git -C "$SRC" commit -qm D; D="$(git -C "$SRC" rev-parse HEAD)"
-git -C "$SRC" push -q "$ORIGIN" "$A:refs/heads/main" "$B:refs/tags/v9.9.9" "$R:refs/tags/v9.9.10" "$D:refs/tags/v9.9.11"; git -C "$ORIGIN" symbolic-ref HEAD refs/heads/main
+cp "$HERE/../../kit/scripts/plugin-release.py" "$HERE/../../kit/scripts/_talos_git.py" "$SRC/kit/scripts/"; mkdir -p "$SRC/kit/hooks" "$SRC/kit/bin"
+stub_install K; echo 9.9.9-kit > "$SRC/kit/VERSION"; echo 'print(1)' > "$SRC/kit/hooks/a.py"; printf '#!/bin/sh\n' > "$SRC/kit/bin/t"; git -C "$SRC" add -A; git -C "$SRC" commit -qm K; K="$(git -C "$SRC" rev-parse HEAD)"
+echo 'print(2)' > "$SRC/kit/hooks/a.py"; git -C "$SRC" add -A; git -C "$SRC" commit -qm K2; K2="$(git -C "$SRC" rev-parse HEAD)"   # the kit changed, its VERSION did not
+git -C "$SRC" push -q "$ORIGIN" "$A:refs/heads/main" "$B:refs/tags/v9.9.9" "$R:refs/tags/v9.9.10" "$D:refs/tags/v9.9.11" "$K:refs/tags/v9.9.12" "$K2:refs/tags/v9.9.13"; git -C "$ORIGIN" symbolic-ref HEAD refs/heads/main
 ZIP="$T/Talos-9.9.9.zip"; echo zip > "$ZIP"
 PIN="$(printf 'a%.0s' $(seq 64))"
 DEST="$T/Applications"; mkdir -p "$DEST/Talos.app"
@@ -134,6 +140,11 @@ if [ "$rc" = 0 ] && head_is "$B" && [ "$(res)" = '{"v":1,"ok":true,"step":"swap"
   ok "swap: the release's own install.sh swaps the app, without waiting for the relay"
 else bad "swap: exit $rc, result $(res), log: $(cat "$STUBLOG")"; fi
 
+# the sealed kit release comes before the app swap (ensure --activate from the NEW tree, then install.sh); a failing ensure fails the update
+fresh; prepare >/dev/null; : > "$STUBLOG"; swap; rc=$?
+e="$(grep -n "^kit-ensure ensure --source $T/co/kit --activate$" "$STUBLOG" | cut -d: -f1)"; i="$(grep -n '^install B --from-release' "$STUBLOG" | cut -d: -f1)"
+[ "$rc" = 0 ] && [ -n "$e" ] && [ -n "$i" ] && [ "$e" -lt "$i" ] && ok "swap: the new tree's plugin-release.py ensure --activate runs once, before install.sh" || bad "ensure before install: exit $rc, log: $(cat "$STUBLOG")"
+. "$HERE/scripts/auto-update-apply-kit-cases.sh"   # the sealed kit cases (kit_warning, which python, current put back)
 # the installed Chronos follows the checkout: refresh-live.sh (it decides whether anything is to be done) runs after every good swap, once
 fresh; REL="$D" prepare >/dev/null; : > "$STUBLOG"; REL="$D" swap; rc=$?
 if [ "$rc" = 0 ] && [ "$(grep -c '^refresh ran$' "$STUBLOG")" = 1 ] && [ "$(res)" = '{"v":1,"ok":true,"step":"swap"}' ]; then ok "swap: the Chronos refresh runs once after a good swap"
@@ -403,7 +414,8 @@ fresh; prepare; : > "$STUBLOG"
 HEALTH_AFTER=1 bash "$APPLY" --swap --checkout "$T/co" --commit "$B" --to main --zip "$ZIP" --sha256 "$PIN" --team ABCDE12345 --dest "$DEST" \
   --result "$T/result.json" --health-file "$HEALTH_OUT" --health-wait 20 >"$T/out.log" 2>&1 &
 SW=$!
-for _ in $(seq 1 60); do [ -s "$HEALTH_OUT" ] && break; sleep 0.2; done
+# wait for the report itself, never a fixed time (a slow machine is not a stop before the report)
+while kill -0 "$SW" 2>/dev/null && [ ! -s "$HEALTH_OUT" ]; do sleep 0.2; done
 kill -TERM "$SW" 2>/dev/null; wait "$SW"; rc=$?
 if [ "$(res)" = '{"v":1,"ok":true,"step":"swap"}' ] && ! grep -q -- '--rollback' "$STUBLOG" && head_is "$B"; then
   ok "stopped after the report was written: kept, never rolled back"
@@ -476,6 +488,7 @@ mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 # the good release tarball, made as release-app.sh makes it (a top folder, gzip -n -9); the repo has no links, so neither has this
 AS="$T/asrc"; rm -rf "$AS"; mkdir -p "$AS/talos-9.9.9/apps/desktop/scripts" "$AS/talos-9.9.9/apps/bridge"
 echo '{}' > "$AS/talos-9.9.9/package.json"; echo lock > "$AS/talos-9.9.9/pnpm-lock.yaml"; echo hi > "$AS/talos-9.9.9/README.md"
+mkdir -p "$AS/talos-9.9.9/kit/scripts"; cp "$SRC/kit/scripts/_talos_py.sh" "$AS/talos-9.9.9/kit/scripts/"; cp "$ENSURE_STUB" "$AS/talos-9.9.9/kit/scripts/plugin-release.py"   # the stand-in ensure
 # its install.sh: logs (as "install T"), --rollback exits ROLLBACK_RC, an install exits INSTALL_RC (after INSTALL_SLEEP); a good one
 # writes the health report after HEALTH_AFTER seconds when that is set
 printf '#!/bin/bash\necho "install T $*" >> "$STUBLOG"\n[ -n "${FN_DUMP:-}" ] && { declare -F; type tar; echo "SHELLOPTS=$SHELLOPTS"; } > "$FN_DUMP.install"\n[ "$1" = --rollback ] && exit ${ROLLBACK_RC:-0}\nrc=${INSTALL_RC:-0}\nsleep "${INSTALL_SLEEP:-0}"\nif [ "$rc" = 0 ] && [ -n "${HEALTH_AFTER:-}" ]; then ( sleep "$HEALTH_AFTER"; echo "{\\"v\\":1}" > "$HEALTH_OUT" ) & fi\nexit $rc\n' > "$AS/talos-9.9.9/apps/desktop/scripts/install.sh"
@@ -704,7 +717,7 @@ if [ "$n_tool" = 1 ] && grep -q -x 'TOOL_DIRS="/usr/bin /bin /usr/sbin /sbin"' "
   && [ "$(grep -c '^tool() {' "$APPLY_REAL")" = 1 ] && grep '^tool() {' "$APPLY_REAL" | grep -q 'for d in \$TOOL_DIRS; do' && ! grep '^tool() {' "$APPLY_REAL" | grep -q '\${TALOS\|\$PATH' \
   && [ -z "$(bare_interp "$APPLY_REAL")" ] \
   && [ "$(grep -c '^ *export PATH=' "$APPLY_REAL")" = 0 ] \
-  && [ -z "$(grep -n 'PATH=' "$APPLY_REAL" | grep -v '^[0-9]*: *#' | grep -v 'TOOL_PATH="\${TOOL_DIRS// /:}"$' | grep -v 'clean=(PATH="\$TOOL_PATH"' | grep -v 'PATH="\$TOOL_PATH:')" ]; then
+  && [ -z "$(grep -n 'PATH=' "$APPLY_REAL" | grep -v '^[0-9]*: *#' | grep -v 'TOOL_PATH="\${TOOL_DIRS// /:}"$' | grep -v 'clean=(PATH="\$TOOL_PATH"' | grep -v 'PATH="\$TOOL_PATH:' | grep -v 'PATH="\$TOOL_PATH"; talos_is_shim')" ]; then
   ok "the script has exactly one TOOL_DIRS= line (the fixed system folders), a tool() that reads nothing from the environment, no bare interpreter or tool name, and no other PATH setting or override"
 else bad "TOOL_DIRS lines: $n_tool; bare interpreters: $(bare_interp "$APPLY_REAL" | cut -c1-80 | tr '\n' '|'); other PATH= lines: $(grep -n 'PATH=' "$APPLY_REAL" | grep -v '^[0-9]*: *#' | cut -c1-100 | tr '\n' '|')"; fi
 # bash -p is required: without it the caller's exported functions and BASH_ENV would run first
@@ -854,6 +867,10 @@ afresh; aprep "$GOOD" "$GOODSHA"; : > "$STUBLOG"; rm -f "$MVCOUNT"; MV_FAIL_AT=1
 afresh; aprep "$GOOD" "$GOODSHA"; : > "$STUBLOG"; rm -f "$MVCOUNT"; MV_FAIL_AT=2 MV_NEST_AT=3 aswap; rc=$?
 [ "$rc" = 21 ] && [ "$(res)" = '{"v":1,"ok":false,"step":"swap","why":"checkout","restored":false}' ] && ok "swap --archive: DIR.previous nested inside a recreated DIR by the put-back is restored:false, not success" || bad "nested put-back: exit $rc, result $(res), ls: $(ls -R "$ACO" | head -5 | tr '
 ' ' ')"
+# TALOS_PYTHON is not one of the variables the clean re-run keeps (R1-2): a python3 the caller names is never run by an archive swap
+printf '#!/bin/sh\necho py-tp >> "$STUBLOG"\nexit 1\n' > "$T/elsewhere/py-marker"; chmod +x "$T/elsewhere/py-marker"
+afresh; aprep "$GOOD" "$GOODSHA"; : > "$STUBLOG"; TALOS_PYTHON="$T/elsewhere/py-marker" aswap; rc=$?
+[ "$rc" = 0 ] && ! grep -q '^py-tp$' "$STUBLOG" && grep -q '^install T --from-release' "$STUBLOG" && ok "swap --archive: a TALOS_PYTHON in the caller's environment never reaches the clean re-run, so it is never run" || bad "archive TALOS_PYTHON: exit $rc, log: $(cat "$STUBLOG")"
 # the health gate, shared with the git swap
 export HEALTH_OUT="$T/healthy-9.9.9.json"
 ahswap() { aswap --health-file "$HEALTH_OUT" --health-wait 3 "$@"; }

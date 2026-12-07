@@ -6,6 +6,7 @@
 // nothing. `--even-with-app` (or TALOS_EVEN_WITH_APP=1 for start-talos.sh) starts anyway. On Linux there is no app and no such file.
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { readJsonFile } from './fsutil.ts'
 
 const real = (p: string): string => {
   try {
@@ -17,6 +18,13 @@ const real = (p: string): string => {
 
 export const desktopJsonPath = (userHome: string) =>
   join(userHome, 'Library', 'Application Support', 'Talos', 'desktop.json')
+/** The bridge home the Mac app runs: desktop.json's `env.TALOS_APP_HOME`, else ~/.config/talos/app. */
+export function macAppHome(userHome: string): string {
+  const file = readJsonFile<{ env?: { TALOS_APP_HOME?: unknown } }>(desktopJsonPath(userHome))
+  const set = file?.env?.TALOS_APP_HOME
+  const raw = typeof set === 'string' && set !== '' ? set : join(userHome, '.config', 'talos', 'app')
+  return resolve(raw === '~' ? userHome : raw.startsWith('~/') ? join(userHome, raw.slice(2)) : raw)
+}
 /** The app's lock for the main agent: `<desktop.json>.agent.lock`. */
 export const agentLockPath = (userHome: string) => `${desktopJsonPath(userHome)}.agent.lock`
 

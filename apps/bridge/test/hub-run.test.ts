@@ -18,7 +18,7 @@ afterEach(async () => {
 })
 
 test(
-  'the hub socket is in its own 0700 folder, and a config edit is seen with the poll parked (the watch of home works)',
+  'the hub socket is in its own 0700 folder, and a config edit is seen with the poll parked (a watch of config.json sees it)',
   async () => {
     h = await startHarness({ watch: true, bridge: { pollMs: 3_600_000 } }) // the test is about the watch of home
     const sock = join(h.home, 'run', 'hub.sock')
@@ -35,7 +35,10 @@ test(
     // 8 s of waiting (24 s at waitScale 3): 1 s and then 3 s timed out under a full gate's load beside
     // a Swift build (flake inventory, hub-run, 11-16 and 11-19)
     await waitFor(() => name() === 'Watched', 8000, 'the edit, seen by the home watch (poll parked)')
-    expect(h.bridge.watchHits[h.home] ?? 0).toBeGreaterThan(0) // the watch of home reported it
+    // a watch reported it: the file watch of config.json (the one that cannot lose an in-place edit), or the folder watch of home.
+    // The folder watch of home alone is not asserted here: on macOS it misses an edit made in place and is late under load.
+    const hits = h.bridge.watchHits
+    expect((hits[h.home] ?? 0) + (hits[join(h.home, 'config.json')] ?? 0)).toBeGreaterThan(0)
   },
   t(60_000),
 )

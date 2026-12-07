@@ -31,7 +31,9 @@ describe('dependency brakes', () => {
     expect(check).toMatch(/run: pnpm audit --prod --audit-level high\s*$/m)
     expect(check.indexOf('pnpm test || rc=1')).toBeGreaterThan(-1) // the suites, in one hold of CI's heavy slots (heavy-lock.sh ci)
     expect(check.indexOf('pnpm audit --prod')).toBeGreaterThan(check.indexOf('pnpm test || rc=1'))
-    expect(check).toMatch(/continue-on-error: true\s*\n\s*if: \$\{\{ !cancelled\(\) \}\}\s*\n\s*run: pnpm audit/)
+    expect(check).toMatch(
+      /continue-on-error: true\s*\n\s*if: \$\{\{ !cancelled\(\) && steps\.runner-disk\.outcome == 'success' \}\}\s*\n\s*run: pnpm audit/,
+    )
     expect(ci).not.toMatch(/pnpm audit(?! --prod --audit-level high)/)
   })
 

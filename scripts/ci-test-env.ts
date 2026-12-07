@@ -10,6 +10,9 @@ export const RUNNER_VARS = [
   'CI_BROWSER_HOST', // main's browser job's host (ci-runner.yml sets it from a repository variable)
   'CI_BROWSER_LINUX', // set by ci-runner.sh run for Titan's browser job
   'CI_REPO',
+  'CI_DOCKER_CACHE_KEEP',
+  'CI_DISK_WARN_GB',
+  'CI_DISK_FAIL_GB',
   'CI_STATUS_WHERE',
   'CI_STATUS_URL',
   'CI_SHA_FILE',
@@ -76,6 +79,12 @@ export const RUNNER_VARS = [
   'CI_TITAN_CHECK',
   // the hostile nightly's check and e2e packages on Titan too (plan's switch)
   'CI_TITAN_HOSTILE',
+  // quick pushes and the nightly's lanes (plan's switches), the lane-offline step's reason, and the release dry run ci-runner.sh forces
+  // on the nightly's desktop job: a test's copy under them would plan nothing, run --quick, or run a release dry run
+  'CI_PUSH_MODE',
+  'CI_NIGHTLY_LANES',
+  'CI_LANE_OFF_WHY',
+  'TALOS_RELEASE_DRYRUN',
   'CI_CHECK_WAIT',
   'CI_CHECK_PART',
   'CI_TITAN_PART', // ci-runner.sh's: told a gating Titan part, which reports its red as "not tested"

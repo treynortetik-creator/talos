@@ -46,6 +46,13 @@ for c in $shas; do
       *) final=0 ;;
     esac
   done
+  # local-ci/quick (CI_PUSH_MODE=quick): its failure is a red main on its own, whatever the six
+  # say (as in ci-runner.sh ci_classify and gate-push.sh red_verdict); its pass, with none of the six posted, is that commit's verdict
+  q="$(printf '%s\n' "$rows" | awk '$1 == "quick" {print $2; exit}')"
+  case "$q" in
+    failure) final=1 bad="$bad,quick" ;; # an error of it (the Mac slept, cancelled, swept) is no verdict: only a failure is red
+    success) [ -n "$(printf '%s\n' "$rows" | awk -v s="$JOBS" 'BEGIN{n=split(s,a," ")} {for(i=1;i<=n;i++) if ($1==a[i]) {print 1; exit}}')" ] || final=1 ;;
+  esac
   [ "$final" = 1 ] || continue
   sha="$c"
   if [ -n "$bad" ]; then main=red failing="${bad#,}"; else main=green; fi

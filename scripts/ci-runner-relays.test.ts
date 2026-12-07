@@ -807,7 +807,7 @@ describe('where the check runs', () => {
       expect(rel.permissions).toEqual({ contents: 'read', deployments: 'read', statuses: 'read', actions: 'read' })
       for (const p of Object.values(rel.permissions ?? {})) expect(p).toBe('read')
       expect(j.green?.permissions).toEqual({ contents: 'write', statuses: 'read', actions: 'read' }) // not widened
-      const runs = rel.steps.filter((s) => s.run).map((s) => s.run)
+      const runs = rel.steps.filter((s) => s.run && s.id !== 'runner-disk').map((s) => s.run)
       expect(runs).toEqual(['bash scripts/ci-runner.sh relays'])
       const body = JSON.stringify(rel.steps)
       expect(body).toContain('vars.CI_RELAY_DEPLOYS')

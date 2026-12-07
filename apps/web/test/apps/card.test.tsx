@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // AppViewCard in the DOM (jsdom, fake client): the chrome, the frame attributes, the handshake through a real iframe
 // window, the live-frame cap, fullscreen without a reload, posters, and every way a card can go away mid-work.
+import { t } from '@talos-app/testkit'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -297,15 +298,20 @@ describe('requests', () => {
     expect(document.activeElement).not.toBe(btn)
   })
 
-  it('size-changed grows the inline frame within bounds', async () => {
-    mount()
-    const v = await handshake(frames()[0] as HTMLIFrameElement)
-    v.say({ jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { height: 9999 } })
-    const box = frames()[0]?.parentElement as HTMLElement
-    await waitFor(() => expect(Number.parseInt(box.style.height, 10)).toBeLessThanOrEqual(640))
-    v.say({ jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { height: 100 } })
-    await waitFor(() => expect(box.style.height).toBe('100px'))
-  })
+  // time budgets scale with TALOS_TEST_TIME_FACTOR: this timed out just past 5 s under a loaded full run
+  it(
+    'size-changed grows the inline frame within bounds',
+    async () => {
+      mount()
+      const v = await handshake(frames()[0] as HTMLIFrameElement)
+      v.say({ jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { height: 9999 } })
+      const box = frames()[0]?.parentElement as HTMLElement
+      await waitFor(() => expect(Number.parseInt(box.style.height, 10)).toBeLessThanOrEqual(640), { timeout: t(3000) })
+      v.say({ jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { height: 100 } })
+      await waitFor(() => expect(box.style.height).toBe('100px'), { timeout: t(3000) })
+    },
+    t(15000),
+  )
 
   it('the App log lists what the view logged, as text', async () => {
     mount()
@@ -368,44 +374,53 @@ describe('fullscreen', () => {
     expect(document.activeElement).toBe(more)
   })
 
-  it('a view-requested fullscreen waits for the chip: a self-focus makes a gesture but not a yes; [Allow] reports the new dimensions', async () => {
-    mount()
-    const v = await handshake(frames()[0] as HTMLIFrameElement)
-    // the view focuses itself while the browser's activation is live: the old gesture path would have said yes
-    Object.defineProperty(navigator, 'userActivation', { value: { isActive: true }, configurable: true })
-    await tapInside(frames()[0] as HTMLIFrameElement)
-    v.say({ jsonrpc: '2.0', id: 2, method: 'ui/request-display-mode', params: { mode: 'fullscreen' } })
-    const chip = await screen.findByTestId('app-fullscreen-chip')
-    expect(chip.textContent).toContain('Notes wants to go full screen')
-    expect(screen.getByTestId('app-view').getAttribute('data-mode')).toBe('inline') // the sheet is a dialog; the card is not fullscreen
-    expect(v.inbox.find((m) => m.id === 2)).toBeUndefined()
-    const allow = screen.getByTestId('app-fullscreen-allow')
-    await waitFor(() => expect(allow.getAttribute('data-armed')).toBe('true'))
-    await userEvent.click(allow)
-    await waitFor(() => expect(v.inbox.find((m) => m.id === 2)).toBeTruthy())
-    expect(v.inbox.find((m) => m.id === 2)?.result).toEqual({ mode: 'fullscreen' })
-    expect(screen.queryByTestId('app-fullscreen-chip')).toBeNull()
-    await waitFor(() =>
-      expect(
-        v.inbox.some(
-          (m) =>
-            m.method === 'ui/notifications/host-context-changed' &&
-            (m.params as { displayMode?: string }).displayMode === 'fullscreen',
-        ),
-      ).toBe(true),
-    )
-    const ctx = v.inbox.findLast((m) => m.method === 'ui/notifications/host-context-changed')
-    expect(ctx?.params).toMatchObject({ containerDimensions: { height: expect.any(Number) } })
-    expect(screen.getByRole('dialog')).toBeTruthy()
-    await userEvent.keyboard('{Escape}')
-    await waitFor(() =>
-      expect(v.inbox.findLast((m) => m.method === 'ui/notifications/host-context-changed')?.params).toMatchObject({
-        displayMode: 'inline',
-      }),
-    )
-    // @ts-expect-error cleanup of the stub
-    delete navigator.userActivation
-  })
+  // time budgets scale with TALOS_TEST_TIME_FACTOR: this timed out just past 5 s under a loaded full run
+  it(
+    'a view-requested fullscreen waits for the chip: a self-focus makes a gesture but not a yes; [Allow] reports the new dimensions',
+    async () => {
+      mount()
+      const v = await handshake(frames()[0] as HTMLIFrameElement)
+      // the view focuses itself while the browser's activation is live: the old gesture path would have said yes
+      Object.defineProperty(navigator, 'userActivation', { value: { isActive: true }, configurable: true })
+      await tapInside(frames()[0] as HTMLIFrameElement)
+      v.say({ jsonrpc: '2.0', id: 2, method: 'ui/request-display-mode', params: { mode: 'fullscreen' } })
+      const chip = await screen.findByTestId('app-fullscreen-chip')
+      expect(chip.textContent).toContain('Notes wants to go full screen')
+      expect(screen.getByTestId('app-view').getAttribute('data-mode')).toBe('inline') // the sheet is a dialog; the card is not fullscreen
+      expect(v.inbox.find((m) => m.id === 2)).toBeUndefined()
+      const allow = screen.getByTestId('app-fullscreen-allow')
+      await waitFor(() => expect(allow.getAttribute('data-armed')).toBe('true'), { timeout: t(3000) })
+      await userEvent.click(allow)
+      await waitFor(() => expect(v.inbox.find((m) => m.id === 2)).toBeTruthy(), { timeout: t(3000) })
+      expect(v.inbox.find((m) => m.id === 2)?.result).toEqual({ mode: 'fullscreen' })
+      expect(screen.queryByTestId('app-fullscreen-chip')).toBeNull()
+      await waitFor(
+        () =>
+          expect(
+            v.inbox.some(
+              (m) =>
+                m.method === 'ui/notifications/host-context-changed' &&
+                (m.params as { displayMode?: string }).displayMode === 'fullscreen',
+            ),
+          ).toBe(true),
+        { timeout: t(3000) },
+      )
+      const ctx = v.inbox.findLast((m) => m.method === 'ui/notifications/host-context-changed')
+      expect(ctx?.params).toMatchObject({ containerDimensions: { height: expect.any(Number) } })
+      expect(screen.getByRole('dialog')).toBeTruthy()
+      await userEvent.keyboard('{Escape}')
+      await waitFor(
+        () =>
+          expect(v.inbox.findLast((m) => m.method === 'ui/notifications/host-context-changed')?.params).toMatchObject({
+            displayMode: 'inline',
+          }),
+        { timeout: t(3000) },
+      )
+      // @ts-expect-error cleanup of the stub
+      delete navigator.userActivation
+    },
+    t(15000),
+  )
 })
 
 describe('a fold that moves the card without a window resize', () => {

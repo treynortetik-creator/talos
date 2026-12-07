@@ -32,6 +32,49 @@ jobs:
       INPUT_REF: ${{ github.ref_name }} # ci-runner.sh guard: a dispatch of a plain ref
       HEAVY_LOCK_TIMEOUT: "2700"
     steps:
+      - &runner-disk
+        name: Check runner disk space
+        id: runner-disk
+        shell: bash
+        env:
+          CI_DISK_WARN_GB: ${{ vars.CI_DISK_WARN_GB }}
+          CI_DISK_FAIL_GB: ${{ vars.CI_DISK_FAIL_GB }}
+        run: |
+          warn_gb="${CI_DISK_WARN_GB:-50}"
+          fail_gb="${CI_DISK_FAIL_GB:-10}"
+          if ! [[ "$warn_gb" =~ ^[0-9]+$ && "$fail_gb" =~ ^[0-9]+$ ]] ||
+            ! awk -v warn="$warn_gb" -v fail="$fail_gb" 'BEGIN { exit !(fail > 0 && warn >= fail) }'; then
+            echo "Runner disk check failed: expected whole GB thresholds with 0 < CI_DISK_FAIL_GB <= CI_DISK_WARN_GB" >&2
+            exit 1
+          fi
+          check_disk() {
+            local path="$1" label="$2" kib assessment free_gb level message
+            if ! kib="$(LC_ALL=C df -Pk "$path" | awk 'NR == 2 && $4 ~ /^-?[0-9]+$/ { print $4; found = 1 } END { if (!found) exit 1 }')"; then
+              echo "Runner disk check failed: could not read free space for $label" >&2
+              return 1
+            fi
+            assessment="$(LC_ALL=C awk -v kib="$kib" -v warn="$warn_gb" -v fail="$fail_gb" 'BEGIN {
+              gb = kib * 1024 / 1000000000
+              printf "%.2f %s", gb, (gb < fail ? "fail" : gb < warn ? "warn" : "ok")
+            }')"
+            read -r free_gb level <<< "$assessment"
+            if [ "$level" != ok ]; then
+              message="Runner disk low on $label: ${free_gb} GB free (warning below ${warn_gb} GB, fails below ${fail_gb} GB)."
+              printf '::warning::%s\n' "$message"
+              printf '%s\n' "$message" >> "$GITHUB_STEP_SUMMARY" || return 1
+            fi
+            if [ "$level" = fail ]; then
+              echo "Runner disk check failed: $label has ${free_gb} GB free, below the ${fail_gb} GB minimum." >&2
+              return 1
+            fi
+          }
+          status=0
+          check_disk "$GITHUB_WORKSPACE" workspace || status=1
+          # WSL's workspace can have space while its Windows backing drive is full.
+          if command -v mountpoint >/dev/null && mountpoint -q /mnt/c; then
+            check_disk /mnt/c 'Windows C: drive' || status=1
+          fi
+          exit "$status"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           clean: true
@@ -110,10 +153,10 @@ jobs:
       # outage says nothing about this commit's code.
       - name: Known-vulnerability audit of what ships
         continue-on-error: true
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.runner-disk.outcome == 'success' }}
         run: pnpm audit --prod --audit-level high
       - name: Leave nothing behind (dead lock holders, this run's scratch and temp folders)
-        if: always() && hashFiles('scripts/ci-local.sh') != ''
+        if: always() && steps.runner-disk.outcome == 'success' && hashFiles('scripts/ci-local.sh') != ''
         run: |
           bash scripts/ci-local.sh --reap
           [ -z "${RUN_TMP:-}" ] || rm -rf "$RUN_TMP"
@@ -135,6 +178,7 @@ jobs:
       INPUT_REF: ${{ github.ref_name }} # ci-runner.sh guard: a dispatch of a plain ref
       CLI: ${{ matrix.cli }}
     steps:
+      - *runner-disk
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           clean: true
@@ -165,7 +209,7 @@ jobs:
       - name: Test
         run: HOME="$(mktemp -d "$RUN_TMP/home.XXXXXX")" claude plugin test plugins/talos-app-mod
       - name: Leave nothing behind (this run's scratch folder)
-        if: always()
+        if: always() && steps.runner-disk.outcome == 'success'
         run: '[ -z "${RUN_TMP:-}" ] || rm -rf "$RUN_TMP"'
 
   browser:
@@ -176,6 +220,7 @@ jobs:
       INPUT_REF: ${{ github.ref_name }} # ci-runner.sh guard: a dispatch of a plain ref
       HEAVY_LOCK_TIMEOUT: "2700"
     steps:
+      - *runner-disk
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           clean: true
@@ -224,7 +269,7 @@ jobs:
             echo "::group::Web specs, relay specs and the end-to-end suite"; pnpm test:e2e || rc=1; echo "::endgroup::"
             exit "$rc"'
       - name: Leave nothing behind (dead lock holders, this run's temp folder)
-        if: always() && hashFiles('scripts/ci-local.sh') != ''
+        if: always() && steps.runner-disk.outcome == 'success' && hashFiles('scripts/ci-local.sh') != ''
         run: |
           bash scripts/ci-local.sh --reap
           [ -z "${SUITE_TMP:-}" ] || rm -rf "$SUITE_TMP"
@@ -237,6 +282,7 @@ jobs:
       INPUT_REF: ${{ github.ref_name }} # ci-runner.sh guard: a dispatch of a plain ref
       HEAVY_LOCK_TIMEOUT: "2700"
     steps:
+      - *runner-disk
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           clean: true
@@ -249,7 +295,8 @@ jobs:
           docker buildx version > /dev/null 2>&1 || { echo "::error::refusing: docker buildx is missing on this runner (docker buildx version failed)"; exit 1; }
           key="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           { echo "RELAY_IMAGE=talos-relay-ci:$key"; echo "RELAY_CONTAINER=talos-relay-ci-$key"; } >> "$GITHUB_ENV"
-      - name: Build, under one of CI's heavy slots
+      - id: build-image
+        name: Build, under one of CI's heavy slots
         timeout-minutes: 65 # the lock wait (45 min), the build (about 10), 10 to spare
         run: bash scripts/heavy-lock.sh ci ci-yml-image -- docker build -f apps/relay/Dockerfile -t "$RELAY_IMAGE" .
       # No fixed host port: docker picks a free one on 127.0.0.1, read back with docker port
@@ -268,10 +315,17 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Test-Session: none' "$addr/api/me")" = 401
           docker exec "$RELAY_CONTAINER" sh -c 'grep -q "^Uid:\s*10001" /proc/1/status'
           docker logs "$RELAY_CONTAINER"
-      # only this run's own container and image, by name: nothing else on the machine is pruned or removed
+      # Remove the container and tagged image from this run before pruning the shared cache.
       - name: Leave nothing behind (this run's container and image, dead lock holders)
-        if: always()
+        if: always() && steps.runner-disk.outcome == 'success'
         run: |
           [ -z "${RELAY_CONTAINER:-}" ] || docker rm -f "$RELAY_CONTAINER" > /dev/null 2>&1 || true
           [ -z "${RELAY_IMAGE:-}" ] || docker image rm "$RELAY_IMAGE" > /dev/null 2>&1 || true
           [ ! -f scripts/ci-local.sh ] || bash scripts/ci-local.sh --reap
+      - name: Prune Docker build cache
+        if: always() && steps.runner-disk.outcome == 'success' && steps.build-image.outcome != '' && steps.build-image.outcome != 'skipped'
+        env:
+          CI_DOCKER_CACHE_KEEP: ${{ vars.CI_DOCKER_CACHE_KEEP }}
+        run: |
+          docker builder prune -af --keep-storage "${CI_DOCKER_CACHE_KEEP:-20GB}" || echo "::warning::Docker build cache prune failed"
+          docker image prune -f || echo "::warning::Docker dangling image prune failed"

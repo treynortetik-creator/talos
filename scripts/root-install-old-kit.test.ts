@@ -255,18 +255,31 @@ describe('settling, stamped folders, and what is taken for an old kit', () => {
       for (const [i, f] of KIT_FILES.entries()) expect([kit[i], sha(join(REPO, 'kit', f))]).toContain(sha(join(dir, f)))
       const again = run(sb, ['--agent-dir', dir, '--no-app', '--yes'], NO_GATE)
       expect(again.code, `thin=${thin} rerun: ${again.out}`).toBe(0)
-      // after the install, the repair has nothing left to do: exit 0, nothing to change, and the launcher is not rewritten again
+      // after the install the sealed kit release exists (the thread hook reads only it), and the layout move is the one thing
+      // left, waiting for the owner's yes: the honest state, not "nothing to do"
+      expect(
+        existsSync(
+          join(sb.home, '.local', 'share', 'talos', 'kit', 'current', 'talos-kit', '.claude-plugin', 'plugin.json'),
+        ),
+      ).toBe(true)
       const baks = () => readdirSync(dir).filter((n) => n.startsWith('start-talos.sh.bak')).length
       const baksBefore = baks()
-      for (const extra of ['', '--yes']) {
-        const rp = sh(sb, `bun --no-env-file run "${CLI}" repair-agent-folder "${dir}" --json ${extra}`)
-        expect(rp.code, `thin=${thin} repair ${extra}: ${rp.out}`).toBe(0)
-        const j = JSON.parse(rp.out.trim().split('\n').pop() ?? '')
-        expect(j.would_change, rp.out).toEqual([])
-        expect(j.changed).toEqual([])
-        expect(j.verified).toBe(true)
-      }
-      expect(baks()).toBe(baksBefore)
+      const rp = sh(sb, `bun --no-env-file run "${CLI}" repair-agent-folder "${dir}" --json`)
+      const j = JSON.parse(rp.out.trim().split('\n').pop() ?? '')
+      expect(j.would_change, rp.out).toEqual(['moved the old file layout onto the plugin layout'])
+      expect(j.changed).toEqual([])
+      expect(j.verified).toBe(true)
+      // the owner's yes makes that move, and then the repair has nothing left to do
+      const yes = sh(sb, `bun --no-env-file run "${CLI}" repair-agent-folder "${dir}" --json --yes`)
+      expect(yes.code, `thin=${thin} repair --yes: ${yes.out}`).toBe(0)
+      expect(JSON.parse(yes.out.trim().split('\n').pop() ?? '').changed).toEqual([
+        'moved the old file layout onto the plugin layout',
+      ])
+      const after = sh(sb, `bun --no-env-file run "${CLI}" repair-agent-folder "${dir}" --json`)
+      const ja = JSON.parse(after.out.trim().split('\n').pop() ?? '')
+      expect(ja.would_change, after.out).toEqual([])
+      expect(ja.verified).toBe(true)
+      expect(baks()).toBe(baksBefore) // and the launcher is not rewritten again
     }
   })
 

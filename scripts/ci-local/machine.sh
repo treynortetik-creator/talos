@@ -320,3 +320,25 @@ ci_time_factor() {
   export TALOS_TEST_TIME_FACTOR
   echo "ci-local: time factor $TALOS_TEST_TIME_FACTOR: every test budget x$TALOS_TEST_TIME_FACTOR ($TIME_FACTOR_WHY)"
 }
+
+# ci_lane_log start|end <job> [<rc> <seconds>]: the nightly's lanes (CI_NIGHTLY_LANES=on, docs/CI-MACHINES.md, "Nightly lanes
+# (2026-12-07)"): one start line and one end line per job in logs/nightly/lanes.log, so the first night gives each lane's runtime.
+# Only the nightly with the lanes armed (never the hostile one); anything else writes nothing.
+ci_lane_log() {
+  [ "${CI_NIGHTLY:-}" = 1 ] && [ "${CI_NIGHTLY_LANES:-}" = on ] && [ "${CI_HOSTILE:-}" != 1 ] || return 0
+  local f="$LOGS/lanes.log" t
+  t="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  if [ "$1" = start ]; then printf '%s lane=%s start where=%s sha=%s\n' "$t" "$2" "$WHERE" "$SHORT" >> "$f"
+  else printf '%s lane=%s end rc=%s secs=%s where=%s sha=%s\n' "$t" "$2" "$3" "$4" "$WHERE" "$SHORT" >> "$f"; fi
+  return 0
+}
+
+# ci_quick_base: --quick's QUICK_BASE, the commit its unit tests compare with (--changed): the nearest earlier passed local-ci/quick or
+# passed full local-ci/check (ci-affected.sh quick-base). Empty when there is none, the status read failed, or this is a rerun: then
+# job_quick runs the WHOLE unit run. Never "no tests".
+ci_quick_base() {
+  QUICK_BASE=""
+  [ "$STATUS" = 1 ] && [ -f "$ROOT/scripts/ci-affected.sh" ] || return 0
+  QUICK_BASE="$(ci_with_limit "${CI_PLAN_LIMIT:-120}" bash "$ROOT/scripts/ci-affected.sh" quick-base "$SLUG" "$SHA" 2>/dev/null)" || QUICK_BASE=""
+  return 0
+}

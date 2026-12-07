@@ -1,7 +1,7 @@
 // Assembles the bridge: live (socket + inbound pipeline + timers) or headless (signed HTTP only).
 
 import { randomBytes } from 'node:crypto'
-import { existsSync, type FSWatcher } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { AGENTS_FEATURE, drivingActive, neutralizeControlTags, supervisorFresh } from '@talos-app/protocol'
@@ -32,7 +32,7 @@ import { filesSentFor } from './files/sent.ts'
 import { installFiles } from './files/wiring.ts'
 import { FolderService, folderDeps } from './folders/service.ts'
 import * as frames from './frames-out.ts'
-import { quietWatchEach } from './fs-watch.ts'
+import { quietWatchEach, quietWatchFile } from './fs-watch.ts'
 import { ensureDir, mtimeMs } from './fsutil.ts'
 import { bridgeFeatures } from './handshake.ts'
 import { HealthMonitor } from './health/monitor.ts'
@@ -161,7 +161,7 @@ export class Bridge {
   private keyLabels: string[] = []
   private pollTimer: unknown = null
   private lastPrune = 0
-  private watchers: FSWatcher[] = []
+  private watchers: Array<{ close(): void }> = []
   private readonly pollMs: number
   private stopMemory: () => void = () => {}
   private tripwire?: Tripwire
@@ -614,13 +614,16 @@ export class Bridge {
     this.expiry.sync()
     this.ctx.apps?.start()
     this.schedulePoll()
+    const hit = (key: string) => {
+      this.hits[key] = (this.hits[key] ?? 0) + 1
+      this.pokePoll()
+    }
     // the owner's y/N lands in enroll-pending/ (a non-recursive watch of home never sees it), so watch both
     if (this.after.homeWatch !== false)
       this.watchers.push(
-        ...quietWatchEach([this.paths.home, this.paths.enrollPending, this.paths.onboardingDir], (dir) => {
-          this.hits[dir] = (this.hits[dir] ?? 0) + 1
-          this.pokePoll()
-        }),
+        ...quietWatchEach([this.paths.home, this.paths.enrollPending, this.paths.onboardingDir], hit),
+        // the folder watch misses an edit made in place and is late under load; the file itself is looked at every second
+        quietWatchFile(this.paths.configJson, () => hit(this.paths.configJson)),
       )
   }
   private async loadKeyCandidates(): Promise<KeyMaterial[]> {

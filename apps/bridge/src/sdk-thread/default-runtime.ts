@@ -1,14 +1,24 @@
 import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
+import { resolve } from 'node:path'
 import { threadSessionMode } from '@talos-app/protocol'
-import { desktopJsonPath } from '../app-managed.ts'
+import { desktopJsonPath, macAppHome } from '../app-managed.ts'
 import { readJsonFile } from '../fsutil.ts'
 
 export type Runtime = 'cli' | 'sdk'
 type Thread = { runtime?: unknown; session_opts?: unknown }
 
-export function sdkDesktopPath(userHome = homedir(), platform = process.platform): string | undefined {
-  return platform === 'darwin' ? desktopJsonPath(userHome) : undefined
+/**
+ * The Mac app's desktop.json, where the owner's `sdk_default` lives, for the bridge home `appHome` only when that home is the app's own
+ * (macAppHome). Any other home (a fleet home on the Mac, a test's temp home) reads `sdk_default` from its own config.json: the owner's
+ * switch never reaches a home the app does not run, and a test never reads the owner's real file.
+ */
+export function sdkDesktopPath(
+  appHome: string,
+  userHome: string = homedir(),
+  platform: string = process.platform,
+): string | undefined {
+  return platform === 'darwin' && resolve(appHome) === macAppHome(userHome) ? desktopJsonPath(userHome) : undefined
 }
 
 export function readSdkDefault(config: unknown, desktop?: string): boolean {

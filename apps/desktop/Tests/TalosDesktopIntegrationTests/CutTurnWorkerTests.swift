@@ -8,7 +8,7 @@ import TalosTestSupport
 /// minutes. Real manager, real private tmux server (`talos-test-…`, never `-L talos`), a fake claude (`worker-turn.sh`) whose turn lasts
 /// until the test says and that starts a tool of its own in a session of its own, as Claude Code does: the SIGKILL of the session's
 /// group leaves it running, which is the very thing the reap is for. Every file here is in the rig's own mkdtemp folder.
-@Suite("Cut turn: the Mac's worker manager", .serialized, .enabled(if: Rig.hasTmux))
+@Suite("Cut turn: the Mac's worker manager", .serialized, .enabled(if: Rig.hasTmux), .enabled(if: HostProbe.runsAdHocAppleCopies, Comment(rawValue: HostProbe.adHocCopyRefusal)))
 struct CutTurnWorkerTests {
   /// A copy of /bin/sleep signed ad hoc, so its environment can be read like any developer tool's (see worker-turn.sh).
   static func unrestrictedSleep(in dir: String) throws -> String {
@@ -384,7 +384,7 @@ struct CutTurnReaperTests {
     return p
   }
 
-  @Test func stopsOnlyTheLaunchsProcessesThatStartedAfterTheTurnBegan() throws {
+  @Test(.enabled(if: HostProbe.runsAdHocAppleCopies, Comment(rawValue: HostProbe.adHocCopyRefusal))) func stopsOnlyTheLaunchsProcessesThatStartedAfterTheTurnBegan() throws {
     let dir = try CutTurnSandbox.make()
     var procs: [Process] = []
     defer {
@@ -416,7 +416,7 @@ struct CutTurnReaperTests {
     #expect(r.listingFailed && r.killed.isEmpty)
   }
 
-  @Test func aRecordedLeaderWhosePidIsNowAnotherProcessIsNotSignalled() throws {
+  @Test(.enabled(if: HostProbe.runsAdHocAppleCopies, Comment(rawValue: HostProbe.adHocCopyRefusal))) func aRecordedLeaderWhosePidIsNowAnotherProcessIsNotSignalled() throws {
     let dir = try CutTurnSandbox.make()
     defer { CutTurnSandbox.remove(dir) }
     let bin = try CutTurnWorkerTests.unrestrictedSleep(in: dir)

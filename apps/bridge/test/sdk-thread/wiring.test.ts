@@ -237,7 +237,7 @@ describe('the runner beside the lifecycle', () => {
     expect(x.w.runner.entryOf('trip')?.previous_ids).toEqual(['aaaaaaaa-0000-4000-8000-000000000001'])
   })
 
-  it.each(['clean', 'torn', 'unreadable', 'oversized'])(
+  it.each(['clean', 'torn', ...(process.getuid?.() === 0 ? [] : ['unreadable']), 'oversized'])(
     'delivers the owed pointer on resume with a %s transcript',
     async (kind) => {
       const config = mkdtempSync(join(tmpdir(), 'sdk-config-'))
@@ -269,7 +269,7 @@ describe('the runner beside the lifecycle', () => {
         },
       ].map((row) => JSON.stringify({ ...row, sessionId, isSidechain: false, timestamp: x.clock.iso() }))
       const path = join(project, `${sessionId}.jsonl`)
-      if (kind === 'unreadable') mkdirSync(path)
+      if (kind === 'unreadable') writeFileSync(path, rows.join('\n'), { mode: 0 })
       else {
         if (kind === 'torn') {
           rows.splice(1, 0, '{"uuid":')
@@ -281,6 +281,9 @@ describe('the runner beside the lifecycle', () => {
       await x.w.runner.notify('trip')
       await flush()
       expect(x.w.runner.stateOf('trip')).toBe('running')
+      if (kind === 'unreadable') {
+        expect(x.audits).toContainEqual(['sdk_resume_boundary_unreadable', { thread: 'trip', runtime: 'sdk' }])
+      }
       expect(x.sdk.children).toHaveLength(2)
       expect(x.sdk.last().options.resume).toBe(sessionId)
       expect(x.sdk.last().options.resumeSessionAt).toBe(

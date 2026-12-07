@@ -6,7 +6,7 @@ import { createToolAsks, type ToolAskSink, type ToolAsks } from './can-use-tool.
 import type { SdkInput } from './input.ts'
 import type { Clock, SdkMessage, SdkQuery, StoredSdk } from './port.ts'
 import type { TurnRecord } from './rerun.ts'
-import { SDK_HOLD_S } from './runner-util.ts'
+import { isoOf, SDK_HOLD_S } from './runner-util.ts'
 import type { SdkState } from './states.ts'
 import { noSteer, releaseSteer, type SteerState } from './steer.ts'
 import type { TurnSeen } from './unclaimed.ts'
@@ -40,6 +40,13 @@ export type Rec = {
   /** The next pointer is the re-run of a cut turn. */
   rerunNext: boolean
   resumeTimer: unknown
+  /** The wait before the next start of a thread that failed to start (start-retry.ts), the tries made since the last good start, and a retry that is starting now. */
+  retryTimer: unknown
+  retryTries: number
+  /** A start is under way, from whoever asked (start-retry.ts `guardedBegin`). */
+  beginning: boolean
+  /** The failure the thread is in can clear by itself: kept in the file, so a restart arms the retry again. */
+  retryable: boolean
   exitedTold: boolean
   /** The tools the turn that runs has called so far, and whether it is the one a pointer started (unclaimed.ts). */
   seen: TurnSeen
@@ -83,6 +90,10 @@ export function makeRec(id: string, entry: WorkerEntryT, state: SdkState, start:
     turn: null,
     rerunNext: false,
     resumeTimer: null,
+    retryTimer: null,
+    retryTries: 0,
+    beginning: false,
+    retryable: false,
     exitedTold: false,
     seen: { tools: [] },
     pointerTurn: false,
@@ -200,22 +211,41 @@ export function dropChild(rec: Rec): void {
   rec.input = null
 }
 
-export function clearTimer(rec: Rec, clock: Clock, k: 'idleTimer' | 'holdTimer' | 'resumeTimer'): void {
+export function clearTimer(rec: Rec, clock: Clock, k: 'idleTimer' | 'holdTimer' | 'resumeTimer' | 'retryTimer'): void {
   if (rec[k] !== null) clock.clearTimeout(rec[k])
   rec[k] = null
 }
 
 export function clearTimers(rec: Rec, clock: Clock): void {
-  releaseSteer(rec, clock)
+  clock.clearTimeout(rec.steer.timer)
+  rec.steer.timer = null
   clearParkWait(rec, clock)
   clearTimer(rec, clock, 'idleTimer')
   clearTimer(rec, clock, 'holdTimer')
   clearTimer(rec, clock, 'resumeTimer')
+  clearTimer(rec, clock, 'retryTimer')
+}
+
+export function recordFailure(rec: Rec, clock: Clock, code: string, detail: string, keepOwed: boolean): void {
+  dropChild(rec)
+  clearTimers(rec, clock)
+  releaseSteer(rec, clock)
+  if (!keepOwed) {
+    rec.owed = false
+    rec.rerunNext = false
+  }
+  rec.turn = null
+  rec.entry = {
+    ...rec.entry,
+    error: { code: code as 'start_failed', detail, at: isoOf(clock.now()) },
+    turn_started_at: null,
+  }
 }
 
 export function restoreRec(rec: Rec, s: StoredSdk): void {
   rec.switchingUntil = s.switchingUntil ?? null
   rec.rerunNext = s.owed && s.rerunNext === true
+  rec.retryable = rec.state === 'failed' && s.retryable === true
   rec.holdSince = s.holdSince ?? null
   if (s.owed && rec.switchingUntil !== null) rec.holdSince = rec.switchingUntil - SDK_HOLD_S * 1000 // the pane wait ends with the stamp
   rec.turn = rec.state === 'running' ? (s.turn ?? null) : null

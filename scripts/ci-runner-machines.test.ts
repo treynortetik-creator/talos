@@ -58,7 +58,7 @@ function setup(tools: Record<string, string> = {}) {
   writeFileSync(
     fakeLocal,
     `#!/bin/bash
-{ echo "args: $*"; for v in CI_STATUS_PREFIX CI_REMOTE_PARTS CI_REMOTE_JOBS CI_ATTEMPT_URL CI_RUN_ID CI_STATUS_URL TALOS_FUZZ_MS CI_FALLBACK_NOTES CI_BROWSER_MAC_PART CI_PUSH_BEFORE CI_BROWSER_E2E_PART CI_BROWSER_E2E_WAIT CI_BROWSER_E2E_SHADOW CI_PART_E2E_WORKERS CI_CHECK_PART CI_CHECK_WAIT CI_WORKERS CI_TITAN_PART CI_BROWSER_LINUX; do echo "$v=\${!v}"; done; } > "${calls}"\n`,
+{ echo "args: $*"; for v in CI_STATUS_PREFIX CI_REMOTE_PARTS CI_REMOTE_JOBS CI_ATTEMPT_URL CI_RUN_ID CI_STATUS_URL TALOS_FUZZ_MS CI_FALLBACK_NOTES CI_BROWSER_MAC_PART CI_PUSH_BEFORE CI_BROWSER_E2E_PART CI_BROWSER_E2E_WAIT CI_BROWSER_E2E_SHADOW CI_PART_E2E_WORKERS CI_CHECK_PART CI_CHECK_WAIT CI_WORKERS CI_TITAN_PART CI_BROWSER_LINUX TALOS_RELEASE_DRYRUN; do echo "$v=\${!v}"; done; } > "${calls}"\n`,
   )
   const bin = join(T, 'bin')
   mkdirSync(bin)
@@ -1941,6 +1941,252 @@ describe('main CI browser job: it runs on Titan only (CI_BROWSER_HOST), never on
       const r = s.run('redispatch', rd(s))
       expect(r.code).toBe(1)
       expect(s.workflowCalls()).toBe('')
+    })
+  })
+})
+
+// Quick checks per push and the nightly's lanes (docs/CI-MACHINES.md, "Nightly lanes (2026-12-07)"): both are armed only by the
+// repository variables CI_PUSH_MODE=quick and CI_NIGHTLY_LANES=on. Unset, the plan and the run are the ones every describe above pins.
+describe('quick pushes and the nightly lanes (CI_PUSH_MODE, CI_NIGHTLY_LANES)', () => {
+  const nightly = (s: { real: string }) => ({ ...push(s.real), GITHUB_EVENT_NAME: 'schedule' })
+  const everySwitchOn = {
+    CI_DELPHI: 'on',
+    CI_CYCLOPS: 'on',
+    CI_HESTIA: 'on',
+    CI_TITAN_IMAGE: 'on',
+    CI_TITAN_BROWSER: 'e2e-shadow',
+    CI_TITAN_CHECK: 'shadow',
+  }
+  // today's plan, as the script at the base of this change prints it (every key, in order), with the switches above all off
+  const today = (sha: string, browser = true) =>
+    [
+      `sha=${sha}`,
+      'remote_parts=',
+      'delphi=',
+      'cyclops=',
+      'hestia=',
+      'titan=',
+      'titan_prefix=',
+      `remote_jobs=${browser ? 'browser' : ''}`,
+      'fallback=',
+      'browser_e2e=',
+      'e2e_wait=',
+      'shard_tools=',
+      'check_titan=',
+      'check_wait=',
+      'linux_label=',
+      `browser_titan=${browser ? 'local-ci' : ''}`,
+      `browser_remote=${browser ? 'browser-titan' : ''}`,
+      '',
+    ].join('\n')
+
+  it("both variables unset (or empty, or off): the plan of a push, a nightly and a dispatch is byte for byte today's", () => {
+    const s = setup()
+    for (const ev of [
+      push(s.real),
+      nightly(s),
+      { ...push(s.real), GITHUB_EVENT_NAME: 'workflow_dispatch', INPUT_REF: 'main' },
+    ]) {
+      for (const vars of [{}, { CI_PUSH_MODE: '', CI_NIGHTLY_LANES: '' }, { CI_NIGHTLY_LANES: 'off' }]) {
+        const r = s.run('plan', { ...ev, ...vars })
+        expect(r.code, r.err).toBe(0)
+        expect(r.out, JSON.stringify([ev.GITHUB_EVENT_NAME, vars])).toBe(today(s.real))
+      }
+    }
+    // with a switch on, the same: the new keys never appear unless the nightly's lanes are armed
+    const on = s.run('plan', { ...push(s.real), CI_DELPHI: 'on' })
+    expect(on.out).not.toContain('linux_titan')
+  })
+
+  it("an unknown value is a warning and the plan is today's", () => {
+    const s = setup()
+    const r = s.run('plan', { ...nightly(s), CI_PUSH_MODE: 'fast', CI_NIGHTLY_LANES: 'yes' })
+    expect(r.out).toBe(today(s.real))
+    expect(r.err).toContain("CI_PUSH_MODE 'fast' is not quick")
+    expect(r.err).toContain("CI_NIGHTLY_LANES 'yes' is not on or off")
+  })
+
+  it('CI_PUSH_MODE=quick: a push to main plans nothing for any machine, whatever the other switches say', () => {
+    const s = setup()
+    const r = s.run('plan', { ...push(s.real), ...everySwitchOn, CI_PUSH_MODE: 'quick' })
+    expect(r.code, r.err).toBe(0)
+    expect(r.out).toBe(today(s.real, false))
+    // the same switches without it do send work away (the control: the test could not pass on a plan that sends nothing anyway)
+    expect(outputsAll(s.run('plan', { ...push(s.real), ...everySwitchOn }).out)).toMatchObject({
+      delphi: 'bridge-shard-1,vitest',
+      hestia: 'linux',
+    })
+  })
+
+  it("CI_PUSH_MODE=quick leaves a dispatch (the release's full run) and the hostile nightly alone", () => {
+    const s = setup()
+    const dispatch = { ...push(s.real), GITHUB_EVENT_NAME: 'workflow_dispatch', INPUT_REF: 'main' }
+    expect(s.run('plan', { ...dispatch, CI_PUSH_MODE: 'quick' }).out).toBe(s.run('plan', dispatch).out)
+    const hostile = { ...nightly(s), CI_HOSTILE: '1' }
+    expect(s.run('plan', { ...hostile, CI_PUSH_MODE: 'quick', CI_NIGHTLY_LANES: 'on' }).out).toBe(
+      s.run('plan', hostile).out,
+    )
+  })
+
+  it("CI_NIGHTLY_LANES=on: the nightly sends nothing to Delphi, Cyclops or Hestia; browser stays Titan's; the Linux lane is titan-b's", () => {
+    const s = setup()
+    const r = s.run('plan', { ...nightly(s), ...everySwitchOn, CI_NIGHTLY_LANES: 'on' })
+    expect(r.code, r.err).toBe(0)
+    expect(outputsAll(r.out)).toEqual({
+      ...outputsAll(today(s.real)),
+      linux_titan: 'nightly',
+      linux_titan_off: '',
+    })
+    // a push, with the lanes armed and no quick mode, is the plan of a push (the control for the schedule-only rule)
+    expect(outputsAll(s.run('plan', { ...push(s.real), ...everySwitchOn, CI_NIGHTLY_LANES: 'on' }).out)).toMatchObject({
+      delphi: 'bridge-shard-1,vitest',
+      hestia: 'linux',
+    })
+  })
+
+  it('a nightly dispatched by hand (nightly=nightly) is the nightly: it runs the lanes too', () => {
+    const s = setup()
+    const r = s.run('plan', {
+      ...push(s.real),
+      GITHUB_EVENT_NAME: 'workflow_dispatch',
+      CI_DISPATCH_NIGHTLY: 'nightly',
+      ...everySwitchOn,
+      CI_NIGHTLY_LANES: 'on',
+    })
+    expect(outputsAll(r.out)).toMatchObject({ hestia: '', delphi: '', linux_titan: 'nightly' })
+  })
+
+  it('titan-b offline or paused: no linux-titan job (it would queue for ever), and the reason is planned for the not-tested post', () => {
+    for (const runners of [
+      [
+        'online\tself-hosted,macOS,ARM64,talos-ci',
+        'online\tself-hosted,Linux,X64,talos-ci-linux',
+        'offline\tself-hosted,Linux,X64,talos-ci-linux-b',
+      ],
+      ['online\tself-hosted,macOS,ARM64,talos-ci', 'online\tself-hosted,Linux,X64,talos-ci-linux'], // the paused distro has no runner at all
+    ]) {
+      const s = setup()
+      s.runners(runners)
+      const r = s.run('plan', { ...nightly(s), CI_NIGHTLY_LANES: 'on' })
+      expect(r.code, r.err).toBe(0)
+      const o = outputsAll(r.out)
+      expect(o.linux_titan).toBe('')
+      expect(o.linux_titan_off).toMatch(/runner is offline|no runner of this repository has that label/)
+      // browser's lane is Titan's first runner: it still starts
+      expect(o).toMatchObject({ browser_titan: 'local-ci', delphi: '', hestia: '' })
+      expect(r.err).toContain('no runner labelled talos-ci-linux-b is online')
+    }
+    // an unreadable runner list reads as offline, as everywhere else
+    const u = setup()
+    u.runnersFail()
+    expect(outputsAll(u.run('plan', { ...nightly(u), CI_NIGHTLY_LANES: 'on' }).out).linux_titan).toBe('')
+  })
+
+  it('a nightly that skips itself (a dispatched nightly of the day already ran) plans no lane either', () => {
+    const s = setup()
+    const day = new Date()
+    const date = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`
+    mkdirSync(join(s.T, 'home/.cache/talos-ci/nightly-dispatch'), { recursive: true })
+    writeFileSync(join(s.T, `home/.cache/talos-ci/nightly-dispatch/nightly-${date}`), '')
+    const o = outputsAll(s.run('plan', { ...nightly(s), CI_NIGHTLY_LANES: 'on' }).out)
+    expect(o).toMatchObject({ linux_titan: '', linux_titan_off: '', browser_titan: '', remote_jobs: '' })
+  })
+
+  describe('run: what the Mac is told', () => {
+    const lemnos = (s: { real: string }, ev: Record<string, string>, extra: Record<string, string> = {}) => ({
+      ...ev,
+      CI_PLAN_SHA: s.real,
+      TALOS_CI_SCHEDULE_QUIET_HOURS: 'off',
+      ...extra,
+    })
+    it('a push in quick mode runs ci-local.sh --quick for the pushed commit; unset, it is the plain run', () => {
+      const s = setup()
+      expect(s.run('run', lemnos(s, push(s.real), { CI_PUSH_MODE: 'quick' })).code).toBe(0)
+      expect(s.called()).toContain(`args: --ref ${s.real} --sha ${s.real} --quick\n`)
+      expect(s.run('run', lemnos(s, push(s.real))).code).toBe(0)
+      expect(s.called()).toContain(`args: --ref ${s.real} --sha ${s.real}\n`)
+      expect(s.called()).not.toContain('--quick')
+    })
+    it("a dispatch is never quick: the release's full run", () => {
+      const s = setup()
+      const d = { ...push(s.real), GITHUB_EVENT_NAME: 'workflow_dispatch', INPUT_REF: s.real }
+      expect(s.run('run', lemnos(s, d, { CI_PUSH_MODE: 'quick' })).code).toBe(0)
+      expect(s.called()).toContain(`--full\n`)
+      expect(s.called()).not.toContain('--quick')
+    })
+    it('the nightly with the lanes armed: the Mac runs check, desktop and mobile, --full, with the release dry run forced on', () => {
+      const s = setup()
+      expect(s.run('run', lemnos(s, nightly(s), { CI_NIGHTLY_LANES: 'on' })).code).toBe(0)
+      expect(s.called()).toContain(`args: --ref ${s.real} --sha ${s.real} --full --jobs check,desktop,mobile\n`)
+      expect(s.called()).toContain('TALOS_FUZZ_MS=60000\n')
+      expect(s.called()).toContain('TALOS_RELEASE_DRYRUN=1\n')
+    })
+    it("unarmed, the nightly is today's: --full, no --jobs, no dry-run switch", () => {
+      const s = setup()
+      expect(s.run('run', lemnos(s, nightly(s))).code).toBe(0)
+      expect(s.called()).toContain(`args: --ref ${s.real} --sha ${s.real} --full\n`)
+      expect(s.called()).toContain('TALOS_RELEASE_DRYRUN=\n')
+    })
+    it('a part machine keeps its own --jobs (never a second one), and gets no dry-run switch; the hostile nightly is untouched', () => {
+      const s = setup()
+      const part = lemnos(s, nightly(s), { CI_NIGHTLY_LANES: 'on', CI_RUN_JOBS: 'linux', CI_RUN_PREFIX: 'report-ci' })
+      expect(s.run('run', part).code).toBe(0)
+      expect(s.called()).toContain(`args: --ref ${s.real} --sha ${s.real} --full --jobs linux\n`)
+      expect(s.called()).toContain('CI_STATUS_PREFIX=report-ci\n')
+      expect(s.called()).toContain('TALOS_RELEASE_DRYRUN=\n')
+      expect(s.run('run', lemnos(s, nightly(s), { CI_NIGHTLY_LANES: 'on', CI_HOSTILE: '1' })).code).toBe(0)
+      expect(s.called()).toContain(`args: --ref ${s.real} --sha ${s.real} --full\n`)
+    })
+    it("check as titan-b's report-only copy posts under report-ci (nightly-ci/report-check), never a part or local-ci", () => {
+      const s = setup()
+      const env = lemnos(s, nightly(s), { CI_NIGHTLY_LANES: 'on', CI_RUN_JOBS: 'check', CI_RUN_PREFIX: 'report-ci' })
+      expect(s.run('run', env).code).toBe(0)
+      expect(s.called()).toContain(`--jobs check\n`)
+      expect(s.called()).toContain('CI_STATUS_PREFIX=report-ci\n')
+      expect(s.called()).toContain('CI_TITAN_PART=\n') // report-only: a Titan red is not converted into the Mac's
+    })
+  })
+
+  describe('lane-offline: a lane whose runner is offline is "not tested", never green', () => {
+    const env = (s: { real: string }, extra: Record<string, string> = {}) => ({
+      ...push(s.real),
+      GITHUB_EVENT_NAME: 'schedule',
+      CI_PLAN_SHA: s.real,
+      CI_LANE_OFF_WHY: 'its runner is offline',
+      CI_STATUS_URL: `${ATTEMPT}lemnos`,
+      TALOS_CI_SCHEDULE_QUIET_HOURS: 'off',
+      ...extra,
+    })
+    it("posts both of the lane's contexts under nightly-ci/ as an error that says not tested", () => {
+      const s = setup()
+      const r = s.run('lane-offline', env(s))
+      expect(r.code, r.err).toBe(0)
+      const posts = s.ghPosts().trim().split('\n')
+      expect(posts).toHaveLength(2)
+      expect(posts.map((l) => /context=(\S+)/.exec(l)?.[1]).sort()).toEqual([
+        'nightly-ci/report-check',
+        'nightly-ci/report-linux',
+      ])
+      for (const l of posts) {
+        expect(l).toContain('state=error')
+        expect(l).not.toContain('state=success')
+        expect(l).toMatch(/description=not tested: RUNNER: titan-b offline \(its runner is offline\)/)
+      }
+      // the lane's own line in the nightly log
+      const log = readFileSync(join(s.T, 'home/.cache/talos-ci/logs/nightly/lanes.log'), 'utf8')
+      expect(log).toContain('lane=linux-titan not-tested (its runner is offline)')
+    })
+    it('only the nightly has lanes: a push or the hostile run posts nothing', () => {
+      const s = setup()
+      expect(s.run('lane-offline', env(s, { GITHUB_EVENT_NAME: 'push' })).code).toBe(0)
+      expect(s.run('lane-offline', env(s, { CI_HOSTILE: '1' })).code).toBe(0)
+      expect(s.ghPosts()).toBe('')
+    })
+    it('an error that cannot be posted fails the step loudly', () => {
+      const s = setup({ gh: 'exit 1' })
+      const r = s.run('lane-offline', env(s))
+      expect(r.code).toBe(1)
+      expect(r.err).toContain('could not post the error for nightly-ci/report-check')
     })
   })
 })

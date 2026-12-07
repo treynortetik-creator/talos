@@ -41,3 +41,22 @@ written atomically (a temp file in the same folder renamed over it):
 
 The bridge does not wait for the app: it reports the change as handed over, not as applied. The current values are not echoed
 back through `config.json`; the Mac app's toggles show them.
+
+## Main's session id (the same pattern)
+
+On the Mac app's own home the app keeps Main's session (`session.id`, `previous_ids`, `conversation_seen`) in `desktop.json`, and the
+app holds its config in memory and saves the whole of it, so a session id the bridge wrote there would be overwritten at the next
+save. When the SDK path reports a new id, or marks a conversation seen, the supervisor therefore leaves
+`<Talos home>/desktop-session-handoff.json` (mode `0600`, written atomically, whole) and still writes `supervisor.json` as before.
+Only the app's own home gets one: Linux and a second Talos home on a Mac write none.
+
+```json
+{ "v": 1, "id": "<uuid>", "previous_ids": ["<uuid>"], "conversation_seen": "<uuid>", "at": "2026-12-06T10:00:00.000Z" }
+```
+
+- The schema is `DesktopSessionHandoff` in `packages/protocol/src/desktop-session-handoff.ts`; the fixtures in
+  `packages/protocol/fixtures/desktop-session-handoff/` are for the app's tests. `conversation_seen` is the id seen, or `null`.
+  `previous_ids` is at most 5, oldest first, and already holds the old id.
+- A newer file replaces an older one that was not applied yet, and carries its values, so neither write drops what the other left.
+- The app (not yet built; the Swift half) validates the file, adopts the session into `desktop.json`, saves, and deletes it. A file
+  that fails the schema is ignored and deleted.

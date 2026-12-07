@@ -275,6 +275,31 @@ ci_browser_wait() {
   fi
 }
 
+# ---------- lane-offline ----------
+# The nightly's lanes (CI_NIGHTLY_LANES=on, docs/CI-MACHINES.md, "Nightly lanes (2026-12-07)"): the Linux lane runs on Titan's second
+# runner (job linux-titan). When plan found no online runner with its label (offline, or paused: the distro is stopped), that job is
+# not started (GitHub never moves a queued job), and this step, on Lemnos, posts the lane's two contexts as an error that says
+# "not tested: RUNNER: ...": no verdict reads it as green or red, it is never a retry, and the 07:00 nightly-check names it. The
+# same words browser-wait uses for a Titan that did not answer. CI_LANE_OFF_WHY is plan's reason (linux_titan_off).
+ci_lane_offline() {
+  local sha="${CI_PLAN_SHA:-}" repo="${GITHUB_REPOSITORY:-}" why="${CI_LANE_OFF_WHY:-its runner is not online}" cache c ctx
+  ci_guard || return 1
+  [ "${CI_NIGHTLY:-}" = 1 ] && [ "${CI_HOSTILE:-}" != 1 ] || { echo "ci-runner: lane-offline: only the nightly has lanes; nothing to post"; return 0; }
+  [ -n "$sha" ] && [ -n "$repo" ] || { echo "ci-runner: lane-offline needs CI_PLAN_SHA and GITHUB_REPOSITORY" >&2; return 1; }
+  if [ "${GITHUB_EVENT_NAME:-}" = schedule ] && . "$HERE/ci-runner/schedule.sh" && CI_SCHEDULE_NO_YIELD=1 ci_schedule_skip; then return 0; fi # the run skipped itself: no lane ran
+  cache="$(ci_cache_dir)" || return 1
+  mkdir -p "$(ci_logs_dir "$cache")" 2>/dev/null &&
+    printf '%s lane=linux-titan not-tested (%s) sha=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$why" "${sha:0:7}" >> "$(ci_logs_dir "$cache")/lanes.log"
+  for c in report-ci/check report-ci/linux; do
+    ctx="$(ci_ns "$c")"
+    echo "ci-runner: lane-offline: $why; posting $ctx as not tested"
+    gh api -X POST "repos/$repo/statuses/$sha" -f state=error -f context="$ctx" \
+      -f description="$(printf 'not tested: RUNNER: titan-b offline (%s): the Linux lane did not run' "$why" | cut -c1-140)" \
+      -f target_url="${CI_STATUS_URL:-${GITHUB_SERVER_URL:-https://github.com}/$repo/actions/runs/${GITHUB_RUN_ID:-0}}" > /dev/null 2>&1 ||
+      { echo "::error::ci-runner: lane-offline: could not post the error for $ctx; it stays unreported" >&2; return 1; }
+  done
+}
+
 # ---------- redispatch ----------
 # A RUNNER fault of Titan's browser job (a browser or runner crash, not a failed assertion) is posted by ci-local.sh as an error
 # "not tested: RUNNER: ..." on local-ci/browser under this job's own link (CI_STATUS_URL), never as green and never as a failure.

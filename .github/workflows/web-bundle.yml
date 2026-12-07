@@ -61,6 +61,49 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - &runner-disk
+        name: Check runner disk space
+        id: runner-disk
+        shell: bash
+        env:
+          CI_DISK_WARN_GB: ${{ vars.CI_DISK_WARN_GB }}
+          CI_DISK_FAIL_GB: ${{ vars.CI_DISK_FAIL_GB }}
+        run: |
+          warn_gb="${CI_DISK_WARN_GB:-50}"
+          fail_gb="${CI_DISK_FAIL_GB:-10}"
+          if ! [[ "$warn_gb" =~ ^[0-9]+$ && "$fail_gb" =~ ^[0-9]+$ ]] ||
+            ! awk -v warn="$warn_gb" -v fail="$fail_gb" 'BEGIN { exit !(fail > 0 && warn >= fail) }'; then
+            echo "Runner disk check failed: expected whole GB thresholds with 0 < CI_DISK_FAIL_GB <= CI_DISK_WARN_GB" >&2
+            exit 1
+          fi
+          check_disk() {
+            local path="$1" label="$2" kib assessment free_gb level message
+            if ! kib="$(LC_ALL=C df -Pk "$path" | awk 'NR == 2 && $4 ~ /^-?[0-9]+$/ { print $4; found = 1 } END { if (!found) exit 1 }')"; then
+              echo "Runner disk check failed: could not read free space for $label" >&2
+              return 1
+            fi
+            assessment="$(LC_ALL=C awk -v kib="$kib" -v warn="$warn_gb" -v fail="$fail_gb" 'BEGIN {
+              gb = kib * 1024 / 1000000000
+              printf "%.2f %s", gb, (gb < fail ? "fail" : gb < warn ? "warn" : "ok")
+            }')"
+            read -r free_gb level <<< "$assessment"
+            if [ "$level" != ok ]; then
+              message="Runner disk low on $label: ${free_gb} GB free (warning below ${warn_gb} GB, fails below ${fail_gb} GB)."
+              printf '::warning::%s\n' "$message"
+              printf '%s\n' "$message" >> "$GITHUB_STEP_SUMMARY" || return 1
+            fi
+            if [ "$level" = fail ]; then
+              echo "Runner disk check failed: $label has ${free_gb} GB free, below the ${fail_gb} GB minimum." >&2
+              return 1
+            fi
+          }
+          status=0
+          check_disk "$GITHUB_WORKSPACE" workspace || status=1
+          # WSL's workspace can have space while its Windows backing drive is full.
+          if command -v mountpoint >/dev/null && mountpoint -q /mnt/c; then
+            check_disk /mnt/c 'Windows C: drive' || status=1
+          fi
+          exit "$status"
       - id: r
         name: The deployed sha and its deploy time
         shell: bash
@@ -98,6 +141,7 @@ jobs:
       DEPLOYED_AT: ${{ needs.resolve.outputs.deployed_at }}
       INPUT_REF: ${{ github.ref_name }} # ci-runner.sh guard: a dispatch of a plain ref
     steps:
+      - *runner-disk
       - name: Check the event's values, the tools the steps use, and make this run's own scratch folder
         run: |
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "not a commit sha"; exit 1; }
@@ -166,7 +210,7 @@ jobs:
           key: web-bundle-${{ needs.resolve.outputs.sha }}-${{ github.run_id }}
 
       - name: Leave nothing behind (this run's scratch folder)
-        if: always()
+        if: always() && steps.runner-disk.outcome == 'success'
         run: '[ -z "${RUN_TMP:-}" ] || rm -rf "$RUN_TMP"'
 
   publish:
@@ -182,6 +226,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       RUN_ID: ${{ github.run_id }}
     steps:
+      - *runner-disk
       # no checkout here: the workspace may hold an earlier job's files, so what this job reads (out/) is cleared first
       - name: The tools this job uses, and no out/ left from an earlier run
         run: |
@@ -240,6 +285,7 @@ jobs:
     env:
       INPUT_REF: ${{ github.ref_name }} # ci-runner.sh guard: a dispatch of a plain ref
     steps:
+      - *runner-disk
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.resolve.outputs.sha }}
@@ -299,7 +345,7 @@ jobs:
           grep -q '^  ci) ' scripts/heavy-lock.sh || { mode=run; echo "::warning::this commit's scripts/heavy-lock.sh has no ci mode; the specs take a gate's slot of the heavy lock instead"; }
           OLD_CLIENT_BUNDLE=out/web OLD_CLIENT_STRICT=1 TMPDIR="$SUITE_TMP" bash scripts/heavy-lock.sh "$mode" web-bundle-specs -- bash scripts/old-client.sh
       - name: Leave nothing behind (dead lock holders, this run's temp folder)
-        if: always() && hashFiles('scripts/ci-local.sh') != ''
+        if: always() && steps.runner-disk.outcome == 'success' && hashFiles('scripts/ci-local.sh') != ''
         run: |
           bash scripts/ci-local.sh --reap
           [ -z "${SUITE_TMP:-}" ] || rm -rf "$SUITE_TMP"
@@ -321,6 +367,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
+      - *runner-disk
       - name: Say on the commit whether its bundle was saved
         shell: bash
         run: |

@@ -294,7 +294,7 @@ export const HOME_READ_ONLY = [
   'sdk-host-requests',
   // the terminal flip's record (sdk-thread/terminal-flip.ts): the bridge returns a flipped thread from it, so a session must not plant one
   'terminal-flips.json',
-  'desktop-settings-handoff.json', // the Mac app's settings hand-off (desktop-handoff.ts): bridge writes, app applies
+  ...['desktop-settings-handoff.json', 'desktop-session-handoff.json'].flatMap((f) => [f, `${f}.taken`]), // the Mac app's hand-offs (desktop-handoff.ts), and the names it takes them aside to
   ...SUPERVISOR_READ_ONLY,
 ]
 /**
@@ -349,7 +349,7 @@ export const HOME_WRITE_DENIED = [
   // the folder the bridge drops its requests for a folder's sandbox in (the bridge writes it, outside these guards; a session must not plant one)
   'sdk-host-requests',
   'terminal-flips.json', // the terminal flip's record: the bridge rewrites a thread's runtime from it, so a session must not plant one
-  'desktop-settings-handoff.json', // the settings hand-off: a session goes through the settings path only
+  ...['desktop-settings-handoff.json', 'desktop-session-handoff.json'].flatMap((f) => [f, `${f}.taken`]), // a session goes through the settings path; a planted `.taken` would be applied as a leftover
   ...SIGNIN_NEVER,
   ...SUPERVISOR_NEVER,
   ...SUPERVISOR_READ_ONLY,

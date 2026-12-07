@@ -37,6 +37,7 @@ export function macMainWiring(
     macSdk,
     /** The app's login environment (empty when it has written none: the start holds before it is used). */
     login: () => macSdk.loginEnv() ?? {},
-    paneGone: () => appPaneGone(appPaneSignals(userHome, bridgeHome, { audit, mainClaudeUp })),
+    paneGone: (ours?: (pid: number) => boolean) =>
+      appPaneGone(appPaneSignals(userHome, bridgeHome, { audit, mainClaudeUp, ours })),
   }
 }

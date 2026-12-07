@@ -1109,7 +1109,7 @@ describe('an edit of an agent, skill or command file: the card says first when i
     rmSync(dir, { recursive: true, force: true })
   })
 
-  test('a change that needs the warning but is too long for a card: no card, a deny', async () => {
+  test('a risky edit too long for a card is denied with the full reason', async () => {
     const x = await start()
     const dir = realTmp('agents-')
     mkdirSync(join(dir, '.claude', 'agents'), { recursive: true })

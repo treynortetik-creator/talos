@@ -186,6 +186,40 @@ describe('agent.recover at the bridge', () => {
     expect(new Set(sent.map((r) => JSON.stringify([r.ok, r.text]))).size).toBe(1)
   })
 
+  test('replaying a restart interrupted after publication reports uncertainty without writing it again', async () => {
+    const hh = await up()
+    const store = hh.bridge.ctx.store
+    const first = await hh.app.sign({ ...mkFrame('agent.recover'), control_id: newUlid(), action: 'restart' })
+    const storeResult = store.kvSet.bind(store)
+    const { promise: interrupted, resolve } = Promise.withResolvers<void>()
+    store.kvSet = (key, value) => {
+      if (key === `arc:${first.control_id}` && value.includes('"ok":true')) {
+        resolve()
+        throw new Error('result could not be recorded')
+      }
+      storeResult(key, value)
+    }
+    hh.relay.sendToBridge(first)
+    await interrupted
+    store.kvSet = storeResult
+    expect(AgentRequestFile.parse(JSON.parse(readFileSync(requestFile(hh), 'utf8'))).control_id).toBe(first.control_id)
+    rmSync(requestFile(hh)) // the Mac app could already have taken the first request
+
+    hh.relay.sendToBridge(first)
+    const result = await hh.relay.expectFrame('agent.recover.result', (x) => x.control_id === first.control_id, {
+      direction: 'from_bridge',
+    })
+    expect(existsSync(requestFile(hh))).toBe(false)
+    expect(result.ok).toBe(false)
+    expect(result.text).toContain('could not confirm')
+
+    const next = await hh.app.sendAgentRecover('restart')
+    const nextResult = await hh.relay.expectFrame('agent.recover.result', (x) => x.control_id === next.control_id, {
+      direction: 'from_bridge',
+    })
+    expect(nextResult.ok).toBe(true)
+  })
+
   test('a valid restart writes the request file once, with mode 0600, and nothing reaches the agent', async () => {
     const hh = await up()
     const enqueued: unknown[] = []

@@ -183,7 +183,7 @@ export function cmdUpdateCheck(
       // an sdk thread has no pane to restart on update: it is the runner's
       const raw = JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'))
       threads =
-        dedicatedThreads(raw, c.agentDir, readSdkDefault(raw, sdkDesktopPath(userHome)))?.filter(
+        dedicatedThreads(raw, c.agentDir, readSdkDefault(raw, sdkDesktopPath(home, userHome)))?.filter(
           (t) => workerRuntime(t) !== 'sdk',
         ) ?? null
     } catch {

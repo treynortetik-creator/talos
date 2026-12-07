@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { MAIN_RESTART, type MainStatus, type MainStopReason } from '@talos-app/protocol'
-import { realClock } from '../clock.ts'
+import { type Clock, realClock } from '../clock.ts'
 import { readJsonFile, removeFile, writeJsonAtomic } from '../fsutil.ts'
 import { MainQueueAge } from '../main-inbound.ts'
 import {
@@ -49,6 +49,8 @@ import { blockerText } from './takeover.ts'
 import { lastFlagValue } from './worker-policy.ts'
 
 /** How often the cut-turn marker is written again while a turn streams (well inside the five-minute continuation window). */ const MARKER_REFRESH_MS = 60_000
+/** Main's start may resume a very long conversation: the CLI took ~6 min to load the owner's on 12/06, so the threads' 60 s bound would end every start. */
+export const MAIN_INIT_MS = 15 * 60_000
 
 function ownerRequestPending(home: string) {
   // Questions also have ledger cards. Worker-raised cards belong to the worker.
@@ -128,6 +130,8 @@ export class MainSdkHost {
   private halted = false
   /** Why the start waits for the Mac app (seal, login environment, folder profile): '' when it does not. */
   private heldWhy = ''
+  /** The clock and limit for the child's initialization; a test swaps in a fake clock. */
+  initWait: { clock: Clock; ms: number } = { clock: realClock, ms: MAIN_INIT_MS }
   private readonly loop = new CrashLoop()
   private readonly chain = new MainContinuation()
   constructor(
@@ -297,7 +301,10 @@ export class MainSdkHost {
       const input = sdkInput()
       options.spawnClaudeCodeProcess = (o) => {
         if (this.halted || this.input !== input) throw new Error('Main’s SDK launch is no longer active.')
-        const child = spawnDetached(o, { audit: this.d.audit })
+        const child = spawnDetached(o, {
+          audit: this.d.audit,
+          reportCleanupProblem: (text) => this.d.tell?.({ kind: 'sdk_line', text }),
+        })
         if (child.pid !== null && child.start === null) {
           child.proc.kill('SIGTERM')
           throw new SdkOptionsRefused('Main’s process identity could not be verified.')
@@ -335,7 +342,7 @@ export class MainSdkHost {
       this.child = child
       this.env = { ...env, TALOS_APP_HOME: bridgeHome, TALOS_APP_MAIN_RUNTIME: 'sdk' }
       this.started = this.d.now()
-      const info = (await bounded(realClock, child.initializationResult(), DEFAULT_BOUNDS.initMs)) as
+      const info = (await bounded(this.initWait.clock, child.initializationResult(), this.initWait.ms)) as
         | { account?: unknown }
         | undefined
       if (child !== this.child || this.halted) return

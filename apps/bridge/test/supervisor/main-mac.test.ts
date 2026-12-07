@@ -48,6 +48,7 @@ import {
   type AppPaneRead,
   type AppPaneSignals,
   appPaneGone,
+  appPaneSignals,
 } from '../../src/supervisor/app-pane-main.ts'
 import { readSupervisorConfig } from '../../src/supervisor/cli.ts'
 import { firstStartWiring } from '../../src/supervisor/first-start-wiring.ts'
@@ -1218,4 +1219,55 @@ it('a fresh token restarts signed-out SDK Main with no pane host', async () => {
   await restart.tick()
   await restart.tick()
   expect(signedOut.children).toHaveLength(2)
+})
+
+// ---- the supervisor's own bridge is not the app's pane ------------------------------------------------------------------------
+
+it('real signals: a bridge.pid naming a pid the caller owns does not hold the pane; a foreign pid still does', async () => {
+  const { w, app, wiring, paneFile } = appWorld()
+  holdAppLock(w.userHome)
+  paneFile() // fresh, active sdk, pane_pid 0
+  const pid = liveBridge(app)
+  expect(alive(pid)).toBe(true)
+  expect(await wiring.paneGone((p) => p === pid)).toBe(true) // (a) ours: the app's pane is gone
+  expect(await wiring.paneGone((p) => p !== pid)).toBe(false) // (b) another process's bridge: the pane is up
+  expect(await wiring.paneGone(() => false)).toBe(false)
+  expect(await wiring.paneGone()).toBe(false) // no `ours` given: unchanged
+})
+
+it('the same two cases through appPaneSignals itself', async () => {
+  const { w, app, paneFile } = appWorld()
+  holdAppLock(w.userHome)
+  paneFile()
+  const pid = liveBridge(app)
+  const read = (ours?: (pid: number) => boolean) =>
+    appPaneGone(appPaneSignals(w.userHome, () => app, { ours, mainClaudeUp: async () => false }))
+  expect(await read((p) => p === pid)).toBe(true)
+  expect(await read((p) => p === pid + 1)).toBe(false)
+  expect(await read()).toBe(false)
+})
+
+it('Main on the SDK launches past the second pane check when the only live bridge is the one its own MainBridge spawned', async () => {
+  const { w, app, wiring, paneFile } = appWorld()
+  holdAppLock(w.userHome)
+  paneFile()
+  const main = new MainRuntime(w.home, w.deps, w.sdk.queryFn, undefined, { paneGone: wiring.paneGone })
+  // MainBridge.attach spawns the stdio bridge, which writes bridge.pid: stand in for it with a real process ps names as a bridge
+  const sdk = (
+    main as unknown as {
+      sdk: { bridge: { attach: (o: Record<string, unknown>) => Promise<void>; owns: (p: number) => boolean } }
+    }
+  ).sdk
+  let spawnedPid = 0
+  sdk.bridge.attach = async (options) => {
+    spawnedPid = liveBridge(app)
+    // as the real attach ends: Main's talos-app server is the in-process one the bridge fronts (the second check keys on this)
+    options.mcpServers = { 'talos-app': { type: 'sdk', name: 'talos-app', instance: {} } }
+  }
+  sdk.bridge.owns = (p) => p === spawnedPid
+  await main.attachOrStart(true)
+  expect(spawnedPid).toBeGreaterThan(1)
+  expect(w.sdk.children).toHaveLength(1)
+  expect(main.status().note).not.toBe(APP_PANE_WAIT_LINE)
+  await main.stop()
 })

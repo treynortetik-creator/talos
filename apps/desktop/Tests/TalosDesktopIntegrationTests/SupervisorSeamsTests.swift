@@ -134,6 +134,21 @@ struct SupervisorSeamsTests {
     #expect(count("session_id_changed", in: r.audit) == 1, "followed once, not on every poll")
   }
 
+  /// The pane path keeps its own list rule: the id launched with goes to the end, and an id the pane reports that is already in the list stays
+  /// there too (only the session hand-off removes the id now in use from the list).
+  @Test func aReportedIdAlreadyInThePreviousListLeavesTheListAsItWasPlusTheOldId() throws {
+    let p = "0b6f6e0e-1c4e-4a39-9d7a-3f2f0c1d9a11"
+    let q = "7c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5"
+    let x = "11111111-2222-4333-8444-555555555555"
+    let r = try Rig(
+      .direct, scenario: "dev-dialog.sh", env: ["FAKE_REPORT_SESSION_ID": p], timings: Self.timings(),
+      session: .init(id: x, previousIds: [p, q], confirmedAt: "2026-12-01T00:00:00Z"), configure: { $0.autoConfirmRestart = false })
+    defer { r.teardown() }
+    try coldStartConfirmed(r)
+    #expect(r.wait(30) { r.sup.tickNow(); return r.config.session.id == p }, "id \(String(describing: r.config.session.id)), audit: \(r.audit)")
+    #expect(r.config.session.previousIds == [p, q, x], "\(r.config.session.previousIds)")
+  }
+
   /// Choose into another folder restarts nothing: the old session keeps running in the old folder, and what it reports is
   /// the old folder's. It must not land in the config of the new one.
   @Test(arguments: bothHosts)

@@ -32,6 +32,7 @@ import {
   openTurn,
   type Rec,
   recAsks,
+  recordFailure,
   recordReportedMode,
   restoreRec,
   stoppedWhyOf,
@@ -49,11 +50,14 @@ import {
   SDK_HOLD_S,
   storedOf,
   TimedOut,
+  takeHandoffFor,
+  withError,
   withSessionId,
 } from './runner-util.ts'
 import { reapChild, spawnChild } from './session-child.ts'
 import { checkedSessionOptions, launchChanged, launchChangeSettled, prepareSession } from './session-launch.ts'
 import { answerSlash, initCommandNames, type SdkCommandInfo, type SlashAnswer, slashSeat } from './slash.ts'
+import * as retry from './start-retry.ts'
 import { FILE_STATE, moveTo, SDK_SLOT_STATES, type SdkState, stateFromFile } from './states.ts'
 import { noSteer, releaseSteer, steerEcho, steerInto, steerResult } from './steer.ts'
 import { emptyTaskNotification, sdkStopLine, steerSilenceLine } from './stop-reason.ts'
@@ -149,9 +153,8 @@ export class SdkThreadRunner {
     for (const [id, saved] of Object.entries(this.p.store.load())) {
       const ready = Promise.resolve()
         .then(() => this.restoreThread(id, saved))
-        .then(() => {
-          this.restoring.delete(id)
-        })
+        .catch((error) => this.restoreFailed(id, saved, error))
+        .finally(() => this.restoring.delete(id))
       this.restoring.set(id, ready)
     }
     this.restoreDone = Promise.all(this.restoring.values()).then(() => undefined)
@@ -177,17 +180,12 @@ export class SdkThreadRunner {
     const rec = this.newRec(id, { ...s.entry, runtime: 'sdk' }, stuck ? 'failed' : was, s.start)
     restoreRec(rec, s)
     if (stuck) {
-      rec.entry = {
-        ...rec.entry,
-        error: {
-          code: 'start_failed',
-          detail: 'a session this thread had before is still running',
-          at: isoOf(this.p.clock.now()),
-        },
-      }
+      const still = 'a session this thread had before is still running'
+      rec.entry = withError(rec.entry, 'start_failed', still, this.p.clock.now())
       this.p.audit('sdk_old_group_alive', { thread: id, pid: String(s.entry.pane_pid) })
       return
     }
+    if (rec.retryable) retry.scheduleStartRetry(this.p, this.retryBegin, rec, 'ended_starting') // a failure that can clear: tried again from the first wait
     rec.owed = s.owed
     const childGone = was === 'starting' || was === 'running' || was === 'idle' || was === 'stopping'
     if (childGone) {
@@ -206,6 +204,19 @@ export class SdkThreadRunner {
     const thread = this.thread(id)
     if (thread) await this.begin(rec, thread)
     else this.p.audit('sdk_restore_no_thread', { thread: id })
+  }
+
+  private restoreFailed(id: string, saved: StoredSdk, error: unknown): void {
+    this.p.audit('sdk_restore_failed', { thread: id, error: String(error) })
+    if (this.detached) return
+    let rec = this.recs.get(id)
+    if (!rec) {
+      rec = this.newRec(id, { ...saved.entry, runtime: 'sdk' }, 'starting', saved.start)
+      restoreRec(rec, saved)
+      rec.owed = saved.owed
+    }
+    if (rec.state === 'off' || rec.state === 'parked') this.go(rec, 'starting')
+    this.fail(rec, 'start_failed', error instanceof Error ? error.message : String(error), undefined, true)
   }
 
   /** Starts or wakes a session. Only an incoming message creates new inbox work. */
@@ -298,6 +309,7 @@ export class SdkThreadRunner {
     if (this.restoring.has(threadId)) await this.restoring.get(threadId)
     const rec = this.recs.get(threadId)
     if (!rec) return
+    if (rec.state === 'failed') clearTimer(rec, this.p.clock, 'retryTimer') // a park ends the wait
     if (rec.state === 'running') {
       if (why !== 'idle') this.waitToPark(rec, why)
       return
@@ -309,7 +321,7 @@ export class SdkThreadRunner {
   /** The owner's Stop on the turn that is running: interrupted, or the session ended when that is not answered in time (owner-stop.ts). */
   interrupt(threadId: string, turn: string) {
     return ownerStop(this.recs.get(threadId), turn, {
-      bound: (p) => this.bounded(p, this.bounds.interruptMs),
+      bound: (p) => bounded(this.p.clock, p, this.bounds.interruptMs),
       say: (t) => this.say(threadId, t),
       save: (r) => this.save(r),
       cancelSteer: (r) => releaseSteer(r, this.p.clock),
@@ -344,6 +356,7 @@ export class SdkThreadRunner {
     this.detached = true
     for (const rec of this.recs.values()) {
       clearTimers(rec, this.p.clock)
+      releaseSteer(rec, this.p.clock)
       rec.gen++
       rec.ending?.finish()
       rec.ending = null
@@ -374,6 +387,7 @@ export class SdkThreadRunner {
     this.switchHold(rec, true) // the router is told (in the file): its messages wait for the hold, not for Main's deadline
     clearTimer(rec, this.p.clock, 'holdTimer')
     clearTimer(rec, this.p.clock, 'resumeTimer')
+    clearTimer(rec, this.p.clock, 'retryTimer')
     if (rec.state === 'running') return
     if (rec.state === 'idle') await this.endChild(rec, 'owner', 'parked')
     else if (rec.state === 'stopping') await rec.ending?.done
@@ -412,19 +426,9 @@ export class SdkThreadRunner {
     return [...this.recs.values()].filter((r) => r.owed && (r.state === 'off' || r.state === 'parked')).map((r) => r.id)
   }
 
-  /** Takes what the pane engine left for this thread: the conversation to go on with, and a message left owed. */
+  /** Takes what the pane engine left for this thread: the conversation to go on with, and a message left owed (runner-util.ts). */
   private takeHandoff(rec: Rec): Handoff | null | 'unwritable' {
-    // a session that runs keeps its own id: a hand-over that comes late is left alone
-    if (rec.state !== 'off' && rec.state !== 'parked' && rec.state !== 'failed') return null
-    const h = this.p.handoff?.peek(rec.id) ?? null
-    if (h === null) return null
-    if (h.sessionId !== null && h.sessionId !== rec.entry.session_id) {
-      rec.entry = withSessionId(rec.entry, h.sessionId)
-    }
-    if (h.owed) rec.owed = true
-    if (!this.save(rec)) return 'unwritable'
-    this.p.handoff?.take(rec.id)
-    return h
+    return takeHandoffFor(rec, this.p.handoff, () => this.save(rec))
   }
 
   /** A planned stop: wait (at most `ms`) for the turns that are running to end, so none is cut. Nothing new is started meanwhile. */
@@ -437,7 +441,19 @@ export class SdkThreadRunner {
 
   // ---- one start ----
 
-  private async begin(rec: Rec, thread: WorkerThread): Promise<NotifyResult> {
+  private readonly begin = (rec: Rec, thread: WorkerThread): Promise<NotifyResult> =>
+    retry.guardedBegin(rec, () => this.beginOnce(rec, thread), this.failThrown)
+
+  /** A start that threw (the plan, or a step after it) is a failed start, never a thread left `starting`. */
+  private readonly failThrown = async (rec: Rec, e: unknown): Promise<NotifyResult> => {
+    if (this.restoring.has(rec.id)) throw e // a restore's own start: restoreFailed records it (and keeps the message owed)
+    if (rec.state !== 'starting') this.go(rec, 'starting') // a failure is a move from a start
+    return this.failStart(rec, e instanceof Error ? e.message : String(e), 'plan_threw', true).then(
+      () => 'failed' as const,
+    )
+  }
+
+  private async beginOnce(rec: Rec, thread: WorkerThread): Promise<NotifyResult> {
     const p = this.p
     const generation = rec.gen
     const cancelled = (): NotifyResult | null => {
@@ -521,7 +537,8 @@ export class SdkThreadRunner {
       sdk: true,
     })
     if ('refused' in plan) {
-      this.fail(rec, plan.refused.code, plan.refused.detail)
+      const { code, detail, hookAbsent } = plan.refused
+      this.fail(rec, code, detail, hookAbsent ? 'hook_missing' : undefined)
       return 'failed'
     }
     let options: ReturnType<typeof checkedSessionOptions>
@@ -568,14 +585,14 @@ export class SdkThreadRunner {
     try {
       q = withoutCanUseToolShadowedWarning(() => p.queryFn({ prompt: input.iterable, options }))
     } catch (e) {
-      await this.failStart(rec, (e as Error).message)
+      await this.failStart(rec, (e as Error).message, 'launch_threw')
       return 'failed'
     }
     rec.q = q
     void this.pump(rec, q, gen)
     // the account is read BEFORE the first pointer (or a replayed turn): only the owner's own paid login goes on
     try {
-      const init = (await this.bounded(q.initializationResult(), this.bounds.initMs)) as
+      const init = (await bounded(this.p.clock, q.initializationResult(), this.bounds.initMs)) as
         | { claude_code_version?: string; account?: unknown }
         | undefined
       const problem = accountProblem(init?.account, { fileToken: Boolean(options.env?.CLAUDE_CODE_OAUTH_TOKEN) })
@@ -600,6 +617,7 @@ export class SdkThreadRunner {
         await this.failStart(
           rec,
           e instanceof TimedOut ? 'the session did not finish starting in time' : (e as Error).message,
+          e instanceof TimedOut ? 'init_timeout' : 'init_error',
         )
       return 'failed'
     }
@@ -783,7 +801,7 @@ export class SdkThreadRunner {
   private seat(rec: Rec | undefined) {
     return slashSeat(
       rec ?? null,
-      (q) => this.bounded(q, this.bounds.initMs),
+      (q) => bounded(this.p.clock, q, this.bounds.initMs),
       (text) => (rec ? this.typeLine(rec, text) : false),
     )
   }
@@ -819,7 +837,7 @@ export class SdkThreadRunner {
     const { q, input } = rec
     const gen = rec.gen
     try {
-      if (!interrupted) await this.bounded(Promise.race([q.interrupt(), done]), this.bounds.interruptMs) // an owner's stop has asked already
+      if (!interrupted) await bounded(this.p.clock, Promise.race([q.interrupt(), done]), this.bounds.interruptMs) // an owner's stop has asked already
     } catch {
       // the child may be gone already, or it never answered: close it and end its group
     }
@@ -834,7 +852,7 @@ export class SdkThreadRunner {
     const gone = await Promise.race([reapChild(rec, this.p, this.bounds, this.bounds.graceMs), done])
     if (gone === undefined) return // the pump settled the end, or detach took over cleanup
     // Even a query without a registered process may leave its iterator open after close.
-    await this.bounded(done, this.bounds.interruptMs).catch(() => undefined)
+    await bounded(this.p.clock, done, this.bounds.interruptMs).catch(() => undefined)
     if (rec.ending?.done === done && rec.gen === gen) {
       rec.gen++
       this.childEnded(rec, null, pid, gone)
@@ -842,15 +860,11 @@ export class SdkThreadRunner {
     await done
   }
 
-  private bounded<T>(p: Promise<T>, ms: number): Promise<T> {
-    return bounded(this.p.clock, p, ms)
-  }
-
   /** A start that failed after its child may have been spawned: the stream is let go, the group ended, and the thread is `failed`. */
-  private async failStart(rec: Rec, detail: string): Promise<void> {
+  private async failStart(rec: Rec, detail: string, cause?: retry.StartFailCause, keepOwed = false): Promise<void> {
     dropChild(rec)
     if (await reapChild(rec, this.p, this.bounds)) forgetChild(rec)
-    this.fail(rec, 'start_failed', detail)
+    this.fail(rec, 'start_failed', detail, cause, keepOwed) // a start that threw keeps its message owed, as a restore that threw does
   }
 
   private childEnded(rec: Rec, err: unknown, pid: number, gone: boolean): void {
@@ -861,6 +875,8 @@ export class SdkThreadRunner {
     const wasState = rec.state
     rec.parkAfterTurn = null
     clearTimers(rec, this.p.clock)
+    if (rec.ending && rec.steer.started) rec.owed = rec.steer.after
+    releaseSteer(rec, this.p.clock)
     rec.q = null
     rec.input = null
     p.release?.(rec.id)
@@ -891,7 +907,7 @@ export class SdkThreadRunner {
       return
     }
     if (wasState === 'starting') {
-      this.fail(rec, 'start_failed', 'the session ended while it was starting')
+      this.fail(rec, 'start_failed', 'the session ended while it was starting', 'ended_starting')
       return
     }
     // an unasked end of a session that was up: a crash. It parks at once and counts toward the crash loop. A text-only turn it cut is run
@@ -921,21 +937,18 @@ export class SdkThreadRunner {
     }, ms)
   }
 
-  private fail(rec: Rec, code: 'start_failed' | 'crash_loop' | string, detail: string): void {
-    dropChild(rec)
-    clearTimers(rec, this.p.clock)
-    rec.owed = false
-    rec.rerunNext = false
-    rec.turn = null
-    rec.entry = {
-      ...rec.entry,
-      error: { code: code as 'start_failed', detail, at: isoOf(this.p.clock.now()) },
-      turn_started_at: null,
-    }
+  private fail(rec: Rec, code: string, detail: string, cause?: retry.StartFailCause, keepOwed = false): void {
+    recordFailure(rec, this.p.clock, code, detail, keepOwed)
     this.p.audit('sdk_failed', { thread: rec.id, code })
+    rec.retryable = retry.startRetryable(cause)
     this.go(rec, 'failed')
     this.p.release?.(rec.id)
+    if (rec.state === 'failed') retry.scheduleStartRetry(this.p, this.retryBegin, rec, cause)
   }
+
+  /** A retry's start: only while this runner may start the thread (not shutting down, draining or switched away). */
+  private readonly retryBegin = (rec: Rec, t = this.thread(rec.id)) =>
+    t && !this.detached && !this.draining && this.p.runtime(rec.id) === 'sdk' ? this.begin(rec, t) : null
 
   private armIdle(rec: Rec): void {
     clearTimer(rec, this.p.clock, 'idleTimer')
@@ -950,6 +963,7 @@ export class SdkThreadRunner {
   private go(rec: Rec, to: SdkState): void {
     if (!moveTo(rec, to, (e, f) => this.p.audit(e, f))) return
     if (to !== 'running') rec.asks.withdrawAll() // a turn that ended, a park, a stop or a child that left: no ask outlives it
+    retry.endStartRetryWait(rec, this.p.clock, to)
     rec.entry = { ...rec.entry, state: FILE_STATE[to] }
     this.save(rec)
   }

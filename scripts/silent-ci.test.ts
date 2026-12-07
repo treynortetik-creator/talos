@@ -255,7 +255,7 @@ test('the workflow: twice a day and by hand, main only, read-only but the inbox,
   expect(checkout.with.ref).toBe('main')
   expect(checkout.with['persist-credentials']).toBe(false)
   // the sweep, plus only the self-hosted runner's own steps around it: the guard, gh's check and a scratch folder, the tools, the cleanup
-  const runs = y.jobs.sweep.steps.filter((s) => s.run).map((s) => String(s.run))
+  const runs = y.jobs.sweep.steps.filter((s) => s.run && s.id !== 'runner-disk').map((s) => String(s.run))
   expect(runs.filter((r) => r.includes('silent-ci.ts'))).toEqual(['TMPDIR="$RUN_TMP" bun scripts/silent-ci.ts'])
   expect(runs.filter((r) => !r.includes('silent-ci.ts'))).toEqual([
     'bash scripts/ci-runner.sh guard',

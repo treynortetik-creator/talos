@@ -1,12 +1,40 @@
 # Changelog
 
+## The Mac app says version 0.1.14
+
+- This release is 0.1.14, so a Mac on 0.1.13 sees it as newer and updates. It carries the fixes from moving the owner's Main onto the SDK: the Mac's background helper no longer runs or writes the pane threads, Main's start waits up to 15 minutes for a long conversation, Main's new session id reaches the app, a thread that failed to start for a missing kit retries by itself, and install and update set up the sealed kit.
+
+## Main's new session id reaches the Mac app (bridge half)
+
+- On the Mac app's own home, when Main's SDK path gets a new session id or marks a conversation seen, the supervisor now leaves `desktop-session-handoff.json` in the Talos home for the app to adopt, besides writing `supervisor.json`. The app's side is still to build; until then nothing reads the file. See `docs/desktop-settings-handoff.md`.
+## A thread that could not start tries again
+
+- A thread that couldn't start tries again by itself when the cause can clear on its own, such as a missing kit, a launch that failed or a session that did not come up. It waits 30 seconds, then 2 minutes, then 10 minutes, then 30 minutes between tries, and gives up after eight. A message, Stop or park ends the wait. A refusal by policy, a crash loop or the wrong account is never retried.
+## The installer sets up the sealed kit for an agent that already exists
+
+- `./install.sh` now makes sure the sealed kit release under `~/.local/share/talos/kit` exists and is active, also for an agent folder that was installed before or lost its `current` link. Without it, agent threads could not start. A kit already active is left alone, a `current` on another release (a rollback) is not moved, `--dry-run` writes nothing, and if the step fails the install says why and prints the command to retry.
+
 ## The Mac app says version 0.1.13
 
 - This release is 0.1.13, so a Mac on 0.1.12 sees it as newer and updates.
+## Quick checks per push, nightly lanes, a full run per release (off until two variables are set)
+
+- CI can now run a quick check on each push (`CI_PUSH_MODE=quick`: typecheck, lint, the changed unit tests, the mod plugin's typecheck, the personal-data scan and the size budget, posted as `local-ci/quick`) and split the nightly into lanes on Titan and one Mac (`CI_NIGHTLY_LANES=on`). With both variables unset nothing changes. A red quick check marks main red; a passing one never moves `green`. A lane whose runner is offline is posted as "not tested", and the 07:00 check names it. A release needs a full run first: `gh workflow run ci-runner.yml -f ref=<sha> -f run_anyway=true`. See `docs/CI-MACHINES.md`, "Nightly lanes (2026-12-07)".
+## The corepack-install tests set up corepack themselves on a runner without it
+
+- `scripts/corepack-install-tests.sh` (`pnpm test:corepack-install`) now installs a pinned corepack into `~/.cache/talos-app/corepack-<version>` (or `TALOS_COREPACK_DIR`) when `corepack` is not on PATH, using the npm next to node, and reuses it next time. It is put on PATH for the test run only. A failed install is still a failure that says why. Macs with corepack are unchanged.
+
+## Permission refusals and phone restarts
+
+- When a risky edit is too large to show on a permission card, the refusal includes the instruction to make smaller edits.
+- If the bridge is interrupted while sending a phone restart request to the Mac, a replay reports that Talos could not confirm delivery and leaves the original request alone.
 
 ## Keychain access-list tests are opt-in
 
 - Tests that change a keychain access list or partition list now run only with `TALOS_KEYCHAIN_ACL_TESTS=1`, because one such change once left an unclearable password dialog on a Mac. `apps/desktop/scripts/keychain-acl-check.sh` (part of the guards) refuses a new one that lacks the opt-in.
+## SDK thread Stop
+
+- Stop waits for tracked background jobs to exit. If one is still present after the wait, the bridge retains its identity for the next cleanup attempt.
 
 ## Bridge connection
 
@@ -131,6 +159,7 @@
 - A switch to the terminal waits while the supervisor is starting SDK Main.
 - Signed-out SDK Main retries when a fresh sign-in token arrives.
 - SDK threads in a separate fleet home use that home’s launch settings.
+
 ## SDK sessions
 
 - After a bridge restart, messages reach their saved conversation while other sessions are still starting.
@@ -139,28 +168,32 @@
 - Main can still ask for approval when another worker’s registry entry is unreadable.
 - Main and worker SDK permission requests on Mac require a readable settings record. Pane hooks can still ask when the Mac launcher omits that record.
 - The hub reports the supervisor as unavailable when its worker registry is missing or unreadable.
+- Main and dedicated SDK threads only open approval cards during a turn. Cards from a background turn close when it finishes.
+- Main can recover unread messages after a bridge restart. Each read includes new arrivals even when a previous batch is awaiting acknowledgement.
+- On Mac, SDK threads count active terminal sessions toward the dedicated session limit before starting.
+- On Mac, an SDK thread refuses to start if the host seal breaks during launch.
+- Signing in again from the Windows tray restarts a signed-out SDK Main with the new token.
+- Main keeps the current turn running when the SDK repeats an earlier result.
+- Main defers a model change while a turn started by the SDK is still running.
+- A delayed Stop can distinguish two consecutive SDK turns even when both start in the same millisecond.
+- Slash commands show the busy reply when a turn begins during command lookup.
+- Declining another tool after an SDK thread reads a message no longer reports an inbox refusal.
+- Parking a busy SDK thread now has a deadline. If the turn hangs, Talos withdraws its open requests and closes the session.
+- SDK threads refuse busy Fresh requests, count restarts across runtimes, and wait for a busy turn before restarting.
+- Switching a thread back to CLI preserves its conversation and waiting message across a supervisor restart.
+- After a supervisor delay, SDK threads discard expired session controls and report the stale request.
+- Main checks the age of a cut turn after a delayed automatic restart before sending a continuation.
+- Restarting a thread clears a deferred Park that belonged to the previous SDK child.
+- SDK threads name a model refusal when the SDK returns it in a completed result.
+- If a saved SDK session fails to start during bridge recovery, its thread can still switch to the terminal.
+- Stopping an SDK thread keeps later unread messages without replaying one already picked up by the stopped turn.
 
 ## Stopping an SDK turn
 
 - Main now uses the same durable database writes as bridge history when recording that a stopped turn has already been reported.
 
 - If Stop times out after the turn ends, the next turn can keep running.
-## SDK sessions
 
-- Main and dedicated SDK threads only open approval cards during a turn. Cards from a background turn close when it finishes.
-
-- Main can recover unread messages after a bridge restart. Each read includes new arrivals even when a previous batch is awaiting acknowledgement.
-
-- On Mac, SDK threads count active terminal sessions toward the dedicated session limit before starting.
-- On Mac, an SDK thread refuses to start if the host seal breaks during launch.
-- Signing in again from the Windows tray restarts a signed-out SDK Main with the new token.
-- Main keeps the current turn running when the SDK repeats an earlier result.
-## SDK sessions
-
-- Main defers a model change while a turn started by the SDK is still running.
-## SDK sessions
-
-- A delayed Stop can distinguish two consecutive SDK turns even when both start in the same millisecond.
 ## Install Claude from one action
 
 - `talos-app claude install` installs Claude Code with the official installer and then checks it, as one action the Mac app, the Windows tray and the Linux setup can call; your agent may run it for you too. It does nothing when Claude is already installed and recent enough. The installer is fetched over HTTPS only (the installer itself checks the download against the release's checksum), one install runs at a time, and it stops after ten minutes. The installer's own output stays in a private log; the status says only what step it is on and, if it failed, why in a sentence. Your phone shows "Installing Claude on your computer…" in Settings -> Health while it runs, and the reason if it fails. `talos-app ready --json` carries the same status as `claude.install`.
@@ -181,28 +214,7 @@
 ## Check Claude Code before setup
 
 - Run `talos-app ready --json` to see the installed Claude Code version, sign-in state and plan, Main runtime, and whether tmux is installed. It uses the installed Claude Code and sends no prompt.
-## SDK sessions
 
-- Slash commands show the busy reply when a turn begins during command lookup.
-## SDK sessions
-
-- Declining another tool after an SDK thread reads a message no longer reports an inbox refusal.
-## SDK sessions
-
-- Parking a busy SDK thread now has a deadline. If the turn hangs, Talos withdraws its open requests and closes the session.
-- SDK threads refuse busy Fresh requests, count restarts across runtimes, and wait for a busy turn before restarting.
-- Switching a thread back to CLI preserves its conversation and waiting message across a supervisor restart.
-
-- After a supervisor delay, SDK threads discard expired session controls and report the stale request.
-## SDK sessions
-
-- Main checks the age of a cut turn after a delayed automatic restart before sending a continuation.
-## SDK sessions
-
-- Restarting a thread clears a deferred Park that belonged to the previous SDK child.
-## SDK sessions
-
-- SDK threads name a model refusal when the SDK returns it in a completed result.
 ## A stop an agent gives Main can be undone by an agent
 
 - `talos-app supervise stop` run by an agent (inside Claude Code, or with a thread session's variables) now records that an agent stopped Main, and an agent's `supervise start` clears it. Any other stop (your terminal, ssh, a script) is your own Stop as before: an agent's start still refuses it, an agent's stop never turns it into one an agent can undo, and a stop file left from before this change counts as yours.
@@ -217,6 +229,9 @@
 
 - Fleet tasks carry the sending session’s observed permission mode, capped by local settings. A receiving lead declines a task when its mode is unknown or too wide.
 - Running SDK threads can now show owner approval cards when their child process is recorded.
+## SDK session cleanup
+
+- Talos tells you when it cannot stop a background process from an ended session or confirm that it stopped.
 
 ## Dedicated SDK threads follow launch settings
 

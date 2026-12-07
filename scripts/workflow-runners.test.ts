@@ -137,7 +137,7 @@ const DIRECT_PR_GUARDS = new Map([
   ],
   ['relays', `!cancelled() && ${MAIN_PUSH}`],
 ])
-const PLAN_JOBS = ['delphi', 'cyclops', 'hestia', 'titan', 'browser-e2e', 'check-titan', 'browser-titan']
+const PLAN_JOBS = ['delphi', 'cyclops', 'hestia', 'titan', 'browser-e2e', 'check-titan', 'browser-titan', 'linux-titan']
 const planOutputGuard = (name: string) => `needs.plan.outputs.${name.replaceAll('-', '_')} != ''`
 const CLOSE_PR_GUARD = `!cancelled() && needs.plan.result == 'success' && (${PLAN_JOBS.map(planOutputGuard).join(' || ')})`
 const SAME_REPO_PR =
@@ -396,11 +396,24 @@ describe('the jobs moved off GitHub’s runners', () => {
           expect((s as Step & { shell?: string }).shell ?? wf.defaults?.run?.shell, `${f} ${name}`).toBe('bash')
         }
   })
-  it('no fixed host port and no docker prune; every docker name is this run’s own; no docker login', () => {
+  it('no fixed host port or unbounded Docker prune; every docker name is this run’s own; no docker login', () => {
     for (const f of Object.keys(MOVED)) {
       const t = text(f)
       expect(t, f).not.toMatch(/-p \d+:\d+|--publish \d+:\d+|localhost:8080/)
-      expect(t, f).not.toMatch(/docker (system|image|container|builder) prune|docker rmi -f \$\(/)
+      const allowedPrunes = [
+        /^docker builder prune -af --keep-storage "\$\{CI_DOCKER_CACHE_KEEP:-20GB\}" \|\| echo "::warning::Docker build cache prune failed"$/,
+        /^docker image prune -f \|\| echo "::warning::Docker dangling image prune failed"$/,
+      ]
+      const pruneLines = t
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => /docker .*prune/.test(line))
+      for (const line of pruneLines)
+        expect(
+          allowedPrunes.some((pattern) => pattern.test(line)),
+          f,
+        ).toBe(true)
+      expect(t, f).not.toMatch(/docker rmi -f \$\(/)
       expect(t, f).not.toMatch(/talos-relay:build|--name relay\b|-t talos-relay /)
       expect(t, f).not.toMatch(/docker login/) // no per-run DOCKER_CONFIG is needed: nothing here logs in
     }
@@ -591,5 +604,75 @@ describe("ci-runner.yml: main's browser job runs on Titan's Linux runners, never
   })
   it('pr-hosted stays off', () => {
     expect((wf.jobs['pr-hosted'] as Job).if).toBe(false)
+  })
+})
+
+// The nightly's Linux lane (CI_NIGHTLY_LANES=on, docs/CI-MACHINES.md, "Nightly lanes (2026-12-07)") and the two switches
+describe('ci-runner.yml: the nightly lanes and the quick pushes', () => {
+  const wf = workflows['ci-runner.yml'] as Workflow
+  const lt = wf.jobs['linux-titan'] as Job & { permissions?: Record<string, string>; 'continue-on-error'?: boolean }
+  const raw = text('ci-runner.yml')
+
+  it("linux-titan runs on Titan's second runner, never on a Mac or the first Titan runner (a push landing meanwhile must not queue behind it)", () => {
+    expect(lt).toBeDefined()
+    expect(lt['runs-on']).toEqual(['self-hosted', 'Linux', 'talos-ci-linux-b'])
+  })
+  it('it has a time limit that outlasts its two held steps plus setup, and each step has its own', () => {
+    const steps = (lt.steps ?? []).filter((s) => (s.run ?? '').includes('ci-runner.sh run'))
+    expect(steps.map((s) => s['timeout-minutes'])).toEqual([90, 30])
+    expect(lt['timeout-minutes']).toBeGreaterThan(90 + 30)
+    expect(lt['timeout-minutes']).toBeLessThanOrEqual(150)
+  })
+  it("no pull request reaches it: it starts from plan's linux_titan output, and plan is skipped for a PR", () => {
+    expect(skipsPullRequests('linux-titan', lt)).toBe(true)
+    expect(lt.if).toMatch(/^needs\.plan\.outputs\.linux_titan != ''/)
+  })
+  it("the heavy slot: both steps go through ci-runner.sh run (ci-local.sh takes Titan's heavy lock), report-ci, check then linux, and the second runs after a red first", () => {
+    const steps = (lt.steps ?? []).filter((s) => (s.run ?? '').includes('ci-runner.sh run'))
+    expect(steps.map((s) => s.run)).toEqual([
+      'exec bash scripts/ci-runner.sh run',
+      'exec bash scripts/ci-runner.sh run',
+    ])
+    expect(steps.map((s) => s.env?.CI_RUN_JOBS)).toEqual(['check', 'linux'])
+    for (const s of steps) expect(s.env?.CI_RUN_PREFIX).toBe('report-ci')
+    expect(steps[1]?.if).toContain('!cancelled()')
+    // never the main or the pull-request contexts: the lane is report-only, and the job never fails the run
+    expect(lt['continue-on-error']).toBe(true)
+    expect(JSON.stringify(lt.env)).not.toContain('local-ci')
+    expect(lt.env?.CI_STATUS_URL).toMatch(/#linux-titan$/)
+    // no direct heavy-lock call, no held docker/test command of its own
+    expect((lt.steps ?? []).map((s) => s.run ?? '').join('\n')).not.toMatch(/heavy-lock|pnpm test|docker build/)
+  })
+  it("no macOS job is told by name to run the lane (check or linux as a report-only copy): the Mac's nightly runs through plan's lists", () => {
+    for (const [name, j] of Object.entries(wf.jobs))
+      if ([j['runs-on']].flat().some((l) => /macOS|ARM64/.test(String(l)))) {
+        expect(j.env?.CI_RUN_JOBS, name).not.toBe('check')
+        expect(j.env?.CI_RUN_JOBS, name).not.toBe('linux')
+      }
+  })
+  it('plan reads both variables and the ci job gets them (ci-runner.sh run reads them there); neither is read in a run script', () => {
+    for (const name of ['plan', 'ci'])
+      for (const v of ['CI_PUSH_MODE', 'CI_NIGHTLY_LANES'])
+        expect(wf.jobs[name]?.env?.[v], `${name} ${v}`).toBe(`\${{ vars.${v} }}`)
+    expect(lt.env?.CI_NIGHTLY_LANES).toBe('${{ vars.CI_NIGHTLY_LANES }}')
+    // R1-5: the browser lane writes its start and end lines to lanes.log too, so it gets the switch as well
+    expect(wf.jobs['browser-titan']?.env?.CI_NIGHTLY_LANES).toBe('${{ vars.CI_NIGHTLY_LANES }}')
+    expect((wf.jobs.plan as Job & { outputs?: Record<string, string> }).outputs).toMatchObject({
+      linux_titan: '${{ steps.plan.outputs.linux_titan }}',
+      linux_titan_off: '${{ steps.plan.outputs.linux_titan_off }}',
+    })
+  })
+  it("an offline lane is posted as not tested by a step of the ci job, after a cancel never, and the job is in close's reach", () => {
+    const step = (wf.jobs.ci?.steps ?? []).find((s) => s.run === 'bash scripts/ci-runner.sh lane-offline')
+    expect(step?.if).toContain("needs.plan.outputs.linux_titan_off != ''")
+    expect(step?.if).toContain('!cancelled()')
+    expect(step?.env?.CI_LANE_OFF_WHY).toBe('${{ needs.plan.outputs.linux_titan_off }}')
+    const close = (wf.jobs.close?.steps ?? []).map((s) => s.run ?? '').join('\n')
+    expect(close).toContain('.name == "linux-titan"')
+  })
+  it('the schedule lines are untouched: the nightly at 09:17 and the hostile nightly at 11:43 UTC, nothing else', () => {
+    const on = wf.on as { schedule?: Array<{ cron: string }> }
+    expect(on.schedule).toEqual([{ cron: '17 9 * * *' }, { cron: '43 11 * * *' }])
+    expect(raw).toContain('cron: "17 9 * * *"')
   })
 })

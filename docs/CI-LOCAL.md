@@ -865,6 +865,16 @@ that sets them comes with phase A step 4.
   `claude` or `chronos` on `PATH`, or runs inside tmux.
 - `docker_up` on Linux starts rootless Docker with `systemctl --user start docker`; colima only on a Mac.
 
+Self-hosted jobs check the workspace filesystem before checkout or job work (not the close, inbox, relays and green jobs,
+which must run on a full disk, and not GitHub-hosted runners). On WSL it also checks the Windows C drive
+when mounted at `/mnt/c`. Set the repository variables `CI_DISK_WARN_GB` and `CI_DISK_FAIL_GB` to whole GB thresholds
+(defaults 50 and 10). Below the warning threshold, the check adds a warning annotation and writes it to the job summary.
+Below the failure threshold, the check fails the job.
+
+The Linux image jobs (ci.yml image, ci-runner.yml titan) prune unused Docker build cache and dangling images after the build
+attempt. The Mac jobs never prune: the Mac's Docker is the owner's own. Set `CI_DOCKER_CACHE_KEEP`
+as a repository variable with a Docker storage size such as `20GB` (the default).
+
 `ci-runner.sh` has the commands the split workflow calls (phase A step 3):
 
 - `plan`: the commit, fixed once (a PR's head, a push's sha, a dispatch's ref resolved once), and each machine's jobs from the
@@ -910,6 +920,21 @@ of its own, every step runs at `nice -n 15` so the run's jobs come first for the
 they cannot race `check`'s. Memory is not limited by nice: two typechecks at once means twice the `tsc` processes. A cancel
 closes a pending `report-ci/fast` as an error, like a job; `ci-runner.sh sweep` closes it too. `--no-status` and a run without
 `check` have no fast lane, and `--jobs` cannot name it.
+
+## The quick check: `--quick`
+
+`scripts/ci-local.sh --quick` is what a push to `main` gets in place of the six jobs when the repository variable `CI_PUSH_MODE` is
+`quick` (docs/CI-MACHINES.md, "Nightly lanes (2026-12-07)": how to arm and disarm it). It is one job, `job_quick`: `pnpm
+check:personal` (a warning by default, as in `check`), `pnpm typecheck`, `pnpm typecheck:mod`, `pnpm lint`, the unit tests the change
+since the nearest earlier passed `local-ci/quick` or passed full `local-ci/check` can reach (`vitest --changed`; with none in 30 commits, on a rerun, or with GitHub unreadable, ALL of them: it never passes with the tests left out), and the size budget.
+It stops at its first red step; the steps after it are NOT RUN lines in its log.
+
+- It posts `local-ci/quick` (`nightly-ci/quick` under `CI_NIGHTLY=1`), and nothing else: none of the six, no `report-ci/fast`.
+- It takes no heavy lock and no mutex, and nothing goes to another machine. It is its own job: `--jobs`, `--full` and a
+  `CI_STATUS_PREFIX` other than `local-ci` are refused (exit 64) with it.
+- A red one is a red main (`ci_classify`, `red_verdict`, the main-red alert); a pass is not green and never moves `green`. A full
+  run is a dispatch of the commit: `gh workflow run ci-runner.yml -f ref=<sha> -f run_anyway=true`.
+- Run by hand: `scripts/ci-local.sh --ref <sha> --quick` (add `--no-status` to post nothing).
 
 ## No proxy in front of localhost
 

@@ -937,3 +937,54 @@ describe('the workflow: a green job of its own, push runs of main only', () => {
     expect(j.close?.needs).toContain('green') // close never cancels the run under green
   })
 })
+
+// CI_PUSH_MODE=quick: a push posts local-ci/quick and none of the six, so it never moves green. Green means the last full run
+// (a release's dispatch, run by hand: docs/CI-LOCAL.md, "--quick"), and a nightly's pass does not count towards it.
+describe('ci-runner.sh green: a quick push never moves green', () => {
+  it('a passing quick check alone moves nothing, read once (it is a verdict that will not change), and says quick', () => {
+    const s = setup()
+    const c1 = s.commit('base')
+    const c2 = s.commit('two')
+    s.setGreen(c1)
+    s.status(c2, { quick: 'success' })
+    const r = s.run(c2)
+    expect(r.code, r.out).toBe(0)
+    expect(s.remoteGreen()).toBe(c1)
+    expect(r.out).toContain('verdict is quick')
+    expect(s.tsv()[0]?.slice(1)).toEqual([c2, c1, 'unchanged: verdict quick'])
+    expect(s.statusReads()).toBe(1)
+  })
+
+  it('a quick pass beside five of the six is partial, beside all six it changes nothing (green moves on the six, as before)', () => {
+    const s = setup()
+    const c1 = s.commit('base')
+    const c2 = s.commit('two')
+    s.setGreen(c1)
+    s.status(c2, {
+      quick: 'success',
+      check: 'success',
+      mod: 'success',
+      browser: 'success',
+      image: 'success',
+      desktop: 'success',
+    })
+    expect(s.run(c2).out).toContain('verdict is partial')
+    expect(s.remoteGreen()).toBe(c1)
+    const c3 = s.commit('three')
+    s.status(c3, { quick: 'success', ...Object.fromEntries(SIX.map((j) => [j, 'success'])) })
+    expect(s.run(c3).code).toBe(0)
+    expect(s.remoteGreen()).toBe(c3)
+  })
+
+  it('a failed quick check beside six passes is red: green stays, and nothing moves on a red', () => {
+    const s = setup()
+    const c1 = s.commit('base')
+    const c2 = s.commit('two')
+    s.setGreen(c1)
+    s.status(c2, { quick: 'failure', ...Object.fromEntries(SIX.map((j) => [j, 'success'])) })
+    const r = s.run(c2)
+    expect(r.out).toContain('verdict is red')
+    expect(r.out).toContain('failed: quick')
+    expect(s.remoteGreen()).toBe(c1)
+  })
+})

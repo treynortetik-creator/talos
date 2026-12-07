@@ -1,7 +1,7 @@
 // Small pure helpers of the SDK thread runner (runner.ts), kept apart so that file stays within its size.
 import type { WorkerEntryT } from '@talos-app/protocol'
-import type { WorkerAsked, WorkerEvent } from '../worker-lifecycle/index.ts'
-import type { Clock, StoredSdk } from './port.ts'
+import type { Handoff, WorkerAsked, WorkerEvent } from '../worker-lifecycle/index.ts'
+import type { Clock, SdkThreadPort, StoredSdk } from './port.ts'
 import type { Rec } from './rec.ts'
 
 /** The switch hold's length, from the lifecycle's switch rules (through its index.ts, the module boundary). */
@@ -49,6 +49,28 @@ export function withSessionId(entry: WorkerEntryT, id: string | null): WorkerEnt
   return { ...entry, session_id: id, previous_ids: old ? [...entry.previous_ids, old].slice(-5) : entry.previous_ids }
 }
 
+/** The entry with a failure stamped on it. */
+export function withError(entry: WorkerEntryT, code: string, detail: string, nowMs: number): WorkerEntryT {
+  return { ...entry, error: { code: code as 'start_failed', detail, at: isoOf(nowMs) } }
+}
+
+/** What the pane engine left for this thread (a conversation to go on with, a message owed) is taken into the record; null: nothing, or the session runs. */
+export function takeHandoffFor(
+  rec: Rec,
+  port: SdkThreadPort['handoff'],
+  save: () => boolean,
+): Handoff | null | 'unwritable' {
+  // a session that runs keeps its own id: a hand-over that comes late is left alone
+  if (rec.state !== 'off' && rec.state !== 'parked' && rec.state !== 'failed') return null
+  const h = port?.peek(rec.id) ?? null
+  if (h === null) return null
+  if (h.sessionId !== null && h.sessionId !== rec.entry.session_id) rec.entry = withSessionId(rec.entry, h.sessionId)
+  if (h.owed) rec.owed = true
+  if (!save()) return 'unwritable'
+  port?.take(rec.id)
+  return h
+}
+
 /** What the store keeps of a session record. */
 export function storedOf(rec: Rec): StoredSdk {
   return {
@@ -60,6 +82,7 @@ export function storedOf(rec: Rec): StoredSdk {
     ...(rec.holdSince !== null ? { holdSince: rec.holdSince } : {}),
     turn: rec.turn,
     ...(rec.owed && rec.rerunNext ? { rerunNext: true } : {}),
+    ...(rec.state === 'failed' && rec.retryable ? { retryable: true } : {}),
   }
 }
 

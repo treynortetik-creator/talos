@@ -306,14 +306,43 @@ struct OnboardingSignInTests {
   /// its lock, so a quick end could be written over and the setup step spun for good.
   @Test func aSignInThatEndsAtOnceStaysEndedAndIsNeverOverwrittenByWaiting() async throws {
     var spun = 0
+    var stalled = 0
     for _ in 0..<400 {
       let c = ClaudeSignInCoordinator()
       #expect(c.start(claude: nil, env: [:]))
-      _ = waitUntil(timeout: 5) { !c.isRunning }
+      // A stall past the limit is told apart from an overwrite: only an overwrite counts as spun.
+      if !waitUntil(timeout: 60, { !c.isRunning }) { stalled += 1; c.stopNow(); continue }
       if c.state != .finished(.noClaude) { spun += 1 }
       c.stopNow()
     }
+    #expect(stalled == 0, "a sign-in with no Claude did not end \(stalled) times in 400")
     #expect(spun == 0, "a sign-in with no Claude was left waiting \(spun) times in 400")
+  }
+
+  /// "Not running" and "finished" are one step: a reader that sees the sign-in stopped must never still see "waiting". Before the fix, `finish`
+  /// cleared the task in one lock and wrote "finished" in a second, and a reader (or a new `start`) could land between them.
+  @Test func aReaderNeverSeesAStoppedSignInStillWaiting() async throws {
+    let torn = TornReads()
+    var stalled = 0
+    for _ in 0..<2000 {
+      let c = ClaudeSignInCoordinator()
+      #expect(c.start(claude: nil, env: [:]))
+      // a limit so a stall fails here as a stall, never hangs the suite
+      let deadline = Date().addingTimeInterval(60)
+      var ended = false
+      while !ended {
+        if !c.isRunning {
+          if case .waiting = c.state { torn.bump() }
+          ended = true
+        } else if Date() > deadline {
+          stalled += 1
+          ended = true
+        }
+      }
+      c.stopNow()
+    }
+    #expect(stalled == 0, "a sign-in with no Claude did not end \(stalled) times in 2000")
+    #expect(torn.value == 0, "a stopped sign-in still read as waiting \(torn.value) times in 2000")
   }
 
   /// The card's watcher and the setup window's `onChange` slot are separate: a window created after the card (its model sets the slot) must not
@@ -533,6 +562,13 @@ struct OnboardingPrereqTests {
 }
 
 final class SignInTick: @unchecked Sendable {
+  private let lock = NSLock()
+  private var n = 0
+  func bump() { lock.withLock { n += 1 } }
+  var value: Int { lock.withLock { n } }
+}
+
+private final class TornReads: @unchecked Sendable {
   private let lock = NSLock()
   private var n = 0
   func bump() { lock.withLock { n += 1 } }

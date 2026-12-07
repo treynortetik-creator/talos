@@ -41,6 +41,11 @@ function setup() {
     join(bin, 'gh'),
     `#!/bin/bash
 echo "$*" >> "${T}/calls"
+if [ "$1 $2" = "variable get" ]; then # the repository variable: ${T}/var (its value), none = HTTP 404, GH_VAR_FAIL = unreadable
+  [ -z "$GH_VAR_FAIL" ] || { echo "HTTP 502: bad gateway" >&2; exit 1; }
+  [ -f "${T}/var" ] || { echo "HTTP 404: Not Found (variable)" >&2; exit 1; }
+  cat "${T}/var"; exit 0
+fi
 [ -z "$GH_FAIL" ] || { echo "HTTP 502" >&2; exit 1; }
 case "$*" in
   *"/statuses"*) sha=$(echo "$*" | sed -n 's|.*commits/\\([0-9a-f]*\\)/statuses.*|\\1|p'); cat "${T}/statuses/$sha" 2>/dev/null; exit 0 ;;
@@ -89,7 +94,8 @@ esac
   }
   const alertText = (f: string) => readFileSync(join(cache, 'alerts', f), 'utf8')
   const calls = () => (existsSync(join(T, 'calls')) ? readFileSync(join(T, 'calls'), 'utf8') : '')
-  return { T, cache, log, runRow, statuses, check, alerts, alertText, calls, at7, yesterday }
+  const variable = (v: string) => writeFileSync(join(T, 'var'), `${v}\n`)
+  return { T, cache, log, runRow, statuses, check, alerts, alertText, calls, at7, yesterday, variable }
 }
 const HEAD = 'c'.repeat(40)
 
@@ -320,5 +326,221 @@ describe('ci-runner.sh nightly-check', () => {
     expect(w).toContain(
       'bash "$1/ci-runner.sh" untested; bash "$1/ci-runner.sh" relays; bash "$1/ci-runner.sh" nightly-check',
     )
+  })
+})
+
+// The nightly's lanes (CI_NIGHTLY_LANES=on, docs/CI-MACHINES.md, "Nightly lanes (2026-12-07)"): a lane whose runner was offline or
+// paused ends as an error "not tested: ..." (never green), and the 07:00 check names it, once, even though the run reported.
+describe('ci-runner.sh nightly-check: a lane that was not tested is named (CI_NIGHTLY_LANES=on, the nightly kind only)', () => {
+  const notTested = (s: ReturnType<typeof setup>) => {
+    const d = join(s.cache, 'alerts')
+    return existsSync(d) ? readdirSync(d).filter((f) => f.endsWith('-nottested.txt')) : []
+  }
+  const NT = 'not tested: RUNNER: titan-b offline (its runner is offline): the Linux lane did not run'
+  const link = `${URL(11)}/attempts/1#lemnos`
+  const ON = { CI_NIGHTLY_LANES: 'on' }
+  // every lane context a night with the lanes on is expected to post (newest first as GitHub lists them), each passed
+  const LANES = ['check', 'mobile', 'desktop', 'report-check', 'report-linux']
+  const full = (over: Record<string, string[]> = {}, id = 11) =>
+    LANES.map(
+      (c) => over[c] ?? [`nightly-ci/${c}`, 'success', `${URL(id)}/attempts/1#lemnos`, 'passed on ci-runner in 300s'],
+    )
+  const textOf = (s: ReturnType<typeof setup>) => {
+    const files = notTested(s)
+    expect(files).toHaveLength(1)
+    return readFileSync(join(s.cache, 'alerts', files[0] as string), 'utf8')
+  }
+
+  it('a reported run with an offline lane: ONE message naming both contexts and why; the run itself is not "unreported"', () => {
+    const s = setup()
+    s.log(`${stamp(s.at7(2, 17))} nightly: exit 0: ${URL(11)}`)
+    s.runRow(11, HEAD, 'completed')
+    s.statuses(
+      HEAD,
+      full({
+        'report-linux': ['nightly-ci/report-linux', 'error', link, NT],
+        'report-check': ['nightly-ci/report-check', 'error', link, NT],
+      }),
+    )
+    expect(s.check(undefined, ON).code).toBe(0)
+    expect(s.alerts()).toEqual([]) // it reported
+    const text = textOf(s)
+    expect(text).toContain('a lane was not tested')
+    expect(text).toContain('nightly-ci/report-linux (not tested: RUNNER: titan-b offline')
+    expect(text).toContain('nightly-ci/report-check (not tested: RUNNER: titan-b offline')
+    expect(text).not.toContain('nightly-ci/check')
+    expect(text.trim().split('\n')).toHaveLength(1) // one line: the watcher prints the first
+    s.check(s.at7(9, 0), ON) // once per morning
+    expect(notTested(s)).toHaveLength(1)
+  })
+
+  it('R1-3: with the variables unset the same night (a paused lane) writes no new alert; so does CI_NIGHTLY_LANES=off', () => {
+    for (const extra of [{}, { CI_NIGHTLY_LANES: 'off' }, { CI_NIGHTLY_LANES: '' }]) {
+      const s = setup()
+      s.log(`${stamp(s.at7(2, 17))} nightly: exit 0: ${URL(11)}`)
+      s.runRow(11, HEAD, 'completed')
+      s.statuses(HEAD, full({ 'report-linux': ['nightly-ci/report-linux', 'error', link, NT] }))
+      const r = s.check(undefined, extra)
+      expect(r.code).toBe(0)
+      expect(notTested(s), JSON.stringify(extra)).toEqual([])
+      expect(r.out).not.toContain('not tested')
+      expect(s.alerts()).toEqual([])
+    }
+  })
+
+  describe("R2-2: with no CI_NIGHTLY_LANES in the watcher's environment the repository variable decides, read once per check", () => {
+    const night = () => {
+      const s = setup()
+      s.log(`${stamp(s.at7(2, 17))} nightly: exit 0: ${URL(11)}`)
+      s.runRow(11, HEAD, 'completed')
+      s.statuses(HEAD, full({ 'report-linux': ['nightly-ci/report-linux', 'error', link, NT] }))
+      return s
+    }
+    const varReads = (s: ReturnType<typeof setup>) =>
+      s
+        .calls()
+        .split('\n')
+        .filter((l) => l.startsWith('variable get'))
+    it('the variable on: the lanes are judged, and it was asked once, for this repository', () => {
+      const s = night()
+      s.variable('on')
+      s.check()
+      expect(textOf(s)).toContain('nightly-ci/report-linux')
+      expect(varReads(s)).toEqual(['variable get CI_NIGHTLY_LANES --repo owner/talos-app'])
+    })
+    it('the variable unset (404), off or empty: silent, and no complaint about it', () => {
+      for (const v of [null, 'off', '']) {
+        const s = night()
+        if (v !== null) s.variable(v)
+        const r = s.check()
+        expect(notTested(s), String(v)).toEqual([])
+        expect(r.out, String(v)).not.toContain('could not read')
+      }
+    })
+    it('the variable unreadable: taken as unset, silent for the lead, but said in the log', () => {
+      const s = night()
+      s.variable('on')
+      const r = s.check(undefined, { GH_VAR_FAIL: '1' })
+      expect(notTested(s)).toEqual([])
+      expect(r.out).toContain('could not read the repository variable CI_NIGHTLY_LANES')
+      expect(r.out).toContain('HTTP 502')
+      expect(r.code).toBe(0)
+    })
+    it('an explicit CI_NIGHTLY_LANES in the environment wins, even empty or off, and the variable is not asked', () => {
+      for (const [env, named] of [
+        ['on', true],
+        ['off', false],
+        ['', false],
+      ] as const) {
+        const s = night()
+        s.variable(env === 'on' ? 'off' : 'on')
+        s.check(undefined, { CI_NIGHTLY_LANES: env })
+        expect(notTested(s).length > 0, `env ${JSON.stringify(env)}`).toBe(named)
+        expect(varReads(s)).toEqual([])
+      }
+    })
+    it('the hostile kind and a check with no dispatch never ask for the variable', () => {
+      const s = setup()
+      s.log(`${stamp(s.at7(4, 43))} hostile: exit 0: ${URL(22)}`)
+      s.runRow(22, HEAD, 'completed')
+      s.statuses(HEAD, [['hostile-ci/check', 'success', `${URL(22)}/attempts/1#lemnos`, 'passed on ci-runner']])
+      s.variable('on')
+      s.check()
+      expect(varReads(s)).toEqual([])
+    })
+  })
+
+  it('R1-3: the hostile kind never gets it, even with the lanes on', () => {
+    const s = setup()
+    s.log(`${stamp(s.at7(4, 43))} hostile: exit 0: ${URL(22)}`)
+    s.runRow(22, HEAD, 'completed')
+    s.statuses(HEAD, [
+      ['hostile-ci/check', 'success', `${URL(22)}/attempts/1#lemnos`, 'passed on ci-runner'],
+      ['hostile-ci/report-linux', 'error', `${URL(22)}/attempts/1#lemnos`, NT],
+    ])
+    s.check(undefined, ON)
+    expect(notTested(s)).toEqual([])
+  })
+
+  it("R1-3: the run id is matched whole: a not-tested status of run 1234 is not run 123's", () => {
+    const s = setup()
+    s.log(`${stamp(s.at7(2, 17))} nightly: exit 0: ${URL(123)}`)
+    s.runRow(123, HEAD, 'completed')
+    const own = `${URL(123)}/attempts/1#lemnos`
+    s.statuses(HEAD, [
+      ['nightly-ci/report-linux', 'error', `${URL(1234)}/attempts/1#lemnos`, NT], // newest, but another run's
+      ...full({}, 123),
+    ])
+    s.check(undefined, ON)
+    expect(notTested(s)).toEqual([])
+    // and the other way: its own error (id then "/" , "#" or the end) is named
+    const t = setup()
+    t.log(`${stamp(t.at7(2, 17))} nightly: exit 0: ${URL(123)}`)
+    t.runRow(123, HEAD, 'completed')
+    t.statuses(HEAD, full({ 'report-linux': ['nightly-ci/report-linux', 'error', own, NT] }, 123))
+    t.check(undefined, ON)
+    expect(textOf(t)).toContain('nightly-ci/report-linux')
+  })
+
+  it('a lane that was tested later (a newer green under the same context) is not named; a plain run names nothing', () => {
+    const s = setup()
+    s.log(`${stamp(s.at7(2, 17))} nightly: exit 0: ${URL(11)}`)
+    s.runRow(11, HEAD, 'completed')
+    // newest first, as GitHub lists them: the lane's own pass came after the error
+    s.statuses(HEAD, [
+      ['nightly-ci/report-linux', 'success', `${URL(11)}/attempts/1#linux-titan`, 'passed on titan in 300s'],
+      ['nightly-ci/report-linux', 'error', link, NT],
+      ...full().filter((r) => r[0] !== 'nightly-ci/report-linux'),
+    ])
+    s.check(undefined, ON)
+    expect(notTested(s)).toEqual([])
+  })
+
+  it('an error that is not "not tested" (a real failure of a lane) is not named here: that is the nightly alert\'s', () => {
+    const s = setup()
+    s.log(`${stamp(s.at7(2, 17))} nightly: exit 0: ${URL(11)}`)
+    s.runRow(11, HEAD, 'completed')
+    s.statuses(HEAD, full({ 'report-linux': ['nightly-ci/report-linux', 'failure', link, 'failed on titan'] }))
+    s.check(undefined, ON)
+    expect(notTested(s)).toEqual([])
+  })
+
+  it("a not-tested status of another run (an earlier night's) is not named", () => {
+    const s = setup()
+    s.log(`${stamp(s.at7(2, 17))} nightly: exit 0: ${URL(11)}`)
+    s.runRow(11, HEAD, 'completed')
+    s.statuses(HEAD, [['nightly-ci/report-linux', 'error', `${URL(5)}/attempts/1#lemnos`, NT], ...full()])
+    s.check(undefined, ON)
+    expect(notTested(s)).toEqual([])
+  })
+
+  it('R1-6: an expected lane context that is MISSING (the queued job was cancelled when its runner went away) is named', () => {
+    const s = setup()
+    s.log(`${stamp(s.at7(2, 17))} nightly: exit 0: ${URL(11)}`)
+    s.runRow(11, HEAD, 'completed')
+    s.statuses(
+      HEAD,
+      full().filter((r) => !String(r[0]).startsWith('nightly-ci/report-')),
+    )
+    s.check(undefined, ON)
+    const text = textOf(s)
+    expect(text).toContain('nightly-ci/report-check (not tested: no status of this run')
+    expect(text).toContain('nightly-ci/report-linux (not tested: no status of this run')
+    expect(text).not.toContain('nightly-ci/mobile')
+  })
+
+  it('R1-6: an expected lane context still PENDING after the run ended is named; while the run is in progress it is not judged', () => {
+    const s = setup()
+    s.log(`${stamp(s.at7(2, 17))} nightly: exit 0: ${URL(11)}`)
+    s.runRow(11, HEAD, 'completed')
+    s.statuses(HEAD, full({ desktop: ['nightly-ci/desktop', 'pending', link, 'running'] }))
+    s.check(undefined, ON)
+    expect(textOf(s)).toContain('nightly-ci/desktop (not tested: still pending after the run ended)')
+    const g = setup()
+    g.log(`${stamp(g.at7(2, 17))} nightly: exit 0: ${URL(11)}`)
+    g.runRow(11, HEAD, 'in_progress', 'none')
+    g.statuses(HEAD, full({ desktop: ['nightly-ci/desktop', 'pending', link, 'running'] }))
+    g.check(undefined, ON)
+    expect(notTested(g)).toEqual([])
   })
 })

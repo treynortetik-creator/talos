@@ -431,6 +431,11 @@ struct MainGuardsRefreshExistingInstallTests {
   }
 
   @Test(.enabled(if: bun != nil)) func theFirstStartRePinsBunAndMovesTheRulesToTheirOwnFileAndTheSecondIsANoOp() throws {
+    // the old writer loads the bridge's rules, which import this tree's packages: without them it is said, never a cryptic exit
+    guard FileManager.default.fileExists(atPath: Self.repo + "/node_modules") else {
+      Issue.record("\(Self.repo)/node_modules is missing (run pnpm install): the old install-guards writer was not run")
+      return
+    }
     let scratch = Rig.realPath(TestTemp.base) + "/guards-existing-\(UUID().uuidString.prefix(8))"
     try FileManager.default.createDirectory(atPath: scratch, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(atPath: scratch) }

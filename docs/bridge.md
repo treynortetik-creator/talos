@@ -215,7 +215,9 @@ The phone's Restart agent button sends a signed `agent.recover`. The bridge writ
 never asked. Restoring the last good setup is not a phone action: the Mac cannot tell a restore the phone asked for from one
 the agent asked for (both would arrive as this file, and the agent runs as the same user), so it is done at the Mac, from the
 Talos menu or Terminal. An old app that still sends `restore_last_good` gets a plain refusal ("This needs the Mac now"),
-from the relay and again from the bridge, and no file is written. The contract between writer and reader:
+from the relay and again from the bridge, and no file is written. The bridge records each phone Restart request as pending
+before writing the file. A replay resends any recorded result. If the request is still pending, the bridge reports that it
+could not confirm delivery and leaves the request file alone. The contract between writer and reader:
 
 - Content: `{"v":1,"control_id":"<id>","action":"restart","ts":<unix ms>,"proof"?,"by_thread"?,"why"?}`.
   Mode 0600, written atomically (a temporary file, then a rename), so a reader never sees half a file. The phone's request

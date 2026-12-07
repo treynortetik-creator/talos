@@ -407,6 +407,31 @@ job_fast() {
     --retry=0 --reporter=default --reporter="$ROOT/scripts/ci-flake-vitest.ts"
 }
 
+# local-ci/quick (nightly-ci/quick under the nightly): `ci-local.sh --quick`, what a push gets in place of the six jobs when the
+# repository variable CI_PUSH_MODE is quick (docs/CI-LOCAL.md, "--quick"). job_fast's steps (typecheck, lint, the unit tests the change
+# since the nearest passed quick or full check can reach, all of them with none), plus the mod plugin's typecheck, the personal-data scan and the size budget. It takes no
+# heavy lock and no mutex, goes to no other machine, and is not one of the six: a pass of it never moves green, a failure of it is a
+# red main (ci-runner.sh ci_classify, gate-push.sh red_verdict). Steps stop at the first red one; the ones after it say NOT RUN.
+job_quick() {
+  local log="$1"
+  setup_ok "$log" typecheck typecheck:mod lint unit-tests size &&
+  job_tmp quick || return 1
+  JOB_RED=""
+  warn_step quick "$log" "personal data found (a warning by default)" pnpm check:personal
+  job_step "$log" typecheck pnpm typecheck
+  job_step "$log" typecheck:mod pnpm typecheck:mod
+  job_step "$log" lint pnpm lint
+  # The unit tests (job_fast's projects): the ones the change since the nearest passed quick or full check can reach, and with no such
+  # base (none in 30 commits, a rerun, GitHub unreadable) ALL of them. They are never left out: a pass here means they passed.
+  local base=(--changed "$QUICK_BASE")
+  if [ -z "$QUICK_BASE" ]; then base=(); echo "no earlier passed quick or full check to compare with: the WHOLE unit run" >> "$log"; fi
+  job_step "$log" unit-tests pnpm exec vitest run --project protocol --project testkit --project integrations --project relay \
+    --project web --project mobile --maxWorkers="${CI_FAST_WORKERS:-2}" ${base[@]+"${base[@]}"} \
+    --retry=0 --reporter=default --reporter="$ROOT/scripts/ci-flake-vitest.ts"
+  job_step "$log" size pnpm exec vitest run --retry=0 --project scripts scripts/size-budget.test.ts
+  [ -z "$JOB_RED" ]
+}
+
 # check as a part (CI_STATUS_PREFIX ci-part or report-ci: Titan's check-titan job, docs/CI-MACHINES.md, "check on Titan"): what
 # kept it from testing is "not tested" (an error, which Lemnos takes back and runs itself), never a red: a failed setup, or the
 # suites mutex not had in time. A red test, typecheck or lint is a red as ever.

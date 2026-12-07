@@ -926,6 +926,94 @@ describe('ci-affected.sh plan: line 3 says whether the install and kit tests run
   })
 })
 
+// ---------- quick-base: where the quick check's unit tests start (R1-2) ----------
+describe('ci-affected.sh quick-base: the nearest earlier passed quick or full check, never "no tests"', () => {
+  const quickOk = 'local-ci/quick\tsuccess\tpassed on ci-runner in 90s'
+  const quickRed = 'local-ci/quick\tfailure\tfailed on ci-runner'
+  type W = ReturnType<typeof world>
+  const base = (w: W, head: string, extra: Record<string, string> = {}) => {
+    const r = spawnSync('bash', [affected, 'quick-base', 'owner/repo', head], {
+      cwd: w.dir,
+      encoding: 'utf8',
+      env: { ...w.env, ...extra },
+    })
+    return { code: r.status, out: r.stdout.trim() }
+  }
+  it('a passed quick check on the parent is the base, with no full check anywhere', () => {
+    const w = world()
+    const p = w.commit(seedFiles, 'p')
+    w.status(p, [quickOk])
+    const head = w.commit(web(), 'h')
+    w.publish()
+    expect(base(w, head)).toEqual({ code: 0, out: p })
+  })
+  it('a passed full check is a base too, and the nearer of the two wins', () => {
+    const w = world()
+    const old = w.commit(seedFiles, 'old')
+    w.status(old, [quickOk])
+    const near = w.commit(web(1), 'near')
+    w.status(near, greenRows) // check passed here, no quick
+    const head = w.commit(web(2), 'h')
+    w.publish()
+    expect(base(w, head).out).toBe(near)
+    // and the other way: a quick nearer than a full check
+    const v = world()
+    const full = v.commit(seedFiles, 'full')
+    v.status(full, greenRows)
+    const q = v.commit(web(1), 'q')
+    v.status(q, [quickOk])
+    const h2 = v.commit(web(2), 'h')
+    v.publish()
+    expect(base(v, h2).out).toBe(q)
+  })
+  it('a failed or pending quick check, and a skipped or failed check, are walked past: what they changed is in the diff', () => {
+    const w = world()
+    const good = w.commit(seedFiles, 'good')
+    w.status(good, [quickOk])
+    const red = w.commit(web(1), 'red')
+    w.status(red, [quickRed])
+    const pend = w.commit(web(2), 'pending')
+    w.status(pend, ['local-ci/quick\tpending\trunning'])
+    const skipped = w.commit(web(3), 'skipped')
+    w.status(skipped, ['local-ci/check\tsuccess\tskipped: no affected files'])
+    const failedCheck = w.commit(web(4), 'failed check')
+    w.status(failedCheck, ['local-ci/check\tfailure\tfailed on ci-runner'])
+    const head = w.commit(web(5), 'h')
+    w.publish()
+    expect(base(w, head).out).toBe(good)
+  })
+  it('no base: nothing in reach, none in 30 commits, a rerun, or an unreadable status: nothing printed, rc 1 (the whole run)', () => {
+    const w = world()
+    w.commit(seedFiles, 'a')
+    const head = w.commit(web(), 'h')
+    w.publish()
+    expect(base(w, head)).toEqual({ code: 1, out: '' })
+    // a green base 31 first-parent commits back is out of reach
+    const f = world()
+    const old = f.commit(seedFiles, 'old')
+    f.status(old, [quickOk])
+    for (let i = 0; i < 30; i++) f.commit(web(i), `c${i}`)
+    const h2 = f.commit(web(99), 'h')
+    f.publish()
+    expect(base(f, h2)).toEqual({ code: 1, out: '' })
+    // a rerun: the head already has statuses of an earlier run
+    const r = world()
+    const p = r.commit(seedFiles, 'p')
+    r.status(p, [quickOk])
+    const h3 = r.commit(web(), 'h')
+    r.status(h3, [quickRed])
+    r.publish()
+    expect(base(r, h3).code).toBe(1)
+    // GitHub cannot be read for the parent
+    const u = world()
+    const q = u.commit(seedFiles, 'q')
+    u.status(q, [quickOk])
+    const h4 = u.commit(web(), 'h')
+    u.publish()
+    expect(base(u, h4, { GH_FAIL_SHA: q })).toEqual({ code: 1, out: '' })
+  })
+})
+
 // ---------- ci-local.sh with stub jobs ----------
 describe('ci-local.sh: it runs the jobs the change can affect and answers honestly for the rest', () => {
   const stubs = ALL.map((j) => `job_${j}() { echo ${j} >> "$CALLS"; }`).join('\n')

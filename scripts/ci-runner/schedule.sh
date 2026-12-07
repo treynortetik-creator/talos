@@ -188,7 +188,7 @@ ci_schedule_skip() { # 0 (and says why) when this scheduled run is to do nothing
 # in a final state, linked to that run, on its commit. One check per kind and morning: <cache>/nightly-check/<kind>-<date>. A dispatch
 # line with no run url cannot be looked up and is left alone. CI_NIGHTLY_CHECK_NOW (epoch) is a test's clock. GitHub unreadable: exit 1.
 ci_nightly_unreported() {
-  local cache repo now dl from kind day lines at url id ok last="" lastat="" lasturl="" run rows prefix state ctx n err why short
+  local cache repo now dl from kind day lines at url id ok last="" lastat="" lasturl="" run rows prefix state ctx n err why short nt nottested lanes="" v
   cache="$(ci_cache_dir 2>/dev/null)" || return 1
   repo="${GITHUB_REPOSITORY:-${CI_REPO:-treynortetik-creator/talos-app}}"
   now="${CI_NIGHTLY_CHECK_NOW:-$(date +%s)}"
@@ -201,13 +201,13 @@ ci_nightly_unreported() {
     lines="$(kind="$kind" from="$from" to="$dl" perl -MPOSIX -ne 'if (/^(\d+)-(\d+)-(\d+) (\d+):(\d+):(\d+) (nightly|hostile): exit 0: (\S*)/ && $7 eq $ENV{kind}) {
         $e = mktime($6, $5, $4, $3, $2 - 1, $1 - 1900); print "$e\t$8\n" if $e >= $ENV{from} && $e < $ENV{to} }' < "$cache/logs/ci-nightly.log" 2>/dev/null)"
     [ -n "$lines" ] || continue
-    ok="" last=""
+    ok="" last="" nottested=""
     while IFS=$'\t' read -r at url; do
       id="${url##*/actions/runs/}" id="${id%%[!0-9]*}"
       case "$id" in '' | *[!0-9]*) continue ;; esac
       last="$id" lastat="$at" lasturl="$url"
       if run="$(gh api "repos/$repo/actions/runs/$id" --jq '[.head_sha, .status, (.conclusion // "none")] | @tsv' </dev/null 2>"$err")"; then
-        rows="$(gh api --paginate "repos/$repo/commits/${run%%$'\t'*}/statuses?per_page=100" --jq '.[] | [.context, .state, (.target_url // "")] | @tsv' </dev/null 2>"$err")" || {
+        rows="$(gh api --paginate "repos/$repo/commits/${run%%$'\t'*}/statuses?per_page=100" --jq '.[] | [.context, .state, (.target_url // ""), (.description // "")] | @tsv' </dev/null 2>"$err")" || {
           ci_gh_problem "$cache" nightly-check-read "ci-runner: nightly-check: the statuses of run $id could not be read from $repo ($(tail -1 "$err" 2>/dev/null))" "$(ci_gh_read_after)"
           return 1
         }
@@ -226,11 +226,44 @@ ci_nightly_unreported() {
           if (f == "" || f == "lemnos") n++ }
         END { print n + 0 }')"
       [ "$n" -eq 0 ] || ok=1
+      # The nightly's lanes (CI_NIGHTLY_LANES=on, the nightly kind only; docs/CI-MACHINES.md, "Nightly lanes (2026-12-07)"): a lane that
+      # did not run is named. "not tested: ..." is an error posted for it (its runner offline or paused: never green), and an expected
+      # lane context with no status of this run at all, or one still pending when the run is over (its job was cancelled or never
+      # started), is the same. Per context the newest status linked to this run decides (the run id matched whole: 123 is not 1234).
+      # Unarmed, nothing here runs, and the check is what it was.
+      if [ "$kind" = nightly ] && [ -z "$lanes" ]; then
+        # the lanes are armed by the repository variable: an explicit CI_NIGHTLY_LANES in this environment wins (even empty or off);
+        # otherwise it is read once per check with `gh variable get`. Unreadable is unset, and said (a missing variable is unset, silently).
+        lanes=0
+        if [ -n "${CI_NIGHTLY_LANES+x}" ]; then [ "$CI_NIGHTLY_LANES" != on ] || lanes=1
+        elif v="$(gh variable get CI_NIGHTLY_LANES --repo "$repo" </dev/null 2>"$err")"; then [ "$v" != on ] || lanes=1
+        elif ! grep -qiE 'HTTP 404|not found|could not find' "$err" 2>/dev/null; then
+          echo "ci-runner: nightly-check: could not read the repository variable CI_NIGHTLY_LANES ($(tail -1 "$err" 2>/dev/null)); the lanes are taken as off, so no lane is named"
+        fi
+      fi
+      if [ "$kind" = nightly ] && [ "$lanes" = 1 ]; then
+        IFS=$'\t' read -r _ state ctx <<< "$run"
+        nt="$(printf '%s\n' "$rows" | awk -F'\t' -v p="$prefix" -v r="/actions/runs/$id" -v done="$([ "$state" = completed ] && echo 1)" -v want="check mobile desktop report-check report-linux" '
+          function mine(u,  i, c) { i = index(u, r); if (!i) return 0; c = substr(u, i + length(r), 1); return c == "" || c == "/" || c == "#" }
+          index($1, p) == 1 && mine($3) && !($1 in st) { st[$1] = $2; ds[$1] = $4; ord[++k] = $1 }
+          END { for (i = 1; i <= k; i++) { c = ord[i]; if (st[c] == "error" && index(ds[c], "not tested:") == 1) print c " (" ds[c] ")" }
+            if (!done) exit
+            n = split(want, w, " ")
+            for (i = 1; i <= n; i++) { c = p w[i]
+              if (!(c in st)) print c " (not tested: no status of this run; its job did not start or was cancelled)"
+              else if (st[c] == "pending") print c " (not tested: still pending after the run ended)" } }')"
+        [ -z "$nt" ] || nottested="${nottested:+$nottested; }$(printf '%s' "$nt" | paste -sd';' - | sed 's/;/; /g')"
+      fi
     done <<LINES
 $lines
 LINES
     ci_gh_problem_clear "$cache" nightly-check-read
     mkdir -p "$cache/nightly-check" "$cache/alerts" 2>/dev/null || continue
+    if [ -n "$ok" ] && [ -n "$nottested" ]; then
+      printf '%s\n' "the $kind run (run $last, $lasturl) reported, but a lane was not tested: $nottested" \
+        > "$cache/alerts/.$now-$kind-nottested.part" && mv -f "$cache/alerts/.$now-$kind-nottested.part" "$cache/alerts/$now-$kind-nottested.txt"
+      echo "ci-runner: nightly-check: written for the lead: the $kind run had lanes not tested"
+    fi
     if [ -n "$ok" ]; then : > "$cache/nightly-check/$kind-$day"; echo "ci-runner: nightly-check: the $kind run reported"; continue; fi
     [ -n "$last" ] || { echo "ci-runner: nightly-check: the $kind dispatch of the night has no run url in the log; not checked"; continue; }
     IFS=$'\t' read -r _ state ctx <<< "$run" # the last run's own: head, status, conclusion

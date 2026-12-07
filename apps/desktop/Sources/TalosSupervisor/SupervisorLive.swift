@@ -291,20 +291,42 @@ extension Supervisor {
   private func adoptReportedIdIfNeeded(_ l: inout Launch) {
     guard let sid = l.reportedSessionId, sid != l.sessionId, ResumeRewrite.isUUID(sid), isForConfiguredFolder(l) else { return }
     let old = l.sessionId
+    let keepConfirm = config.session.confirmedAt != nil && config.session.id == old && (l.dialogAnswered || !l.expectsDevDialog)
+    adoptSessionId(sid, replacing: old, keepConfirm: keepConfirm, marksHost: true)
+    lastPaneAdoptedMs = options.wallClock()
+    l.sessionId = sid
+  }
+
+  /// The one place Main's conversation id is replaced, for the pane's reported id (above) and the SDK host's hand-off
+  /// (`applySessionHandoff`): the old id goes to the end of `previousIds` (no repeats, the last five), the first-start confirmation is
+  /// kept only when `keepConfirm`, the new id is saved, the host's marker follows when there is a pane host (`marksHost`), and the
+  /// `session_id_changed` line is written. `handoff` carries the hand-off's own list and its `conversation_seen`.
+  func adoptSessionId(
+    _ sid: String, replacing old: String?, keepConfirm: Bool, marksHost: Bool, handoff: DesktopSessionHandoff.Handoff? = nil
+  ) {
     var s = config.session
-    let keepConfirm = s.confirmedAt != nil && s.id == old && (l.dialogAnswered || !l.expectsDevDialog)
-    s.previousIds.removeAll { $0 == old }
-    s.previousIds.append(old)
+    if let handoff {
+      // The bridge's list holds ids this app may not have seen (Main ran on the SDK meanwhile): merged in before the old id, so the newest
+      // stays last and the cap drops the oldest. The id now in use is never one of the previous ones (the pane path leaves its list as it was).
+      for p in handoff.previousIds + (old.map { [$0] } ?? []) {
+        s.previousIds.removeAll { $0 == p }
+        s.previousIds.append(p)
+      }
+      s.previousIds.removeAll { $0 == sid }
+    } else if let old {
+      s.previousIds.removeAll { $0 == old }
+      s.previousIds.append(old)
+    }
     if s.previousIds.count > 5 { s.previousIds.removeFirst(s.previousIds.count - 5) }
     s.id = sid
     if !keepConfirm {
       s.confirmedAt = nil
       s.confirmedCliVersion = nil
     }
+    if let handoff { s.conversationSeen = handoff.conversationSeen }
     config.session = s
-    l.sessionId = sid
-    host.setMarker("talos_session", sid)
+    if marksHost { host.setMarker("talos_session", sid) }
     saveConfig()
-    audit("session_id_changed", ["from": old, "to": sid])
+    audit("session_id_changed", ["from": old ?? "", "to": sid])
   }
 }

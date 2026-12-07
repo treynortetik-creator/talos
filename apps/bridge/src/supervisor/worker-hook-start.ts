@@ -8,7 +8,7 @@ export function threadHook(
   i: PlannerInputs,
   p: WorkerPlanRequest,
   fences: readonly string[],
-): HookPlace | { problem: string } {
+): HookPlace | { problem: string; absent?: true } {
   const src =
     i.permissionHook !== undefined
       ? { source: i.permissionHook }

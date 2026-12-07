@@ -66,7 +66,9 @@ wait
 const pidIn = (dir: string, name: string) =>
   existsSync(join(dir, name)) ? Number(readFileSync(join(dir, name), 'utf8')) : 0
 
-const T = (id: string): WorkerThread => ({ ...FAKE_THREAD, id, cwd: tmpdir(), runtime: 'sdk' })
+// The folder as the runner resolves it (wantedFolder): a temp folder reached through a link (macOS's /var/folders is /private/var/folders)
+// would read as a moved folder right after the start, and the runner would park the session.
+const T = (id: string): WorkerThread => ({ ...FAKE_THREAD, id, cwd: realpathSync(tmpdir()), runtime: 'sdk' })
 const real = {
   now: () => Date.now(),
   setTimeout: (f: () => void, ms: number) => setTimeout(f, ms),
@@ -306,6 +308,81 @@ describe('the tracker', () => {
       pollMs: 1_000_000,
     })
 
+  it('shares exit confirmation while another thread can finish its sweep', async () => {
+    const waiting = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const first = row(11, 10)
+    let rows = [first, row(21, 20)]
+    const signals: number[] = []
+    const watch = makeDescendantWatch({
+      read: async () => rows,
+      kill: (r) => {
+        signals.push(r.pid)
+        if (r.pid === 21) rows = [first]
+      },
+      sleep: async () => {
+        waiting.resolve()
+        await release.promise
+      },
+    })
+    watch.track(10)
+    watch.track(20)
+    await watch.refresh(10)
+    await watch.refresh(20)
+    const exit = watch.sweep(10)
+    try {
+      expect(await Promise.race([exit.then(() => 'returned'), waiting.promise.then(() => 'waiting')])).toBe('waiting')
+      await watch.poll()
+      expect(watch.sweep(10)).toBe(exit)
+      expect(await watch.sweep(20)).toBe('gone')
+      expect(signals).toEqual([11, 21])
+    } finally {
+      rows = [row(1, 0)]
+      release.resolve()
+    }
+    expect(await exit).toBe('gone')
+  })
+
+  it('defers cleanup at the bound and retries only surviving identities, even after the leader pid is reused', async () => {
+    const pid = process.pid
+    const survivor = row(11, pid)
+    const recycled = row(12, pid)
+    let rows = [survivor, recycled]
+    const signals: ProcessRow[] = []
+    const watch = makeDescendantWatch({
+      read: async () => rows,
+      confirmMs: 0,
+      kill: (r) => void signals.push(r),
+    })
+    const stop = () =>
+      stopGroup(
+        pid,
+        'old',
+        { termMs: 0, killMs: 0 },
+        {
+          watch,
+          identity: {
+            processStartTime: () => 'new',
+            processGroup: () => pid,
+          },
+        },
+      )
+    watch.track(pid, 'old')
+    await watch.refresh(pid, 'old')
+    expect(await stop()).toBe('unknown')
+    expect(signals).toEqual([survivor, recycled])
+    watch.track(pid, 'new')
+    rows = [row(11, 1), row(12, 1, 'replacement'), row(13, pid)]
+    await watch.refresh(pid, 'new')
+    expect(await stop()).toBe('unknown')
+    expect(signals.slice(2)).toEqual([row(11, 1)])
+    rows = [row(12, 1, 'replacement'), row(13, pid)]
+    expect(await stop()).toBe('gone')
+    expect(signals).toHaveLength(3)
+    rows = [row(1, 0)]
+    await watch.sweep(pid, 'new')
+  })
+
   it('parses ps output and drops lines it cannot read', () => {
     const rows = parseProcessTable('  12   1  12 Mon Jan  1 00:00:00 2026\nnot a row\n')
     expect(rows).toEqual([{ pid: 12, ppid: 1, pgid: 12, started: 'Mon Jan 1 00:00:00 2026' }])
@@ -366,14 +443,28 @@ describe('the tracker', () => {
       pollMs: 1_000_000,
     })
     const audits: string[] = []
-    watch.track(10, 'original', (event) => void audits.push(event))
+    const problems: string[] = []
+    watch.track(
+      10,
+      'original',
+      (event) => void audits.push(event),
+      (text) => void problems.push(text),
+    )
     await watch.refresh(10, 'original')
     await watch.sweep(10, 'original')
-    for (let i = 0; i < 16; i++) await watch.poll()
+    for (let i = 0; i < 9; i++) await watch.poll()
+    expect(problems).toEqual([])
+    await watch.poll()
+    const expected =
+      failure === 'still present'
+        ? 'A process started by this session is still running after ten cleanup attempts.'
+        : 'Talos could not confirm that processes started by this session stopped after ten cleanup attempts.'
+    expect(problems).toEqual([expected])
     const afterRetries = reads
     expect(afterRetries).toBeGreaterThan(2)
     await watch.poll()
     expect(reads).toBe(afterRetries)
+    expect(problems).toEqual([expected])
     expect(audits).toEqual(['sdk_descendants_deferred', 'sdk_descendants_abandoned'])
   })
 

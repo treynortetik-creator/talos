@@ -27,3 +27,16 @@ configure({ asyncUtilTimeout: WAIT_BUDGET_MS })
 const rawWaitFor = vi.waitFor.bind(vi) as (cb: () => unknown, opts?: number | { timeout?: number }) => unknown
 vi.waitFor = ((cb: () => unknown, opts?: number | { timeout?: number; interval?: number }) =>
   rawWaitFor(cb, typeof opts === 'number' ? opts : { timeout: WAIT_BUDGET_MS, ...opts })) as typeof vi.waitFor
+
+// jsdom runs requestAnimationFrame on one Node setInterval that it starts for the first outstanding frame and stops
+// when none is left. A frame asked for while a test fakes setInterval starts a fake interval; vi.useRealTimers() then
+// drops it, but jsdom still counts that frame as outstanding, so it never starts a real interval again and no frame
+// fires for the rest of the file. Under load this hit card.test.tsx in the full run only. So a fake setInterval also
+// fakes requestAnimationFrame: the frame then runs on the fake clock and jsdom's own counter is never touched.
+const rawUseFakeTimers = vi.useFakeTimers.bind(vi)
+vi.useFakeTimers = ((config?: Parameters<typeof vi.useFakeTimers>[0]) => {
+  const toFake = config?.toFake
+  if (!toFake?.includes('setInterval')) return rawUseFakeTimers(config)
+  const frames = (['requestAnimationFrame', 'cancelAnimationFrame'] as const).filter((f) => !toFake.includes(f))
+  return rawUseFakeTimers({ ...config, toFake: [...toFake, ...frames] })
+}) as typeof vi.useFakeTimers

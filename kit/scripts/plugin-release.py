@@ -3,6 +3,8 @@
 
     python3 scripts/plugin-release.py build    [--source KIT] [--vendor DIR] [--activate]
     python3 scripts/plugin-release.py activate [--vendor DIR] --version V
+    python3 scripts/plugin-release.py ensure   [--source KIT] [--vendor DIR] [--activate] [--dry-run]
+    python3 scripts/plugin-release.py relink   [--vendor DIR] --target T    # put current back on T (a releases/<v> link target), or remove it for "none"
     python3 scripts/plugin-release.py paths    [--vendor DIR]          # vendor, marketplace, plugin root, as KEY=value lines
     python3 scripts/plugin-release.py pack     [--vendor DIR] --version V --key PRIVATE_KEY --out DIR   # signed bundle for `talos update`
 
@@ -27,6 +29,7 @@ agents, bin/. A release is immutable: building a version that already exists wit
 Python 3.9, standard library only.
 """
 import argparse
+import contextlib
 import gzip
 import hashlib
 import io
@@ -38,6 +41,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
@@ -88,6 +92,30 @@ SKIP_PATHS = {"scripts/fixtures", "CLAUDE.md"}      # CLAUDE.md at a plugin root
 AGENT_FILES = (".claude/rules/talos-defaults.md", "wiki/README.md", "wiki/_privacy-and-sharing.md", "wiki/examples/")
 SIGN_NAMESPACE = "talos-kit-release"
 SIGN_PRINCIPAL = "talos-release"
+
+
+# What `ensure` says, in one place (kit/scripts/test-plugin-ensure.sh pins each; kit/install.sh and the Mac updater read them). A CHANGE prints exactly
+# one of the first three on stdout and nothing else there; everything after them is a NOTE.
+MSG_BUILT_ACTIVATED = "kit release %s built and activated"
+MSG_BUILT = "kit release %s built"
+MSG_ACTIVATED = "kit release %s activated"
+MSG_ALREADY_ACTIVE = "the sealed kit release is already active"
+MSG_SEALED_OTHER = "kit release %s is sealed with other content; bump kit/VERSION to ship the change"
+MSG_ROLLBACK = "kit release %s is built, current stays on %s (an owner's rollback or an older release): pass --activate to move it"
+MSG_ROOTED = "this install's kit is managed by the system; nothing to do"
+
+
+def rooted_kit():
+    """True on a Talos distro (root keeps the kit: /etc/talos-wsl/marker). Ported from the bridge's kitAnchor through kit/scripts/_rooted.py, which
+    the other kit scripts share: only a box with no /etc/talos-wsl folder at all is "home"; one that is there, good or not, is not ours to write."""
+    try:
+        import _rooted
+    except ImportError:
+        return False
+    try:
+        return _rooted.mode() != "home"
+    except _rooted.Bad:
+        return True
 
 
 def vendor_default():
@@ -246,6 +274,22 @@ def commit_of(src):
     return _tg.source_commit(src)[:7]
 
 
+def stage(src, tmp, version):
+    """Lay the plugin folder of src's kit out in tmp (everything but the .talos-release record) and return its content hash.
+    build() and ensure() both use this, so what ensure compares is exactly what build would seal."""
+    copy_tree(src, tmp)
+    os.makedirs(os.path.join(tmp, ".claude-plugin"), exist_ok=True)
+    with open(os.path.join(tmp, ".claude-plugin", "plugin.json"), "w", encoding="utf-8") as fh:
+        fh.write(dump(plugin_manifest(version)))
+    os.makedirs(os.path.join(tmp, "hooks"), exist_ok=True)
+    for d in ("bin", "migrations", "skills", "agents"):
+        os.makedirs(os.path.join(tmp, d), exist_ok=True)
+    for dp, dn, fn in os.walk(os.path.join(tmp, "bin")):
+        for n in fn:
+            os.chmod(os.path.join(dp, n), 0o755)
+    return content_sha(tmp)
+
+
 def build(src, vendor):
     src = os.path.abspath(src)
     version = read_version(src)
@@ -258,17 +302,7 @@ def build(src, vendor):
         shutil.rmtree(tmp_top)
     tmp = os.path.join(tmp_top, PLUGIN_DIR)
     try:
-        copy_tree(src, tmp)
-        os.makedirs(os.path.join(tmp, ".claude-plugin"), exist_ok=True)
-        with open(os.path.join(tmp, ".claude-plugin", "plugin.json"), "w", encoding="utf-8") as fh:
-            fh.write(dump(plugin_manifest(version)))
-        os.makedirs(os.path.join(tmp, "hooks"), exist_ok=True)
-        for d in ("bin", "migrations", "skills", "agents"):
-            os.makedirs(os.path.join(tmp, d), exist_ok=True)
-        for dp, dn, fn in os.walk(os.path.join(tmp, "bin")):
-            for n in fn:
-                os.chmod(os.path.join(dp, n), 0o755)
-        sha = content_sha(tmp)
+        sha = stage(src, tmp, version)
         with open(os.path.join(tmp, ".talos-release"), "w", encoding="utf-8") as fh:
             fh.write("# Written by scripts/plugin-release.py. A release is read-only and never edited in place.\n"
                      "version=%s\nkind=plugin-release\ncontent_sha256=%s\n" % (version, sha))
@@ -305,7 +339,16 @@ def build(src, vendor):
                              "bump the kit's VERSION, or remove %s yourself.%s" % (version, final_top, why))
         # rename first, then seal: on a stock macOS APFS volume rename(2) of a directory whose own mode is read-only fails
         # with EACCES (it must rewrite the directory's '..'), so a release sealed before the move could never be put in place
-        os.rename(tmp_top, final_top)
+        try:
+            os.rename(tmp_top, final_top)
+        except OSError:
+            # a second build of the same version got there first: fine when what is there is a sealed copy of the same content
+            if release_sha(final_top) != sha:
+                raise
+            make_writable(tmp_top)
+            shutil.rmtree(tmp_top)
+            print("plugin-release: %s is already built (same content), nothing to do" % final_top)
+            return version
         make_read_only(final_top)
     except BaseException:
         if os.path.exists(tmp_top):
@@ -314,6 +357,124 @@ def build(src, vendor):
         raise
     print("plugin-release: built %s" % os.path.join(final_top, PLUGIN_DIR))
     return version
+
+
+def release_sha(top):
+    """The content_sha256 a release folder records, or "" when it has none."""
+    try:
+        for line in open(os.path.join(top, PLUGIN_DIR, ".talos-release"), encoding="utf-8"):
+            if line.startswith("content_sha256="):
+                return line.strip().split("=", 1)[1]
+    except OSError:
+        pass
+    return ""
+
+
+def remove_stale_builds(releases):
+    """Remove `.build-<pid>` folders under releases/ whose pid is no longer running (a build killed before its rename). A folder of a
+    live pid (another ensure at work, or an unreadable-to-signal one) and this process's own are never touched."""
+    try:
+        names = os.listdir(releases)
+    except OSError:
+        return
+    for n in names:
+        m = re.fullmatch(r"\.build-(\d+)", n)
+        if not m or int(m.group(1)) == os.getpid():
+            continue
+        try:
+            os.kill(int(m.group(1)), 0)
+            continue                      # alive
+        except ProcessLookupError:
+            pass
+        except OSError:                   # EPERM: it exists, it is someone else's
+            continue
+        p = os.path.join(releases, n)
+        if os.path.islink(p) or not os.path.isdir(p):
+            continue
+        try:
+            make_writable(p)
+            shutil.rmtree(p)
+        except OSError:
+            pass
+
+
+def ensure(src, vendor, move_current=False, dry_run=False):
+    """Make sure a sealed release of src's kit exists under vendor and that `current` leads somewhere. Returns one line.
+    - the release is built only when it is missing (an existing one with other content is left as it is, with a note, and is no error);
+    - `current` is pointed at it when `current` is missing or dangling, or when move_current is set;
+    - `current` pointing at another release (an older one, or the owner's `talos-update.py rollback`) is left alone with a note.
+    Nothing is written when there is nothing to do (not even a modification time), and dry_run writes nothing at all."""
+    if rooted_kit():
+        return MSG_ROOTED
+    src = os.path.abspath(src)
+    version = read_version(src)
+    top = os.path.join(vendor, "releases", version)
+    have = release_sha(top) if os.path.lexists(top) else None
+    probe = tempfile.mkdtemp(prefix="talos-ensure-")
+    try:
+        want = stage(src, os.path.join(probe, PLUGIN_DIR), version)
+    finally:
+        shutil.rmtree(probe, ignore_errors=True)
+    # kit/VERSION is rarely bumped, so a sealed release of this version with other content is the normal case after a kit change: it is left
+    # exactly as it is (never overwritten, never sealed again), said in one stable line, and is no error. A blocked updater could never ship the fix.
+    other = have is not None and have != want
+    note = MSG_SEALED_OTHER % version
+    link = os.path.join(vendor, "current")
+    if os.path.lexists(link) and not os.path.islink(link):
+        raise SystemExit("plugin-release: %s is not a link; move it away" % link)
+    if not os.path.lexists(link) or not os.path.exists(link):
+        state = "missing"
+    elif os.path.realpath(link) == os.path.realpath(top):
+        state = "active"
+    else:
+        state = "other"
+    need_build = have is None
+    need_activate = state in ("missing",) or (state == "other" and move_current and not other)
+    if state == "active":      # the marketplace file is part of "active": a deleted or edited one is put back
+        mp = os.path.join(vendor, ".claude-plugin", "marketplace.json")
+        try:
+            need_activate = open(mp, encoding="utf-8").read() != dump(marketplace_manifest())
+        except OSError:
+            need_activate = True
+    stays = ""
+    if state == "other" and not move_current:
+        stays = os.path.basename(os.path.realpath(link))
+    if other:
+        if dry_run:
+            return ("would activate kit release %s; " % version if need_activate else "nothing to do; ") + note
+        if need_activate:
+            with contextlib.redirect_stdout(io.StringIO()):
+                activate(vendor, version)
+        remove_stale_builds(os.path.join(vendor, "releases"))
+        if need_activate:      # current moved: that is the change line (the installer reads stdout); the note goes to stderr like a rollback reason
+            print(note, file=sys.stderr)
+            return MSG_ACTIVATED % version
+        return note
+    if dry_run:
+        if need_build and need_activate:
+            return "would build and activate kit release %s" % version
+        if need_build:
+            return "would build kit release %s" % version
+        if need_activate:
+            return "would activate kit release %s" % version
+        return MSG_ROLLBACK % (version, stays) if stays else "nothing to do"
+    remove_stale_builds(os.path.join(vendor, "releases"))
+    if have is not None and os.stat(top).st_mode & stat.S_IWUSR:   # a run killed between its rename and its seal left it writable
+        make_read_only(top)
+    if not (need_build or need_activate):
+        return MSG_ROLLBACK % (version, stays) if stays else MSG_ALREADY_ACTIVE
+    with contextlib.redirect_stdout(io.StringIO()):     # build() and activate() each say a line of their own; ensure says one
+        if need_build:
+            build(src, vendor)
+        if need_activate:
+            activate(vendor, version)
+    if need_build and need_activate:
+        return MSG_BUILT_ACTIVATED % version
+    if need_build:
+        if stays:      # a change line stays alone on stdout; the reason current did not move goes to stderr
+            print(MSG_ROLLBACK % (version, stays), file=sys.stderr)
+        return MSG_BUILT % version
+    return MSG_ACTIVATED % version
 
 
 def activate(vendor, version):
@@ -336,6 +497,23 @@ def activate(vendor, version):
     os.symlink(os.path.join("releases", version), tmpl)      # relative: the vendor folder can be moved as a whole
     swap_link(tmpl, link)
     print("plugin-release: current -> releases/%s" % version)
+
+
+def relink(vendor, target):
+    """Put `current` back on `target` (what readlink said before an update moved it), in the same atomic swap activate uses; "none" removes
+    the link (there was none before). Nothing else is written."""
+    link = os.path.join(vendor, "current")
+    if os.path.lexists(link) and not os.path.islink(link):
+        raise SystemExit("plugin-release: %s is not a link; move it away" % link)
+    if target == "none":
+        if os.path.islink(link):
+            os.unlink(link)
+        return
+    tmpl = link + ".tmp.%d" % os.getpid()
+    if os.path.lexists(tmpl):
+        os.remove(tmpl)
+    os.symlink(target, tmpl)
+    swap_link(tmpl, link)
 
 
 def swap_link(tmp, link):
@@ -422,13 +600,16 @@ def version_key(v):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("cmd", choices=["build", "activate", "paths", "pack"])
+    ap.add_argument("cmd", choices=["build", "activate", "ensure", "relink", "paths", "pack"])
     ap.add_argument("--key", help="with pack: the private key file to sign with")
     ap.add_argument("--out", help="with pack: the folder to write the signed bundle into")
     ap.add_argument("--source", default=kit_source_default())
     ap.add_argument("--vendor", default=None)
     ap.add_argument("--version")
-    ap.add_argument("--activate", action="store_true", help="with build: point current at the new release")
+    ap.add_argument("--target", help="with relink: where current should lead (\"none\": no link)")
+    ap.add_argument("--activate", action="store_true", help="with build: point current at the new release. With ensure: also move current when it points at another "
+                    "release (without it, ensure leaves an older or rolled-back current alone and says so)")
+    ap.add_argument("--dry-run", action="store_true", help="with ensure: say what it would do, write nothing")
     a = ap.parse_args()
     vendor = os.path.abspath(a.vendor) if a.vendor else vendor_default()
     if a.cmd == "paths":
@@ -443,6 +624,15 @@ def main():
         v = build(a.source, vendor)
         if a.activate:
             activate(vendor, v)
+    elif a.cmd == "relink":
+        if not a.target:
+            raise SystemExit("plugin-release: relink needs --target")
+        relink(vendor, a.target)
+    elif a.cmd == "ensure":
+        try:
+            print(ensure(a.source, vendor, a.activate, a.dry_run))
+        except OSError as e:
+            raise SystemExit("plugin-release: ensure failed: %s" % e)
     else:
         if not a.version:
             raise SystemExit("plugin-release: activate needs --version")

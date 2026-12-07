@@ -11,6 +11,7 @@ import { AGENT_REFUSED_NAMES, MAIN_RESTART, resolveConfigChanges } from '@talos-
 import { buildCard, fakeSdkQuery, loadExampleConfig, t } from '@talos-app/testkit'
 import { appPaths } from '../../src/apps/paths.ts'
 import { CardLedger } from '../../src/cards-ledger.ts'
+import type { Clock } from '../../src/clock.ts'
 import type { BridgeContext } from '../../src/context.ts'
 import { writeJsonAtomic } from '../../src/fsutil.ts'
 import { openHistory } from '../../src/history-store.ts'
@@ -34,7 +35,7 @@ import { superviseHost } from '../../src/supervisor/host-platform.ts'
 import { releaseLock, takeLock } from '../../src/supervisor/lock.ts'
 import type { MainDeps } from '../../src/supervisor/main-deps.ts'
 import { MainRuntime } from '../../src/supervisor/main-runtime.ts'
-import { MainSdkHost } from '../../src/supervisor/main-sdk.ts'
+import { MAIN_INIT_MS, MainSdkHost } from '../../src/supervisor/main-sdk.ts'
 import { systemIdentity } from '../../src/supervisor/proc.ts'
 import { restartActorWiring } from '../../src/supervisor/restart-wiring.ts'
 import { checkTakeover, procOf, readBridgePid } from '../../src/supervisor/takeover.ts'
@@ -246,7 +247,8 @@ it('reads the owner runtime and refuses agent changes', () => {
 it('inherits the owner’s SDK default when Main has no explicit runtime', () => {
   const w = world()
   const supervisor = join(w.home, 'supervisor.json')
-  const settings = sdkDesktopPath(w.home, superviseHost.platform as NodeJS.Platform) ?? join(w.home, 'config.json')
+  const settings =
+    sdkDesktopPath(w.home, w.home, superviseHost.platform as NodeJS.Platform) ?? join(w.home, 'config.json')
   writeJsonAtomic(supervisor, { agent_dir: w.home })
   expect(readSupervisorConfig(w.home, w.home)).toMatchObject({ runtime: 'cli' })
   writeJsonAtomic(settings, { sdk_default: true })
@@ -1699,4 +1701,74 @@ it('pools SDK Main plan readings and counts each completed turn once', async () 
     output: 3,
   })
   await w.host.stop()
+})
+
+/** A clock that fires timers only when the test moves it, so a two-minute wait costs no real time. */
+function manualClock(): Clock & { advance(ms: number): void } {
+  let t = 0
+  let next = 0
+  const timers = new Map<number, { at: number; fn: () => void }>()
+  return {
+    now: () => t,
+    setTimeout: (fn, ms) => {
+      timers.set(++next, { at: t + ms, fn })
+      return next
+    },
+    clearTimeout: (h) => void timers.delete(h as number),
+    advance(ms) {
+      t += ms
+      for (const [id, timer] of [...timers]) {
+        if (timer.at <= t) {
+          timers.delete(id)
+          timer.fn()
+        }
+      }
+    },
+  }
+}
+
+it('Main waits past the threads 60 s bound for a slow initialization (a long resumed conversation) and starts', async () => {
+  const w = world()
+  const clock = manualClock()
+  let release!: () => void
+  const slow = new Promise<void>((r) => {
+    release = r
+  })
+  const host = new MainSdkHost(w.deps, w.home, (options) => {
+    const child = w.sdk.queryFn(options)
+    const real = child.initializationResult.bind(child)
+    child.initializationResult = async () => {
+      await slow
+      return real()
+    }
+    return child
+  })
+  host.initWait = { clock, ms: MAIN_INIT_MS }
+  const started = host.start()
+  await flush()
+  clock.advance(2 * 60_000)
+  await flush()
+  release()
+  await started
+  expect(w.audit).not.toContain('main_sdk_init_failed')
+  expect(host.status().phase).toBe('running')
+  await host.stop()
+})
+
+it('Main still fails a start whose initialization never answers, at the Main bound', async () => {
+  const never = world()
+  const clock = manualClock()
+  const sdk = fakeSdkQuery({ initNever: true })
+  const host = new MainSdkHost(never.deps, never.home, sdk.queryFn)
+  host.initWait = { clock, ms: MAIN_INIT_MS }
+  const started = host.start()
+  await flush()
+  clock.advance(MAIN_INIT_MS - 1)
+  await flush()
+  expect(never.audit).not.toContain('main_sdk_init_failed')
+  clock.advance(1)
+  await started
+  expect(never.audit).toContain('main_sdk_init_failed')
+  expect(host.status().phase).toBe('waiting_to_restart')
+  await host.stop()
 })

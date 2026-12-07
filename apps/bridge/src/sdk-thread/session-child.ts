@@ -24,6 +24,7 @@ export function spawnChild(rec: Rec, o: SpawnOptions, p: SdkThreadPort, bounds: 
     termMs: bounds.termMs,
     ...p.proc,
     audit: (event, fields) => p.audit(event, { ...fields, thread: rec.id }),
+    reportCleanupProblem: (text) => void p.post(rec.id, text).catch(() => undefined),
     allowLaunch: () => recorded,
   })
   if (s.pid === null) return s.proc // the spawn failed: the SDK reports it

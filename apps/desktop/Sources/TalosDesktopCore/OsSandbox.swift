@@ -28,7 +28,8 @@ public enum OsSandbox {
     "permission-mode-request.json", "main-restart-check.json", "last-good", "config-history", "relay-connect.json", "relay-auto.json",
     "relay-redeploy-request.json", "relay-redeploy-result.json", "join.swap", "join.lock", "run/shell.sock", "run/shell-seen.json", "secret-backend", "secrets", "python",
     "worker-events.jsonl", "worker-events.jsonl.1", "sdk-host", "sdk-host-requests", "terminal-flips.json",
-    "desktop-settings-handoff.json", // the Mac app's settings hand-off: the bridge writes it, the app applies it
+    "desktop-settings-handoff.json", "desktop-settings-handoff.json.taken", // the Mac app's settings hand-off (the bridge writes it, the app applies it) and its take-aside name
+    "desktop-session-handoff.json", "desktop-session-handoff.json.taken", // the session-id hand-off (the SDK host writes it) and its take-aside name: a leftover is applied
     "signin.json", "signin-answer.json", "signin-app.json", "signin-answer.json.taken",
     "supervisor-control", "supervisor-stopped", "restart-proofs-used.json", "restart-proof-mark.json", "restart-actor.json", "run/main-sdk-wake", "run/main-sdk-turn", "run/main-sdk-switch", "run/main-sdk-switch-first", "run/main-sdk-switch-told", "run/main-app-pane", "run/main-sdk-live", "supervisor.json",
     "launch", dirName, "workers", "workers.json", "sdk-workers.json", "threads",

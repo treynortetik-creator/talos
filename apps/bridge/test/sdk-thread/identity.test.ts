@@ -76,7 +76,9 @@ function writeHead(home: string, opts: { stale?: boolean } = {}) {
 
 /** A runner with the real file store, the real nonce files and a query that spawns its stand-in through the SDK's spawn option. */
 function runnerFor(home: string, ids: string[]) {
-  const threads: WorkerThread[] = ids.map((id) => ({ ...FAKE_THREAD, id, cwd: home, runtime: 'sdk' }))
+  // the folder as the launch check reads it (realpath): a TMPDIR under a symlink (macOS /var) must not look like a moved folder
+  const cwd = realpathSync(home)
+  const threads: WorkerThread[] = ids.map((id) => ({ ...FAKE_THREAD, id, cwd, runtime: 'sdk' }))
   const sdk = fakeSdkQuery()
   const spawned = new Map<string, Spawned>()
   const queryFn: SdkQueryFn = (p) => {

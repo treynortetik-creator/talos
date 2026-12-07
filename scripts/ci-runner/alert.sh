@@ -76,7 +76,7 @@ ci_alert() {
   [ "${CI_NIGHTLY:-}" != 1 ] || { ci_alert_nightly "$repo" "$sha" "$rows" "$cache"; return 0; }
   line="$(printf '%s\n' "$rows" | ci_classify)"
   cls="${line%%$'\t'*}"
-  case "$cls" in red | green) ;; *) echo "ci-runner: alert: $short has no verdict ($cls); nothing to say"; return 0 ;; esac
+  case "$cls" in red | green | quick) ;; *) echo "ci-runner: alert: $short has no verdict ($cls); nothing to say"; return 0 ;; esac
   out=""
   url="${GITHUB_SERVER_URL:-https://github.com}/$repo/actions/runs/${GITHUB_RUN_ID:-}"
   jobs="$(printf '%s\n' "$rows" | awk -F'\t' '$1 ~ /^local-ci\// && $2 == "failure" { sub(/^local-ci\//, "", $1); if (!s[$1]++) printf "%s ", $1 }')"
@@ -113,6 +113,10 @@ ci_alert() {
   elif [ "$cls" = green ] && [ "$prev" = red ]; then
     out="main is green again at $short (red since ${first:0:7}, for $(ci_alert_age $((now - ${first_at:-$now})))); run: $url"
     prev=green first="" first_at="" green="$sha" failing="" known=1
+  elif [ "$cls" = quick ] && [ "$prev" = red ]; then
+    # a later commit's quick check passes (CI_PUSH_MODE=quick): the red streak is over, but green stays where the last full run left it
+    out="main's quick check passes again at $short (red since ${first:0:7}, for $(ci_alert_age $((now - ${first_at:-$now})))); the six wait for a release's full run; run: $url"
+    prev=green first="" first_at="" failing="" known=1
   elif [ "$cls" = green ]; then
     prev=green green="$sha" failing="" known=1
   fi

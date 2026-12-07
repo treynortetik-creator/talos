@@ -112,7 +112,7 @@ LOGS="$(ci_logs_dir "$CACHE")"; mkdir -p "$LOGS" # this kind of run's logs (ci_l
 # The scratch worktrees go under CI_WT_BASE when set (a runner whose $TMPDIR is wiped between jobs sets it to its cache).
 LOCKS="$CACHE/locks" CI_TMP_BASE="$CACHE/tmp" WT_BASE="${CI_WT_BASE:-${TMPDIR:-/tmp}}"
 CI_RUNS="$CACHE/runs"
-PR="" REF="" JOBS="check,mod,browser,image,desktop,mobile" JOBS_SET=0 FULL=0 LATEST=0 STATUS=1 KEEP=0 REAP=0 PIN_SHA="" PREFLIGHT=0
+PR="" REF="" JOBS="check,mod,browser,image,desktop,mobile" JOBS_SET=0 JOBS_ARG=0 QUICK=0 FULL=0 LATEST=0 STATUS=1 KEEP=0 REAP=0 PIN_SHA="" PREFLIGHT=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --pr) PR="$2"; shift 2 ;;
@@ -120,8 +120,9 @@ while [ $# -gt 0 ]; do
     --sha) PIN_SHA="$2"; shift 2
       case "$PIN_SHA" in *[!0-9a-f]* | '') echo "ci-local: --sha takes a full commit sha" >&2; exit 64 ;; esac
       [ "${#PIN_SHA}" = 40 ] || { echo "ci-local: --sha takes a full commit sha" >&2; exit 64; } ;;
-    --jobs) JOBS="$2"; JOBS_SET=1; shift 2
+    --jobs) JOBS="$2"; JOBS_SET=1 JOBS_ARG=1; shift 2
       case ",$JOBS," in *,fast,*) echo "ci-local: fast is not a job: report-ci/fast comes with check" >&2; exit 64 ;; esac ;;
+    --quick) QUICK=1 JOBS=quick JOBS_SET=1; shift ;;
     --full) FULL=1; shift ;;
     --latest) LATEST=1; shift ;;
     --no-status) STATUS=0; shift ;;
@@ -134,8 +135,7 @@ while [ $# -gt 0 ]; do
 done
 case "$CI_SLOTS" in '' | *[!0-9]* | 0) echo "ci-local: CI_SLOTS must be a whole number >= 1" >&2; exit 64 ;; esac
 # Where the statuses go (ci_context). The part and report-only jobs never under local-ci/: a pass there would count in the verdict.
-case "${CI_STATUS_PREFIX:-local-ci}" in local-ci | ci-part | report-ci) ;;
-  *) echo "ci-local: CI_STATUS_PREFIX is local-ci, ci-part or report-ci, not '$CI_STATUS_PREFIX'" >&2; exit 64 ;; esac
+case "${CI_STATUS_PREFIX:-local-ci}" in local-ci | ci-part | report-ci) ;; *) echo "ci-local: CI_STATUS_PREFIX is local-ci, ci-part or report-ci, not '$CI_STATUS_PREFIX'" >&2; exit 64 ;; esac; [ "$QUICK" = 0 ] || { [ "$FULL$JOBS_ARG" = 00 ] && [ "${CI_STATUS_PREFIX:-local-ci}" = local-ci ]; } || { echo "ci-local: --quick is its own job: no --jobs or --full, and local-ci/quick only" >&2; exit 64; }
 # CI_NIGHTLY=1 (the nightly, from ci-runner.sh): every context of this run is under nightly-ci/ (ci_ns), never local-ci/*
 case "${CI_NIGHTLY:-}" in '' | 1) ;; *) echo "ci-local: CI_NIGHTLY is 1 or empty, not '$CI_NIGHTLY'" >&2; exit 64 ;; esac
 # CI_HOSTILE=1 (the hostile nightly): under hostile-ci/ instead, with the conditions of scripts/ci-local/hostile.sh
@@ -253,7 +253,7 @@ WHERE="$(ci_where)" # what a status says it ran on: the machine's own name (CI_S
 # These are for this script only. Left exported they reach every job: the test suites run ci-local.sh copies of their own (a fake
 # repo, a fake gh) and would post to the real repository's commit, write the real CI_SHA_FILE and say "ci-runner". Like TALOS_CI_CACHE
 # above they stay readable here and in the subshells, and no child process gets them.
-export -n CI_REPO CI_STATUS_WHERE CI_STATUS_URL CI_SHA_FILE CI_WT_BASE CI_SLEEP_GUARD TALOS_CI_FORCE_DESKTOP CI_ATTEMPT_URL CI_STATUS_PREFIX CI_REMOTE_JOBS CI_SHARD_TOOLS CI_FALLBACK_NOTES CI_BROWSER_E2E_PART CI_BROWSER_E2E_WAIT CI_PART_E2E_WORKERS CI_BROWSER_E2E_SHADOW CI_CHECK_PART CI_CHECK_WAIT CI_NIGHTLY CI_HOSTILE CI_SETTLE CI_PUSHED_AT CI_MOD_REAL CI_TITAN_PART CI_BROWSER_LINUX
+export -n CI_REPO CI_STATUS_WHERE CI_STATUS_URL CI_SHA_FILE CI_WT_BASE CI_SLEEP_GUARD TALOS_CI_FORCE_DESKTOP CI_ATTEMPT_URL CI_STATUS_PREFIX CI_REMOTE_JOBS CI_SHARD_TOOLS CI_FALLBACK_NOTES CI_BROWSER_E2E_PART CI_BROWSER_E2E_WAIT CI_PART_E2E_WORKERS CI_BROWSER_E2E_SHADOW CI_CHECK_PART CI_CHECK_WAIT CI_NIGHTLY CI_HOSTILE CI_SETTLE CI_PUSHED_AT CI_MOD_REAL CI_TITAN_PART CI_BROWSER_LINUX CI_NIGHTLY_LANES
 case "${CI_RUN_ID:-}" in *[!0-9]*) echo "ci-local: CI_RUN_ID is a run number, not '$CI_RUN_ID'" >&2; exit 64 ;; esac
 # CI_BROWSER_E2E_PART=<machine> (CI_TITAN_BROWSER=e2e, docs/CI-MACHINES.md, "The e2e packages on Titan"): every e2e package but
 # the web one runs on that machine as ci-part/browser-e2e, so this run's browser job runs protocol and web only and folds that
@@ -419,9 +419,9 @@ mkdir -p "$RESDIR"
 # nightly) runs all, and a run that posts nothing has nowhere to say a job was skipped. A run with TALOS_GUI_TESTS or
 # TALOS_CI_FORCE_DESKTOP set, and a rerun of a commit that already has statuses, run every job. Anything unsure (no pass of that
 # job in reach, GitHub unreadable, the script missing, an unknown path) runs the job. SKIP_WHYS[i] is the `why` of SKIP_JOBS[i].
-SKIP_JOBS=() SKIP_WHYS=() KIT_SKIP=0 FAST_BASE=""
-plan_skips() {
-  local out affected j b keep=() skip=() whys=() f attempt
+SKIP_JOBS=() SKIP_WHYS=() KIT_SKIP=0 FAST_BASE="" QUICK_BASE=""
+plan_skips() { local out affected j b keep=() skip=() whys=() f attempt
+  [ "$QUICK" = 0 ] || { ci_quick_base; return 0; } # --quick: its own base, and no skipping (machine.sh)
   [ "$FULL" = 0 ] && [ "$JOBS_SET" = 0 ] && [ "$STATUS" = 1 ] && [ -f "$ROOT/scripts/ci-affected.sh" ] || return 0
   # The GUI desktop tests read apps/web (the companion harness and the theme tokens), so a run that asks for them, or forces
   # the desktop job, skips nothing.
@@ -608,9 +608,9 @@ SETUP_LOG="$LOGS/$SHORT-setup.log" SETUP_FAILED=""
 setup_run() {
   keep_prev_log "$SETUP_LOG"
   : > "$SETUP_LOG"; for _j in "${WANT[@]}"; do rm -f "$LOGS/$SHORT-$_j.notrun"; done # a job of this run that ends before run_job shows no earlier lines
-  wants check browser browser-e2e mobile bridge-shard-1 bridge-shard-2 vitest linux || return 0
-  # the commit's own install and build scripts: code under test, so never the token this shell posts statuses with
-  run "$SETUP_LOG" env -u GH_TOKEN -u GITHUB_TOKEN pnpm install --frozen-lockfile || { SETUP_FAILED="pnpm install"; return 1; }
+  wants check quick browser browser-e2e mobile bridge-shard-1 bridge-shard-2 vitest linux desktop || return 0
+  # the commit's own install (desktop needs only it: its bridge CLI runs from src) and build scripts: code under test, so never the token this shell posts statuses with
+  run "$SETUP_LOG" env -u GH_TOKEN -u GITHUB_TOKEN pnpm install --frozen-lockfile || { SETUP_FAILED="pnpm install"; return 1; }; wants check quick browser browser-e2e mobile bridge-shard-1 bridge-shard-2 vitest linux || return 0
   run "$SETUP_LOG" env -u GH_TOKEN -u GITHUB_TOKEN pnpm build || SETUP_FAILED="pnpm build"
 }
 setup_ok() { # a job's first step: a failed install or build fails every job that needed it, with the reason in its log
@@ -747,9 +747,9 @@ run_job() { # run_job <job>: one job start to finish; leaves "<exit code> <secon
   else
     unset CI_TEST_RESULTS_DIR TALOS_TEST_JUNIT_DIR CI_TEST_RESULTS_ROOT
   fi
-  start=$(date +%s) JOB_WAITED=0
+  start=$(date +%s) JOB_WAITED=0; ci_lane_log start "$j" # the nightly's lanes log a start and an end line (machine.sh)
   if declare -F "job_$j" >/dev/null; then "job_$j" "$log"; rc=$?; fi
-  [[ " ${SKIPPED[*]:-} " == *" $j "* ]] && why="$SKIP_WHY"
+  [[ " ${SKIPPED[*]:-} " == *" $j "* ]] && why="$SKIP_WHY"; ci_lane_log end "$j" "$rc" "$(($(date +%s) - start))"
   echo "$JOB_WAITED" > "$RESULTS/$j.waited" # before the result: report reads both once the result is there
   printf '%s %s %s\n' "$rc" "$(($(date +%s) - start))" "$why" > "$RESULTS/$j.part"
   mv -f "$RESULTS/$j.part" "$RESULTS/$j"

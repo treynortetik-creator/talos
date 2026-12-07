@@ -117,7 +117,9 @@ function rig(
   return { home, fake, w, audits, wake }
 }
 
-const T = (id: string): WorkerThread => ({ ...FAKE_THREAD, id, cwd: tmpdir(), runtime: 'sdk' })
+// The folder as the runner resolves it (wantedFolder): a temp folder reached through a link (macOS's /var/folders is /private/var/folders)
+// would read as a moved folder right after the start, and the runner would park the session.
+const T = (id: string): WorkerThread => ({ ...FAKE_THREAD, id, cwd: realpathSync(tmpdir()), runtime: 'sdk' })
 
 describe('a bounded stop', () => {
   it('ends the group by SIGKILL when the interrupt never answers and SIGTERM is ignored, and waits until it is gone', async () => {
@@ -168,6 +170,31 @@ describe('a bounded stop', () => {
       await x.w.runner.stop('trip')
     },
   )
+
+  it('posts a warning in the stopped thread when cleanup exhausts its retries', async () => {
+    const rows: ProcessRow[] = []
+    const posts: Array<[string, string]> = []
+    const watch = makeDescendantWatch({ read: async () => rows, kill: () => {}, pollMs: 1_000_000 })
+    const x = rig([T('trip')], ['sleep', '300'], {}, BOUNDS, {
+      proc: { watch },
+      post: async (thread: string, text: string) => {
+        posts.push([thread, text])
+        return 'sent'
+      },
+    })
+    await x.w.runner.notify('trip')
+    const pid = x.fake.leaders.get('trip')!
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    rows.push({ pid: 2 ** 25, ppid: pid, pgid: 2 ** 25, started: 'recorded' })
+    await watch.refresh(pid, processStartTime(pid)!)
+    await x.w.runner.stop('trip')
+    for (let i = 0; i < 10; i++) await watch.poll()
+    expect(posts).toContainEqual([
+      'trip',
+      'A process started by this session is still running after ten cleanup attempts.',
+    ])
+    expect(x.w.runner.stateOf('trip')).toBe('off')
+  })
 
   it('ends a group that obeys SIGTERM at once, without SIGKILL', async () => {
     const x = rig([T('trip')], ['sh', '-c', 'sleep 300 & wait'], { interruptNever: true })
@@ -235,7 +262,7 @@ describe('a bridge restart finds a child the last bridge left', () => {
       previous_ids: [],
       tmux: 't-trip',
       pane_pid: pid,
-      cwd: tmpdir(),
+      cwd: realpathSync(tmpdir()),
       model: 'inherit' as const,
       started_at: null,
       last_turn_at: null,

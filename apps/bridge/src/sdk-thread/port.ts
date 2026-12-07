@@ -62,6 +62,8 @@ export type StoredSdk = {
   switchingUntil?: number | null
   holdSince?: number
   rerunNext?: boolean
+  /** A failed start whose cause can clear by itself: a restart tries it again (start-retry.ts). */
+  retryable?: true
   /** The pointer turn that was running: whether it had called a tool (a cut one is run again once only if not), and whether it was a re-run. Absent: none. */
   turn?: TurnRecord | null
 }

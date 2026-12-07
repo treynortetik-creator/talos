@@ -586,6 +586,20 @@ describe('ci-local.sh shared setup', () => {
     expect(e2e[0]).toContain('SKIP_BUILD=1 E2E_SKIP_BUILD=1')
   })
 
+  it('a desktop-only run installs (its Swift tests run the real bridge CLI from source) and does not build', async () => {
+    const r = repo('\njob_desktop() { :; }\n')
+    expect(await r.start([...noStatus, '--jobs', 'desktop']).done).toBe(0)
+    const lines = r.calledLines()
+    expect(lines.filter((l) => l.startsWith('pnpm install --frozen-lockfile'))).toHaveLength(1)
+    expect(lines.filter((l) => /^pnpm build/.test(l))).toEqual([])
+  })
+
+  it('a mod-only run needs no node_modules: no install, no build', async () => {
+    const r = repo('\njob_mod() { :; }\n')
+    expect(await r.start([...noStatus, '--jobs', 'mod']).done).toBe(0)
+    expect(existsSync(join(r.T, 'calls')) ? r.calledLines().filter((l) => l.startsWith('pnpm')) : []).toEqual([])
+  })
+
   it('the browser job waits for the check job, and mod, image and desktop do not', async () => {
     const r = repo(`
 job_check() { for i in $(seq 1 400); do [ -f "$HOME/other-ran" ] && break; sleep 0.05; done; sleep 0.3; echo "check over" >> "$CALLS"; }
@@ -1571,6 +1585,182 @@ ci_mutex() {
     for (const bad of ['check:delphi', 'vitest', 'vitest:Delphi;x']) {
       const run = r.start(['--ref', 'HEAD', '--jobs', 'check'], { ...env(bad) })
       expect(await run.done, bad).toBe(64)
+    }
+  })
+})
+
+// ci-local.sh --quick (the push's quick check, CI_PUSH_MODE=quick) and the nightly's lanes (CI_NIGHTLY_LANES=on):
+// docs/CI-LOCAL.md, "--quick", and docs/CI-MACHINES.md, "Nightly lanes (2026-12-07)". The real job_quick, with fake pnpm and bun.
+describe("ci-local.sh --quick: the push's quick check, local-ci/quick, none of the six", () => {
+  const posts = (r: ReturnType<typeof repo>) =>
+    readFileSync(r.env.GH_LOG as string, 'utf8')
+      .split('\n')
+      .filter((l) => l.includes('-X POST'))
+  const contexts = (r: ReturnType<typeof repo>) => posts(r).map((l) => /context=(\S+)/.exec(l)?.[1])
+  const pnpmCalls = (r: ReturnType<typeof repo>) =>
+    r
+      .calledLines()
+      .filter((l) => l.startsWith('pnpm '))
+      .map((l) => l.replace(/ SKIP_BUILD=.*/, ''))
+
+  it("runs job_fast's steps, the mod typecheck, the personal scan and the size budget, and posts only local-ci/quick", async () => {
+    const r = repo('QUICK_BASE=abc1234') // the base ci_quick_base finds (a quick or full check that passed; no ci-affected.sh in this clone)
+    const run = r.start(['--ref', 'HEAD', '--quick'])
+    expect(await run.done, run.out()).toBe(0)
+    const calls = pnpmCalls(r)
+    expect(calls).toEqual([
+      'pnpm install --frozen-lockfile',
+      'pnpm build',
+      'pnpm check:personal',
+      'pnpm typecheck',
+      'pnpm typecheck:mod',
+      'pnpm lint',
+      expect.stringMatching(/^pnpm exec vitest run --project protocol .* --changed abc1234 /),
+      'pnpm exec vitest run --retry=0 --project scripts scripts/size-budget.test.ts',
+    ])
+    // no suite of check's: no bun runner, no kit tests
+    expect(r.calledLines().some((l) => l.startsWith('bun '))).toBe(false)
+    expect(contexts(r)).toEqual(['local-ci/quick', 'local-ci/quick']) // pending, then the result
+    expect(posts(r).at(-1)).toMatch(/state=success .*context=local-ci\/quick .*passed on /)
+  })
+
+  it('R1-2: with no base to compare with the quick check runs ALL the unit tests (no --changed), and says so; it never leaves them out', async () => {
+    const r = repo()
+    const run = r.start(['--ref', 'HEAD', '--quick'])
+    expect(await run.done, run.out()).toBe(0)
+    const unit = pnpmCalls(r).filter((c) => c.startsWith('pnpm exec vitest run --project protocol'))
+    expect(unit).toHaveLength(1)
+    expect(unit[0]).not.toContain('--changed')
+    expect(unit[0]).toContain('--project mobile')
+    expect(r.log('quick')).toContain('the WHOLE unit run')
+    expect(r.log('quick')).not.toContain('left out')
+  })
+
+  it('R1-2: a red whole unit run fails the quick check (it cannot pass with the tests failing or left out)', async () => {
+    const r = repo()
+    const run = r.start(['--ref', 'HEAD', '--quick'], { FAIL_ON: 'vitest run --project protocol' })
+    expect(await run.done, run.out()).toBe(1)
+    expect(posts(r).at(-1)).toMatch(/state=failure .*context=local-ci\/quick /)
+  })
+
+  it("R1-2 wiring: plan_skips hands --quick to ci_quick_base (ci-affected.sh quick-base), never to the six jobs' plan", () => {
+    const src = readFileSync(join(here, 'ci-local.sh'), 'utf8')
+    expect(src).toMatch(/plan_skips\(\) \{[^\n]*\n\s*\[ "\$QUICK" = 0 \] \|\| \{ ci_quick_base; return 0; \}/)
+    const m = readFileSync(join(here, 'ci-local/machine.sh'), 'utf8')
+    expect(m).toContain('ci-affected.sh" quick-base "$SLUG" "$SHA"')
+    expect(m).toMatch(/ci_quick_base\(\) \{\n\s*QUICK_BASE=""/) // anything unreadable leaves it empty: the whole run
+  })
+
+  it("takes no heavy lock or mutex: job_quick calls none, and nothing of check's suites runs", async () => {
+    const body =
+      /\njob_quick\(\) \{[\s\S]*?\n\}\n/.exec(readFileSync(join(here, 'ci-local/jobs-check.sh'), 'utf8'))?.[0] ?? ''
+    expect(body).toContain('job_step')
+    expect(body).not.toMatch(/ci_mutex|ci_quiet|ci_acquire|ci_gate|heavy-lock|suites_then_audit|wait_for_job/)
+    const r = repo()
+    const run = r.start(['--ref', 'HEAD', '--quick'])
+    expect(await run.done, run.out()).toBe(0)
+    expect(readFileSync(join(r.T, 'calls'), 'utf8')).not.toContain('test-parallel')
+    expect(run.out()).toContain('jobs: quick')
+  })
+
+  it('a red step is a failure of local-ci/quick, the steps after it say NOT RUN, and the run fails', async () => {
+    const r = repo()
+    const run = r.start(['--ref', 'HEAD', '--quick'], { FAIL_ON: 'lint' })
+    expect(await run.done, run.out()).toBe(1)
+    expect(posts(r).at(-1)).toMatch(/state=failure .*context=local-ci\/quick /)
+    expect(pnpmCalls(r).some((c) => c.includes('size-budget'))).toBe(false)
+    expect(r.log('quick')).toContain('NOT RUN: size (lint failed)')
+  })
+
+  it('under the nightly it is nightly-ci/quick (never local-ci/)', async () => {
+    const r = repo()
+    const run = r.start(['--ref', 'HEAD', '--quick'], { CI_NIGHTLY: '1' })
+    expect(await run.done, run.out()).toBe(0)
+    expect(new Set(contexts(r))).toEqual(new Set(['nightly-ci/quick']))
+  })
+
+  it('is its own job: --jobs, --full and a part prefix are refused before anything runs', async () => {
+    for (const [args, extra] of [
+      [['--quick', '--jobs', 'check'], {}],
+      [['--jobs', 'check', '--quick'], {}],
+      [['--quick', '--full'], {}],
+      [['--full', '--quick'], {}],
+      [['--quick'], { CI_STATUS_PREFIX: 'report-ci' }],
+    ] as Array<[string[], Record<string, string>]>) {
+      const r = repo()
+      const run = r.start(['--ref', 'HEAD', ...args], extra)
+      expect(await run.done, args.join(' ')).toBe(64)
+      expect(existsSync(join(r.T, 'calls')), args.join(' ')).toBe(false) // nothing was run
+    }
+  })
+})
+
+describe("the nightly's lanes in ci-local.sh (CI_NIGHTLY_LANES=on)", () => {
+  it("the Linux lane's two jobs post nightly-ci/report-linux and nightly-ci/report-check (report-only copies)", async () => {
+    const r = repo('job_linux() { :; }\njob_check() { :; }')
+    const run = r.start(['--ref', 'HEAD', '--full', '--jobs', 'linux'], {
+      CI_STATUS_PREFIX: 'report-ci',
+      CI_NIGHTLY: '1',
+      CI_NIGHTLY_LANES: 'on',
+    })
+    expect(await run.done, run.out()).toBe(0)
+    const c = readFileSync(r.env.GH_LOG as string, 'utf8')
+    expect(c).toContain('context=nightly-ci/report-linux ')
+    expect(c).not.toContain('context=local-ci/')
+    const r2 = repo('job_linux() { :; }\njob_check() { :; }')
+    const run2 = r2.start(['--ref', 'HEAD', '--full', '--jobs', 'check'], {
+      CI_STATUS_PREFIX: 'report-ci',
+      CI_NIGHTLY: '1',
+      CI_NIGHTLY_LANES: 'on',
+    })
+    expect(await run2.done, run2.out()).toBe(0)
+    const c2 = readFileSync(r2.env.GH_LOG as string, 'utf8')
+    expect(c2).toContain('context=nightly-ci/report-check ')
+    expect(c2).not.toContain('context=nightly-ci/check ')
+  })
+
+  it('the release dry-run switch reaches a job (the desktop job runs apps/desktop/scripts/ci.sh in that environment)', async () => {
+    // a child process, as a job's tests are: it sees only what is exported
+    const r = repo('job_x() { echo "dry=$(bash -c \'echo "${TALOS_RELEASE_DRYRUN:-}"\')" >> "$1"; }')
+    const run = r.start(['--ref', 'HEAD', '--no-status', '--jobs', 'x'], { TALOS_RELEASE_DRYRUN: '1' })
+    expect(await run.done, run.out()).toBe(0)
+    expect(r.log('x')).toContain('dry=1')
+    // and CI_NIGHTLY_LANES itself is the script's, never a job's
+    const q = repo('job_x() { echo "lanes=$(bash -c \'echo "${CI_NIGHTLY_LANES:-}"\')" >> "$1"; }')
+    const run2 = q.start(['--ref', 'HEAD', '--no-status', '--jobs', 'x'], { CI_NIGHTLY_LANES: 'on', CI_NIGHTLY: '1' })
+    expect(await run2.done, run2.out()).toBe(0)
+    expect(q.log('x', 'nightly')).toContain('lanes=\n')
+  })
+
+  it('one start line and one end line per lane in the nightly log, with the result and the seconds', async () => {
+    const r = repo('job_a() { :; }\njob_b() { return 1; }')
+    const run = r.start(['--ref', 'HEAD', '--no-status', '--full', '--jobs', 'a,b'], {
+      CI_NIGHTLY: '1',
+      CI_NIGHTLY_LANES: 'on',
+    })
+    expect(await run.done, run.out()).toBe(1)
+    const lines = readFileSync(join(r.home, '.cache/talos-ci/logs/nightly/lanes.log'), 'utf8').trim().split('\n')
+    const lane = (n: string) => lines.filter((l) => l.includes(` lane=${n} `))
+    expect(lane('a')[0]).toMatch(/^\S+ lane=a start where=\S+ sha=\w+$/)
+    expect(lane('a')[1]).toMatch(/^\S+ lane=a end rc=0 secs=\d+ where=\S+ sha=\w+$/)
+    expect(lane('a')).toHaveLength(2)
+    expect(lane('b')).toHaveLength(2)
+    expect(lines.filter((l) => l.includes(' lane=b end rc=1 '))).toHaveLength(1)
+    expect(lines).toHaveLength(4)
+    for (const l of lines) expect(l).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ lane=/)
+  })
+
+  it('unarmed (the variable unset, or not the nightly), no lane log is written', async () => {
+    for (const extra of [
+      { CI_NIGHTLY: '1' },
+      { CI_NIGHTLY_LANES: 'on' },
+      { CI_NIGHTLY: '1', CI_NIGHTLY_LANES: 'off' },
+    ]) {
+      const r = repo('job_a() { :; }')
+      const run = r.start(['--ref', 'HEAD', '--no-status', '--jobs', 'a'], extra)
+      expect(await run.done, run.out()).toBe(0)
+      for (const d of ['', 'nightly'])
+        expect(existsSync(join(r.home, '.cache/talos-ci/logs', d, 'lanes.log')), JSON.stringify(extra)).toBe(false)
     }
   })
 })

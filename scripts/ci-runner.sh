@@ -32,6 +32,8 @@
 #                        was dispatched (scripts/ci-runner/schedule.sh); the decision is kept for `run`. Always exit 0
 #   ci-runner.sh nightly-check  from 07:00: tonight's nightly or hostile dispatch (logs/ci-nightly.log, exit 0) that posted no result: ONE alert
 #                        per kind and morning (scripts/ci-runner/schedule.sh). ci-alerts.sh watch runs it every 10 min
+#   ci-runner.sh lane-offline  the nightly's Linux lane (CI_NIGHTLY_LANES=on) whose runner plan found offline: its two contexts as "not tested"
+#                        (an error, never green); CI_PUSH_MODE=quick and CI_NIGHTLY_LANES=on are the two switches (docs/CI-MACHINES.md)
 #
 # Input is environment only (the workflow passes the event's fields as env, never spliced into a command line):
 #   GITHUB_EVENT_NAME, GITHUB_REPOSITORY, GITHUB_REF and GITHUB_SHA (push, schedule), PR_NUMBER, PR_HEAD_SHA, PR_HEAD_REPO, PR_DRAFT, INPUT_REF, INPUT_JOBS (dispatch only), GH_TOKEN, CI_STATUS_URL, CI_SHA_FILE, CI_LOGS_OUT
@@ -335,14 +337,35 @@ ci_plan() {
     # gating Titan jobs behind these on the first runner. They still share Titan's heavy lock (one flock for the VM).
     [ -z "$hc$hb" ] || linux_label=talos-ci-linux-b
   fi
+  # Quick pushes and the nightly's lanes (docs/CI-MACHINES.md, "Nightly lanes (2026-12-07)"); both repository variables unset, nothing
+  # here runs and the plan is the one above. CI_PUSH_MODE=quick: a push to main runs the quick check on Lemnos alone, no part, no
+  # job and no remote machine. CI_NIGHTLY_LANES=on: the nightly sends nothing to Delphi, Cyclops or Hestia (browser stays Titan's
+  # own job, above); Titan's second runner (titan-b, label talos-ci-linux-b) runs check and the Linux job report-only, and when
+  # that runner is not online the lane is "not tested" (ci_lane_offline), never green, never a Mac run.
+  local lanes="" linux_titan="" linux_titan_off=""
+  case "${CI_PUSH_MODE:-}" in '' | quick) ;; *) echo "::warning::plan: CI_PUSH_MODE '$CI_PUSH_MODE' is not quick; taken as unset (a push runs the six jobs)" >&2 ;; esac
+  case "${CI_NIGHTLY_LANES:-}" in '' | on | off) ;; *) echo "::warning::plan: CI_NIGHTLY_LANES '$CI_NIGHTLY_LANES' is not on or off; taken as off (the nightly runs as before)" >&2 ;; esac
+  if [ "${CI_HOSTILE:-}" != 1 ]; then
+    if [ "${GITHUB_EVENT_NAME:-}" = push ] && [ "${CI_PUSH_MODE:-}" = quick ]; then
+      parts="" delphi="" cyclops="" hestia="" titan="" titan_prefix="" remote_jobs="" fallback="" browser_e2e="" e2e_wait="" shard_tools="" check_titan="" check_wait="" linux_label="" browser_titan="" browser_remote=""
+    elif [ "${GITHUB_EVENT_NAME:-}" = schedule ] && [ "${CI_NIGHTLY_LANES:-}" = on ]; then
+      parts="" delphi="" cyclops="" hestia="" titan="" titan_prefix="" fallback="" browser_e2e="" e2e_wait="" shard_tools="" check_titan="" check_wait="" linux_label=""
+      remote_jobs="${browser_remote:+browser}"
+      lanes=1
+      if ! declare -F ci_online > /dev/null || ci_online talos-ci-linux-b; then linux_titan=nightly
+      else linux_titan_off="${CI_ONLINE_WHY:-its runner is not online}"; echo "plan: the Linux lane is titan-b's, but no runner labelled talos-ci-linux-b is online ($linux_titan_off): linux-titan is not started; its contexts are posted as not tested" >&2; fi
+    fi
+  fi
   # a schedule on a local day a dispatched nightly of its kind already started does nothing (ci_schedule_skip, scripts/ci-runner/schedule.sh):
   # the other machines' runners cannot see this machine's marker, so nothing is handed to them and their jobs do not run
   if [ "${GITHUB_EVENT_NAME:-}" = schedule ] && [ -z "${CI_DISPATCH_NIGHTLY:-}" ] && . "$HERE/ci-runner/schedule.sh" &&
     marker="$(ci_dispatch_marker "$([ "${CI_HOSTILE:-}" = 1 ] && echo hostile || echo nightly)")" && [ -e "$marker" ]; then
-    parts="" delphi="" cyclops="" hestia="" titan="" titan_prefix="" remote_jobs="" fallback="" browser_e2e="" e2e_wait="" shard_tools="" check_titan="" check_wait="" linux_label="" browser_titan="" browser_remote=""
+    parts="" delphi="" cyclops="" hestia="" titan="" titan_prefix="" remote_jobs="" fallback="" browser_e2e="" e2e_wait="" shard_tools="" check_titan="" check_wait="" linux_label="" browser_titan="" browser_remote="" linux_titan="" linux_titan_off=""
   fi
   printf 'sha=%s\nremote_parts=%s\ndelphi=%s\ncyclops=%s\nhestia=%s\ntitan=%s\ntitan_prefix=%s\nremote_jobs=%s\nfallback=%s\nbrowser_e2e=%s\ne2e_wait=%s\nshard_tools=%s\ncheck_titan=%s\ncheck_wait=%s\nlinux_label=%s\nbrowser_titan=%s\nbrowser_remote=%s\n' \
     "$sha" "$parts" "$delphi" "$cyclops" "$hestia" "$titan" "$titan_prefix" "$remote_jobs" "$fallback" "$browser_e2e" "$e2e_wait" "$shard_tools" "$check_titan" "$check_wait" "$linux_label" "$browser_titan" "$browser_remote"
+  # the nightly's lanes only: the Linux lane on titan-b, or why it is not started
+  [ -z "$lanes" ] || printf 'linux_titan=%s\nlinux_titan_off=%s\n' "$linux_titan" "$linux_titan_off"
 }
 
 # The answer this workflow attempt already has for a context: the state of its oldest final status (a failure wins), or nothing.
@@ -510,6 +533,7 @@ ci_run() {
     # The sha the push made main, not the branch name: a second push while this one waits or runs must not change what is tested
     # (the workflow's concurrency keeps only the newest waiting run, and that run has its own sha).
     args=(--ref "$GITHUB_SHA")
+    [ "${CI_PUSH_MODE:-}" != quick ] || args+=(--quick) # the quick check alone (ci-local.sh --quick): local-ci/quick, none of the six
     ! ci_settle_want || export CI_SETTLE=1
     # No force flags: ci-local.sh runs the desktop and mobile jobs for any commit already on origin/main (its own merge-base).
     # An exported flag would reach every job and the tests they run.
@@ -519,6 +543,12 @@ ci_run() {
     args=(--ref "$GITHUB_SHA" --full)
     # The bridge's folder-flip security fuzz (apps/bridge/test/review-memory-recheck.test.ts) runs 60 s here, 8 s on every push.
     export TALOS_FUZZ_MS=60000
+    # The lanes (CI_NIGHTLY_LANES=on, docs/CI-MACHINES.md, "Nightly lanes (2026-12-07)"): this machine runs check, desktop (with the
+    # release dry run forced on) and mobile; browser and the Linux lane are Titan's. Not a part machine, which has its own --jobs.
+    if [ "${CI_NIGHTLY_LANES:-}" = on ] && [ "${CI_HOSTILE:-}" != 1 ] && [ -z "${CI_RUN_JOBS:-}" ]; then
+      args+=(--jobs check,desktop,mobile)
+      export TALOS_RELEASE_DRYRUN=1
+    fi
   else
     # A dispatch is the owner asking by hand: every job runs (--full), whatever the diff says. This is also the full run that keeps
     # a chain of "skipped: no <job> inputs changed" honest; ci-local.sh skips on a push or a PR only.
@@ -685,13 +715,18 @@ CI_CONTEXTS="check mod browser image desktop mobile"
 #                than check (ci-affected.sh: nothing the job reads changed since that job last passed); it is not a pass, so it is
 #                listed apart, but it does not stop a verdict.
 #   interrupted  an error state (cancelled, interrupted or slept through; the run asked for a re-run)
+#   quick        no one of the six, and local-ci/quick passed (CI_PUSH_MODE=quick: a push's quick check). That commit's verdict (a pass
+#                newer than an older quick failure ends it) but never green: green moves only with the six. A red or pending
+#                local-ci/quick is red or pending whatever else is there (an error of it is no verdict, as on the six).
 #   green        all six final, each "passed on ..." (or skipped for that one reason). "passed on ..., passed on retry (...)" is a
 #                pass too (a test failed once and passed when run again; ci-local.sh logs it in flakes.tsv); the detail names them.
 ci_classify() {
-  local ctx state desc c n=0 missing="" pending="" skipped="" errored="" failed="" passed="" unaffected="" retried="" seen=" "
+  local ctx state desc c n=0 missing="" pending="" skipped="" errored="" failed="" passed="" unaffected="" retried="" seen=" " quick=""
   while IFS=$'\t' read -r ctx state desc; do
     case "$ctx" in local-ci/*) ;; *) continue ;; esac
     c="${ctx#local-ci/}"
+    # local-ci/quick is not one of the six (the first, newest, row of it is its state)
+    if [ "$c" = quick ]; then [ -n "$quick" ] || quick="$state"; continue; fi
     case " $CI_CONTEXTS " in *" $c "*) ;; *) continue ;; esac # only the six: an older script may post local-ci/fast
     case "$seen" in *" $c "*) continue ;; esac # the first one wins: the API lists the newest first
     seen="$seen$c "
@@ -713,7 +748,17 @@ ci_classify() {
     esac
   done
   for c in $CI_CONTEXTS; do case "$seen" in *" $c "*) ;; *) missing="$missing $c" ;; esac; done
-  [ "$n" -gt 0 ] || { printf 'none\tno local-ci status\n'; return 0; }
+  # a failed or pending quick check counts as one of the six does (main is red, or not finished); a passed one counts as nothing.
+  # An error of it (the Mac slept, the run was cancelled or swept: infrastructure, never a bug) is no verdict, as on the six: only a
+  # failure is red (the same in lead-check.sh and gate-push.sh red_verdict); alone it is `interrupted`, beside the six it is left out
+  case "$quick" in failure) failed="$failed quick" n=$((n + 1)) ;; pending) pending="$pending quick" n=$((n + 1)) ;; esac
+  if [ "$n" = 0 ]; then
+    case "$quick" in
+      success) printf 'quick\tquick check passed; no full run of the six\n'; return 0 ;;
+      error) printf 'interrupted\terror state: quick\n'; return 0 ;;
+    esac
+    printf 'none\tno local-ci status\n'; return 0
+  fi
   # A job that failed is named in every class below: a failure is information even while other jobs are unfinished.
   local f="${failed:+; failed:$failed}"
   [ -z "$pending" ] || { printf 'pending\tstill pending:%s%s\n' "$pending" "$f"; return 0; }
@@ -787,7 +832,7 @@ ci_verdict() {
     line="$(printf '%s\n' "$rows" | ci_classify)"
     cls="${line%%$'\t'*}" detail="${line#*$'\t'}"
     case "$cls" in
-      green | red) found="$short|$cls|$detail" ;;
+      green | red | quick) found="$short|$cls|$detail" ;; # a final quick check alone (a pass; its failure is red) is that commit's verdict
       none) after="$after  $short  no verdict, no status at all: $(ci_run_note "$repo" "$sha")"$'\n' ;;
       pending) running=$((running + 1)); after="$after  $short  no verdict yet, $detail (running, or the runner died and left them pending)"$'\n' ;;
       partial) after="$after  $short  no verdict, $detail"$'\n' ;;
@@ -802,7 +847,8 @@ ci_verdict() {
     IFS='|' read -r short cls detail <<ROWS
 $found
 ROWS
-    if [ "$cls" = green ]; then
+    if [ "$cls" = quick ]; then echo "last verdict: $short GREEN (no job failed; $detail; green itself waits for a release's full run)"; rc=0
+    elif [ "$cls" = green ]; then
       case "$detail" in
         *"no affected files"*) echo "last verdict: $short GREEN (no job failed; $detail)" ;;
         *) echo "last verdict: $short GREEN (all six passed; $detail)" ;;
@@ -844,7 +890,7 @@ ci_untested() {
     rows="$(gh api --paginate "repos/$repo/commits/$sha/status?per_page=100" --jq '.statuses[] | [.context, .state, .description, .updated_at] | @tsv' </dev/null 2>"$err")" || { ci_gh_problem "$cache" untested-read "ci-runner: untested: the statuses of ${sha:0:7} could not be read from $repo, so a gap in main's verdicts would go unseen ($(tail -1 "$err" 2>/dev/null))" "$(ci_gh_read_after)"; return 1; }
     line="$(printf '%s\n' "$rows" | cut -f1-3 | ci_classify)"
     cls="${line%%$'\t'*}"
-    case "$cls" in green | red) tested="$sha"; break ;; esac
+    case "$cls" in green | red | quick) tested="$sha"; break ;; esac # a quick check's pass is a finished check of that commit
     count=$((count + 1))
     oldest="$when" # newest first: the last one before the tested commit landed first
   done <<LIST
@@ -905,6 +951,7 @@ case "${1:-}" in
   fallback) . "$HERE/ci-runner/main-queue.sh" && ci_fallback ;;
   redispatch) . "$HERE/ci-runner/main-queue.sh" && ci_redispatch ;;
   browser-wait) . "$HERE/ci-runner/main-queue.sh" && ci_browser_wait ;;
+  lane-offline) . "$HERE/ci-runner/main-queue.sh" && ci_lane_offline ;;
   settled) . "$HERE/ci-runner/main-queue.sh" && ci_settled ;;
   preflight) ci_preflight ;;
   sweep) ci_sweep ;;

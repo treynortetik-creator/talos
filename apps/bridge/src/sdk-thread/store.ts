@@ -69,6 +69,7 @@ export function fileSdkStore(home: string): SdkStore {
           switchingUntil: typeof raw.sdk_switching_until === 'number' ? raw.sdk_switching_until : null,
           ...(typeof raw.sdk_hold_since === 'number' ? { holdSince: raw.sdk_hold_since } : {}),
           ...(raw.sdk_rerun_next === true ? { rerunNext: true } : {}),
+          ...(raw.sdk_retryable === true ? { retryable: true as const } : {}),
           turn: readTurn(raw.sdk_turn),
         }
       }
@@ -96,6 +97,7 @@ export function fileSdkStore(home: string): SdkStore {
           ...(s.owed ? { sdk_owed: true } : {}),
           ...(s.switchingUntil ? { sdk_switching_until: s.switchingUntil } : {}),
           ...(s.rerunNext ? { sdk_rerun_next: true } : {}),
+          ...(s.retryable ? { sdk_retryable: true } : {}),
           ...(s.turn ? { sdk_turn: s.turn } : {}),
           ...(s.start && s.entry.pane_pid > 0 ? { pane_start: s.start } : {}),
           runtime: 'sdk',

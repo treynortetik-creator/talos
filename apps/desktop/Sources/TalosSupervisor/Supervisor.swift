@@ -48,6 +48,11 @@ public final class Supervisor: @unchecked Sendable {
   var guardsRefresh = GuardsRefreshState()
   /// The release commit Main was last restarted onto by the app updater (SupervisorAutoUpdate.swift): once per commit.
   var updateRestartedFor: String?
+  /// When this run's pane last reported a new conversation id (the app's wall clock, ms; `adoptReportedIdIfNeeded`): a hand-off file written
+  /// before it is stale. Kept apart from the file's own time below, because the two clocks are not the bridge's and the app's to compare.
+  var lastPaneAdoptedMs: Double?
+  /// The `at` of the last hand-off file this run applied (ms; the bridge's clock): a file written before it is stale.
+  var lastHandoffAtMs: Double?
   var launch: Launch?  // written by the tick, and by the Mac popup's click (SupervisorDevPopup.swift), both on `q`
   /// The just-exited child's group and leader start time. Cleared once a stop completes.
   var previousChild: (pgid: Int32, start: Double)?

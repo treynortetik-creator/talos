@@ -237,6 +237,8 @@ red_verdict() {
   for sha in $(git rev-list --first-parent -n 20 "refs/remotes/$REMOTE/$BRANCH" 2>/dev/null); do
     rows="$(statuses_of "$sha")" || { echo "unreadable ${sha:0:7}" >"$RED_WHY_FILE" 2>/dev/null; return 0; }
     ci="$(grep -E '^(local-ci|report-ci)/' <<<"$rows")"
+    # a quick check's error (the Mac slept, cancelled, swept) is no verdict, as the same error of a job is none in ci_classify
+    ci="$(grep -vE '^local-ci/quick'$'\t''error'$'\t' <<<"$ci" || true)"
     grep -q '^local-ci/' <<<"$ci" || continue # no CI run on this commit (nothing yet, or skipped as superseded)
     ! awk -F'\t' '$2 == "pending" { f = 1 } END { exit !f }' <<<"$ci" || continue # not finished
     failed="$(awk -F'\t' '$1 ~ /^local-ci\// && ($2 == "failure" || $2 == "error") && index($3, "not tested:") != 1 { print $1 }' <<<"$ci" | paste -sd, -)"

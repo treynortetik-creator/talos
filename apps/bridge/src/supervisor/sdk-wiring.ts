@@ -115,7 +115,7 @@ export const realClock = {
 }
 
 export function startSdkRunner(d: SdkRunnerPieces) {
-  const desktop = sdkDesktopPath()
+  const desktop = sdkDesktopPath(d.home)
   const h = d.host
   const plan: WorkerPort['launch']['plan'] = (o) => d.port().launch.plan(o)
   const sdk = createSdkRunner({

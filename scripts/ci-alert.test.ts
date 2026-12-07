@@ -1441,3 +1441,73 @@ describe('ci-alerts.sh watch runs lead-inbox.sh flush in the background, at most
     expect(flushes()).toBe('flush\nflush\n')
   }, 20_000)
 })
+
+// CI_PUSH_MODE=quick (docs/CI-LOCAL.md, "--quick"): a push posts local-ci/quick and none of the six. A red one is a red main, as a
+// red local-ci/* is; a passing one ends the red streak but is not green, and green stays where the last full run left it.
+describe('ci-runner.sh alert: local-ci/quick', () => {
+  const quickOnly = (s: ReturnType<typeof setup>, sha: string, state: string) => s.status(sha, { quick: state })
+  it('a red quick check is main RED: one message naming quick and its failing tests; a later quick pass ends it without moving green', () => {
+    const s = setup()
+    const c1 = s.commit('base: a full run passed here')
+    s.green(c1)
+    expect(s.alert(c1).status).toBe(0)
+    expect(s.alerts()).toEqual([])
+
+    const c2 = s.commit('web: breaks lint')
+    quickOnly(s, c2, 'failure')
+    s.log(c2, 'quick', ' FAIL  |web| a.test.ts > one test')
+    expect(s.alert(c2).status).toBe(0)
+    expect(s.alerts()).toHaveLength(1)
+    const m = s.read(s.alerts()[0] as string)
+    expect(m).toContain(`main is RED at ${c2.slice(0, 7)}: quick`)
+    expect(m).toContain('|web| a.test.ts > one test')
+    expect(m).toContain(`commits since the last green ${c1.slice(0, 7)}:`)
+
+    // still red on the next commit: silent (the streak goes on)
+    const c3 = s.commit('web: still broken')
+    quickOnly(s, c3, 'failure')
+    s.alert(c3)
+    expect(s.alerts()).toHaveLength(1)
+
+    // the fix: its quick check passes. One line that says the quick check, not green; and the streak file keeps the old green
+    const c4 = s.commit('web: the fix')
+    quickOnly(s, c4, 'success')
+    const before = s.alerts()
+    expect(s.alert(c4).status).toBe(0)
+    const again = s.alerts().filter((f) => !before.includes(f))
+    expect(again).toHaveLength(1)
+    const line = s.read(again[0] as string)
+    expect(line).toContain(`main's quick check passes again at ${c4.slice(0, 7)} (red since ${c2.slice(0, 7)}`)
+    expect(line).not.toContain('main is green again')
+    const streak = readFileSync(join(s.cache, 'main-streak'), 'utf8')
+    expect(streak).toContain('state=green')
+    expect(streak).toContain(`green=${c1}`) // never the quick commit
+
+    // a second red after that alerts again (the streak really ended)
+    const c5 = s.commit('web: broken again')
+    quickOnly(s, c5, 'failure')
+    s.alert(c5)
+    expect(s.alerts()).toHaveLength(3)
+  })
+
+  it('a quick pass alone is no verdict and no alert (it is not green), and a quick pass beside the six changes nothing', () => {
+    const s = setup()
+    const c1 = s.commit('only quick')
+    quickOnly(s, c1, 'success')
+    const r = s.alert(c1)
+    expect(r.status).toBe(0)
+    expect(s.alerts()).toEqual([])
+    const c2 = s.commit('quick and a red six')
+    s.status(c2, {
+      quick: 'success',
+      check: 'failure',
+      mod: 'success',
+      browser: 'success',
+      image: 'success',
+      desktop: 'success',
+      mobile: 'success',
+    })
+    s.alert(c2)
+    expect(s.read(s.alerts()[0] as string)).toContain(`main is RED at ${c2.slice(0, 7)}: check`)
+  })
+})

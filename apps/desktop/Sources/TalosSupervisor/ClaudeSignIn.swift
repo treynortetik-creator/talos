@@ -167,11 +167,16 @@ public final class ClaudeSignInCoordinator: @unchecked Sendable {
   }
 
   private func finish(_ o: ClaudeSignInPlan.Outcome) {
-    lock.withLock {
+    // One lock for both: "not running" and "finished" must show together. Two locks left a gap where a reader saw a stopped sign-in still
+    // "waiting", and a new `start` in it had its "waiting" written over by this old end.
+    let cbs: [@Sendable () -> Void] = lock.withLock {
       task = nil
       session = nil
+      guard _state != .finished(o) else { return [] }
+      _state = .finished(o)
+      return (_onChange.map { [$0] } ?? []) + Array(observers.values)
     }
-    set(.finished(o))
+    for cb in cbs { cb() }
   }
 
   /// The code the owner typed goes into the login's pty; it is not kept.

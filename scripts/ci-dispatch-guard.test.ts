@@ -250,10 +250,7 @@ describe('ci-runner.yml: the dispatch guard is wired in', () => {
     expect(wait).toBeGreaterThan(0)
     expect(wait).toBeLessThan(job.indexOf('run: exec bash scripts/ci-runner.sh run'))
     expect(job).toMatch(/- id: dispatch\n/)
-    const runStep = job.slice(
-      job.indexOf('- name: Run scripts/ci-local.sh'),
-      job.indexOf('run: exec bash scripts/ci-runner.sh run'),
-    )
+    const runStep = job.slice(job.indexOf('- id: run-ci'), job.indexOf('run: exec bash scripts/ci-runner.sh run'))
     expect(runStep).toContain("if: ${{ success() && steps.dispatch.outputs.superseded != 'true' }}")
     expect(job).toContain("needs.plan.outputs.fallback != '' && steps.dispatch.outputs.superseded != 'true'")
   })

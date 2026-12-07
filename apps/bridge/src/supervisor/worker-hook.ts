@@ -332,7 +332,7 @@ export type ReleaseHook =
       verified: { hook: string; helper: string | null; state: Record<string, string> | null }
       rooted?: true
     }
-  | { problem: string }
+  | { problem: string; absent?: true }
 
 /**
  * The hook of the active sealed kit release, or why there is none a session may run. `inside` are folders the release must not
@@ -361,7 +361,8 @@ function checkRelease(
 ): ReleaseHook {
   const fix = rooted ? UPDATE_THE_KIT : `install a sealed release with: ${installReleaseCommand(vendor)}`
   const real = realOrNull(join(vendor, 'current'))
-  if (!real) return { problem: `this install has no sealed kit release (${join(vendor, 'current')}); ${fix}` }
+  if (!real)
+    return { problem: `this install has no sealed kit release (${join(vendor, 'current')}); ${fix}`, absent: true }
   const releases = realOrNull(join(vendor, 'releases'))
   if (!releases || dirname(real) !== releases)
     return {
@@ -409,7 +410,7 @@ function checkRelease(
     try {
       st = lstatSync(p)
     } catch {
-      return { problem: `the kit release has no ${p}; ${fix}` }
+      return { problem: `the kit release has no ${p}; ${fix}` } // a sealed release missing a file: damage, never retried
     }
     if (st.isSymbolicLink())
       return { problem: `the kit release's ${p} is a link, not part of a sealed release; ${fix}` }

@@ -950,6 +950,34 @@ describe('guard decisions', () => {
       expect(OS_SANDBOX_DENY_WRITE).toContain('desktop-settings-handoff.json')
     })
   })
+  describe("the Mac app's session-id hand-off: a planted one would point Main at another conversation", () => {
+    test('desktop-session-handoff.json is never written by a shell or a file tool, and is write-denied in the OS sandbox', () => {
+      const f = join(home, 'desktop-session-handoff.json')
+      for (const c of [
+        `echo '{"v":1,"id":"00000000-0000-4000-8000-000000000001"}' > ${f}`,
+        `cd ${home} && printf x >> desktop-session-handoff.json`,
+        `tee ${f}`,
+        `cp /tmp/forged.json ${f}`,
+        `rm ${f}`,
+      ])
+        expect(bash(c), c).toBeDefined()
+      for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), tool).toBeDefined()
+      expect(bash(`cat ${f}`), 'reading stays allowed').toBeUndefined()
+      expect(denyRules(cfg)).toContain(`Edit(/${real(f)})`)
+      expect(OS_SANDBOX_DENY_WRITE).toContain('desktop-session-handoff.json')
+    })
+    test.each(['desktop-session-handoff.json.taken', 'desktop-settings-handoff.json.taken'])(
+      "%s (the app's take-aside name) is never written by a shell or a file tool, and is write-denied in the OS sandbox",
+      (n) => {
+        const f = join(home, n)
+        for (const c of [`echo x > ${f}`, `cd ${home} && printf x >> ${n}`, `cp /tmp/forged.json ${f}`, `rm ${f}`])
+          expect(bash(c), c).toBeDefined()
+        for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), tool).toBeDefined()
+        expect(denyRules(cfg)).toContain(`Edit(/${real(f)})`)
+        expect(OS_SANDBOX_DENY_WRITE).toContain(n)
+      },
+    )
+  })
   describe('the sign-in files: a session that wrote one could fake a card, and one that read one could take the code', () => {
     const names = ['signin.json', 'signin-answer.json', 'signin-app.json', 'signin-answer.json.taken']
     test.each(names)('%s is never touched by a command or a file tool', (n) => {

@@ -129,6 +129,32 @@ job_bases() {
   printf '%s' "$out"
 }
 
+# quick_base <repo> <head>: the commit the quick check (ci-local.sh --quick) compares its unit tests with: the newest first-parent
+# ancestor (30 commits at most, from the parent of <head>, or the merge-base of a commit not on main) that has a passed local-ci/quick
+# or a passed full local-ci/check ("passed on ...", a skipped one is not a pass), whichever is nearer. A failed, pending or missing
+# result of either is walked past, so what that commit changed is in the diff. Prints the sha (rc 0); prints nothing and returns 1
+# when there is none, when <head> already has statuses of an earlier run (a rerun), or when a status or a commit cannot be read:
+# the caller then runs the WHOLE unit run, never none (job_quick).
+quick_base() {
+  local head mb start c rows t=$'\t' line st desc
+  [ -n "$1" ] && command -v gh >/dev/null 2>&1 || return 1
+  head="$(git rev-parse --verify -q "$2^{commit}")" || return 1
+  rows="$(earlier_rows "$1" "$head")" || return 1
+  [ -z "$rows" ] || return 1
+  mb="$(git merge-base origin/main "$head" 2>/dev/null)" || return 1
+  if [ "$mb" = "$head" ]; then start="$(git rev-parse --verify -q "$head^")" || return 1; else start="$mb"; fi
+  for c in $(git rev-list --first-parent -n 30 "$start" 2>/dev/null); do
+    rows="$(status_rows "$1" "$c")" || return 1
+    for j in quick check; do
+      line="$(grep -m1 "^local-ci/$j$t" <<< "$rows")" || line=""
+      [ -n "$line" ] || continue
+      st="${line#*$t}" desc="${st#*$t}" st="${st%%$t*}"
+      case "$st:$desc" in "success:passed on "*) printf '%s\n' "$c"; return 0 ;; esac
+    done
+  done
+  return 1
+}
+
 # plan <repo> <head>: line 1 the jobs to run, line 2 why, line 3 "kit-tests: skip|run", then "skip <job> <sha>" for each job
 # that skips, with the commit where it last passed, then "base <job> <sha>" for every job that has a base. A job runs unless it has a base and affected_jobs (the one list of which paths
 # reach which job) says the diff from that base cannot reach it. check, mod and image are reached by every diff, so they always
@@ -170,6 +196,7 @@ plan() {
 case "${1:-}" in
   jobs) affected_jobs "${2:-}" "${3:-HEAD}" ;;
   plan) plan "${2:-}" "${3:-HEAD}" ;;
+  quick-base) quick_base "${2:-}" "${3:-HEAD}" ;;
   kit) kit_affected "${2:-}" "${3:-HEAD}" ;;
   *) sed -n '2,13p' "$0"; exit 64 ;;
 esac

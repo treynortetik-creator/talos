@@ -1460,6 +1460,7 @@ describe('a start whose permission hook cannot run (refused and told, never a si
     expect('refused' in w.plan && w.plan.refused.hookMissing).toBe(
       `this install has no sealed kit release (${join(vendor, 'current')}); install a sealed release with: ${installReleaseCommand(vendor)}`,
     )
+    expect('refused' in w.plan && w.plan.refused.hookAbsent).toBe(true)
     expect(existsSync(join(w.talosHome, 'workers', '_hook'))).toBe(false)
   })
   describe('on a Talos distro (root keeps the kit): root’s file runs where it is, never a copy (Fable R2-3)', () => {

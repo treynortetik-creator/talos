@@ -47,6 +47,7 @@ import {
   type WorkerLifecycle,
   type WorkerSnapshot,
 } from '../worker-lifecycle/index.ts'
+import { handOffConversationSeen, handOffSessionId } from './desktop-session-handoff.ts'
 import { firstStartWiring } from './first-start-wiring.ts'
 import { buildLaunchEnv, processEnv } from './launch-env.ts'
 import { isMacAppHome, readSupervisorConfig } from './main-config.ts'
@@ -117,8 +118,21 @@ export { readSupervisorConfig } from './main-config.ts'
 /** The last session ids kept (the Mac keeps 5). */
 const PREVIOUS_IDS_KEPT = 5
 
+function handOff(home: string, write: () => void): void {
+  try {
+    write()
+  } catch (err) {
+    auditTo(join(home, SUPERVISOR_FILES.log))('session_handoff_write_failed', {
+      error: String((err as Error)?.message ?? err),
+    })
+  }
+}
+
 /** Records a new session id (the old one, if any, joins previous_ids), keeping every other field as the owner wrote it. */
-export function saveSessionId(home: string, id: string): void {
+export function saveSessionId(home: string, id: string, userHome?: string): void {
+  // the Mac app's own home: leave the id for the app too (read before supervisor.json changes); a failed hand-off is audited and
+  // supervisor.json is still written
+  if (userHome !== undefined) handOff(home, () => handOffSessionId(home, userHome, id))
   const path = join(home, SUPERVISOR_FILES.config)
   const o = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
   const s = (o.session ?? {}) as { id?: string; previous_ids?: string[] }
@@ -129,7 +143,8 @@ export function saveSessionId(home: string, id: string): void {
 }
 
 /** Records that the session `id` has had a conversation, only while it is still the configured one; every other field as written. */
-export function markConversationSeen(home: string, id: string): void {
+export function markConversationSeen(home: string, id: string, userHome?: string): void {
+  if (userHome !== undefined) handOff(home, () => handOffConversationSeen(home, userHome, id))
   const path = join(home, SUPERVISOR_FILES.config)
   const o = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
   const s = (o.session ?? {}) as { id?: string; conversation_seen?: boolean; had_turn?: boolean }
@@ -559,8 +574,8 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
       session: MAIN_TMUX_SESSION,
       // read at every start; settings that cannot be read start nothing (never quietly the defaults)
       config: () => readSupervisorConfig(home, userHome),
-      saveSessionId: (id) => saveSessionId(home, id),
-      markConversationSeen: (id) => markConversationSeen(home, id),
+      saveSessionId: (id) => saveSessionId(home, id, userHome),
+      markConversationSeen: (id) => markConversationSeen(home, id, userHome),
       // built again at every start: an owner who changes a profile and restarts gets the change
       // Main's bridge uses this supervisor's Talos home (it writes the status.json read here), unless the settings name another
       // the tray's sign-in, read at every start (oauth-token.ts): never logged
@@ -680,7 +695,9 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
       sdk: sdkLink,
       audit: configReaders.auditMove,
     }))
-  const makeLifecycle = () => createWorkerLifecycle(getWorkerPort(), realClock)
+  // A Mac's panes, workers.json and the pane threads' wake and control files are the app's (its WorkerManager): this supervisor runs Main and
+  // the SDK runner only there. A pane lifecycle here would refuse every thread and publish that over the app's file every pass.
+  const makeLifecycle = (): WorkerLifecycle | null => (mac ? null : createWorkerLifecycle(getWorkerPort(), realClock))
   let workersNow: WorkerSnapshot | null = null // workers.json as last published
   const workers = {
     entry: (id: string) => workersNow?.file.threads[id],
@@ -733,10 +750,13 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     userHome,
   )
   // the bridge is another process: what happens to a session reaches it as lines in worker-events.jsonl (event-log.ts)
-  void logWorkerEvents(started.lifecycle, { home, audit })
-  void (async () => {
-    for await (const s of started.lifecycle.observe()) workersNow = s
-  })()
+  const panes = started.lifecycle
+  if (panes) {
+    void logWorkerEvents(panes, { home, audit })
+    void (async () => {
+      for await (const s of panes.observe()) workersNow = s
+    })()
+  } else audit('pane_lifecycle_off', { why: 'the app runs the pane threads' })
   let stopping = false
   let done: () => void = () => {}
   const finished = new Promise<void>((r) => {

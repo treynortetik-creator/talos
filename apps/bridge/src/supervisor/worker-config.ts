@@ -95,7 +95,7 @@ export function workerConfigReaders(
   mainEnv: () => Record<string, string>,
 ) {
   const moves = new DefaultMoveAudit(audit)
-  const desktop = sdkDesktopPath(userHome)
+  const desktop = sdkDesktopPath(home, userHome)
   let droppedSaid = '' // the config.threads entries last said to be ignored
   const fencedFolders = threadFolderReader(home)
   const readConfig = (): unknown => JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'))

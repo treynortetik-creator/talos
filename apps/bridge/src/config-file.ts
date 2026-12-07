@@ -161,7 +161,7 @@ export class ConfigFile {
     if (!r.ok) throw new Error(r.message)
     // no switch written, no thread on its own session (it never ran): written so on the next write (thread-sessions.ts)
     this.current = clearUnswitchedSessions(r.config)
-    this.defaultOn = readSdkDefault(this.current, sdkDesktopPath(this.roots.home))
+    this.defaultOn = readSdkDefault(this.current, sdkDesktopPath(this.roots.talosHome, this.roots.home))
     this.keepSwitch(this.current)
     this.seenMtime = mtimeMs(this.path)
     return this.current
@@ -191,7 +191,7 @@ export class ConfigFile {
   private noticeRuntime(base: AgentConfigT | undefined, changed: boolean) {
     if (!this.current) return
     const previous = this.defaultOn
-    this.defaultOn = readSdkDefault(this.current, sdkDesktopPath(this.roots.home))
+    this.defaultOn = readSdkDefault(this.current, sdkDesktopPath(this.roots.talosHome, this.roots.home))
     if (base && (changed || previous !== this.defaultOn)) this.runtimeSetBy(base, this.current, () => false, previous)
   }
 
@@ -343,7 +343,7 @@ export class ConfigFile {
       clearUnswitchedSessions(writeSwitchOnFirstUse(base, clearArchivedSessions(checked.config))),
       opts.setsTrustMode === true,
     )
-    this.defaultOn = readSdkDefault(this.current, sdkDesktopPath(this.roots.home))
+    this.defaultOn = readSdkDefault(this.current, sdkDesktopPath(this.roots.talosHome, this.roots.home))
     if (!opts.flip) this.runtimeSetBy(base, this.current, () => false, previous)
     return this.current
   }

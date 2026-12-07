@@ -125,6 +125,8 @@ export type WorkerPlan =
         mainRestricted?: string
         /** The session's permission hook cannot run (why). */
         hookMissing?: string
+        /** With `hookMissing`: there is no sealed kit release at all yet (no `current`), so one may appear by itself. Never set for a seal problem or a release missing a file. */
+        hookAbsent?: true
       }
     }
 
@@ -158,6 +160,7 @@ export type WorkerStartRefusal = {
   mainSettingsUnreadable?: string
   mainRestricted?: string
   hookMissing?: string
+  hookAbsent?: true
 }
 
 /**

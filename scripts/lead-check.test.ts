@@ -120,6 +120,36 @@ describe('lead-check.sh', () => {
     expect(b.run().code).toBe(0)
   })
 
+  it('local-ci/quick (CI_PUSH_MODE=quick): a pass on a newer commit is its verdict and ends an older failure; a failure is red, an error is not (R1-1, R2-1)', () => {
+    const b = box()
+    b.set([
+      { sha: A, states: { quick: 'success' } },
+      { sha: B, states: { quick: 'failure' } },
+    ])
+    const g = b.run()
+    expect(g.out).toContain('main=green sha=aaaaaaa failing=-')
+    expect(g.code).toBe(0)
+    // the failure alone is red
+    const c = box()
+    c.set([{ sha: A, states: { quick: 'failure' } }])
+    const r = c.run()
+    expect(r.out).toContain('main=red sha=aaaaaaa failing=quick')
+    expect(r.code).toBe(1)
+    // R2-1: an error of it (a slept Mac, a cancel, a sweep) is no verdict, whatever it says: the walk goes on to the older commit
+    for (const st of ['error', 'error the', 'error not', 'error ended']) {
+      const n = box()
+      n.set([
+        { sha: A, states: { quick: st } },
+        { sha: B, states: { quick: 'success' } },
+      ])
+      expect(n.run().out, st).toContain('main=green sha=bbbbbbb')
+    }
+    // a pass beside a pending six is not final
+    const m = box()
+    m.set([{ sha: A, states: { quick: 'success', check: 'pending' } }])
+    expect(m.run().out).toContain('main=pending')
+  })
+
   it('an unreadable inbox or GitHub: exit 2', () => {
     const b = box()
     b.set([{ sha: A, states: all('success') }], '', 2)

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import type { AgentConfigT, MainLaunchConfig } from '@talos-app/protocol'
-import { desktopJsonPath } from '../app-managed.ts'
+import { desktopJsonPath, macAppHome } from '../app-managed.ts'
 import { readJsonFile } from '../fsutil.ts'
 import { fleetLeadThread } from '../peer/fleet.ts'
 import { readSdkDefault, sdkDesktopPath } from '../sdk-thread/default-runtime.ts'
@@ -15,12 +15,7 @@ type RuntimeRead = { runtime: 'cli' | 'sdk'; explicit: boolean } | { error: stri
  * The Talos home the Mac app runs (TalosHomeChange.home in the app): desktop.json's `env.TALOS_APP_HOME`, else ~/.config/talos/app. The
  * app's own process environment is not visible here; a home set only there reads as not the app's (the Linux rule then applies).
  */
-export function macAppHome(userHome: string): string {
-  const file = readJsonFile<{ env?: { TALOS_APP_HOME?: unknown } }>(desktopJsonPath(userHome))
-  const set = file?.env?.TALOS_APP_HOME
-  const raw = typeof set === 'string' && set !== '' ? set : join(userHome, '.config', 'talos', 'app')
-  return resolve(raw === '~' ? userHome : raw.startsWith('~/') ? join(userHome, raw.slice(2)) : raw)
-}
+export { macAppHome }
 
 /**
  * Does this supervisor take the Mac's behaviour (the app runs Main's pane, the app's signal files and lock count, no tmux needed)? Only
@@ -72,7 +67,7 @@ export function readSupervisorConfig(
   // The Mac's desktop.json speaks only for the app's own home (isMacAppHome), so that is the only home it defaults for: it feeds
   // `sdk_default` and the permission-mode carry-over. A caller that passes a path (a test seam) is believed over isMacAppHome.
   desktop = isMacAppHome(home, userHome)
-    ? sdkDesktopPath(userHome, superviseHost.platform as NodeJS.Platform)
+    ? sdkDesktopPath(home, userHome, superviseHost.platform as NodeJS.Platform)
     : undefined,
   warn: (message: string) => void = (m) => console.error(`[supervisor] ${m}`),
 ): MainLaunchConfig | { error: string } {
@@ -168,10 +163,29 @@ export function readSupervisorConfig(
     autoConfirmRestart: (o.auto_confirm_restart as boolean | undefined) ?? true,
     startOnLaunch: (o.start_on_launch as boolean | undefined) ?? true,
     workers: o.workers !== false,
-    session: {
+    session: appSession(macDesktop) ?? {
       id: (session.id as string | null | undefined) ?? null,
       previousIds: (session.previous_ids as string[] | undefined) ?? [],
       conversationSeen: session.conversation_seen === true || session.had_turn === true,
     },
+  }
+}
+
+/**
+ * Main's session on the Mac app's own home: the app keeps it in desktop.json (DesktopConfig.Session), and supervisor.json can be stale.
+ * Used only when desktop.json has a valid session id; anything else falls back to supervisor.json. The app's `conversation_seen` is the
+ * id whose conversation file it has seen (a string, not a flag), so this session has had a turn exactly when it names this id.
+ */
+function appSession(macDesktop: string | undefined): MainLaunchConfig['session'] | undefined {
+  if (!macDesktop) return undefined
+  const file = readJsonFile<{ session?: unknown }>(macDesktop)
+  const s = file !== null && typeof file === 'object' && !Array.isArray(file) ? file.session : undefined
+  if (s === null || typeof s !== 'object' || Array.isArray(s)) return undefined
+  const { id, previous_ids, conversation_seen } = s as Record<string, unknown>
+  if (!isSessionId(id)) return undefined
+  return {
+    id,
+    previousIds: Array.isArray(previous_ids) ? previous_ids.filter(isSessionId) : [],
+    conversationSeen: conversation_seen === id,
   }
 }

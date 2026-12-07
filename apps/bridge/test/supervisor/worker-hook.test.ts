@@ -158,6 +158,7 @@ describe('the source: the active sealed kit release, never the checkout (R1-1)',
   it('no release: refused, naming the one command that installs one (and that command really does)', () => {
     const vendor = join(tmp(), 'kit')
     const r = releaseHook(vendor)
+    expect('absent' in r && r.absent).toBe(true) // the one kind of problem that may clear by itself (the SDK retry)
     expect('problem' in r && r.problem).toBe(
       `this install has no sealed kit release (${join(vendor, 'current')}); install a sealed release with: ${installReleaseCommand(vendor)}`,
     )
@@ -181,7 +182,18 @@ describe('the source: the active sealed kit release, never the checkout (R1-1)',
       chmodSync(p, statSync(p).mode | 0o200)
       const r = releaseHook(vendor)
       expect('problem' in r && r.problem, target).toContain('can be written, so the release is not sealed')
+      expect('absent' in r, 'a seal problem is never "absent"').toBe(false)
     }
+  })
+  it('a sealed release missing its hook file is refused and is never "absent" (damage, not a release yet to come)', () => {
+    const vendor = sealedRelease({ fresh: true })
+    const hooks = join(vendor, 'releases', '9.9.9-test', 'talos-kit', 'hooks')
+    chmodSync(hooks, statSync(hooks).mode | 0o200)
+    rmSync(join(hooks, 'permission-relay.py'))
+    chmodSync(hooks, statSync(hooks).mode & ~0o222)
+    const r = releaseHook(vendor)
+    expect('problem' in r && r.problem).toContain('the kit release has no')
+    expect('absent' in r, 'a release missing a file is never "absent"').toBe(false)
   })
   it('a `current` that points outside releases/, or at a link in place of the hook, is refused', () => {
     const vendor = sealedRelease({ fresh: true })

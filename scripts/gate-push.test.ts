@@ -1537,6 +1537,43 @@ describe('--red-main: a fix for a red main goes first, once per machine per red,
     expect(r.calls().some((c) => c.startsWith('jump '))).toBe(false)
   })
 
+  it('a red local-ci/quick (a push in CI_PUSH_MODE=quick) is main red: --red-main goes first, naming quick; a passing one is not red', () => {
+    const r = setup()
+    r.change(r.clone, { 'apps/web/src/b.ts': 'y\n' })
+    const t = tip(r)
+    const p = r.gatePush(statuses(r, { [t]: [['local-ci/quick', 'failure']] }), ['--red-main'])
+    expect(p.code, p.err).toBe(0)
+    expect(p.err).toContain(`red-main: cyclops goes first for red ${t.slice(0, 7)} (local-ci/quick)`)
+    expect(
+      r.calls().some((c) => c.startsWith('jump ')),
+      r.calls().join('\n'),
+    ).toBe(true)
+    // a quick pass is a finished run with nothing failed: not red
+    const u = setup()
+    u.change(u.clone, { 'apps/web/src/b.ts': 'y\n' })
+    const tu = tip(u)
+    const q = u.gatePush(statuses(u, { [tu]: [['local-ci/quick', 'success']] }), ['--red-main'])
+    expect(q.code).toBe(1)
+    expect(q.err).toContain(
+      `--red-main: main is not red: its newest finished CI run (${tu.slice(0, 7)}) has no failed status`,
+    )
+  })
+
+  it('R2-1: a local-ci/quick error (the Mac slept, a cancel, a sweep) is no verdict: not red, --red-main refuses it like a commit with no run', () => {
+    for (const why of [
+      'the Mac slept during the run; result not trusted, re-run',
+      'ended before this job reported (cancelled or interrupted); re-run',
+    ]) {
+      const r = setup()
+      r.change(r.clone, { 'apps/web/src/b.ts': 'y\n' })
+      const t = tip(r)
+      const p = r.gatePush(statuses(r, { [t]: [['local-ci/quick', 'error', why]] }), ['--red-main'])
+      expect(p.code, why).toBe(1)
+      expect(p.err).toContain('--red-main: main is not red: no finished CI run on its last 20 commits')
+      expect(p.err).not.toContain('goes first')
+    }
+  })
+
   it('a gating red beside a report-only red is red, and names only the gating context', () => {
     const r = setup()
     r.change(r.clone, { 'apps/web/src/b.ts': 'y\n' })

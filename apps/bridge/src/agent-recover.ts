@@ -160,6 +160,7 @@ export async function onAgentRecover(
   try {
     if (parsed.data === 'restart') {
       const proof = buildAgentRequestProof(raw)
+      ctx.store.kvSet(key(f.control_id), 'pending')
       writeAgentRequest(ctx.paths.home, f.control_id, ctx.clock.now(), proof ? { proof } : {})
     } else {
       if (!supportsPhoneMainControl(ctx)) {

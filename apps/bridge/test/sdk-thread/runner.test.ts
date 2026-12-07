@@ -93,6 +93,7 @@ function rig(
     saved?: boolean
     idleParkMin?: number
     planRefused?: boolean
+    planThrowsFor?: string
     initFails?: string
     readFile?: (p: string) => string | null
     pinned?: string | null
@@ -139,6 +140,7 @@ function rig(
     runtime: o.runtime ?? (() => 'sdk'),
     plan: (r) => {
       plans.push(r)
+      if (o.planThrowsFor === r.thread.id) throw new Error('the launch plan threw')
       if (o.planRefused) return { refused: { code: 'start_failed', detail: 'no hook' } }
       return {
         launch: {
@@ -752,6 +754,39 @@ describe('a bridge restart', () => {
     await restored
   })
 
+  it('leaves a thread whose restore plan throws failed and available for a CLI handoff', async () => {
+    const store = new MemStore()
+    store.map.set('trip', was('live', { owed: true }))
+    store.map.set('work', was('live', { owed: true }))
+    const handed = new Map<string, string>()
+    let runtime: 'sdk' | 'cli' = 'sdk'
+    const r = mk({
+      store,
+      handed,
+      planThrowsFor: 'trip',
+      threads: [FAKE_THREAD, WORK],
+      runtime: (id) => (id === 'trip' ? runtime : 'sdk'),
+    })
+    await Promise.all([r.runner.restore(), r.runner.park('trip', 'owner')])
+    expect(r.runner.stateOf('work')).toBe('running')
+    expect(stored(r)?.entry).toMatchObject({
+      state: 'failed',
+      error: { code: 'start_failed', detail: 'the launch plan threw' },
+    })
+    expect(stored(r)?.owed).toBe(true)
+    expect(r.audits).toContainEqual([
+      'sdk_restore_failed',
+      { thread: 'trip', error: 'Error: the launch plan threw', runtime: 'sdk' },
+    ])
+
+    runtime = 'cli'
+    expect(await r.runner.notify('trip')).toBe('not_sdk')
+    await r.runner.switchOut('trip')
+    expect(r.runner.owns('trip')).toBe(false)
+    expect(handed.get('trip')).toBe(SID(5))
+    expect(stored(r)).toBeUndefined()
+  })
+
   it('resumes the saved conversation for a wake queued just before restore', async () => {
     const old = was('live')
     old.entry.pane_pid = 2147483647
@@ -939,6 +974,48 @@ describe('the owner’s stop', () => {
     expect(r.sdk.children.length).toBe(1)
   })
 
+  it('refuses a late spawn while stopping a starting query and never records its pid', async () => {
+    const init = Promise.withResolvers<unknown>()
+    const interrupt = Promise.withResolvers<undefined>()
+    const r = mk({
+      wrapQuery(q) {
+        q.initializationResult = () => init.promise
+        q.interrupt = () => interrupt.promise
+      },
+    })
+    const spawn = () => ({ pid: 2147483647, stdio: [], once() {} })
+    const spawnProcess = spyOn({ spawn }, 'spawn')
+    const runner = new SdkThreadRunner({
+      ...r.port,
+      proc: { spawn: spawnProcess as never, startOf: () => 'late child' },
+    })
+    const save = spyOn(r.store, 'save')
+    const starting = runner.notify('trip')
+    await flush()
+    expect(runner.stateOf('trip')).toBe('starting')
+    const stopping = runner.stop('trip')
+    try {
+      expect(runner.stateOf('trip')).toBe('stopping')
+      const options = r.sdk.last().options as Parameters<SdkQueryFn>[0]['options']
+      expect(() =>
+        options.spawnClaudeCodeProcess!({
+          command: 'claude',
+          args: [],
+          env: {},
+          signal: new AbortController().signal,
+        }),
+      ).toThrow('this start was replaced')
+      expect(spawnProcess).not.toHaveBeenCalled()
+    } finally {
+      interrupt.resolve(undefined)
+      init.resolve({ account: { subscriptionType: 'max' } })
+      await Promise.all([stopping, starting])
+    }
+    expect(r.sdk.last().closed).toBe(true)
+    expect(runner.stateOf('trip')).toBe('off')
+    expect(save.mock.calls.map(([, saved]) => saved.entry.pane_pid)).not.toContain(2147483647)
+  })
+
   it('settles a stop when close leaves the iterator open and no process was registered', async () => {
     const r = mk({
       wrapQuery(q) {
@@ -966,6 +1043,28 @@ describe('the owner’s stop', () => {
     await r.runner.stop('trip')
     expect(r.runner.stateOf('trip')).toBe('off')
     expect(stored(r)?.entry.error).toBeNull()
+  })
+
+  it.each([false, true])('keeps only later work after stopping a started steer (later message: %s)', async (later) => {
+    const r = mk({
+      wrapQuery(q) {
+        q.interrupt = async () => undefined
+      },
+    })
+    await r.runner.notify('trip')
+    await r.runner.notify('trip')
+    const child = r.sdk.last()
+    child.finishTurn()
+    await flush()
+    child.assistant('The steer is running')
+    await flush()
+    if (later) await r.runner.notify('trip')
+
+    await r.runner.stop('trip')
+    expect(stored(r)?.owed).toBe(later)
+    await r.runner.restart('trip', false)
+    await flush()
+    expect(words(r)[1]).toEqual(later ? [WORKER_POINTER_TEXT] : [])
   })
 
   it('keeps the pointer that is owed through a stop: the next start delivers it', async () => {

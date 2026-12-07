@@ -55,7 +55,7 @@ function descendantsOf(rows: ProcessRow[], rootPids: number[]): ProcessRow[] {
 const identity = (r: ProcessRow) => `${r.pid} ${r.started}`
 
 /** What one child started, by pid and start time, recorded from each table read while it runs. */
-function makeTracker(cliPid: number, audit?: CleanupAudit) {
+function makeTracker(cliPid: number, audit?: CleanupAudit, report?: (text: string) => void) {
   const tracked = new Map<string, ProcessRow>()
   // After exit the child's pid may belong to an unrelated process, so only tracked jobs are roots then.
   const record = (rows: ProcessRow[], cliRunning: boolean) => {
@@ -69,7 +69,7 @@ function makeTracker(cliPid: number, audit?: CleanupAudit) {
     for (const row of descendantsOf(rows, roots)) tracked.set(identity(row), row)
     return running
   }
-  return { pid: cliPid, tracked, record, audit, attempts: 0 }
+  return { pid: cliPid, tracked, record, audit, report, attempts: 0 }
 }
 
 export type CleanupAudit = (event: string, fields: Record<string, string>) => void
@@ -93,6 +93,9 @@ export type WatchDeps = {
   read?: ReadTable
   /** How often the table is read while a child works. */
   pollMs?: number
+  /** How long to confirm signalled descendants before deferring to the background poll. */
+  confirmMs?: number
+  sleep?: (ms: number) => Promise<void>
   /** Test seam: how a leftover is ended. */
   kill?: KillRow
 }
@@ -103,6 +106,7 @@ export type WatchDeps = {
  */
 export function makeDescendantWatch(d: WatchDeps = {}) {
   const read = () => (d.read ?? readProcessTable)().catch((): ProcessRow[] => [])
+  const sleep = d.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   const pollMs = d.pollMs ?? 1000
   const key = (pid: number, start: string) => `${pid}:${start}`
   const live = new Map<string, ReturnType<typeof makeTracker>>()
@@ -120,15 +124,33 @@ export function makeDescendantWatch(d: WatchDeps = {}) {
     return next
   }
   type Tracker = ReturnType<typeof makeTracker>
-  const finish = (t: Tracker, rows: ProcessRow[]): Cleanup => {
+  const finish = (t: Tracker, rows: ProcessRow[], signalled?: Set<string>): Cleanup => {
     t.record(rows, false)
     if (!t.tracked.size) return 'gone'
     if (!rows.length) return 'unknown'
     const owner = own(rows)
     for (const row of rows) {
-      if (t.tracked.has(identity(row))) (d.kill ?? ((r) => killRow(r, owner)))(row)
+      const id = identity(row)
+      if (!t.tracked.has(id) || signalled?.has(id)) continue
+      if (d.kill) d.kill(row)
+      else killRow(row, owner)
+      signalled?.add(id)
     }
     return 'present'
+  }
+  const confirm = async (t: Tracker): Promise<Cleanup> => {
+    const signalled = new Set<string>()
+    const check = () => serial(async () => finish(t, await read(), signalled))
+    let result = await check()
+    if (result !== 'present') return result
+    const deadline = performance.now() + (d.confirmMs ?? 1000)
+    // A signal can return before the process exits or its parent reaps it. Only table reads hold the shared queue.
+    for (;;) {
+      result = await check()
+      const remaining = deadline - performance.now()
+      if (result === 'gone' || remaining <= 0) return result
+      await sleep(Math.min(25, remaining))
+    }
   }
   const settle = (id: string, t: Tracker, result: Cleanup) => {
     if (result !== 'gone') {
@@ -136,6 +158,11 @@ export function makeDescendantWatch(d: WatchDeps = {}) {
       if (t.attempts++ === 0) t.audit?.('sdk_descendants_deferred', fields)
       if (t.attempts <= MAX_CLEANUP_RETRIES) return
       t.audit?.('sdk_descendants_abandoned', fields)
+      t.report?.(
+        result === 'present'
+          ? 'A process started by this session is still running after ten cleanup attempts.'
+          : 'Talos could not confirm that processes started by this session stopped after ten cleanup attempts.',
+      )
     }
     ended.delete(id)
     if (!live.size && !ended.size && timer) {
@@ -151,14 +178,14 @@ export function makeDescendantWatch(d: WatchDeps = {}) {
       if (!working.length && !pending.length) return
       const rows = await read()
       for (const [id, t] of working) if (live.get(id) === t) t.record(rows, true)
-      for (const [id, t] of pending) if (ended.get(id) === t) settle(id, t, finish(t, rows))
+      for (const [id, t] of pending) if (ended.get(id) === t && !sweeping.has(id)) settle(id, t, finish(t, rows))
     }).finally(() => {
       polling = null
     }))
   return {
     /** Starts recording what the child `pid` (just spawned by this process) starts. */
-    track(pid: number, start = '', audit?: CleanupAudit): void {
-      live.set(key(pid, start), makeTracker(pid, audit))
+    track(pid: number, start = '', audit?: CleanupAudit, report?: (text: string) => void): void {
+      live.set(key(pid, start), makeTracker(pid, audit, report))
       timer ??= setInterval(() => void poll(), pollMs)
       timer.unref?.()
     },
@@ -173,8 +200,7 @@ export function makeDescendantWatch(d: WatchDeps = {}) {
       })
     },
     /**
-     * The child ended: what it started that is still the same process is signalled, and the call returns after that. A child that was
-     * never tracked, or was swept already, costs nothing.
+     * Signal surviving identities and confirm their exit within the wait. Stop and the exit callback share this attempt.
      */
     sweep(pid: number, start = ''): Promise<Cleanup> {
       const id = key(pid, start)
@@ -184,14 +210,12 @@ export function makeDescendantWatch(d: WatchDeps = {}) {
       if (!t) return Promise.resolve('gone')
       live.delete(id)
       ended.set(id, t)
-      const done = serial(async (): Promise<Cleanup> => {
-        if (ended.get(id) !== t) return 'gone'
-        let result = finish(t, await read())
-        // Give signals one confirmation read. Further attempts belong to the shared poll.
-        if (result === 'present') result = finish(t, await read())
-        settle(id, t, result)
-        return result
-      }).finally(() => void sweeping.delete(id))
+      const done = confirm(t)
+        .then((result) => {
+          settle(id, t, result)
+          return result
+        })
+        .finally(() => void sweeping.delete(id))
       sweeping.set(id, done)
       return done
     },

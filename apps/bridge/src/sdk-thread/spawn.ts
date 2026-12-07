@@ -23,6 +23,7 @@ export type SpawnDeps = {
   spawn?: SpawnFn
   /** A value that never changes for one process (proc-identity.ts), null when it cannot be read. */
   startOf?: (pid: number) => string | null
+  reportCleanupProblem?: (text: string) => void
   audit?: CleanupAudit
   /** What the child starts is recorded here (default: the process's own watch, descendants.ts). */
   watch?: DescendantWatch
@@ -112,7 +113,7 @@ export function spawnDetached(o: SpawnOptions, d: SpawnDeps = {}): Spawned {
     if (d.allowLaunch && !d.allowLaunch()) gate?.end()
     else if (start === null) child.kill('SIGKILL')
     else if (child.exitCode === null && child.signalCode === null) {
-      watch.track(pid, start, d.audit)
+      watch.track(pid, start, d.audit, d.reportCleanupProblem)
       gate?.end('ready\n')
     }
   })

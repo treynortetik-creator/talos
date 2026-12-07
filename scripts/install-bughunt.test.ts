@@ -247,6 +247,7 @@ describe('installers: the 2026-11-10 bug hunt (P-C1)', () => {
     copyFileSync(join(REPO, 'scripts', 'install-memory.sh'), join(clone, 'scripts', 'install-memory.sh'))
     copyFileSync(join(REPO, 'scripts', 'install-js.sh'), join(clone, 'scripts', 'install-js.sh'))
     copyFileSync(join(REPO, 'scripts', 'install-old-kit.sh'), join(clone, 'scripts', 'install-old-kit.sh'))
+    copyFileSync(join(REPO, 'scripts', 'install-kit-release.sh'), join(clone, 'scripts', 'install-kit-release.sh'))
     symlinkSync(KIT, join(clone, 'kit'))
     // --no-chronos: this fake clone has no apps/chronos, and the finding is about pnpm
     const r = sh(sb, ['bash', join(clone, 'install.sh'), '--no-app', '--dry-run', '--no-chronos'], { cwd: clone })
