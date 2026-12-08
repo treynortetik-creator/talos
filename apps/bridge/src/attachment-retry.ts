@@ -8,6 +8,8 @@ import { shownName } from './notify.ts'
 import { say } from './owner-words.ts'
 import { RelayHttpError } from './relay-http.ts'
 
+import { indexerFor } from './search/install.ts'
+
 const PREFIX = 'attachment_retry:'
 /** The relay keeps an upload this long (docs/bridge.md); after that a retry can only find nothing. */
 export const ATTACHMENT_RETRY_MS = 7 * 24 * 3600_000
@@ -99,6 +101,7 @@ export async function retryAttachment(ctx: BridgeContext, mediaId: string): Prom
   }
   try {
     const d = await ctx.media.download(pending.ref)
+    indexerFor(ctx.store)?.fileDownloaded(mediaId)
     ctx.store.kvDelete(key)
     return `Downloaded ${mediaId} (${pending.ref.mime}) to ${d.path}`
   } catch (e) {

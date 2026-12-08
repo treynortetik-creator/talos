@@ -19,11 +19,11 @@
 // KNOWN LIMITATION: `/clear` typed in a worker's pane starts a new session id that workers.json never learns, so the chip
 // keeps the reading from before the clear until the worker is restarted. Its window stays right too: after the clear the status
 // line rewrites context.json under the NEW session id, which is not the one workers.json names, so the last good window of the
-// named session is kept in memory (per thread, dropped when workers.json names another session or the thread goes) and used while
+// named session is saved beside context.json and used while
 // the file names another one. Falling back to "the newest file in the folder" is
 // not an option: the agent folder is shared with main, so the newest file may be main's.
 //
-// Nothing here starts a process or writes a file. A transcript that is missing or does not read gives a state with no
+// A transcript that is missing or does not read gives a state with no
 // `context`, never an error, and never main's numbers. The state is sent as a scoped `session.state` (SessionState.scope),
 // which only a relay that lists `thread-sessions/1` is sent: an older app's strict SessionState refuses `scope`.
 import { closeSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs'
@@ -37,6 +37,7 @@ import {
   workerContextPath,
 } from '@talos-app/protocol'
 import { claudeConfigDir } from '../claude-dir.ts'
+import { removeFile, writeJsonAtomic } from '../fsutil.ts'
 import { realFileSync } from '../real-file.ts'
 
 /** Read this much of the end of a transcript first, then this much if no reply was in it (one tool result can be huge). */
@@ -175,7 +176,8 @@ export function pathInProjects(claudeDir: string, path: string): string | undefi
 type Cached = { key: string; reading: ContextReading | undefined }
 type Found = { session: string; path: string | undefined; at: number }
 /** What one context.json said for the session workers.json named when it was read: a window, or that it names another session. */
-type CachedWindow = { key: string; window: number | undefined; other: boolean }
+type KeptWindow = { session_id: string; window: number; at: unknown; mtimeMs: number }
+type CachedWindow = { checkedAt: number; key: string; window: number | undefined; other: boolean }
 
 export class WorkerContextFeed {
   private sent = new Map<string, string>()
@@ -183,7 +185,7 @@ export class WorkerContextFeed {
   private found = new Map<string, Found>()
   private windows = new Map<string, CachedWindow>()
   /** The last good window per thread, for the session id it was reported for (see the KNOWN LIMITATION above). */
-  private kept = new Map<string, { session: string; window: number }>()
+  private kept = new Map<string, KeptWindow>()
 
   constructor(
     private readonly o: {
@@ -243,6 +245,7 @@ export class WorkerContextFeed {
       send(state)
     }
     // a thread that is gone (deleted, switched back to shared, no session) leaves nothing behind
+    for (const thread of this.sent.keys()) if (!live.has(thread)) removeFile(this.keptPath(thread))
     for (const m of [this.sent, this.cache, this.found, this.windows, this.kept])
       for (const t of [...m.keys()]) if (!live.has(t)) m.delete(t)
   }
@@ -270,19 +273,39 @@ export class WorkerContextFeed {
    * good window kept for THIS session, if any.
    */
   private reportedWindow(thread: string, sessionId: string): number | undefined {
-    const had = this.kept.get(thread)
-    if (had && had.session !== sessionId) this.kept.delete(thread)
     const r = this.readWindowFile(thread, sessionId)
-    if (r.window !== undefined) {
-      this.kept.set(thread, { session: sessionId, window: r.window })
-      return r.window
+    if (!r.other) return r.window
+    const kept = this.kept.get(thread) ?? this.restoreWindow(thread)
+    if (!kept) return undefined
+    const checked = windowFromContextFile(kept, {
+      sessionId,
+      nowMs: (this.o.now ?? Date.now)(),
+      mtimeMs: kept.mtimeMs,
+    })
+    return checked.ok ? checked.window : undefined
+  }
+
+  private keptPath(thread: string): string {
+    return `${workerContextPath(this.o.talosHome, thread)}.last-good`
+  }
+
+  private restoreWindow(thread: string): KeptWindow | undefined {
+    const path = this.keptPath(thread)
+    try {
+      const st = lstatSync(path)
+      if (!st.isFile() || st.size > USAGE_FILE_MAX_BYTES) return undefined
+      const raw = JSON.parse(readFileSync(path, 'utf8'))
+      if (!raw || !Number.isFinite(raw.mtimeMs)) return undefined
+      this.kept.set(thread, raw)
+      return raw
+    } catch {
+      return undefined
     }
-    const kept = this.kept.get(thread)
-    return r.other && kept?.session === sessionId ? kept.window : undefined
   }
 
   private readWindowFile(thread: string, sessionId: string): CachedWindow {
-    const none = { key: '', window: undefined, other: false }
+    const now = (this.o.now ?? Date.now)()
+    const none = { checkedAt: now, key: '', window: undefined, other: false }
     const path = workerContextPath(this.o.talosHome, thread)
     let st: ReturnType<typeof lstatSync>
     try {
@@ -293,21 +316,27 @@ export class WorkerContextFeed {
     }
     const key = `${sessionId}:${st.ino}:${st.size}:${st.mtimeMs}`
     const hit = this.windows.get(thread)
-    if (hit && hit.key === key) return hit
-    const out: CachedWindow = { key, window: undefined, other: false }
+    // A reading accepted at a later wall-clock time may now be too far in the future.
+    if (hit && hit.key === key && now >= hit.checkedAt) return hit
+    const out: CachedWindow = { checkedAt: now, key, window: undefined, other: false }
     let cache = true
     if (st.isFile() && st.size <= USAGE_FILE_MAX_BYTES) {
       try {
-        const r = windowFromContextFile(JSON.parse(readFileSync(path, 'utf8')), {
+        const raw = JSON.parse(readFileSync(path, 'utf8'))
+        const r = windowFromContextFile(raw, {
           sessionId,
-          nowMs: (this.o.now ?? Date.now)(),
+          nowMs: now,
           mtimeMs: st.mtimeMs,
         })
-        if (r.ok) out.window = r.window
-        else if (r.reason === 'another session') out.other = true
+        if (r.ok) {
+          out.window = r.window
+          const kept = { session_id: sessionId, window: r.window, at: raw.at, mtimeMs: st.mtimeMs }
+          this.kept.set(thread, kept)
+          writeJsonAtomic(this.keptPath(thread), kept)
+        } else if (r.reason === 'another session') out.other = true
         else if (r.reason === 'time ahead of the clock') cache = false
       } catch {
-        // not JSON, or it went away: the meter falls back
+        // Unreadable input falls back. A failed cache write leaves the live reading available.
       }
     }
     if (cache) this.windows.set(thread, out)

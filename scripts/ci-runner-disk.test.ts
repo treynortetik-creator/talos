@@ -30,8 +30,9 @@ afterEach(() => rmSync(temp, { recursive: true, force: true }))
 const workflowVar = (name: string) => `\${{ vars.${name} }}`
 const checkName = 'Check runner disk space'
 // Jobs with no disk check: GitHub-hosted runners (their disk is not ours), and the ci-runner jobs that must run on a full disk
-// (close has to cancel, inbox has to post alerts, relays and green have to finish).
-const noCheckJobs = ['close', 'inbox', 'relays', 'green']
+// (close has to cancel, inbox has to post alerts, relays and green have to finish, nightly-verdict has to judge the night's lanes:
+// a full disk must not turn its verdict into a disk error).
+const noCheckJobs = ['close', 'inbox', 'relays', 'green', 'nightly-verdict']
 const isHosted = (job: { 'runs-on'?: unknown }) => JSON.stringify(job['runs-on']).includes('ubuntu-latest')
 const stepsFor = (file: string, job: string) => workflows[files.indexOf(file)]?.jobs[job]?.steps ?? []
 function run(script: string, env: Record<string, string> = {}) {

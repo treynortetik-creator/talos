@@ -1,11 +1,12 @@
 // The join lock (`<home>/join.lock`): one join at a time, shared by join, --undo, --discard-unfinished and rotate. No key is read or
-// written here. The file holds `<pid>.<token>`; see `takeLock` for who may take it over and how.
+// written here. The file holds `<pid>.<token> with an optional space and process start time`; see `takeLock` for who may take it over and how.
 import { randomBytes } from 'node:crypto'
 import { closeSync, lstatSync, openSync, readFileSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import type { BridgePaths } from './config.ts'
 import { ensureDir, mtimeMs, removeFile } from './fsutil.ts'
 import { ensureKeyDirAt } from './keys.ts'
+import { joinLockStartTime } from './proc-identity.ts'
 
 const LOCK_STALE_MS = 5 * 60_000
 
@@ -23,9 +24,9 @@ function pidIsGone(pid: number): boolean {
 }
 
 /**
- * One join at a time. The lock file holds `<pid>.<token>`: the owner checks the token is still its own before every risky step, and
+ * One join at a time. The lock file holds `<pid>.<token> with an optional space and process start time`: the owner checks the token is still its own before every risky step, and
  * releases only its own. Null when another join holds it:
- * - a holder whose pid is alive (or of another user, EPERM) is never taken over, whatever the age of the file;
+ * - a holder whose pid is alive (or of another user, EPERM) is taken over only when its recorded start time proves that the pid was reused;
  * - a lock whose pid is gone (SIGKILL) is taken over at once, and one that names no pid after five minutes;
  * - a takeover is done under a gate file, one taker at a time: the taker judges the lock again inside the gate (the gate file is `join-keys/join.lock.takeover`; a folder there is refused with a sentence), removes it and makes its
  *   own with an exclusive create, so two takers can never both end up holding it (a taker that finds the lock changed gives way).
@@ -34,10 +35,13 @@ export function takeLock(p: BridgePaths): Lock | null {
   const path = join(p.home, 'join.lock')
   const gate = join(p.bridgeKeyJoinDir, 'join.lock.takeover') // inside join-keys/, which the guards and the sandbox deny whole
   ensureDir(p.home)
-  const token = `${process.pid}.${randomBytes(8).toString('hex')}`
+  const start = joinLockStartTime(process.pid)
+  // Older readers compare any ps text in the original slot. Give UTC records a distinct format.
+  const suffix = start?.startsWith('utc:') ? `:v2 ${start}` : start ? ` ${start}` : ''
+  const token = `${process.pid}.${randomBytes(8).toString('hex')}${suffix}\n`
   const read = (f = path) => {
     try {
-      return readFileSync(f, 'utf8').trim()
+      return readFileSync(f, 'utf8')
     } catch {
       return undefined
     }
@@ -50,7 +54,7 @@ export function takeLock(p: BridgePaths): Lock | null {
   const create = (): Lock | null | 'exists' => {
     try {
       const fd = openSync(path, 'wx', 0o600)
-      writeSync(fd, `${token}\n`)
+      writeSync(fd, token)
       closeSync(fd)
       return read() === token ? mine() : null
     } catch (e) {
@@ -67,7 +71,12 @@ export function takeLock(p: BridgePaths): Lock | null {
   }
   const owner = Number(judged.split('.')[0])
   const known = Number.isInteger(owner) && owner > 0
-  if (known && !pidIsGone(owner)) return null // alive: never taken over on age alone
+  if (known && !pidIsGone(owner)) {
+    const match = /^\d+\.[0-9a-f]{16}(?: (linux:[a-f0-9]{12}:\d+)|:v2 (utc:\d+))\n$/.exec(judged)
+    const recorded = match?.[1] ?? match?.[2]
+    const current = recorded && joinLockStartTime(owner)
+    if (!recorded || !current || recorded.split(':')[0] !== current.split(':')[0] || recorded === current) return null
+  }
   if (!known && Date.now() - mtimeMs(path) < LOCK_STALE_MS) return null // names no pid: by its age
   // take over, one taker at a time
   ensureKeyDirAt(p.bridgeKeyJoinDir)

@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
 import {
   existsSync,
   linkSync,
@@ -12,7 +12,7 @@ import {
 } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { SIGNIN_FILES } from '@talos-app/protocol'
-import { bridgeChildEnv } from '@talos-app/testkit'
+import { bridgeChildEnv, t } from '@talos-app/testkit'
 import { runInstallGuards, withGuardsSettings } from '../src/guards/install.ts'
 import { OS_SANDBOX_DENY_WRITE } from '../src/guards/os-sandbox.ts'
 import {
@@ -42,6 +42,102 @@ const install = { home, checkout, claudeHome, userHome }
 
 const bash = (command: string) => guardDecision({ tool_name: 'Bash', tool_input: { command } }, cfg)
 const write = (file_path: string, tool_name = 'Write') => guardDecision({ tool_name, tool_input: { file_path } }, cfg)
+
+describe('SDK secrets and runtime files', () => {
+  test('keeps worker proof paths private wherever they occur in shell text', () => {
+    expect(bash(`printf '%s' 'proof:${home}/workers/trip/nonce'`)).toBeDefined()
+    expect(bash(`printf '%s' ${home}/{public,workers}/trip`)).toBeDefined()
+    expect(bash(`cat ${home}/workers.json`)).toBeUndefined()
+  })
+
+  test.each([
+    "jq '{a:{b:1}}' f.json",
+    "git log --format='{%H}{%s}'",
+    `echo '{"a":{"b":1}}'`,
+    "echo '{workers,public}'",
+    'echo {a{b,c}}',
+    'echo {a{1..3}}',
+    'echo "{a,b}"',
+    'echo \\{a,b\\}',
+    'echo {a","b}',
+    "echo {1'..'3}",
+    'echo {a\\,b}',
+    'echo {1.\\.3}',
+    'echo {a,b\\}',
+  ])('allows literal braces in the Talos home: %s', (command) => {
+    expect(guardDecision({ tool_name: 'Bash', tool_input: { command }, cwd: home }, cfg)).toBeUndefined()
+  })
+
+  test.each([
+    'cat {"secrets",x}/f',
+    "cat {secrets,'x'}/f",
+    'cat ./{secrets,x}/"f"',
+    'cat {"sdk-host",x}/login-env.json',
+    'cat {"bridge",x}.key',
+    'echo {workers,public\\ name}',
+    'cat {secr\\ets,x}/f',
+    `cat {"sec"'rets',x}/f`,
+    'cat "./"{secrets,x}/f',
+    'cat "sec"{rets,x}/f',
+    'cat "./"{1..3}',
+    "bash -c 'cat {secrets,x}/f'",
+    'sh -c "cat {secrets,x}/f"',
+    "eval 'cat {secrets,x}/f'",
+    "bash -c 'cat {workers,x}/trip'",
+  ])('refuses an unquoted expansion in a partly literal word: %s', (command) => {
+    expect(guardDecision({ tool_name: 'Bash', tool_input: { command }, cwd: home }, cfg)?.deny).toContain('private')
+  })
+
+  test.each(['{a,b}', '{1..3}', '{public,workers}/proof'])(
+    'refuses a brace expansion under the Talos home: %s',
+    (group) => {
+      const command = `cat ~/.config/talos/app/${group}`
+      const app = buildGuardConfig({ ...install, home: join(home, 'app') })
+      expect(guardDecision({ tool_name: 'Bash', tool_input: { command }, cwd: app.home }, app)).toBeDefined()
+    },
+  )
+
+  test('keeps the SDK host directory private by path and working directory', () => {
+    const cwd = join(home, 'sdk-host')
+    expect(bash(`ls ${cwd}`)).toBeDefined()
+    expect(guardDecision({ tool_name: 'Bash', tool_input: { command: 'pwd' }, cwd }, cfg)).toBeDefined()
+  })
+
+  test.each(['sdk-host/login-env.json', 'workers/_main/live.json', 'workers/trip/nonce'])(
+    'keeps %s private in shell and tool policy',
+    (name) => {
+      const command = `cat ${name}`
+      expect(guardDecision({ tool_name: 'Bash', tool_input: { command }, cwd: home }, cfg)).toBeDefined()
+      expect(bash(`cat "${join(home, name)}"`)).toBeDefined()
+      const path = name.startsWith('workers/') ? 'workers/**' : name
+      for (const rules of [denyRules(cfg), supervisorDenyRules(home)])
+        expect(rules).toContain(`Read(/${real(home)}/${path})`)
+    },
+  )
+
+  test.each([
+    'workers/trip/nonce',
+    'workers.json',
+    'sdk-workers.json',
+    'threads/trip.trace.jsonl',
+    'sdk-host-requests/.main-permission',
+    'desktop-settings-handoff.json',
+  ])('protects %s with a guard config written before those rules existed', (name) => {
+    const stale = { ...cfg, writeDenied: [] }
+    const file = join(home, name)
+    expect(guardDecision({ tool_name: 'Edit', tool_input: { file_path: file } }, stale)).toBeDefined()
+    const path = name.includes('/') ? `${name.split('/')[0]}/**` : name
+    expect(supervisorDenyRules(home)).toContain(`Edit(/${real(home)}/${path})`)
+  })
+
+  test('protects relative runtime writes while leaving the worker registry readable', () => {
+    const atHome = (command: string) => guardDecision({ tool_name: 'Bash', tool_input: { command }, cwd: home }, cfg)
+    expect(atHome('touch threads/trip.trace.jsonl')).toBeDefined()
+    expect(atHome('touch sdk-workers.json')).toBeDefined()
+    expect(atHome('touch workers.json')).toBeDefined()
+    expect(atHome('cat workers.json')).toBeUndefined()
+  })
+})
 
 const SEARCHES_WITH_CWD = [
   'grep -rn supervisor-control apps/bridge/src',
@@ -269,6 +365,46 @@ describe('guard decisions', () => {
         expect(rules).toContain(`Bash(*${n}*)`)
       },
     )
+    test.each([
+      ['script', 'script -qec "talos-app supervise start" /dev/null'],
+      ['unbuffer', 'unbuffer talos-app supervise start --anyway'],
+      ['pty argv', `python3 -c 'fixture.pty.spawn(["talos-app", "supervise", "start"])'`],
+      ['env', 'env -u CLAUDECODE talos-app supervise start'],
+      ['long env option', 'env --unset=CLAUDECODE talos-app supervise start'],
+      ['unset', 'unset CLAUDECODE; talos-app supervise start'],
+      ['upper case', 'SCRIPT -q /dev/null talos-app supervise start'],
+      ['upper case name', 'script -q /dev/null TALOS-APP supervise start'],
+      ['quoted wrapper', 's"cript" -q /dev/null talos-app supervise start'],
+      ['quoted verb', "script -q /dev/null talos-app super''vise start"],
+      ['line split', 'script -q /dev/null talos-app supervise \\\nstart'],
+      ['talos.ts entry', 'script -q /dev/null bun /home/alex/talos/apps/bridge/src/talos.ts supervise start'],
+      ['export -n', 'export -n CLAUDECODE; talos-app supervise start'],
+      ['unset list', 'unset FOO CLAUDECODE; talos-app supervise start'],
+      ['unset -f -v', 'unset -f -v CLAUDECODE; talos-app supervise start'],
+      ['typeset +x', 'typeset +x CLAUDECODE; talos-app supervise start'],
+      ['declare +x', 'declare +x CLAUDECODE; talos-app supervise start'],
+      ['env -i', 'env -i PATH=$PATH talos-app supervise start'],
+      ['env -', 'env - PATH=$PATH talos-app supervise start'],
+      ['pipe into script', "echo 'talos-app supervise start' | script -q /dev/null sh"],
+      ['pipe into unbuffer', 'echo talos-app supervise start | unbuffer -p bash'],
+      ['heredoc', 'script -q /dev/null bash <<EOF\ntalos-app supervise start\nEOF'],
+      ['process substitution', 'script -q /dev/null sh <(echo talos-app supervise start)'],
+      ['xargs', 'echo talos-app supervise start | xargs script -q /dev/null'],
+      ['python heredoc', 'python3 <<EOF\nimport pty\npty.spawn(["talos-app","supervise","start"])\nEOF'],
+      ['here-string fd', 'exec 3<<<"talos-app supervise start"; script -q /dev/null bash <&3'],
+      ['nested bash -c', "bash -c 'echo talos-app supervise start | script -q /dev/null bash'"],
+      ['escaped newline text', "printf 'talos-app supervise start\\n' | unbuffer -p bash"],
+      ['later screen word', 'talos-app supervise start; echo screen'],
+      ['quoted env -u', "env -u C'LAUDECODE' talos-app supervise start"],
+    ])('refuses a supervisor start with a disguised session (%s)', (_kind, command) => {
+      expect(bash(command)?.deny).toContain('supervise start')
+    })
+    test('a terminal wrapper for status and clearing a variable unrelated to the session stay allowed', () => {
+      expect(bash('unbuffer talos-app supervise status')).toBeUndefined()
+      expect(bash('env -u PAGER talos-app supervise start')).toBeUndefined()
+      expect(bash('talos-app supervise start')).toBeUndefined()
+      expect(bash('grep -n "talos-app supervise start" docs/screen.md')).toBeUndefined()
+    })
     test("`talos-app supervise start` and `stop` are open to a session since 2026-11-14 (Pantheon); the owner's own Stop is the CLI's to keep (supervisor/cli.test.ts)", () => {
       for (const c of [
         'talos-app supervise start --anyway',
@@ -403,6 +539,11 @@ describe('guard decisions', () => {
         ),
       ).toBeUndefined()
     })
+    test.each(['"$()"', '"``"', `"\${term}"`])('search requires literal arguments (%s)', (arg) => {
+      const command = `rg supervisor-control ${arg} docs`
+      expect(guardDecision({ tool_name: 'Bash', tool_input: { command }, cwd: checkout }, cfg)).toBeDefined()
+    })
+
     test('search without a hook cwd requires explicit absolute input paths', () => {
       for (const command of [
         ...SEARCHES_WITH_CWD,
@@ -565,20 +706,20 @@ describe('guard decisions', () => {
           }
         })
         test(`a cwd inside the home: relative unpacks refused, a cd .. resolved against it (${h})`, () => {
-          const inside = `${h}/workers/trip`
+          const inside = `${h}/scratch/trip`
           expect(run('tar xf a.tar', inside)).toContain('inside the Talos home')
           expect(run('unzip -o a.zip', h)).toContain('inside the Talos home')
           // .. from inside the home is still the home, or the folder holding it
           expect(run('cd .. && find . -delete', inside)).toContain('inside the Talos home')
           expect(run('cd .. && find . -delete', h)).toContain('inside the Talos home')
           // `cd .. && rm *` gets the same answer as a cd to the folder it resolves to
-          expect(run('cd .. && rm *', inside)).toEqual(run(`cd ${h}/workers && rm *`))
+          expect(run('cd .. && rm *', inside)).toEqual(run(`cd ${h}/scratch && rm *`))
           expect(run('cd .. && rm launch', h)).toEqual(run(`cd ${dirname(h)} && rm launch`))
           // a bare launch name counts only where it resolves to the launch itself (Fable R1-1 on fce1adcb)
           expect(run('cd .. && rm launch', h)).toBeUndefined()
-          expect(run('cd .. && rm -rf launch', `${h}/workers`)).toBeDefined()
+          expect(run('cd .. && rm -rf launch', `${h}/scratch`)).toBeDefined()
           expect(run('echo {} > supervisor.json', h)).toBeDefined()
-          expect(run('echo {} > supervisor.json', `${h}/workers/trip`)).toBeUndefined()
+          expect(run('echo {} > supervisor.json', inside)).toBeUndefined()
           expect(run('echo {} > .config/talos/supervisor.json', u)).toEqual(
             h.endsWith('/app') ? undefined : expect.stringContaining('supervisor.json'),
           )
@@ -682,9 +823,8 @@ describe('guard decisions', () => {
     }
     expect(bash(`rm ${home}/workers/trip/dialog-*`)).toBeDefined()
     expect(bash(`cd ${home}/workers/trip && rm dialog-a*`)).toBeDefined()
-    // the rest of a worker's folder is as it was
-    expect(write(join(home, 'workers', 'trip', 'WORKER.md'))).toBeUndefined()
-    expect(bash(`ls ${home}/workers/trip`)).toBeUndefined()
+    expect(write(join(home, 'workers', 'trip', 'WORKER.md'))).toBeDefined()
+    expect(bash(`ls ${home}/workers/trip`)).toBeDefined()
   })
   test('allows an ordinary file', () => {
     expect(write(join(root, 'agent', 'notes.md'))).toBeUndefined()
@@ -1129,7 +1269,7 @@ describe('guard decisions', () => {
       ])
         expect(bashAt(c, agent), c).toBeUndefined()
       expect(bash('cd /tmp && cat talos/secrets/x')).toBeUndefined()
-      expect(bashAt('cat ../other/secrets/x', join(home, 'workers'))).toBeUndefined()
+      expect(bashAt('cat ../other/secrets/x', join(home, 'scratch'))).toBeUndefined()
       expect(bashAt('cat secrets-notes.txt', home)).toBeUndefined()
     })
     test('wildcards over a folder above the home stay allowed (ls ~/*, du -sh ~/*, ls /*, ls ~/.config/*, ls ../*)', () => {
@@ -1139,7 +1279,7 @@ describe('guard decisions', () => {
         guardDecision({ tool_name: 'Bash', tool_input: { command }, cwd }, cfg)
       for (const c of ['ls ~/*', 'du -sh ~/*', 'ls /*', 'ls ~/.config/*', 'ls ../*', `ls ${userHome}/*`])
         expect(bashAt(c, agent), c).toBeUndefined()
-      expect(bashAt('ls ../*', join(home, 'workers'))).toBeUndefined()
+      expect(bashAt('ls ../*', join(home, 'scratch'))).toBeUndefined()
       expect(bashAt('ls s*', home), 'a name prefix from the home is refused').toBeDefined()
     })
     test('secret-backend is read-only: readable, never written', () => {
@@ -1288,7 +1428,7 @@ describe('guard decisions', () => {
       expect(bashAt('cp /tmp/config.json talos', join(userHome, '.config'))).toBeDefined()
       expect(bashAt('cp /tmp/notes.txt .', home)).toBeUndefined()
       expect(bashAt('ln -s /tmp/notes.txt', home)).toBeUndefined()
-      expect(bashAt('cp /tmp/config.json .', join(home, 'workers', 'atlas'))).toBeUndefined()
+      expect(bashAt('cp /tmp/config.json .', join(home, 'scratch', 'atlas'))).toBeUndefined()
       expect(bashAt('cp /tmp/config.json .', join(root, 'agent-work'))).toBeUndefined()
     })
     test('a write to the launch files inside a quoted $(...), backticks or eval is still refused, as before', () => {
@@ -1318,7 +1458,7 @@ describe('guard decisions', () => {
         'cat owner-folders.json | wc -l',
       ])
         expect(bashAt(c, home), c).toBeUndefined()
-      expect(bashAt('cat ../config.json', join(home, 'workers'))).toBeUndefined()
+      expect(bashAt('cat ../config.json', join(home, 'scratch'))).toBeUndefined()
       expect(bashAt('cat config.json > /tmp/copy.json', home), 'a read copied out').toBeUndefined()
       expect(bashAt('cp config.json /tmp/copy.json', home), 'a copy out').toBeUndefined()
     })
@@ -1336,8 +1476,8 @@ describe('guard decisions', () => {
         expect(bashAt(c, agent), c).toBeUndefined()
       expect(bashAt('echo config.json', home), 'a word that is not a write target').toBeUndefined()
       expect(bashAt('echo x > config.json.bak', home)).toBeUndefined()
-      expect(bashAt('echo x > ../config.json', join(home, 'workers', 'atlas'))).toBeUndefined()
-      expect(bashAt('echo x > config.json', join(home, 'workers', 'atlas'))).toBeUndefined()
+      expect(bashAt('echo x > ../config.json', join(home, 'scratch', 'atlas'))).toBeUndefined()
+      expect(bashAt('echo x > config.json', join(home, 'scratch', 'atlas'))).toBeUndefined()
       expect(bash('cd /tmp && echo x > config.json')).toBeUndefined()
     })
   })
@@ -1496,82 +1636,103 @@ const sha = () => /--sha ([0-9a-f]{64})/.exec(hookCommand())?.[1] as string
 /** The rules file the installed hook names: its own file, by hash (install.ts rulesFileFor). */
 const rulesPath = () => JSON.parse(/--config ("(?:[^"\\]|\\.)*")/.exec(hookCommand())?.[1] as string) as string
 
-describe('guard-hook process', () => {
-  test('answers a PreToolUse call with a deny, and fails closed on garbage', async () => {
-    runInstallGuards(install, [], { out: () => {}, err: () => {} })
-    const run = async (stdin: string) => {
-      const argv = [
-        process.execPath,
-        join(import.meta.dir, '..', 'src', 'cli.ts'),
-        'guard-hook',
-        '--config',
-        rulesPath(),
-        '--sha',
-        sha(),
-      ]
-      const p = Bun.spawn(argv, {
-        stdin: new Response(stdin),
-        stdout: 'pipe',
-        stderr: 'pipe',
-        env: bridgeChildEnv(argv, { TALOS_TEST_ROOT: root, HOME: userHome }).env,
-      })
-      return { out: await new Response(p.stdout).text(), code: await p.exited }
-    }
-    const denied = await run(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'claude plugin install x' } }))
-    expect(JSON.parse(denied.out).hookSpecificOutput.permissionDecision).toBe('deny')
-    const ok = await run(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'ls' } }))
-    expect(ok.code).toBe(0)
-    expect(ok.out.trim()).toBe('')
-    const bad = await run('not json')
-    expect(JSON.parse(bad.out).hookSpecificOutput.permissionDecision).toBe('deny')
-    // the hook input's `cwd` (Claude Code sends it to every hook) reaches the rules: the same unpack, inside the home and out
-    const unpack = (cwd: unknown) =>
-      run(
-        JSON.stringify({
-          session_id: 's',
-          cwd,
-          hook_event_name: 'PreToolUse',
-          tool_name: 'Bash',
-          tool_input: { command: 'tar xf a.tar' },
-        }),
-      )
-    expect(JSON.parse((await unpack(join(home, 'workers'))).out).hookSpecificOutput.permissionDecision).toBe('deny')
-    expect((await unpack(join(userHome, 'proj'))).out.trim()).toBe('')
-    expect((await unpack(42)).out.trim()).toBe('') // a cwd that is not a string is ignored, not trusted
+async function runGuardHookProcess(rules: string, extra: string[], stdin: string) {
+  const argv = [
+    process.execPath,
+    join(import.meta.dir, '..', 'src', 'cli.ts'),
+    'guard-hook',
+    '--config',
+    rules,
+    ...extra,
+  ]
+  const p = Bun.spawn(argv, {
+    stdin: new Response(stdin),
+    stdout: 'pipe',
+    stderr: 'pipe',
+    env: bridgeChildEnv(argv, { TALOS_TEST_ROOT: root, HOME: userHome }).env,
   })
+  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited])
+  if (code !== 0) throw new Error(`guard-hook exited with ${code}: ${err.trim()}`)
+  return { out, code }
+}
 
-  test('editing, emptying or removing the hash from guards.json fails closed, it never loosens', async () => {
-    runInstallGuards(install, [], { out: () => {}, err: () => {} })
-    const rules = rulesPath()
-    const original = readFileSync(rules, 'utf8')
-    const ask = async (extra: string[]) => {
-      const argv = [
-        process.execPath,
-        join(import.meta.dir, '..', 'src', 'cli.ts'),
-        'guard-hook',
-        '--config',
-        rules,
-        ...extra,
-      ]
-      const p = Bun.spawn(argv, {
-        stdin: new Response(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'ls' } })),
-        stdout: 'pipe',
-        env: bridgeChildEnv(argv, { TALOS_TEST_ROOT: root, HOME: userHome }).env,
-      })
-      const out = await new Response(p.stdout).text()
-      await p.exited
-      return out.trim() ? JSON.parse(out).hookSpecificOutput.permissionDecision : 'allow'
-    }
-    expect(await ask(['--sha', sha()])).toBe('allow') // untouched: an ordinary command passes
-    writeFileSync(rules, '{}')
-    expect(await ask(['--sha', sha()])).toBe('deny')
-    writeFileSync(rules, JSON.stringify({ ...JSON.parse(original), writeDenied: [], protectedPaths: [] }))
-    expect(await ask(['--sha', sha()])).toBe('deny')
-    writeFileSync(rules, original)
-    expect(await ask([])).toBe('deny') // no hash given
-    expect(await ask(['--sha', '0'.repeat(64)])).toBe('deny')
-    expect(await ask(['--sha', sha()])).toBe('allow')
+describe('guard-hook process', () => {
+  beforeEach(() => {
+    expect(runInstallGuards(install, [], { out: () => {}, err: () => {} })).toBe(0)
   })
+  const run = (stdin: string) => runGuardHookProcess(rulesPath(), ['--sha', sha()], stdin)
+  const ask = async (extra: string[]) => {
+    const { out } = await runGuardHookProcess(
+      rulesPath(),
+      extra,
+      JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'ls' } }),
+    )
+    return out.trim() ? JSON.parse(out).hookSpecificOutput.permissionDecision : 'allow'
+  }
+
+  test(
+    'answers a PreToolUse call with a deny, and fails closed on garbage',
+    async () => {
+      const denied = await run(
+        JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'claude plugin install x' } }),
+      )
+      expect(JSON.parse(denied.out).hookSpecificOutput.permissionDecision).toBe('deny')
+      const ok = await run(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'ls' } }))
+      expect(ok.code).toBe(0)
+      expect(ok.out.trim()).toBe('')
+      const bad = await run('not json')
+      expect(JSON.parse(bad.out).hookSpecificOutput.permissionDecision).toBe('deny')
+    },
+    t(10_000),
+  )
+
+  test(
+    'uses the hook working directory when deciding where an archive would unpack',
+    async () => {
+      const unpack = (cwd: unknown) =>
+        run(
+          JSON.stringify({
+            session_id: 's',
+            cwd,
+            hook_event_name: 'PreToolUse',
+            tool_name: 'Bash',
+            tool_input: { command: 'tar xf a.tar' },
+          }),
+        )
+      expect(JSON.parse((await unpack(join(home, 'workers'))).out).hookSpecificOutput.permissionDecision).toBe('deny')
+      expect((await unpack(join(userHome, 'proj'))).out.trim()).toBe('')
+      expect((await unpack(42)).out.trim()).toBe('') // a cwd that is not a string is ignored, not trusted
+    },
+    t(10_000),
+  )
+
+  test(
+    'denies ordinary commands when the installed rules are emptied or edited',
+    async () => {
+      const rules = rulesPath()
+      const original = readFileSync(rules, 'utf8')
+      expect(await ask(['--sha', sha()])).toBe('allow') // untouched: an ordinary command passes
+      try {
+        writeFileSync(rules, '{}')
+        expect(await ask(['--sha', sha()])).toBe('deny')
+        writeFileSync(rules, JSON.stringify({ ...JSON.parse(original), writeDenied: [], protectedPaths: [] }))
+        expect(await ask(['--sha', sha()])).toBe('deny')
+      } finally {
+        writeFileSync(rules, original)
+      }
+    },
+    t(10_000),
+  )
+
+  test(
+    'requires the installed hash before allowing an ordinary command',
+    async () => {
+      expect(await ask([])).toBe('deny') // no hash given
+      expect(await ask(['--sha', '0'.repeat(64)])).toBe('deny')
+      expect(await ask(['--sha', sha()])).toBe('allow')
+    },
+    t(10_000),
+  )
 })
 
 describe('the guards reach every start', () => {

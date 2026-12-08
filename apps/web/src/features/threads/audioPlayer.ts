@@ -276,7 +276,7 @@ function audio(): HTMLAudioElement {
     window.addEventListener('pagehide', savePosition)
     document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && savePosition())
   }
-  watchAudioSession(() => state.item && state.playing && interrupted('interrupted'), calls.cancelReport)
+  watchAudioSession(() => (state.playing || calls.holding()) && interrupted('interrupted'), calls.cancelReport)
   el = a
   applySpeed()
   return a
@@ -527,7 +527,7 @@ const trace = (...a: Parameters<typeof traceInput>) => recordAudioTrace(traceInp
 const held = (i: AudioTraceInput) => (quiet: boolean) => (quiet ? infoAudioTrace : recordAudioTrace)(i)
 /** The system interrupted the audio: a console line now, a Problem only if it has not ended in INTERRUPTION_REPORT_MS. */
 function interrupted(detail: string): void {
-  if (calls.pending()) return // WebKit and the shell both say so: one line, one timer
+  if (!state.item || calls.pending()) return // WebKit and the shell both say so: one line, one timer
   infoAudioTrace(traceInput('session-interrupted', { detail }))
   calls.report(() => void (!state.playing && trace('session-interrupted', { detail })))
 }
@@ -666,7 +666,7 @@ function startPlayback(onRefused?: () => void, recovery = false): void {
   // start from ending in sound or in the line. The tap still calls play().
   const joins = !recovery && wanted && stallTimer !== null && !state.playing && !watchOverdue()
   const gen = ++startGen
-  if (!recovery) calls.forget() // the owner started it: the end of a call has nothing left to restart
+  if (!recovery) calls.forget(true) // Play settles the held pause and leaves nothing for the end of a call to restart
   if (!recovery && !joins) {
     nudges = 0 // a tap's own tries
     if (state.refused) set({ refused: false })
@@ -795,17 +795,15 @@ export function open(
 
 export function resume(): void {
   if (!state.item) return
+  if (!pieces.awaiting && !state.failed) return void startPlayback()
+  calls.forget(true)
   if (pieces.awaiting) {
     // waiting for the next piece: it plays when it comes
     wanted = true
     set({ playing: true, buffering: true })
     return
   }
-  if (state.failed) {
-    rows.get(state.item.key)?.().onError() // the row says so (the rehydrate line); a row that mounts later hears it too
-    return
-  }
-  startPlayback()
+  rows.get(state.item.key)?.().onError() // the row rehydrates the failed clip; a later mount hears the failure too
 }
 
 /**
@@ -916,7 +914,7 @@ export function stop(): void {
 }
 
 /** Sign-out: stop at once and forget what was listened to. */
-export const resetForSignOut = (): void => (stop(), clearSavedPositions())
+export const resetForSignOut = (): void => (stop(), calls.forget(true), clearSavedPositions())
 
 // ---- rows ----------------------------------------------------------------------------------------------------------------
 /**

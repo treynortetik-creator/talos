@@ -2,6 +2,7 @@
 // time it opens. The thread's folder on the Mac is Thread files (`/files`, features/files/ThreadFiles.tsx).
 
 import { IconClose } from '../../ui/icons.tsx'
+import { keepEscapeInBox } from '../../ui/keys.ts'
 import { Sheet, SheetClose, SheetContent, SheetTitle } from '../../ui/sheet.tsx'
 import { SentFiles } from './SentFiles.tsx'
 import { SENT_TEXT } from './sentLogic.ts'
@@ -19,15 +20,16 @@ export function FilesSheet({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         aria-describedby={undefined}
+        onEscapeKeyDown={keepEscapeInBox}
         className="flex h-[85dvh] flex-col gap-2 overflow-hidden px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
       >
-        {open && <Body />}
+        {open && <Body onClose={() => onOpenChange(false)} />}
       </SheetContent>
     </Sheet>
   )
 }
 
-function Body() {
+function Body({ onClose }: { onClose: () => void }) {
   return (
     <>
       <div aria-hidden="true" className="mx-auto h-1.5 w-10 shrink-0 rounded-pill bg-line" />
@@ -44,7 +46,7 @@ function Body() {
           <IconClose width={18} height={18} />
         </SheetClose>
       </div>
-      <SentFiles layout="list" />
+      <SentFiles layout="list" onClose={onClose} />
     </>
   )
 }

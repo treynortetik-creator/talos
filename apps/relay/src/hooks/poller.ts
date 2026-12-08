@@ -7,7 +7,7 @@ import { type RouteInput, routeEvents } from './route.ts'
 import { addDelivery, credsFor, getConn, listConns, updateConn } from './store.ts'
 import { type ConnRow, type HooksRuntime, POLL_PAUSE_AFTER } from './types.ts'
 
-const running = new WeakMap<HooksRuntime, Set<string>>()
+const running = new WeakMap<HooksRuntime, Map<string, symbol>>()
 const BACKOFF_CAP_S = 3600
 
 type PollState = { cursor: string | null; next_at: number; fail_count: number }
@@ -30,9 +30,10 @@ function saveState(rt: HooksRuntime, id: string, s: PollState, lastError: string
 }
 
 /** Resets the schedule so the next tick polls (used when a connection is resumed or its credentials change). */
-export function pollSoon(rt: HooksRuntime, id: string): void {
+export function pollSoon(rt: HooksRuntime, id: string, resetCursor = false): void {
   const s = stateOf(rt, id)
-  saveState(rt, id, { ...s, next_at: 0, fail_count: 0 }, null)
+  if (resetCursor) running.get(rt)?.delete(id)
+  saveState(rt, id, { cursor: resetCursor ? null : s.cursor, next_at: 0, fail_count: 0 }, null)
 }
 
 function scrub(message: string, secrets: Record<string, string>): string {
@@ -47,10 +48,12 @@ export type PollOutcome = { ok: true; count: number } | { ok: false; error: stri
 export async function pollConnection(rt: HooksRuntime, conn: ConnRow): Promise<PollOutcome> {
   const mod = rt.module(conn.integration)
   if (!mod.poll || !integrationEnabled(rt, conn.integration)) return { ok: true, count: 0 }
-  const set = running.get(rt) ?? new Set<string>()
-  running.set(rt, set)
-  if (set.has(conn.id)) return { ok: true, count: 0 }
-  set.add(conn.id)
+  const active = running.get(rt) ?? new Map<string, symbol>()
+  running.set(rt, active)
+  if (active.has(conn.id)) return { ok: true, count: 0 }
+  const token = Symbol()
+  active.set(conn.id, token)
+  const current = () => active.get(conn.id) === token
   const secrets = credsFor(rt, conn.id)
   const state = stateOf(rt, conn.id)
   try {
@@ -62,7 +65,9 @@ export async function pollConnection(rt: HooksRuntime, conn: ConnRow): Promise<P
       fetch: rt.opts.fetch ?? globalThis.fetch,
     }
     const res = await mod.poll(ctx)
+    if (!current()) return { ok: true, count: 0 }
     const stored = await ingestPolled(rt, conn, res.deliveries)
+    if (!current()) return { ok: true, count: stored }
     if (stored > 0) {
       // Poll deliveries are logged by persistRaw; a truncated page is noted once so the owner can see it.
       if (res.truncated) addDelivery(rt, conn.id, 200, 'truncated')
@@ -76,6 +81,7 @@ export async function pollConnection(rt: HooksRuntime, conn: ConnRow): Promise<P
     )
     return { ok: true, count: stored }
   } catch (err) {
+    if (!current()) return { ok: true, count: 0 }
     const msg = scrub(err instanceof Error ? err.message : 'poll failed', secrets)
     const fails = state.fail_count + 1
     const backoff = Math.min(BACKOFF_CAP_S, 2 ** Math.min(fails, 12) * 30)
@@ -84,7 +90,7 @@ export async function pollConnection(rt: HooksRuntime, conn: ConnRow): Promise<P
     if (fails >= POLL_PAUSE_AFTER) await pauseAfterFailures(rt, conn, msg)
     return { ok: false, error: msg }
   } finally {
-    set.delete(conn.id)
+    if (current()) active.delete(conn.id)
   }
 }
 

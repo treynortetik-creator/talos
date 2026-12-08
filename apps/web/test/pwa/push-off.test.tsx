@@ -2,9 +2,16 @@
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { enablePush, isPushOff, resubscribeOnOpen, usePushState } from '../../src/features/pwa/push.ts'
+import {
+  disablePush,
+  enablePush,
+  isPushOff,
+  PUSH_POST_CAP_MS,
+  resubscribeOnOpen,
+  usePushState,
+} from '../../src/features/pwa/push.ts'
 import { NotificationsSection } from '../../src/features/settings/sections.tsx'
-import { type Platform, setPlatform, webPlatform } from '../../src/lib/platform.ts'
+import { getPlatform, type Platform, setPlatform, webPlatform } from '../../src/lib/platform.ts'
 import { renderWith, setup } from '../cards/helpers.tsx'
 
 const SUB = { endpoint: 'https://push.example.com/abc', keys: { p256dh: 'p', auth: 'a' } }
@@ -172,5 +179,272 @@ describe('web push Turn off', () => {
     expect(calls).not.toContain('resubscribe')
     expect(screen.getByTestId('push-status').textContent).toBe('Off')
     expect(isPushOff()).toBe(true)
+  })
+})
+
+it('keeps Home Screen push off when the opening key lookup completes late', async () => {
+  vi.stubEnv('VITE_VAPID_PUBLIC_KEY', '')
+  const firstKey = Promise.withResolvers<Response>()
+  let reads = 0
+  let endpoint: typeof SUB | null = SUB
+  let registered = true
+  const subscription = {
+    toJSON: () => SUB,
+    unsubscribe: async () => {
+      endpoint = null
+      return true
+    },
+  }
+  vi.stubGlobal('Notification', { permission: 'granted' })
+  vi.stubGlobal('PushManager', class {})
+  vi.stubGlobal('navigator', {
+    serviceWorker: {
+      ready: Promise.resolve({
+        pushManager: {
+          getSubscription: async () => endpoint && subscription,
+          subscribe: async () => {
+            endpoint = SUB
+            return subscription
+          },
+        },
+      }),
+    },
+  })
+  setPlatform(webPlatform)
+  const key = () => Response.json({ vapid_public_key: 'aw' })
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url === '/api/me') return ++reads === 1 ? firstKey.promise : key()
+    registered = init.method === 'POST'
+    return new Response(null, { status: 204 })
+  })
+  const opening = resubscribeOnOpen()
+  await disablePush()
+  expect([endpoint, registered, isPushOff()]).toEqual([null, false, true])
+  firstKey.resolve(key())
+  await opening
+  expect([endpoint, registered, isPushOff()]).toEqual([null, false, true])
+})
+
+it.each(['browser subscription', 'relay POST'])('finishes Turn off after an in-flight %s', async (stage) => {
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const unsubscribed = Promise.withResolvers<void>()
+  let endpoint: typeof SUB | null = null
+  let registered = false
+  const pause = async (at: string) => {
+    if (stage !== at) return
+    started.resolve()
+    await release.promise
+  }
+  const push = platform().push
+  setPlatform({
+    ...webPlatform,
+    push: {
+      ...push,
+      resubscribe: async () => {
+        if (calls.length === 0) {
+          calls.push('resubscribe')
+          await pause('browser subscription')
+        }
+        endpoint = SUB
+        return endpoint
+      },
+      unsubscribe: async () => {
+        endpoint = null
+        unsubscribed.resolve()
+      },
+    },
+  })
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    if (init.method === 'POST') await pause('relay POST')
+    registered = init.method === 'POST'
+    return new Response(null, { status: 204 })
+  })
+
+  const opening = resubscribeOnOpen()
+  await started.promise
+  const turningOff = disablePush()
+  await unsubscribed.promise // Turn off has dropped the browser subscription while the opening request is still held.
+  release.resolve()
+  await Promise.all([opening, turningOff])
+  expect([endpoint, registered, isPushOff()]).toEqual([null, false, true])
+})
+
+// A refresh held at the browser, with a platform that tracks one subscription the way a browser does.
+function heldRefresh(opts: { failUnsubscribe?: boolean } = {}) {
+  const held = Promise.withResolvers<void>()
+  const reached = Promise.withResolvers<void>()
+  let subscribed = true
+  let first = true
+  const unsubscribes: string[] = []
+  setPlatform({
+    ...webPlatform,
+    push: {
+      ...platform().push,
+      subscribe: async () => {
+        subscribed = true
+        return SUB
+      },
+      resubscribe: async () => {
+        if (first) {
+          first = false
+          reached.resolve()
+          await held.promise
+        }
+        subscribed = true
+        return SUB
+      },
+      unsubscribe: async () => {
+        if (opts.failUnsubscribe) throw new Error('nope')
+        subscribed = false
+        unsubscribes.push('unsubscribe')
+      },
+    },
+  })
+  return { held, reached, unsubscribes, isSubscribed: () => subscribed }
+}
+
+describe('push refresh against Turn off from elsewhere', () => {
+  it('a refresh that finishes after another tab turned push off sends no POST and drops its subscription', async () => {
+    const h = heldRefresh()
+    const opening = resubscribeOnOpen()
+    await h.reached.promise
+    localStorage.setItem('talos.push.off', '1') // tab A: unsubscribed, deleted, flagged
+    h.held.resolve()
+    await opening
+    expect(fetches.filter((f) => f.method === 'POST')).toEqual([])
+    expect(h.unsubscribes).toEqual(['unsubscribe'])
+    expect(h.isSubscribed()).toBe(false)
+  })
+
+  it('Turn off does not wait for a relay POST that never answers, and still deletes the endpoint', async () => {
+    vi.useFakeTimers()
+    try {
+      const posted = Promise.withResolvers<void>()
+      vi.stubGlobal('fetch', (_url: string, init: RequestInit) => {
+        fetches.push({ method: init.method ?? 'GET', url: _url, body: undefined })
+        if (init.method === 'POST') {
+          posted.resolve()
+          return new Promise<Response>(() => {}) // never answers, ignores the abort too
+        }
+        return Promise.resolve(new Response(null, { status: 204 }))
+      })
+      const opening = resubscribeOnOpen()
+      await posted.promise
+      const turningOff = disablePush()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(calls).toContain('unsubscribe') // the browser subscription goes at once
+      expect(isPushOff()).toBe(true)
+      await vi.advanceTimersByTimeAsync(PUSH_POST_CAP_MS)
+      expect(usePushState.getState().busy).toBe(false)
+      expect(fetches.filter((f) => f.method === 'DELETE')).toHaveLength(1)
+      await Promise.all([opening, turningOff])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a Turn off the browser refuses does not drop the refresh POST', async () => {
+    const h = heldRefresh({ failUnsubscribe: true })
+    const opening = resubscribeOnOpen()
+    await h.reached.promise
+    const turningOff = disablePush()
+    await vi.waitFor(() => expect(usePushState.getState().message).toMatch(/Couldn't turn notifications off/))
+    h.held.resolve()
+    await Promise.all([opening, turningOff])
+    expect(fetches.filter((f) => f.method === 'POST')).toHaveLength(1)
+    expect(isPushOff()).toBe(false)
+  })
+
+  it('off then on again: a refresh held across both sends nothing and the new subscription stays', async () => {
+    vi.useFakeTimers()
+    try {
+      const h = heldRefresh()
+      const opening = resubscribeOnOpen()
+      await h.reached.promise
+      const turningOff = disablePush()
+      await vi.advanceTimersByTimeAsync(PUSH_POST_CAP_MS) // Turn off stops waiting for the held refresh at the cap
+      await turningOff
+      await enablePush()
+      const before = fetches.filter((f) => f.method === 'POST').length
+      h.held.resolve()
+      await opening
+      expect(fetches.filter((f) => f.method === 'POST')).toHaveLength(before)
+      expect(isPushOff()).toBe(false)
+      expect(h.isSubscribed()).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // R2-1: the browser subscription is shared by every tab, so a held refresh must not drop a subscription a Turn on made.
+  it('a refresh released while Turn on is in flight leaves the new subscription and posts nothing itself', async () => {
+    vi.useFakeTimers()
+    try {
+      const h = heldRefresh()
+      const opening = resubscribeOnOpen()
+      await h.reached.promise
+      const turningOff = disablePush()
+      await vi.advanceTimersByTimeAsync(PUSH_POST_CAP_MS) // Turn off gives up on the held refresh and sets the flag
+      await turningOff
+      expect(isPushOff()).toBe(true)
+      const unsubscribesBefore = h.unsubscribes.length
+      const posted = Promise.withResolvers<void>()
+      const answer = Promise.withResolvers<Response>()
+      vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+        fetches.push({ method: init.method ?? 'GET', url, body: undefined })
+        if (init.method !== 'POST') return Promise.resolve(new Response(null, { status: 204 }))
+        posted.resolve()
+        return answer.promise
+      })
+      const turningOn = enablePush()
+      await posted.promise // Turn on has subscribed; its POST is in flight and the flag is still set
+      h.held.resolve()
+      await opening
+      answer.resolve(new Response(null, { status: 204 }))
+      await turningOn
+      expect(h.unsubscribes.length).toBe(unsubscribesBefore)
+      expect(h.isSubscribed()).toBe(true)
+      expect(isPushOff()).toBe(false)
+      expect(fetches.filter((f) => f.method === 'POST')).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('the same when the Turn on happens in another tab (stamp and flag come through localStorage)', async () => {
+    const h = heldRefresh()
+    const opening = resubscribeOnOpen()
+    await h.reached.promise
+    localStorage.setItem('talos.push.off', '1') // tab A: Turn off
+    localStorage.setItem('talos.push.on', '1') // tab A: Turn on starts, subscribes, its POST is still out
+    await getPlatform().push.subscribe('k')
+    h.held.resolve()
+    await opening
+    localStorage.removeItem('talos.push.off') // tab A's POST lands
+    expect(h.unsubscribes).toEqual([])
+    expect(h.isSubscribed()).toBe(true)
+    expect(fetches.filter((f) => f.method === 'POST')).toEqual([])
+  })
+
+  // R2-2: another tab turns push off while this refresh's POST is out.
+  it('a flag set while the refresh POST is held: the refresh unsubscribes and deletes the endpoint it just posted', async () => {
+    const posted = Promise.withResolvers<void>()
+    const answer = Promise.withResolvers<Response>()
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+      fetches.push({ method: init.method ?? 'GET', url, body: init.body ? JSON.parse(String(init.body)) : undefined })
+      if (init.method !== 'POST') return Promise.resolve(new Response(null, { status: 204 }))
+      posted.resolve()
+      return answer.promise
+    })
+    const opening = resubscribeOnOpen()
+    await posted.promise
+    localStorage.setItem('talos.push.off', '1') // another tab: Turn off
+    answer.resolve(new Response(null, { status: 204 }))
+    await opening
+    expect(calls).toContain('unsubscribe')
+    const deletes = fetches.filter((f) => f.method === 'DELETE')
+    expect(deletes).toHaveLength(1)
+    expect(deletes[0]?.body).toEqual({ endpoint: SUB.endpoint })
   })
 })

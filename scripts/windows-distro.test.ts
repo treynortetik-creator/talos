@@ -2474,6 +2474,22 @@ describe.skipIf(linuxOnly)('restart and restore, root verbs for the tray: fixed 
     expect(at('tmux -L talos kill-session -t agent')).toBeGreaterThan(at('talos-app supervise stop'))
   })
 
+  it('a Main on the SDK has no tmux session: its state still running is not "gone", so the stop waits for its own stopped', () => {
+    proc()
+    const env = stubs()
+    // no session (and maybe no tmux at all) while the state says running: the wait runs its bounded course, then the restart goes on
+    const r = runWith(
+      { ...env(), FAKE_MAIN_STATE: 'main=running', FAKE_SESSION_RC: '1', TALOS_WSL_STOP_WAIT: '2' },
+      'restart',
+    )
+    expect(r.out).toBe('restarted\n')
+    expect(lines().filter((l) => l.includes('run/main-state')).length).toBeGreaterThan(1)
+    // and once the SDK Main says stopped there is no wait at all
+    rmSync(join(root, '.ran'))
+    expect(runWith({ ...env(), FAKE_SESSION_RC: '1' }, 'restart').out).toBe('restarted\n')
+    expect(lines().filter((l) => l.includes('run/main-state')).length).toBe(1)
+  })
+
   it('a Main stopped at the sign-in screen (its state stays signin): its session gone counts, with no wait', () => {
     proc()
     const env = stubs()

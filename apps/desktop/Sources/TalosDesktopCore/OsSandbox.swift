@@ -32,7 +32,7 @@ public enum OsSandbox {
     "desktop-session-handoff.json", "desktop-session-handoff.json.taken", // the session-id hand-off (the SDK host writes it) and its take-aside name: a leftover is applied
     "signin.json", "signin-answer.json", "signin-app.json", "signin-answer.json.taken",
     "supervisor-control", "supervisor-stopped", "restart-proofs-used.json", "restart-proof-mark.json", "restart-actor.json", "run/main-sdk-wake", "run/main-sdk-turn", "run/main-sdk-switch", "run/main-sdk-switch-first", "run/main-sdk-switch-told", "run/main-app-pane", "run/main-sdk-live", "supervisor.json",
-    "launch", dirName, "workers", "workers.json", "sdk-workers.json", "threads",
+    "launch", "workers", "workers.json", "sdk-workers.json", "threads", dirName,
   ]
   /// Names under the Talos home no command may read (HOME_NEVER): the signing keys, the secret store, the supervisor's control files.
   public static let denyReadNames = [
@@ -42,13 +42,14 @@ public enum OsSandbox {
     "secrets",
     "signin.json", "signin-answer.json", "signin-app.json", "signin-answer.json.taken",
     "supervisor-control", "supervisor-stopped", "restart-proofs-used.json", "restart-proof-mark.json", "restart-actor.json", "run/main-sdk-wake", "run/main-sdk-turn", "run/main-sdk-switch", "run/main-sdk-switch-first", "run/main-sdk-switch-told", "run/main-app-pane", "run/main-sdk-live",
+    "sdk-host/login-env.json", "workers",
   ]
   /// The files in each `workers/<thread>/` that pass between the supervisor and the bridge or configure the session (WORKER_FILES and the
   /// session's own settings, MCP config, project check and prompt, and the `session-handoff` between the SDK and the pane engine).
   public static let workerControlNames = [
     "wake", "control", "nonce", "ready", "look", "dialog-card.json", "dialog-answer.json", "main-dialog-answer.json", "dialog-result.json",
     "dialog-proofs-used.json", "main-dialog-proofs-used.json", "wake-written.json", "wake-state.json", "tabs-wanted.json",
-    "settings.json", "mcp.json", "project-check.json", "system-prompt.md", "session-handoff",
+    "settings.json", "mcp.json", "project-check.json", "live.json", "system-prompt.md", "session-handoff",
   ]
   /// The cache folders a sandboxed session uses instead of the shared ones, which are outside the sandbox's writable area (CACHE_ENV).
   public static let cacheEnv: [(String, String)] = [

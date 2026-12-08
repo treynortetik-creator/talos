@@ -105,8 +105,13 @@ final class SupervisorController: ObservableObject {
     }
   }
 
-  init(store: SettingsStore = DefaultsStore(), socket: String = TmuxCommands.defaultSocket) {
+  /// This launch is a new install (`NewInstall.isNew`, decided in App.init before anything made desktop.json). The first setup that creates
+  /// the file writes `sdk_default: true` with it; a relaunch before setup finishes still counts as new, since the file does not exist yet.
+  private var newInstall: Bool
+
+  init(store: SettingsStore = DefaultsStore(), socket: String = TmuxCommands.defaultSocket, newInstall: Bool = false) {
     self.store = store
+    self.newInstall = newInstall
     let start = Self.startupConfig(store: store)
     let cfg = start.config
     configured = start.hasFile
@@ -500,12 +505,19 @@ final class SupervisorController: ObservableObject {
 
   // MARK: actions
 
+  /// Whether Main runs on the SDK by what desktop.json (and the bridge's config) say now: read at each call, never held from launch.
+  var mainOnSdkNow: Bool {
+    OnboardingLive.isSdkRuntime(
+      desktop: FileManager.default.contents(atPath: Self.configPath), bridgeConfig: FileManager.default.contents(atPath: workersHome + "/config.json"))
+  }
+
   /// Every start (Start, Restart, a new conversation) asks this first. The saved terminal host applies at the next launch; until
   /// then a start would run the agent in the old host and leave it alive under the new one, so it is refused with the reason
   /// (`HostChoice.startBlock`). When it goes ahead, the Import note ("Nothing has started") is no longer true and goes.
+  /// On the SDK nothing runs in a host, so a changed tmux never refuses the start.
   func prepareToStart() -> Bool {
     if let why = HostChoice.startBlock(
-      saved: configNow.host, runningTmux: hostKind == .tmux, tmuxUsable: tmuxUsable)
+      saved: configNow.host, runningTmux: hostKind == .tmux, tmuxUsable: tmuxUsable, onSdk: mainOnSdkNow)
     {
       notice = why
       return false
@@ -644,13 +656,18 @@ final class SupervisorController: ObservableObject {
     return supervisor.currentConfig()
   }
 
-  private func commitSetup(_ c: DesktopConfig) -> Bool {
+  /// `newInstall: false` for Adopt: that owner already runs Main in a terminal, so setup never gives it the SDK switch.
+  private func commitSetup(_ c: DesktopConfig, newInstall allowed: Bool = true) -> Bool {
     // The file is there (so the check below would pass) but nothing was written: the supervisor refuses while it cannot be read.
     guard !refusedForUnreadableConfig() else { return false }
-    supervisor.updateConfig(c, createFile: true)
+    // "New" has to hold for the home this setup chose (an Import may set TALOS_APP_HOME): a supervisor.json there is an upgrade.
+    let home = Self.talosHome(cfg: c, env: launchEnv)
+    let isNew = allowed && newInstall && !FileManager.default.fileExists(atPath: home + "/supervisor.json")
+    supervisor.createConfig(c, newInstall: isNew)  // a new install's file starts with sdk_default: true, before any start below
     supervisor.drain()
     pendingConfig = nil  // every edit queued before this has been applied, and `c` replaced the config
     guard FileManager.default.fileExists(atPath: Self.configPath) else { return false }
+    newInstall = false  // only now: a first create that failed keeps it for the retry
     PreSetup.finish(store: store, fileExists: true)
     configured = true
     configRevision += 1
@@ -839,7 +856,7 @@ final class SupervisorController: ObservableObject {
   func continueAdopt() {
     guard let plan = adopt else { return }
     let base = PreSetup.base(for: settledConfig(), configured: configured, store: store)
-    guard commitSetup(plan.applied(to: base, home: NSHomeDirectory())) else {
+    guard commitSetup(plan.applied(to: base, home: NSHomeDirectory()), newInstall: false) else {
       adoptNote = SetupText.importNotSaved(path: Self.configPath)
       return
     }

@@ -58,6 +58,8 @@ async function syncOnce(d: {
   const { chronos, mem, sidecar, snap, state } = d
   if (!chronos?.hasFeature('memory')) return
   const wanted = packJobs(snap, sidecar)
+  const wantedIds = new Set(wanted.map((job) => job.id))
+  for (const id of state.shas.keys()) if (!wantedIds.has(id)) state.shas.delete(id)
   // Looked at on every sync, not once: anything with a shell on this Mac can change Chronos's config, and a repointed memory_dir would
   // have its runs read packs from, and leave receipts in, a folder that is not ours.
   if (wanted.length > 0 && d.memoryDirNow() !== mem.folderPath && mem.ensureFolder())

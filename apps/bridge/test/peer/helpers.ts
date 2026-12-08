@@ -38,8 +38,8 @@ export const FAKE_SECRET = `whsec_${Buffer.alloc(32, 7).toString('base64')}`
 export type Install = Harness & {
   clock: FakeClock
   secrets: ReturnType<typeof memorySecrets>
-  /** Every request this install's sender made: the message id and the status that came back. */
-  calls: Array<{ id: string; status: number; ts: string }>
+  /** Requests answered by the test relay or the configured override, in response order. */
+  calls: Array<{ url: string; id: string; status: number; ts: string }>
   /** When set, the sender gets this answer instead of the other install (a platform error page, say). */
   override: { status: number; body?: string } | null
   /** While above 0, the next answers are lost on the way back (the other install did take the message). */
@@ -74,14 +74,19 @@ export async function install(
   const fetchFn: PeerFetch = async (url, init) => {
     if (state.override) {
       const hd = init.headers as Record<string, string>
-      calls.push({ id: String(hd['webhook-id']), status: state.override.status, ts: String(hd['webhook-timestamp']) })
+      calls.push({
+        url,
+        id: String(hd['webhook-id']),
+        status: state.override.status,
+        ts: String(hd['webhook-timestamp']),
+      })
       return new Response(state.override.body ?? null, { status: state.override.status })
     }
     const target = opts.to?.(url)
     if (!target) return new Response(null, { status: 503 })
     const res = await fetch(`${target.relay.httpUrl}${new URL(url).pathname}`, init as RequestInit)
     const hd = init.headers as Record<string, string>
-    calls.push({ id: String(hd['webhook-id']), status: res.status, ts: String(hd['webhook-timestamp']) })
+    calls.push({ url, id: String(hd['webhook-id']), status: res.status, ts: String(hd['webhook-timestamp']) })
     if (state.lose > 0 && res.ok) {
       state.lose--
       throw new Error('connection lost')

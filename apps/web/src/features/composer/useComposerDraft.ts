@@ -4,13 +4,40 @@
 import { ownValue } from '@talos-app/protocol'
 import { type Dispatch, type RefObject, type SetStateAction, useEffect, useRef, useState } from 'react'
 import type { Storage as AppStorage } from '../../lib/storage.ts'
-import { draftUnsaved, loadDraft, noteDraftEdit, saveDraft, useComposerStore } from './composerStore.ts'
+import { composerResets, draftUnsaved, loadDraft, noteDraftEdit, saveDraft, useComposerStore } from './composerStore.ts'
 import { restoreKept } from './fileWords.ts'
 
+// A box can close with new words before it sees the old draft. Keep the edit beside that draft until the next open.
+// Remembering the exact merged value also makes recovery safe if the draft write succeeded but deleting the edit failed.
+type ParkedEdit = { text: string; merged?: string }
+const parkedKey = (threadId: string) => `unread:${threadId}`
+const appendWords = (draft: string, edit: string) => (draft ? `${draft}\n\n${edit}` : edit)
+
+async function restoreParkedEdit(storage: AppStorage, threadId: string, draft: string) {
+  const key = parkedKey(threadId)
+  const parked = await storage.get<ParkedEdit>('drafts', key).catch(() => undefined)
+  if (!parked) return undefined
+  const merged = draft === parked.merged ? draft : appendWords(draft, parked.text)
+  try {
+    if (merged !== draft) {
+      await storage.put('drafts', key, { ...parked, merged })
+      await saveDraft(storage, threadId, merged)
+    }
+    await storage.del('drafts', key)
+  } catch {
+    // The edit is still stored for the next open. Show the recovered text on this one too.
+  }
+  return merged
+}
+
 /** The stored draft, with the words kept aside for "Send as a text file" files put back in front of it (see restoreKept). */
-function readDraft(storage: AppStorage, threadId: string): Promise<{ text: string; restored: boolean }> {
+function readDraft(storage: AppStorage, threadId: string, finish: (text: string, restored: boolean) => Promise<void>) {
   const live = new Set((ownValue(useComposerStore.getState().chips, threadId) ?? []).map((c) => c.key))
   return restoreKept(storage, threadId, {
+    async finish(draft, restored) {
+      const merged = await restoreParkedEdit(storage, threadId, draft)
+      await finish(merged ?? draft, restored || merged !== undefined)
+    },
     isLive: (chip) => live.has(chip),
     load: () => loadDraft(storage, threadId),
     save: (text) => saveDraft(storage, threadId, text),
@@ -43,24 +70,38 @@ export function useComposerDraft(o: {
   const consume = useComposerStore((s) => s.consumePrefill)
   // biome-ignore lint/correctness/useExhaustiveDependencies: setText is a state setter; the list is kept as it was
   useEffect(() => {
-    let live = true
+    const reset = composerResets()
+    let departed = false
+    let departingText = ''
     if (owner.current !== threadId) {
       owner.current = threadId
       loaded.current = false
+      latest.current = ''
       lastText.current = '' // the box is emptied below: that is no edit of the new thread's draft
       skipSave.current = true
       setDraftFor(null) // no draft is read for this thread yet: a prefill (or a failed send's words) waits for it
       setText('')
     }
-    void readDraft(storage, threadId).then(({ text: d, restored }) => {
-      if (!live) return
+    void readDraft(storage, threadId, async (d, restored) => {
+      const merge = (cur: string) => (restored && cur.trim() ? `${d}\n\n${cur}` : cur || d)
+      if (departed) {
+        // Finish this edit under the draft read's lock, before a reopened box reads the same thread.
+        if (!departingText || composerResets() !== reset) return
+        if (d) {
+          await storage.put('drafts', parkedKey(threadId), { text: departingText })
+        } else {
+          await saveDraft(storage, threadId, departingText)
+        }
+        return
+      }
       lastText.current = d // what the read puts in the box is no edit either
-      setText((cur) => (restored && cur.trim() ? `${d}\n\n${cur}` : cur || d))
+      setText(merge)
       loaded.current = true
       setDraftFor(threadId)
     })
     return () => {
-      live = false
+      departed = true
+      departingText = latest.current
     }
   }, [storage, threadId])
   // biome-ignore lint/correctness/useExhaustiveDependencies: setText and taRef are stable; the list is kept as it was

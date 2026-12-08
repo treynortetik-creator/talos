@@ -109,7 +109,11 @@ function polled(raw: RawDelivery, conn: NormalizeConnection, j: Record<string, u
   }
   // Assigned to the owner, created inside the window, and no changelog entry told us: a brand-new issue.
   const assignee = isRecord(f.assignee) ? f.assignee : {}
-  if (out.length === 0 && assignee.accountId === me && Date.parse(String(f.created)) >= since) {
+  if (
+    assignee.accountId === me &&
+    Date.parse(String(f.created)) >= since &&
+    !out.some((e) => e.kind === 'jira.assigned')
+  ) {
     const rep = isRecord(f.reporter) ? clean(f.reporter.displayName, 80) : ''
     add('jira.assigned', rep, `${rep || 'Someone'} created ${key} for you: ${summary}`, f.created, 'created')
   }

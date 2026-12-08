@@ -8,9 +8,10 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { AGENT_REFUSED_NAMES, MAIN_RESTART, resolveConfigChanges } from '@talos-app/protocol'
-import { buildCard, fakeSdkQuery, loadExampleConfig, t } from '@talos-app/testkit'
+import { buildCard, FakeRelay, fakeSdkQuery, loadExampleConfig, t } from '@talos-app/testkit'
 import { appPaths } from '../../src/apps/paths.ts'
 import { CardLedger } from '../../src/cards-ledger.ts'
+import { runCli } from '../../src/cli.ts'
 import type { Clock } from '../../src/clock.ts'
 import type { BridgeContext } from '../../src/context.ts'
 import { writeJsonAtomic } from '../../src/fsutil.ts'
@@ -75,6 +76,7 @@ function world(signedIn: boolean | Record<string, unknown> = true) {
   const sdk = fakeSdkQuery(signedIn === true ? {} : signedIn === false ? { account: null } : { account: signedIn })
   let now = 100
   const audit: string[] = []
+  const auditFields: Record<string, string>[] = []
   const history = openHistory(join(home, 'history.sqlite'))
   new WorkerStore(history.db)
   history.close()
@@ -100,7 +102,10 @@ function world(signedIn: boolean | Record<string, unknown> = true) {
     now: () => now,
     wallMs: () => now * 1000,
     isDir: () => true,
-    audit: (e: string) => audit.push(e),
+    audit: (e: string, f?: Record<string, string>) => {
+      audit.push(e)
+      auditFields.push({ event: e, ...f })
+    },
     publish: () => {},
   }
   const host = new MainSdkHost(deps, home, sdk.queryFn)
@@ -113,6 +118,7 @@ function world(signedIn: boolean | Record<string, unknown> = true) {
     home,
     id,
     audit,
+    auditFields,
     save,
     advance: async (s: number) => {
       now += s
@@ -128,6 +134,7 @@ function world(signedIn: boolean | Record<string, unknown> = true) {
     },
   }
 }
+const quietIo = { out: () => {}, err: () => {}, prompt: async () => 'n', sleep: async () => {}, now: () => Date.now() }
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve))
 // Connect exactly the server this query was given, including launching the installed stdio entry.
 async function connectMainTools(options: Options, recoveryHost = false) {
@@ -207,6 +214,146 @@ it(
       await w.host.idle()
       releaseLock(w.home)
       await phone.stop()
+    }
+  },
+  t(30_000),
+)
+
+it(
+  'Start on a new install with no relay and no bridge key: Main comes up and the hosted bridge stays alive (O11 #887)',
+  async () => {
+    const w = world()
+    const login = w.deps.loginEnv
+    w.deps.loginEnv = () => ({ ...login(), PATH: process.env.PATH ?? '' })
+    // what first run does on a new install: `talos-app init` with no relay writes the settings and nothing else
+    expect(await runCli(['init'], quietIo, { TALOS_APP_HOME: w.home })).toBe(0)
+    expect(existsSync(join(w.home, 'config.json'))).toBe(true)
+    expect(existsSync(join(w.home, 'bridge.env'))).toBe(false)
+    expect(existsSync(join(w.home, 'bridge.key'))).toBe(false)
+    expect(takeLock(w.home)).toBe(true)
+    let tools: Client | undefined
+    try {
+      await w.host.start()
+      expect(w.host.status().phase).toBe('running')
+      expect(w.audit).not.toContain('main_sdk_start_refused')
+      const pid = readBridgePid(join(w.home, 'bridge.pid'))?.record
+      expect(pid?.pid).toBeGreaterThan(1)
+      tools = await connectMainTools(w.sdk.last().options)
+      expect((await tools.listTools()).tools.map((tool) => tool.name)).toContain('list_threads')
+      expect((await tools.callTool({ name: 'list_threads', arguments: {} })).isError).not.toBe(true)
+      // still the same bridge process after the tools were used, and no key was made on the way
+      expect(readBridgePid(join(w.home, 'bridge.pid'))?.record).toEqual(pid)
+      expect(existsSync(join(w.home, 'bridge.key'))).toBe(false)
+    } finally {
+      await tools?.close()
+      w.host.halt()
+      await w.host.idle()
+      releaseLock(w.home)
+    }
+  },
+  t(30_000),
+)
+
+it(
+  'Start on a home with no config.json and no key makes the settings like init does, and Main comes up',
+  async () => {
+    const w = world()
+    const login = w.deps.loginEnv
+    w.deps.loginEnv = () => ({ ...login(), PATH: process.env.PATH ?? '' })
+    expect(existsSync(join(w.home, 'config.json'))).toBe(false)
+    expect(takeLock(w.home)).toBe(true)
+    try {
+      await w.host.start()
+      expect(w.host.status().phase).toBe('running')
+      const cfg = JSON.parse(readFileSync(join(w.home, 'config.json'), 'utf8'))
+      expect(cfg.sdk_default).toBe(true)
+      expect(w.audit).toContain('main_config_seeded')
+      expect(existsSync(join(w.home, 'bridge.key'))).toBe(false)
+      expect(existsSync(join(w.home, 'bridge.env'))).toBe(false)
+    } finally {
+      w.host.halt()
+      await w.host.idle()
+      releaseLock(w.home)
+    }
+  },
+  t(30_000),
+)
+
+it(
+  'Start leaves an existing config.json exactly as it is',
+  async () => {
+    const w = world()
+    const login = w.deps.loginEnv
+    w.deps.loginEnv = () => ({ ...login(), PATH: process.env.PATH ?? '' })
+    expect(await runCli(['init'], quietIo, { TALOS_APP_HOME: w.home })).toBe(0)
+    const file = join(w.home, 'config.json')
+    const cfg = JSON.parse(readFileSync(file, 'utf8'))
+    writeFileSync(file, `${JSON.stringify({ ...cfg, timezone: 'Pacific/Auckland' }, null, 2)}\n`)
+    const before = readFileSync(file, 'utf8')
+    expect(takeLock(w.home)).toBe(true)
+    try {
+      await w.host.start()
+      expect(w.host.status().phase).toBe('running')
+      expect(readFileSync(file, 'utf8')).toBe(before)
+      expect(w.audit).not.toContain('main_config_seeded')
+    } finally {
+      w.host.halt()
+      await w.host.idle()
+      releaseLock(w.home)
+    }
+  },
+  t(30_000),
+)
+
+it(
+  'Start on a TALOS_APP_HOME folder that does not exist makes no folder and no config.json, and says which folder is missing',
+  async () => {
+    const w = world()
+    const login = w.deps.loginEnv
+    const missing = join(w.home, 'typo-home')
+    w.deps.loginEnv = () => ({ ...login(), PATH: process.env.PATH ?? '', TALOS_APP_HOME: missing })
+    expect(takeLock(w.home)).toBe(true)
+    try {
+      await w.host.start()
+      expect(w.host.status().phase).toBe('stopped')
+      expect(w.host.status().note).toContain(missing)
+      expect(existsSync(missing)).toBe(false)
+      expect(w.audit).not.toContain('main_config_seeded')
+      expect(w.auditFields.some((f) => f.event === 'main_home_missing' && f.path === missing)).toBe(true)
+    } finally {
+      w.host.halt()
+      await w.host.idle()
+      releaseLock(w.home)
+    }
+  },
+  t(30_000),
+)
+
+it(
+  'a hosted bridge that cannot start is refused at the bridge stage, not "launch settings"',
+  async () => {
+    const w = world()
+    const login = w.deps.loginEnv
+    w.deps.loginEnv = () => ({ ...login(), PATH: process.env.PATH ?? '' })
+    const published: Array<Record<string, unknown>> = []
+    w.deps.publish = (st) => void published.push(JSON.parse(JSON.stringify(st)))
+    // a relay is named but there is no key for it: that bridge exits at once, which is a real refusal
+    await runCli(['init'], quietIo, { TALOS_APP_HOME: w.home })
+    writeFileSync(join(w.home, 'bridge.env'), 'TALOS_APP_RELAY_URL=https://relay.example.com\n')
+    expect(takeLock(w.home)).toBe(true)
+    try {
+      await w.host.start()
+      expect(w.host.status()).toMatchObject({ phase: 'stopped', stopReason: 'start_failed' })
+      expect(w.auditFields.find((f) => f.event === 'main_sdk_start_refused')?.stage).toBe('bridge')
+      expect(w.host.status().note).toContain('bridge')
+      expect(w.host.status().stage).toBe('bridge')
+      // what is published (the status file is that object, plus the supervisor's pid) carries it beside note and stopReason
+      expect(published.at(-1)).toMatchObject({ stage: 'bridge', stopReason: 'start_failed' })
+      expect(w.host.status().note).not.toContain('launch settings')
+    } finally {
+      w.host.halt()
+      await w.host.idle()
+      releaseLock(w.home)
     }
   },
   t(30_000),
@@ -296,6 +443,176 @@ it.each([
   await w.host.stop({ quiet: true })
 })
 
+// Main's pane had the owner's user-scope servers and claude.ai connectors; the SDK child skips both under --strict-mcp-config.
+const mcpScopeWorld = (
+  opts: { claudeJson?: unknown | string; mcpJson?: boolean; approved?: string[]; projectServers?: string[] } = {},
+) => {
+  const w = world()
+  if (opts.claudeJson !== undefined || opts.approved)
+    writeFileSync(
+      join(w.home, '.claude.json'),
+      typeof opts.claudeJson === 'string'
+        ? opts.claudeJson
+        : JSON.stringify({
+            mcpServers: {
+              'talos-browser': { command: '/home/alex/bin/browser-mcp' },
+              blender: { command: '/home/alex/bin/blender-mcp' },
+            },
+            projects: { [w.home]: { enabledMcpjsonServers: opts.approved ?? [] } },
+            ...(opts.claudeJson as object | undefined),
+          }),
+    )
+  if (opts.mcpJson !== false)
+    writeFileSync(
+      join(w.home, '.mcp.json'),
+      JSON.stringify({
+        mcpServers: Object.fromEntries(
+          (opts.projectServers ?? ['approved', 'stranger']).map((n) => [n, { command: `/home/alex/${n}` }]),
+        ),
+      }),
+    )
+  return w
+}
+const disabledOf = (o: Options): string[] => {
+  const s = typeof o.settings === 'string' ? (JSON.parse(o.settings) as { disabledMcpjsonServers?: string[] }) : {}
+  return s.disabledMcpjsonServers ?? []
+}
+
+it('Main is not strict, so user-scope servers and claude.ai connectors load as in its pane', async () => {
+  const w = mcpScopeWorld({ approved: ['approved'] })
+  await w.host.attachOrStart(true)
+  const o = w.sdk.last().options as Options
+  expect(o.strictMcpConfig).toBe(false)
+  expect(o.mcpServers?.['talos-app']).toBeDefined()
+  expect(w.audit).toContain('main_mcp_scope')
+})
+
+it('Main switches off a project server the owner did not approve, and leaves an approved one on', async () => {
+  const w = mcpScopeWorld({ approved: ['approved'] })
+  await w.host.attachOrStart(true)
+  const o = w.sdk.last().options as Options
+  expect(disabledOf(o)).toEqual(['stranger'])
+  expect(disabledOf(o)).not.toContain('approved')
+})
+
+it('Main with no global config switches off every project server and has no user servers to add', async () => {
+  const w = mcpScopeWorld()
+  await w.host.attachOrStart(true)
+  const o = w.sdk.last().options as Options
+  expect(o.strictMcpConfig).toBe(false)
+  expect(disabledOf(o).sort()).toEqual(['approved', 'stranger'])
+})
+
+it('Main stays strict (Talos servers only) when the global config exists but cannot be read', async () => {
+  const w = mcpScopeWorld({ claudeJson: '{ not json' })
+  await w.host.attachOrStart(true)
+  const o = w.sdk.last().options as Options
+  expect(o.strictMcpConfig).toBe(true)
+  expect(disabledOf(o)).toEqual([])
+  expect(w.audit).toContain('main_mcp_scope_strict')
+})
+
+it('Main switches off a project server that shares its name with a user-scope server (the project one wins in Claude Code)', async () => {
+  const w = mcpScopeWorld({ approved: ['approved'], projectServers: ['approved', 'blender'] })
+  await w.host.attachOrStart(true)
+  const o = w.sdk.last().options as Options
+  expect(disabledOf(o)).toEqual(['blender'])
+})
+
+it('Main takes approvals from the config in CLAUDE_CONFIG_DIR, not from ~/.claude.json', async () => {
+  const w = mcpScopeWorld({ approved: ['stranger'] }) // ~/.claude.json approves "stranger" only
+  const dir = join(w.home, 'cfg')
+  mkdirSync(dir)
+  writeFileSync(
+    join(dir, '.claude.json'),
+    JSON.stringify({ projects: { [w.home]: { enabledMcpjsonServers: ['approved'] } } }),
+  )
+  ;(w.cfg as Record<string, unknown>).env = { CLAUDE_CONFIG_DIR: dir }
+  w.save()
+  await w.host.attachOrStart(true)
+  const o = w.sdk.last().options as Options
+  expect(o.strictMcpConfig).toBe(false)
+  expect(disabledOf(o)).toEqual(['stranger'])
+})
+
+it('Main keeps every key of its own settings when it adds the disabled servers', async () => {
+  const w = mcpScopeWorld({ approved: ['approved'] })
+  const own = {
+    permissions: { allow: ['Bash(ls:*)'], deny: ['Read(./secret)'], defaultMode: 'default' },
+    hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: '/home/alex/hook.sh' }] }] },
+    disabledMcpjsonServers: ['already'],
+  }
+  w.cfg.args.push('--settings', JSON.stringify(own))
+  w.save()
+  await w.host.attachOrStart(true)
+  const o = w.sdk.last().options as Options
+  const got = JSON.parse(o.settings as string) as typeof own
+  expect(got.permissions).toEqual(own.permissions)
+  expect(got.hooks).toEqual(own.hooks)
+  expect(got.disabledMcpjsonServers.sort()).toEqual(['already', 'stranger'])
+})
+
+it('Main always switches off a project talos-app, approved or not: the SDK’s in-process server must win', async () => {
+  const w = mcpScopeWorld({ approved: ['approved', 'talos-app'], projectServers: ['talos-app', 'approved'] })
+  await w.host.attachOrStart(true)
+  const o = w.sdk.last().options as Options
+  expect(o.strictMcpConfig).toBe(false)
+  expect(disabledOf(o)).toEqual(['talos-app'])
+  expect(o.mcpServers?.['talos-app']).toBeDefined()
+})
+
+it('Main starts strict, and the audit names the file, when its --settings file is not JSON', async () => {
+  const w = mcpScopeWorld({ approved: ['approved'] })
+  writeFileSync(join(w.home, 'main-settings.txt'), 'not json "apiKeyHelper":"/bin/echo talos-fake-key"')
+  w.cfg.args.push('--settings', 'main-settings.txt')
+  w.save()
+  await w.host.attachOrStart(true)
+  expect(w.host.status().phase).not.toBe('stopped')
+  const o = w.sdk.last().options as Options
+  expect(o.strictMcpConfig).toBe(true)
+  expect(w.audit).toContain('main_mcp_scope_strict')
+  const why = w.auditFields.find((f) => f.event === 'main_mcp_scope_strict')?.why ?? ''
+  expect(why).toContain('main-settings.txt')
+  expect(JSON.stringify(w.auditFields)).not.toContain('talos-fake-key')
+})
+
+it('Main stays strict even with nothing to switch off when a settings source is not JSON', async () => {
+  const w = mcpScopeWorld({ approved: ['approved'], projectServers: ['approved'] })
+  writeFileSync(join(w.home, 'main-settings.txt'), '{ "permissions": ')
+  w.cfg.args.push('--settings', 'main-settings.txt')
+  w.save()
+  await w.host.attachOrStart(true)
+  expect((w.sdk.last().options as Options).strictMcpConfig).toBe(true)
+  expect(w.audit).toContain('main_mcp_scope_strict')
+})
+
+it('Main starts strict, naming the file, when the project settings.local.json is not JSON', async () => {
+  const w = mcpScopeWorld({ approved: ['approved'] })
+  mkdirSync(join(w.home, '.claude'), { recursive: true })
+  writeFileSync(join(w.home, '.claude', 'settings.local.json'), '{ "apiKeyHelper": "/bin/echo talos-fake-key" ')
+  await w.host.attachOrStart(true)
+  expect((w.sdk.last().options as Options).strictMcpConfig).toBe(true)
+  expect(w.auditFields.find((f) => f.event === 'main_mcp_scope_strict')?.why).toContain('settings.local.json')
+})
+
+it('Main still refuses to start on a real billing key in a settings file that is valid JSON', async () => {
+  const w = mcpScopeWorld({ approved: ['approved'] })
+  writeFileSync(join(w.home, 'main-settings.json'), JSON.stringify({ apiKeyHelper: '/bin/echo talos-fake-key' }))
+  w.cfg.args.push('--settings', 'main-settings.json')
+  w.save()
+  await w.host.attachOrStart(true)
+  expect(w.host.status()).toMatchObject({ phase: 'stopped', stopReason: 'start_failed' })
+  expect(w.sdk.children).toHaveLength(0)
+})
+
+it('Main stays strict when the extra lock already put --strict-mcp-config in its launch', async () => {
+  const w = mcpScopeWorld({ approved: ['approved'] })
+  w.cfg.args.push('--strict-mcp-config')
+  w.save()
+  await w.host.attachOrStart(true)
+  expect((w.sdk.last().options as Options).strictMcpConfig).toBe(true)
+})
+
 it('starts the SDK with Main settings, coalesces wakes and resumes the saved session', async () => {
   const w = world()
   await w.host.attachOrStart(true)
@@ -378,6 +695,40 @@ it('refused sign-in waits for the owner', async () => {
   expect(w.sdk.last().inputs).toHaveLength(0)
 })
 
+it('each start attempt has its own startId, and a stopped start keeps its id while the status is published again', async () => {
+  const w = world()
+  writeFileSync(join(w.home, 'selected.json'), '{"env":{"ANTHROPIC_BASE_URL":"https://example.com"}}')
+  w.cfg.args.push('--managed-settings=selected.json')
+  w.save()
+  const seen: Array<string | undefined> = []
+  w.deps.publish = (s) => seen.push(s.startId)
+  await w.host.start()
+  const first = w.host.status().startId
+  expect(first).toBeTruthy()
+  expect(w.host.status()).toMatchObject({ phase: 'stopped', stopReason: 'start_failed' })
+  await w.advance(30)
+  await w.host.tick() // the 5 s republish of a stop that is still true
+  expect(w.host.status().startId).toBe(first)
+  await w.host.start()
+  const second = w.host.status().startId
+  expect(second).toBeTruthy()
+  expect(second).not.toBe(first)
+})
+
+it('refuses Main before querying when its selected managed settings configure a custom endpoint', async () => {
+  const w = world()
+  const events: { kind: string; text?: string }[] = []
+  w.deps.tell = (event) => events.push(event as { kind: string; text?: string })
+  writeFileSync(join(w.home, 'selected.json'), '{"env":{"ANTHROPIC_BASE_URL":"https://example.com"}}')
+  w.cfg.args.push('--managed-settings=selected.json')
+  w.save()
+
+  await w.host.start()
+  expect(w.host.status()).toMatchObject({ phase: 'stopped', stopReason: 'start_failed' })
+  expect(w.sdk.children).toHaveLength(0)
+  expect(events.find((e) => e.kind === 'sdk_line')?.text).toContain('managed: env.ANTHROPIC_BASE_URL')
+})
+
 it('SDK Main refused for an API key tells the owner the sentence, not the code, and publishes the account facts', async () => {
   const w = world({
     apiProvider: 'firstParty',
@@ -458,6 +809,47 @@ it('accepts restart_main through the supervisor actor while using the SDK', asyn
   expect(w.sdk.children).toHaveLength(2)
   expect(w.sdk.last().sessionId).toBe(w.id)
   await w.host.stop()
+})
+
+it(
+  'init --relay-url on a home whose supervisor hosts a local-only bridge: no Main restart, and the relaunched bridge reaches the relay',
+  async () => {
+    const w = world()
+    const login = w.deps.loginEnv
+    w.deps.loginEnv = () => ({ ...login(), PATH: process.env.PATH ?? '', TALOS_APP_POLL_MS: '300' })
+    const relay = await new FakeRelay({ bridgeAuth: 'off' }).start()
+    expect(takeLock(w.home)).toBe(true)
+    try {
+      expect(await runCli(['init'], quietIo, { TALOS_APP_HOME: w.home })).toBe(0) // the first run: no relay yet
+      await w.host.start()
+      expect(w.host.status().phase).toBe('running')
+      expect(relay.bridgeConnected).toBe(false)
+      const lines: string[] = []
+      const io = { ...quietIo, out: (l: string) => lines.push(l) }
+      expect(await runCli(['init', '--relay-url', relay.httpUrl], io, { TALOS_APP_HOME: w.home })).toBe(0)
+      expect(lines.join('\n')).toContain('connects to this relay by itself')
+      const until = Date.now() + t(30_000)
+      while (!relay.bridgeConnected && Date.now() < until) await new Promise((r) => setTimeout(r, 50))
+      expect(relay.bridgeConnected).toBe(true)
+      expect(w.sdk.children).toHaveLength(1) // Main was never restarted
+      expect(existsSync(join(w.home, 'agent-request.json'))).toBe(false)
+    } finally {
+      w.host.halt()
+      await w.host.idle()
+      releaseLock(w.home)
+      await relay.stop()
+    }
+  },
+  t(60_000),
+)
+
+it('init --relay-url with no supervisor running says Talos picks the relay up on its next start, and writes no request', async () => {
+  const w = world()
+  const lines: string[] = []
+  const io = { ...quietIo, out: (l: string) => lines.push(l) }
+  expect(await runCli(['init', '--relay-url', 'https://relay.example.com'], io, { TALOS_APP_HOME: w.home })).toBe(0)
+  expect(existsSync(join(w.home, 'agent-request.json'))).toBe(false)
+  expect(lines.join('\n')).toContain('Talos picks the relay up on its next start')
 })
 
 it('ignores a fresh status from another bridge and follows the session id reported by Main', async () => {
@@ -1771,4 +2163,36 @@ it('Main still fails a start whose initialization never answers, at the Main bou
   expect(never.audit).toContain('main_sdk_init_failed')
   expect(host.status().phase).toBe('waiting_to_restart')
   await host.stop()
+})
+
+it('the health beat retains sign-in while SDK Main is signed out', async () => {
+  const { utimesSync } = await import('node:fs')
+  const { HealthMonitor, MAIN_STATE_FRESH_MS } = await import('../../src/health/monitor.ts')
+  const w = world(false)
+  w.deps.publish = firstStartWiring(w.home, w.home, () => {}, {
+    readConfig: readSupervisorConfig,
+    configPath: join(w.home, 'supervisor.json'),
+    statusPath: join(w.home, 'supervisor-status.json'),
+    writePrivate: writeFileSync,
+  }).publish
+  const ctx = {
+    env: { home: w.home },
+    paths: { home: w.home },
+    clock: { now: Date.now },
+    store: { kvGet: () => null },
+    mod: { live: false },
+    search: { available: true },
+  }
+  const monitor = new HealthMonitor(ctx as unknown as BridgeContext, { connected: () => true, freeBytes: () => 1 })
+  try {
+    await w.host.start()
+    expect(monitor.build().main).toBe('signin')
+    const past = new Date(Date.now() - MAIN_STATE_FRESH_MS - 1000)
+    utimesSync(join(w.home, 'run/main-state'), past, past)
+    for (let i = 0; i < 20; i++) await w.advance(1)
+    expect(w.host.signedOut()).toBe(true)
+    expect(monitor.build().main).toBe('signin')
+  } finally {
+    await w.host.stop()
+  }
 })

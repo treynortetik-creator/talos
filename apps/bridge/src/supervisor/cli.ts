@@ -39,6 +39,7 @@ import { isSessionId } from './launch-approval.ts'
 
 export { isSessionId }
 
+import { NO_PANES_FILE } from '../sdk-thread/terminal-flip.ts'
 import { readSmallFile } from '../small-file.ts'
 import { BRIDGE_COMMIT } from '../version.ts'
 import {
@@ -55,6 +56,7 @@ import { macMainWiring } from './main-mac-wiring.ts'
 import { mainPaneHost } from './main-pane-host.ts'
 import { MainRuntime } from './main-runtime.ts'
 import type { MainStateExtras } from './main-state.ts'
+import { NO_TMUX_LINE } from './no-pane-host.ts'
 import { ownerTeller, viewCommand } from './notices.ts'
 import { systemIdentity } from './proc.ts'
 import { restartActorWiring } from './restart-wiring.ts'
@@ -513,6 +515,42 @@ function releaseIdNow(): string {
   return `${BRIDGE_COMMIT ?? 'none'}|${'verified' in r && r.verified ? `${r.verified.hook}|${r.verified.helper ?? ''}${r.verified.state ? `|${Object.values(r.verified.state).join('|')}` : ''}` : 'home'}`
 }
 
+/**
+ * The tmux this supervisor uses, or null when it must refuse (the lock is released and the line said). A Mac's panes are the app's, so a Mac with none
+ * still runs (Main on the SDK needs none) and gets a host that refuses every call, never a tmux host named after a binary that is not
+ * there. Linux and WSL do the same when Main's runtime is the SDK (read by the caller, the same read Main's start uses): `tmux_absent` is
+ * audited once and one line says what is off. A CLI Main needs the pane, so no usable tmux still refuses there.
+ */
+async function tmuxForSupervisor(
+  mac: boolean,
+  sdk: boolean,
+  audit: (e: string, f?: Record<string, string>) => void,
+  io: CliIO,
+  release: () => void,
+  home: string,
+): Promise<{ tmux: string | null; noTmuxLine: string | undefined } | null> {
+  const found = resolveOnPath('tmux', loginShellEnv() ?? processEnv())
+  // a Mac runs no tmux at all here (its panes are the app's): the binary is only named, never started
+  const marker = join(home, NO_PANES_FILE)
+  if (mac || (found !== null && (await TmuxPtyHost.usable(found)))) {
+    rmSync(marker, { force: true }) // a marker an earlier no-tmux run left
+    return { tmux: found, noTmuxLine: undefined }
+  }
+  if (!sdk) {
+    release()
+    io.err('talos-app supervise: tmux 3.2 or newer is needed (install the tmux package)')
+    return null
+  }
+  audit('tmux_absent', { why: found ? 'unusable' : 'missing' })
+  // the bridge reads it (terminal-flip.ts): no terminal request moves a session to a pane that cannot start
+  mkdirSync(dirname(marker), { recursive: true, mode: 0o700 })
+  writePrivate(marker, 'no tmux\n')
+  io.out(
+    "talos-app supervise: tmux 3.2 or newer is not installed: Main runs on the SDK without it, but CLI threads and the agent's screen stay off until it is (install the tmux package, then restart Talos)",
+  )
+  return { tmux: null, noTmuxLine: NO_TMUX_LINE }
+}
+
 async function runSupervisor(home: string, userHome: string, io: CliIO): Promise<number> {
   mkdirSync(home, { recursive: true, mode: 0o700 })
   const audit = auditTo(join(home, SUPERVISOR_FILES.log))
@@ -529,18 +567,19 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     io.err('talos-app supervise: TALOS_SUPERVISOR_TMUX_SOCKET must be a plain name, not default')
     return 1
   }
-  // a Mac's panes are the app's: this supervisor starts no tmux there. A Mac with none still runs (Main on the SDK needs none), and
-  // gets a host that refuses every call, never a tmux host named after a binary that is not there
   const mac = isMacAppHome(home, userHome)
-  const tmux = resolveOnPath('tmux', loginShellEnv() ?? processEnv())
-  if (!mac && (!tmux || !(await TmuxPtyHost.usable(tmux)))) {
-    releaseLock(home)
-    io.err('talos-app supervise: tmux 3.2 or newer is needed (install the tmux package)')
-    return 1
-  }
+  const pane = await tmuxForSupervisor(mac, first.runtime === 'sdk', audit, io, () => releaseLock(home), home)
+  if (pane === null) return 1
+  const { tmux, noTmuxLine } = pane
   const conf = join(home, SUPERVISOR_FILES.tmuxConf)
   if (tmux) writePrivate(conf, TMUX_CONF)
-  const host = mainPaneHost({ tmux, conf, socket, launchDir: join(home, SUPERVISOR_FILES.launchDir) })
+  const host = mainPaneHost({
+    tmux,
+    conf,
+    socket,
+    launchDir: join(home, SUPERVISOR_FILES.launchDir),
+    ...(noTmuxLine ? { noTmuxLine } : {}),
+  })
   const stoppedFlag = join(home, SUPERVISOR_FILES.stopped)
   /** `claude agents --json` of the owner's claude, with Main's environment; null when it cannot be read in 10 s. */
   const listAgents = async (mainEnv: Record<string, string>) => {
@@ -671,6 +710,7 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     (workerPort ??= workerPortFor({
       home,
       userHome,
+      ...(noTmuxLine ? { noTmuxLine } : {}),
       tmux: tmux
         ? { bin: tmux, conf, socket, launchDir: join(home, SUPERVISOR_FILES.launchDir), identity: systemIdentity }
         : null,

@@ -71,7 +71,7 @@ function setup(tools: Record<string, string> = {}) {
   *"workflow run"*) echo "$*" >> "${T}/gh-workflow-calls"; [ ! -f "${T}/workflow-fail" ] || exit 1 ;;
   *"-X POST"*) echo "$*" >> "${T}/gh-posts" ;;
   *"/statuses?"*) cat "${T}/rows" 2>/dev/null ;;
-  *"/jobs"*) cat "${T}/jobs" 2>/dev/null ;;
+  *"/jobs"*) [ ! -f "${T}/jobs-fail" ] || exit 1; [ ! -f "${T}/jobs-fail-once" ] || { rm -f "${T}/jobs-fail-once"; exit 1; }; cat "${T}/jobs" 2>/dev/null ;;
   *"/pulls/"*) echo "\${GH_PR_STATE:-open}" ;;
   *"auth token"*) echo "$*" >> "${T}/gh-auth-calls"; echo "\${GH_FAKE_LOGIN_TOKEN:-}" ;;
   *"/actions/runners"*)
@@ -111,6 +111,8 @@ exit 0`,
   const runnerCalls = () =>
     existsSync(join(T, 'gh-runners-calls')) ? readFileSync(join(T, 'gh-runners-calls'), 'utf8') : ''
   const jobs = (lines: string[]) => writeFileSync(join(T, 'jobs'), `${lines.join('\n')}\n`)
+  const jobsFail = () => writeFileSync(join(T, 'jobs-fail'), '')
+  const jobsFailOnce = () => writeFileSync(join(T, 'jobs-fail-once'), '') // the next read of the job list fails, the ones after it do not
   const workflowCalls = () =>
     existsSync(join(T, 'gh-workflow-calls')) ? readFileSync(join(T, 'gh-workflow-calls'), 'utf8') : ''
   const workflowFails = () => writeFileSync(join(T, 'workflow-fail'), '')
@@ -129,6 +131,8 @@ exit 0`,
     authCalls,
     runnerCalls,
     jobs,
+    jobsFail,
+    jobsFailOnce,
     workflowCalls,
     workflowFails,
     ghPosts,
@@ -1766,6 +1770,7 @@ describe('main CI browser job: it runs on Titan only (CI_BROWSER_HOST), never on
       CI_FALLBACK_POLL: '1',
       ...extra,
     })
+    const LATE = { CI_RUN_STARTED: new Date(Date.now() - 3600_000).toISOString().replace(/\.\d+Z$/, 'Z') } // the run began an hour ago: past CI_BROWSER_START_WAIT (30 min), inside the working job's deadline
     it('no browser-titan job at all (Titan offline): an error "titan offline" at once, and no ci-local.sh call', () => {
       const s = setup()
       s.jobs(['delphi\tcompleted'])
@@ -1775,6 +1780,86 @@ describe('main CI browser job: it runs on Titan only (CI_BROWSER_HOST), never on
       expect(s.ghPosts()).toContain('state=error')
       expect(s.ghPosts()).toContain('context=local-ci/browser')
       expect(s.ghPosts()).toContain('not tested: RUNNER: titan offline')
+    })
+    it('issue 437: a job plan DID start, absent from the job list, is not "titan offline": it is waited for, then said as what it is', () => {
+      const s = setup()
+      s.jobs(['delphi\tcompleted'])
+      const r = s.run('browser-wait', bw(s, { CI_BROWSER_PLANNED: 'local-ci', ...LATE, CI_BROWSER_LIST_WAIT: '0' }))
+      expect(r.code, r.err).toBe(0)
+      expect(s.ghPosts()).toContain("not tested: RUNNER: browser-titan was planned but is not in the run's job list")
+      expect(s.ghPosts()).not.toContain('titan offline')
+    })
+    it('issue 437: an unreadable job list never reads as "titan offline" either', () => {
+      const s = setup()
+      s.jobsFail()
+      const r = s.run('browser-wait', bw(s, { CI_BROWSER_PLANNED: 'local-ci', ...LATE, CI_BROWSER_LIST_WAIT: '0' }))
+      expect(r.code, r.err).toBe(0)
+      expect(s.ghPosts()).toContain("not tested: RUNNER: the run's jobs could not be read")
+      expect(s.ghPosts()).not.toContain('titan offline')
+      // and with nothing planned (plan found Titan offline) an unreadable list is still no proof of anything: no "offline" claim
+      const t = setup()
+      t.jobsFail()
+      expect(t.run('browser-wait', bw(t, { ...LATE, CI_BROWSER_LIST_WAIT: '0' })).code).toBe(0)
+      expect(t.ghPosts()).not.toContain('titan offline')
+    })
+    it('issue 437: a planned job that shows up late (the list lagged) and answers is never called offline: nothing posted', async () => {
+      const s = setup()
+      s.jobs(['delphi\tcompleted'])
+      const child = spawn('bash', [join(s.clone, 'scripts/ci-runner.sh'), 'browser-wait'], {
+        cwd: s.clone,
+        env: {
+          PATH: `${join(s.T, 'bin')}:${process.env.PATH}`,
+          HOME: join(s.T, 'home'),
+          TMPDIR: s.T,
+          GH_TOKEN: 't',
+          GITHUB_REPOSITORY: 'owner/talos-app',
+          ...bw(s, { CI_BROWSER_PLANNED: 'local-ci', ...LATE }),
+        },
+      })
+      const done = new Promise<number | null>((r) => child.on('exit', (c) => r(c)))
+      await new Promise((r) => setTimeout(r, scaled(2500)))
+      expect(child.exitCode).toBeNull() // waiting, not posting "offline" at once
+      expect(s.ghPosts()).toBe('')
+      s.jobs(['browser-titan\tin_progress'])
+      s.rows([`local-ci/browser\tsuccess\t${ATTEMPT}browser-titan\tpassed on titan in 900s`])
+      expect(await done).toBe(0)
+      expect(s.ghPosts()).toBe('')
+    })
+    // The step runs after ci's run step, so in production the run began an hour ago: past CI_BROWSER_START_WAIT (30 min), inside the working job's deadline: the grace for a list that lags or fails is counted
+    // from the step's own start (R1-1, R1-5), never from the run's. LATE is such a run.
+    it('issue 437 R1-1: one failed read of the job list, then a good one, posts nothing (a run that began an hour ago, past the 30-minute start wait)', async () => {
+      const s = setup()
+      s.jobs(['browser-titan\tin_progress'])
+      s.jobsFailOnce()
+      const child = spawn('bash', [join(s.clone, 'scripts/ci-runner.sh'), 'browser-wait'], {
+        cwd: s.clone,
+        env: {
+          PATH: `${join(s.T, 'bin')}:${process.env.PATH}`,
+          HOME: join(s.T, 'home'),
+          TMPDIR: s.T,
+          GH_TOKEN: 't',
+          GITHUB_REPOSITORY: 'owner/talos-app',
+          ...bw(s, { CI_BROWSER_PLANNED: 'local-ci', ...LATE }),
+        },
+      })
+      const done = new Promise<number | null>((r) => child.on('exit', (c) => r(c)))
+      await new Promise((r) => setTimeout(r, scaled(2500)))
+      expect(child.exitCode).toBeNull() // the read failed once, the next one saw the job working: still waiting
+      expect(s.ghPosts()).toBe('')
+      s.rows([`local-ci/browser\tsuccess\t${ATTEMPT}browser-titan\tpassed on titan in 900s`])
+      expect(await done).toBe(0)
+      expect(s.ghPosts()).toBe('')
+    })
+    it('issue 437 R1-1: the list grace is counted from the step, so a job still missing after it is said as what it is', () => {
+      const s = setup()
+      s.jobs(['delphi\tcompleted'])
+      const r = s.run(
+        'browser-wait',
+        bw(s, { CI_BROWSER_PLANNED: 'local-ci', ...LATE, CI_BROWSER_LIST_WAIT: '2', CI_FALLBACK_POLL: '1' }),
+      )
+      expect(r.code, r.err).toBe(0)
+      expect(s.ghPosts()).toContain("browser-titan was planned but is not in the run's job list after 2s")
+      expect(s.ghPosts()).not.toContain('titan offline')
     })
     it('the job ended with no answer: an error that says so', () => {
       const s = setup()
@@ -1790,6 +1875,19 @@ describe('main CI browser job: it runs on Titan only (CI_BROWSER_HOST), never on
       s.jobs(['browser-titan\tcompleted'])
       expect(s.run('browser-wait', bw(s)).code).toBe(0)
       expect(s.ghPosts()).toBe('')
+    })
+    it("issue 437 R2-3: Titan's run-limit status (not tested: the browser run was stopped at its limit) is a final answer too, on local-ci/browser and on nightly-ci/browser", () => {
+      const limit = 'not tested: the browser run was stopped at its limit of 80 min on titan'
+      for (const [ctx, env] of [
+        ['local-ci/browser', {}],
+        ['nightly-ci/browser', { CI_NIGHTLY: '1' }],
+      ] as const) {
+        const s = setup()
+        s.rows([`${ctx}\terror\t${ATTEMPT}browser-titan\t${limit}`])
+        s.jobs(['browser-titan\tcompleted'])
+        expect(s.run('browser-wait', bw(s, env)).code, ctx).toBe(0)
+        expect(s.ghPosts(), ctx).toBe('') // nothing is posted over the real reason
+      }
     })
     it('queued past its start wait: an error (close then cancels the job); in_progress past its deadline likewise', () => {
       for (const [st, env, text] of [
@@ -2044,6 +2142,22 @@ describe('quick pushes and the nightly lanes (CI_PUSH_MODE, CI_NIGHTLY_LANES)', 
     })
   })
 
+  it('issue 437: only the nightly plans linux-titan (which now waits for browser-titan): a push, a plain dispatch and the hostile run never set it', () => {
+    const s = setup()
+    const on = { ...everySwitchOn, CI_NIGHTLY_LANES: 'on' }
+    for (const ev of [
+      push(s.real),
+      { ...push(s.real), GITHUB_EVENT_NAME: 'workflow_dispatch', INPUT_REF: 'main' },
+      { ...nightly(s), CI_HOSTILE: '1' },
+    ]) {
+      const r = s.run('plan', { ...ev, ...on })
+      expect(r.code, r.err).toBe(0)
+      expect(r.out, JSON.stringify(ev)).not.toContain('linux_titan')
+    }
+    // the control: the nightly does
+    expect(s.run('plan', { ...nightly(s), ...on }).out).toContain('linux_titan=nightly')
+  })
+
   it('a nightly dispatched by hand (nightly=nightly) is the nightly: it runs the lanes too', () => {
     const s = setup()
     const r = s.run('plan', {
@@ -2187,6 +2301,81 @@ describe('quick pushes and the nightly lanes (CI_PUSH_MODE, CI_NIGHTLY_LANES)', 
       const r = s.run('lane-offline', env(s))
       expect(r.code).toBe(1)
       expect(r.err).toContain('could not post the error for nightly-ci/report-check')
+    })
+  })
+
+  describe('nightly-verdict: a night with a lane that was not tested (or red) must not read as green (issue 437)', () => {
+    const RUN = 'https://example.test/r/actions/runs/9'
+    const LANES = ['check', 'mobile', 'desktop', 'browser', 'report-check', 'report-linux']
+    const ok = (c: string) => `nightly-ci/${c}\tsuccess\t${RUN}/attempts/1#lemnos\tpassed on x in 30s`
+    const allOk = () => LANES.map(ok)
+    const env = (s: { real: string }, extra: Record<string, string> = {}) => ({
+      ...push(s.real),
+      GITHUB_EVENT_NAME: 'schedule',
+      CI_PLAN_SHA: s.real,
+      GITHUB_RUN_ID: '9',
+      TALOS_CI_SCHEDULE_QUIET_HOURS: 'off',
+      ...extra,
+    })
+    it('every lane passed: exit 0, and the verdict says so', () => {
+      const s = setup()
+      s.rows(allOk())
+      const r = s.run('nightly-verdict', env(s))
+      expect(r.code, r.err + r.out).toBe(0)
+      expect(r.out).toContain('every lane passed')
+    })
+    it.each([
+      [
+        'an error "not tested" (browser did not get its Titan slot)',
+        'browser',
+        'error',
+        'not tested: RUNNER: no Titan slot within 45 min',
+        'not tested',
+      ],
+      ['a red lane', 'report-check', 'failure', 'failed on titan', 'red'],
+      ['a lane still pending after every job ended', 'desktop', 'pending', 'running on ci-runner', 'still pending'],
+    ])('%s: exit 1, naming the lane and why', (_n, lane, state, desc, word) => {
+      const s = setup()
+      s.rows([`nightly-ci/${lane}\t${state}\t${RUN}/attempts/1#browser-titan\t${desc}`, ...allOk()])
+      const r = s.run('nightly-verdict', env(s))
+      expect(r.code).toBe(1)
+      expect(r.out).toContain(`nightly-ci/${lane}`)
+      expect(r.out).toContain(word)
+      expect(r.out).toContain(desc)
+      expect(r.err + r.out).toContain('::error::')
+      expect(r.out).not.toContain('every lane passed')
+    })
+    it('a lane with no status of this run at all (its job never started) is not tested', () => {
+      const s = setup()
+      s.rows(allOk().filter((l) => !l.startsWith('nightly-ci/browser')))
+      const r = s.run('nightly-verdict', env(s))
+      expect(r.code).toBe(1)
+      expect(r.out).toMatch(/nightly-ci\/browser.*no status of this run/)
+    })
+    it("the newest status of this run decides (a later pass replaces an earlier error), and another run's or another id's status is none of this run's", () => {
+      const s = setup()
+      s.rows([
+        `nightly-ci/browser\tsuccess\t${RUN}/attempts/2#browser-titan\tpassed on titan in 900s`,
+        `nightly-ci/browser\terror\t${RUN}/attempts/1#browser-titan\tnot tested: RUNNER: x`,
+        ...allOk().filter((l) => !l.startsWith('nightly-ci/browser')),
+      ])
+      expect(s.run('nightly-verdict', env(s)).code).toBe(0)
+      const t = setup()
+      t.rows([
+        `nightly-ci/browser\tsuccess\thttps://example.test/r/actions/runs/99/attempts/1#lemnos\tother run`,
+        ...allOk().filter((l) => !l.startsWith('nightly-ci/browser')),
+      ])
+      expect(t.run('nightly-verdict', env(t)).code).toBe(1) // run 99 is not run 9
+    })
+    it('only the nightly has lanes: a push or the hostile run is never judged', () => {
+      const s = setup()
+      s.rows([])
+      expect(s.run('nightly-verdict', env(s, { GITHUB_EVENT_NAME: 'push' })).code).toBe(0)
+      expect(s.run('nightly-verdict', env(s, { CI_HOSTILE: '1' })).code).toBe(0)
+    })
+    it('statuses that cannot be read fail the step: no verdict is never a green one', () => {
+      const s = setup({ gh: 'exit 1' })
+      expect(s.run('nightly-verdict', env(s)).code).toBe(1)
     })
   })
 })

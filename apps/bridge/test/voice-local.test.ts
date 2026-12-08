@@ -248,3 +248,63 @@ describe('remove and preferences', () => {
     })
   })
 })
+test('Install after restart repairs a missing model', async () => {
+  const first = mk()
+  await first.v.install()
+  const file = join(home, 'voice', 'models', manifest.files[0]!.name)
+  expect(existsSync(file)).toBe(true)
+  rmSync(file)
+  const after = mk()
+  await after.v.install()
+  expect({ phase: after.v.status().phase, present: existsSync(file) }).toEqual({ phase: 'ready', present: true })
+})
+test('a download without Content-Length fits the voice result frame', async () => {
+  const { readAnswerFrame } = await import('../src/frames-out.ts')
+  const { newUlid, parseFrame } = await import('@talos-app/protocol')
+  const original = mkDeps().deps.fetchFile
+  let peak = 0
+  const { v } = mk({
+    fetchFile: async (url, dest, p) =>
+      original(url, dest, {
+        ...p,
+        onBytes(done) {
+          p.onBytes(done, 0) // defaultDeps reports zero when the total is unknown
+          peak = Math.max(peak, v.status().percent ?? 0)
+        },
+      }),
+  })
+  await v.install()
+  expect(v.ready()).toBe(true)
+  const frame = readAnswerFrame(Date.now(), 'voice.local_result', newUlid(), {
+    phase: 'installing',
+    percent: peak,
+    engine: 'auto',
+    voice: 'af_heart',
+    using: 'say',
+    has_command: false,
+    free_mb: 5000,
+    need_mb: 100,
+  })
+  expect({ peak, accepted: parseFrame(frame).ok }).toMatchObject({ accepted: true })
+})
+// skip: read-only directory permissions require a non-root POSIX account.
+test.skipIf(process.getuid?.() === 0 || process.platform === 'win32')(
+  'a failed Remove leaves a retryable status',
+  async () => {
+    const { chmodSync } = await import('node:fs')
+    const { v } = mk()
+    await v.install()
+    const uvDir = join(home, 'voice', 'uv')
+    chmodSync(uvDir, 0o555)
+    try {
+      await v.remove().catch(() => {})
+      expect(existsSync(join(uvDir, 'uv'))).toBe(true)
+      expect(v.status().phase).not.toBe('removing')
+    } finally {
+      chmodSync(uvDir, 0o755)
+    }
+    expect(v.status()).toMatchObject({ phase: 'failed', message: expect.any(String) })
+    await v.remove()
+    expect(v.status().phase).toBe('not_installed')
+  },
+)

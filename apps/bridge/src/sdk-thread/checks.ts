@@ -3,12 +3,18 @@
 // loads them itself, and Talos cannot take a line out of the owner's own file, so the start is refused instead); (2) the SDK's own
 // account report must say a paid claude.ai login (the probe's v6 rule, proven on the owner's Max login, which the SDK names "Claude
 // Ultra"). Also here: the older-claude warning, which never refuses a start.
-import { readFileSync } from 'node:fs'
+import { lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
+import { smallText } from '../fsutil.ts'
+import { sessionSettingsFolders } from '../worker/project-settings.ts'
 
 /** Shown to the owner when a loaded settings file would bill per token (the names are the setting's, never its value). */
 export const billingSettingLine = (names: string[], session: 'thread' | 'main' = 'thread'): string => {
+  if (names.some((name) => /: (cannot |invalid )/.test(name))) {
+    const target = session === 'main' ? 'Main' : 'this thread'
+    return `Talos could not verify the Claude settings for ${target} (${names.join(', ')}). Check those settings before starting again.`
+  }
   const setting = `A key or provider setting in your Claude settings (${names.join(', ')})`
   return session === 'main'
     ? `${setting} would bill Main per token, so remove it before starting Main.`
@@ -20,6 +26,13 @@ export const BILLING_ENV = [
   'ANTHROPIC_API_KEY',
   'ANTHROPIC_AUTH_TOKEN',
   'ANTHROPIC_BASE_URL',
+  'ANTHROPIC_AWS_BASE_URL',
+  'ANTHROPIC_BEDROCK_BASE_URL',
+  'ANTHROPIC_BEDROCK_MANTLE_BASE_URL',
+  'ANTHROPIC_FOUNDRY_API_KEY',
+  'ANTHROPIC_FOUNDRY_BASE_URL',
+  'ANTHROPIC_GOOGLE_CLOUD_BASE_URL',
+  'ANTHROPIC_VERTEX_BASE_URL',
   'CLAUDE_CODE_USE_BEDROCK',
   'CLAUDE_CODE_USE_VERTEX',
   'CLAUDE_CODE_USE_FOUNDRY',
@@ -51,51 +64,108 @@ export const MANAGED_SETTINGS = [
   '/Library/Application Support/ClaudeCode/managed-settings.json',
 ]
 
-/** The names (never values) of billing settings in one settings text: `apiKeyHelper`, and key, provider or endpoint variables in `env`. */
-function namesIn(text: string | null): string[] {
-  if (text === null) return []
+const missing = (e: unknown): boolean => (e as NodeJS.ErrnoException | null)?.code === 'ENOENT'
+export const SDK_SETTINGS_MAX_BYTES = 256 * 1024
+
+function settingsPathAbsent(path: string): boolean {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false }) === undefined
+  } catch {
+    return false
+  }
+}
+
+/** The names of billing settings or a description of an invalid document, with no values. `null`: the text is not JSON at all. */
+function namesIn(text: string): string[] | null {
   let s: unknown
   try {
-    s = JSON.parse(text)
+    s = JSON.parse(text.replace(/^\uFEFF/, ''))
   } catch {
-    return []
+    return null
   }
-  if (!s || typeof s !== 'object') return []
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return ['invalid settings JSON']
   const o = s as { apiKeyHelper?: unknown; env?: unknown }
   const found: string[] = []
-  if (typeof o.apiKeyHelper === 'string' && o.apiKeyHelper !== '') found.push('apiKeyHelper')
-  if (o.env && typeof o.env === 'object')
-    for (const k of BILLING_ENV) {
-      const v = (o.env as Record<string, unknown>)[k]
-      if (typeof v === 'string' && v !== '' && v !== '0' && v.toLowerCase() !== 'false') found.push(`env.${k}`)
-    }
+  if (o.apiKeyHelper) found.push('apiKeyHelper')
+  for (const k of BILLING_ENV) {
+    const v = (o.env as Record<string, unknown> | null | undefined)?.[k]
+    if (!v) continue
+    if (k.startsWith('CLAUDE_CODE_USE_') && typeof v === 'string' && /^(?:0|false)$/i.test(v)) continue
+    found.push(`env.${k}`)
+  }
   return found
 }
 
-/**
- * The billing settings in every settings source the session loads, each as `source: name`: the user's (the child's CLAUDE_CONFIG_DIR or
- * ~/.claude), the folder's project and local files when those sources are loaded, the managed files always, and the plan's own
- * settings file (`planSettings`, its text). A file that is missing or not JSON carries none.
- */
+/** Check every settings source loaded by the SDK before starting Claude. */
 export function loadedBillingSettings(o: {
   env: Record<string, string | undefined>
   cwd: string
   sources: readonly string[]
   planSettings: string | null
+  /**
+   * Main passes a list: a source whose text is not JSON at all is named in it (a file name, never its text) and is not refused,
+   * because Claude Code ignores such a source (proven by scripts/captures/settings-nonjson-capture.sh), so Main starts strict instead.
+   * Without it (a thread) the same source is refused as before. A source that parses, an unreadable one and valid JSON that is not an
+   * object are refused either way.
+   */
+  unparsed?: string[]
+  /** What to call the plan's own settings in `unparsed` (its file name when it came from a file). */
+  planName?: string
   readFile?: (p: string) => string | null
   managedPaths?: readonly string[]
+  managedSetting?: string | null | undefined
 }): string[] {
-  const read = o.readFile ?? readText
+  const read = o.readFile ?? ((path) => smallText(path, SDK_SETTINGS_MAX_BYTES))
   const out: string[] = []
-  const add = (label: string, text: string | null) => out.push(...namesIn(text).map((n) => `${label}: ${n}`))
+  const add = (label: string, text: string, file?: string) => {
+    const names = namesIn(text)
+    if (names === null) {
+      if (o.unparsed) o.unparsed.push(file ?? 'the settings given to the session')
+      else out.push(`${label}: invalid settings JSON`)
+    } else out.push(...names.map((n) => `${label}: ${n}`))
+  }
+  const scan = (label: string, path: string, required = false) => {
+    try {
+      const text = read(path)
+      if (text !== null) add(label, text, `${label.split(' ')[0]} ${basename(path)}`)
+      else if (required || !o.readFile) out.push(`${label}: cannot read settings`)
+    } catch (e) {
+      if (required || !missing(e) || (!o.readFile && !settingsPathAbsent(path)))
+        out.push(`${label}: cannot read settings`)
+    }
+  }
   if (o.sources.includes('user')) {
     const p = userSettingsPath(o.env)
-    if (p) add('user', read(p))
+    if (p) scan('user', p)
   }
-  if (o.sources.includes('project')) add('project', read(join(o.cwd, '.claude', 'settings.json')))
-  if (o.sources.includes('local')) add('local', read(join(o.cwd, '.claude', 'settings.local.json')))
-  for (const p of o.managedPaths ?? MANAGED_SETTINGS) add('managed', read(p))
-  add('the thread’s own settings', o.planSettings)
+  const scopes = (
+    [
+      ['project', 'settings.json'],
+      ['local', 'settings.local.json'],
+    ] as const
+  ).filter(([scope]) => o.sources.includes(scope))
+  if (scopes.length > 0) {
+    const found = sessionSettingsFolders(o.cwd, o.cwd)
+    if ('problem' in found) out.push('project/local: cannot resolve git settings folders')
+    else
+      for (const [scope, name] of scopes)
+        for (const { folder } of found.folders) scan(scope, join(folder, '.claude', name))
+  }
+  for (const p of o.managedPaths ?? MANAGED_SETTINGS) {
+    scan('managed', p)
+    const dropIns = join(dirname(p), 'managed-settings.d')
+    try {
+      for (const name of readdirSync(dropIns).sort())
+        if (name.endsWith('.json') && !name.startsWith('.')) scan('managed', join(dropIns, name), true)
+    } catch (e) {
+      if (!missing(e)) out.push('managed: cannot list settings drop-ins')
+    }
+  }
+  if (o.managedSetting?.trimStart().startsWith('{'))
+    add('managed', o.managedSetting.trim(), 'managed settings given to the session')
+  else if (o.managedSetting) scan('managed', resolve(o.cwd, o.managedSetting), true)
+  else if (o.managedSetting !== undefined) out.push('managed: cannot read settings')
+  if (o.planSettings !== null) add('the thread’s own settings', o.planSettings, o.planName)
   return out
 }
 
@@ -106,7 +176,7 @@ const planWord = (v: unknown): string | null => {
 
 /**
  * Why the SDK's account report is not the owner's paid plan, or null when it is: a first-party provider, no API key, a normal login
- * (no token source, or claude.ai), and a subscription named "Claude <plan>" that is not Free and not the API fallback. Anything
+ * (no token source, or claude.ai; "none" with no plan is a Claude never signed in), and a subscription named "Claude <plan>" that is not Free and not the API fallback. Anything
  * missing is unknown, and unknown stops the start. `fileToken`: this start itself put the owner's token-file login in the child's
  * environment, so that token's source is the owner's login too.
  */
@@ -117,11 +187,15 @@ export function accountProblem(account: unknown, o: { fileToken?: boolean } = {}
     apiKeySource?: unknown
     tokenSource?: unknown
     subscriptionType?: unknown
+    email?: unknown
   }
   if (a.apiProvider !== 'firstParty') return 'not a first-party login'
   if (a.apiKeySource !== undefined && a.apiKeySource !== null && a.apiKeySource !== 'none')
     return 'an API key is in use'
   const t = a.tokenSource
+  // a Claude that was never signed in reports token source "none" and names no plan: that is "not signed in", not a foreign token
+  if (t === 'none' && !a.email && (typeof a.subscriptionType !== 'string' || a.subscriptionType.trim() === ''))
+    return 'not signed in'
   const login =
     t === undefined || t === null || t === 'claude.ai' || (o.fileToken === true && t === 'CLAUDE_CODE_OAUTH_TOKEN')
   if (!login) return 'not the claude.ai login'
@@ -134,6 +208,7 @@ export type AccountProblemCode =
   | 'no account report'
   | 'not a first-party login'
   | 'an API key is in use'
+  | 'not signed in'
   | 'not the claude.ai login'
   | 'not a paid plan'
 
@@ -144,6 +219,7 @@ const ACCOUNT_SENTENCES: Record<AccountProblemCode, string> = {
   'no account report': `${SUBSCRIPTION} Talos could not read which Claude account this computer is using, so it won't start. Make sure \`claude\` runs here, then sign in with \`claude auth login\`.`,
   'not a first-party login': `${SUBSCRIPTION} This computer's Claude is using another provider or a custom endpoint, so Talos won't start. Remove the provider setting (for example CLAUDE_CODE_USE_BEDROCK, CLAUDE_CODE_USE_VERTEX or ANTHROPIC_BASE_URL), then sign in with \`claude auth login\`.`,
   'an API key is in use': `${SUBSCRIPTION} This computer's Claude is using an API key, so Talos won't start. Remove ANTHROPIC_API_KEY (or the apiKeyHelper setting), then sign in with \`claude auth login\`.`,
+  'not signed in': `${SUBSCRIPTION} This computer's Claude is not signed in yet, so Talos won't start. Sign in to Claude with your Pro or Max account using \`claude auth login\`.`,
   'not the claude.ai login': `${SUBSCRIPTION} This computer's Claude is signed in some other way than a claude.ai account, so Talos won't start. Remove ANTHROPIC_AUTH_TOKEN and any other token setting, then sign in with \`claude auth login\`.`,
   'not a paid plan': `${SUBSCRIPTION} This computer's Claude is on a free or API plan, so Talos won't start. Sign in with a Pro or Max account using \`claude auth login\`.`,
 }

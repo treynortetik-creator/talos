@@ -1,5 +1,193 @@
 # Changelog
 
+## The Mac app says version 0.1.15
+
+- This release is 0.1.15, cut first as a release candidate kept off the update feed for the onboarding dress rehearsal. It carries the onboarding fixes: a new install with no server starts Main on a local-only bridge and makes its own config.json, a Claude that was never signed in reads as "not signed in", a start that fails on the SDK says why within seconds instead of after two minutes, and Linux installs with no server still put talos-app on the PATH.
+
+## Jira assignments at creation
+
+- When a newly created issue is assigned to you, Talos reports the assignment even if the same poll also finds a comment or status change.
+
+## Linear assignment notifications
+
+- Turning off “Issues assigned to you” now filters out updates to your Linear issues.
+
+## Stripe payment amounts
+
+- Stripe now displays 1,500 XOF as 1500 XOF and uses whole units for all of Stripe’s zero-decimal charge currencies.
+## Secret storage
+
+- Concurrent first starts can both open a working Linux keyring.
+
+- A first start refuses to save secrets when it cannot remember which store to reopen.
+
+- Reading a saved secret reports an error when its folder is inaccessible.
+## Local voice on the Mac
+
+- If Remove fails, Settings explains that you can try again.
+- You can browse folders while a voice sample is being made.
+- Install repairs missing model files after a restart.
+- Download progress stays within the current step when the server omits the file size.
+## Calendar cancellations
+
+- Removing a calendar event before it starts now sends a cancellation even during its start minute.
+
+## Calendar invitation tracking
+
+- An invitation that briefly falls outside the 80-event scan returns without a duplicate notification.
+
+## Gmail label forwarding
+
+- Installing the Gmail script keeps previously labelled mail silent even when the scanned conversations contain more than 400 messages.
+## RSS polling
+
+- Posts with long identifiers that differ only at the end now arrive separately.
+- Removing a post from a long feed no longer sends an older post to the inbox.
+- Replacing a feed URL starts watching for new posts without importing its archive.
+## Morning summaries and iPhone push status
+
+- Muting a thread overnight also removes its waiting cards from the morning notification.
+- After an iPhone registers a replacement token, Settings keeps its latest push status when Apple rejects the old token.
+- When two message pushes start in the same millisecond, Settings shows the newer successful push even if Apple answers it first.
+## Scheduled jobs
+
+- If one scheduled job fails while being offered, other jobs due at the same time still get their turn.
+- Each Run now request keeps its own offer, so a second tap leaves the first run available to start.
+- Background jobs recover their saved results and notepad after a temporary write failure.
+## Keyboard access to expanded pages
+
+- Tab from Close to enter an expanded published page. After the page content, Tab reaches a second Close control.
+
+## Using Escape in the Library
+
+- Escape closes the page preview or clears the search text. Press Escape in an empty search field to close the Library.
+
+## Entering a thread name
+
+- Pressing Enter to accept an input-method candidate keeps the thread name open for editing.
+## Thread context meter
+
+- If the clock moves backward, the meter rechecks the worker’s reported window before using it.
+- Restarting the bridge after a pane clear preserves the last reported window for the session shown in the thread.
+## Usage limits and sign-in status
+
+- Just after midnight, a usage-limit notice can still show a reset that passed shortly before midnight.
+- The app keeps showing the sign-in banner while SDK Main is waiting for an account.
+- The Windows tray shows when Main is waiting at a Claude usage limit.
+- Usage-limit notices respect a reset time labeled UTC on computers in other time zones.
+## Remove the disk-space estimate from the voice removal button
+
+- The Remove button no longer promises to free the disk space required for installation.
+
+## Discard pending samples when Voice Settings closes
+
+- Leaving Voice Settings while the Mac prepares a sample discards the pending playback.
+
+## Show the active read-aloud engine
+
+- Voice Settings shows which engine reads replies aloud, including a configured voice command before a local download.
+
+## Show voice sample errors in Settings
+
+- Settings shows the Mac’s explanation when it cannot make or send a voice sample, even when the voice download is ready.
+## Share exports and inbox reconciliation
+
+- An unchanged inbox stays quiet even if it already held more than 300 shares at the first heartbeat.
+- When more than 50 shares arrive between heartbeats, later polls pick up the remaining shares.
+- If the shared inbox is temporarily unwritable, redelivery files the share without repeating its notification.
+- If the export cannot save a recipe, Talos revokes its new share link.
+- Each Shortcut export has its own filename, so exporting for another device preserves the first recipe.
+## Search filters
+
+- The Agent filter now shows only agent and system messages when searching cached history, just as it does when the bridge is connected.
+- Has file now finds older messages that stored a file without an explicit attachment role.
+## Conversation turns
+
+- Jump to an earlier prompt from the marks beside a conversation. On a phone, tap Browse turns to pick a prompt by its text and final reply.
+## Peer delivery and fleet status
+
+- Finishing the last fleet job for a machine cancels its pending status request.
+- Fleet status only announces a refresh when the machine has a job it can ask about and polling budget left.
+- Waking after the 24-hour delivery window now ends a queued peer message before another send.
+- If the old peer address refuses a queued message after a link changes, Talos tells you to resend it. The replacement link stays usable.
+- Approving a held message for a new peer address starts a fresh 24-hour delivery window.
+
+## The live bridge survives an extra Claude session, and comes back by itself
+
+- With Main on the SDK, only the supervisor's own bridge goes live. A `claude` that Main's tools start in the agent folder used to load its own talos-app server, take the live bridge over and kill it on exit, leaving Talos deaf until a restart. That server now starts headless and logs why. The supervisor also relaunches its bridge if it dies, with one `main_bridge_restarted` audit line, waiting 1 s, 2 s, 4 s and so on up to 60 s between tries and stopping after 8 failures in a row.
+
+## Agent requests to start Main
+
+- The Bash guard refuses, best effort, a `supervise start` when the command wraps the start in a pseudo-terminal or clears `CLAUDECODE`. An agent can still request a start directly, with the supervisor checking the owner’s Stop.
+## Reviewing iPhone card notifications
+
+- With Show Previews set to Never or When Unlocked, open the card in Talos to read and approve it. Sealed card notifications can still offer Approve when Show Previews is Always.
+## Home Screen notifications stay off
+
+- Turning off Home Screen notifications now keeps them off even if Settings is still refreshing the subscription.
+## Joining a server after a restart or address change
+
+- A join can recover a lock left by a process whose number has since been reused. Rejoining after changing the relay address keeps the old key associated with its original server. If the saved key cannot be restored, clearing an unfinished change offers to join again.
+## Memory search catches missed folder events
+
+- Talos checks up to 2,000 folders for new notes between five-minute scans. It spaces out slow checks and pauses them when the memory browser is off.
+## Quoted fields in inbound messages
+
+- When Main or a thread reads waiting messages, quotes inside the text use JSON Unicode escapes so quoted fields stay visibly separate from the message’s verified kind and trust. Reading the JSON still recovers the original text.
+## Thread folders and iPhone notifications
+
+- Reopening a dedicated thread checks that its working folder still exists, including a folder it inherits from its parent. Main also checks whether a proposed working folder contains the agent folder.
+- Turning on iPhone notifications clears the pending warning once the server confirms removal of the old grant or the phone stores a new grant. An older refresh can no longer bring that warning back.
+## Composer
+
+- Text typed while a draft is opening is saved even if you leave the thread before it finishes loading.
+- Pressing Enter to confirm composed text in Safari leaves the highlighted slash command alone.
+- Removing a failed upload while sending text keeps it removed if the send fails.
+- Selecting another quote while sending a reply keeps the new quote for your next message.
+- A refused send returns its words to the thread where you wrote them.
+## Search
+
+- After a successful attachment download retry, search picks up the recovered file’s text.
+
+- Searching a file’s contents finds every message that attached it.
+
+- File-name search results show the attachment whose name was highlighted.
+## Worker usage recovers after clock skew
+
+- When a worker’s usage file is dated ahead of the clock, the bridge picks up its reading once the clock catches up. If the clock moves back, the app hides the reading until its time is valid again.
+
+## Usage warnings show the blocking window’s reset
+
+- When several limits prevent a thread agent from starting, the app shows the last of their reset times. In trust mode, a warning alone does not delay that time. If a blocking limit has no reset time, the app leaves the time open.
+
+## Idle reconnects preserve the age of usage readings
+
+- When Main reconnects with the same idle usage figures, workers keep running if the previous reading has expired.
+## Messages keep their order on reconnect
+
+- A message sent while Talos reconnects now goes out after messages already waiting in the offline queue.
+## Memory search
+
+- Search reports a dirty index after a failed refresh until indexing succeeds.
+- Edited notes stop matching removed words even when the search index is full.
+- Changing the per-note size limit updates which text is searchable in existing notes.
+- Notes with a blank title use their first heading in search results.
+## iPhone notifications stay off after Turn off
+
+- Turning off notifications while the iPhone app is refreshing its push token now keeps the phone unregistered at the relay.
+
+## install.sh no longer needs tmux
+
+- A missing or old tmux is now a note in `./install.sh`, not a reason to stop. On the Mac app path, without tmux threads and the agent's screen are off; a Main on the CLI runtime runs in the app's own window and stops when the app quits, and a Main on the SDK keeps running. With Homebrew the note says `brew install tmux`; without it the installer prints the no-admin route and goes on. On a terminal install (`--no-app`) tmux is not needed; CLI Main, CLI threads and the agent's screen need it. `--no-tmux` still skips the check. The SDK Main never reaches first-start, the development-channels flag, launch approval or auto-confirm; those stay for a CLI Main.
+
+## Linux and WSL need no tmux when Main runs on the SDK
+
+- `talos-app supervise` now starts on a Linux or WSL box with no usable tmux when Main's runtime is the SDK. It says once that CLI threads and the agent's screen are off until tmux is installed, and a thread that needs a pane fails with that reason. A CLI Main still refuses without tmux. The WSL restart no longer reads an SDK Main as already stopped just because it has no tmux session. With no tmux, an "open the terminal" request no longer moves Main or an SDK thread to the CLI. tmux is looked for only when the supervisor starts, so restart it after installing tmux.
+
+## A new Linux or WSL install starts Main on the SDK
+
+- On a new Linux or WSL install, `talos-app init` now writes `sdk_default: true` into the new `config.json`, so Main and threads start on the SDK. An install that already has a `config.json` or a `supervisor.json` is left as it is: it keeps its runtime, and a file with no key still starts on the CLI. Linux and WSL have no Settings switch for this yet; to go back to the CLI, remove `sdk_default` from `config.json` (Main and threads) or set `"main": {"runtime": "cli"}` in `supervisor.json` (Main only), then restart Talos.
+
 ## The Mac app says version 0.1.14
 
 - This release is 0.1.14, so a Mac on 0.1.13 sees it as newer and updates. It carries the fixes from moving the owner's Main onto the SDK: the Mac's background helper no longer runs or writes the pane threads, Main's start waits up to 15 minutes for a long conversation, Main's new session id reaches the app, a thread that failed to start for a missing kit retries by itself, and install and update set up the sealed kit.
@@ -13,6 +201,11 @@
 ## The installer sets up the sealed kit for an agent that already exists
 
 - `./install.sh` now makes sure the sealed kit release under `~/.local/share/talos/kit` exists and is active, also for an agent folder that was installed before or lost its `current` link. Without it, agent threads could not start. A kit already active is left alone, a `current` on another release (a rollback) is not moved, `--dry-run` writes nothing, and if the step fails the install says why and prints the command to retry.
+## SDK session guards
+
+- Shell commands run from the Talos home can use literal braces in JSON, jq filters and Git log formats.
+
+- SDK sessions keep worker proofs and login data private and protect worker records from edits. Main and threads refuse to start when loaded settings could select a different billing provider or when Talos cannot check those settings.
 
 ## The Mac app says version 0.1.13
 

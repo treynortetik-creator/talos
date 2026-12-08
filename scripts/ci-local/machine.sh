@@ -147,6 +147,10 @@ ci_with_limit() {
   [ "$rc" != 142 ] || echo "ci-local: stopped after ${secs}s, the time limit (CI_XCODE_TEST_LIMIT for the boot wait and the tests, CI_SIMCTL_LIMIT for the other simulator calls): $*"
   return $rc
 }
+# ci_group_limit <seconds> <command...>: ci_with_limit for a command with children (the browser job's tests: Playwright, vitest, Chromium and
+# the preview server outlive pnpm). The command runs in a process group of its own, and at the limit, or when it ends, the whole group is
+# stopped (INT, TERM, KILL: scripts/gate/group-run.pl, the one helper for it). 142 at the limit, as ci_with_limit.
+ci_group_limit() { perl "$CI_LOCAL_LIB/../gate/group-run.pl" "$@"; }
 # ci_ios_test <log> <simulator id or name> <xcodebuild args...>: `xcodebuild ... test` on that simulator, into the log. The simulator
 # is booted first and waited for (`simctl bootstatus -b` returns once SpringBoard is up), because xcodebuild launches the app as
 # soon as it has booted the device itself, and on a loaded Mac that is too early: 'Busy ("Application failed preflight checks")'
@@ -342,3 +346,7 @@ ci_quick_base() {
   QUICK_BASE="$(ci_with_limit "${CI_PLAN_LIMIT:-120}" bash "$ROOT/scripts/ci-affected.sh" quick-base "$SLUG" "$SHA" 2>/dev/null)" || QUICK_BASE=""
   return 0
 }
+# The browser job's one wait deadline (issue 437): CI_WAIT_UNTIL, an epoch set by ci-local.sh (browser_wait_begin) for a run of the browser
+# job alone, empty otherwise. ci_wait_over: 0 once it has passed. ci_acquire_slot checks it on every look, so a turn or a push run holding
+# the run back (each restarts CI_LOCK_TIMEOUT's hour) cannot carry the wait past it; the caller says why (no_slot_in_time).
+ci_wait_over() { [ -n "${CI_WAIT_UNTIL:-}" ] && [ "$(date +%s)" -ge "$CI_WAIT_UNTIL" ]; }

@@ -443,7 +443,7 @@ const FOLDER_ONLY: Record<string, string[]> = {
     'return realpathSync(i.talosHome)',
     'cwd = realpathSync(given)',
   ],
-  'worker-lifecycle/workers-file.ts': ["import { readFileSync, realpathSync, renameSync, rmSync } from 'node:fs'"],
+  'worker-lifecycle/workers-file.ts': ["import { realpathSync, renameSync, rmSync } from 'node:fs'"],
   // the same thread and parent FOLDERS as workers-wiring.ts (its plan helpers moved here unchanged)
   'supervisor/worker-thread-plan.ts': ["import { realpathSync, rmSync } from 'node:fs'", 'return realpathSync(p)'],
   'supervisor/workers-wiring.ts': [
@@ -459,10 +459,7 @@ const FOLDER_ONLY: Record<string, string[]> = {
   ],
   'worker/inbox.ts': ['realpathSync,', 'mediaReal = realpathSync(o.mediaDir)'],
   'worker/patch-check.ts': ["import { realpathSync, statSync } from 'node:fs'", 'return realpathSync(p)'],
-  'worker/project-settings.ts': [
-    "import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from 'node:fs'",
-    'return realpathSync(p)',
-  ],
+  'worker/project-settings.ts': ["import { lstatSync, realpathSync } from 'node:fs'", 'return realpathSync(p)'],
 }
 // FILE realpaths the 2026-11-12 audit left as they are: each reads the file by the name it gets back, after checking that
 // name (inside a folder, one of a few names), or keeps that name in a record; another name of the same file is the same bytes,

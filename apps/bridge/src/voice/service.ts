@@ -27,6 +27,7 @@ export type VoiceLocalDeps = {
 
 export class VoiceLocalService {
   readonly available = true
+  private sampling = false
   constructor(private d: VoiceLocalDeps) {}
 
   async request(f: Pick<FrameOf<'voice.local'>, 'action' | 'engine' | 'voice'>): Promise<VoiceLocalBody> {
@@ -42,7 +43,14 @@ export class VoiceLocalService {
         local.setPrefs({ ...(f.engine ? { engine: f.engine } : {}), ...(f.voice ? { voice: f.voice } : {}) })
         return this.body()
       case 'sample':
-        return this.sample(f.voice)
+        if (this.sampling)
+          return this.body({ message: 'A voice sample is already in progress. Try again when it finishes.' })
+        this.sampling = true
+        try {
+          return await this.sample(f.voice)
+        } finally {
+          this.sampling = false
+        }
       default:
         return this.body()
     }

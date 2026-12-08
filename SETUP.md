@@ -55,19 +55,19 @@ installation. Three things you cannot get from it:
 
 Install what is missing. `./install.sh --dry-run` (step 3) checks most of these and names what it cannot find.
 
-| Needed                   | Version                                                            | Install                                                                                                | Check                 |
-| ------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | --------------------- |
-| Homebrew                 | any                                                                | [YOU] https://brew.sh (its installer asks for your password)                                           | `brew --version`      |
-| Xcode command line tools | any                                                                | [YOU] `xcode-select --install`, then accept the dialog (15 to 40 minutes, looks frozen, do not cancel) | `xcode-select -p`     |
-| python3                  | 3.9 or newer (3.10+ only for the optional search and voice extras) | comes with the tools above                                                                             | `python3 --version`   |
-| git                      | any                                                                | comes with the tools above                                                                             | `git --version`       |
-| Node                     | 24                                                                 | https://nodejs.org or a version manager                                                                | `node -v`             |
-| pnpm                     | 10.33                                                              | `corepack enable`                                                                                      | `pnpm -v`             |
-| Bun                      | 1.4.4 or newer                                                     | https://bun.sh                                                                                         | `bun -v`              |
-| Claude Code              | 2.1.304 or newer (older works, without the Talos mod)              | https://claude.com/claude-code, then run `claude` once and sign in                                     | `claude --version`    |
-| tmux                     | 3.2 or newer                                                       | `brew install tmux` (needed by the Mac app, and by thread sessions in step 9.6)                        | `tmux -V`             |
-| A GitHub account         | any                                                                | https://github.com                                                                                     | [YOU] you can sign in |
-| A Railway account        | any                                                                | https://railway.com                                                                                    | [YOU]                 |
+| Needed                   | Version                                                            | Install                                                                                                                                 | Check                 |
+| ------------------------ | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| Homebrew                 | any                                                                | [YOU] https://brew.sh (its installer asks for your password)                                                                            | `brew --version`      |
+| Xcode command line tools | any                                                                | [YOU] `xcode-select --install`, then accept the dialog (15 to 40 minutes, looks frozen, do not cancel)                                  | `xcode-select -p`     |
+| python3                  | 3.9 or newer (3.10+ only for the optional search and voice extras) | comes with the tools above                                                                                                              | `python3 --version`   |
+| git                      | any                                                                | comes with the tools above                                                                                                              | `git --version`       |
+| Node                     | 24                                                                 | https://nodejs.org or a version manager                                                                                                 | `node -v`             |
+| pnpm                     | 10.33                                                              | `corepack enable`                                                                                                                       | `pnpm -v`             |
+| Bun                      | 1.4.4 or newer                                                     | https://bun.sh                                                                                                                          | `bun -v`              |
+| Claude Code              | 2.1.304 or newer (older works, without the Talos mod)              | https://claude.com/claude-code, then run `claude` once and sign in                                                                      | `claude --version`    |
+| tmux                     | 3.2 or newer                                                       | `brew install tmux` (optional: without it, threads in step 9.6 and the agent's screen are off, and a CLI Main stops when the app quits) | `tmux -V`             |
+| A GitHub account         | any                                                                | https://github.com                                                                                                                      | [YOU] you can sign in |
+| A Railway account        | any                                                                | https://railway.com                                                                                                                     | [YOU]                 |
 
 **No admin password on this Mac** (a company Mac, for example): `./install.sh --dry-run` checks every row above with its
 version and prints, for each one that is missing or too old, the way to get it without admin where there is one: Node with
@@ -78,6 +78,7 @@ route: ask IT for them. The full walk-through, with who does what and the questi
 
 An iPhone needs iOS 18.4 or newer for notifications from the Home Screen app. An Android phone or a desktop browser works too.
 Linux works for the terminal-only agent (`./install.sh --no-app`); the Mac app and the scheduler need macOS.
+On Linux and WSL, tmux is needed only for CLI Main, CLI threads and the agent's screen: `talos-app supervise` runs Main on the SDK without it, says once that those three are off, and still refuses to start a CLI Main without tmux. It looks for tmux only when it starts, so after installing tmux restart it: on Linux `systemctl --user restart talos-supervisor`, on Windows the tray's Restart Talos.
 On Linux, Claude Code can be installed once Talos is built: `talos-app claude install` runs the official installer as you, with no terminal output to read, then checks the result (`talos-app ready --json`, `claude.install`, shows how it went). Your agent may run it for you; it asks you first.
 
 **CHECKPOINT 1:** every row's check command prints a version. `claude` has been run once and is signed in ([YOU], in a browser).
@@ -129,7 +130,7 @@ tuned, never deletes anything in an agent folder, and a second run only does wha
   and `--no-reranker` apply). CLAUDE.md, `memory/`, `wiki/`, `.learnings/` and `.env`
   are never written. A carry that stopped is finished by the same command. Then run `./install.sh --agent-dir <folder>`
   again for the rest. The full walk-through is [`docs/MAC-SECOND-USER-RUN-SHEET.md`](docs/MAC-SECOND-USER-RUN-SHEET.md).
-- **`--no-tmux`**: install the Mac app without tmux. The agent then stops when the app quits, and thread sessions are off.
+- **`--no-tmux`**: with the Mac app, do not check for tmux (a terminal install with `--no-app` still checks it and only notes the answer). A missing tmux is only a note in any case. Without it, threads and the agent's screen are off; a Main on the CLI runtime runs in the app's own window and stops when the app quits, and a Main on the SDK keeps running.
 - **`--with-vault DIR`** makes a private vault. It must be outside this clone (the installer refuses a path in it) and outside any
   git repository whose remote is GitHub. A vault this installer made earlier is recognised on a re-run, so the same flags can be
   repeated with the new flag added.

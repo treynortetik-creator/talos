@@ -74,3 +74,26 @@ describe('composer draft across a thread change', () => {
     expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('a draft\n\nasked')
   })
 })
+
+it('keeps a refused send in its originating thread across a card route change', async () => {
+  const storage = createMemoryStorage()
+  const client = setup({})
+  const pending = Promise.withResolvers<never>()
+  client.sendMessage = () => pending.promise
+  const ui = (threadId: string) => (
+    <StorageProvider storage={storage}>
+      <ClientProvider client={client}>
+        <Composer threadId={threadId} />
+      </ClientProvider>
+    </StorageProvider>
+  )
+  const box = () => screen.getByLabelText('Message') as HTMLTextAreaElement
+  const v = render(ui('thread-a'))
+  await userEvent.type(box(), 'only for A')
+  await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+  v.rerender(ui('thread-b'))
+  await userEvent.type(box(), 'only for B')
+  const { act } = await import('@testing-library/react')
+  await act(async () => pending.reject(new Error('queue write refused')))
+  expect(box().value).toBe('only for B')
+})

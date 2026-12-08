@@ -538,8 +538,10 @@ is tested, is in [`docs/TERMINAL-PANE.md`](TERMINAL-PANE.md).
   while a restore runs also wins: the restore finishes, the menu says so, and nothing restarts. The app acts on one phone
   request per two minutes (only a restart the phone asked for counts; menu, crash and restore restarts do not); one that comes
   sooner is ignored and the menu says so, but not while the menu says Talos needs you at the Mac. A request dated before the app
-  launched is deleted and not acted on, so your Stop, or "Start the agent when Talos opens" off, still holds after you quit and
-  reopen the app. The phone is not told what the Mac did with its Restart tap: it says "sent to your Mac" and that the app
+  launched is deleted and not acted on, so a tap made while the app was closed does not start the agent when you reopen it. Your
+  Stop is not remembered across a quit: after you reopen the app it is no longer stopped, so a new phone Restart tap sent after
+  the reopen does start the agent. Only the setting "Start the agent when Talos opens" is kept, and with it off the app does not
+  start the agent by itself on open. The phone is not told what the Mac did with its Restart tap: it says "sent to your Mac" and that the app
   decides (nothing happens if the app is not running). A restore cut off by quitting the app tells nobody, because the quit ends
   the process. After a phone restart or an automatic restore, if Claude Code stops at the dev-channel warning
   and Talos did not press Enter (the screen was not exactly the expected warning), the app posts "Main is waiting at your Mac: answer the Talos popup there" to your default thread, once per start (not for a start you make yourself at the Mac).

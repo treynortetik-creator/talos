@@ -300,7 +300,6 @@ mounted_protected() {
     done <"$f"
   done
   # a share that is not protected must not end the caller (set -e): found live, an ordinary share made `isolation` exit 1
-  # with no word
   return 0
 }
 
@@ -308,8 +307,7 @@ mounted_protected() {
 # saying why, at once or within HOLD_CHECK_S while it holds (R4-8); keepalive.ps1 logs that and tells the owner.
 HOLD_CHECK_S="${TALOS_WSL_HOLD_CHECK_S:-60}"
 refused() {
-  # the pipeline fails (isolation does), and under set -e that would end it with the pipeline's status: exit 1 on purpose
-  # (R5-6)
+  # the pipeline fails (isolation does), and under set -e that would end it with the pipeline's status: exit 1 on purpose (R5-6)
   (isolation) 2>&1 | sed 's/^/refused: /' >&2 || true
   exit 1
 }
@@ -320,18 +318,15 @@ hold() {
       stop_agent
       refused
     }
-    # any interop-off distro's start (talos-ci's, a second Talos's) takes WSL's one VM-wide entry away from the others:
-    # while Talos runs, it is given back within a minute here, and within 30 s by the tray's status (found live, R2)
+    # another interop-off distro's start takes WSL's one VM-wide entry away: given back within a minute here, 30 s by the tray (R2)
     give_back_interop
     sleep "$HOLD_CHECK_S"
   done
 }
 
-# The agent stopped, by root, when the distro is found not cut off from Windows at runtime (Fable R1-2 on edb035b3): the
-# user manager's gate only keeps it from STARTING then; one already running would go on with Windows in reach. talos's
-# whole user manager (the supervisor and everything it started) and any login session of talos's go. --no-block, so a
-# status poll stays quick; the next poll sees it stopped. In the test root (TALOS_WSL_ROOT) these default to `true`: a
-# test never stops the real machine's sessions.
+# The agent stopped, by root, when the distro is found not cut off from Windows at runtime (Fable R1-2): the user manager's
+# gate only keeps it from STARTING then. talos's whole user manager (the supervisor and everything it started) and any login
+# session of talos's go. --no-block, so a status poll stays quick. In the test root (TALOS_WSL_ROOT) these default to `true`.
 SYSTEMCTL="${TALOS_WSL_SYSTEMCTL:-$([ -n "$R" ] && echo true || echo systemctl)}"
 LOGINCTL="${TALOS_WSL_LOGINCTL:-$([ -n "$R" ] && echo true || echo loginctl)}"
 stop_agent() {
@@ -365,7 +360,7 @@ status() {
   main="$(timeout -k 5 2 runuser -u "$USER_NAME" -- head -c 64 "$(app_home)/run/main-state" 2>/dev/null | head -1 || true)"
   case "$main" in
   main=running | main=starting | main=stopped | main=signin) main="${main#main=}" ;;
-  main=waiting:trust | main=waiting:mcp_consent | main=waiting:dev_channels | main=waiting:api_key | main=waiting:bypass | main=waiting:unknown) main="${main#main=}" ;;
+  main=waiting:trust | main=waiting:mcp_consent | main=waiting:dev_channels | main=waiting:api_key | main=waiting:bypass | main=waiting:usage_limit | main=waiting:unknown) main="${main#main=}" ;;
   *) main=unknown ;;
   esac
   # whether a launch waits for the owner's approval, from root's own check (launch.py state; Fable R3-5 on a44344c2),
@@ -395,20 +390,18 @@ pair() {
   exec /usr/bin/python3 -I /opt/talos-wsl/pair.py
 }
 # Start or restart Talos (the tray's "Start Talos" / "Restart Talos"), as root, only while the distro is cut off from
-# Windows and only when root's own launch state says approved. talos's user manager is started if it is not running (after the distro was not cut off from Windows, root
-# stopped it: stop_agent), then the supervisor is restarted. It prints ONE fixed word, never anything of talos's (Fable R4-1
-# on f1699c11): restarted | not-isolated | not-approved | failed.
+# Windows and only when root's own launch state says approved. talos's user manager is started if it is not running (root
+# stopped it: stop_agent), then the supervisor is restarted. It prints ONE fixed word, never anything of talos's (Fable R4-1):
+# restarted | not-isolated | not-approved | failed.
 launch_approved() {
   [ "$(timeout -k 5 10 /usr/bin/python3 -I "${TALOS_WSL_LAUNCH:-/opt/talos-wsl/launch.py}" state 2>/dev/null | head -1)" = approved ]
 }
 # Main stops for real before the supervisor restarts (WINPROTO-2, 2026-11-16): the unit is KillMode=process and a quitting
 # supervisor detaches Main, so a bare `systemctl --user restart` left the same Claude session running and the next supervisor
-# adopted it, while the tray says "What Claude is doing in Talos right now stops". First the supervisor is asked
-# (`talos-app supervise stop`: SIGTERM, then SIGKILL after its grace, so a hung Main goes too) and its main-state is
-# watched for `stopped`; a supervisor that is not there, does not take the request, or never gets Main to stopped is passed
-# by: Main's tmux session (socket talos, session agent: TMUX_SOCKET and MAIN_TMUX_SESSION) is killed as talos. Then the
-# owner's own stop (supervisor-stopped) is cleared, because Start or Restart from the tray is the owner's start: the next
-# supervisor starts a fresh Main. Nothing of talos's is printed.
+# adopted it. First the supervisor is asked (`talos-app supervise stop`: SIGTERM, then SIGKILL after its grace) and its
+# main-state is watched for `stopped`; a supervisor that is not there, does not take the request, or never gets Main to stopped
+# is passed by: Main's tmux session (socket talos, session agent) is killed as talos. Then the owner's own stop
+# (supervisor-stopped) is cleared, because Start or Restart from the tray is the owner's start. Nothing of talos's is printed.
 STOP_WAIT_S="${TALOS_WSL_STOP_WAIT:-15}"
 case "$STOP_WAIT_S" in '' | *[!0-9]*) STOP_WAIT_S=15 ;; esac
 talos_app() {
@@ -421,15 +414,22 @@ talos_app() {
     "$home/.bun/bin/talos-app" "$@" </dev/null >/dev/null 2>&1
 }
 main_state_now() { timeout -k 1 2 runuser -u "$USER_NAME" -- head -c 64 "$(app_home)/run/main-state" 2>/dev/null | head -1 || true; }
-# Main is gone: its state says stopped, or its tmux session is gone (a Main at Claude's sign-in screen stays `signin` in the
-# state file after its stop; found live on Titan: a 20 s wait for a word that never came)
+# Main is gone: its state says stopped, or (no SDK Main) its tmux session is gone. A Main stopped at Claude's sign-in screen
+# keeps `signin` (found live on Titan: a 20 s wait for a word that never came). An SDK Main has no tmux session at all.
 main_session_up() { timeout -k 1 2 runuser -u "$USER_NAME" -- tmux -L talos has-session -t agent >/dev/null 2>&1; }
-main_gone() { [ "$(main_state_now)" = main=stopped ] || ! main_session_up; }
-# Bounded by the clock, not by passes (Opus review on eb96ae42: a stalled read made 40 passes minutes long): at most
-# STOP_WAIT_S from the stop request on, then about 6 s more for the kill and the flag, so restore (its own 95 s at worst) plus
-# this stays near the tray's limit only when talos stalls everything. The owner's stop flag, which `supervise stop` itself
-# writes, is cleared right after the request, so a verb the tray cuts off later never leaves Talos stopped for good. And the
-# session is killed after the wait whatever main-state says: talos could fake `stopped` to have the old session adopted.
+main_gone() {
+  local st
+  st="$(main_state_now)"
+  case "$st" in
+    main=stopped) return 0 ;; # its own word: gone
+    main=running | main=starting) return 1 ;; # up, whatever tmux says (an SDK Main has no session): only `stopped` ends the wait
+  esac
+  ! main_session_up # signin, waiting:* or no state: gone when its tmux session is
+}
+# Bounded by the clock, not by passes (Opus review on eb96ae42): at most STOP_WAIT_S from the stop request on, then about 6 s
+# more for the kill and the flag. The owner's stop flag, which `supervise stop` itself writes, is cleared right after the
+# request, so a verb the tray cuts off later never leaves Talos stopped for good. And the session is killed after the wait
+# whatever main-state says: talos could fake `stopped` to have the old session adopted.
 stop_main() {
   local end=$((SECONDS + STOP_WAIT_S)) asked=0
   talos_app 10 supervise stop && asked=1

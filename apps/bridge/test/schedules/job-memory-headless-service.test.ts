@@ -316,3 +316,14 @@ describe('a command job', () => {
     expect(readdirSync(join(h.home, 'job-memory', 'run'))).toEqual([])
   })
 })
+
+test('a deleted job releases its cached memory binding', async () => {
+  h = await startSched({ jobs: [BG], home: homeWithMemory(['bg']), scheduleWatch: false })
+  const svc = h.bridge.ctx.schedules!
+  await svc.refresh(true)
+  expect(svc.bgMemory.shas.has('bg-job')).toBe(true)
+  h.box.change({ op: 'delete', id: 'bg-job', base_etag: etagOf('bg-job') })
+  const snap = await svc.refresh(true)
+  expect(snap?.schedules).toHaveLength(0)
+  expect(svc.bgMemory.shas.has('bg-job')).toBe(false)
+})

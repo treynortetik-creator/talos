@@ -1,11 +1,11 @@
 // Zero-tap filing of token shares (docs/V2-FEATURES.md V4.3; review rev 2 note A). The BRIDGE, not the agent, appends
 // every Shortcut share to a day file under `$TALOS_APP_HOME/shared-inbox/`, still inside its wrapExternal markers. No
 // agent judgment is involved, so a share has nothing to inject into, and the owner never has to tap "save".
-import { appendFileSync, chmodSync, existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type MessageT, sanitizeExternal } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
-import { ensureDir } from '../fsutil.ts'
+import { ensureDir, writeFileAtomic } from '../fsutil.ts'
 import { wrapShared } from '../notify.ts'
 
 export const SHARED_INBOX_DIR = 'shared-inbox'
@@ -45,7 +45,8 @@ export function fileShare(
     const { day, time } = localParts(a.message.created_at, ctx.config.config.timezone)
     const path = join(dir, `${day}.md`)
     const marker = `share ${a.shareId}`
-    if (existsSync(path) && readFileSync(path, 'utf8').includes(marker)) return path
+    const previous = existsSync(path) ? readFileSync(path, 'utf8') : `# Shared ${day}\n\n`
+    if (previous.includes(marker)) return path
     const label = sanitizeExternal(a.label, 40).replace(/[\r\n#]+/g, ' ')
     const lines = [
       `## ${time} · Shared via ${label} · ${marker}`,
@@ -55,9 +56,8 @@ export function fileShare(
       '',
       '',
     ]
-    const fresh = !existsSync(path)
-    appendFileSync(path, `${fresh ? `# Shared ${day}\n\n` : ''}${lines.join('\n')}`, { mode: 0o600 })
-    if (fresh) chmodSync(path, 0o600)
+    // Publish the whole entry together: a partial write must never leave its deduplication marker behind.
+    writeFileAtomic(path, previous + lines.join('\n'), 0o600)
     return path
   } catch (e) {
     ctx.log.warn('share not filed', { share_id: a.shareId, error: (e as Error).message })

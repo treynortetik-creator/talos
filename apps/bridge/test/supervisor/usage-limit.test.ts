@@ -756,3 +756,16 @@ describe('the key guard: an allowlist, by what the sender means to press (key-gu
     ).toBe(true)
   })
 })
+
+it('explicit UTC survives a different supervisor timezone', () => {
+  const menu = rows('usage-limit').map((r) => r.replace('4pm (Europe/Paris)', '4pm (UTC)'))
+  const info = readUsageLimit(menu)
+  expect(info?.model).toBe('Fable')
+  const now = Date.parse('2026-12-01T10:00:00Z')
+  expect(resetsAt(info!.parts, now, 'America/New_York')).toBe('2026-12-01T16:00:00.000Z')
+})
+
+it('keeps a just-passed reset across midnight', async () => {
+  const now = Date.parse('2026-12-07T00:03:00Z')
+  expect(resetsAt(resetParts('resets 11:55pm'), now, 'UTC')).toBe('2026-12-06T23:55:00.000Z')
+})

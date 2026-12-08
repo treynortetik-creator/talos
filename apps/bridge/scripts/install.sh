@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs the Talos app bridge for one agent folder. Idempotent: safe to run again.
 #
-#   apps/bridge/scripts/install.sh --agent-dir <dir> --relay-url <url> [--config default|five-threads] [--home <dir>]
+#   apps/bridge/scripts/install.sh --agent-dir <dir> [--relay-url <url>] [--config default|five-threads] [--home <dir>]
 #                                  [--bin-dir <dir>] [--replace-wrapper] [--dry-run]
 #
 # - creates $TALOS_APP_HOME (default ~/.config/talos/app, mode 0700), the bridge key and config.json (kept if present)
@@ -52,10 +52,8 @@ done
 [ -n "$AGENT_DIR" ] || { echo "--agent-dir is required" >&2; usage >&2; exit 2; }
 [ -d "$AGENT_DIR" ] || { echo "agent folder does not exist: $AGENT_DIR" >&2; exit 1; }
 case "$CONFIG" in default|five-threads) ;; *) echo "--config must be default or five-threads" >&2; exit 2 ;; esac
-if [ -z "$RELAY_URL" ] && [ ! -f "$HOME_DIR/bridge.env" ]; then
-  echo "--relay-url is required on the first install" >&2
-  exit 2
-fi
+# No relay yet is fine: a local-only install (config.json with the runtime default, the talos-app command, the MCP server). The
+# relay, and the bridge key that goes with it, come later with: talos-app init --relay-url <url>
 command -v bun >/dev/null 2>&1 || { echo "bun is not installed: curl -fsSL https://bun.sh/install | bash (Talos needs Bun 1.4.4 or newer)" >&2; exit 1; }
 
 BRIDGE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -277,7 +275,8 @@ pick_bin_dir
 
 if [ "$DRY_RUN" = 1 ]; then
   echo "dry run: nothing will be written"
-  echo "would create $HOME_DIR (0700), its bridge key and config.json (existing files are kept)"
+  if [ -n "$RELAY_URL" ] || [ -f "$HOME_DIR/bridge.env" ]; then echo "would create $HOME_DIR (0700), its bridge key and config.json (existing files are kept)"
+  else echo "would create $HOME_DIR (0700) and its config.json (existing files are kept); no relay yet, so no bridge key"; fi
   [ -z "$RELAY_URL" ] || echo "would set TALOS_APP_RELAY_URL=$RELAY_URL in $HOME_DIR/bridge.env"
   echo "would put a talos-app command in $WRAP_DIR/talos-app$([ "$WRAP_ON_PATH" = 1 ] || echo " (that folder is not on your PATH; the exact line to add would be printed)")"
   pin_old_wrappers report
@@ -349,6 +348,15 @@ if [ "$WRAP_STATE" = written ]; then TA="talos-app"; else TA="TALOS_APP_HOME=$(s
 # Claude Code folder: start refuses it unless told --no-kit once (the bridge then remembers it, and doctor only warns).
 NOKIT=" --no-kit"
 if [ -f "$AGENT_DIR/CLAUDE.md" ] && { [ -f "$AGENT_DIR/.talos-version" ] || { [ -d "$AGENT_DIR/memory" ] && [ -d "$AGENT_DIR/hooks" ] && [ -d "$AGENT_DIR/scripts" ]; }; }; then NOKIT=""; fi
+if [ -z "$RELAY_URL" ] && [ ! -f "$HOME_DIR/bridge.env" ]; then
+  cat <<MSG
+
+No relay yet: the bridge runs on this machine only, with no bridge key. When your relay exists, add it (this makes the key and
+prints the BRIDGE_PUBKEY line for it), nothing needs reinstalling:
+  $TA init --relay-url https://<your relay host>
+MSG
+  exit 0
+fi
 cat <<MSG
 
 Next:

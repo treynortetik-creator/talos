@@ -764,3 +764,51 @@ describe('install.sh wrapper: repairs, hop mark, absolute id, quoting', () => {
     expect(back.stdout.toString()).toBe(wide)
   })
 })
+
+// O11 #874: a Linux install (./install.sh --no-app) before any relay exists still leaves a working talos-app and the SDK default.
+describe('install.sh with no relay yet', () => {
+  function installNoRelay(home: string, bin: string) {
+    const agent = tempHome('talos-agent-')
+    const r = Bun.spawnSync(['bash', INSTALL, '--agent-dir', agent, '--home', join(home, 'app'), '--bin-dir', bin], {
+      env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, SHELL: '/bin/zsh' },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString(), agent }
+  }
+
+  test('talos-app resolves on PATH, config.json carries the SDK default, no key and no relay line exist', () => {
+    const bin = fakeBunDir()
+    const home = tempHome()
+    const r = installNoRelay(home, bin)
+    expect(r.code, r.err).toBe(0)
+    expect(existsSync(join(bin, 'talos-app'))).toBe(true)
+    const found = Bun.spawnSync(['/bin/sh', '-c', 'command -v talos-app'], { env: { PATH: `${bin}:/usr/bin:/bin` } })
+    expect(found.stdout.toString().trim()).toBe(join(bin, 'talos-app'))
+    const app = join(home, 'app')
+    expect(JSON.parse(readFileSync(join(app, 'config.json'), 'utf8')).sdk_default).toBe(true)
+    expect(existsSync(join(app, 'bridge.key'))).toBe(false)
+    expect(existsSync(join(app, 'bridge.env'))).toBe(false)
+    expect(existsSync(join(r.agent, '.mcp.json'))).toBe(true)
+    expect(r.out).toContain('init --relay-url')
+  })
+
+  test('ready --json then shows mainRuntime sdk, and a relay added later keeps the settings and makes the key', () => {
+    const bin = fakeBunDir()
+    const home = tempHome()
+    expect(installNoRelay(home, bin).code).toBe(0)
+    const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: home, TALOS_APP_HOME: join(home, 'app') }
+    const ready = Bun.spawnSync([join(bin, 'talos-app'), 'ready', '--json'], { env, stdout: 'pipe', stderr: 'pipe' })
+    expect(ready.exitCode, ready.stderr.toString()).toBe(0)
+    expect(JSON.parse(ready.stdout.toString()).mainRuntime).toBe('sdk')
+    const before = readFileSync(join(home, 'app', 'config.json'), 'utf8')
+    const later = Bun.spawnSync([join(bin, 'talos-app'), 'init', '--relay-url', 'https://relay.example.com'], {
+      env,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    expect(later.exitCode, later.stderr.toString()).toBe(0)
+    expect(existsSync(join(home, 'app', 'bridge.key'))).toBe(true)
+    expect(readFileSync(join(home, 'app', 'config.json'), 'utf8')).toBe(before)
+  })
+})

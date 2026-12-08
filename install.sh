@@ -8,7 +8,8 @@
 #   --no-app          terminal only: skip the Mac menu-bar app (the only mode on Linux)
 #   --no-relay-wait   install the Mac app without first waiting for a paired relay to serve the same build or a newer one
 #                     (passed to apps/desktop/scripts/install.sh, which otherwise waits up to 10 min and stops if it doesn't)
-#   --no-tmux         install the Mac app without tmux (the agent then stops when the app quits, and thread sessions are off)
+#   --no-tmux         do not check for tmux. A missing tmux is only a note anyway (Main runs on the SDK without it); it is needed
+#                     only for CLI Main, CLI threads and the agent's screen
 #   --dry-run         print every step and change nothing
 #   --apply           for an agent folder from kit 1.x that has no .talos-version: carry it onto this kit (connect it, upgrade
 #                     the kit code with a backup, merge the new hooks into .claude/settings.json, add memory search). Without --apply that folder
@@ -156,7 +157,6 @@ step "1/7 Prerequisites"
 # Every check here only reads. Each problem is one line: what, the version found against the version needed, and the way to
 # get it that needs no admin password where there is one. All of them are listed, then the script stops before step 2.
 MISSING=()
-TMUX_ROUTE=0
 # The first dotted number in a version line: "tmux 3.3a" -> 3.3, "tmux next-3.6" -> 3.6, "2.1.323 (Claude Code)" -> 2.1.323.
 vnum() { printf '%s\n' "$1" | sed -n 's/^[^0-9]*\([0-9][0-9]*\(\.[0-9][0-9]*\)*\).*/\1/p' | head -1; }
 # ver_ge A B: A is B or newer, compared number by number (three parts; a missing part counts as 0).
@@ -260,37 +260,18 @@ if [ "$WANT_APP" = 1 ]; then
   fi
 fi
 
-# tmux keeps the agent running after the Mac app quits, and runs thread sessions. Homebrew is looked at only when tmux is
-# missing or old, since that is the one thing here it would be used for.
-tmux_fix() {
-  if command -v brew >/dev/null 2>&1; then echo "brew install tmux (Homebrew is at $(command -v brew)), or the no-admin route below"
-  else echo "No Homebrew here (installing it needs admin). No admin needed: the micromamba route below puts tmux in ~/.local; or ask IT for tmux (or Homebrew)"; fi
-}
-if [ "$WANT_APP" = 1 ] && [ "$NO_TMUX" != 1 ]; then
-  rc=0; check tmux "$TMUX_NEED" tmux -V || rc=$?
-  if [ "$rc" != 0 ]; then
-    TMUX_ROUTE=1
-    problem "tmux $TMUX_NEED or newer: $(got $rc). $(tmux_fix). Or pass --no-tmux to go on without it (the agent then stops when the app quits, and thread sessions are off)."
-  fi
-elif [ "$WANT_APP" = 1 ]; then say "   tmux not checked (--no-tmux): the agent stops when the app quits, and thread sessions are off"
-else
-  rc=0; check tmux "$TMUX_NEED" tmux -V || rc=$?
-  [ "$rc" = 0 ] || say "   note: tmux $TMUX_NEED or newer: $(got $rc). Not needed for this terminal install; thread sessions (SETUP.md, step 9.6) need it."
-fi
-[ -d "$MOD" ] || MISSING+=("the Talos mod folder $MOD is not in this clone: re-clone the repo")
-[ -d "$KIT" ] || MISSING+=("the kit folder $KIT is not in this clone: re-clone the repo")
-if [ ${#MISSING[@]} -gt 0 ]; then
-  printf '\nCannot continue. Missing or too old:\n' >&2
-  for m in "${MISSING[@]}"; do printf '  - %s\n' "$m" >&2; done
-  if [ "$TMUX_ROUTE" = 1 ]; then
-    # micromamba and tmux are pinned. The micromamba binary is the release's own file, checked against the SHA-256 that
-    # release publishes (micromamba-<platform>.sha256, mamba-org/micromamba-releases 2.10.0-0), copied here.
+# tmux is optional, never a problem. Without it threads and the agent's screen are off. On the app path a Main on the CLI runtime
+# runs in the app's own window and stops when the app quits; a Main on the SDK keeps running. On the terminal path (Linux, WSL) it
+# is not needed for this install: only CLI Main, CLI threads and the agent's screen need it.
+tmux_route() {
+  # micromamba and tmux are pinned. The micromamba binary is the release's own file, checked against the SHA-256 that
+  # release publishes (micromamba-<platform>.sha256, mamba-org/micromamba-releases 2.10.0-0), copied here.
     MM_VER=2.10.0-0; TMUX_PIN=3.8_
     case "${TALOS_FORCE_ARCH:-$(uname -m)}" in
       x86_64) MM_PLAT=osx-64; MM_SHA=8421462a1ef1df9f7acd114f9e2a24c1332ce4f4e29f44465b4acb44e2755172 ;;
       *) MM_PLAT=osx-arm64; MM_SHA=c547639f5caf742236641c362746abb4a3505774753ecd08fe341643670c4c01 ;;
     esac
-    cat >&2 <<EOF
+    cat <<EOF
 
 tmux with no admin password (micromamba $MM_VER and conda-forge's tmux $TMUX_PIN, all under ~/.local; about 30 MB; tested on Apple Silicon).
 Each line is safe to run again: nothing that is already there is replaced.
@@ -302,7 +283,27 @@ Each line is safe to run again: nothing that is already there is replaced.
   grep -qxF 'export PATH="\$HOME/.local/bin:\$PATH"' ~/.zprofile 2>/dev/null || echo 'export PATH="\$HOME/.local/bin:\$PATH"' >> ~/.zprofile
 Then open a new terminal and check: tmux -V
 EOF
+}
+if [ "$WANT_APP" = 1 ] && [ "$NO_TMUX" = 1 ]; then
+  say "   tmux not checked (--no-tmux): threads and the agent's screen are off; a Main on the CLI runtime runs in the app's own window and stops when the app quits, and a Main on the SDK keeps running"
+else
+  rc=0; check tmux "$TMUX_NEED" tmux -V || rc=$?
+  if [ "$rc" != 0 ] && [ "$WANT_APP" = 1 ]; then
+    say "   note: tmux $TMUX_NEED or newer: $(got $rc). Without it threads and the agent's screen are off; a Main on the CLI runtime runs in the app's own window and stops when the app quits, and a Main on the SDK keeps running. Installing it is optional (SETUP.md, step 9.6)."
+    if command -v brew >/dev/null 2>&1; then say "   To add it: brew install tmux (Homebrew is at $(command -v brew)), or ask IT"
+    else
+      say "   No Homebrew here (installing it needs admin). To add tmux with no admin password, run these lines (or ask IT for tmux or Homebrew):"
+      tmux_route
+    fi
+  elif [ "$rc" != 0 ]; then
+    say "   note: tmux $TMUX_NEED or newer: $(got $rc). Not needed for this terminal install; CLI Main, CLI threads and the agent's screen need it (SETUP.md, step 9.6)."
   fi
+fi
+[ -d "$MOD" ] || MISSING+=("the Talos mod folder $MOD is not in this clone: re-clone the repo")
+[ -d "$KIT" ] || MISSING+=("the kit folder $KIT is not in this clone: re-clone the repo")
+if [ ${#MISSING[@]} -gt 0 ]; then
+  printf '\nCannot continue. Missing or too old:\n' >&2
+  for m in "${MISSING[@]}"; do printf '  - %s\n' "$m" >&2; done
   echo "Install what is listed, then run ./install.sh again. Nothing was changed." >&2
   exit 3
 fi
@@ -778,7 +779,7 @@ BRIDGE_CMD="apps/bridge/scripts/install.sh --agent-dir $(printf '%q' "$AGENT_DIR
 if [ "$DRY" = 1 ]; then
   plan "talos-app install-mcp --agent-dir $AGENT_DIR   (writes $AGENT_DIR/.mcp.json)"
   if [ -n "$RELAY_URL" ]; then plan "bash apps/bridge/scripts/install.sh --agent-dir $AGENT_DIR --relay-url $RELAY_URL   (creates the bridge key and settings in $BRIDGE_HOME; prints the BRIDGE_PUBKEY= line for Railway)"
-  else plan "print the bridge command to run once your relay exists: $BRIDGE_CMD"; fi
+  elif [ ! -f "$BRIDGE_HOME/bridge.env" ] && [ ! -f "$BRIDGE_HOME/config.json" ]; then plan "bash apps/bridge/scripts/install.sh --agent-dir $AGENT_DIR   (no relay yet: settings and the talos-app command only, no bridge key; the relay is a later step: $BRIDGE_CMD)"; fi
 else
   OUT="$("${CLI[@]}" install-mcp --agent-dir "$AGENT_DIR" 2>&1)" || { printf '%s\n' "$OUT" >&2; fail 1 "talos-app install-mcp failed."; }
   case "$OUT" in
@@ -789,10 +790,10 @@ else
     BOUT="$(bash "$REPO/apps/bridge/scripts/install.sh" --agent-dir "$AGENT_DIR" --relay-url "$RELAY_URL" 2>&1)" || { printf '%s\n' "$BOUT" >&2; fail 1 "the bridge installer (apps/bridge/scripts/install.sh) failed."; }
     printf '%s\n' "$BOUT" | sed 's/^/   bridge: /'
     did "set up the bridge for $RELAY_URL"
-  elif [ -f "$BRIDGE_HOME/bridge.env" ]; then skip "the bridge is already configured ($BRIDGE_HOME/bridge.env)"
+  elif [ -f "$BRIDGE_HOME/bridge.env" ] || [ -f "$BRIDGE_HOME/config.json" ]; then skip "the bridge is already set up ($BRIDGE_HOME)"
   else
-    say "   the bridge is not set up yet: it needs your relay address, so it waits for the Railway step (SETUP.md, step 4)."
-    say "   Once the relay exists, run:  $BRIDGE_CMD"
+    BOUT="$(bash "$REPO/apps/bridge/scripts/install.sh" --agent-dir "$AGENT_DIR" 2>&1)" && did "set up the bridge without a relay (talos-app command and settings)" || say "   the bridge could not be set up without a relay yet (its line is below); the install goes on."
+    printf '%s\n' "$BOUT" | sed 's/^/   bridge: /'; say "   there is no relay yet. When it exists, run:  $BRIDGE_CMD"
   fi
 fi
 

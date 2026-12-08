@@ -2,14 +2,18 @@
 // The folder here has what the beta user's had: a talos-app server whose bun and clone are gone, a launch script that names an
 // old clone, pid files of dead programs, and the owner's own files and server, which must stay as they were.
 
-import { describe, expect, it } from 'bun:test'
+import { beforeEach, describe, expect, it, setDefaultTimeout } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { t } from '@talos-app/testkit'
 import { type CliIO, runCli } from '../src/cli-main.ts'
 import { loadEnv } from '../src/config.ts'
 import { clearPidFiles, entryProblem, repairAgentFolder, stalePidFiles } from '../src/repair-agent-folder.ts'
 import { tmp } from './apps/helpers.ts'
+
+// A repair verifies the server by starting the CLI, which can take several seconds on the bridge test lane.
+setDefaultTimeout(t(30_000))
 
 const REPO = resolve(import.meta.dir, '..', '..', '..')
 const DEAD = 4_000_000 // far above any live pid here
@@ -115,18 +119,28 @@ describe('repair-agent-folder on a folder an older Talos left', () => {
     for (const k of ['CLAUDE.md', 'VERSION']) expect(after[k]).toBe(before[k])
   })
 
-  it('a second run changes nothing and exits 0', () => {
-    const f = oldFolder()
-    repairAgentFolder(envFor(f), f.dir, true, deps(f))
-    const settled = tree(f.dir)
-    const again = repairAgentFolder(envFor(f), f.dir, true, deps(f))
-    expect(again.code).toBe(0)
-    expect(again.result.changed).toEqual([])
-    expect(again.result.verified).toBe(true)
-    expect(tree(f.dir)).toEqual(settled)
-    const dry = repairAgentFolder(envFor(f), f.dir, false, deps(f))
-    expect(dry.code).toBe(0)
-    expect(dry.result.would_change).toEqual([])
+  describe('after a successful repair', () => {
+    let f: Folder
+    beforeEach(() => {
+      f = oldFolder()
+      const first = repairAgentFolder(envFor(f), f.dir, true, deps(f))
+      expect(first.code, first.result.why).toBe(0)
+    })
+
+    it('a second run changes nothing and exits 0', () => {
+      const settled = tree(f.dir)
+      const again = repairAgentFolder(envFor(f), f.dir, true, deps(f))
+      expect(again.code, again.result.why).toBe(0)
+      expect(again.result.changed).toEqual([])
+      expect(again.result.verified).toBe(true)
+      expect(tree(f.dir)).toEqual(settled)
+    })
+
+    it('a dry run of the repaired folder has nothing to change', () => {
+      const dry = repairAgentFolder(envFor(f), f.dir, false, deps(f))
+      expect(dry.code, dry.result.why).toBe(0)
+      expect(dry.result.would_change).toEqual([])
+    })
   })
 
   it('a pid file of a live program stays; a bridge.pid that is not that bridge goes', () => {
@@ -334,22 +348,32 @@ describe('only what is Talos', () => {
     for (const s of scripts) expect(existsSync(join(dir, 'hooks', s)), s).toBe(true)
   })
 
-  it('start-talos.sh: only the old clone path changes (owner edits stay), no half-written copy, a backup each time', () => {
-    const f = oldFolder()
-    const sp = join(f.dir, 'start-talos.sh')
-    const mine = `${readFileSync(sp, 'utf8').replace('"$@"', '--model opus "$@"')}export FOO=1 # mine\n`
-    writeFileSync(sp, mine)
-    repairAgentFolder(envFor(f), f.dir, true, deps(f))
-    const after = readFileSync(sp, 'utf8')
-    const noGuard = after.replace(/# talos-app guard[\s\S]*?\nfi\n/, '')
-    expect(noGuard).toBe(mine.replaceAll(OLD_CLONE, REPO))
-    expect(after).toContain('--model opus "$@"')
-    expect(after).toContain('export FOO=1 # mine')
-    expect(readdirSync(f.dir).filter((n) => n.includes('.tmp-'))).toEqual([])
-    // stale it again and repair again: a second backup under its own name
-    writeFileSync(sp, mine)
-    repairAgentFolder(envFor(f), f.dir, true, deps(f))
-    expect(readdirSync(f.dir).filter((n) => n.startsWith('start-talos.sh.bak-'))).toHaveLength(2)
+  describe('repairing an owner-edited launch script', () => {
+    let f: Folder
+    let sp: string
+    let mine: string
+    beforeEach(() => {
+      f = oldFolder()
+      sp = join(f.dir, 'start-talos.sh')
+      mine = `${readFileSync(sp, 'utf8').replace('"$@"', '--model opus "$@"')}export FOO=1 # mine\n`
+      writeFileSync(sp, mine)
+      const first = repairAgentFolder(envFor(f), f.dir, true, deps(f))
+      expect(first.code, first.result.why).toBe(0)
+    })
+
+    it('start-talos.sh: only the old clone path changes (owner edits stay), no half-written copy, a backup each time', () => {
+      const after = readFileSync(sp, 'utf8')
+      const noGuard = after.replace(/# talos-app guard[\s\S]*?\nfi\n/, '')
+      expect(noGuard).toBe(mine.replaceAll(OLD_CLONE, REPO))
+      expect(after).toContain('--model opus "$@"')
+      expect(after).toContain('export FOO=1 # mine')
+      expect(readdirSync(f.dir).filter((n) => n.includes('.tmp-'))).toEqual([])
+      // stale it again and repair again: a second backup under its own name
+      writeFileSync(sp, mine)
+      const again = repairAgentFolder(envFor(f), f.dir, true, deps(f))
+      expect(again.code, again.result.why).toBe(0)
+      expect(readdirSync(f.dir).filter((n) => n.startsWith('start-talos.sh.bak-'))).toHaveLength(2)
+    })
   })
 
   it('start-talos.sh: a clone path with a space is written back the way printf %q quotes it', () => {
@@ -359,7 +383,8 @@ describe('only what is Talos', () => {
       join(f.dir, 'start-talos.sh'),
       `#!/usr/bin/env bash\n# Written by the Talos install.sh. Re-run ./install.sh to refresh it; delete it any time.\n# talos-clone: ${old}\nexec bun --no-env-file run /home/alex/old\\ clone/apps/bridge/src/cli.ts start --agent-dir ${f.dir} -- --plugin-dir /home/alex/old\\ clone/plugins/talos-app-mod "$@"\n`,
     )
-    repairAgentFolder(envFor(f), f.dir, true, deps(f))
+    const repair = repairAgentFolder(envFor(f), f.dir, true, deps(f))
+    expect(repair.code, repair.result.why).toBe(0)
     const after = readFileSync(join(f.dir, 'start-talos.sh'), 'utf8')
     expect(after).not.toContain('old clone')
     expect(after).toContain(

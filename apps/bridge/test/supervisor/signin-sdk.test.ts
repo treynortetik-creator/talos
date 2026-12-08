@@ -1,7 +1,7 @@
 // Sign-in on the SDK runtime: "signed out?" comes from the no-call account probe (never a terminal screen), a session whose sign-in
 // ran out raises ONE card for all of them, and the card clears once the login itself has ended well. Every dependency is a fake: no
 // real `claude auth login`, no model call, no tmux pane.
-import { afterEach, describe, expect, it } from 'bun:test'
+import { afterEach, describe, expect, it, mock } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -252,7 +252,8 @@ describe('the cli runtime keeps the screen path', () => {
 
 describe('authentication_failed in a turn is the truth', () => {
   it('the probe says signed in, a thread reports, and a login and one card still follow; the probe alone does not end it', async () => {
-    const r = rig({ runtime: 'sdk', probe: { v: true } })
+    const tokenStamp = mock(() => 'old')
+    const r = rig({ runtime: 'sdk', probe: { v: true }, tokenStamp })
     expect(r.driver.expired('t1')).toBe('card')
     await r.driver.tick()
     await until(() => r.driver.link() !== null)
@@ -260,8 +261,10 @@ describe('authentication_failed in a turn is the truth', () => {
     expect(r.spawned).toEqual(['login'])
     expect(r.card()?.prompt?.url).toBe(LINK)
     await finishLogin(r)
-    await Bun.sleep(t(2300)) // the flow asks the account every 2 seconds once a code is typed: "in" must not end this login
+    const reads = tokenStamp.mock.calls.length
+    await until(() => tokenStamp.mock.calls.length > reads)
     expect(r.driver.state().phase).toBe('waiting')
+    tokenStamp.mockReturnValue('new')
     r.exitLogin(0) // the login itself took the code
     await r.driver.settled()
     await r.desk.tick()

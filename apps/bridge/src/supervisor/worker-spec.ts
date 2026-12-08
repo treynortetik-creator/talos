@@ -98,7 +98,7 @@ import {
   subThreadProblem,
   withGuards,
   withInstructionFiles,
-  workerFilesDenyRules,
+  workerSessionFileRules,
 } from './worker-policy.ts'
 
 type Json = Record<string, unknown>
@@ -720,7 +720,7 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
     [
       ...(i.threadFence === false ? [] : fenceDenyRules(i.talosHome)),
       // the supervisor's own files for the sessions (hook copy, settings, mcp.json, nonce): closed fence on or off
-      ...workerFilesDenyRules(i.talosHome),
+      ...workerSessionFileRules(i.talosHome),
       ...WORKER_EXTRA_DENY,
       ...(i.settingsDeny ?? []),
       ...i.main.denyRules,

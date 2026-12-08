@@ -74,7 +74,7 @@ export function searchCached(
     for (const m of list) {
       if (filters.thread_ids.length && !filters.thread_ids.includes(m.thread_id)) continue
       if (filters.from === 'owner' && (m.author !== 'owner' || m.via === 'share')) continue // shares are not owner words
-      if (filters.from === 'agent' && m.author === 'owner') continue
+      if (filters.from === 'agent' && m.author !== 'agent' && m.author !== 'system') continue
       if (after !== null && Date.parse(m.created_at) < after) continue
       if (filters.has_file && !m.attachments?.some((a) => a.role === 'attachment' && a.kind !== 'voice_note')) continue
       const candidates: Array<[string, 'text' | 'transcript' | 'attachment_name']> = [

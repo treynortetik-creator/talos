@@ -34,7 +34,8 @@ export type InterruptionTracker = {
   pending(): boolean
   /**
    * A pause nobody asked for: `emit(false)` (a Problem) runs after INTERRUPTION_PAIR_MS, unless an interruption is pending or
-   * begins (report) inside that window, then `emit(true)` (a log line only) runs instead. What the owner does next does not undo it: the pause was still nobody's request.
+   * begins (report) inside that window, then `emit(true)` (a log line only) runs instead. Play and sign-out discard the held pause.
+   * Forgetting the interruption otherwise ends pairing while the timer still records the original pause.
    */
   hold(emit: (quiet: boolean) => void): void
   /** A pause is held, so an interruption beginning now owns it. */
@@ -79,8 +80,10 @@ export function createInterruptionTracker(
     },
     report(fire) {
       unreport() // a second "began" is the same interruption: one timer
-      holdEmit?.(true) // a pause held for the window belongs to it
-      unhold()
+      if (holdEmit) {
+        holdEmit(true) // a pause still eligible for pairing belongs to this interruption
+        unhold()
+      }
       const armed = now()
       let graced = false
       const arm = (ms: number): void => {
@@ -96,20 +99,27 @@ export function createInterruptionTracker(
       arm(reportMs)
     },
     pending: () => timer !== null,
-    holding: () => holdTimer !== null,
+    holding: () => holdEmit !== null,
     hold(emit) {
       if (timer !== null) return emit(true)
       unhold()
       holdEmit = emit
-      holdTimer = setTimeout(() => {
+      const armed = now()
+      const finish = () => {
         unhold()
         emit(false)
+      }
+      holdTimer = setTimeout(() => {
+        // After suspension, let a queued interruption claim the pause for one fresh pairing window.
+        if (now() - armed > INTERRUPTION_PAIR_MS + SUSPENDED_MS) holdTimer = setTimeout(finish, INTERRUPTION_PAIR_MS)
+        else finish()
       }, INTERRUPTION_PAIR_MS)
     },
     cancelReport: unreport,
     forget(dropHeld = false) {
       held = null
       if (dropHeld) unhold()
+      else holdEmit = null // the original timer can record the pause, but a later interruption cannot claim it
       unreport() // whatever the owner did to the player also ends the wait to report the interruption
     },
   }

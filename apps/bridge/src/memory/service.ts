@@ -2,7 +2,7 @@
 // memory.json. Nothing here ever writes under the agent dir. Logs carry ids and counts only, never names or text.
 import { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
-import { type FSWatcher, rmSync, watch } from 'node:fs'
+import { type FSWatcher, lstatSync, rmSync, watch } from 'node:fs'
 import {
   buildFtsQuery,
   type FrameOf,
@@ -28,6 +28,10 @@ import { capLinks, extractLinks, resolveLinks, titleOf } from './text.ts'
 export const MAX_FILES = 20_000
 export const MAX_TEXT_BYTES = 200 * 1024 * 1024
 export const POLL_MS = 5 * 60_000
+const WATCH_STAT_MS = 1000
+const WATCH_STAT_MAX_MS = 60_000
+const WATCH_STAT_BUDGET_MS = 20
+const WATCH_STAT_FOLDERS = 2000
 export const WATCH_DEBOUNCE_MS = 2000
 const FRAME_BUDGET = MAX_FRAME_BYTES - MEMORY_FRAME_SLACK
 const LIST_PAGE_MAX = 20_000
@@ -79,7 +83,7 @@ const YIELD_BYTES = 2 * 1024 * 1024
 const MEM_FTS_DDL = `CREATE VIRTUAL TABLE IF NOT EXISTS mem_fts USING fts5(title, body,
   tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3')`
 /** Bump to force every install to rebuild its search index once. */
-const INDEX_VERSION = 2
+const INDEX_VERSION = 4
 
 /** Replaces the live index's rows with the ones in the finished index file `from`, in one transaction. */
 function swapIndex(live: Database, from: string) {
@@ -89,11 +93,23 @@ function swapIndex(live: Database, from: string) {
     live.transaction(() => {
       live.exec('DROP TABLE IF EXISTS mem_fts; DELETE FROM idx_files;')
       live.exec(MEM_FTS_DDL)
-      live.exec('INSERT INTO idx_files SELECT * FROM fresh.idx_files')
+      live.exec(
+        'INSERT INTO idx_files (id, root, path, size, mtime_ms, title, prefix_bytes) SELECT id, root, path, size, mtime_ms, title, prefix_bytes FROM fresh.idx_files',
+      )
       live.exec('INSERT INTO mem_fts (rowid, title, body) SELECT rowid, title, body FROM fresh.mem_fts')
     })()
   } finally {
     live.exec('DETACH DATABASE fresh')
+  }
+}
+
+/** A new entry changes its parent directory, even when the recursive watch drops its event. */
+function directoryStamp(dir: string) {
+  try {
+    const { ino, mtimeNs, ctimeNs } = lstatSync(dir, { bigint: true })
+    return `${ino}:${mtimeNs}:${ctimeNs}`
+  } catch {
+    return null
   }
 }
 
@@ -107,6 +123,8 @@ export class MemoryBrowser implements MemoryService {
   private files = new Map<string, Map<string, Info>>()
   private truncatedRoots = new Set<string>()
   private watchers: FSWatcher[] = []
+  private directoryStamps = new Map<string, string | null>()
+  private statTimer: unknown = null
   private debounce: unknown = null
   private pollTimer: unknown = null
   private running: Promise<void> | null = null
@@ -154,20 +172,18 @@ export class MemoryBrowser implements MemoryService {
       // the FTS5 probe (V3.1): the system SQLite may lack it
       db.exec('CREATE VIRTUAL TABLE IF NOT EXISTS temp.mem_probe USING fts5(x)')
       db.exec('DROP TABLE temp.mem_probe')
-      db.exec(`CREATE TABLE IF NOT EXISTS idx_files (
-        id INTEGER PRIMARY KEY, root TEXT NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL,
-        mtime_ms REAL NOT NULL, title TEXT NOT NULL, UNIQUE(root, path))`)
-      db.exec(MEM_FTS_DDL)
-      // v2 (2026-10): an index built before the folder-swap fix may hold text read through a swapped folder, and rows
-      // whose size and mtime are unchanged are never re-read; so an older index is emptied once and rebuilt
+      // Rebuild old indexes so unchanged notes pick up the current title rules and indexed prefix length.
       const ver = (db.query('PRAGMA user_version').get() as { user_version: number }).user_version
       if (ver < INDEX_VERSION) {
         // DROP and recreate, not row-by-row DELETE (which tokenizes every row, a multi-second stall at boot)
         db.transaction(() => {
-          db.exec('DROP TABLE IF EXISTS mem_fts; DELETE FROM idx_files;')
+          db.exec('DROP TABLE IF EXISTS mem_fts; DROP TABLE IF EXISTS idx_files;')
+          db.exec(`CREATE TABLE idx_files (
+            id INTEGER PRIMARY KEY, root TEXT NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL,
+            mtime_ms REAL NOT NULL, title TEXT NOT NULL, prefix_bytes INTEGER NOT NULL DEFAULT -1, UNIQUE(root, path))`)
           db.exec(MEM_FTS_DDL)
+          db.exec(`PRAGMA user_version = ${INDEX_VERSION}`)
         })()
-        db.exec(`PRAGMA user_version = ${INDEX_VERSION}`)
       }
       this.db = db
       return true
@@ -218,15 +234,34 @@ export class MemoryBrowser implements MemoryService {
         w.on('error', () => {})
         this.watchers.push(w)
       } catch (e) {
-        this.o.log.warn('memory watch failed; the 5-minute poll still runs', { error: (e as Error).message })
+        this.o.log.warn('memory watch failed; directory polling still runs', { error: (e as Error).message })
       }
     }
-    // One catch-up pass once the watch is open: a change made between the first walk and the watch opening is never reported,
-    // and macOS's fs.watch can miss one made just as it opens. Without this such a file waits for the 5-minute poll. The pass
-    // is the usual walk (stat only; a file is re-read only when its size or mtime changed), after the usual debounce.
+    // Catch edits made between the first walk and the watch opening, including in-place edits to existing notes.
     if (this.watchers.length > 0) this.schedule()
+    if (this.scope.roots.length > 0) this.armDirectoryPoll()
+  }
+  private armDirectoryPoll(delay = WATCH_STAT_MS) {
+    this.statTimer = this.o.clock.setTimeout(() => {
+      if (!this.o.switchOn() || this.debounce !== null) {
+        this.armDirectoryPoll(delay)
+        return
+      }
+      const start = this.o.clock.now()
+      for (const [dir, stamp] of this.directoryStamps) {
+        if (directoryStamp(dir) !== stamp) {
+          this.schedule()
+          break
+        }
+      }
+      const slow = this.o.clock.now() - start > WATCH_STAT_BUDGET_MS
+      this.armDirectoryPoll(slow ? Math.min(delay * 2, WATCH_STAT_MAX_MS) : WATCH_STAT_MS)
+    }, delay)
   }
   private closeWatchers() {
+    if (this.statTimer !== null) this.o.clock.clearTimeout(this.statTimer)
+    this.statTimer = null
+    this.directoryStamps.clear()
     for (const w of this.watchers) w.close()
     this.watchers = []
   }
@@ -255,9 +290,16 @@ export class MemoryBrowser implements MemoryService {
   private walkNow() {
     if (!this.scope) return
     const next = new Map<string, Map<string, Info>>()
+    this.directoryStamps.clear()
+    const sample =
+      this.o.watch === false
+        ? undefined
+        : (dir: string) => {
+            if (this.directoryStamps.size < WATCH_STAT_FOLDERS) this.directoryStamps.set(dir, directoryStamp(dir))
+          }
     let total = 0
     for (const root of this.scope.roots) {
-      const w = this.scope.walk(root, Math.max(0, MAX_FILES - total))
+      const w = this.scope.walk(root, Math.max(0, MAX_FILES - total), sample)
       total += w.files.length
       if (w.truncated) this.truncatedRoots.add(root.id)
       else this.truncatedRoots.delete(root.id)
@@ -325,13 +367,19 @@ export class MemoryBrowser implements MemoryService {
       open = false // only once COMMIT has returned
     }
     try {
-      const have = new Map<string, { id: number; size: number; mtime_ms: number; title: string }>()
-      for (const r of db.query('SELECT id, root, path, size, mtime_ms, title FROM idx_files').all() as Array<{
+      const have = new Map<
+        string,
+        { id: number; size: number; mtime_ms: number; title: string; prefix_bytes: number }
+      >()
+      for (const r of db
+        .query('SELECT id, root, path, size, mtime_ms, title, prefix_bytes FROM idx_files')
+        .all() as Array<{
         id: number
         root: string
         path: string
         size: number
         mtime_ms: number
+        prefix_bytes: number
         title: string
       }>)
         have.set(`${r.root}\0${r.path}`, r)
@@ -352,17 +400,26 @@ export class MemoryBrowser implements MemoryService {
       let textBytes = 0
       let n = 0
       let sinceYield = 0
+      let deletes = 0
+      // deletes count toward the batch too, so a bulk change past the cap does not hold one transaction open without a yield
+      const afterDelete = async () => {
+        if (++deletes % MEMORY_INDEX_BATCH !== 0) return
+        commit()
+        await new Promise((r) => setImmediate(r))
+      }
       const insFts = db.prepare('INSERT INTO mem_fts (rowid, title, body) VALUES (?, ?, ?)')
       const upIdx = db.prepare(
-        'INSERT INTO idx_files (root, path, size, mtime_ms, title) VALUES (?, ?, ?, ?, ?) ON CONFLICT(root, path) DO UPDATE SET size = excluded.size, mtime_ms = excluded.mtime_ms, title = excluded.title RETURNING id',
+        'INSERT INTO idx_files (root, path, size, mtime_ms, title, prefix_bytes) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(root, path) DO UPDATE SET size = excluded.size, mtime_ms = excluded.mtime_ms, title = excluded.title, prefix_bytes = excluded.prefix_bytes RETURNING id',
       )
       for (const [rootId, m] of this.files) {
+        let warnedAboutCap = false
         for (const [path, info] of m) {
           if (this.stopped) return
           const old = have.get(`${rootId}\0${path}`)
-          if (old && old.size === info.size && old.mtime_ms === info.mtimeMs) {
+          const prefixBytes = Math.min(info.size, maxBytes)
+          if (old && old.size === info.size && old.mtime_ms === info.mtimeMs && old.prefix_bytes === prefixBytes) {
             info.title = old.title
-            textBytes += Math.min(old.size, maxBytes)
+            textBytes += prefixBytes
             continue
           }
           if (textBytes >= (this.o.maxTextBytes ?? MAX_TEXT_BYTES)) {
@@ -372,20 +429,27 @@ export class MemoryBrowser implements MemoryService {
                 del.run(old.id)
                 delFts.run(old.id)
               })
-              have.delete(`${rootId}\0${path}`)
+              await afterDelete()
+              if (this.stopped) return
             }
-            this.o.log.warn('memory index text cap reached; the rest is not searchable', { root: rootId })
-            break
+            if (!warnedAboutCap) {
+              this.o.log.warn('memory index text cap reached; skipping new text', { root: rootId })
+              warnedAboutCap = true
+            }
+            continue
           }
-          const loaded = this.loadFile(scope, rootId, path)
+          const loaded = this.loadFile(scope, rootId, path, maxBytes)
           if (!loaded) {
             // not shown after all: drop it from listings too, and from search (an old row would keep serving old text)
             m.delete(path)
-            if (old)
+            if (old) {
               write(() => {
                 del.run(old.id)
                 delFts.run(old.id)
               })
+              await afterDelete()
+              if (this.stopped) return
+            }
             continue
           }
           const text = loaded.buf.toString('utf8')
@@ -394,7 +458,7 @@ export class MemoryBrowser implements MemoryService {
           textBytes += Buffer.byteLength(text)
           // the same transaction: a kill between the row and its text would leave a row that claims the note is indexed
           write(() => {
-            const row = upIdx.get(rootId, path, info.size, info.mtimeMs, title) as { id: number }
+            const row = upIdx.get(rootId, path, info.size, info.mtimeMs, title, prefixBytes) as { id: number }
             delFts.run(row.id)
             insFts.run(row.id, title, text)
           })
@@ -586,13 +650,13 @@ export class MemoryBrowser implements MemoryService {
     scope: MemoryScope,
     rootId: string,
     rel: string,
+    cap = (this.cfg?.max_file_kb ?? 512) * 1024,
   ): { buf: Buffer; sha: string; abs: string; mtimeMs: number; fullSize: number } | null {
     const o = scope.open(rootId, rel)
     if (!o) return null
     try {
-      const key = `${o.dev}\0${o.ino}\0${o.size}\0${o.mtimeMs}`
+      const key = `${o.dev}\0${o.ino}\0${o.size}\0${o.mtimeMs}\0${cap}`
       if (this.cache?.key === key) return { ...this.cache, abs: o.abs, mtimeMs: o.mtimeMs }
-      const cap = (this.cfg?.max_file_kb ?? 512) * 1024
       const raw = readCapped(o, cap)
       const buf = asText(raw, o.size > cap)
       if (!buf) return null
@@ -692,7 +756,7 @@ export class MemoryBrowser implements MemoryService {
     const db = this.db
     if (!db) throw new ReadError('memory_off', 'The memory browser is off.')
     const q = buildFtsQuery(f.q)
-    const state = this.indexing || this.running ? ('indexing' as const) : ('ready' as const)
+    const state = this.indexing || this.running ? 'indexing' : this.indexError ? 'dirty' : 'ready'
     if (!q.match) return { hits: [], next_cursor: null, index: state }
     const roots = f.root_ids.filter((r) => scope.root(r))
     if (f.root_ids.length > 0 && roots.length === 0) return { hits: [], next_cursor: null, index: state }

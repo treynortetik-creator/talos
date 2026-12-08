@@ -51,9 +51,23 @@ import {
 } from './version.ts'
 
 async function main() {
-  const env = loadEnv()
-  const p = paths(env.home)
-  const log = createLogger(env.home, env.logLevel)
+  const loaded = loadEnv()
+  const p = paths(loaded.home)
+  const log = createLogger(loaded.home, loaded.logLevel)
+  // #733: with Main on the SDK, a talos-app server is live only when it is Main's own (or the supervisor's host). Main's own
+  // server is started by Main's claude, which the supervisor started: the supervisor is its grandparent. A claude that Main's
+  // tools start loads the same .mcp.json and inherits the same environment, but sits deeper, so it must not take the live
+  // bridge over (it would die with that claude). The supervisor names itself in TALOS_APP_BRIDGE_OWNER, so this holds even
+  // while supervisor.lock is not yet written (a kickstart); with no marker, a running lock holder stands in. A CLI/tmux Main
+  // or a plain install has no TALOS_APP_MAIN_RUNTIME=sdk, so `mainSdk` is false and none of this applies.
+  const owner = loaded.bridgeOwner ?? lockHolder(p.home)?.pid
+  const supervisorHosts =
+    loaded.live &&
+    loaded.mainSdk &&
+    !process.argv.includes('--supervisor-host') &&
+    owner !== undefined &&
+    ancestorPids()[1] !== owner
+  const env = supervisorHosts ? { ...loaded, live: false, mainSdk: false } : loaded
   installRejectionLogger(log)
   const tableProblems = toolTableProblems()
   if (tableProblems.length > 0) {
@@ -75,6 +89,8 @@ async function main() {
       process.exit(2)
     }
   }
+  if (supervisorHosts)
+    log.info('not taking the live bridge: the supervisor hosts the live bridge, so this server starts headless')
   const worker = env.workerThread !== undefined
   const independentOfMain =
     !!env.mainSdk && process.argv.includes('--supervisor-host') && lockHolder(p.home)?.pid === process.ppid

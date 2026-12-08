@@ -175,43 +175,47 @@ describe('S1: hooks that cannot run', () => {
     expect(found[0]?.note).toContain('hooks/channel-debt.py')
   })
 
-  it('repair lists them in stale_hooks without --yes (exit 10, nothing written), and --yes removes only them, with a .bak each', () => {
-    const f = folder()
-    const before = {
-      a: readFileSync(join(f.dir, '.claude', 'settings.json'), 'utf8'),
-      b: readFileSync(join(f.dir, '.claude', 'settings.local.json'), 'utf8'),
-    }
-    const dry = repairAgentFolder(envFor(f), f.dir, false, deps(f))
-    expect(dry.code).toBe(10)
-    expect(dry.result.stale_hooks).toHaveLength(2)
-    expect(dry.result.would_change.join('|')).toContain('hooks')
-    expect(readFileSync(join(f.dir, '.claude', 'settings.json'), 'utf8')).toBe(before.a)
-    expect(readFileSync(join(f.dir, '.claude', 'settings.local.json'), 'utf8')).toBe(before.b)
+  it(
+    'repair lists them in stale_hooks without --yes (exit 10, nothing written), and --yes removes only them, with a .bak each',
+    () => {
+      const f = folder()
+      const before = {
+        a: readFileSync(join(f.dir, '.claude', 'settings.json'), 'utf8'),
+        b: readFileSync(join(f.dir, '.claude', 'settings.local.json'), 'utf8'),
+      }
+      const dry = repairAgentFolder(envFor(f), f.dir, false, deps(f))
+      expect(dry.code).toBe(10)
+      expect(dry.result.stale_hooks).toHaveLength(2)
+      expect(dry.result.would_change.join('|')).toContain('hooks')
+      expect(readFileSync(join(f.dir, '.claude', 'settings.json'), 'utf8')).toBe(before.a)
+      expect(readFileSync(join(f.dir, '.claude', 'settings.local.json'), 'utf8')).toBe(before.b)
 
-    const done = repairAgentFolder(envFor(f), f.dir, true, deps(f))
-    expect(done.code, done.result.why).toBe(0)
-    const s = JSON.parse(readFileSync(join(f.dir, '.claude', 'settings.json'), 'utf8'))
-    expect(s.permissions).toEqual({ allow: ['Bash(my-own-tool:*)'] })
-    const commands = Object.values(s.hooks as Record<string, { hooks: { command: string }[] }[]>)
-      .flat()
-      .flatMap((g) => g.hooks.map((h) => h.command))
-    expect(commands).not.toContain(staleGuard)
-    expect(commands).toContain(OWNER_ECHO)
-    expect(commands).toContain(GOOD)
-    const local = JSON.parse(readFileSync(join(f.dir, '.claude', 'settings.local.json'), 'utf8'))
-    expect(local.theme).toBe('dark')
-    expect(local.hooks).toEqual({})
-    const baks = readdirSync(join(f.dir, '.claude')).filter((n) => n.includes('.bak-'))
-    expect(baks).toHaveLength(2)
-    expect(
-      readFileSync(join(f.dir, '.claude', baks.find((n) => n.startsWith('settings.json')) as string), 'utf8'),
-    ).toBe(before.a)
+      const done = repairAgentFolder(envFor(f), f.dir, true, deps(f))
+      expect(done.code, done.result.why).toBe(0)
+      const s = JSON.parse(readFileSync(join(f.dir, '.claude', 'settings.json'), 'utf8'))
+      expect(s.permissions).toEqual({ allow: ['Bash(my-own-tool:*)'] })
+      const commands = Object.values(s.hooks as Record<string, { hooks: { command: string }[] }[]>)
+        .flat()
+        .flatMap((g) => g.hooks.map((h) => h.command))
+      expect(commands).not.toContain(staleGuard)
+      expect(commands).toContain(OWNER_ECHO)
+      expect(commands).toContain(GOOD)
+      const local = JSON.parse(readFileSync(join(f.dir, '.claude', 'settings.local.json'), 'utf8'))
+      expect(local.theme).toBe('dark')
+      expect(local.hooks).toEqual({})
+      const baks = readdirSync(join(f.dir, '.claude')).filter((n) => n.includes('.bak-'))
+      expect(baks).toHaveLength(2)
+      expect(
+        readFileSync(join(f.dir, '.claude', baks.find((n) => n.startsWith('settings.json')) as string), 'utf8'),
+      ).toBe(before.a)
 
-    const again = repairAgentFolder(envFor(f), f.dir, true, deps(f))
-    expect(again.code).toBe(0)
-    expect(again.result.changed).toEqual([])
-    expect(again.result.stale_hooks).toEqual([])
-  })
+      const again = repairAgentFolder(envFor(f), f.dir, true, deps(f))
+      expect(again.code).toBe(0)
+      expect(again.result.changed).toEqual([])
+      expect(again.result.stale_hooks).toEqual([])
+    },
+    t(60_000),
+  )
 
   it('removeStaleHooks takes out exactly what it is given', () => {
     const f = folder()

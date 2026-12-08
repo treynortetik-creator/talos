@@ -217,10 +217,10 @@ const isVersion = (w: string) => {
 
 /**
  * After "resets": an optional "at"/"on", an optional day (a month's name or its first three letters, a day of 1 or 2 digits), an
- * optional clock time (12-hour with am/pm, or 24-hour with minutes), an optional `(Area/City)`. The Mac's resetsPattern.
+ * optional clock time (12-hour with am/pm, or 24-hour with minutes), an optional `(UTC)` or `(Area/City)`. The Mac's resetsPattern.
  */
 const RESETS =
-  /^\s*(?:at\s+|on\s+)?(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]{0,6}\.?\s+(\d{1,2})(?!\d),?\s*(?:at\s+)?)?(?:(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b|(\d{1,2}):(\d{2})\b)?\s*(?:\(([A-Za-z_]+(?:\/[A-Za-z0-9_+-]+){1,2})\))?/i
+  /^\s*(?:at\s+|on\s+)?(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]{0,6}\.?\s+(\d{1,2})(?!\d),?\s*(?:at\s+)?)?(?:(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b|(\d{1,2}):(\d{2})\b)?\s*(?:\((UTC|[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+){1,2})\))?/i
 
 /** The reset's parts read from the text after "resets", or null (nothing readable, or a number out of range). */
 export function resetParts(text: string): ResetParts | null {
@@ -278,7 +278,7 @@ export function resetWords(p: ResetParts): string {
 
 /**
  * The reset as a moment (ISO, UTC): the NEXT time after `nowMs` the screen's day and clock time come round, in its zone when it
- * names one the system knows, else `localZone` (the supervisor's own). No day: today or tomorrow. A day: this year, or next if
+ * names one the system knows, else `localZone` (the supervisor's own). No day: a just-passed time, or the next occurrence. A day: this year, or next if
  * it has passed. No time: the start of that day. Null when it cannot be worked out (needs_you.resets_at is then absent).
  */
 export function resetsAt(p: ResetParts | null, nowMs: number, localZone: string): string | null {
@@ -295,6 +295,7 @@ export function resetsAt(p: ResetParts | null, nowMs: number, localZone: string)
           [now.year + 1, p.month, p.day],
         ]
       : [
+          [now.year, now.month, now.day - 1],
           [now.year, now.month, now.day],
           [now.year, now.month, now.day + 1],
         ]
@@ -302,6 +303,8 @@ export function resetsAt(p: ResetParts | null, nowMs: number, localZone: string)
     // a day the month does not have (Feb 30) is no day: Date.UTC would roll it into the next month
     if (p.day !== undefined && new Date(Date.UTC(y, mo, d)).getUTCMonth() !== mo) continue
     const at = utcOf(zone, y, mo, d, hour, minute)
+    // Yesterday is relevant only within the grace period. A gap yesterday must not hide a valid time today.
+    if (p.day === undefined && d === now.day - 1 && nowMs - at >= JUST_PASSED_MS) continue
     // a wall time the zone skips (a clock change's gap) is no moment: none, never a guess an hour off (Fable R1-6)
     const back = wallIn(zone, at)
     if (back.hour !== hour || back.minute !== minute) return null

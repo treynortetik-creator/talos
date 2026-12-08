@@ -312,3 +312,14 @@ describe('forward and gmail_work', () => {
     expect(() => renderForwardScript({ hookUrl: 'ftp://x', claimCode: 'cc_abcdefghijklmnopqrstuv' })).toThrow()
   })
 })
+
+it('reports both assignment at creation and the first comment on the issue', async () => {
+  const jira = getIntegration('jira')
+  const issue = JSON.parse(fixture('jira/fixtures/search.json')).issues[1]
+  issue.fields.comment = {
+    comments: [{ id: '1', author: { accountId: 'other' }, created: '2026-10-28T15:02:00Z', body: 'First comment' }],
+  }
+  const delivery = raw(JSON.stringify({ talos: { me: 'acct-me', since: NOW }, issue }), { 'x-talos-poll': 'jira' })
+  const events = await jira.normalize(delivery, conn({ integration: 'jira' }))
+  expect(events.map((event) => event.kind).sort()).toEqual(['jira.assigned', 'jira.comment'])
+})

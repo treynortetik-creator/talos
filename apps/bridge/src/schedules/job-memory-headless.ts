@@ -139,12 +139,19 @@ export function summaryOf(status: string, report: string | null, command = false
 
 /**
  * Takes the finished background runs of one job into its memory, oldest first. A run counts only if it was given the memory that is
- * still the job's now (same epoch, same job text); anything else is dropped without touching the memory. The run id is recorded
- * BEFORE the memory is written, so a restart can lose a result but never count one twice. Returns how many runs were kept.
+ * still the job's now (same epoch, same job text); anything else is dropped without touching the memory. The memory and its run id are written
+ * together before acknowledging the receipt in the sidecar. Returns how many runs were kept.
  */
 export async function ingestReceipts(d: IngestDeps, id: string, o: { command?: boolean } = {}): Promise<number> {
   let kept = 0
-  for (const r of d.mem.receipts(id)) {
+  const receipts = d.mem.receipts(id)
+  if (!receipts.length) return 0
+  // Finish a previous acknowledgement before another run can replace the id stored with the memory.
+  const last = d.mem.lastReceipt(id)
+  if (last && receipts.some((r) => r.runId === last) && !d.sidecar.ingested(id, last)) {
+    if (!d.sidecar.markIngested(id, last, d.now())) return 0
+  }
+  for (const r of receipts) {
     const rc = receiptOf(r.raw)
     // the file name decides whose it is; a receipt that says another job (or another run) is not trusted for either
     if (!rc || rc.job !== id || rc.run_id !== r.runId) {
@@ -169,7 +176,6 @@ export async function ingestReceipts(d: IngestDeps, id: string, o: { command?: b
       if (d.now() - r.mtimeMs > RECEIPT_KEEP_MS) d.mem.clearRun(id, r.runId)
       continue
     }
-    if (!d.sidecar.markIngested(id, r.runId, d.now())) break // not the live bridge: the receipt stays for the one that is
     const bound = d.shaOf(id)
     const current =
       d.sidecar.memoryOf(id) &&
@@ -183,11 +189,14 @@ export async function ingestReceipts(d: IngestDeps, id: string, o: { command?: b
           ? d.mem.readScratchNotepad(id, r.runId)
           : d.mem.readOut(id, r.runId)
       const saved = d.mem.save(id, `${rc.prompt_sha256}.${rc.epoch}`, {
+        receipt: r.runId,
         result: { ds: res.ds, ok: res.status === 'ok', summary: summaryOf(res.status, res.report, o.command === true) },
         ...(notepad !== null ? { notepad: notepad.slice(0, NOTEPAD_INPUT_CHARS) } : {}),
       })
+      if (!saved.ok && !saved.stale) break
       if (saved.ok) kept++
     }
+    if (!d.sidecar.markIngested(id, r.runId, d.now())) break
     d.mem.clearRun(id, r.runId)
   }
   return kept

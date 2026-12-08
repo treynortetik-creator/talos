@@ -15,7 +15,8 @@ export type RssItem = {
 
 /** guid, falling back to sha256(link + title) (spec 7.5). */
 export function itemKey(i: Pick<RssItem, 'guid' | 'link' | 'title'>): string {
-  return i.guid ? `rss:${i.guid.slice(0, 250)}` : `rss:${sha256Hex(`${i.link ?? ''}${i.title ?? ''}`)}`
+  if (!i.guid) return `rss:${sha256Hex(`${i.link ?? ''}${i.title ?? ''}`)}`
+  return i.guid.length > 250 ? `rss-guid:${sha256Hex(i.guid)}` : `rss:${i.guid}`
 }
 
 export function normalizeRss(raw: RawDelivery, conn: NormalizeConnection): NormalizedEventT[] {

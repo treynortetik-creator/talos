@@ -159,10 +159,17 @@ export class FleetFollower {
     }
     const open = new Set(this.rows().map((f) => f.peer))
     // Once the last job ends, restart the polling schedule for the next job. Keep the machine's daily and demand budgets.
-    db.query(
-      `UPDATE fleet_follow_peer SET next_at = 0, ask_id = NULL, asks = 0, unanswered = 0, no_status = 0, want_at = NULL
-       WHERE next_at != 0 AND peer NOT IN (SELECT peer FROM fleet_follow_job WHERE ended_at IS NULL)`,
-    ).run()
+    const idlePeers = 'next_at != 0 AND peer NOT IN (SELECT peer FROM fleet_follow_job WHERE ended_at IS NULL)'
+    db.transaction(() => {
+      db.query(
+        `UPDATE peer_outbox SET state = 'gave_up', detail = 'no_news' WHERE state = 'pending'
+         AND id IN (SELECT ask_id FROM fleet_follow_peer WHERE ${idlePeers})`,
+      ).run()
+      db.query(
+        `UPDATE fleet_follow_peer SET next_at = 0, ask_id = NULL, asks = 0, unanswered = 0, no_status = 0, want_at = NULL
+         WHERE ${idlePeers}`,
+      ).run()
+    })()
     db.query('DELETE FROM fleet_follow_peer WHERE next_at = 0 AND day < ? AND COALESCE(demand_at, 0) <= ?').run(
       dayOf(now),
       now - DEMAND_GAP_MS,
@@ -225,7 +232,8 @@ export class FleetFollower {
       if (f.far === 'answered' || f.far === 'blocked') continue // its answer is on the way: nothing to ask
       const job = this.d.ledger.job(f.job, 'out')
       if (!job || job.answered_at !== null) continue
-      if (this.d.ledger.outbox(job.msg_id)?.state === 'pending') continue // not on its way yet: nothing to ask about
+      const task = this.d.ledger.outbox(job.msg_id)
+      if (task && task.state !== 'sent') continue
       out.push(f)
       if (out.length === FLEET_STATUS_JOBS_MAX) break
     }
@@ -310,6 +318,8 @@ export class FleetFollower {
     for (const p of db.query('SELECT * FROM fleet_follow_peer WHERE next_at != 0 ORDER BY peer').all() as PeerRow[]) {
       if (machine !== undefined && p.peer !== machine) continue
       if (p.ask_id !== null || p.no_status !== 0) continue
+      if (p.unanswered >= UNANSWERED_MAX || (p.day === dayOf(now) && p.day_asks >= ASKS_PER_DAY)) continue
+      if (this.askable(p.peer).length === 0) continue
       if (p.demand_at !== null && now - p.demand_at < DEMAND_GAP_MS) continue
       db.query('UPDATE fleet_follow_peer SET want_at = ?, demand_at = ? WHERE peer = ?').run(now, now, p.peer)
       out.push(p.peer)

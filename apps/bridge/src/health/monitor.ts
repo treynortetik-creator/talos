@@ -7,6 +7,9 @@
 // Mod liveness is read from the existing mod link (`ModLink.live`, MOD_LIVE_WINDOW_MS = 30 s) once a second, so the link
 // itself stays untouched. `expected` = the mod synced at some point in the last 7 days (kv `mod_seen_at`, written at most
 // once a minute): it survives a restart, which is what lets "quiet" and "never installed" be told apart.
+// The mod lives in Claude Code's TUI pane; SDK Main has no pane, so while Main's runtime (the supervisor config, the same read
+// readiness.ts makes) is sdk the mod is not expected at all: state 'absent', expected false, however recently it last synced.
+// The config is read at each beat, so a flip back to the pane re-arms "quiet" at once.
 import type { Database } from 'bun:sqlite'
 import { lstatSync, readFileSync, statfsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -22,6 +25,7 @@ import { readInstallStatus } from '../claude-install-status.ts'
 import type { BridgeContext } from '../context.ts'
 import { mediaByAge } from '../media-retention.ts'
 import { type AccountProblemCode, accountSentence } from '../sdk-thread/checks.ts'
+import { readSupervisorConfig } from '../supervisor/main-config.ts'
 import { MAIN_ACCOUNT_FILE, MAIN_STATE_FILE } from '../supervisor/main-state.ts'
 import type { HealthService } from '../v2-seams.ts'
 import { BRIDGE_VERSION } from '../version.ts'
@@ -141,6 +145,16 @@ export class HealthMonitor implements HealthService {
     }
   }
 
+  /** True when the supervisor config says Main runs on the SDK (no pane, so no mod). Unreadable config: not SDK. */
+  private mainIsSdk(): boolean {
+    try {
+      const c = readSupervisorConfig(this.ctx.env.home, this.ctx.env.userHome, undefined, () => {})
+      return !('error' in c) && c.runtime === 'sdk'
+    } catch {
+      return false
+    }
+  }
+
   private seenFromKv(): number | null {
     const v = this.ctx.store.kvGet(MOD_SEEN_KEY)
     const t = v ? Date.parse(v) : Number.NaN
@@ -162,7 +176,7 @@ export class HealthMonitor implements HealthService {
     const kv = this.seenFromKv()
     const seen = this.lastModSeen ?? kv
     const live = this.ctx.mod.live
-    const expected = live || (seen !== null && now - seen <= MOD_EXPECTED_MS)
+    const expected = live || (seen !== null && now - seen <= MOD_EXPECTED_MS && !this.mainIsSdk())
     if (this.fts5 === null) this.fts5 = this.ctx.search ? this.ctx.search.available : probeFts5(this.ctx.store.db)
     // a Mac always reads aloud (the built-in voice is the last step); no engine means no command on a computer without one
     const ttsEngine = this.ctx.speak?.engine?.() ?? (this.ctx.env.ttsCmd?.length ? 'command' : null)

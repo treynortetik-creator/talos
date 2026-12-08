@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, 
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { DeviceId, type Frame, HookDigestFrame, isIanaZone, signRotation } from '@talos-app/protocol'
+import { DeviceId, type Frame, HookDigestFrame, signRotation } from '@talos-app/protocol'
 import { appManagedMessage } from './app-managed.ts'
 import { certifyRotation, rotationsProblem } from './attest.ts'
 import { Bridge } from './bridge.ts'
@@ -16,10 +16,11 @@ import { cloneInstallArgv, cloneInstallWords } from './clone-install.ts'
 import { checkCodex, runCodex } from './codex.ts'
 import { assertSecureRelayUrl, type BridgeEnv, defaultHome, loadEnv, paths } from './config.ts'
 import { parseConfig } from './config-file.ts'
+import { seedConfig } from './config-seed.ts'
 import { DeviceStore } from './devices.ts'
 import { cmdEnroll, type EnrollCli } from './enroll-cli.ts'
 import { cmdEvents } from './events.ts'
-import { ensureDir, readJsonFile, removeFile, writeFileAtomic, writeJsonAtomic } from './fsutil.ts'
+import { ensureDir, readJsonFile, removeFile, writeFileAtomic } from './fsutil.ts'
 import { withGuardsSettings } from './guards/install.ts'
 import { openHistory } from './history-store.ts'
 import {
@@ -89,17 +90,11 @@ export type CliIO = {
 
 const BRIDGE_DIR = resolve(dirname(import.meta.path), '..')
 const REPO_DIR = resolve(BRIDGE_DIR, '..', '..')
-const EXAMPLES_DIR = join(REPO_DIR, 'examples')
 
 class CliError extends Error {}
 
 /** What a command says when the extra lock keeps the Talos home read-only from where it runs. */
 const READ_ONLY_HOME = "This lock is on, so I'll ask Talos to change that setting."
-
-export function systemTimezone(): string {
-  const z = Intl.DateTimeFormat().resolvedOptions().timeZone
-  return z && isIanaZone(z) ? z : 'UTC'
-}
 
 function needRelay(env: BridgeEnv): string {
   if (!env.relayUrl) throw new CliError('TALOS_APP_RELAY_URL is not set (run: talos-app init --relay-url <url>)')
@@ -282,35 +277,36 @@ async function cmdInit(env: BridgeEnv, args: string[], io: CliIO) {
     strict: true,
   })
   const relayUrl = values['relay-url'] ?? env.relayUrl
-  if (!relayUrl) throw new CliError('usage: talos-app init --relay-url <url> [--config default|five-threads]')
-  try {
-    assertSecureRelayUrl(relayUrl)
-  } catch (e) {
-    throw new CliError((e as Error).message)
-  }
+  // With no relay yet (a new install before Join) init writes the settings only: the bridge runs local-only, and the key is made
+  // when a relay is first set (init --relay-url, or Join), so there is never a key without a relay to answer for it.
+  if (relayUrl)
+    try {
+      assertSecureRelayUrl(relayUrl)
+    } catch (e) {
+      throw new CliError((e as Error).message)
+    }
   const which = values.config ?? 'default'
   if (which !== 'default' && which !== 'five-threads') throw new CliError('--config must be default or five-threads')
   const p = paths(env.home)
   for (const d of [p.home, p.media, p.approved, p.enrollPending]) ensureDir(d)
-  const key = await ensureBridgeKey(p)
-  if (!existsSync(p.configJson)) {
-    const example = JSON.parse(readFileSync(join(EXAMPLES_DIR, `config.${which}.json`), 'utf8')) as Record<
-      string,
-      unknown
-    >
-    const now = new Date(io.now()).toISOString()
-    const cfg = {
-      ...example,
-      timezone: systemTimezone(),
-      permission_relay: true, // a fresh install starts with tool prompts as approval cards; an existing file is never touched
-      threads: (example.threads as Array<Record<string, unknown>>).map((t) => ({ ...t, created_at: now })),
-    }
-    const checked = parseConfig(cfg)
-    if (!checked.ok) throw new CliError(`example config invalid: ${checked.message}`)
-    writeJsonAtomic(p.configJson, checked.config, 0o600)
-    io.out(`wrote ${p.configJson}`)
-  } else {
-    io.out(`kept ${p.configJson} (already there)`)
+  const key = relayUrl ? await ensureBridgeKey(p) : undefined
+  // A new install (no config.json and no supervisor.json yet) starts Main and threads on the SDK (`sdk_default`; on Linux/WSL only
+  // the file changes it, docs/bridge.md); a supervisor.json already there means an upgrade that keeps what it had. An existing
+  // config.json is never touched.
+  let wrote = false
+  try {
+    wrote = seedConfig(p.configJson, {
+      which,
+      sdkDefault: !existsSync(join(env.home, 'supervisor.json')),
+      nowMs: io.now(),
+    })
+  } catch (e) {
+    throw new CliError((e as Error).message)
+  }
+  io.out(wrote ? `wrote ${p.configJson}` : `kept ${p.configJson} (already there)`)
+  if (!relayUrl || !key) {
+    io.out('no relay yet: the bridge runs on this machine only. Add one later: talos-app init --relay-url <url>')
+    return
   }
   // bridge.env: set TALOS_APP_RELAY_URL, keep every other line
   const lines = existsSync(p.envFile)
@@ -318,11 +314,13 @@ async function cmdInit(env: BridgeEnv, args: string[], io: CliIO) {
         .split(/\r?\n/)
         .filter((l) => l !== '')
     : []
+  const had = env.relayUrl?.replace(/\/+$/, '')
   const kept = lines.filter((l) => !/^\s*(export\s+)?TALOS_APP_RELAY_URL\s*=/.test(l))
   writeFileAtomic(p.envFile, `${[...kept, `TALOS_APP_RELAY_URL=${relayUrl.replace(/\/+$/, '')}`].join('\n')}\n`, 0o600)
   io.out(key.created ? 'created bridge key' : 'kept the existing bridge key')
   io.out('Paste this into the relay environment (BRIDGE_PUBKEY):')
   io.out(`BRIDGE_PUBKEY=${key.publicKeyB64}`)
+  if (had !== relayUrl.replace(/\/+$/, '')) io.out((await import('./init-relay-line.ts')).relayPickupLine(env.home))
 }
 
 const yes = (a: string) => /^\s*y(es)?\s*$/i.test(a)

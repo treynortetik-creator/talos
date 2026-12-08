@@ -23,11 +23,13 @@ public enum PrereqPlan {
   /// The fix offered for a missing tool row (`claude`, `bun`, `tmux`), or nil when there is no safe one. `brew` is Homebrew's
   /// absolute path when it was found. Only tmux is installed by a command, because SETUP.md documents `brew install tmux`;
   /// claude and bun open their official pages (the repo's installer points at the same ones), and nothing is piped to a shell.
-  public static func fix(for id: String, brew: String?, existingPath: String? = nil) -> Fix? {
+  public static func fix(for id: String, brew: String?, existingPath: String? = nil, onSdk: Bool = false) -> Fix? {
     switch id {
     case "claude": return .openPage(label: OnboardingText.openClaudePage, url: claudePage)
     case "bun": return .openPage(label: OnboardingText.openBunPage, url: bunPage)
     case "tmux":
+      // tmux is optional with Main on the SDK: nothing to fix
+      if onSdk { return nil }
       // A tmux that is already there (too old) may not be Homebrew's: installing over it is not safe, so only the row's words help.
       if existingPath != nil { return nil }
       if let brew { return .brewInstall(label: OnboardingText.installTmuxWithBrew, brew: brew, formula: "tmux") }

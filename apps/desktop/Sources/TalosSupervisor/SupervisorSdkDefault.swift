@@ -19,3 +19,19 @@ extension Supervisor {
     }
   }
 }
+
+extension Supervisor {
+  /// Setup's first save of desktop.json. `newInstall`: when the file is not there yet, it starts with `sdk_default: true`. The create and the
+  /// write are ONE block on the supervisor's queue, so no other queued event runs between them and the first start reads sdk. A write that is
+  /// not `.written` is audited (`sdk_default_new_install_failed`), never dropped.
+  public func createConfig(_ c: DesktopConfig, newInstall: Bool) {
+    q.async {
+      // Judged on the queue, at the moment of the create: only the setup that really creates the file writes the switch.
+      let creates = newInstall && !FileManager.default.fileExists(atPath: self.options.configPath)
+      self.applyConfigLocked(c, createFile: true)
+      guard creates else { return }
+      let result = self.configUnreadable ? SdkDefault.WriteResult.unreadable : SdkDefault.write(true, atPath: self.options.configPath)
+      if result != .written { self.audit("sdk_default_new_install_failed", ["result": "\(result)"]) }
+    }
+  }
+}

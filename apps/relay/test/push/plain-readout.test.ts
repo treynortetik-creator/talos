@@ -417,3 +417,42 @@ describe('the sender says which body it sent and why it was plain', () => {
     expect(r.plainWhy).toBeUndefined()
   })
 })
+
+it('a retired token response preserves the replacement token’s last push', async () => {
+  const w = await world({ grant: true })
+  const apns = (w.r.runtime.push as unknown as { d: { apns: ApnsSender } }).d.apns
+  const send = apns.send.bind(apns)
+  fake?.reply(TOKEN, { status: 410, reason: 'Unregistered' })
+  let newer: Last | undefined
+  vi.spyOn(apns, 'send').mockImplementationOnce(async (...args) => {
+    const oldResult = await send(...args)
+    expect(oldResult.gone).toBe(true)
+    expect(await w.register('e'.repeat(64))).toBe(204)
+    await w.push('new registration')
+    newer = (await w.status()).last
+    return oldResult
+  })
+  await w.push('old registration')
+  expect(newer?.rich).toBe(true)
+  const after = await w.status()
+  expect(after.registered).toBe(true)
+  expect(after.last).toEqual(newer)
+})
+
+it('the most recent push is preserved when two pushes start in one millisecond', async () => {
+  const w = await world({ grant: true })
+  const apns = (w.r.runtime.push as unknown as { d: { apns: ApnsSender } }).d.apns
+  const send = apns.send.bind(apns)
+  let second: Last | undefined
+  vi.spyOn(apns, 'send').mockImplementationOnce(async (...args) => {
+    const first = await send(...args)
+    expect(first.body).toBe('sealed')
+    w.db.prepare('delete from core_native_grants').run()
+    await w.push('second')
+    second = (await w.status()).last
+    return first
+  })
+  await w.push('first')
+  expect(second).toMatchObject({ rich: false, reason: 'no_grant' })
+  expect((await w.status()).last).toEqual(second)
+})

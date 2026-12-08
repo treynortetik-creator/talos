@@ -54,6 +54,7 @@ export function checkedSessionOptions(plan: LaunchPlan, thread: WorkerThread, re
   // a key, provider or endpoint setting in any settings source the child loads bills per token: refused (the owner's file stays as is)
   const billing = loadedBillingSettings({
     env: options.env ?? {},
+    managedSetting: options.extraArgs?.['managed-settings'],
     cwd: plan.cwd,
     sources: options.settingSources ?? [],
     planSettings: plan.settingsJSON,

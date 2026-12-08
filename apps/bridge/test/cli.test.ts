@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
+import { t } from '@talos-app/testkit'
 import { runCli } from '../src/cli.ts'
 import { paths } from '../src/config.ts'
 import { ConfigFile, parseConfig } from '../src/config-file.ts'
 import { type McpEntry, mcpEntry, mergeMcpConfig } from '../src/mcp-config.ts'
+import { readSupervisorConfig } from '../src/supervisor/main-config.ts'
 import { postSystemRow } from '../src/system-post.ts'
 import { type Harness, startHarness, tempHome, writeKit } from './helpers.ts'
 import { readyClaude } from './ready-claude.ts'
@@ -88,6 +90,52 @@ describe('talos-app init', () => {
     expect(new ConfigFile(p.configJson).load().permission_relay).toBe(false)
   })
 
+  // #301: a new install starts Main and threads on the SDK (sdk_default in the new config.json; on Linux/WSL only a hand edit changes it)
+  describe('sdk_default on a new install', () => {
+    test('WSL setup runs the install (init) before it writes supervisor.json, so a new WSL install counts as new', () => {
+      const s = readFileSync(join(import.meta.dir, '../../windows/distro/setup-user.sh'), 'utf8')
+      const install = s.indexOf('./install.sh "${args[@]}"')
+      const settings = s.indexOf('conf="$HOME/.config/talos/app/supervisor.json"')
+      expect(install).toBeGreaterThan(-1)
+      expect(settings).toBeGreaterThan(install)
+    })
+
+    const initArgs = ['init', '--relay-url', 'https://relay.example.com']
+    const settings = (home: string) => writeFileSync(join(home, 'supervisor.json'), JSON.stringify({ agent_dir: home }))
+
+    test('a new install writes sdk_default true, no main.runtime, and Main reads the SDK from the switch', async () => {
+      const home = join(tempHome(), 'app')
+      expect(await runCli(initArgs, cliIO().io, { TALOS_APP_HOME: home })).toBe(0)
+      expect(JSON.parse(readFileSync(paths(home).configJson, 'utf8')).sdk_default).toBe(true)
+      settings(home) // the supervisor's own file, written after init, never says a runtime
+      const read = readSupervisorConfig(home, home, undefined, () => {})
+      expect(read).toMatchObject({ runtime: 'sdk' })
+      expect(read).not.toHaveProperty('error')
+    })
+
+    test('a config.json that is already there is never changed, and without the key Main stays on the CLI', async () => {
+      const home = join(tempHome(), 'app')
+      expect(await runCli(initArgs, cliIO().io, { TALOS_APP_HOME: home })).toBe(0)
+      const p = paths(home)
+      const { sdk_default: _gone, ...noKey } = JSON.parse(readFileSync(p.configJson, 'utf8'))
+      writeFileSync(p.configJson, JSON.stringify(noKey))
+      const before = readFileSync(p.configJson, 'utf8')
+      expect(await runCli(initArgs, cliIO().io, { TALOS_APP_HOME: home })).toBe(0)
+      expect(readFileSync(p.configJson, 'utf8')).toBe(before)
+      settings(home)
+      expect(readSupervisorConfig(home, home, undefined, () => {})).toMatchObject({ runtime: 'cli' })
+    })
+
+    test('a supervisor.json already there means an upgrade: a config.json made now carries no sdk_default', async () => {
+      const home = join(tempHome(), 'app')
+      mkdirSync(home, { recursive: true })
+      settings(home)
+      expect(await runCli(initArgs, cliIO().io, { TALOS_APP_HOME: home })).toBe(0)
+      expect(JSON.parse(readFileSync(paths(home).configJson, 'utf8'))).not.toHaveProperty('sdk_default')
+      expect(readSupervisorConfig(home, home, undefined, () => {})).toMatchObject({ runtime: 'cli' })
+    })
+  })
+
   test('a second run keeps the key and config, updates the relay URL and keeps other bridge.env lines', async () => {
     const home = join(tempHome(), 'app')
     const first = cliIO()
@@ -119,7 +167,7 @@ describe('talos-app init', () => {
     const cfg = parseConfig(JSON.parse(readFileSync(paths(home).configJson, 'utf8')))
     expect(cfg.ok && cfg.config.threads.length).toBeGreaterThanOrEqual(5)
     const b = cliIO()
-    expect(await runCli(['init'], b.io, { TALOS_APP_HOME: join(tempHome(), 'x') })).toBe(1)
+    expect(await runCli(['init'], b.io, { TALOS_APP_HOME: join(tempHome(), 'x', 'app') })).toBe(0) // no relay is a local-only install now
     expect(await runCli(['init', '--relay-url', 'not a url'], b.io, { TALOS_APP_HOME: join(tempHome(), 'y') })).toBe(1)
     expect(
       await runCli(['init', '--relay-url', 'https://r.example.com', '--config', 'weird'], b.io, {
@@ -127,6 +175,32 @@ describe('talos-app init', () => {
       }),
     ).toBe(1)
     expect(await runCli(['bogus'], b.io, {})).toBe(2)
+  })
+})
+
+describe('talos-app init with no relay (a new install before Join, O11 #887)', () => {
+  test('writes config.json with the SDK default and makes no key and no bridge.env', async () => {
+    const home = join(tempHome(), 'app')
+    const c = cliIO()
+    expect(await runCli(['init'], c.io, { TALOS_APP_HOME: home })).toBe(0)
+    const cfg = JSON.parse(readFileSync(paths(home).configJson, 'utf8'))
+    expect(cfg.sdk_default).toBe(true)
+    expect(existsSync(paths(home).bridgeKey)).toBe(false)
+    expect(existsSync(paths(home).envFile)).toBe(false)
+    expect(c.out.join('\n')).toContain('no relay yet')
+    expect(c.out.join('\n')).not.toContain('BRIDGE_PUBKEY')
+  })
+
+  test('a later init --relay-url on the same home makes the key and the relay line, and keeps the settings', async () => {
+    const home = join(tempHome(), 'app')
+    expect(await runCli(['init'], cliIO().io, { TALOS_APP_HOME: home })).toBe(0)
+    const before = readFileSync(paths(home).configJson, 'utf8')
+    const c = cliIO()
+    expect(await runCli(['init', '--relay-url', 'https://relay.example.com'], c.io, { TALOS_APP_HOME: home })).toBe(0)
+    expect(existsSync(paths(home).bridgeKey)).toBe(true)
+    expect(readFileSync(paths(home).envFile, 'utf8')).toContain('TALOS_APP_RELAY_URL=https://relay.example.com')
+    expect(readFileSync(paths(home).configJson, 'utf8')).toBe(before)
+    expect(c.out.join('\n')).toContain('created bridge key')
   })
 })
 
@@ -370,50 +444,54 @@ describe('.mcp.json merge and install.sh', () => {
       },
     )
 
-  // 8 `bun run cli.ts` starts + 3 bash in one sync test: 0.8 s idle, 8 s under load; the bridge-wide 30 s budget (package.json test script) covers it
-  test('install.sh: --dry-run writes nothing; a real run is idempotent, merges without clobbering, and never touches ~/.claude', () => {
-    const fakeHome = mkdtempSync(join(tmpdir(), 'talos-fakehome-'))
-    const agent = mkdtempSync(join(tmpdir(), 'talos-agent-'))
-    const home = join(fakeHome, 'talos-home')
-    writeFileSync(
-      join(agent, '.mcp.json'),
-      JSON.stringify({ mcpServers: { keep: { command: 'keep-me', args: ['1'] } } }, null, 2),
-    )
-    const base = ['--agent-dir', agent, '--relay-url', 'https://relay.example.com', '--home', home]
-    const dry = sh([...base, '--dry-run'], { HOME: fakeHome })
-    expect(dry.exitCode, dry.stderr.toString()).toBe(0)
-    expect(dry.stdout.toString()).toContain('dry run')
-    expect(existsSync(home)).toBe(false)
-    expect(JSON.parse(readFileSync(join(agent, '.mcp.json'), 'utf8')).mcpServers['talos-app']).toBeUndefined()
+  // The installer starts the CLI several times, including on direct Bun runs.
+  test(
+    'install.sh: --dry-run writes nothing; a real run is idempotent, merges without clobbering, and never touches ~/.claude',
+    () => {
+      const fakeHome = mkdtempSync(join(tmpdir(), 'talos-fakehome-'))
+      const agent = mkdtempSync(join(tmpdir(), 'talos-agent-'))
+      const home = join(fakeHome, 'talos-home')
+      writeFileSync(
+        join(agent, '.mcp.json'),
+        JSON.stringify({ mcpServers: { keep: { command: 'keep-me', args: ['1'] } } }, null, 2),
+      )
+      const base = ['--agent-dir', agent, '--relay-url', 'https://relay.example.com', '--home', home]
+      const dry = sh([...base, '--dry-run'], { HOME: fakeHome })
+      expect(dry.exitCode, dry.stderr.toString()).toBe(0)
+      expect(dry.stdout.toString()).toContain('dry run')
+      expect(existsSync(home)).toBe(false)
+      expect(JSON.parse(readFileSync(join(agent, '.mcp.json'), 'utf8')).mcpServers['talos-app']).toBeUndefined()
 
-    const run1 = sh([...base, '--config', 'five-threads'], { HOME: fakeHome })
-    expect(run1.exitCode, run1.stderr.toString()).toBe(0)
-    expect(run1.stdout.toString()).toMatch(/BRIDGE_PUBKEY=[A-Za-z0-9_-]{43}/)
-    const mcp1 = readFileSync(join(agent, '.mcp.json'), 'utf8')
-    const parsed = JSON.parse(mcp1)
-    expect(parsed.mcpServers.keep).toEqual({ command: 'keep-me', args: ['1'] })
-    expect(isAbsolute(parsed.mcpServers['talos-app'].command)).toBe(true)
-    expect(parsed.mcpServers['talos-app'].args).toEqual([
-      '--no-env-file',
-      `--config=${resolve(import.meta.dir, '..')}/bunfig.toml`,
-      `${resolve(import.meta.dir, '..')}/src/server.ts`,
-    ])
-    expect(parsed.mcpServers['talos-app'].env).toEqual({
-      TALOS_APP_HOME: home,
-      TALOS_AGENT_DIR: resolve(agent),
-      BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0',
-    })
-    const key1 = readFileSync(join(home, 'bridge.key'), 'utf8')
-    const cfg1 = readFileSync(join(home, 'config.json'), 'utf8')
+      const run1 = sh([...base, '--config', 'five-threads'], { HOME: fakeHome })
+      expect(run1.exitCode, run1.stderr.toString()).toBe(0)
+      expect(run1.stdout.toString()).toMatch(/BRIDGE_PUBKEY=[A-Za-z0-9_-]{43}/)
+      const mcp1 = readFileSync(join(agent, '.mcp.json'), 'utf8')
+      const parsed = JSON.parse(mcp1)
+      expect(parsed.mcpServers.keep).toEqual({ command: 'keep-me', args: ['1'] })
+      expect(isAbsolute(parsed.mcpServers['talos-app'].command)).toBe(true)
+      expect(parsed.mcpServers['talos-app'].args).toEqual([
+        '--no-env-file',
+        `--config=${resolve(import.meta.dir, '..')}/bunfig.toml`,
+        `${resolve(import.meta.dir, '..')}/src/server.ts`,
+      ])
+      expect(parsed.mcpServers['talos-app'].env).toEqual({
+        TALOS_APP_HOME: home,
+        TALOS_AGENT_DIR: resolve(agent),
+        BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0',
+      })
+      const key1 = readFileSync(join(home, 'bridge.key'), 'utf8')
+      const cfg1 = readFileSync(join(home, 'config.json'), 'utf8')
 
-    const run2 = sh(['--agent-dir', agent, '--home', home], { HOME: fakeHome }) // relay URL already in bridge.env
-    expect(run2.exitCode, run2.stderr.toString()).toBe(0)
-    expect(readFileSync(join(agent, '.mcp.json'), 'utf8')).toBe(mcp1)
-    expect(readFileSync(join(home, 'bridge.key'), 'utf8')).toBe(key1)
-    expect(readFileSync(join(home, 'config.json'), 'utf8')).toBe(cfg1)
-    expect(existsSync(join(fakeHome, '.claude'))).toBe(false)
-    expect(readdirSync(fakeHome).filter((f) => f !== '.bun' && f !== 'Library')).toEqual(['talos-home']) // bun's own cache dir is not ours
-  })
+      const run2 = sh(['--agent-dir', agent, '--home', home], { HOME: fakeHome }) // relay URL already in bridge.env
+      expect(run2.exitCode, run2.stderr.toString()).toBe(0)
+      expect(readFileSync(join(agent, '.mcp.json'), 'utf8')).toBe(mcp1)
+      expect(readFileSync(join(home, 'bridge.key'), 'utf8')).toBe(key1)
+      expect(readFileSync(join(home, 'config.json'), 'utf8')).toBe(cfg1)
+      expect(existsSync(join(fakeHome, '.claude'))).toBe(false)
+      expect(readdirSync(fakeHome).filter((f) => f !== '.bun' && f !== 'Library')).toEqual(['talos-home']) // bun's own cache dir is not ours
+    },
+    t(30_000),
+  )
 
   test('install.sh rejects missing or wrong arguments', () => {
     const agent = mkdtempSync(join(tmpdir(), 'talos-agent-'))
@@ -425,9 +503,6 @@ describe('.mcp.json merge and install.sh', () => {
       sh(['--agent-dir', agent, '--relay-url', 'https://r.example.com', '--config', 'weird'], { HOME: tmpdir() })
         .exitCode,
     ).toBe(2)
-    expect(sh(['--agent-dir', agent], { HOME: tmpdir(), TALOS_APP_HOME: join(tmpdir(), 'nope-talos') }).exitCode).toBe(
-      2,
-    ) // first install needs --relay-url
     expect(sh(['--bogus'], { HOME: tmpdir() }).exitCode).toBe(2)
   })
 })

@@ -110,8 +110,8 @@ export class SearchIndexer {
     if (known.every((k) => cur.has(k.media_id))) return files
     for (const k of known) {
       if (cur.has(k.media_id))
-        this.db.query("UPDATE fts_files SET state = 'pending' WHERE media_id = ?").run(k.media_id)
-      else this.db.query('DELETE FROM fts_files WHERE media_id = ?').run(k.media_id)
+        this.db.query("UPDATE fts_files SET state = 'pending' WHERE ord = ? AND media_id = ?").run(ord, k.media_id)
+      else this.db.query('DELETE FROM fts_files WHERE ord = ? AND media_id = ?').run(ord, k.media_id)
     }
     return ''
   }
@@ -167,6 +167,14 @@ export class SearchIndexer {
         .immediate()
     } catch {
       // reconcile will redo it
+    }
+  }
+
+  fileDownloaded(mediaId: string) {
+    try {
+      this.db.query("UPDATE fts_files SET state = 'pending' WHERE media_id = ? AND state = 'skipped'").run(mediaId)
+    } catch (e) {
+      this.markDirty(e)
     }
   }
 

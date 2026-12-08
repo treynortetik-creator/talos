@@ -11,8 +11,9 @@
 import { lstatSync, readdirSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 import { THREAD_FOLDER_REFUSED_FRONTMATTER_KEYS } from '@talos-app/protocol'
+import { smallText } from '../fsutil.ts'
 import { FrontmatterUnclear, frontmatterKeys } from './frontmatter-scan.ts'
-import { FIX, smallText } from './project-settings.ts'
+import { FIX } from './project-settings.ts'
 
 /** The folders under `.claude` whose markdown files Claude Code reads as skills, commands and subagents. */
 export const FRONTMATTER_FOLDERS = ['skills', 'commands', 'agents'] as const

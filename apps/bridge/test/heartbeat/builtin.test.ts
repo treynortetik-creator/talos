@@ -527,6 +527,25 @@ describe('inbox', () => {
       files: [],
     })
 
+  test('a burst of 51 filed shares reaches heartbeat across two polls', async () => {
+    await start()
+    const cfg = config([{ id: 'inbox', kind: 'inbox', enabled: true, args: {}, timeout_s: 5 }])
+    expect((await k.run(cfg)).result.outcome).toBe('silent')
+    for (let i = 0; i < 51; i++) file(String(i).padStart(26, '0'), 'Article')
+    const first = (await k.run(cfg)).result
+    const second = (await k.run(cfg)).result
+    expect([first.outcome, second.outcome]).not.toContain('failed')
+    expect(first.items_new + second.items_new).toBe(51)
+  })
+
+  test('an unchanged baseline with 301 filed shares stays silent', async () => {
+    await start()
+    const cfg = config([{ id: 'inbox', kind: 'inbox', enabled: true, args: {}, timeout_s: 5 }])
+    for (let i = 0; i < 301; i++) file(String(i).padStart(26, '0'), 'Article')
+    expect((await k.run(cfg)).result.outcome).toBe('silent')
+    expect((await k.run(cfg)).result.outcome).toBe('silent')
+  })
+
   test('shares filed since the last look are one fyi update each; the first look is a baseline', async () => {
     await start()
     file('one', 'old share')

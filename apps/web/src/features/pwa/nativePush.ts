@@ -105,9 +105,13 @@ function nonce(): string {
 
 type Deps = { client: TalosClient; http?: Http; scope?: unknown; now?: () => Date }
 
+// Only relay writes queue behind each other. Turn off can proceed while a refresh is still signing.
+const tokenWrites = new Map<string, Promise<void>>()
+
 async function postSigned(
   d: Deps,
   body: { op: 'register'; token: string; env: ApnsEnvT } | { op: 'unregister' },
+  current: () => boolean = () => true,
 ): Promise<void> {
   const frame = await d.client.signOwnerFrame({
     v: 1,
@@ -116,7 +120,18 @@ async function postSigned(
     ts: (d.now?.() ?? new Date()).toISOString(),
     nonce: nonce(),
   })
-  await (d.http ?? defaultHttp).json('POST', '/api/push/apns', frame)
+  const post = async () => {
+    if (current()) await (d.http ?? defaultHttp).json('POST', '/api/push/apns', frame)
+  }
+  const previous = tokenWrites.get(frame.device_id)
+  // Even a failed register must let the next unregister through.
+  const write = previous ? previous.then(post, post) : post()
+  tokenWrites.set(frame.device_id, write)
+  try {
+    await write
+  } finally {
+    if (tokenWrites.get(frame.device_id) === write) tokenWrites.delete(frame.device_id)
+  }
 }
 
 type GrantStatus = { registered: boolean; exp?: string }
@@ -257,7 +272,7 @@ async function enforceDenied(d: Deps, registered: boolean, started: number): Pro
     }
     if (registered && epoch === started) {
       setChoice('off')
-      await postSigned(d, { op: 'unregister' })
+      await postSigned(d, { op: 'unregister' }, () => epoch === started)
     }
   } catch {
     /* the next open asks again */
@@ -494,6 +509,8 @@ export async function refreshNativeOnOpen(d: Deps): Promise<void> {
   if (!nativePushAvailable(scope)) return
   textPref() // classify an older page before anything below records a choice on it
   const started = epoch
+  const gen = choiceGeneration()
+  const stillOn = () => epoch === started && gen === choiceGeneration() && choice() !== 'off'
   try {
     // The permission is read before the network, so an offline open still ends the text choice on a block.
     const perm = await nativePermission(scope)
@@ -521,9 +538,8 @@ export async function refreshNativeOnOpen(d: Deps): Promise<void> {
     if (perm !== 'granted' || chosen === 'off' || (chosen === null && !st.registered)) return
     const { token, env } = await registerNative({ prompt: false }, scope)
     // Turn off (or on) while iOS was thinking wins: do not post a token the owner just withdrew (L4).
-    if (epoch !== started || choice() === 'off') return
-    await postSigned(d, { op: 'register', token, env })
-    const stillOn = () => epoch === started && choice() !== 'off'
+    if (!stillOn()) return
+    await postSigned(d, { op: 'register', token, env }, stillOn)
     if (stillOn()) await renewNativeGrant(d, stillOn)
   } catch {
     /* quiet by design: Settings shows the truth when the owner looks */

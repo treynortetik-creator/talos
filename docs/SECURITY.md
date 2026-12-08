@@ -598,11 +598,12 @@ the backstop: it cannot stop a change, it tells the owner about one.
   `restart-proofs-used.json`, `restart-proof-mark.json`), and `talos-app supervise start|stop` (open to the agent since 2026-11-14): on an unmanaged
   install these guards raise the cost for a session acting through Claude Code's tools; they are not a boundary against code
   running as the same user (a name built at run time, base64, a script file, an interpreter all pass a pattern guard). The
-  boundary is a root-owned control path and marker on a managed install (the P3c2 design note). `talos-app supervise start|stop`
-  refuse without a terminal, and the guard denies the usual ways to hand one a terminal (script, expect, tmux, screen,
-  systemd-run, ssh -t, a pty module), but not every route: a link to `talos-app` under another name run inside a pseudo-terminal,
-  wrappers the guard does not unwrap (setsid, ionice, env -S, a `{ …; }` group, `$(which …)`, a name in a variable) are known
-  ways past it on an unmanaged install. The supervisor reads the control
+  boundary is a root-owned control path and marker on a managed install (the P3c2 design note). For `supervise start`,
+  the Bash guard checks, best effort, for known pseudo-terminal wrappers and for any text that names `CLAUDECODE` or empties
+  the environment (`env -i`). Known ways past it on an unmanaged install: a link to `talos-app` under another name, setsid, ionice,
+  `env -S`, a `{ …; }` group, `$(which …)`, a name held in a variable, an entry file the guard does not list (it lists talos-app,
+  talos.ts, cli.ts and cli-main.ts), and a `.command` script opened in Terminal.app. A plain session start
+  goes to the supervisor, which checks the owner's Stop. The supervisor reads the control
   file strictly (no link, a small regular file, exactly the words `talos-app supervise` writes), and an update adds these files'
   deny rules to the settings Main is launched with, so guards installed earlier cover them without `install-guards` run again.
 

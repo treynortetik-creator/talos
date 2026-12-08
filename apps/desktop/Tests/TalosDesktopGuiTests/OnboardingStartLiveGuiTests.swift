@@ -108,6 +108,132 @@ struct OnboardingStartLiveGuiTests {
     #expect(await wait(sc) == nil && sc.begins == 0)
   }
 
+  // MARK: #303: setup on the SDK finishes without a pane
+
+  /// On the SDK the phase stays idle for good (no pane exists): "started" is the SDK host's word that Main is up.
+  func waitOnSdk(_ sc: Script, up: @escaping () -> Bool, needsServer: Bool = false, bound: TimeInterval = 5) async -> String? {
+    await OnboardingLive.waitForStart(
+      phase: { sc.phase() }, unreachable: { sc.unreachable }, begin: { sc.begins += 1; return true }, whyNot: { "" }, statusData: { sc.status },
+      needsServer: needsServer, bound: bound, interval: 0.01, mainOnSdk: { true }, sdkUp: up)
+  }
+
+  @Test func onTheSdkTheWaitEndsWhenTheHostSaysMainIsUpThoughThePhaseStaysIdle() async {
+    let sc = Script([.idle])
+    nonisolated(unsafe) var looks = 0
+    #expect(await waitOnSdk(sc, up: { looks += 1; return looks > 3 }) == nil)
+    #expect(sc.begins == 1, "the supervisor is still asked to start once: that is what settles it on the SDK")
+  }
+
+  @Test func onTheSdkAHostThatNeverReportsMainUpTimesOutWithAReason() async {
+    let why = await waitOnSdk(Script([.idle]), up: { false }, bound: 0.1)
+    #expect(why == OnboardingCopy.startSlow, "\(why ?? "nil")")
+  }
+
+  @Test func onTheSdkTheBridgeStillHasToBeConnectedWhenThisMacHasAServer() async {
+    let sc = Script([.idle])
+    #expect(await waitOnSdk(sc, up: { true }, needsServer: true, bound: 0.1) == OnboardingCopy.startNoStatus, "up on the host is not yet connected to the server")
+  }
+
+  @Test func theTerminalRuntimeStillWaitsForTheAgentToRunWhateverTheHostFileSays() async {
+    let sc = Script([.idle])
+    let why = await OnboardingLive.waitForStart(
+      phase: { sc.phase() }, unreachable: { false }, begin: { sc.begins += 1; return true }, whyNot: { "" }, statusData: { nil },
+      needsServer: false, bound: 0.1, interval: 0.01, mainOnSdk: { false }, sdkUp: { true })
+    #expect(why != nil, "a pane runtime is never up by the SDK file")
+  }
+
+  // MARK: #888: a start that failed on the SDK ends the wait with the supervisor's reason
+
+  func stoppedFile(_ reason: String, note: String?, updated: Date, startId: String? = nil) -> Data {
+    var o: [String: Any] = ["phase": "stopped", "stopReason": reason, "supervisor": ["pid": 1, "updated": ISO8601DateFormatter().string(from: updated)]]
+    if let note { o["note"] = note }
+    if let startId { o["startId"] = startId }
+    return (try? JSONSerialization.data(withJSONObject: o)) ?? Data()
+  }
+
+  /// A wait on the SDK on a fake clock (each look of the phase is half a second): `file` is what the supervisor's status says at each look.
+  func waitOnSdkWithFile(_ sc: Script, file: @escaping (Int) -> Data?) async -> (why: String?, seconds: TimeInterval) {
+    let start = sc.clock
+    nonisolated(unsafe) var looks = 0
+    let why = await OnboardingLive.waitForStart(
+      phase: { sc.clock = sc.clock.addingTimeInterval(0.5); return sc.phase() }, unreachable: { false }, begin: { sc.begins += 1; return true },
+      whyNot: { "" }, statusData: { nil }, needsServer: false, bound: 120, interval: 0.001, now: { sc.clock }, mainOnSdk: { true }, sdkUp: { false },
+      supervisorStatus: { looks += 1; return file(looks) })
+    return (why, sc.clock.timeIntervalSince(start))
+  }
+
+  @Test func onTheSdkAStartFailedStopWrittenAfterTheStartEndsTheWaitWithItsReasonNotTheBound() async {
+    let sc = Script([.idle])
+    let t0 = sc.clock
+    let r = await waitOnSdkWithFile(sc) { looks in
+      looks < 6 ? nil : stoppedFile("start_failed", note: "MCP error -32000: Connection closed.", updated: t0.addingTimeInterval(3))
+    }
+    #expect(r.why == OnboardingCopy.startConnectionStopped, "\(r.why ?? "nil")")
+    #expect(r.why != OnboardingCopy.startSlow)
+    #expect(r.seconds < 10, "ended after \(r.seconds) s of the fake clock, not at the 120 s bound")
+  }
+
+  @Test func onTheSdkACrashLoopStopAlsoEndsTheWaitAndAPlainNoteIsSaidAsItIs() async {
+    let t0 = Date()
+    let sc = Script([.idle])
+    sc.clock = t0
+    let r = await waitOnSdkWithFile(sc) { _ in stoppedFile("crash_loop", note: nil, updated: t0.addingTimeInterval(1)) }
+    #expect(r.why == OnboardingCopy.startKeptStopping)
+    let sc2 = Script([.idle])
+    sc2.clock = t0
+    let r2 = await waitOnSdkWithFile(sc2) { _ in stoppedFile("start_failed", note: "Claude isn't signed in.", updated: t0.addingTimeInterval(1)) }
+    #expect(r2.why == "Claude isn't signed in.")
+  }
+
+  @Test func onTheSdkAStopFromBeforeThisStartDoesNotEndTheWait() async {
+    let sc = Script([.idle])
+    let before = sc.clock.addingTimeInterval(-600)
+    let why = await OnboardingLive.waitForStart(
+      phase: { sc.clock = sc.clock.addingTimeInterval(0.5); return sc.phase() }, unreachable: { false }, begin: { sc.begins += 1; return true },
+      whyNot: { "" }, statusData: { nil }, needsServer: false, bound: 20, interval: 0.001, now: { sc.clock }, mainOnSdk: { true }, sdkUp: { false },
+      supervisorStatus: { stoppedFile("start_failed", note: "MCP error -32000: Connection closed.", updated: before) })
+    #expect(why == OnboardingCopy.startSlow, "the old stop must not say anything about this start: \(why ?? "nil")")
+  }
+
+  @Test func onTheSdkAnOldStopRepublishedAfterOurStartDoesNotEndTheWaitButANewOneDoes() async {
+    // the supervisor restamps `updated` at every republish: the old failed start (id "old") looks fresh after our wait began
+    let sc = Script([.idle])
+    let t0 = sc.clock
+    let r = await waitOnSdkWithFile(sc) { looks in
+      looks < 8
+        ? stoppedFile("start_failed", note: "Claude isn't signed in.", updated: t0.addingTimeInterval(Double(looks)), startId: "old")
+        : stoppedFile("start_failed", note: "MCP error -32000: Connection closed.", updated: t0.addingTimeInterval(Double(looks)), startId: "new")
+    }
+    #expect(r.why == OnboardingCopy.startConnectionStopped, "ended by the new stop, not the old one: \(r.why ?? "nil")")
+    let sc2 = Script([.idle])
+    let r2 = await OnboardingLive.waitForStart(
+      phase: { sc2.clock = sc2.clock.addingTimeInterval(0.5); return sc2.phase() }, unreachable: { false }, begin: { sc2.begins += 1; return true },
+      whyNot: { "" }, statusData: { nil }, needsServer: false, bound: 20, interval: 0.001, now: { sc2.clock }, mainOnSdk: { true }, sdkUp: { false },
+      supervisorStatus: { stoppedFile("start_failed", note: "Claude isn't signed in.", updated: sc2.clock.addingTimeInterval(0.1), startId: "old") })
+    #expect(r2 == OnboardingCopy.startSlow, "only the old stop, restamped each look: the wait runs to its bound, not \(r2 ?? "nil")")
+  }
+
+  // MARK: #888: Copy details of a failed start
+
+  @Test func copyDetailsOfAFailedStartCarriesTheStopReasonNoteStageAndTheLastBridgeError() throws {
+    let dir = try scratch()
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let status: [String: Any] = ["phase": "stopped", "stopReason": "start_failed", "note": "MCP error -32000: Connection closed.", "stage": "SDK initialization"]
+    try JSONSerialization.data(withJSONObject: status).write(to: URL(fileURLWithPath: dir + "/supervisor-status.json"))
+    let log = [#"{"level":"info","msg":"bridge up"}"#, #"{"level":"error","msg":"mcp transport closed"}"#, #"{"level":"info","msg":"later"}"#]
+    try Data(log.joined(separator: "\n").utf8).write(to: URL(fileURLWithPath: dir + "/bridge.log"))
+    let pb = NSPasteboard(name: NSPasteboard.Name("talos-ob-test-\(UUID().uuidString.prefix(8))"))
+    OnboardingLive.copyDetails(
+      reason: OnboardingCopy.startConnectionStopped, step: OnboardingCopy.startTitle, version: "0.1.9", home: "/home/alex", user: "alex",
+      pasteboard: pb, talosHome: dir)
+    let text = pb.string(forType: .string) ?? ""
+    #expect(text.contains("Supervisor stop: start_failed"), "\(text)")
+    #expect(text.contains("Supervisor note: MCP error -32000: Connection closed."))
+    #expect(text.contains("Stage: SDK initialization"))
+    #expect(text.contains("Last bridge error: mcp transport closed") && !text.contains("later"))
+    #expect(text.hasPrefix("Talos 0.1.9\nStep: Starting Talos\n"))
+  }
+
   // MARK: the page's Start again, when it is answered
 
   @Test func thePagesStartAgainIsAnsweredOnlyWhenThisWindowsTryIsOver() {

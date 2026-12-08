@@ -339,3 +339,48 @@ import { signStandard } from '../../src/standard-webhooks.ts'
 function signHeaders(secret: string, body: string) {
   return signStandard({ secret, id: 'msg_1', timestampS: Math.floor(Date.now() / 1000), body })
 }
+
+it('remembers an unchanged invitation displaced for one sync', () => {
+  const events = Array.from({ length: 80 }, (_, i) => mk(i, { status: 'INVITED' }))
+  const { g } = setup(() => events)
+  events.push(mk(100, { start: events[0]!.start - 60_000, end: events[0]!.end - 60_000 }))
+  g.run('sync()')
+  events.pop()
+  g.run('sync()')
+  const invites = g.posted
+    .flatMap((p) => JSON.parse(p.body).items)
+    .filter((item) => item.change === 'invite')
+    .map((item) => item.event_id)
+  expect(invites).toEqual([])
+})
+
+it('reports cancellation before a start later in the same minute', () => {
+  const now = Date.parse('2026-10-28T12:00:05Z')
+  const events = [mk(0, { start: now + 45_000, end: now + H })]
+  const g = makeCalendarGas({
+    script: renderGcalScript(VARS),
+    events: () => events,
+    props: { TALOS_SECRET: newWebhookSecret() },
+  })
+  g.run('Date.now = () => ' + now)
+  g.run('run_(true)')
+  expect(Object.keys(JSON.parse(g.props.get('TALOS_STATE')!))).toHaveLength(1)
+  events.pop()
+  g.run('sync()')
+  expect(g.posted.flatMap((p) => JSON.parse(p.body).items.map((item: { change: string }) => item.change))).toEqual([
+    'cancelled',
+  ])
+})
+
+it('reads a cancellation from saved minute-resolution state', () => {
+  const events = [mk(1)]
+  const { g } = setup(() => events)
+  const state = JSON.parse(g.props.get('TALOS_STATE')!) as Record<string, unknown[]>
+  for (const key of Object.keys(state)) state[key] = state[key]!.slice(0, 4)
+  g.props.set('TALOS_STATE', JSON.stringify(state))
+  events.pop()
+  g.run('sync()')
+  expect(g.posted.flatMap((p) => JSON.parse(p.body).items.map((item: { change: string }) => item.change))).toEqual([
+    'cancelled',
+  ])
+})

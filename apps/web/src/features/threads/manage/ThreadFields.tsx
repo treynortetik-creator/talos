@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { cn } from '../../../ui/cn.ts'
 import { GreekIcon } from '../../../ui/GreekIcon.tsx'
 import { IconCheck, IconSearch } from '../../../ui/icons.tsx'
-import { ESCAPE_BOX, Input, searchBoxKeys, Textarea } from '../../../ui/index.ts'
+import { ESCAPE_BOX, Input, isImeKey, searchBoxKeys, Textarea } from '../../../ui/index.ts'
 import { ThreadIcon } from '../../../ui/ThreadIcon.tsx'
 import { ART_ICONS, ART_LABEL, INK, searchIcons, THREAD_COLOR } from '../../../ui/threadIcons.ts'
 import { NOTIFY_LABEL } from '../threadMeta.ts'
@@ -37,7 +37,7 @@ export function NameField({
         placeholder="Short topic name"
         onChange={(e) => form.setName(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') onEnter()
+          if (e.key === 'Enter' && !e.repeat && !isImeKey(e.nativeEvent)) onEnter()
         }}
         className="mt-1"
       />

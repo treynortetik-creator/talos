@@ -32,7 +32,10 @@ public enum HostChoice {
 
   /// Set when the saved choice differs from the host this run is using. Starting now would run the agent in the old host, and
   /// the next launch would then open on the other one with that agent still alive and nothing in charge of it. nil = go ahead.
-  public static func startBlock(saved: DesktopConfig.Host, runningTmux: Bool, tmuxUsable: Bool) -> String? {
+  /// `onSdk`: Main runs on the SDK (desktop.json, read now): never refused for the host.
+  public static func startBlock(saved: DesktopConfig.Host, runningTmux: Bool, tmuxUsable: Bool, onSdk: Bool = false) -> String? {
+    // Main on the SDK runs in no host of ours, so a changed tmux has nothing to leave behind (workers, if any, keep their own tmux rule).
+    if onSdk { return nil }
     guard usesTmux(choice: saved, tmuxUsable: tmuxUsable) != runningTmux else { return nil }
     return "You changed where your agent runs. It applies when Talos next opens, so quit and reopen Talos before starting your agent."
   }

@@ -182,8 +182,13 @@ export const dropKept = (storage: Storage, threadId: string, chips: string[]): P
 export function restoreKept(
   storage: Storage,
   threadId: string,
-  o: { isLive(chip: string): boolean; load(): Promise<string>; save(text: string): Promise<void> },
-): Promise<{ text: string; restored: boolean }> {
+  o: {
+    isLive(chip: string): boolean
+    load(): Promise<string>
+    save(text: string): Promise<void>
+    finish(text: string, restored: boolean): Promise<void>
+  },
+): Promise<void> {
   return exclusive(threadId, async () => {
     await tabReady() // this tab's id is its own, and its lock is held, before any entry is judged
     const d = await o.load().catch(() => '') // an unreadable draft must not hold a prefill back forever
@@ -192,7 +197,7 @@ export function restoreKept(
     const mine = kept.filter(
       (e) => takeable(e, held) && !(e.tab === tabId() && (o.isLive(e.chip) || isHeld(threadId, e.chip))),
     )
-    if (mine.length === 0) return { text: d, restored: false }
+    if (mine.length === 0) return o.finish(d, false)
     // Words the draft already holds (a restore that was saved but whose entries were not yet dropped) are not put in again.
     const words = mine.map((e) => e.text).filter((t) => !d.includes(t))
     const merged = [...words, ...(d.trim() ? [d] : [])].join('\n\n')
@@ -207,7 +212,7 @@ export function restoreKept(
     } catch {
       // not written: the entries stay for the next open
     }
-    return { text: merged, restored: true }
+    return o.finish(merged, true)
   })
 }
 

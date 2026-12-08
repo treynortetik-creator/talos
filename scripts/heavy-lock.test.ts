@@ -2094,15 +2094,15 @@ describe('heavy lock slots: N holders at once, one queue, each slot its own', ()
       }
     })
 
-    it('a leader adopted by a subreaper (on Linux systemd --user or tini, not pid 1) is an orphan too', async () => {
+    it.each(['tini', 'docker-init'])('a leader adopted by the %s subreaper is an orphan too', async (name) => {
       const m = mach()
       const port = await freePort()
-      // the subreaper: a shell under the name tini, alive, which started the run's group and now is its leader's parent
+      // The shell stands in for the named subreaper that adopted the group's leader.
       mkdirSync(join(m.cache, 'bin'), { recursive: true })
-      const tini = join(m.cache, 'bin', 'tini')
-      symlinkSync(spawnSync('sh', ['-c', 'command -v bash'], { encoding: 'utf8' }).stdout.trim(), tini) // a shell under the name tini
+      const reaper = join(m.cache, 'bin', name)
+      symlinkSync(spawnSync('sh', ['-c', 'command -v bash'], { encoding: 'utf8' }).stdout.trim(), reaper)
       const args = shape(m, port, port)
-      const sub = spawn(tini, [args[0], `${args[1]} wait`], { env: m.env, cwd: inRepo, stdio: 'ignore' })
+      const sub = spawn(reaper, [args[0], `${args[1]} wait`], { env: m.env, cwd: inRepo, stdio: 'ignore' })
       kids.push(sub)
       const pid = await pidOf(m, port)
       const leader = Number(ps(pid, 'pgid'))

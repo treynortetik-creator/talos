@@ -464,6 +464,7 @@ function Get-TalosTrayView([string]$Text) {
         elseif ($launch -eq 'unapprovable') { $c = 'amber'; $w = 'waiting: its launch settings are not ones Talos can approve' }
         elseif ($launch -eq 'none') { $c = 'amber'; $w = 'waiting: Talos is not set up to start Claude yet (run Talos Setup again)' }
         elseif ($main -eq 'waiting:dev_channels') { $c = 'amber'; $w = 'waiting to start: Talos could not check its launch settings' }
+        elseif ($main -eq 'waiting:usage_limit') { $c = 'amber'; $w = 'waiting at a Claude usage limit' }
         elseif ($main -like 'waiting:*') { $c = 'amber'; $w = 'starting (Claude is answering its first questions)' }
         # green only when the supervisor says Main runs (Pantheon, 2026-11-12): never "running" for an install that is
         # not signed in, or one whose supervisor does not say how Claude is

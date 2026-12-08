@@ -7,10 +7,11 @@ import { assertPublicAddresses, guardedFetch } from './ssrf.ts'
 
 const MAX_FEED_BYTES = 2_000_000
 const MAX_REDIRECTS = 3
+const MAX_DELIVERIES = 200
 const MAX_SEEN = 1000
 const EVERY_S = 1800
 
-type Cursor = { etag?: string; lastModified?: string; seen: string[] }
+type Cursor = { version?: 2; etag?: string; lastModified?: string; seen: string[] }
 
 /** The relay fetches a URL the owner typed. Refuse loopback, private and metadata hosts (literal IPs and obvious names). */
 export function assertPublicFeedUrl(raw: string): URL {
@@ -93,7 +94,7 @@ export async function pollRss(ctx: PollContext): Promise<PollResult> {
   if (!res.ok) throw new Error(`feed answered ${res.status}`)
   const xml = await readCapped(res)
   const feed = await new Parser().parseString(xml)
-  const items: RssItem[] = (feed.items ?? []).slice(0, 200).map((i) => ({
+  const items: RssItem[] = (feed.items ?? []).map((i) => ({
     ...(i.guid ? { guid: i.guid } : {}),
     ...(i.title ? { title: i.title } : {}),
     ...(i.link ? { link: i.link } : {}),
@@ -103,13 +104,36 @@ export async function pollRss(ctx: PollContext): Promise<PollResult> {
     ...(feed.title ? { feed: feed.title } : {}),
   }))
   const seen = new Set(prev?.seen ?? [])
-  const keys = items.map(itemKey)
-  const fresh = prev ? items.filter((_i, n) => !seen.has(keys[n] as string)) : [] // first poll marks everything seen
-  const nextSeen = [...new Set([...keys, ...(prev?.seen ?? [])])].slice(0, MAX_SEEN)
+  const current = new Set<string>()
+  const fresh: RssItem[] = []
+  let pending = false
+  for (const item of items) {
+    const key = itemKey(item)
+    if (current.has(key)) continue
+    // Old cursors stored only the first 250 characters. Recognize that baseline once.
+    const legacyMatch = prev?.version !== 2 && item.guid && seen.has(`rss:${item.guid.slice(0, 250)}`)
+    if (prev && !seen.has(key) && !legacyMatch) {
+      if (fresh.length === MAX_DELIVERIES) {
+        pending = true
+        continue
+      }
+      fresh.push(item)
+    }
+    current.add(key)
+  }
+  // Keep the entire current baseline, plus recent history when space permits.
+  for (const key of seen) {
+    if (current.size >= MAX_SEEN) break
+    current.add(key)
+  }
   const cursor: Cursor = {
-    seen: nextSeen,
-    ...(res.headers.get('etag') ? { etag: res.headers.get('etag') as string } : {}),
-    ...(res.headers.get('last-modified') ? { lastModified: res.headers.get('last-modified') as string } : {}),
+    version: 2,
+    seen: [...current],
+    // Fetch the full feed again if the delivery limit left unseen items behind.
+    ...(!pending && res.headers.get('etag') ? { etag: res.headers.get('etag') as string } : {}),
+    ...(!pending && res.headers.get('last-modified')
+      ? { lastModified: res.headers.get('last-modified') as string }
+      : {}),
   }
   const enc = new TextEncoder()
   const deliveries: RawDelivery[] = fresh.reverse().map((i) => ({

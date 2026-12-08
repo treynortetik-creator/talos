@@ -96,6 +96,7 @@ function rig(
     planThrowsFor?: string
     initFails?: string
     readFile?: (p: string) => string | null
+    managedSettingsArgs?: readonly string[]
     pinned?: string | null
     claudeVersion?: string
     account?: Record<string, unknown> | null
@@ -152,6 +153,7 @@ function rig(
             r.resume ? '--resume' : '--session-id',
             r.sessionId,
             ...(o.bypass ? ['--dangerously-skip-permissions'] : []),
+            ...(o.managedSettingsArgs ?? []),
           ],
           cwd: r.thread.cwd,
           ...(o.beforeStart
@@ -1253,6 +1255,19 @@ describe('the launch checks, before anything is sent to the session', () => {
     const none = mk({ readFile: () => JSON.stringify({ theme: 'dark' }) })
     expect(await none.runner.notify('trip')).toBe('started')
     expect(none.posts).toEqual([])
+  })
+
+  it.each([
+    { managedSettingsArgs: ['--managed-settings', 'selected.json'] },
+    { managedSettingsArgs: ['--managed-settings=selected.json'] },
+  ])('checks the managed settings selected by the launch plan (%j)', async ({ managedSettingsArgs }) => {
+    const k = mk({
+      managedSettingsArgs,
+      readFile: (p) => (p === '/home/alex/trip/selected.json' ? HELPER : null),
+    })
+    expect(await k.runner.notify('trip')).toBe('failed')
+    expect(k.sdk.children).toHaveLength(0)
+    expect(stored(k)?.entry.error?.detail).toContain('managed: apiKeyHelper')
   })
 
   it('reads the SDK’s account before the first pointer: nothing is in the stream yet, and a paid login goes on', async () => {

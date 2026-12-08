@@ -128,6 +128,9 @@ public enum OnboardingCopy {
   public static let startSlow = "Talos is taking too long to start."
   public static let startNoServer = "Talos started, but it can't reach your Talos server."
   public static let startNoStatus = "Talos started, but it can\u{2019}t tell yet whether it is connected."
+  public static let startConnectionStopped = "Talos\u{2019}s connection to Claude stopped while it was starting."
+  public static let startDidNotStart = "Talos didn\u{2019}t start."
+  public static let startKeptStopping = "Talos kept stopping while it was starting, so it was stopped."
   public static let startNotStarted = "Talos couldn't be started."
   public static let startClosed = "Setup was closed before Talos finished starting."
 
@@ -216,7 +219,7 @@ public enum OnboardingCopy {
       updatingTitle, updatingBody, offlineTitle, offlineBody, offlineSafe, offlineNote, offlineButton, downloadStopped, helloAsk, menuSetUp, menuUseFolder,
       advancedTitle, stepLabel(1), stepLabel(2), stepLabel(3), offlinePaused(pct: 62), appleLeft(minutes: 1), appleLeft(minutes: 3),
       startTitle, startBody, startConnecting, startFailedTitle, startAgain, copyDetails, copiedDetails, sendThis, startStopped, startSlow, startNoServer, startNoStatus,
-      startNotStarted, startClosed, macTitle, macBody, macWorking, macFailed, macClosed, macNotSignedIn, doneNoServerTitle, openSettings, doneButton,
+      startConnectionStopped, startDidNotStart, startKeptStopping, startNotStarted, startClosed, macTitle, macBody, macWorking, macFailed, macClosed, macNotSignedIn, doneNoServerTitle, openSettings, doneButton,
       MacSettingsText.noRelayYet,
       readinessTitle, readinessBody, readinessStartHint, rowClaude, rowPhone, rowFolder, rowChecking, rowInstalling, rowInstall, rowUpdate,
       rowSignIn, rowAttention, rowUnreadable, rowReady, rowReadyPlan("Claude Max"), rowPhoneNext, rowFolderAuto, installButton, updateButton, startButton, installFailed,

@@ -9,6 +9,7 @@ import { APP_PANE_WAIT_LINE, AppPaneMain, type PaneMain } from './app-pane-main.
 import { type MainDeps, MainSupervisor } from './main.ts'
 import { restoredPaneArgs } from './main-permission-state.ts'
 import { MainSdkHost } from './main-sdk.ts'
+import { NoPaneHost } from './no-pane-host.ts'
 import { claudeIsReady, draftPresent } from './screen.ts'
 
 /**
@@ -88,6 +89,8 @@ export class MainRuntime {
     if (c.runtime !== 'sdk') return this.cli
     // on the Mac app's home `cli` is the app's pane (AppPaneMain runs nothing): a terminal request never moves Main off the SDK here
     if (this.mac) return this.sdk
+    // a supervisor with no tmux has a host that refuses every pane: a terminal request would stop the SDK for a pane that cannot start
+    if (this.d.host instanceof NoPaneHost) return this.sdk
     return mainTerminalRequested(this.bridgeHome(c), this.d.wallMs()) ? this.cli : this.sdk
   }
   private serial(fn: () => Promise<void>) {

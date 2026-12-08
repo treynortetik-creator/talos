@@ -168,7 +168,7 @@ describe('held: share shortcut + share revoke, real CLI process against the real
       expect(statSync(dir).mode & 0o777).toBe(0o700)
       const files = readdirSync(dir)
       expect(files).toHaveLength(1)
-      expect(files[0]).toMatch(/^talos-share-alex-s-iphone-\d{4}-\d{2}-\d{2}\.shortcut$/)
+      expect(files[0]).toMatch(/^talos-share-alex-s-iphone-[0-9A-HJKMNP-TV-Z]{26}-\d{4}-\d{2}-\d{2}\.shortcut$/)
       const file = join(dir, files[0] as string)
       expect(statSync(file).mode & 0o777).toBe(0o600)
       const xml = readFileSync(file, 'utf8')

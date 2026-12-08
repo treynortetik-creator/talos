@@ -150,9 +150,9 @@ addEventListener('load', () => setTimeout(() => {
     const popups: string[] = []
     context.on('page', (p) => popups.push(p.url()))
     await page.getByRole('button', { name: 'Expand Quarter plan to full screen' }).click()
-    await expect(page.getByRole('button', { name: 'Close' })).toBeFocused()
+    await expect(page.getByRole('button', { name: 'Close', exact: true })).toBeFocused()
     await page.waitForTimeout(t(1500)) // the page posts 400 ms after load: a window in which nothing may open
-    await expect(page.getByRole('button', { name: 'Close' })).toBeFocused()
+    await expect(page.getByRole('button', { name: 'Close', exact: true })).toBeFocused()
     expect(popups).toEqual([])
     return
   }

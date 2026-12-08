@@ -2,11 +2,14 @@
 import {
   chmodSync,
   closeSync,
+  constants,
+  fstatSync,
   fsyncSync,
   lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
+  readSync,
   renameSync,
   statSync,
   unlinkSync,
@@ -14,6 +17,27 @@ import {
   writeSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
+
+/**
+ * A small regular file's text, or null when it is not one: opened without blocking and judged by its own descriptor, so a FIFO
+ * or a device (a link to /dev/zero) at that path never stalls the bridge or the supervisor. Throws ENOENT when it is not there.
+ */
+export function smallText(path: string, max: number, noFollow = false): string | null {
+  // noFollow: a link at the path itself is never followed (ELOOP is thrown)
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | (noFollow ? constants.O_NOFOLLOW : 0))
+  try {
+    const st = fstatSync(fd)
+    if (!st.isFile() || st.size > max) return null
+    // never more than max bytes, even from a file that grows after the fstat
+    const buf = Buffer.alloc(max + 1)
+    let n = 0
+    for (let r = 1; r > 0 && n <= max; n += r) r = readSync(fd, buf, n, max + 1 - n, null)
+    if (n > max) return null
+    return buf.subarray(0, n).toString('utf8')
+  } finally {
+    closeSync(fd)
+  }
+}
 
 export function ensureDir(path: string, mode = 0o700): void {
   mkdirSync(path, { recursive: true, mode })

@@ -1,7 +1,7 @@
 # Talos on Windows (WSL 2)
 
 Talos runs on Windows inside WSL 2, in an Ubuntu distro, exactly as it runs on Linux: the bridge, tmux, Claude Code and the
-Linux supervisor all live there. Windows only starts the distro at login and keeps it running. There is no native Windows
+Linux supervisor all live there. tmux stays in the install but is optional: only CLI Main, CLI threads and the agent's screen need it, and an SDK Main runs without it. Windows only starts the distro at login and keeps it running. There is no native Windows
 build; the tests do not run on native Windows either.
 
 The file here is a draft. Nothing in Talos installs it, and it changes the owner's machine, so it is applied only with the

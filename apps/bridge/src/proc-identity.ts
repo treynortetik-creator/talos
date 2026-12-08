@@ -43,12 +43,12 @@ function procStat(pid: number, read: ProcRead) {
  * `ps -p <pid> -o <field>=` in the C locale, or null when ps does not answer (gone, failed, or slower than 2 s). The same
  * environment as lifecycle.ts psInfo, so on macOS both print the same lstart text for one process.
  */
-function psField(pid: number, field: 'lstart' | 'pgid'): string | null {
+function psField(pid: number, field: 'lstart' | 'pgid', utc = false): string | null {
   try {
-    const r = spawnSync('ps', ['-p', String(pid), '-o', `${field}=`], {
+    const r = spawnSync(utc ? '/bin/ps' : 'ps', ['-p', String(pid), '-o', `${field}=`], {
       encoding: 'utf8',
       timeout: 2000,
-      env: { ...process.env, LC_ALL: 'C' },
+      env: utc ? { LC_ALL: 'C', TZ: 'UTC0' } : { ...process.env, LC_ALL: 'C' },
     })
     const out = r.status === 0 ? r.stdout.trim() : ''
     return out === '' ? null : out
@@ -88,6 +88,15 @@ export function processStartTime(pid: number, deps: IdentityDeps = {}): string |
     return null
   }
   return boot ? `linux:${boot}:${stat.startTicks}` : null
+}
+
+/** Start identity written by join locks. An older lock's local ps time has no known time zone. */
+export function joinLockStartTime(pid: number, platform = process.platform): string | null {
+  if (platform === 'linux') return processStartTime(pid)
+  if (!validPid(pid)) return null
+  const start = psField(pid, 'lstart', true)
+  const epoch = start ? Date.parse(`${start} GMT`) : NaN
+  return Number.isFinite(epoch) ? `utc:${epoch}` : null
 }
 
 /** The process group of a live pid (stat field 5 on Linux, `ps -o pgid=` elsewhere), or null when it cannot be read. */

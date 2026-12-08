@@ -1,7 +1,7 @@
 import Foundation
 
 /// "Copy details" on a setup screen that failed: a short block the owner can send to whoever gave them Talos. It carries the app's version,
-/// the step's name and the sentence on screen, with the home folder shown as `~` and the Mac user's name removed. Nothing else, and nothing
+/// the step's name, the sentence on screen and (a failed start) the supervisor's own facts, with the home folder shown as `~` and the Mac user's name removed. Nothing else, and nothing
 /// is sent from here.
 public enum DetailsBlock {
   /// `text` with this Mac's home folder as `~`, any other `/Users/<name>` as `~`, and the user's name (whole word) as `(user)`.
@@ -17,9 +17,11 @@ public enum DetailsBlock {
     return t
   }
 
-  public static func block(step: String, reason: String?, version: String, home: String, user: String) -> String {
+  public static func block(step: String, reason: String?, version: String, home: String, user: String, extra: [String] = []) -> String {
     var lines = ["Talos \(version)", "Step: \(step)"]
     if let reason, !reason.isEmpty { lines.append(redact(reason, home: home, user: user)) }
+    // supervisor facts for a failed start (SdkMainStop), cleaned like the sentence
+    for line in extra where !line.isEmpty { lines.append(redact(line, home: home, user: user)) }
     return lines.joined(separator: "\n")
   }
 }

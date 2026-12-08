@@ -383,7 +383,9 @@ struct NeedsYouPopupTests {
     r.mgr.openSignIn = { _ in false }
     let o = try offered(r)
     #expect(click(r, o, choice: nil) == .nothing(.noWindow))
-    #expect(!FileManager.default.fileExists(atPath: r.resultPath) && keys.keys.isEmpty)
+    #expect(
+      !FileManager.default.fileExists(atPath: r.resultPath) && keys.keys.isEmpty,
+      "keys pressed: \(keys.keys); result file exists: \(FileManager.default.fileExists(atPath: r.resultPath)) at \(r.resultPath)")
     r.mgr.openSignIn = nil
     #expect(click(r, o, choice: nil) == .nothing(.noWindow))
     #expect(!FileManager.default.fileExists(atPath: r.resultPath))

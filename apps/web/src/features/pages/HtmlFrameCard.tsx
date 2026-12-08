@@ -26,6 +26,7 @@ export function HtmlFrameCard({
   frameSrc,
   newTabHref,
   downloadHref,
+  published = false,
   ready = true,
   placeholder,
   className,
@@ -37,6 +38,7 @@ export function HtmlFrameCard({
   newTabHref: string
   downloadHref: string
   /** False while the page cannot load yet: no links, no Expand, and `placeholder` where the page goes. */
+  published?: boolean
   ready?: boolean
   placeholder?: React.ReactNode
   className?: string
@@ -98,10 +100,11 @@ export function HtmlFrameCard({
         placeholder
       )}
       {open && ready && (
-        <FrameOverlay title={name} onClose={close} link={newTabHref}>
+        <FrameOverlay title={name} onClose={close} link={newTabHref} includePage={published}>
           <SandboxedFrame
             title={`${name} (full screen)`}
             src={frameSrc}
+            tabIndex={published ? 0 : undefined}
             openLinks
             className="block min-h-0 w-full flex-1 bg-surface"
           />

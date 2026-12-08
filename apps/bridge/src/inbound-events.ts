@@ -26,6 +26,22 @@ export const eventsFrames = {
     const had = ctx.store.getMessage(m.id)
     if (had && (had.via !== 'share' || had.thread_id !== SHARE_THREAD))
       return this.reject(it, 'bad_frame', 'a share cannot reuse a message id')
+    const pendingKey = `share-filing:${m.id}`
+    const notifiedId = `share-notified:${m.id}`
+    const saved = ctx.store.kvGet(pendingKey)
+    if (saved) {
+      const pending = JSON.parse(saved) as { shareId: string; label: string; files: string[] }
+      if (pending.shareId !== f.share_id) return this.reject(it, 'bad_frame', 'a share cannot reuse a message id')
+      if (this.isSeen(notifiedId) && had) {
+        if (!fileShare(ctx, { ...pending, message: had })) {
+          this.inflight.delete(it.frame.id)
+          return
+        }
+        this.done(it, [m.id])
+        ctx.store.kvDelete(pendingKey)
+        return
+      }
+    }
     const thread = ctx.config.thread(SHARE_THREAD) ? threadRef(ctx, SHARE_THREAD) : defaultThreadRef(ctx)
     const fetched = await this.fetchAttachments(m.attachments, thread.id, 'token')
     const { files } = fetched
@@ -38,15 +54,20 @@ export const eventsFrames = {
         ]
       : []
     this.record({ ...m, ...(this.seq(it) !== undefined ? { seq: this.seq(it) as number } : {}) })
-    const filedPath = fileShare(ctx, {
-      shareId: f.share_id,
-      label: f.token_label,
-      message: m,
-      files: files.map((x) => x.path),
-    })
+    const filing = { shareId: f.share_id, label: f.token_label, files: files.map((x) => x.path) }
+    const filedPath = fileShare(ctx, { ...filing, message: m })
+    if (!filedPath) ctx.store.kvSet(pendingKey, JSON.stringify(filing))
     await ctx.emit(shareItemNotification({ thread, frame: f, files, notes, filedPath }))
+    if (!filedPath) {
+      // Keep the frame available for replay. Only the notification has finished.
+      this.noteHandedOver([notifiedId])
+      this.isSeen(notifiedId)
+      this.inflight.delete(it.frame.id)
+      return
+    }
     this.noteHandedOver([it.frame.id, m.id])
     this.done(it, [m.id])
+    if (saved) ctx.store.kvDelete(pendingKey)
   },
 
   /**

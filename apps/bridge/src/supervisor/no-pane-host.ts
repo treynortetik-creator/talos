@@ -12,17 +12,22 @@ import type {
 } from '@talos-app/protocol'
 
 export const NO_PANE_LINE = 'Main’s pane is run by the app on a Mac'
+/** What a Linux or WSL box with no usable tmux says when something that needs a pane is asked to start. */
+export const NO_TMUX_LINE =
+  'tmux 3.2 or newer is not installed, so this session cannot start (install the tmux package, then restart Talos)'
 
 export class NoPaneHost implements PtyHost, WorkerHost {
   readonly kind: PtyHostKind = 'direct'
+  /** `line` is what every refusal says: the Mac's by default, or NO_TMUX_LINE on a box with no tmux. */
+  constructor(private readonly line: string = NO_PANE_LINE) {}
   start(_launch: PtyLaunch): Promise<number> {
-    return Promise.reject(new Error(NO_PANE_LINE))
+    return Promise.reject(new Error(this.line))
   }
   restart(_launch: PtyLaunch): Promise<number> {
-    return Promise.reject(new Error(NO_PANE_LINE))
+    return Promise.reject(new Error(this.line))
   }
   setMarker(): Promise<void> {
-    return Promise.reject(new Error(NO_PANE_LINE))
+    return Promise.reject(new Error(this.line))
   }
   attachIfRunning(_session: string): Promise<number | null> {
     return Promise.resolve(null)
@@ -49,7 +54,7 @@ export class NoPaneHost implements PtyHost, WorkerHost {
     return Promise.resolve('refused')
   }
   lastKeyRefusal() {
-    return { why: NO_PANE_LINE }
+    return { why: this.line }
   }
   visibleRows(_opts?: { scrollback?: number }): Promise<string[] | null> {
     return Promise.resolve(null)

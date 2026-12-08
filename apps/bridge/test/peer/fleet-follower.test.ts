@@ -311,6 +311,21 @@ describe('the pace of the asks', () => {
     expect(Math.max(...sizes)).toBe(FLEET_STATUS_JOBS_MAX)
   })
 
+  for (const [unanswered, dayAsks] of [
+    [3, 3],
+    [0, 8],
+  ] as const)
+    test(`fleet_status skips demand after ${unanswered} unanswered asks or ${dayAsks} asks today`, () => {
+      const { r } = sentRig()
+      r.follower.tick(r.now.t)
+      r.ledger.finish(asks(r)[0]!.id, 'sent')
+      r.follower.tick(r.now.t)
+      r.db
+        .query("UPDATE fleet_follow_peer SET unanswered = ?, day_asks = ? WHERE peer = 'beta'")
+        .run(unanswered, dayAsks)
+      expect(r.follower.demand(r.now.t)).toEqual([])
+    })
+
   test('fleet_status asks on demand at most every 10 minutes per machine, and not while an ask is out', () => {
     const { r } = sentRig()
     r.follower.tick(r.now.t) // the first ask, out and pending
@@ -685,4 +700,37 @@ describe('what the far machine says, and duplicate sends', () => {
     expect(text).toContain(`job ${b.job} (sent 2026-11-02T10:00:00.000Z): queued`)
     expect(fleetStatusText(r.follower, 'gamma')).toBe('No fleet jobs sent to gamma.')
   })
+})
+
+test('a completed job leaves no status request queued for retry', async () => {
+  const { r, job } = sentRig()
+  expect(r.follower.tick(r.now.t)).toBe(1)
+  const request = asks(r)[0]!
+  r.ledger.retryAt(request.id, r.now.t + MIN)
+  r.ledger.answerJob(job, 'out', 'RESULT', r.now.t)
+  r.follower.tick(r.now.t)
+  r.now.t += 11 * MIN
+  r.follower.tick(r.now.t)
+  expect(r.ledger.due(r.now.t).map((row) => row.id)).not.toContain(request.id)
+})
+
+test('fleet status only announces a refresh when it can queue a request', async () => {
+  const { fleetStatusTool } = await import('../../src/tools/fleet.ts')
+  const { fleetConfig } = await import('./fleet-helpers.ts')
+  const { text } = await import('./helpers.ts')
+  const r = fresh()
+  sendTask(r)
+  r.follower.tick(r.now.t)
+  const ctx = {
+    worker: { thread: 'trip' },
+    store: { db: r.db },
+    clock: { now: () => r.now.t },
+    config: { refresh() {}, config: fleetConfig({ threads: [] }) },
+    log: logs,
+  }
+  const message = text(await fleetStatusTool.handler(ctx as never, { machine: 'beta' }))
+  expect(message).toContain('queued')
+  expect(r.follower.tick(r.now.t)).toBe(0)
+  expect(asks(r)).toHaveLength(0)
+  expect(message).not.toContain('Asking beta for news now')
 })

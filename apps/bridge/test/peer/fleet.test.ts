@@ -602,6 +602,8 @@ describe('exactly once', () => {
       const A = await machine({ sessions: ['trip'] })
       const B = await machine({})
       await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
+      expect(rowsOf(A.h)).toContain('Linked peer added: beta')
+      expect(rowsOf(A.h)).toContain('Peer inbox created: beta')
       const job = jobOf(await fsend(A.sessions.trip as Bridge, { machine: 'beta', type: 'TASK', text: 'Work.' }))
       const answer = { kind: 'fleet', job, label: 'RESULT', text: 'Done.', id: newPeerMessageId() }
       await deliver(A.h, 'beta', answer)

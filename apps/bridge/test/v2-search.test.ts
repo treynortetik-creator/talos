@@ -624,3 +624,106 @@ describe('buildFtsQuery under bun:sqlite (the bridge runtime, not Node)', () => 
     expect(cut.match).not.toMatch(/[\ud800-\udbff]"/)
   })
 })
+
+test('A text attachment stays absent from search after its download succeeds', async () => {
+  let down = true
+  h = await startHarness({
+    bridge: {
+      fetchFn: (url, init) =>
+        down && url.includes('/bridge/media/')
+          ? Promise.resolve(new Response('busy', { status: 503 }))
+          : fetch(url, init),
+    },
+  })
+  const upload = await fetch(h.relay.httpUrl + '/api/media', {
+    method: 'POST',
+    headers: { 'content-type': 'text/plain', 'x-talos-name': 'agenda.txt' },
+    body: 'saxophone',
+  })
+  const ref = { ...(await upload.json()), role: 'attachment' }
+  const sent = await h.app.sendMessage('general', 'see attached', { attachments: [ref] })
+  await h.waitNotes(1)
+  const svc = createSearchService(h.bridge.ctx.store, { mediaDir: join(h.home, 'media') })
+  svc.tickFiles()
+  down = false
+  const retry = await h.bridge.callTool('retry_attachment', { media_id: ref.media_id })
+  expect(retry.isError, retry.content[0]?.text).toBeFalsy()
+  expect(retry.content[0]?.text).toContain('Downloaded')
+  svc.tickFiles()
+  expect(ids(await svc.query(q('saxophone')))).toEqual([sent.client_msg_id])
+})
+
+test('File-content search omits later messages that reference the same media', async () => {
+  h = await startHarness()
+  const upload = await fetch(h.relay.httpUrl + '/api/media', {
+    method: 'POST',
+    headers: { 'content-type': 'text/plain', 'x-talos-name': 'agenda.txt' },
+    body: 'saxophone',
+  })
+  const ref = { ...(await upload.json()), role: 'attachment' }
+  const first = await h.app.sendMessage('general', 'first copy', { attachments: [ref] })
+  await h.waitNotes(1)
+  const second = await h.app.sendMessage('general', 'second copy', { attachments: [ref] })
+  await h.waitNotes(2)
+  const svc = createSearchService(h.bridge.ctx.store, { mediaDir: join(h.home, 'media') })
+  svc.tickFiles()
+  expect(ids(await svc.query(q('second copy')))).toContain(second.client_msg_id)
+  const found = ids(await svc.query(q('saxophone')))
+  expect(found).toContain(first.client_msg_id)
+  expect(found).toContain(second.client_msg_id)
+})
+
+test('opening a legacy file index preserves completed reads and discovers missing references', () => {
+  const path = join(tempHome(), 'h.sqlite')
+  const s = openHistory(path)
+  stores.push(s)
+  const attachment = att('agenda.md')
+  s.addMessage(msg({ attachments: [attachment] }))
+  s.addMessage(msg({ attachments: [attachment] }))
+  s.db.exec('DROP TABLE fts_files')
+  s.db.exec('CREATE TABLE fts_files (media_id TEXT PRIMARY KEY, ord INTEGER NOT NULL, state TEXT NOT NULL)')
+  s.db.query("INSERT INTO fts_files SELECT ?, MIN(ord), 'done' FROM messages").run(attachment.media_id)
+  s.kvSet('search_files_hwm', '2')
+  const upgraded = openHistory(path)
+  stores.push(upgraded)
+  createSearchService(upgraded, { mediaDir: tempHome() }).tickFiles()
+  expect(upgraded.db.query('SELECT state FROM fts_files ORDER BY ord').values()).toEqual([['done'], ['skipped']])
+})
+
+test('File-name search labels the result with an attachment that did not match', async () => {
+  const s = open()
+  const svc = createSearchService(s)
+  s.addMessage(msg({ attachments: [att('carpet.md'), att('pet.md')] }))
+  const [hit] = (await svc.query(q('pet'))).hits
+  expect(hit?.match_in).toBe('attachment_name')
+  expect(hit?.marks.map(([a, b]) => hit.snippet.slice(a, b))).toEqual(['pet'])
+  expect(hit?.attachment?.name).toBe('pet.md')
+})
+
+test('the Agent filter returns the same authors after switching to cached messages', async () => {
+  const { searchCached } = await import('../../web/src/features/search/logic.ts')
+  const s = open()
+  const svc = createSearchService(s)
+  const hook = msg({ author: 'hook', kind: 'event', via: 'hook', text: 'orchard' })
+  const agent = msg({ author: 'agent', text: 'orchard' })
+  for (const m of [hook, agent]) s.addMessage(m)
+  const request = q('orchard', { filters: { ...F0, from: 'agent' } })
+  expect(ids(await svc.query(request))).toEqual([agent.id])
+  const cached = searchCached({ general: [hook, agent] }, request.q, request.filters, request.sort)
+  expect(cached.map((hit) => hit.message_id)).toEqual([agent.id])
+})
+
+test('the file filter accepts a stored attachment with its default role', async () => {
+  const { Message } = await import('@talos-app/protocol')
+  const s = open()
+  const svc = createSearchService(s)
+  const m = msg({ text: 'orchard', attachments: [att('notes.md')] })
+  s.addMessage(m)
+  const { role, ...oldRef } = m.attachments[0]!
+  const stored = { ...m, attachments: [oldRef] }
+  expect(Message.parse(stored).attachments[0]?.role).toBe(role)
+  s.db.query('UPDATE messages SET json = ? WHERE id = ?').run(JSON.stringify(stored), m.id)
+  expect(ids(await svc.query(q('orchard')))).toEqual([m.id])
+  expect(ids(await svc.query(q('orchard', { filters: { ...F0, has_file: true } })))).toEqual([m.id])
+  expect(ids(await svc.query(q('orchard', { filters: { ...F0, has_file: false } })))).toEqual([])
+})

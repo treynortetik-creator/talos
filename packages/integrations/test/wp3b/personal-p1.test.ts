@@ -227,3 +227,13 @@ describe('calendly', () => {
     })
   })
 })
+
+it('drops a Linear assignment when its filter is off', async () => {
+  const linear = getIntegration('linear')
+  const c = conn({ integration: 'linear', extra: { user_id: 'user-me' } })
+  const [event] = await linear.normalize(raw(fixture('linear/fixtures/issue.json')), c)
+  expect(event).toMatchObject({ kind: 'linear.issue', priority: 'high' })
+  const { effectiveToggles, keepEvent, withToggleState } = await import('../../../../apps/relay/src/hooks/filters.ts')
+  const toggles = effectiveToggles(linear, { assigned: false })
+  expect(keepEvent(linear, event!, toggles, [], withToggleState(c, toggles))).toBe(false)
+})

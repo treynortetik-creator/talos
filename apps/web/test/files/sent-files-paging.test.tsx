@@ -167,3 +167,51 @@ describe('an old file the relay let go', () => {
     vi.unstubAllGlobals()
   })
 })
+
+it('Escape from a Library page preview leaves the Library sheet open', async () => {
+  const { FilesSheet } = await import('../../src/features/files/FilesSheet.tsx')
+  const hash = 'c'.repeat(64)
+  const at = new Date().toISOString()
+  const entry = {
+    id: 'pg_01JBF3V7Q8K2M4N6P8R0S2T4AB',
+    title: 'Agenda',
+    thread_id: 'general',
+    created_at: at,
+    updated_at: at,
+    current: hash,
+    versions: [{ hash, bytes: 24, at }],
+    share: null,
+  }
+  vi.stubGlobal('fetch', async () =>
+    Response.json({
+      pages: [entry],
+      used_bytes: 24,
+      max_bytes: 1000,
+      max_pages: 10,
+    }),
+  )
+  try {
+    const { wrapper } = withSent([page([], null)])
+    const onOpenChange = vi.fn()
+    render(<FilesSheet threadId="general" open onOpenChange={onOpenChange} />, { wrapper })
+    fireEvent.click(await screen.findByRole('button', { name: /Agenda/ }))
+    const preview = screen.getByRole('dialog', { name: 'Agenda' })
+    fireEvent.keyDown(preview.querySelector('button')!, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Agenda' })).toBeNull()
+    expect(onOpenChange).not.toHaveBeenCalled()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('Escape clears the Library filter and leaves its sheet open', async () => {
+  const { FilesSheet } = await import('../../src/features/files/FilesSheet.tsx')
+  const { wrapper } = withSent([page([], null)])
+  const onOpenChange = vi.fn()
+  render(<FilesSheet threadId="general" open onOpenChange={onOpenChange} />, { wrapper })
+  const box = screen.getByRole('searchbox', { name: 'Search names' }) as HTMLInputElement
+  fireEvent.change(box, { target: { value: 'invoice' } })
+  fireEvent.keyDown(box, { key: 'Escape' })
+  expect(box.value).toBe('')
+  expect(onOpenChange).not.toHaveBeenCalled()
+})

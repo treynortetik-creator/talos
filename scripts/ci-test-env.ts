@@ -7,6 +7,10 @@ import { fileURLToPath } from 'node:url'
 // base, the token): a copy under test must not inherit any of them, or it posts to the real commit and writes the real sha file.
 export const RUNNER_VARS = [
   'CI_BROWSER_JOB', // the job browser-wait waits for (ci-runner.yml sets it from plan)
+  'CI_BROWSER_PLANNED', // plan's browser_titan: empty only when no browser-titan was planned (browser-wait's "titan offline")
+  'CI_BROWSER_LOCK_WAIT', // browser-titan's one wait budget: slot, setup and heavy lock (ci-runner.yml's run step)
+  'CI_BROWSER_RUN_LIMIT', // browser-titan's limit for the tests themselves, once the wait is over (ci-runner.yml's run step)
+  'CI_BROWSER_LIST_WAIT', // browser-wait's grace for a planned job missing from the job list, from the step's start
   'CI_BROWSER_HOST', // main's browser job's host (ci-runner.yml sets it from a repository variable)
   'CI_BROWSER_LINUX', // set by ci-runner.sh run for Titan's browser job
   'CI_REPO',
@@ -156,6 +160,12 @@ export function cleanEnv(): Record<string, string> {
 /** scripts/ci-local/ (the parts scripts/ci-local.sh sources in place) copied into `scriptsDir`, beside a copy of ci-local.sh. */
 export function copyCiLocalParts(scriptsDir: string): void {
   cpSync(join(dirname(fileURLToPath(import.meta.url)), 'ci-local'), join(scriptsDir, 'ci-local'), { recursive: true })
+  // the group limiter the browser job's tests run under (ci_group_limit)
+  mkdirSync(join(scriptsDir, 'gate'), { recursive: true })
+  cpSync(
+    join(dirname(fileURLToPath(import.meta.url)), 'gate', 'group-run.pl'),
+    join(scriptsDir, 'gate', 'group-run.pl'),
+  )
 }
 
 /** scripts/ci-runner/main-queue.sh (the part ci-runner.sh sources for run, fallback, settled, superseded and dispatch-wait) and schedule.sh copied beside a copy of ci-runner.sh. */

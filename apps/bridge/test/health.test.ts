@@ -130,6 +130,34 @@ describe('V2.2 health.beat', () => {
   })
 })
 
+describe('the mod is not expected while Main runs on the SDK (issue 428)', () => {
+  const homeWith = async (runtime: 'sdk' | 'cli') => {
+    const { writeFileSync, mkdirSync } = require('node:fs') as typeof import('node:fs')
+    const home = (await import('./helpers.ts')).tempHome()
+    const agent = join(home, 'agent')
+    mkdirSync(agent, { recursive: true })
+    writeFileSync(join(home, 'supervisor.json'), JSON.stringify({ agent_dir: agent, main: { runtime } }))
+    const { HistoryStore } = await import('../src/history-store.ts')
+    const s = new HistoryStore(join(home, 'history.sqlite'))
+    s.kvSet('mod_seen_at', new Date(Date.now() - 3_600_000).toISOString())
+    s.close()
+    return home
+  }
+
+  test('SDK Main, mod seen 1 h ago: absent and not expected', async () => {
+    h = await startHarness({ home: await homeWith('sdk') })
+    await waitFor(() => beats(h as Harness).length >= 1, 4000, 'first beat')
+    expect(lastBeat(h)?.mod).toEqual({ state: 'absent', last_seen: null, expected: false })
+  })
+
+  test('pane Main, mod seen 1 h ago: still quiet and expected', async () => {
+    h = await startHarness({ home: await homeWith('cli') })
+    await waitFor(() => beats(h as Harness).length >= 1, 4000, 'first beat')
+    expect(lastBeat(h)?.mod.state).toBe('quiet')
+    expect(lastBeat(h)?.mod.expected).toBe(true)
+  })
+})
+
 describe('D11 free disk in the beat', () => {
   const stat = (bavail: number, bsize = 4096) =>
     (() => ({ bavail, bsize })) as unknown as typeof import('node:fs').statfsSync

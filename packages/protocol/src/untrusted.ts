@@ -326,9 +326,13 @@ export function stripSpecialTokens(text: string): string {
   return replaceFolded(text, SPECIAL_TOKEN_PATTERN, SPECIAL_TOKEN_REPLACEMENT)
 }
 
+/** Look-alikes of the double quote (fullwidth, curly, modifier letter, ditto mark) that forge a quoted field. */
+export const QUOTE_FORGERY_CHARS = '\uff02\u201c\u201d\u02ba\u02dd\u3003'
+
 /** Meta values: `<>"\r\n;`, their fullwidth forms, `=` look-alikes and the quote and angle look-alikes become `_`. */
+const META_UNSAFE_RE = new RegExp(`[<>"\\r\\n;\\uff1c\\uff1e\\uff1b\\uff1d\\u2039\\u203a${QUOTE_FORGERY_CHARS}]`, 'g')
 export function sanitizeMetaValue(v: string): string {
-  return v.replace(/[<>"\r\n;\uff02\uff1c\uff1e\uff1b\uff1d\u2039\u203a\u201c\u201d\u02ba\u02dd\u3003]/g, '_')
+  return v.replace(META_UNSAFE_RE, '_')
 }
 
 export type WrapExternalOptions = {

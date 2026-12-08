@@ -620,3 +620,21 @@ describe('CLI stubs', () => {
     expect(readdirSync(home)).toEqual(['marker'])
   })
 })
+
+test('redelivery after a temporary filing error repairs the shared inbox', async () => {
+  const { rmSync } = await import('node:fs')
+  h = await startHarness()
+  const dir = join(h.home, 'shared-inbox')
+  writeFileSync(dir, 'temporarily unavailable')
+  const share = shareItem({ text: 'Article to keep', note: 'For later' })
+  h.relay.sendToBridge(share, { durable: true })
+  await h.waitNotes(1)
+  expect(h.bridge.ctx.store.getMessage(share.message.id)).toBeDefined()
+  rmSync(dir)
+  const replay = h.relay.sendToBridge({ ...share, id: newUlid() }, { durable: true })
+  await h.relay.expectFrame('ack', (a) => a.ref === replay.id && a.stage === 'consumed', { direction: 'from_bridge' })
+  expect(
+    existsSync(dir) && readdirSync(dir).some((f) => readFileSync(join(dir, f), 'utf8').includes(share.share_id)),
+  ).toBe(true)
+  expect(h.notes.filter((n) => n.meta.kind === 'share')).toHaveLength(1)
+})

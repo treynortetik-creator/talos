@@ -261,3 +261,28 @@ describe('github notifications poller', () => {
     ).toEqual({ ok: false, reason: 'poll_only' })
   })
 })
+
+it('delivers a new RSS item whose long GUID differs at the end', async () => {
+  const rss = getIntegration('rss')
+  const prefix = 'https://example.com/posts/' + 'a'.repeat(250)
+  const feed = (id: string) => fixture('rss/fixtures/feed.xml').replace('post-2', prefix + id)
+  const { f } = fakeFetch([{ body: feed('1') }, { body: feed('2') }])
+  const input = ctx({ extra: { feed_url: 'https://example.com/feed' }, fetch: f })
+  const first = await rss.poll!(input)
+  const second = await rss.poll!({ ...input, cursor: first.cursor })
+  expect(second.deliveries).toHaveLength(1)
+})
+
+it('keeps old RSS items silent when the first item leaves a long feed', async () => {
+  const rss = getIntegration('rss')
+  const ids = Array.from({ length: 201 }, (_, i) => i)
+  const feed = (ids: number[]) =>
+    '<rss version="2.0"><channel><title>Feed</title>' +
+    ids.map((id) => '<item><guid>post-' + id + '</guid><title>Post ' + id + '</title></item>').join('') +
+    '</channel></rss>'
+  const { f } = fakeFetch([{ body: feed(ids) }, { body: feed(ids.slice(1)) }])
+  const input = ctx({ extra: { feed_url: 'https://example.com/feed' }, fetch: f })
+  const first = await rss.poll!(input)
+  const second = await rss.poll!({ ...input, cursor: first.cursor })
+  expect(second.deliveries.map((d) => d.json)).toEqual([])
+})

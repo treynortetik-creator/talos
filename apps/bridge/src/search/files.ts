@@ -37,25 +37,25 @@ export class FileIndexer {
     const rows = db
       .query("SELECT media_id, ord FROM fts_files WHERE state = 'pending' ORDER BY ord LIMIT ?")
       .all(FILES_PER_TICK) as Array<{ media_id: string; ord: number }>
-    const mark = db.query('UPDATE fts_files SET state = ? WHERE media_id = ?')
+    const mark = db.query('UPDATE fts_files SET state = ? WHERE ord = ? AND media_id = ?')
     for (const r of rows) {
       const hwm = Number(this.store.kvGet(KV_HWM) ?? 0) || 0
       const row = db.query('SELECT 1 FROM msg_fts WHERE rowid = ?').get(r.ord)
       if (!row) {
         // the message itself is not indexed yet: wait, unless it is gone for good
-        if (r.ord <= hwm) mark.run('skipped', r.media_id)
+        if (r.ord <= hwm) mark.run('skipped', r.ord, r.media_id)
         continue
       }
       const text = this.read(r.media_id)
       if (text === null) {
-        mark.run('skipped', r.media_id)
+        mark.run('skipped', r.ord, r.media_id)
         continue
       }
       db.transaction(() => {
         db.query(
           "UPDATE msg_fts SET files = CASE WHEN files = '' THEN ? ELSE files || char(10) || ? END WHERE rowid = ?",
         ).run(text, text, r.ord)
-        mark.run('done', r.media_id)
+        mark.run('done', r.ord, r.media_id)
       })()
     }
     const left = db.query("SELECT 1 FROM fts_files WHERE state = 'pending' LIMIT 1").get()

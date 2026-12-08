@@ -3,7 +3,7 @@
 // file the hub writes after a verified hello; and the wake file the hub drops to ask for something. All 0600 in 0700 folders.
 // Pure apart from the files under the given Talos home; the manager that uses them is workers.ts.
 import { randomBytes } from 'node:crypto'
-import { readFileSync, realpathSync, renameSync, rmSync } from 'node:fs'
+import { realpathSync, renameSync, rmSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import {
   NONCE_BYTES,
@@ -21,7 +21,7 @@ import {
   WorkersFile,
   type WorkersFileT,
 } from '@talos-app/protocol'
-import { ensureDir, writeFileAtomic } from '../fsutil.ts'
+import { ensureDir, smallText, writeFileAtomic } from '../fsutil.ts'
 import { workerDir, workersJsonPath } from '../worker/files.ts'
 import { type CutFields, type CutTurn, cutFields } from './cut-turn.ts'
 
@@ -116,8 +116,8 @@ export function writeNonce(home: string, threadId: string, nonce: string): void 
 export function readNonce(home: string, threadId: string): string | null {
   if (!isThread(threadId)) return null
   try {
-    const v = readFileSync(join(workerDir(home, threadId), WORKER_FILES.nonce), 'utf8').trim()
-    return /^[0-9a-f]{32,}$/.test(v) ? v : null
+    const v = smallText(join(workerDir(home, threadId), WORKER_FILES.nonce), 1024, true)?.trim()
+    return v && /^[0-9a-f]{32,}$/.test(v) ? v : null
   } catch {
     return null
   }
@@ -128,7 +128,7 @@ export function readReady(home: string, threadId: string): WorkerReadyT | null {
   if (!isThread(threadId)) return null
   try {
     const r = WorkerReady.safeParse(
-      JSON.parse(readFileSync(join(workerDir(home, threadId), WORKER_FILES.ready), 'utf8')),
+      JSON.parse(smallText(join(workerDir(home, threadId), WORKER_FILES.ready), 4096, true) ?? 'null'),
     )
     return r.success && r.data.thread_id === threadId ? r.data : null
   } catch {
@@ -164,7 +164,7 @@ export function takeWake(home: string, threadId: string): WakeFileT | null {
     }
     let got: WakeFileT | null = null
     try {
-      const r = WakeFile.safeParse(JSON.parse(readFileSync(taken, 'utf8')))
+      const r = WakeFile.safeParse(JSON.parse(smallText(taken, 4096, true) ?? 'null'))
       got =
         r.success && r.data.thread_id === threadId && !(file === WORKER_FILES.control && r.data.action === 'pointer')
           ? r.data

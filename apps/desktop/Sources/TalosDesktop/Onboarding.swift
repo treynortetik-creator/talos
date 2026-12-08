@@ -24,8 +24,14 @@ final class OnboardingModel: ObservableObject {
   /// The same check again, after a sign-in or a fix finished.
   func recheck() { if let c = lastConfig { refresh(config: c, setupDone: lastSetupDone) } }
 
+  /// Main runs on the SDK (read from desktop.json at each check) and the SDK host says it is up (from the controller's status).
+  private(set) var mainOnSdk = false
+  private(set) var sdkMainUp = false
+  /// Where the checks read the SDK facts: the controller's own words, set by the screen that owns the model. Nothing is held between checks.
+  var sdkFacts: () -> (onSdk: Bool, up: Bool) = { (false, false) }
+
   func fix(for id: String) -> PrereqPlan.Fix? {
-    PrereqPlan.fix(for: id, brew: found?.brew, existingPath: id == "tmux" ? found?.tmux?.path : nil)
+    PrereqPlan.fix(for: id, brew: found?.brew, existingPath: id == "tmux" ? found?.tmux?.path : nil, onSdk: mainOnSdk)
   }
 
   func runFix(_ fix: PrereqPlan.Fix) {
@@ -50,6 +56,7 @@ final class OnboardingModel: ObservableObject {
     checking = true
     lastConfig = config
     lastSetupDone = setupDone
+    let sdk = sdkFacts()
     generation += 1
     let mine = generation
     let home = NSHomeDirectory()
@@ -79,10 +86,12 @@ final class OnboardingModel: ObservableObject {
           bridgeEnvPresent: FileManager.default.fileExists(atPath: appHome + "/bridge.env"), agentDir: config.agentDir,
           agentDirTrusted: FirstRun.trust(setupDone: setupDone, confirmedAt: config.session.confirmedAt), home: home,
           talosAppFound: cliFound, setupDone: setupDone, agentFolderProblem: folder.isProblem ? folder.text : nil,
-          paths: paths, bunVersion: found.bun?.version))
+          paths: paths, bunVersion: found.bun?.version, mainOnSdk: sdk.onSdk, sdkMainUp: sdk.up))
       await MainActor.run {
         guard mine == self.generation else { return }  // a newer check already landed
         self.rows = rows
+        self.mainOnSdk = sdk.onSdk
+        self.sdkMainUp = sdk.up
         self.auth = auth
         if case .finished(let o) = ClaudeSignInCoordinator.shared.state, ClaudeSignInPlan.isStale(outcome: o, authSignedIn: auth) {
           ClaudeSignInCoordinator.shared.reset()
@@ -175,7 +184,10 @@ struct AdvancedSetupView: View {
     .padding()
     }
     .frame(minWidth: 520, minHeight: 480, alignment: .topLeading)
-    .onAppear { ob.refresh(config: model.supervisor.currentConfig(), setupDone: model.configured) }
+    .onAppear {
+      ob.sdkFacts = { [model] in (model.mainOnSdkNow, model.supervisor.status.mainRuntime == .sdk && model.supervisor.status.sdkMainUp) }
+      ob.refresh(config: model.supervisor.currentConfig(), setupDone: model.configured)
+    }
     .onChange(of: ob.auth) { flow.signedIn = ob.auth }
     // Import or Adopt just made the setup: the first row turns green without pressing Check again.
     .onChange(of: model.configRevision) {

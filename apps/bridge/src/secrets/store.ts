@@ -263,7 +263,9 @@ export function fileSecretStore(dir: string, opts: FileStoreOptions = {}): Secre
     let st: ReturnType<typeof lstatSync>
     try {
       st = lstatSync(dir)
-    } catch {
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT')
+        throw new SecretError('unavailable', 'the secrets folder cannot be accessed')
       if (!create) return false
       mkdirSync(dir, { recursive: true, mode: 0o700 })
       st = lstatSync(dir)
@@ -433,7 +435,7 @@ export async function openSecretStore(opts: OpenSecretStoreOptions): Promise<Sec
   const chosen: SecretBackend = probe === 'stores' ? 'secret_service' : 'file_0600'
   // whoever wrote the choice first wins; a process that lost the race uses the winner's choice, not its own
   const winner = writeChoiceOnce(opts.home, choicePath, chosen)
-  return (await use(winner)) ?? (chosen === 'secret_service' ? keyring() : file())
+  return (await use(winner)) ?? unavailableStore(chosen, 'the secret backend choice could not be saved or read')
 }
 
 function sessionBus(env: NodeJS.ProcessEnv, runtimeDir?: string): string | undefined {
@@ -469,7 +471,7 @@ async function reachable(spawn: SecretSpawn, bus: string): Promise<boolean> {
  */
 async function probeKeyring(spawn: SecretSpawn, bus: string): Promise<'stores' | 'none' | 'busy'> {
   const env = { DBUS_SESSION_BUS_ADDRESS: bus }
-  const account = `probe-${process.pid}`
+  const account = `probe-${crypto.randomUUID()}`
   const args = ['service', PROBE_SERVICE, 'account', account]
   let r: SecretSpawnResult
   try {

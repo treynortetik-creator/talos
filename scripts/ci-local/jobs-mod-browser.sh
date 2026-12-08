@@ -152,6 +152,65 @@ pw_fail_summary() { # pw_fail_summary <log> [max lines]
       if (shown < nf) print "  ... " (nf - shown) " more failures not shown; see the log"
     }'
 }
+# The browser job's own budget for Titan's slot (issue 437): how long it waits, in all, before it says "not tested". ONE deadline,
+# counted from the start of ci-local.sh (CI_WAIT_UNTIL, set there for a run of the browser job alone): it covers the wait for a slot
+# (ci_acquire_slot, whose own hour restarts while a turn or a push run holds it back), the wait for the commit's lock, the setup and the
+# browser install, and the heavy lock (the suites mutex gets what is left). The step limit counts this wait, the run and a margin
+# (ci-runner.yml: browser-titan), so a long queue behind another lane can no longer eat the run's own time. Where ci-local.sh did not
+# set it (this function run alone) the clock starts when the mutex is asked for. CI_BROWSER_LOCK_WAIT seconds (default 2700, as
+# CI_PART_LOCK_WAIT_MAX); never more than the machine's CI_LOCK_TIMEOUT, whose 0 ("as long as it takes", a push gate's) does not
+# apply here. After the wait the tests have their own limit, CI_BROWSER_RUN_LIMIT (default 4800 s = 80 min): browser_run.
+browser_lock_wait() {
+  local w="${CI_BROWSER_LOCK_WAIT:-2700}" cap="${CI_LOCK_TIMEOUT:-3600}"
+  case "$w" in '' | *[!0-9]* | 0) w=2700 ;; esac
+  case "$cap" in '' | *[!0-9]* | 0) ;; *) [ "$((10#$w))" -le "$((10#$cap))" ] || w="$cap" ;; esac
+  echo "$((10#$w))"
+}
+browser_wait_begin() { # ci-local.sh, as the run asks for its slot (T_ASKED): the one deadline, for the browser job alone
+  CI_WAIT_UNTIL=""
+  [ "$JOBS" != browser ] || CI_WAIT_UNTIL=$((T_ASKED + $(browser_lock_wait)))
+}
+no_slot_in_time() { # the wait deadline passed before the run had its slot (or the commit's lock): say so, post it, end
+  local w; w="$(browser_lock_wait_said "$(browser_lock_wait)")"
+  echo "ci-local: no Titan slot within $w"
+  post browser error "not tested: RUNNER: no Titan slot within $w on $WHERE"
+  [ ${#POSTFAIL[@]} -eq 0 ] || exit 1
+  exit 0
+}
+browser_past_deadline() { # browser_past_deadline <log> <wait seconds>: the wait deadline passed before the heavy lock was asked for: the no-slot answer
+  not_run "$1" "the wait deadline passed before the heavy lock was asked for" $BROWSER_STEPS
+  echo "not tested: RUNNER: no Titan slot within $(browser_lock_wait_said "$2") on $WHERE" | tee -a "$1" > "$RESULTS/browser.refused"
+}
+browser_run_limit() { # the tests' own limit, in seconds: CI_BROWSER_RUN_LIMIT, default 4800 (80 min)
+  local l="${CI_BROWSER_RUN_LIMIT:-4800}"
+  case "$l" in '' | *[!0-9]* | 0) l=4800 ;; esac
+  echo "$((10#$l))"
+}
+# browser_run <log> <cmd...>: `run` (the same "+ cmd" and "[step]" lines in the log, which the shadow comparison and the tests read), but
+# the command is stopped when the run's own time (BROWSER_T_UNTIL, set by browser_tests) is used up, and one that finds it used up
+# before it starts is not run. Either leaves "$RESULTS/browser.limit", which job_browser answers as "not tested", never red: a hung run
+# is no failed assertion. (ci_group_limit: a command, not a function; the tests run in a group of their own, stopped whole; its 142 is the timeout.)
+browser_run() {
+  local log="$1" t rc left; shift
+  kill -0 "$$" 2>/dev/null || return 1 # the run is gone, as in run
+  echo "+ $*" >> "$log"
+  t=$(date +%s)
+  left=$((${BROWSER_T_UNTIL:-0} - t))
+  if [ "$left" -le 0 ]; then
+    : > "$RESULTS/browser.limit"
+    echo "browser: the run's limit ($(browser_lock_wait_said "$(browser_run_limit)")) is used up; not run: $*" >> "$log"
+    rc=124
+  else
+    ci_group_limit "$left" "$@" >> "$log" 2>&1
+    rc=$?
+    [ "$rc" != 142 ] || : > "$RESULTS/browser.limit"
+  fi
+  echo "[step] $(($(date +%s) - t))s exit $rc: $*" >> "$log"
+  return $rc
+}
+browser_lock_wait_said() { # browser_lock_wait_said <seconds>: "45 min" for whole minutes, else "90s"
+  if [ "$(($1 % 60))" = 0 ]; then echo "$(($1 / 60)) min"; else echo "$1s"; fi
+}
 BROWSER_STEPS="test:browser test:e2e" # for the NOT RUN lines of a browser job that could not start them
 # The browser job's tests, run under ci_mutex (job_browser): the same shell, so the globals BROWSER_T_* carry what it needs in
 # (the e2e packages to run, the shadow flag) and what happened back out (which part failed, where the tests' own output starts).
@@ -161,20 +220,21 @@ browser_tests() { # browser_tests <log>: under the lock, mark that the tests sta
   # one line in the log, wait or not, as browser-e2e's: the tests' own time is told from the wait
   echo "browser: lock wait $(($(date +%s) - ${BROWSER_T_ASKED:-$(date +%s)}))s"
   BROWSER_T_MARK="$(wc -c < "$log" | tr -d ' ')" # the tests' own output starts here (the install lines before it say "playwright install")
+  BROWSER_T_UNTIL=$(($(date +%s) + $(browser_run_limit))) # the run's own limit starts here, with the slot had
   # One failing part never hides the next: the protocol browser suite, then every e2e package (--no-bail, so a web
   # failure does not stop the relay or e2e package after it). The job fails if any part did.
-  run "$log" pnpm test:browser || BROWSER_T_OTHER=1
+  browser_run "$log" pnpm test:browser || BROWSER_T_OTHER=1
   if [ "${CI_BROWSER_LINUX:-}" = 1 ] && [ -z "${CI_BROWSER_E2E_PART:-}" ] && [ -z "$BROWSER_T_SHADOW" ]; then
     # Titan's whole browser job (docs/CI-MACHINES.md, "Browser CI on Titan"): the @mac-only tests run nowhere on Linux, web without
     # them and the other packages as they are
-    run "$log" pnpm -r --workspace-concurrency=1 --no-bail --if-present "${E2E_HERE[@]}" test:e2e --grep-invert "$MAC_ONLY_TAG" || { BROWSER_T_E2E=1; BROWSER_T_HERE=1; }
-    run "$log" pnpm -r --workspace-concurrency=1 --no-bail --if-present "${E2E_THERE[@]}" test:e2e || { BROWSER_T_E2E=1; BROWSER_T_HERE=1; }
+    browser_run "$log" pnpm -r --workspace-concurrency=1 --no-bail --if-present "${E2E_HERE[@]}" test:e2e --grep-invert "$MAC_ONLY_TAG" || { BROWSER_T_E2E=1; BROWSER_T_HERE=1; }
+    browser_run "$log" pnpm -r --workspace-concurrency=1 --no-bail --if-present "${E2E_THERE[@]}" test:e2e || { BROWSER_T_E2E=1; BROWSER_T_HERE=1; }
   else
-    run "$log" pnpm -r --workspace-concurrency=1 --no-bail --if-present ${BROWSER_T_ONLY[@]+"${BROWSER_T_ONLY[@]}"} test:e2e || { BROWSER_T_E2E=1; BROWSER_T_HERE=1; }
+    browser_run "$log" pnpm -r --workspace-concurrency=1 --no-bail --if-present ${BROWSER_T_ONLY[@]+"${BROWSER_T_ONLY[@]}"} test:e2e || { BROWSER_T_E2E=1; BROWSER_T_HERE=1; }
   fi
   if [ -n "$BROWSER_T_SHADOW" ]; then
     echo "e2e-shadow: web ended at $(date +%s)" >> "$log"
-    run "$log" pnpm -r --workspace-concurrency=1 --no-bail --if-present "${E2E_THERE[@]}" test:e2e || { rc=$?; BROWSER_T_E2E=1; }
+    browser_run "$log" pnpm -r --workspace-concurrency=1 --no-bail --if-present "${E2E_THERE[@]}" test:e2e || { rc=$?; BROWSER_T_E2E=1; }
     echo "e2e-shadow: the other e2e packages ended with exit $rc" >> "$log"
   fi
   return 0
@@ -209,11 +269,27 @@ job_browser() {
     BROWSER_T_ONLY=(${only[@]+"${only[@]}"}) BROWSER_T_SHADOW="$shadow" BROWSER_T_OTHER=0 BROWSER_T_E2E=0 BROWSER_T_HERE=0 BROWSER_T_MARK=0
     rm -f "$RESULTS/browser.started"
     BROWSER_T_ASKED=$(date +%s)
+    # the wait has its own budget (browser_lock_wait), one deadline from the start of ci-local.sh (CI_WAIT_UNTIL): what the slot, the
+    # setup and the install used is gone from it, and the mutex gets the rest (at least a second: a lock that is free is taken). The
+    # run that follows is not shortened by it, and a job that never got Titan's slot in that time says so, in minutes
+    local lock_cap="$CI_LOCK_TIMEOUT" lock_wait left
+    lock_wait="$(browser_lock_wait)"
+    left=$((${CI_WAIT_UNTIL:-$((BROWSER_T_ASKED + lock_wait))} - $(date +%s)))
+    # the deadline passed while setup, the builds or the install ran (a slot had late): a free lock is not taken after it, the run is not started
+    [ "$left" -ge 1 ] || { browser_past_deadline "$log" "$lock_wait"; return 1; }
+    CI_LOCK_TIMEOUT="$left"
+    rm -f "$RESULTS/browser.limit"
     run "$log" ci_mutex "$LOCKS" suites browser_tests "$log"
+    CI_LOCK_TIMEOUT="$lock_cap"
     if [ ! -f "$RESULTS/browser.started" ]; then
       not_run "$log" "the heavy lock was not had in time" $BROWSER_STEPS
       # RUNNER: so ci-runner.sh redispatch (main-queue.sh, ci_redispatch) asks for it again, within CI_REDISPATCH_MAX
-      echo "not tested: RUNNER: the heavy lock was not had in time on $WHERE" | tee -a "$log" > "$RESULTS/browser.refused"
+      echo "not tested: RUNNER: the heavy lock was not had in time on $WHERE (no Titan slot within $(browser_lock_wait_said "$lock_wait"))" | tee -a "$log" > "$RESULTS/browser.refused"
+      return 1
+    fi
+    if [ -f "$RESULTS/browser.limit" ]; then
+      # the tests ran past their own limit (or it was used up before the next command): no verdict, never red. Not RUNNER: a rerun of a hang is no help
+      echo "not tested: the browser run was stopped at its limit of $(browser_lock_wait_said "$(browser_run_limit)") on $WHERE" | tee -a "$log" > "$RESULTS/browser.refused"
       return 1
     fi
     other=$BROWSER_T_OTHER e2e=$BROWSER_T_E2E here=$BROWSER_T_HERE mark=$BROWSER_T_MARK

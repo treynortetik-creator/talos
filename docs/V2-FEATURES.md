@@ -894,8 +894,10 @@ Meta: `share_id`, `share_source`, files as `file_path*` (never `file_name`: a sh
   - `mem_fts(title, body)`, using the same tokenizer and `fts-query.ts`, the V3.1 probe, and the same isolation (it's a
     separate DB, so an index failure can't touch history).
   - `title` = frontmatter `title:`, else the first `# `, else the file name.
-- **Freshness:** a scan at start; `fs.watch(root, {recursive:true})` debounced 2 s; a 5-min mtime/size poll; rebuild
-  when `memory.json` changes.
+- **Freshness:** Talos scans at startup and rebuilds when `memory.json` changes. Recursive watch events trigger a scan
+  after a 2 s debounce. To catch missed events, Talos also checks the first 2,000 visited folders in walk order every
+  second while watching and the memory browser are on. A check taking over 20 ms doubles the interval, up to 60 s.
+  A faster check restores the 1 s interval. The 5-minute mtime/size poll covers all folders in the walk.
 - **Caps:** 20,000 files, 200 MB of text, `max_file_kb` per file. Over a cap → `truncated`.
 - **Frames byte-fit** (V1.3), using the `history.page` loop (`inbound.ts`, the "relay hangs up" comment):
   - **Listing:** entries are added until the frame would exceed `MAX_FRAME_BYTES − 2 KiB`, then `next_cursor` (the

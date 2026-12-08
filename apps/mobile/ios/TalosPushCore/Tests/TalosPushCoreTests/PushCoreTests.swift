@@ -167,6 +167,53 @@ final class PushCoreIosWiringTests: XCTestCase {
         PushCore.notificationCategories().first { $0.identifier == category }?.actions ?? []
     }
 
+    func testApprovalRequiresAlwaysVisiblePreviews() {
+        for (setting, allows) in [(UNShowPreviewsSetting.always, true), (.whenAuthenticated, false), (.never, false)] {
+            XCTAssertEqual(PushCore.canApprove(previews: setting), allows)
+        }
+        for button in [PushCore.approveButton, PushCore.approveLowButton, PushCore.approveCardButton] {
+            XCTAssertTrue(PushCore.isApproval(identifier: button.identifier))
+        }
+        XCTAssertFalse(PushCore.isApproval(identifier: PushCore.replyButton.identifier))
+        XCTAssertFalse(PushCore.isApproval(identifier: PushCore.openButton.identifier))
+    }
+
+    /// The delegate's whole decision for a pressed button, for every preview setting and every approval button (#445 R1-2): only
+    /// Always lets an Approve through; a refused Approve that iOS ran in the background (no app shown) also tells the owner (R1-1).
+    func testApprovalGateForEveryPreviewSettingAndApproval() {
+        let expected: [(PushButton, UNShowPreviewsSetting, PushCore.ApprovalGate)] = [
+            (PushCore.approveButton, .always, .proceed),
+            (PushCore.approveButton, .whenAuthenticated, .openInstead),
+            (PushCore.approveButton, .never, .openInstead),
+            (PushCore.approveLowButton, .always, .proceed),
+            (PushCore.approveLowButton, .whenAuthenticated, .openInsteadAndNotify),
+            (PushCore.approveLowButton, .never, .openInsteadAndNotify),
+            (PushCore.approveCardButton, .always, .proceed),
+            (PushCore.approveCardButton, .whenAuthenticated, .openInsteadAndNotify),
+            (PushCore.approveCardButton, .never, .openInsteadAndNotify),
+        ]
+        for (button, setting, gate) in expected {
+            XCTAssertEqual(PushCore.approvalGate(identifier: button.identifier, previews: setting), gate, "\(button.identifier) \(setting.rawValue)")
+        }
+        // not an approval: never held, whatever the setting
+        for button in [PushCore.openButton, PushCore.replyButton] {
+            for setting in [UNShowPreviewsSetting.always, .whenAuthenticated, .never] {
+                XCTAssertEqual(PushCore.approvalGate(identifier: button.identifier, previews: setting), .proceed)
+            }
+        }
+        XCTAssertEqual(PushCore.approvalGate(identifier: "TALOS_ACT_SOMETHING_NEW", previews: .never), .proceed)
+        // the notice names no card content, only what to do
+        XCTAssertEqual(PushCore.previewsHiddenNotice, "Notification previews are hidden. Open Talos to review this card.")
+    }
+
+    func testReviewOpensEveryCardAndKeepsOtherCategories() {
+        for category in [PushCore.cardCategory, RichPush.cardLowCategory, RichPush.cardActCategory] {
+            XCTAssertEqual(PushCore.reviewCategory(for: category), "TALOS_OPEN")
+        }
+        XCTAssertEqual(PushCore.reviewCategory(for: RichPush.replyCategory), RichPush.replyCategory)
+        XCTAssertEqual(PushCore.reviewCategory(for: "TALOS_OPEN"), "TALOS_OPEN")
+    }
+
     func testEveryButtonThatNeedsAnUnlockedPhoneAsksIosForOne() {
         // Built the way the app builds them (the real UNNotificationAction values), not read off the model flag.
         var checked = 0

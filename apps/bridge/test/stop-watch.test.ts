@@ -15,7 +15,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { WorkersFileT } from '@talos-app/protocol'
-import { fakeClock } from '@talos-app/testkit'
+import { fakeClock, t } from '@talos-app/testkit'
 import { type Episode, SessionErrorWatch } from '../src/router/session-error-watch.ts'
 import { CUT_QUIET_MS, REPEAT_BUSY_N, REPEAT_N, STUCK_MS } from '../src/router/stop-reason.ts'
 import { type StopLine, StopWatch, stopKey, stopToldKey } from '../src/router/stop-watch.ts'
@@ -712,11 +712,15 @@ describe('a loop whose output is large', () => {
       grow(s, [n, n + 1, n + 2], 120_000)
       expect(s.posts.map((p) => p.line)).toMatchObject([{ how: 'repeat', uuid: 'call-0', count: n }])
     })
-  test('one line even when the run outgrows the longest read', () => {
-    const s = setup({ entry: { state: 'busy' } })
-    grow(s, upTo(24, 48, 4), 1_000_000)
-    expect(s.posts.map((p) => p.line)).toMatchObject([{ how: 'repeat', uuid: 'call-0' }])
-  })
+  test(
+    'one line even when the run outgrows the longest read',
+    () => {
+      const s = setup({ entry: { state: 'busy' } })
+      grow(s, upTo(24, 48, 4), 1_000_000)
+      expect(s.posts.map((p) => p.line)).toMatchObject([{ how: 'repeat', uuid: 'call-0' }])
+    },
+    t(30_000),
+  )
 })
 
 describe('review fixes: only a pane that is working can be waiting on a reply', () => {

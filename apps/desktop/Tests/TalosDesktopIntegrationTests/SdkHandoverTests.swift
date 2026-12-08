@@ -39,7 +39,16 @@ struct SdkHandoverTests {
   @Test func aLivePaneGoesToTheRunnerAtIdleWithItsIdAndTheEntryGoesLast() throws {
     let r = try WorkerRig(scenario: "review-worker.sh")
     defer { r.teardown() }
+    // The worker can report ready before its input box is on screen.
+    let box = r.root + "/show-box"
+    r.env["FAKE_RV_BOX_FILE"] = box
+    r.makeManager()
     let sid = try liveTrip(r)
+    try "".write(toFile: box, atomically: true, encoding: .utf8)
+    try #require(ticks(r, 20) {
+      guard let trip = r.entry("trip") else { return false }
+      return trip.state == "live" && trip.pointer_owed_until == nil && r.typedLines.count == 1
+    }, "pane never settled its wake: \(r.why("trip"))")
     try config(r, trip: ",\"runtime\":\"sdk\"")
     #expect(ticks(r, 30) { r.entry("trip") == nil }, "never handed over: \(r.why("trip"))")
     let h = try #require(SdkHandoff.peek(talosHome: r.talosHome, thread: "trip"), "no session-handoff")

@@ -593,7 +593,9 @@
       "run/main-sdk-switch-first",
       "run/main-sdk-switch-told",
       "run/main-app-pane",
-      "run/main-sdk-live"
+      "run/main-sdk-live",
+      "sdk-host/login-env.json",
+      "workers"
     ],
     "denyWrite": [
       "bridge.env",
@@ -657,11 +659,11 @@
       "run/main-sdk-live",
       "supervisor.json",
       "launch",
-      "sandbox",
       "workers",
       "workers.json",
       "sdk-workers.json",
-      "threads"
+      "threads",
+      "sandbox"
     ],
     "mcpCwd": "/",
     "mcpFiles": {
@@ -820,7 +822,11 @@
           "<BASE>/TalosHome/run/main-app-pane",
           "<base>/taloshome/run/main-app-pane",
           "<BASE>/TalosHome/run/main-sdk-live",
-          "<base>/taloshome/run/main-sdk-live"
+          "<base>/taloshome/run/main-sdk-live",
+          "<BASE>/TalosHome/sdk-host/login-env.json",
+          "<base>/taloshome/sdk-host/login-env.json",
+          "<BASE>/TalosHome/workers",
+          "<base>/taloshome/workers"
         ],
         "denyWrite": [
           "<BASE>/TalosHome/bridge.env",
@@ -945,8 +951,6 @@
           "<base>/taloshome/supervisor.json",
           "<BASE>/TalosHome/launch",
           "<base>/taloshome/launch",
-          "<BASE>/TalosHome/sandbox",
-          "<base>/taloshome/sandbox",
           "<BASE>/TalosHome/workers",
           "<base>/taloshome/workers",
           "<BASE>/TalosHome/workers.json",
@@ -955,6 +959,8 @@
           "<base>/taloshome/sdk-workers.json",
           "<BASE>/TalosHome/threads",
           "<base>/taloshome/threads",
+          "<BASE>/TalosHome/sandbox",
+          "<base>/taloshome/sandbox",
           "<BASE>/Agent/.claude",
           "<base>/agent/.claude",
           "<BASE>/Agent/.mcp.json",

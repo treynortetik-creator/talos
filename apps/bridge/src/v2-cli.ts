@@ -4,7 +4,7 @@
 import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { ShareTokenId } from '@talos-app/protocol'
+import { newUlid, ShareTokenId } from '@talos-app/protocol'
 import { BridgeRelay, type RelayCalls } from './cli-link.ts'
 import type { CliDeps } from './cli-main.ts'
 import type { BridgeEnv } from './config.ts'
@@ -176,12 +176,23 @@ async function shareShortcut(env: BridgeEnv, args: string[], io: IO, deps: CliDe
   })
 
   const dir = join(env.home, 'shortcuts')
-  ensureDir(dir)
-  const stem = `talos-share-${slug(values.label ?? 'iPhone')}-${day}`
+  const stem = `talos-share-${slug(values.label ?? 'iPhone')}-${newUlid()}-${day}`
   // `shortcuts sign` only reads a file named *.shortcut; an XML property list under that name is fine.
   const plistPath = join(dir, `${stem}.unsigned.shortcut`)
   const shortcutPath = join(dir, `${stem}.shortcut`)
-  writeFileAtomic(plistPath, buildShortcutPlist({ relayUrl, secret, files, askForNote: true }), 0o600)
+  try {
+    ensureDir(dir)
+    writeFileAtomic(plistPath, buildShortcutPlist({ relayUrl, secret, files, askForNote: true }), 0o600)
+  } catch (writeError) {
+    try {
+      await http.revokeShareToken(token.id)
+    } catch (cleanupError) {
+      io.err(
+        `Could not revoke share link ${token.id}: ${(cleanupError as Error).message}. Retry: talos-app share revoke ${token.id}`,
+      )
+    }
+    throw writeError
+  }
 
   io.out(
     `Share link "${label}" (${token.id}) created for device ${deviceId}${files ? ', photos and files allowed' : ''}.`,

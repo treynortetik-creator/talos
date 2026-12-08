@@ -126,6 +126,22 @@ describe('the interruption tracker', () => {
     }
   })
 
+  it('lets an interruption queued behind an overdue pause timer claim the pause on wake', () => {
+    vi.useFakeTimers()
+    try {
+      const { c, clock } = tracker()
+      const emit = vi.fn()
+      c.hold(emit)
+      clock.t += 20 * 60_000
+      vi.advanceTimersByTime(INTERRUPTION_PAIR_MS)
+      c.report(() => {})
+      vi.advanceTimersByTime(INTERRUPTION_PAIR_MS)
+      expect(emit.mock.calls).toEqual([[true]])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('a held pause is recorded after the pairing window, or logged when a report is already pending or begins in the window', () => {
     vi.useFakeTimers()
     try {

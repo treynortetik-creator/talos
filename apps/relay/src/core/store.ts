@@ -21,6 +21,8 @@ import { openJson, sealJson } from './crypto.ts'
 import { heldProblemsToKeep, outboxTtl, waitingProblems } from './held-problems.ts'
 import { type OpenedOutboxRow, outboxAllRows, outboxDepthOf, outboxDueRows } from './outbox-rows.ts'
 
+import { dropPushLast } from './push-last.ts'
+
 export type Audience = 'app' | 'bridge' | 'both'
 export type StoredFrame = Record<string, unknown> & {
   type: string
@@ -781,10 +783,14 @@ export class Store {
   deletePushDeviceByDevice(deviceId: string): void {
     this.db.prepare('delete from core_push_devices where device_id = ?').run(deviceId)
   }
-  deletePushDeviceByToken(token: string): void {
-    this.db
-      .prepare('delete from core_push_devices where token_hash = ?')
-      .run(createHash('sha256').update(token).digest('hex'))
+  deleteGonePushDevice({ deviceId, token }: PushDevice): void {
+    const hash = createHash('sha256').update(token).digest('hex')
+    this.db.transaction(() => {
+      const removed = this.db
+        .prepare('delete from core_push_devices where device_id = ? and token_hash = ?')
+        .run(deviceId, hash)
+      if (removed.changes) dropPushLast(this.db, deviceId)
+    })()
   }
   hasPushDevice(deviceId: string): boolean {
     return Boolean(this.db.prepare('select 1 from core_push_devices where device_id = ?').get(deviceId))

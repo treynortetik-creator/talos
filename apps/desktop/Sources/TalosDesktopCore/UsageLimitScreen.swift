@@ -261,7 +261,7 @@ public enum UsageLimitScreen {
     guard !parts.isEmpty else { return nil }
     var out = parts.joined(separator: ", ")
     // the system's own name for a zone it knows, never the screen's spelling
-    if let zone = group(8).flatMap(TimeZone.init(identifier:)) { out += " (\(zone.identifier))" }
+    if let name = group(8), let zone = screenZone(name) { out += " (\(name.uppercased() == "UTC" ? "UTC" : zone.identifier))" }
     return out
   }
 
@@ -280,8 +280,16 @@ public enum UsageLimitScreen {
   /// The most days each month can have (February: 29, so a leap day is still a day).
   static let monthDays = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
 
+  /// The zone a screen's brackets name: "(UTC)" in any case is UTC (kept spelled "UTC"), else a zone the system knows.
+  static func screenZone(_ name: String) -> TimeZone? {
+    name.uppercased() == "UTC" ? TimeZone(identifier: "UTC") : TimeZone(identifier: name)
+  }
+
+  /// A reset this recently past is still the one the screen means (it has not been redrawn yet), not tomorrow's: the bridge's grace.
+  static let justPassed: TimeInterval = 3600
+
   /// `needs_you.resets_at`: the reset `resets` names (`Info.resets`, Talos's own spelling of it), as the next such moment strictly after
-  /// `read` (when the screen was read), in the zone it names, else in `zone` (the Mac's own). A day with no clock time names no moment,
+  /// `read` (when the screen was read; a clock time with no day that passed less than an hour before it is that moment), in the zone it names, else in `zone` (the Mac's own). A day with no clock time names no moment,
   /// so it is nil, as is anything that does not parse.
   public static func resetsAt(_ resets: String?, after read: Date, zone: TimeZone) -> Date? {
     guard let resets, let group = resetGroups(in: "resets " + resets) else { return nil }
@@ -306,15 +314,18 @@ public enum UsageLimitScreen {
     }
     want.second = 0
     var cal = Calendar(identifier: .gregorian)
-    cal.timeZone = group(8).flatMap(TimeZone.init(identifier:)) ?? zone
-    return cal.nextDate(after: read, matching: want, matchingPolicy: .nextTime, direction: .forward)
+    cal.timeZone = group(8).flatMap(screenZone) ?? zone
+    // A time with no day that has only just passed (the screen is still up a little after it) is that moment, never the next day's:
+    // look from an hour before the read. A day always looks from the read itself.
+    let from = want.day == nil ? read.addingTimeInterval(-justPassed) : read
+    return cal.nextDate(after: from, matching: want, matchingPolicy: .nextTime, direction: .forward)
   }
 
   /// After "resets": an optional "at"/"on", an optional day (a month's name or its first three letters, a day of 1 or 2 digits), an
-  /// optional clock time (12-hour with am/pm, or 24-hour with minutes), an optional `(Area/City)`.
+  /// optional clock time (12-hour with am/pm, or 24-hour with minutes), an optional `(UTC)` or `(Area/City)`.
   static let resetsPattern = try! NSRegularExpression(
     pattern:
-      #"^\s*(?:at\s+|on\s+)?(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]{0,6}\.?\s+(\d{1,2})(?!\d),?\s*(?:at\s+)?)?(?:(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b|(\d{1,2}):(\d{2})\b)?\s*(?:\(([A-Za-z_]+(?:/[A-Za-z0-9_+\-]+){1,2})\))?"#,
+      #"^\s*(?:at\s+|on\s+)?(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]{0,6}\.?\s+(\d{1,2})(?!\d),?\s*(?:at\s+)?)?(?:(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b|(\d{1,2}):(\d{2})\b)?\s*(?:\((UTC|[A-Za-z_]+(?:/[A-Za-z0-9_+\-]+){1,2})\))?"#,
     options: [.caseInsensitive])
 
   // MARK: the lines

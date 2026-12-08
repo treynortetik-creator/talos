@@ -104,3 +104,166 @@ describe('memory index builds commit in batches', () => {
     }
   })
 })
+
+test('a blank frontmatter title falls back to the note heading in search', async () => {
+  const home = homeWithNotes(1)
+  writeFileSync(join(home, 'agent/notes/d0/n0.md'), '---\ntitle:\ntags: [work]\n---\n# Weekly plan\nfindme')
+  const svc = new MemoryBrowser({ home, clock: fakeClock(), log: nullLogger, watch: false, switchOn: () => true })
+  try {
+    await svc.idle()
+    const result = await svc.search({ q: 'findme', limit: 20, root_ids: [], cursor: null } as never)
+    expect(result.hits.map((h) => h.title)).toEqual(['Weekly plan'])
+  } finally {
+    svc.stop()
+  }
+})
+
+test('raising max_file_kb makes the rest of an unchanged note searchable', async () => {
+  const { readFileSync } = await import('node:fs')
+  const home = homeWithNotes(1)
+  const config = join(home, 'memory.json')
+  const cfg = JSON.parse(readFileSync(config, 'utf8'))
+  writeFileSync(join(home, 'agent/notes/d0/n0.md'), 'a'.repeat(1100) + ' brassband')
+  const open = () =>
+    new MemoryBrowser({ home, clock: fakeClock(), log: nullLogger, watch: false, switchOn: () => true })
+  writeFileSync(config, JSON.stringify({ ...cfg, max_file_kb: 1 }))
+  const first = open()
+  try {
+    await first.idle()
+  } finally {
+    first.stop()
+  }
+  writeFileSync(config, JSON.stringify({ ...cfg, max_file_kb: 2 }))
+  const second = open()
+  try {
+    await second.idle()
+    const query = { q: 'brassband', limit: 20, root_ids: [], cursor: null } as never
+    expect((await second.search(query)).hits.map((h) => h.path)).toEqual(['d0/n0.md'])
+  } finally {
+    second.stop()
+  }
+})
+
+test('passing the total text cap removes obsolete hits for later edited notes', async () => {
+  const home = homeWithNotes(3)
+  const open = () =>
+    new MemoryBrowser({
+      home,
+      clock: fakeClock(),
+      log: nullLogger,
+      watch: false,
+      switchOn: () => true,
+      maxTextBytes: 256,
+    })
+  const old = open()
+  const query = { q: 'zzbatchword', limit: 20, root_ids: [], cursor: null } as never
+  try {
+    await old.idle()
+    expect((await old.search(query)).hits).toHaveLength(3)
+  } finally {
+    old.stop()
+  }
+  for (let i = 0; i < 3; i++) {
+    writeFileSync(join(home, 'agent/notes/d' + i + '/n' + i + '.md'), i === 0 ? 'a'.repeat(256) : 'new')
+  }
+  const current = open()
+  try {
+    await current.idle()
+    expect((await current.search(query)).hits.map((h) => h.path)).toEqual([])
+  } finally {
+    current.stop()
+  }
+})
+
+test('a failed indexing transaction does not report a ready search index', async () => {
+  const home = homeWithNotes(2)
+  const open = () =>
+    new MemoryBrowser({
+      home,
+      clock: fakeClock(),
+      log: nullLogger,
+      watch: false,
+      switchOn: () => true,
+    })
+  const first = open()
+  try {
+    await first.idle()
+  } finally {
+    first.stop()
+  }
+  const db = new Database(memoryIndexPath(home))
+  db.exec(
+    "CREATE TRIGGER fail_insert BEFORE INSERT ON idx_files BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END",
+  )
+  db.close()
+  writeFileSync(join(home, 'agent/notes/d0/n0.md'), 'freshword')
+  const svc = open()
+  try {
+    await svc.idle()
+    const result = await svc.search({ q: 'freshword', limit: 20, root_ids: [], cursor: null } as never)
+    expect(result.hits).toEqual([])
+    expect(result.index).toBe('dirty')
+  } finally {
+    svc.stop()
+  }
+})
+
+test('deleting changed notes past the text cap commits in batches and yields between them', async () => {
+  const total = MEMORY_INDEX_BATCH * 3 + 5
+  const home = homeWithNotes(total)
+  const open = (maxTextBytes?: number) =>
+    new MemoryBrowser({ home, clock: fakeClock(), log: nullLogger, watch: false, switchOn: () => true, maxTextBytes })
+  const first = open()
+  try {
+    await first.idle()
+  } finally {
+    first.stop()
+  }
+  expect(committed(home).files).toBe(total)
+  // every note changes size, and the cap leaves no room: each old row has to go
+  for (let i = 0; i < total; i++) writeFileSync(join(home, `agent/notes/d${i % 7}/n${i}.md`), `changed ${i} longer`)
+  const svc = open(0)
+  const seen = new Set<number>()
+  let done = false
+  const watcher = (async () => {
+    while (!done) {
+      seen.add(committed(home).files)
+      await new Promise((r) => setImmediate(r))
+    }
+  })()
+  try {
+    await svc.idle()
+  } finally {
+    done = true
+    await watcher
+    svc.stop()
+  }
+  expect(committed(home)).toEqual({ files: 0, fts: 0, orphans: 0 })
+  // one transaction for all of them would show only the start and the end
+  expect(seen.size).toBeGreaterThan(2)
+})
+
+test('a v4 index still takes the older five-column upsert, and a reindex keeps its rows', async () => {
+  const home = homeWithNotes(3)
+  const svc = new MemoryBrowser({ home, clock: fakeClock(), log: nullLogger, watch: false, switchOn: () => true })
+  try {
+    await svc.idle()
+  } finally {
+    svc.stop()
+  }
+  const db = new Database(memoryIndexPath(home))
+  try {
+    db.exec("INSERT INTO idx_files (root, path, size, mtime_ms, title) VALUES ('notes', 'old.md', 1, 1, 'Old')")
+    expect(db.query("SELECT prefix_bytes AS p FROM idx_files WHERE path = 'old.md'").get()).toEqual({ p: -1 })
+  } finally {
+    db.close()
+  }
+  const again = new MemoryBrowser({ home, clock: fakeClock(), log: nullLogger, watch: false, switchOn: () => true })
+  try {
+    await again.idle()
+    await again.reindex()
+    expect(committed(home)).toEqual({ files: 3, fts: 3, orphans: 0 })
+  } finally {
+    again.stop()
+  }
+})

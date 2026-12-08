@@ -29,6 +29,8 @@ export type WorkerPortPieces = {
     launchDir: string
     identity: ConstructorParameters<typeof TmuxPtyHost>[0]['identity']
   }
+  /** What a pane start says when `tmux` is null on Linux (NO_TMUX_LINE); none on a Mac, whose panes are the app's. */
+  noTmuxLine?: string
   main: Pick<MainSupervisor, 'status' | 'signedOut' | 'launchEnv'>
   launchCfg: () => MainLaunchConfig | null
   workersEnabled: () => boolean
@@ -72,7 +74,7 @@ export function workerPortFor(a: WorkerPortPieces): WorkerPort {
               identity: t.identity,
               launchDir: t.launchDir,
             })
-          : new NoPaneHost()
+          : new NoPaneHost(a.noTmuxLine)
       },
       processes: { launchedHere: (pid, nonce) => paneIsLaunch(pid, nonce) },
     },

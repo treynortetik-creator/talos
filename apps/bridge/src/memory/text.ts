@@ -12,7 +12,7 @@ export function splitFrontmatter(text: string): { front: string; body: string } 
 /** `title:` from frontmatter, else the first `# ` heading, else the file name. */
 export function titleOf(text: string, fileName: string): string {
   const { front, body } = splitFrontmatter(text)
-  const t = /^title:\s*(.+?)\s*$/im
+  const t = /^title:[ \t]*(.*?)[ \t]*$/im
     .exec(front)?.[1]
     ?.replace(/^["']|["']$/g, '')
     .trim()

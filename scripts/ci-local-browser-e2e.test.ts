@@ -51,6 +51,8 @@ case "$*" in *"playwright install"*) [ ! -f "$HOME/no-host-deps" ] || echo "║ 
 if [ -n "\${SAY_ON:-}" ] && [[ "$* " == *"$SAY_ON"* ]]; then echo "$SAY"; fi
 # what the lock looks like to a call: the suites mutex's folders, and whether the shared flock is free (PROBE, the lock tests)
 [ -z "\${PROBE:-}" ] || echo "$* | suites=$(ls -d "$HOME"/.cache/talos-ci/locks/mutex-suites* 2>/dev/null | wc -l | tr -d ' ') shared=$(flock -n "\${CI_SHARED_LOCK:-/nonexistent/x}" true 2>/dev/null && echo free || echo held)" >> "$PROBE"
+# a slow call (setup that runs past a deadline): $SLEEP_S seconds for the calls that hold $SLEEP_ON
+[ -z "\${SLEEP_ON:-}" ] || [[ "$* " != *"$SLEEP_ON"* ]] || sleep "\${SLEEP_S:-0}"
 [ -n "\${FAIL_ON:-}" ] && [[ "$* " == *"$FAIL_ON"* ]] && exit 1
 exit 0`
 
@@ -978,6 +980,175 @@ exec @ARGV if @ARGV; exit 0;
       expect.stringMatching(/state=error .*not tested: RUNNER: the heavy lock was not had in time/),
     ])
     expect(posts.join('\n')).not.toMatch(/state=(success|failure)/)
+  })
+
+  it('issue 437: the browser job’s own lock-wait budget (CI_BROWSER_LOCK_WAIT) cuts the queue short of CI_LOCK_TIMEOUT, and the status says so', async () => {
+    const r = repo()
+    flockShim(r)
+    const lockFile = join(r.T, 'shared.lock')
+    const flock = hasFlock ? 'flock' : join(r.T, 'bin/flock')
+    const other = spawn(flock, [lockFile, 'sleep', '60'], { stdio: 'ignore' })
+    live.push(other)
+    await new Promise((ok) => setTimeout(ok, scaled(300)))
+    // CI_LOCK_TIMEOUT stays at its hour: only the browser budget ends this wait
+    const run = r.start(browserRun, {
+      ...titan,
+      CI_SHARED_LOCK: lockFile,
+      CI_BROWSER_LOCK_WAIT: '2',
+      CI_LOCK_TIMEOUT: '3600',
+    })
+    expect(await run.done, run.out()).toBe(0)
+    expect(run.out()).toContain('no Titan slot within 2s')
+    expect(r.calls().filter((l) => l.includes('test:'))).toEqual([])
+    expect(r.posts('local-ci/browser')).toEqual([
+      expect.stringMatching(/state=error .*not tested: RUNNER: .*no Titan slot within 2s/),
+    ])
+  })
+
+  it('issue 437: the budget is 45 minutes unless CI_BROWSER_LOCK_WAIT or a shorter CI_LOCK_TIMEOUT says less, and is said in minutes', () => {
+    const f = join(here, 'ci-local/jobs-mod-browser.sh')
+    const of = (env: Record<string, string>, fn = 'browser_lock_wait') =>
+      spawnSync('bash', ['-c', `. "${f}"; ${fn}`], {
+        env: { ...process.env, ...env, f },
+        encoding: 'utf8',
+      }).stdout.trim()
+    const base = { CI_BROWSER_LOCK_WAIT: '', CI_LOCK_TIMEOUT: '3600' }
+    expect(of(base)).toBe('2700')
+    expect(of({ ...base, CI_BROWSER_LOCK_WAIT: '600' })).toBe('600')
+    expect(of({ ...base, CI_BROWSER_LOCK_WAIT: '99999' })).toBe('3600') // never past the machine's own cap
+    expect(of({ ...base, CI_LOCK_TIMEOUT: '30' })).toBe('30')
+    expect(of({ ...base, CI_LOCK_TIMEOUT: '0' })).toBe('2700') // 0 is "as long as it takes" there, not here
+    expect(of({ ...base, CI_BROWSER_LOCK_WAIT: 'soon' })).toBe('2700') // not a number: the default
+    expect(of(base, 'browser_lock_wait_said 2700')).toBe('45 min')
+    expect(of(base, 'browser_lock_wait_said 90')).toBe('90s')
+  })
+
+  // Issue 437 R1-2: the browser job has ONE wait deadline from the start of ci-local.sh; the slot, the commit's lock and the heavy lock
+  // all count against it (CI_BROWSER_LOCK_WAIT). A lock held here by a process that stays alive, as another run would.
+  const heldLock = async (r: ReturnType<typeof repo>, lock: string, then = 'exec sleep 120') => {
+    mkdirSync(dirname(lock), { recursive: true })
+    const h = spawn(
+      'bash',
+      ['-c', `. "${join(r.clone, 'scripts', 'ci-local.sh')}"; ci_lock_try "$1" other && ${then}`, 'x', lock],
+      { env: { ...cleanEnv(), HOME: r.home, CI_POLL: '0.05' }, stdio: 'ignore' },
+    )
+    live.push(h)
+    await vi.waitUntil(() => existsSync(join(lock, 'owner')), { timeout: scaled(20_000), interval: 50 })
+    return h
+  }
+  // a run that never ends is a red test here, not a hung one
+  const endsWithin = (run: { done: Promise<number>; out: () => string }, ms: number) =>
+    Promise.race([run.done, new Promise<string>((ok) => setTimeout(() => ok(`still running after ${ms} ms`), ms))])
+
+  it('issue 437 R1-2: no slot within the wait budget (the slot is held by another run, and CI_LOCK_TIMEOUT is an hour): not tested, nothing run', async () => {
+    const r = repo()
+    await heldLock(r, join(r.home, '.cache/talos-ci/locks/slot-1'))
+    const run = r.start(browserRun, { ...titan, CI_BROWSER_LOCK_WAIT: '2', CI_LOCK_TIMEOUT: '3600' })
+    expect(await endsWithin(run, scaled(25_000)), run.out()).toBe(0)
+    expect(run.out()).toContain('no Titan slot within 2s')
+    expect(r.calls().filter((l) => l.includes('test:'))).toEqual([])
+    expect(r.posts('local-ci/browser')).toEqual([
+      expect.stringMatching(/state=error .*not tested: RUNNER: no Titan slot within 2s/),
+    ])
+  })
+
+  it('issue 437 R1-2: the commit’s own lock (another run testing it) counts against the same deadline', async () => {
+    const r = repo()
+    const sha = r.git(r.clone, 'rev-parse', 'HEAD')
+    await heldLock(r, join(r.home, `.cache/talos-ci/locks/sha-${sha}`))
+    const run = r.start(browserRun, { ...titan, CI_BROWSER_LOCK_WAIT: '2', CI_LOCK_TIMEOUT: '3600' })
+    expect(await endsWithin(run, scaled(25_000)), run.out()).toBe(0)
+    expect(run.out()).toContain('no Titan slot within 2s')
+    expect(r.calls().filter((l) => l.includes('test:'))).toEqual([])
+    expect(r.posts('local-ci/browser')).toEqual([
+      expect.stringMatching(/state=error .*not tested: RUNNER: no Titan slot within 2s/),
+    ])
+  })
+
+  it('issue 437 R1-2: the heavy lock gets what is left of the budget after the slot wait, not a whole budget of its own', async () => {
+    const r = repo()
+    const copy = join(r.clone, 'scripts', 'ci-local.sh')
+    const code = `eval "real_$(declare -f ci_mutex)"
+ci_mutex() { [ "$2" = suites ] && echo "MUTEX_TIMEOUT=$CI_LOCK_TIMEOUT"; real_ci_mutex "$@"; }`
+    writeFileSync(copy, readFileSync(copy, 'utf8').replace('\ncd "$WT"\n', `\n${code}\ncd "$WT"\n`))
+    await heldLock(r, join(r.home, '.cache/talos-ci/locks/slot-1'), 'sleep 4') // the slot is busy for 4 seconds, then its holder is gone
+    const run = r.start(browserRun, { ...titan, CI_BROWSER_LOCK_WAIT: '30', CI_LOCK_TIMEOUT: '3600' })
+    expect(await endsWithin(run, scaled(40_000)), run.out()).toBe(0)
+    const left = Number(/MUTEX_TIMEOUT=(\d+)/.exec(run.out() + r.log('browser'))?.[1])
+    expect(left).toBeGreaterThanOrEqual(1)
+    expect(left).toBeLessThanOrEqual(28) // 30 minus the seconds the slot took (4 s held)
+  })
+
+  it('issue 437 R2-2: a slot had near the deadline, with setup running past it: the free heavy lock is not taken, no test runs, the no-slot post is made', async () => {
+    const r = repo()
+    const run = r.start(browserRun, {
+      ...titan,
+      CI_BROWSER_LOCK_WAIT: '2',
+      CI_LOCK_TIMEOUT: '3600',
+      SLEEP_ON: 'install --frozen-lockfile',
+      SLEEP_S: '4',
+    })
+    expect(await endsWithin(run, scaled(40_000)), run.out()).toBe(0)
+    expect(r.calls().filter((l) => l.includes('test:'))).toEqual([])
+    expect(r.posts('local-ci/browser')).toEqual([
+      expect.stringMatching(/state=error .*not tested: RUNNER: no Titan slot within 2s/),
+    ])
+  })
+
+  it('issue 437 R1-2: the tests have their own limit (CI_BROWSER_RUN_LIMIT) after the wait: stopped, not tested, the later commands not started', async () => {
+    const r = repo()
+    fakeTool(
+      join(r.T, 'bin'),
+      'pnpm',
+      `#!/bin/bash
+echo "pnpm $*" >> "$CALLS"
+case "$*" in *test:browser*) exec sleep 60 ;; esac
+exit 0
+`,
+    )
+    const run = r.start(browserRun, { ...titan, CI_BROWSER_RUN_LIMIT: '2' })
+    expect(await endsWithin(run, scaled(30_000)), run.out()).toBe(0)
+    expect(run.out()).toContain('not tested: the browser run was stopped at its limit of 2s')
+    expect(r.calls().filter((l) => l.includes('test:e2e'))).toEqual([]) // its time was gone: the e2e packages never started
+    const posts = r.posts('local-ci/browser')
+    expect(posts).toEqual([expect.stringMatching(/state=error .*not tested: the browser run was stopped at its limit/)])
+    expect(posts.join('\n')).not.toMatch(/state=(success|failure)/)
+  })
+
+  it('issue 437 R2-4: browser_run stops the tests as a process group at the limit: a child the test command left behind is gone when it returns', () => {
+    const T = mkdtempSync(join(tmpdir(), 'cibm-'))
+    dirs.push(T)
+    const pidFile = join(T, 'child.pid')
+    // the part files sourced as ci-local.sh does: CI_LOCAL_LIB names the folder, browser_run reads RESULTS and BROWSER_T_UNTIL
+    const r = spawnSync(
+      'bash',
+      [
+        '-c',
+        `export CI_LOCAL_LIB="${join(here, 'ci-local')}" RESULTS="$1" BROWSER_T_UNTIL=$(($(date +%s) + 2))
+. "$CI_LOCAL_LIB/machine.sh"; . "$CI_LOCAL_LIB/jobs-mod-browser.sh"
+browser_run "$1/log" bash -c 'sleep 300 & echo $! > "$0"; wait' "$2"
+echo "rc=$?"`,
+        'x',
+        T,
+        pidFile,
+      ],
+      { encoding: 'utf8', timeout: scaled(40_000) },
+    )
+    const child = Number(readFileSync(pidFile, 'utf8').trim())
+    const alive = () => {
+      try {
+        process.kill(child, 0)
+        return !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${child}/stat`, 'utf8')) // a zombie is gone, only not yet reaped
+      } catch {
+        return false
+      }
+    }
+    try {
+      expect(r.stdout + r.stderr).toContain('rc=142')
+      expect(alive(), `the child ${child} of the test command is still running`).toBe(false)
+    } finally {
+      if (alive()) process.kill(child, 'SIGKILL') // by pid, whatever the result
+    }
   })
 
   it('the suites mutex not had in time (no shared lock): the same, not tested', async () => {

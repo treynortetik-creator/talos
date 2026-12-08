@@ -263,12 +263,9 @@ export class Sidecar {
     })
   }
 
-  /** A clock offer is keyed (id, ds); a Run now offer sits beside it under its own key. */
-  private offerKey = (id: string, ds: string, trigger: Offer['trigger'] = 'clock') =>
-    trigger === 'run_now' ? `${id}|${ds}|run_now` : `${id}|${ds}`
   /** The clock offer for (id, ds), if any. */
   offerFor(id: string, ds: string): Offer | undefined {
-    return this.data.offers[this.offerKey(id, ds)]
+    return this.data.offers[`${id}|${ds}`]
   }
   offerByRun(runId: string): Offer | undefined {
     return Object.values(this.data.offers).find((o) => o.run_id === runId)
@@ -277,7 +274,7 @@ export class Sidecar {
   recordOffer(o: Offer): boolean {
     // Gate first: an offer left in memory by a refused save would make every later tick skip the job (same instance).
     if (!this.canWrite()) return false
-    const key = this.offerKey(o.id, o.ds, o.trigger)
+    const key = o.trigger === 'run_now' ? o.run_id : `${o.id}|${o.ds}`
     const before = this.data.offers[key]
     this.data.offers[key] = o
     // A write that failed must not leave the offer in memory either: every later tick would skip a job that was never sent.

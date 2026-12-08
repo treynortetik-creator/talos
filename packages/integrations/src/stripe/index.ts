@@ -74,12 +74,30 @@ function verify(req: VerifyRequest, conn: VerifyConnection): VerifyResult {
   return { ok: true, ...(id ? { deliveryKey: `stripe:${id.slice(0, 100)}` } : {}) }
 }
 
+// Stripe charge units (https://docs.stripe.com/currencies#zero-decimal). ISK and UGX use hundredths in the API.
+const ZERO_DECIMAL_CURRENCIES = new Set([
+  'bif',
+  'clp',
+  'djf',
+  'gnf',
+  'jpy',
+  'kmf',
+  'krw',
+  'mga',
+  'pyg',
+  'rwf',
+  'vnd',
+  'vuv',
+  'xaf',
+  'xof',
+  'xpf',
+])
+
 function money(minor: unknown, currency: unknown): string {
   if (typeof minor !== 'number' || typeof currency !== 'string' || !/^[A-Za-z]{3}$/.test(currency)) return ''
-  const zero = new Set(['jpy', 'krw', 'vnd', 'clp'])
   const c = currency.toLowerCase()
-  const v = zero.has(c) ? minor : minor / 100
-  return `${v.toFixed(zero.has(c) ? 0 : 2)} ${c.toUpperCase()}`
+  const amount = ZERO_DECIMAL_CURRENCIES.has(c) ? minor.toFixed(0) : (minor / 100).toFixed(2)
+  return `${amount} ${c.toUpperCase()}`
 }
 
 function normalize(raw: RawDelivery, conn: NormalizeConnection): NormalizedEventT[] {

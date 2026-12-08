@@ -9,8 +9,10 @@ export function mainPaneHost(o: {
   conf: string
   socket: string | undefined
   launchDir: string
+  /** What the refusing host says when there is no tmux: absent on a Mac (its panes are the app's), NO_TMUX_LINE on Linux. */
+  noTmuxLine?: string
 }): PtyHost {
-  if (!o.tmux) return new NoPaneHost()
+  if (!o.tmux) return new NoPaneHost(o.noTmuxLine)
   return new TmuxPtyHost({
     tmux: o.tmux,
     configPath: o.conf,

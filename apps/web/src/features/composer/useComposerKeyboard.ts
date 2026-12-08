@@ -55,16 +55,17 @@ export function useComposerKeyboard(o: {
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
     // Tab completes the highlighted row into the box (Shift+Tab leaves the box, as it always did)
     const complete = e.shiftKey ? undefined : (it: PickerItem) => fill(`/${it.cmd.name} `)
     const coarse = window.matchMedia?.('(pointer: coarse)').matches === true
     // Shift+Enter, and Enter on a soft keyboard, is a newline even with the Commands list open: the list never takes it
     const newline = e.key === 'Enter' && (e.shiftKey || coarse)
-    if (!newline && !e.nativeEvent.isComposing && picker.onKey(e.key, (it) => void choose(it), complete)) {
+    if (!newline && picker.onKey(e.key, (it) => void choose(it), complete)) {
       e.preventDefault()
       return
     }
-    if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+    if (e.key !== 'Enter' || e.shiftKey) return
     if (coarse) return // soft keyboards: Enter is a newline
     e.preventDefault()
     void send()

@@ -48,7 +48,8 @@ function run_(silent) {
     const p = PropertiesService.getScriptProperties()
     const secret = p.getProperty('TALOS_SECRET')
     if (!secret) throw new Error('Talos: not installed. Run install.')
-    const prev = JSON.parse(p.getProperty('TALOS_STATE') || '{}') // key -> [hash, startEpochMin, startingSent, idHash]
+    const prev = JSON.parse(p.getProperty('TALOS_STATE') || '{}') // key -> [hash, startEpochMin, startingSent, idHash, millisWithinMinute?]
+    const startOf = (entry) => entry[1] * 6e4 + (entry[4] || 0) // older records have minute precision
     const prevIds = JSON.parse(p.getProperty('TALOS_IDS') || '{}') // idHash -> the event id, to look a vanished event up
     const idOf = {}
     const now = Date.now(),
@@ -88,11 +89,11 @@ function run_(silent) {
         items.push(Object.assign({ change: 'starting' }, info))
         if (!silent) startingSent = 1 // the silent first run posts nothing: the reminder is still owed
       }
-      next[key] = [h, Math.floor(start / 6e4), startingSent, idh]
+      next[key] = [h, Math.floor(start / 6e4), startingSent, idh, start % 6e4]
     })
     // Vanished = known before, inside the window, not past the last fetched event (events cut by the cap aren't vanished).
     const gone = Object.keys(prev).filter((k) => {
-      const st = prev[k][1] * 6e4
+      const st = startOf(prev[k])
       return !next[k] && st > now && st <= lastStart
     })
     // A rescheduled event (RELAY-10): its key holds its start, so moving it makes a new key and the old one vanish. A new key
@@ -101,7 +102,7 @@ function run_(silent) {
       let best = -1
       gone.forEach((k, i) => {
         if (prev[k][3] !== f.idh) return
-        if (best < 0 || Math.abs(prev[k][1] * 6e4 - f.start) < Math.abs(prev[gone[best]][1] * 6e4 - f.start)) best = i
+        if (best < 0 || Math.abs(startOf(prev[k]) - f.start) < Math.abs(startOf(prev[gone[best]]) - f.start)) best = i
       })
       if (best >= 0) {
         items.push(Object.assign({ change: 'changed', previous_key: gone[best] }, f.info))
@@ -125,7 +126,10 @@ function run_(silent) {
       }
       if (!e || e.isRecurringEvent()) return items.push({ change: 'cancelled', event_key: k })
       const start = e.getStartTime().getTime()
-      if (Math.floor(start / 6e4) === prev[k][1]) return // still where it was: just not fetched (the cap)
+      if (md5(e.getId() + '|' + start).slice(0, 12) === k) {
+        next[k] = prev[k] // still where it was: just not fetched (the cap)
+        return
+      }
       items.push({
         change: 'changed',
         previous_key: k,
@@ -140,14 +144,20 @@ function run_(silent) {
         organizer: (e.getCreators() || [])[0] || '',
       })
     })
+    // A future entry beyond the last scanned start may return when the calendar thins out.
+    if (events.length === TALOS.MAX_EVENTS) {
+      Object.keys(prev).forEach((k) => {
+        if (!next[k] && startOf(prev[k]) > lastStart) next[k] = prev[k]
+      })
+    }
     let json = JSON.stringify(next)
-    const keys = Object.keys(next).sort((a, b) => next[b][1] - next[a][1]) // farthest first
+    const keys = Object.keys(next).sort((a, b) => startOf(next[b]) - startOf(next[a])) // farthest first
     while (json.length >= 8500 && keys.length) {
       delete next[keys.shift()]
       json = JSON.stringify(next)
     } // 9 KB property cap
     const ids = {}
-    Object.keys(next).forEach((k) => (ids[next[k][3]] = idOf[next[k][3]]))
+    Object.keys(next).forEach((k) => (ids[next[k][3]] = idOf[next[k][3]] || prevIds[next[k][3]]))
     let idsJson = JSON.stringify(ids)
     Object.keys(ids).forEach((i) => {
       if (idsJson.length >= 8500) {

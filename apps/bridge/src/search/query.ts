@@ -6,7 +6,6 @@ import { createHash } from 'node:crypto'
 import {
   buildFtsQuery,
   type FrameOf,
-  foldForSearch,
   type MessageT,
   SEARCH_LIMITS,
   type SearchHitT,
@@ -15,7 +14,7 @@ import {
 import type { HistoryStore } from '../history-store.ts'
 import { say } from '../owner-words.ts'
 import { ReadError, type SearchService } from '../v2-seams.ts'
-import { SENTINEL_CLOSE, SENTINEL_OPEN } from './columns.ts'
+import { clean, namedAttachments, SENTINEL_CLOSE, SENTINEL_OPEN } from './columns.ts'
 import type { SearchIndexer } from './indexer.ts'
 import { BM25_WEIGHTS, FTS_COLUMNS } from './schema.ts'
 
@@ -58,14 +57,12 @@ function filterSql(f: Filters): { sql: string; args: Array<string | number> } {
   }
   if (f.from === 'owner') parts.push("m.author = 'owner' AND COALESCE(json_extract(m.json,'$.via'),'app') != 'share'")
   else if (f.from === 'agent') parts.push("m.author IN ('agent','system')")
-  if (f.has_file === true)
-    parts.push(
-      "EXISTS (SELECT 1 FROM json_each(m.json,'$.attachments') a WHERE json_extract(a.value,'$.role')='attachment' AND json_extract(a.value,'$.kind')!='voice_note')",
-    )
-  else if (f.has_file === false)
-    parts.push(
-      "NOT EXISTS (SELECT 1 FROM json_each(m.json,'$.attachments') a WHERE json_extract(a.value,'$.role')='attachment' AND json_extract(a.value,'$.kind')!='voice_note')",
-    )
+  if (typeof f.has_file === 'boolean') {
+    const hasFile = `EXISTS (SELECT 1 FROM json_each(m.json,'$.attachments') a
+      WHERE (json_type(a.value,'$.role') IS NULL OR json_extract(a.value,'$.role')='attachment')
+      AND json_extract(a.value,'$.kind')!='voice_note')`
+    parts.push(f.has_file ? hasFile : `NOT ${hasFile}`)
+  }
   if (f.after) {
     parts.push('m.created_at >= ?')
     args.push(f.after)
@@ -136,7 +133,7 @@ export function createQuery(d: QueryDeps) {
     return db.query(sql).all(...args) as Cand[]
   }
 
-  function hitFor(c: Cand, match: string, terms: string[]): SearchHitT | null {
+  function hitFor(c: Cand, match: string): SearchHitT | null {
     const row = db
       .query(
         `SELECT ${FTS_COLUMNS.map((_, i) => `highlight(msg_fts, ${i}, '${SENTINEL_OPEN}', '${SENTINEL_CLOSE}') AS c${i}`).join(', ')}
@@ -168,9 +165,15 @@ export function createQuery(d: QueryDeps) {
       ...(msg.heartbeat ? { heartbeat: true as const } : {}),
     }
     if (colName === 'names') {
-      const files = (msg.attachments ?? []).filter((a) => a.role !== 'voice_reply')
-      const named = files.find((a) => terms.some((t) => foldForSearch(a.name).includes(foldForSearch(t)))) ?? files[0]
-      if (named) hit.attachment = { media_id: named.media_id, name: named.name, mime: named.mime, kind: named.kind }
+      let offset = raw.indexOf(SENTINEL_OPEN)
+      for (const a of namedAttachments(msg)) {
+        const length = clean(a.name).length
+        if (offset < length) {
+          hit.attachment = { media_id: a.media_id, name: a.name, mime: a.mime, kind: a.kind }
+          break
+        }
+        offset -= length + 1 // names are indexed with one newline between them
+      }
     }
     return hit
   }
@@ -234,7 +237,7 @@ export function createQuery(d: QueryDeps) {
           total = scored.length
         }
         if (Date.now() - t0 > budget) throw new ReadError('search_unavailable', 'Search took too long. Try again.')
-        const hits = picked.map((c) => hitFor(c, q.match as string, q.terms)).filter((h): h is SearchHitT => h !== null)
+        const hits = picked.map((c) => hitFor(c, q.match as string)).filter((h): h is SearchHitT => h !== null)
         if (Date.now() - t0 > budget) throw new ReadError('search_unavailable', 'Search took too long. Try again.')
         return { hits, next_cursor: next, total_estimate: total, took_ms: Date.now() - t0, index: indexState() }
       } catch (e) {

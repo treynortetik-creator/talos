@@ -2471,6 +2471,7 @@ describe('the workflows', () => {
         'check-titan': { statuses: 'write', contents: 'read' }, // nor does check's part
         'linux-titan': { statuses: 'write', contents: 'read', actions: 'read' }, // the nightly's Linux lane on titan-b (report-only); actions: read for the sweep, as Hestia's
         'browser-titan': { statuses: 'write', contents: 'read', actions: 'write' }, // main's browser job; actions: write only to re-dispatch itself after a RUNNER fault
+        'nightly-verdict': { contents: 'read', statuses: 'read' }, // the nightly's verdict: reads the lanes' statuses, writes nothing (issue 437)
         close: { actions: 'write' }, // cancel the run; it checks nothing out, so no code under test meets this token
         green: { contents: 'write', statuses: 'read', actions: 'read' }, // push refs/heads/green; actions: read for the run behind each status
         relays: { contents: 'read', deployments: 'read', statuses: 'read', actions: 'read' }, // reads each relay's deployments and the deployed commit's statuses after green; no write of any kind
@@ -2503,11 +2504,11 @@ describe('the workflows', () => {
       const withToken = runnerYml.split('\n      - ').filter((s) => s.includes('GH_TOKEN'))
       // run and sweep in ci and in each of the seven remote jobs (browser-titan too), ci's superseded, dispatch-wait, fallback, alert,
       // e2e-shadow, check-shadow and both pairs, schedule-yield, close, green, relays, and inbox, and browser-titan's redispatch, and ci's browser-wait
-      // plus the nightly's Linux lane (linux-titan: its check and Linux steps, its sweep) and ci's lane-offline step
-      expect(withToken).toHaveLength(35)
+      // plus the nightly's Linux lane (linux-titan: its check and Linux steps, its sweep), ci's lane-offline step and nightly-verdict's read
+      expect(withToken).toHaveLength(36)
       for (const step of withToken)
         expect(step).toMatch(
-          /scripts\/ci-pair\.sh part|ci-runner\.sh e2e-shadow|ci-runner\.sh check-shadow|scripts\/ci-runner\.sh run|ci-runner\.sh superseded|ci-runner\.sh dispatch-wait|ci-runner\.sh schedule-yield|ci-runner\.sh fallback|ci-runner\.sh alert|ci-runner\.sh sweep|ci-runner\.sh redispatch|ci-runner\.sh browser-wait|ci-runner\.sh lane-offline|ci-runner\.sh green|ci-runner\.sh relays|lead-inbox\.sh flush|Cancel the run/,
+          /scripts\/ci-pair\.sh part|ci-runner\.sh e2e-shadow|ci-runner\.sh check-shadow|scripts\/ci-runner\.sh run|ci-runner\.sh superseded|ci-runner\.sh dispatch-wait|ci-runner\.sh schedule-yield|ci-runner\.sh fallback|ci-runner\.sh alert|ci-runner\.sh sweep|ci-runner\.sh redispatch|ci-runner\.sh browser-wait|ci-runner\.sh lane-offline|ci-runner\.sh nightly-verdict|ci-runner\.sh green|ci-runner\.sh relays|lead-inbox\.sh flush|Cancel the run/,
         )
     },
   )

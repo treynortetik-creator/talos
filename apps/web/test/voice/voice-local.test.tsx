@@ -136,3 +136,49 @@ describe('Voice on this Mac', () => {
     expect(await screen.findByText(/through your Talos server/)).toBeTruthy()
   })
 })
+
+it('shows the sample failure sent by an otherwise ready Mac', async () => {
+  const client = createFakeClient()
+  client.fakeVoiceLocal.finish()
+  const message = "The sample was made, but your Mac couldn't send it to the relay."
+  vi.spyOn(client.fakeVoiceLocal, 'sample').mockResolvedValue({
+    ...client.fakeVoiceLocal.status0(),
+    message,
+  })
+  show(client)
+  await userEvent.click(await screen.findByRole('button', { name: /Play sample/ }))
+  expect(screen.queryByText(message)).toBeTruthy()
+})
+
+it('reports the configured command as the active engine before a local download', async () => {
+  const client = createFakeClient()
+  client.fakeVoiceLocal.setHasCommand(true)
+  expect(client.fakeVoiceLocal.status0().using).toBe('command')
+  show(client)
+  const status = await screen.findByTestId('voice-local-status')
+  expect(status.textContent).not.toMatch(/built-in Mac voice/)
+})
+
+it('discards a pending voice sample after leaving Settings', async () => {
+  const { act } = await import('@testing-library/react')
+  const client = createFakeClient()
+  const sample = await client.fakeVoiceLocal.sample('af_heart')
+  const pending = Promise.withResolvers<typeof sample>()
+  vi.spyOn(client.fakeVoiceLocal, 'sample').mockReturnValue(pending.promise)
+  const view = show(client)
+  await userEvent.click(await screen.findByRole('button', { name: /Play sample/ }))
+  view.unmount()
+  await act(async () => {
+    pending.resolve(sample)
+  })
+  expect(played).toHaveLength(0)
+})
+
+it('does not promise the peak install space back after a pre-download failure', async () => {
+  const client = createFakeClient()
+  client.fakeVoiceLocal.setFree(50)
+  client.fakeVoiceLocal.fail('There is not enough free space: the voice needs about 1000 MB and 50 MB is free.')
+  show(client)
+  const button = await screen.findByRole('button', { name: /Remove/ })
+  expect(button.textContent).not.toContain('1000 MB freed')
+})
