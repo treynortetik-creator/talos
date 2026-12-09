@@ -180,3 +180,46 @@ describe('after /clear the file names a new session while workers.json still nam
     expect(s.tick()[0]?.context).toEqual({ tokens: 190_000, window: 200_000, percent: 95 })
   })
 })
+
+test('restarting the feed after a pane clear preserves the last known context window', () => {
+  const s = setup(190_000)
+  s.writeCtx()
+  const original = s.tick()[0]?.context
+  expect(original?.percent).toBe(19)
+  s.writeCtx({ session_id: 'a2b3c4d5-0000-4000-8000-000000000000', window: 200_000 })
+  expect(s.tick()).toEqual([])
+  const restarted = new WorkerContextFeed({
+    claudeDir: () => join(s.root, 'claude'),
+    talosHome: join(s.root, 'talos'),
+    now: () => s.clock.now,
+  })
+  const sent: SessionStateT[] = []
+  restarted.tick(
+    s.file,
+    () => true,
+    (state) => sent.push(state),
+  )
+  expect(sent[0]?.context).toEqual(original)
+})
+
+test('a backward clock correction revalidates a previously accepted context reading', () => {
+  const s = setup(50_000)
+  s.writeCtx()
+  let last = s.tick()[0]?.context
+  expect(last?.percent).toBe(5)
+  s.clock.now -= 3_600_000
+  last = s.tick()[0]?.context ?? last
+  const fresh = new WorkerContextFeed({
+    claudeDir: () => join(s.root, 'claude'),
+    talosHome: join(s.root, 'talos'),
+    now: () => s.clock.now,
+  })
+  const sent: SessionStateT[] = []
+  fresh.tick(
+    s.file,
+    () => true,
+    (state) => sent.push(state),
+  )
+  expect(sent[0]?.context?.percent).toBe(25)
+  expect(last).toEqual(sent[0]?.context)
+})

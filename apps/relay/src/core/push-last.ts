@@ -12,6 +12,24 @@ export type SenderWhy = 'too_big' | 'grant_changed' | 'seal_failed'
 // Both lists together are the relay codes the protocol has words for; the test checks they are equal.
 export type PushLastRow = { rich: boolean; reason?: RelayPlainReasonT; id?: string; at: number }
 
+/** Tracks overlapping message pushes. Only an accepted push supersedes an earlier start for the same phone. */
+export class PushReadoutOrder {
+  private devices = new Map<string, { started: number; recorded: number; pending: number }>()
+
+  start(deviceId: string): (accepted: boolean) => boolean {
+    const state = this.devices.get(deviceId) ?? { started: 0, recorded: 0, pending: 0 }
+    this.devices.set(deviceId, state)
+    const order = ++state.started
+    state.pending++
+    return (accepted) => {
+      if (--state.pending === 0) this.devices.delete(deviceId)
+      if (!accepted || order < state.recorded) return false
+      state.recorded = order
+      return true
+    }
+  }
+}
+
 /**
  * Records how a push to this phone left. `at` is when that push STARTED, and an older start never replaces a newer one, so a
  * slow push that finishes last cannot overwrite the one sent after it.

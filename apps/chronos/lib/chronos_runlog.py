@@ -641,7 +641,10 @@ def closed_run(cfg, run_id):
 def schedule_run(cfg, row):
     """A runs.jsonl row -> the ScheduleRun object the app shows."""
     jid, ds, rid = row.get("job"), row.get("ds"), row.get("run_id")
-    has_report = os.path.isfile(run_report_path(cfg, jid, ds, rid)) or os.path.isfile(C.report_path(cfg, jid, ds))
+    has_report = row.get("has_report") is not False and (
+        os.path.isfile(run_report_path(cfg, jid, ds, rid))
+        or os.path.isfile(C.report_path(cfg, jid, ds))
+    )
     out = {"run_id": rid, "ds": ds, "started_at": row.get("started_at"), "runner": row.get("runner") or "headless",
            "trigger": row.get("trigger_kind") or "clock", "status": row.get("status") or ("ok" if row.get("ok") else "failed")}
     if row.get("duration_s") is not None:
@@ -651,7 +654,7 @@ def schedule_run(cfg, row):
             pass                 # a non-numeric duration (hand edit, old writer) is left out, not fatal
     if row.get("runner") == "headless" and isinstance(row.get("cost_usd"), (int, float)):
         out["cost_usd"] = row["cost_usd"]
-    out["has_report"] = bool(has_report)
+    out["has_report"] = has_report
     try:
         if row.get("start_ts") is not None and row.get("duration_s") is not None:
             out["ended_at"] = C.aware_iso(datetime.datetime.fromtimestamp(float(row["start_ts"]) + float(row["duration_s"])))
@@ -707,9 +710,19 @@ def _finish_run(cfg, jid, req, at=None):
     if mine is None:
         return {"ok": False, "reason": "not_owner"}
     _, ds, own = mine
+    day_report = C.report_path(cfg, jid, ds)
+    if os.path.isfile(day_report):
+        stash_report(cfg, jid, ds, day_report, strict=True)
     if report:
         _write_text(run_report_path(cfg, jid, ds, rid), report)
-        _write_text(C.report_path(cfg, jid, ds), report)     # the old per-day path stays a copy of the latest
+        _write_text(day_report, report)
+    else:
+        # A previous finish may have written a file and failed before it could append the row.
+        for path in (day_report, run_report_path(cfg, jid, ds, rid)):
+            try:
+                os.unlink(path)
+            except FileNotFoundError:
+                pass
     ok = status == "ok"
     os.makedirs(cfg["state_dir"], exist_ok=True)
     _touch(C.ran_path(cfg, jid, ds) if ok else C.failed_path(cfg, jid, ds))
@@ -721,7 +734,7 @@ def _finish_run(cfg, jid, req, at=None):
                      "model_flag": None, "input_tokens": 0, "output_tokens": 0, "cache_creation_tokens": 0, "cache_read_tokens": 0,
                      "cost_usd": None, "num_turns": None, "is_error": None, "usage_missing": True, "denials": 0, "trigger": None,
                      "session_id": None, "log": "", "ok": ok, "run_id": rid, "ds": ds, "runner": own.get("runner") or "session",
-                     "started_at": own.get("claimed_at"), "status": status,
+                     "started_at": own.get("claimed_at"), "status": status, "has_report": bool(report),
                      "trigger_kind": own.get("trigger") or "clock"})
     C.remove_claim(C.claim_path(cfg, jid, ds))
     if ok:
@@ -732,7 +745,7 @@ def _finish_run(cfg, jid, req, at=None):
     return {"ok": True}
 
 
-def stash_report(cfg, jid, ds, report_path, ehash=""):
+def stash_report(cfg, jid, ds, report_path, ehash="", strict=False):
     """A retry clears the per-day report so the new attempt starts with none. When that file is the only copy of the earlier attempt's report
     (its own per-run copy was never made), move it there instead, if it was written during that attempt. -> True when moved. Called before the
     new attempt's row exists."""
@@ -754,6 +767,8 @@ def stash_report(cfg, jid, ds, report_path, ehash=""):
     if not rows:
         return False
     last = max(rows, key=started)
+    if last.get("has_report") is False:
+        return False  # this run never wrote a report
     dest = run_report_path(cfg, jid, ds, last["run_id"])
     if os.path.exists(dest):
         return False
@@ -762,13 +777,19 @@ def stash_report(cfg, jid, ds, report_path, ehash=""):
     try:
         mtime = os.path.getmtime(report_path)
         dur = float(last.get("duration_s") or 0)
-    except (OSError, TypeError, ValueError):
+    except OSError:
+        if strict:
+            raise
+        return False
+    except (TypeError, ValueError):
         return False
     if not (started(last) - 5 <= mtime <= started(last) + dur + 60):
         return False
     try:
         os.replace(report_path, dest)
     except OSError:
+        if strict:
+            raise
         return False
     return True
 

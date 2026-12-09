@@ -475,3 +475,17 @@ describe('gmail tick (the rendered script, run in a vm)', () => {
     expect(g.props.get('TALOS_SECRET')).toBe('whsec_x')
   })
 })
+
+it('keeps pre-existing labelled messages silent on the tick after setup', () => {
+  const forwarded = Array.from({ length: 5 }, (_, i) => ({
+    id: 't' + i,
+    messages: Array.from({ length: i === 4 ? 81 : 80 }, (_, j) => thread(i * 80 + j).messages[0]!),
+  }))
+  const g = makeGas({ script: renderGmailScript(VARS), forwarded, props: { TALOS_SECRET: SECRET } })
+  g.run('install()')
+  expect(g.fetched).toHaveLength(0)
+  g.tick()
+  expect(
+    g.fetched.flatMap((post) => JSON.parse(post.body).items.map((item: { message_id: string }) => item.message_id)),
+  ).toEqual([])
+})

@@ -52,8 +52,8 @@ export type TurnPushDeps = {
   reason: (thread: string, evt?: StoppedEvent) => StopReason | undefined
   /** A card made at or after `since` (ms) is waiting on the owner in this thread (cardWaiting). */
   cardPending: (thread: string, since: number) => boolean
-  /** Sends one turn.push (durable). Never throws. */
-  send: (thread: string, text: string, outcome: ReplyOutcome | undefined) => Promise<void>
+  /** Returns true once the push and its settlement were committed together. */
+  send: (thread: string, text: string, outcome: ReplyOutcome | undefined, settle: () => void) => boolean
   /** The old way, for a relay that stopped listing turn-push/1: a plain notice in the thread, which every relay pushes. Never throws. */
   sendOldWay: (thread: string, text: string) => Promise<void>
   warn: (msg: string, f?: Record<string, unknown>) => void
@@ -85,6 +85,10 @@ export function cardWaiting(c: CardSources, thread: string, since: number, now: 
 }
 
 export class TurnPush {
+  // Only unsettled hub sends can roll back. Splice a rejected predecessor out of any later rollback.
+  private readonly pending = new Set<{ before: string | undefined }>()
+  // If both durable writes fail, keep the turn's outcome and protect its owed record from the next reply.
+  private readonly unfinished = new Map<string, { outcome: ReplyOutcome | undefined }>()
   private on = false
   private goneSince = new Map<string, number>()
 
@@ -100,6 +104,7 @@ export class TurnPush {
       const owed = this.read(session)
       if (!owed) continue
       this.clear(session)
+      this.unfinished.delete(session)
       void this.d.sendOldWay(owed.thread, OLD_WAY_TEXT)
     }
   }
@@ -124,8 +129,8 @@ export class TurnPush {
     session: string,
     m: Pick<MessageT, 'thread_id' | 'text' | 'format'>,
     silent: boolean,
-  ): { mark: boolean; undo(): void } {
-    const none = { mark: false, undo: () => {} }
+  ): { mark: boolean; undo(): void; accepted(): void } {
+    const none = { mark: false, undo: () => {}, accepted: () => {} }
     if (!this.on || silent || !this.d.dedicated(session)) return none
     const raw = m.text ?? ''
     const text = m.format === 'markdown' ? markdownToPlain(raw) : raw
@@ -133,6 +138,8 @@ export class TurnPush {
     let before: string | undefined
     let written: string
     try {
+      this.retryCompletion(session)
+      if (this.unfinished.has(session)) return none // the new reply keeps its own push
       before = this.d.kvGet(KEY + session)
       const first = before === undefined ? this.cardWindowStart(session, now) : (this.read(session)?.first ?? now)
       written = this.write(session, { thread: m.thread_id, text, at: now, first, heardAt: now })
@@ -141,13 +148,20 @@ export class TurnPush {
       return none
     }
     this.goneSince.delete(session)
+    const attempt = { before }
+    this.pending.add(attempt)
     return {
       mark: true,
+      accepted: () => this.pending.delete(attempt),
       undo: () => {
+        if (!this.pending.delete(attempt)) return
+        for (const later of this.pending) {
+          if (later.before === written) later.before = attempt.before
+        }
         try {
           if (this.d.kvGet(KEY + session) !== written) return
-          if (before === undefined) this.d.kvDelete(KEY + session)
-          else this.d.kvSet(KEY + session, before)
+          if (attempt.before === undefined) this.d.kvDelete(KEY + session)
+          else this.d.kvSet(KEY + session, attempt.before)
         } catch {
           // left owed: at worst one push about a reply that did not land
         }
@@ -167,6 +181,7 @@ export class TurnPush {
 
   /** A supervisor event (worker-events-feed.ts): a turn end pays the owed push with its outcome; an exit pays it with none. */
   onEvent(evt: StoppedEvent): void {
+    if (this.unfinished.has(evt.thread)) return
     const owed = this.read(evt.thread)
     if (!owed) return
     // an event from before the turn's last reply is about an earlier turn (or session): this turn's own end, an exit, or the backstop pays it
@@ -178,12 +193,14 @@ export class TurnPush {
 
   /** The router's tick: a turn end the event did not bring, a session gone without one, or nothing heard with workers.json unknown. */
   tick(): void {
+    for (const session of this.unfinished.keys()) this.retryCompletion(session)
     const keys = this.d.kvKeys(KEY)
     if (keys.length === 0) return
     const now = this.d.now()
     const file = this.d.file()
     for (const key of keys) {
       const session = key.slice(KEY.length)
+      if (this.unfinished.has(session)) continue
       const owed = this.read(session)
       if (!owed) continue
       if (!file) {
@@ -220,10 +237,17 @@ export class TurnPush {
     this.pay(session, owed, outcomeOf(reason))
   }
 
-  /** Clears what is owed FIRST, then sends: a second look, event or tick never pushes it again. */
   private pay(session: string, owed: Owed, outcome: ReplyOutcome | undefined): void {
-    this.clear(session)
-    void this.d.send(owed.thread, owed.text, outcome)
+    if (this.d.send(owed.thread, owed.text, outcome, () => this.clear(session))) this.unfinished.delete(session)
+    else this.unfinished.set(session, { outcome })
+  }
+
+  private retryCompletion(session: string): void {
+    const completion = this.unfinished.get(session)
+    if (!completion) return
+    const owed = this.read(session)
+    if (owed) this.pay(session, owed, completion.outcome)
+    else this.unfinished.delete(session)
   }
 
   /** Nothing owed any more, and the turn's push counted as paid now (a card's, a turn push, or the old way). */

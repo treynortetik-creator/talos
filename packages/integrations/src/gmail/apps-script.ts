@@ -16,7 +16,7 @@ const TALOS = {
   PREVIEW_CHARS: 300,
   FULL_CHARS: 4000,
   LABEL_PAGES: 2, // the label search has no cursor: its 80 newest conversations each run
-  FWD_KEEP: 400, // labelled message ids remembered as sent (a script property holds 9 KB)
+  FWD_KEEP: 400, // recent ids kept even when they leave the label scan
   GAP_PAGES: 2, // pages of each run kept for the backlog while there is one, so a busy inbox cannot starve it
   DEDUP_DAYS: 7, // how long the relay remembers a message id (DEDUP_TTL_MS): a gap older than this is dropped
   GAPS_KEEP: 20, // unread stretches of the inbox remembered (a long outage's backlog, read over the next runs)
@@ -58,16 +58,17 @@ function tick() {
     const secret = p.getProperty('TALOS_SECRET')
     if (!secret) throw new Error('Talos: not installed. Run install.')
     const cursor = Number(p.getProperty('TALOS_CURSOR') || 0)
-    // the labelled messages already sent in full (newest last, at most FWD_KEEP): labelling is the owner's act, whenever the
-    // mail arrived, so the label search has no cursor, and this list is what keeps a message from going out twice. With no
-    // list yet (a new install, or the first run of this version) the run only records what is labelled now, sending none of
-    // it: the label's history is never sent in one burst (Opus review on 924d204f).
-    const seeding = p.getProperty('TALOS_FWD_SENT') === null
-    let sentFwd = []
-    try {
-      sentFwd = JSON.parse(p.getProperty('TALOS_FWD_SENT') || '[]')
-    } catch (e) {}
-    if (!Array.isArray(sentFwd)) sentFwd = []
+    // The original property is the first page, including on older installations.
+    const fwdKey = (page) => page ? 'TALOS_FWD_SENT_' + page : 'TALOS_FWD_SENT'
+    const seeding = p.getProperty(fwdKey(0)) === null
+    const pageCount = Number(p.getProperty('TALOS_FWD_PAGES') || 1)
+    const sentFwd = new Set()
+    for (let page = 0; page < pageCount; page++) {
+      try {
+        const ids = JSON.parse(p.getProperty(fwdKey(page)) || '[]')
+        if (Array.isArray(ids)) ids.forEach((id) => sentFwd.add(id))
+      } catch (e) {}
+    }
     // stretches of the inbox a run had no room to read: [after, up to, threads of it already read]. Search returns the newest
     // threads first, so a run over 200 threads reads the newest 200, moves the cursor on, and remembers what is left here;
     // the next runs read it, newest first again, a share of each run's pages at a time. A stretch older than the relay's dedup
@@ -88,7 +89,7 @@ function tick() {
     })
     const items = []
     const taken = {}
-    const newFwd = []
+    const visibleFwd = new Set()
     let max = cursor
     let pagesLeft = TALOS.MAX_PAGES // one run's inbox work: at most MAX_PAGES x PAGE threads, however big the backlog
     const addLabel = (query) => {
@@ -132,11 +133,10 @@ function tick() {
         // sent as an inbox preview (it would come under its own key, a second notification)
         if (taken[id]) return
         taken[id] = true
-        if (full && (seeding || sentFwd.indexOf(id) >= 0)) {
-          if (seeding) newFwd.push(id)
-          return
+        if (full) {
+          visibleFwd.add(id)
+          if (seeding || sentFwd.has(id)) return
         }
-        if (full) newFwd.push(id)
         const body = m.getPlainBody() || ''
         items.push({
           message_id: m.getId(),
@@ -182,8 +182,25 @@ function tick() {
     if (TALOS.FORWARD_LABEL) addLabel('label:"' + TALOS.FORWARD_LABEL + '"')
     addInbox()
     const saveFwd = () => {
-      if (seeding || newFwd.length)
-        p.setProperty('TALOS_FWD_SENT', JSON.stringify(sentFwd.concat(newFwd).slice(-TALOS.FWD_KEEP)))
+      if (seeding || Array.from(visibleFwd).some((id) => !sentFwd.has(id))) {
+        const recent = Array.from(sentFwd).filter((id) => !visibleFwd.has(id)).slice(-TALOS.FWD_KEEP)
+        const ids = recent.concat(Array.from(visibleFwd))
+        // Gmail message ids are hexadecimal. Leave room for JSON delimiters in each 9 KB property.
+        const pages = [[]]
+        let size = 2
+        for (const id of ids) {
+          if (size + id.length + 3 > 8500) {
+            pages.push([])
+            size = 2
+          }
+          pages[pages.length - 1].push(id)
+          size += id.length + 3
+        }
+        const updates = { TALOS_FWD_PAGES: String(pages.length) }
+        pages.forEach((ids, i) => { updates[fwdKey(i)] = JSON.stringify(ids) })
+        for (let i = pages.length; i < pageCount; i++) updates[fwdKey(i)] = '[]'
+        p.setProperties(updates)
+      }
       p.setProperty('TALOS_GAPS', JSON.stringify(left))
     }
     // told to the Inbox with the first POST (an empty one when there is no mail): the stretch dropped as too old, by date

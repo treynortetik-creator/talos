@@ -80,6 +80,31 @@ struct MainSdkLiveTests {
     #expect(!MainSdkLive.idle(talosHome: home, nowMs: now, alive: yes))
   }
 
+  // #303 R1-1: the bridge writes the file for three moments; only the last means the child passed init and the account check.
+  private func raw(_ json: String) -> Data { Data(json.utf8) }
+  @Test func onlyTheRunningFormWithAnEpochIsUp() {
+    let at = Int64(now)
+    let claim = MainSdkLive.look(raw(#"{"pid":4242,"at":\#(at)}"#), nowMs: now, staleSince: nil, monoNow: 0, alive: yes)
+    #expect(claim.running && !claim.up, "the claim carries the bridge's own pid: it is running, not up")
+    let spawn = MainSdkLive.look(raw(#"{"pid":4242,"at":\#(at),"session":"s1"}"#), nowMs: now, staleSince: nil, monoNow: 0, alive: yes)
+    #expect(spawn.running && !spawn.up, "spawned, but init and the account check are not done")
+    let live = MainSdkLive.look(raw(#"{"pid":4242,"at":\#(at),"session":"s1","epoch":"e1","busy":false}"#), nowMs: now, staleSince: nil, monoNow: 0, alive: yes)
+    #expect(live.running && live.up)
+    for bad in [#""epoch":"""#, #""epoch":7"#, #""epoch":null"#, #""epoch":true"#] {
+      let l = MainSdkLive.look(raw(#"{"pid":4242,"at":\#(at),\#(bad)}"#), nowMs: now, staleSince: nil, monoNow: 0, alive: yes)
+      #expect(!l.up, Comment(rawValue: bad))
+    }
+  }
+  @Test func upNeedsAFreshFileAndALivePid() {
+    let running = #"{"pid":4242,"at":\#(Int64(now - 1_000)),"epoch":"e1","busy":false}"#
+    #expect(!MainSdkLive.look(raw(running), nowMs: now, staleSince: nil, monoNow: 0, alive: no).up)
+    #expect(!MainSdkLive.look(nil, nowMs: now, staleSince: nil, monoNow: 0, alive: yes).up)
+    let old = #"{"pid":4242,"at":\#(Int64(now - 200_000)),"epoch":"e1"}"#
+    let first = MainSdkLive.look(raw(old), nowMs: now, staleSince: nil, monoNow: 1_000, alive: yes)
+    let over = MainSdkLive.look(raw(old), nowMs: now + 130_000, staleSince: first.staleSince, staleAt: first.staleAt, monoNow: 1_130, alive: yes)
+    #expect(!over.up, "a stale file nothing rewrote is not up")
+  }
+
   @Test func thePaneFileShape() throws {
     let o = try #require(try JSONSerialization.jsonObject(with: MainAppPane.encode(active: .sdk, panePid: 0, atMs: now)) as? [String: Any])
     #expect(o["active"] as? String == "sdk" && o["pane_pid"] as? Int == 0 && o["at"] as? Int64 == Int64(now))

@@ -315,3 +315,106 @@ describe('the recorder program, run for real', () => {
     expect(r.stdout.trim()).toBe('Talos: Opus | 7d: 35%')
   })
 })
+
+test('an idle mod reconnect preserves the age of its unchanged reading', () => {
+  const pool = new UsagePool()
+  const settings = DedicatedConfig.parse({ enabled: true })
+  const now = T0 + 31 * 60_000
+  pool.readings(mainState(96, { busy: true }), T0)
+  pool.readings(mainState(96), T0)
+  const decision = (s?: SessionStateT) => governor(settings, { rate_limits: pool.readings(s, now) }, now).state
+  expect(decision()).toBe('unknown')
+  expect(decision(mainState(96, { at: iso(now) }))).toBe('unknown')
+})
+
+test('the governor reports the window that actually parked sessions', () => {
+  const early = iso(T0 + 60_000)
+  const late = iso(T0 + 3_600_000)
+  const rate_limits = [
+    { kind: 'seven_day', percent: 10, resets_at: early },
+    { kind: 'seven_day_opus', percent: 98, resets_at: late },
+  ]
+  const result = governor(DedicatedConfig.parse({ enabled: true }), { rate_limits }, T0)
+  expect(result).toEqual({ state: 'park_all', resets_at: late })
+})
+
+test('a future-dated usage file becomes readable when the clock catches up', () => {
+  const h = home()
+  const pool = new UsagePool()
+  const file = workers({ trip: SID })
+  const later = T0 + 120_000
+  writeUsage(h, 'trip', later, 96)
+  pool.readThreads(h, file, T0)
+  expect(seven(pool.readings(undefined, T0))).toBeUndefined()
+  pool.readThreads(h, file, later)
+  expect(seven(pool.readings(undefined, later))?.percent).toBe(96)
+})
+
+test('reordering idle limits on reconnect cannot park workers', () => {
+  const pool = new UsagePool()
+  const limits = [
+    { kind: 'seven_day', percent: 96 },
+    { kind: 'five_hour', percent: 12 },
+  ]
+  pool.readings(mainState(undefined, { rate_limits: limits, busy: true }), T0)
+  const now = T0 + 31 * 60_000
+  pool.readings(undefined, now)
+  const reconnected = mainState(undefined, { at: iso(now), rate_limits: [...limits].reverse() })
+  const settings = DedicatedConfig.parse({ enabled: true })
+  expect(governor(settings, { rate_limits: pool.readings(reconnected, now) }, now).state).toBe('unknown')
+})
+
+test('a clock rollback hides a cached worker file until its timestamp is valid again', () => {
+  const h = home()
+  const pool = new UsagePool()
+  const file = workers({ trip: SID })
+  writeUsage(h, 'trip', T0, 96)
+  const read = (now: number) => {
+    pool.readThreads(h, file, now)
+    return seven(pool.readings(undefined, now))?.percent
+  }
+  expect(read(T0)).toBe(96)
+  expect(seven(pool.readings(undefined, T0 - 120_000))).toBeUndefined()
+  expect(read(T0 - 120_000)).toBeUndefined()
+  expect(read(T0)).toBe(96)
+})
+
+test('the resume time includes a later window that still prevents starts after parking ends', () => {
+  const early = iso(T0 + 60_000)
+  const late = iso(T0 + 600_000)
+  const settings = DedicatedConfig.parse({ enabled: true })
+  const state: { rate_limits: RateLimitT[] } = {
+    rate_limits: [
+      { kind: 'five_hour', percent: 96, resets_at: early },
+      { kind: 'seven_day', percent: 90, resets_at: late },
+    ],
+  }
+  expect(governor(settings, state, Date.parse(early))).toEqual({ state: 'paused', resets_at: late })
+  expect(governor(settings, state, T0)).toEqual({ state: 'park_all', resets_at: late })
+  expect(governor(settings, state, T0, { trust: true })).toEqual({ state: 'park_all', resets_at: early })
+  delete state.rate_limits[1]?.resets_at
+  expect(governor(settings, state, T0)).toEqual({ state: 'park_all' })
+})
+
+test('an empty idle snapshot on reconnect does not renew the following unchanged reading', () => {
+  const pool = new UsagePool()
+  pool.readings(mainState(96, { busy: true }), T0)
+  const now = T0 + 31 * 60_000
+  pool.readings(undefined, now)
+  expect(pool.readings(mainState(undefined, { at: iso(now) }), now)).toEqual([])
+  const rate_limits = pool.readings(mainState(96, { at: iso(now) }), now)
+  expect(governor(DedicatedConfig.parse({ enabled: true }), { rate_limits }, now).state).toBe('unknown')
+})
+
+test('an equivalent reset timestamp on idle reconnect leaves the reading expired', () => {
+  const pool = new UsagePool()
+  pool.readings(mainState(96, { busy: true }), T0)
+  const now = T0 + 31 * 60_000
+  pool.readings(undefined, now)
+  const reconnected = mainState(undefined, {
+    at: iso(now),
+    rate_limits: [{ kind: 'seven_day', percent: 96, resets_at: iso(RESET).replace('.000Z', '+00:00') }],
+  })
+  const rate_limits = pool.readings(reconnected, now)
+  expect(governor(DedicatedConfig.parse({ enabled: true }), { rate_limits }, now).state).toBe('unknown')
+})

@@ -112,7 +112,7 @@ hl_reaper() { # hl_reaper <pid>: 0 when it is what adopts an orphan: pid 1, or a
   local c
   [ "$1" = 1 ] && return 0
   c="$(ps -o comm= -p "$1" 2>/dev/null)"
-  case "${c##*/}" in systemd | init | tini | dumb-init | launchd | 'Relay('[0-9]*')') return 0 ;; esac
+  case "${c##*/}" in systemd | init | tini | docker-init | dumb-init | launchd | 'Relay('[0-9]*')') return 0 ;; esac
   return 1
 }
 hl_reap_preview() { # the orphans on HL_PORT. What runs is `sh -c "vite build && pnpm exec vite preview ..."`, then pnpm, then node:

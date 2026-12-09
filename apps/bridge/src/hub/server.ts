@@ -936,6 +936,7 @@ export class HubServer {
     }
     try {
       const r = await ctx.transport.sendDurable(out)
+      owed?.accepted()
       return { ok: true, state: r.state === 'acked' ? 'sent' : 'queued' }
     } catch (e) {
       owed?.undo()

@@ -343,7 +343,7 @@ trap '[ -z "$RUN_DIR" ] || { : > "$RUN_DIR/cancelled"; } 2>/dev/null; exit 130' 
 
 ci_reap_dead_runs "$CI_RUNS" "$LOCKS" # whatever a run killed outright left behind, before this one asks for a slot
 T_ASKED=$(date +%s)
-ci_acquire_slot "$LOCKS" "${SHA:0:7}${PR:+ PR $PR}" || exit 1
+browser_wait_begin; ci_acquire_slot "$LOCKS" "${SHA:0:7}${PR:+ PR $PR}" || { ci_wait_over && no_slot_in_time; exit 1; } # the browser job alone has ONE wait deadline from T_ASKED (jobs-mod-browser.sh, issue 437): slot, commit lock, setup, heavy lock
 wait_cut_unless "$LOCKS/slot-${CI_SLOT:-none}" "a free slot" # a wait that was cut off falls through to here, with no slot (jobs-check.sh)
 export TALOS_CI_NESTED=1
 
@@ -374,7 +374,7 @@ mkdir -p "$CACHE/results" && find "$CACHE/results" -mindepth 1 -maxdepth 1 -mtim
 WAITED=0 SHADEADLINE=$(($(date +%s) + CI_LOCK_TIMEOUT))
 until ci_lock_try "$SHALOCK" "slot $CI_SLOT"; do
   [ "$WAITED" = 1 ] || echo "ci-local: $SHORT is already being tested ($(cat "$SHALOCK/what" 2>/dev/null)); waiting for that result"
-  WAITED=1
+  WAITED=1; ! ci_wait_over || no_slot_in_time
   [ "$(date +%s)" -lt "$SHADEADLINE" ] || { echo "ci-local: timed out waiting for the run testing $SHORT" >&2; exit 1; }
   sleep "$CI_POLL"
 done

@@ -68,6 +68,7 @@ export function useMediaSrc(
 ): {
   src: string
   onError: () => void
+  onLoad: () => void
   failed: boolean
   state: 'ok' | 'fetching' | 'failed' | 'removed'
   retry: () => void
@@ -77,6 +78,7 @@ export function useMediaSrc(
   const [state, setState] = useState<'ok' | 'fetching' | 'failed' | 'removed'>(() =>
     removedAfter.has(att.media_id) ? 'removed' : 'ok',
   )
+  const loaded = useRef(false)
   const asked = useRef(false)
   const sentBack = useRef(false)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -93,14 +95,14 @@ export function useMediaSrc(
   }, [client, att.media_id, timeoutMs, clear])
   useEffect(() => {
     const off = client.onFrame('media.ready', (f) => {
-      if (f.media_id !== att.media_id) return
+      if (f.media_id !== att.media_id || loaded.current) return
       clear()
       sentBack.current = true
       setState('ok')
       setGen((b) => b + 1)
     })
     const offFail = onMediaFetchFailed(client, att.media_id, (removed) => {
-      if (!asked.current) return
+      if (!asked.current || loaded.current) return
       clear()
       setState(removed ? 'removed' : 'failed')
     })
@@ -119,14 +121,21 @@ export function useMediaSrc(
     }
     if (!asked.current) ask()
   }, [ask, clear])
+  const onLoad = useCallback(() => {
+    // A manual GET may recover before an earlier request to the Mac finishes.
+    loaded.current = true
+    clear()
+    setState('ok')
+  }, [clear])
   const retry = useCallback(() => {
+    loaded.current = false
     asked.current = false
     sentBack.current = false
     clear()
     setState('ok') // load from the relay again; only a real load error asks the Mac
     setGen((b) => b + 1)
   }, [clear])
-  return { src: bust(mediaUrl(att.media_id), gen), onError, failed: state !== 'ok', state, retry }
+  return { src: bust(mediaUrl(att.media_id), gen), onError, onLoad, failed: state !== 'ok', state, retry }
 }
 
 export type GateState = 'checking' | 'ready' | 'gone' | 'fetching' | 'failed' | 'removed'

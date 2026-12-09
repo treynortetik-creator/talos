@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs the Talos app bridge for one agent folder. Idempotent: safe to run again.
 #
-#   apps/bridge/scripts/install.sh --agent-dir <dir> --relay-url <url> [--config default|five-threads] [--home <dir>]
+#   apps/bridge/scripts/install.sh --agent-dir <dir> [--relay-url <url>] [--config default|five-threads] [--home <dir>]
 #                                  [--bin-dir <dir>] [--replace-wrapper] [--dry-run]
 #
 # - creates $TALOS_APP_HOME (default ~/.config/talos/app, mode 0700), the bridge key and config.json (kept if present)
@@ -52,10 +52,8 @@ done
 [ -n "$AGENT_DIR" ] || { echo "--agent-dir is required" >&2; usage >&2; exit 2; }
 [ -d "$AGENT_DIR" ] || { echo "agent folder does not exist: $AGENT_DIR" >&2; exit 1; }
 case "$CONFIG" in default|five-threads) ;; *) echo "--config must be default or five-threads" >&2; exit 2 ;; esac
-if [ -z "$RELAY_URL" ] && [ ! -f "$HOME_DIR/bridge.env" ]; then
-  echo "--relay-url is required on the first install" >&2
-  exit 2
-fi
+# No relay yet is fine: a local-only install (config.json with the runtime default, the talos-app command, the MCP server). The
+# relay, and the bridge key that goes with it, come later with: talos-app init --relay-url <url>
 command -v bun >/dev/null 2>&1 || { echo "bun is not installed: curl -fsSL https://bun.sh/install | bash (Talos needs Bun 1.4.4 or newer)" >&2; exit 1; }
 
 BRIDGE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -99,16 +97,47 @@ inside_home() {
   case "$d/" in "$h"/*) return 0 ;; esac
   return 1
 }
+# A folder inside an app bundle (a path segment ending in .app, any case, or a Contents folder) is never a place to write: the
+# Mac app's bundled bun sits in Talos.app/Contents/Helpers, and a file added there breaks the app's code signature (#1256).
+in_app_bundle() {
+  # a folder that is a link into a bundle counts too: look at the real folder as well as the text
+  # (a folder that is not there yet is judged by its nearest existing parent, which is where mkdir -p would really write)
+  local want near rest real
+  want="$(strip_slash "$1")"; near="$want"; rest=""
+  while [ -n "$near" ] && [ "$near" != "/" ] && [ "$near" != "." ] && [ ! -d "$near" ]; do rest="/$(basename "$near")$rest"; near="$(dirname "$near")"; done
+  real="$(cd -P "$near" 2>/dev/null && pwd -P || true)"
+  if [ -n "$real" ] && [ "$real$rest" != "$want" ]; then ! in_app_bundle_text "$real$rest" || return 0; fi
+  in_app_bundle_text "$1"
+}
+in_app_bundle_text() {
+  local d seg lc rest
+  d="$(strip_slash "$1")/"
+  case "$d" in */[Cc]ontents/*) return 0 ;; esac
+  rest="$d"
+  while [ -n "$rest" ]; do
+    seg="${rest%%/*}"; rest="${rest#*/}"
+    lc="$(printf '%s' "$seg" | tr '[:upper:]' '[:lower:]')"
+    case "$lc" in *.app) return 0 ;; esac
+  done
+  return 1
+}
 pick_bin_dir() {
   WRAP_DIR=""; WRAP_ON_PATH=0
   if [ -n "$BIN_DIR" ]; then
-    WRAP_DIR="$BIN_DIR"
-    if on_path "$BIN_DIR"; then WRAP_ON_PATH=1; fi
-    return
+    if in_app_bundle "$BIN_DIR"; then
+      # an explicit folder inside an app is a mistake, not a wish: carry on with the default folder instead of failing a first run
+      echo "WARNING: --bin-dir $BIN_DIR is inside an app bundle, and a file added there breaks the app's code signature; using the default folder instead." >&2
+      BIN_DIR=""
+    else
+      WRAP_DIR="$BIN_DIR"
+      if on_path "$BIN_DIR"; then WRAP_ON_PATH=1; fi
+      return
+    fi
   fi
   local cand
   for cand in "$(dirname "$BUN_PATH")" "$HOME/.bun/bin" "$HOME/.local/bin"; do
     inside_home "$cand" || continue
+    ! in_app_bundle "$cand" || continue
     if on_path "$cand" && { [ -d "$cand" ] && [ -w "$cand" ] || { [ ! -e "$cand" ] && [ -w "$(dirname "$cand")" ]; }; }; then
       WRAP_DIR="$cand"; WRAP_ON_PATH=1; return
     fi
@@ -277,7 +306,8 @@ pick_bin_dir
 
 if [ "$DRY_RUN" = 1 ]; then
   echo "dry run: nothing will be written"
-  echo "would create $HOME_DIR (0700), its bridge key and config.json (existing files are kept)"
+  if [ -n "$RELAY_URL" ] || [ -f "$HOME_DIR/bridge.env" ]; then echo "would create $HOME_DIR (0700), its bridge key and config.json (existing files are kept)"
+  else echo "would create $HOME_DIR (0700) and its config.json (existing files are kept); no relay yet, so no bridge key"; fi
   [ -z "$RELAY_URL" ] || echo "would set TALOS_APP_RELAY_URL=$RELAY_URL in $HOME_DIR/bridge.env"
   echo "would put a talos-app command in $WRAP_DIR/talos-app$([ "$WRAP_ON_PATH" = 1 ] || echo " (that folder is not on your PATH; the exact line to add would be printed)")"
   pin_old_wrappers report
@@ -316,7 +346,9 @@ case "$WRAP_STATE" in
       else
         echo "  $FOUND was not written by this script."
       fi
-      echo "  To use the new one: put $WRAP_DIR first on your PATH ($(path_line "$WRAP_DIR") in $(shq_if "$(shell_profile)")), or run this again with --bin-dir $(shq_if "$(dirname "$FOUND")") to write there instead."
+      FOUND_HINT=""
+      in_app_bundle "$(dirname "$FOUND")" || FOUND_HINT=", or run this again with --bin-dir $(shq_if "$(dirname "$FOUND")") to write there instead"
+      echo "  To use the new one: put $WRAP_DIR first on your PATH ($(path_line "$WRAP_DIR") in $(shq_if "$(shell_profile)"))${FOUND_HINT}."
       echo "  That file was not changed or removed."
     fi
     ;;
@@ -349,6 +381,15 @@ if [ "$WRAP_STATE" = written ]; then TA="talos-app"; else TA="TALOS_APP_HOME=$(s
 # Claude Code folder: start refuses it unless told --no-kit once (the bridge then remembers it, and doctor only warns).
 NOKIT=" --no-kit"
 if [ -f "$AGENT_DIR/CLAUDE.md" ] && { [ -f "$AGENT_DIR/.talos-version" ] || { [ -d "$AGENT_DIR/memory" ] && [ -d "$AGENT_DIR/hooks" ] && [ -d "$AGENT_DIR/scripts" ]; }; }; then NOKIT=""; fi
+if [ -z "$RELAY_URL" ] && [ ! -f "$HOME_DIR/bridge.env" ]; then
+  cat <<MSG
+
+No relay yet: the bridge runs on this machine only, with no bridge key. When your relay exists, add it (this makes the key and
+prints the BRIDGE_PUBKEY line for it), nothing needs reinstalling:
+  $TA init --relay-url https://<your relay host>
+MSG
+  exit 0
+fi
 cat <<MSG
 
 Next:

@@ -1,10 +1,11 @@
 import { Database } from 'bun:sqlite'
 import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { MAIN_RESTART, type MainStatus, type MainStopReason } from '@talos-app/protocol'
 import { type Clock, realClock } from '../clock.ts'
+import { seedConfig } from '../config-seed.ts'
 import { readJsonFile, removeFile, writeJsonAtomic } from '../fsutil.ts'
 import { MainQueueAge } from '../main-inbound.ts'
 import {
@@ -29,6 +30,7 @@ import { bounded, exitOf, TimedOut } from '../sdk-thread/runner-util.ts'
 import { spawnDetached } from '../sdk-thread/spawn.ts'
 import { classifyClaudeStartError } from '../sdk-thread/start-errors.ts'
 import { echoedUuids } from '../sdk-thread/steer.ts'
+import { emptyTaskNotification } from '../sdk-thread/stop-reason.ts'
 import { mainTraceStore } from '../sdk-thread/trace-service.ts'
 import { takeMainControl } from '../session/sdk-main-control.ts'
 import { SdkUsageRecorder } from '../usage/sdk-usage-recorder.ts'
@@ -69,6 +71,14 @@ function ownerRequestPending(home: string) {
   }
 }
 
+function isHomeDir(path: string): boolean {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
+
 function startRefusalLine(error: unknown, stage: string): string {
   if (error instanceof TimedOut) return 'Claude timed out while starting Main.'
   if (stage === 'SDK initialization') {
@@ -77,6 +87,10 @@ function startRefusalLine(error: unknown, stage: string): string {
     if (signal) return `Claude stopped on signal ${signal} while starting Main.`
     if (code !== null) return `Claude exited with code ${code} while starting Main.`
     return 'Claude could not initialize Main’s SDK session.'
+  }
+  if (stage === 'bridge') {
+    const why = error instanceof Error && error.message ? ` (${error.message.replace(/[.!?]+$/, '')})` : ''
+    return `The Talos bridge did not start for Main${why}. Its log is bridge.log in the Talos folder.`
   }
   if (error instanceof SyntaxError) return 'Main could not read a launch file because it contains invalid JSON.'
   if (!(error instanceof Error) || !error.message) return 'Main could not read its launch settings.'
@@ -103,7 +117,7 @@ export class MainSdkHost {
   private owed = false
   private queuedPointer: string | undefined
   private epoch = randomUUID()
-  readonly bridge = new MainBridge()
+  readonly bridge: MainBridge
   private busy = false
   private markedAt = 0
   private turnFile: string | undefined
@@ -127,7 +141,17 @@ export class MainSdkHost {
   private cleanExits: number[] = []
   private seen = false
   private clean = false
+  private cancelInit?: () => void
+  private pendingStops = 0
   private halted = false
+  // A Stop may arrive while another runtime operation owns the serial queue.
+  requestStop() {
+    this.pendingStops++
+    this.cancelInit?.()
+    return () => {
+      this.pendingStops--
+    }
+  }
   /** Why the start waits for the Mac app (seal, login environment, folder profile): '' when it does not. */
   private heldWhy = ''
   /** The clock and limit for the child's initialization; a test swaps in a fake clock. */
@@ -143,15 +167,18 @@ export class MainSdkHost {
     /** A Mac: asked right before the spawn, after every await. A reason says the start must not go on (runtime or app pane changed). */
     private readonly mayLaunch?: () => Promise<string | null>,
   ) {
+    this.bridge = new MainBridge(undefined, undefined, d.audit)
     this.processFile = join(home, 'launch/main-sdk-child.json')
     this.asked = new MainAsks(cards, () => this.busy && !!this.child && this.state.phase === 'running', d.audit)
   }
   status() {
     return { ...this.state, restarts: [...this.state.restarts] }
   }
+  private publishedAt = 0
   private publish() {
     try {
       this.d.publish(this.status(), { signin: this.signedOut(), ...(this.account ? { account: this.account } : {}) })
+      this.publishedAt = this.d.now()
     } catch {
       this.d.audit('publish_failed')
     }
@@ -170,6 +197,7 @@ export class MainSdkHost {
   halt() {
     if (this.halted) return
     this.halted = true
+    this.cancelInit?.()
     if (this.busy) this.markBusy()
     const wait = this.busy
       ? bounded(
@@ -223,12 +251,14 @@ export class MainSdkHost {
     this.publish()
   }
   private async launch() {
+    if (this.pendingStops || this.halted) return
     const cfg = this.d.config()
     const previousPhase = this.state.phase
     const hadBlockers = !!this.state.blockers?.length
     delete this.state.blockers
-    this.state = { ...this.state, phase: 'starting', bridgeLive: false }
+    this.state = { ...this.state, phase: 'starting', bridgeLive: false, startId: randomUUID() }
     delete this.state.stopReason
+    delete this.state.stage
     delete this.state.needsYou
     if (!this.heldWhy) delete this.state.note
     if (!this.heldWhy && previousPhase !== 'blocked') this.publish() // a start that waits asks again every few seconds: it says so once, not each time
@@ -255,6 +285,14 @@ export class MainSdkHost {
       this.recheckUntil = 0
       // The checks above can take a while: a switch to cli, or the app's pane coming back, must not find a second Main spawned.
       const bridgeHome = resolve(cfg.agentDir, env.TALOS_APP_HOME ?? this.home)
+      // a first run that skipped `talos-app init`: the settings are made as init makes them (never over an existing file), before the bridge
+      // only on a home that is there: a mistyped or stale TALOS_APP_HOME is refused by name, never made
+      if (!isHomeDir(bridgeHome)) {
+        this.d.audit('main_home_missing', { path: bridgeHome })
+        throw new Error(`Main did not start: the Talos folder ${bridgeHome} does not exist`)
+      }
+      if (seedConfig(join(bridgeHome, 'config.json'), { sdkDefault: true, nowMs: this.d.wallMs() }))
+        this.d.audit('main_config_seeded', { file: 'config.json' })
       this.liveFile = join(bridgeHome, MAIN_LIVE_FILE)
       if (this.mayLaunch) {
         // Claim Main before reading the pane. The app checks this file before starting its own child.
@@ -278,7 +316,9 @@ export class MainSdkHost {
         if ('reason' in made) return this.hold(made.reason)
         options = made.options
       }
+      stage = 'bridge'
       await this.bridge.attach(options, bridgeHome)
+      stage = 'launch settings'
       if (this.halted) {
         await this.bridge.close()
         return
@@ -291,6 +331,7 @@ export class MainSdkHost {
           return
         }
       }
+      if (this.pendingStops) return
       // Bind status and cleanup to this child. Closing a query alone can leave its bridge running.
       this.asked.prepare(bridgeHome, cfg.agentDir, options.settingSources ?? [], options.permissionMode)
       let started: SdkQuery | undefined
@@ -333,6 +374,7 @@ export class MainSdkHost {
       this.queueAge = new MainQueueAge(bridgeHome)
       this.watch = new MainStreamWatch()
       this.lastWake = mainWake(bridgeHome)
+      this.owed = this.queueAge.hasUnread()
       this.startedWallMs = this.d.wallMs()
       stage = 'SDK initialization'
       this.input = input
@@ -342,10 +384,14 @@ export class MainSdkHost {
       this.child = child
       this.env = { ...env, TALOS_APP_HOME: bridgeHome, TALOS_APP_MAIN_RUNTIME: 'sdk' }
       this.started = this.d.now()
-      const info = (await bounded(this.initWait.clock, child.initializationResult(), this.initWait.ms)) as
-        | { account?: unknown }
-        | undefined
-      if (child !== this.child || this.halted) return
+      const cancelled = Promise.withResolvers<void>()
+      this.cancelInit = cancelled.resolve
+      const info = (await bounded(
+        this.initWait.clock,
+        Promise.race([child.initializationResult(), cancelled.promise]),
+        this.initWait.ms,
+      )) as { account?: unknown } | undefined
+      if (child !== this.child || this.halted || this.pendingStops) return
       const problem = accountProblem(info?.account, { fileToken: !!options.env?.CLAUDE_CODE_OAUTH_TOKEN })
       const report = accountReport(info?.account as Parameters<typeof accountReport>[0], {
         fileToken: !!options.env?.CLAUDE_CODE_OAUTH_TOKEN,
@@ -354,7 +400,7 @@ export class MainSdkHost {
       if (problem) {
         stage = 'Claude sign-in'
         this.d.audit('main_account_refused', { why: problem })
-        if (problem === 'no account report' || problem === 'not the claude.ai login')
+        if (problem === 'no account report' || problem === 'not signed in' || problem === 'not the claude.ai login')
           this.state.needsYou = { kind: 'dialog', dialog: 'login' }
         throw new Error(accountSentence(problem))
       }
@@ -374,6 +420,7 @@ export class MainSdkHost {
         }
       }
     } catch (error) {
+      if (this.pendingStops || this.halted) return
       this.releaseHold()
       const initError = stage === 'SDK initialization' ? classifyClaudeStartError(error, '', false) : undefined
       if (
@@ -397,10 +444,12 @@ export class MainSdkHost {
       }
       const note = initError?.message ?? startRefusalLine(error, stage)
       this.state.note = note
+      this.state.stage = stage
       this.d.tell?.({ kind: 'sdk_line', text: note })
       this.d.audit('main_sdk_start_refused', { stage })
       await this.finish('start_failed')
     } finally {
+      this.cancelInit = undefined
       if (launchClaim && !this.process) removeFile(launchClaim)
     }
   }
@@ -488,6 +537,7 @@ export class MainSdkHost {
     try {
       for await (const msg of child) {
         if (this.child !== child) return
+        if (emptyTaskNotification(msg)) continue
         if (msg.type === 'result' && typeof msg.uuid === 'string' && msg.uuid) {
           if (finishedResults.has(msg.uuid)) continue
           finishedResults.add(msg.uuid)
@@ -609,6 +659,8 @@ export class MainSdkHost {
   }
   async tick() {
     if (this.halted) return
+    // Health expires run/main-state after 15 seconds, even while Main is waiting for sign-in.
+    if (this.signedOut() && this.d.now() - this.publishedAt >= 5) this.publish()
     if (this.process && this.d.wallMs() - this.liveAt >= MAIN_LIVE_REFRESH_MS) this.writeLive()
     if (this.heldWhy && this.state.phase === 'starting' && this.d.now() >= this.due) await this.launch()
     if (this.state.phase === 'blocked' && this.blockedStop) {
@@ -757,6 +809,7 @@ export class MainSdkHost {
     if (reason !== 'user' && !(reason === 'start_failed' && this.state.note)) this.d.tell?.({ kind: 'stopped', reason })
   }
   async stop(opts: { quiet?: boolean } = {}) {
+    this.cancelInit?.()
     if (this.turnFile) removeFile(this.turnFile)
     this.owed = false
     this.releaseHold()

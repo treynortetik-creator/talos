@@ -247,3 +247,27 @@ describe('talos-app share shortcut', () => {
     expect(existsSync(join(home, 'shortcuts'))).toBe(false)
   })
 })
+
+test('a second same-day export keeps the first device recipe usable', async () => {
+  const { home, env } = await setup([
+    { id: DEV_OLD, pinned_at: '2026-10-01T00:00:00.000Z' },
+    { id: DEV_NEW, pinned_at: '2026-10-20T00:00:00.000Z' },
+  ])
+  const exportFor = (device: string, flags: string[]) =>
+    runCli(['share', 'shortcut', '--device', device, ...flags], cliIO().io, env, { platform: 'linux' })
+  expect(await exportFor(DEV_OLD, [])).toBe(0)
+  const dir = join(home, 'shortcuts')
+  const first = join(dir, readdirSync(dir)[0]!)
+  expect(readFileSync(first, 'utf8')).not.toContain('WFGenericFileContentItem')
+  expect(await exportFor(DEV_NEW, ['--files'])).toBe(0)
+  expect(readFileSync(first, 'utf8')).not.toContain('WFGenericFileContentItem')
+})
+
+test('an export that cannot write its recipe leaves no unrevoked token', async () => {
+  const { home, env } = await setup([{ id: DEV_NEW, pinned_at: '2026-10-20T00:00:00.000Z' }])
+  writeFileSync(join(home, 'shortcuts'), 'ordinary file')
+  expect(await runCli(['share', 'shortcut'], cliIO().io, env, { platform: 'linux' })).not.toBe(0)
+  const created = seen.filter((r) => r.method === 'POST' && r.path === '/bridge/share/tokens')
+  const revoked = seen.filter((r) => r.method === 'DELETE' && r.path === '/bridge/share/tokens/' + TOKEN_ID)
+  expect(created.length - revoked.length).toBe(0)
+})

@@ -1051,11 +1051,12 @@ describe('scripts/ci-alerts.sh: how a session on this Mac picks the messages up'
     await untilPrinted(w2, /CI ALERT 1-aaaaaaa-red:/)
     await untilPrinted(w2, /CI ALERT 2-bbbbbbb-red:/)
     await w2.kill()
-    // the watcher's 10-minute slot also runs the relays check, which (with no relay list here) rightly writes its own alert: not what this is about
+    // the watcher's 10-minute slot also runs the relays check, which (with no relay list here) rightly writes its own alert, and
+    // nightly-check, which after 07:00 says that no nightly or hostile run exists in this empty cache: not what this is about
     expect(
       s
         .alerts()
-        .filter((f) => !f.includes('-relay-'))
+        .filter((f) => !f.includes('-relay-') && !f.endsWith('-norun.txt'))
         .sort(),
     ).toEqual(['1-aaaaaaa-red.txt', '2-bbbbbbb-red.txt', '3-ccccccc-red.txt'])
   }, 20_000)

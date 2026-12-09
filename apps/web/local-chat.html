@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Main · Talos</title>
+<style>
+:root {color-scheme: light dark; font: 16px system-ui}
+body {max-width: 44rem; margin: auto; padding: 1.5rem; display: flex; flex-direction: column; height: calc(100vh - 3rem)}
+h1 {font-size: 1.3rem} #messages {overflow: auto; flex: 1} article {margin: .8rem 0; white-space: pre-wrap; overflow-wrap: anywhere}
+strong {display: block; font-size: .8rem; opacity: .7} form {display: flex; gap: .6rem} textarea {resize: vertical; flex: 1; padding: .7rem; font: inherit}
+</style>
+<h1>Main</h1>
+<section id="messages" aria-label="Conversation"></section>
+<p id="notice" role="status"></p>
+<form><textarea id="draft" aria-label="Message Main" placeholder="Message Main" maxlength="32000"></textarea><button type="submit" disabled>Send</button></form>
+<script>
+const api = (request) => window.webkit.messageHandlers.localChat.postMessage(request)
+const notice = document.getElementById('notice')
+const draft = document.querySelector('textarea')
+const send = document.querySelector('button')
+const list = document.querySelector('section')
+let thread, sending = false, pending, snapshot
+const update = () => { send.disabled = sending || !thread || !draft.value.trim() }
+async function refresh() {
+  const result = await api({ op: 'history' })
+  const data = JSON.parse(result)
+  thread = data.thread
+  if (result !== snapshot) {
+    const atEnd = list.scrollHeight - list.clientHeight - list.scrollTop < 8
+    list.replaceChildren(...data.messages.map(row => {
+      const article = document.createElement('article')
+      const author = document.createElement('strong')
+      author.textContent = row.author === 'owner' ? 'You' : row.author === 'agent' ? 'Main' : 'Talos'
+      article.append(author, document.createTextNode(row.text || ''))
+      return article
+    }))
+    if (atEnd) list.scrollTop = list.scrollHeight
+    snapshot = result
+  }
+  update()
+}
+async function poll() {
+  if (!document.hidden) {
+    try { await refresh(); if (!pending) notice.textContent = '' }
+    catch { thread = null; update(); notice.textContent = 'Waiting for Talos on this Mac…' }
+  }
+  setTimeout(poll, 2000)
+}
+draft.oninput = () => { pending = null; update() }
+document.querySelector('form').onsubmit = async event => {
+  event.preventDefault()
+  if (send.disabled) return
+  sending = true
+  draft.readOnly = true
+  update()
+  try {
+    // Keep the signed bytes across an uncertain send. A retry cannot create a second owner message.
+    pending ??= await api({ op: 'sign', thread, text: draft.value })
+    await api({ op: 'send', frame: pending })
+    pending = null
+    draft.value = ''
+    notice.textContent = ''
+    await refresh()
+  } catch { notice.textContent = 'Could not confirm delivery. Check the conversation and try again.' }
+  finally { sending = false; draft.readOnly = false; update(); draft.focus() }
+}
+poll()
+</script>
+</html>

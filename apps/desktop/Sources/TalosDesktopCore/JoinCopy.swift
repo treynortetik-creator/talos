@@ -5,7 +5,9 @@ public enum JoinCopy {
   public static let choiceTitle = "Join a server"
   public static let choiceBody = "Paste the invite link someone sent you."
   public static let title = "Join a server"
-  public static let body = "Paste the invite link you were sent. Talos connects this Mac to that server."
+  public static let firstRunTitle = "Have an invite link?"
+  public static let body = "Paste the link from your email or Slack message to connect this Mac. If you need an invite, ask the person who invited you to Talos."
+  public static let withoutInvite = "I don't have an invite"
   public static let fieldLabel = "Invite link"
   public static let fieldHint = "Paste the invite link"
   public static func confirm(host: String) -> String { "Join \(host)?" }
@@ -69,7 +71,7 @@ public enum JoinCopy {
   /// What a screen can show on its own (the command's own sentences come from it and are shown as they are).
   public static var all: [String] {
     [
-      choiceTitle, choiceBody, title, body, fieldLabel, fieldHint, confirm(host: "talos.example.com"), joinButton, back,
+      choiceTitle, choiceBody, title, firstRunTitle, body, withoutInvite, fieldLabel, fieldHint, confirm(host: "talos.example.com"), joinButton, back,
       joining(host: "talos.example.com"), joined(host: "talos.example.com"), startButton, closeButton, tryAgain, switchButton, keepButton,
       goBack(host: "talos.example.com"), askDiscard(why: "A sentence."), discardButton, notNow, discarding, undoNeededButton, rejoinButton, askUndo(to: "talos.example.com", from: "other.example.com"), askUndo(to: "talos.example.com", from: nil), stay(host: "other.example.com"), stay(host: nil), undoing, undone(host: "talos.example.com"), copyDetails, copied, startedNote, restartNote, restartButton, settingsButton,
       notALink, noCode, timedOut, unreadable, cannotRun, repairStuck,

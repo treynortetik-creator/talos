@@ -182,16 +182,18 @@ extension SettingsView {
         drafts.follow(model.configNow)
       }
     ) {
-      let up = model.sessionIsUp
+      let up = model.sessionIsUp || model.status.sdkMainUp
+      let automatic = join.bridgeWillConnect && model.status.sdkMainUp
       JoinServerSheet(
         model: join,
         joined: JoinServerButtons(
-          primaryLabel: up ? JoinCopy.restartButton : JoinCopy.startButton,
+          primaryLabel: automatic ? JoinCopy.closeButton : (up ? JoinCopy.restartButton : JoinCopy.startButton),
           primary: {
             joinOpen = false
+            if automatic { return }
             if up { model.restartToApply() } else { _ = model.start() }
           },
-          note: up ? JoinCopy.restartNote : JoinCopy.startedNote),
+          note: automatic ? nil : (up ? JoinCopy.restartNote : JoinCopy.startedNote)),
         close: { joinOpen = false })
     }
   }

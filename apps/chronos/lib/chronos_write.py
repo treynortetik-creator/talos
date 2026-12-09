@@ -542,6 +542,7 @@ def execute(cfg, plan, jobs, via):
             raise WriteError("schedule_conflict", "a job with that id already exists", [{"path": "draft.id", "message": "already exists"}])
         try:
             atomic_write(C.prompt_file(cfg, jid), plan["prompt"], 0o644)
+            C.retire_schedule_markers(cfg, jid)
             write_jobs(cfg, jobs + [plan["new"]])
             approve(cfg, plan["new"], via)
         except Exception:

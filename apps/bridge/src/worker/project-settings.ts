@@ -12,7 +12,7 @@
 // Checked at each start (the planner), and again by the bridge at every permission request (hub/server.ts) from the folders the
 // start recorded. The second check only stops an honest hook (a hijacked one never asks the bridge): the start check and the
 // hook's clean environment are the controls.
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from 'node:fs'
+import { lstatSync, realpathSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import {
   permissionRuleProblem,
@@ -20,7 +20,7 @@ import {
   THREAD_FOLDER_ALLOWED_KEYS,
   THREAD_FOLDER_ALLOWED_PERMISSION_KEYS,
 } from '@talos-app/protocol'
-import { ensureDir, writeFileAtomic } from '../fsutil.ts'
+import { ensureDir, smallText, writeFileAtomic } from '../fsutil.ts'
 import { workerDir } from './files.ts'
 
 /** One folder whose project settings a session loads, and whether it is the agent folder. */
@@ -55,7 +55,9 @@ export function projectCheckMissing(home: string, thread: string): boolean {
 /** The start's record, or null when there is none (a session started by a build before it) or it is not that shape. */
 export function readProjectCheck(talosHome: string, threadId: string): ProjectCheck | null {
   try {
-    const r = JSON.parse(readFileSync(join(workerDir(talosHome, threadId), CHECK_FILE), 'utf8')) as {
+    const text = smallText(join(workerDir(talosHome, threadId), CHECK_FILE), MAX_SETTINGS_BYTES, true)
+    if (text === null) return null
+    const r = JSON.parse(text) as {
       v?: unknown
       folders?: unknown
     }
@@ -118,8 +120,10 @@ export function gitRoots(folder: string): { roots: string[] } | { problem: strin
     const dotGit = join(d, '.git')
     let st: ReturnType<typeof lstatSync> | null = null
     try {
-      st = lstatSync(dotGit)
-    } catch {}
+      st = lstatSync(dotGit, { throwIfNoEntry: false }) ?? null
+    } catch {
+      return { problem: `${dotGit} cannot be read: ${FIX}` }
+    }
     if (st?.isSymbolicLink()) return { problem: `${dotGit} is a link: ${FIX}` }
     if (st?.isDirectory()) return { roots: [d] }
     if (st?.isFile()) {
@@ -170,27 +174,6 @@ function canonicalOf(root: string, dotGit: string): string[] | null {
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused
 const ODD_PATH = /[\u0000-\u001f\u007f\u2028\u2029]/
-
-/**
- * A small regular file's text, or null when it is not one: opened without blocking and judged by its own descriptor, so a FIFO
- * or a device (a link to /dev/zero) at that path never stalls the bridge or the supervisor. Throws ENOENT when it is not there.
- */
-export function smallText(path: string, max: number, noFollow = false): string | null {
-  // noFollow: a link at the path itself is never followed (ELOOP is thrown)
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | (noFollow ? constants.O_NOFOLLOW : 0))
-  try {
-    const st = fstatSync(fd)
-    if (!st.isFile() || st.size > max) return null
-    // never more than max bytes, even from a file that grows after the fstat
-    const buf = Buffer.alloc(max + 1)
-    let n = 0
-    for (let r = 1; r > 0 && n <= max; n += r) r = readSync(fd, buf, n, max + 1 - n, null)
-    if (n > max) return null
-    return buf.subarray(0, n).toString('utf8')
-  } finally {
-    closeSync(fd)
-  }
-}
 
 /** Every folder whose project settings a session in `folder` loads: the folder, and its repo roots when those are others. */
 export function sessionSettingsFolders(

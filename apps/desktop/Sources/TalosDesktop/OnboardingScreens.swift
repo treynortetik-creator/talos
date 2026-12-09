@@ -13,8 +13,6 @@ struct OnboardingExtras: Equatable {
   /// The agent folder is being updated ("Update it" was pressed): the ready screen says so.
   var updatingFolder = false
   var failureDetail: String?
-  /// Setup ended with nowhere to open a chat yet (no Talos server): the last screen says so instead of closing on nothing.
-  var finalNoServer = false
   /// Copy details was pressed on the failed screen showing now.
   var detailsCopied = false
 }
@@ -40,6 +38,7 @@ struct OnboardingActions {
   var joinBack: () -> Void = {}
   /// "Start Talos" after a server was joined.
   var joinDone: () -> Void = {}
+  var withoutInvite: () -> Void = {}
   var wordsMatch: (NSEvent?, NSButton) -> Void = { _, _ in }
   var wordsDontMatch: () -> Void = {}
   var retryPairing: () -> Void = {}
@@ -47,9 +46,6 @@ struct OnboardingActions {
   var startAgain: () -> Void = {}
   var macTryAgain: () -> Void = {}
   var copyDetails: () -> Void = {}
-  /// The last screen with no server: open the settings for its address, or just close.
-  var openSettings: () -> Void = {}
-  var finishDone: () -> Void = {}
   var showAppleWindow: () -> Void = {}
   /// Not enough free space for Apple's install: look again.
   var recheckSpace: () -> Void = {}
@@ -90,7 +86,7 @@ struct OnboardingRootView: View {
       case .join:
         if let join { JoinStepScreen(flow: flow, model: join, actions: actions) }
       case .hello:
-        if extras.finalNoServer { NoServerScreen(actions: actions) } else { Color.clear }  // the Talos window takes over; nothing of the setup is left on screen
+        Color.clear  // the Talos window takes over; nothing of the setup is left on screen
       }
     }
     .frame(width: OB.width, height: OB.height)
@@ -403,25 +399,6 @@ private struct ThisMacScreen: View {
   }
 }
 
-// MARK: 5 The end with no server to open a chat through yet
-
-private struct NoServerScreen: View {
-  var actions: OnboardingActions
-
-  var body: some View {
-    OBFrame(flow: nil) {
-      VStack(alignment: .leading, spacing: 20) {
-        Text(OnboardingCopy.doneNoServerTitle).font(OB.heading(30)).accessibilityAddTraits(.isHeader)
-        muted(MacSettingsText.noRelayYet)
-      }
-      .padding(.horizontal, 64)
-    } footer: {
-      Button(OnboardingCopy.doneButton, action: actions.finishDone).buttonStyle(PillStyle(kind: .outline, padding: 20))
-      Button(OnboardingCopy.openSettings, action: actions.openSettings).buttonStyle(PillStyle()).keyboardShortcut(.defaultAction)
-    }
-  }
-}
-
 // MARK: 4a Use Talos on your phone
 
 private struct PhoneScreen: View {
@@ -477,16 +454,29 @@ struct JoinStepScreen: View {
   @ObservedObject var model: JoinServerModel
   var actions: OnboardingActions
 
+  private var mayGoBack: Bool {
+    if flow.needsInviteChoice, case .joined = model.screen.phase { return false }
+    return true
+  }
+
   /// What Close does on the screen after going back to an earlier server: leaves the join screen, as Back does.
   static func close(_ actions: OnboardingActions) -> (() -> Void)? { actions.joinBack }
 
   var body: some View {
     OBFrame(flow: flow) {
-      JoinServerContent(model: model, joined: JoinServerButtons(primaryLabel: JoinCopy.startButton, primary: actions.joinDone, note: nil), back: Self.close(actions))
+      JoinServerContent(
+        model: model,
+        joined: JoinServerButtons(primaryLabel: flow.needsInviteChoice ? OnboardingCopy.continueButton : JoinCopy.startButton, primary: actions.joinDone, note: nil),
+        title: flow.needsInviteChoice ? JoinCopy.firstRunTitle : JoinCopy.title, back: Self.close(actions))
     } footer: {
-      Button(JoinCopy.back, action: actions.joinBack).buttonStyle(.plain).font(OB.body(14)).foregroundStyle(OB.muted).frame(minHeight: 44)
-        .disabled(model.screen.busy).accessibilityIdentifier("join-back")
+      if mayGoBack {
+        Button(JoinCopy.back, action: actions.joinBack).buttonStyle(.plain).font(OB.body(14)).foregroundStyle(OB.muted).frame(minHeight: 44)
+          .disabled(model.screen.busy).accessibilityIdentifier("join-back")
+      }
       Spacer()
+      if flow.needsInviteChoice, case .entering = model.screen.phase {
+        Button(JoinCopy.withoutInvite, action: actions.withoutInvite).buttonStyle(PillStyle(kind: .outline))
+      }
     }
   }
 }
@@ -633,7 +623,6 @@ struct OnboardingWindowView: View {
   @ObservedObject var model: SupervisorController
   @ObservedObject private var coordinator: OnboardingCoordinator
   @Environment(\.dismissWindow) private var dismissWindow
-  @Environment(\.openWindow) private var openWindow
   private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
   init(model: SupervisorController) {
@@ -648,7 +637,6 @@ struct OnboardingWindowView: View {
         OnboardingDismissal.clear(home: NSHomeDirectory())  // opened again (the menu or a launch): the earlier close is forgotten
         coordinator.windowOpened()
         coordinator.setCloseWindow { dismissWindow(id: "onboarding") }
-        coordinator.setOpenSettings { SettingsRouter.open(.advanced) { openWindow(id: $0) } }
         // A Mac that is already set up never sees the new screens (an existing install, or this one finished).
         if !OnboardingMarker.isNeeded(configured: model.configured, pending: OnboardingMarker.isPending(home: NSHomeDirectory())),
           coordinator.flow.step == .welcome

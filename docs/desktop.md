@@ -345,8 +345,9 @@ channels"), so a chat channel does not lose its connection by accident.
   `.mcp.json` is written with bun's absolute path. An install you already have is not changed. To turn the cards off:
   Settings, Health, "Tool prompts as approval cards" (or `permission_relay: false` in `~/.config/talos/app/config.json`),
   then restart the agent.
-- **Join a server.** A tester pastes the invite link the server's owner sent (first setup's phone step, "Join a server"; or Mac
-  settings, Advanced, "Join a server..."). The field reads the link tolerantly (`InviteInput.parse`, the Swift twin of
+- **Join a server.** On a new Mac, setup asks for the invite before Start. Paste the link from email or Slack and confirm the
+  server name. Opening the link on a phone shows how to use it on the Mac. “I don't have an invite” continues setup on this Mac.
+  You can also join later from Mac settings, Advanced, “Join a server...”. The field reads the link tolerantly (`InviteInput.parse`, the Swift twin of
   `parseInvite`, held to the shared vectors in `packages/protocol/test-vectors/invite-parse.json`) and asks "Join <server>?";
   nothing runs before that. Joining runs `talos-app join --link - --json` and writes the link (rebuilt from what was read, so a host and
   a code become the same link) plus a newline to its standard input: the invite code is never in the arguments, so `ps` never shows it.
@@ -538,8 +539,10 @@ is tested, is in [`docs/TERMINAL-PANE.md`](TERMINAL-PANE.md).
   while a restore runs also wins: the restore finishes, the menu says so, and nothing restarts. The app acts on one phone
   request per two minutes (only a restart the phone asked for counts; menu, crash and restore restarts do not); one that comes
   sooner is ignored and the menu says so, but not while the menu says Talos needs you at the Mac. A request dated before the app
-  launched is deleted and not acted on, so your Stop, or "Start the agent when Talos opens" off, still holds after you quit and
-  reopen the app. The phone is not told what the Mac did with its Restart tap: it says "sent to your Mac" and that the app
+  launched is deleted and not acted on, so a tap made while the app was closed does not start the agent when you reopen it. Your
+  Stop is not remembered across a quit: after you reopen the app it is no longer stopped, so a new phone Restart tap sent after
+  the reopen does start the agent. Only the setting "Start the agent when Talos opens" is kept, and with it off the app does not
+  start the agent by itself on open. The phone is not told what the Mac did with its Restart tap: it says "sent to your Mac" and that the app
   decides (nothing happens if the app is not running). A restore cut off by quitting the app tells nobody, because the quit ends
   the process. After a phone restart or an automatic restore, if Claude Code stops at the dev-channel warning
   and Talos did not press Enter (the screen was not exactly the expected warning), the app posts "Main is waiting at your Mac: answer the Talos popup there" to your default thread, once per start (not for a start you make yourself at the Mac).

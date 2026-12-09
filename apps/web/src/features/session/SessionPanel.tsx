@@ -642,7 +642,7 @@ export function SessionPanel({ threadId, inline }: { threadId: string; inline?: 
         </p>
       )}
 
-      {phase === 'live' && state && <Controls state={state} inventory={inventory} threadId={threadId} />}
+      {phase === 'live' && state && <Controls key={threadId} state={state} inventory={inventory} threadId={threadId} />}
       <OutcomeLine outcome={last} waiting={waiting} />
 
       {inline ? (

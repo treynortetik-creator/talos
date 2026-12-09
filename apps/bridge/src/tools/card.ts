@@ -258,6 +258,7 @@ export const card: ToolRecord = {
         }
       }
       ctx.ledger.create(c)
+      const answeredIds = ctx.seen.unansweredIds(threadId)
       let r: DurableResult
       try {
         r = await ctx.transport.sendDurable(createFrame)
@@ -275,7 +276,12 @@ export const card: ToolRecord = {
           .catch((e) => ctx.log.warn('card.update not sent', { error: (e as Error).message }))
       }
       ctx.expiry?.sync()
-      ctx.seen.answered(threadId) // a card is the agent answering with a question; D39 must not report it as lost
+      try {
+        ctx.seen.answered(threadId, answeredIds)
+      } catch (e) {
+        // The card is already accepted for delivery. A tool error here could make the agent send it again.
+        ctx.log.warn('card answer receipt not saved', { error: (e as Error).message })
+      }
       const tail = r.state === 'acked' ? '' : ' (relay unreachable; queued)'
       return ok(`card ${c.id} pending, expires ${c.expires_at}, ${c.payload_hash}${tail}`)
     } catch (e) {

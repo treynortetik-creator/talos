@@ -1,6 +1,6 @@
 // Settings, Account, Devices: which row is this session's device, and how "last used" reads. Real components and the real
 // /api/devices parser path; only the network is stubbed.
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -39,11 +39,18 @@ const me = (device_id?: string) => ({
   bridge_online: true,
 })
 
-function mount(list: unknown[], session: ReturnType<typeof me>, localKeyId: string | null = null) {
+function mount(
+  list: unknown[] | (() => Promise<Response>),
+  session: ReturnType<typeof me>,
+  localKeyId: string | null = null,
+) {
   vi.stubGlobal(
     'fetch',
     vi.fn(
-      async () => new Response(JSON.stringify(list), { status: 200, headers: { 'content-type': 'application/json' } }),
+      typeof list === 'function'
+        ? list
+        : async () =>
+            new Response(JSON.stringify(list), { status: 200, headers: { 'content-type': 'application/json' } }),
     ),
   )
   useSession.setState({ status: 'authed', me: session, offline: false })
@@ -268,4 +275,19 @@ describe('Account: the Your devices block', () => {
       expect(scroll).not.toHaveBeenCalled()
     })
   })
+})
+
+it('recovers the device list after a failed reconnect can be retried', async () => {
+  const request = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('Offline'))
+    .mockRejectedValueOnce(new Error('Relay unavailable'))
+    .mockResolvedValue(Response.json([dev(A, 'Phone')]))
+  mount(request, me(A))
+  await screen.findByText("Couldn't load your devices.")
+  fireEvent(window, new Event('online'))
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+  expect(await screen.findByText('This device')).toBeTruthy()
+  expect(screen.queryByText("Couldn't load your devices.")).toBeNull()
 })

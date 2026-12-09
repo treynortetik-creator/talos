@@ -292,6 +292,8 @@ extension Supervisor {
     public var mainRuntimeChange: MainRuntime?
     /// A start that wants a pane waits because the SDK host's Main still runs (the live file says so): the menu says why, and the tick tries again.
     public var mainWaitsOnSdkHost = false
+    /// Main runs on the SDK and the SDK host reports it up (the bridge's live file, `MainSdkLive`), read by the tick. False on a pane runtime.
+    public var sdkMainUp = false
   }
 
   struct Holder: Equatable {

@@ -1,7 +1,7 @@
 // `/t/:thread?m=<id>` (docs/V2-FEATURES.md V3.2): a read-only view of a past conversation around one message, built from
 // `history.request{around_id}` and its Older / Newer pages. It is NEVER merged into the live timeline: it holds its own
 // list, renders the same MessageView, and has no composer.
-import type { AttachmentRefT, InboxItemT, MessageT } from '@talos-app/protocol'
+import type { InboxItemT, MessageT } from '@talos-app/protocol'
 import { ownValue } from '@talos-app/protocol'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
@@ -15,6 +15,7 @@ import { useComposerStore } from '../composer/composerStore.ts'
 import type { ContextViewProps } from '../contracts.ts'
 import { ImageViewer } from '../threads/Attachments.tsx'
 import { MessageView } from '../threads/MessageView.tsx'
+import { useImageViewer } from '../threads/useImageViewer.ts'
 
 type Load = 'loading' | 'ready' | 'offline' | 'missing' | 'error'
 const NONE: InboxItemT[] = []
@@ -43,7 +44,7 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
   const [pageNote, setPageNote] = useState<{ dir: 'older' | 'newer'; text: string } | null>(null)
   // The Mac's reason when an Older / Newer page fails (clock off, update the app, no answer); cleared on the next try.
   const [pageError, setPageError] = useState<string | null>(null)
-  const [viewer, setViewer] = useState<AttachmentRefT | null>(null)
+  const { viewer, openViewer, closeViewer } = useImageViewer()
   const anchorRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const prependAnchor = useRef<{ row: Element; top: number } | null>(null)
@@ -278,7 +279,7 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
                 data-anchor={m.id === messageId ? 'true' : undefined}
               >
                 <RowErrorBoundary>
-                  <MessageView message={m} cards={cards} inbox={NONE} onOpenImage={setViewer} onOpenItem={() => {}} />
+                  <MessageView message={m} cards={cards} inbox={NONE} onOpenImage={openViewer} onOpenItem={() => {}} />
                 </RowErrorBoundary>
               </div>
             </Fragment>
@@ -304,7 +305,7 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
           </div>
         )}
       </div>
-      <ImageViewer att={viewer} onClose={() => setViewer(null)} />
+      <ImageViewer att={viewer} onClose={closeViewer} />
     </div>
   )
 }

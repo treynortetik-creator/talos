@@ -152,16 +152,20 @@ struct SdkHostFactsTickTests {
       o.wallClock = { wall.ms }
     }
     _ = r.makeSupervisor()
-    startMain(r)
+    // Main publishes the initial facts during start. Drain that work before editing the file.
+    r.sup.start()
+    r.sup.drain()
+    let ticksAreManual = r.sup.q.sync { r.sup.timer == nil }
+    try #require(ticksAreManual, "only the test may tick between switch edits")
     #expect(seal(r) != nil, "with the switch off the thread is a pane thread, and the app in its folder is no problem: \(r.audit)")
     // the owner edits desktop.json by hand while the app runs
     #expect(SdkDefault.write(true, atPath: r.configPath) == .written)
-    r.clock.advance(11)
+    r.clock.advance(Supervisor.sdkFactsEvery)
     r.sup.tickNow()
     #expect(seal(r) == nil, "the thread now inherits the SDK and its folder is fenced: \(String(describing: seal(r)))")
     // and back, again with no restart
     #expect(SdkDefault.write(false, atPath: r.configPath) == .written)
-    r.clock.advance(11)
+    r.clock.advance(Supervisor.sdkFactsEvery)
     r.sup.tickNow()
     #expect(seal(r) != nil, "\(r.audit)")
   }

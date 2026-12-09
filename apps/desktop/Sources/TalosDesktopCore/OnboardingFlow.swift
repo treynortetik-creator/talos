@@ -113,7 +113,9 @@ public struct OnboardingFlow: Equatable, Sendable {
     case chooseThisMacOnly
     /// "Join a server" on the phone step: the screen with the invite field (`JoinScreen` runs inside it).
     case chooseJoin
-    /// The server was joined and the owner pressed Start Talos: the agent restarts onto it and setup goes on from Starting Talos.
+    /// Continue setting up this Mac without connecting a phone or using an invite.
+    case withoutInvite
+    /// Continue after the invite was redeemed. A join from the phone step also restarts the running agent.
     case joinDone
     case pairLink(String)
     case pairWords([String])
@@ -177,7 +179,13 @@ public struct OnboardingFlow: Equatable, Sendable {
   /// straight on, and the agent leads the phone setup after its hello.
   public private(set) var phoneLinkAvailable = false
 
-  public init() {}
+  public private(set) var needsInviteChoice: Bool
+  public private(set) var joinedDuringSetup = false
+  private var choseLocalSetup = false
+
+  public init(needsInviteChoice: Bool = false) {
+    self.needsInviteChoice = needsInviteChoice
+  }
 
   /// An already set-up Mac (its `desktop.json` exists) never sees the new screens: they are for a Mac with no agent yet.
   public static func isNeeded(configured: Bool) -> Bool { !configured }
@@ -188,7 +196,8 @@ public struct OnboardingFlow: Equatable, Sendable {
     case .welcome, .hello: return nil
     case .ready, .appleTools: return 1
     case .readiness: return 2
-    case .thisMac, .phone, .pair, .join: return 3
+    case .join: return needsInviteChoice ? 2 : 3
+    case .thisMac, .phone, .pair: return 3
     }
   }
 
@@ -358,6 +367,10 @@ public struct OnboardingFlow: Equatable, Sendable {
         if start == .starting { return [] }
         let was = signIn
         signIn = .idle
+        if choseLocalSetup, !joinedDuringSetup {
+          choseLocalSetup = false
+          needsInviteChoice = true
+        }
         step = .ready
         download = .done
         return was == .waiting ? [.cancelSignIn] : []
@@ -371,7 +384,7 @@ public struct OnboardingFlow: Equatable, Sendable {
         pair = .starting
         return [.cancelPairing]
       case .join:
-        step = .phone
+        step = needsInviteChoice ? .ready : .phone
         return []
       default: return []
       }
@@ -383,6 +396,10 @@ public struct OnboardingFlow: Equatable, Sendable {
     case .agentUp(let hasServer, let pinned):
       guard step == .readiness, start == .starting else { return [] }
       phoneLinkAvailable = hasServer
+      if choseLocalSetup, !hasServer {
+        step = .hello
+        return [.finish]
+      }
       if hasServer, !pinned {
         step = .thisMac
         mac = .working
@@ -437,10 +454,21 @@ public struct OnboardingFlow: Equatable, Sendable {
       step = .join
       return []
 
+    case .withoutInvite:
+      guard step == .join, needsInviteChoice else { return [] }
+      needsInviteChoice = false
+      choseLocalSetup = true
+      return advanceFromReady()
+
     case .joinDone:
       // Joined: the agent started before there was a server, so it restarts onto this one, and setup goes on as it does for a Mac that
       // had a server from the start: wait for the connection, sign this Mac's chat window in, then the phone.
       guard step == .join else { return [] }
+      joinedDuringSetup = true
+      if needsInviteChoice {
+        needsInviteChoice = false
+        return advanceFromReady()
+      }
       return enterStart(restart: true)
 
     case .pairLink(let link):
@@ -541,6 +569,10 @@ public struct OnboardingFlow: Equatable, Sendable {
   }
 
   private mutating func advanceFromReady() -> [Effect] {
+    if needsInviteChoice {
+      step = .join
+      return []
+    }
     step = .readiness
     signIn = .idle
     start = .idle

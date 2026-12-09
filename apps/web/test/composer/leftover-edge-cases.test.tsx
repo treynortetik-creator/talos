@@ -99,3 +99,16 @@ describe('a failed send after leaving the thread', () => {
     expect(await screen.findByText("Couldn't send. Your message is still here.")).toBeTruthy()
   })
 })
+
+it('keeps a removed failed upload out of a refused text send', async () => {
+  const { box, send, fail } = mount()
+  act(() => useComposerStore.getState().setChips('general', [{ key: 'photo', name: 'photo.png', state: 'error' }]))
+  await userEvent.type(box, 'words')
+  await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+  expect(send.mock.calls[0]?.[0].attachments).toEqual([])
+  await userEvent.click(screen.getByRole('button', { name: 'Remove photo.png' }))
+  expect(screen.queryAllByTestId('chip')).toHaveLength(0)
+  await act(async () => fail(storageRefused()))
+  expect(box.value).toBe('words')
+  expect(screen.queryAllByTestId('chip')).toHaveLength(0)
+})

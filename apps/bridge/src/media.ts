@@ -87,7 +87,8 @@ export function storedFileName(title: string | undefined, realPath: string, mime
   if (!cleaned) return ownFileName(realPath)
   const pathExt = extname(realPath).toLowerCase()
   const ext = /^\.[a-z0-9]{1,8}$/.test(pathExt) ? pathExt : (EXT_BY_MIME[mime] ?? '')
-  if (!ext || cleaned.toLowerCase().endsWith(ext)) return clipUnits(cleaned, 200)
+  if (!ext) return clipUnits(cleaned, 200)
+  if (cleaned.toLowerCase().endsWith(ext)) return ownFileName(cleaned)
   // cut the title, not the extension
   return clipUnits(cleaned, 200 - ext.length).trimEnd() + ext
 }

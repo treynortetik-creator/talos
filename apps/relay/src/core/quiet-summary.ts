@@ -138,9 +138,8 @@ export class QuietSummary {
       writeQuietHeld(store, empty())
       return
     }
-    // A card the owner decided, or that expired, during the night is not "waiting".
-    const open = new Set(store.openCards(now).map((c) => c.id))
-    const cards = held.cards.filter((id) => open.has(id))
+    const muted = new Set(cfg.threads.filter((t) => t.notify === 'off').map((t) => t.id))
+    const cards = store.openCards(now).filter((c) => held.cards.includes(c.id) && !muted.has(c.thread_id))
     // The same for a reply the owner has since read (on any device), or whose thread was turned off or to needs-you-only
     // meanwhile: it is not "waiting". What is reported is at most what is unread in each thread right now.
     const replies = this.waitingReplies(held, cfg)

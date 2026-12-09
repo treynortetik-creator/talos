@@ -661,3 +661,22 @@ describe('an image upload slower than the answer limit', () => {
     expect(await read()).toMatchObject({ kind: 'image', media: { media_id: 'md_up1' } })
   })
 })
+
+test('a long image preview name keeps its extension after retrying a failed upload', async () => {
+  const { paths } = await import('../src/config.ts')
+  const { MediaStore } = await import('../src/media.ts')
+  let attempts = 0
+  const media = new MediaStore(paths(join(top, 'bridge-home')), {
+    putMedia: async () => {
+      if (++attempts === 1) throw new Error('relay unavailable')
+    },
+  } as never)
+  svc = make({ media })
+  const path = 'a'.repeat(200) + '.PNG'
+  put(path, Buffer.from('89504e470d0a1a0a', 'hex'))
+  const read = () => svc.read({ thread_id: T, path, offset: 0 })
+  await refusal(read())
+  const preview = await read()
+  expect(attempts).toBe(2)
+  expect(preview.media?.name).toBe('a'.repeat(196) + '.PNG')
+})

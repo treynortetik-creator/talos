@@ -433,6 +433,62 @@ describe('Approve and Open taps', () => {
 })
 
 describe('Turn off during an in-flight refresh', () => {
+  it('keeps the relay unregistered when resume finishes signing after Turn off', async () => {
+    const s = shell({ permission: 'granted' })
+    const r = relay({ registered: true })
+    const client = createFakeClient()
+    const signing = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const sign = client.signOwnerFrame.bind(client)
+    vi.spyOn(client, 'signOwnerFrame').mockImplementation(async (frame) => {
+      if ('op' in frame && frame.op === 'register') {
+        signing.resolve()
+        await resume.promise
+      }
+      return sign(frame)
+    })
+    const d = { client, scope: s.scope, http: r.http }
+    const refresh = refreshNativeOnOpen(d)
+    await signing.promise
+    await disableNativePush(d)
+    expect(useNativePush.getState().view.kind).toBe('off')
+    resume.resolve()
+    await refresh
+    expect((await refreshNativePush(d)).kind).toBe('off')
+  })
+
+  it('unregisters after a refresh POST already on its way to the relay', async () => {
+    const r = relay({ registered: true })
+    const sent = Promise.withResolvers<void>()
+    const deliver = Promise.withResolvers<void>()
+    const http = createHttp(async (url, init) => {
+      if (init?.body && JSON.parse(String(init.body)).op === 'register') {
+        sent.resolve()
+        await deliver.promise
+      }
+      return r.fn(url, init)
+    })
+    const client = createFakeClient()
+    const signedOff = Promise.withResolvers<void>()
+    const sign = client.signOwnerFrame.bind(client)
+    vi.spyOn(client, 'signOwnerFrame').mockImplementation(async (frame) => {
+      const signed = await sign(frame)
+      if (frame.op === 'unregister') signedOff.resolve()
+      return signed
+    })
+    const d = { client, scope: shell({ permission: 'granted' }).scope, http }
+    const refresh = refreshNativeOnOpen(d)
+    await sent.promise
+    const disable = disableNativePush(d)
+    await signedOff.promise
+    // Let the unregister signature reach the caller while the earlier POST is still in flight.
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    deliver.resolve()
+    await Promise.all([refresh, disable])
+    expect(r.reqs.filter((q) => q.method === 'POST').map((q) => q.body?.op)).toEqual(['register', 'unregister'])
+    expect((await refreshNativePush(d)).kind).toBe('off')
+  })
+
   it('the refresh that was already waiting on iOS does not put the token back', async () => {
     let release: (v: unknown) => void = () => {}
     let first = true

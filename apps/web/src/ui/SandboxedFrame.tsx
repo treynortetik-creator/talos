@@ -28,6 +28,7 @@ const touchScreen = () =>
 import { cn } from './cn.ts'
 import { installFrameFocusGuard } from './frameFocusGuard.ts'
 import { IconClose, IconLink } from './icons.tsx'
+import { ESCAPE_BOX } from './keys.ts'
 
 // the one value, shared with the relay's page policy (@talos-app/protocol csp.ts): script only, never allow-same-origin
 export const SANDBOX_ATTR = PAGE_SANDBOX_ATTR
@@ -36,6 +37,7 @@ export type SandboxedFrameProps = {
   title: string
   src: string
   className?: string
+  tabIndex?: number | undefined
   loading?: 'lazy' | 'eager'
   onLoad?: () => void
   /** Open links the framed page asks for (the relay's link script, agent pages only). Off for MCP app views, whose own link flow confirms first. */
@@ -48,6 +50,7 @@ export function SandboxedFrame({
   src,
   className,
   loading,
+  tabIndex,
   onLoad,
   openLinks = false,
   ref,
@@ -104,6 +107,7 @@ export function SandboxedFrame({
         sandbox={SANDBOX_ATTR}
         referrerPolicy="no-referrer"
         loading={loading}
+        tabIndex={tabIndex}
         onLoad={onLoad}
         className={className}
         style={held ? { display: 'none' } : undefined}
@@ -220,21 +224,40 @@ export function FrameOverlay({
   title,
   onClose,
   link,
+  includePage = false,
   children,
 }: {
   title: string
   onClose: () => void
   link?: string
+  includePage?: boolean
   children: React.ReactNode
 }) {
   const box = useRef<HTMLDivElement>(null)
   const bar = useRef<HTMLDivElement>(null)
+  const end = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!includePage) return
+    // Key events in the sandbox stay in its document. Contain focus if the browser resumes outside the preview.
+    const contain = (event: FocusEvent) => {
+      if (event.target instanceof Node && !box.current?.contains(event.target)) end.current?.focus()
+    }
+    document.addEventListener('focusin', contain)
+    return () => document.removeEventListener('focusin', contain)
+  }, [includePage])
   const closeBtn = useRef<HTMLButtonElement>(null)
-  const onKeyDown = useFrameOverlay({ active: true, onClose, boxRef: box, barRef: bar, closeRef: closeBtn })
+  const onKeyDown = useFrameOverlay({
+    active: true,
+    onClose,
+    boxRef: box,
+    barRef: includePage ? box : bar,
+    closeRef: closeBtn,
+  })
   return (
     <div
       ref={box}
       role="dialog"
+      {...ESCAPE_BOX}
       aria-modal="true"
       aria-label={title}
       onKeyDown={onKeyDown}
@@ -269,6 +292,12 @@ export function FrameOverlay({
         </button>
       </div>
       {children}
+      {includePage && (
+        // Tab from inside the sandbox does not bubble here. A trailing control brings focus back into the dialog.
+        <button ref={end} type="button" onClick={onClose} className="sr-only focus:not-sr-only">
+          Close preview
+        </button>
+      )}
     </div>
   )
 }

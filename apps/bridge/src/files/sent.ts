@@ -33,7 +33,7 @@ export type FilesSentDeps = {
 }
 
 /** A name as the filter compares it: one Unicode form, any letter case. */
-const fold = (s: string) => s.normalize('NFKC').toLowerCase()
+const fold = (s: string) => s.normalize('NFKC').toLowerCase().replaceAll('ς', 'σ')
 
 const encode = (p: Pos) => Buffer.from(JSON.stringify(p)).toString('base64url')
 

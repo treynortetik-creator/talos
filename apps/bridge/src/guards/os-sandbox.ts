@@ -30,7 +30,7 @@ import {
   WALK_CAP,
 } from './os-sandbox-folder.ts'
 import { lastKnownSwitch, rememberSwitch, SWITCH_RECORD } from './os-sandbox-record.ts'
-import { HOME_NEVER, HOME_READ_ONLY, HOME_WRITE_DENIED, SUPERVISOR_READ_ONLY } from './rules.ts'
+import { HOME_NEVER, HOME_READ_ONLY, HOME_WRITE_DENIED, SUPERVISOR_READ_ONLY, WORKER_PROOF_DIR } from './rules.ts'
 
 type Json = Record<string, unknown>
 
@@ -54,20 +54,9 @@ export const SANDBOX_PLACEHOLDERS = [
 ] as const
 
 /** Names under the Talos home that are unwritable in the sandbox: every file the guards protect from writes, the launch files, and the excludes folder. */
-export const OS_SANDBOX_DENY_WRITE = [
-  ...new Set<string>([
-    ...HOME_WRITE_DENIED,
-    ...HOME_READ_ONLY,
-    SANDBOX_DIR,
-    'workers',
-    'workers.json',
-    'sdk-workers.json',
-    // the traces (`threads/<id>.trace.jsonl` and `.1`): written by the bridge, never by a session (an agent could rewrite its own record)
-    'threads',
-  ]),
-]
+export const OS_SANDBOX_DENY_WRITE = [...new Set<string>([...HOME_WRITE_DENIED, ...HOME_READ_ONLY, SANDBOX_DIR])]
 /** Names under the Talos home that no command may read: the signing keys, the secret store, the supervisor's control files (HOME_NEVER). */
-export const OS_SANDBOX_DENY_READ = [...new Set<string>(HOME_NEVER)]
+export const OS_SANDBOX_DENY_READ = [...new Set<string>([...HOME_NEVER, WORKER_PROOF_DIR])]
 /**
  * Names checked by the preflight: the denied-write ones (the excludes folder is the bridge's own and written fresh each launch; the
  * Mac app's shell socket is a socket, not a regular file, whenever the app is open, and the app alone makes it).
@@ -76,7 +65,7 @@ const PREFLIGHT_NAMES = [
   // python (the Talos app's own interpreter, <home>/python) stays write-denied but is NOT walked: a standard relocatable python has links
   // (bin/python3 -> python3.12) and thousands of files, so the walk would refuse every launch. Hard links into it are a follow-up.
   ...OS_SANDBOX_DENY_WRITE.filter(
-    (n) => n !== SANDBOX_DIR && n !== 'workers' && n !== 'run/shell.sock' && n !== 'python',
+    (n) => n !== SANDBOX_DIR && n !== 'workers' && n !== 'run/shell.sock' && n !== 'run/chat.sock' && n !== 'python',
   ),
   // workers/ holds the thread folders (their files may have several names legitimately): only the permission-hook copy every
   // thread runs outside the sandbox is walked, and each thread's control files by name

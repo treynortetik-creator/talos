@@ -66,7 +66,8 @@ export const defaultDeps: VoiceDeps = {
     }
     if (!res.ok) throw new Error(`http ${res.status}`)
     const resumed = res.status === 206 // a server that ignores Range sends 200 and the whole file: start over
-    const total = Number(res.headers.get('content-length') ?? 0) + (resumed ? have : 0)
+    const length = Number(res.headers.get('content-length'))
+    const total = length > 0 ? length + (resumed ? have : 0) : 0
     const reader = res.body?.getReader()
     if (!reader) throw new Error('no body')
     const fd = openSync(part, resumed ? 'a' : 'w')
@@ -169,7 +170,11 @@ export class LocalVoice {
 
   // ---- state -------------------------------------------------------------------------------------------------------
   ready(): boolean {
-    return existsSync(this.p('ready.json')) && existsSync(this.p('venv', 'bin', 'python'))
+    return (
+      existsSync(this.p('ready.json')) &&
+      existsSync(this.p('venv', 'bin', 'python')) &&
+      this.manifest.files.every((f) => existsSync(this.p('models', f.name)))
+    )
   }
   /** The argv that renders with the downloaded voice; the route adds the voice and the `{out}` `{text}` arguments. */
   rendererCmd(): string[] | undefined {
@@ -214,18 +219,29 @@ export class LocalVoice {
   private async runInstall(): Promise<void> {
     const m = this.manifest
     mkdirSync(this.dir, { recursive: true })
+    rmSync(this.p('ready.json'), { force: true })
     const free = this.deps.freeMb(this.dir)
     if (free < m.needMb)
       throw new InstallError(
         `There is not enough free space: the voice needs about ${m.needMb} MB and ${free} MB is free.`,
       )
     const signal = this.abort?.signal
-    const net = async (url: string, dest: string, lo: number, hi: number, step: string, want: { sha256: string }) => {
+    const net = async (
+      url: string,
+      dest: string,
+      lo: number,
+      hi: number,
+      step: string,
+      want: { sha256: string; size: number },
+    ) => {
       if (existsSync(dest) && (await sha256Of(dest)) === want.sha256) return // already here and checked
       rmSync(dest, { force: true })
       try {
         await this.deps.fetchFile(url, dest, {
-          onBytes: (d, t) => this.step(step, lo + Math.floor(((hi - lo) * d) / Math.max(t, 1))),
+          onBytes: (done, total) => {
+            const fraction = Math.min(1, done / (total > 0 ? total : want.size))
+            this.step(step, lo + Math.floor((hi - lo) * fraction))
+          },
           ...(signal ? { signal } : {}),
         })
       } catch (e) {
@@ -346,10 +362,15 @@ export class LocalVoice {
     this.abort?.abort()
     if (this.job) await this.job.catch(() => {})
     this.state = { phase: 'removing' }
-    this.o.onWarmStop?.() // the worker holds the model files open: it goes before they do
-    for (const n of ['uv', 'python', 'bin', 'cache', 'venv', 'models', 'tmp', 'home', 'ready.json'])
-      rmSync(this.p(n), { recursive: true, force: true })
-    this.state = { phase: 'not_installed' }
+    try {
+      this.o.onWarmStop?.() // the worker holds the model files open: it goes before they do
+      for (const n of ['ready.json', 'uv', 'python', 'bin', 'cache', 'venv', 'models', 'tmp', 'home'])
+        rmSync(this.p(n), { recursive: true, force: true })
+      this.state = { phase: 'not_installed' }
+    } catch (e) {
+      this.o.log?.warn('local voice removal failed', { error: (e as Error).message })
+      this.state = { phase: 'failed', message: 'Some voice files could not be removed. Try Remove again.' }
+    }
   }
 }
 

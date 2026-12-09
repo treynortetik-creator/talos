@@ -45,6 +45,7 @@ import { INSTRUCTIONS as INSTRUCTIONS_TEXT } from './instructions.ts'
 import { keylessMedia } from './keyless-media.ts'
 import { commitRotation, type KeyMaterial, loadBridgeKey, loadKeyFile } from './keys.ts'
 import { agentDirFromEnv } from './last-good.ts'
+import { startLocalOnly } from './local-only.ts'
 import { createLogger, type Logger } from './log.ts'
 import { startMainCards } from './main-cards-wiring.ts'
 import { deliverMain, mainEmitter, replayMainInbound } from './main-inbound.ts'
@@ -503,7 +504,7 @@ export class Bridge {
       try {
         key = await loadBridgeKey(p)
       } catch (e) {
-        if (!opts.headless && opts.env.live) throw e
+        if (!opts.headless && opts.env.live && opts.env.relayUrl) throw e // no relay: local-only, no key needed
         // headless processes can still list threads and read history without a key
       }
     return new Bridge(opts, key)
@@ -592,7 +593,8 @@ export class Bridge {
 
   start() {
     if (!this.client) return
-    if (!this.ctx.env.relayUrl) throw new Error('TALOS_APP_RELAY_URL is not set')
+    if (!this.ctx.env.relayUrl)
+      return startLocalOnly(this.statusWriter, this.hub, this.router, this.log, this.ctx, this.watchers, this.inbound)
     assertSecureRelayUrl(this.ctx.env.relayUrl)
     this.client.onAttest ??= attestHandler(() => this.keyRef, this.ctx.env.relayUrl, this.paths, this.clock)
     this.prune()

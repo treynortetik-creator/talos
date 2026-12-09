@@ -2,6 +2,7 @@
 // (ThreadEditor) and the Overview page's tabs. One owner-signed config.patch per Save; notifications apply at once.
 import { THREAD_TOPIC_MAX, type ThreadT } from '@talos-app/protocol'
 import { useRef, useState } from 'react'
+import { useTalosClient } from '../../../lib/client.ts'
 import { newThread } from '../../agent-config/patch.ts'
 import { setDescription, useDescription } from '../threadMeta.ts'
 import { useThreadPatch } from './useThreadPatch.ts'
@@ -10,6 +11,7 @@ export const MAX_THREADS = 40
 export type Notify = ThreadT['notify']
 
 export function useThreadForm(thread: ThreadT | undefined, defaultName?: string) {
+  const client = useTalosClient()
   const patch = useThreadPatch()
   const { threads, rich, apply } = patch
   const localNote = useDescription(thread?.id ?? '')
@@ -56,14 +58,28 @@ export function useThreadForm(thread: ThreadT | undefined, defaultName?: string)
   /** Saves the draft; resolves the saved thread's id, or null when nothing was saved (invalid, or the Mac refused). */
   const save = async (): Promise<string | null> => {
     if (!nameOk && !system) return null
-    let id = thread?.id
+    let created: ThreadT | undefined
     const ok = await apply((latest) => {
       if (thread) return latest.map((t) => (t.id === thread.id ? fields(t) : t))
-      const t = fields(newThread(trimmed, latest, new Date().toISOString()))
-      id = t.id
-      return [...latest, { ...t, order: latest.length }]
+      created = fields(newThread(trimmed, latest, new Date().toISOString()))
+      return [...latest, created]
     })
+    const id = thread?.id ?? created?.id
     if (!ok || !id) return null
+    // An untagged sync can settle the patch with another tab's creation, even if both tabs picked the same name.
+    if (created) {
+      const saved = client.store.getState().threads.find((t) => t.id === id)
+      if (
+        !saved ||
+        saved.created_at !== created.created_at ||
+        saved.name !== created.name ||
+        saved.notify !== created.notify ||
+        (rich && (saved.icon !== created.icon || saved.color !== created.color || saved.topic !== created.topic))
+      ) {
+        patch.setErr('Another change reached your Mac first. Try again to create this thread.')
+        return null
+      }
+    }
     // saved: what was sent is the new starting point, so a later Save on the same page does not send it again
     seed.current = { name: trimmed, icon, color, topic: topic.trim(), notify }
     if (rich) setDescription(id, '') // the note now lives in config, where the agent can read it

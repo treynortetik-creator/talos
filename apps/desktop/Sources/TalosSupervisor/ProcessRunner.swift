@@ -52,8 +52,7 @@ public enum ProcessRunner {
     for (pipe, isOut) in [(outPipe, true), (errPipe, false)] {
       readers.enter()
       DispatchQueue.global(qos: .userInitiated).async {
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        box.set(data, isOut: isOut)
+        box.set(Self.drain(pipe.fileHandleForReading.fileDescriptor, until: box), isOut: isOut)
         readers.leave()
       }
     }
@@ -67,10 +66,11 @@ public enum ProcessRunner {
         _ = done.wait(timeout: .now() + 2)
       }
     }
-    // A grandchild may keep a pipe open after the child exits; don't wait on it forever.
+    // A grandchild may keep a pipe open after the child exits; don't wait on it forever. The readers are told to stop and keep what
+    // they read; the pipes are never closed under them (a FileHandle read on a closed descriptor raises an exception nothing catches).
     if readers.wait(timeout: .now() + 2) == .timedOut {
-      try? outPipe.fileHandleForReading.close()
-      try? errPipe.fileHandleForReading.close()
+      box.stop()
+      _ = readers.wait(timeout: .now() + 1)
     }
     let status = p.isRunning ? -1 : p.terminationStatus
     let (o, e) = box.get()
@@ -191,10 +191,43 @@ extension ProcessRunner {
   }
 }
 
+extension ProcessRunner {
+  /// Everything `fd` gives until end of file, or until `box` is told to stop. Non-blocking reads behind a short poll, so a pipe a grandchild
+  /// keeps open is left without closing it under a read; plain read(2), which reports an error instead of raising.
+  static func drain(_ fd: Int32, until box: OutputBox) -> Data {
+    _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+    var data = Data()
+    var buf = [UInt8](repeating: 0, count: 65_536)
+    while true {
+      let n = buf.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+      if n > 0 {
+        data.append(contentsOf: buf[0..<n])
+        continue
+      }
+      if n == 0 { return data }  // end of file
+      if errno == EINTR { continue }
+      guard errno == EAGAIN || errno == EWOULDBLOCK, !box.stopped else { return data }
+      var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+      _ = poll(&p, 1, 100)
+    }
+  }
+}
+
 final class OutputBox: @unchecked Sendable {
   private let lock = NSLock()
   private var out = Data()
   private var err = Data()
+  private var stopFlag = false
+  func stop() {
+    lock.lock()
+    defer { lock.unlock() }
+    stopFlag = true
+  }
+  var stopped: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return stopFlag
+  }
   func set(_ d: Data, isOut: Bool) {
     lock.lock()
     defer { lock.unlock() }

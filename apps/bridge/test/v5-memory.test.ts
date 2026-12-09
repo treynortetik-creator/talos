@@ -573,7 +573,7 @@ describe('search and freshness', () => {
         // here), so a canary is written until one is seen. Only then is the file this test is about written, once.
         clock.advance(WATCH_DEBOUNCE_MS) // the catch-up pass the service runs once the watch is open
         await svc.idle()
-        const idle = clock.pending // the 5-minute poll
+        const idle = clock.pending // recurring timers
         let live = false
         for (let i = 0; i < 20 && !live; i++) {
           put(join(agent, 'notes'), 'canary.md', `# Canary ${i}\n`)
@@ -603,6 +603,7 @@ describe('search and freshness', () => {
         expect((await q('zebrafish')).hits.length).toBe(1) // found in WATCH_DEBOUNCE_MS, long before the 5-minute poll
       } finally {
         svc.stop()
+        expect(clock.pending).toBe(0)
       }
     },
     t(90_000), // five writes of 10 s at most, after the canary's
@@ -642,6 +643,118 @@ describe('search and freshness', () => {
       clock.advance(WATCH_DEBOUNCE_MS)
       await svc.idle()
       expect((await q('zebrafish')).length).toBe(1) // within the 3 s promise, without the poll
+    } finally {
+      svc.stop()
+    }
+  })
+
+  async function startSilentWatch(agent: string, switchOn = () => true, passTime = () => 0) {
+    const home = tempHome()
+    cleanup.push(home)
+    writeFileSync(join(home, 'memory.json'), JSON.stringify(memJson(agent)))
+    const clock = fakeClock()
+    const watchFn = (() => ({ on() {}, close() {} })) as unknown as typeof import('node:fs').watch
+    const svc = new MemoryBrowser({
+      home,
+      clock: { ...clock, now: () => clock.now() + passTime() },
+      log: nullLogger,
+      switchOn,
+      watchFn,
+    })
+    clock.advance(WATCH_DEBOUNCE_MS)
+    await svc.idle()
+    return { clock, svc }
+  }
+
+  test('folder polling samples the first 2,000 folders across the walk', async () => {
+    const agent = tmp('talos-mem-folders-')
+    const notes = join(agent, 'notes')
+    for (let i = 0; i < 2000; i++) mkdirSync(join(notes, String(i).padStart(4, '0')), { recursive: true })
+    const { clock, svc } = await startSilentWatch(agent)
+    try {
+      // The root is the first sampled folder, so 1999 is just outside the sample.
+      put(notes, '1999/outside.md')
+      clock.advance(3000)
+      await svc.idle()
+      expect(svc.count()).toBe(0)
+      put(notes, '1998/inside.md')
+      clock.advance(3000)
+      await svc.idle()
+      expect(svc.count()).toBe(2)
+    } finally {
+      svc.stop()
+    }
+  })
+
+  test('folder polling pauses with the memory switch off and resumes when enabled', async () => {
+    const agent = makeAgent()
+    let on = true
+    const { clock, svc } = await startSilentWatch(agent, () => on)
+    try {
+      const before = svc.count()
+      on = false
+      put(join(agent, 'notes'), 'fresh.md')
+      clock.advance(3000)
+      await svc.idle()
+      expect(svc.count()).toBe(before)
+      on = true
+      clock.advance(3000)
+      await svc.idle()
+      expect(svc.count()).toBe(before + 1)
+    } finally {
+      svc.stop()
+    }
+  })
+
+  test('a slow folder pass delays the next check and a fast pass restores the usual interval', async () => {
+    const agent = makeAgent()
+    let elapsed = 0
+    let slow = false
+    const { clock, svc } = await startSilentWatch(
+      agent,
+      () => true,
+      () => (elapsed += slow ? 21 : 0),
+    )
+    try {
+      slow = true
+      clock.advance(1000)
+      slow = false
+      const before = clock.pending
+      put(join(agent, 'notes'), 'first.md')
+      clock.advance(1000)
+      expect(clock.pending).toBe(before)
+      clock.advance(1000)
+      expect(clock.pending).toBe(before + 1)
+      clock.advance(WATCH_DEBOUNCE_MS)
+      await svc.idle()
+      put(join(agent, 'notes'), 'second.md')
+      clock.advance(1000)
+      expect(clock.pending).toBe(before + 1)
+    } finally {
+      svc.stop()
+    }
+  })
+
+  test('a file added under an existing folder becomes searchable when the open watch misses its event', async () => {
+    const agent = makeAgent()
+    const folder = join(agent, 'notes/projects/example')
+    utimesSync(folder, 1_700_000_000, 1_700_000_000) // distinct from the next write even on a coarse filesystem
+    const { clock, svc } = await startSilentWatch(agent)
+    try {
+      put(folder, 'fresh.md', 'zebrafish migration')
+      clock.advance(3000) // documented watch freshness, well before the slow poll
+      await svc.idle()
+      const { hits } = await svc.search({
+        ...mkFrame('memory.search'),
+        device_id: newUlid(),
+        osig: 'test',
+        request_id: newUlid(),
+        q: 'zebrafish',
+        root_ids: [],
+        cursor: null,
+        limit: 10,
+      })
+      expect(hits.map((hit) => hit.path)).toEqual(['projects/example/fresh.md'])
     } finally {
       svc.stop()
     }

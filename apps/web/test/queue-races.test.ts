@@ -389,3 +389,32 @@ describe('queue wipe listeners', () => {
     expect(wiped).toHaveBeenCalledTimes(1)
   })
 })
+
+it('keeps a new send behind an offline message being flushed', async () => {
+  const earlier = await client.sendMessage({ threadId: 'general', text: 'first' })
+  const writing = gate()
+  const savingLater = gate()
+  hooks.beforePut = async (s, _key, v) => {
+    if (s !== 'outbox') return
+    const row = v as Row
+    if (row.clientMsgId === earlier.clientMsgId && typeof row.writtenAt === 'number') {
+      writing.hit()
+      await writing.wait
+    } else if (row.clientMsgId !== earlier.clientMsgId && row.writtenAt === null) {
+      savingLater.hit()
+    }
+  }
+  await reopen()
+  await writing.hitP
+  const later = client.sendMessage({ threadId: 'general', text: 'second' })
+  try {
+    await savingLater.hitP
+    // Let the live send finish its storage work while the older write is still held.
+    await new Promise<void>((resolve) => setImmediate(resolve))
+  } finally {
+    writing.open()
+  }
+  expect((await later).state).toBe('sent')
+  await waitFor(() => fromApp('message').length === 2, 4000, 'both sends')
+  expect(fromApp('message').map((f) => f.raw.text)).toEqual(['first', 'second'])
+})

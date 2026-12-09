@@ -28,7 +28,13 @@ const fresh = () => {
 
 describe("the Mac app's shell files in the OS sandbox", () => {
   test('no session may read or write either: both are in the deny-read and the deny-write lists', () => {
-    for (const name of ['run/shell.sock', 'run/shell-seen.json']) {
+    for (const name of [
+      'run/shell.sock',
+      'run/shell-seen.json',
+      'run/chat-token',
+      'run/chat-device.json',
+      'run/chat.sock',
+    ]) {
       expect(HOME_NEVER).toContain(name)
       expect(OS_SANDBOX_DENY_READ).toContain(name)
       expect(OS_SANDBOX_DENY_WRITE).toContain(name)

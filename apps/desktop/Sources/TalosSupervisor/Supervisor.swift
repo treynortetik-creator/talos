@@ -337,7 +337,7 @@ public final class Supervisor: @unchecked Sendable {
     return true
   }
 
-  private func applyConfigLocked(_ new: DesktopConfig, createFile: Bool) {
+  func applyConfigLocked(_ new: DesktopConfig, createFile: Bool) {
     guard !refusesForUnreadableConfig("settings", isStart: false) else { return }
     var c = new
     // A session id and a first-start confirmation belong to one folder (Claude Code keys sessions by project folder). A different
@@ -985,7 +985,7 @@ public final class Supervisor: @unchecked Sendable {
       runningArgs: recovery.confirmedArgs, devStartMode: launchStartMode,
       mainRuntime: options.readsMainRuntime ? mainRuntime.active : nil,
       mainRuntimeChange: options.readsMainRuntime && mainRuntime.invalid == nil && mainRuntime.desired != mainRuntime.active ? mainRuntime.desired : nil,
-      mainWaitsOnSdkHost: mainRuntime.waitsOnSdk)
+      mainWaitsOnSdkHost: mainRuntime.waitsOnSdk, sdkMainUp: mainRuntime.sdkUp)
     statusLock.withLock { _status = s }
   }
 

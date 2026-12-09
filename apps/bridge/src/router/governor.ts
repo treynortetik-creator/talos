@@ -10,6 +10,7 @@ import {
   GOVERNOR_READING_MAX_AGE_MS,
   newestReadings,
   type RateLimitT,
+  trustOn,
 } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 
@@ -21,29 +22,35 @@ export type GovernorReading = {
 const FIVE_HOUR = new Set(['five_hour', '5h', 'five_hour_limit'])
 const WEEKLY = new Set(['seven_day', 'weekly', 'seven_day_opus', 'seven_day_sonnet'])
 
+function blocked(state: 'park_all' | 'paused', windows: RateLimitT[]): GovernorReading {
+  let latest: string | undefined
+  for (const w of windows) {
+    if (!w.resets_at || !Number.isFinite(Date.parse(w.resets_at))) return { state }
+    if (!latest || Date.parse(w.resets_at) > Date.parse(latest)) latest = w.resets_at
+  }
+  return { state, resets_at: latest }
+}
+
 export function governor(
   settings: DedicatedConfigT,
   state: { rate_limits: readonly RateLimitT[] } | undefined,
   nowMs: number = Date.now(),
+  opts: { trust?: boolean } = {},
 ): GovernorReading {
   if (settings.governor.off) return { state: 'off' }
   const limits = newestReadings([state?.rate_limits ?? []], nowMs, { maxAgeMs: GOVERNOR_READING_MAX_AGE_MS })
   const five = limits.filter((l) => FIVE_HOUR.has(l.kind) && l.percent !== undefined)
   const week = limits.filter((l) => WEEKLY.has(l.kind) && l.percent !== undefined)
   if (!five.length && !week.length) return { state: 'unknown' }
-  const max = (ls: typeof limits) => Math.max(-1, ...ls.map((l) => l.percent as number))
-  const f = max(five)
-  const w = max(week)
   const g = settings.governor
-  const resetOf = (ls: typeof limits) => ls.map((l) => l.resets_at).find((x) => x !== undefined)
-  if (f >= g.park_all || w >= g.park_all) {
-    const r = f >= g.park_all ? resetOf(five) : resetOf(week)
-    return r ? { state: 'park_all', resets_at: r } : { state: 'park_all' }
-  }
-  if (f >= g.five_hour || w >= g.weekly) {
-    const r = f >= g.five_hour ? resetOf(five) : resetOf(week)
-    return r ? { state: 'paused', resets_at: r } : { state: 'paused' }
-  }
+  const park = [...five, ...week].filter((l) => (l.percent ?? -1) >= g.park_all)
+  if (park.length && opts.trust) return blocked('park_all', park)
+  const pause = [
+    ...five.filter((l) => (l.percent ?? -1) >= g.five_hour),
+    ...week.filter((l) => (l.percent ?? -1) >= g.weekly),
+  ]
+  if (park.length) return blocked('park_all', [...new Set([...park, ...pause])])
+  if (pause.length) return blocked('paused', pause)
   return { state: 'ok' }
 }
 
@@ -55,7 +62,7 @@ export function governorNow(ctx: Pick<BridgeContext, 'clock' | 'config' | 'mod' 
   const now = ctx.clock.now()
   const main = ctx.mod.liveState()
   const rate_limits = ctx.usage ? ctx.usage.readings(main, now) : (main?.rate_limits ?? [])
-  return governor(dedicatedSettings(ctx.config.config), { rate_limits }, now)
+  return governor(dedicatedSettings(ctx.config.config), { rate_limits }, now, { trust: trustOn(ctx.config.config) })
 }
 
 /** governorNow's state for status.json (the Linux supervisor's update queue reads it), or null when it cannot be read. */

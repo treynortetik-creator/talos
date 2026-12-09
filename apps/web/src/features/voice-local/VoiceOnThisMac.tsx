@@ -1,7 +1,6 @@
 // Settings > Voice > "Voice on this Mac (free, private)": a voice made on the Mac itself, so replies can be read aloud with no
 // account and no key. The Mac does the work (download, remove, sample); this shows its state, polled while a download runs.
-// Until it is downloaded, and whenever it fails, the Mac reads with its built-in voice, so read aloud never errors. A Mac that
-// does not list voice-local/1 gets one plain line and no controls (it would refuse the frames).
+// A Mac that does not list voice-local/1 gets one plain line and no controls (it would refuse the frames).
 import { VOICE_LOCAL_FEATURE, VOICE_LOCAL_VOICES } from '@talos-app/protocol'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { TalosClientError, useTalosClient } from '../../lib/client.ts'
@@ -20,7 +19,8 @@ export const VOICE_LOCAL_TEXT = {
   offline: "Your Mac is offline, so this can't be changed now.",
   say: 'Reading aloud with the built-in Mac voice for now.',
   partial: 'A download was started and not finished. Try again, or remove what is there.',
-  ready: 'Ready. Speech is made on this Mac.',
+  local: 'Speech is made on this Mac.',
+  command: 'Reading aloud with your own voice command.',
   ownFirst: 'Your own voice command is used first. Choose "This Mac" below to use this voice instead.',
 } as const
 
@@ -33,8 +33,6 @@ const ENGINES: Array<['auto' | 'local' | 'openai', string]> = [
 /** The owner's words for a failed ask. */
 const errorText = (e: unknown): string =>
   e instanceof TalosClientError && e.code === 'mac_offline' ? VOICE_LOCAL_TEXT.offline : String((e as Error).message)
-
-const gb = (mb: number) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`)
 
 export function VoiceOnThisMac({ readOnly, pollMs = 2000 }: { readOnly: boolean; pollMs?: number }) {
   const client = useTalosClient()
@@ -103,8 +101,12 @@ export function VoiceOnThisMac({ readOnly, pollMs = 2000 }: { readOnly: boolean;
   const play = async () => {
     if (!st) return
     const s = await run(() => vl.sample(st.voice))
+    if (!alive.current) return
     const id = s?.media?.media_id
-    if (!id) return
+    if (!id) {
+      if (s?.message && s.phase !== 'failed') setError(s.message)
+      return
+    }
     const a = new Audio(`${mediaUrl(id)}?c=2`)
     a.addEventListener?.('error', () => {
       if ('fetchMedia' in client) (client as SocketClient).fetchMedia(id) // the relay's copy has gone: the Mac sends it again
@@ -119,15 +121,15 @@ export function VoiceOnThisMac({ readOnly, pollMs = 2000 }: { readOnly: boolean;
 
       {st && (
         <p className="m-0 text-sm" data-testid="voice-local-status">
-          {ready
-            ? VOICE_LOCAL_TEXT.ready
-            : installing
-              ? st.phase === 'removing'
-                ? 'Removing…'
-                : `Downloading… ${st.percent ?? 0}%`
-              : st.phase === 'partial'
-                ? VOICE_LOCAL_TEXT.partial
-                : VOICE_LOCAL_TEXT.say}
+          {ready && 'Ready. '}
+          {st.phase === 'removing' && 'Removing… '}
+          {st.phase === 'installing' && `Downloading… ${st.percent ?? 0}% `}
+          {st.phase === 'partial' && `${VOICE_LOCAL_TEXT.partial} `}
+          {st.using === 'command'
+            ? VOICE_LOCAL_TEXT.command
+            : st.using === 'local'
+              ? VOICE_LOCAL_TEXT.local
+              : VOICE_LOCAL_TEXT.say}
         </p>
       )}
       {st?.phase === 'installing' && (
@@ -217,7 +219,7 @@ export function VoiceOnThisMac({ readOnly, pollMs = 2000 }: { readOnly: boolean;
 
       {(ready || st?.phase === 'failed' || st?.phase === 'partial') && (
         <Button onClick={() => void run(() => vl.remove())} disabled={disabled} className="self-start">
-          Remove this voice ({gb(st?.needMb ?? 0)} freed)
+          Remove this voice
         </Button>
       )}
       {error && (

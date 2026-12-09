@@ -5,6 +5,7 @@ import { type CardResolveInput, TalosClientError } from './client.ts'
 import { APP_REQUEST_SETTLE_MS, CONFIG_APPLY_MS, HISTORY_PAGE, REQUEST_TIMEOUT_MS } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 import type { SocketClient } from './socket-types.ts'
+import { quietUnread } from './unreadUpdate.ts'
 
 export function createClientOwner(
   c: SocketCtx,
@@ -121,7 +122,7 @@ export function createClientOwner(
     markThreadUnread(threadId) {
       if (!c.canSend() || !store.getState().devicePinned) return false
       // Shown at once; the relay's `thread.unread` answer then sets the exact count and mark.
-      set((s) => ({ unread: { ...s.unread, [threadId]: Math.max(1, ownValue(s.unread, threadId) ?? 0) } }))
+      set((s) => ({ unread: quietUnread({ ...s.unread, [threadId]: Math.max(1, ownValue(s.unread, threadId) ?? 0) }) }))
       c.send({ type: 'thread.unread', thread_id: threadId })
       return true
     },

@@ -103,8 +103,6 @@ final class OnboardingCoordinator: ObservableObject {
     var thisMacPinned: () -> Bool = { true }
     /// "Copy details" on a screen that failed: the sentence on screen and the step's name; the live one puts a redacted block on the pasteboard.
     var copyDetails: (_ reason: String?, _ step: String) -> Void = { _, _ in }
-    /// Opens the settings where the Talos server's address goes.
-    var openSettings: () -> Void = {}
     /// The Join a server screen's own machinery (the command, the window's address, the log). The live one is `JoinLive`.
     var join: JoinServerModel.Deps = .inert
     /// After a join: the agent that already runs (it started before there was a server) restarts so it connects to the new one. Never starts a stopped one.
@@ -168,13 +166,13 @@ final class OnboardingCoordinator: ObservableObject {
 
   init(deps: Deps) {
     self.deps = deps
+    flow = OnboardingFlow(needsInviteChoice: !deps.hasRelay())
     self.deps.pairing.onEvent = { [weak self] e in self?.send(e) }
     self.deps.macPairing.onEvent = { [weak self] e in self?.send(e) }
   }
 
   func setOpenURL(_ f: @escaping (URL) -> Void) { deps.openURL = f }
   func setCloseWindow(_ f: @escaping () -> Void) { deps.closeWindow = f }
-  func setOpenSettings(_ f: @escaping () -> Void) { deps.openSettings = f }
 
   // MARK: events in
 
@@ -215,15 +213,22 @@ final class OnboardingCoordinator: ObservableObject {
       chooseThisMacOnly: { [weak self] in self?.chooseThisMacOnly() },
       chooseJoin: { [weak self] in self?.chooseJoin() },
       joinBack: { [weak self] in self?.joinBack() },
-      joinDone: { [weak self] in self?.send(.joinDone) },
+      joinDone: { [weak self] in
+        guard let self, case .joined = join.screen.phase else { return }
+        send(.joinDone)
+      },
+      withoutInvite: { [weak self] in
+        guard let self, flow.step == .join, flow.needsInviteChoice, !join.screen.busy else { return }
+        if case .joined = join.screen.phase { return }
+        join.reset()
+        send(.withoutInvite)
+      },
       wordsMatch: { [weak self] e, b in self?.wordsMatch(event: e, button: b) },
       wordsDontMatch: { [weak self] in self?.send(.wordsDontMatch) },
       retryPairing: { [weak self] in self?.retryPairing() },
       startAgain: { [weak self] in self?.send(.startAgainPressed) },
       macTryAgain: { [weak self] in self?.send(.macTryAgain) },
       copyDetails: { [weak self] in self?.copyDetails() },
-      openSettings: { [weak self] in self?.openSettingsAndClose() },
-      finishDone: { [weak self] in self?.deps.closeWindow() },
       showAppleWindow: { [weak self] in self?.showAppleWindow() },
       recheckSpace: { [weak self] in self?.recheckSpace() },
       openStorage: { [weak self] in
@@ -270,6 +275,7 @@ final class OnboardingCoordinator: ObservableObject {
   /// Back from the join screen: not while the command runs (a join that is half done is not left behind a button).
   func joinBack() {
     guard flow.step == .join, !join.screen.busy else { return }
+    if flow.needsInviteChoice, case .joined = join.screen.phase { return }
     send(.back)
     join.reset()
   }
@@ -318,7 +324,7 @@ final class OnboardingCoordinator: ObservableObject {
       case .startPairing: deps.pairing.start()
       case .cancelPairing: deps.pairing.cancel()
       case .startAgent: runStart()
-      case .restartAgent: deps.restartAgent()
+      case .restartAgent: if !join.bridgeWillConnect { deps.restartAgent() }
       case .startMacPairing: deps.macPairing.start()
       case .cancelMacPairing: deps.macPairing.cancel()
       case .confirmWords: break  // already written by `wordsMatch`, on the real click
@@ -642,7 +648,7 @@ final class OnboardingCoordinator: ObservableObject {
   /// Starts the agent and waits for it, with the server's connection when there is a server. Never in `finish`: by then pairing was offered.
   private func runStart() {
     startTask?.cancel()
-    let needsServer = deps.hasRelay()
+    let needsServer = flow.joinedDuringSetup || deps.hasRelay()
     startTask = Task { [weak self] in
       guard let self else { return }
       let why = await self.deps.startTalos(needsServer)
@@ -661,25 +667,16 @@ final class OnboardingCoordinator: ObservableObject {
     extras.detailsCopied = true
   }
 
-  private func openSettingsAndClose() {
-    deps.openSettings()
-    deps.closeWindow()
-  }
-
   // MARK: 5: the end
 
   /// Setup is over. Talos already runs (it started before the phone was offered) and, with a server, this Mac's chat window is signed in
-  /// (its step came first), so the chat window opens now. With no server to open a chat through, the window stays with the reason and a button.
+  /// (its step came first), so the chat window opens now. Without a server the local chat window takes over.
   private func finish() {
     OnboardingMarker.clear(home: deps.home)
     ended = true
     deps.requestHello(flow.phoneConnected)
     deps.showTalos()
-    if deps.hasRelay() {
-      deps.closeWindow()
-    } else {
-      extras.finalNoServer = true
-    }
+    deps.closeWindow()
   }
 
   /// The window went away before the end: nothing it started keeps running. A sign-in the owner already began is left to finish

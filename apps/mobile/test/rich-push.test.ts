@@ -55,6 +55,22 @@ describe('rich notifications: native wiring', () => {
     expect(keys).toMatch(/kSecAttrAccessGroup: group/)
   })
 
+  it('checks preview visibility before dispatching a notification approval', () => {
+    const plugin = withoutComments(read('ios/App/App/Plugins/TalosPush.swift'))
+    // The decision itself (every preview setting x every approval button) is PushCore.approvalGate, run by
+    // PushCoreIosWiringTests.testApprovalGateForEveryPreviewSettingAndApproval. Here only that the delegate uses it.
+    const receive = swiftBody(plugin, 'didReceive response: UNNotificationResponse')
+    expect(receive).toContain(
+      'PushCore.approvalGate(identifier: response.actionIdentifier, previews: settings.showPreviewsSetting)',
+    )
+    expect(receive).not.toMatch(/TalosQuickAct\.handle|PushCore\.tapEvent/)
+    expect(receive).toContain('TalosQuickAct.notify(PushCore.previewsHiddenNotice, done: completionHandler)')
+    const extension = withoutComments(read('ios/TalosPushExtension/NotificationService.swift'))
+    expect(extension).toMatch(
+      /if !PushCore\.canApprove\(previews: settings\.showPreviewsSetting\) \{\s*delivered\.categoryIdentifier = reviewCategory/,
+    )
+  })
+
   it('a button press is done in the background against the active relay only, with no message text in any notification it shows', () => {
     const q = read('ios/App/App/Plugins/TalosQuickAct.swift')
     expect(q).toMatch(/SharedRelayOrigin\.currentActive\(\)/)

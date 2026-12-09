@@ -4,6 +4,7 @@ import {
   type AgentsSnapshotT,
   type AppErrorCodeT,
   type CardT,
+  clipUnits,
   type ErrorCodeT,
   type Frame,
   type MessageT,
@@ -11,6 +12,7 @@ import {
   type SessionInventoryT,
   type SessionStateT,
   type ThreadT,
+  TurnPushFrame,
   wireSessionState,
   withLegacyMirror,
 } from '@talos-app/protocol'
@@ -54,7 +56,7 @@ export const turnPushFrame = (
   ...env(now),
   type: 'turn.push',
   thread_id,
-  text,
+  text: clipUnits(text, TurnPushFrame.shape.text.maxLength ?? Infinity),
   ...(outcome ? { outcome } : {}),
 })
 

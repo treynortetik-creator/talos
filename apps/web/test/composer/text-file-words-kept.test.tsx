@@ -291,3 +291,25 @@ describe('M1: text typed while the words are being kept', () => {
     v.unmount()
   })
 })
+
+it('keeps a newer reply target when an earlier send completes', async () => {
+  const c = setup({})
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof c.sendMessage>>>()
+  const sent = vi.spyOn(c, 'sendMessage').mockImplementationOnce(() => pending.promise)
+  render(ui('general', c, createMemoryStorage()))
+  await flush()
+  const quote = (id: string) =>
+    act(() => useComposerStore.getState().setReplyTo('general', { id, author: 'agent', excerpt: id }))
+  const sendWords = (value: string) => {
+    fireEvent.change(box(), { target: { value } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+  }
+  quote('first')
+  sendWords('reply one')
+  quote('second')
+  expect(screen.getByTestId('reply-bar').textContent).toContain('second')
+  await act(async () => pending.resolve({ clientMsgId: 'one', state: 'sent' }))
+  sendWords('reply two')
+  expect(sent).toHaveBeenCalledTimes(2)
+  expect(sent.mock.calls[1]?.[0].replyTo).toBe('second')
+})

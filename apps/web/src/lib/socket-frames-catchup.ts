@@ -4,6 +4,7 @@ import { cardExpiryMs, type FrameOf, hostOf, parseFrame } from '@talos-app/proto
 import { rememberHost } from './hostWords.ts'
 import type { FrameContext } from './socket-frames-context.ts'
 import { unknownOfFrame } from './unknownFrames.ts'
+import { quietUnread } from './unreadUpdate.ts'
 
 export function onReady(ctx: FrameContext, frame: FrameOf<'ready'>): void {
   rememberHost(hostOf(frame.presence.features)) // presence frames come only on a change: the host is learned here too
@@ -36,7 +37,7 @@ export function onReady(ctx: FrameContext, frame: FrameOf<'ready'>): void {
     readySeq: (st.readySeq ?? 0) + 1,
     ...(frame.agent_config ? { config: frame.agent_config } : {}),
     ...(frame.threads ? { threads: frame.threads } : frame.agent_config ? { threads: frame.agent_config.threads } : {}),
-    ...(frame.unread ? { unread: frame.unread } : {}),
+    ...(frame.unread ? { unread: quietUnread(frame.unread) } : {}),
     ...(frame.read_upto ? { readUpto: frame.read_upto } : {}),
     ...(frame.statuses ? { statuses: Object.fromEntries(frame.statuses.map((x) => [x.thread_id, x])) } : {}),
     cards,

@@ -188,6 +188,29 @@ export function ThreadSearchPanel({
             ))}
           </ul>
         )}
+        {state.kind === 'done' && state.more && (
+          <>
+            {state.pageError && (
+              <p role="alert" className={note}>
+                {state.pageError}
+              </p>
+            )}
+            <button
+              type="button"
+              className="min-h-11 px-4 text-accent-text underline"
+              onClick={state.more}
+              disabled={state.paging}
+            >
+              {state.refresh
+                ? state.paging
+                  ? 'Refreshing…'
+                  : 'Refresh results'
+                : state.paging
+                  ? 'Loading more…'
+                  : 'Show more results'}
+            </button>
+          </>
+        )}
       </div>
     </div>
   )

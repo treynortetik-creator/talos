@@ -615,6 +615,71 @@ class FileTriggers(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         return [l.split("|") for l in r.stdout.splitlines() if l]
 
+    def test_same_size_replacement_with_a_distinct_mtime_fires(self):
+        path = make_old(os.path.join(self.watch, "invoice.txt"), "old")
+        first = 1700000000100000000
+        second = first + 400000000
+        os.utime(path, ns=(first, first))
+        self.assertEqual(self.fire(), [])
+        with open(path, "w") as stream:
+            stream.write("new")
+        os.utime(path, ns=(second, second))
+        self.assertEqual(os.stat(path).st_mtime_ns, second)
+        events = self.fire()
+        self.assertEqual(len(events), 1)
+        os.utime(path, ns=(second + 1, second + 1))
+        again = self.fire()
+        self.assertEqual(len(again), 1)
+        self.assertNotEqual(events[0][1], again[0][1])
+
+    def test_upgrading_a_whole_second_baseline_survives_restart_without_replay(self):
+        path = make_old(os.path.join(self.watch, "invoice.txt"), "old")
+        first = 1700000000100000000
+        os.utime(path, ns=(first, first))
+        self.fire()
+        state = TR.load_state(self.e.cfg, "watcher")
+        trigger = next(iter(state["triggers"].values()))
+        trigger["files"][path] = [first // 10**9, 3]
+        TR.save_state(self.e.cfg, "watcher", state)
+        self.assertEqual(self.fire(), [])
+        os.utime(path, ns=(first + 1, first + 1))
+        self.assertEqual(len(self.fire()), 1)
+        self.assertEqual(self.fire(), [])
+
+    def test_transient_stat_failure_keeps_the_saved_file_baseline(self):
+        from unittest.mock import patch
+        import contextlib
+        import io
+        path = make_old(os.path.join(self.watch, "invoice.txt"), "old")
+        self.assertEqual(self.fire(), [])
+        real_stat = os.stat
+
+        def stat_with_failure(name, *args, **kwargs):
+            if name == path:
+                raise PermissionError("temporarily inaccessible")
+            return real_stat(name, *args, **kwargs)
+
+        make_old(os.path.join(self.watch, "other.txt"))
+        with patch.object(TR.os, "stat", side_effect=stat_with_failure), contextlib.redirect_stderr(io.StringIO()), \
+             contextlib.redirect_stdout(io.StringIO()) as output:
+            check = TR.test_trigger(self.e.cfg, "watcher", {"type": "file", "path": self.watch, "glob": "*.txt"})
+            self.assertEqual(TR.tick(self.e.cfg), 0)
+        events = output.getvalue().splitlines()
+        self.assertEqual(len(events), 1)
+        with open(events[0].split("|")[2]) as stream:
+            self.assertIn("other.txt", stream.read())
+        self.assertFalse(check["ok"])
+        self.assertIn("temporarily inaccessible", check["error"])
+        saved = next(iter(TR.load_state(self.e.cfg, "watcher")["triggers"].values()))
+        self.assertIn("temporarily inaccessible", saved["last_error"])
+        self.assertEqual(self.fire(), [], "an unchanged file replayed after its metadata became readable")
+        before = os.stat(path).st_mtime_ns
+        with open(path, "w") as stream:
+            stream.write("new")
+        os.utime(path, ns=(before + 100_000_000, before + 100_000_000))
+        self.assertEqual(len(self.fire()), 1)
+        self.assertEqual(self.fire(), [])
+
     def test_first_check_is_a_baseline_then_new_files_fire_once(self):
         make_old(os.path.join(self.watch, "already-here.txt"))
         self.assertEqual(self.fire(), [])                                    # baseline: existing files never replay

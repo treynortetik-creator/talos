@@ -1,13 +1,18 @@
 import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { parseArgs, promisify } from 'node:util'
 import { CLAUDE_CODE_MIN_VERSION } from '@talos-app/protocol'
 import { readInstallStatus } from './claude-install-status.ts'
 import type { CliIO } from './cli-main.ts'
 import type { BridgeEnv } from './config.ts'
+import { readJsonFile } from './fsutil.ts'
 import { accountReport, type ProbeQuery, probeAccount } from './readiness-account.ts'
 import { olderVersion } from './sdk-thread/checks.ts'
+import { readSdkDefault, sdkDesktopPath } from './sdk-thread/default-runtime.ts'
 import { resolveOnPath } from './supervisor/cli.ts'
-import { readSupervisorConfig } from './supervisor/main-config.ts'
+import { superviseHost } from './supervisor/host-platform.ts'
+import { isMacAppHome, readSupervisorConfig } from './supervisor/main-config.ts'
 
 async function installedVersion(path: string, env: NodeJS.ProcessEnv) {
   try {
@@ -54,6 +59,18 @@ export async function readReadiness(env: BridgeEnv, raw: NodeJS.ProcessEnv = pro
   return readLaunchReadiness(env, resolveClaudeLaunch(env, raw), query)
 }
 
+/**
+ * Main's runtime on a new install that has no supervisor.json yet (the installer wrote config.json with `sdk_default` and nothing
+ * else, since there is no relay): the owner's default says. Null when supervisor.json is there (a file that cannot be read still shows null) or when nothing was installed (no config.json).
+ */
+function runtimeBeforeSupervisorFile(env: BridgeEnv): 'cli' | 'sdk' | null {
+  if (existsSync(join(env.home, 'supervisor.json')) || !existsSync(join(env.home, 'config.json'))) return null
+  const desktop = isMacAppHome(env.home, env.userHome)
+    ? sdkDesktopPath(env.home, env.userHome, superviseHost.platform as NodeJS.Platform)
+    : undefined
+  return readSdkDefault(desktop ? undefined : readJsonFile(join(env.home, 'config.json')), desktop) ? 'sdk' : 'cli'
+}
+
 export async function readLaunchReadiness(
   env: BridgeEnv,
   launch: ReturnType<typeof resolveClaudeLaunch>,
@@ -66,7 +83,7 @@ export async function readLaunchReadiness(
     // `install` is the last `talos-app claude install` (null when there is none, or it is older than 30 minutes)
     claude: { ...claude, install: readInstallStatus(env.home) },
     account,
-    mainRuntime: main?.runtime ?? null,
+    mainRuntime: main?.runtime ?? runtimeBeforeSupervisorFile(env),
     tmux: { found: resolveOnPath('tmux', lookup) !== null, optional: true },
   }
 }

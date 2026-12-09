@@ -2,7 +2,7 @@
 // HTML check, the owner's approval, then the catalog, the hooks and the Keychain copies. Every SDK call is behind
 // `McpStatusSource`, so tests inject answers. Server configs (http headers in plaintext, G8) are moved out of every status
 // object the moment they arrive; nothing downstream ever sees them (M4.8).
-import { appendFileSync, existsSync, readdirSync, readFileSync, unlinkSync } from 'node:fs'
+import { appendFileSync, closeSync, constants, fstatSync, openSync, readdirSync, readSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   AppCsp,
@@ -248,7 +248,7 @@ export async function runScan(d: ScanDeps): Promise<ScanResult> {
       raw = await pollStatuses(d, 15_000)
     }
     const seen: Seen[] = []
-    const skippedNames = new Set<string>()
+    const skippedServers = new Map<string, string>()
     for (const s of raw) {
       const source = s.source ?? s.scope ?? 'unknown'
       const id = serverIdOf(s.name, source)
@@ -263,7 +263,7 @@ export async function runScan(d: ScanDeps): Promise<ScanResult> {
                 ? 'still starting; try again'
                 : 'disabled'
         result.skipped.push({ server: s.name, why })
-        skippedNames.add(`${s.name}\u0000${source}`)
+        skippedServers.set(`${s.name}\u0000${source}`, why)
         io.print(`Skipped ${s.name}: ${why}.`)
         continue
       }
@@ -299,7 +299,10 @@ export async function runScan(d: ScanDeps): Promise<ScanResult> {
     // servers we skipped keep their old entry untouched; servers that vanished are reported (and dropped on a real scan)
     for (const old of prev?.servers ?? []) {
       const key = `${old.server}\u0000${old.source}`
-      if (skippedNames.has(key)) {
+      const skipped = skippedServers.get(key)
+      if (skipped !== undefined) {
+        if (d.check && old.resources.some((r) => r.state === 'approved' || r.state === 'needs_reapproval'))
+          result.drift.push({ server: old.server, what: `could not verify approved apps: ${skipped}` })
         outServers.push(old)
         continue
       }
@@ -461,6 +464,8 @@ async function evaluateServer(
     }
   }
 
+  const strict = prev?.strict === true && (s.directType === 'stdio' || s.directType === 'unsupported')
+  const requiresCard = (toolName: string) => strict || askEach.has(toolName)
   const resources: CatalogResourceT[] = []
   for (const uri of s.uiUris) {
     const prevRes = old?.resources.find((r) => r.uri === uri)
@@ -468,10 +473,15 @@ async function evaluateServer(
     const decided = iso(d.now())
     const refuse = (reason: string): CatalogResourceT => {
       result.refused++
-      appLog(
-        d.paths,
-        JSON.stringify({ at: decided, server: s.server, source: s.source, uri, decision: 'refused', reason }),
-      )
+      if (d.check) {
+        if (prevRes?.state === 'approved' || prevRes?.state === 'needs_reapproval')
+          result.drift.push({ server: s.server, uri, what: `could not verify approved app: ${reason}` })
+      } else {
+        appLog(
+          d.paths,
+          JSON.stringify({ at: decided, server: s.server, source: s.source, uri, decision: 'refused', reason }),
+        )
+      }
       io.print(`Refused ${uri} (${s.server}): ${reason}`)
       return {
         uri,
@@ -505,9 +515,14 @@ async function evaluateServer(
       }
       throw new ScanStop("This Claude Code version can't read app resources.")
     }
-    const content = read.contents[0]
+    const matches = read.contents.filter((item) => item.uri === uri)
+    const content = matches[0]
     if (!content) {
       resources.push(refuse('the server returned no content for this app'))
+      continue
+    }
+    if (matches.length > 1) {
+      resources.push(refuse('the server returned multiple documents for this app URI'))
       continue
     }
     if (normMime(content.mimeType) !== HTML_MIME) {
@@ -576,12 +591,15 @@ async function evaluateServer(
       resources.push({ ...prevRes, size: bytes.length, csp, permissions_requested: permissions })
       if (prevRes.state === 'approved') {
         result.approved++
-        pinHtml(d.paths, resource.html_sha256, bytes)
+        if (d.check) {
+          if (!readPinnedHtml(d.paths, resource.html_sha256))
+            result.drift.push({ server: s.server, uri, what: 'approved HTML pin is missing or damaged' })
+        } else pinHtml(d.paths, uri, resource.html_sha256, bytes)
       }
       continue
     }
     const prevManifest = prevRes ? manifestFromCatalog(old as CatalogServerT, prevRes) : undefined
-    const diff = prevManifest ? diffManifests(prevManifest, manifestOf(input)) : undefined
+    const diff = prevManifest ? diffManifests(prevManifest, manifestOf(input), requiresCard) : undefined
     if (prevRes && prevRes.approval_key !== key)
       result.drift.push({ server: s.server, uri, what: diff?.join('; ') || 'approval key changed' })
     else if (prevRes?.state === 'needs_reapproval')
@@ -593,7 +611,6 @@ async function evaluateServer(
     }
     const dl: string[] = [...lines]
     const hasStdioNoTap = (s.directType === 'stdio' || direct?.type === 'unsupported') && hasNoTap
-    const strict = false
     if (direct?.type === 'http' || direct?.type === 'sse') {
       const url = (config as { url?: string } | undefined)?.url
       if (direct.auth === 'oauth') dl.push(directLines({ kind: 'oauth' }))
@@ -613,6 +630,8 @@ async function evaluateServer(
       permissions,
       diff,
       directLines: dl,
+      strict,
+      requiresCard,
       frameWarning: csp.frame_domains.length > 0,
     })
     for (const l of screen) io.print(l)
@@ -652,7 +671,7 @@ async function evaluateServer(
       label = `${s.server} · ${boundTools[0]?.name ?? 'app'}`.slice(0, 60)
       if (tries === 4) label = 'App'
     }
-    const defShow = prevRes?.owner.show ?? defaultShow(s.source, direct?.type)
+    const defShow = prevRes?.owner.show ?? defaultShow(s.source, s.directType)
     const typedShow = (await io.askText('Show results automatically or ask each time (auto/ask)', defShow))
       .trim()
       .toLowerCase()
@@ -672,7 +691,7 @@ async function evaluateServer(
         show,
       }),
     )
-    pinHtml(d.paths, resource.html_sha256, bytes)
+    pinHtml(d.paths, uri, resource.html_sha256, bytes)
     result.approved++
     resources.push({
       uri,
@@ -710,10 +729,16 @@ function emptyCsp(): AppCspT {
   }
 }
 
-function pinHtml(p: AppPaths, sha: string, bytes: Uint8Array): void {
+function pinHtml(p: AppPaths, uri: string, sha: string, bytes: Uint8Array): void {
   const f = join(p.resources, `${sha}.html`)
-  if (existsSync(f)) return
-  writeFileAtomic(f, bytes, 0o600)
+  if (readPinnedHtml(p, sha)) return
+  try {
+    writeFileAtomic(f, bytes, 0o600)
+  } catch (cause) {
+    throw new ScanStop(`Could not save the approved HTML for ${uri}. Check the app resources folder and scan again.`, {
+      cause,
+    })
+  }
 }
 
 /** The manifest the previous approval covered, rebuilt from the catalog entry (for the diff). */
@@ -734,10 +759,24 @@ export function manifestFromCatalog(server: CatalogServerT, r: CatalogResourceT)
 }
 
 export function readPinnedHtml(p: AppPaths, sha: string): Uint8Array | undefined {
+  let fd: number | undefined
   try {
-    const bytes = new Uint8Array(readFileSync(join(p.resources, `${sha}.html`)))
-    return sha256Hex(bytes) === sha ? bytes : undefined
+    fd = openSync(join(p.resources, `${sha}.html`), constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW)
+    const st = fstatSync(fd)
+    if (!st.isFile() || st.size > MAX_RESOURCE_BYTES) return undefined
+    const bytes = Buffer.alloc(st.size + 1)
+    let used = 0
+    while (used < bytes.length) {
+      const count = readSync(fd, bytes, used, bytes.length - used, null)
+      if (!count) break
+      used += count
+    }
+    if (used !== st.size) return undefined
+    const html = bytes.subarray(0, used)
+    return sha256Hex(html) === sha ? html : undefined
   } catch {
     return undefined
+  } finally {
+    if (fd !== undefined) closeSync(fd)
   }
 }

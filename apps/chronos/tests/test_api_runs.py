@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """WP-C2: the run verbs. `claim` (with the sibling owner file), `finish` (owner check, `late`), `orphans`, per-run reports and run ids.
 Every case goes through the real `chronos api` CLI against a throwaway home with a fixed clock."""
+import datetime
 import os
 import sys
 import unittest
@@ -48,6 +49,56 @@ class Base(unittest.TestCase):
 
 
 class Claims(Base):
+    def test_recreated_job_can_claim_its_own_first_run(self):
+        self.assertTrue(self.claim()["ok"])
+        self.assertTrue(self.finish()["ok"])
+        old = sched(self.e, "morning", now=NOW)
+        apply_ok(self.e, {"op": "delete", "id": "morning", "base_etag": old["etag"]}, now=NOW)
+        apply_ok(self.e, create_change("morning", name="Different job",
+                 when={"type": "daily", "time": "08:00"}), now=NOW)
+        result = self.claim(claim_req(RID2, fire_at=DS + "T08:00:00-04:00"), now=DS + "T08:01")
+        self.assertTrue(result["ok"], result)
+        old_result, _ = api(self.e, ["run-result", "morning", RID1])
+        self.assertEqual(old_result["report"], "All good\n")
+
+    def test_recreation_waits_for_marker_cleanup_to_succeed(self):
+        import chronos_write as writer
+        cfg = self.e.cfg
+        marker = self.p("ran-fresh-" + DS)
+        os.mkdir(marker)  # unlink cannot retire this marker
+        change = validated(self.e, create_change("fresh"))
+        with self.assertRaises(OSError):
+            writer.apply_change(cfg, change["normalized"], change["expected_etag"])
+        self.assertFalse(any(j["id"] == "fresh" for j in writer.read_jobs(cfg)))
+        os.rmdir(marker)
+        self.assertTrue(apply_ok(self.e, create_change("fresh"))["ok"])
+
+    def test_recreation_does_not_inherit_a_usage_limit_marker(self):
+        # A usage-limited run leaves this marker even if its run log is unavailable.
+        os.makedirs(self.st, exist_ok=True)
+        open(C.limited_day_path(self.e.cfg, "morning", DS), "w").close()
+        old = sched(self.e, "morning", now=NOW)
+        apply_ok(self.e, {"op": "delete", "id": "morning", "base_etag": old["etag"]}, now=NOW)
+        apply_ok(self.e, create_change("morning", when={"type": "daily", "time": "08:00"}), now=NOW)
+        result = sched(self.e, "morning", now=DS + "T12:00")
+        self.assertEqual(result["today"], "missed")
+        self.assertIsNone(result["last_run"])
+
+    def test_recreated_schedule_can_send_its_own_waiting_notice(self):
+        import chronos_runlog as runlog
+        cfg = dict(self.e.cfg, session_runner="talos", session_wait_notify_min=30)
+        first_wait = datetime.datetime.fromisoformat(DS + "T08:05")
+        self.assertEqual(len(runlog.wait_notices(cfg, at=first_wait)), 1)
+        old = sched(self.e, "morning", now=NOW)
+        apply_ok(self.e, {"op": "delete", "id": "morning", "base_etag": old["etag"]}, now=NOW)
+        apply_ok(self.e, create_change("morning", runner="session", name="Replacement",
+                 when={"type": "daily", "time": "08:00"}), now=NOW)
+        second_wait = datetime.datetime.fromisoformat(DS + "T08:35")
+        notices = runlog.wait_notices(cfg, at=second_wait)
+        self.assertEqual(len(notices), 1)
+        self.assertIn("Replacement is waiting", notices[0])
+        self.assertEqual(runlog.wait_notices(cfg, at=second_wait), [])
+
     def test_two_claims_give_ok_then_running_elsewhere(self):
         self.assertEqual(self.claim(), {"ok": True, "run_id": RID1, "ds": DS})
         self.assertEqual(self.claim(claim_req(RID2)), {"ok": False, "reason": "running_elsewhere"})
@@ -155,6 +206,68 @@ class Claims(Base):
 
 
 class Finish(Base):
+    def test_retry_with_no_report_does_not_return_previous_run_text(self):
+        self.assertTrue(self.claim()["ok"])
+        self.assertTrue(self.finish(report="First attempt only")["ok"])
+        later = DS + "T08:00"
+        self.assertTrue(self.claim(claim_req(RID2, manual=True, again=True), now=later)["ok"])
+        self.assertTrue(self.finish(RID2, status="failed", report="", now=later)["ok"])
+        result, _ = api(self.e, ["run-result", "morning", RID2], now=later)
+        self.assertEqual(result["run"]["status"], "failed")
+        self.assertIsNone(result["report"])
+        self.assertFalse(result["run"]["has_report"])
+        earlier, _ = api(self.e, ["run-result", "morning", RID1], now=later)
+        self.assertEqual(earlier["report"], "First attempt only")
+
+    def test_retry_after_run_log_write_failure_does_not_give_its_report_to_an_empty_run(self):
+        from unittest.mock import patch
+        import chronos_runlog as runlog
+        self.assertTrue(self.claim()["ok"])
+        self.assertTrue(self.finish(status="failed", report="")["ok"])
+        later = DS + "T07:46"
+        self.assertTrue(self.claim(claim_req(RID2, manual=True, again=True), now=later)["ok"])
+        at = datetime.datetime.fromisoformat(later)
+        with patch.object(runlog, "append_row", side_effect=OSError("run log unavailable")):
+            with self.assertRaisesRegex(OSError, "run log unavailable"):
+                runlog.finish_run(self.e.cfg, "morning", {"run_id": RID2, "status": "ok", "report": "Second attempt"}, at)
+        day = C.report_path(self.e.cfg, "morning", DS)
+        self.assertTrue(os.path.isfile(day))
+        first = self.rows()[0]
+        os.utime(day, (first["start_ts"] + 60, first["start_ts"] + 60))
+        self.assertTrue(self.finish(RID2, status="failed", report="", now=later)["ok"])
+        for rid in (RID1, RID2):
+            result, _ = api(self.e, ["run-result", "morning", rid], now=later)
+            self.assertIsNone(result["report"], result)
+            self.assertFalse(result["run"]["has_report"])
+
+    def test_empty_retry_preserves_the_earlier_daily_only_report(self):
+        import chronos_runlog as runlog
+        self.assertTrue(self.claim()["ok"])
+        self.assertTrue(self.finish(report="Daily copy only")["ok"])
+        os.unlink(runlog.run_report_path(self.e.cfg, "morning", DS, RID1))
+        day = C.report_path(self.e.cfg, "morning", DS)
+        first = self.rows()[0]
+        os.utime(day, (first["start_ts"], first["start_ts"]))
+        later = DS + "T08:00"
+        self.assertTrue(self.claim(claim_req(RID2, manual=True, again=True), now=later)["ok"])
+        self.assertTrue(self.finish(RID2, status="failed", report="", now=later)["ok"])
+        earlier, _ = api(self.e, ["run-result", "morning", RID1], now=later)
+        self.assertEqual(earlier["report"], "Daily copy only")
+        retry, _ = api(self.e, ["run-result", "morning", RID2], now=later)
+        self.assertIsNone(retry["report"])
+
+    def test_empty_finish_retries_if_the_daily_copy_cannot_be_retired(self):
+        import chronos_runlog as runlog
+        self.assertTrue(self.claim()["ok"])
+        day = C.report_path(self.e.cfg, "morning", DS)
+        os.makedirs(day)
+        req = {"run_id": RID1, "status": "failed", "report": ""}
+        with self.assertRaises(OSError):
+            runlog.finish_run(self.e.cfg, "morning", req)
+        self.assertEqual(self.rows(), [])
+        os.rmdir(day)
+        self.assertTrue(self.finish(status="failed", report="")["ok"])
+
     def test_ok_writes_the_marker_the_per_run_report_the_old_path_copy_and_releases_both_claim_files(self):
         self.claim()
         self.assertEqual(self.finish(), {"ok": True})

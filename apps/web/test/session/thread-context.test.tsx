@@ -8,10 +8,11 @@ import {
   type ThreadT,
   type WorkersStatusT,
 } from '@talos-app/protocol'
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it } from 'vitest'
 import { chipParts } from '../../src/features/session/logic.ts'
+import { SessionDock } from '../../src/features/session/SessionDock.tsx'
 import { SessionPanel } from '../../src/features/session/SessionPanel.tsx'
 import { SessionTrigger } from '../../src/features/session/SessionTrigger.tsx'
 import { getSessionController } from '../../src/features/session/store.ts'
@@ -253,4 +254,26 @@ describe('the panel', () => {
     expect(ctxText()).toContain('31% used')
     expect(weekText()).toContain('60% used')
   })
+})
+
+it('requires fresh confirmation when switching the dock before a clear', async () => {
+  const { client, view } = boot(() => <SessionDock threadId="plain" />)
+  await act(async () => client.emit('session.state', { state: { ...MAIN(), capabilities: ['clear'] } }))
+  fireEvent.click(screen.getByRole('button', { name: 'New conversation' }))
+  expect(screen.getByRole('button', { name: 'Start new' })).toBeTruthy()
+  const switchTo = (id: string) =>
+    view.rerender(
+      <StorageProvider storage={createMemoryStorage()}>
+        <ClientProvider client={client}>
+          <MemoryRouter>
+            <SessionDock threadId={id} />
+          </MemoryRouter>
+        </ClientProvider>
+      </StorageProvider>,
+    )
+  switchTo('trip')
+  expect(getSessionController(client).ownSession('trip')).toBe(true)
+  expect(screen.queryByRole('button', { name: 'Start new' })).toBeNull()
+  switchTo('plain')
+  expect(screen.queryByRole('button', { name: 'Start new' })).toBeNull()
 })

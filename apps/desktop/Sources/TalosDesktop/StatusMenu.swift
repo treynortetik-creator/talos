@@ -43,12 +43,7 @@ struct StatusMenuContent: View {
     if !model.threadNotice.isEmpty { Text(model.threadNotice) }
     Divider()
     Button("Show Talos") {
-      if web.hasRelay {
-        web.show()
-      } else {
-        model.notice = MacSettingsText.noRelayYet
-        SettingsRouter.open(.advanced) { openWindow(id: $0) }
-      }
+      web.show()
     }
     .keyboardShortcut("t")
     Button("Sign in to Claude again…") { model.showSignIn(startNow: true) }

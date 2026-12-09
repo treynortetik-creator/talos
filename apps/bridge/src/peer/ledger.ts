@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS peer_outbox (
   body TEXT NOT NULL,
   label TEXT,
   created_at INTEGER NOT NULL,
+  address_approved_at INTEGER,
   next_at INTEGER NOT NULL,
   attempts INTEGER NOT NULL DEFAULT 0,
   state TEXT NOT NULL DEFAULT 'pending',
@@ -85,6 +86,7 @@ export type OutboxRow = {
   body: string
   label: PeerLabelT | null
   created_at: number
+  address_approved_at: number | null
   next_at: number
   attempts: number
   state: OutboxState
@@ -153,6 +155,8 @@ export class PeerLedger {
     }).immediate()
     db.exec(`CREATE INDEX IF NOT EXISTS fleet_redelivered ON fleet_jobs(handed_at) WHERE ${REDELIVERED}`)
     const cols = db.query('PRAGMA table_info(peer_outbox)').all() as Array<{ name: string }>
+    if (!cols.some((c) => c.name === 'address_approved_at'))
+      db.exec('ALTER TABLE peer_outbox ADD COLUMN address_approved_at INTEGER')
     if (!cols.some((c) => c.name === 'url')) db.exec('ALTER TABLE peer_outbox ADD COLUMN url TEXT')
     if (!cols.some((c) => c.name === 'job')) db.exec('ALTER TABLE peer_outbox ADD COLUMN job TEXT')
     if (!cols.some((c) => c.name === 'thread')) db.exec('ALTER TABLE peer_outbox ADD COLUMN thread TEXT')
@@ -460,9 +464,9 @@ export class PeerLedger {
   release(peer: string, url: string, now: number): number {
     return this.db
       .query(
-        "UPDATE peer_outbox SET url = ?, next_at = ? WHERE state = 'pending' AND peer = ? AND url IS NOT NULL AND url != ?",
+        "UPDATE peer_outbox SET url = ?, address_approved_at = ?, next_at = ?, attempts = 0 WHERE state = 'pending' AND peer = ? AND url IS NOT NULL AND url != ?",
       )
-      .run(url, now, peer, url).changes
+      .run(url, now, now, peer, url).changes
   }
 
   /** The owner said no: those messages are refused and never go. Returns how many. */

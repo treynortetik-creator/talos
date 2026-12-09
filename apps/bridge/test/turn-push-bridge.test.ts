@@ -11,7 +11,7 @@ import { claudeConfigDir } from '../src/claude-dir.ts'
 import { STOP_LINE } from '../src/router/stop-reason-words.ts'
 import { transcriptPath } from '../src/router/worker-context.ts'
 import { deliverAgentMessage } from '../src/tools/send.ts'
-import { eventually, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+import { eventually, type Harness, sleep, startHarness, tempHome, waitFor } from './helpers.ts'
 
 setDefaultTimeout(t(30_000))
 
@@ -46,8 +46,10 @@ const thread = (id: string, name: string, extra: Record<string, unknown> = {}) =
 })
 
 /** `transcript`: written before the first look (the Claude folder is shared by this file's tests: never a leftover from the one before). */
-async function start(transcript = 'normal-end', feature = true) {
+async function start(transcript = 'normal-end', feature = true, home = tempHome()) {
   h = await startHarness({
+    home,
+    env: { HOME: home, CLAUDE_CONFIG_DIR: join(home, '.claude'), TALOS_INBOX_ROOT: join(home, '.talos-inbox') },
     relay: { relayFeatures: feature ? [...DEFAULT_RELAY, TURN_PUSH_FEATURE] : DEFAULT_RELAY },
     config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
       ...c,
@@ -321,4 +323,93 @@ describe('one push per turn end, through the hub', () => {
     expect(pushes(x)).toEqual(['reply general: Main one.', 'reply shared_one: Shared one.'])
     expect(x.bridge.ctx.store.kvKeys('turn_push:')).toEqual([])
   })
+})
+
+test('a turn push survives a temporary outbox insert failure', async () => {
+  const { x } = await start()
+  expect(await sessionReply(x, 'Result ready.')).toMatchObject({ ok: true })
+  const store = x.bridge.ctx.store
+  const insert = store.outboxAdd.bind(store)
+  let failures = 0
+  store.outboxAdd = (...args) => {
+    if (args[1] === 'turn.push') {
+      failures++
+      throw new Error('temporary outbox failure')
+    }
+    return insert(...args)
+  }
+  try {
+    turnEnded(x)
+    x.bridge.optionCTick()
+    expect(failures).toBe(1)
+    writeWorkers(x) // a new turn starts while the previous notification is waiting
+    expect(await sessionReply(x, 'Next turn.')).toMatchObject({ ok: true })
+  } finally {
+    store.outboxAdd = insert
+  }
+  await x.stop()
+  h = undefined
+  const { x: restarted } = await start('normal-end', true, x.home)
+  // The restarted harness has a new fake app key, which can also trigger an inbox notice.
+  const tripPushes = () => pushes(restarted).filter((push) => /^(turn|reply) trip[ :]/.test(push))
+  await eventually(() => expect(tripPushes()).toEqual(['turn trip done: Result ready.']))
+  turnEnded(restarted)
+  restarted.bridge.optionCTick()
+  await eventually(() => expect(tripPushes()).toEqual(['turn trip done: Result ready.', 'turn trip done: Next turn.']))
+})
+
+test('a reply pushes itself while both writes for the previous completion fail', async () => {
+  const { x } = await start()
+  expect(await sessionReply(x, 'First turn.')).toMatchObject({ ok: true })
+  const store = x.bridge.ctx.store
+  const insert = store.outboxAdd.bind(store)
+  const save = store.kvSet.bind(store)
+  store.outboxAdd = (...args) => {
+    if (args[1] === 'turn.push') throw new Error('temporary outbox failure')
+    return insert(...args)
+  }
+  store.kvSet = (key, value) => {
+    if (key.startsWith('turn_push_retry:')) throw new Error('temporary retry write failure')
+    return save(key, value)
+  }
+  try {
+    turnEnded(x)
+    x.bridge.optionCTick()
+    writeWorkers(x)
+    expect(await sessionReply(x, 'Next turn.')).toMatchObject({ ok: true })
+  } finally {
+    store.outboxAdd = insert
+    store.kvSet = save
+  }
+  x.bridge.optionCTick()
+  turnEnded(x)
+  x.bridge.optionCTick()
+  await eventually(() => {
+    expect(pushes(x)).toEqual(['reply trip: Next turn.', 'turn trip done: First turn.'])
+  })
+})
+
+test('an unsent turn completion becomes a notice after restarting on an older relay', async () => {
+  const { x } = await start()
+  expect(await sessionReply(x, 'Result ready.')).toMatchObject({ ok: true })
+  const store = x.bridge.ctx.store
+  const insert = store.outboxAdd.bind(store)
+  store.outboxAdd = (...args) => {
+    if (args[1] === 'turn.push') throw new Error('temporary outbox failure')
+    return insert(...args)
+  }
+  try {
+    turnEnded(x)
+    x.bridge.optionCTick()
+  } finally {
+    store.outboxAdd = insert
+  }
+  await x.stop()
+  h = undefined
+  const { x: restarted } = await start('normal-end', false, x.home)
+  const tripPushes = () => pushes(restarted).filter((push) => /^(turn|reply) trip[ :]/.test(push))
+  await eventually(() => expect(tripPushes()).toEqual(['reply trip: New replies in this thread.']))
+  restarted.bridge.optionCTick()
+  expect(restarted.bridge.ctx.store.kvKeys('turn_push_retry:')).toEqual([])
+  expect(tripPushes()).toEqual(['reply trip: New replies in this thread.'])
 })

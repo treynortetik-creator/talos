@@ -16,7 +16,7 @@ import { type Chip, EMPTY_CHIPS, useComposerStore } from './composerStore.ts'
 import { useComposerAttachments } from './useComposerAttachments.ts'
 import { useComposerDraft } from './useComposerDraft.ts'
 import { useComposerKeyboard } from './useComposerKeyboard.ts'
-import { type Note, useComposerSend, useThreadAlive } from './useComposerSend.ts'
+import { type Note, useComposerSend } from './useComposerSend.ts'
 import { useComposerTextBox } from './useComposerTextBox.ts'
 
 export function Composer({ threadId, placeholder }: { threadId: string; placeholder?: string }) {
@@ -38,7 +38,6 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
   const session = useSessionController()
   const picker = useSlashPicker(text, threadId)
   const taRef = useRef<HTMLTextAreaElement>(null)
-  const alive = useThreadAlive(threadId)
   const chipsRef = useRef<HTMLUListElement>(null)
   const leftNote = useRef(false) // the "not sent" note below is showing
 
@@ -59,7 +58,6 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
     setError,
     setNote,
     leftNote,
-    alive,
     keepFocus,
     emptyBox,
   })

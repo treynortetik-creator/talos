@@ -27,7 +27,7 @@ export const PLACE_NAME: Record<Place, string> = {
 export type Where = { place: Place; path: string[] }
 
 export type QA = { q: string; where: Where[]; note?: string }
-export type Key = { keys: string; what: string; when: string }
+export type Key = { mentionsPalette?: boolean; command?: string; keys: string; what: string; when: string }
 export type Fix = { id: string; q: string; steps: string[] }
 
 export type Block =
@@ -354,6 +354,7 @@ export const HELP_SECTIONS: Section[] = [
             title: 'Mac app, Terminal screen',
             rows: [
               {
+                mentionsPalette: true,
                 keys: 'Ctrl+1 to Ctrl+9',
                 what: 'Switch to tab 1 to 9 (main agent first)',
                 when: 'On the Terminal screen, while its tabs show. Show my agent’s screen… in the menu has no key: ⌘K is the command palette in the Talos window.',
@@ -389,11 +390,13 @@ export const HELP_SECTIONS: Section[] = [
             rows: [
               {
                 keys: '⌘[',
+                command: 'threadPrev',
                 what: 'Previous thread',
                 when: 'In the Mac app only, not while typing in a box. In a web browser these two keys stay Back and Forward.',
               },
               {
                 keys: '⌘]',
+                command: 'threadNext',
                 what: 'Next thread',
                 when: 'Same as above.',
               },
@@ -404,41 +407,49 @@ export const HELP_SECTIONS: Section[] = [
             rows: [
               {
                 keys: '⌘1 to ⌘9, or Ctrl+1 to Ctrl+9',
+                command: 'thread1',
                 what: 'Open thread 1 to 9, in the order of the thread list',
                 when: 'On the app’s main screens. Not on this Help page or the sign-in screen.',
               },
               {
                 keys: '⌘K or Ctrl+K',
+                command: 'palette',
                 what: 'Open the command palette',
                 when: 'On the app’s main screens, also while you type. Not on this Help page or the sign-in screen. It jumps to a thread, searches all messages, opens Schedules, Settings or Nyx, starts a new thread, runs a / command and opens the top Needs-you card. It never answers a card.',
               },
               {
                 keys: '⌘J or Ctrl+J',
+                command: 'needsYou',
                 what: 'Open the Needs-you list',
                 when: 'On the app’s main screens. Arrows move, Enter opens a card. The card’s own buttons are the only way to answer it.',
               },
               {
                 keys: '⌘F or Ctrl+F',
+                command: 'findInThread',
                 what: 'Search this thread',
                 when: 'In a thread. On other screens the browser keeps the key.',
               },
               {
                 keys: '⌘. or Ctrl+.',
+                command: 'sessionPanel',
                 what: 'Open or close the Agent panel',
                 when: 'In a thread that has an Agent panel.',
               },
               {
                 keys: '⌘/ or Ctrl+/',
+                command: 'shortcuts',
                 what: 'Show the keyboard shortcuts',
                 when: 'On the app’s main screens. The list is also in Settings.',
               },
               {
                 keys: '⌘\\ or Ctrl+\\',
+                command: 'sidebar',
                 what: 'Fold or unfold the sidebar',
                 when: 'On the main screens wide enough to show the sidebar, and not while a sheet is open.',
               },
               {
                 keys: 'Esc',
+                command: 'close',
                 what: 'Close the side panel',
                 when: 'On the app’s main screens. Not on this Help page or the sign-in screen.',
               },

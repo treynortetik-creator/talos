@@ -1,6 +1,6 @@
 import Foundation
 
-/// Whether the bridge's SDK host still runs Main's child, read from its file `<talos home>/run/main-sdk-live`: JSON `{pid, at}` (`at`: wall-clock
+/// Whether the bridge's SDK host still runs Main's child, read from its file `<talos home>/run/main-sdk-live`: JSON `{pid, at}`, plus `session`, then `epoch` and `busy` (`up`, below) as the host proceeds (`at`: wall-clock
 /// milliseconds), rewritten every 30 s while the SDK Main's child lives and removed after it exits. The app waits on it before any pane starts.
 public enum MainSdkLive {
   public static let file = "run/main-sdk-live"
@@ -25,6 +25,17 @@ public enum MainSdkLive {
     public var staleAt: Double?
     /// `at` is more than `futureSlackMs` ahead: not trusted, so the pid decides. The caller audits it once.
     public var future: Bool
+    /// The SDK Main's child passed init and the account check, not only the bridge's launch claim: the file is `running` AND carries a non-empty
+    /// string `epoch`. The bridge (apps/bridge/src/supervisor/main-sdk.ts) writes `{pid, at}` with its own pid while it claims the launch, then
+    /// `{pid, at, session}` at the spawn, and adds `epoch` and `busy` only once its state is running.
+    public var up: Bool = false
+    public init(running: Bool, staleSince: Double?, staleAt: Double?, future: Bool, up: Bool = false) {
+      self.running = running
+      self.staleSince = staleSince
+      self.staleAt = staleAt
+      self.future = future
+      self.up = up
+    }
   }
 
   /// The rule, pure: no file, bad JSON or a dead pid is gone at once. A live pid with a fresh `at` (under `staleMs`, at most `futureSlackMs` ahead)
@@ -33,6 +44,16 @@ public enum MainSdkLive {
   public static func look(
     _ data: Data?, nowMs: Double, staleSince: Double?, staleAt: Double? = nil, monoNow: Double,
     alive: (Int32) -> Bool = { kill($0, 0) == 0 }
+  ) -> Look {
+    var l = rule(data, nowMs: nowMs, staleSince: staleSince, staleAt: staleAt, monoNow: monoNow, alive: alive)
+    if l.running, let root = (try? JSONSerialization.jsonObject(with: data ?? Data())) as? [String: Any], let epoch = root["epoch"] as? String, !epoch.isEmpty {
+      l.up = true
+    }
+    return l
+  }
+
+  private static func rule(
+    _ data: Data?, nowMs: Double, staleSince: Double?, staleAt: Double?, monoNow: Double, alive: (Int32) -> Bool
   ) -> Look {
     let gone = Look(running: false, staleSince: nil, staleAt: nil, future: false)
     guard let data, let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],

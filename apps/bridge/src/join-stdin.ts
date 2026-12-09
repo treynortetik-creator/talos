@@ -11,7 +11,8 @@ export class StdinTimeout extends Error {}
  */
 export function readFirstLine(stream: NodeJS.ReadableStream, ms: number): Promise<string> {
   return new Promise((resolve, reject) => {
-    let buf = ''
+    const buf = Buffer.alloc(STDIN_CAP + 1) // allow CR before LF at the boundary
+    let length = 0
     let done = false
     const finish = (then: () => void) => {
       if (done) return
@@ -24,10 +25,16 @@ export function readFirstLine(stream: NodeJS.ReadableStream, ms: number): Promis
       then()
     }
     const onData = (chunk: Buffer | string) => {
-      buf += chunk.toString()
-      if (buf.includes('\n') || buf.length > STDIN_CAP) finish(() => resolve(buf))
+      const bytes = typeof chunk === 'string' ? Buffer.from(chunk.slice(0, STDIN_CAP + 2)) : chunk
+      const newline = bytes.indexOf(10)
+      const count = newline < 0 ? bytes.length : newline
+      if (length + count > buf.length) return finish(() => resolve(''))
+      bytes.copy(buf, length, 0, count)
+      length += count
+      if (newline >= 0) finish(() => resolve(`${buf.toString('utf8', 0, length)}\n`))
+      else if (length > STDIN_CAP && buf[length - 1] !== 13) finish(() => resolve(''))
     }
-    const onEnd = () => finish(() => resolve(buf))
+    const onEnd = () => finish(() => resolve(buf.toString('utf8', 0, length)))
     const onError = (e: Error) => finish(() => reject(e))
     const timer = setTimeout(() => finish(() => reject(new StdinTimeout())), ms)
     stream.on('data', onData)
@@ -47,5 +54,5 @@ export async function linkFromStdin(o: {
 }): Promise<string> {
   const raw = o.readAll ? await o.readAll() : await readFirstLine(o.stream ?? process.stdin, o.timeoutMs ?? STDIN_MS)
   const first = raw.split(/\r?\n/)[0] ?? '' // the cap is for the first line, not for whatever else came in the same chunk
-  return first.length > STDIN_CAP ? '' : first.trim()
+  return Buffer.byteLength(first) > STDIN_CAP ? '' : first.trim()
 }

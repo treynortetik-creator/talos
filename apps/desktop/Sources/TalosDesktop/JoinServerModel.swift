@@ -25,6 +25,9 @@ final class JoinServerModel: ObservableObject {
     /// After a join: take the invite's code off the pasteboard when it is still the pasted text.
     var scrubPasteboard: @MainActor (_ secrets: [String]) -> Void
 
+    /// A running SDK Main has a separately supervised bridge that connects by itself when its first server is added.
+    var hostedMainRunning: @MainActor () -> Bool = { false }
+
     /// Nothing wired: the command is not found, nothing is read, copied, logged or changed. The default of a screen that is only drawn.
     static let inert = Deps(
       join: { plan, _ in JoinRun(outcome: .cannotRun, details: "Join \(plan.host)") }, undo: { JoinRun(outcome: .cannotRun, details: "") },
@@ -37,6 +40,7 @@ final class JoinServerModel: ObservableObject {
   @Published private(set) var undoHost: String?
   /// The server this Mac is on now, for the question before going back.
   @Published private(set) var currentHost: String?
+  private(set) var bridgeWillConnect = false
   @Published private(set) var copied = false
   /// What "Copy details" gives for the last run: redacted when it was made.
   private(set) var details = ""
@@ -70,6 +74,7 @@ final class JoinServerModel: ObservableObject {
   func reset() {
     guard !screen.busy else { return }
     screen = JoinScreen()
+    bridgeWillConnect = false
     copied = false
     details = ""
     refreshUndo()
@@ -100,6 +105,7 @@ final class JoinServerModel: ObservableObject {
       #endif
       switch e {
       case .runJoin(let plan, let replace):
+        bridgeWillConnect = !replace && deps.hostedMainRunning() && JoinUndo.currentHost(bridgeEnv: deps.bridgeEnv()) == nil
         secrets = plan.secrets
         deps.log("join: started \(plan.host)\(replace ? " (switching)" : "")")
         let run = deps.join

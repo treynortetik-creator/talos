@@ -4,6 +4,7 @@ import { useLocation } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Palette } from '../../src/features/palette/Palette.tsx'
 import { usePalette } from '../../src/features/palette/store.ts'
+import { saveBinding } from '../../src/lib/deviceKeymap.ts'
 import { chordLabel, DEFAULT_KEYMAP } from '../../src/lib/keymap.ts'
 import { makeCard, renderWith, setup } from '../cards/helpers.tsx'
 
@@ -175,4 +176,19 @@ describe('Needs you: open, never answer', () => {
     open('needs')
     expect(screen.getByText(/Nothing needs you/i)).toBeTruthy()
   })
+})
+
+it('shows a newly assigned shortcut while the palette is open', () => {
+  mount()
+  open()
+  try {
+    act(() => {
+      saveBinding('newThread', { code: 'KeyU' })
+    })
+    expect(within(screen.getByRole('option', { name: /New thread/ })).getByText('⌘U')).toBeTruthy()
+  } finally {
+    act(() => {
+      saveBinding('newThread', null)
+    })
+  }
 })

@@ -5,7 +5,7 @@
 // letter), so no thread can read or replace it. The settings record the hub checks at each ask is beside it.
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
-import { ensureDir, readJsonFile, removeFile, writeFileAtomic } from '../fsutil.ts'
+import { ensureDir, removeFile, smallText, writeFileAtomic } from '../fsutil.ts'
 import { workerDir } from '../worker/files.ts'
 import { type ProjectCheck, writeProjectCheck } from '../worker/project-settings.ts'
 
@@ -31,9 +31,14 @@ export function writeMainLive(home: string, live: MainLive): void {
 
 /** The record, or undefined when there is none (no SDK host is running Main) or it is not that shape. */
 export function readMainLive(home: string): MainLive | undefined {
-  const r = readJsonFile<{ v?: unknown; nonce?: unknown; child?: unknown; start?: unknown; reportedMode?: unknown }>(
-    livePath(home),
-  )
+  let r: { v?: unknown; nonce?: unknown; child?: unknown; start?: unknown; reportedMode?: unknown } | undefined
+  try {
+    const text = smallText(livePath(home), 4096, true)
+    if (text === null) return undefined
+    r = JSON.parse(text)
+  } catch {
+    return undefined
+  }
   if (r?.v !== 1 || typeof r.nonce !== 'string' || r.nonce.length < 16 || r.nonce.length > 64) return undefined
   const child = r.child
   if (child !== null && !(typeof child === 'number' && Number.isInteger(child) && child > 1)) return undefined

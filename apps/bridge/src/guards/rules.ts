@@ -7,13 +7,16 @@ import { basename, dirname, join, resolve, sep } from 'node:path'
 import { MAIN_DIALOG_CARD_FILE, MAIN_DIALOG_RESULT_FILE, SIGNIN_FILES, WORKER_FILES } from '@talos-app/protocol'
 import { MAIN_APP_SIGNAL_FILES, MAIN_WAKE_FILE } from '../main-wake.ts'
 import { realFileSync, walkLinks } from '../real-file.ts'
-import { appOnly, COMMANDS, kitVendorDir, terminalOnly, terminalOnlyNames } from '../talos.ts'
+import { appOnly, kitVendorDir, terminalOnly, terminalOnlyNames } from '../talos.ts'
 import { installerRefused } from './installer-words.ts'
+import { KEY_DIRS, KEY_FILES } from './key-files.ts'
 import { appHomeDirs, pipIntoApp } from './pip-guard.ts'
 import { hasAbsoluteSearchFiles, isSearchCommand, refusedSearchOption, searchPathWords } from './search-words.ts'
 import {
+  commandSelectsChild,
   copySpec,
   globMatch,
+  globStem,
   headOf,
   type Parsed,
   parseCommands,
@@ -22,6 +25,9 @@ import {
   targetsOf,
   WRAPPERS,
 } from './shell-words.ts'
+import { disguisesSupervisorStart, FAKE_TTY, LOOSE_GATED, plainText } from './terminal-words.ts'
+
+export { KEY_DIRS, KEY_FILES } from './key-files.ts'
 
 export type GuardConfig = {
   home: string
@@ -118,6 +124,7 @@ const under = (p: string, target: string) => p === target || p.startsWith(target
 export function denyRules(cfg: GuardConfig): string[] {
   const edit = cfg.writeDenied.flatMap((p) => [`Edit(/${p})`, `Edit(/${p}/**)`])
   const keys = [
+    ...sdkPrivateReadRules(cfg.home),
     ...KEY_FILES.map((f) => `Read(/${join(cfg.home, f)})`),
     ...KEY_DIRS.flatMap((d) => [`Read(/${join(cfg.home, d)})`, `Read(/${join(cfg.home, d)}/**)`]),
     // the secret store's folder (a keyring-less computer's file_0600 backend): no read through the tools either
@@ -178,18 +185,22 @@ export const SUPERVISOR_NEVER = [
 /** The supervisor's files a session may read but never write: the launch, and the launch scripts. */
 export const SUPERVISOR_READ_ONLY = ['supervisor.json', 'launch']
 
-/**
- * The deny rules for the supervisor's files, from THIS code: added at every launch to the guard settings Main gets (main-launch.ts),
- * so a machine whose guards were installed before these files existed is covered without install-guards run again (Fable R1-6).
- */
+const SDK_LOGIN_ENV = 'sdk-host/login-env.json'
+// Holds per-thread nonces and Main's live proof, including threads created after launch.
+export const WORKER_PROOF_DIR = 'workers'
+
+export function sdkPrivateReadRules(home: string): string[] {
+  const workers = join(home, WORKER_PROOF_DIR)
+  return [`Read(/${join(home, SDK_LOGIN_ENV)})`, `Read(/${workers})`, `Read(/${workers}/**)`]
+}
+
+/** Current home-file rules are merged into Main's installed guard settings at launch. */
 export function supervisorDenyRules(talosHome: string): string[] {
   const home = real(talosHome)
   return [
-    ...[...SUPERVISOR_NEVER, ...SUPERVISOR_READ_ONLY].flatMap((f) => [
-      `Edit(/${join(home, f)})`,
-      `Edit(/${join(home, f)}/**)`,
-    ]),
-    ...SIGNIN_NEVER.flatMap((f) => [`Read(/${join(home, f)})`, `Edit(/${join(home, f)})`]),
+    ...sdkPrivateReadRules(home),
+    ...HOME_WRITE_DENIED.flatMap((f) => [`Edit(/${join(home, f)})`, `Edit(/${join(home, f)}/**)`]),
+    ...SIGNIN_NEVER.map((f) => `Read(/${join(home, f)})`),
     ...[...SUPERVISOR_NEVER, ...SIGNIN_NEVER].map((f) => `Bash(*${f}*)`),
   ]
 }
@@ -201,18 +212,8 @@ export function supervisorDenyRules(talosHome: string): string[] {
  */
 export const SIGNIN_NEVER: string[] = [...Object.values(SIGNIN_FILES), `${SIGNIN_FILES.answer}.taken`]
 
+const LOCAL_CHAT_FILES = ['run/chat.sock', 'run/chat-token', 'run/chat-device.json']
 /** Files and folders inside the Talos home that no command may name at all. */
-/** The bridge's signing keys: a session that read one could sign as the bridge. */
-export const KEY_FILES = [
-  'bridge.key',
-  'bridge.key.next',
-  'bridge.key.prev',
-  // `talos-app join` (join-cli.ts): the key a --replace left (the old relay still trusts it) and the key an --undo set aside.
-  'bridge.key.replaced',
-  'bridge.key.undone',
-]
-/** Folders of private keys, whose files a name list cannot spell: `talos-app join`'s keys for servers that have not accepted them yet, one file per server. */
-export const KEY_DIRS = ['join-keys']
 export const HOME_NEVER = [
   // the key the bridge and the mod share (mod/link.ts): a session that read it could sign as the mod
   'mod.key',
@@ -225,6 +226,7 @@ export const HOME_NEVER = [
   // session must not reach the shell's door, nor rewrite the record that stops a captured open being used twice
   'run/shell.sock',
   'run/shell-seen.json',
+  ...LOCAL_CHAT_FILES,
   'enroll-pending',
   'guards',
   'guards.json',
@@ -241,6 +243,7 @@ export const HOME_NEVER = [
   'secrets',
   ...SIGNIN_NEVER,
   ...SUPERVISOR_NEVER,
+  SDK_LOGIN_ENV,
 ]
 /**
  * The files under `workers/<thread>/` that pass between the supervisor and the bridge, so no tool touches them: the needs-you
@@ -266,6 +269,8 @@ function dialogFileAt(abs: string, home: string): string | undefined {
   const inWorkers = spellings(join(home, 'workers')).some((w) => abs.startsWith(`${w}${sep}`))
   return name && inWorkers ? name : undefined
 }
+const RUNTIME_READ_ONLY = ['workers.json', 'sdk-workers.json', 'threads'] as const
+
 /** Files inside the Talos home that a command may read but not write. */
 export const HOME_READ_ONLY = [
   'devices.json',
@@ -295,6 +300,7 @@ export const HOME_READ_ONLY = [
   // the terminal flip's record (sdk-thread/terminal-flip.ts): the bridge returns a flipped thread from it, so a session must not plant one
   'terminal-flips.json',
   ...['desktop-settings-handoff.json', 'desktop-session-handoff.json'].flatMap((f) => [f, `${f}.taken`]), // the Mac app's hand-offs (desktop-handoff.ts), and the names it takes them aside to
+  ...RUNTIME_READ_ONLY,
   ...SUPERVISOR_READ_ONLY,
 ]
 /**
@@ -338,6 +344,7 @@ export const HOME_WRITE_DENIED = [
   // file put where the socket goes would squat the app's door (the app writes both from outside the sandbox)
   'run/shell.sock',
   'run/shell-seen.json',
+  ...LOCAL_CHAT_FILES,
   'secret-backend',
   'secrets',
   'python', // the app's own python: every hook runs it; read and run, never write (pip too: pip-guard.ts)
@@ -353,9 +360,14 @@ export const HOME_WRITE_DENIED = [
   ...SIGNIN_NEVER,
   ...SUPERVISOR_NEVER,
   ...SUPERVISOR_READ_ONLY,
+  WORKER_PROOF_DIR,
+  ...RUNTIME_READ_ONLY,
 ] as const
 /** Spellings of those names that mean the file wherever the shell is standing (`cd <home> && rm guards.json`). */
 const BARE_STEMS = [
+  'chat.sock',
+  'chat-token',
+  'chat-device.json',
   'hub.sock', // The bridge signs and sends for whoever connects (R0754).
   '.main-terminal',
   '.main-permission',
@@ -382,15 +394,6 @@ const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh'])
 const RUNNERS = new Set(['bun', 'bunx', 'node', 'deno', 'tsx', 'npx'])
 // more programs that start another command from their arguments (the shared WRAPPERS has env, nohup, sudo and the like)
 const EXTRA_WRAPPERS = new Set(['setsid', 'arch', 'time', 'ionice', 'caffeinate'])
-// (and the other ways to hand a command a terminal: tmux, screen, systemd-run --pty, ssh -t, a pty module however imported;
-// SECURITY.md names the routes left, a renamed link among them)
-const FAKE_TTY =
-  /\b(?:script|unbuffer|expect|faketty|socat|pexpect|ptyprocess|tmux|screen|systemd-run)\b|\bpty\b|\bssh\b[^|;&]*\s-\w*t/
-const GATED_NAMES = COMMANDS.filter((c) => c.needs_terminal)
-  .map((c) => c.name.split(' ')[0])
-  .filter((n, i, all) => all.indexOf(n) === i)
-  .join('|')
-const LOOSE_GATED = new RegExp(`\\b(?:talos-app|talos|cli(?:-main)?(?:\\.ts)?)\\W+(?:${GATED_NAMES})\\b`)
 // Verbs that write. Redirections that only discard or merge output (`2>&1`, `>/dev/null`) do not count.
 const SHELL_WRITES =
   '>|\\btee\\b|\\bsed\\s+-\\S*i|\\bperl\\s+-\\S*i|\\b(?:mv|cp|rm|chmod|chown|ln|dd|install|truncate|patch|rsync)\\b|\\bgit\\s+(?:checkout|apply|restore|stash)\\b'
@@ -505,12 +508,6 @@ function haystack(cmd: string, userHome: string, home = ''): { hay: string; toke
   const tokens = text.split(/[\s'"`;|&<>()=,{}]+/).filter((t) => t.startsWith('/') && !/[*?[]/.test(t))
   const resolved = tokens.map((t) => real(t))
   return { hay: [text, ...resolved].join('\n').toLowerCase(), tokens: resolved.map((t) => t.toLowerCase()) }
-}
-
-/** The part of a glob word before its first wildcard; undefined if the word has none. */
-function globStem(word: string): string | undefined {
-  const at = word.search(/[*?[{]/)
-  return at < 0 ? undefined : word.slice(0, at)
 }
 
 /**
@@ -709,11 +706,17 @@ function touchesReadOnly(r: Ran, cfg: GuardConfig, candidates: (r: Ran, w: strin
 // cost for a session acting through Claude Code's tools; they are not a boundary against code running as the same user. That
 // boundary is a root-owned control path and marker on a managed install (the P3c2 design note).
 function bashDecision(cmd: string, cfg: GuardConfig, cwd?: string): GuardDeny | undefined {
+  if (disguisesSupervisorStart(cmd))
+    return {
+      deny: 'Talos guard: run supervise start directly so the supervisor can check the session and the owner’s Stop.',
+    }
   // install.sh: any command whose text names it (or a glob or brace that could build its name) is refused, bar its plan (installer-words.ts)
   const gated = installerRefused(cmd) ? 'install.sh --apply' : gatedIn(cmd)
-  if (gated || (FAKE_TTY.test(cmd) && LOOSE_GATED.test(cmd)))
+  const plain = plainText(cmd)
+  const fakesTty = FAKE_TTY.test(plain)
+  if (gated || (fakesTty && LOOSE_GATED.test(plain)))
     return {
-      deny: FAKE_TTY.test(cmd)
+      deny: fakesTty
         ? 'Talos guard: this fakes a terminal to run a human-only talos-app command. Only the owner runs those, in Terminal.'
         : gated === 'join'
           ? 'Talos guard: `talos-app join` is run by the Talos app when the owner pastes an invite, never by a session.'
@@ -747,6 +750,7 @@ function bashDecision(cmd: string, cfg: GuardConfig, cwd?: string): GuardDeny | 
   const homePaths = spellings(cfg.home)
   /** Where the word may point: one path, or two when the folder is only "maybe the home". */
   const candidates = (r: Ran, w: string): string[] => {
+    if (w.startsWith('/')) return [real(w).toLowerCase()]
     if (typeof r.at === 'string') return [real(resolve(r.at, w)).toLowerCase()]
     if (r.at !== MAYBE) return []
     const clean = w.replace(/^(\.\/)+/, '').toLowerCase()
@@ -760,36 +764,34 @@ function bashDecision(cmd: string, cfg: GuardConfig, cwd?: string): GuardDeny | 
     namesProtectedFile &&
     !touchesHome &&
     !/[<>]/.test(quiet(cmd)) &&
-    !/\$['"]/.test(cmd) && // Bash can decode escapes or translate these words before invoking the search.
+    !/[$`]/.test(cmd) && // The exception is for literal searches. Bash expands these characters before the search runs.
     simpleCommands(cmd).every(isSearchCommand) &&
     ran.every((r) => {
       if (typeof r.at !== 'string' && !hasAbsoluteSearchFiles(r.p.words)) return false
       return searchPathWords(r.p.words).every((word) => {
         if (HAS_GLOB.test(word)) return false
-        const paths = word.startsWith('/') ? [real(word).toLowerCase()] : candidates(r, word)
+        const paths = candidates(r, word)
         return paths.every((path) => path !== '/' && !inOrAbove(path))
       })
     }) &&
     !BARE_STEMS.filter((s) => !SUPERVISOR_NEVER.includes(s)).some((s) => hay.includes(s))
 
-  if ((namesProtectedFile && !searchOnly) || mentions(names(cfg.home, HOME_NEVER)))
+  // The trailing slash keeps workers.json readable while matching proof paths embedded in program text.
+  if ((namesProtectedFile && !searchOnly) || mentions(names(cfg.home, [...HOME_NEVER, `${WORKER_PROOF_DIR}/`])))
     return {
       deny: "Talos guard: the guard rules, the tripwire record, enroll-pending, agent-request.json, permission-mode-request.json, main-restart-check.json, the supervisor's control file, the owner's Stop (supervisor-stopped), the restart proofs and the bridge's signing keys (bridge.key and its .next and .prev) and its socket (run/hub.sock) and the sign-in files (signin.json and its siblings) belong to the app and the owner; no command may touch them. The same goes for the needs-you files (dialog-answer.json and its siblings) and the wake bookkeeping (wake-state.json, wake-written.json).",
     }
-  // the secret store's folder and the signing keys by a relative name: each path word is resolved against the folder its command
-  // runs in (`cd <home> && cat secrets/x`, `cd ~/.config && cat talos/secrets/x`, `cat ../secrets/x` from workers/, `cd <home> && cat
-  // ../talos/secrets/x`), and any command run inside secrets/ is refused. There is no exemption for the command or the word's place
-  // in the line: from the home, `echo secrets` is refused like `cat secrets/x` (a text guard cannot tell them apart; safe beats clever).
-  // A word with a wildcard is judged by its stem: `cat secr*/a` and `cat bridge.k*` reach the same files.
-  // folders no command may reach by any spelling: the secret store and the folders of private keys (KEY_DIRS)
-  const secretsDirs = ['secrets', ...KEY_DIRS].flatMap((d) => spellings(join(cfg.home, d)))
-  const keyPaths = KEY_FILES.flatMap((f) => spellings(join(cfg.home, f)))
-  const reachesSecrets = (r: Ran, x: string): boolean => {
-    const stem = globStem(x)
+  // Resolve secret, key and proof paths against the folder each command runs in. Also refuse commands run within a private
+  // directory, where tools such as recursive search can read files without taking an explicit path argument.
+  const privateDirs = ['secrets', ...KEY_DIRS, WORKER_PROOF_DIR, dirname(SDK_LOGIN_ENV)].flatMap((d) =>
+    spellings(join(cfg.home, d)),
+  )
+  const keyPaths = [...KEY_FILES, SDK_LOGIN_ENV].flatMap((f) => spellings(join(cfg.home, f)))
+  const privateChildren = [...privateDirs, ...keyPaths]
+  const reachesPrivatePath = (r: Ran, x: string): boolean => {
+    const stem = globStem(x, /[*?[]/) // brace syntax was checked before quotes and escapes were removed
     if (stem === undefined)
-      return candidates(r, x).some(
-        (c) => secretsDirs.some((d) => c === d || c.startsWith(`${d}/`)) || keyPaths.includes(c),
-      )
+      return candidates(r, x).some((c) => privateDirs.some((d) => under(c, d)) || keyPaths.includes(c))
     if (stem === '') return false
     // a name's beginning: it reaches the folder or a key when the home plus that beginning is a prefix of their names (`secr*`, `s*`,
     // `bridge.k*`), or it lies inside secrets/. A stem that is only a folder above the home (`~/*`, `/*`, `../*`) reaches nothing here:
@@ -798,29 +800,24 @@ function bashDecision(cmd: string, cfg: GuardConfig, cwd?: string): GuardDeny | 
     return candidates(r, stem).some(
       (c) =>
         !homePaths.includes(c) &&
-        (secretsDirs.some((d) => namePrefix(c, d) || c.startsWith(`${d}/`) || c === d) ||
+        (privateDirs.some((d) => namePrefix(c, d) || c.startsWith(`${d}/`) || c === d) ||
           keyPaths.some((k) => namePrefix(c, k))),
     )
   }
-  const touchesSecrets = (r: Ran): boolean => {
+  const touchesPrivatePath = (r: Ran): boolean => {
     if (typeof r.at === 'string') {
-      const t = r.at.toLowerCase().replace(/\/$/, '')
-      if (secretsDirs.some((d) => t === d || t.startsWith(`${d}/`))) return true
+      const at = r.at.toLowerCase()
+      if (privateDirs.some((d) => under(at, d))) return true
     }
-    if (typeof r.at !== 'string' && r.at !== MAYBE) return false
-    return r.text
-      .split(/\s+/)
-      .map((w) => w.replace(/^['"]+|['"]+$/g, ''))
-      .some((w, i) =>
-        w
-          .split(/[=<>]+/)
-          .filter((x) => x && i > 0 && !x.startsWith('-'))
-          .some((x) => reachesSecrets(r, x)),
-      )
+    if (commandSelectsChild(r.p, (parent) => candidates(r, parent), privateChildren)) return true
+    const privatePart = (part: string) => part && !part.startsWith('-') && reachesPrivatePath(r, part)
+    return [...r.p.words.slice(1), ...r.p.redirects].some((word) =>
+      word.split(/[=<>]+/).some((part) => privatePart(part) || part.split(/\s+/).some(privatePart)),
+    )
   }
-  if (ran.some(touchesSecrets))
+  if (ran.some(touchesPrivatePath))
     return {
-      deny: 'Talos guard: secrets/ holds the secret store files, and the bridge keys sit beside it; no command may touch them. Ask the owner.',
+      deny: 'Talos guard: the secret store, signing keys and SDK proof files are private. Ask the owner.',
     }
   // a wildcard that could expand to one of them: match on the stem
   const words = expandHome(cmd, cfg.userHome).split(/[\s'"`;|&<>()=,]+/)
@@ -892,7 +889,7 @@ function bashDecision(cmd: string, cfg: GuardConfig, cwd?: string): GuardDeny | 
       t.startsWith('/') &&
       hardLinkTo(
         t,
-        [...SUPERVISOR_NEVER, ...SUPERVISOR_READ_ONLY, ...HOME_NEVER].map((f) => join(cfg.home, f)),
+        [...HOME_WRITE_DENIED, ...HOME_NEVER].map((f) => join(cfg.home, f)),
       ),
   )
   if (linked) return { deny: `Talos guard: ${linked} is a hard link to a file the guards protect.` }
@@ -978,20 +975,18 @@ export function guardDecision(call: GuardCall, cfg: GuardConfig): GuardDeny | un
     const abs = real(file.startsWith('~') ? join(cfg.userHome, file.slice(1)) : file).toLowerCase()
     const dialog = dialogFileAt(abs, cfg.home)
     if (dialog) return { deny: `Talos guard: ${dialog} is passed between the Mac and the bridge; only they write it.` }
-    // the installed list, and the supervisor's files from THIS code: a machine updated without running install-guards again is
-    // still covered for them (its guards.json was written before they existed; Fable R1-6)
-    const live = [...SUPERVISOR_NEVER, ...SUPERVISOR_READ_ONLY, ...SIGNIN_NEVER].map((f) => join(cfg.home, f))
+    // An installed config can briefly outlive the release that wrote it. Enforce the current home rules too.
+    const paths = [...new Set([...cfg.writeDenied, ...HOME_WRITE_DENIED.map((f) => join(cfg.home, f))])]
     const hit =
-      [...cfg.writeDenied, ...live].find((t) => spellings(t).some((s) => under(abs, s))) ??
-      hardLinkTo(file.startsWith('~') ? join(cfg.userHome, file.slice(1)) : file, [...cfg.writeDenied, ...live])
+      paths.find((t) => spellings(t).some((s) => under(abs, s))) ??
+      hardLinkTo(file.startsWith('~') ? join(cfg.userHome, file.slice(1)) : file, paths)
     return hit
       ? {
           deny: `Talos guard: ${hit} is on the never-change list (protected paths, guard and trust files, plugins, mods). Ask the owner.`,
         }
       : undefined
   }
-  // Read, Grep and Glob are not here: the hook is registered for Bash and the write tools only (HOOK_MATCHER). The keys and the secret store's folder
-  // rest on Claude Code's own `Read(<home>/secrets/**)` and key-file deny rules (denyRules); how far those reach is unconfirmed (docs/FOLLOWUPS.md).
+  // The hook handles Bash and write tools. Read, Grep and Glob use the Read permission rules returned by denyRules.
   if (call.tool_name !== 'Bash') return undefined
   const cmd = typeof input.command === 'string' ? input.command : undefined
   if (cmd === undefined) return { deny: 'Talos guard: cannot read this command, so it is blocked.' }

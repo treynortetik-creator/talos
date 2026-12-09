@@ -5,7 +5,8 @@ import { fixedBuiltinCommands } from '@talos-app/protocol'
 import { useEffect, useId, useMemo, useState } from 'react'
 import { useLocation, useMatch, useNavigate } from 'react-router'
 import { useStore } from 'zustand'
-import { DEFAULT_KEYMAP, isMacPlatform, type KeyEntry } from '../../lib/keymap.ts'
+import { useDeviceKeymap } from '../../lib/deviceKeymap.ts'
+import { isMacPlatform, type KeyEntry } from '../../lib/keymap.ts'
 import { cn } from '../../ui/cn.ts'
 import {
   Dialog,
@@ -33,7 +34,7 @@ export function Palette({
   phone = false,
   macApp = false,
   mac = isMacPlatform(),
-  keymap = DEFAULT_KEYMAP,
+  keymap: providedKeymap,
   hasSession = false,
   hasSidebar = true,
   ctx = {},
@@ -48,6 +49,8 @@ export function Palette({
   /** What Shell owns: the Session panel, the sidebar. */
   ctx?: Partial<Pick<ActionCtx, 'toggleSession' | 'toggleSidebar'>>
 }) {
+  const device = useDeviceKeymap()
+  const keymap = providedKeymap ?? device.keymap
   const mode = usePalette((s) => s.mode)
   const close = usePalette((s) => s.close)
   const nav = useNavigate()

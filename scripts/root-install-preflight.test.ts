@@ -73,7 +73,6 @@ describe('root install.sh pre-flight: each tool hidden from PATH', () => {
     [['pnpm'], `pnpm ${NEED.pnpm} or newer: not found`, ['No admin needed', 'corepack enable pnpm']],
     [['bun'], 'Bun 1.4.4 or newer: not found', ['No admin needed', 'https://bun.sh/install', '~/.bun']],
     [['claude'], 'Claude Code 2.1.304 or newer: not found', ['No admin needed', 'claude.ai/install.sh', 'https://claude.com/claude-code']],
-    [['tmux'], 'tmux 3.2 or newer: not found', ['ask IT for tmux (or Homebrew)', '--no-tmux']],
     [['xcode-select', 'swift'], `Xcode Command Line Tools with Swift ${NEED.swift} or newer: not installed`, [`ask IT for the Xcode Command Line Tools with Swift ${NEED.swift}+`, 'xcode-select --install']],
   ] // biome-ignore format: one case per line
 
@@ -117,23 +116,15 @@ describe('root install.sh pre-flight: each tool hidden from PATH', () => {
 
   it('everything missing at once: every problem is listed in one run, and it still stops before step 2', () => {
     const sb = sandbox()
-    hide(sb, 'node', 'pnpm', 'bun', 'claude', 'tmux', 'swift', 'xcode-select')
+    hide(sb, 'node', 'pnpm', 'bun', 'claude', 'tmux', 'swift', 'xcode-select') // tmux is a note, never a problem
     const r = refused(sb)
-    expect(r.list.map((l) => l.split(':')[0]?.split(' ')[0])).toEqual([
-      'Node',
-      'pnpm',
-      'Bun',
-      'Claude',
-      'Xcode',
-      'tmux',
-    ])
+    expect(r.list.map((l) => l.split(':')[0]?.split(' ')[0])).toEqual(['Node', 'pnpm', 'Bun', 'Claude', 'Xcode'])
   })
 })
 
 describe('root install.sh pre-flight: versions too old (stub binaries)', () => {
   const cases: [string, string, string, string][] = [
     // tool, stub body, the found/needed words, a no-admin word
-    ['tmux', 'echo "tmux 3.1c"', 'tmux 3.2 or newer: found 3.1', 'micromamba'],
     ['node', 'echo 22.3.0', `Node ${NEED.node} or newer: found 22.3.0`, 'fnm'],
     ['pnpm', 'echo 9.15.0', `pnpm ${NEED.pnpm} or newer: found 9.15.0`, 'corepack'],
     ['bun', 'echo 1.3.11', 'Bun 1.4.4 or newer: found 1.3.11', 'bun upgrade'],
@@ -191,19 +182,22 @@ describe('root install.sh pre-flight: versions too old (stub binaries)', () => {
 
 describe('root install.sh pre-flight: tmux, Homebrew and the Command Line Tools', () => {
   /** The commands the pre-flight prints for tmux without admin, one per line, as they would be pasted. */
-  const routeLines = (stderr: string) => {
-    const at = stderr.split('\n')
+  const routeLines = (stdout: string) => {
+    const at = stdout.split('\n')
     const from = at.findIndex((l) => l.startsWith('tmux with no admin password'))
     const to = at.findIndex((l, i) => i > from && l.startsWith('Then open a new terminal'))
     return at.slice(from + 2, to).map((l) => l.replace(/^ {2}/, ''))
   }
 
-  it('no tmux and no Homebrew: the micromamba route is printed as exact commands into ~/.local, and IT as the fallback', () => {
+  it('no tmux and no Homebrew: the micromamba route is printed as exact commands into ~/.local, exit 0, and it stops nothing', () => {
     const sb = sandbox()
     hide(sb, 'tmux')
-    const r = refused(sb)
-    expect(r.list[0]).toContain('No Homebrew here')
-    const lines = routeLines(r.stderr)
+    const r = run(sb, ['--dry-run'])
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toContain('No Homebrew here')
+    expect(r.out).toContain('ask IT for tmux or Homebrew')
+    expect(r.out).not.toContain('Cannot continue')
+    const lines = routeLines(r.stdout)
     // micromamba pinned to one release, and its binary checked against that release's published SHA-256 before it is used
     expect(lines).toContain(
       'curl -fsSL -o ~/.local/talos-tmux-tools/micromamba.download https://github.com/mamba-org/micromamba-releases/releases/download/2.10.0-0/micromamba-osx-arm64',
@@ -214,14 +208,14 @@ describe('root install.sh pre-flight: tmux, Homebrew and the Command Line Tools'
     // tmux pinned
     expect(lines.some((l) => l.endsWith("--override-channels 'tmux=3.8_'"))).toBe(true)
     // nothing replaced: no ln -sf, and no "latest"
-    expect(r.stderr).not.toContain('ln -sf')
-    expect(r.stderr).not.toContain('/latest')
+    expect(r.out).not.toContain('ln -sf')
+    expect(r.out).not.toContain('/latest')
   })
 
   it('the printed link and ~/.zprofile lines are safe to run twice and leave an existing ~/.local/bin/tmux alone', () => {
     const sb = sandbox()
     hide(sb, 'tmux')
-    const lines = routeLines(refused(sb).stderr)
+    const lines = routeLines(run(sb, ['--dry-run']).stdout)
     const tail = lines.filter((l) => l.startsWith('if [ -e ~/.local/bin/tmux ]') || l.startsWith('grep -qxF'))
     expect(tail).toHaveLength(2)
     const home = join(sb.root, 'route-home')
@@ -249,24 +243,57 @@ describe('root install.sh pre-flight: tmux, Homebrew and the Command Line Tools'
   it('an Intel Mac gets the osx-64 micromamba and its own checksum', () => {
     const sb = sandbox()
     hide(sb, 'tmux')
-    const r = run(sb, ['--yes'], { TALOS_FORCE_ARCH: 'x86_64' })
-    expect(r.code).toBe(3)
-    expect(r.stderr).toContain('/download/2.10.0-0/micromamba-osx-64')
-    expect(r.stderr).toContain('8421462a1ef1df9f7acd114f9e2a24c1332ce4f4e29f44465b4acb44e2755172')
+    const r = run(sb, ['--dry-run'], { TALOS_FORCE_ARCH: 'x86_64' })
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toContain('/download/2.10.0-0/micromamba-osx-64')
+    expect(r.out).toContain('8421462a1ef1df9f7acd114f9e2a24c1332ce4f4e29f44465b4acb44e2755172')
   })
 
-  it('no tmux with Homebrew present: brew install tmux is offered; Homebrew is asked about only when tmux needs it', () => {
+  it('no tmux on the app path is a note, not a problem: exit 0, and what it costs is said truly for either runtime', () => {
+    const sb = sandbox()
+    hide(sb, 'tmux')
+    const r = run(sb, ['--dry-run'])
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toContain('note: tmux 3.2 or newer: not found')
+    for (const w of ['threads', "agent's screen", "CLI runtime runs in the app's own window", 'SDK keeps running'])
+      expect(r.out).toContain(w)
+    expect(r.out).not.toContain('Main runs on the SDK')
+    expect(r.out).not.toContain('CLI Main')
+    expect(r.out).not.toContain('Cannot continue')
+    // a tmux that is there says nothing of the kind
+    const ok = run(sandbox(), ['--dry-run'])
+    expect(ok.code, ok.out).toBe(0)
+    expect(ok.out).not.toContain('note: tmux')
+    expect(ok.out).not.toContain('micromamba')
+  })
+
+  it('app path, no tmux, Homebrew present: brew install tmux is said, no micromamba route, brew never run', () => {
     const sb = sandbox()
     put(sb, 'brew', `echo "brew $*" >> "${sb.log}"`)
     hide(sb, 'tmux')
-    const r = refused(sb)
-    expect(r.list[0]).toContain('brew install tmux')
-    const ok = sandbox()
-    put(ok, 'brew', `echo "brew $*" >> "${ok.log}"`)
-    const fine = run(ok, ['--dry-run'])
-    expect(fine.code, fine.out).toBe(0)
-    expect(fine.out).not.toMatch(/brew/i)
-    expect(calls(ok).filter((c) => c.startsWith('brew'))).toEqual([])
+    const r = run(sb, ['--dry-run'])
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toContain('brew install tmux')
+    expect(r.out).not.toContain('micromamba')
+    expect(calls(sb).filter((c) => c.startsWith('brew'))).toEqual([])
+  })
+
+  it('--no-app with no tmux plus another refusal prints no Mac or micromamba route', () => {
+    const sb = sandbox()
+    hide(sb, 'tmux', 'bun')
+    const r = refused(sb, ['--yes', '--no-app'])
+    expect(r.list.some((l) => l.startsWith('tmux'))).toBe(false)
+    expect(r.out).not.toMatch(/micromamba|brew|Mac app|osx/i)
+    const t = run(sb, ['--dry-run', '--no-app'])
+    expect(t.out).toContain('Not needed for this terminal install')
+  })
+
+  it('a tmux that is too old is a note too (found against needed), and the install goes on', () => {
+    const sb = sandbox()
+    put(sb, 'tmux', 'echo "tmux 3.1c"')
+    const r = run(sb, ['--dry-run'])
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toContain('note: tmux 3.2 or newer: found 3.1')
   })
 
   it('--no-tmux goes on without tmux and says what that costs; --no-app only notes it', () => {

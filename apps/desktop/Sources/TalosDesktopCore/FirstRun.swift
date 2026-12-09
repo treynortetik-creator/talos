@@ -22,12 +22,16 @@ public enum FirstRun {
     public var paths: [String: String]
     /// `bun --version`, parsed. nil = not read.
     public var bunVersion: String?
+    /// Main runs on the SDK (desktop.json says so now): tmux is optional and the first start asks for no dev-channel answer.
+    public var mainOnSdk: Bool
+    /// On the SDK: the SDK host reports Main up.
+    public var sdkMainUp: Bool
 
     public init(
       claudeVersion: String? = nil, authSignedIn: Bool? = nil, bunPath: String? = nil, tmuxVersionOutput: String? = nil,
       bridgeEnvPresent: Bool = false, agentDir: String = "~/talos-agent", agentDirTrusted: Bool? = nil, home: String,
       talosAppFound: Bool? = nil, setupDone: Bool? = nil, agentFolderProblem: String? = nil,
-      paths: [String: String] = [:], bunVersion: String? = nil
+      paths: [String: String] = [:], bunVersion: String? = nil, mainOnSdk: Bool = false, sdkMainUp: Bool = false
     ) {
       self.claudeVersion = claudeVersion
       self.authSignedIn = authSignedIn
@@ -42,6 +46,8 @@ public enum FirstRun {
       self.agentFolderProblem = agentFolderProblem
       self.paths = paths
       self.bunVersion = bunVersion
+      self.mainOnSdk = mainOnSdk
+      self.sdkMainUp = sdkMainUp
     }
   }
 
@@ -105,6 +111,10 @@ public enum FirstRun {
     }
     if let out = i.tmuxVersionOutput, TmuxCommands.versionIsSupported(out) {
       r.append(Row(id: "tmux", title: "tmux \(out.split(separator: " ").last.map(String.init) ?? "")", state: .ok))
+    } else if i.mainOnSdk {
+      // Main runs on the SDK: tmux keeps nothing alive, so a missing or old one is not a failure and has no fix button
+      let said = i.tmuxVersionOutput.flatMap { $0.isEmpty ? nil : "\($0) is older than 3.2. " } ?? ""
+      r.append(Row(id: "tmux", title: "tmux (optional)", state: .unknown("\(said)Optional. Your main agent runs without it.")))
     } else if let out = i.tmuxVersionOutput, !out.isEmpty {
       r.append(
         Row(
@@ -120,26 +130,37 @@ public enum FirstRun {
       i.bridgeEnvPresent
         ? Row(id: "bridge", title: "Bridge settings (bridge.env)", state: .ok)
         : Row(id: "bridge", title: "Bridge settings (bridge.env)", state: .fix("Missing. Run talos-app init --relay-url <your relay>.")))
-    switch i.agentDirTrusted {
-    // What Talos can really know is whether a human has confirmed a first start (the dev-channel dialog). It can't see
-    // whether Claude trusts a folder, so this row says only what it knows.
-    case .some(true): r.append(Row(id: "trust", title: "First start confirmed", state: .ok))
-    case .some(false):
-      r.append(Row(id: "trust", title: "First start confirmed", state: .fix("Choose Start your agent in the menu bar item if it isn't running, then accept the dev-channel warning in the Talos popup….")))
-    case .none:
-      r.append(
-        Row(
-          id: "trust", title: "First start confirmed",
-          state: .unknown(
-            i.setupDone == false
-              ? "Comes after the first step above."
-              : "Not started yet. The first time, Claude asks about the folder (answer it in \(MacWords.agentScreenPath)) and the dev-channel (answer it in the Talos popup).")))
-    }
+    r.append(trustRow(i))
     if protectedFolder(i.agentDir, home: i.home) != nil {
       r.append(
         Row(id: "folder", title: "Agent folder location", state: .fix("It is under a folder macOS protects. macOS will ask Talos once.")))
     }
     return r
+  }
+
+  /// The first-start row. A pane runtime asks for a human's confirmation (the dev-channel dialog); with Main on the SDK there is no pane and no
+  /// such question, so the row is done once the SDK host says Main is up and waits for that until then.
+  private static func trustRow(_ i: Inputs) -> Row {
+    if i.mainOnSdk {
+      if i.sdkMainUp { return Row(id: "trust", title: "First start confirmed", state: .ok) }
+      return Row(
+        id: "trust", title: "First start confirmed",
+        state: .unknown(i.setupDone == false ? "Comes after the first step above." : "Not up yet. Nothing for you to answer; Talos checks again."))
+    }
+    switch i.agentDirTrusted {
+    // What Talos can really know is whether a human has confirmed a first start (the dev-channel dialog). It can't see
+    // whether Claude trusts a folder, so this row says only what it knows.
+    case .some(true): return Row(id: "trust", title: "First start confirmed", state: .ok)
+    case .some(false):
+      return Row(id: "trust", title: "First start confirmed", state: .fix("Choose Start your agent in the menu bar item if it isn't running, then accept the dev-channel warning in the Talos popup\u{2026}."))
+    case .none:
+      return Row(
+        id: "trust", title: "First start confirmed",
+        state: .unknown(
+          i.setupDone == false
+            ? "Comes after the first step above."
+            : "Not started yet. The first time, Claude asks about the folder (answer it in \(MacWords.agentScreenPath)) and the dev-channel (answer it in the Talos popup)."))
+    }
   }
 
   public static let setupStep =

@@ -1,5 +1,5 @@
 // The search the thread list runs in place: the same backend and the same offline fallback as the /search screen, for every
-// thread, best match first, one page. A debounced query in, hits and a status out.
+// thread, best match first. A debounced query in, hits and a status out.
 import type { SearchHitT } from '@talos-app/protocol'
 import { useEffect, useRef, useState } from 'react'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
@@ -9,7 +9,16 @@ import { DEBOUNCE_MS, filtersFor, MIN_CHARS, searchCached } from './logic.ts'
 export type SearchHitsState =
   | { kind: 'idle' }
   | { kind: 'loading' }
-  | { kind: 'done'; hits: SearchHitT[]; total: number; offline: boolean }
+  | {
+      kind: 'done'
+      hits: SearchHitT[]
+      total: number
+      offline: boolean
+      more?: () => void
+      paging?: boolean
+      refresh?: boolean
+      pageError?: string
+    }
   | { kind: 'error'; message: string }
 
 const PAGE = 20
@@ -24,15 +33,20 @@ export function useSearchHits(text: string, opts: { threadId?: string; limit?: n
   const cached = useTalos((s) => s.messages)
   const [state, setState] = useState<SearchHitsState>({ kind: 'idle' })
   const gen = useRef(0)
+  const remoteQuery = useRef<{ q: string; threadId: string; limit: number } | null>(null)
   // the cached messages change as replies arrive; only a new query or a change of Mac starts a search
   const cachedRef = useRef(cached)
   cachedRef.current = cached
   const q = text.trim()
-  const offline = !macOnline || feature === 'needs_mac'
+  const previous = remoteQuery.current
+  const hasRemote = previous?.q === q && previous.threadId === threadId && previous.limit === limit
+  // Keep the current remote pages and cursor during a disconnect. Queries started offline still refresh on reconnect.
+  const offline = (!macOnline || feature === 'needs_mac') && !hasRemote
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `client` and the refs are stable; only the query and the Mac start a search
   useEffect(() => {
     const mine = ++gen.current
+    remoteQuery.current = null
     if (q.length < MIN_CHARS) {
       setState({ kind: 'idle' })
       return
@@ -47,8 +61,49 @@ export function useSearchHits(text: string, opts: { threadId?: string; limit?: n
       try {
         if (offline) return setState(local())
         if (!client.search) throw new TalosClientError('search_unavailable', 'Search is not available in this build.')
-        const r = await client.search.search({ q, filters, sort: 'relevance', cursor: null, limit })
-        if (mine === gen.current) setState({ kind: 'done', hits: r.hits, total: r.totalEstimate, offline: false })
+        const search = client.search
+        const request = (cursor: string | null) => search.search({ q, filters, sort: 'relevance', cursor, limit })
+        const first = await request(null)
+        if (mine !== gen.current) return
+        remoteQuery.current = { q, threadId, limit }
+        let page = first
+        let hits = first.hits
+        let pending = false
+        let refresh = false
+        const show = (pageError?: string) =>
+          setState({
+            kind: 'done',
+            hits,
+            total: page.totalEstimate,
+            offline: false,
+            ...(page.nextCursor || refresh ? { more, paging: pending, refresh } : {}),
+            ...(pageError ? { pageError } : {}),
+          })
+        const more = async () => {
+          if (pending || (!page.nextCursor && !refresh) || mine !== gen.current) return
+          const cursor = page.nextCursor
+          pending = true
+          show()
+          try {
+            const next = await request(cursor)
+            if (mine !== gen.current) return
+            page = next
+            if (cursor === null) hits = next.hits
+            else {
+              const seen = new Set(hits.map((hit) => hit.message_id))
+              hits = [...hits, ...next.hits.filter((hit) => !seen.has(hit.message_id))]
+            }
+            // Relevance cursors are offsets into live results. A new match can move an earlier hit into this page.
+            refresh = cursor !== null && !next.nextCursor && hits.length < next.totalEstimate
+            pending = false
+            show(refresh ? 'Search results changed while you were reading. Refresh to search again.' : undefined)
+          } catch {
+            if (mine !== gen.current) return
+            pending = false
+            show(refresh ? 'Could not refresh results. Try again.' : 'Could not load more results. Try again.')
+          }
+        }
+        show()
       } catch (e) {
         if (mine !== gen.current) return
         if (e instanceof TalosClientError && e.code === 'mac_offline') return setState(local())
@@ -58,7 +113,10 @@ export function useSearchHits(text: string, opts: { threadId?: string; limit?: n
         })
       }
     }, DEBOUNCE_MS)
-    return () => clearTimeout(t)
+    return () => {
+      clearTimeout(t)
+      gen.current++
+    }
   }, [q, offline, threadId, limit])
 
   return state

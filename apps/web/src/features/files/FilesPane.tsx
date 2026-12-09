@@ -7,7 +7,8 @@ import { cn } from '../../ui/cn.ts'
 import { IconBack, IconChevron, IconFile } from '../../ui/icons.tsx'
 import { searchBoxKeys } from '../../ui/keys.ts'
 import { Markdown } from '../threads/Markdown.tsx'
-import { useMediaSrc } from '../threads/media.ts'
+import { MediaStatus } from '../threads/MediaStatus.tsx'
+import { removedAfterDays, useMediaSrc } from '../threads/media.ts'
 import { CodeView } from './CodeView.tsx'
 import { type FilesUploader, UploadBar, useFilesUpload } from './FilesUpload.tsx'
 import { FILES_TEXT, type FilesBrowser, type Row } from './useFilesBrowser.ts'
@@ -85,15 +86,18 @@ function Tree({ b, layout, u }: { b: FilesBrowser; layout: 'pane' | 'sheet'; u: 
   const selected = b.viewing?.path
   // one row is in the tab order (the one on view, else the first); arrows move between rows, Right/Left open and close
   const tabRow = rows.find((r) => r.path === selected)?.path ?? rows[0]?.path
+  const isExpanded = (row: Row, index: number) => b.open.has(row.path) || (rows[index + 1]?.depth ?? 0) > row.depth
   const onKey = (e: KeyboardEvent<HTMLDivElement>, r: Row, i: number) => {
     const focus = (j: number) => list.current?.querySelectorAll<HTMLElement>('[role="treeitem"]')[j]?.focus()
-    const opened = b.filter.trim() !== '' || b.open.has(r.path)
+    const opened = isExpanded(r, i)
     if (e.key === 'ArrowDown') focus(Math.min(rows.length - 1, i + 1))
     else if (e.key === 'ArrowUp') focus(Math.max(0, i - 1))
     else if (e.key === 'Home') focus(0)
     else if (e.key === 'End') focus(rows.length - 1)
-    else if (e.key === 'ArrowRight' && r.kind === 'dir' && !opened) b.toggle(r.path)
-    else if (e.key === 'ArrowLeft' && r.kind === 'dir' && opened && b.filter.trim() === '') b.toggle(r.path)
+    else if (e.key === 'ArrowRight' && r.kind === 'dir' && (!opened || b.dirs[r.path]?.state === 'error')) {
+      if (opened) b.reload(r.path)
+      else b.toggle(r.path)
+    } else if (e.key === 'ArrowLeft' && r.kind === 'dir' && opened && b.filter.trim() === '') b.toggle(r.path)
     else if (e.key === 'Enter' || e.key === ' ') activate(r)
     else return
     e.preventDefault()
@@ -112,7 +116,7 @@ function Tree({ b, layout, u }: { b: FilesBrowser; layout: 'pane' | 'sheet'; u: 
       ) : (
         <div ref={list} role="tree" aria-label={FILES_TEXT.title}>
           {rows.map((r, i) => {
-            const opened = r.kind === 'dir' && (b.filter.trim() !== '' || b.open.has(r.path))
+            const opened = r.kind === 'dir' && isExpanded(r, i)
             const dir = b.dirs[r.path]
             return (
               <div
@@ -200,7 +204,7 @@ function Viewer({ b }: { b: FilesBrowser }) {
               <CodeView text={v.text} />
             )
           ) : v.file.kind === 'image' && v.file.media ? (
-            <ImagePreview att={v.file.media} />
+            <ImagePreview key={v.file.media.media_id} att={v.file.media} />
           ) : (
             <p className="m-0 text-text-2">{v.file.message ?? FILES_TEXT.pick}</p>
           )}
@@ -224,8 +228,28 @@ function Viewer({ b }: { b: FilesBrowser }) {
 }
 
 function ImagePreview({ att }: { att: AttachmentRefT }) {
-  const { src, onError } = useMediaSrc(att)
+  const { src, onError, onLoad, state, retry } = useMediaSrc(att)
   return (
-    <img src={src} alt={att.name ?? 'image'} onError={onError} className="max-h-[70vh] max-w-full rounded-button" />
+    <>
+      {state !== 'removed' && (
+        <img
+          src={src}
+          alt={att.name}
+          onError={onError}
+          onLoad={onLoad}
+          className="max-h-[70vh] max-w-full rounded-button"
+        />
+      )}
+      {state !== 'ok' && (
+        <div className="flex flex-wrap items-center gap-2">
+          <MediaStatus what={att.name} state={state} removedDays={removedAfterDays(att.media_id)} onRetry={retry} />
+          {state === 'fetching' && (
+            <button type="button" onClick={retry} className="min-h-11 text-accent-text underline">
+              Retry
+            </button>
+          )}
+        </div>
+      )}
+    </>
   )
 }

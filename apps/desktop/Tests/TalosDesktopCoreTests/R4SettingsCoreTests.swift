@@ -82,16 +82,14 @@ struct OpenWindowAtLaunchTests {
     #expect(PreSetup().applied(to: off).openWindowAtLaunch == false, "nothing held leaves it as it is")
   }
 
-  @Test func opensOncePerLaunchAndOnlyWithARelayAndTheSettingOn() {
+  @Test func opensOncePerLaunchWithTheSettingOn() {
     var g = LaunchWindowGate()
-    let off = g.shouldOpen(enabled: false, hasRelay: true)
-    let noRelay = g.shouldOpen(enabled: true, hasRelay: false)
-    let first = g.shouldOpen(enabled: true, hasRelay: true)
-    let second = g.shouldOpen(enabled: true, hasRelay: true)
+    let off = g.shouldOpen(enabled: false)
+    let first = g.shouldOpen(enabled: true)
+    let second = g.shouldOpen(enabled: true)
     var fresh = LaunchWindowGate()
-    let next = fresh.shouldOpen(enabled: true, hasRelay: true)
+    let next = fresh.shouldOpen(enabled: true)
     #expect(!off, "turned off")
-    #expect(!noRelay, "no relay yet")
     #expect(first, "the launch was not used up by the refusals")
     #expect(!second, "once per launch")
     #expect(next, "the next launch is a new gate")
@@ -99,9 +97,9 @@ struct OpenWindowAtLaunchTests {
 
   @Test func notOnAFirstRunAndNotOnARescueRelaunch() {
     var g = LaunchWindowGate()
-    let firstRun = g.shouldOpen(enabled: true, hasRelay: true, setUp: false)
-    let rescue = g.shouldOpen(enabled: true, hasRelay: true, rescueRelaunch: true)
-    let normal = g.shouldOpen(enabled: true, hasRelay: true, setUp: true, rescueRelaunch: false)
+    let firstRun = g.shouldOpen(enabled: true, setUp: false)
+    let rescue = g.shouldOpen(enabled: true, rescueRelaunch: true)
+    let normal = g.shouldOpen(enabled: true, setUp: true, rescueRelaunch: false)
     #expect(!firstRun && !rescue && normal)
   }
 

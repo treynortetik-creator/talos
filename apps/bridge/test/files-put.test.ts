@@ -366,3 +366,11 @@ describe('the review of 2026-11-11', () => {
     expect(e.message).not.toBe(FILES_PUT_WORDING.folder)
   })
 })
+
+test('racing uploads of a long multibyte name each get their own file', async () => {
+  const name = 'é'.repeat(125) + '.txt'
+  const results = await Promise.allSettled([put(name), put(name)])
+  expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled'])
+  expect(readFileSync(join(root, name))).toEqual(body)
+  expect(readFileSync(join(root, 'é'.repeat(123) + ' (2).txt'))).toEqual(body)
+})

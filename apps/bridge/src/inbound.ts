@@ -612,21 +612,42 @@ export class Inbound {
    * Pinned device, signature over the RAW JSON (never a zod-parsed copy), `ts` within now+2 min / now-8 days. The
    * duplicate-id check happened on receipt; `client_msg_id` replays are caught by the caller.
    */
-  async verifyOwner(it: Item, maxAgeMs = MAX_AGE_MS): Promise<OwnerCheck> {
+  async verifyOwner(it: Item, maxAgeMs = MAX_AGE_MS, devices = this.ctx.devices): Promise<OwnerCheck> {
     const { ctx } = this
     const rawDevice = it.raw.device_id
     const parsed = DeviceId.safeParse(rawDevice)
     if (!parsed.success) return { ok: false, reason: 'bad_device_id' }
     const deviceId = parsed.data
-    const jwk = ctx.devices.pinnedKey(deviceId)
+    const jwk = devices.pinnedKey(deviceId)
     if (!jwk)
-      return { ok: false, reason: ctx.devices.isRevoked(deviceId) ? 'device_revoked' : 'device_not_pinned', deviceId }
+      return { ok: false, reason: devices.isRevoked(deviceId) ? 'device_revoked' : 'device_not_pinned', deviceId }
     if (!(await verifyOwnerFrame(it.raw, jwk))) return { ok: false, reason: 'bad_signature', deviceId }
     const ts = Date.parse(it.frame.ts)
     const now = ctx.clock.now()
     if (!Number.isFinite(ts) || ts > now + MAX_FUTURE_MS || ts < now - maxAgeMs)
       return { ok: false, reason: 'stale_ts', deviceId }
     return { ok: true, deviceId }
+  }
+
+  /** The local window awaits the actual handover. Use the same lane, replay ledger and shutdown drain as relay delivery. */
+  async localMessage(
+    raw: Record<string, unknown>,
+    frame: Extract<Frame, { type: 'message' }>,
+    devices: BridgeContext['devices'],
+  ) {
+    let status = 503
+    await this.lanes.run([sessionLane(this.ctx, frame.thread_id)], async () => {
+      if (this.ctx.closing || this.ctx.env.relayUrl) return
+      const it: Item = { raw, frame, receivedAt: this.ctx.clock.now() }
+      it.owner = await this.verifyOwner(it, MAX_AGE_MS, devices)
+      if (!it.owner.ok) {
+        status = 403
+        return
+      }
+      if (!this.isSeen(frame.id)) await this.onMessage(it, frame)
+      status = 204
+    })
+    return status
   }
 
   async ownerFailed(it: Item, why: Extract<OwnerCheck, { ok: false }>): Promise<void> {

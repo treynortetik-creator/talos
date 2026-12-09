@@ -89,6 +89,14 @@ describe('socket files client', () => {
 describe('the tree rows', () => {
   const ok = (entries: Array<{ name: string; kind: 'dir' | 'file' }>) =>
     ({ state: 'ok', listing: { threadId: 't', root: '/r', path: '', entries, more: 0 } }) as const
+  it.each([
+    ['cafe\u0301.txt', 'CAFÉ'],
+    ['café.txt', 'cafe\u0301'],
+  ])('matches %s with %s and retains its exact path', (name, query) => {
+    const dirs = { '': ok([{ kind: 'file', name }]) }
+    expect(treeRows(dirs, new Set(), query).map((row) => row.path)).toEqual([name])
+    expect(treeRows(dirs, new Set(), 'cafè')).toEqual([])
+  })
   const dirs = {
     '': ok([
       { name: 'docs', kind: 'dir' },

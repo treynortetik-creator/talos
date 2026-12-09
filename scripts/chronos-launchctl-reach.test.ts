@@ -33,22 +33,25 @@ const callers = (f: string) =>
     .filter((l) => CHANGES.test(l) && !/^(#|echo |say |\[ [^\]]*\] && echo )/.test(l))
 
 /** The system launchctl: the sandbox's own stub, so a call that got past the guard is recorded, never made. */
-const asSystem = (sb: SB) => ({ CHRONOS_SYSTEM_LAUNCHCTL: join(sb.bin, 'launchctl') })
+const asSystem = (sb: SB) => ({
+  CHRONOS_SYSTEM_LAUNCHCTL: join(sb.bin, 'launchctl'),
+})
 const changed = (sb: SB) =>
   lcCalls(sb)
     .split('\n')
     .filter((l) => l !== '' && !/^(print|list)\b/.test(l))
 
 describe("no test reaches a real login session's launchd", () => {
-  it('only Chronos’s own installer and uninstaller change launchd, and both ask the guard before their first call', () => {
+  it('only Chronos’s own installer and uninstaller, and the nightly installer, change launchd, and both ask the guard before their first call', () => {
     expect(shipped.length).toBeGreaterThan(50)
     const found = shipped.filter((f) => callers(f).length > 0)
     // chronos_runlog.py's probe (a person's "try again") submits one, and asks pretend_home first: apps/chronos/tests/test_pretend_home.py
     expect(found.filter((f) => f !== 'apps/chronos/lib/chronos_runlog.py').sort()).toEqual([
       'apps/chronos/install.sh',
       'apps/chronos/uninstall.sh',
+      'scripts/ci-nightly-install.sh',
     ])
-    for (const f of ['apps/chronos/install.sh', 'apps/chronos/uninstall.sh']) {
+    for (const f of ['apps/chronos/install.sh', 'apps/chronos/uninstall.sh', 'scripts/ci-nightly-install.sh']) {
       const text = readFileSync(join(REPO, f), 'utf8')
       const guard = text.indexOf('chronos_launchd_refused')
       expect(guard, f).toBeGreaterThan(0)

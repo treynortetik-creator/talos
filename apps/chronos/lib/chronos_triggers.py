@@ -307,33 +307,40 @@ def eval_file(cfg, t, ts, now):
     except OSError as e:
         raise TriggerError("cannot read the folder: %s" % (e.strerror or e))
     old = ts.get("files")
-    cur, settling = {}, 0
+    cur, deferred, settling, stat_error = {}, {}, 0, None
     for n in names:
         if n.startswith(".") or not fnmatch.fnmatch(n, t["glob"]):
             continue
         p = os.path.join(d, n)
         try:
             st = os.stat(p)
-        except OSError:
+        except FileNotFoundError:
+            continue
+        except OSError as e:
+            if old is not None and p in old:
+                deferred[p] = old[p]
+            stat_error = stat_error or "cannot read file metadata: %s" % (e.strerror or e)
             continue
         if not stat.S_ISREG(st.st_mode):
             continue
         if now - st.st_mtime < SETTLE_S:
             settling += 1
             continue
-        cur[p] = [int(st.st_mtime), st.st_size]
-    if len(cur) > MAX_FILES:
+        cur[p] = [int(st.st_mtime), st.st_size, st.st_mtime_ns]
+    count = len(cur) + len(deferred)
+    if count > MAX_FILES:
         # remembering only the first MAX_FILES would make every file past the cap look new on every check and replay old files as events
-        raise TriggerError("%d files match in this folder and a file trigger follows at most %d; narrow the pattern or watch a smaller folder" % (len(cur), MAX_FILES))
+        raise TriggerError("%d files match in this folder and a file trigger follows at most %d; narrow the pattern or watch a smaller folder" % (count, MAX_FILES))
     if old is None:
         ts2 = dict(ts)
         ts2["files"] = dict(list(cur.items())[:MAX_FILES])
-        return [], ts2, {"baseline": True, "count": len(cur), "settling": settling}
-    events, base = [], {}
+        return [], ts2, {"baseline": True, "count": count, "settling": settling, "error": stat_error}
+    events, base = [], deferred
     for p, v in cur.items():
-        if p not in old or old[p] != v:
+        # Older baselines store only the first two fields. Upgrade a match quietly on this scan.
+        if old.get(p) not in (v, v[:2]):
             kind = "new file" if p not in old else "modified file"
-            ev = _ev("file", "%s|%s|%s" % (p, v[0], v[1]), "%s: %s" % (kind, os.path.basename(p)),
+            ev = _ev("file", "%s|%s|%s" % (p, v[2], v[1]), "%s: %s" % (kind, os.path.basename(p)),
                      [("event", "file " + ("created" if p not in old else "modified")), ("path", p), ("name", os.path.basename(p)),
                       ("size_bytes", v[1]), ("modified", time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(v[0])))],
                      ("files", p, v))
@@ -342,10 +349,10 @@ def eval_file(cfg, t, ts, now):
                 base[p] = old[p]
         else:
             base[p] = v
-    events.sort(key=lambda e: (-e["_mark"][2][0], e["_mark"][1]))       # the newest file first
+    events.sort(key=lambda e: (-e["_mark"][2][2], e["_mark"][1]))       # the newest file first
     ts2 = dict(ts)
     ts2["files"] = dict(list(base.items())[:MAX_FILES])
-    return events, ts2, {"baseline": False, "count": len(cur), "settling": settling}
+    return events, ts2, {"baseline": False, "count": count, "settling": settling, "error": stat_error}
 
 
 def gmail_command(cfg):
@@ -551,6 +558,9 @@ def test_trigger(cfg, jid, raw_trigger):
     except TriggerError as e:
         res.update(ok=False, error=str(e))
         return res
+    if info.get("error"):
+        res.update(ok=False, error=info["error"])
+        return res
     res["count"] = info.get("count", 0)
     if info.get("baseline"):
         res["baseline"] = True
@@ -654,7 +664,12 @@ def tick(cfg, dry=False):
                         events, total = cap_file_backlog(events, ts2)
                         if total:
                             notices.append("%d files arrived while this job was on hold; the newest %d will run. The rest were skipped." % (total, FILE_BACKLOG_CAP))
-                    ts2.update(last_poll=now, last_ok=now, last_error=None)
+                    ts2.update(last_poll=now, last_error=info.get("error"))
+                    if ts2["last_error"]:
+                        ts2["last_error_at"] = now
+                        _log("TRIGGERS %s %s: error: %s" % (jid, t["type"], ts2["last_error"]))
+                    else:
+                        ts2["last_ok"] = now
                     ts2["last_count"] = info.get("count", 0)
                     if info.get("baseline"):
                         _log("TRIGGERS %s %s: baseline recorded (%d existing items, nothing fires)" % (jid, t["type"], info.get("count", 0)))

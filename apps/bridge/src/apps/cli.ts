@@ -112,10 +112,10 @@ export async function cmdApps(env: BridgeEnv, argv: string[], io: CliIO, deps: A
           paths: P,
           source,
           io: {
-            print: (l) => io.out(l),
+            print: (l) => io.out(escapeForTerminal(l)),
             ask: async (q) => yes(await io.prompt(`${q} `)),
             askText: async (q, d) => {
-              const a = (await io.prompt(`${q} [${d}]: `)).trim()
+              const a = (await io.prompt(`${q} [${escapeForTerminal(d)}]: `)).trim()
               return a || d
             },
           },
@@ -133,7 +133,7 @@ export async function cmdApps(env: BridgeEnv, argv: string[], io: CliIO, deps: A
         return values.check && r.drift.length > 0 ? 1 : 0
       } catch (e) {
         if (e instanceof ScanStop) {
-          io.err(`talos-app: ${e.message}`)
+          io.err(`talos-app: ${escapeForTerminal(e.message)}`)
           return 1
         }
         throw e

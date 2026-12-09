@@ -3,12 +3,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { useBugReport } from '../../src/features/bugreport/store.ts'
 import { dialogOpen } from '../../src/features/palette/actions.ts'
 import { Palette } from '../../src/features/palette/Palette.tsx'
 import { usePalette } from '../../src/features/palette/store.ts'
 import { getSessionController } from '../../src/features/session/store.ts'
 import { enterApproval } from '../../src/lib/approvalOpen.ts'
 import { ClientProvider } from '../../src/lib/client.ts'
+import { saveBinding } from '../../src/lib/deviceKeymap.ts'
 import { Shell } from '../../src/Shell.tsx'
 import { setup } from '../cards/helpers.tsx'
 
@@ -282,6 +284,26 @@ describe('dialogs and the approval sheet own the keyboard', () => {
     expect(usePalette.getState().mode).toBe('new')
     expect(screen.getByRole('dialog')).toBeTruthy()
   })
+  it.each(['newThread', 'reportBug'])(
+    'a rebound %s shortcut leaves the open thread editor and its draft intact',
+    async (id) => {
+      try {
+        expect(saveBinding(id, { code: 'KeyU' })).toBeUndefined()
+        shell()
+        open('new')
+        await screen.findByRole('dialog')
+        fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Draft name' } })
+        ctrl('KeyU', 'u')
+        expect(usePalette.getState().mode).toBe('new')
+        expect(screen.getByLabelText<HTMLInputElement>('Name').value).toBe('Draft name')
+        expect(useBugReport.getState().open).toBe(false)
+      } finally {
+        act(() => useBugReport.getState().close())
+        cleanup()
+        saveBinding(id, null)
+      }
+    },
+  )
   it('nothing opens under another open dialog: palette, Needs-you list, shortcuts', async () => {
     shell()
     const foreign = document.createElement('div')

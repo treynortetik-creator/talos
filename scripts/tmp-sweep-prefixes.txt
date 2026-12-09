@@ -271,3 +271,9 @@ talos-automem-
 
 # sdk handoff tests (a handoff built on sdk: the pre-push hook and gate-push --from; scripts/pre-push-handoff-sdk.test.ts)
 talos-pp-sdk-
+
+# burn carve-out tests (the pre-push hook on a push of refs/heads/burn; scripts/pre-push-burn.test.ts)
+talos-pp-burn-
+
+# settings-nonjson capture (scripts/captures/settings-nonjson-capture.sh: its work folder and results folder)
+talos-settings-nonjson-

@@ -414,7 +414,7 @@ def snapshot_text(jid, text, label):
     return p
 
 
-HIST_RE = re.compile(r"^(\d{8}-\d{6})(-\d+)?-prompt\.md\Z")
+HIST_RE = re.compile(r"^(\d{8}-\d{6})(?:-prompt(?:-\d+)?|-\d+-prompt)\.md\Z")
 JSNAP_RE = re.compile(r"^(\d{8}-\d{6})(-\d+)?\.json\Z")
 SCHEDULE_FIELDS = ("name", "description", "time", "times", "days", "once", "catchup_min", "enabled", "in_session", "notify")
 
@@ -516,14 +516,23 @@ def write_prompt(jid, content, base_sha):
         return {"saved": True, "sha": sha(content), "snapshot": os.path.basename(snap) if snap else None}
 
 
-def restore_prompt(jid, fname):
+def read_prompt_history(jid, fname):
     check_id(jid)
-    if not HIST_RE.match(str(fname)):
+    if not isinstance(fname, str) or not HIST_RE.fullmatch(fname):
         raise ApiError(400, "bad history file name")
-    p = os.path.join(HISTORY_DIR, jid, fname)
-    if os.path.realpath(os.path.dirname(p)) != os.path.realpath(os.path.join(HISTORY_DIR, jid)) or not os.path.isfile(p):
+    directory = os.path.join(HISTORY_DIR, jid)
+    path = os.path.join(directory, fname)
+    if os.path.dirname(os.path.realpath(path)) != os.path.realpath(directory) or not os.path.isfile(path):
         raise ApiError(404, "no such version")
-    return write_prompt(jid, read_text(p), None)
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except FileNotFoundError:
+        raise ApiError(404, "no such version")
+
+
+def restore_prompt(jid, fname):
+    return write_prompt(jid, read_prompt_history(jid, fname), None)
 
 
 def update_schedule(jid, body):
@@ -1117,13 +1126,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/history":
             jid = (q.get("job") or [""])[0]
             fname = (q.get("file") or [""])[0]
-            check_id(jid)
-            if not HIST_RE.match(fname):
-                raise ApiError(400, "bad history file name")
-            hp = os.path.join(HISTORY_DIR, jid, fname)
-            if os.path.dirname(os.path.realpath(hp)) != os.path.realpath(os.path.join(HISTORY_DIR, jid)) or not os.path.isfile(hp):
-                raise ApiError(404, "no such version")
-            return self._send(200, read_text(hp), "text/plain; charset=utf-8")
+            return self._send(200, read_prompt_history(jid, fname), "text/plain; charset=utf-8")
         if path == "/api/status":
             return self._json(200, global_status())
         if path == "/api/usage":

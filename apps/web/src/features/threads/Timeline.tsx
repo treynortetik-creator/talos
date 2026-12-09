@@ -1,4 +1,4 @@
-import type { AttachmentRefT, CardT, InboxItemT, MessageT } from '@talos-app/protocol'
+import type { CardT, InboxItemT, MessageT } from '@talos-app/protocol'
 import { cardExpiryMs, ownValue } from '@talos-app/protocol'
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
@@ -30,6 +30,9 @@ import {
   unreadMarker,
 } from './jumpToLatest.ts'
 import { MessageView, TimelineCard } from './MessageView.tsx'
+import { outlineTurns } from './outlineTurns.ts'
+import { TurnOutline } from './TurnOutline.tsx'
+import { useImageViewer } from './useImageViewer.ts'
 import { useAgentName, useThreadName } from './useThreads.ts'
 
 type Row = { key: string; at: string; message?: MessageT; card?: CardT }
@@ -148,8 +151,9 @@ export function Timeline({
   const system = useTalos((s) => s.threads.find((t) => t.id === threadId)?.kind === 'system')
   const threadName = useThreadName(threadId)
   const { rows, messages, cards } = useTimelineRows(threadId)
+  const turns = useMemo(() => outlineTurns(rows), [rows])
   const order = useVoiceOrder(messages)
-  const [viewer, setViewer] = useState<AttachmentRefT | null>(null)
+  const { viewer, openViewer, closeViewer } = useImageViewer()
   // Whether the Mac may hold earlier messages. True until a successful answer says otherwise: a device that has
   // never loaded this thread knows nothing, so "nothing here" must never be assumed.
   const [hasMore, setHasMore] = useState(true)
@@ -424,10 +428,14 @@ export function Timeline({
     return () => clearTimeout(t)
   }, [highlightCard, rows.length])
 
+  const turnScrollTop = useRef<number | null>(null)
   const onScroll = () => {
     const el = scrollRef.current
     if (!el) return
-    stick.current = isFollowing(el)
+    if (el.scrollTop !== turnScrollTop.current) {
+      turnScrollTop.current = null
+      stick.current = isFollowing(el)
+    }
     // the down arrow shows whenever the end is out of view, even while new text would still follow
     atEnd.current = isNearBottom(el)
     if (atEnd.current) leftEnd.current = false
@@ -437,6 +445,25 @@ export function Timeline({
     if (atEnd.current) setFresh(0)
     // Near the top with more behind it: fetch the next page before the owner hits the wall.
     if (el.scrollTop < NEAR_TOP_PX && hasMore && older === 'idle' && rows.length > 0) void loadOlder()
+  }
+
+  const selectTurn = (id: string) => {
+    const el = scrollRef.current
+    const node = Array.from(el?.querySelectorAll<HTMLElement>('[data-msg-id]') ?? []).find(
+      (node) => node.dataset.msgId === id,
+    )
+    if (!el || !node) return
+    openedAt.current = threadId // A delayed unread marker must respect the owner's choice.
+    node.scrollIntoView({ block: 'start', behavior: 'instant' })
+    atEnd.current = isNearBottom(el)
+    stick.current = atEnd.current
+    leftEnd.current = !atEnd.current
+    turnScrollTop.current = el.scrollTop
+    lastTop.current = el.scrollTop
+    setAway(!atEnd.current)
+    if (atEnd.current) setFresh(0)
+    // A page already in flight must preserve the newly chosen reading place.
+    if (anchor.current || loading.current) anchor.current = { height: el.scrollHeight, top: el.scrollTop }
   }
 
   const jump = (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -525,6 +552,7 @@ export function Timeline({
   return (
     <VoiceOrderContext.Provider value={order}>
       <div className="relative flex min-h-0 flex-1 flex-col">
+        <TurnOutline key={threadId} turns={turns} scrollRef={scrollRef} onSelect={selectTurn} />
         <ScrollRegion
           label="Messages"
           ref={scrollRef}
@@ -541,7 +569,7 @@ export function Timeline({
           // A fixed 16 px under the last row. Jump-to-latest, the one corner button left, shows only away from the end, so no
           // room is kept for it: room that grew when it appeared fed back into the follow logic and a streaming reply
           // stopped being followed (red at e0b0d36 on WebKit).
-          className="relative flex-1 overflow-y-auto overscroll-contain pt-2 pb-4"
+          className={`relative flex-1 overflow-y-auto overscroll-contain pt-2 pb-4 ${turns.length >= 2 ? 'md:pl-7' : ''}`}
           data-testid="timeline"
         >
           {hasMore && (
@@ -618,7 +646,7 @@ export function Timeline({
                       message={r.message}
                       cards={cards}
                       inbox={inbox}
-                      onOpenImage={setViewer}
+                      onOpenImage={openViewer}
                       onOpenItem={onOpenItem}
                       choicesOpen={r.message.id === choicesId}
                     />
@@ -658,7 +686,7 @@ export function Timeline({
           )}
         </div>
       </div>
-      <ImageViewer att={viewer} onClose={() => setViewer(null)} />
+      <ImageViewer att={viewer} onClose={closeViewer} />
     </VoiceOrderContext.Provider>
   )
 }

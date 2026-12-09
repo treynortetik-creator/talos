@@ -7,7 +7,7 @@ import { Link } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { formatDuration, timeLabel } from '../../lib/format.ts'
 import { Button, cn, Input } from '../../ui/index.ts'
-import { searchBoxKeys } from '../../ui/keys.ts'
+import { ESCAPE_BOX, searchBoxKeys } from '../../ui/keys.ts'
 import { FrameOverlay, SandboxedFrame } from '../../ui/SandboxedFrame.tsx'
 import { pageFrameUrl, pageShareLabel } from '../pages/pagesData.ts'
 import { audioLineText, useAudioLine } from '../threads/AudioLines.tsx'
@@ -35,7 +35,7 @@ import { type SentFiles as SentFilesState, useSentFiles } from './useSentFiles.t
 const pill =
   'min-h-11 rounded-pill border border-line bg-surface px-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus'
 
-export function SentFiles({ layout }: { layout: 'list' | 'table' }) {
+export function SentFiles({ layout, onClose }: { layout: 'list' | 'table'; onClose?: () => void }) {
   const s = useSentFiles()
   const o = useOpenSent(s.files)
   const threads = useTalos((st) => st.threads)
@@ -51,7 +51,7 @@ export function SentFiles({ layout }: { layout: 'list' | 'table' }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2" data-testid="sent-files">
-      <Filters s={s} threads={threads} agent={agent} />
+      <Filters onClose={onClose} s={s} threads={threads} agent={agent} />
       <div className="min-h-0 flex-1 overflow-y-auto" data-testid="sent-files-scroll">
         {pagesOnly && (
           <p role="status" className="m-0 px-3 pt-2 text-sm text-text-2" data-testid="sent-files-unavailable">
@@ -125,10 +125,11 @@ export function SentFiles({ layout }: { layout: 'list' | 'table' }) {
         )}
       </div>
       {openPage && (
-        <FrameOverlay title={openPage.title} onClose={() => setOpenPage(null)}>
+        <FrameOverlay includePage title={openPage.title} onClose={() => setOpenPage(null)}>
           <SandboxedFrame
             title={`${openPage.title} (full screen)`}
             src={pageFrameUrl(openPage.id)}
+            tabIndex={0}
             openLinks
             className="block min-h-0 w-full flex-1 bg-surface"
           />
@@ -241,11 +242,13 @@ function Chips<T extends string>({
 }
 
 function Filters({
+  onClose,
   s,
   threads,
   agent,
 }: {
   s: SentFilesState
+  onClose: (() => void) | undefined
   threads: Array<{ id: string; name: string; archived?: boolean }>
   agent: string
 }) {
@@ -259,7 +262,12 @@ function Filters({
         aria-label={SENT_TEXT.search}
         value={s.nameInput}
         onChange={(e) => s.setNameInput(e.target.value)}
-        onKeyDown={searchBoxKeys({ value: s.nameInput, onClear: () => s.setNameInput('') })}
+        {...(onClose && ESCAPE_BOX)}
+        onKeyDown={searchBoxKeys({
+          value: s.nameInput,
+          onClear: () => s.setNameInput(''),
+          ...(onClose && { onClose }),
+        })}
         data-testid="sent-files-search"
       />
       <Chips label="Kind" chips={KIND_CHIPS} value={s.filters.kind} onPick={(kind) => s.set({ kind, type: 'all' })} />

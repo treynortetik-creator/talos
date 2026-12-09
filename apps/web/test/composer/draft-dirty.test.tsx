@@ -84,3 +84,24 @@ describe('an edit made while an earlier write is still in flight', () => {
     expect(await loadDraft(storage, 'general')).toBe('two')
   })
 })
+
+it('keeps typing when the owner leaves before the opening draft read completes', async () => {
+  const inner = createMemoryStorage()
+  const gate = Promise.withResolvers<void>()
+  const storage: Storage = {
+    ...inner,
+    async get<T>(s: Parameters<Storage['get']>[0], k: string) {
+      if (s === 'drafts' && k === 'general') await gate.promise
+      return inner.get<T>(s, k)
+    },
+  }
+  const client = setup({})
+  const first = render(ui(client, storage))
+  await act(async () => {})
+  fireEvent.change(box(), { target: { value: 'keep my draft' } })
+  first.unmount()
+  await act(async () => gate.resolve())
+  render(ui(client, storage))
+  await act(async () => {})
+  expect(box().value).toBe('keep my draft')
+})

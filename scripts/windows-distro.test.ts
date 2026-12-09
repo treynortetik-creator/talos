@@ -563,6 +563,28 @@ describe('isolation from Windows (R1-3, R2-1, R2-2, R2-4, R2-9: interop, drives,
 })
 
 describe('a Windows folder for a thread', () => {
+  it('keeps the last unterminated fstab record intact through a failed write and retry', () => {
+    writeFileSync(join(root, 'etc', 'fstab'), '# local mounts')
+    writeFileSync(join(bin, 'mv'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    const path = 'D:\\Work\\atlas'
+    expect(runWith({ PATH: bin + ':' + baseEnv().PATH }, 'folder-add', path).code).not.toBe(0)
+    expect(etc('fstab')).toBe('# local mounts')
+    expect(calls()).toContain('umount ' + join(root, 'mnt', 'win', 'atlas'))
+    expect(run('folder-add', path).code).toBe(0)
+    expect(etc('fstab')).toContain('# local mounts\nD:/Work/atlas ')
+    expect(run('folder-list').out.trim()).toBe('/mnt/win/atlas\t' + path)
+  })
+
+  it('preserves a final apostrophe through a failed mount, retry and reload', () => {
+    const path = "C:\\Work\\Projects'"
+    expect(runWith({ MOUNT_FAILS: '1' }, 'folder-add', path).code).not.toBe(0)
+    expect(calls()[0]).toContain(path + ' ')
+    expect(fstabLines()).toEqual([])
+    expect(run('folder-add', path).code).toBe(0)
+    expect(calls()[1]).toContain(path + ' ')
+    expect(run('folder-list').out.trim()).toBe('/mnt/win/projects\t' + path)
+  })
+
   const opts = 'rw,metadata,nofail,uid=1000,gid=1000,umask=022,fmask=011'
 
   it('is mounted first, then one drvfs line in fstab, owned by talos, at /mnt/win/<name>, with spaces escaped', () => {
@@ -581,6 +603,67 @@ describe('a Windows folder for a thread', () => {
     expect(r.code).not.toBe(0)
     expect(fstabLines()).toEqual([])
     expect(existsSync(join(root, 'mnt', 'win', 'gone'))).toBe(false)
+  })
+
+  it('adds a listable share when the external fstab entry has no final newline', () => {
+    const path = 'D:\\Work\\atlas'
+    const external = 'D:/Work/atlas /mnt/archive drvfs rw,metadata 0 0'
+    writeFileSync(join(root, 'etc', 'fstab'), external)
+    const added = run('folder-add', path)
+    expect(added.code, added.err).toBe(0)
+    expect(lastLine(added.out)).toBe('/mnt/win/atlas')
+    expect(run('folder-list').out.trim()).toBe(`/mnt/win/atlas\t${path}`)
+    expect(etc('fstab').split('\n')[0]).toBe(external)
+  })
+
+  it('rolls back the mount if it cannot check the end of the copied fstab', () => {
+    const external = 'D:/Work/atlas /mnt/archive drvfs rw,metadata 0 0'
+    writeFileSync(join(root, 'etc', 'fstab'), external)
+    writeFileSync(join(bin, 'tail'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    const added = runWith({ PATH: `${bin}:${baseEnv().PATH}` }, 'folder-add', 'D:\\Work\\atlas')
+    expect(added.code).toBe(1)
+    expect(added.err).toContain('could not record the share in fstab')
+    expect(etc('fstab')).toBe(external)
+    expect(existsSync(join(root, 'mnt', 'win', 'atlas'))).toBe(false)
+    expect(calls().map((call) => call.split(' ')[0])).toEqual(['mount', 'umount'])
+  })
+
+  it('reports when a failed fstab update also leaves the new mount in place', () => {
+    const external = 'D:/Work/atlas /mnt/archive drvfs rw,metadata 0 0'
+    writeFileSync(join(root, 'etc', 'fstab'), external)
+    writeFileSync(join(bin, 'tail'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    const added = runWith({ PATH: `${bin}:${baseEnv().PATH}`, UMOUNT_FAILS: '1' }, 'folder-add', 'D:\\Work\\atlas')
+    expect(added.code).toBe(1)
+    expect(added.err).toContain('may still be mounted')
+    expect(etc('fstab')).toBe(external)
+    expect(existsSync(join(root, 'mnt', 'win', 'atlas'))).toBe(true)
+    expect(calls().map((call) => call.split(' ')[0])).toEqual(['mount', 'umount'])
+  })
+
+  it('reports a mount failure even if the same folder has a separate drvfs mount', () => {
+    const external = 'D:/Work/atlas /mnt/archive drvfs rw,metadata 0 0\n'
+    writeFileSync(join(root, 'etc', 'fstab'), external)
+    const added = runWith({ MOUNT_FAILS: '1' }, 'folder-add', 'D:\\Work\\atlas')
+    expect(added.err).toContain('could not mount')
+    expect(added.code).toBe(1)
+    expect(etc('fstab')).toBe(external)
+    expect(existsSync(join(root, 'mnt', 'win', 'atlas'))).toBe(false)
+    expect(calls()).toHaveLength(1)
+  })
+
+  it('adds and removes a managed share without remounting a separate drvfs mount of the same folder', () => {
+    const path = 'D:\\Work\\atlas'
+    const external = 'D:/Work/atlas /mnt/archive drvfs rw,metadata 0 0\n'
+    writeFileSync(join(root, 'etc', 'fstab'), external)
+    const added = run('folder-add', '--read-only', path)
+    expect(added.code).toBe(0)
+    expect(lastLine(added.out)).toBe('/mnt/win/atlas')
+    expect(run('folder-list').out.trim()).toBe(`/mnt/win/atlas\t${path}`)
+    expect(lastLine(run('folder-add', '--read-only', path).out)).toBe('/mnt/win/atlas')
+    expect(calls()).toHaveLength(1)
+    expect(run('folder-remove', '/mnt/win/atlas').code).toBe(0)
+    expect(etc('fstab')).toBe(external)
+    expect(calls().every((call) => call.endsWith('/mnt/win/atlas'))).toBe(true)
   })
 
   it('--read-only mounts it ro (an agent cannot plant files there, git hooks included: R1-12)', () => {
@@ -647,6 +730,22 @@ describe('a Windows folder for a thread', () => {
     }
     expect(fstabLines()).toEqual([])
     expect(calls()).toEqual([])
+  })
+
+  it('shares a long folder name containing a literal tilde and digits', () => {
+    const path = 'D:\\Work\\Forecast~2026 final reports'
+    const added = run('folder-add', path)
+    expect(added.code, added.err).toBe(0)
+    expect(run('folder-list').out.trim()).toBe(`/mnt/win/forecast-2026-final-reports\t${path}`)
+  })
+
+  it('reports a failed mount for a long folder name with a tilde and leaves no share behind', () => {
+    const path = 'D:\\Work\\Forecast~2026 final reports'
+    const added = runWith({ MOUNT_FAILS: '1' }, 'folder-add', path)
+    expect(added.err).toContain('could not mount')
+    expect(added.code).toBe(1)
+    expect(fstabLines()).toEqual([])
+    expect(existsSync(join(root, 'mnt', 'win', 'forecast-2026-final-reports'))).toBe(false)
   })
 
   it("refuses Talos's own files on the Windows side: a share that is one, holds one or sits inside one (R1-1)", () => {
@@ -2472,6 +2571,22 @@ describe.skipIf(linuxOnly)('restart and restore, root verbs for the tray: fixed 
     // it looked more than once before giving up
     expect(lines().filter((l) => l.includes('run/main-state')).length).toBeGreaterThan(1)
     expect(at('tmux -L talos kill-session -t agent')).toBeGreaterThan(at('talos-app supervise stop'))
+  })
+
+  it('a Main on the SDK has no tmux session: its state still running is not "gone", so the stop waits for its own stopped', () => {
+    proc()
+    const env = stubs()
+    // no session (and maybe no tmux at all) while the state says running: the wait runs its bounded course, then the restart goes on
+    const r = runWith(
+      { ...env(), FAKE_MAIN_STATE: 'main=running', FAKE_SESSION_RC: '1', TALOS_WSL_STOP_WAIT: '2' },
+      'restart',
+    )
+    expect(r.out).toBe('restarted\n')
+    expect(lines().filter((l) => l.includes('run/main-state')).length).toBeGreaterThan(1)
+    // and once the SDK Main says stopped there is no wait at all
+    rmSync(join(root, '.ran'))
+    expect(runWith({ ...env(), FAKE_SESSION_RC: '1' }, 'restart').out).toBe('restarted\n')
+    expect(lines().filter((l) => l.includes('run/main-state')).length).toBe(1)
   })
 
   it('a Main stopped at the sign-in screen (its state stays signin): its session gone counts, with no wait', () => {

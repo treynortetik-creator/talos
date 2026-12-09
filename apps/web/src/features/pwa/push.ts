@@ -38,10 +38,32 @@ function setPushOff(off: boolean): void {
   }
 }
 
+// Turn-on stamp: a counter `enablePush` bumps before it subscribes. The browser subscription is shared by every tab, so a
+// background refresh that was started earlier compares the stamp when it resumes: if it moved, a Turn on owns the
+// subscription now and the refresh must neither drop it nor register it. The in-memory half covers blocked storage.
+const ON_KEY = 'talos.push.on'
+let turnOnsHere = 0
+function turnOnStamp(): string {
+  try {
+    return `${turnOnsHere}:${localStorage.getItem(ON_KEY) ?? ''}`
+  } catch {
+    return `${turnOnsHere}:`
+  }
+}
+function bumpTurnOn(): void {
+  turnOnsHere++
+  try {
+    localStorage.setItem(ON_KEY, String((Number(localStorage.getItem(ON_KEY)) || 0) + 1))
+  } catch {
+    // storage blocked: only this tab's refreshes see the stamp
+  }
+}
+
 type PushState = {
   permission: PushPermission
   /** The owner turned push off on this device (see OFF_KEY). */
   off: boolean
+  refreshFailed: boolean
   busy: boolean
   message: string | null
   refresh(): void
@@ -49,6 +71,7 @@ type PushState = {
 export const usePushState = create<PushState>((set) => ({
   permission: 'default',
   off: isPushOff(),
+  refreshFailed: false,
   busy: false,
   message: null,
   refresh() {
@@ -60,6 +83,7 @@ export const usePushState = create<PushState>((set) => ({
 export async function enablePush(): Promise<void> {
   const st = usePushState
   st.setState({ busy: true, message: null })
+  bumpTurnOn()
   try {
     const key = await getVapidKey()
     if (!key) {
@@ -75,7 +99,7 @@ export async function enablePush(): Promise<void> {
     await http.json('POST', '/api/push/subscribe', sub)
     setPushOff(false) // only a subscription the relay accepted clears the switch-off
     st.getState().refresh()
-    st.setState({ message: 'Notifications are on.' })
+    st.setState({ refreshFailed: false, message: 'Notifications are on.' })
   } catch {
     // The browser or the relay refused: the row stays Off with Turn on, even though the browser may now hold permission,
     // and the next open does not quietly subscribe.
@@ -87,10 +111,32 @@ export async function enablePush(): Promise<void> {
   }
 }
 
+// Key lookups can be discarded. Once a refresh reaches the browser or relay, Turn off must run its cleanup last.
+let refreshGeneration = 0
+let keyLookup = 0
+let registering: Promise<void> | null = null
+
+/** The longest a background refresh (and so Turn off, which waits for it) holds on one step before moving on. */
+export const PUSH_POST_CAP_MS = 8000
+
+/** Settles with `p`, or with `fallback` once the cap passes, so nothing waits on a request that never answers. */
+function capped<T>(p: Promise<T>, fallback: T, onCap?: () => void): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const cap = new Promise<T>((resolve) => {
+    timer = setTimeout(() => {
+      onCap?.()
+      resolve(fallback)
+    }, PUSH_POST_CAP_MS)
+  })
+  return Promise.race([p, cap]).finally(() => clearTimeout(timer))
+}
+
 /**
  * Tap handler for "Turn off": this browser stops taking pushes, here and at the relay, and stays off across opens.
  * The switch-off flag is set only once the browser has really dropped its subscription. Before that a failure leaves the
- * subscription (and the pushes) alive, so the row must still read On and keep the Turn off button.
+ * subscription (and the pushes) alive, so the row must still read On and keep the Turn off button. The browser side takes
+ * effect at once; the relay DELETE goes after a refresh in flight has settled (or hit the cap), so that refresh's POST
+ * cannot leave an entry behind.
  */
 export async function disablePush(): Promise<void> {
   const st = usePushState
@@ -106,9 +152,15 @@ export async function disablePush(): Promise<void> {
     st.setState({ message: "Couldn't turn notifications off. Try again.", busy: false })
     return
   }
+  refreshGeneration++ // only a Turn off that worked drops a refresh's POST
   setPushOff(true)
   st.getState().refresh()
   try {
+    if (registering)
+      await capped(
+        registering.catch(() => {}),
+        undefined,
+      )
     if (endpoint && !FAKE) await http.json('DELETE', '/api/push/subscribe', { endpoint })
     st.setState({ message: 'Notifications are off on this device.' })
   } catch {
@@ -141,9 +193,59 @@ export async function sendNativeTest(h: { json: typeof http.json } = http): Prom
 /** On every open: if permission is already granted, refresh the subscription (no prompt). */
 export async function resubscribeOnOpen(): Promise<void> {
   usePushState.getState().refresh()
-  if (FAKE || isPushOff() || getPlatform().push.permission() !== 'granted') return
+  if (FAKE || usePushState.getState().busy || isPushOff() || getPlatform().push.permission() !== 'granted') return
+  if (registering) return registering
+  const generation = refreshGeneration
+  const stamp = turnOnStamp()
+  const lookup = ++keyLookup
+  const current = () => generation === refreshGeneration && turnOnStamp() === stamp
+  const report = (ok: boolean) => {
+    if (current() && !isPushOff()) usePushState.setState({ refreshFailed: !ok })
+  }
   const key = await getVapidKey()
-  if (!key) return
-  const sub = await getPlatform().push.resubscribe(key)
-  if (sub) await http.json('POST', '/api/push/subscribe', sub).catch(() => {})
+  if (!current() || isPushOff()) return
+  if (registering) return registering
+  if (!key) {
+    if (lookup === keyLookup) report(false)
+    return
+  }
+  // Use whichever lookup yields a key first, even while a later one waits. Pending failures cannot replace its outcome.
+  keyLookup++
+  registering = (async () => {
+    const sub = await getPlatform()
+      .push.resubscribe(key)
+      .catch(() => null)
+    // Another tab may have turned push off while this one waited on the browser: re-read the flag, and give back a
+    // subscription this refresh just made instead of registering it.
+    // A Turn on that started since this refresh began owns the subscription (even if the flag is still set): leave it.
+    if (turnOnStamp() !== stamp) return
+    if (isPushOff()) {
+      await getPlatform()
+        .push.unsubscribe()
+        .catch(() => {})
+      return
+    }
+    if (!current()) return
+    if (!sub) return report(false)
+    const abort = new AbortController()
+    const post = http
+      .request('POST', '/api/push/subscribe', sub, { signal: abort.signal })
+      .then(() => true)
+      .catch(() => false)
+    report(await capped(post, false, () => abort.abort()))
+    // Another tab may have turned push off while the POST was out (its DELETE can have reached the relay first): take
+    // back what was just registered. A Turn on since the start owns the subscription, so it is left alone, and this
+    // tab's own Turn off (generation moved) sends its DELETE after this refresh settles.
+    if (isPushOff() && current()) {
+      await getPlatform()
+        .push.unsubscribe()
+        .catch(() => {})
+      await http.json('DELETE', '/api/push/subscribe', { endpoint: sub.endpoint }).catch(() => {})
+    }
+  })()
+  try {
+    await registering
+  } finally {
+    registering = null
+  }
 }

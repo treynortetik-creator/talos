@@ -199,6 +199,47 @@ describe('each trigger records one readable entry', () => {
   }
   const later = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
 
+  it('a late WebKit interruption cannot claim the previous clip’s pause after switching clips', async () => {
+    const session = Object.assign(new EventTarget(), { state: 'active' })
+    vi.stubGlobal('navigator', { userAgent: IOS_UA, audioSession: session })
+    open()
+    act(() => void audioElement().dispatchEvent(new Event('pause')))
+    audioPlayer.open(item(), '/media/other', [], { play: false })
+    session.state = 'interrupted'
+    session.dispatchEvent(new Event('statechange'))
+    await later(INTERRUPTION_REPORT_MS + 1)
+    expect(traces().map((p) => p.name)).toEqual(['Audio trace: interrupted'])
+  })
+
+  it('sign-out discards a pause still waiting for its interruption', async () => {
+    open()
+    act(() => void audioElement().dispatchEvent(new Event('pause')))
+    audioPlayer.resetForSignOut()
+    await later(INTERRUPTION_PAIR_MS + 1)
+    expect(traces()).toEqual([])
+  })
+
+  it('pressing Play on a failed clip clears its held pause and retains the media error', async () => {
+    open()
+    act(() => void audioElement().dispatchEvent(new Event('pause')))
+    Object.defineProperty(audioElement(), 'error', { configurable: true, value: { code: 4 } })
+    act(() => void audioElement().dispatchEvent(new Event('error')))
+    audioPlayer.resume()
+    await later(INTERRUPTION_PAIR_MS + 1)
+    expect(traces().map((p) => p.name)).toEqual(['Audio trace: media-error'])
+  })
+
+  it('pairs a system pause with a subsequent WebKit interruption', async () => {
+    const session = Object.assign(new EventTarget(), { state: 'active' })
+    vi.stubGlobal('navigator', { userAgent: IOS_UA, audioSession: session })
+    open()
+    act(() => void audioElement().dispatchEvent(new Event('pause')))
+    session.state = 'interrupted'
+    session.dispatchEvent(new Event('statechange'))
+    await later(INTERRUPTION_PAIR_MS + 1)
+    expect(traces().map((p) => p.name)).not.toContain('Audio trace: interrupted')
+  })
+
   it('the audio session says interrupted (WebKit): a console line now, one entry only after the timeout', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {})
     await interrupted()

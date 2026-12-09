@@ -233,7 +233,7 @@ export type SocketCtx = {
   holdAsAmbiguous: (e: OutboxEntry) => void
   mayAlreadyBeDelivered: (e: OutboxEntry) => boolean
   // socket-outbox-flush.ts
-  scheduleFlushRetry: () => void
+  flushNewEntry: (clientMsgId: string) => Promise<boolean>
   flushOutbox: () => Promise<void>
   // socket-outbox-enqueue.ts
   signAndStore: (

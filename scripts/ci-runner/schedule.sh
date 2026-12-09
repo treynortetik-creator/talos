@@ -187,8 +187,45 @@ ci_schedule_skip() { # 0 (and says why) when this scheduled run is to do nothing
 # unreported.txt (ci-alerts.sh watch passes it on, and runs this every 10 min). A result is a nightly-ci/ (hostile-ci/) status
 # in a final state, linked to that run, on its commit. One check per kind and morning: <cache>/nightly-check/<kind>-<date>. A dispatch
 # line with no run url cannot be looked up and is left alone. CI_NIGHTLY_CHECK_NOW (epoch) is a test's clock. GitHub unreadable: exit 1.
+# The agents of scripts/ci-nightly-install.sh run copies of three scripts, in CI_NIGHTLY_INSTALL_DIR (default ~/.talos-ci-launchd);
+# the installer lists their sha256 in <dir>/installed. ci_nightly_drift: one alert per changed file (per checkout version of it) when the
+# checkout's copy differs from the installed one, so a change to those scripts is not left out of the agents. Not installed here: nothing.
+ci_nightly_installed_dir() { printf '%s' "${CI_NIGHTLY_INSTALL_DIR:-${HOME:-/nonexistent}/.talos-ci-launchd}"; }
+ci_sha256() { # ci_sha256 <file>: its sha256 (shasum on a Mac, sha256sum on Linux)
+  if command -v shasum > /dev/null 2>&1; then shasum -a 256 "$1" 2> /dev/null | cut -d' ' -f1; else sha256sum "$1" 2> /dev/null | cut -d' ' -f1; fi
+}
+ci_nightly_drift() {
+  local cache dir sha rel have now
+  cache="$(ci_cache_dir 2>/dev/null)" || return 0
+  dir="$(ci_nightly_installed_dir)"
+  [ -f "$dir/installed" ] || return 0
+  now="$(date +%s)"
+  while read -r sha rel; do
+    [ -n "$rel" ] && [ -f "$HERE/${rel#scripts/}" ] || continue
+    have="$(ci_sha256 "$HERE/${rel#scripts/}")"
+    [ -n "$have" ] && [ "$have" != "$sha" ] || continue
+    [ ! -e "$cache/nightly-check/drift-$(printf '%s' "$rel" | tr '/' '_')-${have:0:12}" ] || continue
+    mkdir -p "$cache/nightly-check" "$cache/alerts" 2>/dev/null || continue
+    printf '%s\n' "the nightly agents run an old copy of $rel (installed ${sha:0:8}, this checkout ${have:0:8}): reinstall the nightly agents: bash scripts/ci-nightly-install.sh --load" \
+      > "$cache/alerts/.$now-drift.part" && mv -f "$cache/alerts/.$now-drift.part" "$cache/alerts/$now-$$-$(printf '%s' "$rel" | tr '/' '_')-drift.txt" &&
+      : > "$cache/nightly-check/drift-$(printf '%s' "$rel" | tr '/' '_')-${have:0:12}"
+    echo "ci-runner: nightly-check: written for the lead: the installed $rel differs from the checkout's"
+  done < "$dir/installed"
+  return 0
+}
+# ci_nightly_dispatching <cache> <kind> <night>: 0 when a dispatch of the kind is under way: its lock is held, or ci-nightly.sh or the watchdog
+# is a process from the installed directory
+ci_nightly_dispatching() {
+  local lock="$HERE/ci-runner/nightly-lock.sh"
+  if [ -f "$lock" ]; then
+    # shellcheck source=nightly-lock.sh
+    . "$lock"
+    ! ci_nl_held "$1" "$2" "$3" || return 0
+  fi
+  pgrep -f "$(ci_nightly_installed_dir)/scripts/ci-nightly" > /dev/null 2>&1
+}
 ci_nightly_unreported() {
-  local cache repo now dl from kind day lines at url id ok last="" lastat="" lasturl="" run rows prefix state ctx n err why short nt nottested lanes="" v
+  local cache repo now dl from since kind day lines at url id ok last="" lastat="" lasturl="" run rows prefix state ctx n err why short nt nottested lanes="" v
   cache="$(ci_cache_dir 2>/dev/null)" || return 1
   repo="${GITHUB_REPOSITORY:-${CI_REPO:-treynortetik-creator/talos-app}}"
   now="${CI_NIGHTLY_CHECK_NOW:-$(date +%s)}"
@@ -200,7 +237,33 @@ ci_nightly_unreported() {
     [ ! -e "$cache/nightly-check/$kind-$day" ] || continue
     lines="$(kind="$kind" from="$from" to="$dl" perl -MPOSIX -ne 'if (/^(\d+)-(\d+)-(\d+) (\d+):(\d+):(\d+) (nightly|hostile): exit 0: (\S*)/ && $7 eq $ENV{kind}) {
         $e = mktime($6, $5, $4, $3, $2 - 1, $1 - 1900); print "$e\t$8\n" if $e >= $ENV{from} && $e < $ENV{to} }' < "$cache/logs/ci-nightly.log" 2>/dev/null)"
-    [ -n "$lines" ] || continue
+    if [ -z "$lines" ]; then
+      # nothing of this kind was dispatched from this machine: that is fine only when a run exists anyway (the dispatch marker, or a run
+      # of ci-runner.yml since 22:00 titled "CI runner nightly=<kind>", the run-name of the two schedules and of a dispatch with that input;
+      # scripts/ci-nightly-watchdog.sh counts the same way)
+      [ ! -e "$cache/nightly-dispatch/$kind-$day" ] || continue
+      since="$(perl -MPOSIX -e '@t = localtime shift; print mktime(0, 0, 22, $t[3] - 1, $t[4], $t[5])' "$dl")" || continue
+      if rows="$(gh run list --repo "$repo" --workflow ci-runner.yml --limit 100 --json createdAt,event,displayTitle --jq '.[] | [.createdAt, .event, .displayTitle] | @tsv' </dev/null 2>"$err")"; then
+        n="$(printf '%s\n' "$rows" | since="$since" kind="$kind" perl -MTime::Local -ne 'next unless /^(\d+)-(\d+)-(\d+)T(\d+):(\d+):(\d+)Z\t(schedule|workflow_dispatch)\tCI runner nightly=\Q$ENV{kind}\E$/;
+          $n++ if timegm($6, $5, $4, $3, $2 - 1, $1) >= $ENV{since}; END { print $n + 0 }')"
+      else
+        ci_gh_problem "$cache" nightly-check-read "ci-runner: nightly-check: the runs of ci-runner.yml could not be listed from $repo ($(tail -1 "$err" 2>/dev/null))" "$(ci_gh_read_after)"
+        return 1
+      fi
+      ci_gh_problem_clear "$cache" nightly-check-read
+      [ "${n:-0}" -lt 1 ] || continue
+      # a dispatch or the watchdog is going right now (its lock is held, or its installed script is a process): look again on the next pass
+      if ci_nightly_dispatching "$cache" "$kind" "$day"; then
+        echo "ci-runner: nightly-check: the $kind dispatch is going now; looked at again later"
+        continue
+      fi
+      mkdir -p "$cache/nightly-check" "$cache/alerts" 2>/dev/null || continue
+      printf '%s\n' "no $kind run exists for the night of $day: none was dispatched from this machine (nothing in logs/ci-nightly.log) and GitHub lists no run of ci-runner.yml titled CI runner nightly=$kind since 22:00; the 02:45 and 05:10 watchdog (scripts/ci-nightly-watchdog.sh) did not cover it either" \
+        > "$cache/alerts/.$now-$kind-norun.part" && mv -f "$cache/alerts/.$now-$kind-norun.part" "$cache/alerts/$now-$kind-norun.txt"
+      : > "$cache/nightly-check/$kind-$day"
+      echo "ci-runner: nightly-check: written for the lead: no $kind run exists for the night"
+      continue
+    fi
     ok="" last="" nottested=""
     while IFS=$'\t' read -r at url; do
       id="${url##*/actions/runs/}" id="${id%%[!0-9]*}"
@@ -243,7 +306,7 @@ ci_nightly_unreported() {
       fi
       if [ "$kind" = nightly ] && [ "$lanes" = 1 ]; then
         IFS=$'\t' read -r _ state ctx <<< "$run"
-        nt="$(printf '%s\n' "$rows" | awk -F'\t' -v p="$prefix" -v r="/actions/runs/$id" -v done="$([ "$state" = completed ] && echo 1)" -v want="check mobile desktop report-check report-linux" '
+        nt="$(printf '%s\n' "$rows" | awk -F'\t' -v p="$prefix" -v r="/actions/runs/$id" -v done="$([ "$state" = completed ] || [ "$now" -ge $((dl + ${CI_NIGHTLY_GRACE_S:-10800})) ] && echo 1)" -v want="check mobile desktop browser report-check report-linux" '
           function mine(u,  i, c) { i = index(u, r); if (!i) return 0; c = substr(u, i + length(r), 1); return c == "" || c == "/" || c == "#" }
           index($1, p) == 1 && mine($3) && !($1 in st) { st[$1] = $2; ds[$1] = $4; ord[++k] = $1 }
           END { for (i = 1; i <= k; i++) { c = ord[i]; if (st[c] == "error" && index(ds[c], "not tested:") == 1) print c " (" ds[c] ")" }
@@ -258,6 +321,16 @@ ci_nightly_unreported() {
 $lines
 LINES
     ci_gh_problem_clear "$cache" nightly-check-read
+    # The lanes run one after the other now (issue 437), so a nightly is often still going at 07:00 although Lemnos has reported. With
+    # the lanes armed, a run that has not completed is not judged and the day is not marked done: a lane that goes red, or stays missing,
+    # later is judged by a later check, up to CI_NIGHTLY_GRACE_S past the deadline (the same bound as a run with no report).
+    if [ -n "$ok" ] && [ "$kind" = nightly ] && [ "$lanes" = 1 ]; then
+      IFS=$'\t' read -r _ state ctx <<< "$run"
+      if [ "$state" != completed ] && [ "$now" -lt $((dl + ${CI_NIGHTLY_GRACE_S:-10800})) ]; then
+        echo "ci-runner: nightly-check: the nightly run $last has reported but is still going (its lanes are not all over); looked at again later"
+        continue
+      fi
+    fi
     mkdir -p "$cache/nightly-check" "$cache/alerts" 2>/dev/null || continue
     if [ -n "$ok" ] && [ -n "$nottested" ]; then
       printf '%s\n' "the $kind run (run $last, $lasturl) reported, but a lane was not tested: $nottested" \

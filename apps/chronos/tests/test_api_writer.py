@@ -91,6 +91,45 @@ class Apply(unittest.TestCase):
     def tearDown(self):
         self.e.cleanup()
 
+    def test_history_lists_both_prompt_revisions_saved_in_one_second(self):
+        from unittest.mock import patch
+        import chronos_write as writer
+        import server
+        cfg = self.e.cfg
+        with patch.object(writer, "_stamp", return_value="20261005-090000"):
+            first = writer.snapshot_prompt(cfg, "alpha")
+            with open(prompt_path(self.e, "alpha"), "w") as stream:
+                stream.write("Second revision")
+            second = writer.snapshot_prompt(cfg, "alpha")
+        with patch.object(server, "HISTORY_DIR", cfg["history_dir"]):
+            listed = server.history_for("alpha")["prompt"]
+            with patch.object(server, "write_prompt") as restore:
+                server.restore_prompt("alpha", os.path.basename(second))
+                restore.assert_called_once_with("alpha", "Second revision", None)
+                os.remove(second)
+                with self.assertRaises(server.ApiError) as missing:
+                    server.restore_prompt("alpha", os.path.basename(second))
+                self.assertEqual(missing.exception.status, 404)
+        self.assertEqual({row["file"] for row in listed},
+                         {os.path.basename(first), os.path.basename(second)})
+
+    def test_history_read_returns_not_found_when_revision_disappears_before_open(self):
+        from unittest.mock import patch
+        import chronos_write as writer
+        import server
+        cfg = self.e.cfg
+        revision = writer.snapshot_prompt(cfg, "alpha")
+        path = "/api/history?job=alpha&file=" + os.path.basename(revision)
+        handler = object.__new__(server.Handler)
+        handler.path = path
+        with patch.object(server, "HISTORY_DIR", cfg["history_dir"]), \
+             patch.object(server, "open", side_effect=FileNotFoundError, create=True), \
+             patch.object(handler, "_send") as send:
+            with self.assertRaises(server.ApiError) as missing:
+                handler._get()
+            self.assertEqual(missing.exception.status, 404)
+            send.assert_not_called()
+
     def test_create_with_enabled_false_writes_false(self):
         out = apply_ok(self.e, create_change("fresh", enabled=False))
         self.assertTrue(out["ok"])
@@ -272,6 +311,29 @@ class UiAndApiShareOneWriter(unittest.TestCase):
         t.join(10)
         self.assertEqual(res["r"][0], 200)
         self.assertEqual(open(prompt_path(self.e, "alpha")).read(), "from the ui\n")
+
+    def test_numbered_prompt_revisions_can_be_read_and_restored_from_the_ui(self):
+        import chronos_write as writer
+        from unittest.mock import patch
+        with patch.object(writer, "_stamp", return_value="20261005-090000"):
+            writer.snapshot_prompt(self.e.cfg, "alpha")
+            with open(prompt_path(self.e, "alpha"), "w") as stream:
+                stream.write("Second revision")
+            revision = writer.snapshot_prompt(self.e.cfg, "alpha")
+        legacy = os.path.join(os.path.dirname(revision), "20261005-090000-3-prompt.md")
+        with open(legacy, "w") as stream:
+            stream.write("Legacy revision")
+        status, detail = self.ui.req("GET", "/api/jobs/alpha")
+        self.assertEqual(status, 200, detail)
+        files = {row["file"] for row in detail["history"]["prompt"]}
+        for path, contents in ((revision, "Second revision"), (legacy, "Legacy revision")):
+            name = os.path.basename(path)
+            self.assertIn(name, files)
+            self.assertEqual(self.ui.req("GET", "/api/history?job=alpha&file=" + name), (200, contents))
+            status, result = self.ui.req("POST", "/api/jobs/alpha/restore", {"kind": "prompt", "file": name})
+            self.assertEqual(status, 200, result)
+            with open(prompt_path(self.e, "alpha")) as stream:
+                self.assertEqual(stream.read(), contents)
 
     def test_apply_waits_for_the_lock_too(self):
         v = validated(self.e, create_change("fresh"))

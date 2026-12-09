@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
+import { useDeviceKeymap } from '../../lib/deviceKeymap.ts'
 import { IconBack } from '../../ui/icons.tsx'
 import { Button, Input } from '../../ui/index.ts'
 import { searchBoxKeys } from '../../ui/keys.ts'
@@ -13,6 +14,7 @@ import { BugReporter } from '../bugreport/BugReporter.tsx'
 import { openBugReport } from '../bugreport/store.ts'
 import { BUG_TEXT } from '../bugreport/text.ts'
 import { type Block, blockText, HELP_SECTIONS, type Section } from './content.ts'
+import { withDeviceShortcuts } from './deviceShortcuts.ts'
 import { AboutBuild, AskAgent } from './HelpAbout.tsx'
 import { BlockView, matches, narrowBlock } from './HelpBlocks.tsx'
 
@@ -36,7 +38,9 @@ export function HelpScreen() {
   const [query, setQuery] = useState('')
   const signedOut = useSession((s) => s.status) === 'anon'
   const agent = useTalos((s) => s.config?.agent.name) ?? 'Talos'
-  const shown = HELP_SECTIONS.map((s) => ({ s, blocks: visibleBlocks(s, query) })).filter((x) => x.blocks.length > 0)
+  const { keymap, overrides } = useDeviceKeymap()
+  const sections = HELP_SECTIONS.map((s) => withDeviceShortcuts(s, keymap, overrides))
+  const shown = sections.map((s) => ({ s, blocks: visibleBlocks(s, query) })).filter((x) => x.blocks.length > 0)
   const searching = query.trim() !== ''
   const count = shown.reduce((n, x) => n + x.blocks.length, 0)
 

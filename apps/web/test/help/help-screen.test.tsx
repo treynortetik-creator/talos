@@ -15,6 +15,7 @@ import { HelpScreen, SEARCH_MAX } from '../../src/features/help/HelpScreen.tsx'
 import { attachShell } from '../../src/features/native/attach.ts'
 import { SettingsScreen } from '../../src/features/settings/SettingsScreen.tsx'
 import { ClientProvider, initialClientState, type TalosClient } from '../../src/lib/client.ts'
+import { saveBinding } from '../../src/lib/deviceKeymap.ts'
 import { createShellBridge } from '../../src/lib/native/bridge.ts'
 import type { Shell } from '../../src/lib/native/shell.ts'
 import { LocationProbe, setup } from '../cards/helpers.tsx'
@@ -338,4 +339,24 @@ describe('leaving the page', () => {
       vi.useRealTimers()
     }
   })
+})
+
+it('searches the effective shortcut after a command is rebound on this device', () => {
+  open()
+  act(() => {
+    saveBinding('needsYou', { code: 'KeyU', shift: true })
+  })
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search Help' }), { target: { value: 'Ctrl+Shift+U' } })
+  expect(screen.getByTestId('help-key-row').textContent).toContain('Open the Needs-you list')
+})
+
+it('keeps the browser history note about brackets after rebinding a Mac-only shortcut', () => {
+  open()
+  act(() => {
+    saveBinding('threadPrev', { code: 'KeyU' })
+  })
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search Help' }), { target: { value: 'Previous thread' } })
+  const row = screen.getByTestId('help-key-row')
+  expect(row.textContent).toContain('⌘U')
+  expect(row.textContent).toContain('⌘[ and ⌘] stay Back and Forward')
 })

@@ -61,6 +61,9 @@ export function makeGas(args: {
       getScriptProperties: () => ({
         getProperty: (k: string) => props.get(k) ?? null,
         setProperty: (k: string, v: string) => void props.set(k, v),
+        setProperties: (values: Record<string, string>) => {
+          for (const [key, value] of Object.entries(values)) props.set(key, value)
+        },
         deleteAllProperties: () => props.clear(),
       }),
     },

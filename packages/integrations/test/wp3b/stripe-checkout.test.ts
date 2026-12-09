@@ -57,3 +57,9 @@ describe('stripe checkout.session.completed follows payment_status', () => {
     for (const e of STRIPE_EVENTS) expect(text).toContain(e)
   })
 })
+
+it('displays the full amount of a zero-decimal XOF invoice', async () => {
+  const invoice = { type: 'invoice.paid', id: 'evt_invoice', data: { object: { amount_paid: 1500, currency: 'xof' } } }
+  const [payment] = await stripe.normalize(raw(JSON.stringify(invoice)), conn({ integration: 'stripe' }))
+  expect(payment?.title).toBe('Payment received: 1500 XOF')
+})

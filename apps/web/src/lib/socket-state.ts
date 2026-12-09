@@ -5,6 +5,7 @@ import type { ClientState } from './client.ts'
 import { SNAPSHOT, UNREAD_SEQ_THREADS, UNREAD_SEQS_PER_THREAD } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 import { isUpdateNote } from './unknownFrames.ts'
+import { quietUnread } from './unreadUpdate.ts'
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -30,9 +31,11 @@ export function pickSnapshot(snap: Partial<ClientState>): Partial<ClientState> {
   if (Array.isArray(snap.cards)) out.cards = snap.cards
   if (Array.isArray(snap.inbox)) out.inbox = snap.inbox
   if (isPlainObject(snap.unread))
-    out.unread = Object.fromEntries(
-      Object.entries(snap.unread).filter(([, n]) => Number.isInteger(n) && (n as number) >= 0),
-    ) as ClientState['unread']
+    out.unread = quietUnread(
+      Object.fromEntries(
+        Object.entries(snap.unread).filter(([, n]) => Number.isInteger(n) && (n as number) >= 0),
+      ) as ClientState['unread'],
+    )
   if (isPlainObject(snap.statuses)) out.statuses = snap.statuses
   if (isPlainObject(snap.appStates)) out.appStates = snap.appStates
   if (typeof snap.lastSeq === 'number') out.lastSeq = snap.lastSeq

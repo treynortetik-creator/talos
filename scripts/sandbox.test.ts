@@ -203,6 +203,8 @@ describe.skipIf(!canRun)('a sandbox with the fake claude, end to end', () => {
     expect(sup.env.TELEGRAM_STATE_DIR.startsWith(s.root)).toBe(true)
     expect(sup.env.IMESSAGE_STATE_DIR.startsWith(s.root)).toBe(true)
     expect(sup.env.ENABLE_CLAUDEAI_MCP_SERVERS).toBe('false')
+    // the sandbox runs claude in panes: a config with sdk_default would start Main on the SDK, and the bridge would be held twice
+    expect(JSON.parse(readFileSync(join(s.home, 'config.json'), 'utf8')).sdk_default).toBeUndefined()
   }, 120_000)
 
   it('the relay listens on the loopback address only', async () => {

@@ -4,7 +4,8 @@ import { ownValue, type ThreadT } from '@talos-app/protocol'
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
-import { numberedThreads, threadChordLabel } from '../../lib/keymap.ts'
+import { useDeviceKeymap } from '../../lib/deviceKeymap.ts'
+import { chordLabel, isMacPlatform, numberedThreads } from '../../lib/keymap.ts'
 import { freshStatus, freshStatuses } from '../../lib/threadStatus.ts'
 import { cn } from '../../ui/cn.ts'
 import { GreekIcon } from '../../ui/GreekIcon.tsx'
@@ -130,6 +131,9 @@ export function BottomBar() {
 }
 
 export function Sidebar() {
+  const { keymap } = useDeviceKeymap()
+  const mac = isMacPlatform()
+  const sidebarChord = chordLabel(keymap.find((e) => e.id === 'sidebar')?.chord ?? null, mac)
   useSchedulesSync()
   const agent = useAgentName()
   const threads = useVisibleThreads()
@@ -225,8 +229,10 @@ export function Sidebar() {
           aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           aria-expanded={!collapsed}
           aria-controls="sidebar-nav"
-          aria-keyshortcuts="Control+\ Meta+\"
-          title={collapsed ? 'Expand sidebar (Ctrl or Cmd + \\)' : 'Collapse sidebar (Ctrl or Cmd + \\)'}
+          aria-keyshortcuts={
+            sidebarChord.replace('Ctrl+', 'Control+').replace('⌘', 'Meta+').replace('⇧', 'Shift+') || undefined
+          }
+          title={`${collapsed ? 'Expand' : 'Collapse'} sidebar${sidebarChord ? ` (${sidebarChord})` : ''}`}
           onClick={toggleSidebar}
           className="grid min-h-11 min-w-11 place-items-center rounded-button text-on-chrome-2 hover:bg-chrome-hover hover:text-on-chrome"
         >
@@ -277,6 +283,7 @@ export function Sidebar() {
             const nested = !collapsed && groups.some((g) => g.subs.length > 0)
             const threadRow = (t: ThreadT, shown: number, sub: boolean, toggle?: ReactNode) => {
               const i = at.get(t.id) ?? 0
+              const shortcut = chordLabel(keymap.find((e) => e.id === `thread${i + 1}`)?.chord ?? null, mac)
               const row = (
                 <NavLink
                   key={t.id}
@@ -299,7 +306,7 @@ export function Sidebar() {
                     <span className="sr-only">working</span>
                   )}
                   {shown > 0 && count(shown, `${shown} unread`)}
-                  {threadChordLabel(i + 1, false) && <span className="sr-only">{threadChordLabel(i + 1, false)}</span>}
+                  {shortcut && <span className="sr-only">{shortcut}</span>}
                 </NavLink>
               )
               // the folded rail shows icons only: no room for a "...", and the pencil is not there either

@@ -140,6 +140,8 @@ const DIRECT_PR_GUARDS = new Map([
 const PLAN_JOBS = ['delphi', 'cyclops', 'hestia', 'titan', 'browser-e2e', 'check-titan', 'browser-titan', 'linux-titan']
 const planOutputGuard = (name: string) => `needs.plan.outputs.${name.replaceAll('-', '_')} != ''`
 const CLOSE_PR_GUARD = `!cancelled() && needs.plan.result == 'success' && (${PLAN_JOBS.map(planOutputGuard).join(' || ')})`
+const NIGHTLY_VERDICT_GUARD =
+  "!cancelled() && needs.plan.result == 'success' && (needs.plan.outputs.linux_titan != '' || needs.plan.outputs.linux_titan_off != '')"
 const SAME_REPO_PR =
   'github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft'
 
@@ -153,6 +155,11 @@ function skipsPullRequests(name: string, job: Job): boolean {
   // These conditions depend on plan, which this same guard checks for a PR skip.
   if (![job.needs].flat().includes('plan')) return false
   if (name === 'close') return condition === CLOSE_PR_GUARD
+  // linux-titan waits for browser-titan (issue 437), so its condition carries a status function: it still runs after a skipped,
+  // failed or unplanned browser-titan, never after a cancel. Plan's output stays its first term (a PR skips plan: no output).
+  if (name === 'linux-titan')
+    return condition === `${planOutputGuard(name)} && !cancelled() && (${NON_PR} || (${SAME_REPO_PR}))`
+  if (name === 'nightly-verdict') return condition === NIGHTLY_VERDICT_GUARD
   return PLAN_JOBS.includes(name) && condition === `${planOutputGuard(name)} && (${NON_PR} || (${SAME_REPO_PR}))`
 }
 
@@ -601,6 +608,50 @@ describe("ci-runner.yml: main's browser job runs on Titan's Linux runners, never
     const close = (wf.jobs.close?.steps ?? []).map((s) => s.run ?? '').join('\n')
     expect(close).toContain('.name == "browser-titan"')
     expect(close).toContain('$1 == "browser-titan" && $2 != "completed"')
+  })
+  it('issue 437: browser-titan takes its Titan slot first: linux-titan needs it, and still runs after a skipped or failed one but not a cancel', () => {
+    const lt = wf.jobs['linux-titan'] as Job
+    expect([lt.needs].flat()).toEqual(['plan', 'browser-titan'])
+    expect(lt.if).toMatch(/^needs\.plan\.outputs\.linux_titan != '' && !cancelled\(\) && /)
+    expect(lt.if).not.toContain('always()') // always() would run it after a cancel
+    // browser-titan itself waits for nothing but plan (ci-runner-machines.test.ts pins that only the nightly's plan sets linux_titan)
+    expect([bt.needs].flat()).toEqual(['plan'])
+  })
+  it('issue 437: browser-titan’s step limit is its lock-wait budget plus its run plus a margin, and its job limit covers the step', () => {
+    const step = (bt.steps ?? []).find((s) => s.run === 'exec bash scripts/ci-runner.sh run') as Step
+    const waitS = Number(step.env?.CI_BROWSER_LOCK_WAIT)
+    expect(waitS).toBe(2700) // the same 45 minutes as a held step's HEAVY_LOCK_TIMEOUT and CI_PART_LOCK_WAIT_MAX
+    const runS = Number(step.env?.CI_BROWSER_RUN_LIMIT)
+    expect(runS).toBe(4800) // ci-local.sh stops the tests at this: the run is bounded at 80 minutes by itself, not only by the step
+    expect(step['timeout-minutes']).toBe(waitS / 60 + runS / 60 + 5) // wait (one deadline from the step's start) + the run's limit + margin
+    expect(Number(bt['timeout-minutes'])).toBeGreaterThanOrEqual(Number(step['timeout-minutes']) + 15)
+  })
+  it('issue 437: browser-wait outlasts the whole browser job, and the ci job outlasts browser-wait', () => {
+    const wait = (wf.jobs.ci?.steps ?? []).find((s) => s.run === 'exec bash scripts/ci-runner.sh browser-wait') as Step
+    expect(Number(wait['timeout-minutes'])).toBeGreaterThanOrEqual(Number(bt['timeout-minutes']))
+    expect(Number(wf.jobs.ci?.['timeout-minutes'])).toBeGreaterThan(Number(wait['timeout-minutes']) + 90 + 60 + 60) // the run step, the fallback, the rest
+    // the plan's browser answer tells browser-wait whether the job was planned: a planned job that is absent is not "offline"
+    expect(wait.env?.CI_BROWSER_PLANNED).toBe('${{ needs.plan.outputs.browser_titan }}')
+  })
+  it('issue 437: close waits for a linux-titan that is still starting (it needs browser-titan now), and never cancels it as "queued"', () => {
+    const close = (wf.jobs.close?.steps ?? []).map((s) => s.run ?? '').join('\n')
+    expect(close).toContain('$1 == "linux-titan" && $2 != "completed"')
+  })
+  it('issue 437: a nightly verdict job reads the run’s lane statuses after every lane job, and only a nightly (plan’s lane outputs) reaches it', () => {
+    const v = wf.jobs['nightly-verdict'] as Job & { permissions?: Record<string, string> }
+    expect(v).toBeDefined()
+    expect([v.needs].flat().sort()).toEqual(['browser-titan', 'ci', 'linux-titan', 'plan'])
+    expect(
+      String(v.if)
+        .replace(/^\$\{\{/, '')
+        .replace(/\}\}$/, '')
+        .trim(),
+    ).toBe(NIGHTLY_VERDICT_GUARD)
+    expect(skipsPullRequests('nightly-verdict', v)).toBe(true)
+    expect(v['runs-on']).toEqual(['self-hosted', 'macOS', 'ARM64', 'talos-ci']) // Lemnos: it needs no Titan slot
+    expect((v as { 'continue-on-error'?: boolean })['continue-on-error']).toBeUndefined() // a red verdict must fail the run
+    expect(v.permissions).toEqual({ statuses: 'read', contents: 'read' })
+    expect((v.steps ?? []).some((s) => s.run === 'bash scripts/ci-runner.sh nightly-verdict')).toBe(true)
   })
   it('pr-hosted stays off', () => {
     expect((wf.jobs['pr-hosted'] as Job).if).toBe(false)

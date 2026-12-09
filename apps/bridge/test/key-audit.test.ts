@@ -70,6 +70,8 @@ describe('who may load the private key', () => {
         'enroll (before any agent exists) and rotate (the owner in a terminal), and init making the first key',
       'join-cli.ts':
         'join (app-only, refused in agent sessions) makes the first key if none and signs the one-time join with it',
+      'join-saved-key.ts':
+        'join only: loads the kept (replaced) key and signs a throwaway probe to prove it still matches the enrolled public key; the private half never leaves the function',
       'system-post.ts':
         'the supervisor speaks when the bridge is down: kept until step 2 moves the key (decided by Pantheon)',
     }
@@ -99,6 +101,7 @@ describe('who may load the private key', () => {
       'hub/server.ts',
       'join-cli.ts',
       'join-lock.ts', // ensureKeyDirAt only: the takeover gate file lives in join-keys/, and the folder is checked before it is used
+      'join-saved-key.ts', // loadKeyFile only: join checks a kept key pair still signs for its public key before restoring it
       'relay-client.ts',
       'relay-http.ts',
       'system-post.ts',

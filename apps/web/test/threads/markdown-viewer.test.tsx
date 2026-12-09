@@ -132,6 +132,33 @@ describe('outline (contents)', () => {
     await show('# One\n\ntext\n')
     expect(screen.queryByRole('button', { name: 'Contents' })).toBeNull()
   })
+  it('keeps Contents aligned with rendered CRLF headings when a fence-like line has trailing text', async () => {
+    const source = ['# One', '~~~', '~~~ still code', '# Inside the fence', '~~~', '## Two', '### Three'].join('\r\n')
+    await show(source)
+    expect(screen.getAllByRole('heading').map((heading) => heading.textContent)).toEqual(['One', 'Two', 'Three'])
+    fireEvent.click(screen.getByRole('button', { name: 'Contents' }))
+    expect(
+      within(screen.getByRole('navigation'))
+        .getAllByRole('button')
+        .map((button) => button.textContent),
+    ).toEqual(['One', 'Two', 'Three'])
+  })
+
+  it('lists real CRLF headings, skips fenced text, and keeps the original source', async () => {
+    const source = ['# One', '~~~', '# Inside the fence', '~~~', '## Two', '### Three', ''].join('\r\n\r\n')
+    await show(source)
+    expect(screen.getAllByRole('heading')).toHaveLength(3)
+    const contents = screen.queryByRole('button', { name: 'Contents' })
+    expect(contents).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Contents' }))
+    expect(
+      within(screen.getByRole('navigation'))
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual(['One', 'Two', 'Three'])
+    fireEvent.click(screen.getByRole('button', { name: 'Source' }))
+    expect(screen.getByTestId('md-source').textContent).toBe(source)
+  })
 })
 
 describe('source toggle', () => {

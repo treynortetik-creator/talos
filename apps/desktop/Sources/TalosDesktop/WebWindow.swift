@@ -125,14 +125,6 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   /// The build number (`CFBundleVersion`), nil when the bundle has none (`swift run`).
   static let build: String? = Bundle.main.infoDictionary?["CFBundleVersion"] as? String
 
-  /// desktop.json `relay_url`, else `TALOS_APP_RELAY_URL` in bridge.env of the Talos home the session uses (desktop.json
-  /// `env` first, then the process environment).
-  static func resolveRelay(configured: String, configEnv: [String: String], home: String = NSHomeDirectory()) -> RelayOrigin? {
-    RelayConfig.resolve(
-      configured: configured, configEnv: configEnv, processEnv: ProcessInfo.processInfo.environment, userHome: home,
-      read: { try? String(contentsOfFile: $0, encoding: .utf8) })
-  }
-
   /// Opens a link in the default browser. Tests replace it with a spy.
   var openExternal: (URL) -> Void = { NSWorkspace.shared.open($0) }
 
@@ -173,16 +165,21 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   private var downloadTargets: [ObjectIdentifier: (part: URL, final: URL)] = [:]
   private var downloadDeclined: Set<ObjectIdentifier> = []
 
-  func configure(relayUrl: String, configEnv: [String: String]) {
-    configure(relay: Self.resolveRelay(configured: relayUrl, configEnv: configEnv))
-  }
+  var startLocalTalos: (() -> Void)?
+  var openLocalSettings: (() -> Void)?
+  var localChat: LocalChatWindow?
+  var refreshRelay: (() -> RelayOrigin?)?
 
   func configure(relay r: RelayOrigin?) {
     guard r != relay else { return }
+    let reveal = localChat?.window?.isVisible == true
+    localChat?.close()
     relay = r
+    if r == nil { window?.orderOut(nil) }
     if let wv = webView, let r { wv.load(URLRequest(url: r.url)) }
     else if r != nil { prepare() }  // set after launch (Settings): the page must start loading now, not at the next Show Talos
     if let r { bridge?.relay = r }
+    if reveal && r != nil { show() }
   }
 
   var hasRelay: Bool { relay != nil }
@@ -251,7 +248,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   }
 
   func show() {
-    guard let relay else { return }
+    guard let relay else { return showLocalChat() }
     if window == nil { build(relay) }
     if loadFailed { reload() }
     NSApp.activate(ignoringOtherApps: true)

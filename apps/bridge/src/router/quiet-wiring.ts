@@ -1,6 +1,7 @@
 // The router's side of the quiet-agent notice: builds the watch from the router's own pieces, and ticks it together with the session-error
 // watch (session-error-wiring.ts), so router.ts holds one field and one tick for both.
 import {
+  type MessageT,
   newId,
   QUIET_LINES_FEATURE,
   sanitizePaneLines,
@@ -8,7 +9,8 @@ import {
   type WorkersFileT,
 } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
-import { quietLinesFrame, turnPushFrame } from '../frames-out.ts'
+import { quietLinesFrame, replyFrame, turnPushFrame } from '../frames-out.ts'
+import { assertFrameFits, LiveTransport } from '../transport.ts'
 import type { WorkerStore } from '../worker/store.ts'
 import { wireMainStop } from './main-stop-wiring.ts'
 import { QuietWatch, quietKey } from './quiet-watch.ts'
@@ -16,7 +18,7 @@ import { QUIET } from './quiet-words.ts'
 import { wireSessionErrors } from './session-error-wiring.ts'
 import type { StopWatch } from './stop-watch.ts'
 import { stopToldSince, wireStopWatch } from './stop-wiring.ts'
-import { cardWaiting, TurnPush } from './turn-push.ts'
+import { cardWaiting, OLD_WAY_TEXT, TurnPush } from './turn-push.ts'
 import { WorkerEventsFeed } from './worker-events-feed.ts'
 
 export function wireQuiet(
@@ -32,6 +34,58 @@ export function wireQuiet(
   setRelayFeatures(features: readonly string[]): void
 } {
   const errors = wireSessionErrors(ctx, errorDeps)
+  // Each ended turn owns a separate frame, even when the next turn starts before the outbox recovers.
+  const retryPrefix = 'turn_push_retry:'
+  let checkRetries = true // the first poll also recovers frames left by a previous bridge
+  type Push = ReturnType<typeof turnPushFrame>
+  let relayFeaturesKnown = false
+  function enqueue(frame: Push | ReturnType<typeof replyFrame>, settle: () => void) {
+    assertFrameFits(frame)
+    ctx.store.db.transaction(() => {
+      ctx.store.outboxAdd(frame.id, frame.type, JSON.stringify(frame), ctx.clock.now())
+      settle()
+    })()
+    // Once committed, the regular ack and outbox replay paths own delivery.
+    try {
+      ctx.transport.sendEphemeral(frame)
+    } catch (err) {
+      ctx.log.warn('turn push queued for replay', { error: (err as Error).message })
+    }
+  }
+  function enqueueLegacyNotice(frame: Push, key: string) {
+    const message: MessageT = {
+      id: `m_${frame.id}`,
+      thread_id: frame.thread_id,
+      author: 'system',
+      kind: 'text',
+      text: OLD_WAY_TEXT,
+      format: 'plain',
+      attachments: [],
+      via: 'app',
+      created_at: frame.ts,
+    }
+    enqueue({ ...replyFrame(ctx.clock.now(), message), id: frame.id }, () => {
+      ctx.store.addMessage(message)
+      ctx.store.kvDelete(key)
+    })
+  }
+  function retryPushes() {
+    // Wait for the connected relay's feature list before turning an unsent completion into an outbox row.
+    if (!checkRetries || !relayFeaturesKnown || !(ctx.transport instanceof LiveTransport && ctx.transport.connected))
+      return
+    try {
+      for (const key of ctx.store.kvKeys(retryPrefix)) {
+        const raw = ctx.store.kvGet(key)
+        if (!raw) continue
+        const frame = JSON.parse(raw) as Push
+        if (turn.enabled()) enqueue(frame, () => ctx.store.kvDelete(key))
+        else enqueueLegacyNotice(frame, key)
+      }
+      checkRetries = false
+    } catch (err) {
+      ctx.log.warn('turn push still waiting for outbox', { error: (err as Error).message })
+    }
+  }
   const turn = new TurnPush({
     now: () => ctx.clock.now(),
     kvGet: (key) => ctx.store.kvGet(key),
@@ -42,11 +96,25 @@ export function wireQuiet(
     file: () => errorDeps.workers().read(),
     reason: (thread, evt) => stop.reasonNow(thread, evt),
     cardPending: (thread, since) => cardWaiting(ctx, thread, since, ctx.clock.now()),
-    send: async (thread, text, outcome) => {
+    send: (thread, text, outcome, settle) => {
+      const frame = turnPushFrame(ctx.clock.now(), thread, text, outcome)
       try {
-        await ctx.transport.sendDurable(turnPushFrame(ctx.clock.now(), thread, text, outcome))
+        enqueue(frame, settle)
+        return true
       } catch (err) {
-        ctx.log.warn('turn push not sent', { thread, error: (err as Error).message })
+        ctx.log.warn('turn push waiting for outbox', { thread, error: (err as Error).message })
+        try {
+          checkRetries = true
+          ctx.store.db.transaction(() => {
+            ctx.store.kvSet(retryPrefix + frame.id, JSON.stringify(frame))
+            settle()
+          })()
+          return true
+        } catch (saveError) {
+          // The original owed record survives both rolled-back transactions.
+          ctx.log.warn('turn remains owed', { thread, error: (saveError as Error).message })
+          return false
+        }
       }
     },
     sendOldWay: async (thread, text) => {
@@ -110,6 +178,7 @@ export function wireQuiet(
     stop,
     setRelayFeatures: (features) => {
       linesOk = features.includes(QUIET_LINES_FEATURE)
+      relayFeaturesKnown = true
       turn.setRelayFeatures(features)
     },
     tick: (file, dedicated) => {
@@ -117,6 +186,7 @@ export function wireQuiet(
       stop.tick(file, dedicated)
       mainStop.tick(stop.awakeFrom()) // after the stop watch: it keeps the awake clock
       quiet.tick(file, dedicated)
+      retryPushes()
       events.tick() // last, and it never throws: a store or log it cannot read never keeps the watches above from their look
       turn.tick() // after the events: a turn_ended read this tick pays with its outcome before any fallback looks
     },

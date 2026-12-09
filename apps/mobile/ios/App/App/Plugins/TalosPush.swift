@@ -88,6 +88,25 @@ final class TalosPushCenter: NSObject, UNUserNotificationCenterDelegate {
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
+        guard PushCore.isApproval(identifier: response.actionIdentifier) else {
+            return handle(response, completionHandler: completionHandler)
+        }
+        // Settings may have changed since delivery, or the notification may predate the extension's preview check.
+        center.getNotificationSettings { settings in
+            DispatchQueue.main.async {
+                let gate = PushCore.approvalGate(identifier: response.actionIdentifier, previews: settings.showPreviewsSetting)
+                if gate == .proceed { return self.handle(response, completionHandler: completionHandler) }
+                if let path = PushCore.navigatePath(response.notification.request.content.userInfo) {
+                    self.tapped(action: "open", path: path)
+                }
+                // a background Approve shows nothing by itself: without this the owner would think it was done (#445 R1-1)
+                guard gate == .openInsteadAndNotify else { return completionHandler() }
+                TalosQuickAct.notify(PushCore.previewsHiddenNotice, done: completionHandler)
+            }
+        }
+    }
+
+    private func handle(_ response: UNNotificationResponse, completionHandler: @escaping () -> Void) {
         // Reply and a card's background Approve are done here in the background, with no web page: the page never hears them.
         if let quick = PushCore.quickAction(identifier: response.actionIdentifier) {
             return TalosQuickAct.handle(quick, response: response, done: completionHandler)

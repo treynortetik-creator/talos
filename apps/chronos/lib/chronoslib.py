@@ -1339,6 +1339,21 @@ PRUNE_DAYS = 15              # longer than the UI's 14-day strip (ui/server.py S
 _SLOT_MARKER_RE = re.compile(r"^(ran|failed|stalled|usagelimit|waitnotified|run)-([a-z0-9-]{2,40}?)-(\d{4}-\d{2}-\d{2})(T\d{4})?(\.json)?\Z")
 
 
+def retire_schedule_markers(cfg, jid):
+    """Before publishing a new job, remove run and notification markers left by an earlier use of its ID."""
+    try:
+        names = os.listdir(cfg["state_dir"])
+    except FileNotFoundError:
+        return
+    for name in names:
+        m = _SLOT_MARKER_RE.fullmatch(name)
+        if m and m[2] == jid and m[1] in ("ran", "stalled", "failed", "usagelimit", "waitnotified") and not m[5]:
+            try:
+                os.unlink(os.path.join(cfg["state_dir"], name))
+            except FileNotFoundError:
+                pass  # already retired by pruning
+
+
 def prune_markers(cfg, at=None):
     """Delete the per-slot markers of a job with `times` once their date is more than PRUNE_DAYS days old (about 1,000 files a year per job
     otherwise). Touches only ran-, failed-, stalled-, run-*.json and waitnotified- names that carry a slot (T####), plus the date-only

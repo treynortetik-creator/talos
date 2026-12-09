@@ -25,14 +25,15 @@ import {
   signJoinMarker,
   verifyJoin,
 } from '@talos-app/protocol'
-import { bridgeChildEnv, t } from '@talos-app/testkit'
+import { bridgeChildEnv, t, waitScale } from '@talos-app/testkit'
 import { runCli } from '../src/cli.ts'
 import { loadEnv, paths } from '../src/config.ts'
 import { buildGuardConfig, denyRules, guardDecision } from '../src/guards/rules.ts'
 import { candidatePath, joinServer, lockTestSeam, repairJoin, rotateGuard, takeJoinLock } from '../src/join-cli.ts'
 import { commitRotation, ensureBridgeKey, keyWriteTestSeam, prepareRotation, writeKeyFile } from '../src/keys.ts'
+import { joinLockStartTime } from '../src/proc-identity.ts'
 import { mintJoinCode } from '../src/relay/invite-cli.ts'
-import { tempHome } from './helpers.ts'
+import { tempHome, waitFor } from './helpers.ts'
 
 const CODE = 'AbCdEfGhIjKlMnOpQrSt_-'
 
@@ -2011,6 +2012,17 @@ console.log('done')
     expect(ok.json.ok).toBe(true)
   })
 
+  test('the first line of an invite is limited in UTF-8 bytes', async () => {
+    const home = tempHome()
+    const line = `https://relay.example.com/join#c=${CODE}${'\u3000'.repeat(1500)}\n`
+    const stream = new PassThrough()
+    stream.end(line)
+    for (const input of [{ stdin: line }, { stream }]) {
+      const result = await run(['join', '--link', '-', '--json'], { ...input, fetch: okRelay(home).f, home })
+      expect(result.json.ok).toBe(false)
+    }
+  })
+
   test('the 4 KiB cap is for the first LINE: a short first line followed by a big chunk is still the invite (R2-5)', async () => {
     const home = tempHome()
     const r = await run(['join', '--link', '-', '--json'], {
@@ -2048,6 +2060,30 @@ console.log('done')
     writeFileSync(join(h2, 'join.lock'), `${dead.pid}.0123456789abcdef\n`)
     const release = await rotateGuard(paths(h2))
     release()
+  })
+
+  test('a join can take over when the recorded holder and the live pid have different start times', () => {
+    const p = paths(tempHome())
+    const start = joinLockStartTime(process.pid)
+    expect(start).toBeTruthy()
+    const path = join(p.home, 'join.lock')
+    const previous = start?.startsWith('linux:') ? start.replace(/:\d+$/, ':0') : 'utc:0'
+    writeFileSync(path, `${process.pid}.0123456789abcdef${previous.startsWith('utc:') ? ':v2' : ''} ${previous}\n`)
+    const lock = takeJoinLock(p)
+    expect(lock?.held()).toBe(true)
+    expect(readFileSync(path, 'utf8').trim().endsWith(` ${start}`)).toBe(true)
+    expect(takeJoinLock(p)).toBeNull()
+    lock?.release()
+  })
+
+  test('an unreadable start time leaves the live holder in possession', () => {
+    const p = paths(tempHome())
+    const start = joinLockStartTime(process.pid)
+    const record = `${process.pid}.0123456789abcdef ${start?.slice(0, 6)}\n`
+    const path = join(p.home, 'join.lock')
+    writeFileSync(path, record)
+    expect(takeJoinLock(p)).toBeNull()
+    expect(readFileSync(path, 'utf8')).toBe(record)
   })
 
   test('a lock whose pid is alive (this process, another live process, or one of another user) is still held', async () => {
@@ -2712,6 +2748,19 @@ console.log('done')
     expect(fields(a.home).for_host).toBe('c.example.com')
   })
 
+  test('rejoining after init changed the address keeps the previous key tied to its own host', async () => {
+    const { home } = await joinedToA()
+    setUrl(home, 'https://c.example.com')
+    const joined = await run(['join', '--link', `https://c.example.com/join#c=${CODE}`, '--json'], {
+      fetch: okRelay(home).f,
+      home,
+    })
+    expect(joined.json.ok).toBe(true)
+    expect(fields(home, 'bridge.key.replaced').for_host).toBe('a.example.com')
+    expect((await run(['join', '--undo', '--json'], { home })).json.ok).toBe(false)
+    expect(fields(home).for_host).toBe('c.example.com')
+  })
+
   test('R6-4/P5: an --undo that died after bridge.env was rewritten but before .replaced was removed, plus a truncated marker: the pair matches, so discard says ok, removes the spent kept key, and a join works', async () => {
     const s = await replacedToB()
     const kept = readFileSync(join(s.home, 'bridge.key.replaced'), 'utf8')
@@ -2758,6 +2807,32 @@ console.log('done')
     })
     expect(j.json.ok).toBe(true)
     expect(fields(s.home, 'bridge.key.replaced').key_id).toBe(s.idA)
+  })
+
+  test('discard offers rejoin when the kept key cannot be restored', async () => {
+    const s = await inFlight()
+    const path = join(s.home, 'bridge.key.replaced')
+    const kept = JSON.parse(readFileSync(path, 'utf8'))
+    writeFileSync(path, JSON.stringify({ ...kept, public: fields(s.home).public }))
+    planted(s.home)
+    const result = await discard(s.home, down())
+    expect(result.json.need).toBe('rejoin')
+    expect(keyIdIn(s.home, 'bridge.key')).toBe(s.idB)
+  })
+
+  test('discard and undo refuse a saved key with mismatched private material', async () => {
+    const s = await inFlight()
+    const path = join(s.home, 'bridge.key.replaced')
+    const kept = JSON.parse(readFileSync(path, 'utf8'))
+    writeFileSync(
+      path,
+      JSON.stringify({ ...kept, pkcs8: JSON.parse(readFileSync(join(s.home, 'bridge.key'), 'utf8')).pkcs8 }),
+    )
+    planted(s.home)
+    expect((await discard(s.home, down())).json.need).toBe('rejoin')
+    expect((await run(['join', '--undo', '--json'], { home: s.home })).json.ok).toBe(false)
+    expect(keyIdIn(s.home, 'bridge.key')).toBe(s.idB)
+    expect(existsSync(join(s.home, 'join.swap'))).toBe(false)
   })
 
   test('R6-3: need undo only when --undo can do it; each term of that is pinned: the notes, the kept key, its swap id, its host, a secure address', async () => {
@@ -2996,17 +3071,123 @@ console.log('done')
 import { existsSync, writeFileSync } from 'node:fs'
 import { paths } from '${src}/config.ts'
 import { rotateGuard } from '${src}/join-cli.ts'
-const [home, go] = [process.argv[2] as string, process.argv[3] as string]
-while (!existsSync(go)) await new Promise((r) => setTimeout(r, 1))
-try {
-  const release = await rotateGuard(paths(home))
-  console.log('held')
-  await new Promise((r) => setTimeout(r, 700)) // hold it: anyone else who also got it is a double hold
-  release()
-} catch {
-  console.log('busy')
+const [home, go] = process.argv.slice(2)
+const marker = go + '.' + process.pid
+let parentClosed = false
+const end = Bun.stdin.text().then(() => { parentClosed = true })
+writeFileSync(marker, '')
+while (!parentClosed && !existsSync(go)) await Bun.sleep(1)
+if (!parentClosed) {
+  let release
+  try {
+    release = await rotateGuard(paths(home))
+  } catch (error) {
+    if (!(error instanceof Error) || error.message !== 'a join is running; run rotate again when it has finished') throw error
+  }
+  console.log(release ? 'held' : 'busy')
+  writeFileSync(marker + '.done', '')
+  if (release) {
+    try {
+      await end // EOF when every contender has attempted the lock
+    } finally {
+      release()
+    }
+  }
 }
 `
+
+  const contenderPhaseMs = 10_000
+  // One round can wait for startup, attempts and exit, plus the time to spawn its children.
+  const contenderRoundMs = t(5000) + 3 * contenderPhaseMs * waitScale()
+
+  function spawnContender(script: string, home: string, go: string) {
+    const argv = [process.execPath, 'run', script, home, go]
+    const child = Bun.spawn(argv, {
+      stdin: 'pipe',
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env: bridgeChildEnv(argv, { TALOS_TEST_ROOT: home }).env,
+    })
+    return { child, stdout: new Response(child.stdout).text(), stderr: new Response(child.stderr).text() }
+  }
+
+  async function runContenders(script: string, home: string, go: string, count: number) {
+    const kids: ReturnType<typeof spawnContender>[] = []
+    const exited = (k: (typeof kids)[number]) => k.child.exitCode !== null || k.child.signalCode !== null
+    const reached = (suffix: string) => kids.every((k) => exited(k) || existsSync(`${go}.${k.child.pid}${suffix}`))
+    try {
+      for (let i = 0; i < count; i++) kids.push(spawnContender(script, home, go))
+      await waitFor(() => reached(''), contenderPhaseMs, 'all contenders ready')
+      writeFileSync(go, '')
+      await waitFor(() => reached('.done'), contenderPhaseMs, 'all lock attempts')
+      for (const k of kids) k.child.stdin.end()
+      await waitFor(() => kids.every(exited), contenderPhaseMs, 'contenders to exit')
+      return await Promise.all(
+        kids.map(async ({ child, stdout, stderr }) => {
+          const said = (await stdout).trim()
+          if ((await child.exited) !== 0 || (said !== 'busy' && said !== 'held')) {
+            throw new Error(
+              `lock contender ${child.pid} exited with ${child.signalCode ?? child.exitCode}: ${await stderr} ${said}`,
+            )
+          }
+          const marker = `${go}.${child.pid}`
+          if (!existsSync(marker) || !existsSync(`${marker}.done`)) {
+            throw new Error(`lock contender ${child.pid}: missing lock attempt acknowledgement`)
+          }
+          return said
+        }),
+      )
+    } finally {
+      for (const k of kids) if (!exited(k)) k.child.kill('SIGKILL')
+      await Promise.all(kids.map((k) => k.child.exited))
+    }
+  }
+
+  test(
+    'a contender cannot report busy and quit before acknowledging its lock attempt',
+    async () => {
+      const home = tempHome()
+      const script = join(home, 'early-exit.ts')
+      writeFileSync(script, "console.log('busy')")
+      await expect(runContenders(script, home, join(home, 'go'), 1)).rejects.toThrow('missing lock attempt')
+    },
+    contenderRoundMs,
+  )
+
+  test(
+    'a lock contender reports a filesystem error to the parent',
+    async () => {
+      const home = await deadLockHome()
+      const script = join(home, 'taker.ts')
+      writeFileSync(script, LOCK_SCRIPT(join(import.meta.dir, '..', 'src')))
+      writeFileSync(join(home, 'join-keys'), '')
+      await expect(runContenders(script, home, join(home, 'go'), 1)).rejects.toThrow('not a plain folder')
+    },
+    contenderRoundMs,
+  )
+
+  test(
+    'a contender exits when its parent closes stdin before starting the round',
+    async () => {
+      const home = tempHome()
+      const script = join(home, 'taker.ts')
+      const go = join(home, 'go')
+      writeFileSync(script, LOCK_SCRIPT(join(import.meta.dir, '..', 'src')))
+      const { child, stdout } = spawnContender(script, home, go)
+      try {
+        await waitFor(() => existsSync(`${go}.${child.pid}`), contenderPhaseMs, 'contender ready')
+        child.stdin.end()
+        await waitFor(() => child.exitCode !== null, contenderPhaseMs, 'abandoned contender to exit')
+        expect(await child.exited).toBe(0)
+        expect(await stdout).toBe('')
+        expect(existsSync(join(home, 'join.lock'))).toBe(false)
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+        await child.exited
+      }
+    },
+    contenderRoundMs,
+  )
 
   test(
     'many processes taking over one dead-pid lock at once: exactly one holds it, round after round',
@@ -3022,17 +3203,7 @@ try {
         mkdirSync(home)
         writeFileSync(join(home, 'join.lock'), `${dead.pid}.0123456789abcdef\n`)
         const go = join(base, `go${round}`)
-        const kids = Array.from({ length: 8 }, () => {
-          const argv = [process.execPath, 'run', script, home, go]
-          return Bun.spawn(argv, {
-            stdout: 'pipe',
-            stderr: 'pipe',
-            env: bridgeChildEnv(argv, { TALOS_TEST_ROOT: home }).env,
-          })
-        })
-        await new Promise((r) => setTimeout(r, t(400))) // let them all reach the starting line
-        writeFileSync(go, '')
-        const said = await Promise.all(kids.map(async (k) => (await new Response(k.stdout).text()).trim()))
+        const said = await runContenders(script, home, go, 8)
         const held = said.filter((x) => x === 'held').length
         if (held !== 1) doubles.push(held)
       }

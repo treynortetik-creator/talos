@@ -516,3 +516,59 @@ describe('the bridge runner on a SecretStore', () => {
     await expect(runner.read(`${'a'.repeat(16)}/oauth`)).rejects.toBeInstanceOf(KeychainError)
   })
 })
+
+it('distinguishes a saved item behind an inaccessible parent from a missing item', async () => {
+  if (process.getuid?.() === 0) return
+  const home = tmp()
+  const store = fileSecretStore(join(home, 'secrets'))
+  await store.set('svc', 'acct', 'fixture')
+  chmodSync(home, 0o600)
+  let read: string | undefined
+  try {
+    read = await store.get('svc', 'acct').catch(() => 'read failed')
+  } finally {
+    chmodSync(home, 0o700)
+  }
+  expect(await store.get('svc', 'acct')).toBe('fixture')
+  expect(read).toBe('read failed')
+})
+
+it('can read an acknowledged first write after reopening with a session bus', async () => {
+  if (process.getuid?.() === 0) return
+  const home = tmp()
+  mkdirSync(join(home, 'secrets'), { mode: 0o700 })
+  const opts = { home, platform: 'linux' as const, runtimeDir: tmp(), spawn: fakeSecretTool().spawn }
+  chmodSync(home, 0o500)
+  let saved = false
+  try {
+    const first = await openSecretStore({ ...opts, env: {} })
+    await first.set('svc', 'acct', 'fixture')
+    saved = true
+  } catch {
+    // Refusing the write is valid if the backend choice cannot be saved.
+  } finally {
+    chmodSync(home, 0o700)
+  }
+  if (saved) {
+    const reopened = await openSecretStore({ ...opts, env: { DBUS_SESSION_BUS_ADDRESS: 'fixture' } })
+    expect(await reopened.get('svc', 'acct')).toBe('fixture')
+  }
+})
+
+it('independent concurrent first opens can both use the working keyring', async () => {
+  const tool = fakeSecretTool()
+  const cleared = Promise.withResolvers<void>()
+  let reads = 0
+  const spawn: SecretSpawn = async (argv, stdin, env) => {
+    if (argv[1] === 'lookup' && argv.at(-1)?.startsWith('probe-') && ++reads === 2) await cleared.promise
+    const result = await tool.spawn(argv, stdin, env)
+    if (argv[1] === 'clear') cleared.resolve()
+    return result
+  }
+  const opts = { platform: 'linux' as const, env: { DBUS_SESSION_BUS_ADDRESS: 'fixture' }, spawn }
+  const stores = await Promise.all([
+    openSecretStore({ ...opts, home: tmp() }),
+    openSecretStore({ ...opts, home: tmp() }),
+  ])
+  expect(stores.map(isUnavailableStore)).toEqual([false, false])
+})

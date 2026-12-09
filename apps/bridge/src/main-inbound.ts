@@ -41,10 +41,20 @@ function prepare(db: Database, now = Date.now()) {
 export class MainQueueAge {
   private db?: Database
   constructor(private readonly home: string) {}
+  private connection() {
+    this.db ??= new Database(join(this.home, 'history.sqlite'), { readonly: true })
+    return this.db
+  }
+  hasUnread(): boolean {
+    try {
+      return hasUnreadMain(this.connection())
+    } catch {
+      return false // a new bridge may not have created its inbox yet
+    }
+  }
   oldest(): number | undefined {
     try {
-      this.db ??= new Database(join(this.home, 'history.sqlite'), { readonly: true })
-      return this.db
+      return this.connection()
         .query<{ owner_at: number }, []>(
           'SELECT owner_at FROM main_inbound WHERE owner_at IS NOT NULL ORDER BY owner_at LIMIT 1',
         )
@@ -57,9 +67,12 @@ export class MainQueueAge {
     this.db?.close()
   }
 }
+function hasUnreadMain(db: Database) {
+  return !!db.query('SELECT 1 FROM main_inbound LIMIT 1').get()
+}
 export function wakeUnreadMain(db: Database, home: string, now = Date.now()) {
   prepare(db, now)
-  if (db.query('SELECT 1 FROM main_inbound LIMIT 1').get()) raiseMainWake(home)
+  if (hasUnreadMain(db)) raiseMainWake(home)
 }
 export function queueMainInbound(db: Database, home: string, n: Notification, now = Date.now()) {
   prepare(db, now)

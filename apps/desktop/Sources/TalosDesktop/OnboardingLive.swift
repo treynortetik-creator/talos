@@ -48,10 +48,10 @@ enum OnboardingLive {
     deps.askAppleAgain = { _ = ProcessRunner.run(["/usr/bin/xcode-select", "--install"], timeout: 15) }
     deps.hasRelay = { web.hasRelay }
     deps.startTalos = { needsServer in await startTalos(model: model, needsServer: needsServer) }
-    deps.copyDetails = { reason, step in copyDetails(reason: reason, step: step) }
+    deps.copyDetails = { reason, step in copyDetails(reason: reason, step: step, talosHome: model.workersHome) }
     deps.join = JoinLive.deps(model: model, configureWeb: { web.configure(relayUrl: $0, configEnv: $1) })
     deps.restartAgent = { model.restartToApply() }
-    deps.showTalos = { if web.hasRelay { web.show() } else { model.notice = MacSettingsText.noRelayYet } }
+    deps.showTalos = { web.show() }
     // the hello is asked of the bridge, never typed into a chat: pending until the bridge has taken it (HelloDelivery)
     deps.requestHello = { phone in
       HelloDelivery.save(HelloDelivery.Pending(phoneConnected: phone), home: home)
@@ -70,25 +70,46 @@ enum OnboardingLive {
       phase: { sup.status.phase }, unreachable: { sup.status.agentUnreachable },
       begin: { model.beginSession(model) }, whyNot: { model.notice },
       statusData: { FileManager.default.contents(atPath: model.workersHome + "/status.json") },
-      needsServer: needsServer, bound: bound, interval: interval)
+      needsServer: needsServer, bound: bound, interval: interval,
+      // read from the supervisor's own status (it re-reads desktop.json at every start and every few seconds), never held from launch
+      mainOnSdk: { sup.status.mainRuntime == .sdk }, sdkUp: { sup.status.sdkMainUp },
+      supervisorStatus: { FileManager.default.contents(atPath: model.workersHome + "/" + supervisorStatusFile) },
+      sealFacts: {
+        .init(
+          seal: FileManager.default.contents(atPath: SdkHostFacts.sealPath(talosHome: model.workersHome)),
+          why: FileManager.default.contents(atPath: SdkHostFacts.whyPath(talosHome: model.workersHome, key: SdkHostFacts.whySealKey)).flatMap { String(data: $0, encoding: .utf8) })
+      })
   }
+
+  /// The supervisor's own status file in the talos home (the bridge's supervisor writes it): where a start that failed on the SDK says so.
+  static let supervisorStatusFile = "supervisor-status.json"
 
   /// The wait itself, on closures so a test drives it. A start that arrives while the agent is still stopping is dropped by the supervisor:
   /// when the phase then settles with no reason, the start is asked for once more. A status from a bridge that began before our start
   /// does not count.
+  /// On the SDK a stop the supervisor wrote after this start began (`start_failed`, `crash_loop`: `supervisorStatus`, read each look) ends the wait at once
+  /// with its plain sentence (`SdkMainStop`); the phase stays idle there, so nothing else would say it.
+  /// With Main on the SDK (`mainOnSdk`, read each look) no pane ever runs and the phase stays idle: the agent counts as running when the SDK host
+  /// says Main is up (`sdkUp`), and as starting until then. The supervisor is still asked to start once, since that is what settles it on the SDK.
   static func waitForStart(
     phase: () -> Supervisor.Phase, unreachable: () -> Bool, begin: () -> Bool, whyNot: () -> String, statusData: () -> Data?,
-    needsServer: Bool, bound: TimeInterval, interval: TimeInterval, grace: TimeInterval = 3, now: () -> Date = Date.init
+    needsServer: Bool, bound: TimeInterval, interval: TimeInterval, grace: TimeInterval = 3, now: () -> Date = Date.init,
+    mainOnSdk: () -> Bool = { false }, sdkUp: () -> Bool = { false }, supervisorStatus: () -> Data? = { nil },
+    sealFacts: () -> SdkMainHold.SealFacts = { .init(seal: nil, why: nil) }
   ) async -> String? {
     let began = now()
     var notBefore: Date?
+    // The supervisor restamps `updated` at every republish of the same status, so a stop from an earlier try could read as new: it is told
+    // apart by its start id (one per launch), the one on file when this wait began.
+    let oldStartId = SdkMainStop.startId(of: supervisorStatus())
     let first = phase()
     // The supervisor's start is queued, so right after `begin()` the phase still reads what it read before (a failure from the last try).
     // A not-running reason counts only once the phase has moved off that pre-start value, or once `grace` has passed: a start that fails
     // again the same way before it ever reads `.starting` writes an equal phase, and the owner must not wait out the bound for it.
-    var left = first.pairingState == .running
+    let upAlready = first.pairingState == .running || (mainOnSdk() && sdkUp())
+    var left = upAlready
     let startedWhileStopping = first == .stopping
-    if first.pairingState != .running {
+    if !upAlready {
       guard begin() else { let n = whyNot(); return n.isEmpty ? OnboardingCopy.startNotStarted : n }
       notBefore = began
     }
@@ -97,7 +118,16 @@ enum OnboardingLive {
     while !Task.isCancelled {
       let p = phase()
       if p != first { left = true }
-      let agent = p.pairingState
+      var agent = p.pairingState
+      if mainOnSdk() {
+        if !sdkUp(), let stop = SdkMainStop.read(supervisorStatus(), notBefore: notBefore, ignoringStartId: oldStartId) { return stop.sentence }
+        // a start the bridge holds for a reason that waiting will not change (the app's seal) says so now, not "taking too long" at the bound; it counts even when it was already on file when this wait began, but only while the app itself says the seal is bad now (a stale note after the app reopened does not)
+        if !sdkUp(), let hold = SdkMainHold.read(supervisorStatus(), facts: sealFacts(), now: now()) { return hold.sentence }
+        // a reason the supervisor gave (an invalid runtime, say) still ends the wait; otherwise the host's word is the only one that counts
+        var gaveReason = false
+        if case .notRunning(let why) = agent, why != nil { gaveReason = true }
+        if !gaveReason { agent = sdkUp() ? .running : .starting }
+      }
       bridge = AgentStartWait.bridgeRead(statusData(), now: now(), notBefore: notBefore)
       switch AgentStartWait.verdict(agent: agent, bridgeOnline: bridge == .healthy, needsServer: needsServer) {
       case .up: return nil
@@ -118,12 +148,34 @@ enum OnboardingLive {
   }
 
   /// "Copy details" from a screen that failed: a redacted block (version, step, the sentence on screen; home folder as ~, no user name) goes
-  /// on the pasteboard. Nothing is opened and nothing is sent.
+  /// on the pasteboard. A failed start adds what the supervisor wrote (`startDetails`). Nothing is opened and nothing is sent.
   static func copyDetails(
     reason: String?, step: String, version: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
-    home: String = NSHomeDirectory(), user: String = NSUserName(), pasteboard: NSPasteboard = .general
+    home: String = NSHomeDirectory(), user: String = NSUserName(), pasteboard: NSPasteboard = .general, talosHome: String? = nil
   ) {
-    SignInAction.copy(DetailsBlock.block(step: step, reason: reason, version: version, home: home, user: user), to: pasteboard)
+    let extra = step == OnboardingCopy.startTitle ? talosHome.map(startDetails) ?? [] : []
+    SignInAction.copy(DetailsBlock.block(step: step, reason: reason, version: version, home: home, user: user, extra: extra), to: pasteboard)
+  }
+
+  /// What a failed start adds to the copied details, short: the supervisor's stop reason, its note and refusal stage (`supervisor-status.json`),
+  /// and the last error line of the home's `bridge.log` (its last 64 KB).
+  static func startDetails(talosHome: String) -> [String] {
+    var lines: [String] = []
+    if let stop = SdkMainStop.read(FileManager.default.contents(atPath: talosHome + "/" + supervisorStatusFile), reasons: ["start_failed", "crash_loop", "user", "model_changed"]) {
+      lines.append("Supervisor stop: \(stop.reason)")
+      if let note = stop.note { lines.append("Supervisor note: \(note)") }
+      if let stage = stop.stage { lines.append("Stage: \(stage)") }
+    }
+    if let tail = tailOfFile(talosHome + "/" + BridgeLogTail.file, bytes: 65_536), let err = BridgeLogTail.lastError(tail) { lines.append(BridgeLogTail.detailLine(err)) }
+    return lines
+  }
+
+  private static func tailOfFile(_ path: String, bytes: Int) -> Data? {
+    guard let h = FileHandle(forReadingAtPath: path) else { return nil }
+    defer { try? h.close() }
+    guard let size = try? h.seekToEnd() else { return nil }
+    try? h.seek(toOffset: size > UInt64(bytes) ? size - UInt64(bytes) : 0)
+    return try? h.readToEnd()
   }
 
   /// Talos's code and tools, then the agent's folder (its one installer run adds the scheduler too). Each step is the existing one; this reports how far it is.

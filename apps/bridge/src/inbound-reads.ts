@@ -43,9 +43,13 @@ export const readsFrames = {
         if (!owner.ok) return this.ownerFailed(it, owner)
         if (this.refuseReplay(id, 'read')) return
         ctx.store.markSeen(id, ctx.clock.now(), 'ok')
-        // an upload fetches up to 50 MB: it runs beside the queue (verified and marked seen first), so the reads behind it
-        // are not held, and its own cap of two at once (src/files/put.ts) is what limits it
-        if (it.frame.type === 'files.put' || it.frame.type === 'readiness.request') void this.answerRead(it.frame)
+        // Slow reads run beside the queue after verification. The upload and voice services bound their own work.
+        if (
+          it.frame.type === 'files.put' ||
+          it.frame.type === 'readiness.request' ||
+          (it.frame.type === 'voice.local' && it.frame.action === 'sample')
+        )
+          void this.answerRead(it.frame)
         else await this.answerRead(it.frame)
       })
       .catch((e) => {

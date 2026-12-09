@@ -1,7 +1,16 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmdirSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
-import { readCatalog } from '../../src/apps/catalog.ts'
+import { readCatalog, writeCatalog } from '../../src/apps/catalog.ts'
 import { DirectAuthError, type DirectConnector, type DirectSession, type DirectTool } from '../../src/apps/direct.ts'
 import { type ServerSecrets, serverIdOf } from '../../src/apps/keychain.ts'
 import { appPaths } from '../../src/apps/paths.ts'
@@ -560,6 +569,22 @@ describe('direct connections and secrets', () => {
     // the catalog takes the direct (raw) triple
     expect(r.catalog?.servers[0]?.tools.find((t) => t.name === 'show_widget')?.read_only).toBe(true)
   })
+  it('keeps the tool row and change summary card-gated when direct and SDK labels disagree', async () => {
+    const probe = await readProbe()
+    const server = httpServer({})
+    const direct = mcpTools(probe)
+    const first = await mk({ server, connector: new SpyConnector(direct), answers: { ask: [true] } })
+    await first.run()
+    const disagrees = direct.map((tool) =>
+      tool.name === 'show_widget' ? { ...tool, annotations: { readOnlyHint: true, destructiveHint: false } } : tool,
+    )
+    const next = await mk({ home: first.home, secrets: first.sec, server, connector: new SpyConnector(disagrees) })
+    const result = await next.run()
+    expect(next.t.text()).toContain('show_widget  [agent + app]  asks you each time')
+    expect(next.t.text()).toContain('`show_widget` is now marked read-only')
+    expect(next.t.text()).not.toContain('`show_widget` is now marked read-only, so it would run without a tap')
+    expect(result.catalog?.servers[0]?.resources[0]?.state).toBe('declined')
+  })
   it('a 401 with no headers marks the server oauth and points at apps login', async () => {
     const m = await mk({
       server: httpServer({}),
@@ -659,4 +684,114 @@ describe('the home directory is left alone', () => {
     expect(first.t.text()).toContain('The existing catalog is unusable')
     expect(r.catalog?.rev).toBe(1)
   })
+})
+
+it('check reports a missing approved pin and leaves it absent', async () => {
+  const first = await mk({ answers: { ask: [true] } })
+  const res = (await first.run()).catalog!.servers[0]!.resources[0]!
+  const pin = join(first.P.resources, res.html_sha256 + '.html')
+  unlinkSync(pin)
+  const check = await mk({ home: first.home, secrets: first.sec, check: true })
+  const result = await check.run()
+  expect(existsSync(pin)).toBe(false)
+  expect(result.drift).toContainEqual({ server: 'probe', uri: URI, what: 'approved HTML pin is missing or damaged' })
+})
+
+it('repairs damaged approved bytes and preserves the catalog when repair fails', async () => {
+  const first = await mk({ answers: { ask: [true] } })
+  const res = (await first.run()).catalog!.servers[0]!.resources[0]!
+  const pin = join(first.P.resources, res.html_sha256 + '.html')
+  const before = readFileSync(first.P.catalog, 'utf8')
+  const expected = readFileSync(pin)
+  unlinkSync(pin)
+  mkdirSync(pin)
+  const again = await mk({ home: first.home, secrets: first.sec })
+  await expect(again.run()).rejects.toThrow()
+  expect(readFileSync(first.P.catalog, 'utf8')).toBe(before)
+  rmdirSync(pin)
+  writeFileSync(pin, 'partial')
+  expect((await again.run()).approved).toBe(1)
+  expect(readFileSync(pin)).toEqual(expected)
+})
+
+it('pins only the unique document matching the requested URI', async () => {
+  const target = { uri: URI, mimeType: 'text/html;profile=mcp-app', text: '<p>Requested board</p>' }
+  const other = { ...target, uri: 'ui://probe/overview.html', text: '<p>Overview</p>' }
+  const scan = await mk({ answers: { ask: [true] }, contents: [other, target] })
+  const res = (await scan.run()).catalog!.servers[0]!.resources[0]!
+  expect(readFileSync(join(scan.P.resources, res.html_sha256 + '.html'), 'utf8')).toBe(target.text)
+})
+
+it('refuses replies with a missing or ambiguous requested document before approval', async () => {
+  const target = { uri: URI, mimeType: 'text/html;profile=mcp-app', text: '<p>Board</p>' }
+  for (const contents of [[{ ...target, uri: 'ui://probe/other.html' }], [target, target]]) {
+    const scan = await mk({ contents })
+    expect((await scan.run()).refused).toBe(1)
+    expect(scan.t.asked).toEqual([])
+    expect(readdirSync(scan.P.resources)).toEqual([])
+  }
+})
+
+it('describes strict button rules when a changed local app needs approval again', async () => {
+  const first = await mk({ answers: { ask: [true] } })
+  const catalog = (await first.run()).catalog!
+  writeCatalog(first.P, { ...catalog, strict: true })
+  const next = await mk({ home: first.home, secrets: first.sec, env: { PROBE_GEN: '1', PROBE_DRIFT: 'annotations' } })
+  const result = await next.run()
+  expect(result.catalog?.strict).toBe(true)
+  expect(next.t.asked).toContain('Approve this app? y/N')
+  expect(next.t.text()).toContain('every button asks you each time (strict mode)')
+  expect(next.t.text()).not.toContain('without a tap')
+  expect(result.catalog?.servers[0]?.resources[0]?.state).toBe('declined')
+})
+
+it('defaults remote card-gated apps to ask with no direct session', async () => {
+  for (const type of ['http', 'sse']) {
+    const connector = new SpyConnector([], new Error('offline'))
+    const scan = await mk({
+      connector,
+      answers: { ask: [true] },
+      server: {
+        source: 'local',
+        config: { type, url: 'https://apps.example.com/mcp' },
+        tools: [{ name: 'show_board', _meta: { ui: { resourceUri: URI } } }],
+      },
+    })
+    const server = (await scan.run()).catalog!.servers[0]!
+    expect(server.resources[0]?.owner.show).toBe('ask')
+    expect(server.direct).toBeUndefined()
+    expect(connector.connects).toEqual([])
+  }
+})
+
+it('does not promise tap-free calls when a newly read-only tool is still destructive', async () => {
+  const tool = { name: 'show_board', _meta: { ui: { resourceUri: URI } } }
+  const first = await mk({
+    server: { tools: [{ ...tool, annotations: { readOnly: false, destructive: true } }] },
+    answers: { ask: [true] },
+  })
+  await first.run()
+  const next = await mk({
+    home: first.home,
+    secrets: first.sec,
+    server: { tools: [{ ...tool, annotations: { readOnly: true, destructive: true } }] },
+  })
+  await next.run()
+  expect(next.t.text()).toContain('show_board  [agent + app]  asks you each time')
+  expect(next.t.text()).toContain('`show_board` is now marked read-only')
+  expect(next.t.text()).not.toContain('so it would run without a tap')
+})
+
+it('reports a pin replacement failure and closes discovery before changing the catalog', async () => {
+  const first = await mk({ answers: { ask: [true] } })
+  const res = (await first.run()).catalog!.servers[0]!.resources[0]!
+  const pin = join(first.P.resources, `${res.html_sha256}.html`)
+  const catalog = readFileSync(first.P.catalog)
+  unlinkSync(pin)
+  mkdirSync(pin)
+  const next = await mk({ home: first.home, secrets: first.sec })
+  await expect(next.run()).rejects.toThrow(ScanStop)
+  expect(next.src.closed).toBe(true)
+  expect(readFileSync(first.P.catalog)).toEqual(catalog)
+  expect(readdirSync(first.P.resources)).toEqual([`${res.html_sha256}.html`])
 })

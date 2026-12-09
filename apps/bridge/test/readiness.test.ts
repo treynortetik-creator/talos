@@ -43,6 +43,13 @@ describe('local Claude initialization', () => {
     expect(max.planLabel).toBe('Claude Max Subscription')
   })
 
+  test('ready --json says "not signed in" for a never-signed-in Claude (#870)', () => {
+    const never = accountReport({ apiProvider: 'firstParty', tokenSource: 'none', apiKeySource: 'none' } as never)
+    expect(never.signedIn).toBe(false)
+    expect(never.problem).toContain('not signed in yet')
+    expect(never.problem).not.toContain('ANTHROPIC_AUTH_TOKEN')
+  })
+
   test('distinguishes signed out, unknown and non-subscription authentication', () => {
     expect(accountReport(undefined).signedIn).toBeNull()
     expect(accountReport({ tokenSource: 'none', apiKeySource: 'none' }).signedIn).toBe(false)
@@ -110,29 +117,38 @@ test('doctor accepts the subscription token verified by the readiness probe', as
   expect(rows.find((row) => row.name === 'Claude account')?.level).toBe('ok')
 })
 
-test('doctor with the test preload never invokes the owner’s Claude when HOME and PATH are omitted', async () => {
-  const home = mkdtempSync(join(tmpdir(), 'doctor-owner-'))
-  const bin = join(home, '.local', 'bin')
-  const childTmp = join(home, 'tmp')
-  try {
-    mkdirSync(bin, { recursive: true })
-    mkdirSync(childTmp)
-    const marker = join(home, 'spawned')
-    writeFileSync(join(bin, 'claude'), `#!/bin/sh\necho "$*" >> "${marker}"\nexit 1\n`, { mode: 0o700 })
-    // Start with the scratch HOME so homedir() sees it even for callers that supply an empty environment.
-    const child = Bun.spawn([process.execPath, 'test', './test/permission-restart-doctor.test.ts'], {
-      cwd: join(import.meta.dir, '..'),
-      env: { ...process.env, HOME: home, TMPDIR: childTmp },
-      stdout: 'ignore',
-      stderr: 'pipe',
-    })
-    const [code, errors] = await Promise.all([child.exited, new Response(child.stderr).text()])
-    expect(existsSync(marker) ? readFileSync(marker, 'utf8') : '').toBe('')
-    expect(code, errors).toBe(0)
-  } finally {
-    rmSync(home, { recursive: true, force: true })
-  }
-})
+test(
+  'doctor with the test preload never invokes the owner’s Claude when HOME and PATH are omitted',
+  async () => {
+    const home = mkdtempSync(join(tmpdir(), 'doctor-$owner-'))
+    const bin = join(home, '.local', 'bin')
+    const childTmp = join(home, 'tmp')
+    try {
+      mkdirSync(bin, { recursive: true })
+      mkdirSync(childTmp)
+      const executable = join(bin, 'claude')
+      const marker = `${executable}.calls`
+      writeFileSync(executable, '#!/bin/sh\nprintf "%s\\n" "$*" >> "$0.calls"\nexit 1\n', { mode: 0o700 })
+      // Prove the recorder observes a real invocation before using its silence as evidence.
+      Bun.spawnSync([executable, '--version'])
+      expect(readFileSync(marker, 'utf8')).toBe('--version\n')
+      rmSync(marker)
+      // Start with the scratch HOME so homedir() sees it even for callers that supply an empty environment.
+      const child = Bun.spawn([process.execPath, 'test', './test/permission-restart-doctor.test.ts'], {
+        cwd: join(import.meta.dir, '..'),
+        env: { ...process.env, HOME: home, TMPDIR: childTmp },
+        stdout: 'ignore',
+        stderr: 'pipe',
+      })
+      const [code, errors] = await Promise.all([child.exited, new Response(child.stderr).text()])
+      expect(existsSync(marker) ? readFileSync(marker, 'utf8') : '').toBe('')
+      expect(code, errors).toBe(0)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  },
+  t(30_000),
+)
 
 test(
   'ready and doctor read Main’s configuration and initialize the installed Claude without a model turn',

@@ -32,8 +32,10 @@ final class JoinCalls: @unchecked Sendable {
 
 @MainActor
 final class JoinWorld {
+  var hasServerAtLaunch = false
   var addressChanges = 0
   var restarts = 0
+  var hostedMainRunning = false
   var scrubbed: [[String]] = []
   var copied: [String] = []
   var logs: [String] = []
@@ -53,10 +55,11 @@ struct OnboardingJoinGuiTests {
     (TestTemp.base as NSString).appendingPathComponent("talos-ob-join-" + UUID().uuidString.prefix(8))
   }
 
-  func make(_ answers: [JoinRun], env: String? = nil) -> (OnboardingCoordinator, JoinCalls, JoinWorld, Counts, String) {
+  func make(_ answers: [JoinRun], env: String? = nil, existingServer: Bool = true) -> (OnboardingCoordinator, JoinCalls, JoinWorld, Counts, String) {
     let calls = JoinCalls(answers)
     let w = JoinWorld()
     w.env = env
+    w.hasServerAtLaunch = existingServer
     let c = Counts()
     let h = home()
     var d = OnboardingCoordinator.Deps(pairing: FakePairing())
@@ -71,7 +74,7 @@ struct OnboardingJoinGuiTests {
     }
     d.macPairing = c.mac
     d.thisMacPinned = { true }
-    d.hasRelay = { w.addressChanges > 0 }  // the window has a server once a join set it
+    d.hasRelay = { w.hasServerAtLaunch || w.addressChanges > 0 }
     d.restartAgent = { w.restarts += 1 }
     d.showTalos = { c.shown += 1 }
     d.requestHello = { c.hellos.append($0) }
@@ -92,10 +95,35 @@ struct OnboardingJoinGuiTests {
         return calls.next()
       },
       addressChanged: { w.addressChanges += 1 }, bridgeEnv: { w.env }, copy: { w.copied.append($0) }, log: { w.logs.append($0) },
-      scrubPasteboard: { w.scrubbed.append($0) })
+      scrubPasteboard: { w.scrubbed.append($0) }, hostedMainRunning: { w.hostedMainRunning })
     let co = OnboardingCoordinator(deps: d)
+    // The late-join cases exercise a Mac whose old server configuration was removed before Start.
+    w.hasServerAtLaunch = false
     pressStartWhenLit(co)
     return (co, calls, w, c, h)
+  }
+
+  @Test func freshMacRequiresAnInviteChoiceBeforeStarting() async {
+    let why = "This invite has expired."
+    let (co, calls, w, c, h) = make([JoinRun(outcome: .refused(why: why), details: ""), ok()], existingServer: false)
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    co.send(.getStarted)
+    #expect(await pumpUntil(3) { co.flow.step == .join })
+    co.join.edit("not a link")
+    co.join.send(.join)
+    co.actions.joinDone()
+    #expect(calls.runs.isEmpty && c.agentStarts == 0 && co.flow.step == .join)
+    co.join.edit(link)
+    co.join.send(.join)
+    #expect(await pumpUntil(3) { co.join.screen.phase == .refused(why: why) })
+    co.actions.joinDone()
+    #expect(co.flow.step == .join && c.agentStarts == 0)
+    co.join.send(.tryAgain)
+    co.join.send(.join)
+    #expect(await pumpUntil(3) { co.join.screen.phase == .joined(host: "relay.example.com") })
+    co.actions.joinDone()
+    #expect(await pumpUntil(3) { co.flow.step == .phone })
+    #expect(c.startNeedsServer == [true] && w.restarts == 0)
   }
 
   func atJoin(_ co: OnboardingCoordinator) async {
@@ -137,6 +165,20 @@ struct OnboardingJoinGuiTests {
     #expect(c.shown == 0 && c.closed == 0, "setup is not over: the phone step is still to come")
     co.actions.chooseThisMacOnly()
     #expect(co.flow.step == .hello && c.shown == 1 && c.hellos == [false])
+  }
+
+  @Test func joiningTheFirstRelayLeavesHostedMainRunning() async {
+    let (co, _, world, counts, h) = make([ok()])
+    defer { try? FileManager.default.removeItem(atPath: h) }
+    world.hostedMainRunning = true
+    await atJoin(co)
+    co.join.edit(link)
+    co.join.send(.join)
+    #expect(await pumpUntil(5) { co.join.screen.phase == .joined(host: "relay.example.com") })
+    co.actions.joinDone()
+    #expect(await pumpUntil(5) { co.flow.step == .phone })
+    #expect(world.restarts == 0)
+    #expect(counts.startNeedsServer == [false, true])
   }
 
   @Test func aRefusalShowsItsSentenceAndChangesNothingInTheApp() async {

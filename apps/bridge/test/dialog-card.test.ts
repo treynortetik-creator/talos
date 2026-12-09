@@ -35,6 +35,7 @@ import {
 } from '@talos-app/protocol'
 import { fakeClock, mkFrame, t } from '@talos-app/testkit'
 import { DialogCards, REOFFER_GRACE_MS } from '../src/dialog-card.ts'
+import { cardCreateFrame } from '../src/frames-out.ts'
 import { advanceSteps, type Harness, pushCardResolvePastRelay, sleep, startHarness, waitFor } from './helpers.ts'
 
 // the waits of one test (the harness, ticks, answers) add up past bun's 5 s default
@@ -155,15 +156,17 @@ function writeMacFile(x: Harness, id: string, name: string, body: unknown) {
 
 const fromBridge = (x: Harness, type: string) =>
   x.relay.frames.filter((r) => r.direction === 'from_bridge' && r.raw.type === type).map((r) => r.raw)
+// A durable retry keeps its frame id. A fresh publication of the same card or message reaches the app again.
+const publications = <T extends { id: string }>(frames: T[]) => [...new Map(frames.map((f) => [f.id, f])).values()]
 const dialogCards = (x: Harness) =>
-  fromBridge(x, 'card.create')
-    .map((r) => r.card as CardT)
+  publications(x.relay.rec.of('card.create', 'from_bridge'))
+    .map((f) => f.card)
     .filter((c) => c.kind === 'dialog')
 const updates = (x: Harness, id: string) => fromBridge(x, 'card.update').filter((r) => r.card_id === id)
 const lastUpdate = (x: Harness, id: string) => updates(x, id).at(-1) as Upd | undefined
 const errors = (x: Harness) => fromBridge(x, 'error')
 const notices = (x: Harness) =>
-  fromBridge(x, 'reply')
+  publications(x.relay.rec.of('reply', 'from_bridge'))
     .map((r) => r.message as { text: string; author: string })
     .filter((m) => m.author === 'system')
 
@@ -1008,14 +1011,36 @@ describe('a question left standing (L14)', () => {
     await advanceSteps(clock, REOFFER_GRACE_MS + 5000)
     await waitFor(() => waitingLine(x).length === 1, 4000, 'the line')
     await advanceSteps(clock, 5 * 60_000)
+    const notice = await x.relay.rec.expectFrame('reply', (f) => f.message.text?.includes('is waiting on a') === true, {
+      direction: 'from_bridge',
+    })
+    await x.bridge.ctx.transport.sendDurable(notice)
     // timing-ok: negative window: still exactly one
     await sleep(100)
     expect(waitingLine(x)).toHaveLength(1)
   })
 
-  /** The Mac's report for a tap it never got to (it was away): nothing written, so after DIALOG_RESULT_WAIT_MS the card ends "not confirmed". */
   const cardsOf = (x: Harness, dialogId: string) => dialogCards(x).filter((c) => dialogOf(c)?.dialog_id === dialogId)
   const pending = (x: Harness) => dialogCards(x).filter((c) => x.bridge.ctx.ledger.get(c.id)?.state === 'pending')
+
+  test('a delivery retry counts once but a fresh create for the same card reaches the app again', async () => {
+    const x = await start()
+    const card = await show(x, trust(x))
+    const create = await x.relay.rec.expectFrame('card.create', (f) => f.card.id === card.id, {
+      direction: 'from_bridge',
+    })
+    await cardFile(x, { card_id: card.id })
+    await x.bridge.ctx.transport.sendDurable(create)
+    const attempts = x.relay.rec.of('card.create', 'from_bridge').filter((f) => f.id === create.id)
+    expect(attempts.length).toBeGreaterThanOrEqual(2)
+    const republished = cardCreateFrame(now(x), card)
+    await x.bridge.ctx.transport.sendDurable(republished)
+    await x.app.rec.expectFrame('card.create', (f) => f.id === republished.id, { direction: 'in' })
+
+    const delivered = x.app.rec.of('card.create', 'in').map((f) => f.card.id)
+    expect(delivered).toEqual([card.id, card.id])
+    expect(cardsOf(x, TRIP_ID).map((c) => c.id)).toEqual(delivered)
+  })
 
   test(
     'a card that ended with no report from the Mac gets ONE replacement while the same dialog is on the pane, and never a third',

@@ -91,3 +91,21 @@ describe('Enter in the message box', () => {
     expect(box.value).toBe('some words')
   })
 })
+
+it('lets Safari confirm IME text with the Commands list open', async () => {
+  const { getSessionController } = await import('../../src/features/session/store.ts')
+  pointer(false)
+  const client = createFakeClient()
+  const run = vi.spyOn(getSessionController(client), 'runPalette')
+  render(
+    <ClientProvider client={client}>
+      <Composer threadId="ime-test" />
+    </ClientProvider>,
+  )
+  const box = screen.getByLabelText('Message')
+  await userEvent.type(box, '/comp')
+  expect(screen.getByRole('listbox', { name: 'Commands' })).toBeTruthy()
+  const allowed = fireEvent.keyDown(box, { key: 'Enter', keyCode: 229, isComposing: false })
+  expect.soft(allowed).toBe(true)
+  expect(run).not.toHaveBeenCalled()
+})

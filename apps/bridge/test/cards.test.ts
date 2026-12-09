@@ -694,3 +694,70 @@ describe('an in-app tap made before the Mac slept', () => {
     expect(await errFor(String(signed.id))).toBe('card_expired')
   })
 })
+
+test('a later owner message stays unanswered when a card send completes', async () => {
+  h = await startHarness()
+  const ctx = h.bridge.ctx
+  await h.app.sendMessage('general', 'First question')
+  await h.waitNotes(1)
+  const first = h.notes[0]!.meta.message_id
+  expect(ctx.seen.unansweredIds('general')).toContain(first)
+  let later: string
+  const send = ctx.transport.sendDurable.bind(ctx.transport)
+  ctx.transport.sendDurable = async (frame) => {
+    const result = await send(frame)
+    if (frame.type === 'card.create') {
+      await h.app.sendMessage('general', 'One more question')
+      await h.waitNotes(2)
+      const note = h.notes.find((n) => n.content.includes('One more question'))
+      if (!note) throw new Error('Later owner message was not delivered')
+      later = note.meta.message_id
+      expect(ctx.seen.unansweredIds('general')).toContain(later)
+    }
+    return result
+  }
+  await makeCard()
+  expect(ctx.seen.unansweredIds('general')).toEqual(new Set([later!]))
+})
+
+test('an acknowledged card succeeds even if saving the answer receipt fails', async () => {
+  h = await startHarness()
+  await h.app.sendMessage('general', 'First question')
+  await h.waitNotes(1)
+  const ctx = h.bridge.ctx
+  const first = h.notes[0]!.meta.message_id
+  expect(ctx.seen.unansweredIds('general')).toEqual(new Set([first]))
+  const set = ctx.store.kvSet.bind(ctx.store)
+  let failed = false
+  ctx.store.kvSet = (key, value) => {
+    if (key === 'unanswered_v1' && !failed) {
+      failed = true
+      throw new Error('could not save the answer receipt')
+    }
+    set(key, value)
+  }
+  const res = await h.bridge.callTool('card', cardArgs())
+  const { card } = await h.relay.expectFrame('card.create', undefined, { direction: 'from_bridge' })
+  expect(failed).toBe(true)
+  expect(res.isError, res.content[0]?.text).toBeFalsy()
+  expect(res.content[0]?.text).toContain(`card ${card.id} pending`)
+  expect(ctx.ledger.get(card.id)?.state).toBe('pending')
+  expect(ctx.seen.unansweredIds('general')).toEqual(new Set([first]))
+})
+
+test('a relay-rejected card leaves the owner message unanswered', async () => {
+  h = await startHarness({
+    relay: {
+      rejectBridgeFrame: (frame) =>
+        frame.type === 'card.create' ? { code: 'bad_frame', message: 'card rejected' } : undefined,
+    },
+  })
+  await h.app.sendMessage('general', 'First question')
+  await h.waitNotes(1)
+  const res = await h.bridge.callTool('card', cardArgs())
+  expect(res.isError).toBe(true)
+  expect(res.content[0]?.text).toContain('card rejected')
+  const { card } = await h.relay.expectFrame('card.create', undefined, { direction: 'from_bridge' })
+  expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('expired')
+  expect(h.bridge.ctx.seen.unansweredIds('general')).toEqual(new Set([h.notes[0]!.meta.message_id]))
+})

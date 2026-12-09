@@ -99,6 +99,7 @@ function Card({
       </div>
       <HtmlFrameCard
         name={page.title}
+        published
         frameSrc={pageFrameUrl(page.id)}
         newTabHref={pagePageUrl(page.id)}
         downloadHref={pageDownloadUrl(page.id)}

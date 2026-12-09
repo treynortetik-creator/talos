@@ -14,7 +14,8 @@
 //   local    `projects[<folder>].mcpServers` of the same file(s), under the folder as given and as it really is
 //   project  the thread folder's `.mcp.json` (both shapes: `{ "mcpServers": {…} }` and the table itself), only once approved
 //   plugin   `plugin:<plugin>:<server>`, from an installed plugin that is switched on in the owner's settings.json
-// Precedence is Claude Code's: local over user over project, so a `.mcp.json` the folder ships never shadows the owner's own.
+// Precedence in Claude Code 2.1.337 (checked against the real CLI): local over project over user. A project server of the same name as a
+// user one wins, once approved (headless: approved unless rejected), so approval is judged by the project definition's name.
 import {
   accessSync,
   chmodSync,
@@ -222,6 +223,8 @@ export type OwnerCatalog = {
   approved: (name: string) => boolean
   /** Project servers left out because their `.mcp.json` sits where a session can write: name to why. */
   skipped: Map<string, string>
+  /** Every name some read `.mcp.json` defines, before a user or local server of the same name replaces it in `entries`. */
+  projectNames: Set<string>
 }
 
 /**
@@ -248,6 +251,7 @@ export function ownerMcpCatalog(o: {
   if ('problem' in k) return k
   const out = new Map<string, McpEntry>()
   const skipped = new Map<string, string>()
+  const projectNames = new Set<string>()
   const top = real(o.cwd)
   // project scope: every .mcp.json from the folder up; a nearer one is not replaced by a farther one
   for (let d = top; ; d = dirname(d)) {
@@ -257,7 +261,10 @@ export function ownerMcpCatalog(o: {
       const unsafe = o.writable?.some((w) => inWritable(d, [w]) && !(d === top && w === top))
       for (const [n, v] of tableOrSelf(f))
         if (unsafe) skipped.set(n, 'its .mcp.json is in a folder a session can write')
-        else if (!out.has(n)) out.set(n, { def: v, scope: 'project', unfillable: false })
+        else {
+          projectNames.add(n)
+          if (!out.has(n)) out.set(n, { def: v, scope: 'project', unfillable: false })
+        }
     }
     if (dirname(d) === d) break
   }
@@ -296,7 +303,7 @@ export function ownerMcpCatalog(o: {
   out.delete(WORKER_MCP_APP)
   skipped.delete(WORKER_MCP_APP) // talos-app is read from the agent folder on its own, and checked whole
   for (const n of out.keys()) skipped.delete(n)
-  return { entries: out, approved: (n) => !disabled.has(n) && (all || enabled.has(n)), skipped }
+  return { entries: out, approved: (n) => !disabled.has(n) && (all || enabled.has(n)), skipped, projectNames }
 }
 
 /** Every server a session started in `cwd` could use, by name, with its definition. */

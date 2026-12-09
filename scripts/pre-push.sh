@@ -10,6 +10,7 @@
 # A handoff branch (refs/heads/handoff/<machine>/<name>) gets part 1 only: a machine that cannot gate hands its work to one
 # that can, which lands it with `scripts/gate.sh --push --from` (the whole gate, then main). No other branch is spared part 2,
 # but a plain cloud/* branch built on sdk is measured from sdk and gets the fast gate on that range (see the plain-branch block).
+# A push of refs/heads/burn (that exact ref, the integration branch) gets part 1 and then gate.sh --checks-only, outside the heavy lock; burn lands on main through `gate.sh --push`, the whole gate.
 # A push of refs/heads/sdk and nothing else gets the light gate (gate.sh --light: the checks, the related Vitest files and the affected bridge bun files; see the end).
 # The gate reads files on disk, so they must be the ones being pushed: uncommitted edits, or another branch checked out, refuse
 # the push. Git gives the hook one line per ref on stdin: <local ref> <local sha> <remote ref> <remote sha>.
@@ -256,7 +257,7 @@ if [ "$FLEET_N" != 0 ]; then
   echo "pre-push: a fleet status line: the checks passed; no gate runs for it" >&2
   exit 0
 fi
-ANY=0 ALL=0 SHAS="" GATE_BASE="" HANDOFF=0
+ANY=0 ALL=0 SHAS="" GATE_BASE="" HANDOFF=0 BURN=0 BURN_SHA=""
 while read -r _lref lsha rref rsha; do
   [ -n "${lsha:-}" ] || continue
   [ "$lsha" = "$ZERO" ] && continue # deleting a branch: nothing to check
@@ -398,6 +399,30 @@ while read -r _lref lsha rref rsha; do
     continue
     ;;
   esac
+  # The burn integration branch (exactly refs/heads/burn, not burn-* or burn/*): reviewed PRs merge into it, so it holds commits
+  # main lacks and merge commits, and a push to it must not queue on the heavy lock. It gets the personal-data check of every
+  # commit it has that the remote's main has not (always, fail closed), then gate.sh --checks-only below, never the suites: burn
+  # reaches main only through `gate.sh --push`, the whole gate. It must be the only ref in its push.
+  case "$rref" in refs/heads/burn)
+    # burn alone, like the sdk-based cloud branch: another ref beside it would take the normal path and burn's tip would get no checks-only run
+    [ "$(printf '%s\n' "$REFS_IN" | awk 'NF { n++ } END { print n + 0 }')" = 1 ] || {
+      echo "pre-push: REFUSED: push burn on its own (refs/heads/burn gets the checks-only step, and the other refs in this push would not)" >&2
+      exit 1
+    }
+    # measured the way a handoff is: from the remote's main, else (no main here: a push by URL, a single-branch clone) from the old
+    # ref, and only with no base at all the whole tree of its tip
+    if [ -n "$REMOTE_MAIN" ] && b="$(git merge-base "$REMOTE_MAIN" "$lsha" 2>/dev/null)"; then
+      PUSHES="$PUSHES$lsha $b"$'\n'
+    elif b="$(base_of "$lsha" "$rsha")"; then
+      PUSHES="$PUSHES$lsha $b"$'\n'
+    else
+      PUSHES="$PUSHES$lsha none"$'\n'
+    fi
+    BURN=1
+    BURN_SHA="$lsha"
+    continue
+    ;;
+  esac
   ANY=1
   SHAS="$SHAS $lsha"
   # A plain cloud/* branch built on sdk (a Codex cloud job): measured from its merge base with sdk, not from main, whose range
@@ -423,7 +448,7 @@ while read -r _lref lsha rref rsha; do
     ALL=1 # no idea what this push contains: check everything
   fi
 done <<<"$REFS_IN"
-[ "$ANY" = 1 ] || [ "$HANDOFF" = 1 ] || exit 0
+[ "$ANY" = 1 ] || [ "$HANDOFF" = 1 ] || [ "$BURN" = 1 ] || exit 0
 # The "Verified:" trailer (scripts/verified-trailer.sh, the verify skill): each commit says what was driven and where the evidence is,
 # or "none - <reason>". TALOS_VERIFIED_TRAILER=off|observe|enforce (default observe: one line to stderr and to the log for each
 # commit without it, never a refusal, whatever goes wrong inside the check). Only enforce can refuse, and nothing turns it on yet.
@@ -442,10 +467,18 @@ if [ "${VERIFIED_MODE:-observe}" != off ]; then
   fi
 fi
 personal || PERSONAL_RC=1
-if [ "$ANY" = 0 ]; then # handoff branches only: the personal-data check is all they get, and all they need here
+if [ "$ANY" = 0 ]; then # handoff and burn branches only: the personal-data check, and for burn the checks-only step
   [ "$PERSONAL_RC" = 0 ] || { echo "pre-push: REFUSED: the personal-data check failed (above)" >&2; exit 1; }
-  echo "pre-push: a handoff branch: the personal-data check passed; the landing machine runs the gate" >&2
-  exit 0
+  [ "$HANDOFF" = 0 ] || echo "pre-push: a handoff branch: the personal-data check passed; the landing machine runs the gate" >&2
+  [ "$BURN" = 1 ] || exit 0
+  # checks-only reads the files on disk, so they must be burn's tip
+  git diff --quiet "$BURN_SHA" -- || {
+    echo "pre-push: REFUSED: the files on disk aren't what you are pushing (uncommitted edits, or another branch checked out). Commit or stash them, or push from that branch's checkout." >&2
+    exit 1
+  }
+  echo "pre-push: a push of refs/heads/burn: the personal-data check passed; gate.sh --checks-only runs now, outside the heavy lock (the whole gate runs when burn lands on main)" >&2
+  bash scripts/gate.sh --checks-only # no exec: the exit trap still removes the temp files
+  exit $?
 fi
 
 # The gate checks the files on disk, so they must be what is being pushed. Otherwise the push is refused: fail closed.

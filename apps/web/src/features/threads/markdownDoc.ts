@@ -31,7 +31,7 @@ export type Chunk = { text: string; firstHeading: number }
 export type Heading = { level: number; text: string; index: number; chunk: number }
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/
-const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/
+const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*\r?$/
 
 /** Plain text of a heading line: inline markers and link syntax removed, enough for an outline label. */
 const label = (s: string) =>
@@ -64,7 +64,8 @@ export function splitDoc(src: string, chunkBytes = CHUNK_BYTES): { chunks: Chunk
     if (f) {
       const mark = f[1] as string
       if (fence === null) fence = mark
-      else if (mark[0] === fence[0] && mark.length >= fence.length) fence = null
+      else if (mark[0] === fence[0] && mark.length >= fence.length && /^[ \t]*\r?$/.test(line.slice(f[0].length)))
+        fence = null
     } else if (fence === null) {
       const h = HEADING.exec(line)
       if (h)

@@ -39,3 +39,14 @@ describe('Esc in the icon search', () => {
     expect(onOpenChange).not.toHaveBeenCalled()
   })
 })
+
+it('accepting an IME candidate in the name field leaves creation pending', async () => {
+  const client = setup()
+  const patch = vi.spyOn(client, 'patchConfig')
+  renderWith(<ThreadEditor open onOpenChange={() => {}} />, client)
+  const name = screen.getByLabelText('Name')
+  fireEvent.change(name, { target: { value: '旅行' } })
+  fireEvent.compositionStart(name)
+  fireEvent.keyDown(name, { key: 'Enter', isComposing: true, keyCode: 229 })
+  expect(patch).not.toHaveBeenCalled()
+})

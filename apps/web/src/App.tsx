@@ -11,8 +11,10 @@ import { clearAfterSessionEnd, pendingWipe, useSession } from './features/auth/s
 import { startOwnerClient } from './features/auth/startClient.ts'
 import { BugCornerButton } from './features/bugreport/BugButton.tsx'
 import { spendArm } from './features/cards/arm.tsx'
+import { CHECK_SERVER, ConnectionDiagnosis } from './features/health/ConnectionDiagnosis.tsx'
 import { HelpLoading } from './features/help/HelpLoading.tsx'
 import { HELP_PATH } from './features/help/path.ts'
+import { JoinInvitePage } from './features/onboarding/JoinInvitePage.tsx'
 import { RouteTracker } from './features/problems/routes.ts'
 import { refreshNativeOnOpen, startNativeResume } from './features/pwa/nativePush.ts'
 import { resubscribeOnOpen } from './features/pwa/push.ts'
@@ -51,7 +53,6 @@ import { Shell } from './Shell.tsx'
 import { AppErrorBoundary } from './ui/ErrorBoundary.tsx'
 import { Button } from './ui/index.ts'
 import { Mascot } from './ui/Mascot.tsx'
-import { Meander } from './ui/Meander.tsx'
 
 const WelcomeScreen = lazy(() =>
   import('./features/onboarding/WelcomeScreen.tsx').then((m) => ({ default: m.WelcomeScreen })),
@@ -92,12 +93,11 @@ function Splash({ onTrouble }: { onTrouble?: () => void }) {
 function OfflineStart({ onRetry }: { onRetry: () => void }) {
   return (
     <main className="grid min-h-dvh place-items-center bg-bg p-6">
-      <div className="flex max-w-[360px] flex-col items-center gap-4 text-center">
+      <div className="flex w-full max-w-[420px] flex-col items-center gap-4 text-center">
         <Mascot state="worried" size={120} name="Talos" decorative />
         <h1 className="m-0 font-display text-2xl font-semibold">You're offline</h1>
-        <Meander className="w-32" />
         <p className="m-0 text-text-2">Talos can't reach your server yet. Your messages are safe on this device.</p>
-        <Button onClick={onRetry}>Retry</Button>
+        <ConnectionDiagnosis connection="unreachable" step={CHECK_SERVER} onRetry={onRetry} />
       </div>
     </main>
   )
@@ -321,6 +321,7 @@ export function App({ client, storage }: { client: TalosClient; storage: Storage
               <RouteTracker />
               <AudioOnLeave />
               <Routes>
+                <Route path="/join" element={<JoinInvitePage />} />
                 <Route path="/enroll" element={FAKE ? <Navigate to="/" replace /> : <EnrollPage />} />
                 <Route path="/login" element={FAKE ? <Navigate to="/" replace /> : <LoginPage />} />
                 {/* A soft gate on purpose: someone signed out or locked out can still read Help. */}

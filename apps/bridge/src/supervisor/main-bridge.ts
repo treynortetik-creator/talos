@@ -9,14 +9,55 @@ import { processStartTime } from '../proc-identity.ts'
 import { REPO_DIR, resolveVersion } from '../version.ts'
 import { holdsLock } from './lock.ts'
 
+type Params = ConstructorParameters<typeof StdioClientTransport>[0]
+type Live = {
+  client: Client
+  transport: StdioClientTransport
+  launch: string
+  start: string | null
+  /** Set when the bridge process went away on its own; the entry stays only so the next attach knows to relaunch. */
+  dead?: boolean
+  /** False while the process is still starting: an exit then is the launch failing, not the bridge dying. */
+  ready: boolean
+  since: number
+}
+
+/**
+ * Restart pacing for a hosted bridge that dies (#733): the wait doubles from `baseMs` to `maxMs` with each death or failed
+ * relaunch in a row, the count clears once a bridge has stayed up `stableMs`, and after `giveUpAfter` in a row the supervisor
+ * stops retrying by itself (the next Main turn's attach still tries once).
+ */
+export const BRIDGE_RESTART = { baseMs: 1000, maxMs: 60_000, stableMs: 60_000, giveUpAfter: 8 }
+
+class Cancelled extends Error {
+  constructor() {
+    super('The bridge launch was cancelled.')
+  }
+}
+
 export class MainBridge {
-  private live?: { client: Client; transport: StdioClientTransport; launch: string; start: string | null }
+  private live?: Live
   private session?: AbortController
+  private restartTimer?: ReturnType<typeof setTimeout>
+  /** What a relaunch needs without a Main turn: the last launch parameters and the home whose lock proves we are the supervisor. */
+  private last?: { params: Params; build: string; launch: string; home: string }
+  /** Bumped by close(): a launch that sees it changed was cancelled and undoes itself. */
+  private gen = 0
+  private queue: Promise<void> = Promise.resolve()
+  private streak = 0
+  private waited = 0
+  private readonly pace: { baseMs: number; maxMs: number; stableMs: number; giveUpAfter: number }
+  private readonly makeTransport: (p: Params) => StdioClientTransport
 
   constructor(
     private readonly build = () => resolveVersion(REPO_DIR).commit,
     private readonly startOf = processStartTime,
-  ) {}
+    private readonly audit: (event: string, fields?: Record<string, string>) => void = () => {},
+    opts: Partial<typeof BRIDGE_RESTART> & { makeTransport?: (p: Params) => StdioClientTransport } = {},
+  ) {
+    this.pace = { ...BRIDGE_RESTART, ...opts }
+    this.makeTransport = opts.makeTransport ?? ((p) => new StdioClientTransport(p))
+  }
 
   owns(pid: number) {
     const live = this.live
@@ -29,10 +70,98 @@ export class MainBridge {
   }
 
   async close() {
+    this.gen++ // every launch or relaunch in flight sees this and undoes itself
     this.endSession()
+    clearTimeout(this.restartTimer)
+    this.restartTimer = undefined
+    this.last = undefined
     const live = this.live
     this.live = undefined
     await live?.client.close()
+  }
+
+  /** One launch or relaunch at a time: a second caller waits for the first and then looks at what is true. */
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(fn, fn)
+    this.queue = run.then(
+      () => {},
+      () => {},
+    )
+    return run
+  }
+
+  /**
+   * Starts the stdio bridge and keeps a watch on its process: an exit we did not ask for schedules a relaunch. Failure closes
+   * only this launch's own client (Main's proxy session is not touched); a close() meanwhile cancels it quietly.
+   */
+  private async launchBridge(params: Params, launch: string, build: string, home: string, gen: number) {
+    const client = new Client({ name: 'talos-supervisor', version: '1' })
+    const transport = this.makeTransport(params)
+    const live: Live = { client, transport, launch, start: null, since: Date.now(), ready: false }
+    this.live = live
+    this.last = { params, build, launch, home }
+    client.onclose = () => {
+      if (!live.ready || this.live !== live) return // still starting (the caller sees the error) or closed on purpose
+      live.dead = true
+      if (Date.now() - live.since >= this.pace.stableMs) this.streak = 0
+      this.scheduleRestart('exited')
+    }
+    try {
+      await client.connect(transport)
+      live.start = transport.pid === null ? null : this.startOf(transport.pid)
+      if (!live.start) throw new Error('The supervisor could not verify the bridge process.')
+      if (this.gen !== gen) throw new Cancelled()
+    } catch (error) {
+      if (this.live === live) this.live = undefined
+      await client.close().catch(() => {})
+      throw this.gen !== gen ? new Cancelled() : error
+    }
+    live.ready = true
+    return live
+  }
+
+  private scheduleRestart(why: string) {
+    if (!this.last || this.restartTimer) return
+    if (this.streak >= this.pace.giveUpAfter) {
+      this.audit('main_bridge_restart_gave_up', { why, attempts: String(this.streak) })
+      return
+    }
+    const delay = Math.min(this.pace.baseMs * 2 ** this.streak, this.pace.maxMs)
+    this.streak++
+    this.waited = delay
+    const gen = this.gen
+    this.restartTimer = setTimeout(() => void this.relaunch(why, gen), delay)
+    this.restartTimer.unref?.()
+  }
+
+  private relaunch(why: string, gen: number) {
+    this.restartTimer = undefined
+    return this.serial(async () => {
+      const last = this.last
+      // closed, replaced by an attach, or already relaunched while this waited its turn
+      if (this.gen !== gen || !last || (this.live && !this.live.dead)) return
+      if (!holdsLock(last.home)) {
+        this.last = undefined // another supervisor owns the home now: it hosts its own bridge
+        return
+      }
+      const waited = this.waited
+      const old = this.live
+      this.live = undefined
+      await old?.client.close().catch(() => {})
+      if (this.gen !== gen) return
+      try {
+        await this.launchBridge(last.params, last.launch, last.build, last.home, gen)
+        this.audit('main_bridge_restarted', { why, delay_ms: String(waited) })
+      } catch (error) {
+        if (error instanceof Cancelled || this.gen !== gen) return
+        this.audit('main_bridge_restart_failed', {
+          why,
+          delay_ms: String(waited),
+          error: (error as Error).message.slice(0, 200),
+        })
+        this.scheduleRestart(why)
+      }
+    })
   }
 
   async attach(options: Options, home: string) {
@@ -49,20 +178,24 @@ export class MainBridge {
     }
     const build = this.build()
     const launch = JSON.stringify([params, build])
-    if (!build || !this.live?.transport.pid || this.live.launch !== launch) {
+    await this.serial(async () => {
+      const live = this.live
+      if (build && live?.ready && !live.dead && live.transport.pid && live.launch === launch) return
+      const relaunching = !!live?.dead && live.launch === launch
+      const waited = this.waited
+      // the old bridge goes, and so does a timer that would relaunch it; Main's session ends below with the new one
+      const gen = this.gen + 1
       await this.close()
-      const client = new Client({ name: 'talos-supervisor', version: '1' })
-      const transport = new StdioClientTransport(params)
-      this.live = { client, transport, launch, start: null }
       try {
-        await client.connect(transport)
-        this.live.start = transport.pid === null ? null : this.startOf(transport.pid)
-        if (!this.live.start) throw new Error('The supervisor could not verify the bridge process.')
+        await this.launchBridge(params, launch, build ?? '', home, gen)
       } catch (error) {
         await this.close()
         throw error
       }
-    }
+      this.streak = relaunching ? this.streak : 0
+      if (relaunching) this.audit('main_bridge_restarted', { why: 'exited', delay_ms: String(waited) })
+    })
+    if (!this.live) throw new Error('The bridge is not running.')
     const { client } = this.live
     this.endSession()
     const session = new AbortController()
@@ -73,12 +206,12 @@ export class MainBridge {
       ...(instructions ? { instructions } : {}),
     })
     instance.server.setRequestHandler(ListToolsRequestSchema, (req, extra) =>
-      client.listTools(req.params, { signal: AbortSignal.any([session.signal, extra.signal]) }),
+      (this.live?.client ?? client).listTools(req.params, { signal: AbortSignal.any([session.signal, extra.signal]) }),
     )
     instance.server.setRequestHandler(CallToolRequestSchema, (req, extra) => {
       session.signal.throwIfAborted()
       const token = req.params._meta?.progressToken
-      return client.callTool(req.params, undefined, {
+      return (this.live?.client ?? client).callTool(req.params, undefined, {
         signal: AbortSignal.any([session.signal, extra.signal]),
         timeout: 2_147_483_647, // caller cancellation and the query lifetime bound the call
         ...(token === undefined

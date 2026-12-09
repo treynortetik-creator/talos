@@ -342,7 +342,8 @@ export function apiRoutes(): Hono<AppEnv> {
     if (done.forgot.length) extra[PROVISIONED] = [...new Set([...already, ...done.forgot])].join(',')
     saveCreds(r, conn.id, creds)
     // provisionOnce awaited: keep what the relay learned meanwhile (Slack's bot ids), then this save on top.
-    const latest = { ...(getConn(r, conn.id)?.extra ?? {}), ...extra }
+    const previous = getConn(r, conn.id)?.extra
+    const latest = { ...previous, ...extra }
     // Slack: a new signing secret or bot id may be another app's bot. What was learned from events is learned again
     // (an id set in this save stays); a stale id would refuse every event as other_bot.
     if (
@@ -359,7 +360,7 @@ export function apiRoutes(): Hono<AppEnv> {
       paused_reason: null,
     })
     if (!mod.poll) return c.json({ ok: true })
-    pollSoon(r, conn.id)
+    pollSoon(r, conn.id, conn.integration === 'rss' && latest.feed_url !== previous?.feed_url)
     const out = await pollConnection(r, getConn(r, conn.id) as ConnRow)
     await idle(r)
     return c.json(

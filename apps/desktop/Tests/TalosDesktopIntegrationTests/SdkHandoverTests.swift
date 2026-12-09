@@ -39,7 +39,16 @@ struct SdkHandoverTests {
   @Test func aLivePaneGoesToTheRunnerAtIdleWithItsIdAndTheEntryGoesLast() throws {
     let r = try WorkerRig(scenario: "review-worker.sh")
     defer { r.teardown() }
+    // The worker can report ready before its input box is on screen.
+    let box = r.root + "/show-box"
+    r.env["FAKE_RV_BOX_FILE"] = box
+    r.makeManager()
     let sid = try liveTrip(r)
+    try "".write(toFile: box, atomically: true, encoding: .utf8)
+    try #require(ticks(r, 20) {
+      guard let trip = r.entry("trip") else { return false }
+      return trip.state == "live" && trip.pointer_owed_until == nil && r.typedLines.count == 1
+    }, "pane never settled its wake: \(r.why("trip"))")
     try config(r, trip: ",\"runtime\":\"sdk\"")
     #expect(ticks(r, 30) { r.entry("trip") == nil }, "never handed over: \(r.why("trip"))")
     let h = try #require(SdkHandoff.peek(talosHome: r.talosHome, thread: "trip"), "no session-handoff")
@@ -148,7 +157,17 @@ struct SdkHandoverTests {
   @Test func theWayBackWaitsForTheRunnersRegistryAndThenStartsOnePaneWithTheOwedMessage() throws {
     let r = try WorkerRig(scenario: "review-worker.sh")
     defer { r.teardown() }
+    // The worker can report ready before its input box is on screen.
+    let box = r.root + "/show-box"
+    r.env["FAKE_RV_BOX_FILE"] = box
+    r.makeManager()
     let sid = try liveTrip(r)
+    try "".write(toFile: box, atomically: true, encoding: .utf8)
+    // Let the first wake settle, so the typed-line count below is the first wake's and not a late one.
+    try #require(ticks(r, 20) {
+      guard let trip = r.entry("trip") else { return false }
+      return trip.state == "live" && trip.pointer_owed_until == nil && r.typedLines.count == 1
+    }, "pane never settled its wake: \(r.why("trip"))")
     try switchFile(r, true)
     #expect(ticks(r, 30) { r.entry("trip") == nil }, "never handed over: \(r.why("trip"))")
     #expect(paneGone(r))
@@ -171,7 +190,7 @@ struct SdkHandoverTests {
     #expect(r.starts.count == startsBefore + 1, "exactly one start: \(r.starts)")
     #expect(r.starts.last?.contains(sid) == true, "the same conversation id: \(r.starts)")
     #expect(r.entry("trip")?.session_id == sid)
-    #expect(r.wait(10) { r.typedLines.count == typedBefore + 1 }, "the owed message was not typed once: \(r.typedLines)")
+    #expect(ticks(r, 10) { r.typedLines.count == typedBefore + 1 }, "the owed message was not typed once: \(r.typedLines)")
     for _ in 0..<5 { r.mgr.tickOnce() }
     #expect(r.starts.count == startsBefore + 1 && r.typedLines.count == typedBefore + 1, "no second start or second line: \(r.starts) \(r.typedLines)")
   }

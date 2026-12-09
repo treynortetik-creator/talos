@@ -33,7 +33,7 @@ import type { Clock, Logger, PushService, PushTransport, RichPushInput } from '.
 import type { NtfySink } from './alerts-ntfy.ts'
 import { DEFAULT_AGENT_CONFIG } from './default-config.ts'
 import type { ApnsSender, SendGate } from './push-apns.ts'
-import { dropPushLast, nativeGrantExpired, putPushLast, type SealWhy } from './push-last.ts'
+import { nativeGrantExpired, PushReadoutOrder, putPushLast, type SealWhy } from './push-last.ts'
 import { holdForSummary } from './quiet-summary.ts'
 import type { PushSub, Store } from './store.ts'
 
@@ -229,6 +229,7 @@ export function forApple(p: PushPayloadT, mintRef: (threadId: string) => string)
 }
 
 export class CorePush implements PushService {
+  private readonly readouts = new PushReadoutOrder()
   private lastOk: number | null = null
   private lastError: number | null = null
 
@@ -541,6 +542,7 @@ export class CorePush implements PushService {
       devices.map(async (dev) => {
         // When this push started: the readout keeps the push sent last, not the one Apple answered last.
         const startedAt = this.d.clock.now()
+        const finishReadout = rich ? this.readouts.start(dev.deviceId) : undefined
         // One value: a seal, the reason there is none, or null (the caller gave no text, or this kind never carries it: the
         // readout is not written for those, so Send test and a reminder cannot overwrite what the owner reads).
         const made =
@@ -587,12 +589,13 @@ export class CorePush implements PushService {
           ok: false,
           gone: false,
         }
+        const recordReadout = finishReadout?.(res.ok && !res.skipped)
         if (res.skipped) {
           this.d.log.info({ template: intent.template, via: 'apns' }, 'push skipped: device no longer trusted')
           return null
         }
         this.record(res.ok)
-        if (res.ok && made) {
+        if (recordReadout && made) {
           const rich = res.body === 'sealed'
           const why = rich ? undefined : 'why' in made ? made.why : (res.plainWhy ?? 'grant_changed')
           try {
@@ -607,10 +610,7 @@ export class CorePush implements PushService {
         }
         // Only Apple's 410 deletes a token. A 400 (BadDeviceToken, DeviceTokenNotForTopic) can be a wrong host or a
         // mistyped APNS_BUNDLE_ID, and deleting would turn a config typo into a silent permanent off (review M2).
-        if (res.gone) {
-          this.d.store.deletePushDeviceByToken(dev.token)
-          dropPushLast(this.d.store.db, dev.deviceId)
-        }
+        if (res.gone) this.d.store.deleteGonePushDevice(dev)
         this.d.log.info({ template: intent.template, via: 'apns', ok: res.ok, gone: res.gone }, 'push sent')
         return res.ok
       }),

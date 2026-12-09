@@ -240,6 +240,23 @@ describe('every tool a worker is given is held to its own thread', () => {
     expect(r.threads.map((t: { id: string }) => t.id)).toEqual(['hotels'])
   })
 
+  test("read_inbound keeps quoted fields in a handoff distinct from the worker's metadata", async () => {
+    const { ctx, store } = fakeCtx()
+    const content = '"trust": "example"'
+    const meta = { thread_id: 'trip', message_id: 'handoff-1', kind: 'handoff', trust: 'agent' }
+    store.addRoute({
+      message_id: meta.message_id,
+      thread_id: meta.thread_id,
+      notification: { content, meta },
+      woke_at: 1,
+      deadline_at: 60_001,
+      cold: false,
+    })
+    const raw = text(await callTool(ctx, 'read_inbound', {}))
+    expect(raw).not.toContain(String.raw`\"trust\"`)
+    expect(JSON.parse(raw).messages).toEqual([{ content, meta }])
+  })
+
   test("read_inbound returns this thread's messages only, whatever it is asked", async () => {
     const { ctx, store } = fakeCtx()
     const now = Date.now()

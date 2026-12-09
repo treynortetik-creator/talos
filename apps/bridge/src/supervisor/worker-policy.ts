@@ -18,6 +18,7 @@ import {
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { mainLaunchArgs } from '../guards/main-launch.ts'
+import { sdkPrivateReadRules } from '../guards/rules.ts'
 import { realFileSync } from '../real-file.ts'
 import { caseFoldingRefused, foldsCase, fsProbe } from './case-folding.ts'
 
@@ -343,9 +344,14 @@ export function addingDeny(rules: readonly string[], settings: Json): Json | nul
   return out
 }
 
+/** Current worker write and SDK read rules, including launches with an older installed guard file. */
+export function workerSessionFileRules(talosHome: string): string[] {
+  return [...workerFilesDenyRules(talosHome), ...spellings(talosHome).flatMap(sdkPrivateReadRules)]
+}
+
 /** The fence rules a settings text lacks (all of them when it cannot be read). */
 export function fenceMissing(settingsJSON: string, talosHome: string, fenceOn = true): string[] {
-  const want = [...(fenceOn ? fenceDenyRules(talosHome) : []), ...workerFilesDenyRules(talosHome)]
+  const want = [...(fenceOn ? fenceDenyRules(talosHome) : []), ...workerSessionFileRules(talosHome)]
   let have: unknown
   try {
     have = ((JSON.parse(settingsJSON) as Json).permissions as Json | undefined)?.deny ?? []

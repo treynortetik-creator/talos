@@ -22,7 +22,7 @@ import {
   type WorkerReadyT,
   type WorkersReadT,
 } from '@talos-app/protocol'
-import { ensureDir, readJsonFile, writeFileAtomic } from '../fsutil.ts'
+import { ensureDir, readJsonFile, smallText, writeFileAtomic } from '../fsutil.ts'
 
 import { configuredRuntime, readSdkDefault, sdkDesktopPath } from '../sdk-thread/default-runtime.ts'
 
@@ -291,8 +291,8 @@ export function takeLook(home: string, threadId: string): boolean {
 
 export function readNonce(home: string, threadId: string): string | undefined {
   try {
-    const v = readFileSync(join(workerDir(home, threadId), WORKER_FILES.nonce), 'utf8').trim()
-    return v.length >= 16 && v.length <= 64 ? v : undefined
+    const v = smallText(join(workerDir(home, threadId), WORKER_FILES.nonce), 1024, true)?.trim()
+    return v && v.length >= 16 && v.length <= 64 ? v : undefined
   } catch {
     return undefined
   }

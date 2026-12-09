@@ -1,7 +1,7 @@
 // `talos-app guards refresh` (guards/refresh.ts): the installed guards rebuilt from this version's code, re-pinned to the bun running
 // it, for the checkout they were installed from. Every test runs in a temp Talos home; nothing here reads or writes the owner's real
 // home or ~/.claude.
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import {
   chmodSync,
@@ -20,6 +20,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { t } from '@talos-app/testkit'
 import { loadGuardConfig } from '../src/guards/hook.ts'
 import {
   CHECKOUT,
@@ -33,6 +34,9 @@ import { REFRESH_LINE, runGuardsRefresh } from '../src/guards/refresh.ts'
 import { buildGuardConfig, denyRules, guardDecision } from '../src/guards/rules.ts'
 import { processStartTime } from '../src/proc-identity.ts'
 import { refusedForWorkers } from '../src/worker/cli-refusal.ts'
+
+// Several cases start the CLI and its installed hooks repeatedly, including when run directly with Bun.
+setDefaultTimeout(t(30_000))
 
 const root = realpathSync(mkdtempSync('/tmp/gr'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -133,7 +137,10 @@ const ls = (x: World) => ({
   tool_name: 'Bash',
   tool_input: { command: 'ls' },
 })
-const decision = (out: string) => (out.trim() ? JSON.parse(out).hookSpecificOutput.permissionDecision : 'allow')
+function decision({ code, out, err }: ReturnType<typeof runShell>) {
+  if (code !== 0) throw new Error(`guard hook exited with code ${code}: ${err.trim()}`)
+  return out.trim() ? JSON.parse(out).hookSpecificOutput.permissionDecision : 'allow'
+}
 const LINE = /^guards refresh: (unchanged|changed( (rules|bun|settings))+|refused [a-z-]+)$/
 /** A thread session's settings as the Mac writes them at its start: the guards' hooks copied in. */
 const liveSession = (x: World, id: string) => {
@@ -246,6 +253,12 @@ describe('R1-1: the checkout is the one installed; a session folder is never pin
 })
 
 describe('the hook fails closed when it cannot start, and only then (R1-3)', () => {
+  test('a failed hook with empty stdout cannot satisfy an allow assertion', () => {
+    const x = world()
+    const failed = runShell('exit 3', ls(x), x.userHome)
+    expect(() => decision(failed)).toThrow('guard hook exited with code 3')
+  })
+
   test('a gone bun or a gone cli.ts: a deny with the fixed reason; a working hook answers as before', () => {
     const x = world({ checkout: CHECKOUT })
     const old = cellarBun(x, '1.3.11')
@@ -310,7 +323,7 @@ describe('the hook fails closed when it cannot start, and only then (R1-3)', () 
     // the refresh reads it as ours and writes the new shape
     expect(refresh(x).line).toBe(`${REFRESH_LINE} changed bun settings`)
     expect(command(x)).toContain(`|| printf`)
-    expect(decision(runHookAsClaudeCode(x, writeToGuards(x)).out)).toBe('deny')
+    expect(decision(runHookAsClaudeCode(x, writeToGuards(x)))).toBe('deny')
   })
 })
 
@@ -361,8 +374,8 @@ describe('R1-2/R1-4: content-addressed rules; a live session keeps its own', () 
     expect(rulesFile(x)).toBe(current)
     // both sessions' hooks still validate their own files: an ordinary call passes, a guarded one is denied
     for (const c of [agedCmd, currentCmd]) {
-      expect(decision(runShell(c, ls(x), x.userHome).out)).toBe('allow')
-      expect(decision(runShell(c, writeToGuards(x), x.userHome).out)).toBe('deny')
+      expect(decision(runShell(c, ls(x), x.userHome))).toBe('allow')
+      expect(decision(runShell(c, writeToGuards(x), x.userHome))).toBe('deny')
     }
     expect(existsSync(aged.rulesFile)).toBe(true)
     // garden restarts under the current pair: its old file is collected once nothing has named it for the grace
@@ -399,8 +412,8 @@ describe('R1-2/R1-4: content-addressed rules; a live session keeps its own', () 
     // the state after the new rules' file was written and before settings.json: one more file, the old pair untouched
     const next = guardFiles({ ...cfg, writeDenied: [...cfg.writeDenied, '/x'] }, BUN, x.home)
     writeFileSync(next.rulesFile, next.rules, { mode: 0o600 })
-    expect(decision(runHookAsClaudeCode(x, ls(x)).out)).toBe('allow')
-    expect(decision(runHookAsClaudeCode(x, writeToGuards(x)).out)).toBe('deny')
+    expect(decision(runHookAsClaudeCode(x, ls(x)))).toBe('allow')
+    expect(decision(runHookAsClaudeCode(x, writeToGuards(x)))).toBe('deny')
     // the next refresh finishes; the stray file (named by nothing) is collected after the grace
     expect(refresh(x).line).toBe(`${REFRESH_LINE} unchanged`)
     refreshLater(x)

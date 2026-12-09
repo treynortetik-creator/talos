@@ -32,6 +32,7 @@ import type { CliIO } from './cli-main.ts'
 import { assertSecureRelayUrl, type BridgeEnv, type BridgePaths, parseEnvFile, paths } from './config.ts'
 import { ensureDir, removeFile, writeFileAtomic, writeJsonAtomic } from './fsutil.ts'
 import { type Lock, lockTestSeam, takeLock } from './join-lock.ts'
+import { restorableKey } from './join-saved-key.ts'
 import { linkFromStdin, StdinTimeout } from './join-stdin.ts'
 import { JOIN_WHY } from './join-text.ts'
 import { readJsonCapped } from './json-capped.ts'
@@ -287,6 +288,7 @@ type Swap = {
   prev_url: string | null
   host: string
   old_key_id: string | null
+  old_key_host?: string
   new_key_id: string
   held: Held | null
 }
@@ -300,8 +302,11 @@ const realHome = (p: BridgePaths): string => {
 }
 
 /** Everything the marker's signature covers, in one fixed order. */
-const markerBytes = (p: BridgePaths, s: Swap, signer: string): string =>
-  JSON.stringify([realHome(p), s.kind, s.phase, s.id, s.prev_url, s.host, s.old_key_id, s.new_key_id, s.held, signer])
+function markerBytes(p: BridgePaths, s: Swap, signer: string): string {
+  const fields = [realHome(p), s.kind, s.phase, s.id, s.prev_url, s.host, s.old_key_id, s.new_key_id, s.held, signer]
+  if (s.old_key_host !== undefined) fields.push(s.old_key_host)
+  return JSON.stringify(fields)
+}
 
 /** Writes the marker durably, signed by `signKey` (the key in effect before the change). */
 async function writeSwap(p: BridgePaths, s: Swap, signKey: KeyMaterial): Promise<void> {
@@ -328,6 +333,7 @@ async function readSwap(p: BridgePaths): Promise<Swap | undefined> {
       (s.phase === 'swapping' || s.phase === 'saved') &&
       (s.prev_url === null || typeof s.prev_url === 'string') &&
       typeof s.host === 'string' &&
+      (s.old_key_host === undefined || typeof s.old_key_host === 'string') &&
       (s.old_key_id === null || typeof s.old_key_id === 'string') &&
       typeof s.new_key_id === 'string' &&
       (h === null ||
@@ -412,7 +418,7 @@ function rollbackJoin(p: BridgePaths, s: Swap, cur: string | undefined): 'repair
   if (putKeyBack) {
     // the old key must be the one kept aside for THIS swap, and made for the address being left
     if (!aside || aside.key_id !== s.old_key_id || aside.swap_id !== s.id) return 'ignored'
-    if (aside.for_host !== undefined && aside.for_host !== hostOf(s.prev_url)) return 'ignored'
+    if (aside.for_host !== undefined && aside.for_host !== (s.old_key_host ?? hostOf(s.prev_url))) return 'ignored'
     try {
       storedKeyChecked(p.bridgeKeyReplaced)
     } catch {
@@ -501,16 +507,17 @@ function keptKeyInUse(p: BridgePaths): boolean {
 }
 
 /** Would `--undo` do something from this state: the notes and the kept key name one swap, the kept key was made for the address it would restore, and that address is a secure URL? */
-function undoPossible(p: BridgePaths): boolean {
+async function undoPossible(p: BridgePaths): Promise<boolean> {
   const u = undoInputs(p)
   if (!u) return false
   if (u.aside.for_host !== undefined && u.aside.for_host !== hostOf(u.prev)) return false
   try {
     assertSecureRelayUrl(u.prev)
+    storedKeyChecked(p.bridgeKey)
+    return !!(await restorableKey(p))
   } catch {
     return false
   }
-  return true
 }
 
 /**
@@ -518,10 +525,11 @@ function undoPossible(p: BridgePaths): boolean {
  * undo died halfway). Nothing is changed for that: the answer says what the app should offer. `undo` only when `--undo` can do it,
  * otherwise `rejoin` (a new invite always works). Undefined when they match, or when all that is left is a spent kept key.
  */
-function mismatchNeed(p: BridgePaths): JoinResult | undefined {
+async function mismatchNeed(p: BridgePaths): Promise<JoinResult | undefined> {
   const mismatch = keyHostMismatch(p)
-  if (!mismatch && !(keptKeyInUse(p) && undoPossible(p))) return undefined
-  if (undoPossible(p)) return { ok: false, need: 'undo', why: JOIN_WHY.needUndo }
+  if (!mismatch && !keptKeyInUse(p)) return undefined
+  if (await undoPossible(p)) return { ok: false, need: 'undo', why: JOIN_WHY.needUndo }
+  if (!mismatch) return undefined
   const keyHost = keyMeta(p.bridgeKey)?.for_host ?? ''
   const at = hostOf(readEnvVar(p, URL_VAR)) ?? ''
   return {
@@ -602,7 +610,7 @@ export async function joinServer(
     if (marker === 'ignored') return { ok: false, need: 'discard_unfinished', why: JOIN_WHY.stuck }
     // key and address of different hosts, and the earlier server is kept: a join from here would stamp the wrong key as the kept one and lose
     // the real one, so the owner's `--undo` comes first (a marker in the way is cleared first: that is the order the app follows)
-    if (marker !== 'junk' && keyHostMismatch(p) && undoPossible(p))
+    if (marker !== 'junk' && keyHostMismatch(p) && (await undoPossible(p)))
       return { ok: false, need: 'undo', why: JOIN_WHY.needUndo }
     const current = hostOf(relayUrl)
     const leaving = current !== undefined && current !== invite.host
@@ -702,6 +710,9 @@ async function joinLocked(
           heldPrev !== undefined && heldId !== undefined && heldKey?.swap_id === heldId
             ? { prev: heldPrev, id: heldId, key_id: heldKey.key_id }
             : null
+        // A rejoin can repair an address changed by init. The displaced key still belongs to its original host.
+        const keyHost = keyMeta(p.bridgeKey)?.for_host
+        const rejoinHost = hostOf(prevUrl) === invite.host && keyHost !== invite.host ? keyHost : undefined
         const swap: Swap = {
           kind: 'join',
           id: randomBytes(8).toString('hex'),
@@ -709,6 +720,7 @@ async function joinLocked(
           prev_url: prevUrl,
           host: invite.host,
           old_key_id: oldKey.keyId,
+          ...(rejoinHost === undefined ? {} : { old_key_host: rejoinHost }),
           new_key_id: key.keyId,
           held,
         }
@@ -717,8 +729,7 @@ async function joinLocked(
         await writeSwap(p, swap, oldKey)
         if (held) copyKey(p.bridgeKeyReplaced, keptPath(p, swap.id), { for_host: heldKey?.for_host, swap_id: held.id })
         setEnvVars(p, { [PREV_VAR]: prevUrl ?? NONE, [ID_VAR]: swap.id }) // the swap's id and the address it leaves (a dash: none): what backs the marker
-        // the kept key is for the address it is kept with: stamped with that address' host, whatever it was stamped with before
-        copyKey(p.bridgeKey, p.bridgeKeyReplaced, { for_host: hostOf(prevUrl), swap_id: swap.id })
+        copyKey(p.bridgeKey, p.bridgeKeyReplaced, { for_host: rejoinHost ?? hostOf(prevUrl), swap_id: swap.id })
         copyKey(candidatePath(p, invite.host), p.bridgeKey, { for_host: invite.host })
         await deps.init(invite.origin) // now, and only now, this computer's relay becomes that server
         await writeSwap(p, { ...swap, phase: 'saved' }, oldKey) // done: a repair now only cleans up
@@ -797,7 +808,7 @@ async function undoFromState(p: BridgePaths, lock: Lock, junk: boolean): Promise
     held: null,
   }
   // signed with the key being restored: it is in bridge.key.replaced until the undo ends, and in bridge.key from then on
-  const restored = await loadKeyFile(p.bridgeKeyReplaced)
+  const restored = await restorableKey(p)
   if (!restored) return { ok: false, why: JOIN_WHY.nothingToUndo }
   if (!lock.held()) throw new Error('the join lock was lost; nothing was changed')
   await writeSwap(p, marker, restored)
@@ -883,7 +894,7 @@ export async function discardUnfinished(
       if (state === 'junk') {
         // A marker nothing can verify never drives a key or address change: it is only moved aside, no server asked, whatever the state.
         moveAside()
-        const need = mismatchNeed(p)
+        const need = await mismatchNeed(p)
         if (need) return need
         // the hosts agree and --undo has nothing to do: a kept key that is the key in use is an undo that finished and died before it removed it
         if (keptKeyInUse(p)) removeFile(p.bridgeKeyReplaced)

@@ -8,6 +8,7 @@ import { Bridge } from '../../src/bridge.ts'
 import { loadEnv } from '../../src/config.ts'
 import { pgidOf } from '../../src/hub/server.ts'
 import { nullLogger } from '../../src/log.ts'
+import { notePeerChanges } from '../../src/peer/changes.ts'
 import type { PaneIO } from '../../src/session/typed-command.ts'
 import { HARNESS_START_MS } from '../helpers.ts'
 import { type Install, install, link, text } from './helpers.ts'
@@ -129,6 +130,8 @@ export async function fleetLink(
 ) {
   await link(a, b, { fromCalls: names.b, toCalls: names.a }, { fleet: fleet.a ?? true })
   await link(b, a, { fromCalls: names.a, toCalls: names.b }, { fleet: fleet.b ?? true })
+  // Settle link and inbox notices before callers take a baseline for later fleet messages.
+  await Promise.all([notePeerChanges(a.bridge.ctx), notePeerChanges(b.bridge.ctx)])
 }
 
 export const fsend = (w: Bridge, args: Record<string, unknown>) => w.callTool('fleet_send', args)

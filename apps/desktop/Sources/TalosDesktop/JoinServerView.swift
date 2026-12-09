@@ -14,6 +14,7 @@ struct JoinServerButtons {
 struct JoinServerContent: View {
   @ObservedObject var model: JoinServerModel
   var joined: JoinServerButtons
+  var title = JoinCopy.title
   var back: (() -> Void)?
   @FocusState private var fieldFocused: Bool
 
@@ -24,7 +25,7 @@ struct JoinServerContent: View {
       Image(systemName: "link").font(.system(size: 30, weight: .regular)).foregroundStyle(OB.ink)
         .frame(width: 72, height: 72).background(RoundedRectangle(cornerRadius: 20).fill(OB.paper))
         .overlay(RoundedRectangle(cornerRadius: 20).stroke(OB.line, lineWidth: 1)).accessibilityHidden(true)
-      Text(JoinCopy.title).font(OB.heading(30)).accessibilityAddTraits(.isHeader)
+      Text(title).font(OB.heading(30)).accessibilityAddTraits(.isHeader)
       switch phase {
       case .entering: entering
       case .joining(let host): working(JoinCopy.joining(host: host))

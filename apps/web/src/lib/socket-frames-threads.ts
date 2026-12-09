@@ -3,6 +3,7 @@
 import { type FrameOf, hostOf, ownValue, type ThreadT } from '@talos-app/protocol'
 import { rememberHost } from './hostWords.ts'
 import type { FrameContext } from './socket-frames-context.ts'
+import { quietUnread } from './unreadUpdate.ts'
 
 export function onStatus(ctx: FrameContext, frame: FrameOf<'status'>): void {
   const { set } = ctx
@@ -85,7 +86,7 @@ export function onThreadUnread(ctx: FrameContext, frame: FrameOf<'thread.unread'
   // The relay's answer to a mark-unread from any device (ours included): the count it holds and the read mark it
   // lowered to. With no mark (no counting row left in its buffer) the old one stands.
   set((s) => ({
-    unread: { ...s.unread, [frame.thread_id]: Math.max(1, frame.count ?? 1) },
+    unread: quietUnread({ ...s.unread, [frame.thread_id]: Math.max(1, frame.count ?? 1) }),
     ...(s.readUpto && frame.up_to_seq !== undefined
       ? { readUpto: { ...s.readUpto, [frame.thread_id]: frame.up_to_seq } }
       : {}),

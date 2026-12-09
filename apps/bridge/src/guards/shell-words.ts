@@ -1,6 +1,6 @@
 // How a shell command line splits into simple commands, and what each one writes, as far as its words say. Used by the guard rules
 // (rules.ts); a pattern guard, complete for nothing (see bashDecision there).
-import { basename } from 'node:path'
+import { basename, dirname } from 'node:path'
 
 /** Words that run the next command rather than being it. */
 export const WRAPPERS = new Set([
@@ -23,8 +23,8 @@ export const WRAPPERS = new Set([
   'faketty',
 ])
 
-/** One simple command: its words (quotes removed) and the files its unquoted redirections write. */
-export type Parsed = { words: string[]; redirects: string[] }
+/** One simple command: decoded words, redirect targets and literal path prefixes before brace expansions. */
+export type Parsed = { words: string[]; redirects: string[]; bracePrefixes: string[] }
 
 /**
  * A command line split into simple commands, each a list of words with quotes removed, and the targets of its redirections
@@ -35,6 +35,11 @@ export function parseCommands(cmd: string): Parsed[] {
   const out: Parsed[] = []
   let words: string[] = []
   let redirects: string[] = []
+  let bracePrefixes: string[] = []
+  let depth = 0
+  let open = 0
+  let hasSeparator = false
+  let pathStart = 0
   let word = ''
   let has = false
   let q: '' | "'" | '"' = ''
@@ -58,6 +63,8 @@ export function parseCommands(cmd: string): Parsed[] {
       }
       words.push(word)
     }
+    depth = 0
+    pathStart = 0
     word = ''
     has = false
     inRedir = false
@@ -66,9 +73,10 @@ export function parseCommands(cmd: string): Parsed[] {
   const endCmd = () => {
     endWord()
     pending = false
-    if (words.length) out.push({ words, redirects })
+    if (words.length) out.push({ words, redirects, bracePrefixes })
     words = []
     redirects = []
+    bracePrefixes = []
   }
   for (let i = 0; i < cmd.length; i++) {
     const c = cmd[i] as string
@@ -96,15 +104,30 @@ export function parseCommands(cmd: string): Parsed[] {
       if (inRedir && !justOp) addTarget(word.slice(opEnd))
       word += c
       inRedir = true
+      depth = 0
       opEnd = word.length
+      pathStart = opEnd
       has = true
     } else if (justOp && (c === '|' || c === '&')) {
       // `>|` is a redirect and not a pipe; `>&` takes a file or an fd
       word += c
       opEnd = word.length
+      pathStart = opEnd
     } else if (/[;&|\n()`]/.test(c)) endCmd()
     else if (/\s/.test(c)) endWord()
     else {
+      // Quoted and escaped characters took the literal branches above. Only shell syntax reaches this scan.
+      if (c === '{') {
+        if (depth === 0) {
+          open = word.length
+          hasSeparator = false
+        }
+        depth++
+      } else if (c === '}' && depth > 0) {
+        depth--
+        if (depth === 0 && hasSeparator) bracePrefixes.push(word.slice(pathStart, open))
+      } else if (depth === 1 && (c === ',' || cmd.startsWith('..', i))) hasSeparator = true
+      else if (depth === 0 && (c === '=' || c === '<')) pathStart = word.length + 1
       word += c
       has = true
     }
@@ -242,4 +265,37 @@ export function globMatch(pattern: string, name: string): boolean {
   } catch {
     return true
   }
+}
+
+/** The part of a glob word before its first wildcard; undefined if the word has none. */
+export function globStem(word: string, wildcards = /[*?[{]/): string | undefined {
+  const at = word.search(wildcards)
+  return at < 0 ? undefined : word.slice(0, at)
+}
+
+/** A list or range can select any private child consistent with the literal prefix, without enumerating its members. */
+export function braceSelectsChild(
+  prefixes: string[],
+  resolveParent: (path: string) => string[],
+  children: string[],
+): boolean {
+  return prefixes.some((prefix) => {
+    const start = prefix.lastIndexOf('/') + 1
+    const parents = resolveParent(prefix.slice(0, start) || '.')
+    const name = prefix.slice(start).toLowerCase()
+    return children.some((child) => parents.includes(dirname(child)) && basename(child).startsWith(name))
+  })
+}
+
+/**
+ * braceSelectsChild for a whole command. Words with whitespace are text decoded from a quoted word (`bash -c`, `eval`), which
+ * was never scanned as shell syntax, so each is scanned again as a command line.
+ */
+export function commandSelectsChild(
+  cmd: Parsed,
+  resolveParent: (path: string) => string[],
+  children: string[],
+): boolean {
+  const decoded = cmd.words.filter((w) => /\s/.test(w)).flatMap((w) => parseCommands(w).flatMap((p) => p.bracePrefixes))
+  return braceSelectsChild([...cmd.bracePrefixes, ...decoded], resolveParent, children)
 }

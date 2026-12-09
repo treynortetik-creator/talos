@@ -36,6 +36,8 @@ struct MainRuntimeState {
   var sdkStaleAt: Double?
   var futureTold = false
   var lastLook: Double = -.infinity
+  /// Main runs on the SDK and the live file says its child is up (published as `Status.sdkMainUp`).
+  var sdkUp = false
 }
 
 extension Supervisor {
@@ -112,9 +114,13 @@ extension Supervisor {
 
   /// Whether the SDK host's Main still runs: the test hook if there is one, else the live file under this supervisor's talos home (the home the
   /// pane file and the hold use), read on the supervisor's clocks.
-  func sdkMainRunning() -> Bool {
-    if let idle = options.sdkMainIdle { return !idle() }
-    guard options.readsSdkLive else { return false }
+  func sdkMainRunning() -> Bool { sdkLook().running }
+
+  /// The same look with the host's word on whether its child passed init and the account check (`MainSdkLive.Look.up`). The test hook has no
+  /// file, so its answer stands for both.
+  func sdkLook() -> MainSdkLive.Look {
+    if let idle = options.sdkMainIdle { return MainSdkLive.Look(running: !idle(), staleSince: nil, staleAt: nil, future: false, up: !idle()) }
+    guard options.readsSdkLive else { return MainSdkLive.Look(running: false, staleSince: nil, staleAt: nil, future: false) }
     let l = MainSdkLive.look(
       probe.readFile(talosAppHome + "/" + MainSdkLive.file), nowMs: options.wallClock(), staleSince: mainRuntime.sdkStaleSince,
       staleAt: mainRuntime.sdkStaleAt, monoNow: clock.now())
@@ -122,7 +128,7 @@ extension Supervisor {
     mainRuntime.sdkStaleAt = l.staleAt
     if l.future, !mainRuntime.futureTold { audit("main_sdk_live_future", [:]) }
     mainRuntime.futureTold = l.future
-    return l.running
+    return l
   }
 
   /// No pane is started; nothing runs of ours, so the phase is idle with the reason in the status.
@@ -201,8 +207,11 @@ extension Supervisor {
   /// One look at the runtime. A change applies only at Main's idle (the permission change's rule: no turn, no draft, no question, no
   /// background work, a few quiet looks in a row), through the quiet stop that `restart_main` uses, or a start that resumes the id.
   func mainRuntimeTick(_ now: Double) {
-    guard options.readsMainRuntime, mainRuntime.decided, !detached, !configUnreadable else { return }
+    guard options.readsMainRuntime, mainRuntime.decided else { return }
+    // a supervisor that let go of Main, or cannot read its config, knows nothing about the host: it must not keep saying "up"
+    guard !detached, !configUnreadable else { setSdkUp(false); return }
     defer { writeAppPane(now) }
+    defer { sdkUpLook() }
     // a pane that is live means Main runs as one, whatever was settled before (an adopted pane)
     if isLive, mainRuntime.active == .sdk, !mainRuntime.switching { mainRuntime.active = .cli }
     if now - mainRuntime.lastReadAt >= Self.mainRuntimeReadEvery { readMainRuntime() }
@@ -224,6 +233,18 @@ extension Supervisor {
     case .sdk: cliToSdk(now)
     case .cli: sdkToCli()
     }
+  }
+
+  /// Main is up on the SDK when it runs there and the SDK host's live file says its child passed init and the account check (`MainSdkLive.Look.up`). Looked at every tick, and only
+  /// then: a pane runtime never reads the file for this. A change is published at once, so setup and the hello see it without a start.
+  private func sdkUpLook() {
+    setSdkUp(mainRuntime.active == .sdk && !mainRuntime.switching && mainRuntime.invalid == nil && sdkLook().up)
+  }
+
+  private func setSdkUp(_ up: Bool) {
+    guard up != mainRuntime.sdkUp else { return }
+    mainRuntime.sdkUp = up
+    publish()
   }
 
   private func cliToSdk(_ now: Double) {

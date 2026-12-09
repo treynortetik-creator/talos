@@ -1,6 +1,6 @@
 // D18: a tap-to-jump banner when a reply lands in a thread other than the one on screen. Pushes are skipped while the
-// owner is active on a screen, so this is the only signal. It reads the client store (a higher unread count, then the
-// newest fresh agent message in that thread, in a thread that notifies), never socketClient.
+// owner is active on a screen, so this is the only signal. It reads new agent replies and their unread increments from
+// the client store.
 import { MsgId } from '@talos-app/protocol'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useMatch, useNavigate, useSearchParams } from 'react-router'

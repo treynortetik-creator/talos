@@ -1,7 +1,16 @@
 // The supervisor's side of the files it shares with the hub (P3d2): workers.json, each worker's nonce, the ready file the hub
 // writes and the wake file it drops. Temp folders only; nothing is launched.
 import { afterEach, describe, expect, it } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseWorkersFile, WORKER_CRASH_LOOP, type WorkerStateT } from '@talos-app/protocol'
@@ -113,6 +122,13 @@ describe('the nonce and the ready file', () => {
     expect(statSync(join(workerDir(h, 'trip'), 'nonce')).mode & 0o777).toBe(0o600)
     expect(statSync(workerDir(h, 'trip')).mode & 0o777).toBe(0o700)
   })
+  it('drops an oversized ready record', () => {
+    const h = home()
+    writeReady(h, { v: 1, thread_id: 'trip', pid: 42, at: '2026-11-10T12:00:00.000Z' })
+    appendFileSync(join(workerDir(h, 'trip'), 'ready'), ' '.repeat(4096))
+    expect(readReady(h, 'trip')).toBeNull()
+  })
+
   it('ready counts only for its own thread; release removes nonce and ready, never the wake the hub may be writing', () => {
     const h = home()
     writeNonce(h, 'trip', newNonce())
@@ -138,6 +154,13 @@ describe('the nonce and the ready file', () => {
 
 describe('the wake file', () => {
   const wake = { v: 1 as const, at: '2026-11-10T12:00:00.000Z', reason: 'control' as const, action: 'restart' as const }
+  it('drops an oversized control record after taking it', () => {
+    const h = home()
+    writeControl(h, { ...wake, thread_id: 'trip', message_ids: [] })
+    appendFileSync(join(workerDir(h, 'trip'), 'control'), ' '.repeat(4096))
+    expect(takeWake(h, 'trip')).toBeNull()
+  })
+
   it('is taken once: read, then gone', () => {
     const h = home()
     writeControl(h, { ...wake, thread_id: 'trip', message_ids: [] })

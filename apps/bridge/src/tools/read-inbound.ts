@@ -2,7 +2,13 @@
 // types a fixed pointer line; this tool returns every message the hub routed to this thread that nobody has claimed
 // yet, exactly as the channel notification would have carried it (content + meta: trust, kind, file paths), and claims
 // each one. A message main already answered comes back as "already handled by main".
-import { type FleetModeT, leadThreadFor, neutralizeControlTags, threadSessionMode } from '@talos-app/protocol'
+import {
+  type FleetModeT,
+  leadThreadFor,
+  neutralizeControlTags,
+  QUOTE_FORGERY_CHARS,
+  threadSessionMode,
+} from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import { receiptFrame } from '../frames-out.ts'
 import { claimMainInbound } from '../main-inbound.ts'
@@ -100,6 +106,19 @@ export function readInbound(ctx: BridgeContext, thread: string, activeMode?: Fle
   return { messages, already_handled_by_main: handled }
 }
 
+// Quote look-alikes a sender could use to fake a closing quote: written as JSON Unicode escapes too (U+2033 as well).
+const QUOTE_ESCAPE_RE = new RegExp(`\\\\\\\\|\\\\"|[${QUOTE_FORGERY_CHARS}\\u2033]`, 'g')
+
+// Leave literal quote marks for the envelope. Encode quotes and their look-alikes inside string values as JSON Unicode
+// escapes, consuming escaped backslashes in pairs so paths and already-escaped text still round-trip.
+function inboundResult(batch: ReadInboundResult & { note?: string; batch_id?: string }) {
+  return ok(
+    JSON.stringify(batch).replace(QUOTE_ESCAPE_RE, (m) =>
+      m === '\\\\' ? m : m === '\\"' ? '\\u0022' : `\\u${m.charCodeAt(0).toString(16).padStart(4, '0')}`,
+    ),
+  )
+}
+
 export const readInboundTool: ToolRecord = {
   name: 'read_inbound',
   _meta: ALWAYS_LOAD,
@@ -122,19 +141,16 @@ export const readInboundTool: ToolRecord = {
   async handler(ctx, args) {
     const thread = ctx.worker?.thread
     if (!thread && ctx.mode === 'live' && ctx.env.mainSdk && !ctx.closing)
-      return ok(
-        JSON.stringify({
-          ...claimMainInbound(ctx.store.db, typeof args.ack_batch === 'string' ? args.ack_batch : undefined),
-          already_handled_by_main: [],
-        }),
-      )
-    if (!thread) return ok(JSON.stringify({ messages: [], already_handled_by_main: [] }))
+      return inboundResult({
+        ...claimMainInbound(ctx.store.db, typeof args.ack_batch === 'string' ? args.ack_batch : undefined),
+        already_handled_by_main: [],
+      })
+    if (!thread) return inboundResult({ messages: [], already_handled_by_main: [] })
     ctx.config.refresh()
     const active = isFleetLead(ctx.config.config, thread) ? await activeFleetMode(ctx, thread) : undefined
     const r = readInbound(ctx, thread, active)
-    if (ctx.closing) return ok(JSON.stringify({ ...r, note: 'this session is stopping: nothing was read' }))
-    if (!r.messages.length && !r.already_handled_by_main.length)
-      return ok(JSON.stringify({ ...r, note: 'nothing waiting' }))
-    return ok(JSON.stringify(r))
+    if (ctx.closing) return inboundResult({ ...r, note: 'this session is stopping: nothing was read' })
+    if (!r.messages.length && !r.already_handled_by_main.length) return inboundResult({ ...r, note: 'nothing waiting' })
+    return inboundResult(r)
   },
 }

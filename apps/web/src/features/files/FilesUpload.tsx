@@ -79,6 +79,10 @@ export function useFilesUpload(b: FilesBrowser): FilesUploader {
     const here = () => live.current === thread
     try {
       for (const file of [...list]) {
+        if (file.size === 0) {
+          failed.push(`${file.name} is empty. Choose a file with content.`)
+          continue
+        }
         if (file.size > FILES_PUT_MAX_BYTES) {
           failed.push(UPLOAD_TEXT.tooLarge(file.name))
           continue

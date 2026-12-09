@@ -18,6 +18,9 @@ trap 'chmod -R u+w "$SB" 2>/dev/null; rm -rf "$SB"' EXIT
 export HOME="$SB/home"; mkdir -p "$HOME"
 talos_test_sandbox "$SB"
 REALPY="$(command -v python3)"; [ -n "$REALPY" ] || { echo "no python3 to run this test with"; exit 2; }
+# a version manager's shim (pyenv) puts its own bin first on PATH when it runs, which would hide the PATH each check sets: use the
+# interpreter itself (#424)
+REALPY="$("$REALPY" -I -c 'import sys; print(sys.executable)')"; [ -x "$REALPY" ] || { echo "no python3 to run this test with"; exit 2; }
 ORIGPATH="$PATH"
 FAKE="$SB/fake"; mkdir -p "$FAKE"
 MARK="$FAKE/stub-ran"; USED="$FAKE/talos-python-used"

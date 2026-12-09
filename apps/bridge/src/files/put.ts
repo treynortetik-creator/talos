@@ -66,12 +66,29 @@ const isInstructions = (name: string) => forms(name).some((n) => FILES_PUT_REFUS
 /** The names a created file must not turn out to be, whatever the disk folds: the instruction files and node_modules. */
 const NEVER = [...FILES_PUT_REFUSED_NAMES, 'node_modules']
 
+/** Keep the longest whole-character prefix that fits in a filesystem component's byte budget. */
+function bytePrefix(value: string, limit: number): string {
+  if (Buffer.byteLength(value) <= limit) return value
+  let end = 0
+  for (const ch of value) {
+    limit -= Buffer.byteLength(ch)
+    if (limit < 0) break
+    end += ch.length
+  }
+  return value.slice(0, end)
+}
+
 /** "plan.md", "plan (2).md", ...: the n-th name to try (n = 1 is the name itself). */
 export function clashName(name: string, n: number): string {
   if (n === 1) return name
   const ext = extname(name)
-  const base = ext && ext !== name ? name.slice(0, -ext.length) : name
-  return `${base} (${n})${ext === name ? '' : ext}`
+  const base = name.slice(0, name.length - ext.length)
+  const suffix = ` (${n})`
+  const room = FILES_NAME_MAX - Buffer.byteLength(suffix)
+  // Even an unusually long extension must leave room for the first character of the stem.
+  const first = String.fromCodePoint(base.codePointAt(0) as number)
+  const ending = bytePrefix(ext, room - Buffer.byteLength(first))
+  return bytePrefix(base, room - Buffer.byteLength(ending)) + suffix + ending
 }
 
 export class FilesPutService {

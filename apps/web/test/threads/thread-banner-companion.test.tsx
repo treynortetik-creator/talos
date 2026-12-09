@@ -4,7 +4,7 @@
 import { newId } from '@talos-app/protocol'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ThreadBanner } from '../../src/features/threads/ThreadBanner.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
@@ -82,7 +82,52 @@ const land = (client: FakeClient, thread: string, text: string) =>
     }))
   })
 
+function landBurst(client: FakeClient) {
+  const now = Date.now()
+  const newer = { ...reply('alpha', 'Newer reply'), created_at: new Date(now - 1_000).toISOString() }
+  const older = { ...reply('beta', 'Older reply'), created_at: new Date(now - 10_000).toISOString() }
+  const onScreen = { ...reply('general', 'Live thread reply'), created_at: new Date(now).toISOString() }
+  act(() =>
+    client.store.setState((s) => ({
+      messages: { ...s.messages, alpha: [newer], beta: [older], general: [onScreen] },
+      unread: { ...s.unread, alpha: 1, beta: 1, general: 1 },
+    })),
+  )
+}
+
 describe('ThreadBanner and the Mac companion', () => {
+  it('keeps a manual unread mark from announcing a cached reply, even after its row is updated', () => {
+    const client = setup()
+    addThread(client, 'research', 'Research')
+    const cached = reply('research', 'Already read')
+    client.store.setState((s) => ({ messages: { ...s.messages, research: [cached] } }))
+    shell(client, '/t/general')
+    act(() => {
+      client.store.setState((s) => ({ messages: { ...s.messages, research: [{ ...cached, text: 'Updated' }] } }))
+      client.markThreadUnread('research')
+    })
+    expect(client.store.getState().unread.research).toBe(1)
+    expect(screen.queryByTestId('thread-banner')).toBeNull()
+    land(client, 'research', 'A live reply')
+    expect(screen.getByTestId('thread-banner').textContent).toContain('A live reply')
+  })
+
+  it('keeps a manual unread mark quiet when a silent reply landed in the same turn', () => {
+    const client = setup()
+    addThread(client, 'research', 'Research')
+    shell(client, '/t/general')
+    act(() => {
+      client.store.setState((s) => ({
+        messages: { ...s.messages, research: [reply('research', 'Silent reply')] },
+      }))
+      client.markThreadUnread('research')
+    })
+    expect(client.store.getState().unread.research).toBe(1)
+    expect(screen.queryByTestId('thread-banner')).toBeNull()
+    land(client, 'research', 'A live reply')
+    expect(screen.getByTestId('thread-banner').textContent).toContain('A live reply')
+  })
+
   it('shows no toast while he delivers, and holds the reply for him', () => {
     const client = setup()
     addThread(client, 'research', 'Research')
@@ -123,6 +168,37 @@ describe('ThreadBanner and the Mac companion', () => {
     expect(viewingThread()).toBe('general')
     expect(heldReplies()).toEqual([])
     expect(screen.queryByTestId('thread-banner')).toBeNull()
+  })
+
+  it('shows the newest eligible reply when multiple threads gain unread together', () => {
+    const client = setup()
+    addThread(client, 'alpha', 'Alpha')
+    addThread(client, 'beta', 'Beta')
+    shell(client, '/t/general')
+    landBurst(client)
+    expect(screen.getByTestId('thread-banner').textContent).toContain('Newer reply')
+  })
+
+  it('toasts the newest reply if the companion cannot save its sequence after holding the older reply', () => {
+    const client = setup()
+    addThread(client, 'alpha', 'Alpha')
+    addThread(client, 'beta', 'Beta')
+    shell(client, '/t/general')
+    act(() => setCompanionReplies(true))
+    const write = Storage.prototype.setItem
+    const setItem = vi
+      .spyOn(Storage.prototype, 'setItem')
+      .mockImplementationOnce(write)
+      .mockImplementationOnce(() => {
+        throw new Error('Storage is full')
+      })
+    try {
+      landBurst(client)
+      expect(screen.getByTestId('thread-banner').textContent).toContain('Newer reply')
+      expect(heldReplies().map((held) => held.thread_id)).toEqual(['beta'])
+    } finally {
+      setItem.mockRestore()
+    }
   })
 
   it('lets the companion deliver replies in the thread whose history is open', async () => {

@@ -276,3 +276,9 @@ describe('files.sent', () => {
     expect(() => decodeCursor(forged)).toThrow(ReadError)
   })
 })
+
+test('a final sigma matches a literal uppercase sigma in the filename filter', () => {
+  const { svc, add } = setup()
+  add('general', 'owner', [att('κόσμος.pdf', 'application/pdf'), att('κόσμοςXpdf', 'application/pdf')], 1)
+  expect(svc.list(ask({ name: 'Σ.pdf' })).files.map((row) => row.file.name)).toEqual(['κόσμος.pdf'])
+})

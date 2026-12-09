@@ -760,3 +760,17 @@ describe('the new templates are fixed text', () => {
     expect(sum.notification.navigate).toBe('/')
   })
 })
+
+it('muting a thread overnight omits its waiting card from the morning push', async () => {
+  const c = fakeClock(utc5('22:30'))
+  const r = await relayOn(c)
+  const b = await bridgeFor(r)
+  await applyConfig(r, b)
+  const held = await card(r, b, c, 24 * HOUR)
+  expect(readQuietHeld(r.runtime.store).cards).toContain(held.id)
+  await applyConfig(r, b, { threads: [thread('general', { notify: 'off' })] })
+  await gone(r, b)
+  await advance(c, 8 * HOUR, 30 * 60_000)
+  expect(readQuietHeld(r.runtime.store).cards).toEqual([])
+  expect(summaries(r).map((s) => s.payload.notification.body)).toEqual([])
+})

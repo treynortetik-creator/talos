@@ -69,7 +69,14 @@ export function runAction(act: ActionSpec, ctx: ActionCtx): boolean {
 }
 
 /** Entries that open a box of their own. They stay out of an open dialog and of the approval sheet: a dialog owns the keyboard. */
-export const DIALOG_GUARDED: ReadonlySet<string> = new Set(['palette', 'needsYou', 'findInThread', 'shortcuts'])
+export const DIALOG_GUARDED: ReadonlySet<string> = new Set([
+  'palette',
+  'needsYou',
+  'findInThread',
+  'shortcuts',
+  'newThread',
+  'reportBug',
+])
 
 /** A dialog other than the palette's own is open, or the approval sheet owns the screen. */
 export function dialogOpen(approving: boolean): boolean {

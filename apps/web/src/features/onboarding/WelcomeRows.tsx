@@ -24,7 +24,11 @@ function Row({
       </span>
       <div className="min-w-0 flex-1">
         <span className="block text-sm font-medium">{name}</span>
-        {detail && <p className="m-0 text-sm text-text-2">{detail}</p>}
+        {detail && (
+          <p className="m-0 text-sm text-text-2" style={{ overflowWrap: 'anywhere' }}>
+            {detail}
+          </p>
+        )}
       </div>
       <span className="shrink-0 text-sm">{status}</span>
     </li>

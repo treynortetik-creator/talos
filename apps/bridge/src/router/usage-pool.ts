@@ -31,9 +31,18 @@ import { mainSessionHome } from '../main-wake.ts'
 import type { SpendMeter } from '../usage/spend-meter.ts'
 
 type MainTrack = { session: string; key: string; busy: boolean; asOf: string | undefined }
-type ThreadTrack = { fileKey: string; readings: RateLimitT[]; problem?: string }
+type ThreadTrack = {
+  fileKey: string
+  readings: RateLimitT[]
+  problem?: string
+  file?: { raw: unknown; sessionId: string; mtimeMs: number; checkedAt?: number }
+}
 
-const limitsKey = (ls: readonly RateLimitT[]) => JSON.stringify(withoutAsOf(ls))
+const limitsKey = (ls: readonly RateLimitT[]) =>
+  withoutAsOf(ls)
+    .map(({ resets_at, ...limit }) => JSON.stringify({ ...limit, resets_at: resets_at && Date.parse(resets_at) }))
+    .sort()
+    .join('\n')
 
 export class UsagePool {
   private main: MainTrack | undefined
@@ -73,12 +82,19 @@ export class UsagePool {
   /** Main's readings with their times. `state` is main's LIVE state (undefined when the mod is not live). */
   private mainReadings(state: SessionStateT | undefined, nowMs: number): RateLimitT[] {
     if (!state) {
-      this.main = undefined
+      // Across a disconnect, an earlier busy state cannot date the end of a turn.
+      if (this.main) this.main.busy = false
       return this.mainKept // untimed ones were dropped when they were taken: a dead mod's figures of unknown age feed nothing
     }
-    const key = limitsKey(state.rate_limits)
     const busy = state.busy === true || state.compacting === true
     const was = this.main?.session === state.session_id ? this.main : undefined
+    // The mod can sync before usage is available. Keep the last evidence for this session.
+    if (was && !state.rate_limits.length) {
+      was.busy = busy
+      this.mainKept = []
+      return []
+    }
+    const key = limitsKey(state.rate_limits)
     // the mod's own time for this state (its last sync), never later than now
     const sent = Date.parse(state.at)
     const now = new Date(Number.isFinite(sent) ? Math.min(sent, nowMs) : nowMs).toISOString()
@@ -119,7 +135,10 @@ export class UsagePool {
       return
     }
     const fileKey = `${sessionId}:${st.ino}:${st.size}:${st.mtimeMs}`
-    if (had?.fileKey === fileKey) return
+    if (had?.fileKey === fileKey) {
+      this.threadReadings(thread, had, nowMs)
+      return
+    }
     const fail = (problem: string) => {
       if (had?.problem !== problem) this.log?.warn('thread usage reading not used', { thread, problem })
       this.threads.set(thread, { fileKey, readings: [], problem })
@@ -140,11 +159,32 @@ export class UsagePool {
       fail('unreadable')
       return
     }
-    const r = readingsFromUsageFile(raw, { sessionId, nowMs, mtimeMs: st.mtimeMs })
-    // a file from the thread's earlier session is not a problem, just not this session's
-    if (r.ok) this.threads.set(thread, { fileKey, readings: r.readings })
-    else if (r.reason === 'another session') this.threads.set(thread, { fileKey, readings: [] })
-    else fail(r.reason)
+    const track: ThreadTrack = { fileKey, readings: [], file: { raw, sessionId, mtimeMs: st.mtimeMs } }
+    if (had?.problem) track.problem = had.problem
+    this.threads.set(thread, track)
+    this.threadReadings(thread, track, nowMs)
+  }
+
+  private threadReadings(thread: string, track: ThreadTrack, nowMs: number): RateLimitT[] {
+    const file = track.file
+    if (!file) return track.readings
+    // A valid file stays valid as time advances. A future file stays in the future as time retreats.
+    if (file.checkedAt !== undefined) {
+      const stillValid = !track.problem && nowMs >= file.checkedAt
+      const stillAhead = track.problem === 'time ahead of the clock' && nowMs <= file.checkedAt
+      if (stillValid || stillAhead) return track.readings
+    }
+    file.checkedAt = nowMs
+    const result = readingsFromUsageFile(file.raw, { sessionId: file.sessionId, mtimeMs: file.mtimeMs, nowMs })
+    track.readings = result.ok ? result.readings : []
+    if (result.ok) delete track.problem
+    else {
+      if (result.reason !== 'another session' && track.problem !== result.reason)
+        this.log?.warn('thread usage reading not used', { thread, problem: result.reason })
+      track.problem = result.reason
+      if (result.reason !== 'time ahead of the clock') delete track.file
+    }
+    return track.readings
   }
 
   /** The newest reading per kind across main (live state) and every thread session, with `as_of`. */
@@ -152,7 +192,7 @@ export class UsagePool {
     const company = this.spend?.reading()
     const sources = [
       this.mainReadings(mainState, nowMs),
-      ...[...this.threads.values()].map((t) => t.readings),
+      ...[...this.threads].map(([thread, track]) => this.threadReadings(thread, track, nowMs)),
       ...(company ? [[company]] : []),
     ]
     return newestReadings(sources, nowMs, opts)

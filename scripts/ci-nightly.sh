@@ -14,7 +14,7 @@
 # night without its run is never silent (one alert per kind and night, so a second failed night is said too). launchd fires on wake,
 # often before the network is back: each try has a time limit (CI_NIGHTLY_LIMIT_S, 120 s, the whole process group), and a failed try
 # is retried (CI_NIGHTLY_TRIES, 3, CI_NIGHTLY_PAUSE_S, 45 s apart). A LaunchAgent (it needs the user's HOME and gh login).
-# Exit: 0 dispatched, 64 usage, 1 nothing dispatched.
+# Exit: 0 dispatched (or already dispatched tonight), 64 usage, 1 nothing dispatched.
 set -u
 kind="${1:-}"
 case "$kind" in nightly | hostile) ;; *) echo "usage: ci-nightly.sh nightly|hostile" >&2; exit 64 ;; esac
@@ -33,6 +33,21 @@ fail() { # <why>: logged, an alert for the lead (one per kind and night), exit 1
   ci_gh_problem "$cache" "nightly-$kind-$night" "the $kind dispatch of ci-runner.yml did not run on $night (scripts/ci-nightly.sh), so that night has no $kind run: $1" 2>/dev/null
   exit 1
 }
+# One dispatch of a kind a night, whoever asks: launchd fires this and the watchdog (scripts/ci-nightly-watchdog.sh) together after a
+# sleep. The watchdog holds the lock itself and says so (CI_NIGHTLY_LOCK_HELD=1). A night with its "<kind>: exit 0" line or its
+# nightly-dispatch marker already has its run.
+if [ -f "$HERE/ci-runner/nightly-lock.sh" ]; then
+  # shellcheck source=ci-runner/nightly-lock.sh
+  . "$HERE/ci-runner/nightly-lock.sh"
+  if [ "${CI_NIGHTLY_LOCK_HELD:-}" != 1 ]; then
+    ci_nl_take "$cache" "$kind" "$night" || { said 0 "skipped: another dispatch of the $kind run is going"; exit 0; }
+    trap 'ci_nl_release "$cache" "$kind" "$night"' EXIT
+  fi
+fi
+if grep -qE "^$night [0-9:]+ $kind: exit 0: https" "$log" 2>/dev/null || [ -e "$cache/nightly-dispatch/$kind-$night" ]; then
+  said 0 "skipped: the $kind run of $night is already dispatched (log or marker)"
+  exit 0
+fi
 # limited <seconds> <cmd...>: the command in its own process group, the whole group stopped at the limit (exit 142); a gh hung on a
 # connection that died across sleep never holds the job, which launchd would not start again while it runs
 limited() {

@@ -156,7 +156,7 @@ export class ConfigFile {
   /** Loads (throws a readable error when missing or invalid). */
   load(): AgentConfigT {
     const raw = readJsonFile(this.path)
-    if (raw === undefined) throw new Error(`cannot read ${this.path}; run: talos-app init --relay-url <url>`)
+    if (raw === undefined) throw new Error(`cannot read ${this.path}; run: talos-app init`)
     const r = parseConfig(raw, this.schema)
     if (!r.ok) throw new Error(r.message)
     // no switch written, no thread on its own session (it never ran): written so on the next write (thread-sessions.ts)

@@ -46,13 +46,19 @@ const outboxRows = (h: Install) =>
     url: string | null
   }>
 
+const waitForFirstRetry = (h: Install) =>
+  waitFor(() => h.calls.length === 1 && h.clock.pending > 0, t(4000), 'first try and retry timer')
+
+const waitForApprovedSend = (h: Install) =>
+  waitFor(() => h.calls.length === 2 && outboxRows(h)[0]?.state !== 'pending', t(4000), 'the approved send to settle')
+
 describe('the address behind a name changes while a message waits (T32)', () => {
   /** A message that could not go (503), then the link is moved to another address. */
   async function waiting() {
     const { a, b } = await pair()
     b.relay.peers.refuse = { status: 503, error: 'unavailable' }
     await send(a)
-    await waitFor(() => a.calls.length === 1, t(4000), 'first try')
+    await waitForFirstRetry(a)
     const old = linkOf(a)
     const moved = `${old}?moved=1`
     moveLink(a, moved)
@@ -89,11 +95,26 @@ describe('the address behind a name changes while a message waits (T32)', () => 
       await waitFor(() => askCards(a).length === 1, t(4000), 'the ask')
       const card = askCards(a)[0] as CardT
       await a.app.resolveCard(card, 'primary', card.payload_hash)
-      await waitFor(() => a.calls.length === 2, t(4000), 'the send after the yes')
+      await waitForApprovedSend(a)
       expect(a.calls[1]?.status).toBe(200)
       await waitFor(() => b.peerNotes().length === 1, t(4000), 'landed')
       expect(outboxRows(a)[0]).toMatchObject({ state: 'sent', url: moved })
       await a.app.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'done', { direction: 'in' })
+    },
+    HARNESS_START_MS * 2 + t(40_000),
+  )
+
+  test(
+    'approval starts a fresh delivery window for a message still held at the old address',
+    async () => {
+      const { a, moved } = await waiting()
+      await waitFor(() => askCards(a).length === 1, t(4000), 'the ask')
+      const card = askCards(a)[0] as CardT
+      const queued = a.clock.now() - (PEER_RETRY_HOURS * 60 + 10) * 60_000
+      a.bridge.ctx.store.db.query('UPDATE peer_outbox SET created_at = ?').run(queued)
+      await a.app.resolveCard(card, 'primary', card.payload_hash)
+      await waitFor(() => outboxRows(a)[0]?.state !== 'pending', t(4000), 'approved delivery settled')
+      expect(outboxRows(a)[0]).toMatchObject({ state: 'sent', url: moved })
     },
     HARNESS_START_MS * 2 + t(40_000),
   )
@@ -132,7 +153,11 @@ describe('the address behind a name changes while a message waits (T32)', () => 
     'link A, a typo B, fixed to C: a No on the question about B does not refuse the messages written for C; the question about C still sends them',
     async () => {
       const { a, b, old } = await waiting() // the message was written for A; the link is now B and the question about B is up
-      await waitFor(() => askCards(a).length === 1, t(4000), 'the ask about B')
+      await waitFor(
+        () => askCards(a).length === 1 && a.clock.pending > 0,
+        t(4000),
+        'the ask about B and its recheck timer',
+      )
       const cardB = askCards(a)[0] as CardT
       const fixed = `${old}?fixed=1`
       moveLink(a, fixed) // C
@@ -145,7 +170,8 @@ describe('the address behind a name changes while a message waits (T32)', () => 
       expect(a.calls).toHaveLength(1)
       const cardC = askCards(a)[1] as CardT
       await a.app.resolveCard(cardC, 'primary', cardC.payload_hash)
-      await waitFor(() => a.calls.length === 2, t(4000), 'the send after the yes about C')
+      await waitForApprovedSend(a)
+      expect(a.calls.map((call) => call.url)).toEqual([old, fixed])
       expect(outboxRows(a)[0]).toMatchObject({ state: 'sent', url: fixed })
     },
     HARNESS_START_MS * 2 + t(60_000),
@@ -189,7 +215,7 @@ describe('the address behind a name changes while a message waits (T32)', () => 
       const { a, b } = await pair()
       b.relay.peers.refuse = { status: 503, error: 'unavailable' }
       await send(a)
-      await waitFor(() => a.calls.length === 1, t(4000), 'first try')
+      await waitForFirstRetry(a)
       a.bridge.ctx.store.db.query('UPDATE peer_outbox SET url = NULL').run()
       moveLink(a, `${linkOf(a)}?moved=1`)
       b.relay.peers.refuse = null
@@ -208,7 +234,7 @@ describe('the sender loop', () => {
       const { a, b } = await pair()
       b.relay.peers.refuse = { status: 503, error: 'unavailable' }
       await send(a)
-      await waitFor(() => a.calls.length === 1, t(4000), 'first try')
+      await waitForFirstRetry(a)
       expect(a.calls[0]?.status).toBe(503)
       b.relay.peers.refuse = null
       a.clock.advance(20_000)
@@ -346,4 +372,17 @@ describe('the sender loop', () => {
     },
     HARNESS_START_MS * 2 + t(30_000),
   )
+})
+
+test('a retry that wakes after the delivery window gives up before sending', async () => {
+  const pairOfInstalls = await pair()
+  const sender = pairOfInstalls.a
+  sender.override = { status: 503 }
+  expect(text(await send(sender))).toContain('queued')
+  await waitFor(() => sender.bridge.ctx.peers!.ledger.pendingFor('work')[0]!.attempts === 1, t(4000), 'retry scheduled')
+  sender.override = { status: 200 }
+  sender.clock.jump((PEER_RETRY_HOURS + 1) * 3600_000)
+  await sender.bridge.ctx.peers!.drain()
+  await waitFor(() => outboxRows(sender)[0]?.state !== 'pending', t(4000), 'settled')
+  expect({ tries: sender.calls.length, state: outboxRows(sender)[0]?.state }).toEqual({ tries: 1, state: 'gave_up' })
 })

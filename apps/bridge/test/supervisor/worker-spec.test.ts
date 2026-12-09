@@ -542,6 +542,16 @@ describe('Main and the guards', () => {
 })
 
 describe('the developer thread fence, at the spec and its last check', () => {
+  onCaseExactTmp('adds current SDK read rules when installed guards predate them', () => {
+    const i = inputs({ threadFence: false })
+    mkdirSync(join(i.talosHome, 'guards'))
+    writeFileSync(join(i.talosHome, 'guards/settings.json'), '{"permissions":{"deny":["Bash(rm:*)"]}}')
+    const deny = settingsOf(buildWorkerSpec(i)).permissions.deny
+    for (const path of ['workers/**', 'workers', 'sdk-host/login-env.json'])
+      expect(deny).toContain(`Read(/${i.talosHome}/${path})`)
+    expect(deny).toContain('Bash(rm:*)')
+  })
+
   onCaseExactTmp(
     "off: no Talos-home fence in the spec; its last check takes the supervisor's own read, never the spec's",
     () => {

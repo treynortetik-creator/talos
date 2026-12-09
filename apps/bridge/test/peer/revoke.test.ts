@@ -95,3 +95,58 @@ describe('what counts as a revoke', () => {
     expect(text(again)).not.toContain('no longer accepts')
   })
 })
+
+test('a late not_found for the old address leaves the replacement link usable', async () => {
+  const { PeerService } = await import('../../src/peer/service.ts')
+  const { a } = await pair()
+  const ctx = a.bridge.ctx
+  ctx.peers!.stop()
+  const old = ctx.config.config.peers.find((p) => p.name === 'work')!.url
+  const next = old + '?replacement=1'
+  const service = new PeerService(ctx, {
+    secrets: a.secrets,
+    clock: a.clock,
+    fetch: async () => {
+      ctx.config.update((c) => ({ ...c, peers: c.peers.map((p) => (p.name === 'work' ? { ...p, url: next } : p)) }))
+      return Response.json({ error: 'not_found' }, { status: 404 })
+    },
+  })
+  try {
+    const id = newPeerMessageId()
+    service.ledger.queue(
+      { id, peer: 'work', dir: 'out', label: null, chain: 0, in_reply_to: null, at: a.clock.now() },
+      '{}',
+      old,
+    )
+    await service.drain()
+    expect(service.ledger.outbox(id)?.state).toBe('revoked')
+    expect((await service.send({ peer: 'work', text: 'hello again' })).ok).toBe(true)
+  } finally {
+    service.stop()
+  }
+})
+
+test('the owner learns that a queued message did not reach the old address', async () => {
+  a = await install({
+    to: (old) => {
+      a!.bridge.ctx.config.update((c) => ({
+        ...c,
+        peers: c.peers.map((p) => (p.name === 'work' ? { ...p, url: old + '?replacement=1' } : p)),
+      }))
+      return b
+    },
+  })
+  b = await install({ to: () => a })
+  await linkBoth(a, b)
+  b.relay.peers.remove('home')
+  const sender = a
+  const service = sender.bridge.ctx.peers!
+  service.stop()
+  expect(text(await send(sender))).toContain('queued')
+  service.start()
+  await service.drain()
+  expect(sender.calls.map((call) => call.status)).toEqual([404])
+  expect(rowsOf(sender).filter((line) => line.includes('was not delivered'))).toEqual([
+    expect.stringContaining('Send it again'),
+  ])
+})

@@ -1276,3 +1276,19 @@ describe('Main on Linux: the sandbox breaker’s silent failures (#4, #5)', () =
     expect(x.status().needsYou).toBeUndefined()
   })
 })
+
+it('tray status shows Main waiting at a usage limit', async () => {
+  const { mainStateText } = await import('../../src/supervisor/main-state.ts')
+  const x = setup({ session: { id: 'abc', previousIds: [] }, args: [] })
+  await x.sup.start()
+  x.bridgeWrites()
+  await x.advance(1)
+  expect(x.status().phase).toBe('running')
+  x.host.rows = readFileSync(
+    new URL('../../../desktop/Tests/Fixtures/synthetic/usage-limit.txt', import.meta.url),
+    'utf8',
+  ).split('\n')
+  await x.advance(1)
+  expect(x.status().needsYou?.kind).toBe('usage_limit')
+  expect(mainStateText(x.status())).toStartWith('main=waiting:')
+})

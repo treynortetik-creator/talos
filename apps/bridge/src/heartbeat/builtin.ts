@@ -84,41 +84,49 @@ function scheduleFailures(req: HeartbeatSourceRequestT, d: BuiltinDeps): Answer 
 }
 
 const SHARE_HEAD = /^## (\d{2}:\d{2}) · Shared via (.+?) · share (\S+)\s*$/gm
-const SEEN_KEEP = 300
 function inbox(req: HeartbeatSourceRequestT, d: BuiltinDeps): Answer {
   const dir = sharedInboxDir(d.home)
-  const found: Array<{ id: string; label: string; time: string; day: string }> = []
-  if (existsSync(dir)) {
-    // newest day files first; three days is more than a heartbeat's look-back needs
-    const days = readdirSync(dir)
-      .filter((f) => /^\d{4}-\d{2}-\d{2}\.md$/.test(f))
-      .sort()
-      .reverse()
-      .slice(0, 3)
-    for (const f of days) {
-      const text = readFileSync(join(dir, f), 'utf8')
-      for (const m of text.matchAll(SHARE_HEAD))
-        found.push({ id: m[3] as string, label: m[2] as string, time: m[1] as string, day: f.slice(0, 10) })
+  const days = existsSync(dir)
+    ? readdirSync(dir)
+        .filter((f) => /^\d{4}-\d{2}-\d{2}\.md$/.test(f))
+        .sort()
+        .reverse()
+        .slice(0, 3)
+    : []
+  const prior = req.cursor?.offsets
+  const legacy = Array.isArray(req.cursor?.seen) ? new Set(req.cursor.seen.map(String)) : null
+  const baseline = !isObj(prior) && !legacy
+  const offsets: Record<string, number> = {}
+  const items: Answer['items'] = []
+  let backlog = false
+  for (const day of days) {
+    const text = readFileSync(join(dir, day), 'utf8')
+    const saved = isObj(prior) ? prior[day] : undefined
+    const start = typeof saved === 'number' && saved <= text.length && saved >= 0 ? saved : 0
+    offsets[day] = text.length
+    if (baseline || start === text.length) continue
+    const headings = new RegExp(SHARE_HEAD)
+    headings.lastIndex = start
+    for (const match of text.matchAll(headings)) {
+      if (legacy?.has(match[3] as string)) continue
+      if (items.length === HEARTBEAT_SOURCE_MAX_ITEMS) {
+        offsets[day] = match.index
+        backlog = true
+        break
+      }
+      items.push({
+        key: `inbox:share:${match[3]}`,
+        sig: '1',
+        title: `Shared via ${match[2]} at ${match[1]}`,
+        level: 'fyi',
+        class: 'own',
+        why: 'inbox.share',
+        deadline: null,
+      })
     }
   }
-  const prior = req.cursor?.seen
-  const seenBefore = Array.isArray(prior) ? new Set(prior.map(String)) : null
-  const ids = found.map((f) => f.id)
-  const seen = [...new Set([...ids, ...(seenBefore ?? [])])].slice(0, SEEN_KEEP)
-  if (seenBefore === null) return { cursor: { seen }, items: [] }
-  const items = found
-    .filter((f) => !seenBefore.has(f.id))
-    .slice(0, HEARTBEAT_SOURCE_MAX_ITEMS)
-    .map((f) => ({
-      key: `inbox:share:${f.id}`,
-      sig: '1',
-      title: `Shared via ${f.label} at ${f.time}`,
-      level: 'fyi',
-      class: 'own',
-      why: 'inbox.share',
-      deadline: null,
-    }))
-  return { cursor: { seen }, items }
+  // Keep old seen IDs until all three files have been migrated through the batch limit.
+  return { cursor: legacy && backlog ? { offsets, seen: [...legacy] } : { offsets }, items }
 }
 
 // ---- github

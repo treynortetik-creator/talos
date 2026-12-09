@@ -90,6 +90,64 @@ describe('Message text in browser notifications', () => {
 })
 
 describe('Quiet hours live in Notifications', () => {
+  it.each(['start', 'end'] as const)('restores the saved %s on leaving an incomplete time', (field) => {
+    const client = setup()
+    const quiet = { start: '22:00', end: '07:00' }
+    withTrip(client, { quiet_window: quiet })
+    renderWith(<NotificationsSection readOnly={false} />, client)
+    const input = screen.getByLabelText(`Quiet hours ${field}`) as HTMLInputElement
+    fireEvent.change(input, { target: { value: '' } })
+    fireEvent.blur(input)
+    expect(input.value).toBe(quiet[field])
+    expect(patches(client)).toHaveLength(0)
+  })
+
+  it('follows the saved time after a cleared draft and a refused write', async () => {
+    const client = setup()
+    withTrip(client, { quiet_window: { start: '22:00', end: '07:00' } })
+    const write = Promise.withResolvers<never>()
+    const patch = vi.spyOn(client, 'patchConfig').mockReturnValueOnce(write.promise)
+    renderWith(<NotificationsSection readOnly={false} />, client)
+    const start = screen.getByLabelText('Quiet hours start') as HTMLInputElement
+    fireEvent.change(start, { target: { value: '21:00' } })
+    fireEvent.blur(start)
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1))
+    fireEvent.change(start, { target: { value: '' } })
+    fireEvent.blur(start)
+    await act(async () => write.reject(new Error('config_conflict')))
+    expect(start.value).toBe('22:00')
+    expect(screen.getByTestId('notifications-note')).toBeTruthy()
+    expect(patch).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([false, true])('saves the last edit back to the original time (second write refused: %s)', async (refuse) => {
+    const client = setup()
+    withTrip(client, { quiet_window: { start: '22:00', end: '07:00' } })
+    const gate = Promise.withResolvers<void>()
+    const save = client.patchConfig.bind(client)
+    const patch = vi.spyOn(client, 'patchConfig').mockImplementationOnce(async (p) => {
+      await gate.promise
+      return save(p)
+    })
+    if (refuse) patch.mockRejectedValueOnce(new Error('config_conflict'))
+    renderWith(<NotificationsSection readOnly={false} />, client)
+    const start = screen.getByLabelText('Quiet hours start') as HTMLInputElement
+    fireEvent.change(start, { target: { value: '21:00' } })
+    fireEvent.blur(start)
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1))
+    fireEvent.change(start, { target: { value: '22:00' } })
+    fireEvent.keyDown(start, { key: 'Enter' })
+    fireEvent.blur(start)
+    await act(async () => {
+      gate.resolve()
+      await patch.mock.results[0]!.value
+    })
+    expect(patch).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(cfg(client).quiet_window?.start).toBe(refuse ? '21:00' : '22:00'))
+    expect(start.value).toBe(cfg(client).quiet_window?.start)
+    if (refuse) expect(screen.getByTestId('notifications-note')).toBeTruthy()
+  })
+
   it('saves at once with a signed patch that touches only quiet_window', async () => {
     const client = setup()
     renderWith(<NotificationsSection readOnly={false} />, client)

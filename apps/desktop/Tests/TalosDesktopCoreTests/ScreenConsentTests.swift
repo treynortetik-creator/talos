@@ -373,7 +373,9 @@ struct ScreenAllowStoreTests {
     #expect(m.notes == [ScreenAllowedAppsModel.unreadableLine])
     m.startNewList()
     #expect(m.notes == [ScreenAllowedAppsModel.empty] && !m.unreadable)
-    #expect((try? s.add(ProofKit.proof()).get()) != nil)
+    // a tap signed after the new list began. Its `ts` keeps whole milliseconds and the list's start keeps the fraction, so a proof made in
+    // the very millisecond the list started would read as signed before it (a real phone's tap never comes that fast): sign it 5 ms on.
+    #expect((try? s.add(ProofKit.proof(ts: ISOTime.string(Date().timeIntervalSince1970 + 0.005))).get()) != nil)
   }
 
   @Test func aLinkedFolderIsNeverWrittenThrough() throws {

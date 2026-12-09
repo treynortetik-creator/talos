@@ -51,8 +51,12 @@ public enum WorkerFence {
   /// whatever the developer thread fence says: with the fence off a session has main's access, and main's own hook and settings are
   /// not in the Talos home, so this is what keeps it from being wider. `validate` asks for every rule, fence on or off.
   public static func workerFilesDeny(talosHome: String) -> [String] {
-    let forms = spellings(talosHome).map { $0 + "/workers" }
-    return writers.flatMap { tool in forms.flatMap { ["\(tool)(/\($0)/**)", "\(tool)(/\($0))"] } }
+    let homes = spellings(talosHome)
+    let forms = homes.map { $0 + "/workers" }
+    let edits = writers.flatMap { tool in forms.flatMap { ["\(tool)(/\($0)/**)", "\(tool)(/\($0))"] } }
+    return edits + homes.flatMap { home in
+      ["Read(/\(SdkHostFacts.loginEnvPath(talosHome: home)))", "Read(/\(home)/workers)", "Read(/\(home)/workers/**)"]
+    }
   }
 
   /// The worker-files rules a settings text lacks (all of them when it cannot be read).

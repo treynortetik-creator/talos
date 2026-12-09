@@ -7,7 +7,7 @@ import { MAIN_TMUX_SESSION, SHELL_OPENED_PREFIX, ThreadId, TMUX_SOCKET } from '@
 import { type BridgeContext, postSystemNotice } from '../context.ts'
 import { cleanDeviceName } from '../enrollment.ts'
 import { configuredRuntime } from '../sdk-thread/default-runtime.ts'
-import { TerminalFlip } from '../sdk-thread/terminal-flip.ts'
+import { noPanesMarked, TerminalFlip } from '../sdk-thread/terminal-flip.ts'
 import type { PaneIO } from '../session/typed-command.ts'
 import { resolveOnPath, SUPERVISOR_FILES, testSocket } from '../supervisor/cli.ts'
 import { processEnv } from '../supervisor/launch-env.ts'
@@ -58,6 +58,7 @@ export function terminalFlip(ctx: BridgeContext, home: string): TerminalFlip {
     clock: ctx.clock,
     mainSdk: () => ctx.env.mainSdk === true,
     mainPaneIsApps: () => isMacAppHome(home, ctx.env.userHome),
+    noPanes: () => noPanesMarked(home),
     runtime: (id) => {
       ctx.config.reloadIfChanged() // the owner may have edited it by hand
       const t = ctx.config.thread(id)

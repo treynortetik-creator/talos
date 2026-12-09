@@ -34,6 +34,8 @@
 #                        per kind and morning (scripts/ci-runner/schedule.sh). ci-alerts.sh watch runs it every 10 min
 #   ci-runner.sh lane-offline  the nightly's Linux lane (CI_NIGHTLY_LANES=on) whose runner plan found offline: its two contexts as "not tested"
 #                        (an error, never green); CI_PUSH_MODE=quick and CI_NIGHTLY_LANES=on are the two switches (docs/CI-MACHINES.md)
+#   ci-runner.sh nightly-verdict  the nightly's own last word, after every lane job: exit 1 (a red run) when any lane context of this run is
+#                        not a pass (not tested, red, pending, or missing); reads statuses only (docs/CI-MACHINES.md, "Nightly lanes")
 #
 # Input is environment only (the workflow passes the event's fields as env, never spliced into a command line):
 #   GITHUB_EVENT_NAME, GITHUB_REPOSITORY, GITHUB_REF and GITHUB_SHA (push, schedule), PR_NUMBER, PR_HEAD_SHA, PR_HEAD_REPO, PR_DRAFT, INPUT_REF, INPUT_JOBS (dispatch only), GH_TOKEN, CI_STATUS_URL, CI_SHA_FILE, CI_LOGS_OUT
@@ -952,6 +954,7 @@ case "${1:-}" in
   redispatch) . "$HERE/ci-runner/main-queue.sh" && ci_redispatch ;;
   browser-wait) . "$HERE/ci-runner/main-queue.sh" && ci_browser_wait ;;
   lane-offline) . "$HERE/ci-runner/main-queue.sh" && ci_lane_offline ;;
+  nightly-verdict) . "$HERE/ci-runner/main-queue.sh" && ci_nightly_verdict ;;
   settled) . "$HERE/ci-runner/main-queue.sh" && ci_settled ;;
   preflight) ci_preflight ;;
   sweep) ci_sweep ;;
@@ -972,7 +975,7 @@ case "${1:-}" in
   dispatch-wait) . "$HERE/ci-runner/main-queue.sh" && ci_dispatch_wait ;;
   green) . "$HERE/ci-runner/green.sh" && ci_green ;;
   schedule-yield) ci_guard >/dev/null 2>&1 || exit 0; . "$HERE/ci-runner/schedule.sh" && ci_schedule_skip; exit 0 ;; # the guard refuses, `run` says why
-  nightly-check) . "$HERE/ci-runner/gh-account.sh" && . "$HERE/ci-runner/schedule.sh" && ci_gh_session nightly-check && ci_nightly_unreported ;;
+  nightly-check) . "$HERE/ci-runner/gh-account.sh" && . "$HERE/ci-runner/schedule.sh" && ci_gh_session nightly-check && { ci_nightly_drift; ci_nightly_unreported; } ;;
   relays) . "$HERE/ci-runner/green.sh" && . "$HERE/ci-runner/gh-account.sh" && . "$HERE/ci-runner/relays.sh" && ci_relays ;;
   *) sed -n '2,45p' "$0"; exit 64 ;;
 esac

@@ -624,3 +624,224 @@ describe('buildFtsQuery under bun:sqlite (the bridge runtime, not Node)', () => 
     expect(cut.match).not.toMatch(/[\ud800-\udbff]"/)
   })
 })
+
+test('A text attachment stays absent from search after its download succeeds', async () => {
+  let down = true
+  h = await startHarness({
+    bridge: {
+      fetchFn: (url, init) =>
+        down && url.includes('/bridge/media/')
+          ? Promise.resolve(new Response('busy', { status: 503 }))
+          : fetch(url, init),
+    },
+  })
+  const upload = await fetch(h.relay.httpUrl + '/api/media', {
+    method: 'POST',
+    headers: { 'content-type': 'text/plain', 'x-talos-name': 'agenda.txt' },
+    body: 'saxophone',
+  })
+  const ref = { ...(await upload.json()), role: 'attachment' }
+  const sent = await h.app.sendMessage('general', 'see attached', { attachments: [ref] })
+  await h.waitNotes(1)
+  const svc = createSearchService(h.bridge.ctx.store, { mediaDir: join(h.home, 'media') })
+  svc.tickFiles()
+  down = false
+  const retry = await h.bridge.callTool('retry_attachment', { media_id: ref.media_id })
+  expect(retry.isError, retry.content[0]?.text).toBeFalsy()
+  expect(retry.content[0]?.text).toContain('Downloaded')
+  svc.tickFiles()
+  expect(ids(await svc.query(q('saxophone')))).toEqual([sent.client_msg_id])
+})
+
+test('File-content search omits later messages that reference the same media', async () => {
+  h = await startHarness()
+  const upload = await fetch(h.relay.httpUrl + '/api/media', {
+    method: 'POST',
+    headers: { 'content-type': 'text/plain', 'x-talos-name': 'agenda.txt' },
+    body: 'saxophone',
+  })
+  const ref = { ...(await upload.json()), role: 'attachment' }
+  const first = await h.app.sendMessage('general', 'first copy', { attachments: [ref] })
+  await h.waitNotes(1)
+  const second = await h.app.sendMessage('general', 'second copy', { attachments: [ref] })
+  await h.waitNotes(2)
+  const svc = createSearchService(h.bridge.ctx.store, { mediaDir: join(h.home, 'media') })
+  svc.tickFiles()
+  expect(ids(await svc.query(q('second copy')))).toContain(second.client_msg_id)
+  const found = ids(await svc.query(q('saxophone')))
+  expect(found).toContain(first.client_msg_id)
+  expect(found).toContain(second.client_msg_id)
+})
+
+test('opening a legacy file index preserves completed reads and discovers missing references', () => {
+  const path = join(tempHome(), 'h.sqlite')
+  const s = openHistory(path)
+  stores.push(s)
+  const attachment = att('agenda.md')
+  s.addMessage(msg({ attachments: [attachment] }))
+  s.addMessage(msg({ attachments: [attachment] }))
+  s.db.exec('DROP TABLE fts_files')
+  s.db.exec('CREATE TABLE fts_files (media_id TEXT PRIMARY KEY, ord INTEGER NOT NULL, state TEXT NOT NULL)')
+  s.db.query("INSERT INTO fts_files SELECT ?, MIN(ord), 'done' FROM messages").run(attachment.media_id)
+  s.kvSet('search_files_hwm', '2')
+  const upgraded = openHistory(path)
+  stores.push(upgraded)
+  createSearchService(upgraded, { mediaDir: tempHome() }).tickFiles()
+  expect(upgraded.db.query('SELECT state FROM fts_files ORDER BY ord').values()).toEqual([['done'], ['skipped']])
+})
+
+test('File-name search labels the result with an attachment that did not match', async () => {
+  const s = open()
+  const svc = createSearchService(s)
+  s.addMessage(msg({ attachments: [att('carpet.md'), att('pet.md')] }))
+  const [hit] = (await svc.query(q('pet'))).hits
+  expect(hit?.match_in).toBe('attachment_name')
+  expect(hit?.marks.map(([a, b]) => hit.snippet.slice(a, b))).toEqual(['pet'])
+  expect(hit?.attachment?.name).toBe('pet.md')
+})
+
+test('the Agent filter returns the same authors after switching to cached messages', async () => {
+  const { searchCached } = await import('../../web/src/features/search/logic.ts')
+  const s = open()
+  const svc = createSearchService(s)
+  const hook = msg({ author: 'hook', kind: 'event', via: 'hook', text: 'orchard' })
+  const agent = msg({ author: 'agent', text: 'orchard' })
+  for (const m of [hook, agent]) s.addMessage(m)
+  const request = q('orchard', { filters: { ...F0, from: 'agent' } })
+  expect(ids(await svc.query(request))).toEqual([agent.id])
+  const cached = searchCached({ general: [hook, agent] }, request.q, request.filters, request.sort)
+  expect(cached.map((hit) => hit.message_id)).toEqual([agent.id])
+})
+
+test('the file filter accepts a stored attachment with its default role', async () => {
+  const { Message } = await import('@talos-app/protocol')
+  const s = open()
+  const svc = createSearchService(s)
+  const m = msg({ text: 'orchard', attachments: [att('notes.md')] })
+  s.addMessage(m)
+  const { role, ...oldRef } = m.attachments[0]!
+  const stored = { ...m, attachments: [oldRef] }
+  expect(Message.parse(stored).attachments[0]?.role).toBe(role)
+  s.db.query('UPDATE messages SET json = ? WHERE id = ?').run(JSON.stringify(stored), m.id)
+  expect(ids(await svc.query(q('orchard')))).toEqual([m.id])
+  expect(ids(await svc.query(q('orchard', { filters: { ...F0, has_file: true } })))).toEqual([m.id])
+  expect(ids(await svc.query(q('orchard', { filters: { ...F0, has_file: false } })))).toEqual([])
+})
+
+test('a trailing emoji stays whole at the snippet limit', async () => {
+  const s = open()
+  s.addMessage(msg({ text: 'pear ' + 'a'.repeat(294) + '😀 tail' }))
+  const [hit] = (await createSearchService(s).query(q('pear'))).hits
+  expect(hit?.snippet).toBe('pear ' + 'a'.repeat(294) + '…')
+  expect(hit?.marks).toEqual([[0, 4]])
+})
+
+test('a second restart after search table loss recovers message and file contents', async () => {
+  const dir = tempHome()
+  const path = join(dir, 'history.sqlite')
+  const first = openHistory(path)
+  const attachment = att('notes.md')
+  const file = join(dir, attachment.name)
+  writeFileSync(file, 'waltz')
+  writeFileSync(join(dir, attachment.media_id + '.json'), JSON.stringify({ path: file }))
+  const m = msg({ text: 'saxophone', attachments: [attachment] })
+  first.addMessage(m)
+  const original = createSearchService(first, { mediaDir: dir })
+  original.tickFiles()
+  expect(ids(await original.query(q('waltz')))).toEqual([m.id])
+  first.db.exec('DROP TABLE msg_fts')
+  first.close()
+  openHistory(path).close() // restart before the first reconcile tick
+  const reopened = openHistory(path)
+  stores.push(reopened)
+  const svc = createSearchService(reopened, { mediaDir: dir, now: () => Date.UTC(2026, 0, 7, 12) })
+  svc.tick()
+  svc.tickFiles()
+  expect(ids(await svc.query(q('saxophone')))).toEqual([m.id])
+  expect(ids(await svc.query(q('waltz')))).toEqual([m.id])
+})
+
+test('a failed recovery marker write leaves table recreation retryable', async () => {
+  const path = join(tempHome(), 'history.sqlite')
+  const first = openHistory(path)
+  const m = msg({ text: 'saxophone' })
+  first.addMessage(m)
+  first.db.exec(`DROP TABLE msg_fts;
+    CREATE TRIGGER fail_marker BEFORE INSERT ON kv WHEN NEW.key = 'search_dirty'
+    BEGIN SELECT RAISE(ABORT, 'marker write failed'); END`)
+  first.close()
+
+  const interrupted = openHistory(path)
+  expect(interrupted.getMessage(m.id)?.text).toBe('saxophone')
+  const newer = msg({ text: 'piano' })
+  interrupted.addMessage(newer)
+  expect(interrupted.db.query("SELECT 1 FROM sqlite_master WHERE name = 'msg_fts'").get()).toBeNull()
+  interrupted.db.exec('DROP TRIGGER fail_marker')
+  interrupted.close()
+
+  const reopened = openHistory(path)
+  stores.push(reopened)
+  const svc = createSearchService(reopened)
+  svc.tick()
+  expect(ids(await svc.query(q('saxophone')))).toEqual([m.id])
+  expect(ids(await svc.query(q('piano')))).toEqual([newer.id])
+})
+
+test('a queued search rebuild starts even if rewriting its marker would fail', async () => {
+  const path = join(tempHome(), 'history.sqlite')
+  const first = openHistory(path)
+  stores.push(first)
+  const m = msg({ text: 'saxophone' })
+  first.addMessage(m)
+  first.kvSet('search_dirty', '1')
+  first.db.exec(`DROP TABLE msg_fts;
+    CREATE TRIGGER fail_duplicate_marker BEFORE INSERT ON kv
+    WHEN NEW.key = 'search_dirty' AND NEW.value = '1'
+    BEGIN SELECT RAISE(ABORT, 'marker write failed'); END`)
+
+  const reopened = openHistory(path)
+  stores.push(reopened)
+  const svc = createSearchService(reopened, { now: () => Date.UTC(2026, 0, 7, 12) })
+  expect(svc.available).toBe(true)
+  svc.tick()
+  const result = await svc.query(q('saxophone'))
+  expect(result.index).toBe('ready')
+  expect(ids(result)).toEqual([m.id])
+})
+
+test('losing the attachment index bookkeeping queues recovery without losing history writes', async () => {
+  const dir = tempHome()
+  const path = join(dir, 'history.sqlite')
+  const first = openHistory(path)
+  stores.push(first)
+  const attachment = att('notes.md')
+  const file = join(dir, attachment.name)
+  writeFileSync(file, 'waltz')
+  writeFileSync(join(dir, `${attachment.media_id}.json`), JSON.stringify({ path: file }))
+  const m = msg({ text: 'saxophone', attachments: [attachment] })
+  first.addMessage(m)
+  const original = createSearchService(first, { mediaDir: dir })
+  original.tickFiles()
+  expect(ids(await original.query(q('waltz')))).toEqual([m.id])
+  first.db.exec(`DROP TABLE fts_files;
+    CREATE TRIGGER fail_file_marker BEFORE INSERT ON kv WHEN NEW.key = 'search_dirty'
+    BEGIN SELECT RAISE(ABORT, 'marker write failed'); END`)
+
+  const interrupted = openHistory(path)
+  stores.push(interrupted)
+  interrupted.addMessage({ ...m, attachments: [] })
+  expect(interrupted.getMessage(m.id)?.attachments).toEqual([])
+  expect(createSearchService(interrupted).available).toBe(false)
+  expect(interrupted.db.query("SELECT 1 FROM sqlite_master WHERE name = 'fts_files'").get()).toBeNull()
+  interrupted.db.exec('DROP TRIGGER fail_file_marker')
+
+  const reopened = openHistory(path)
+  stores.push(reopened)
+  const svc = createSearchService(reopened, { mediaDir: dir })
+  svc.tick()
+  svc.tickFiles()
+  const result = await svc.query(q('waltz'))
+  expect(result.index).toBe('ready')
+  expect(ids(result)).toEqual([])
+  expect(ids(await svc.query(q('saxophone')))).toEqual([m.id])
+})

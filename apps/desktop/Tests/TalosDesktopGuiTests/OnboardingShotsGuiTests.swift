@@ -100,8 +100,6 @@ struct OnboardingShotsGuiTests {
     try await shot("start-failed", flow([.getStarted, .downloadDone, .readinessFacts(ok), .startPressed, .agentFailed("Another agent is already using this account.")]))
     try await shot("this-mac", flow([.getStarted, .downloadDone, .readinessFacts(ok), .startPressed, .agentUp(hasServer: true, thisMacPinned: false)]))
     try await shot("this-mac-failed", flow([.getStarted, .downloadDone, .readinessFacts(ok), .startPressed, .agentUp(hasServer: true, thisMacPinned: false), .macFailed(OnboardingCopy.macFailed)]))
-    try await shot(
-      "no-server", flow([.getStarted, .downloadDone, .readinessFacts(ok), .startPressed, .agentUp(hasServer: false, thisMacPinned: true), .chooseThisMacOnly]), .init(finalNoServer: true))
     try await shot("phone", flow([.getStarted, .downloadDone, .readinessFacts(ok), .startPressed, .agentUp(hasServer: true, thisMacPinned: true)]))
     // the same step with the pair screen's outlined pills, and its failure
     try await shot("pair-failed", flow([.getStarted, .downloadDone, .readinessFacts(ok), .startPressed, .agentUp(hasServer: true, thisMacPinned: true), .phoneLinkKnown(true), .choosePhone, .pairFailed(OnboardingCopy.pairFailed)]))
@@ -112,7 +110,7 @@ struct OnboardingShotsGuiTests {
     try await render(HelloPreview(phoneConnected: true), size: OB.helloSize, to: dir + "/hello.png")
     try await render(HelloPreview(phoneConnected: false), size: OB.helloSize, to: dir + "/hello-no-phone.png")
 
-    for n in ["main", "ready", "ready-after-apple-tools", "readiness-ready", "readiness-sign-in-waiting", "readiness-install", "start-failed", "this-mac", "this-mac-failed", "no-server", "apple-tools-asking", "apple-tools-installing", "apple-tools-need-space", "readiness-sign-in", "phone", "pair", "offline", "hello", "hello-no-phone", "pair-failed"] {
+    for n in ["main", "ready", "ready-after-apple-tools", "readiness-ready", "readiness-sign-in-waiting", "readiness-install", "start-failed", "this-mac", "this-mac-failed", "apple-tools-asking", "apple-tools-installing", "apple-tools-need-space", "readiness-sign-in", "phone", "pair", "offline", "hello", "hello-no-phone", "pair-failed"] {
       #expect(FileManager.default.fileExists(atPath: dir + "/\(n).png"))
     }
   }

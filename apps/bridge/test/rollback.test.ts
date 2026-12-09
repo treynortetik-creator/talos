@@ -930,62 +930,68 @@ export function parseConfig(v: Record<string, unknown>) {
 })
 
 describe('rollback loads when the rest of the CLI cannot', () => {
-  test('a checkout whose packages are missing: rollback itself loads; the settings check names its real cause, and --skip-data-check is the way through', () => {
-    const fx = realpathSync(mkdtempSync(join(tmpdir(), 'talos-rb-cli-')))
-    const bridge = join(fx, 'apps', 'bridge')
-    mkdirSync(bridge, { recursive: true })
-    cpSync(join(import.meta.dir, '..', 'src'), join(bridge, 'src'), { recursive: true })
-    cpSync(join(import.meta.dir, '..', 'package.json'), join(bridge, 'package.json'))
-    sh(fx, 'init', '-q', '-b', 'main')
-    sh(fx, 'add', '.')
-    sh(fx, 'commit', '-q', '-m', 'good')
-    const good = sh(fx, 'rev-parse', 'HEAD')
-    // the new version needs a package that was never installed
-    writeFileSync(join(bridge, 'src', 'cli-main.ts'), "import 'a-package-that-is-not-installed-xyz'\n")
-    sh(fx, 'add', '.')
-    sh(fx, 'commit', '-q', '-m', 'needs a new package')
-    const bad = sh(fx, 'rev-parse', 'HEAD')
-    const home = tempHome()
-    writeRecord(home, [entry(fx, good)])
-    const cli = (...a: string[]) =>
-      Bun.spawnSync([process.execPath, '--no-env-file', 'run', join(bridge, 'src', 'cli.ts'), ...a], {
-        cwd: tmpdir(),
-        env: { PATH: process.env.PATH ?? '', HOME: home, TALOS_APP_HOME: home },
-        stdout: 'pipe',
-        stderr: 'pipe',
-      })
-    const other = cli('status') // control: the rest of the CLI really is broken here
-    expect(other.exitCode).not.toBe(0)
-    expect(other.stderr.toString()).toContain('a-package-that-is-not-installed-xyz')
-    const r = cli('rollback', '--dry-run')
-    expect(r.stderr.toString()).toBe('')
-    expect(r.exitCode).toBe(0)
-    expect(r.stdout.toString()).toContain(`${bad.slice(0, 7)} -> ${good.slice(0, 7)}`)
+  test(
+    'a checkout whose packages are missing: rollback itself loads; the settings check names its real cause, and --skip-data-check is the way through',
+    () => {
+      const fx = realpathSync(mkdtempSync(join(tmpdir(), 'talos-rb-cli-')))
+      const bridge = join(fx, 'apps', 'bridge')
+      // An empty install keeps Bun from fetching missing packages for the CLI or its settings check.
+      mkdirSync(join(fx, 'node_modules'))
+      mkdirSync(bridge, { recursive: true })
+      cpSync(join(import.meta.dir, '..', 'src'), join(bridge, 'src'), { recursive: true })
+      cpSync(join(import.meta.dir, '..', 'package.json'), join(bridge, 'package.json'))
+      sh(fx, 'init', '-q', '-b', 'main')
+      sh(fx, 'add', '.')
+      sh(fx, 'commit', '-q', '-m', 'good')
+      const good = sh(fx, 'rev-parse', 'HEAD')
+      // the new version needs a package that was never installed
+      writeFileSync(join(bridge, 'src', 'cli-main.ts'), "import 'a-package-that-is-not-installed-xyz'\n")
+      sh(fx, 'add', '.')
+      sh(fx, 'commit', '-q', '-m', 'needs a new package')
+      const bad = sh(fx, 'rev-parse', 'HEAD')
+      const home = tempHome()
+      writeRecord(home, [entry(fx, good)])
+      const cli = (...a: string[]) =>
+        Bun.spawnSync([process.execPath, '--no-env-file', 'run', join(bridge, 'src', 'cli.ts'), ...a], {
+          cwd: tmpdir(),
+          env: { PATH: process.env.PATH ?? '', HOME: home, TALOS_APP_HOME: home },
+          stdout: 'pipe',
+          stderr: 'pipe',
+        })
+      const other = cli('status') // control: the rest of the CLI really is broken here
+      expect(other.exitCode).not.toBe(0)
+      expect(other.stderr.toString()).toContain('a-package-that-is-not-installed-xyz')
+      const r = cli('rollback', '--dry-run')
+      expect(r.stderr.toString()).toBe('')
+      expect(r.exitCode).toBe(0)
+      expect(r.stdout.toString()).toContain(`${bad.slice(0, 7)} -> ${good.slice(0, 7)}`)
 
-    // A real run with settings present: the check needs the packages, so it cannot run and the default refuses. It says why
-    // (the missing package, not the runtime's banner) and puts the checkout back.
-    writeFileSync(join(home, 'config.json'), '{}')
-    const stubs = join(fx, '..', `${fx.split('/').pop()}-bin`)
-    mkdirSync(stubs, { recursive: true })
-    writeFileSync(join(stubs, 'pnpm'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
-    const withStub = (...a: string[]) =>
-      Bun.spawnSync([process.execPath, '--no-env-file', 'run', join(bridge, 'src', 'cli.ts'), ...a], {
-        cwd: tmpdir(),
-        env: { PATH: `${stubs}:${process.env.PATH ?? ''}`, HOME: home, TALOS_APP_HOME: home },
-        stdout: 'pipe',
-        stderr: 'pipe',
-      })
-    const refused = withStub('rollback', '--yes')
-    expect(refused.exitCode).toBe(1)
-    expect(refused.stderr.toString()).toContain('@talos-app/protocol')
-    expect(refused.stderr.toString()).not.toContain('Bun v')
-    expect(refused.stderr.toString()).toContain('--skip-data-check')
-    expect(sh(fx, 'rev-parse', 'HEAD')).toBe(bad)
-    const through = withStub('rollback', '--yes', '--skip-data-check')
-    expect(through.stderr.toString()).toBe('')
-    expect(through.exitCode).toBe(0)
-    expect(sh(fx, 'rev-parse', 'HEAD')).toBe(good)
-  })
+      // A real run with settings present: the check needs the packages, so it cannot run and the default refuses. It says why
+      // (the missing package, not the runtime's banner) and puts the checkout back.
+      writeFileSync(join(home, 'config.json'), '{}')
+      const stubs = join(fx, '..', `${fx.split('/').pop()}-bin`)
+      mkdirSync(stubs, { recursive: true })
+      writeFileSync(join(stubs, 'pnpm'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+      const withStub = (...a: string[]) =>
+        Bun.spawnSync([process.execPath, '--no-env-file', 'run', join(bridge, 'src', 'cli.ts'), ...a], {
+          cwd: tmpdir(),
+          env: { PATH: `${stubs}:${process.env.PATH ?? ''}`, HOME: home, TALOS_APP_HOME: home },
+          stdout: 'pipe',
+          stderr: 'pipe',
+        })
+      const refused = withStub('rollback', '--yes')
+      expect(refused.exitCode).toBe(1)
+      expect(refused.stderr.toString()).toContain('@talos-app/protocol')
+      expect(refused.stderr.toString()).not.toContain('Bun v')
+      expect(refused.stderr.toString()).toContain('--skip-data-check')
+      expect(sh(fx, 'rev-parse', 'HEAD')).toBe(bad)
+      const through = withStub('rollback', '--yes', '--skip-data-check')
+      expect(through.stderr.toString()).toBe('')
+      expect(through.exitCode).toBe(0)
+      expect(sh(fx, 'rev-parse', 'HEAD')).toBe(good)
+    },
+    t(30_000),
+  )
 })
 
 describe('the bridge notes a healthy start', () => {

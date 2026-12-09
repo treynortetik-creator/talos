@@ -242,6 +242,78 @@ describe('talos-app apps', () => {
     expect(await stop.run(['apps', 'scan', '--agent-dir', agentDir])).toBe(1)
     expect(stop.err[0]).toContain('too old for apps')
   })
+  it('scan prints control characters in server tool names as text before approval', async () => {
+    const home = tmp()
+    const agentDir = tmp('agent-')
+    const uri = 'ui://probe/view.html'
+    const probe = await readProbe()
+    const source = new ScriptedSource(
+      '2.1.312',
+      [
+        {
+          name: 'probe',
+          status: 'connected',
+          tools: [{ name: 'board\u001b[2J', _meta: { ui: { resourceUri: uri } } }],
+        },
+      ],
+      { [`probe:${uri}`]: probe.contents },
+    )
+    const scan = cli(home, { source, secrets: memSecrets().secrets }, ['y', 'Notes', 'ask'])
+    expect(await scan.run(['apps', 'scan', '--agent-dir', agentDir])).toBe(0)
+    expect(scan.out.join('\n')).toContain('board\\x1b[2J')
+    expect(scan.asked.join('\n')).toContain('board\\x1b[2J')
+    expect([...scan.out, ...scan.asked].join('\n')).not.toContain('\u001b')
+  })
+  it('scan --check fails without writing when an approved app cannot be verified', async () => {
+    const home = tmp()
+    const agentDir = tmp('agent-')
+    const uri = 'ui://probe/view.html'
+    const probe = await readProbe()
+    const server = {
+      name: 'probe',
+      status: 'connected' as const,
+      source: 'local',
+      config: stdioConfig(),
+      tools: probe.tools as never,
+    }
+    const sec = memSecrets()
+    const matches = probe.contents.filter((content) => content.uri === uri)
+    const first = cli(
+      home,
+      { source: new ScriptedSource('2.1.312', [server], { [`probe:${uri}`]: probe.contents }), secrets: sec.secrets },
+      ['y', 'Notes', 'auto'],
+    )
+    expect(await first.run(['apps', 'scan', '--agent-dir', agentDir])).toBe(0)
+    const paths = appPaths(home)
+    const files = [
+      paths.catalog,
+      paths.scanLog,
+      join(agentDir, '.claude', 'settings.local.json'),
+      ...readdirSync(paths.resources).map((file) => join(paths.resources, file)),
+    ]
+    const before = files.map((file) => readFileSync(file))
+    for (const { servers, contents, reason } of [
+      { servers: [server], contents: [], reason: 'the server returned no content for this app' },
+      {
+        servers: [server],
+        contents: [...matches, ...matches],
+        reason: 'the server returned multiple documents for this app URI',
+      },
+      { servers: [{ ...server, status: 'failed' as const }], contents: [], reason: 'failed to start' },
+    ]) {
+      const source = new ScriptedSource('2.1.312', servers, { [`probe:${uri}`]: contents })
+      const check = cli(home, { source, secrets: sec.secrets })
+      const code = await check.run(['apps', 'scan', '--check', '--agent-dir', agentDir])
+      expect({ reason, code, drift: check.out.find((line) => line.startsWith('drift:')) }).toEqual({
+        reason,
+        code: 1,
+        drift: expect.stringContaining(reason),
+      })
+      expect(check.out.join('\n')).not.toContain('No drift')
+      expect(check.asked).toEqual([])
+      expect(files.map((file) => readFileSync(file))).toEqual(before)
+    }
+  })
   it('unknown subcommand or none: usage and exit 2 (a usage error, as in every group); help: usage and 0', async () => {
     const c = cli(tmp())
     expect(await c.run(['apps', 'frobnicate'])).toBe(2)

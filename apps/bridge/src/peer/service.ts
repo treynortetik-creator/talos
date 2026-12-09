@@ -441,6 +441,10 @@ export class PeerService {
     if (row?.state !== 'pending' || row.next_at > now) return
     if (this.ledger.isRevoked(row.peer)) return this.ledger.finish(id, 'revoked', 'revoked')
     const cfg = this.peerConfig(row.peer)
+    if (now - (row.address_approved_at ?? row.created_at) > PEER_RETRY_HOURS * 3600_000) {
+      const why = cfg && row.url !== null && row.url !== cfg.url ? 'address_changed' : 'delivery_window_expired'
+      return this.giveUp(row, why)
+    }
     let secret: string | undefined
     try {
       secret = cfg ? await this.secretOf(row.peer) : undefined
@@ -477,7 +481,6 @@ export class PeerService {
     if (row.url !== null && row.url !== cfg.url) {
       // The address behind this name changed while the message waited: it was written for the old one. Hold it and ask once;
       // it goes only when the owner says yes in the app, is refused when they say no, and gives up like any message after a day.
-      if (now - row.created_at > PEER_RETRY_HOURS * 3600_000) return this.giveUp(row, 'address_changed')
       this.ledger.retryAt(row.id, now + HOLD_RECHECK_MS)
       const shown = (await this.ctx.peerAddressAsk?.ask({ peer: row.peer, from: row.url, to: cfg.url })) ?? false
       if (!shown) this.ctx.log.warn('peer address ask not shown; the message stays held', { peer: row.peer })
@@ -516,6 +519,13 @@ export class PeerService {
     }
     if (status === 404 && code === 'not_found') {
       // the relay's own answer for an inbox that is gone: remembered, so peer_send refuses until `peer add` links it again
+      if (this.peerConfig(row.peer)?.url !== cfg.url) {
+        this.ledger.finish(row.id, 'revoked', code)
+        if (isStatusBody(row.body)) return
+        return void (await this.notice(
+          `A message to ${row.peer} was not delivered because its old address no longer accepts messages. Send it again after checking the link.`,
+        ))
+      }
       this.ledger.setRevoked(row.peer, now)
       for (const p of this.ledger.pendingFor(row.peer)) this.ledger.finish(p.id, 'revoked', code)
       return void (await this.notice(
@@ -524,7 +534,8 @@ export class PeerService {
     }
     if (status === 429 && code === 'daily_cap') {
       const at = utcDayStart(now) + DAY_MS + MIDNIGHT_SLACK_MS
-      if (at - row.created_at > PEER_RETRY_HOURS * 3600_000) return void (await this.giveUp(row))
+      if (at - (row.address_approved_at ?? row.created_at) > PEER_RETRY_HOURS * 3600_000)
+        return void (await this.giveUp(row))
       return this.ledger.retryAt(row.id, at)
     }
     // a secret copied from a legacy item may be another home's: the other side's refusal of the signature reads as a re-link
@@ -558,7 +569,7 @@ export class PeerService {
 
   private async retry(row: NonNullable<ReturnType<PeerLedger['outbox']>>, now: number, why: string): Promise<void> {
     const at = now + Math.min(BACKOFF_MAX_MS, BACKOFF_FIRST_MS * 2 ** row.attempts)
-    if (at - row.created_at > PEER_RETRY_HOURS * 3600_000) return this.giveUp(row, why)
+    if (at - (row.address_approved_at ?? row.created_at) > PEER_RETRY_HOURS * 3600_000) return this.giveUp(row, why)
     this.ledger.retryAt(row.id, at)
   }
 

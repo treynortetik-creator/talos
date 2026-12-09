@@ -349,8 +349,10 @@ struct TmuxResetTests {
     #expect(r.wait(10) { r.audit.contains("attach_unanswered") }, Comment(rawValue: r.audit))
     s2.start()
     #expect(r.wait(10) { s2.status.agentUnreachable })
-    r.clock.advance(35)
-    #expect(r.wait(10) { "\(s2.status.phase)".contains("tmuxUnanswered") }, "\(s2.status.phase) audit: \(r.audit)")
+    // The rig's awake clock moves only by `advance`, so a tick over 5 s late (real time) reads as a sleep and restarts the 30 s window.
+    // Advance again only after such a restart, so the deadline is still held to 35 s from the latest window.
+    var restartsSeen = advancePastTmuxDeadline(r, restartsSeen: -1)
+    #expect(r.wait(10) { restartsSeen = advancePastTmuxDeadline(r, restartsSeen: restartsSeen); return "\(s2.status.phase)".contains("tmuxUnanswered") }, "\(s2.status.phase) audit: \(r.audit)")
     return (s2, shim, old)
   }
 
@@ -489,8 +491,8 @@ struct TmuxResetTests {
     // the Mac says so at once: the menu line and the setup screen, with Start anyway as the one button
     #expect(s2.status.tmuxWait == .starting(canStartAnyway: true), "\(s2.status.tmuxWait)")
     #expect(FirstStartCheck.state(s2.status) == .waitingForWindow)
-    r.clock.advance(35)
-    #expect(r.wait(10) { "\(s2.status.phase)".contains("tmuxUnanswered") }, "\(s2.status.phase) audit: \(r.audit)")
+    var restartsSeen = advancePastTmuxDeadline(r, restartsSeen: -1)
+    #expect(r.wait(10) { restartsSeen = advancePastTmuxDeadline(r, restartsSeen: restartsSeen); return "\(s2.status.phase)".contains("tmuxUnanswered") }, "\(s2.status.phase) audit: \(r.audit)")
     #expect(s2.status.tmuxWait == .none && FirstStartCheck.state(s2.status) == .windowUnanswered)
     #expect(FirstStartCheck.State.windowUnanswered.message.contains("Reset and start") && !FirstStartCheck.State.windowUnanswered.message.contains("Terminal"))
     shim.heal()
@@ -506,4 +508,13 @@ final class LockedList: @unchecked Sendable {
   private var items: [String] = []
   func add(_ s: String) { lock.withLock { items.append(s) } }
   var all: [String] { lock.withLock { items } }
+}
+
+/// Moves the rig clock 35 s past the 30 s tmux deadline when the audit shows a tmux_window_restarted_after_sleep newer than `restartsSeen`
+/// (a late tick the rig's awake clock read as a sleep restarts the window), so the deadline stays 35 s from the latest window. -1 always moves.
+/// Returns the restarts now seen.
+private func advancePastTmuxDeadline(_ r: Rig, restartsSeen: Int) -> Int {
+  let restarts = r.audit.components(separatedBy: "tmux_window_restarted_after_sleep").count - 1
+  if restarts > restartsSeen { r.clock.advance(35) }
+  return restarts
 }

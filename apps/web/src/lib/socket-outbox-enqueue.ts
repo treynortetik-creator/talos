@@ -99,15 +99,8 @@ export function createOutboxEnqueue(c: SocketCtx) {
     try {
       await signAndStore(kind, threadId, clientMsgId, fields)
       const state = sendState()
-      if (state === 'sent') {
-        try {
-          if (!(await c.sendEntry(clientMsgId, began))) return { clientMsgId, state: 'queued' }
-        } catch {
-          // The entry is saved and queued; a write that could not be saved just means it goes out on a later flush.
-          // Throwing here would tell the caller "not sent" about a message that will be sent.
-          if (c.epoch === began) c.scheduleFlushRetry()
-          return { clientMsgId, state: 'queued' }
-        }
+      if (state === 'sent' && (c.epoch !== began || !(await c.flushNewEntry(clientMsgId)))) {
+        return { clientMsgId, state: 'queued' }
       }
       return { clientMsgId, state }
     } finally {

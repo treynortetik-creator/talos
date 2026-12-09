@@ -490,7 +490,7 @@ ci_acquire_slot() { # ci_acquire_slot <locks dir> <what>: wait for a calm machin
           ;;
       esac
     fi
-    said="$state"
+    said="$state"; ci_wait_over && { [ -z "$tk" ] || { rm -f "$tk"; CI_TICKET=""; }; echo "ci-local: no slot by the wait deadline (CI_WAIT_UNTIL, machine.sh)" >&2; return 1; }
     case "$state" in
       turn:* | push) deadline=$(($(date +%s) + CI_LOCK_TIMEOUT)) ;; # its own cap (CI_TURN_MAX_S), after which the run goes ahead: never "not tested"
       *) [ "$(date +%s)" -lt "$deadline" ] || { [ -z "$tk" ] || { rm -f "$tk"; CI_TICKET=""; }; echo "ci-local: lock timeout (${CI_LOCK_TIMEOUT}s waiting for a slot)" >&2; return 1; } ;;

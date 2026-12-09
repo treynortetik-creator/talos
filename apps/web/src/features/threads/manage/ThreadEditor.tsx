@@ -2,6 +2,7 @@
 // notifications, one owner-signed config.patch on Create. An existing thread is edited on its Overview page
 // (../overview/ThreadOverview.tsx), which draws the same fields (ThreadFields.tsx).
 
+import { useLayoutEffect, useRef } from 'react'
 import { cn } from '../../../ui/cn.ts'
 import { Button, keepEscapeInBox, Sheet, SheetContent, SheetDescription, SheetTitle } from '../../../ui/index.ts'
 import { ThreadIcon } from '../../../ui/ThreadIcon.tsx'
@@ -58,9 +59,18 @@ function EditorBody({
   const form = useThreadForm(undefined, defaultName)
   const { macOnline, rich, err, busy, full, nameOk, trimmed } = form
 
+  // The write can finish after Cancel, even while a new editor is open.
+  const mounted = useRef(false)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+
   const create = async () => {
     const id = await form.save()
-    if (!id) return
+    if (!id || !mounted.current) return
     onCreated?.(id)
     close()
   }

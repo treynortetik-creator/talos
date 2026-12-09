@@ -2,6 +2,7 @@
 // globally, letters match the layout (not the key's place), a Mac takes Cmd only and the rest take Ctrl only.
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { saveBinding } from '../../src/lib/deviceKeymap.ts'
 import type { KeyEntry } from '../../src/lib/keymap.ts'
 import { useGlobalKeys } from '../../src/lib/useKeyboard.ts'
 
@@ -265,4 +266,54 @@ describe('while typing', () => {
     down(getByLabelText('Message'), { code: 'Digit1', key: '1', metaKey: true, isComposing: true })
     expect(fn).not.toHaveBeenCalled()
   })
+})
+
+it('routes a rebound Mac-only command with the original editable-field rules', () => {
+  const fn = vi.fn()
+  try {
+    saveBinding('threadPrev', { code: 'KeyU' })
+    const probe = render(<Probe onAction={fn} mac />)
+    const press = (target: Element | Window) => down(target, { key: 'u', code: 'KeyU', metaKey: true })
+    press(window)
+    probe.rerender(<Probe onAction={fn} macApp />)
+    press(screen.getByLabelText('field'))
+    down(window, { key: '[', code: 'BracketLeft', metaKey: true })
+    expect(fn).not.toHaveBeenCalled()
+    press(window)
+    expect(ids(fn)).toEqual(['threadPrev'])
+  } finally {
+    cleanup()
+    saveBinding('threadPrev', { code: 'BracketLeft' })
+  }
+})
+
+it('leaves a rebound caret-motion chord alone while the owner is typing', () => {
+  const fn = vi.fn()
+  try {
+    saveBinding('needsYou', { code: 'ArrowLeft', shift: true })
+    render(<Probe onAction={fn} mac />)
+    const event = { code: 'ArrowLeft', key: 'ArrowLeft', metaKey: true, shiftKey: true }
+    expect(down(screen.getByLabelText('Message'), event).defaultPrevented).toBe(false)
+    expect(fn).not.toHaveBeenCalled()
+    expect(down(window, event).defaultPrevented).toBe(true)
+    expect(ids(fn)).toEqual(['needsYou'])
+  } finally {
+    cleanup()
+    saveBinding('needsYou', { code: 'KeyJ' })
+  }
+})
+
+it('does not dispatch a saved physical-key binding when the current layout types a reserved browser key', () => {
+  const fn = vi.fn()
+  try {
+    saveBinding('needsYou', { code: 'Digit0' })
+    render(<Probe onAction={fn} />)
+    expect(down(window, { code: 'Digit0', key: 'l', ctrlKey: true }).defaultPrevented).toBe(false)
+    expect(fn).not.toHaveBeenCalled()
+    expect(down(window, { code: 'Digit0', key: '0', ctrlKey: true }).defaultPrevented).toBe(true)
+    expect(ids(fn)).toEqual(['needsYou'])
+  } finally {
+    cleanup()
+    saveBinding('needsYou', { code: 'KeyJ' })
+  }
 })

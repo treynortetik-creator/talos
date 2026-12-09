@@ -101,6 +101,7 @@ export const integration: IntegrationModule & ModuleExtras = {
   verify,
   normalize,
   toggle(key, enabled, event) {
+    if (key === 'assigned') return event.kind === 'linear.issue' && event.priority === 'high' ? enabled : true
     if (key === 'comments') return event.kind === 'linear.comment' ? enabled : true
     if (key === 'other') return event.kind === 'linear.issue' && event.priority !== 'high' ? enabled : true
     return true

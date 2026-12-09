@@ -42,6 +42,9 @@ struct TalosApp: App {
     // Without desktop.json, settings changed before setup come back (U8): the same start the controller makes.
     let start = SupervisorController.startupConfig(store: DefaultsStore())
     let cfg = start.config
+    // New = no desktop.json and no supervisor.json in the Talos home (a CLI install before the app is an upgrade); nothing above made either file.
+    let appHome = SupervisorController.talosHome(cfg: cfg, env: ProcessInfo.processInfo.environment)
+    let isNewInstall = NewInstall.isNew(desktopJson: SupervisorController.configPath, supervisorJson: appHome + "/supervisor.json")
     WebController.shared.configure(relayUrl: cfg.relayUrl, configEnv: cfg.env)
     KeepAwake.shared.start(enabled: cfg.keepAwakeOnAC)
     WebController.shared.prepare()
@@ -49,7 +52,7 @@ struct TalosApp: App {
     HotkeyController.capture.bootstrap(configured: cfg.hotkeys.capture)
     SupervisorController.launchTrust = KeychainLaunchTrust()  // the app seals the confirmed launch with its Keychain key; tests keep the in-memory store
     // Made now, not when the menu is first opened: the Terminal screen in the Talos window reads it from the first launch.
-    _model = StateObject(wrappedValue: SupervisorController())
+    _model = StateObject(wrappedValue: SupervisorController(newInstall: isNewInstall))
   }
 
   /// Reveals the bridge's log in Finder. With no log yet, says so in the menu instead of doing nothing.
@@ -78,6 +81,12 @@ struct TalosApp: App {
       }
         .accessibilityLabel(status.summary.icon.menuBarLabel)
         .task {
+          web.openLocalSettings = { SettingsRouter.open(.advanced) { openWindow(id: $0) } }
+          web.startLocalTalos = {
+            if !model.configured || model.sessionIsUp || model.status.sdkMainUp || !model.start() {
+              web.openLocalSettings?()
+            }
+          }
           status.start(model: model)
           // The menus beside the Apple logo (Settings… and Help live there). Never from `init`: NSApp is nil there.
           AppMenu.shared.host = AppMenu.Host(
@@ -99,14 +108,7 @@ struct TalosApp: App {
           companion.start(
             inputs: { StatusCoordinator.shared.companionInputsNow },
             host: CompanionController.Host(
-              openTalos: {
-                if WebController.shared.hasRelay {
-                  WebController.shared.show()
-                } else {
-                  model.notice = MacSettingsText.noRelayYet
-                  SettingsRouter.open(.advanced) { openWindow(id: $0) }
-                }
-              },
+              openTalos: { WebController.shared.show() },
               openSettings: {
                 openWindow(id: "settings")
                 NSApp.activate(ignoringOtherApps: true)

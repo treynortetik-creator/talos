@@ -1,14 +1,14 @@
 // Sending the box: a message with its ready attachments, or a typed session control. The words are taken off the box
 // first and handed back (with the chips) if the send fails.
 
-import { type AttachmentRefT, MAX_MESSAGE_ATTACHMENTS } from '@talos-app/protocol'
+import { type AttachmentRefT, MAX_MESSAGE_ATTACHMENTS, ownValue } from '@talos-app/protocol'
 import {
   type Dispatch,
   type MutableRefObject,
   type RefObject,
   type SetStateAction,
   useCallback,
-  useEffect,
+  useLayoutEffect,
   useRef,
 } from 'react'
 import { announce } from '../../lib/announce.ts'
@@ -24,19 +24,6 @@ import { dropKept, holdWords } from './fileWords.ts'
 import { removeToSendWords } from './uploadError.ts'
 
 export type Note = { kind: 'ok' | 'pending' | 'error'; text: string }
-
-/** False once the owner has left this thread: a send still in flight then reports through the store, not this box. */
-export function useThreadAlive(threadId: string): MutableRefObject<boolean> {
-  const alive = useRef(true)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: threadId re-arms the flag when the box is reused for another thread
-  useEffect(() => {
-    alive.current = true
-    return () => {
-      alive.current = false
-    }
-  }, [threadId])
-  return alive
-}
 
 export function useComposerSend(o: {
   client: TalosClient
@@ -54,7 +41,6 @@ export function useComposerSend(o: {
   setNote: Dispatch<SetStateAction<Note | null>>
   /** The "not sent" note is showing. */
   leftNote: MutableRefObject<boolean>
-  alive: MutableRefObject<boolean>
   keepFocus: (blurOnPhone?: boolean) => void
   emptyBox: () => void
 }) {
@@ -73,10 +59,17 @@ export function useComposerSend(o: {
     setError,
     setNote,
     leftNote,
-    alive,
     keepFocus,
     emptyBox,
   } = o
+  const generation = useRef(0)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: leaving this thread invalidates its pending sends
+  useLayoutEffect(
+    () => () => {
+      generation.current++
+    },
+    [threadId],
+  )
   const ready = chips.filter((c) => c.state === 'ready' && c.ref)
   const uploading = chips.some((c) => c.state === 'uploading')
   // the trimmed text, as send() counts it: a full-length message with a trailing newline still goes as a message
@@ -85,6 +78,7 @@ export function useComposerSend(o: {
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: refs and state setters are stable; the list is kept as it was
   const send = useCallback(async () => {
+    const startedIn = generation.current
     const sentText = taRef.current?.value ?? text
     if (uploading) {
       // Enter or a tap on Send while a file is still uploading: say why nothing goes yet, never nothing at all
@@ -119,7 +113,6 @@ export function useComposerSend(o: {
       if (o.kind === 'error' && o.local) setText((cur) => (cur.trim() ? `${sentText}\n\n${cur}` : sentText))
       return
     }
-    const sentChips = chips
     const resetsAtStart = composerResets()
     // A photo that failed to upload is not sent, and must not vanish unseen: it stays, with a line saying so.
     const left = chips.filter((c) => c.state === 'error')
@@ -155,7 +148,9 @@ export function useComposerSend(o: {
       // Accepted: the words kept aside for the files this send carried are in the message now. A file that was not sent (a
       // failed upload, one made while this waited) keeps its own entry, and so does every file of a send that fails.
       await dropKept(storage, threadId, fileKeys).catch(() => {})
-      if (replyTarget) setReplyTo(threadId, undefined)
+      if (replyTarget && ownValue(useComposerStore.getState().replyTo, threadId) === replyTarget) {
+        setReplyTo(threadId, undefined)
+      }
     } catch (e) {
       // A sign-out wiped the composer while this was in flight: its words are not given back.
       if (composerResets() !== resetsAtStart) return
@@ -163,10 +158,10 @@ export function useComposerSend(o: {
         e instanceof TalosClientError && e.code === 'too_large'
           ? e.message
           : "Couldn't send. Your message is still here."
-      if (!alive.current) {
+      if (generation.current !== startedIn) {
         // The owner left the thread while this was in flight: this box is gone. The words wait in the store for the
         // thread's box to take, with the failure line (see the effect that takes them).
-        setChips((cur) => [...sentChips, ...cur.filter((c) => !sentChips.some((s) => s.key === c.key))])
+        setChips((cur) => [...ready, ...cur.filter((c) => !ready.some((s) => s.key === c.key))])
         useComposerStore.getState().addSendFailure(threadId, sentText, message)
         return
       }
@@ -174,12 +169,12 @@ export function useComposerSend(o: {
       // over the cap just stays in the box for the owner to trim.
       setText((cur) => (cur.trim() ? `${sentText}\n\n${cur}` : sentText))
       // Chips attached while the send was in flight stay too.
-      setChips((cur) => [...sentChips, ...cur.filter((c) => !sentChips.some((s) => s.key === c.key))])
+      setChips((cur) => [...ready, ...cur.filter((c) => !ready.some((s) => s.key === c.key))])
       setError(message)
     } finally {
       release()
     }
-    keepFocus(false) // after the send settles: focus back on a computer, but never a second keyboard drop on a phone
+    if (generation.current === startedIn) keepFocus(false) // after the send settles: focus back on a computer, but never a second keyboard drop on a phone
   }, [
     ready,
     uploading,

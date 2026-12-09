@@ -8,6 +8,8 @@ const SENTINELS = /[]/g
 /** Sentinels already in the source are stripped, so highlight() output is unambiguous. */
 export const clean = (s: string | undefined): string => wellFormed((s ?? '').replace(SENTINELS, ''))
 
+export const namedAttachments = (m: MessageT) => (m.attachments ?? []).filter((a) => a && a.role !== 'voice_reply')
+
 export type Columns = { text: string; transcript: string; names: string; card: string }
 
 /**
@@ -27,8 +29,7 @@ export function columnsOf(m: MessageT): Columns {
   return {
     text: isCardish ? '' : [body, share].filter(Boolean).join('\n'),
     transcript: clean(m.transcript?.text),
-    names: (m.attachments ?? [])
-      .filter((a) => a && a.role !== 'voice_reply')
+    names: namedAttachments(m)
       .map((a) => clean(a.name))
       .join('\n'),
     card: isCardish ? body : app,

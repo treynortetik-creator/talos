@@ -50,7 +50,11 @@ function setup(
       cardSince.push(since)
       return typeof card === 'function' ? card(since) : card
     },
-    send: async (thread, text, outcome) => void sent.push({ thread, text, outcome }),
+    send: (thread, text, outcome, settle) => {
+      settle()
+      sent.push({ thread, text, outcome })
+      return true
+    },
     sendOldWay: async (thread, text) => void oldWay.push({ thread, text }),
     warn: () => {},
   })
@@ -375,4 +379,44 @@ describe('review round 1', () => {
     expect(x.tp.quietsLine('trip', { busy: false, reasonAt: asked + 20_000 })).toBe(false)
     expect(x.tp.quietsLine('trip', { busy: false })).toBe(false)
   })
+})
+
+test('two rejected sends cannot resurrect a failed reply', () => {
+  const x = setup()
+  const first = x.take('First rejected reply.')
+  const second = x.take('Second rejected reply.')
+  first.undo()
+  second.undo()
+  x.tp.onEvent(ended())
+  expect(x.sent).toEqual([])
+})
+
+test('a valid long Markdown reply produces a valid turn.push', async () => {
+  const { markdownToPlain, parseFrame } = await import('@talos-app/protocol')
+  const { turnPushFrame } = await import('../src/frames-out.ts')
+  const x = setup()
+  const table = 'a|b|c|d|e|f|g|h|i|j\n-|-|-|-|-|-|-|-|-|-\na|b|c|d|e|f|g|h|i|j\n'
+  // Position the emoji across the UTF-16 cutoff after the renderer expands the table.
+  const prefix = table + 'x'.repeat(32_000 - markdownToPlain(`${table}x`).length)
+  const text = `${prefix}😀`.padEnd(32_000, 'x')
+  const { id, ts, v, thread_id } = turnPushFrame(x.clock.now(), 'trip', '', 'done')
+  const message = {
+    id: `m_${id}`,
+    thread_id,
+    author: 'agent',
+    kind: 'text',
+    text,
+    format: 'markdown',
+    attachments: [],
+    via: 'headless',
+    created_at: ts,
+  }
+  const direction = { direction: 'bridge_to_relay' } as const
+  expect(parseFrame({ v, id, ts, type: 'reply', message }, direction).ok).toBe(true)
+  x.reply(text)
+  x.tp.onEvent(ended())
+  const push = x.sent[0]!
+  const frame = turnPushFrame(x.clock.now(), push.thread, push.text, push.outcome)
+  expect(parseFrame(frame, direction).ok).toBe(true)
+  expect(frame.text).toBe(markdownToPlain(prefix))
 })

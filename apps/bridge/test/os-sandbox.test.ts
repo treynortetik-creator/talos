@@ -98,6 +98,8 @@ describe('the settings it builds', () => {
     expect(p.sandbox.filesystem.denyWrite).toContain(join(home, 'sandbox'))
     expect(p.sandbox.filesystem.denyRead).toContain(join(home, 'secrets'))
     expect(p.sandbox.filesystem.denyRead).toContain(join(home, 'bridge.key'))
+    expect(p.sandbox.filesystem.denyRead).toContain(join(home, 'sdk-host/login-env.json'))
+    expect(p.sandbox.filesystem.denyRead).toContain(join(home, 'workers'))
     // a file the session may read stays readable
     expect(p.sandbox.filesystem.denyRead).not.toContain(join(home, 'config.json'))
   })

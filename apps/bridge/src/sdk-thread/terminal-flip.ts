@@ -14,6 +14,9 @@ import { readSmallFile } from '../small-file.ts'
 /** The one constant: how long a flipped thread stays on the CLI without any word from a terminal view before it goes back to the SDK. */
 export const TERMINAL_RETURN_MS = 15 * 60_000
 export const FLIP_FILE = 'terminal-flips.json'
+/** The supervisor leaves this under its home while it runs with no usable tmux: no pane can start, so no terminal request may move a session to the CLI. */
+export const NO_PANES_FILE = join('run', 'no-tmux')
+export const noPanesMarked = (home: string) => readSmallFile(join(home, NO_PANES_FILE), 16).kind === 'data'
 
 export type TerminalFlipPorts = {
   /** The state folder (the record file lives here, 0600). */
@@ -25,6 +28,8 @@ export type TerminalFlipPorts = {
   mainSdk?(): boolean
   /** Main's pane is the Mac app's (the app's own Talos home on a Mac): the app opens it, never this flip (no lease, no switch). */
   mainPaneIsApps?(): boolean
+  /** The supervisor has no tmux (NO_PANES_FILE): no flip, nothing is switched to a pane that cannot start; the open is answered as having no pane. */
+  noPanes?(): boolean
   inherited?(thread: string): boolean
   defaultOn?(): boolean
   setRuntime(thread: string, to: 'sdk' | 'cli', restoreDefault?: boolean): boolean
@@ -110,6 +115,7 @@ export class TerminalFlip {
    * caller waits for it. `native`: nothing of ours (a thread that is cli of its own, or unknown): the ordinary open.
    */
   open(thread: string): 'flipped' | 'native' {
+    if (this.p.noPanes?.()) return 'native'
     if (thread === 'main') {
       // on the Mac app's home the SDK host would stop Main for a pane nothing starts: the ordinary open, and Main keeps running
       if (this.p.mainPaneIsApps?.()) return 'native'

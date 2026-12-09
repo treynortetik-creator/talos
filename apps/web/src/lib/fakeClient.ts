@@ -100,6 +100,7 @@ import {
 import { createFakeVoiceLocal, type FakeVoiceLocal } from './fakeVoiceLocal.ts'
 import { HttpError } from './http.ts'
 import type { TraceClient } from './traceClient.ts'
+import { quietUnread } from './unreadUpdate.ts'
 import type {
   AgentsMdClient,
   BugReportClient,
@@ -899,7 +900,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
       }))
     },
     markThreadUnread(threadId) {
-      set((s) => ({ unread: { ...s.unread, [threadId]: Math.max(1, ownValue(s.unread, threadId) ?? 0) } }))
+      set((s) => ({ unread: quietUnread({ ...s.unread, [threadId]: Math.max(1, ownValue(s.unread, threadId) ?? 0) }) }))
       return true
     },
     markThreadRead(threadId, upToSeq) {

@@ -1,7 +1,8 @@
 // ci-runner.sh nightly-check: the 07:00 check that tonight's nightly and hostile dispatches (scripts/ci-nightly.sh, one line each in
 // logs/ci-nightly.log) did report a result. A dispatch that went out and posted nothing is ONE message for the lead per kind and
 // morning, in alerts/ (ci-alerts.sh watch passes it on). A fake gh and a fake clock (CI_NIGHTLY_CHECK_NOW); never the real GitHub.
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
   chmodSync,
   existsSync,
@@ -48,6 +49,7 @@ if [ "$1 $2" = "variable get" ]; then # the repository variable: ${T}/var (its v
 fi
 [ -z "$GH_FAIL" ] || { echo "HTTP 502" >&2; exit 1; }
 case "$*" in
+  "run list"*) cat "${T}/runs.tsv" 2>/dev/null; exit 0 ;; # createdAt<TAB>event rows of ci-runner.yml's runs
   *"/statuses"*) sha=$(echo "$*" | sed -n 's|.*commits/\\([0-9a-f]*\\)/statuses.*|\\1|p'); cat "${T}/statuses/$sha" 2>/dev/null; exit 0 ;;
   *actions/runs/[0-9]*) id=$(echo "$*" | sed -n 's|.*actions/runs/\\([0-9]*\\).*|\\1|p'); cat "${T}/runs/$id" 2>/dev/null || { echo "HTTP 404: Not Found" >&2; exit 1; } ;;
 esac
@@ -95,7 +97,33 @@ esac
   const alertText = (f: string) => readFileSync(join(cache, 'alerts', f), 'utf8')
   const calls = () => (existsSync(join(T, 'calls')) ? readFileSync(join(T, 'calls'), 'utf8') : '')
   const variable = (v: string) => writeFileSync(join(T, 'var'), `${v}\n`)
-  return { T, cache, log, runRow, statuses, check, alerts, alertText, calls, at7, yesterday, variable }
+  // the runs ci-runner.yml lists: createdAt, event, displayTitle (a run's kind is in its title, "CI runner nightly=<kind>")
+  const listed = (...rows: Array<[Date, string, string?]>) =>
+    writeFileSync(
+      join(T, 'runs.tsv'),
+      `${rows.map(([d, e, t]) => `${d.toISOString().replace(/\.\d+Z$/, 'Z')}\t${e}\t${t ?? 'CI runner'}`).join('\n')}\n`,
+    )
+  const noRunAlerts = () => {
+    const d = join(cache, 'alerts')
+    return existsSync(d) ? readdirSync(d).filter((f) => f.endsWith('-norun.txt')) : []
+  }
+  return {
+    T,
+    cache,
+    morning,
+    log,
+    listed,
+    noRunAlerts,
+    runRow,
+    statuses,
+    check,
+    alerts,
+    alertText,
+    calls,
+    at7,
+    yesterday,
+    variable,
+  }
 }
 const HEAD = 'c'.repeat(40)
 
@@ -243,7 +271,13 @@ describe('ci-runner.sh nightly-check', () => {
     s.runRow(3, HEAD, 'queued', 'none')
     s.check(s.at7(8, 0))
     expect(s.alerts()).toEqual([])
-    expect(s.calls()).toBe('')
+    // none of those runs is looked up (they are not tonight's); only the night's own run list is read
+    expect(
+      s
+        .calls()
+        .split('\n')
+        .filter((l) => l && !l.startsWith('run list')),
+    ).toEqual([])
   })
 
   it('several dispatches in a night: one that reported is enough; with none, the message names the last', () => {
@@ -327,6 +361,117 @@ describe('ci-runner.sh nightly-check', () => {
       'bash "$1/ci-runner.sh" untested; bash "$1/ci-runner.sh" relays; bash "$1/ci-runner.sh" nightly-check',
     )
   })
+
+  it('no run at all for the night (an empty log, GitHub listing none): ONE alert per kind, naming the kind; a run titled for its kind is no alert', () => {
+    const s = setup()
+    s.listed() // GitHub dropped both schedules and nothing dispatched
+    const r = s.check()
+    expect(r.code, r.err).toBe(0)
+    const files = s.noRunAlerts()
+    expect(files).toHaveLength(2)
+    const texts = files.map((f) => s.alertText(f)).join('\n')
+    expect(texts).toContain('no nightly run')
+    expect(texts).toContain('no hostile run')
+    s.check(s.at7(9, 0))
+    expect(s.noRunAlerts()).toHaveLength(2) // said once
+    const t = setup()
+    // both exist, though this machine's log is empty
+    t.listed(
+      [t.at7(2, 20), 'schedule', 'CI runner nightly=nightly'],
+      [t.at7(4, 50), 'workflow_dispatch', 'CI runner nightly=hostile'],
+    )
+    t.check()
+    expect(t.noRunAlerts()).toEqual([])
+  })
+
+  it('R1-6: other dispatches and pushes at night are no run, and one kind never covers the other', () => {
+    const s = setup()
+    s.listed(
+      [s.at7(0, 30), 'workflow_dispatch', 'CI runner'],
+      [s.at7(1, 30), 'workflow_dispatch', 'CI runner'],
+      [s.at7(3, 0), 'push', 'a commit'],
+      [s.at7(2, 20), 'schedule', 'CI runner nightly=nightly'],
+    )
+    s.check()
+    const files = s.noRunAlerts()
+    expect(files).toHaveLength(1) // the nightly is there; the hostile is not, whatever else ran
+    expect(s.alertText(files[0])).toContain('no hostile run')
+  })
+
+  it('R1-4: a dispatch going now (its lock held, or its installed script a process) is looked at again, not alerted; the next pass alerts', () => {
+    const s = setup()
+    s.listed()
+    const day = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+    const lock = join(s.cache, 'nightly-dispatch-lock', `nightly-${day(s.morning)}`)
+    mkdirSync(lock, { recursive: true })
+    writeFileSync(join(lock, 'pid'), `${process.pid}\n`)
+    expect(s.check().out).toContain('dispatch is going now')
+    expect(s.noRunAlerts().filter((f) => f.includes('-nightly-'))).toEqual([])
+    rmSync(lock, { recursive: true })
+    // a process from the installed directory
+    const inst = join(s.T, 'inst')
+    const holder = spawn('bash', ['-c', 'sleep 30; true', 'x', join(inst, 'scripts', 'ci-nightly-watchdog.sh')], {
+      stdio: 'ignore',
+    })
+    try {
+      // until the process is listed under its path (a poll, not a fixed wait)
+      for (let i = 0; i < 100 && spawnSync('pgrep', ['-f', join(inst, 'scripts', 'ci-nightly')]).status !== 0; i++)
+        spawnSync('sleep', ['0.1'])
+      s.check(s.morning, { CI_NIGHTLY_INSTALL_DIR: inst })
+      expect(s.noRunAlerts().filter((f) => f.includes('-nightly-'))).toEqual([])
+    } finally {
+      holder.kill()
+    }
+    s.check() // nothing is going: now it is said
+    expect(s.noRunAlerts().filter((f) => f.includes('-nightly-'))).toHaveLength(1)
+  })
+
+  it('R1-3: the installed copies drifting from the checkout: ONE alert per changed file, naming the reinstall command', () => {
+    const s = setup()
+    const inst = join(s.T, 'inst')
+    mkdirSync(inst, { recursive: true })
+    const sha = (f: string) =>
+      createHash('sha256')
+        .update(readFileSync(join(here, f)))
+        .digest('hex')
+    const files = ['ci-nightly.sh', 'ci-nightly-watchdog.sh', 'ci-runner/gh-account.sh', 'ci-runner/nightly-lock.sh']
+    const write = (changed: string[]) =>
+      writeFileSync(
+        join(inst, 'installed'),
+        `${files.map((f) => `${changed.includes(f) ? 'a'.repeat(64) : sha(f)}  scripts/${f}`).join('\n')}\n`,
+      )
+    const drift = () => {
+      const d = join(s.cache, 'alerts')
+      return existsSync(d) ? readdirSync(d).filter((f) => f.endsWith('-drift.txt')) : []
+    }
+    write([])
+    s.check(s.morning, { CI_NIGHTLY_INSTALL_DIR: inst })
+    expect(drift()).toEqual([]) // in step: nothing
+    write(['ci-nightly.sh'])
+    s.check(s.morning, { CI_NIGHTLY_INSTALL_DIR: inst })
+    s.check(s.morning, { CI_NIGHTLY_INSTALL_DIR: inst })
+    expect(drift()).toHaveLength(1) // once, however often it is looked at
+    const text = readFileSync(join(s.cache, 'alerts', drift()[0]), 'utf8')
+    expect(text).toContain('scripts/ci-nightly.sh')
+    expect(text).toContain('reinstall the nightly agents: bash scripts/ci-nightly-install.sh --load')
+    write(['ci-nightly.sh', 'ci-runner/gh-account.sh'])
+    s.check(s.morning, { CI_NIGHTLY_INSTALL_DIR: inst })
+    expect(drift()).toHaveLength(2) // the second file's change; the first is not said again
+    // before the 07:00 deadline too: the drift is looked at on every pass
+    const t = setup()
+    mkdirSync(join(t.T, 'inst'), { recursive: true })
+    writeFileSync(join(t.T, 'inst', 'installed'), `${'b'.repeat(64)}  scripts/ci-nightly.sh\n`)
+    t.check(t.at7(3, 0), { CI_NIGHTLY_INSTALL_DIR: join(t.T, 'inst') })
+    expect(readdirSync(join(t.cache, 'alerts')).filter((f) => f.endsWith('-drift.txt'))).toHaveLength(1)
+  })
+
+  it('no run at all and GitHub unreadable: an alert about the read, never a silent pass', () => {
+    const s = setup()
+    const r = s.check(s.morning, { GH_FAIL: '1', CI_GH_READ_ALERT_AFTER_S: '0' })
+    expect(r.code).toBe(1)
+    const d = join(s.cache, 'alerts')
+    expect(readdirSync(d).filter((f) => f.endsWith('.txt')).length).toBeGreaterThan(0)
+  })
 })
 
 // The nightly's lanes (CI_NIGHTLY_LANES=on, docs/CI-MACHINES.md, "Nightly lanes (2026-12-07)"): a lane whose runner was offline or
@@ -340,7 +485,7 @@ describe('ci-runner.sh nightly-check: a lane that was not tested is named (CI_NI
   const link = `${URL(11)}/attempts/1#lemnos`
   const ON = { CI_NIGHTLY_LANES: 'on' }
   // every lane context a night with the lanes on is expected to post (newest first as GitHub lists them), each passed
-  const LANES = ['check', 'mobile', 'desktop', 'report-check', 'report-linux']
+  const LANES = ['check', 'mobile', 'desktop', 'browser', 'report-check', 'report-linux']
   const full = (over: Record<string, string[]> = {}, id = 11) =>
     LANES.map(
       (c) => over[c] ?? [`nightly-ci/${c}`, 'success', `${URL(id)}/attempts/1#lemnos`, 'passed on ci-runner in 300s'],
@@ -527,6 +672,81 @@ describe('ci-runner.sh nightly-check: a lane that was not tested is named (CI_NI
     expect(text).toContain('nightly-ci/report-check (not tested: no status of this run')
     expect(text).toContain('nightly-ci/report-linux (not tested: no status of this run')
     expect(text).not.toContain('nightly-ci/mobile')
+  })
+
+  it('issue 437: browser is an expected lane too: no status of it (browser-titan never ran) or one still pending is named, so the night is not quiet', () => {
+    const s = setup()
+    s.log(`${stamp(s.at7(2, 17))} nightly: exit 0: ${URL(11)}`)
+    s.runRow(11, HEAD, 'completed')
+    s.statuses(
+      HEAD,
+      full().filter((r) => r[0] !== 'nightly-ci/browser'),
+    )
+    s.check(undefined, ON)
+    const text = textOf(s)
+    expect(text).toContain('nightly-ci/browser (not tested: no status of this run')
+    expect(text).not.toContain('nightly-ci/mobile')
+    const g = setup()
+    g.log(`${stamp(g.at7(2, 17))} nightly: exit 0: ${URL(11)}`)
+    g.runRow(11, HEAD, 'completed')
+    g.statuses(
+      HEAD,
+      full({ browser: ['nightly-ci/browser', 'pending', `${URL(11)}/attempts/1#browser-titan`, 'running on titan'] }),
+    )
+    g.check(undefined, ON)
+    expect(textOf(g)).toContain('nightly-ci/browser (not tested: still pending after the run ended)')
+  })
+
+  it('issue 437 R1-3: a reported night whose run is still going is looked at again; a lane missing when it ends is named then', () => {
+    const s = setup()
+    s.log(`${stamp(s.at7(2, 17))} nightly: exit 0: ${URL(11)}`)
+    s.runRow(11, HEAD, 'in_progress', 'none')
+    s.statuses(
+      HEAD,
+      full().filter((r) => r[0] !== 'nightly-ci/report-linux'),
+    )
+    const first = s.check(s.at7(7, 5), ON)
+    expect(first.code).toBe(0)
+    expect(notTested(s)).toEqual([]) // not judged while the lanes run
+    const marks = existsSync(join(s.cache, 'nightly-check')) ? readdirSync(join(s.cache, 'nightly-check')) : []
+    expect(marks.filter((f) => f.startsWith('nightly-'))).toEqual([]) // and the nightly's morning is not marked done (a hostile night with no run may be)
+    s.runRow(11, HEAD, 'completed')
+    s.check(s.at7(8, 30), ON)
+    expect(textOf(s)).toContain('nightly-ci/report-linux (not tested: no status of this run')
+    s.check(s.at7(9, 0), ON) // once per morning, as before
+    expect(notTested(s)).toHaveLength(1)
+  })
+
+  it('issue 437 R1-3: a run still going past the grace (CI_NIGHTLY_GRACE_S) is judged then and the morning is done, as a run with no report', () => {
+    const s = setup()
+    s.log(`${stamp(s.at7(2, 17))} nightly: exit 0: ${URL(11)}`)
+    s.runRow(11, HEAD, 'in_progress', 'none')
+    s.statuses(HEAD, full({ desktop: ['nightly-ci/desktop', 'error', link, NT] }))
+    s.check(s.at7(7, 5), { ...ON, CI_NIGHTLY_GRACE_S: '3600' })
+    expect(notTested(s)).toEqual([])
+    s.check(s.at7(8, 30), { ...ON, CI_NIGHTLY_GRACE_S: '3600' }) // past 07:00 + 1 h
+    expect(textOf(s)).toContain('nightly-ci/desktop')
+    expect(existsSync(join(s.cache, 'nightly-check'))).toBe(true)
+  })
+
+  it('issue 437 R2-1: past the grace a run still going is judged as a completed one: a missing or pending lane is named, and the morning is done', () => {
+    const s = setup()
+    s.log(`${stamp(s.at7(2, 17))} nightly: exit 0: ${URL(11)}`)
+    s.runRow(11, HEAD, 'in_progress', 'none')
+    s.statuses(
+      HEAD,
+      full({ desktop: ['nightly-ci/desktop', 'pending', link, 'running'] }).filter(
+        (r) => r[0] !== 'nightly-ci/report-linux',
+      ),
+    )
+    const env = { ...ON, CI_NIGHTLY_GRACE_S: '3600' }
+    s.check(s.at7(7, 5), env)
+    expect(notTested(s)).toEqual([])
+    s.check(s.at7(8, 30), env)
+    const text = textOf(s)
+    expect(text).toContain('nightly-ci/report-linux (not tested: no status of this run')
+    expect(text).toContain('nightly-ci/desktop (not tested: still pending after the run ended)')
+    expect(existsSync(join(s.cache, 'nightly-check'))).toBe(true)
   })
 
   it('R1-6: an expected lane context still PENDING after the run ended is named; while the run is in progress it is not judged', () => {

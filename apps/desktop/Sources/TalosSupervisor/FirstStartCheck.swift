@@ -48,6 +48,9 @@ public enum FirstStartCheck {
   }
 
   public static func state(_ s: Supervisor.Status) -> State {
+    // On the SDK no pane ever starts (the phase stays idle) and no development-channel question exists: the step is done when the SDK host
+    // says Main is up, and waits for that until then.
+    if s.mainRuntime == .sdk { return s.sdkMainUp ? .done : .waitingForBridge }
     if s.tmuxWait != .none { return .waitingForWindow }
     if case .dialog(let l)? = s.needsYou, l == DialogMatcher.Screen.trust.label, s.safetyDialog != nil { return .safetyQuestion }  // the popup is there
     if case .stopped(let r) = s.phase, r == .tmuxUnanswered || r == .tmuxResetFailed { return .windowUnanswered }

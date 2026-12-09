@@ -68,7 +68,8 @@ enum JoinLive {
         NSPasteboard.general.setString(text, forType: .string)
       },
       log: { DesktopLog.join($0) },
-      scrubPasteboard: { scrub(.general, secrets: $0) })
+      scrubPasteboard: { scrub(.general, secrets: $0) },
+      hostedMainRunning: { model.status.mainRuntime == .sdk && model.status.sdkMainUp })
   }
 
   nonisolated static func notFound(_ host: String) -> JoinRun {

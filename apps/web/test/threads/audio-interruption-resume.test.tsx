@@ -528,6 +528,14 @@ describe('an interruption is a Problem only when the clip never comes back', () 
     info.mockRestore()
   })
 
+  it('drops the held pause report when the owner presses Play', async () => {
+    const { el } = await playing()
+    await el.systemPause()
+    audioPlayer.resume()
+    await el.run(INTERRUPTION_PAIR_MS + 1)
+    expect(traces('interrupted')).toHaveLength(0)
+  })
+
   it('a began inside the window after the pause makes the pause part of the interruption: no Problem', async () => {
     const info = quiet()
     const { sh, el } = await playing()

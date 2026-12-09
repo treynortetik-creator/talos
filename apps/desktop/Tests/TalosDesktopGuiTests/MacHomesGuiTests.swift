@@ -34,6 +34,34 @@ private final class Probe: NSObject, WKScriptMessageHandler {
 }
 
 @MainActor
+@Suite("Local chat window", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
+struct LocalChatWindowGuiTests {
+  @Test func unavailableLocalChatOffersStartAndSettings() async throws {
+    _ = NSApplication.shared
+    cannotTakeTheKeyboard()
+    var actions: [String] = []
+    let local = LocalChatWindow(home: TmuxWorld.root + "/missing-chat-" + UUID().uuidString,
+      start: { actions.append("start") }, settings: { actions.append("settings") })
+    defer { local.close() }
+    await withCheckedContinuation { (afterFailure: CheckedContinuation<Void, Never>) in
+      var polls = 0
+      local.show {
+        polls += 1
+        if polls == 2 { afterFailure.resume() }
+      }
+    }
+    let content = try #require(local.window?.contentView as? NSStackView)
+    let buttons = content.arrangedSubviews.compactMap { $0 as? NSButton }
+    #expect(buttons.map(\.title) == ["Start Talos", "Open Settings"])
+    for button in buttons { click(button) }
+    #expect(actions == ["start", "settings"])
+    #expect(content.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue }.contains {
+      $0.contains("Local chat is unavailable") && $0.contains("join a server")
+    })
+  }
+}
+
+@MainActor
 @Suite("Mac settings: every door", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
 struct MacHomesDoorsGuiTests {
   final class Opened { var ids: [String] = [] }
@@ -43,7 +71,7 @@ struct MacHomesDoorsGuiTests {
     let m = try scratchModel()
     defer { removeScratchConfig() }
     for (action, tab) in [
-      (AppMenuSpec.Action.permissions, SettingsNavigator.Tab.access), (.showTalos, .advanced),
+      (AppMenuSpec.Action.permissions, SettingsNavigator.Tab.access),
     ] {
       SettingsNavigator.shared.selected = .general
       let o = Opened()
@@ -130,7 +158,7 @@ struct MacHomesDoorsGuiTests {
     let m = try scratchModel()
     defer { removeScratchConfig() }
     let o = Opened()
-    for a in [AppMenuSpec.Action.settings, .help, .setupChecklist, .permissions, .showTalos] {
+    for a in [AppMenuSpec.Action.settings, .help, .setupChecklist, .permissions] {
       AppMenuActions.perform(a, model: m, open: { o.ids.append($0) })
     }
     SettingsRouter.open(.general, via: { o.ids.append($0) })
@@ -138,14 +166,19 @@ struct MacHomesDoorsGuiTests {
     #expect(Set(o.ids).isSubset(of: ["settings", "onboarding"]), "\(o.ids)")
   }
 
-  @Test func noRelayWordsTheNoticeAndLandsOnAdvanced() throws {
+  @Test func showTalosWithNoRelayOpensLocalChatAndFollowsTheConfiguredRelay() throws {
     _ = NSApplication.shared
     let m = try scratchModel()
     defer { removeScratchConfig() }
-    try #require(!WebController.shared.hasRelay, "this test needs a Mac with no relay address")
-    AppMenuActions.perform(.showTalos, model: m, open: { _ in })
-    #expect(m.notice == MacSettingsText.noRelayYet)
-    #expect(!m.notice.contains("desktop.json") && m.notice.contains("Advanced"))
+    let web = WebController()
+    web.configure(relayUrl: "auto", configEnv: ["TALOS_APP_HOME": TmuxWorld.root + "/local-chat-test"])
+    AppMenuActions.perform(.showTalos, model: m, web: web, open: { _ in Issue.record("Unexpected settings window") })
+    let local = try #require(NSApp.windows.first { $0 is LocalOwnerWindow && $0.isVisible })
+    let remote = try #require(RelayOrigin("http://127.0.0.1:1"))
+    web.configure(relay: remote)
+    defer { web.window?.close() }
+    #expect(!local.isVisible)
+    #expect(web.window?.isVisible == true && web.relay == remote)
   }
 
   @Test func findARunningSessionWorksFromTheMenuBarAndFromTheChecklist() async throws {

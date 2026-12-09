@@ -67,8 +67,7 @@ enum AppMenuActions {
   /// and Settings.
   static func toggleCompanion(_ c: CompanionController = .shared) { c.isEnabled.toggle() }
 
-  static func perform(_ a: AppMenuSpec.Action, model: SupervisorController, open: (String) -> Void) {
-    let web = WebController.shared
+  static func perform(_ a: AppMenuSpec.Action, model: SupervisorController, web: WebController = .shared, open: (String) -> Void) {
     func window(_ id: String) {
       open(id)
       NSApp.activate(ignoringOtherApps: true)
@@ -81,13 +80,7 @@ enum AppMenuActions {
     case .permissions: SettingsRouter.open(.access, via: open)
     case .about: window("about")  // the Talos About window, never the stock panel
     case .checkForUpdates: UpdateController.shared.menuChoice()
-    case .showTalos:
-      if web.hasRelay {
-        web.show()
-      } else {
-        model.notice = MacSettingsText.noRelayYet
-        SettingsRouter.open(.advanced, via: open)
-      }
+    case .showTalos: web.show()
     case .showTerminal:
       TerminalWindowController.shared.attach(model: model)
       TerminalWindowController.shared.show()
@@ -119,7 +112,7 @@ final class TalosAppDelegate: NSObject, NSApplicationDelegate {
         let start = SupervisorController.startupConfig(store: DefaultsStore())
         let web = WebController.shared
         let open = self?.launchGate.shouldOpen(
-          enabled: start.config.openWindowAtLaunch, hasRelay: web.hasRelay, setUp: start.hasFile,
+          enabled: start.config.openWindowAtLaunch, setUp: start.hasFile,
           rescueRelaunch: RelaunchWatchdog.isRelaunch(CommandLine.arguments))
         if open == true { web.show() }
       }

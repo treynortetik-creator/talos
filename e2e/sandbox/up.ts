@@ -462,6 +462,13 @@ export async function up(opts: UpOptions, note: (line: string) => void = () => {
       ].join('\n')}\n`,
       { mode: 0o600 },
     )
+    // `init` makes a new install's config with `sdk_default` (no supervisor.json existed yet), which would put Main and every thread
+    // on the SDK. This sandbox runs claude in tmux panes, so it keeps what an install with a supervisor.json has: no such switch.
+    const configFile = join(rec.home, 'config.json')
+    const config = readJson<Record<string, unknown>>(configFile)
+    if (!config) throw new SandboxError('init_failed', `talos-app init left no readable ${configFile}`)
+    const { sdk_default: _sdkDefault, ...paneConfig } = config
+    writeJson(configFile, paneConfig)
     writeAgentFolder(rec, env)
     writeSupervisorConfig(rec, env)
 

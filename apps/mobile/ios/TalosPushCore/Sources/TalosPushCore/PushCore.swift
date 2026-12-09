@@ -27,9 +27,11 @@ public enum PushCore {
     public static let openButton = PushButton(identifier: "TALOS_ACT_OPEN", title: "Open", name: "open")
     public static let approveButton = PushButton(identifier: "TALOS_ACT_APPROVE", title: "Approve", name: "approve", requiresAuthentication: true)
 
+    private static let openCategory = "TALOS_OPEN"
+
     /// Must match `APNS_CATEGORIES` in packages/protocol/src/push.ts (a test on the web side pins the same strings).
     public static let categories: [PushCategory] = [
-        PushCategory(identifier: "TALOS_OPEN", buttons: [openButton]),
+        PushCategory(identifier: openCategory, buttons: [openButton]),
         PushCategory(identifier: "TALOS_CARD", buttons: [openButton, approveButton]),
         // The two below are never sent by the relay: only the notification extension picks them, after it has opened the seal
         // (RichPush.category). Both buttons act in the background and need the phone unlocked, so a lock-screen tap cannot send
@@ -39,6 +41,33 @@ public enum PushCore {
         // every card, on a phone that holds an act-device certificate: picked by the extension only, like the two above
         PushCategory(identifier: RichPush.cardActCategory, buttons: [openButton, approveCardButton]),
     ]
+
+    public static func isApproval(identifier: String) -> Bool {
+        identifier == approveButton.identifier || identifier == approveLowButton.identifier || identifier == approveCardButton.identifier
+    }
+
+    /// Unlocking to press a button cannot tell us whether the preview was visible before the press.
+    public static func canApprove(previews: UNShowPreviewsSetting) -> Bool {
+        previews == .always
+    }
+
+    /// What the delegate does with a pressed button, given the preview setting at the press (#445). `openInstead`: the Approve is not
+    /// done and the card opens in the app (iOS brings the app forward for this button). `openInsteadAndNotify`: the same, for an Approve
+    /// iOS ran in the background, where nothing would show that it was not done, so the owner is also told (`previewsHiddenNotice`).
+    public enum ApprovalGate: Equatable, Sendable { case proceed, openInstead, openInsteadAndNotify }
+
+    /// The notice for a refused background Approve: what to do, and no card content.
+    public static let previewsHiddenNotice = "Notification previews are hidden. Open Talos to review this card."
+
+    public static func approvalGate(identifier: String, previews: UNShowPreviewsSetting) -> ApprovalGate {
+        guard isApproval(identifier: identifier), !canApprove(previews: previews) else { return .proceed }
+        return quickAction(identifier: identifier) == nil ? .openInstead : .openInsteadAndNotify
+    }
+
+    public static func reviewCategory(for category: String) -> String {
+        guard let buttons = categories.first(where: { $0.identifier == category })?.buttons else { return category }
+        return buttons.contains(where: { isApproval(identifier: $0.identifier) }) ? openCategory : category
+    }
 
     /// The iOS option set for one button. Turning `requiresAuthentication` into `.authenticationRequired` happens here, in code
     /// the tests run, so a dropped option cannot ship green: without it a locked phone could send a Reply or a low-risk Approve.

@@ -45,7 +45,8 @@ const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name)
 
 /** The rows the tree shows: open folders' contents under them; with a filter, the matches in every folder listed so far. */
 export function treeRows(dirs: Record<string, DirState>, open: ReadonlySet<string>, filter: string): Row[] {
-  const f = filter.trim().toLowerCase()
+  const fold = (text: string) => text.normalize('NFC').toLowerCase()
+  const f = fold(filter.trim())
   const walk = (dir: string, depth: number): Row[] => {
     const d = dirs[dir]
     if (d?.state !== 'ok') return []
@@ -53,7 +54,7 @@ export function treeRows(dirs: Record<string, DirState>, open: ReadonlySet<strin
     for (const e of d.listing.entries) {
       const path = join(dir, e.name)
       const row: Row = { path, name: e.name, kind: e.kind, depth, ...(e.size !== undefined ? { size: e.size } : {}) }
-      const hit = !f || e.name.toLowerCase().includes(f)
+      const hit = !f || fold(e.name).includes(f)
       if (e.kind === 'file') {
         if (hit) out.push(row)
         continue

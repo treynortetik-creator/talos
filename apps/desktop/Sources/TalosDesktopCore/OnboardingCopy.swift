@@ -126,8 +126,17 @@ public enum OnboardingCopy {
   public static let sendThis = "Send this to whoever gave you Talos."
   public static let startStopped = "Talos stopped before it was ready."
   public static let startSlow = "Talos is taking too long to start."
+  public static let startHeldSeal =
+    "Talos is held: this copy of the app was changed after it was installed, so Talos won\u{2019}t run it. Delete Talos and download it again, then open the new copy."
+  public static let startHeldSealRunning =
+    "Talos is held: the app was replaced while it was open. Quit Talos and open it again."
+  public static let startHeldOther =
+    "Talos is held: it can\u{2019}t check that it is safe to start right now. Quit Talos and open it again. If this keeps happening, download Talos again."
   public static let startNoServer = "Talos started, but it can't reach your Talos server."
   public static let startNoStatus = "Talos started, but it can\u{2019}t tell yet whether it is connected."
+  public static let startConnectionStopped = "Talos\u{2019}s connection to Claude stopped while it was starting."
+  public static let startDidNotStart = "Talos didn\u{2019}t start."
+  public static let startKeptStopping = "Talos kept stopping while it was starting, so it was stopped."
   public static let startNotStarted = "Talos couldn't be started."
   public static let startClosed = "Setup was closed before Talos finished starting."
 
@@ -195,11 +204,6 @@ public enum OnboardingCopy {
   /// With no phone connected the first suggested reply is the phone.
   public static let helloChipsNoPhone = ["Connect my phone"] + helloChips
 
-  // 5b The end with no server to open a chat through yet
-  public static let doneNoServerTitle = "Talos is running"
-  public static let openSettings = "Open settings"
-  public static let doneButton = "Done"
-
   // Advanced and the menu
   public static let menuSetUp = "Set up Talos\u{2026}"
   public static let menuUseFolder = "Use a folder I already have\u{2026}"
@@ -216,7 +220,7 @@ public enum OnboardingCopy {
       updatingTitle, updatingBody, offlineTitle, offlineBody, offlineSafe, offlineNote, offlineButton, downloadStopped, helloAsk, menuSetUp, menuUseFolder,
       advancedTitle, stepLabel(1), stepLabel(2), stepLabel(3), offlinePaused(pct: 62), appleLeft(minutes: 1), appleLeft(minutes: 3),
       startTitle, startBody, startConnecting, startFailedTitle, startAgain, copyDetails, copiedDetails, sendThis, startStopped, startSlow, startNoServer, startNoStatus,
-      startNotStarted, startClosed, macTitle, macBody, macWorking, macFailed, macClosed, macNotSignedIn, doneNoServerTitle, openSettings, doneButton,
+      startConnectionStopped, startDidNotStart, startKeptStopping, startNotStarted, startClosed, macTitle, macBody, macWorking, macFailed, macClosed, macNotSignedIn,
       MacSettingsText.noRelayYet,
       readinessTitle, readinessBody, readinessStartHint, rowClaude, rowPhone, rowFolder, rowChecking, rowInstalling, rowInstall, rowUpdate,
       rowSignIn, rowAttention, rowUnreadable, rowReady, rowReadyPlan("Claude Max"), rowPhoneNext, rowFolderAuto, installButton, updateButton, startButton, installFailed,

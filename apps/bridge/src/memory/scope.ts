@@ -231,7 +231,11 @@ export class MemoryScope {
   }
 
   /** Every visible file of a root. Stops at `limit` files; `truncated` says it did. */
-  walk(root: ResolvedRoot, limit: number): { files: ScopeFile[]; truncated: boolean } {
+  walk(
+    root: ResolvedRoot,
+    limit: number,
+    onDirectory?: (dir: string) => void,
+  ): { files: ScopeFile[]; truncated: boolean } {
     const files: ScopeFile[] = []
     if (this.rootHidden(root)) return { files, truncated: false }
     const seenDirs = new Set<string>()
@@ -240,6 +244,7 @@ export class MemoryScope {
       if (truncated || seenDirs.has(realDir)) return
       seenDirs.add(realDir)
       if (this.marked(realDir)) return
+      onDirectory?.(realDir) // sample before readdir so a concurrent addition cannot become the baseline
       let entries: Dirent[]
       try {
         entries = readdirSync(realDir, { withFileTypes: true })

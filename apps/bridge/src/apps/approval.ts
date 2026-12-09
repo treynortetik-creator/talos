@@ -64,14 +64,23 @@ export function visibilityWords(t: Pick<CatalogToolT, 'visibility'>): string {
   return m && a ? 'agent + app' : a ? 'app only' : 'agent only'
 }
 
-export const ruleWords = (t: Pick<CatalogToolT, 'read_only' | 'destructive'> & { open_world?: boolean }): string =>
-  runsWithoutTap(t) ? 'runs without a tap (server says read-only)' : 'asks you each time (a card, trust mode or not)'
+export const ruleWords = (
+  t: Pick<CatalogToolT, 'read_only' | 'destructive'> & { open_world?: boolean },
+  requiresCard = false,
+): string =>
+  !requiresCard && runsWithoutTap(t)
+    ? 'runs without a tap (server says read-only)'
+    : 'asks you each time (a card, trust mode or not)'
 
 // ---- diff ----------------------------------------------------------------------------------------------------------
 
 const setDiff = (a: string[], b: string[]) => b.filter((x) => !a.includes(x))
 
-export function diffManifests(prev: ApprovalManifestT, next: ApprovalManifestT): string[] {
+export function diffManifests(
+  prev: ApprovalManifestT,
+  next: ApprovalManifestT,
+  requiresCard?: (toolName: string) => boolean,
+): string[] {
   const out: string[] = []
   if (prev.html_sha256 !== next.html_sha256) out.push('HTML changed')
   const lists: Array<[keyof AppCspT, string]> = [
@@ -98,11 +107,14 @@ export function diffManifests(prev: ApprovalManifestT, next: ApprovalManifestT):
   for (const [name, t] of after) {
     const o = before.get(name)
     if (!o) {
-      out.push(`new tool \`${name}\` (${ruleWords(t)})`)
+      out.push(`new tool \`${name}\` (${ruleWords(t, requiresCard?.(name))})`)
       continue
     }
     if (o.read_only && !t.read_only) out.push(`\`${name}\` is no longer marked read-only`)
-    else if (!o.read_only && t.read_only) out.push(`\`${name}\` is now marked read-only, so it would run without a tap`)
+    else if (!o.read_only && t.read_only) {
+      const tapFree = runsWithoutTap(t) && !requiresCard?.(name)
+      out.push(`\`${name}\` is now marked read-only${tapFree ? ', so it would run without a tap' : ''}`)
+    }
     if (!o.destructive && t.destructive) out.push(`\`${name}\` is now marked destructive`)
     else if (o.destructive && !t.destructive) out.push(`\`${name}\` is no longer marked destructive`)
     if (o.open_world !== t.open_world) out.push(`\`${name}\` open-world label changed`)
@@ -189,6 +201,8 @@ export function renderApproval(a: {
   boundTools: string[]
   permissions: string[]
   diff?: string[] | undefined
+  strict?: boolean
+  requiresCard?: (toolName: string) => boolean
   directLines: string[]
   frameWarning?: boolean
 }): string[] {
@@ -208,11 +222,12 @@ export function renderApproval(a: {
     for (const d of a.diff) l.push(`  - ${d}`)
   }
   l.push('')
-  l.push(
-    "Approving lets this app run the tools marked 'without a tap' whenever its buttons ask. The server decides those labels; a server that mislabels a tool could change things without asking.",
-  )
+  if (!a.strict)
+    l.push(
+      "Approving lets this app run the tools marked 'without a tap' whenever its buttons ask. The server decides those labels; a server that mislabels a tool could change things without asking.",
+    )
   l.push('Every tool of this server:')
-  for (const t of a.tools) l.push(`  ${t.name}  [${visibilityWords(t)}]  ${ruleWords(t)}`)
+  for (const t of a.tools) l.push(`  ${t.name}  [${visibilityWords(t)}]  ${ruleWords(t, a.requiresCard?.(t.name))}`)
   for (const d of a.directLines) l.push(d)
   return l
 }

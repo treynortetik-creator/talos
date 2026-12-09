@@ -1,13 +1,16 @@
 import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { homedir } from 'node:os'
+import { basename, resolve } from 'node:path'
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import type { MainLaunchConfig } from '@talos-app/protocol'
 import { mainClaudeDir } from '../claude-dir.ts'
+import { smallText } from '../fsutil.ts'
 import { mcpEntry } from '../mcp-config.ts'
-import { billingSettingLine, loadedBillingSettings } from '../sdk-thread/checks.ts'
+import { billingSettingLine, loadedBillingSettings, SDK_SETTINGS_MAX_BYTES } from '../sdk-thread/checks.ts'
 import { buildSdkThreadOptions } from '../sdk-thread/options.ts'
 import type { buildMainEnv } from './launch-env.ts'
 import type { MainDeps } from './main-deps.ts'
+import { mainMcpScope } from './main-mcp-scope.ts'
 import { bypassRuledOut, mainMode } from './main-mode.ts'
 import { stripSessionFlags } from './restart-rules.ts'
 import {
@@ -77,8 +80,9 @@ export function mainSdkOptions(
   const settingsJSON = settings
     ? settings.trimStart().startsWith('{')
       ? settings
-      : readFileSync(resolve(cfg.agentDir, settings), 'utf8')
+      : smallText(resolve(cfg.agentDir, settings), SDK_SETTINGS_MAX_BYTES)
     : '{}'
+  if (settingsJSON === null) throw new Error('Main could not read its Claude settings file.')
   const options = buildSdkThreadOptions(
     { cwd: cfg.agentDir, settingsJSON, launch: { cwd: cfg.agentDir, argv, session: 'main', env } },
     d,
@@ -91,11 +95,15 @@ export function mainSdkOptions(
     delete options.allowDangerouslySkipPermissions
     if (options.permissionMode === 'bypassPermissions') options.permissionMode = 'default'
   }
+  const unparsed: string[] = []
   const billing = loadedBillingSettings({
     env: options.env ?? {},
+    managedSetting: options.extraArgs?.['managed-settings'],
     cwd: cfg.agentDir,
     sources,
     planSettings: settingsJSON,
+    unparsed,
+    ...(settings && !settings.trimStart().startsWith('{') ? { planName: basename(settings) } : {}),
   })
   if (billing.length) throw new Error(billingSettingLine(billing, 'main'))
   const effort = lastFlagValue(args, '--effort')
@@ -107,6 +115,8 @@ export function mainSdkOptions(
   // A guarded launch already has its checked MCP config. Its bridge inherits the runtime from Main.
   const bridgeRuntime = {
     TALOS_APP_MAIN_RUNTIME: 'sdk',
+    // lets a talos-app server tell Main's own (live) from one a claude under Main's tools starts (server.ts)
+    TALOS_APP_BRIDGE_OWNER: String(process.pid),
     TALOS_APP_MAIN_BYPASS_ALLOWED: options.allowDangerouslySkipPermissions ? '1' : '0',
   }
   options.env = { ...options.env, ...bridgeRuntime }
@@ -118,6 +128,42 @@ export function mainSdkOptions(
     const entry = mcpEntry(resolve(import.meta.dir, '../..'), home, cfg.agentDir)
     options.mcpServers = {
       'talos-app': { ...entry, env: { ...entry.env, TALOS_APP_BRIDGE: '1', ...bridgeRuntime } },
+    }
+  }
+  // Main had the owner's own servers and claude.ai connectors in its pane: so not strict, unless the extra lock is on or the global
+  // config cannot be read. Unapproved project servers are switched off in the settings (main-mcp-scope.ts).
+  const scope = mainMcpScope({
+    cwd: cfg.agentDir,
+    userHome: env.HOME ?? homedir(),
+    claudeDir: inputs.claudeDir,
+    env,
+    loadsProject: sources.includes('project'),
+    locked: argv.includes('--strict-mcp-config'),
+  })
+  // A settings source that is not JSON at all is ignored by Claude Code, so it carries no billing key, but Talos cannot add its switched-off
+  // servers to it either: Main starts strict (Talos's own servers only) and the audit names the file (never its text).
+  if (unparsed.length > 0) {
+    options.strictMcpConfig = true
+    d.audit('main_mcp_scope_strict', { why: `settings not JSON: ${unparsed.join(', ')}` })
+  } else if (scope.strict) {
+    if (scope.why) d.audit('main_mcp_scope_strict', { why: scope.why })
+  } else {
+    let merged: string | undefined
+    let ok = true
+    if (scope.disable.length > 0) {
+      try {
+        const base = JSON.parse(settingsJSON) as Record<string, unknown>
+        const had = Array.isArray(base.disabledMcpjsonServers) ? (base.disabledMcpjsonServers as unknown[]) : []
+        merged = JSON.stringify({ ...base, disabledMcpjsonServers: [...new Set([...had, ...scope.disable])] })
+      } catch {
+        ok = false
+        d.audit('main_mcp_scope_strict', { why: 'Main’s settings are not JSON' })
+      }
+    }
+    if (ok) {
+      options.strictMcpConfig = false
+      if (merged !== undefined) options.settings = merged
+      d.audit('main_mcp_scope', { unapprovedProjectServers: String(scope.disable.length) })
     }
   }
   const refusal = guarded.start.beforeStart?.()

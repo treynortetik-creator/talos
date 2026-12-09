@@ -48,7 +48,11 @@ export async function runnerTick(this: ScheduleService): Promise<void> {
       continue
     const claimed = prev && this.sidecar.inflightOf(prev.run_id)
     if (claimed && !claimed.closed) continue
-    await this.offer(j.id, j.ds, j.fire_at, j.window_ends, 'clock', false)
+    try {
+      await this.offer(j.id, j.ds, j.fire_at, j.window_ends, 'clock', false)
+    } catch (e) {
+      this.log('schedule offer failed', { job: j.id, error: String(e) })
+    }
   }
   await this.expireRuns()
   // wakes a crash, a missed window or the owner's own delete left behind

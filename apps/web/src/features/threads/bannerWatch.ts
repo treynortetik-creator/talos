@@ -1,8 +1,9 @@
 // D18: decides when a reply in another thread earns a jump banner. Pure over the client store so it can be driven by the
 // real socket client in a test.
 
-import { ownValue } from '@talos-app/protocol'
+import { type MessageT, ownValue } from '@talos-app/protocol'
 import type { ClientState } from '../../lib/client.ts'
+import { isQuietUnread } from '../../lib/unreadUpdate.ts'
 
 /** A reply older than this is a replay (reconnect, catch-up), not news. */
 export const FRESH_REPLY_MS = 120_000
@@ -12,9 +13,8 @@ export type Banner = { key: string; threadId: string; name: string; snippet: str
 type StoreLike = { getState(): ClientState; subscribe(fn: () => void): () => void }
 
 /**
- * The unread count is the trigger: the socket client stores a reply first and bumps the count in a second write, so the
- * message alone is never proof of news. Once a count has risen, the newest agent message in that thread decides what the
- * banner says; a message that fired once never fires again. `onScreenThread` returns the thread the owner is looking at.
+ * The socket client stores a live reply and increments unread in the same turn, sometimes in separate writes.
+ * Match the count increase to a newly added reply. Read marks and restored counts never announce replies.
  */
 export function watchForBanner(
   store: StoreLike,
@@ -25,30 +25,63 @@ export function watchForBanner(
   hold: (b: Banner) => boolean = () => false,
 ): () => void {
   const fired = new Set<string>()
-  let prevUnread: Record<string, number> = { ...store.getState().unread }
+  const counted = new Map<string, MessageT[]>()
+  let arrivalBaseline: ClientState['messages'] | undefined
+  let previous = store.getState()
   return store.subscribe(() => {
     const s = store.getState()
-    const found: Banner[] = []
+    const before = previous
+    previous = s
+    if (s.unread !== before.unread && isQuietUnread(s.unread)) {
+      arrivalBaseline = undefined
+      counted.clear()
+      return
+    }
+
+    if (!arrivalBaseline && s.messages !== before.messages) {
+      arrivalBaseline = before.messages
+      queueMicrotask(() => {
+        arrivalBaseline = undefined
+        counted.clear()
+      })
+    }
+    if (!arrivalBaseline || s.unread === before.unread) return
+
+    const found: { banner: Banner; time: number }[] = []
     for (const [tid, n] of Object.entries(s.unread)) {
-      if (n <= (ownValue(prevUnread, tid) ?? 0)) continue
+      const old = ownValue(before.unread, tid) ?? 0
+      if (n === old) continue
+      const rows = ownValue(s.messages, tid)
+      if (!rows) continue
+      const priorRows = counted.get(tid) ?? ownValue(arrivalBaseline, tid)
+      counted.set(tid, rows)
+      if (n < old || rows === priorRows) continue
       const t = s.threads.find((x) => x.id === tid)
       // Push honors a thread's notify setting; the banner does too: only "all" interrupts
       if (!t || t.archived || t.notify !== 'all') continue
       if (tid === onScreenThread(s)) continue
-      const m = [...(ownValue(s.messages, tid) ?? [])].reverse().find((x) => x.author === 'agent')
+      const priorIds = new Set(priorRows?.map((row) => row.id))
+      const m = [...rows].reverse().find((row) => row.author === 'agent' && !priorIds.has(row.id))
       if (!m || fired.has(m.id)) continue
-      if (now() - Date.parse(m.created_at) > FRESH_REPLY_MS) continue
+      const time = Date.parse(m.created_at)
+      if (!Number.isFinite(time) || now() - time > FRESH_REPLY_MS) continue
       fired.add(m.id)
       found.push({
-        key: m.id,
-        threadId: tid,
-        name: t.name,
-        snippet: (m.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 90) || 'New reply',
+        time,
+        banner: {
+          key: m.id,
+          threadId: tid,
+          name: t.name,
+          snippet: (m.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 90) || 'New reply',
+        },
       })
     }
-    prevUnread = { ...s.unread }
-    // One banner for the burst, the newest, as always; a reply the companion takes is held for him instead.
-    const last = found.filter((b) => !hold(b)).at(-1)
+    // The companion numbers held replies in the order it receives them. Show the newest reply it did not hold.
+    const last = found
+      .sort((a, b) => a.time - b.time)
+      .map(({ banner }) => banner)
+      .filter((b) => !hold(b))
+      .at(-1)
     if (last) show(last)
   })
 }

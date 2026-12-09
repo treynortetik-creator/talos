@@ -18,6 +18,7 @@ import {
 import { RELAY_RESTART_NOTICE } from '../src/bridge.ts'
 import { readGoodStarts } from '../src/good-starts.ts'
 import { listVersions } from '../src/last-good.ts'
+import { processStartTime } from '../src/proc-identity.ts'
 import {
   ATTACHMENT_BRIDGE_TOOLS,
   BRIDGE_TOOLS,
@@ -53,6 +54,8 @@ async function rig(
     autoReply?: boolean
     delayInitMs?: number
     cwd?: string
+    /** runs before the server starts: lets a test seed the home (a supervisor lock) */
+    before?: (home: string) => void
   } = {},
 ): Promise<Rig & { started: Promise<unknown> }> {
   const relay = await new FakeRelay().start()
@@ -73,6 +76,7 @@ async function rig(
     }),
     { mode: 0o600 },
   )
+  opts.before?.(home)
   const app = new FakeApp({ relayWs: relay.wsBase })
   await app.connect()
   const pinned: Record<string, JwkP256T> = { [app.device.deviceId]: app.device.publicJwk }
@@ -453,6 +457,69 @@ describe('stdio server', () => {
       }
     },
     t(65_000),
+  )
+
+  // #733: a claude that Main's own tools start loads the project .mcp.json, and its talos-app server inherits Main's
+  // TALOS_APP_BRIDGE=1 and TALOS_APP_MAIN_RUNTIME=sdk. It must not take the live bridge from the supervisor's.
+  const SDK_ENV = { TALOS_APP_MAIN_RUNTIME: 'sdk' }
+  const heldLock = (home: string) =>
+    writeFileSync(
+      join(home, 'supervisor.lock'),
+      JSON.stringify({ pid: process.pid, start: processStartTime(process.pid) }),
+    )
+
+  test(
+    'an extra server under a running SDK supervisor stays headless: no bridge.pid, no relay socket, a log line says why',
+    async () => {
+      const r = await rig({ env: SDK_ENV, before: heldLock })
+      const res = await r.claude.callTool('list_threads')
+      expect(res.isError).toBeFalsy()
+      await sleep(t(300)) // timing-ok: negative window: a live bridge would have written bridge.pid and connected by now
+      expect(existsSync(join(r.home, 'bridge.pid'))).toBe(false)
+      expect(r.relay.bridgeConnected).toBe(false)
+      const log = readFileSync(join(r.home, 'bridge.log'), 'utf8')
+      expect(log).toContain('the supervisor hosts the live bridge')
+      expect(log).toContain('"mode":"headless"')
+    },
+    t(35_000),
+  )
+
+  // R1-1/R1-5: the supervisor puts its pid in TALOS_APP_BRIDGE_OWNER. Main's own server (an explicit --mcp-config) is a
+  // grandchild of that pid (server -> Main's claude -> supervisor) and goes live; a claude that Main's tools start is one
+  // level deeper and stays headless. Here the test process stands in for Main's claude, and its parent for the supervisor.
+  test(
+    "with an explicit MCP config Main's own server (supervisor is its grandparent) goes live even with the lock held",
+    async () => {
+      const r = await rig({ env: { ...SDK_ENV, TALOS_APP_BRIDGE_OWNER: String(process.ppid) }, before: heldLock })
+      await r.relay.expectFrame('ready', () => true, { direction: 'to_bridge', timeoutMs: BRIDGE_UP_MS })
+      expect(existsSync(join(r.home, 'bridge.pid'))).toBe(true)
+    },
+    t(40_000),
+  )
+
+  test(
+    "a server one level deeper than Main's claude stays headless, with no lock at all (the kickstart window)",
+    async () => {
+      const r = await rig({ env: { ...SDK_ENV, TALOS_APP_BRIDGE_OWNER: String(process.pid) } })
+      await r.claude.callTool('list_threads')
+      await sleep(t(300)) // timing-ok: negative window: a live bridge would have written bridge.pid and connected by now
+      expect(existsSync(join(r.home, 'bridge.pid'))).toBe(false)
+      expect(r.relay.bridgeConnected).toBe(false)
+    },
+    t(35_000),
+  )
+
+  test(
+    'the same server goes live where no SDK supervisor runs: SDK env with no lock, and a CLI Main with a lock',
+    async () => {
+      const noLock = await rig({ env: SDK_ENV })
+      await noLock.relay.expectFrame('ready', () => true, { direction: 'to_bridge', timeoutMs: BRIDGE_UP_MS })
+      expect(existsSync(join(noLock.home, 'bridge.pid'))).toBe(true)
+      const cli = await rig({ before: heldLock })
+      await cli.relay.expectFrame('ready', () => true, { direction: 'to_bridge', timeoutMs: BRIDGE_UP_MS })
+      expect(existsSync(join(cli.home, 'bridge.pid'))).toBe(true)
+    },
+    t(60_000),
   )
 
   test(

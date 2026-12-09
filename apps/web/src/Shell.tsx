@@ -91,13 +91,12 @@ export function Shell() {
 
   // The sheet's own Escape handler removes it before this window listener runs, so look at the key in the capture phase,
   // which runs first, and remember whether a dialog was open when it went down.
-  const dialogWasOpenAtEscape = useRef(false)
+  const dialogWasOpenAtKeydown = useRef(false)
   useEffect(() => {
-    const seen = (e: KeyboardEvent) => {
-      if (e.key === 'Escape')
-        dialogWasOpenAtEscape.current = Boolean(
-          document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'),
-        )
+    const seen = () => {
+      dialogWasOpenAtKeydown.current = Boolean(
+        document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'),
+      )
     }
     window.addEventListener('keydown', seen, true)
     return () => window.removeEventListener('keydown', seen, true)
@@ -136,7 +135,7 @@ export function Shell() {
       // Escape belongs to an open sheet or dialog first: it closes that, not the panel behind it (a Heartbeat test sheet over
       // a job's detail would otherwise take the detail away with it).
       closeDetail: () => {
-        if (dialogWasOpenAtEscape.current) return
+        if (dialogWasOpenAtKeydown.current) return
         setDetail(null)
       },
     }),

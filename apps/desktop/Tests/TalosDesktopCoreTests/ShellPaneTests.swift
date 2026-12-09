@@ -286,7 +286,11 @@ struct ShellPaneReachTests {
       let s = try Self.code(f)
       if s.contains(".listen(") || s.contains("Bun.serve(") || s.contains("createServer(") { listeners.insert(String(f.dropFirst("apps/bridge/src/".count))) }
     }
-    #expect(listeners == ["hub/server.ts", "apps/direct-oauth.ts"], "a new listener in the bridge: \(listeners)")
+    // local-chat.ts (#1254) is the no-relay chat's Unix socket, for the app's own native window (signed frames, a 0600 token,
+    // the peer's uid checked): a file path the page cannot dial, never a port.
+    #expect(listeners == ["hub/server.ts", "apps/direct-oauth.ts", "local-chat.ts"], "a new listener in the bridge: \(listeners)")
+    let local = try Self.code("apps/bridge/src/local-chat.ts")
+    #expect(local.contains("unix: socket") && !local.contains("port:") && !local.contains("hostname"), "the local chat listens on its Unix socket only")
     let oauth = try Self.code("apps/bridge/src/apps/direct-oauth.ts")
     #expect(!oauth.contains("pane") && !oauth.contains("run_witness"), "the OAuth catcher has no road to a Run")
     // 3. the app: the page's messages reach the channel's witness and nothing else of it; the socket module is not in the page's path

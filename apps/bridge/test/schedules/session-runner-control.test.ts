@@ -439,3 +439,34 @@ describe('the guard hand-off (N8)', () => {
 })
 
 void existsSync
+
+test('an acknowledged Run now remains startable after a second tap', async () => {
+  h = await startSched({ jobs: [draft()] })
+  const first = await h.app.runScheduleNow('daily-digest')
+  await h.app.expectFrame('ack', (a) => a.ref === first.id, { direction: 'in' })
+  const run = await nextRun(h)
+  const second = await h.app.runScheduleNow('daily-digest', { again: true })
+  await h.app.expectFrame('ack', (a) => a.ref === second.id, { direction: 'in' })
+  expect(await h.agent.start(run.meta.run_id as string)).toBe('GO')
+})
+
+test('a failed prompt read leaves other jobs runnable on the same tick', async () => {
+  const attempted: string[] = []
+  h = await startSched({
+    now: '2026-10-05T11:30:15Z',
+    jobs: [draft({ id: 'first' }), draft({ id: 'second' })],
+    wrapAdapter: (adapter) => {
+      const prompt = adapter.sessionPrompt.bind(adapter)
+      adapter.sessionPrompt = async (id) => {
+        attempted.push(id)
+        if (id === 'first') throw new Error('scheduler prompt read failed')
+        return prompt(id)
+      }
+      return adapter
+    },
+  })
+  const svc = h.bridge.ctx.schedules!
+  expect((await svc.adapter.dueForSession()).map((job) => job.id)).toEqual(['first', 'second'])
+  expect(attempted).toContain('first')
+  expect(h.notesOf('schedule_run').map((note) => note.meta.schedule_id)).toContain('second')
+})

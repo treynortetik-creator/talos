@@ -74,7 +74,6 @@ final class Counts {
   /// Held start: the start does not answer until this is set.
   var startHeld = false
   var copied: [(String?, String)] = []
-  var settingsOpened = 0
   let mac = FakeMacPairing()
   /// The order things happened in, for "before" claims.
   var log: [String] = []
@@ -173,7 +172,6 @@ struct OnboardingCoordinatorGuiTests {
     d.macPairing = c.mac
     d.thisMacPinned = { macPinned }
     d.copyDetails = { c.copied.append(($0, $1)) }
-    d.openSettings = { c.settingsOpened += 1 }
     d.showTalos = {
       c.shown += 1
       c.log.append("show")
@@ -459,19 +457,18 @@ struct OnboardingCoordinatorGuiTests {
     #expect(c.agentStarts == 1)
   }
 
-  @Test func yesOnAFreshMacSkipsThePairingAndAsksForTheNotConnectedHello() async throws {
+  @Test func withoutAnInviteStartsMainAndOpensChatOnThisMac() async throws {
     let (co, pairing, c, h) = make(provisions: [.ok], signedIn: true, relay: false)
     defer { try? FileManager.default.removeItem(atPath: h) }
     co.send(.getStarted)
-    #expect(await pumpUntil(3) { co.flow.step == .phone })
-    co.actions.choosePhone()
-    #expect(co.flow.step == .hello)
+    #expect(await pumpUntil(3) { co.flow.step == .join })
+    co.actions.withoutInvite()
+    #expect(await pumpUntil(3) { co.flow.step == .hello })
+    #expect(c.startNeedsServer == [false] && c.shown == 1)
     #expect(pairing.starts == 0)  // no code is attempted, so nothing can spin
+    #expect(c.shown == 1)
     #expect(c.hellos == [false])  // the hello will not claim the phone is connected
     #expect(c.agentStarts == 1)
-    // S4: nothing to open yet, so the window does not vanish: it stays with a screen that says why
-    #expect(c.closed == 0 && co.extras.finalNoServer)
-    co.actions.finishDone()
     #expect(c.closed == 1)
   }
 
@@ -556,7 +553,9 @@ struct OnboardingCoordinatorGuiTests {
     let (fresh, _, c2, h2) = make(provisions: [.ok], signedIn: true, relay: false)
     defer { try? FileManager.default.removeItem(atPath: h2) }
     fresh.send(.getStarted)
-    #expect(await pumpUntil(3) { fresh.flow.step == .phone })
+    #expect(await pumpUntil(3) { fresh.flow.step == .join })
+    fresh.actions.withoutInvite()
+    #expect(await pumpUntil(3) { fresh.flow.step == .hello })
     #expect(c2.startNeedsServer == [false], "a Mac with no server is not made to wait for one")
   }
 
@@ -771,11 +770,13 @@ struct LivePhonePairingGuiTests {
     await pump(0.3)
     #expect(answer(w) == "")
     #expect(!events.contains(.pairConnected))
-    // the owner's own click goes through, once
-    let hand = try guiMouse(.leftMouseUp, in: win, at: at, pid: 0)
+    // the owner's own click goes through, once. The screen may have laid out again since the refused click (the button moves), so the
+    // owner's click is aimed at the button where it is now, made only once Confirm is enabled (a click is counted for under a second).
     #expect(await pumpUntil(3) { p.confirmEnabled })
-    #expect(live.approve(event: hand, button: b))
-    #expect(!live.approve(event: hand, button: b))  // a second yes writes nothing
+    let (nowWin, nowB) = button()
+    let hand = try guiMouse(.leftMouseUp, in: nowWin, at: nowB.convert(NSPoint(x: nowB.bounds.midX, y: nowB.bounds.midY), to: nil), pid: 0)
+    #expect(live.approve(event: hand, button: nowB))
+    #expect(!live.approve(event: hand, button: nowB))  // a second yes writes nothing
     #expect(await pumpUntil(8) { events.contains(.pairConnected) })
     #expect(answer(w) == "y")
     live.cancel()

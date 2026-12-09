@@ -12,7 +12,14 @@ import UserNotifications
 /// no key, a wrong seal, the time limit) delivers the fixed phrase Apple sent, with no button that signs and none of the
 /// relay's button data.
 final class NotificationService: UNNotificationServiceExtension {
-    private var handler: ((UNNotificationContent) -> Void)?
+    private let lock = NSLock()
+    private var pendingHandler: ((UNNotificationContent) -> Void)?
+    /// Reading this claims the completion for either delivery or expiry, whichever happens first.
+    private var handler: ((UNNotificationContent) -> Void)? {
+        lock.lock()
+        defer { pendingHandler = nil; lock.unlock() }
+        return pendingHandler
+    }
     /// What is delivered if the seal cannot be opened in time: the push with no button data and no button that signs.
     private var plain: UNNotificationContent?
 
@@ -21,13 +28,16 @@ final class NotificationService: UNNotificationServiceExtension {
             title: request.content.title, subtitle: request.content.subtitle, body: request.content.body,
             category: request.content.categoryIdentifier, userInfo: request.content.userInfo)
         let plain = Self.content(RichPush.deliver(inbound, opened: nil), from: request.content)
-        handler = contentHandler
+        plain.categoryIdentifier = PushCore.reviewCategory(for: plain.categoryIdentifier)
+        lock.lock()
+        pendingHandler = contentHandler
         self.plain = plain
+        lock.unlock()
         // The relay list is read once and used for both questions: which key opens this push, and which relay is active.
         let store = NativeKeyStore.relayStore()
         let opened = Self.open(request.content.userInfo, store: store)
         let activeKeyId = NativeKeyStore.activeKeyId(store: store)
-        contentHandler(
+        deliver(
             opened.map {
                 Self.content(
                     RichPush.deliver(
@@ -35,12 +45,24 @@ final class NotificationService: UNNotificationServiceExtension {
                         actCert: NativeKeyStore.holdsActCert(keyId: $0.keyId)),
                     from: request.content)
             } ?? plain)
-        handler = nil
+    }
+
+    private func deliver(_ delivered: UNMutableNotificationContent) {
+        let reviewCategory = PushCore.reviewCategory(for: delivered.categoryIdentifier)
+        guard reviewCategory != delivered.categoryIdentifier else {
+            handler?(delivered)
+            return
+        }
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            if !PushCore.canApprove(previews: settings.showPreviewsSetting) {
+                delivered.categoryIdentifier = reviewCategory
+            }
+            self.handler?(delivered)
+        }
     }
 
     override func serviceExtensionTimeWillExpire() {
         if let handler, let plain { handler(plain) }
-        handler = nil
     }
 
     /// The seal's words, the pairing whose key opened it and that key, or nil for anything that is not a seal made for this phone
@@ -53,7 +75,7 @@ final class NotificationService: UNNotificationServiceExtension {
         return RichPush.open(envelope: envelope, candidates: NativeKeyStore.sealCandidates(store: store), kind: kind, cardId: talos["card_id"] as? String)
     }
 
-    static func content(_ d: RichPush.Delivery, from c: UNNotificationContent) -> UNNotificationContent {
+    static func content(_ d: RichPush.Delivery, from c: UNNotificationContent) -> UNMutableNotificationContent {
         let out = (c.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
         out.title = d.title
         out.subtitle = d.subtitle

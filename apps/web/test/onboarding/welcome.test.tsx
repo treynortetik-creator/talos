@@ -104,3 +104,9 @@ it('drops a ready result when the connection goes offline', async () => {
   act(() => client.store.setState({ connection: 'offline' }))
   expect((screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement).disabled).toBe(true)
 })
+
+it('allows a long unbroken folder component to wrap inside its readiness column', () => {
+  const folder = `/project-${'w'.repeat(70)}`
+  render(<WelcomeRows report={ready} computer="your Mac" folder={folder} paired onStart={vi.fn()} />)
+  expect(getComputedStyle(screen.getByText(folder)).overflowWrap).toBe('anywhere')
+})

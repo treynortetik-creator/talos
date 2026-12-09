@@ -185,6 +185,9 @@ enum TalosQuickAct {
         }.resume()
     }
 
+    /// One local notice with no message text: a quick action that failed, or one that was not done (TalosPush's preview gate).
+    static func notify(_ message: String, done: @escaping () -> Void) { fail(message, done: done) }
+
     private static func fail(_ message: String, done: @escaping () -> Void) {
         let content = UNMutableNotificationContent()
         content.title = "Talos"

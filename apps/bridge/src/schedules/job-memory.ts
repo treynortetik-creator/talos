@@ -39,7 +39,7 @@ const OUT_MAX = 64 * 1024
 
 export type MemoryResult = { ds: string; ok: boolean; summary: string }
 export type JobMemoryData = { notepad: string; truncated: boolean; results: MemoryResult[] }
-type Stored = JobMemoryData & { v: 1; binding: string }
+type Stored = JobMemoryData & { v: 1; binding: string; lastReceipt?: string }
 
 /** What a file is written with: the job text's hash and the memory's epoch. Only the epoch decides (`sameMemory`). */
 export const bindingOf = (prompt: string, epoch: string): string =>
@@ -150,7 +150,7 @@ export class JobMemory {
   }
 
   /** The file as stored (limits applied), with no regard to its binding; null for nothing, a link, or a file that is not ours. */
-  private load(id: string): (JobMemoryData & { binding: string }) | null {
+  private load(id: string): Omit<Stored, 'v'> | null {
     if (!ID.test(id) || !this.folder(false) || this.fileState(id) !== 'file') return null
     const buf = readRegularFile(this.path(id), FILE_MAX_BYTES)
     if (!buf) return null
@@ -165,6 +165,7 @@ export class JobMemory {
     const notepad = cutBytes(raw.notepad, NOTEPAD_MAX_BYTES)
     return {
       binding: raw.binding,
+      lastReceipt: typeof raw.lastReceipt === 'string' && RUN_ID.test(raw.lastReceipt) ? raw.lastReceipt : undefined,
       notepad: notepad.text,
       truncated: raw.truncated === true || notepad.cut,
       results: results.map((r) => ({
@@ -189,6 +190,11 @@ export class JobMemory {
     return { notepad: f.notepad, truncated: f.truncated, results: f.results }
   }
 
+  /** Run id written atomically with the background result, in case its sidecar acknowledgement failed. */
+  lastReceipt(id: string): string | undefined {
+    return this.load(id)?.lastReceipt
+  }
+
   /**
    * Saves a new notepad and/or one more result for the run bound to `binding`. A file bound to anything else is left exactly
    * as it is (`stale`): a save never wipes. `truncated` says the notepad was cut to the cap.
@@ -196,7 +202,7 @@ export class JobMemory {
   save(
     id: string,
     binding: string,
-    patch: { notepad?: string; result?: MemoryResult },
+    patch: { notepad?: string; result?: MemoryResult; receipt?: string },
   ): { ok: true; truncated: boolean } | { ok: false; stale?: true } {
     if (!this.canWrite() || !ID.test(id)) return { ok: false }
     try {
@@ -220,7 +226,14 @@ export class JobMemory {
             ...cur.results,
           ].slice(0, MEMORY_RESULTS)
         : cur.results
-      const data: Stored = { v: 1, binding, notepad, truncated, results }
+      const data: Stored = {
+        v: 1,
+        binding,
+        notepad,
+        truncated,
+        results,
+        lastReceipt: patch.receipt ?? found?.lastReceipt,
+      }
       writeJsonAtomic(this.path(id), data, 0o600)
       return { ok: true, truncated }
     } catch {

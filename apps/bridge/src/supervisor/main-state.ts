@@ -6,7 +6,7 @@
 //   main=stopped            stopped (by the owner, a crash loop, a start that failed)
 //   main=signin             Claude Code is not signed in, or its token was refused: the tray offers "Sign in"
 //   main=waiting:<kind>     a screen the supervisor does not answer on its own (theme, security_notes, trust, mcp_consent, dev_channels, api_key,
-//                           bypass, unknown); for `unknown` a second line holds the first 200 characters of the screen
+//                           bypass, usage_limit, unknown); for `unknown` a second line holds the first 200 characters of the screen
 import { join } from 'node:path'
 import type { MainStatus } from '@talos-app/protocol'
 import { writeFileAtomic } from '../fsutil.ts'
@@ -56,6 +56,7 @@ function mainStateLine(s: MainStatus, x: MainStateExtras): string {
     return `main=waiting:${x.waiting ?? 'unknown'}`
   }
   if (n?.kind === 'confirm_cold_start' || n?.kind === 'restart_not_confirmed') return 'main=waiting:dev_channels'
+  if (n?.kind === 'usage_limit') return 'main=waiting:usage_limit'
   if (x.waiting) return `main=waiting:${x.waiting}`
   if (n?.kind === 'start_stalled') return 'main=waiting:unknown'
   switch (s.phase) {

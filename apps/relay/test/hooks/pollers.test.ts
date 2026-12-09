@@ -202,3 +202,19 @@ describe('rss poller in the relay', () => {
     }
   })
 })
+
+it('treats the first poll of a replacement RSS feed as its baseline', async () => {
+  const rss = (title: string) =>
+    `<rss version="2.0"><channel><title>News</title><item><guid>${title}</guid><title>${title}</title></item></channel></rss>`
+  const fx = scripted([{ body: rss('Original') }, { body: rss('Replacement archive') }])
+  const s = setup({ fetch: fx.f })
+  const c = await s.create('rss', { fields: { feed_url: 'https://example.com/one' } })
+  await s.tick()
+  expect(s.events()).toHaveLength(0)
+  const res = await s.api('POST', `/api/connections/${c.id}/credentials`, {
+    fields: { feed_url: 'https://example.com/two' },
+  })
+  expect(await res.json()).toMatchObject({ ok: true })
+  expect(fx.calls.map((call) => call.url)).toEqual(['https://example.com/one', 'https://example.com/two'])
+  expect(s.eventBodies().map((e) => e.title)).toEqual([])
+})

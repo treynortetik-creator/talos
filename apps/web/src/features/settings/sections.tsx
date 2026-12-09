@@ -69,6 +69,8 @@ export function AccountSection(_p: SectionProps) {
   const localId = useTalos((s) => s.deviceId)
   const selfId = myId ?? localId
   const storage = useStorage()
+  const [loadFailed, setLoadFailed] = useState(false)
+  const listRequest = useRef(0)
   const [devices, setDevices] = useState<Device[] | null>(null)
   const [err, setErr] = useState<string | null>(null)
   // The one confirmation open at a time: revoking THIS device, or signing out of every device.
@@ -88,20 +90,34 @@ export function AccountSection(_p: SectionProps) {
       setDevices([])
       return
     }
+    const request = ++listRequest.current
+    setLoadFailed(false)
     try {
-      setDevices(await http.get<Device[]>('/api/devices'))
+      const list = await http.get<Device[]>('/api/devices')
+      if (request === listRequest.current) setDevices(list)
     } catch {
-      setErr("Couldn't load your devices.")
+      if (request === listRequest.current) setLoadFailed(true)
     }
   }, [])
-  useEffect(() => void load(), [load])
+  useEffect(() => {
+    void load()
+    return () => {
+      listRequest.current++
+    }
+  }, [load])
+  useEffect(() => {
+    if (!loadFailed) return
+    const retry = () => void load()
+    window.addEventListener('online', retry)
+    return () => window.removeEventListener('online', retry)
+  }, [loadFailed, load])
   // A link to /settings/account#devices lands on the list: once per link, after it has loaded (or failed), not on every refresh.
   const { hash } = useLocation()
   const devicesBlock = useRef<HTMLDivElement | null>(null)
   // After another device is removed its row loses its button, so focus goes to the list's heading instead of the page body.
   const devicesHeading = useRef<HTMLHeadingElement | null>(null)
   const scrolled = useRef(false)
-  const settled = devices !== null || err !== null
+  const settled = devices !== null || loadFailed || err !== null
   useEffect(() => {
     if (hash !== '#devices') {
       scrolled.current = false // a later #devices link lands again
@@ -176,7 +192,17 @@ export function AccountSection(_p: SectionProps) {
         <h3 ref={devicesHeading} tabIndex={-1} className="m-0 mb-1 text-base font-medium focus:outline-none">
           Your devices
         </h3>
-        {devices === null && !err && <p className="m-0 text-text-2">Loading…</p>}
+        {loadFailed && (
+          <div>
+            <p role="alert" className="m-0 text-danger">
+              Couldn't load your devices.
+            </p>
+            <Button variant="ghost" onClick={() => void load()}>
+              Retry
+            </Button>
+          </div>
+        )}
+        {devices === null && !loadFailed && !err && <p className="m-0 text-text-2">Loading…</p>}
         {err && (
           <p role="alert" className="m-0 text-danger">
             {err}
@@ -452,7 +478,9 @@ export function NotificationsSection({ readOnly }: SectionProps) {
             {push.permission === 'granted'
               ? push.off
                 ? 'Off'
-                : 'On'
+                : push.refreshFailed
+                  ? 'Unavailable'
+                  : 'On'
               : push.permission === 'denied'
                 ? 'Blocked. Turn notifications back on in your device settings for this app.'
                 : push.permission === 'unsupported'
@@ -466,19 +494,25 @@ export function NotificationsSection({ readOnly }: SectionProps) {
           )}
           {push.permission === 'granted' && !push.off && (
             <div className="flex flex-wrap gap-2">
-              <Button
-                variant="outline"
-                onClick={async () =>
-                  setNote({
-                    at: 'push',
-                    text: (await sendTestPush())
-                      ? 'Test sent. A test ignores the switch and thread rules above, so it can arrive while real notifications are off.'
-                      : "Couldn't send the test.",
-                  })
-                }
-              >
-                Send a test notification
-              </Button>
+              {push.refreshFailed ? (
+                <Button variant="outline" disabled={push.busy} onClick={() => void resubscribeOnOpen()}>
+                  Retry notifications
+                </Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  onClick={async () =>
+                    setNote({
+                      at: 'push',
+                      text: (await sendTestPush())
+                        ? 'Test sent. A test ignores the switch and thread rules above, so it can arrive while real notifications are off.'
+                        : "Couldn't send the test.",
+                    })
+                  }
+                >
+                  Send a test notification
+                </Button>
+              )}
               <Button variant="outline" disabled={push.busy} onClick={() => void disablePush()}>
                 Turn off
               </Button>
@@ -518,9 +552,12 @@ function QuietWindow({
   const inFlight = useRef('')
   const commit = (next: { start: string; end: string }) => {
     const valid = /^([01]\d|2[0-3]):[0-5]\d$/
-    if (!valid.test(next.start) || !valid.test(next.end)) return
+    if (!valid.test(next.start) || !valid.test(next.end)) {
+      setTimes(null)
+      return setIssue(null)
+    }
     if (next.start === next.end) return setIssue('Start and end must differ.')
-    if (next.start === quiet?.start && next.end === quiet?.end) {
+    if (!inFlight.current && next.start === quiet?.start && next.end === quiet?.end) {
       setTimes(null)
       return setIssue(null)
     }
@@ -531,11 +568,12 @@ function QuietWindow({
     const mine = ++latest.current
     chain.current = chain.current.then(async () => {
       await onPatch({ quiet_window: next })
-      if (inFlight.current === key) inFlight.current = ''
       // saved: follow the config again. Refused: go back to the saved times, never keep showing the unsaved ones.
       // Only if the boxes still show what was sent: a time typed since the save began stays, and is saved when left.
-      if (mine === latest.current)
+      if (mine === latest.current) {
+        inFlight.current = ''
         setTimes((cur) => (cur && (cur.start !== next.start || cur.end !== next.end) ? cur : null))
+      }
       // refused: the note under quiet hours says why (one message, from the section's patch)
     })
   }

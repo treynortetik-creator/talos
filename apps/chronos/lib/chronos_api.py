@@ -326,6 +326,8 @@ def report(cfg, args, stdin=None):
         ds = newest[0]["ds"]
         row = next((r for r in reversed(rows) if r.get("ds") == ds), None)
     latest = next((r for r in reversed(rows) if r.get("ds") == ds), None)
+    if row is not None and row.get("has_report") is False:
+        raise W.WriteError("not_found", "no report stored for that run")
     got = _read_capped(cfg, RL.run_report_path(cfg, jid, ds, row["run_id"])) if row is not None else None
     if got is None and (row is None or row is latest):
         got = _read_capped(cfg, C.report_path(cfg, jid, ds))
