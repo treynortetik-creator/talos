@@ -594,7 +594,7 @@ again by the hook (one line, no control, bidi or zero-width characters), and it 
   offers a rule for is its own choice and differs by version: on 2.1.332, `touch` and `rm -rf` got only `addDirectories` and `setMode`, and a
   `python3 -c "open('probe-1','w').close()"` got an `addRules`). The bridge never names a rule, and nothing is
   written to a settings file. The channel relay road has no field for it. Every new field is optional; an older app, relay or
-  hook behaves as before. Tests: `apps/bridge/test/permission-session-allow.test.ts`, `packages/protocol/test/permission-session-allow.test.ts`,
+  hook behaves as before. Tests: `packages/protocol/test/permission-session-allow.test.ts`,
   `apps/web/test/cards/permission-session-allow.test.tsx`.
 
   **What the session's own environment can reach (Linux; the Mac's twin is being built).** Claude Code runs a hook's command as

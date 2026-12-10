@@ -1,15 +1,54 @@
 # Changelog
 
+## The Mac app says version 0.1.17
+
+- This release is 0.1.17. The Mac app's background helper comes back by itself after a stray stop signal, and tests can no longer touch the live helper. Agents and threads no longer go quiet when a session's title shows in its input box, and a new install never touches your Downloads folder after the app is moved. The first chat starts without a replay wait, the bridge starts faster, iPhone setup works without copying a link, the welcome tab comes back until setup is started or skipped, a due schedule is retried after a failed first delivery, and a message sent while a file uploads stays unanswered until it is. The mascot's head follows the cursor on the Mac and the web (never on phones), with the Christmas looks.
+
+## First chat with a new relay
+
+- The bridge delivers the first chat message sooner when the relay has no history.
+
+## iPhone setup without a link
+
+- On an iPhone that opened setup from the sign-in screen, with no setup link yet, the Home Screen card no longer asks you to tap a Copy button that isn't there. It says to start pairing on your computer, copy the link it gives you, and tap Paste setup link.
+
+## Mac agent comes back after it is stopped by mistake
+
+- On a Mac, the background helper that runs Main now restarts after any stop you did not ask for, and the app starts it again within a minute if it finds it loaded but not running (and backs off to every 15 minutes if that keeps failing). A stopped Main stays stopped.
+- If a restart does not actually start the helper, Talos now says so, in the message and in supervisor.log, instead of reporting success.
+- An install or turn-off from another home no longer touches a helper that was loaded from a different LaunchAgents folder, so a test run cannot shut down the real one; your own install can still take it back.
+- The restart check now says the Mac's background helper is down, not that the app is.
+
+## Reload keeps a ready attachment
+
+- A draft's ready attachment now comes back with its caption after a reload, instead of the caption returning alone.
+
+## iPhone setup link
+
+- On an iPhone, when the browser will not let Talos copy the setup link, the Home Screen card now says it could not copy and shows the link to press and hold and copy by hand.
+
+## Pairing success screen
+
+- Opening a second setup link while "This device is ready" is showing no longer sends the tab Home; the new link stays open.
+
+## First-run Welcome
+
+- Closing Welcome before pressing Start no longer loses first-run setup: opening Talos in a new tab brings Welcome back until you start or skip it.
+
 ## The Mac app says version 0.1.16
 
 - This release is 0.1.16. It carries the first-run work: setup asks for the invite link up front, you can chat with Main on this Mac with no server, setup never writes inside the app itself and a start held by the app's safety check says so, and a helper process that keeps a pipe open no longer crashes the app. It also adds rebinding of keyboard shortcuts, hop-by-hop diagnosis of a first connection that fails, jumping to a conversation turn, and the reviewed fix batches since 0.1.15.
-
 ## First-run setup on the Mac app
 
 - Setup no longer writes the `talos-app` command inside the Talos app itself, which broke the app's code signature and left Talos held on first start. The command goes to `~/.local/bin` instead, and an installer folder inside any `.app` is refused with a warning.
 - A start held because the app's own safety check fails now says so right away: "Talos is held", why, and what to do (download it again for a broken signature, quit and reopen for an app replaced while open), instead of "taking too long". A leftover note from before the app reopened no longer counts.
+- A message you send while a reply's files are still uploading is no longer marked answered by that reply.
+- A message you send while a page is publishing or a card's files are uploading is no longer marked answered by that page or card, and every tool that posts must now say which waiting messages it answers.
 
 ## Schedule history and delivery
+
+- A message you send while a file is still uploading is no longer marked answered by that file.
+
 ## Browser notifications
 
 - If browser push cannot reconnect, Settings shows that notifications are unavailable and lets you retry.
@@ -216,6 +255,13 @@
 ## The live bridge survives an extra Claude session, and comes back by itself
 
 - With Main on the SDK, only the supervisor's own bridge goes live. A `claude` that Main's tools start in the agent folder used to load its own talos-app server, take the live bridge over and kill it on exit, leaving Talos deaf until a restart. That server now starts headless and logs why. The supervisor also relaunches its bridge if it dies, with one `main_bridge_restarted` audit line, waiting 1 s, 2 s, 4 s and so on up to 60 s between tries and stopping after 8 failures in a row.
+
+## The mascot watches the pointer
+
+- On the Mac and the web, when Talos is idle he turns toward the mouse pointer and turns back after three quiet seconds. Reduce Motion keeps him still. The mascot is not shown on the phone at all.
+## Little Talos
+
+- The web mascot lies down to sleep when the Mac is asleep and gets up again. From 1 to 26 December it wears a Santa hat and varies its idle poses. A seasonal look plays only where its art is shipped and never on a phone layout, and the Seasonal looks switch in Appearance appears only where a look can show.
 
 ## Agent requests to start Main
 

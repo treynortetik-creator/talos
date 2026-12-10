@@ -100,7 +100,8 @@ enum OnboardingLive {
     let began = now()
     var notBefore: Date?
     // The supervisor restamps `updated` at every republish of the same status, so a stop from an earlier try could read as new: it is told
-    // apart by its start id (one per launch), the one on file when this wait began.
+    // apart by its start id (one per launch), the one a stop on file named when this wait began (only a stop: a start still running then is
+    // the one this wait follows, and its own failure must end the wait).
     let oldStartId = SdkMainStop.startId(of: supervisorStatus())
     let first = phase()
     // The supervisor's start is queued, so right after `begin()` the phase still reads what it read before (a failure from the last try).

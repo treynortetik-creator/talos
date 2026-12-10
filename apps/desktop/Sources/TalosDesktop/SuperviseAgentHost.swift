@@ -14,6 +14,9 @@ final class SuperviseAgentHost: ObservableObject {
   @Published private(set) var lastProblem = ""
   private var requestedHome: String?
   private var timer: Timer?
+  private var tracker = SuperviseAgent.RestartTracker()
+  /// The app's CURRENT config and Talos home, read at each poll (the agent folder can change after the first launch ask).
+  private var current: (@MainActor () -> (DesktopConfig, String)?)?
 
   /// What the work uses; a test replaces them. All run off the main thread.
   var resolve: @Sendable (DesktopConfig) -> TalosAppCLI.Resolved? = { TalosAppCLI.resolve(config: $0) }
@@ -22,11 +25,19 @@ final class SuperviseAgentHost: ObservableObject {
 
   /// Writes supervisor.json for `home` when it needs it, then asks `talos-app supervise launchd install`. Once per home per launch; safe
   /// to call again. Nothing here waits on the main thread.
-  func turnOn(config: DesktopConfig, home rawHome: String) {
+  func turnOn(config: DesktopConfig, home rawHome: String, current: (@MainActor () -> (DesktopConfig, String)?)? = nil) {
     // an absolute home, `~` resolved: the install (--app) compares it with the app's own home and a `~` spelling would never match
     let home = SuperviseAgent.expandedHome(rawHome, userHome: userHome)
     guard requestedHome != home else { return }
     requestedHome = home
+    self.current = current
+    ask(config: config, home: home)
+    startPolling()
+  }
+
+  /// One install (it kickstarts a loaded helper with no process); the launch asks once, and the poll asks again for a dead helper.
+  private func ask(config: DesktopConfig, home: String) {
+    tracker.asked(at: Date())
     let run = run, resolve = resolve, userHome = userHome
     Task.detached { [weak self] in
       let settings = SuperviseAgentRunner.ensureSettings(home: home, agentDir: config.expandedAgentDir(home: userHome), userHome: userHome)
@@ -42,7 +53,15 @@ final class SuperviseAgentHost: ObservableObject {
       let now = SuperviseAgentRunner.state(via: run)
       await MainActor.run { self?.finish(problem: problem, state: now) }
     }
-    startPolling()
+  }
+
+  /// Test seam (#1277 R1-5): stops the poll and forgets the home, so nothing fires the real install after a scratch suite ends.
+  func resetForTests() {
+    timer?.invalidate()
+    timer = nil
+    requestedHome = nil
+    current = nil
+    tracker = SuperviseAgent.RestartTracker()
   }
 
   /// The seam for reset/uninstall: boots the agent out and removes its plist. Not called from anywhere yet.
@@ -59,6 +78,8 @@ final class SuperviseAgentHost: ObservableObject {
   }
 
   private func finish(problem: String, state: SuperviseAgent.State) {
+    tracker.result(state)
+    if tracker.backedOff { DesktopLog.setup("background helper: still not running after \(tracker.failures) restarts; asking again every 15 minutes") }
     lastProblem = problem
     if !problem.isEmpty { DesktopLog.setup("background helper: \(problem)") }
     if self.state != state { self.state = state }
@@ -72,6 +93,12 @@ final class SuperviseAgentHost: ObservableObject {
         let run = self.run
         let now = await Task.detached { SuperviseAgentRunner.state(via: run) }.value
         if self.state != now { self.state = now }
+        // #1277: a helper that died and was not brought back (launchd leaves a clean exit alone) is started again from here, with the
+        // app's CURRENT config and home, also while Main is owner-stopped; it backs off after repeated failures (RestartTracker)
+        if self.tracker.shouldAsk(state: now, now: Date()), let (cfg, home) = self.current?() {
+          self.requestedHome = home
+          self.ask(config: cfg, home: home)
+        }
       }
     }
   }
@@ -82,6 +109,12 @@ extension SupervisorController {
   func startSuperviseAgent() {
     guard configured, !supervisor.status.configUnreadable else { return }
     let cfg = supervisor.currentConfig()
-    SuperviseAgentHost.shared.turnOn(config: cfg, home: Self.talosHome(cfg: cfg, env: launchEnv))
+    SuperviseAgentHost.shared.turnOn(
+      config: cfg, home: Self.talosHome(cfg: cfg, env: launchEnv),
+      current: { [weak self] in
+        guard let self else { return nil }
+        let c = self.supervisor.currentConfig()
+        return (c, SuperviseAgent.expandedHome(Self.talosHome(cfg: c, env: self.launchEnv), userHome: NSHomeDirectory()))
+      })
   }
 }

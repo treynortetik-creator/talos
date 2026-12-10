@@ -88,7 +88,7 @@ describe('a supervise agent on the Mac app’s home', () => {
     const w = world('cli')
     const r = await superviseUntil(w, (s) => s.paneRunBy === 'app')
     expect(r.status).toMatchObject({ phase: 'idle', paneRunBy: 'app' })
-    expect(r.code).toBe(0)
+    expect(r.code).toBe(143) // SIGTERM nobody on file asked for: non-zero, so KeepAlive SuccessfulExit=false restarts it (#1277)
     expect(existsSync(w.mark)).toBe(false)
     expect(existsSync(join(w.home, SUPERVISOR_FILES.launchDir))).toBe(false)
   })
@@ -100,8 +100,21 @@ describe('a supervise agent on the Mac app’s home', () => {
     expect(r.status?.phase).toBe('starting')
     expect(String(r.status?.note)).toContain('host seal')
     expect(r.status?.paneRunBy).toBeUndefined() // never the app's-pane answer ({ phase: 'idle', paneRunBy: 'app' })
-    expect(r.code).toBe(0)
+    expect(r.code).toBe(143)
     expect(existsSync(w.mark)).toBe(false)
+  })
+  it('#1277: SIGTERM exits non-zero while the owner has stopped Main too (startup honours the stop flag, so the restart is harmless)', async () => {
+    const w = world('cli')
+    writeFileSync(join(w.home, SUPERVISOR_FILES.stopped), '2026-12-08T00:00:00.000Z\n')
+    const r = await superviseUntil(w, (s) => s.paneRunBy === 'app')
+    expect(r.code).toBe(143)
+    // and the flag is still there: a stop is never cleared by a signal
+    expect(existsSync(join(w.home, SUPERVISOR_FILES.stopped))).toBe(true)
+  })
+  it('#1277: a run says it was invoked in supervisor.log before anything can refuse it', async () => {
+    const w = world('cli')
+    await superviseUntil(w, (s) => s.paneRunBy === 'app')
+    expect(readFileSync(join(w.home, SUPERVISOR_FILES.log), 'utf8')).toContain('supervise_invoked')
   })
 })
 
@@ -119,14 +132,14 @@ describe('R2-1: a supervise the app installed, on a home that is no longer the a
     return w
   }
   const quiet = (err: string[]) => ({ out: () => {}, err: (l: string) => err.push(l) }) as never
-  it('with the app’s mark it exits 0 with one app_home_moved audit line: no lock, no status, no tmux run', async () => {
+  it('with the app’s mark it exits 0 with one app_home_moved audit line (after the supervise_invoked line): no lock, no status, no tmux run', async () => {
     const w = moved()
     process.env.TALOS_SUPERVISE_APP = '1'
     const err: string[] = []
     const code = await cmdSupervise({ home: w.home, userHome: w.userHome } as never, [], quiet(err))
     expect(code).toBe(0)
     const lines = readFileSync(join(w.home, SUPERVISOR_FILES.log), 'utf8').trim().split('\n')
-    expect(lines.map((l) => JSON.parse(l).event)).toEqual(['app_home_moved'])
+    expect(lines.map((l) => JSON.parse(l).event)).toEqual(['supervise_invoked', 'app_home_moved'])
     expect(existsSync(w.mark)).toBe(false)
     expect(existsSync(join(w.home, SUPERVISOR_FILES.lock))).toBe(false)
     expect(existsSync(join(w.home, SUPERVISOR_FILES.status))).toBe(false)

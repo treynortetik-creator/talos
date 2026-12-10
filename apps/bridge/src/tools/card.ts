@@ -23,7 +23,7 @@ import { assertFrameFits, type DurableResult, RelayRejectedError } from '../tran
 import { mintRisk } from '../trust.ts'
 import { ALWAYS_LOAD, fail, needStr, ok, str, ToolError, threadArg, threadProps } from './common.ts'
 import { OWN_THREAD, type ToolRecord, WORKER_NO_THREAD } from './define.ts'
-import { uploadAll } from './send.ts'
+import { snapshotUnanswered, uploadAll } from './send.ts'
 
 // Owner call O2: a background card used to die unseen after 30 minutes. It now lives a day, like a chat card; the relay
 // sends one reminder about an hour before it expires. (An app card's 10 minutes is a different thing: `APP_CARD_EXPIRY_MS`.)
@@ -115,6 +115,8 @@ export const card: ToolRecord = {
       // allowlist, so a kind added to Card later is refused here until someone decides the agent may mint it.
       if (!isAgentCardKind(args.kind)) throw new ToolError(`kind must be one of ${AGENT_CARD_KINDS.join(', ')}`)
       const threadId = threadArg(ctx, args)
+      // before the first await (the heartbeat lookup, the uploads): a message the owner sends meanwhile is not answered by this card
+      const answeredIds = snapshotUnanswered(ctx, threadId)
       const origin = args.origin
       if (origin !== 'chat' && origin !== 'background') throw new ToolError('origin must be chat or background')
       const nowMs = ctx.clock.now()
@@ -258,7 +260,6 @@ export const card: ToolRecord = {
         }
       }
       ctx.ledger.create(c)
-      const answeredIds = ctx.seen.unansweredIds(threadId)
       let r: DurableResult
       try {
         r = await ctx.transport.sendDurable(createFrame)

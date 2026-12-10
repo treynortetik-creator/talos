@@ -19,10 +19,10 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { MAIN_TMUX_SESSION, ThreadId, TMUX_SOCKET, type WorkerPort } from '@talos-app/protocol'
 import { mainClaudeDir } from '../claude-dir.ts'
-import { resolveClaude } from '../claude-path.ts'
+import { resolveOnPath } from '../claude-path.ts'
 import type { CliIO } from '../cli-main.ts'
 import type { BridgeEnv } from '../config.ts'
 import { DeviceStore } from '../devices.ts'
@@ -33,7 +33,7 @@ import { CONTROL_WORDS, queueControl, stoppedAfter } from './control-file.ts'
 import { holdsLock, lockHolder, releaseLock, SUPERVISOR_FILES, takeLock } from './lock.ts'
 import { ENV_MARKER, LoginEnvCache, loginShellEnvAsync, parseLoginEnv } from './login-env.ts'
 
-export { parseLoginEnv }
+export { parseLoginEnv, resolveOnPath, testSocket }
 
 import { isSessionId } from './launch-approval.ts'
 
@@ -63,13 +63,14 @@ import { restartActorWiring } from './restart-wiring.ts'
 import { kitAnchor } from './rooted-kit.ts'
 import { startSupervisorSdk, superviseHost } from './sdk-mac-host.ts'
 import { makeSdkLink, realClock, restartAfterSignIn } from './sdk-wiring.ts'
-import { auditTo, refusedMoved, refusedSecond, refusedSettings } from './second-owner.ts'
+import { auditInvoked, auditTo, refusedMoved, refusedSecond, refusedSettings } from './second-owner.ts'
 import type { SignInDriver } from './signin.ts'
 import { SignInDesk } from './signin-desk.ts'
 import { signInDriverFor } from './signin-wiring.ts'
 import { quitInOrder, startInOrder } from './supervise-order.ts'
 import { checkTakeover, listClaudeAgents, procOf, readBotPid, readBridgePid } from './takeover.ts'
 import { superviseAttach, superviseThreads } from './thread-view.ts'
+import { testSocket } from './tmux-commands.ts'
 import { TmuxPtyHost } from './tmux-host.ts'
 import { threadFolderReader, workerConfigReaders } from './worker-config.ts'
 import { kitVendor, releaseHook } from './worker-hook.ts'
@@ -191,26 +192,6 @@ export function loginShellEnv(
   }
   if (r.exitCode !== 0) return null
   return parseLoginEnv(r.stdout?.toString() ?? '')
-}
-
-/**
- * `auto` = `claude` on the launch PATH, else the installer's own folder under the launch HOME (claude-path.ts resolveClaude, the one
- * resolver for it); an absolute path must be an executable file.
- */
-export function resolveOnPath(program: string, env: Record<string, string>): string | null {
-  const name = program === 'auto' ? 'claude' : program
-  if (name === 'claude') return resolveClaude(env.PATH, undefined, env.HOME) ?? null
-  const isExec = (p: string) => {
-    try {
-      const st = statSync(p)
-      return st.isFile() && (st.mode & 0o111) !== 0
-    } catch {
-      return false
-    }
-  }
-  if (isAbsolute(name)) return isExec(name) ? name : null
-  for (const dir of (env.PATH ?? '').split(delimiter)) if (dir && isExec(join(dir, name))) return join(dir, name)
-  return null
 }
 
 /**
@@ -491,15 +472,6 @@ function superviseRestartThread(home: string, userHome: string, args: string[], 
   return 0
 }
 
-/** The test seam's private tmux server, refused unless it is a plain name (and never the owner's `default`). */
-export function testSocket(audit: (e: string, f?: Record<string, string>) => void): string | undefined | null {
-  const s = process.env.TALOS_SUPERVISOR_TMUX_SOCKET
-  if (s === undefined || s === '') return undefined
-  if (!/^[A-Za-z0-9_-]{1,64}$/.test(s) || s === 'default') return null
-  audit('test_socket', { socket: s })
-  return s
-}
-
 /** Restart-on-update holds unless a LIVE bridge's fresh status.json says the governor is ok, off or unknown (update-restart.ts). */
 function updateGovernorOf(home: string): string | null {
   const l = bridgeLiveness(join(home, 'status.json'), Date.now())
@@ -554,6 +526,7 @@ async function tmuxForSupervisor(
 async function runSupervisor(home: string, userHome: string, io: CliIO): Promise<number> {
   mkdirSync(home, { recursive: true, mode: 0o700 })
   const audit = auditTo(join(home, SUPERVISOR_FILES.log))
+  auditInvoked(audit) // before any refusal: a start that exits silently still leaves this line (#1277)
   // the app's own helper (its plist is marked) never takes the Linux path: before the lock, any Main or any tmux
   if (process.env.TALOS_SUPERVISE_APP === '1' && !isMacAppHome(home, userHome)) return refusedMoved(io, audit, home)
   // the mark is the plist's word to this process alone: no login-shell read, thread session or tool below may inherit it
@@ -663,8 +636,7 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     undefined, // ask cards: the default (none)
     macMain ? { paneGone: macMain.paneGone } : undefined,
   )
-  // Thread sessions (P3d2): the manager runs, publishes workers.json (workers_supported: false until P3d3; true only under the sandbox seam) and adopts what a
-  // supervisor before it left running; with no dedicated thread it starts nothing.
+  // Thread sessions (P3d2): the manager runs, publishes workers.json (workers_supported: false until P3d3; true only under the sandbox seam) and adopts what a supervisor before it left running; with no dedicated thread it starts nothing.
   const tokenRestart = fsw.tokenRestart(main, stoppedFlag)
   const loginEnv = new LoginEnvCache(
     () => loginShellEnvAsync(process.env.SHELL || '/bin/bash', processEnv()),
@@ -735,8 +707,7 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
       sdk: sdkLink,
       audit: configReaders.auditMove,
     }))
-  // A Mac's panes, workers.json and the pane threads' wake and control files are the app's (its WorkerManager): this supervisor runs Main and
-  // the SDK runner only there. A pane lifecycle here would refuse every thread and publish that over the app's file every pass.
+  // A Mac's panes, workers.json and the pane threads' wake and control files are the app's (its WorkerManager): this supervisor runs Main and the SDK runner only there. A pane lifecycle here would refuse every thread and publish that over the app's file every pass.
   const makeLifecycle = (): WorkerLifecycle | null => (mac ? null : createWorkerLifecycle(getWorkerPort(), realClock))
   let workersNow: WorkerSnapshot | null = null // workers.json as last published
   const workers = {
@@ -800,13 +771,14 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     })()
   } else audit('pane_lifecycle_off', { why: 'the app runs the pane threads' })
   let stopping = false
-  let done: () => void = () => {}
-  const finished = new Promise<void>((r) => {
-    done = r
-  })
-  const quit = async (why: string) => {
+  // #1277: on the Mac app's helper any signal ends it NON-zero (KeepAlive SuccessfulExit=false restarts it; a restart honours the stop flag).
+  // Elsewhere a signal is a clean stop: the systemd unit's own stop must leave it inactive, not failed.
+  let exitCode = 0
+  const { promise: finished, resolve: done } = Promise.withResolvers<void>()
+  const quit = async (why: string, code = 0) => {
     if (stopping) return
     stopping = true
+    exitCode = code
     const lc = lifecycle
     await quitInOrder({
       stopTimers: () => {
@@ -845,10 +817,10 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
       audit('tick_failed', { error: String((e as Error)?.message ?? e) })
     }
   }, 1_000)
-  process.once('SIGTERM', () => void quit('SIGTERM'))
-  process.once('SIGINT', () => void quit('SIGINT'))
+  process.once('SIGTERM', () => void quit('SIGTERM', mac ? 143 : 0))
+  process.once('SIGINT', () => void quit('SIGINT', mac ? 130 : 0))
   await finished
-  return 0
+  return exitCode
 }
 
 /** Takes the owner's request by renaming it first: a request written while this one is read is not lost. */

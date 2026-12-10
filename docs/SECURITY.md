@@ -363,7 +363,7 @@ approvals the better). Exactly which cards get it, and which pass without a card
   distro's worker settings only narrow, so no rule is written there. On a Mac the Swift supervisor writes each thread session's
   rules and Main's (`GuardsSettings.applyingToMain`), with the same grant check, escaping and exact allow-list check
   (`WorkerAlwaysRules.swift`; shared vectors in `apps/desktop/Tests/Fixtures/always-allow-rules.json`). Tests: `apps/bridge/test/permission-always-tools.test.ts`,
-  `apps/bridge/test/always-allow-settings.test.ts`, `apps/bridge/test/always-allow-rules-parity.test.ts`.
+  `apps/bridge/test/always-allow-settings.test.ts`.
 - **Settings cards are restricted.** A settings grant lets a later settings change through with no card only when every setting it
   changes is an ordinary one. `CONFIG_TRUST_KEYS` (protocol `config-propose.ts`) lists what never passes and never shows the
   button: `always_allow` itself, `always_allow_tools`, `settings_lock`, `dev.thread_fence` and every thread field (`threads.<id>.*`, a thread's own
@@ -1403,7 +1403,7 @@ as an attachment in a message.
 - **Who may put.** A pinned, unrevoked owner device, a signature over the raw frame, fresh and once (`files.put` runs on the read queue
   like the Files reads). The file goes up the media path first (POST /api/media, the 50 MB cap); the Mac fetches it and checks its size and
   sha256 against the signed ref, in memory. The relay routes the request to the Mac and the answer to the asking socket only, and keeps
-  neither frame (`apps/relay/test/core/files-put-relay.test.ts`); the uploaded bytes stay in its media store like any attachment's, for
+  neither frame; the uploaded bytes stay in its media store like any attachment's, for
   the attachment retention period. It is no agent tool; only a live main bridge answers. An upload runs beside the Mac's queue of signed
   reads (verified and marked seen first), so a 50 MB download never holds a search or a listing; the app and the relay wait two minutes
   for its answer, and the app lists the folder again either way.
@@ -1573,7 +1573,7 @@ that thread's next sessions: it is a prompt-injection surface, and it is treated
   run on the same read queue as the Files pane, `inbound-reads.ts`). The owner's call: no passkey step per save, and no card even in trust
   mode. The same signed save sent again is refused. It is no agent tool and in no agent instruction; only a live main bridge answers.
 - **Nothing kept on the way.** The relay routes the request to the Mac and the answer to the asking socket only, by request id and answer
-  type; it stores none of it and replays none of it to another device or to the Mac reconnecting (`apps/relay/test/core/agents-md-relay.test.ts`).
+  type; it stores none of it and replays none of it to another device or to the Mac reconnecting.
 - **Which folder.** A dedicated thread's own folder only, by the supervisor's rules (`agentsMdFolderFor`). Never the shared agent folder,
   even for a dedicated thread that runs in it, nor a folder that holds it: a save there would be Main's and every shared thread's
   instructions too. (A sub-thread's folder inside its parent's is meant to read the parent's file.) Inside the Files

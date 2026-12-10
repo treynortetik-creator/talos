@@ -133,6 +133,31 @@ describe('the development-channels warning', () => {
     expect(inputBox(['─'.repeat(20), '❯ hi', '─'.repeat(20)])).toEqual([1, 2])
     expect(inputBox(['─'.repeat(20), '  1. Yes', '─'.repeat(20)])).toBeNull()
   })
+  it('a rule that carries a session title is a rule (real-2.1.340-named-session)', () => {
+    const plain = rows('real-2.1.340-named-session/bottom.txt')
+    const ansi = rows('real-2.1.340-named-session/bottom.ansi.txt')
+    expect(plain[0]).toContain('read_inbound') // control: the title is on the top rule
+    for (const [name, r] of [
+      ['plain', plain],
+      ['with escapes', ansi],
+    ] as const) {
+      expect(isFrameRule(stripEscapes(r[0] as string)), name).toBe(true)
+      expect(inputBox(r.map(stripEscapes)), name).toEqual([1, 2])
+    }
+    const run = '─'.repeat(40)
+    expect(isFrameRule(`${run} ${'x'.repeat(120)} ──`)).toBe(true)
+    expect(isFrameRule(`${'━'.repeat(10)} any title ───`)).toBe(true)
+    expect(isFrameRule(`  ${run} title ─`)).toBe(true)
+    // the 80% test still decides everything that is not a labelled rule, so these use a long title: ratio alone would fail them
+    const t = 'x'.repeat(40)
+    const ten = '─'.repeat(10)
+    expect(isFrameRule(`${'─'.repeat(9)} ${t} ─`)).toBe(false)
+    expect(isFrameRule(`${ten} ${t} ────`)).toBe(false)
+    expect(isFrameRule(`${ten} ${t}`)).toBe(false)
+    expect(isFrameRule(`${ten}${t} ─`)).toBe(false)
+    expect(isFrameRule(`${ten} ${t} ─x`)).toBe(false)
+    expect(isFrameRule(`❯ ${ten} ${t} ─`)).toBe(false)
+  })
 })
 
 describe('the auto-confirm guard', () => {

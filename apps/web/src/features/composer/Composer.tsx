@@ -13,6 +13,7 @@ import { ChipList, useChipUpkeep } from './ComposerChips.tsx'
 import { ErrorLine, NoteLine, ReplyBar, TooLongBar } from './ComposerNotices.tsx'
 import { ComposerToolbar } from './ComposerToolbar.tsx'
 import { type Chip, EMPTY_CHIPS, useComposerStore } from './composerStore.ts'
+import { useChipRefs } from './useChipRefs.ts'
 import { useComposerAttachments } from './useComposerAttachments.ts'
 import { useComposerDraft } from './useComposerDraft.ts'
 import { useComposerKeyboard } from './useComposerKeyboard.ts'
@@ -42,6 +43,7 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
   const leftNote = useRef(false) // the "not sent" note below is showing
 
   useComposerDraft({ storage, threadId, text, setText, setError, taRef })
+  useChipRefs({ storage, threadId, chips })
   const { syncFromDom, keepFocus, emptyBox } = useComposerTextBox({ taRef, text, setText })
   const { send, uploading, tooLong, canSend } = useComposerSend({
     client,

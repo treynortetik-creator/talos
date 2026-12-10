@@ -35,7 +35,7 @@ const call = (s: ReturnType<typeof setup>, path: string, worker: boolean) =>
       ...(worker ? { worker: { thread: 'trip' } } : {}),
       mode: 'live',
       config: { thread: () => ({ id: 'trip' }), threadIds: () => ['trip'], config: { threads: [] } },
-      seen: { take: () => [] },
+      seen: { take: () => [], unansweredIds: () => new Set<string>() },
     } as never,
     { path, thread_id: 'trip' },
   )
@@ -118,7 +118,7 @@ describe('attach from a lead: the protected roots in its marker', () => {
             },
             threadIds: () => ['trip'],
           },
-          seen: { take: () => [] },
+          seen: { take: () => [], unansweredIds: () => new Set<string>() },
         } as never,
         { path, thread_id: 'trip' },
       )
@@ -270,7 +270,7 @@ describe('attach from a lead: the thread inbox', () => {
           worker: { thread },
           mode: 'live',
           config: { thread: () => ({ id: thread }), threadIds: () => [thread] },
-          seen: { take: () => [] },
+          seen: { take: () => [], unansweredIds: () => new Set<string>() },
         } as never,
         { path, thread_id: thread },
       )

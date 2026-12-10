@@ -241,6 +241,20 @@ struct OnboardingStartLiveGuiTests {
     #expect(r2 == OnboardingCopy.startSlow, "only the old stop, restamped each look: the wait runs to its bound, not \(r2 ?? "nil")")
   }
 
+  /// R2-1 (#1216): the wait begins while the supervisor already shows phase `starting` with start id X (`begin()` changes nothing), and X then
+  /// ends as `start_failed`: that is this wait's own start failing, so it ends with the real reason, not at the bound with the generic sentence.
+  @Test func aStartAlreadyRunningWhenTheWaitBeganThatThenFailsEndsTheWaitWithItsReason() async {
+    let sc = Script([.idle])
+    let t0 = sc.clock
+    let r = await waitOnSdkWithFile(sc) { looks in
+      looks < 6
+        ? (try? JSONSerialization.data(withJSONObject: ["phase": "starting", "startId": "x", "supervisor": ["pid": 1, "updated": ISO8601DateFormatter().string(from: t0)]]))
+        : stoppedFile("start_failed", note: "MCP error -32000: Connection closed.", updated: t0.addingTimeInterval(3), startId: "x")
+    }
+    #expect(r.why == OnboardingCopy.startConnectionStopped, "\(r.why ?? "nil")")
+    #expect(r.seconds < 10, "ended after \(r.seconds) s of the fake clock, not at the 120 s bound")
+  }
+
   // MARK: #888: Copy details of a failed start
 
   @Test func copyDetailsOfAFailedStartCarriesTheStopReasonNoteStageAndTheLastBridgeError() throws {

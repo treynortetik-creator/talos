@@ -29,6 +29,32 @@ const json = (res: { content: { text?: string }[] }) =>
   JSON.parse(res.content[0]?.text ?? '{}') as Record<string, unknown>
 
 describe('publish_page', () => {
+  test('an owner message arriving while the page is being published stays unanswered', async () => {
+    h = await startHarness()
+    const { http, seen } = h.bridge.ctx
+    const reached = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const request = http.request.bind(http)
+    http.request = async (...args) => {
+      reached.resolve()
+      await resume.promise
+      return request(...args)
+    }
+    const pending = h.bridge.callTool('publish_page', { thread_id: 'general', title: 'Rota', html: HTML })
+    await reached.promise
+    let id: string
+    try {
+      await h.app.sendMessage('general', 'When is the next meeting?')
+      await h.waitNotes(1)
+      id = h.notes.find((n) => n.content.includes('next meeting'))!.meta.message_id as string
+      expect(seen.unansweredIds('general')).toContain(id)
+    } finally {
+      resume.resolve()
+    }
+    expect((await pending).isError).toBeFalsy()
+    expect(seen.unansweredIds('general')).toContain(id)
+  })
+
   test('publishes the HTML, signed, with its thread and title in the signed query; returns the page and its link', async () => {
     h = await startHarness()
     const res = await h.bridge.callTool('publish_page', { thread_id: 'general', title: 'Rota', html: HTML })

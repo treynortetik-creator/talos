@@ -179,7 +179,8 @@
     "real-2.1.329/bash-permission.txt": [],
     "real-2.1.329/bash-permission-2.txt": [],
     "real-2.1.329/agents-panel-finished.txt": ["box-empty"],
-    "real-2.1.332-remote-control/bottom.txt": ["box-empty"]
+    "real-2.1.332-remote-control/bottom.txt": ["box-empty"],
+    "real-2.1.340-named-session/bottom.txt": ["box-empty"]
   },
   "usage_limit": {
     "usage-limit": {

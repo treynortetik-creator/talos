@@ -252,7 +252,22 @@ public enum DialogMatcher {
     let box: Set<Character> = ["─", "━", "╭", "╮", "╰", "╯", "┌", "┐", "└", "┘", "═"]
     let t = row.filter { $0 != " " && $0 != "\t" }
     guard t.count >= 10 else { return false }
-    return t.filter { box.contains($0) }.count * 10 >= t.count * 8
+    return t.filter { box.contains($0) }.count * 10 >= t.count * 8 || isLabelledRule(row)
+  }
+
+  /// A rule that carries the session's title (Claude Code 2.1.340, real-2.1.340-named-session): a run of at least 10 rule characters, a space, the
+  /// title (any text, so mostly not box drawing and under the 80% share), then a space and 1 to 3 rule characters at the end of the row.
+  static func isLabelledRule(_ row: String) -> Bool {
+    let rule: Set<Character> = ["─", "━"]
+    let chars = Array(row.trimmingCharacters(in: .whitespaces))
+    var open = 0
+    while open < chars.count, rule.contains(chars[open]) { open += 1 }
+    guard open >= 10, open + 1 < chars.count, chars[open] == " " else { return false }
+    var close = 0
+    while close < chars.count - open - 1, rule.contains(chars[chars.count - 1 - close]) { close += 1 }
+    // the closing run is 1-3 rule characters after a space that follows a non-empty title
+    guard (1...3).contains(close), chars[chars.count - 1 - close] == " ", chars.count - 1 - close > open + 1 else { return false }
+    return true
   }
 
   /// A dialog that is really waiting on a worker (live, busy or starting), where a conversation is on screen and any of the

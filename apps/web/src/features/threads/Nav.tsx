@@ -17,6 +17,7 @@ import { Wordmark } from '../../ui/Wordmark.tsx'
 import { BUG_LABEL, bugPlacement } from '../bugreport/BugButton.tsx'
 import { openBugReport } from '../bugreport/store.ts'
 import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
+import { useMacMascotState } from '../health/useMacMascotState.ts'
 import { useSchedulesDot, useSchedulesSync } from '../schedules/sync.ts'
 import { ThreadManageList } from './manage/ThreadManageList.tsx'
 import { SUB_TOGGLE_PAD, SubThreadToggle } from './SubThreadToggle.tsx'
@@ -141,7 +142,8 @@ export function Sidebar() {
   const unread = useTalos((s) => s.unread)
   const statuses = useTalos((s) => s.statuses)
   const working = useTalos((s) => freshStatuses(s.statuses, Date.now()).some((x) => x.state === 'working'))
-  const macOnline = useTalos((s) => s.presence.bridge_online)
+  const mood = useMacMascotState(working)
+
   const collapsed = useSidebarCollapsed()
   const search = useThreadSearch()
   const [editingRaw, setEditing] = useState(false)
@@ -210,12 +212,7 @@ export function Sidebar() {
     >
       <div className={cn('flex items-center pt-5 pb-4', collapsed ? 'flex-col gap-3 pr-1.5 pl-0' : 'gap-3 px-4')}>
         {/* the mascot at rest too: the owner asked for it back over the black-figure tile */}
-        <Mascot
-          state={!macOnline ? 'worried' : working ? 'working' : 'pleased'}
-          size={36}
-          name={agent}
-          animate={working}
-        />
+        <Mascot state={mood} size={36} name={agent} />
         {!collapsed && (
           <Wordmark
             name={agent}

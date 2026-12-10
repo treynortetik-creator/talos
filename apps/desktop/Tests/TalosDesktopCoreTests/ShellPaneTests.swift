@@ -194,6 +194,43 @@ struct ShellPaneReachTests {
     }.joined(separator: "\n")
   }
 
+  /// TypeScript/JavaScript source without its comments, string-aware: a `//` inside '...', "..." or `...` is text, not a comment
+  /// (a URL in a string must not hide the code after it), and `/* */` spans go too. Template `${}` bodies stay as plain text.
+  static func tsCode(_ rel: String) throws -> String {
+    let c = Array(try read(rel))
+    var out = "", i = 0
+    var quote: Character? = nil
+    while i < c.count {
+      let ch = c[i], next: Character? = i + 1 < c.count ? c[i + 1] : nil
+      if let q = quote {
+        out.append(ch)
+        if ch == "\\", let n = next { out.append(n); i += 2; continue }
+        if ch == q || (ch == "\n" && q != "`") { quote = nil }
+        i += 1
+      } else if ch == "/" && next == "/" {
+        while i < c.count && c[i] != "\n" { i += 1 }
+      } else if ch == "/" && next == "*" {
+        i += 2
+        while i < c.count && !(c[i] == "*" && i + 1 < c.count && c[i + 1] == "/") { if c[i] == "\n" { out.append("\n") }; i += 1 }
+        i += 2
+      } else {
+        if ch == "'" || ch == "\"" || ch == "`" { quote = ch }
+        out.append(ch)
+        i += 1
+      }
+    }
+    return out
+  }
+
+  /// Every way a bridge source file can open a listener: Bun.serve / Bun.listen (generic or not), `.listen(`, `createServer(`, and a bare
+  /// `serve(` imported from 'bun'. `new Server(` is not one (the MCP server in hub/server.ts is a protocol object, not a socket).
+  static func opensListener(_ src: String) -> Bool {
+    let pats = [#"\bBun\.(serve|listen)\s*[<(]"#, #"\.listen\s*\("#, #"\bcreateServer\s*\("#]
+    if pats.contains(where: { src.range(of: $0, options: .regularExpression) != nil }) { return true }
+    let importsServe = src.range(of: #"import\s*(type\s*)?\{[^}]*\b(serve|listen)\b[^}]*\}\s*from\s*['"](bun|node:net|node:http)['"]"#, options: .regularExpression) != nil
+    return importsServe && src.range(of: #"(?<![.\w])(serve|listen)\s*[<(]"#, options: .regularExpression) != nil
+  }
+
   static func files(under rel: String, ext: Set<String>) -> [String] {
     let root = repo.appending(path: rel)
     guard let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else { return [] }
@@ -282,15 +319,24 @@ struct ShellPaneReachTests {
     }
     // 2. the bridge opens no listener the page could dial: its Unix hub socket (workers) and the loopback OAuth catcher are all there is
     var listeners: Set<String> = []
-    for f in Self.files(under: "apps/bridge/src", ext: ["ts"]) {
-      let s = try Self.code(f)
-      if s.contains(".listen(") || s.contains("Bun.serve(") || s.contains("createServer(") { listeners.insert(String(f.dropFirst("apps/bridge/src/".count))) }
+    for f in Self.files(under: "apps/bridge/src", ext: ["ts", "mts", "cts", "js", "mjs"]) {
+      if Self.opensListener(try Self.tsCode(f)) { listeners.insert(String(f.dropFirst("apps/bridge/src/".count))) }
     }
-    // local-chat.ts (#1254) is the no-relay chat's Unix socket, for the app's own native window (signed frames, a 0600 token,
-    // the peer's uid checked): a file path the page cannot dial, never a port.
+    // local-chat.ts (#1254) is the no-relay chat's Unix socket, for the app's own native window (signed frames, a 0600 token): a file
+    // path the page cannot dial, never a port. The bridge relies on the 0700 run dir, the 0600 socket and the bearer token; the peer's
+    // uid is checked by the app, which verifies the server's uid before it sends anything (LocalChat.swift), not by the bridge.
     #expect(listeners == ["hub/server.ts", "apps/direct-oauth.ts", "local-chat.ts"], "a new listener in the bridge: \(listeners)")
-    let local = try Self.code("apps/bridge/src/local-chat.ts")
-    #expect(local.contains("unix: socket") && !local.contains("port:") && !local.contains("hostname"), "the local chat listens on its Unix socket only")
+    let local = try Self.tsCode("apps/bridge/src/local-chat.ts")
+    func hits(_ p: String) -> Int { local.ranges(of: try! Regex(p)).count }
+    #expect(hits(#"\bBun\.serve\s*[<(]"#) == 1, "local chat opens exactly one Bun.serve")
+    #expect(hits(#"\.listen\s*\("#) == 0 && hits(#"\bcreateServer\s*\("#) == 0 && hits(#"\bBun\.listen\s*[<(]"#) == 0, "local chat opens no other listener")
+    #expect(hits(#"\bunix\s*:"#) == 1, "local chat serves on a unix: path")
+    #expect(hits(#"\b(port|host|hostname)\b\s*[:,}=]"#) == 0 && hits(#"\.(port|host|hostname)\b"#) == 0 && hits(#"\[\s*['"](port|host|hostname)['"]"#) == 0, "local chat names no port or host")
+    // the owner-only modes and the constant-time token check stay in the code (spacing-tolerant)
+    #expect(hits(#"mkdirSync\s*\([^)]*mode\s*:\s*0o700"#) == 1, "the run dir is made 0700")
+    #expect(hits(#"chmodSync\s*\(\s*socket\s*,\s*0o600\s*\)"#) == 1, "the socket is chmod 0600")
+    #expect(hits(#"writeFileAtomic\s*\(\s*join\([^)]*chat-token[^)]*\)\s*,[^)]*,\s*0o600\s*\)"#) == 1, "the chat-token file is written 0600")
+    #expect(hits(#"\btimingSafeEqual\s*\("#) == 1 && hits(#"\.length\s*!==\s*expected\.length"#) == 1, "the bearer token is compared in constant time, length checked first")
     let oauth = try Self.code("apps/bridge/src/apps/direct-oauth.ts")
     #expect(!oauth.contains("pane") && !oauth.contains("run_witness"), "the OAuth catcher has no road to a Run")
     // 3. the app: the page's messages reach the channel's witness and nothing else of it; the socket module is not in the page's path

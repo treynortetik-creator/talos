@@ -65,3 +65,64 @@ it('a missing home is not made even when the parent of the parent is there', () 
   expect(() => seedConfig(join(root, 'a', 'b', 'config.json'), opts)).toThrow()
   expect(existsSync(join(root, 'a', 'b'))).toBe(false)
 })
+
+const errno = (code: string) => Object.assign(new Error(code), { code })
+
+it('names what to do when the home is missing: make the folder or fix TALOS_APP_HOME', () => {
+  const home = join(tmp(), 'gone')
+  expect(() => seedConfig(join(home, 'config.json'), opts)).toThrow(/create it, or point TALOS_APP_HOME/)
+})
+
+for (const code of ['EPERM', 'ENOTSUP', 'EXDEV', 'ENOSYS']) {
+  it(`seeds a home that cannot hard-link (${code}) by renaming, and leaves no temp file`, () => {
+    const home = tmp()
+    const file = join(home, 'config.json')
+    const link = () => {
+      throw errno(code)
+    }
+    expect(seedConfig(file, opts, { fs: { link } })).toBe(true)
+    expect(JSON.parse(readFileSync(file, 'utf8')).sdk_default).toBe(true)
+    expect(readdirSync(home)).toEqual(['config.json'])
+  })
+}
+
+it('without hard links, a name that is taken is still never overwritten (a dangling link too)', () => {
+  const home = tmp()
+  const file = join(home, 'config.json')
+  const link = () => {
+    throw errno('EPERM')
+  }
+  let winner = ''
+  const lost = seedConfig(
+    file,
+    { sdkDefault: false, nowMs: 2_000_000 },
+    {
+      fs: { link },
+      beforePublish: () => {
+        expect(seedConfig(file, { sdkDefault: true, nowMs: 1_000_000 }, { fs: { link } })).toBe(true)
+        winner = readFileSync(file, 'utf8')
+      },
+    },
+  )
+  expect(lost).toBe(false)
+  expect(readFileSync(file, 'utf8')).toBe(winner)
+  expect(readdirSync(home)).toEqual(['config.json'])
+})
+
+it('a link failure that is not about hard links still throws, with no file and no temp file', () => {
+  const home = tmp()
+  const link = () => {
+    throw errno('EIO')
+  }
+  expect(() => seedConfig(join(home, 'config.json'), opts, { fs: { link } })).toThrow('EIO')
+  expect(readdirSync(home)).toEqual([])
+})
+
+it('a full disk while writing leaves no temp file behind', () => {
+  const home = tmp()
+  const write = () => {
+    throw errno('ENOSPC')
+  }
+  expect(() => seedConfig(join(home, 'config.json'), opts, { fs: { write } })).toThrow('ENOSPC')
+  expect(readdirSync(home)).toEqual([])
+})

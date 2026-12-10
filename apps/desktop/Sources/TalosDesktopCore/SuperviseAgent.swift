@@ -29,6 +29,38 @@ public enum SuperviseAgent {
     return Int(digits).map { .running(pid: $0) } ?? .idle
   }
 
+  /// #1277: when the app asks the install again for a helper that died. Only a loaded helper with no process is asked (a helper that
+  /// is not loaded was turned off: only the launch-time install loads it), at most once a minute, also while the owner has stopped
+  /// Main (the helper's own startup honours that stop). After `backoffAfter` asks in a row that leave it stopped, once per `backoffGap`.
+  public struct RestartTracker: Sendable {
+    public var lastAsk: Date?
+    public private(set) var failures = 0
+    public let minGap: TimeInterval
+    public let backoffAfter: Int
+    public let backoffGap: TimeInterval
+
+    public init(minGap: TimeInterval = 60, backoffAfter: Int = 3, backoffGap: TimeInterval = 900) {
+      self.minGap = minGap
+      self.backoffAfter = backoffAfter
+      self.backoffGap = backoffGap
+    }
+
+    public var backedOff: Bool { failures >= backoffAfter }
+
+    public func shouldAsk(state: State, now: Date) -> Bool {
+      guard state == .idle else { return false }
+      guard let lastAsk else { return true }
+      return now.timeIntervalSince(lastAsk) >= (backedOff ? backoffGap : minGap)
+    }
+
+    public mutating func asked(at now: Date) { lastAsk = now }
+
+    /// What the helper's state was after an ask: running clears the count, anything else adds one.
+    public mutating func result(_ state: State) {
+      if case .running = state { failures = 0 } else { failures += 1 }
+    }
+  }
+
   /// The one plain line in the menu, outside Advanced.
   public static func menuLine(_ s: State) -> String {
     switch s {

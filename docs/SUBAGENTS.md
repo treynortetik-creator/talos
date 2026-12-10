@@ -294,7 +294,7 @@ export const CappedAgentsSnapshot = AgentsSnapshot.refine((s) => agentsSnapshotB
 ### 5.4 As built (WP-A1)
 
 - **Mod:** `hooks/lib/agents.ts` (`AgentTracker`, `AgentsCollector`, import-free copies of `oneLine` and the activity
-  text; `apps/bridge/test/mod-agents-client.test.ts` parses its output with the strict `AgentsSnapshot` and compares the
+  text; a bridge test parses its output with the strict `AgentsSnapshot` and compares the
   copies with the protocol's). Hooks in `register.ts`: `agent.spawn`, the one unmatched `tool.call` hook (the engine
   allows one; it also runs the C3.4 closer), `turn.step`, `session.append`, `classic.Stop`, `session.end`. Tests:
   `tests/agents.test.ts` (`claude plugin test`).

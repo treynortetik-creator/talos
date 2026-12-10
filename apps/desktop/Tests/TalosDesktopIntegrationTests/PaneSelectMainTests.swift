@@ -34,6 +34,12 @@ struct PaneSelectMainTests {
     return box.value
   }
 
+  /// What a failed expectation needs to say where it stopped: the keys the pane logged, what its screen shows now and the audit. The load flake
+  /// (a click reported pressed while the pane logged no key, once in a run beside CI) could not be told apart from a slow pane without them.
+  private func why(_ r: Rig, _ keys: KeyLog) -> String {
+    "keys \(keys.keys); screen \((r.sup.host.visibleRows() ?? ["<unreadable>"]).filter { !$0.isEmpty }.prefix(6)); audit: \(r.audit)"
+  }
+
   /// The owner's signed tap for Main's offer, as the bridge writes it (`main-dialog-answer.json` in the default thread's folder), free text signed in.
   @discardableResult
   private func tap(_ r: Rig, _ o: DialogOffer, owner: TestOwner, choice: Int, control: String, text: String? = nil) throws -> [String: Any] {
@@ -104,11 +110,11 @@ struct PaneSelectMainTests {
     #expect(click(r, o, choice, label: "Allow all of them") == .nothing(.screenChanged), "a click that names another label presses nothing")
     #expect(keys.keys.isEmpty)
     #expect(click(r, o, choice) == .pressed(choice: choice, label: o.options[choice]), "audit: \(r.audit)")
-    #expect(r.wait(5) { keys.keys == [key] }, "\(keys.keys)")
+    #expect(r.wait(5) { keys.keys == [key] }, "the pane logged no \(key): \(why(r, keys))")
     #expect(click(r, o, choice) == .nothing(.notOffered) || click(r, o, 1 - choice) == .nothing(.notOffered))
-    #expect(keys.keys == [key], "\(keys.keys)")
+    #expect(keys.keys == [key], "a second click pressed again: \(why(r, keys))")
     #expect(r.audit.contains("main_pane_answered"))
-    #expect(r.wait(10) { r.sup.panePopupItem() == nil })
+    #expect(r.wait(10) { r.sup.panePopupItem() == nil }, "the offer stayed after its answer: \(why(r, keys))")
   }
 
   @Test func aQuestionOnMainIsAPopupWithItsRowsAndAClickPressesItsNumber() throws {

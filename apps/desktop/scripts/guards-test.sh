@@ -50,7 +50,7 @@ GOT="$(/usr/libexec/PlistBuddy -c "Print :TalosCheckout" "$APP/Contents/Info.pli
 if [ "$GOT" = "$WANT" ]; then ok "build-app.sh stamps the clone's path"; else bad "build-app.sh stamped '$GOT', wanted '$WANT'"; fi
 if grep -q 'plutil -replace TalosCheckout -string "$(cd "$REPO" && pwd -P)"' scripts/build-app.sh; then ok "the stamp is the physical path"; else bad "build-app.sh stamps a logical path"; fi
 # 0d. a clone path with a single quote, a double quote and spaces is stamped exactly. build-app.sh runs from a copy in such a path, with a
-#     stand-in `swift` (the build succeeds and the "binary" is /usr/bin/true) so the case needs no real build; every line after that is
+#     stand-in `swift` (the build succeeds and the "binary" is a do-nothing C program) so the case needs no real build; every line after that is
 #     the real script. No backslash in the path: node refuses to run scripts/version.mjs from one, whatever the stamp does.
 QR="$(mktemp -d)"
 QCLONE="$QR/it's a \"quoted\" clone"
@@ -58,7 +58,9 @@ mkdir -p "$QCLONE/apps/desktop" "$QCLONE/scripts" "$QR/bin"
 cp ../../package.json "$QCLONE/package.json"; cp ../../scripts/version.mjs "$QCLONE/scripts/version.mjs"
 cp -R scripts "$QCLONE/apps/desktop/scripts"
 ln -s "$HERE/../../kit" "$QCLONE/kit"; ln -s "$HERE/../../assets" "$QCLONE/assets"; ln -s "$HERE/Resources" "$QCLONE/apps/desktop/Resources"; ln -s "$HERE/Sources" "$QCLONE/apps/desktop/Sources"
-cp /usr/bin/true "$QR/bin/TalosDesktop"
+# a stand-in compiled here, not a copy of /usr/bin/true: that one is arm64e on Apple silicon, and an arm64e binary re-signed ad hoc
+# (build-app.sh signs the app) is killed by the kernel the moment it runs
+printf 'int main(void) { return 0; }\n' | cc -x c - -o "$QR/bin/TalosDesktop" || bad "cc could not build the stand-in binary"
 printf '#!/bin/sh\n[ "$1" = build ] && case " $* " in *" --show-bin-path "*) echo "%s" ;; esac\nexit 0\n' "$QR/bin" > "$QR/bin/swift"; chmod +x "$QR/bin/swift"
 QWANT="$(cd "$QCLONE" && pwd -P)"
 # (not a git checkout, so the hooks are named by folder: this case is about the stamp)

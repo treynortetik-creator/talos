@@ -89,11 +89,26 @@ function neverDelivered(e: unknown): boolean {
   return e instanceof RelayHttpError && (e.status === 400 || e.status === 413)
 }
 
-/** Sends the message and records it. Returns the status text for the tool result. */
+declare const snapshotBrand: unique symbol
+/** The owner messages waiting in a thread when a tool call started. Only `snapshotUnanswered` makes one. */
+export type UnansweredSnapshot = ReadonlySet<string> & { readonly [snapshotBrand]: true }
+
+/**
+ * Call this at the top of a tool handler, before its first await (an upload, a POST, audio, a hub call). A post settles only
+ * the messages in the snapshot, so one the owner sends while the tool waits stays waiting for its answer. A tool cannot skip
+ * it: `deliverAgentMessage` takes `settles`, a snapshot from here or `false`, and the type allows nothing else.
+ */
+export const snapshotUnanswered = (ctx: BridgeContext, threadId: string): UnansweredSnapshot =>
+  ctx.seen.unansweredIds(threadId) as unknown as UnansweredSnapshot
+
+/**
+ * Sends the message and records it. Returns the status text for the tool result. `extra.settles` is required: the snapshot of
+ * messages this post answers, or `false` when it answers nothing (a voice follow-up, whose text already did).
+ */
 export async function deliverAgentMessage(
   ctx: BridgeContext,
   message: MessageT,
-  extra: { silent?: boolean; settles?: false },
+  extra: { silent?: boolean; settles: UnansweredSnapshot | false },
 ): Promise<string> {
   const frame = replyFrame(ctx.clock.now(), message, extra)
   assertFrameFits(frame) // before the local history takes a message that could never be delivered
@@ -101,8 +116,8 @@ export async function deliverAgentMessage(
   // hub refused a thread session's post, the relay rejected it): a refused reply must not stay in the Mac's history as if the
   // owner had seen it. A timeout, a dropped connection or a server error may still have reached the relay, so that row stays.
   ctx.store.addMessage(message)
-  // A reply settles only the messages already waiting when it goes out.
-  const answeredIds = extra.settles === false ? undefined : ctx.seen.unansweredIds(message.thread_id)
+  // A post settles only the messages already waiting when the tool started: the caller's snapshot, taken before any await.
+  const answeredIds = extra.settles === false ? undefined : extra.settles
   let r: Awaited<ReturnType<typeof ctx.transport.sendDurable>>
   try {
     r = await ctx.transport.sendDurable(frame)
@@ -189,6 +204,8 @@ export const reply: ToolRecord = {
   async handler(ctx, args) {
     try {
       const threadId = postThreadArg(ctx, args)
+      // before the first await: a message the owner sends while files upload is not answered by this reply
+      const settles = snapshotUnanswered(ctx, threadId)
       const choices = choicesFrom(args.choices)
       const text = needStr(args, 'text', 32_000)
       const voiceText = str(args.voice_text)
@@ -242,6 +259,7 @@ export const reply: ToolRecord = {
         created_at: new Date(ctx.clock.now()).toISOString(),
       }
       const status = await deliverAgentMessage(ctx, message, {
+        settles,
         ...(args.silent === true ? { silent: true } : {}),
       })
       // never awaited: a slow TTS holds neither the reply nor this tool call (driving mode, or audio that missed the wait)
@@ -369,6 +387,8 @@ export const attach: ToolRecord = {
   async handler(ctx, args) {
     try {
       const threadId = postThreadArg(ctx, args)
+      // before the first await: a message the owner sends while the file uploads is not answered by this send
+      const settles = snapshotUnanswered(ctx, threadId)
       const path = needStr(args, 'path')
       const caption = str(args.caption)
       if (caption && caption.length > 32_000) throw new ToolError('caption is too long')
@@ -386,7 +406,7 @@ export const attach: ToolRecord = {
         via: ctx.mode === 'live' ? 'app' : 'headless',
         created_at: new Date(ctx.clock.now()).toISOString(),
       }
-      return ok(await deliverAgentMessage(ctx, message, {}))
+      return ok(await deliverAgentMessage(ctx, message, { settles }))
     } catch (e) {
       return fail((e as Error).message)
     }

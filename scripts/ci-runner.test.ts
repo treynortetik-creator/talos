@@ -570,7 +570,7 @@ describe('ci-runner.sh run: the call into ci-local.sh', () => {
     )
     expect(r.code, r.err).toBe(0)
     expect(readFileSync(s.calls, 'utf8')).toContain(`args: --ref ${s.real} --full\n`)
-    // the long security fuzz (apps/bridge/test/review-memory-recheck.test.ts): 60 s nightly instead of 8 s
+    // the long security fuzz: 60 s nightly instead of 8 s
     expect(readFileSync(s.calls, 'utf8')).toContain('TALOS_FUZZ_MS=60000\n')
     // and it posts under nightly-ci/ only: ci-local.sh (and its fallback) get CI_NIGHTLY=1
     expect(readFileSync(s.calls, 'utf8')).toContain('CI_NIGHTLY=1\n')

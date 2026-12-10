@@ -366,6 +366,62 @@ describe('tools', () => {
     expect(out).not.toContain('0000000000000000')
   })
 
+  test('an owner message arriving during file upload stays unanswered', async () => {
+    h = await startHarness()
+    const { media, seen } = h.bridge.ctx
+    const path = join(tempHome('reply-file-'), 'report.txt')
+    writeFileSync(path, 'Report')
+    const reached = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const upload = media.upload.bind(media)
+    media.upload = async (...args) => {
+      reached.resolve()
+      await resume.promise
+      return upload(...args)
+    }
+    const pending = h.bridge.callTool('reply', { thread_id: 'general', text: 'Here is the report', files: [path] })
+    await reached.promise
+    let id: string
+    try {
+      await h.app.sendMessage('general', 'When is the next meeting?')
+      await h.waitNotes(1)
+      id = h.notes.find((n) => n.content.includes('next meeting'))!.meta.message_id as string
+      expect(seen.unansweredIds('general')).toContain(id)
+    } finally {
+      resume.resolve()
+    }
+    expect((await pending).isError).toBeFalsy()
+    expect(seen.unansweredIds('general')).toContain(id)
+  })
+
+  test('an owner message arriving during an attach upload stays unanswered', async () => {
+    h = await startHarness()
+    const { media, seen } = h.bridge.ctx
+    const path = join(tempHome('attach-file-'), 'report.txt')
+    writeFileSync(path, 'Report')
+    const reached = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const upload = media.upload.bind(media)
+    media.upload = async (...args) => {
+      reached.resolve()
+      await resume.promise
+      return upload(...args)
+    }
+    const pending = h.bridge.callTool('attach', { thread_id: 'general', path })
+    await reached.promise
+    let id: string
+    try {
+      await h.app.sendMessage('general', 'When is the next meeting?')
+      await h.waitNotes(1)
+      id = h.notes.find((n) => n.content.includes('next meeting'))!.meta.message_id as string
+      expect(seen.unansweredIds('general')).toContain(id)
+    } finally {
+      resume.resolve()
+    }
+    expect((await pending).isError).toBeFalsy()
+    expect(seen.unansweredIds('general')).toContain(id)
+  })
+
   test('an unknown tool is an error, not a crash', async () => {
     h = await startHarness()
     expect((await h.bridge.callTool('nope', {})).isError).toBe(true)

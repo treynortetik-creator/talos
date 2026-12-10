@@ -57,6 +57,7 @@ export function EnrollPage() {
   const [code, setCode] = useState<string | null>(() => parseSetupLink(location.hash))
   const [pasted, setPasted] = useState('')
   const [copied, setCopied] = useState(false)
+  const [copyFailed, setCopyFailed] = useState(false)
   const [step, setStep] = useState<Step>(() => {
     if (ios && !installed) return { kind: 'ios-install' }
     return parseSetupLink(location.hash) ? { kind: 'ready' } : { kind: 'paste' }
@@ -65,6 +66,7 @@ export function EnrollPage() {
   const run = useRef(0) // which attempt is current: a new code makes an older attempt's answer stale
   const codeNow = useRef(code)
   codeNow.current = code
+  const homeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined) // the success screen's redirect Home
 
   // A new code can arrive while this page is open (the Mac's "Make a new code", or Start again): only the address fragment changes,
   // so the page is not reloaded. Follow it, and drop whatever the old code was doing.
@@ -73,6 +75,7 @@ export function EnrollPage() {
       const c = parseSetupLink(location.hash)
       if (!c || c === codeNow.current) return
       run.current++
+      clearTimeout(homeTimer.current) // the redirect belongs to the pairing that scheduled it, not to this new link
       setCode(c)
       setPasted('')
       setStep(ios && !installed ? { kind: 'ios-install' } : { kind: 'ready' })
@@ -80,6 +83,7 @@ export function EnrollPage() {
     addEventListener('hashchange', onHash)
     return () => removeEventListener('hashchange', onHash)
   }, [ios, installed])
+  useEffect(() => () => clearTimeout(homeTimer.current), [])
 
   // Not with a link in hand: pairing again with a new link is something the owner asked for.
   useLeaveIfPaired(step.kind === 'paste' && !code, client.deviceKey, () => nav('/', { replace: true }))
@@ -121,7 +125,7 @@ export function EnrollPage() {
       // the agent's first device, never set up: /api/me says so even when the device.pinned frame never reached this page
       if (useSession.getState().me?.first_run) markFirstRun()
       setStep({ kind: 'done' })
-      setTimeout(() => nav('/', { replace: true }), 1500)
+      homeTimer.current = setTimeout(() => nav('/', { replace: true }), 1500)
     }
     const off = client.onFrame('device.pinned', (f) => {
       if (f.device_id === deviceId) void finish(f.ok)
@@ -148,6 +152,7 @@ export function EnrollPage() {
   const copyLink = async () => {
     const ok = await platform.clipboard.write(location.href)
     setCopied(ok)
+    setCopyFailed(!ok)
   }
   const paste = async (text: string | null) => {
     const c = text ? parseSetupLink(text) : null
@@ -161,20 +166,53 @@ export function EnrollPage() {
       return (
         <Card mascot="pleased" title={`Add ${agent} to your Home Screen first`}>
           <p className="m-0 text-text-2">
-            A Home Screen app keeps its own passkey and device key, so set it up there. Your setup link has not been
-            used yet.
+            {code
+              ? 'A Home Screen app keeps its own passkey and device key, so set it up there. Your setup link has not been used yet.'
+              : 'A Home Screen app keeps its own passkey and device key, so set it up there.'}
           </p>
           <ol className="m-0 w-full list-decimal pl-6 text-left">
-            <li>Tap Copy setup link below.</li>
+            {/* #851: the Copy step only when there is a link to copy (its button below shows only then) */}
+            {code &&
+              (copyFailed ? (
+                <li>Press and hold the link below, then tap Copy.</li>
+              ) : (
+                <li>Tap Copy setup link below.</li>
+              ))}
             <li>
               Tap the Share button in Safari, then <strong>Add to Home Screen</strong>.
             </li>
-            <li>Open {agent} from your Home Screen and tap Paste setup link.</li>
+            {code ? (
+              <li>Open {agent} from your Home Screen and tap Paste setup link.</li>
+            ) : (
+              <li>
+                Open {agent} from your Home Screen. Start pairing on your computer, copy the setup link it gives you,
+                then tap Paste setup link.
+              </li>
+            )}
           </ol>
           {code && (
             <Button onClick={() => void copyLink()} className="w-full">
               {copied ? 'Copied' : 'Copy setup link'}
             </Button>
+          )}
+          {copyFailed && (
+            <>
+              <p role="alert" className="m-0 text-danger">
+                Could not copy the link. This browser would not let {agent} copy it.
+              </p>
+              <label htmlFor="setup-link" className="text-left text-sm text-text-2">
+                Setup link
+              </label>
+              <Input
+                id="setup-link"
+                readOnly
+                value={location.href}
+                onFocus={(e) => e.currentTarget.select()}
+                autoComplete="off"
+                autoCapitalize="off"
+                spellCheck={false}
+              />
+            </>
           )}
         </Card>
       )

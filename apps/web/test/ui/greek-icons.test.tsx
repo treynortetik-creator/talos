@@ -251,9 +251,17 @@ describe('the sidebar mark', () => {
     expect(mark().classList.contains('mascot-working')).toBe(true)
     cleanup()
 
-    renderWith(<Sidebar />, setup({ macOffline: true }))
+    const offline = setup({ macOffline: true })
+    const seen = (at: number) =>
+      offline.store.setState((s) => ({
+        presence: { ...s.presence, last_seen: new Date(at).toISOString() },
+      }))
+    seen(Date.now())
+    renderWith(<Sidebar />, offline)
     expect(mark().getAttribute('aria-label')).toBe('Talos is worried')
     expect(mark().classList.contains('mascot-worried')).toBe(true)
+    act(() => seen(Date.now() - 6 * 60_000))
+    expect(mark().getAttribute('aria-label')).toBe('Talos is sleeping')
   })
 })
 

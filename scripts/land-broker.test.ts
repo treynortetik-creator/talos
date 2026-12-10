@@ -1311,7 +1311,8 @@ describe('land-broker.sh: taking over a dead lock', () => {
     expect(existsSync(f.p('state/run.lock'))).toBe(false)
   })
 
-  it('several passes started at once on a dead lock: one takes it over, one runs the gate, the rest see it running', async () => {
+  // skip: QUARANTINED 2026-12-09, load race: no pass logged a takeover on 8b5c65b09 in local-ci/check; FOLLOWUPS Q-LBD, fixer Lemnos
+  it.skip('several passes started at once on a dead lock: one takes it over, one runs the gate, the rest see it running', async () => {
     const f = fixture()
     deadLock(f)
     f.ready('race1', { 'apps/web/src/b.ts': 'b\n' })

@@ -64,7 +64,7 @@ import { PermissionRelay, type VerdictSender } from './permission/relay.ts'
 import { defaultApprovingPlugins } from './plugins/agent-plugins.ts'
 import { ProblemService } from './problems/service.ts'
 import { noteRelay } from './relay/auto.ts'
-import { RelayClient } from './relay-client.ts'
+import { type ReadyFrame, RelayClient } from './relay-client.ts'
 import { relayFeaturesMemo } from './relay-features-memo.ts'
 import { RelayHttp } from './relay-http.ts'
 import { RelaySilence } from './relay-silence.ts'
@@ -665,7 +665,7 @@ export class Bridge {
     }
   }
 
-  private onReady(ready?: { features?: string[] | undefined }) {
+  private onReady(ready: ReadyFrame) {
     const { ctx } = this
     // a `ready` that lands after supersede/stop (headless transport, closed store) has nothing to flush
     if (ctx.mode !== 'live' || this.stopped || this.closed) return
@@ -682,7 +682,7 @@ export class Bridge {
     ctx.usage?.setRelayFeatures(ready?.features ?? [])
     this.usageSentKey = '' // the relay may read `as_of` now (or no longer): main's state goes again at the next poll
     this.router?.resendStatus()
-    this.inbound?.onReady(ready?.features ?? [])
+    this.inbound?.onReady(ready.features ?? [], ready.server_seq)
     // D39: once per process. `ready` fires on every reconnect, and a plain socket drop is not a session that died.
     if (!this.unansweredChecked) {
       this.unansweredChecked = true

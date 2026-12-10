@@ -11,6 +11,8 @@ import TalosSupervisor
 @MainActor
 enum AppMovePrompt {
   static let declinedKey = "app.moveToApplications.declined"
+  /// Written by an earlier version for a tidy that no longer exists; removed at launch.
+  private static let retiredMarkerKey = "app.moveToApplications.moved"
 
   /// Whether a process other than this one runs an app with this bundle id.
   static func otherInstance() -> NSRunningApplication? {
@@ -41,6 +43,7 @@ enum AppMovePrompt {
     ask: ((AppLocation.Reason) -> Bool)? = nil, move: ((String) -> AppMover.Outcome)? = nil, relaunch: ((String) -> Void)? = nil,
     report: ((String, String) -> Void)? = nil
   ) -> AppMoveOffer.Result {
+    defaults.removeObject(forKey: retiredMarkerKey)
     let other = (otherRunning ?? { otherInstance() })()
     return AppMoveOffer.run(
       bundlePath: bundlePath, home: home, isRelease: isRelease, declinedBefore: defaults.bool(forKey: declinedKey),
@@ -54,11 +57,7 @@ enum AppMovePrompt {
       relaunch: relaunch ?? { openAndQuit($0) },
       activateOther: { _ = other?.activate(options: [.activateAllWindows]); if otherRunning == nil { quitNow() } },
       rememberDecline: { defaults.set(true, forKey: declinedKey) },
-      report: report ?? { showAlert(title: $0, message: $1) },
-      recordMoved: {
-        // what the first launch from ~/Applications needs to tidy the downloaded copy (DownloadTidyPrompt)
-        if let f = BundleFacts.read(path: bundlePath, team: nil, running: true) { MoveMarker.record(f, defaults: defaults) }
-      })
+      report: report ?? { showAlert(title: $0, message: $1) })
   }
 
   private static func askUser(_ reason: AppLocation.Reason) -> Bool {

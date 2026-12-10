@@ -113,8 +113,10 @@ export async function offer(
   if (hb) return this.startHeartbeat({ id, ds, fireAt, windowEnds, trigger, again, hb, contentHash: sp.contentHash })
   const snap = this.lastGood ?? (await this.safeSnapshot())
   const job = snap.schedules.find((s) => s.id === id)
-  const runId = `r_${newUlid()}`
   const before = this.sidecar.offerFor(id, ds ?? '')
+  // A send the channel rejected may still have reached the session: its retry carries the SAME run id, so a notification that
+  // did land and its retry are one claim (toolRunStart answers the second one "running elsewhere"), never two.
+  const runId = trigger === 'clock' && before?.released?.why === SEND_FAILED_WHY ? before.run_id : `r_${newUlid()}`
   const memory = memoryForRun(this.jobMemory, this.sidecar, id, sp.prompt)
   const o: Offer = {
     id,
@@ -134,21 +136,42 @@ export async function offer(
   if (progress) progress.started = true
   if (!this.sidecar.recordOffer(o)) return { ok: false, code: 'schedule_invalid' }
   const ts = this.iso()
-  await this.ctx.emit(
-    scheduleRunNotification({
-      thread: this.threadOfJob(id),
-      runId,
-      jobId: id,
-      name: job?.name ?? id,
-      ds: ds ?? undefined,
-      fireAt: fireAt ?? undefined,
-      windowEnds: windowEnds ?? undefined,
-      guard: sp.guard,
-      prompt: sp.prompt,
-      memory: memory?.block ?? null,
-      ts,
-    }),
-  )
+  try {
+    await this.ctx.emit(
+      scheduleRunNotification({
+        thread: this.threadOfJob(id),
+        runId,
+        jobId: id,
+        name: job?.name ?? id,
+        ds: ds ?? undefined,
+        fireAt: fireAt ?? undefined,
+        windowEnds: windowEnds ?? undefined,
+        guard: sp.guard,
+        prompt: sp.prompt,
+        memory: memory?.block ?? null,
+        ts,
+      }),
+    )
+  } catch (e) {
+    // The offer is recorded but the channel refused the send: give the slot back so a later tick offers it again (with this
+    // run id, above), MAX_SKIPS_PER_SLOT tries in all, then it is reported as failed. Without this the recorded offer stands and the job is never sent.
+    if (trigger === 'clock') {
+      const released = this.sidecar.releaseOffer(runId, SEND_FAILED_WHY, this.now())
+      const tries = this.sidecar.offerByRun(runId)?.skips ?? 1
+      // No try left (or the release could not be saved, so none will come): the owner is told, never left with a silent miss.
+      if (!released || tries >= MAX_SKIPS_PER_SLOT)
+        await this.slotNotStarted({
+          key: `send|${id}|${ds ?? ''}`,
+          id,
+          ds: ds ?? '',
+          trigger,
+          runId,
+          tries,
+          why: SEND_FAILED_WHY,
+        })
+    }
+    throw e
+  }
   return { ok: true, runId }
 }
 
@@ -322,6 +345,8 @@ export async function heartbeatRun(
   })
 }
 
+/** Why an offer was given back when the agent channel refused its notification; the retry of that slot reuses its run id. */
+const SEND_FAILED_WHY = 'the agent channel did not take it'
 const CLAIM_FAILED_WHY = 'the scheduler did not answer'
 
 /**
@@ -339,29 +364,47 @@ export async function heartbeatClaimFailed(
   // A release that could not be saved leaves the offer standing (no retry will come), so that is reported as well.
   if (released && a.trigger === 'clock' && tries < MAX_SKIPS_PER_SLOT) return
   const ds = a.ds ?? this.iso().slice(0, 10)
-  const key = `hb-claim|${a.id}|${a.trigger === 'run_now' ? runId : ds}`
-  if (this.sidecar.wasNotified(key) || !this.sidecar.markNotified(key, this.now())) return
-  this.sidecar.setNote(
+  await this.slotNotStarted({
+    key: `hb-claim|${a.id}|${a.trigger === 'run_now' ? runId : ds}`,
+    id: a.id,
+    ds,
+    trigger: a.trigger,
     runId,
+    tries,
+    why: CLAIM_FAILED_WHY,
+  })
+}
+
+/**
+ * A slot that never started and has no try left (a heartbeat claim that threw, or a notification the agent channel kept
+ * refusing): one system row for the owner, a failed entry in the run list, and the failure alert, once per key.
+ */
+export async function slotNotStarted(
+  this: ScheduleService,
+  f: { key: string; id: string; ds: string; trigger: 'clock' | 'run_now'; runId: string; tries: number; why: string },
+): Promise<void> {
+  if (this.sidecar.wasNotified(f.key) || !this.sidecar.markNotified(f.key, this.now())) return
+  this.sidecar.setNote(
+    f.runId,
     {
-      id: a.id,
-      ds,
+      id: f.id,
+      ds: f.ds,
       status: 'failed',
-      trigger: a.trigger,
+      trigger: f.trigger,
       started_at: this.iso(),
       finished_at: this.iso(),
-      summary: `Could not start: ${CLAIM_FAILED_WHY}`,
+      summary: `Could not start: ${f.why}`,
     },
     this.now(),
   )
-  const name = this.lastGood?.schedules.find((s) => s.id === a.id)?.name ?? a.id
-  const count = tries > 1 ? ` (tried ${tries} times)` : ''
+  const name = this.lastGood?.schedules.find((s) => s.id === f.id)?.name ?? f.id
+  const count = f.tries > 1 ? ` (tried ${f.tries} times)` : ''
   await postSystemNotice(
     this.ctx,
-    `Scheduled job "${safeLine(name)}" could not start at its time: ${CLAIM_FAILED_WHY}${count}. Open Schedules.`,
-    { thread: this.threadOfJob(a.id) },
+    `Scheduled job "${safeLine(name)}" could not start at its time: ${f.why}${count}. Open Schedules.`,
+    { thread: this.threadOfJob(f.id) },
   )
-  this.pendingAlerts.push({ kind: 'job_failed', key: `${a.id}:${ds}`.slice(0, 80) })
+  this.pendingAlerts.push({ kind: 'job_failed', key: `${f.id}:${f.ds}`.slice(0, 80) })
   await this.refresh()
 }
 

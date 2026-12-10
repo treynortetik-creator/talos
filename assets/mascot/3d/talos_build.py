@@ -35,6 +35,10 @@ SAVE = arg('--save', None)
 RENDER = arg('--render', 'none')
 OUT = arg('--out', '/tmp/talos-render')
 CLIP_SEL = [c for c in str(arg('--clip', '')).split(',') if c]
+if 'head-angles' in CLIP_SEL:
+    TC.CLIPS['head-angles'] = (21, False, TC.c_head_angles, {})
+if 'christmas-head-angles' in CLIP_SEL:
+    TC.CLIPS['christmas-head-angles'] = (21, False, TC.c_christmas_head_angles, {})
 SUP = int(arg('--super', 2)); CELL = int(arg('--cell', 512)); SAMPLES = int(arg('--samples', 8))
 
 # ---------------------------------------------------------------- constants
@@ -420,6 +424,10 @@ for s in ('R', 'L'):
     bone('thigh_' + s, hp, V((hp.x, 0, KNEE_Z)), 'pelvis')
     bone('shin_' + s, V((hp.x, 0, KNEE_Z)), V((hp.x, 0, ANKLE_Z)), 'thigh_' + s)
     bone('foot_' + s, V((hp.x, 0, ANKLE_Z)), V((hp.x, -0.35, ANKLE_Z)), 'shin_' + s)
+HAT_BASE = V((0, 0, 4.07))
+GIFT_GRIP = ARM_SH['R'] + REST_ARM_DIR['R'] * (L_UP + L_FO + L_HA)
+bone('santa_hat', HAT_BASE, HAT_BASE + V((0, 0, 0.4)), 'head')
+bone('present', GIFT_GRIP, GIFT_GRIP + V((0, 0, 0.2)), 'hand_R')
 # the nap's floating Z's: two loose letters, world-placed (no parent), hidden unless a pose shows them (see FK / solve)
 bone('zzz_a', V((0, 0, 0)), V((0, 0, 0.1)))
 bone('zzz_b', V((0, 0, 0)), V((0, 0, 0.1)))
@@ -639,6 +647,29 @@ for v in bm.verts:
 h2 = finish('hammer_head', bm, [mat_flat('hammer_head', BLACK, lines=[{'n': (1, 0, 0), 'd': 0.11}, {'n': (1, 0, 0), 'd': -0.11}])], hull=0.036, smooth=False)
 place(h2, hc + hm_axis * 0.80, frame_z(hm_axis, Vector((0, -1, 0)))); part(h2, 'hammer')
 
+# Christmas props are rigid parts, hidden by default like the hammer.
+felt = mat_flat('holiday_red', '#AA342B')
+for name, mesh, offset, material in (
+    ('hat_crown', bm_cyl(0.90, 0, 0.82, r1=0.10), (0, 0, 0), felt),
+    ('hat_brim', bm_ellipsoid((0.95, 0.88, 0.14)), (0, 0, 0), M_CREAM),
+    ('hat_pom', bm_ellipsoid((0.16, 0.16, 0.16)), (0, 0, 0.84), M_CREAM),
+):
+    piece = finish(name, mesh, [material])
+    place(piece, HAT_BASE + V(offset))
+    part(piece, 'santa_hat')
+for name, dims, material in (
+    ('gift_box', (0.65, 0.54, 0.58), felt),
+    ('gift_ribbon', (0.12, 0.55, 0.59), M_CREAM),
+    ('gift_band', (0.66, 0.55, 0.10), M_CREAM),
+):
+    mesh = bmesh.new()
+    bmesh.ops.create_cube(mesh, size=1.0)
+    for v in mesh.verts:
+        v.co = Vector(tuple(x * d for x, d in zip(v.co, dims)))
+    piece = finish(name, mesh, [material], hull=0.016)
+    place(piece, GIFT_GRIP + hm_axis * 0.26)
+    part(piece, 'present')
+
 # --- legs ------------------------------------------------------------------
 FOOT_YAW = {'R': -44.0, 'L': 46.0}
 for s, sx in (('R', -1), ('L', 1)):
@@ -762,13 +793,13 @@ def ik2(A, W, L1, L2, pole):
     W2 = A + u * dist
     return E, W2
 
-FK = ['root', 'pelvis', 'torso', 'chest', 'gear', 'neck', 'head', 'crest', 'eye_R', 'eye_L', 'face_n', 'face_h', 'face_w', 'sweat', 'zzz_a', 'zzz_b']
+FK = ['root', 'pelvis', 'torso', 'chest', 'gear', 'neck', 'head', 'crest', 'santa_hat', 'eye_R', 'eye_L', 'face_n', 'face_h', 'face_w', 'sweat', 'zzz_a', 'zzz_b']
 ZZZ_HIDDEN = {'scale': (1e-4, 1e-4, 1e-4)}      # a pose that does not mention a Z has none: every older clip renders as before
 
 def solve(pose):
     T = {}
     def fk(name):
-        r = REST[name]; ch = pose.get(name, ZZZ_HIDDEN if name.startswith('zzz') else {})
+        r = REST[name]; ch = pose.get(name, ZZZ_HIDDEN if (name.startswith('zzz') or name in ('santa_hat', 'present')) else {})
         Tp = T[r['parent']] if r['parent'] else Matrix.Identity(4)
         rot = eul(ch['rot']) if 'rot' in ch else None
         T[name] = Tp @ T_about(r['head'], rot, eye_lid_scale(name, ch.get('scale')), ch.get('loc'))
@@ -788,6 +819,7 @@ def solve(pose):
         T['upper_' + s] = Matrix.Translation(A) @ R1.to_4x4() @ Matrix.Translation(-REST['upper_' + s]['head'])
         T['fore_' + s] = Matrix.Translation(E) @ R2.to_4x4() @ Matrix.Translation(-REST['fore_' + s]['head'])
         T['hand_' + s] = Matrix.Translation(W2) @ R3.to_4x4() @ Matrix.Translation(-REST['hand_' + s]['head'])
+    fk('present')
     hch = pose.get('hammer', {})
     T['hammer'] = T['hand_R'] @ T_about(REST['hammer']['head'], None, hch.get('scale'))
     # legs: IK in the root frame

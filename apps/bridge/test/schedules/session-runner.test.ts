@@ -630,3 +630,67 @@ describe('midnight, restarts, orphans, late', () => {
     SCHED_START_MS + t(60_000),
   )
 })
+
+test('a due job retries after the agent transport rejects the first delivery', async () => {
+  h = await startSched({ now: BEFORE_0730, jobs: [draft()] })
+  let attempts = 0
+  const delivered: string[] = []
+  h.bridge.setEmit(async (note) => {
+    if (note.meta.kind !== 'schedule_run') return
+    if (++attempts === 1) throw new Error('channel unavailable')
+    delivered.push(note.meta.schedule_id as string)
+  })
+  await h.advance(90_000)
+  await h.advance(60_000)
+  const due = await h.bridge.ctx.schedules!.adapter.dueForSession()
+  expect(due.map((j) => j.id)).toContain('daily-digest')
+  expect(attempts).toBeGreaterThan(0)
+  expect(delivered).toEqual(['daily-digest'])
+})
+
+test('a send that threw may have landed: its retry carries the same run id, so it is never a second claim', async () => {
+  h = await startSched({ now: BEFORE_0730, jobs: [draft()] })
+  const runIds: string[] = []
+  h.bridge.setEmit(async (note) => {
+    if (note.meta.kind !== 'schedule_run') return
+    runIds.push(note.meta.run_id as string)
+    if (runIds.length === 1) throw new Error('connection reset after write')
+  })
+  await h.advance(90_000)
+  await h.advance(60_000)
+  await h.advance(60_000)
+  expect(runIds.length).toBe(2)
+  expect(runIds[1]).toBe(runIds[0])
+  // the retry went through, so the slot stands: later ticks do not send it a third time
+  await h.advance(120_000)
+  expect(runIds.length).toBe(2)
+})
+
+test('three rejected sends end the run as failed and tell the owner through the failure path', async () => {
+  h = await startSched({ now: BEFORE_0730, jobs: [draft()] })
+  let attempts = 0
+  h.bridge.setEmit(async (note) => {
+    if (note.meta.kind !== 'schedule_run') return
+    attempts++
+    throw new Error('channel unavailable')
+  })
+  await h.advance(90_000)
+  await h.advance(60_000)
+  await h.advance(60_000)
+  const row = await h.relay.expectFrame(
+    'reply',
+    (f) => f.message.author === 'system' && (f.message.text ?? '').includes('could not start at its time'),
+    { direction: 'from_bridge' },
+  )
+  expect(row.message.text).toContain('Daily Digest')
+  expect(row.message.text).toContain('tried 3 times')
+  await h.app.expectFrame('schedule.status', (s) => s.alert?.kind === 'job_failed', {
+    direction: 'in',
+    timeoutMs: 10_000,
+  })
+  const runs = Object.values(readSidecar(h)?.runs ?? {}) as Array<{ id?: string; status?: string }>
+  expect(runs.some((n) => n.id === 'daily-digest' && n.status === 'failed')).toBe(true)
+  // the tries are used up: later ticks do not send it again
+  await h.advance(120_000)
+  expect(attempts).toBe(3)
+})

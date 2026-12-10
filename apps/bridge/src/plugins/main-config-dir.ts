@@ -6,9 +6,9 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { mainClaudeDir } from '../claude-dir.ts'
 import { defaultHome } from '../config.ts'
-import { readSupervisorConfig } from '../supervisor/cli.ts'
 import { buildLaunchEnv, processEnv } from '../supervisor/launch-env.ts'
 import { loginShellEnvAsync } from '../supervisor/login-env.ts'
+import { readSupervisorConfig } from '../supervisor/main-config.ts'
 
 export type MainDir = { dir: string; set: boolean }
 

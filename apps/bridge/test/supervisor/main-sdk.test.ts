@@ -878,6 +878,8 @@ it(
       await w.host.start()
       expect(w.host.status().phase).toBe('running')
       expect(relay.bridgeConnected).toBe(false)
+      // the real supervisor publishes its status at every change (first-start-wiring.ts); this world's publish is a no-op
+      writeFileSync(join(w.home, 'supervisor-status.json'), `${JSON.stringify(w.host.status())}\n`)
       const lines: string[] = []
       const io = { ...quietIo, out: (l: string) => lines.push(l) }
       expect(await runCli(['init', '--relay-url', relay.httpUrl], io, { TALOS_APP_HOME: w.home })).toBe(0)

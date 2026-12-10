@@ -4,7 +4,7 @@
 // "Once per agent" is the Setup thread itself: when one exists that this first run did not make, archived or not, first
 // run does nothing, so a second phone, a Skip or a reinstall never starts it again. The kickoff goes through startSetup,
 // which makes one thread and one kickoff however many starts race (two phones, a Settings tap). The card offers Skip.
-// Kept in sessionStorage across a reload: `pending` (heard `first`, nothing done yet), then `started` (this first run made
+// Kept across a reload and a new tab (the card only per tab): `pending` (heard `first`, nothing done yet), then `started` (this first run made
 // the Setup thread; a kickoff that failed is sent again), and the card while it shows.
 import { create } from 'zustand'
 import type { TalosClient } from '../../lib/client.ts'
@@ -15,17 +15,19 @@ const KEY = 'talos.firstRun'
 const CARD_KEY = 'talos.firstRunCard'
 type Stage = 'pending' | 'started' | null
 
+// The stage lives in localStorage (a Welcome closed unstarted must come back in a new tab); the card stays per tab.
+const store = (key: string) => (key === KEY ? localStorage : sessionStorage)
 function read(key: string): string | null {
   try {
-    return sessionStorage.getItem(key)
+    return store(key).getItem(key)
   } catch {
     return null
   }
 }
 function write(key: string, v: string | null) {
   try {
-    if (v === null) sessionStorage.removeItem(key)
-    else sessionStorage.setItem(key, v)
+    if (v === null) store(key).removeItem(key)
+    else store(key).setItem(key, v)
   } catch {
     // no storage (a private window): this lives in memory only
   }

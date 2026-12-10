@@ -84,6 +84,14 @@ a {
     inset 0 0 0 6px var(--talos-terracotta),
     inset 0 0 0 7.5px var(--talos-cream);
 }
+.mascot-gaze {
+  background: url("/brand/mascot/talos-head-angles.webp") no-repeat;
+  background-size: 700% 300%;
+}
+.mascot-gaze[data-sheet="christmas-head-angles"] {
+  background-image: url("/brand/mascot/talos-christmas-head-angles.webp");
+}
+.mascot .mascot-gaze,
 .mascot img,
 .mascot video {
   position: absolute;
@@ -96,6 +104,7 @@ a {
   object-fit: contain;
   pointer-events: none;
 }
+.mascot:not(.mascot-lg) .mascot-gaze,
 .mascot:not(.mascot-lg) img,
 .mascot:not(.mascot-lg) video {
   /* small tondos crop to the bust (helmet, eyes, ichor core), so the robot still reads at 24-48 px */

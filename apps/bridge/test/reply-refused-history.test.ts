@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { type MessageT, newId } from '@talos-app/protocol'
 import { RelayHttpError } from '../src/relay-http.ts'
-import { deliverAgentMessage } from '../src/tools/send.ts'
+import { deliverAgentMessage, snapshotUnanswered } from '../src/tools/send.ts'
 import { RelayRejectedError } from '../src/transport.ts'
 import { type Harness, startHarness } from './helpers.ts'
 
@@ -36,7 +36,9 @@ describe('a reply nothing will deliver', () => {
     ;(ctx.transport as { sendDurable: unknown }).sendDurable = async () => {
       throw new RelayRejectedError('not_owner', 'this session can only post to thread trip')
     }
-    await expect(deliverAgentMessage(ctx, m, {})).rejects.toThrow(/not_owner/)
+    await expect(deliverAgentMessage(ctx, m, { settles: snapshotUnanswered(ctx, m.thread_id) })).rejects.toThrow(
+      /not_owner/,
+    )
     expect(ctx.store.getMessage(m.id)).toBeUndefined()
     expect(ctx.seen.unansweredIds('general')).toEqual(new Set(['m_still_unanswered']))
   })
@@ -49,7 +51,9 @@ describe('a reply nothing will deliver', () => {
       ctx.store.outboxAdd(frame.id, frame.type, JSON.stringify(frame), Date.now())
       throw new Error('the socket closed after the frame was kept')
     }
-    await expect(deliverAgentMessage(ctx, m, {})).rejects.toThrow(/socket closed/)
+    await expect(deliverAgentMessage(ctx, m, { settles: snapshotUnanswered(ctx, m.thread_id) })).rejects.toThrow(
+      /socket closed/,
+    )
     expect(ctx.store.getMessage(m.id)?.text).toBe('An answer.')
   })
 
@@ -60,7 +64,7 @@ describe('a reply nothing will deliver', () => {
     ;(ctx.transport as { sendDurable: unknown }).sendDurable = async () => {
       throw new RelayHttpError(400, 'bad frame')
     }
-    await expect(deliverAgentMessage(ctx, m, {})).rejects.toThrow()
+    await expect(deliverAgentMessage(ctx, m, { settles: snapshotUnanswered(ctx, m.thread_id) })).rejects.toThrow()
     expect(ctx.store.getMessage(m.id)).toBeUndefined()
   })
 
@@ -79,7 +83,7 @@ describe('a reply nothing will deliver', () => {
       ;(ctx.transport as { sendDurable: unknown }).sendDurable = async () => {
         throw err
       }
-      await expect(deliverAgentMessage(ctx, m, {})).rejects.toBeDefined()
+      await expect(deliverAgentMessage(ctx, m, { settles: snapshotUnanswered(ctx, m.thread_id) })).rejects.toBeDefined()
       expect(ctx.store.getMessage(m.id)?.text, String(err)).toBe('An answer.')
     }
   })
@@ -89,7 +93,7 @@ describe('a reply nothing will deliver', () => {
     const ctx = h.bridge.ctx
     const m = message()
     ;(ctx.transport as { sendDurable: unknown }).sendDurable = async () => ({ state: 'acked', seq: 41 })
-    expect(await deliverAgentMessage(ctx, m, {})).toContain('sent')
+    expect(await deliverAgentMessage(ctx, m, { settles: snapshotUnanswered(ctx, m.thread_id) })).toContain('sent')
     expect(ctx.store.getMessage(m.id)?.text).toBe('An answer.')
   })
 })
@@ -102,7 +106,7 @@ test('a reply only settles owner messages tracked before its acknowledgment wait
   ;(ctx.transport as { sendDurable: unknown }).sendDurable = () => ack.promise
   ctx.seen.track('general', 'm_before_reply')
 
-  const reply = deliverAgentMessage(ctx, message(), {})
+  const reply = deliverAgentMessage(ctx, message(), { settles: snapshotUnanswered(ctx, 'general') })
   ctx.seen.track('general', 'm_during_ack')
   expect(unanswered()).toEqual(['m_before_reply', 'm_during_ack'])
   ack.resolve({ state: 'acked', seq: 41 })

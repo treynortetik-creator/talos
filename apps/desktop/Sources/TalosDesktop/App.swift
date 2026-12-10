@@ -35,8 +35,6 @@ struct TalosApp: App {
     // First of all, before the supervisor, the web server or any window: a temporary or out-of-place copy cannot update itself or
     // start at login, so it asks to move into ~/Applications (a yes, or another Talos already running, quits this copy here).
     AppMovePrompt.runIfNeeded()
-    // The first launch after a move: a few seconds in, once the windows are up, offer to Trash the copy left in Downloads.
-    DispatchQueue.main.asyncAfter(deadline: .now() + 4) { MainActor.assumeIsolated { DownloadTidyPrompt.runIfNeeded() } }
     // A fresh install (no desktop.json yet) starts with the companion and the Dock icon on; checked before anything makes the file.
     AutoSetup.seedFreshInstall(.standard, isFresh: !FileManager.default.fileExists(atPath: SupervisorController.configPath))
     // Without desktop.json, settings changed before setup come back (U8): the same start the controller makes.

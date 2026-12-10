@@ -14,6 +14,39 @@ struct SuperviseAgentTests {
     #expect(SuperviseAgent.state(printStatus: 0, printOutput: "com.talos.supervise = {\n\tstate = running\n\tpid = 4242\n}\n") == .running(pid: 4242))
   }
 
+  @Test("#1277: a loaded helper with no process is started again, at most once a minute, also while the owner has stopped Main")
+  func restartsAnIdleHelper() {
+    let now = Date(timeIntervalSince1970: 1_000_000)
+    var t = SuperviseAgent.RestartTracker()
+    #expect(t.shouldAsk(state: .idle, now: now))
+    t.asked(at: now)
+    #expect(!t.shouldAsk(state: .idle, now: now.addingTimeInterval(30)))
+    #expect(t.shouldAsk(state: .idle, now: now.addingTimeInterval(61)))
+    #expect(!SuperviseAgent.RestartTracker().shouldAsk(state: .running(pid: 7), now: now))
+    // not loaded means the owner turned it off (or it was never set up): the launch-time install is the only thing that loads it
+    #expect(!SuperviseAgent.RestartTracker().shouldAsk(state: .notLoaded, now: now))
+  }
+
+  @Test("#1277: after 3 asks in a row that leave it stopped the app backs off to every 15 minutes; a running helper resets it")
+  func backsOff() {
+    var now = Date(timeIntervalSince1970: 1_000_000)
+    var t = SuperviseAgent.RestartTracker()
+    for _ in 0..<3 {
+      #expect(t.shouldAsk(state: .idle, now: now))
+      t.asked(at: now)
+      t.result(.idle)
+      now = now.addingTimeInterval(61)
+    }
+    #expect(t.backedOff)
+    let last = now.addingTimeInterval(-61)  // the third ask
+    #expect(!t.shouldAsk(state: .idle, now: now))  // a minute later is no longer enough
+    #expect(!t.shouldAsk(state: .idle, now: last.addingTimeInterval(14 * 60)))
+    #expect(t.shouldAsk(state: .idle, now: last.addingTimeInterval(15 * 60)))
+    t.result(.running(pid: 9))
+    #expect(!t.backedOff)
+    #expect(t.shouldAsk(state: .idle, now: now))
+  }
+
   @Test("a loaded helper with no process reads \"stopped\", never \"starting\"")
   func stopped() {
     #expect(SuperviseAgent.menuLine(.idle) == "Background helper: stopped")

@@ -5,6 +5,7 @@ import { expect, test } from '@playwright/test'
 test.use({ bypassCSP: true, serviceWorkers: 'block' })
 
 test('the page loads while the mascot videos have not answered; the clip comes after', async ({ page }) => {
+  test.skip((page.viewportSize()?.width ?? 0) < 768, 'the mascot is never on the phone (test/phone/no-mascot.spec.ts)')
   // the page's load event held back by an image the test adds and answers late (as a slow connection would): it is answered
   // once the app has drawn its mascot stills, so the app has drawn them before load fires; and every mascot video held open,
   // never answered while the test runs

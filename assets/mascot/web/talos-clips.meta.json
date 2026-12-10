@@ -97,6 +97,46 @@
   "rounds": {
    "frames": 32,
    "loop": true
+  },
+  "lie_down": {
+   "frames": 36,
+   "loop": false
+  },
+  "get_up": {
+   "frames": 36,
+   "loop": false
+  },
+  "sleep_breathe": {
+   "frames": 96,
+   "loop": true
+  },
+  "christmas_idle": {
+   "frames": 72,
+   "loop": true
+  },
+  "christmas_present": {
+   "frames": 72,
+   "loop": true
+  },
+  "christmas_lie_down": {
+   "frames": 36,
+   "loop": false
+  },
+  "christmas_get_up": {
+   "frames": 36,
+   "loop": false
+  },
+  "christmas_sleep_breathe": {
+   "frames": 96,
+   "loop": true
+  },
+  "christmas_idle_nod": {
+   "frames": 72,
+   "loop": true
+  },
+  "christmas_idle_stretch": {
+   "frames": 72,
+   "loop": true
   }
  }
 }

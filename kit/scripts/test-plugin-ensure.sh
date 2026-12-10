@@ -145,7 +145,7 @@ python3 "$PR" relink --vendor "$V" --target none; rc=$?
 { [ "$rc" = 0 ] && [ ! -L "$V/current" ] && [ ! -e "$V/current" ]; } && ok "relink none: the link is removed (there was none before)" || no "relink none" "rc=$rc"
 python3 "$PR" relink --vendor "$V" --target none; [ "$?" = 0 ] && ok "relink none twice is fine" || no "relink none twice"
 
-# vendor_default() resolution order (the bridge's worker-hook.ts kitVendor follows it: apps/bridge/test/supervisor/kit-vendor-parity.test.ts)
+# vendor_default() resolution order (the bridge's worker-hook.ts kitVendor follows it)
 pv(){ env -u TALOS_KIT_HOME -u TALOS_VENDOR_DIR -u XDG_DATA_HOME "$@" python3 "$PR" paths | sed -n 's/^vendor=//p'; }
 [ "$(pv HOME="$HOME")" = "$HOME/.local/share/talos/kit" ] && [ "$(pv HOME="$HOME" XDG_DATA_HOME="$SB/xdg")" = "$SB/xdg/talos/kit" ] \
   && [ "$(pv HOME="$HOME" TALOS_VENDOR_DIR="$SB/vd")" = "$SB/vd/kit" ] && [ "$(pv HOME="$HOME" TALOS_KIT_HOME="$SB/kh")" = "$SB/kh" ] \

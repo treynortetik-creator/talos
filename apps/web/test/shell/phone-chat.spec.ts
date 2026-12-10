@@ -114,6 +114,12 @@ for (const scheme of ['light', 'dark'] as const) {
       page,
     }, info) => {
       test.skip(info.project.name !== 'iphone', 'iOS layout')
+      // Each case is a fresh install: a ready chip is stored with the draft and comes back after a reload (#848), so
+      // without this the next case would open with the last case's chips still in the box.
+      await page.addInitScript(() => {
+        for (const k of Object.keys(localStorage)) if (k.startsWith('talos-app:pending:')) localStorage.removeItem(k)
+        indexedDB.deleteDatabase('talos-app')
+      })
       const cases = [
         { w: 393, h: 659, kb: 336, chips: 10, offline: true },
         { w: 375, h: 553, kb: 260, chips: 1, offline: true },

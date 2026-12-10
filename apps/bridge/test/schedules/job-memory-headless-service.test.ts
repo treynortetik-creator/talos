@@ -327,3 +327,37 @@ test('a deleted job releases its cached memory binding', async () => {
   expect(snap?.schedules).toHaveLength(0)
   expect(svc.bgMemory.shas.has('bg-job')).toBe(false)
 })
+
+test('an unavailable first snapshot after restart preserves a live background job’s pack', async () => {
+  const home = homeWithMemory(['bg'])
+  h = await startSched({ home, jobs: [BG], scheduleWatch: false })
+  const box = h.box
+  expect(packOf('bg-job').epoch).toBe(EPOCH.bg)
+  await h.stop()
+  h = await startSched({
+    home,
+    box,
+    scheduleWatch: false,
+    wrapAdapter(adapter) {
+      adapter.snapshot = async () => {
+        throw new Error('temporarily unavailable')
+      }
+      return adapter
+    },
+  })
+  expect(box.api<{ schedule: { id: string } }>(['detail', 'bg-job']).schedule.id).toBe('bg-job')
+  expect(h.bridge.ctx.schedules!.sidecar.memoryOf('bg-job')).toBe(true)
+  expect(existsSync(packFile('bg-job'))).toBe(true)
+})
+
+test('after a restart, an authoritative read without the job still prunes its pack', async () => {
+  const home = homeWithMemory(['bg'])
+  h = await startSched({ home, jobs: [BG], scheduleWatch: false })
+  const box = h.box
+  expect(existsSync(packFile('bg-job'))).toBe(true)
+  await h.stop()
+  box.change({ op: 'delete', id: 'bg-job', base_etag: etagOf('bg-job') })
+  h = await startSched({ home, box, scheduleWatch: false })
+  await h.bridge.ctx.schedules!.refresh(true)
+  expect(existsSync(packFile('bg-job'))).toBe(false)
+})

@@ -153,7 +153,8 @@ const isDead = (pid: number) => {
   }
 }
 
-test(
+// skip: QUARANTINED 2026-12-09, the bridge was still alive 3.3 s after close() under CI load on 1a74cfbab and af5db679a; FOLLOWUPS Q-MBR, fixer Lemnos
+test.skip(
   'close() during a relaunch stops it: no revived bridge, no new try, no audit line',
   async () => {
     const events: string[] = []

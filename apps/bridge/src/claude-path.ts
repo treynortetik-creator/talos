@@ -1,6 +1,6 @@
 // Where the installed `claude` is: the first executable file named `claude` on PATH, the same lookup the live launch line uses.
 import { accessSync, constants, statSync } from 'node:fs'
-import { delimiter, join } from 'node:path'
+import { delimiter, isAbsolute, join } from 'node:path'
 
 /**
  * `claude` on PATH, the same lookup the live launch line uses; with `userHome`, then the folder the official installer uses
@@ -31,4 +31,24 @@ export function defaultIsExec(p: string): boolean {
   } catch {
     return false
   }
+}
+
+/**
+ * `auto` = `claude` on the launch PATH, else the installer's own folder under the launch HOME (claude-path.ts resolveClaude, the one
+ * resolver for it); an absolute path must be an executable file.
+ */
+export function resolveOnPath(program: string, env: Record<string, string>): string | null {
+  const name = program === 'auto' ? 'claude' : program
+  if (name === 'claude') return resolveClaude(env.PATH, undefined, env.HOME) ?? null
+  const isExec = (p: string) => {
+    try {
+      const st = statSync(p)
+      return st.isFile() && (st.mode & 0o111) !== 0
+    } catch {
+      return false
+    }
+  }
+  if (isAbsolute(name)) return isExec(name) ? name : null
+  for (const dir of (env.PATH ?? '').split(delimiter)) if (dir && isExec(join(dir, name))) return join(dir, name)
+  return null
 }

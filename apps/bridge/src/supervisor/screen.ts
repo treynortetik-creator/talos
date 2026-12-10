@@ -125,7 +125,16 @@ export function classify(rows: string[]): Screen {
 export function isFrameRule(row: string): boolean {
   const t = [...row].filter((c) => c !== ' ' && c !== '\t')
   if (t.length < MAIN_START.frameRuleMinChars) return false
-  return t.filter((c) => RULE_CHARS.has(c)).length >= t.length * MAIN_START.frameRuleBoxShare
+  return t.filter((c) => RULE_CHARS.has(c)).length >= t.length * MAIN_START.frameRuleBoxShare || isLabelledRule(row)
+}
+
+/**
+ * A rule that carries the session's title (Claude Code 2.1.340, real-2.1.340-named-session): a run of at least `frameRuleMinChars` rule
+ * characters, a space, the title (any text, so it can sit under the box share), then a space and 1 to 3 rule characters at the end.
+ */
+function isLabelledRule(row: string): boolean {
+  const m = /^([─━]+) .+ ([─━]{1,3})$/u.exec(row.trim())
+  return m !== null && [...(m[1] as string)].length >= MAIN_START.frameRuleMinChars
 }
 
 const isResumeError = (row: string) =>

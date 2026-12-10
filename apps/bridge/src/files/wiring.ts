@@ -8,11 +8,17 @@ import type { BridgeContext } from '../context.ts'
 import { FOLDER_EXTRA_REFUSED, foldPath } from '../folders/service.ts'
 import { agentDirFromEnv } from '../last-good.ts'
 import { LEAD_SECRET_PATHS } from '../lead/fence.ts'
-import { dedicatedThreads } from '../supervisor/workers-wiring.ts'
 import type { AgentsMdDeps } from './agents-md.ts'
 import { AGENTS_MD, AgentsMdService } from './agents-md.ts'
 import { FilesPutService } from './put.ts'
 import { type FilesDeps, FilesService } from './service.ts'
+
+// The supervisor's launch planner is only needed here when a Files request resolves a thread folder.
+function dedicatedThreadFor(config: unknown, agentDir: string | undefined, threadId: string) {
+  const { dedicatedThreads } =
+    require('../supervisor/workers-wiring.ts') as typeof import('../supervisor/workers-wiring.ts')
+  return dedicatedThreads(config, agentDir ?? '')?.find((w) => w.id === threadId)
+}
 
 /**
  * The folder a thread's session works in, so the one its Files pane shows: a thread with its own session works in its own
@@ -23,7 +29,7 @@ import { type FilesDeps, FilesService } from './service.ts'
 export function filesRootFor(config: unknown, agentDir: string | undefined, threadId: string): string | null {
   const threads = (config as { threads?: unknown } | null)?.threads
   if (!Array.isArray(threads) || !threads.some((t) => (t as { id?: unknown } | null)?.id === threadId)) return null
-  const own = dedicatedThreads(config, agentDir ?? '')?.find((w) => w.id === threadId)
+  const own = dedicatedThreadFor(config, agentDir, threadId)
   const root = own ? own.cwd : agentDir
   return root ? root : null
 }
@@ -74,7 +80,7 @@ export function filesDeps(o: {
  * holds it (a save there would be Main's and every shared thread's instructions too). Compared as the disk resolves both.
  */
 export function agentsMdFolderFor(config: unknown, agentDir: string | undefined, threadId: string): string | null {
-  const own = dedicatedThreads(config, agentDir ?? '')?.find((w) => w.id === threadId)
+  const own = dedicatedThreadFor(config, agentDir, threadId)
   if (!own?.cwd) return null
   // a sub-thread that works in its parent's folder (none of its own, or the same) uses the parent's file: it must not edit it
   if (own.sub && !own.sub.ownCwd) return null

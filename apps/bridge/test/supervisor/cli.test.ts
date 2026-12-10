@@ -814,8 +814,8 @@ describe('a second supervise on a home that is owned', () => {
       .trim()
       .split('\n')
       .map((l) => JSON.parse(l))
-    expect(lines.map((l) => l.event)).toEqual(['another_supervisor_running'])
-    expect(lines[0].holder).toBe(String(process.pid))
+    expect(lines.map((l) => l.event)).toEqual(['supervise_invoked', 'another_supervisor_running'])
+    expect(lines[1].holder).toBe(String(process.pid))
     // the owner keeps the lock
     expect(lockHolder(home)?.pid).toBe(process.pid)
     releaseLock(home)
@@ -847,8 +847,8 @@ describe('R1-6: settings that never read, on a Mac', () => {
       .trim()
       .split('\n')
       .map((l) => JSON.parse(l))
-    expect(lines.map((l) => l.event)).toEqual(['settings_unreadable'])
-    expect(lines[0].error).toContain('main.runtime')
+    expect(lines.map((l) => l.event)).toEqual(['supervise_invoked', 'settings_unreadable'])
+    expect(lines[1].error).toContain('main.runtime')
   })
   it('on Linux it still fails (systemd Restart=on-failure retries it once the file is fixed)', async () => {
     const r = await run('linux')
