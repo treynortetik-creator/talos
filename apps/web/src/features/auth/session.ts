@@ -133,6 +133,10 @@ export async function clearLocalData(storage: Storage, opts: { keepUnsent?: bool
   // Typed searches and local thread notes live in localStorage, not the stores above.
   clearRecent()
   clearThreadDescriptions()
+  // An unfinished first run (agent-config/firstRun.ts, kept in localStorage since #954) belongs to this pairing, not the next one.
+  try {
+    ls()?.removeItem('talos.firstRun')
+  } catch {}
   useQuietLines.getState().clear() // pane text held in memory for a notice
   // The notification keys and grant live in the iPhone Keychain, outside page storage: a signed-out phone must not keep them.
   void clearNativeGrant()

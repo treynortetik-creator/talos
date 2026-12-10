@@ -192,6 +192,9 @@ it(
       expect((await tools.listTools()).tools.map((tool) => tool.name)).toContain('list_threads')
       const hello = await phone.relay.expectFrame('hello', (f) => f.role === 'bridge')
       expect(hello.client.features).toContain('main-control/1')
+      // the relay counts the Mac online only once it has answered that hello with `ready` (the phone hears it as presence): a
+      // Stop sent between the two is refused as mac_offline
+      await phone.relay.expectFrame('presence', (f) => f.bridge_online === true, { direction: 'to_app' })
       const pid = readBridgePid(join(w.home, 'bridge.pid'))?.record
       expect(pid?.pid).toBeGreaterThan(1)
       for (const action of ['stop', 'start']) {
@@ -878,6 +881,8 @@ it(
       await w.host.start()
       expect(w.host.status().phase).toBe('running')
       expect(relay.bridgeConnected).toBe(false)
+      // the real supervisor publishes its status at every change (first-start-wiring.ts); this world's publish is a no-op
+      writeFileSync(join(w.home, 'supervisor-status.json'), `${JSON.stringify(w.host.status())}\n`)
       const lines: string[] = []
       const io = { ...quietIo, out: (l: string) => lines.push(l) }
       expect(await runCli(['init', '--relay-url', relay.httpUrl], io, { TALOS_APP_HOME: w.home })).toBe(0)

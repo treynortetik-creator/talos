@@ -394,6 +394,41 @@ struct KeyGuardTests {
     #expect(KeyGuard.refusal(Array(ansi.prefix(4)) + ["  Talos: Opus 5.5 | 7d: 66%    \(esc)]8;;https://x.example never ends/rc"], intent: .box(.empty))?.why == "row_under_box")
   }
 
+  /// Claude Code 2.1.340 draws a renamed session's title in the top rule of the input box (`──── Talos: new message in this thread. Call read_inbound.
+  /// (Branch) ─`, real-2.1.340-named-session). That rule is 62% box glyphs, so it was no rule, the box was not found and every key was refused as
+  /// `no_input_box`: the thread read as deaf and the owner's messages went to Main.
+  @Test func aSessionTitleInTheTopRuleStillMakesTheBoxOf2_1_340() throws {
+    let ansi = try Self.capture("real-2.1.340-named-session/bottom.txt")
+    let plain = TmuxCommands.parseCapture(
+      try String(contentsOf: Self.fixtures.appendingPathComponent("real-2.1.340-named-session/bottom.txt"), encoding: .utf8))
+    #expect(plain[0].contains("read_inbound"), "control: the title is on the top rule")
+    for (name, rows) in [("with escapes", ansi), ("plain", plain)] {
+      #expect(DeafWatch.look(rows) == .clear, "\(name)")
+      #expect(PointerTyper.inputBox(rows: rows.map(InputBoxAttributes.stripEscapes)) == 1..<2, "\(name)")
+      #expect(KeyGuard.refusal(rows, intent: .box(.empty))?.why != "no_input_box", "\(name)")
+    }
+    // the colours say the text in the box is the dim suggestion, so the empty box takes keys; the plain copy cannot say, and holds them
+    #expect(KeyGuard.refusal(ansi, intent: .box(.empty))?.why == nil)
+    #expect(KeyGuard.refusal(plain, intent: .box(.empty))?.why == "box_not_empty")
+  }
+
+  /// A labelled rule is a rule: 10 or more rule characters, a space, any title, a space and 1-3 rule characters. Nothing looser is.
+  @Test func aLabelledRuleIsARuleAndNothingLooserIs() {
+    let r = String(repeating: "─", count: 40)
+    #expect(DialogMatcher.isFrameRule("\(r) Talos: new message in this thread. Call read_inbound. (Branch) ─"))
+    #expect(DialogMatcher.isFrameRule("\(r) \(String(repeating: "x", count: 120)) ──"))
+    #expect(DialogMatcher.isFrameRule("\(String(repeating: "━", count: 10)) any title ───"))
+    #expect(DialogMatcher.isFrameRule("  \(r) title ─"), "leading blanks are trimmed")
+    // the 80% test still decides everything that is not a labelled rule, so these use a long title: ratio alone would fail them
+    let t = String(repeating: "x", count: 40), ten = String(repeating: "─", count: 10)
+    #expect(!DialogMatcher.isFrameRule("\(String(repeating: "─", count: 9)) \(t) ─"), "a short run is not a rule")
+    #expect(!DialogMatcher.isFrameRule("\(ten) \(t) ────"), "four closing characters is too many")
+    #expect(!DialogMatcher.isFrameRule("\(ten) \(t)"), "no closing run")
+    #expect(!DialogMatcher.isFrameRule("\(ten)\(t) ─"), "no space after the opening run")
+    #expect(!DialogMatcher.isFrameRule("\(ten) \(t) ─x"), "something after the closing run")
+    #expect(!DialogMatcher.isFrameRule("❯ \(ten) \(t) ─"), "text before the run is not a rule")
+  }
+
   /// The agents panel is read by its BLOCK (real-2.1.329/agents-panel-finished): an exact `⏺ main`, then up to five agent rows of any text, then
   /// "↓ N more" last. The same rows alone, out of order, with a pointer on one (a focused panel), as a viewed agent's `◯ main`, a sixth agent,
   /// or a row inside the block that is no agent row all refuse. Before this the real rows refused the key every second for 11 hours.

@@ -10,7 +10,7 @@ import { type AttachmentRefT, type MessageT, newId, SPEAK_MAX_PARTS } from '@tal
 import type { BridgeEnv, BridgePaths } from '../src/config.ts'
 import { audioDurationMs, canJoin, joinAudio, joinable, sniffAudio } from '../src/speak/audio-join.ts'
 import { FIRST_CHUNK_MAX, NEXT_CHUNK_MAX, sentences, speakChunks } from '../src/speak/chunks.ts'
-import { SpeakService } from '../src/speak/service.ts'
+import { SPEAK_PIECES_AHEAD, SpeakService } from '../src/speak/service.ts'
 import type { TtsResult } from '../src/tts.ts'
 import { MP3_FRAME_BYTES, MP3_FRAME_MS, mp3, mp3Payload } from './fixtures/mp3.ts'
 
@@ -331,16 +331,16 @@ describe('a long message is read in pieces', () => {
     const pieces = speakChunks(LONG)
     const first = ask(r.svc, m, true)
     await settle()
-    expect(r.said).toEqual([pieces[0] as string]) // only the first piece is being made
+    expect(r.said).toEqual(pieces.slice(0, SPEAK_PIECES_AHEAD)) // the first piece and the one after it are made at once
     r.gates.shift()?.()
     const a = await first // answered at the first piece, inside the grace (no timer fired)
     expect(a).toMatchObject({ state: 'partial', done: false })
     expect(a.parts).toHaveLength(1)
     expect(a.media).toBeUndefined() // an older app reads 'partial' as 'working' and keeps asking
     expect(a.wait_s).toBeGreaterThan(2 * 120 + 30) // every piece has its own limit: the app's clock outlasts them
-    // the next piece is made at once (one ahead), and a follow-up ask sees it when it is done
+    // the place the first piece held goes to the piece after the two already started, and a follow-up ask sees the second when it is done
     await settle()
-    expect(r.said).toHaveLength(2)
+    expect(r.said).toHaveLength(SPEAK_PIECES_AHEAD + 1)
     r.gates.shift()?.()
     await settle()
     const b = await ask(r.svc, m, false)
@@ -422,7 +422,7 @@ describe('a long message is read in pieces', () => {
     // the second piece's command fails
     const svc = r.svc as unknown as { synth: (...a: unknown[]) => Promise<TtsResult> }
     svc.synth = async () => ({ ok: false, reason: 'timed out' })
-    r.gates.shift()?.() // let the waiting piece go: its result does not matter, the next one fails
+    for (const g of r.gates.splice(0)) g() // let the pieces already started go: their results do not matter, the next one fails
     await settle()
     let a = await ask(r.svc, m, false)
     for (let i = 0; i < 5 && a.state !== 'failed'; i++) {

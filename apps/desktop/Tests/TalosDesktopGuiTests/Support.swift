@@ -1,7 +1,11 @@
 import AppKit
 import Foundation
 import Testing
+import TalosDesktopCore
 import TalosTestSupport
+
+@testable import TalosDesktop
+@testable import TalosSupervisor
 
 /// The tmux socket every `SupervisorController` a GUI test builds is given. "Reset and start" signals the server of its controller's socket, and a
 /// controller left on the default one would aim at `talos`, the owner's live agent (`ControllerSocketGuardTests` scans for it).
@@ -54,7 +58,30 @@ struct ScratchWorld: SuiteTrait, TestScoping {
   func provideScope(for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void) async throws {
     let hold = TmuxWorld.enterScratchEnv()
     defer { EnvScope.process.leave(hold) }
-    try await function()
+    // #1277: setup in a controller runs the background helper's install. Never the real one (it boots out the owner's live
+    // com.talos.supervise): talos-app is "not found" and any launchctl call is a fake that executes nothing.
+    let savedRun = await MainActor.run { SuperviseAgentHost.shared.run }
+    let savedResolve: @Sendable (DesktopConfig) -> TalosAppCLI.Resolved? = await MainActor.run { SuperviseAgentHost.shared.resolve }
+    await MainActor.run {
+      SuperviseAgentHost.shared.resetForTests()
+      SuperviseAgentHost.shared.resolve = { _ in nil }
+      SuperviseAgentHost.shared.run = { _, _, _ in RunResult(status: 113, stdout: Data(), stderr: Data(), timedOut: false) }
+    }
+    do {
+      try await function()
+    } catch {
+      await MainActor.run {
+        SuperviseAgentHost.shared.resolve = savedResolve
+        SuperviseAgentHost.shared.run = savedRun
+        SuperviseAgentHost.shared.resetForTests()  // no poll timer outlives the suite
+      }
+      throw error
+    }
+    await MainActor.run {
+      SuperviseAgentHost.shared.resolve = savedResolve
+      SuperviseAgentHost.shared.run = savedRun
+      SuperviseAgentHost.shared.resetForTests()  // no poll timer outlives the suite
+    }
   }
 }
 

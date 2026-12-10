@@ -62,17 +62,15 @@ async function makeThread(page: Page, name: string) {
   await expect(page.getByTestId(`thread-row-${name.toLowerCase()}`)).toBeVisible()
 }
 
-/** The 3D chunk is fetched when the page is idle; a switch before it arrives is a plain one, so wait for it. */
+/**
+ * The 3D chunk is fetched when the page is idle; a switch before it is ready is a plain one (no layer at all), so wait for it. Ready
+ * is the app's own mark, set once the chunk has been run: the file's last byte arriving is not enough, a slow machine (a software-
+ * rendered Linux runner) can take a long moment between the two.
+ */
 const engineReady = (page: Page) =>
   expect
-    .poll(() =>
-      page.evaluate(() =>
-        (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).some(
-          (r) => /\/engine-[^/]*\.js$/.test(r.name) && r.responseEnd > 0,
-        ),
-      ),
-    )
-    .toBe(true)
+    .poll(() => page.evaluate(() => performance.getEntriesByName('look:engine-ready').length), { timeout: t(20_000) })
+    .toBeGreaterThan(0)
 
 const lines = (page: Page) =>
   page.evaluate(() => [...((window as unknown as { __talosLookLines?: string[] }).__talosLookLines ?? [])])
@@ -240,7 +238,11 @@ test.describe('Amphora', () => {
       const r = e.getBoundingClientRect()
       return { x: r.x, y: r.y, w: r.width, h: r.height, dpr: devicePixelRatio }
     })
-    const mascot = await page.locator('#main .mascot').first().boundingBox()
+    // the mascot is never on the phone: there is no robot to compare there (and none must be drawn)
+    const phone = (page.viewportSize()?.width ?? 0) < 768
+    const robots = page.locator('#main .mascot')
+    if (phone) await expect(robots).toHaveCount(0)
+    const mascot = phone ? null : await robots.first().boundingBox()
     const out = await page.evaluate(
       async ({ a, b, rect, mascot }) => {
         const load = (u: string) =>
@@ -370,7 +372,7 @@ test.describe('Amphora', () => {
     })
     expect(out.meanDiff).toBeLessThan(MAX_MEAN_DIFF)
     // the robot is there before the swap, not a blank disc that fills in at it
-    expect(out.mascotMean).toBeGreaterThanOrEqual(0)
+    if (!phone) expect(out.mascotMean).toBeGreaterThanOrEqual(0)
     expect(out.mascotMean).toBeLessThan(MAX_MASCOT_DIFF)
     // the share of pixels over 24 is reported, not asserted: it is dominated by the anti-aliasing of text, which the live screen
     // draws afresh at the small size and the 3D scene resamples (about 3% on desktop, 5-6% on the phones)
@@ -483,8 +485,9 @@ test.describe('Amphora', () => {
     await twoThreads(page)
     await watch(page)
     await page.getByTestId('thread-row-alpha').click()
-    await expect(page.locator(LAYER)).toBeAttached()
-    await expect(page.locator(LAYER)).toHaveCount(0)
+    // the layer may come and go between two DOM polls on a loaded machine (a crossfade is short): the page's own record says it came
+    await expect.poll(() => seen(page)).toBe(true)
+    await expect(page.locator(LAYER)).toHaveCount(0, { timeout: t(30_000) })
     // (the kept stage is built in idle time and fails then; a tap that comes first finds it not built: either way, the crossfade)
     expect((await modes(page)).at(-1)).toBe('crossfade')
     await expect(page.locator('canvas')).toHaveCount(0)

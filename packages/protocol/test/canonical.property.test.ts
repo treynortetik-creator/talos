@@ -1,6 +1,6 @@
 // Property tests (fast-check) for RFC 8785 canonicalisation: `jcs` in src/canonical.ts. Fixed seeds so a failure reproduces.
 // Lone surrogates: `jcs` THROWS on them (the `canonicalize` library rejects ill-formed strings, RFC 8785 requires well-formed
-// I-JSON); the bridge's `canonicalJson` (apps/bridge/test/canonical.property.test.ts) escapes them instead.
+// I-JSON); the bridge's `canonicalJson` escapes them instead.
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { jcs } from '../src/index.ts'

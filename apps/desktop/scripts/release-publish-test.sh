@@ -23,8 +23,8 @@ T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 unset TALOS_RELEASE_KEY
 export TALOS_RELEASE_KEY_ALLOW_SOFTWARE=1  # SOFTWARE P-256 keys only: no test ever creates a Secure Enclave key
-KEYTOOL="$HERE/scripts/release-key.swift"
-swift "$KEYTOOL" create --out "$T/rel.key" --software > "$T/rel.pin" || { echo "  FAIL release-key.swift create --software" >&2; exit 1; }
+KEYTOOL="$HERE/scripts/release-key.swift" # run with xcrun swift, like release-sign-manifest.sh
+xcrun swift "$KEYTOOL" create --out "$T/rel.key" --software > "$T/rel.pin" || { echo "  FAIL release-key.swift create --software" >&2; exit 1; }
 REL_KID="$(sed -n 's/^kid //p' "$T/rel.pin")"
 REL_PUB="$(sed -nE "s/.*publicKey: '([^']+)'.*/\1/p" "$T/rel.pin")"
 # pinned_tree <dir> [kid pub]: the throwaway copy the signer and publisher run from, its RELEASE_KEYS rewritten to pin only the
@@ -137,7 +137,7 @@ OUT="$(bash "$SIGN" --tag v1.5.0 "${SIGNARGS[@]}" --dir "$R" 2>&1)"; rc=$?
 release_dir "$R"; OUT="$(TALOS_RELEASE_KEY_ALLOW_SOFTWARE= TALOS_RELEASE_KEY="$T/rel.key" bash "$SIGN" --tag v1.5.0 "${SIGNARGS[@]}" --dir "$R" 2>&1)"; rc=$?
 [ "$rc" != 0 ] && [ ! -e "$R/latest.json" ] && case "$OUT" in *"--allow-software"*) true ;; *) false ;; esac \
   && ok "a software key never signs a real release (only with TALOS_RELEASE_KEY_ALLOW_SOFTWARE=1)" || bad "software key without the flag: exit $rc: $OUT"
-swift "$KEYTOOL" create --out "$T/next.key" --software > "$T/next.pin"
+xcrun swift "$KEYTOOL" create --out "$T/next.key" --software > "$T/next.pin"
 NEXT_KID="$(sed -n 's/^kid //p' "$T/next.pin")"; NEXT_PUB="$(sed -nE "s/.*publicKey: '([^']+)'.*/\1/p" "$T/next.pin")"
 printf '{"add":[{"kid":"%s","pub":"%s"}],"retire":["%s"]}' "$NEXT_KID" "$NEXT_PUB" "$REL_KID" > "$T/rotate.json"
 release_dir "$R"; OUT="$(TALOS_RELEASE_KEY="$T/rel.key" bash "$SIGN" --tag v1.5.0 "${SIGNARGS[@]}" --dir "$R" --keys-update "$T/rotate.json" 2>&1)"; rc=$?

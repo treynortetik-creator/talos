@@ -88,7 +88,8 @@ const MAC: RestartWords = {
   future:
     "The Talos app's restart check is dated in the future, so a clock is wrong and it cannot be trusted: the answer is no.",
   stale: (ageMs) =>
-    `The Talos app is not running (its restart check was last written ${Math.round(ageMs / 1000)} seconds ago), so nothing on the Mac would act on a restart: the answer is no.`,
+    // the check file is written by the background helper (the supervisor), not by the app: a stale one means the HELPER is down
+    `The Mac’s background helper (the supervisor that runs Main) is not running (its restart check was last written ${Math.round(ageMs / 1000)} seconds ago), so nothing would act on a restart: the answer is no. The Talos app starts it again when it opens and about once a minute while it runs, or run: talos-app supervise launchd install.`,
   noReason: 'The Talos app says Main would not come back, and gave no reason.',
   yesChecked:
     'The Mac app checked that the launch and the claude program match the ones the owner confirmed, answering the startup warning automatically is on with restarts left, nobody is typing in Main’s window, and nothing holds or stopped Main.',

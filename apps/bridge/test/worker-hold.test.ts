@@ -434,7 +434,9 @@ describe('the tool result and the wiring of the call', () => {
       // the wait is charged to the call by the hub client; here a hold of 30 s is made by hand
       const r = rig({ backAt: 30_000 })
       await r.hub.turn(async () => 1)
-      const text = await deliverAgentMessage(ctx({ sendDurable: async () => ({ state: 'queued' }) }), message, {})
+      const text = await deliverAgentMessage(ctx({ sendDurable: async () => ({ state: 'queued' }) }), message, {
+        settles: false,
+      })
       return { content: [{ type: 'text' as const, text }] }
     })
     expect(out.content[0]?.text).toBe('queued (id: m_01); the relay is unreachable, will retry')
@@ -475,7 +477,9 @@ describe('the tool result and the wiring of the call', () => {
       store: { deleteMessage(id: string): void }
     }
     c.store.deleteMessage = (id) => void deleted.push(id)
-    await expect(deliverAgentMessage(c as never, message, {})).rejects.toThrow(/did not answer within 180 seconds/)
+    await expect(deliverAgentMessage(c as never, message, { settles: false })).rejects.toThrow(
+      /did not answer within 180 seconds/,
+    )
     expect(deleted).toEqual(['m_01'])
   })
 })

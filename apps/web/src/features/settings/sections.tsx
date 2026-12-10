@@ -17,7 +17,9 @@ import { cn } from '../../ui/cn.ts'
 import { GreekIcon } from '../../ui/GreekIcon.tsx'
 import { setIconTile, useIconTile } from '../../ui/greekIcons.ts'
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle, Input, Switch } from '../../ui/index.ts'
+import { hasSeasonalArt } from '../../ui/mascotClips.ts'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
+import { setSeasonalLooks, usePhoneLayout, useSeasonalLooks } from '../../ui/useMascotLook.ts'
 import { clearLocalData, useSession } from '../auth/session.ts'
 import { NativePushRow } from '../pwa/NativePushRow.tsx'
 import { disablePush, enablePush, resubscribeOnOpen, sendTestPush, usePushState } from '../pwa/push.ts'
@@ -676,6 +678,10 @@ export function AppearanceSection(p: SectionProps) {
   const theme = useTheme()
   const size = useTextSize()
   const tile = useIconTile()
+  const seasonal = useSeasonalLooks()
+  // Offered only where a look can show: a season has real art, and not on a phone (no seasonal clip plays there).
+  const phone = usePhoneLayout()
+  const seasonalOffered = hasSeasonalArt() && !phone
   return (
     <section aria-labelledby="appearance" className="flex flex-col gap-3">
       <H>
@@ -695,6 +701,12 @@ export function AppearanceSection(p: SectionProps) {
         ))}
       </div>
       <ThemePicker readOnly={p.readOnly} />
+      {seasonalOffered && (
+        <Row>
+          <label htmlFor="seasonal-looks">Seasonal looks</label>
+          <Switch id="seasonal-looks" checked={seasonal} onCheckedChange={setSeasonalLooks} />
+        </Row>
+      )}
       <h3 className="m-0 mt-2 text-base font-medium">Text size</h3>
       <div role="radiogroup" aria-label="Text size" className="flex flex-wrap gap-2">
         {TEXT_SIZES.map((t) => (

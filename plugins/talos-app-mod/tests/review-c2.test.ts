@@ -1,7 +1,7 @@
 // Review C2 (adversarial): guard regressions the builder's suite did not pin. Both pass on feat/cc-c2.
 // The `$.mcp.call` bypass (another plugin calling the bridge directly) cannot be raised from here: a test's `$` carries
 // engine events only, no op nouns (`$.mcp` is undefined in the kit), so its red test is a validate check in
-// apps/bridge/test/review-c2.test.ts.
+// bridge review check.
 import { expect, mock, test } from 'claude-code/testing'
 
 const HELLO = 'mcp__talos-app__talos_mod_hello' as const

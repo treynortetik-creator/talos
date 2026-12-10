@@ -31,10 +31,10 @@ public struct SdkMainStop: Equatable, Sendable {
     return SdkMainStop(reason: reason, note: line(o["note"]), stage: line(o["stage"]), updated: updated, startId: startId)
   }
 
-  /// The start attempt a status file names (any phase), or nil: what a wait notes when it begins.
+  /// The start attempt of a stop on file (what `read` takes as a stop, whatever its stamp), or nil: what a wait notes when it begins. A status
+  /// in any other phase names no old stop: a start still `starting` has not failed yet, and when it ends as `start_failed` that is the news.
   public static func startId(of data: Data?) -> String? {
-    guard let data, let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
-    return line(o["startId"])
+    read(data)?.startId
   }
 
   /// One short line: the first line of the text, trimmed, at most 200 characters; nil when empty.

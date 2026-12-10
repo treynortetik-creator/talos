@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react'
 
+/** The phone layout: below the sidebar's 768 px (Tailwind md). */
+export const PHONE_QUERY = '(max-width: 767px)'
+
 export function useMediaQuery(query: string): boolean {
   const [match, setMatch] = useState(() =>
     typeof window === 'undefined' || typeof window.matchMedia !== 'function' ? false : window.matchMedia(query).matches,

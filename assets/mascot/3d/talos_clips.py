@@ -1044,6 +1044,117 @@ DESKTOP_CLIPS = {
 }
 
 
+def c_head_angles(i, n=21):
+    """Web gaze sheet in row-major order: left to right, then up to down."""
+    row, col = divmod(i, 7)
+    p = base()
+    p['head']['rot'] = add(HEAD_REF, ((row - 1) * 14, 0, (col - 3) * 10))
+    return p
+
+
+# The web transitions interpolate the same standing, crouching and lying poses as the atlas.
+# The nap poses sit lower on screen than his standing soles (he lies with his front toward the camera), so the lowest
+# point of the transition reaches 16 px below the web crop that every other clip shares (512 px cell, crop bottom at row 477).
+# This is the rise, in blender units, that keeps the lowest pixel of each of the 36 frames on row 475; measured from the render.
+LIE_LIFT = [0.0] * 13 + [0.042, 0.056, 0.056, 0.098, 0.197, 0.253, 0.225, 0.155, 0.112, 0.127, 0.141, 0.169, 0.183, 0.211, 0.211,
+                          0.225, 0.225, 0.225, 0.225, 0.225, 0.225, 0.239, 0.253]
+
+
+def c_lie_down(i, n=36):
+    t = 5 * i / (n - 1)
+    k = min(4, int(t))
+    a, b = c_nap(k), c_nap(k + 1)
+    # The web badge has less headroom than the desktop cell. Leave out the floating Zs.
+    p = {bone: {ch: lerp(v, b[bone][ch], smooth(t - k)) for ch, v in channels.items()}
+         for bone, channels in a.items() if not bone.startswith('zzz')}
+    f = (len(LIE_LIFT) - 1) * i / (n - 1)
+    j = min(len(LIE_LIFT) - 2, int(f))
+    p['root']['loc'] = add(p['root']['loc'], (0, 0, lerp(LIE_LIFT[j], LIE_LIFT[j + 1], f - j)))
+    return p
+
+
+def c_get_up(i, n=36):
+    return c_lie_down(n - 1 - i, n)
+
+
+def c_sleep_breathe(i, n=96):
+    p = c_lie_down(35)
+    exhale = 0.5 - 0.5 * math.cos(TAU * i / n)
+    p['chest']['scale'] = lerp(p['chest']['scale'], (0.99, 0.99, 0.985), exhale)
+    p['neck']['rot'] = (2 * exhale, 0, 0)
+    p['props']['core_glow'] -= 0.35 * exhale
+    return p
+
+
+def c_idle_glance(i, n=72):
+    p = c_idle(i, n)
+    turn = math.sin(TAU * i / n)
+    p['neck']['rot'] = (0, 0, 12 * turn)
+    p['head']['rot'] = add(p['head']['rot'], (0, 0, 8 * turn))
+    return p
+
+
+def c_idle_nod(i, n=72):
+    p = c_idle(i, n)
+    p['neck']['rot'] = (9 * bump(i, 12, 50), 0, 0)
+    eyes_blink(p, blink_amount(i, 28, 8))
+    return p
+
+
+def c_idle_stretch(i, n=72):
+    p = c_idle(i, n)
+    reach = bump(i, 8, n - 8)
+    p['arm_R']['wrist'] = add(p['arm_R']['wrist'], (0, 0, 0.65 * reach))
+    p['neck']['rot'] = (-5 * reach, -7 * reach, 0)
+    return p
+
+
+def santa(p, wobble=0.0):
+    """The Christmas look: the crest hides and the Santa hat shows in its place. `wobble` is the hat's turn in degrees."""
+    p['crest']['scale'] = HIDE
+    p['santa_hat'] = {'scale': SHOW, 'rot': (0, wobble, 0)} if wobble else {'scale': SHOW}
+    return p
+
+
+def c_christmas_head_angles(i, n=21):
+    """The web gaze sheet with the Christmas hat: the same 21 head poses, crest hidden, hat on and still."""
+    return santa(c_head_angles(i, n))
+
+
+def c_christmas_idle(i, n=72):
+    return santa(c_idle_glance(i, n), 3 * math.sin(TAU * i / n))
+
+
+# Hat variants of the transitions and the other idle poses. Same motion as the plain clip, same hat as christmas_idle.
+# The hat does not turn while he lies down or sleeps; it rides the head bone through the whole pose.
+def c_christmas_lie_down(i, n=36):
+    return santa(c_lie_down(i, n))
+
+
+def c_christmas_get_up(i, n=36):
+    return santa(c_get_up(i, n))
+
+
+def c_christmas_sleep_breathe(i, n=96):
+    return santa(c_sleep_breathe(i, n))
+
+
+def c_christmas_idle_nod(i, n=72):
+    return santa(c_idle_nod(i, n), 3 * math.sin(TAU * i / n))
+
+
+def c_christmas_idle_stretch(i, n=72):
+    return santa(c_idle_stretch(i, n), 3 * math.sin(TAU * i / n))
+
+
+def c_christmas_present(i, n=72):
+    p = c_christmas_idle(i, n)
+    offer = 0.5 - 0.5 * math.cos(TAU * i / n)
+    p['arm_R']['wrist'] = add(p['arm_R']['wrist'], (0.25 * offer, -0.45 * offer, -0.15 * offer))
+    p['present'] = {'scale': SHOW}
+    return p
+
+
 # name -> (frames, loop, fn, extra json)
 CLIPS = {
     'idle': (72, True, c_idle, {}),
@@ -1057,6 +1168,22 @@ CLIPS = {
 }
 # The d_* clips join CLIPS only when TALOS_DESKTOP=1 (tools/atlas.py and the blend save set it). A plain build.sh run keeps rendering
 # and packing exactly the 8 web clips, so the committed web assets cannot change by accident.
+if os.environ.get('TALOS_SEASONAL') == '1':
+    CLIPS.update({
+        'lie_down': (36, False, c_lie_down, {}),
+        'get_up': (36, False, c_get_up, {}),
+        'sleep_breathe': (96, True, c_sleep_breathe, {}),
+        'idle_glance': (72, True, c_idle_glance, {}),
+        'idle_nod': (72, True, c_idle_nod, {}),
+        'idle_stretch': (72, True, c_idle_stretch, {}),
+        'christmas_idle': (72, True, c_christmas_idle, {}),
+        'christmas_present': (72, True, c_christmas_present, {}),
+        'christmas_lie_down': (36, False, c_christmas_lie_down, {}),
+        'christmas_get_up': (36, False, c_christmas_get_up, {}),
+        'christmas_sleep_breathe': (96, True, c_christmas_sleep_breathe, {}),
+        'christmas_idle_nod': (72, True, c_christmas_idle_nod, {}),
+        'christmas_idle_stretch': (72, True, c_christmas_idle_stretch, {}),
+    })
 if os.environ.get('TALOS_DESKTOP') == '1':
     CLIPS.update(DESKTOP_CLIPS)
 # stills matched against the three reference icons (critic + silhouette score)

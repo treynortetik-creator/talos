@@ -31,7 +31,13 @@ export type {
   WorkerLifecycle,
   WorkerSnapshot,
 } from './interface.ts'
-export { createWorkerLifecycle, type LifecycleClock } from './lifecycle.ts'
+export type { LifecycleClock } from './lifecycle.ts'
+
+// The bridge reads worker events through this entry point. Only the supervisor builds the manager.
+export const createWorkerLifecycle: typeof import('./lifecycle.ts').createWorkerLifecycle = (...args) => {
+  const lifecycle = require('./lifecycle.ts') as typeof import('./lifecycle.ts')
+  return lifecycle.createWorkerLifecycle(...args)
+}
 // and the shared files the runner keeps beside the pane engine (nonce, wake and control)
 export { giveSession, type Handoff, peekHandoff, SDK_HOLD_S, takeHandoff, takeSession } from './switch.ts'
 export { decideControl } from './wake-reader.ts'

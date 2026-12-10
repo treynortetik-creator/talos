@@ -15,6 +15,15 @@ export function auditTo(logPath: string): Audit {
   }
 }
 
+/** The first line of every run: who started it, before any refusal, so "never ran" and "ran and stepped aside" differ in the log. */
+export function auditInvoked(audit: Audit): void {
+  audit('supervise_invoked', {
+    pid: String(process.pid),
+    ppid: String(process.ppid),
+    app: process.env.TALOS_SUPERVISE_APP === '1' ? 'yes' : 'no',
+  })
+}
+
 /**
  * The lock is taken: the one that holds it owns this home. Exit 0 on purpose: a LaunchAgent with KeepAlive SuccessfulExit=false
  * restarts a failure, and a second copy refused with a failure status would be started again and again. A lock nobody could check

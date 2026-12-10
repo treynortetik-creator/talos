@@ -1049,7 +1049,6 @@ describe('the cross-file readers say what they read with // gate-reads: (the pla
   // each test file is [folder, name]: the names are put together, so this file never writes a test file's name out whole
   const READERS = [
     ['apps/bridge/test', 'real-file', 'rollback', 'talos', 'real-claude-permission-hook'],
-    ['apps/relay/test/share', 'doc'],
     ['apps/relay/test', 'deploy-watch'],
     ['apps/web/test/help', 'help-truth'],
     ['packages/protocol/test', 'settings-table'],

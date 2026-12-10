@@ -28,6 +28,7 @@ import { NavScope } from '../cards/nav.tsx'
 import { revealHidden, useNow } from '../cards/util.ts'
 import type { HomeScreenProps } from '../contracts.ts'
 import { HealthBanner } from '../health/HealthBanner.tsx'
+import { useMacMascotState } from '../health/useMacMascotState.ts'
 import { snoozeUntil } from '../inbox/logic.ts'
 import { offerUndo, UndoStrip } from '../inbox/undo.tsx'
 import { readUpTo } from '../threads/readSeq.ts'
@@ -237,9 +238,8 @@ function HomeScreenInner({ navigate }: { navigate: NavigateFunction }) {
     </div>
   )
 
-  const macOnline = useTalos((s) => s.presence.bridge_online)
   const working = model.groups.some((g) => g.id === 'working' && g.rows.length > 0)
-  const mood = !macOnline ? 'worried' : working ? 'working' : 'pleased'
+  const mood = useMacMascotState(working)
 
   const list = (rows: HomeRow[]) => (
     <ul className="incised m-0 list-none divide-y divide-line overflow-hidden rounded-card bg-surface p-1">
@@ -311,7 +311,7 @@ function HomeScreenInner({ navigate }: { navigate: NavigateFunction }) {
                 className="incised mt-5 flex flex-col items-center gap-3.5 rounded-card bg-surface px-6 py-8 text-center"
                 data-testid="home-empty"
               >
-                <Mascot state={mood === 'worried' ? 'worried' : 'pleased'} size={104} name={agent} />
+                <Mascot state={mood === 'working' ? 'pleased' : mood} size={104} name={agent} />
                 <p className="m-0 font-display text-xl font-semibold text-text">Nothing needs you right now.</p>
                 <p className="m-0 max-w-[34ch] text-sm text-text-2">
                   When {agent} needs a yes, a look or an answer, it lands here first.

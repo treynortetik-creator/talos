@@ -4,13 +4,14 @@
 // `send-keys -H` on its own tmux invocation after leaving copy mode, aimed at the pane by its id; never through the read-only
 // control client, and not through key-guard.ts (those are the owner's keys, as at the keyboard). The bytes are never logged.
 import { MAIN_TMUX_SESSION, SHELL_OPENED_PREFIX, ThreadId, TMUX_SOCKET } from '@talos-app/protocol'
+import { resolveOnPath } from '../claude-path.ts'
 import { type BridgeContext, postSystemNotice } from '../context.ts'
 import { cleanDeviceName } from '../enrollment.ts'
 import { configuredRuntime } from '../sdk-thread/default-runtime.ts'
 import { noPanesMarked, TerminalFlip } from '../sdk-thread/terminal-flip.ts'
 import type { PaneIO } from '../session/typed-command.ts'
-import { resolveOnPath, SUPERVISOR_FILES, testSocket } from '../supervisor/cli.ts'
 import { processEnv } from '../supervisor/launch-env.ts'
+import { SUPERVISOR_FILES } from '../supervisor/lock.ts'
 import { isMacAppHome } from '../supervisor/main-config.ts'
 import { runTool } from '../supervisor/proc.ts'
 import {
@@ -19,6 +20,7 @@ import {
   parsePaneState,
   REMOTE_TYPED_OPTION,
   TmuxCommands,
+  testSocket,
 } from '../supervisor/tmux-commands.ts'
 import { writeControl } from '../worker/files.ts'
 import { TermAudit } from './audit.ts'

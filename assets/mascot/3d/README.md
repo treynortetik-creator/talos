@@ -188,3 +188,24 @@ All five are authored at 24 fps and sampled to cells by `loop_cells` in `talos_c
 ones few. The sheet is one row per clip, `LOOP_COLS` wide; its grid is in `companion.json` like the others. The loops carry their own glow in
 the body, so none has an ember cell. `python3 tools/atlas.py build --only loops --out DIR` renders just this sheet (about a minute).
 `companion.json` is written in the committed layout (`dump_manifest`), so a rebuild changes only what changed.
+
+### Web head angles
+
+From this directory, render the gaze poses with
+`blender -b --factory-startup -P talos_build.py -- --render clips --clip head-angles --out /tmp/talos-gaze --cell 512 --super 3`.
+Run `python3 tools/finish.py compose /tmp/talos-gaze /tmp/talos-frames --clip head-angles --cell 512` for the outlined PNGs.
+Pack frames 0001–0021 left to right into seven columns and three rows, using the idle poster's crop and 256 px square cells.
+Rows look up, level and down. Frame 0011 faces forward. Replace `apps/web/public/brand/mascot/talos-head-angles.webp`
+with the lossless sheet: `python3 tools/head_angles.py pack /tmp/talos-frames/head-angles <sheet.webp>` does the packing with the
+shared web crop. To regenerate the labelled interim art from the idle poster, run `python3 tools/head_angles.py`.
+
+The Christmas idle has its own gaze sheet, `talos-christmas-head-angles.webp`: the same 21 poses with the crest hidden and the hat on
+(`c_christmas_head_angles`). Render it the same way with `--clip christmas-head-angles`, then
+`python3 tools/head_angles.py pack /tmp/talos-frames/christmas-head-angles apps/web/public/brand/mascot/talos-christmas-head-angles.webp`.
+`gazeSheets` in `apps/web/src/ui/mascotClips.ts` says which clip uses which sheet; a clip with no sheet keeps its own head.
+
+## Seasonal web clips
+
+Titan can preview one Christmas sample with `TALOS_SEASONAL=1 CLIPS=christmas_idle bash assets/mascot/3d/build.sh` in a render checkout. Get the owner's approval on that sample before rendering the set. The optional actions are `christmas_idle`, `christmas_present`, `lie_down`, `sleep_breathe`, `get_up`, `idle_glance`, `idle_nod`, and `idle_stretch`. Christmas hat variants of the transitions and two of the idles are `christmas_lie_down`, `christmas_get_up`, `christmas_sleep_breathe`, `christmas_idle_nod` and `christmas_idle_stretch` (the hat version of `idle_glance` is `christmas_idle`); each is the plain clip with the crest hidden and the Santa hat shown (`santa()` in `talos_clips.py`).
+
+The web picker in `apps/web/src/ui/mascotClips.ts` plays a pose or a seasonal look only if its stem is listed in `mascotArt`; otherwise it plays the ordinary pose, never another pose's clip. A test keeps `mascotArt` equal to the posters under `apps/web/public/brand/mascot`. To publish approved art, add its PNG poster and alpha MOV/WebM files there as `talos-<stem>.*` (and the same WebM, MOV and WebP under `assets/mascot/web`, with a row in `sizes.json`), then add the stem to `mascotArt`. To add a season, add a row with inclusive local month/day bounds and pose overrides; the switch in Appearance appears once any season has art. A window can cross New Year's Day.

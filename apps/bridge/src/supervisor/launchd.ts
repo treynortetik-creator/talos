@@ -4,14 +4,16 @@
 // injected so a test never reaches the real one. Nothing secret is written: the plist holds the Talos home and a PATH, and the
 // sign-in token stays in its own file in the home (oauth-token.ts).
 import { chmodSync, existsSync, mkdirSync, rmSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, userInfo } from 'node:os'
 import { isAbsolute, join, resolve, sep } from 'node:path'
 import type { CliIO } from '../cli-main.ts'
 import type { BridgeEnv } from '../config.ts'
 import { realFileSync } from '../real-file.ts'
 import { type LaunchctlRunner, noControl, readOr, runCtl, writeAtomic } from '../relay-local-core.ts'
 import { lockHolder } from './cli.ts'
+import { SUPERVISOR_FILES } from './lock.ts'
 import { isMacAppHome, macAppHome, readSupervisorConfig } from './main-config.ts'
+import { auditTo } from './second-owner.ts'
 
 export const SUPERVISE_LABEL = 'com.talos.supervise'
 export const SUPERVISE_PLIST = `${SUPERVISE_LABEL}.plist`
@@ -19,6 +21,8 @@ export const SUPERVISE_PLIST = `${SUPERVISE_LABEL}.plist`
 export const STAND_IN_LABEL = 'com.talos.fleet-supervise'
 /** The old agent is given this long to go (launchd's label, then the supervisor's lock) before the new one is started. */
 export const GONE_WAIT_MS = 30_000
+/** How long install waits, after a kickstart, for the helper's process or lock to show. */
+export const KICKSTART_WAIT_MS = 5_000
 /** Folders a LaunchAgent cannot read without a macOS privacy prompt nobody sees: bun started from there hangs silently. */
 export const PRIVACY_FOLDERS = ['Downloads', 'Desktop', 'Documents']
 
@@ -34,6 +38,8 @@ export type SuperviseLaunchdDeps = {
   /** The bun program and the bridge's cli.ts the agent runs. */
   bun?: string
   cli?: string
+  /** The real user's home (the passwd entry, never $HOME): only an install whose plist is under it may replace a job loaded from elsewhere. */
+  realHome?: string
   /** True while a supervisor holds supervisor.lock for this home. */
   lockHeld?: (home: string) => boolean
 }
@@ -234,6 +240,20 @@ export async function cmdSuperviseLaunchd(
     const r = await ctl(['print', label])
     return r.code === 0 ? (/^\s*pid = (\d+)/m.exec(r.stdout)?.[1] ?? null) : undefined
   }
+  // #1277: the label is global to the user, a plist file is not. Only an install whose plist is the REAL user's
+  // (~/Library/LaunchAgents of the passwd entry, never $HOME) may replace a job loaded from another file (a scratch plist, even a deleted
+  // one); every other HOME (a scratch one, a test, a sandbox) leaves that job alone.
+  const realHome = deps.realHome ?? userInfo().homedir
+  const isOwners = real(path) === real(join(realHome, 'Library/LaunchAgents', SUPERVISE_PLIST))
+  /** The plist file the loaded job came from, when it differs from this caller's plist; undefined when it matches or is not said. */
+  const loadedElsewhere = async (): Promise<string | undefined> => {
+    const from = /^\s*path = (.+)$/m.exec((await ctl(['print', svc])).stdout)?.[1]?.trim()
+    return from !== undefined && real(from) !== real(path) ? from : undefined
+  }
+  const refuseForeign = (from: string, what: string) =>
+    io.err(
+      `talos-app supervise launchd: ${SUPERVISE_LABEL} is loaded from another LaunchAgent file (${from}), not ${path}; this Talos home is not the user's own, so ${what} nothing was changed.`,
+    )
   const fail = (what: string, code: number | null) => `launchctl ${what} failed (exit ${code})`
 
   if (sub === 'status') {
@@ -267,6 +287,11 @@ export async function cmdSuperviseLaunchd(
 
   if (sub === 'off') {
     const offPlist = readOr(path)
+    const offFrom = (await loaded(svc)) ? await loadedElsewhere() : undefined
+    if (offFrom !== undefined && !isOwners) {
+      refuseForeign(offFrom, 'off would stop the helper that is not this home’s;')
+      return 1
+    }
     if (await loaded(svc)) {
       const r = await ctl(['bootout', svc])
       if (r.code !== 0) {
@@ -374,10 +399,16 @@ export async function cmdSuperviseLaunchd(
   }
 
   const isLoaded = await loaded(svc)
+  const foreignFrom = isLoaded ? await loadedElsewhere() : undefined
+  if (foreignFrom !== undefined && !isOwners) {
+    refuseForeign(foreignFrom, 'this install would replace the helper that is not this home’s;')
+    return 1
+  }
   const same = readOr(path) === text
   mkdirSync(unitDir, { recursive: true })
   mkdirSync(logs, { recursive: true })
-  if (isLoaded && same) {
+  // a job loaded from another file is replaced even when this plist is unchanged: kicking it would run the wrong home
+  if (isLoaded && same && foreignFrom === undefined) {
     chmodSync(path, 0o644)
     // loaded with no process while nobody owns the lock: it exited 0 earlier (a second owner, unreadable settings) and KeepAlive will not
     // start it again, so start it now
@@ -385,6 +416,30 @@ export async function cmdSuperviseLaunchd(
       const k = await ctl(['kickstart', svc])
       if (k.code !== 0) {
         io.err(`talos-app supervise launchd: ${fail('kickstart', k.code)}; the helper is loaded but not running.`)
+        return 1
+      }
+      // #1277: launchctl exits 0 once launchd accepted the kickstart, even when the job then dies or never runs. Look for the process
+      // (or the lock it takes) and, when neither shows, say so where the owner reads: stderr, and supervisor.log beside Main's lines.
+      const until = io.now() + KICKSTART_WAIT_MS
+      let started = false
+      for (;;) {
+        if ((await pidOf(svc)) != null || lockHeld(home)) {
+          started = true
+          break
+        }
+        if (io.now() >= until) break
+        await io.sleep(500)
+      }
+      if (!started) {
+        const lastExit = /last exit (?:code|status) = (\S+)/.exec((await ctl(['print', svc])).stdout)?.[1] ?? 'unknown'
+        const line = `a kickstart was accepted (exit 0) but no supervisor process or lock appeared within ${KICKSTART_WAIT_MS / 1000} s; launchd's last exit status: ${lastExit}`
+        try {
+          mkdirSync(home, { recursive: true })
+          auditTo(join(home, SUPERVISOR_FILES.log))('kickstart_no_start', { why: line })
+        } catch {
+          // the message below still says it
+        }
+        io.err(`talos-app supervise launchd: the helper did not start: ${line}. See ${logs}/supervise.err.log`)
         return 1
       }
       io.out(`The background helper was loaded but not running; it is started for ${home}.`)

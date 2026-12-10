@@ -43,6 +43,8 @@ export async function synthesize(
   id: string,
   warm?: TtsWarm,
   route?: TtsRoute,
+  /** The kinds of step that failed earlier in the same message: skipped while another step is left, each failure added. */
+  failed?: Set<TtsStep['kind']>,
 ): Promise<TtsResult> {
   const said = text.startsWith('-') ? ` ${text}` : text /* never starts with '-': no flag injection */
   if (!route) {
@@ -59,9 +61,13 @@ export async function synthesize(
   const steps = route.steps()
   if (steps.length === 0) return { ok: false, reason: 'no TTS command configured' }
   let first: TtsResult | undefined
-  for (const step of steps) {
+  // a step that failed earlier in this message is not paid for again (a dead first voice's timeout on every piece is the
+  // silence between pieces); when every step has failed, all are tried again
+  const fresh = failed ? steps.filter((s) => !failed.has(s.kind)) : steps
+  for (const step of fresh.length > 0 ? fresh : steps) {
     const res = await runStep(env, p, said, id, step, route)
     if (res.ok) return res
+    failed?.add(step.kind)
     first ??= res // the reason the owner's first choice gave
   }
   return first ?? { ok: false, reason: 'no TTS command configured' }

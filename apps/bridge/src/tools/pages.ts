@@ -11,7 +11,7 @@ import { AnswerLostError } from '../transport.ts'
 import { hubPage } from '../worker/hub-files.ts'
 import { fail, needStr, ok, postThreadArg, str, ToolError, threadProps } from './common.ts'
 import { OWN_THREAD, type ToolRecord } from './define.ts'
-import { deliverAgentMessage, workerOpts } from './send.ts'
+import { deliverAgentMessage, snapshotUnanswered, workerOpts } from './send.ts'
 
 /**
  * Pages the relay holds whose thread row the agent has not seen posted: the answer to the publish was lost, or the row failed to
@@ -71,6 +71,8 @@ export const publishPage: ToolRecord = {
   async handler(ctx, args) {
     try {
       const threadId = postThreadArg(ctx, args)
+      // before the first await: a message the owner sends while the page publishes is not answered by this post
+      const settles = snapshotUnanswered(ctx, threadId)
       const title = needStr(args, 'title')
       if (!PageTitle.safeParse(title).success)
         throw new ToolError(`title must be one line of 1 to ${PAGE_LIMITS.titleChars} characters`)
@@ -117,7 +119,7 @@ export const publishPage: ToolRecord = {
           page: { page_id: out.data.page_id, title, version: out.data.version },
         }
         try {
-          await deliverAgentMessage(ctx, message, {})
+          await deliverAgentMessage(ctx, message, { settles })
           rowOwed.delete(key)
         } catch (e) {
           // the page is published either way: say so, so the agent does not publish it again

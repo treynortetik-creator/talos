@@ -375,3 +375,12 @@ export function saysGone(status: number, stderr: string, timedOut: boolean): boo
 export function saysServerWentAway(status: number, stderr: string, timedOut: boolean): boolean {
   return status !== 0 && !timedOut && stderr.includes('server exited unexpectedly')
 }
+
+/** The test seam's private tmux server, refused unless it is a plain name (and never the owner's `default`). */
+export function testSocket(audit: (e: string, f?: Record<string, string>) => void): string | undefined | null {
+  const s = process.env.TALOS_SUPERVISOR_TMUX_SOCKET
+  if (s === undefined || s === '') return undefined
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(s) || s === 'default') return null
+  audit('test_socket', { socket: s })
+  return s
+}

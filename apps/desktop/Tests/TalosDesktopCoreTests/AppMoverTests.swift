@@ -87,9 +87,80 @@ struct AppMoverTests {
   /// The new copy is 0.1.8; the destination's is what each test sets.
   private func fresh() throws -> (World, String, String, String) {
     let w = try World()
-    let src = try w.app(w.home + "/Downloads/Talos.app", marker: "new")
+    let src = try w.app(w.home + "/Desktop/Talos.app", marker: "new")
     let dest = w.home + "/Applications/Talos.app"
     return (w, src, dest, w.home + "/Applications")
+  }
+
+  /// Every path the mover hands to the seam, whatever the step.
+  private func recording(_ w: World, into seen: Seen) -> AppMover.Seam {
+    var s = w.seam()
+    let (exists, makeDir, copy, strip, trash, rename, remove, facts, writable) = (s.exists, s.makeDir, s.copy, s.stripQuarantine, s.trash, s.rename, s.remove, s.facts, s.isWritableDir)
+    s.exists = { seen.paths.append($0); return exists($0) }
+    s.makeDir = { seen.paths.append($0); return makeDir($0) }
+    s.copy = { seen.paths.append($0); try copy($0, $1) }
+    s.stripQuarantine = { seen.paths.append($0); return strip($0) }
+    s.trash = { seen.paths.append($0); seen.trashed.append($0); return trash($0) }
+    s.rename = { seen.paths.append($0); try rename($0, $1) }
+    s.remove = { seen.paths.append($0); remove($0) }
+    s.facts = { seen.paths.append($0); return facts($0) }
+    s.isWritableDir = { seen.paths.append($0); return writable($0) }
+    return s
+  }
+  private final class Seen { var paths: [String] = []; var trashed: [String] = [] }
+
+  @Test func aCopyRunFromDownloadsIsCopiedAndLeftThereNotTrashed() throws {
+    let w = try World()
+    defer { w.cleanUp() }
+    let src = try w.app(w.home + "/Downloads/Talos.app", marker: "new")
+    let seen = Seen()
+    let r = AppMover.move(from: src, home: w.home, seam: recording(w, into: seen), tag: "d1")
+    #expect(r == .moved(to: w.home + "/Applications/Talos.app", originalTrashed: false))
+    #expect(seen.trashed.isEmpty && w.trashed().isEmpty, "nothing was put in the Trash")
+    #expect(w.marker(src) == "new" && w.marker(w.home + "/Applications/Talos.app") == "new", "the download stays, the copy is in place")
+  }
+
+  @Test func aSourceInsideASubfolderOfDownloadsIsLeftToo() throws {
+    let w = try World()
+    defer { w.cleanUp() }
+    let src = try w.app(w.home + "/Downloads/talos-0.1.8/Talos.app", marker: "new")
+    let seen = Seen()
+    _ = AppMover.move(from: src, home: w.home, seam: recording(w, into: seen), tag: "d2")
+    #expect(seen.trashed.isEmpty && w.marker(src) == "new")
+  }
+
+  @Test func aFolderThatOnlyStartsWithTheNameDownloadsIsStillTrashed() throws {
+    let w = try World()
+    defer { w.cleanUp() }
+    let src = try w.app(w.home + "/Downloads-old/Talos.app", marker: "new")
+    let seen = Seen()
+    let r = AppMover.move(from: src, home: w.home, seam: recording(w, into: seen), tag: "d3")
+    #expect(r == .moved(to: w.home + "/Applications/Talos.app", originalTrashed: true) && seen.trashed == [src])
+  }
+
+  @Test func aSourceElsewhereIsStillTrashedAfterTheMove() throws {
+    let (w, src, _, _) = try fresh()
+    defer { w.cleanUp() }
+    let seen = Seen()
+    _ = AppMover.move(from: src, home: w.home, seam: recording(w, into: seen), tag: "d4")
+    #expect(seen.trashed == [src])
+  }
+
+  @Test func nothingTouchesTheDownloadsFolderItselfAndNoCodeForTheTidyIsLeft() throws {
+    let w = try World()
+    defer { w.cleanUp() }
+    let src = try w.app(w.home + "/Downloads/Talos.app", marker: "new")
+    let seen = Seen()
+    _ = AppMover.move(from: src, home: w.home, seam: recording(w, into: seen), tag: "d5")
+    #expect(!seen.paths.contains(w.home + "/Downloads"), "the folder itself is never asked about or listed")
+    // the tidy that listed the folder after a move is gone from the sources
+    let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
+    var offenders: [String] = []
+    for case let u as URL in FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)! where u.pathExtension == "swift" {
+      let text = (try? String(contentsOf: u, encoding: .utf8)) ?? ""
+      if ["DownloadTidy", "MoveMarker"].contains(where: text.contains) { offenders.append(u.lastPathComponent) }
+    }
+    #expect(offenders.isEmpty, "still mentions the tidy: \(offenders)")
   }
 
   @Test func theDestinationIsOnlyTheOwnersApplicationsFolderAndItIsMadeWhenMissing() throws {

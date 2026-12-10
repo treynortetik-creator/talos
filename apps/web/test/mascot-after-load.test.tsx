@@ -11,7 +11,11 @@ afterEach(() => {
 })
 
 it('before the load event: the still, no video; after it: the clip', async () => {
-  vi.stubGlobal('matchMedia', (q: string) => ({ matches: false, media: q }) as MediaQueryList)
+  vi.stubGlobal(
+    'matchMedia',
+    (q: string) =>
+      ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList,
+  )
   const real = Object.getOwnPropertyDescriptor(Document.prototype, 'readyState')
   Object.defineProperty(document, 'readyState', { configurable: true, get: () => 'loading' })
   try {

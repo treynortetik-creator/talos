@@ -10,7 +10,7 @@ import { t } from '@talos-app/testkit'
 import { claudeConfigDir } from '../src/claude-dir.ts'
 import { STOP_LINE } from '../src/router/stop-reason-words.ts'
 import { transcriptPath } from '../src/router/worker-context.ts'
-import { deliverAgentMessage } from '../src/tools/send.ts'
+import { deliverAgentMessage, snapshotUnanswered } from '../src/tools/send.ts'
 import { eventually, type Harness, sleep, startHarness, tempHome, waitFor } from './helpers.ts'
 
 setDefaultTimeout(t(30_000))
@@ -316,8 +316,12 @@ describe('one push per turn end, through the hub', () => {
       via: 'app',
       created_at: new Date().toISOString(),
     })
-    await deliverAgentMessage(x.bridge.ctx, msg('general', 'Main one.'), {})
-    await deliverAgentMessage(x.bridge.ctx, msg('shared_one', 'Shared one.'), {})
+    await deliverAgentMessage(x.bridge.ctx, msg('general', 'Main one.'), {
+      settles: snapshotUnanswered(x.bridge.ctx, 'general'),
+    })
+    await deliverAgentMessage(x.bridge.ctx, msg('shared_one', 'Shared one.'), {
+      settles: snapshotUnanswered(x.bridge.ctx, 'shared_one'),
+    })
     x.bridge.optionCTick()
     await quiet()
     expect(pushes(x)).toEqual(['reply general: Main one.', 'reply shared_one: Shared one.'])

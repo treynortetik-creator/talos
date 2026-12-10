@@ -28,7 +28,15 @@ struct SdkMainStopTests {
     #expect(SdkMainStop.read(file(startId: "a", at: base), notBefore: base, ignoringStartId: "a") == nil)
     #expect(SdkMainStop.read(file(startId: "b", at: base), notBefore: base, ignoringStartId: "a")?.startId == "b")
     #expect(SdkMainStop.read(file(at: base), notBefore: base, ignoringStartId: "a")?.reason == "start_failed", "no id on file: the time rule decides")
-    #expect(SdkMainStop.startId(of: file(phase: "running", reason: nil, startId: "c", at: base)) == "c" && SdkMainStop.startId(of: nil) == nil)
+    #expect(SdkMainStop.startId(of: file(startId: "c", at: base)) == "c" && SdkMainStop.startId(of: nil) == nil)
+  }
+
+  /// R2-1 (#1216): only a stop names an old attempt to ignore. A start still running is the one a wait follows, so its id must not be skipped.
+  @Test func theStartIdToIgnoreIsTakenOnlyFromAFailureStopOnFile() {
+    #expect(SdkMainStop.startId(of: file(phase: "starting", reason: nil, startId: "x", at: base)) == nil)
+    #expect(SdkMainStop.startId(of: file(phase: "running", reason: nil, startId: "x", at: base)) == nil)
+    #expect(SdkMainStop.startId(of: file(reason: "user", startId: "x", at: base)) == nil, "the owner's stop is not a failure to report")
+    #expect(SdkMainStop.startId(of: file(reason: "crash_loop", startId: "x", at: base)) == "x")
   }
 
   @Test func aConnectionNoteIsSaidInTheOwnersWordsAndOtherNotesAsTheyAre() {

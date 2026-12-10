@@ -71,11 +71,71 @@
   "json_kb": 0.4,
   "frames": 32
  },
+ "lie_down": {
+  "webp_kb": 287.7,
+  "webm_kb": 192.4,
+  "mov_kb": 237.9,
+  "frames": 36
+ },
+ "get_up": {
+  "webp_kb": 287.8,
+  "webm_kb": 193.1,
+  "mov_kb": 253.2,
+  "frames": 36
+ },
+ "sleep_breathe": {
+  "webp_kb": 495.3,
+  "webm_kb": 54.5,
+  "mov_kb": 405.6,
+  "frames": 96
+ },
+ "christmas_idle": {
+  "webp_kb": 680.5,
+  "webm_kb": 190.6,
+  "mov_kb": 436.5,
+  "frames": 72
+ },
+ "christmas_present": {
+  "webp_kb": 683.7,
+  "webm_kb": 202.8,
+  "mov_kb": 440.4,
+  "frames": 72
+ },
+ "christmas_lie_down": {
+  "webp_kb": 269.6,
+  "webm_kb": 183.1,
+  "mov_kb": 236.8,
+  "frames": 36
+ },
+ "christmas_get_up": {
+  "webp_kb": 270.1,
+  "webm_kb": 183.0,
+  "mov_kb": 250.5,
+  "frames": 36
+ },
+ "christmas_sleep_breathe": {
+  "webp_kb": 453.4,
+  "webm_kb": 46.9,
+  "mov_kb": 366.4,
+  "frames": 96
+ },
+ "christmas_idle_nod": {
+  "webp_kb": 679.8,
+  "webm_kb": 181.7,
+  "mov_kb": 431.5,
+  "frames": 72
+ },
+ "christmas_idle_stretch": {
+  "webp_kb": 678.5,
+  "webm_kb": 214.0,
+  "mov_kb": 446.9,
+  "frames": 72
+ },
  "_total": {
   "sheet_kb": 5314.4,
-  "webp_kb": 3716.1,
-  "webm_kb": 1281.5,
-  "mov_kb": 2605.9,
+  "webp_kb": 8502.5,
+  "webm_kb": 2923.6,
+  "mov_kb": 6111.6,
   "json_kb": 4.3
  }
 }

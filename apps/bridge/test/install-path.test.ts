@@ -15,6 +15,7 @@ import {
 import { isAbsolute, join, resolve } from 'node:path'
 import { t } from '@talos-app/testkit'
 import { tempHome, writeKit } from './helpers.ts'
+import { spawnLimited } from './install-spawn.ts'
 
 // every test here runs the real install.sh (bash, bun, id, a few forks) in a synchronous spawn: the runner's 20 s default only catches a hang,
 // and on a loaded machine one install alone can pass it, so the default scales with the machine like the other real-process tests
@@ -55,7 +56,7 @@ function install(opts: {
   const args = opts.args ?? []
   const pinned = opts.autoPick || args.includes('--bin-dir') ? [] : ['--bin-dir', opts.path.split(':')[0] as string]
   const extraEnv = opts.fakeUid === undefined ? {} : { TALOS_APP_TEST_ID: join(idStub(opts.fakeUid), 'id') }
-  const r = Bun.spawnSync(
+  const r = spawnLimited(
     [
       'bash',
       opts.script ?? INSTALL,
@@ -104,7 +105,7 @@ describe('install.sh wrapper', () => {
     expect(r.out).toContain(`checked: ${w} runs`)
     expect(r.out).not.toContain('alias') // no alias instruction any more
     // run it the way a new terminal would: a clean environment that only knows the PATH
-    const run = Bun.spawnSync(['talos-app', 'help'], { env: { PATH: path, HOME: home }, stdout: 'pipe' })
+    const run = spawnLimited(['talos-app', 'help'], { env: { PATH: path, HOME: home }, stdout: 'pipe' })
     expect(run.exitCode).toBe(0)
     expect(run.stdout.toString()).toContain('start [--agent-dir <dir>]')
   })
@@ -181,7 +182,7 @@ describe('install.sh wrapper', () => {
     // the agent folder has a .env, as a real one does (keys for its own tools)
     writeFileSync(join(r.agent, '.env'), 'ANTHROPIC_API_KEY=sk-test-should-not-leak\nSECRET_X=hunter2\n')
     writeKit(r.agent) // start refuses a folder without the kit
-    const run = Bun.spawnSync(['talos-app', 'start', '--agent-dir', r.agent], {
+    const run = spawnLimited(['talos-app', 'start', '--agent-dir', r.agent], {
       cwd: r.agent,
       env: { PATH: `${bin}:${claudeDir}:/usr/bin:/bin`, HOME: home },
       stdout: 'pipe',
@@ -200,7 +201,7 @@ describe('install.sh wrapper', () => {
     const custom = join(tempHome('talos-customhome-'), 'my app home')
     const r = install({ home, path: `${bin}:/usr/bin:/bin`, args: ['--home', custom] })
     expect(r.code).toBe(0)
-    const run = Bun.spawnSync(['talos-app', 'status', '--json'], {
+    const run = spawnLimited(['talos-app', 'status', '--json'], {
       env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home },
       stdout: 'pipe',
       stderr: 'pipe',
@@ -209,7 +210,7 @@ describe('install.sh wrapper', () => {
     const out = run.stdout.toString() + run.stderr.toString()
     expect(out).not.toContain('run talos-app init')
     expect(out).not.toContain('no relay URL')
-    const text = Bun.spawnSync(['talos-app', 'status'], {
+    const text = spawnLimited(['talos-app', 'status'], {
       env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home },
       stdout: 'pipe',
       stderr: 'pipe',
@@ -218,7 +219,7 @@ describe('install.sh wrapper', () => {
     expect(t).not.toContain('run talos-app init')
     expect(t).toMatch(/bridge key id: [0-9a-f]{8,}/)
     // an explicit TALOS_APP_HOME in the environment still wins
-    const other = Bun.spawnSync(['talos-app', 'status'], {
+    const other = spawnLimited(['talos-app', 'status'], {
       env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, TALOS_APP_HOME: join(home, 'elsewhere') },
       stdout: 'pipe',
       stderr: 'pipe',
@@ -239,7 +240,7 @@ describe('install.sh wrapper', () => {
     expect(r.code).toBe(0)
     expect(r.err).not.toContain('did not run')
     expect(r.out).toContain(`checked: ${join(bin, 'talos-app')} runs`)
-    const run = Bun.spawnSync([join(bin, 'talos-app'), 'help'], {
+    const run = spawnLimited([join(bin, 'talos-app'), 'help'], {
       env: { PATH: '/usr/bin:/bin', HOME: home },
       stdout: 'pipe',
     })
@@ -363,7 +364,7 @@ describe('install.sh wrapper', () => {
         .replace(/^export TALOS_APP_HOME\n/m, ''),
     )
     const agent = tempHome('talos-agent-')
-    const r = Bun.spawnSync(
+    const r = spawnLimited(
       ['bash', INSTALL, '--agent-dir', agent, '--relay-url', 'https://relay.example.com', '--bin-dir', bin],
       {
         env: { PATH: path, HOME: fake, SHELL: '/bin/zsh' },

@@ -79,13 +79,22 @@ describe('first run', () => {
     const c = setup()
     markFirstRun()
     await runFirstRun(c)
-    expect(sessionStorage.getItem('talos.firstRun')).toBeNull()
+    expect(localStorage.getItem('talos.firstRun')).toBeNull()
     expect(sessionStorage.getItem('talos.firstRunCard')).toBe('1')
     vi.resetModules() // a reload: the module reads sessionStorage again
     const again = await import('../../src/features/agent-config/firstRun.ts')
     expect(again.useFirstRun.getState()).toEqual({ stage: null, card: true })
     expect(await again.runFirstRun(c)).toBe(false)
     expect(texts(c, SETUP_KICKOFF)).toHaveLength(1)
+  })
+
+  it('Welcome closed unstarted: a new tab (empty sessionStorage) still has first run due', async () => {
+    markFirstRun()
+    expect(useFirstRun.getState().stage).toBe('pending')
+    sessionStorage.clear() // a new tab of the same browser profile starts with empty sessionStorage
+    vi.resetModules()
+    const again = await import('../../src/features/agent-config/firstRun.ts')
+    expect(again.useFirstRun.getState().stage).toBe('pending')
   })
 
   it('a kickoff that failed is sent again at the next try, though the thread it made is there', async () => {
@@ -109,7 +118,7 @@ describe('first run', () => {
     const c = setup()
     c.store.setState({ relayFeatures: [] }) // older relay: use the original setup flow
     firstPinned()
-    expect(sessionStorage.getItem('talos.firstRun')).toBe('pending')
+    expect(localStorage.getItem('talos.firstRun')).toBe('pending')
     renderWith(<FirstRunGate />, c)
     await waitFor(() => expect(texts(c, SETUP_KICKOFF)).toHaveLength(1))
   })

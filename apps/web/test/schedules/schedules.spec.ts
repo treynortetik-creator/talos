@@ -106,6 +106,7 @@ test.describe('list', () => {
     await expect(sw).toBeChecked()
     await sw.click()
     await expect(page.getByTestId('schedule-row-daily-summary')).toContainText('Paused')
+    await expect.poll(async () => (await sent(page)).some((x) => x.type === 'schedule.control')).toBe(true)
     const frame = (await sent(page)).filter((f) => f.type === 'schedule.control').at(-1) as Record<string, unknown>
     expect(frame).toMatchObject({ action: 'pause', schedule_id: 'daily-summary' })
     expect(await verifyOwnerFrame(frame, await jwk(page))).toBe(true)
@@ -175,6 +176,7 @@ test.describe('review fixes', () => {
     expect(text.match(/On events/g)).toHaveLength(1)
     await sw.click()
     await expect(page.getByTestId('proposal-sheet')).toBeVisible()
+    await expect.poll(async () => (await sent(page)).some((x) => x.type === 'schedule.patch')).toBe(true)
     const patch = (await sent(page)).filter((f) => f.type === 'schedule.patch').at(-1) as {
       change: Record<string, unknown>
     }
@@ -230,6 +232,7 @@ test.describe('detail', () => {
     await open(page, '/schedules/daily-summary')
     await page.getByRole('button', { name: /Ran/ }).first().click()
     await expect(page.getByTestId('report-sheet')).toContainText('Fake report')
+    await expect.poll(async () => (await sent(page)).some((x) => x.type === 'schedule.get')).toBe(true)
     const get = (await sent(page)).filter((f) => f.type === 'schedule.get').at(-1)
     expect(get).toMatchObject({ report_run_id: 'r_01JBF3V7Q8K2M4N6P8R0S2T4AA' })
   })
@@ -312,6 +315,7 @@ test.describe('detail', () => {
     const sheet = page.getByTestId('proposal-sheet')
     await expect(sheet.locator('[data-card-state="pending"]')).toBeVisible()
     await expect(sheet).toContainText('Review outside change')
+    await expect.poll(async () => (await sent(page)).some((x) => x.type === 'schedule.patch')).toBe(true)
     const f = (await sent(page)).filter((x) => x.type === 'schedule.patch').at(-1) as {
       change: Record<string, unknown>
     }
@@ -346,6 +350,7 @@ test.describe('create and edit', () => {
     await page.getByRole('button', { name: 'Edit', exact: true }).click()
     await page.getByLabel('Name').fill('Morning summary')
     await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect.poll(async () => (await sent(page)).some((x) => x.type === 'schedule.patch')).toBe(true)
     const patch = (await sent(page)).filter((f) => f.type === 'schedule.patch').at(-1) as {
       change: { op: string; id: string; base_etag: string; set: Record<string, unknown> }
     }
@@ -391,6 +396,7 @@ test.describe('create and edit', () => {
     await expect(
       page.locator('[data-card-state="sending"], [data-card-state="done"], [data-card-state="resolved"]').first(),
     ).toBeVisible()
+    await expect.poll(async () => (await sent(page)).some((x) => x.type === 'card.resolve')).toBe(true)
     const resolve = (await sent(page)).filter((f) => f.type === 'card.resolve').at(-1)
     expect(resolve).toMatchObject({ action: 'primary' })
   })
@@ -460,6 +466,7 @@ test.describe('create and edit', () => {
       'macOS can block background runs after Claude Code updates.',
     )
     await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect.poll(async () => (await sent(page)).some((x) => x.type === 'schedule.patch')).toBe(true)
     const patch = (await sent(page)).filter((f) => f.type === 'schedule.patch').at(-1) as {
       change: { op: string; draft: Record<string, unknown> }
     }
@@ -584,8 +591,9 @@ test.describe('health banner and fix sheets', () => {
     await open(page, '/schedules', { variant: 'pausedAll' })
     await expect(page.getByTestId('health-banner')).toContainText('Scheduler paused. Nothing runs on its own.')
     await page.getByTestId('health-banner').getByRole('button', { name: 'Resume' }).click()
-    const f = (await sent(page)).filter((x) => x.type === 'schedule.control').at(-1)
-    expect(f).toMatchObject({ action: 'resume_all', schedule_id: null })
+    await expect
+      .poll(async () => (await sent(page)).filter((x) => x.type === 'schedule.control').at(-1))
+      .toMatchObject({ action: 'resume_all', schedule_id: null })
     await expect(page.getByTestId('health-banner')).toHaveCount(0)
   })
 

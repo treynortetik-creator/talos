@@ -10,11 +10,16 @@
 // slow connection or a slow media stack held a whole page's load for seconds. Until then (and whenever it may not play) the
 // still shows.
 import { type CSSProperties, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { PHONE_QUERY, useMediaQuery } from '../features/settings/useMedia.ts'
 import { cn } from './cn.ts'
+import { gazeSheets, type MascotState, pickClip, statePose } from './mascotClips.ts'
+import { useMascotGaze } from './useMascotGaze.ts'
+import { useLocalDate, useMascotPose, useSeasonalActive } from './useMascotLook.ts'
 
-export type MascotState = 'pleased' | 'working' | 'beaming' | 'worried' | 'listening' | 'speaking'
+export type { MascotState } from './mascotClips.ts'
 
 const LABEL: Record<MascotState, string> = {
+  sleeping: 'is sleeping',
   pleased: 'is ready',
   working: 'is working',
   beaming: 'is delighted',
@@ -23,21 +28,9 @@ const LABEL: Record<MascotState, string> = {
   speaking: 'is speaking',
 }
 
-type ClipName = 'idle' | 'working' | 'talking' | 'beaming' | 'worried'
-
-/** The clip each state plays. `beaming` and `worried` play once and hold their last frame. */
-const CLIP: Record<MascotState, ClipName> = {
-  pleased: 'idle',
-  listening: 'idle',
-  working: 'working',
-  speaking: 'talking',
-  beaming: 'beaming',
-  worried: 'worried',
-}
-const ONCE = new Set<ClipName>(['beaming', 'worried'])
-
+const ONCE = new Set(['beaming', 'worried', 'lie_down', 'get_up'])
 const BASE = '/brand/mascot/talos'
-export const mascotStill = (state: MascotState) => `${BASE}-${CLIP[state]}.png`
+export const mascotStill = (state: MascotState) => `${BASE}-${pickClip(statePose[state], new Date(), false).asset}.png`
 
 /** Apple WebKit (Safari, every iOS browser) plays HEVC with alpha but not VP9 alpha; everyone else the reverse. */
 function appleWebKit(): boolean {
@@ -48,7 +41,9 @@ function appleWebKit(): boolean {
   }
 }
 export function mascotSource(state: MascotState, apple = appleWebKit()): { src: string; type: string } {
-  const clip = CLIP[state]
+  return clipSource(pickClip(statePose[state], new Date(), false).asset, apple)
+}
+function clipSource(clip: string, apple = appleWebKit()) {
   return apple
     ? { src: `${BASE}-${clip}.mov`, type: 'video/quicktime' }
     : { src: `${BASE}-${clip}.webm`, type: 'video/webm' }
@@ -60,6 +55,13 @@ function prefersReducedMotion(): boolean {
   } catch {
     return false
   }
+}
+
+function onMotionChange(update: () => void) {
+  const query = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)')
+  if (!query) return () => {}
+  query.addEventListener?.('change', update)
+  return () => query.removeEventListener?.('change', update)
 }
 
 // ---- not before the page has loaded --------------------------------------------------------------------------------
@@ -156,41 +158,60 @@ export function Mascot({
 }) {
   const root = useRef<HTMLSpanElement | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
-  const clip = CLIP[state]
-  const wants = animate && failed !== clip && !prefersReducedMotion()
+  const reduced = useSyncExternalStore(onMotionChange, prefersReducedMotion, () => true)
+  // The mascot is never on the phone (owner, 2026-12-08): at phone width nothing is drawn, no still, no clip, no gaze.
+  const phone = useMediaQuery(PHONE_QUERY)
+  // The resting pose keeps its turn even when its clip failed to load: the gaze sheet is a still, not a clip.
+  const wants = !phone && animate && !reduced && (statePose[state] === 'idle' || failed !== state)
   const loaded = usePageLoaded()
   const turn = useClipTurn(size, wants, root) && loaded
-  const still = mascotStill(state)
+  const { pose, ended } = useMascotPose(state, turn)
+  const clip = pickClip(pose, useLocalDate(), useSeasonalActive())
+  // The head follows the cursor only over a clip whose head a gaze sheet draws: the plain idle, and the Christmas idle with its hat.
+  const sheet = gazeSheets.get(clip.name)
+  const frame = useMascotGaze(root, turn && sheet !== undefined)
+  if (phone) return null
+  const still = `${BASE}-${clip.asset}.png`
   const style: CSSProperties & Record<string, string | number> = { width: size, height: size }
   if (state === 'speaking' && level !== undefined) style['--mascot-level'] = Math.max(0, Math.min(1, level))
   const a11y = decorative
     ? ({ 'aria-hidden': true } as const)
     : ({ role: 'img', 'aria-label': `${name} ${LABEL[state]}` } as const)
-  const source = mascotSource(state)
+  const source = clipSource(clip.asset)
   return (
     <span
       ref={root}
       className={cn('mascot', size >= 64 && 'mascot-lg', `mascot-${state}`, className)}
       data-state={state}
-      data-clip={turn ? clip : undefined}
+      data-clip={turn ? clip.asset : undefined}
+      data-pose={clip.name}
+      data-season={clip.season}
       style={style}
       {...a11y}
     >
-      {turn ? (
+      {frame !== null ? (
+        <span
+          aria-hidden="true"
+          className="mascot-gaze"
+          data-sheet={sheet}
+          style={{ backgroundPosition: `${((frame % 7) * 100) / 6}% ${Math.floor(frame / 7) * 50}%` }}
+        />
+      ) : turn && failed !== state ? (
         <video
-          key={source.src}
+          key={clip.name}
           poster={still}
           width={size}
           height={size}
           autoPlay
-          loop={!ONCE.has(clip)}
+          loop={!ONCE.has(pose)}
+          onEnded={ended}
           muted
           playsInline
           preload="auto"
           disablePictureInPicture
-          onError={() => setFailed(clip)}
+          onError={() => setFailed(state)}
         >
-          <source src={source.src} type={source.type} onError={() => setFailed(clip)} />
+          <source src={source.src} type={source.type} onError={() => setFailed(state)} />
         </video>
       ) : (
         <img src={still} alt="" width={size} height={size} draggable={false} />

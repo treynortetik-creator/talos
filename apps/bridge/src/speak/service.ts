@@ -25,17 +25,18 @@ import type { Logger } from '../log.ts'
 import type { MediaStore } from '../media.ts'
 import { say as hostSay } from '../owner-words.ts'
 import { readRegularFile } from '../safe-open.ts'
-import { AUDIO_MIME, SPEAK_CACHE_PREFIX, synthesize, type TtsResult } from '../tts.ts'
+import { AUDIO_MIME, SPEAK_CACHE_PREFIX, synthesize, type TtsResult, type TtsStep } from '../tts.ts'
 import type { SpeakBody } from '../v2-seams.ts'
 import type { VoiceRoute } from '../voice/route.ts'
 import { audioDurationMs, canJoin, joinAudio, joinable } from './audio-join.ts'
 import { speakChunks } from './chunks.ts'
+import { PieceGate } from './piece-gate.ts'
 import { SERVE_READY_MS, TtsServer } from './tts-serve.ts'
 
 /**
- * Voice commands running at once. A Mac's voice model is heavy; more than this queue (the app sees 'working'). A long message is
- * made one piece at a time, so it never holds more than one of these; between its pieces it gives its place back, and the first
- * piece of another message waiting for one goes ahead of its next piece (so a tap on a second message starts promptly).
+ * Voice commands running at once. A Mac's voice model is heavy; more than this queue (the app sees 'working'). A long message
+ * makes up to SPEAK_PIECES_AHEAD pieces at once; after each piece it gives its place back, and the first piece of another
+ * message waiting for one goes ahead of its next piece (so a tap on a second message starts promptly).
  */
 export const SPEAK_MAX_PARALLEL = 2
 /** How long a reply waits for its `voice_text` audio before the text goes out alone and the audio follows. */
@@ -46,6 +47,8 @@ export const SPEAK_MAX_WAITING = 6
 export const SPEAK_GRACE_MS = 2500
 /** A finished job (either way) is remembered this long, so a follow-up ask after it finished still hears the outcome. */
 export const SPEAK_JOB_MEMORY_MS = 60_000
+/** Pieces of one message made at once (within SPEAK_MAX_PARALLEL), so the next is ready before the one playing ends. */
+export const SPEAK_PIECES_AHEAD = 2
 /** The relay keeps uploaded media about a week; audio older than this is put back before it is handed out. */
 export const SPEAK_REUPLOAD_AFTER_MS = 24 * 3600_000
 
@@ -87,6 +90,10 @@ type Job = {
   first: Promise<void>
   /** How many pieces the message is read in (1 = one file, as before pieces). */
   count: number
+  /** How many of `parts` an answer has listed: pieces put out as the job failed are listed once before the failure is. */
+  shown: number
+  /** A piece failed while PieceGate still held pieces made before it: those were put out with the failure. */
+  late?: true
 }
 
 export type SpeakDeps = {
@@ -258,6 +265,12 @@ export class SpeakService {
     const out = job.outcome
     if (!out) {
       if (job.parts.length === 0) return body({ state: 'working', wait_s: waitS })
+      job.shown = job.parts.length
+      return body({ state: 'partial', parts: [...job.parts], done: false, wait_s: waitS })
+    }
+    // pieces that were held (PieceGate) when a later one failed: the app gets them once, then the failure (it plays the start)
+    if (!out.ok && job.late && job.parts.length > job.shown) {
+      job.shown = job.parts.length
       return body({ state: 'partial', parts: [...job.parts], done: false, wait_s: waitS })
     }
     if (!out.ok) return failed(out)
@@ -276,6 +289,7 @@ export class SpeakService {
       parts: [],
       first: new Promise<void>((r) => (firstOut = r)),
       count: chunks.length,
+      shown: 0,
     }
     const work =
       chunks.length > 1
@@ -347,9 +361,13 @@ export class SpeakService {
   }
 
   /** One synthesis; a failure in the owner's words. */
-  private async make(text: string, id: string): Promise<{ ok: true; tts: TtsResult & { ok: true } } | Outcome> {
+  private async make(
+    text: string,
+    id: string,
+    failed?: Set<TtsStep['kind']>,
+  ): Promise<{ ok: true; tts: TtsResult & { ok: true } } | Outcome> {
     const { env, paths, log } = this.d
-    const tts = await this.synth(env, paths, text, id, this.warm, this.route)
+    const tts = await this.synth(env, paths, text, id, this.warm, this.route, failed)
     if (tts.ok) return { ok: true, tts }
     log.warn('read aloud failed', { reason: tts.reason })
     return {
@@ -424,9 +442,10 @@ export class SpeakService {
   }
 
   /**
-   * A long message, piece by piece in order: each piece is made, uploaded and listed on the job as soon as it is done (the app
-   * starts playing the first while the rest are made). The place in the parallel limit is held for one piece at a time. At the
-   * end the pieces are joined into one file for an app that predates pieces; only then is the kept answer written.
+   * A long message in pieces: up to SPEAK_PIECES_AHEAD are made at once (each holding its own place in the parallel limit for
+   * that piece only), uploaded in order, and listed on the job once PieceGate says playing them cannot run dry (the app starts
+   * the first while the rest are made). At the end the pieces are joined into one file for an app that predates pieces; only
+   * then is the kept answer written.
    */
   private async runPieces(
     messageId: string,
@@ -441,29 +460,74 @@ export class SpeakService {
     const id = newId('m').slice(2)
     const files: string[] = []
     let ext = ''
-    for (const [i, chunk] of chunks.entries()) {
-      await this.slot(i === 0 ? 'read' : 'next')
-      let made: Awaited<ReturnType<SpeakService['make']>>
-      try {
-        made = await this.make(chunk, `${id}-${i + 1}`)
-      } finally {
-        this.release()
+    const failed = new Set<TtsStep['kind']>() // a voice that failed on one piece is not waited for on the next
+    const ahead = Math.min(SPEAK_PIECES_AHEAD, this.maxParallel, chunks.length)
+    const held = new PieceGate(() => this.d.clock.now(), chunks, ahead)
+    // Pieces are made AHEAD, up to SPEAK_PIECES_AHEAD at once (each in its own place in the parallel limit), and listed in
+    // order as each is uploaded: a voice that pays a fixed start per call (a model loaded on every call) has the next piece
+    // ready while this one plays, instead of starting it only after this one is out.
+    type Made = Awaited<ReturnType<SpeakService['make']>>
+    const settles: Array<(m: Made) => void> = []
+    const makes = chunks.map(() => new Promise<Made>((r) => settles.push(r)))
+    let next = 0
+    let stop = false
+    const worker = async () => {
+      while (!stop && next < chunks.length) {
+        const i = next++
+        const settle = settles[i] as (m: Made) => void
+        await this.slot(i === 0 ? 'read' : 'next')
+        held.started(i)
+        try {
+          settle(
+            stop
+              ? { ok: false, reason: 'tts_failed', message: '' }
+              : await this.make(chunks[i] as string, `${id}-${i + 1}`, failed),
+          )
+        } catch (e) {
+          settle({ ok: false, reason: 'tts_failed', message: (e as Error).message })
+        } finally {
+          this.release()
+        }
       }
-      if (!('tts' in made)) return made
-      // a file the bridge cannot join (not WAV or MP3 inside, whatever its name): the message is made in one piece, as before
-      if (i === 0 && !joinable(env, made.tts.path, made.tts.ext)) {
-        log.info('read aloud: the voice command writes a format the bridge cannot join; one piece', {
-          ext: made.tts.ext,
-        })
-        return this.run(messageId, say.text, sha, say)
-      }
-      const ref = await this.send(made.tts, `read-aloud-${i + 1}.${made.tts.ext}`)
-      if ('ok' in ref) return ref
-      files.push(made.tts.path)
-      ext = made.tts.ext
-      job.parts.push(ref)
-      if (i === 0) firstOut()
     }
+    const workers = Array.from({ length: ahead }, worker)
+    // a piece failed: the pieces made before it that PieceGate still held go out too (the app plays the start, then hears why)
+    const putOut = (o: Outcome): Outcome => {
+      const rest = held.rest()
+      if (rest.length > 0) {
+        job.parts.push(...rest)
+        job.late = true
+        firstOut()
+      }
+      return o
+    }
+    try {
+      for (let i = 0; i < chunks.length; i++) {
+        const made = await (makes[i] as Promise<Made>)
+        if (!('tts' in made)) return putOut(made)
+        // a file the bridge cannot join (not WAV or MP3 inside, whatever its name): the message is made in one piece, as before
+        if (i === 0 && !joinable(env, made.tts.path, made.tts.ext)) {
+          log.info('read aloud: the voice command writes a format the bridge cannot join; one piece', {
+            ext: made.tts.ext,
+          })
+          stop = true
+          await Promise.all(workers)
+          return this.run(messageId, say.text, sha, say)
+        }
+        const ref = await this.send(made.tts, `read-aloud-${i + 1}.${made.tts.ext}`)
+        if ('ok' in ref) return putOut(ref)
+        files.push(made.tts.path)
+        ext = made.tts.ext
+        const out = held.add(i, ref)
+        if (out.length > 0) {
+          job.parts.push(...out)
+          firstOut()
+        }
+      }
+    } finally {
+      stop = true // a piece that failed ends the message: nothing more is started
+    }
+    job.parts.push(...held.rest()) // every piece is made: whatever was held goes out (the answer below lists them all)
     // The final answer always carries the whole message as one playable file (`media`, all an older app reads): the pieces
     // joined, or when they cannot be joined (or that file is refused), the whole text made once more. Without it: a failure.
     let whole: AttachmentRefT | Outcome | undefined

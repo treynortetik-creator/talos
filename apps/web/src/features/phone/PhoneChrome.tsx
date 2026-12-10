@@ -18,7 +18,7 @@ import { useBrowserViewListed } from '../browser/listed.ts'
 import { openBugReport } from '../bugreport/store.ts'
 import { THREAD_FILES_TITLE, useThreadFilesOn } from '../files/threadFilesLink.ts'
 import { useSchedulesDot } from '../schedules/sync.ts'
-import { useMediaQuery } from '../settings/useMedia.ts'
+import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
 import { useTermViewListed } from '../terminal/openTerminal.ts'
 import { ThreadManageList } from '../threads/manage/ThreadManageList.tsx'
 import { useNeedsYouCount } from '../threads/Nav.tsx'
@@ -59,7 +59,7 @@ export function keepOnOpenerTap(e: Event) {
   if ((e.target as Element | null)?.closest?.('[data-phone-opener]')) e.preventDefault()
 }
 
-export const PHONE_QUERY = '(max-width: 767px)'
+export { PHONE_QUERY }
 
 export function PhoneChrome() {
   const phone = useMediaQuery(PHONE_QUERY)

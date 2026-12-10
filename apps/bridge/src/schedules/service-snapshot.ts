@@ -139,6 +139,9 @@ export function noteByDay(this: ScheduleService, id: string, ds: string) {
 
 /** Packs and finished runs of background jobs with memory (job-memory-background.ts). A failure here never stops a refresh. */
 export async function syncJobMemory(this: ScheduleService, snap: ScheduleSnapshotT) {
+  // No read of the registry has worked yet (a restart into a failing scheduler): the degraded snapshot has no jobs, and syncing
+  // against it would prune the packs of jobs that still exist. Packs are only pruned after an authoritative read.
+  if (!this.lastGood) return
   try {
     await syncBackgroundMemory({
       chronos: this.chronos(),

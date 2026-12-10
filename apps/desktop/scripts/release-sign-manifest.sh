@@ -84,7 +84,8 @@ KEY_FILE="${TALOS_RELEASE_KEY:-}"
 [ -f "$KEY_FILE" ] && [ ! -L "$KEY_FILE" ] || die "TALOS_RELEASE_KEY does not name a regular file" 65
 case "$(stat -f %Lp "$KEY_FILE")" in 600|400) ;; *) die "the key file must be readable by its owner only (chmod 600)" 65 ;; esac
 case "$(cd "$(dirname "$KEY_FILE")" && pwd -P)/" in "$REPO_ROOT"/*) die "the key file is inside this clone; keep it outside the repo" 65 ;; esac
-KEYTOOL=(swift "$HERE/scripts/release-key.swift")
+# xcrun: the selected Apple toolchain. A swift.org toolchain first on PATH cannot run this script: its interpreter does not link CryptoKit.
+KEYTOOL=(xcrun swift "$HERE/scripts/release-key.swift")
 SOFT=()
 [ "${TALOS_RELEASE_KEY_ALLOW_SOFTWARE:-}" = 1 ] && SOFT=(--allow-software)
 PINLINE="$("${KEYTOOL[@]}" pub --key "$KEY_FILE" 2>/dev/null | sed -n 's/^pin //p')" || die "the release key could not be loaded (a Secure Enclave key works only on the Mac that made it)"

@@ -68,6 +68,7 @@ import {
   noticeUnreadableAtSlot,
   offer,
   runnerTick,
+  slotNotStarted,
   startHeartbeat,
   sweepOrphans,
 } from './service-runner.ts'
@@ -611,6 +612,9 @@ export class ScheduleService {
 
   heartbeatClaimFailed(...a: Parameters<typeof heartbeatClaimFailed>) {
     return heartbeatClaimFailed.call(this, ...a)
+  }
+  slotNotStarted(...a: Parameters<typeof slotNotStarted>) {
+    return slotNotStarted.call(this, ...a)
   }
 
   runnerTick(...a: Parameters<typeof runnerTick>) {

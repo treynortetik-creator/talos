@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { bindingFrom, type CardT, ChannelMeta, editedHash, newUlid, parseFrame, payloadHash } from '@talos-app/protocol'
 import { fakeClock, mkFrame, t } from '@talos-app/testkit'
@@ -10,6 +10,7 @@ import {
   pushCardResolvePastRelay,
   sleep,
   startHarness,
+  tempHome,
   waitFor,
 } from './helpers.ts'
 
@@ -760,4 +761,32 @@ test('a relay-rejected card leaves the owner message unanswered', async () => {
   const { card } = await h.relay.expectFrame('card.create', undefined, { direction: 'from_bridge' })
   expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('expired')
   expect(h.bridge.ctx.seen.unansweredIds('general')).toEqual(new Set([h.notes[0]!.meta.message_id]))
+})
+
+test('an owner message arriving during a card attachment upload stays unanswered', async () => {
+  h = await startHarness()
+  const { media, seen } = h.bridge.ctx
+  const path = join(tempHome('card-file-'), 'draft.txt')
+  writeFileSync(path, 'Draft')
+  const reached = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  const upload = media.upload.bind(media)
+  media.upload = async (...args) => {
+    reached.resolve()
+    await resume.promise
+    return upload(...args)
+  }
+  const pending = h.bridge.callTool('card', cardArgs({ attachments: [path] }))
+  await reached.promise
+  let id: string
+  try {
+    await h.app.sendMessage('general', 'When is the next meeting?')
+    await h.waitNotes(1)
+    id = h.notes.find((n) => n.content.includes('next meeting'))!.meta.message_id as string
+    expect(seen.unansweredIds('general')).toContain(id)
+  } finally {
+    resume.resolve()
+  }
+  expect((await pending).isError).toBeFalsy()
+  expect(seen.unansweredIds('general')).toContain(id)
 })

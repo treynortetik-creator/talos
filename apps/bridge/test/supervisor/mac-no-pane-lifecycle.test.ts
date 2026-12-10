@@ -69,7 +69,7 @@ describe('supervise on the Mac app home', () => {
       mkdirSync(workerDir(home, 'talos'), { recursive: true })
       writeFileSync(wake, JSON.stringify({ thread_id: 'talos', action: 'pointer', at: new Date().toISOString() }))
       const code = await runFor(home, userHome, t(4_000))
-      expect(code).toBe(0)
+      expect(code).toBe(143) // stopped by a SIGTERM no owner Stop asked for: non-zero, so launchd restarts it (#1277)
       const log = readFileSync(join(home, SUPERVISOR_FILES.log), 'utf8')
       expect(log).toContain('supervisor_start')
       expect(existsSync(wake)).toBe(true)

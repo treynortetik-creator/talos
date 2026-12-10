@@ -7,10 +7,20 @@ import { Mascot, mascotSource, mascotStill } from '../src/ui/Mascot.tsx'
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
 const reduced = (on: boolean) =>
-  vi.stubGlobal('matchMedia', (q: string) => ({ matches: on && q.includes('reduce'), media: q }) as MediaQueryList)
+  vi.stubGlobal(
+    'matchMedia',
+    (q: string) =>
+      ({
+        matches: on && q.includes('reduce'),
+        media: q,
+        addEventListener() {},
+        removeEventListener() {},
+      }) as unknown as MediaQueryList,
+  )
 
 describe('Mascot', () => {
   it('maps states to clips: HEVC .mov on Apple WebKit, VP9 .webm elsewhere', () => {
@@ -31,6 +41,8 @@ describe('Mascot', () => {
 
   it('only the largest mascot on the page plays; the rest show their still', () => {
     reduced(false)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 5, 1)) // out of season: the plain idle clip
     const { container } = render(
       <>
         <Mascot state="working" size={36} decorative />

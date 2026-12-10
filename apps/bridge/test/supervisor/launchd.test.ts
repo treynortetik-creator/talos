@@ -609,6 +609,113 @@ describe('R1-4: loaded with no process while nobody holds the lock', () => {
     await t.run('install')
     expect(ctl(t).some((c) => c.startsWith('kickstart'))).toBe(false)
   })
+  it('#1277: a kickstart that starts nothing says so (stderr and supervisor.log) and fails, never a silent success', async () => {
+    const s = setup()
+    await s.run('install')
+    s.loaded.set(SUPERVISE_LABEL, null)
+    // launchd accepts the kickstart (exit 0) but no process ever appears
+    const inner = s.deps.launchctl as NonNullable<SuperviseLaunchdDeps['launchctl']>
+    s.deps.launchctl = async (a) => (a[0] === 'kickstart' ? { code: 0, stdout: '', stderr: '' } : inner(a))
+    s.err.length = 0
+    expect(await s.run('install')).toBe(1)
+    expect(s.err.join('\n')).toContain('did not start')
+    const log = readFileSync(join(s.home, 'supervisor.log'), 'utf8')
+    expect(log).toContain('kickstart_no_start')
+  })
+  /** The label shows as loaded from `from` (what `launchctl print` says in its `path =` line), as the fake's own bootstrap would not. */
+  function loadedFrom(s: ReturnType<typeof setup>, from: () => string, realHome: string) {
+    const inner = s.deps.launchctl as NonNullable<SuperviseLaunchdDeps['launchctl']>
+    s.deps.realHome = realHome
+    s.deps.launchctl = async (a) => {
+      const r = await inner(a)
+      if (a[0] === 'bootstrap') from = () => String(a[2])
+      return a[0] === 'print' && r.code === 0 ? { ...r, stdout: r.stdout.replace('}', `\tpath = ${from()}\n}`) } : r
+    }
+  }
+  const mutating = (s: ReturnType<typeof setup>) => ctl(s).filter((c) => /^(bootout|bootstrap|kickstart)/.test(c))
+  const OTHER = '/home/alex/Library/LaunchAgents/com.talos.supervise.plist'
+  it('#1277: an install from another HOME (a scratch one) never boots out or kicks a job loaded from a different plist', async () => {
+    const s = setup()
+    await s.run('install')
+    loadedFrom(s, () => OTHER, '/home/alex') // the real user is somebody else: this caller is a scratch home
+    s.calls.length = 0
+    s.err.length = 0
+    expect(await s.run('install')).toBe(1)
+    expect(mutating(s)).toEqual([])
+    expect(s.err.join('\n')).toContain('another LaunchAgent file')
+    expect(s.err.join('\n')).toContain(OTHER)
+  })
+  it('#1277: the same refusal when the plist the label came from is gone (a deleted scratch plist)', async () => {
+    const s = setup()
+    await s.run('install')
+    loadedFrom(s, () => join(s.root, 'gone/Library/LaunchAgents/com.talos.supervise.plist'), '/home/alex')
+    s.calls.length = 0
+    expect(await s.run('install')).toBe(1)
+    expect(mutating(s)).toEqual([])
+  })
+  it('#1277: the owner’s own install (its plist is the REAL user’s) takes the label back from a scratch plist, present or deleted', async () => {
+    for (const scratch of [true, false]) {
+      const s = setup()
+      await s.run('install') // writes the plist the owner would use, and loads it
+      const gone = join(s.root, 'scratch/Library/LaunchAgents/com.talos.supervise.plist')
+      if (scratch) {
+        mkdirSync(join(gone, '..'), { recursive: true })
+        writeFileSync(gone, '<plist/>')
+      }
+      loadedFrom(s, () => gone, s.userHome) // this caller IS the real user
+      s.loaded.set(SUPERVISE_LABEL, null) // the scratch job has no process
+      s.calls.length = 0
+      expect(await s.run('install')).toBe(0)
+      const c = ctl(s)
+      expect(c).toContain(`bootout gui/${UID}/${SUPERVISE_LABEL}`)
+      expect(c.some((x) => x.startsWith('bootstrap'))).toBe(true)
+      expect(s.loaded.get(SUPERVISE_LABEL)).not.toBeNull()
+    }
+  })
+  it('#1277 R1-8: the 2026-12-08 state (label loaded from a scratch plist, Main down) is repaired by the app’s install on the real home', async () => {
+    const s = setup({ appHome: true })
+    await s.run('install', '--app')
+    const scratch = join(s.root, 'scratch/Library/LaunchAgents/com.talos.supervise.plist')
+    let from = scratch
+    loadedFrom(s, () => from, s.userHome)
+    s.loaded.set(SUPERVISE_LABEL, null)
+    s.calls.length = 0
+    expect(await s.run('install', '--app')).toBe(0)
+    expect(mutating(s).map((c) => c.split(' ')[0])).toEqual(['bootout', 'bootstrap'])
+    // now it is loaded from the owner's file, with a process
+    const printed = await (s.deps.launchctl as NonNullable<SuperviseLaunchdDeps['launchctl']>)([
+      'print',
+      `gui/${UID}/${SUPERVISE_LABEL}`,
+    ])
+    expect(printed.stdout).toContain(`path = ${s.plistPath}`)
+    expect(printed.stdout).toContain('pid =')
+    from = s.plistPath
+  })
+  it('#1277: a matching path is left alone, as before', async () => {
+    const s = setup()
+    await s.run('install')
+    loadedFrom(s, () => s.plistPath, '/home/alex')
+    s.calls.length = 0
+    expect(await s.run('install')).toBe(0)
+    expect(mutating(s)).toEqual([])
+  })
+  it('#1277 R1-3: off from another HOME never boots out a job loaded from a different plist; the real user’s off may', async () => {
+    const s = setup()
+    await s.run('install')
+    loadedFrom(s, () => OTHER, '/home/alex')
+    s.calls.length = 0
+    s.err.length = 0
+    expect(await s.run('off')).toBe(1)
+    expect(ctl(s).some((c) => c.startsWith('bootout'))).toBe(false)
+    expect(existsSync(s.plistPath)).toBe(true)
+    expect(s.err.join('\n')).toContain('another LaunchAgent file')
+    const t = setup()
+    await t.run('install')
+    loadedFrom(t, () => OTHER, t.userHome)
+    t.calls.length = 0
+    expect(await t.run('off')).toBe(0)
+    expect(ctl(t).some((c) => c.startsWith('bootout'))).toBe(true)
+  })
   it('a running one is not kicked', async () => {
     const s = setup()
     await s.run('install')

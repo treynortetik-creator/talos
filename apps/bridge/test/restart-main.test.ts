@@ -904,9 +904,11 @@ describe('the Mac’s words are exactly the ones it had (Fable R1-8: every sente
     expect(mac.yesChecked).toBe(
       'The Mac app checked that the launch and the claude program match the ones the owner confirmed, answering the startup warning automatically is on with restarts left, nobody is typing in Main’s window, and nothing holds or stopped Main.',
     )
+    // #1277: the check file is written by the background helper (the supervisor), not by the app: a stale one says the HELPER is down
     expect(mac.stale(16_400)).toBe(
-      'The Talos app is not running (its restart check was last written 16 seconds ago), so nothing on the Mac would act on a restart: the answer is no.',
+      'The Mac’s background helper (the supervisor that runs Main) is not running (its restart check was last written 16 seconds ago), so nothing would act on a restart: the answer is no. The Talos app starts it again when it opens and about once a minute while it runs, or run: talos-app supervise launchd install.',
     )
+    expect(mac.stale(16_400)).not.toContain('Talos app is not running')
   })
   test('needs-you, last (every outcome; a refusal with no known reason adds nothing), the gap and the write failure', () => {
     expect(mac.needsYou('folder trust', 'T')).toBe(

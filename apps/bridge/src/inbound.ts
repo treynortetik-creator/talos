@@ -139,7 +139,7 @@ export class Inbound {
   }
   /** Per-session lanes for frames that must wait behind an owner message's undo point (inbound-lanes.ts). */
   private readonly lanes = new KeyedChain()
-  private collecting = false
+  private collecting: false | 'empty' | 'replay' = false
   private collected: Item[] = []
   private settleTimer: unknown = null
   private maxTimer: unknown = null
@@ -175,16 +175,16 @@ export class Inbound {
   relayFeatures: readonly string[] = []
 
   /** After `ready` the relay re-sends every unconsumed frame in one burst; collect it so old owner items batch. */
-  onReady(features: readonly string[] = []) {
+  onReady(features: readonly string[], serverSeq: number) {
     this.relayFeatures = features
     if (this.ctx.closing) return // stopping: nothing is collected, so nothing is taken up (stopping.ts)
     // A reconnect inside the previous burst's settle window: those items are acked `delivered` and held in `inflight`, so
     // the replay would skip them. Process them now instead of dropping them.
     this.flushCollected()
-    this.collecting = true
+    this.collecting = serverSeq === 0 ? 'empty' : 'replay'
     this.collected = []
-    this.armSettle()
     this.maxTimer = this.ctx.clock.setTimeout(() => this.flushCollected(), this.opts.maxSettleMs ?? 2000)
+    this.armSettle()
   }
 
   /**
@@ -343,8 +343,11 @@ export class Inbound {
     }
     const item: Item = { raw, frame, receivedAt: ctx.clock.now() }
     if (this.collecting && consumable) {
+      // A lone fresh message on a relay with no history has no backlog to wait for.
+      const firstChat =
+        this.collecting === 'empty' && !this.collected.length && frame.type === 'message' && !this.isStale(item)
       this.collected.push(item)
-      this.armSettle()
+      this.armSettle(firstChat ? 0 : undefined)
       return
     }
     this.enqueue([item], false)
@@ -366,9 +369,11 @@ export class Inbound {
 
   // ---- batching ----------------------------------------------------------------------------------------------
 
-  private armSettle() {
+  private armSettle(defaultMs = 250) {
+    const ms = this.opts.settleMs ?? defaultMs
+    if (ms === 0) return this.flushCollected()
     if (this.settleTimer) this.ctx.clock.clearTimeout(this.settleTimer)
-    this.settleTimer = this.ctx.clock.setTimeout(() => this.flushCollected(), this.opts.settleMs ?? 250)
+    this.settleTimer = this.ctx.clock.setTimeout(() => this.flushCollected(), ms)
   }
 
   private flushCollected() {

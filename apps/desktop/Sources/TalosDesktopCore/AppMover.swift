@@ -123,7 +123,7 @@ public enum AppMover {
   }
 
   public enum Outcome: Equatable, Sendable {
-    /// `originalTrashed`: the copy the owner downloaded was put in the Trash too (only possible for a copy that is not the temporary one).
+    /// `originalTrashed`: the copy the owner ran was put in the Trash too (not a temporary copy, and not one inside ~/Downloads).
     case moved(to: String, originalTrashed: Bool)
     /// Something is at the destination that must not be replaced; nothing was changed. `isTalos`: it is a Talos (so it can be used).
     case kept(at: String, isTalos: Bool)
@@ -140,6 +140,13 @@ public enum AppMover {
     guard !existing.running, !existing.hasCheckoutStamp else { return false }
     guard let a = existing.team, let b = mine.team, !a.isEmpty, a == b else { return false }
     return true
+  }
+
+  /// Whether a path is the owner's Downloads folder or inside it (a folder that only starts with the same letters is not).
+  static func isInDownloads(_ path: String, home: String) -> Bool {
+    let downloads = ((home as NSString).standardizingPath as NSString).appendingPathComponent("Downloads")
+    let p = (path as NSString).standardizingPath
+    return p == downloads || p.hasPrefix(downloads + "/")
   }
 
   public static func move(from source: String, home: String, seam: Seam, tag: String = UUID().uuidString.prefix(8).lowercased()) -> Outcome {
@@ -185,7 +192,8 @@ public enum AppMover {
       }
       return .failed("Talos couldn't finish putting itself in \(dir).")
     }
-    let original = !AutoUpdate.isTranslocated(source) && seam.trash(source) != nil
+    // A copy run from ~/Downloads stays there: the Trash step would need that folder, and macOS asks the owner about it.
+    let original = !AutoUpdate.isTranslocated(source) && !isInDownloads(source, home: home) && seam.trash(source) != nil
     return .moved(to: dest, originalTrashed: original)
   }
 
@@ -269,7 +277,7 @@ public enum AppMoveOffer {
   public static func run(
     bundlePath: String, home: String, isRelease: Bool, declinedBefore: Bool, otherInstanceRunning: Bool,
     ask: (_ reason: AppLocation.Reason) -> Bool, move: (String) -> AppMover.Outcome, relaunch: (String) -> Void, activateOther: () -> Void,
-    rememberDecline: () -> Void, report: (_ title: String, _ message: String) -> Void, recordMoved: () -> Void = {}
+    rememberDecline: () -> Void, report: (_ title: String, _ message: String) -> Void
   ) -> Result {
     guard let reason = AppLocation.moveReason(bundlePath: bundlePath, home: home, isRelease: isRelease) else { return .notNeeded }
     // a second copy is never started beside the first, and never asks a question the running one already settled
@@ -285,7 +293,6 @@ public enum AppMoveOffer {
     }
     switch move(bundlePath) {
     case .moved(let to, _):
-      recordMoved()  // before the relaunch: the new copy reads it on its first start
       relaunch(to)
       return .moved(to)
     case .kept(let at, let isTalos):
