@@ -273,11 +273,14 @@ describe('routing: a thread job fires in its own session', () => {
       const late = await inbound(trip)
       expect(late.messages).toHaveLength(0)
       expect(late.already_handled_by_main).toContain(run)
-      // main runs it; the late worker may not touch the run
+      expect(await h.agent.done(run, true, 'Checked.')).toBe(
+        'not started: call schedule_run_start with this run_id, then schedule_run_done',
+      )
       expect(text(await trip.callTool('schedule_run_start', { run_id: run }))).toContain(
-        'SKIP: the main session took that run',
+        'SKIP: Main has this run. Do not call schedule_run_done from this thread.',
       )
       expect(await h.agent.start(run)).toBe('GO')
+      expect(await h.agent.done(run, true, 'Checked.')).toBe('recorded')
       expect(h.notesOf('schedule_run').filter((x) => x.meta.schedule_id === 'trip-digest')).toHaveLength(1)
     },
     SCHED_START_MS + t(75_000),

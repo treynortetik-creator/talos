@@ -151,11 +151,13 @@ extension SupervisorController {
       let under = b.map { AutoUpdateWiring.descends($0.pid, from: main) } ?? false
       return AutoUpdate.healthyAfterUpdate(
         mainRunning: sup.status.phase == .running, bridge: b, now: Date(), pidAlive: { kill($0, 0) == 0 || errno == EPERM },
-        commit: commit, since: Date(timeIntervalSince1970: since), bridgeUnderMain: under)
+        commit: commit, since: Date(timeIntervalSince1970: since), bridgeUnderMain: under,
+        sdkMainUp: sup.status.mainRuntime == .sdk ? sup.status.sdkMainUp : nil)
     }
     hooks.bridgeNotOn = { head in AutoUpdate.bridgeOnOlderCode(status(), commit: head) }
     hooks.restartMainOnto = { head in sup.restartMain(onto: head) }
-    hooks.mainCanRestart = { sup.mainCanRestartForUpdate() }
+    hooks.sdkMainUp = { sup.status.mainRuntime == .sdk && sup.status.sdkMainUp }
+    hooks.mainCanRestart = { sup.status.mainRuntime == .sdk || sup.mainCanRestartForUpdate() }  // on the SDK this app never restarts Main
     hooks.restartMainForUpdate = { commit in
       if AutoUpdate.bridgeOnOlderCode(status(), commit: commit) { sup.restartForUpdate(commit: commit) }
     }

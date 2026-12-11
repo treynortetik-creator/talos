@@ -68,6 +68,9 @@ ATLAS_ROWS_N = {'talos': 9, 'talos-ext': 3, LIFE_ATLAS: 1 + max(r[2] for r in TC
 ATLAS_COLS = {'talos': COLS, 'talos-ext': COLS, LIFE_ATLAS: COLS, LOOPS_ATLAS: TC.LOOP_COLS}
 BUST_CLIPS = ['d_bust', 'd_bust_ember']
 CREST_PARTS = {'crest', 'crest_holder'}   # the part names whose pixels the mini ring must never cut
+# the Christmas set hides the crest under the hat (talos_clips.santa): there the hat is what the ring must not cut
+if os.environ.get('TALOS_COMPANION_SEASON') == 'christmas':
+    CREST_PARTS = {'hat_brim', 'hat_crown', 'hat_pom'}
 CORE_PARTS = {'core'}                     # the orange core of the badge: the mini ring must not cut it either (the outer bezel, port_ring, may lose a pixel or two)
 # frames with the feet off the ground keep the shared window; every other frame is lifted or dropped (whole pixels) so its
 # lowest foot sits on the anchor row. A walking figure turned from the camera has one foot nearer, hence lower, and a squash sinks
@@ -446,6 +449,7 @@ def main():
     b = sp.add_parser('build'); b.add_argument('--out', default=DEFAULT_OUT); b.add_argument('--cell2', type=int, default=CELL2_RENDER)
     b.add_argument('--keep', default=None, help='keep renders in this dir')
     b.add_argument('--only', default=None, choices=['life', 'loops'], help='render only the antics sheet or the idle life loops (a preview; writes that sheet and no manifest)')
+    b.add_argument('--season', default=None, choices=['christmas'], help='the seasonal set: every clip with the hat on, written to <out>/christmas')
     s = sp.add_parser('sheet'); s.add_argument('dir'); s.add_argument('out'); s.add_argument('--scale', type=int, default=2)
     a = ap.parse_args()
     if a.cmd == 'measure':
@@ -453,7 +457,9 @@ def main():
     elif a.cmd == 'build':
         if a.cell2 % 2:
             raise SystemExit('--cell2 must be even (the 1x pass is exactly half)')
-        cmd_build(a.out, a.cell2, a.keep, a.only)
+        if a.season:
+            os.environ['TALOS_COMPANION_SEASON'] = a.season  # read by talos_clips in the Blender process (render_pass copies os.environ)
+        cmd_build(os.path.join(a.out, a.season) if a.season else a.out, a.cell2, a.keep, a.only)
     elif a.cmd == 'sheet':
         cmd_sheet(a.dir, a.out, a.scale)
 

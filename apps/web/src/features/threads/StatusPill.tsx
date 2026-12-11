@@ -35,7 +35,7 @@ export function StatusWord({
         className,
       )}
     >
-      <StatusDot shape={w.shape} />
+      <StatusDot shape={w.shape} size={pill ? 16 : 10} />
       {w.word}
     </span>
   )

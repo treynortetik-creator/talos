@@ -108,6 +108,7 @@ export function placeWords(text: string, host: Host | null): string {
  */
 export type HostSteps = {
   /** The bridge's key was refused by the server: how to get the key line. */
+  keyDetail: string
   keyFix: string
   /** A second bridge took over and both are gone: what to do. */
   superseded: string
@@ -133,7 +134,8 @@ export type HostSteps = {
 const ADVANCED_STEP = 'An Advanced step for whoever runs your server:'
 
 const MAC_STEPS: HostSteps = {
-  keyFix: `Your server turned away this Mac’s key. ${ADVANCED_STEP} on this Mac, run talos-app doctor, copy the key line it prints into your server settings, and deploy again. The setup guide has the steps.`,
+  keyFix: "Your server turned away this Mac's key. Ask whoever runs your server to check the key.",
+  keyDetail: 'On this Mac, run talos-app doctor --key-details for the public key your server needs.',
   superseded: `Talos on the older computer reconnects on its own within a minute or two. If it does not, this Mac’s key is probably in use elsewhere, so it needs a new one. ${ADVANCED_STEP} on this Mac, run talos-app rotate.`,
   asleep: (days) =>
     `Wake the Mac and open Talos on it: if your agent has stopped, choose Start your agent in the Talos menu bar. Your messages wait on the server for up to ${days}.`,
@@ -178,7 +180,8 @@ export function hostSteps(host: Host | null): HostSteps {
   if (host === 'windows')
     return {
       // Titan's Check Talos... window copies the key the server needs (tray.ps1); the tray writes three dots
-      keyFix: `On the PC, ${PC_TRAY}, choose Check Talos..., then Copy the relay key, and set it as BRIDGE_PUBKEY in your server's settings.`,
+      keyFix: "Your server turned away this PC's key. Ask whoever runs your server to check the key.",
+      keyDetail: 'On the PC, click the Talos icon by the clock, choose Check Talos..., then Copy the relay key.',
       superseded: `Talos on the older computer reconnects on its own within a minute or two. If it does not, on the PC, ${PC_TRAY} and choose Restart Talos…; if this keeps happening, send the log folder (Open the log folder in the same menu) to whoever helps you.`,
       asleep: (days) =>
         `Wake the PC and check that Talos is running: ${PC_TRAY} and choose Start Talos. Your messages wait on the server for up to ${days}.`,
@@ -195,8 +198,8 @@ export function hostSteps(host: Host | null): HostSteps {
   // Linux, and a computer not known yet: the same talos-app commands, run on the computer itself. Not known yet is also
   // every first pairing (a device not pinned gets no features): there the sentence names the tray's way too.
   const linux: HostSteps = {
-    keyFix:
-      'On your computer, run talos-app doctor. It prints the key line your server needs: paste it into your server settings and deploy again. The setup guide has the steps.',
+    keyFix: "Your server turned away this computer's key. Ask whoever runs your server to check the key.",
+    keyDetail: 'On this computer, run talos-app doctor --key-details for the public key your server needs.',
     superseded:
       'Talos on the older computer reconnects on its own within a minute or two. If it does not, restart Talos on your computer. If you did not start Talos on a second computer, run talos-app rotate on your computer.',
     asleep: (days) =>
@@ -216,7 +219,6 @@ export function hostSteps(host: Host | null): HostSteps {
     : {
         ...linux,
         // a computer not known yet may be a Mac or a PC: no command, the app's own way
-        keyFix: `Your server turned away this computer’s key. ${ADVANCED_STEP} on that computer, run talos-app doctor, copy the key line it prints into your server settings, and deploy again. The setup guide has the steps.`,
         superseded: `Talos on the older computer reconnects on its own within a minute or two. If it does not, that computer’s key is probably in use elsewhere, so it needs a new one. ${ADVANCED_STEP} on that computer, run talos-app rotate.`,
         loginProof: `This device couldn't prove its key. Set it up again: ${PAIR_WAYS}.`,
         answerThere:

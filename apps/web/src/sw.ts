@@ -2,7 +2,7 @@
 // Service worker: precache the app shell, show pushes from PushPayload, open in-scope URLs on click, set the badge.
 import { appCsp } from '@talos-app/protocol'
 import { addPlugins, cleanupOutdatedCaches, matchPrecache, precacheAndRoute } from 'workbox-precaching'
-import { notificationForPush, safeNavigateTarget, viewingPushThread } from './features/pwa/pushLogic.ts'
+import { notificationClickTarget, notificationForPush, viewingPushThread } from './features/pwa/pushLogic.ts'
 import { goesToRelay } from './features/pwa/relayPaths.ts'
 import { SHARE_TARGET_PATH } from './features/share/material.ts'
 import { handleShareTarget, idbPendingStore } from './features/share/shareTarget.ts'
@@ -117,10 +117,7 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
-  const target = safeNavigateTarget(
-    (event.notification.data as { navigate?: unknown } | null)?.navigate,
-    self.location.origin,
-  )
+  const target = notificationClickTarget(event.action, event.notification.data, self.location.origin)
   event.waitUntil(
     (async () => {
       const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })

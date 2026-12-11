@@ -168,7 +168,9 @@ public enum WorkerHook {
     public var threadId: String
     public var folder: String?
     public var folderHooksCount: Bool
-    public init(home: String, talosHome: String, threadId: String, folder: String? = nil, folderHooksCount: Bool = true) {
+    public var memory: Bool
+    public init(home: String, talosHome: String, threadId: String, folder: String? = nil, folderHooksCount: Bool = true, memory: Bool = true) {
+      self.memory = memory
       self.home = home
       self.talosHome = talosHome
       self.threadId = threadId

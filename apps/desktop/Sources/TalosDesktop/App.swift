@@ -35,12 +35,14 @@ struct TalosApp: App {
     // First of all, before the supervisor, the web server or any window: a temporary or out-of-place copy cannot update itself or
     // start at login, so it asks to move into ~/Applications (a yes, or another Talos already running, quits this copy here).
     AppMovePrompt.runIfNeeded()
+    // A desktop.json whose agent folder is gone is set aside first (#1362), so the app starts as it does with no file.
+    StaleConfig.setAside(configPath: SupervisorController.configPath, home: NSHomeDirectory())
     // A fresh install (no desktop.json yet) starts with the companion and the Dock icon on; checked before anything makes the file.
     AutoSetup.seedFreshInstall(.standard, isFresh: !FileManager.default.fileExists(atPath: SupervisorController.configPath))
     // Without desktop.json, settings changed before setup come back (U8): the same start the controller makes.
     let start = SupervisorController.startupConfig(store: DefaultsStore())
     let cfg = start.config
-    // New = no desktop.json and no supervisor.json in the Talos home (a CLI install before the app is an upgrade); nothing above made either file.
+    // New = no desktop.json and no supervisor.json THIS app stamped in the Talos home (a leftover one is not an upgrade, #1362); nothing above made either file.
     let appHome = SupervisorController.talosHome(cfg: cfg, env: ProcessInfo.processInfo.environment)
     let isNewInstall = NewInstall.isNew(desktopJson: SupervisorController.configPath, supervisorJson: appHome + "/supervisor.json")
     WebController.shared.configure(relayUrl: cfg.relayUrl, configEnv: cfg.env)

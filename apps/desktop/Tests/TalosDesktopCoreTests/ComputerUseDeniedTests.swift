@@ -36,7 +36,7 @@ struct ComputerUseDeniedTests {
     #expect(path == home + "/guards/main-launch.json")
     let obj = try #require(SettingsJSON.object(data))
     #expect(denied(obj) == ["other", "computer-use"])
-    #expect((obj["permissions"] as? [String: Any])?["deny"] as? [String] == ["Edit(/x)"])
+    #expect((obj["permissions"] as? [String: Any])?["deny"] as? [String] == ["Edit(/x)", NyxEntry.deny])
     #expect(obj["hooks"] != nil)
     // already denied there: not twice
     var again: Data?

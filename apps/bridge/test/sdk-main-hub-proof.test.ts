@@ -6,6 +6,7 @@ import { createConnection } from 'node:net'
 import { join } from 'node:path'
 import type { CardT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
+import { processStartTime } from '../src/proc-identity.ts'
 import { MAIN_ASK_KEY } from '../src/sdk-thread/main-ask-proof.ts'
 import { eventually, type Harness, startHarness } from './helpers.ts'
 
@@ -25,6 +26,7 @@ async function start(
   o: {
     runtime?: 'sdk' | 'cli'
     supervisorPid?: number
+    lockPid?: number | null
     heartbeat?: string
     nonce?: boolean
     check?: boolean
@@ -48,6 +50,11 @@ async function start(
       threads: o.threads ?? {},
     }),
   )
+  if (o.lockPid !== undefined && o.lockPid !== null)
+    writeFileSync(
+      join(h.home, 'supervisor.lock'),
+      JSON.stringify({ pid: o.lockPid, start: processStartTime(o.lockPid) }),
+    )
   const dir = join(h.home, 'workers', MAIN_ASK_KEY)
   mkdirSync(dir, { recursive: true })
   // the live record the running host writes (the hub never reads the owner's config for what runs)
@@ -131,6 +138,47 @@ describe("the hub: Main's SDK ask", () => {
     const r = await rawCall(x.home, mainLine(over)).result
     expect(r).toMatchObject({ decision: 'none' })
     expect(cards(x)).toHaveLength(0)
+  })
+
+  test('the Mac helper (lock holder, not the pid in workers.json) proves Main', async () => {
+    const x = await start({ supervisorPid: process.ppid, lockPid: process.pid })
+    rawCall(x.home, mainLine())
+    await eventually(() => expect(cards(x)).toHaveLength(1))
+  })
+
+  test.each([
+    ['an unrelated lock holder', { supervisorPid: process.ppid, lockPid: process.ppid }],
+    ['no lock and a foreign recorded pid', { supervisorPid: process.ppid }],
+  ])('%s: the caller is refused not_owner', async (_n, world) => {
+    const x = await start(world)
+    expect(await rawCall(x.home, mainLine()).result).toMatchObject({ decision: 'none', reason: 'not_owner' })
+    expect(cards(x)).toHaveLength(0)
+  })
+
+  test('a lock whose start token is stale does not prove the caller', async () => {
+    const x = await start({ supervisorPid: process.ppid })
+    writeFileSync(join(x.home, 'supervisor.lock'), JSON.stringify({ pid: process.pid, start: 'not-the-start' }))
+    expect(await rawCall(x.home, mainLine()).result).toMatchObject({ reason: 'not_owner' })
+  })
+
+  test('a pid planted in supervisor.lock by a process that does not hold the lock is refused (not_owner)', async () => {
+    // The lock is a plain file: a forger writes its own pid and real start token. That this is refused rests on the guard keeping
+    // sessions from writing the file (guards.test.ts); here the lock names a live process that is not the caller.
+    const x = await start({ supervisorPid: process.ppid, lockPid: process.ppid })
+    expect(await rawCall(x.home, mainLine()).result).toMatchObject({ reason: 'not_owner' })
+  })
+
+  test('the lock holder alone, with no fresh workers.json, is worker_unavailable', async () => {
+    const x = await start({ lockPid: process.pid, heartbeat: new Date(0).toISOString() })
+    expect(await rawCall(x.home, mainLine()).result).toMatchObject({ reason: 'worker_unavailable' })
+  })
+
+  test("a thread session's pid cannot pass as Main (the lock names another process)", async () => {
+    const x = await start({ supervisorPid: process.ppid, lockPid: process.ppid })
+    mkdirSync(join(x.home, 'workers', 'sdk1'), { recursive: true })
+    writeFileSync(join(x.home, 'workers', 'sdk1', 'nonce'), 'worker-nonce-0123456789abcdef01')
+    const r = await rawCall(x.home, mainLine({ nonce: 'worker-nonce-0123456789abcdef01' })).result
+    expect(r).toMatchObject({ decision: 'none', reason: 'not_owner' })
   })
 
   test('the config now says cli while the SDK host still runs: the ask still gets its card', async () => {

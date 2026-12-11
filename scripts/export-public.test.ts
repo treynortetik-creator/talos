@@ -94,6 +94,23 @@ describe('export-public.sh', () => {
       expect(excludes, must).toContain(must)
   })
 
+  it('ships apps/nyx: nested source, a fixture and the deploy guide (Nyx is not on the exclude list)', () => {
+    expect(excludes).not.toContain('apps/nyx/')
+    const repo = tmp('export-nyx-')
+    git(repo, 'init', '-q', '-b', 'main')
+    const files = ['apps/nyx/src/core/server.ts', 'apps/nyx/test/fixtures/sample.md', 'apps/nyx/DEPLOY.md']
+    for (const f of files) {
+      mkdirSync(dirname(join(repo, f)), { recursive: true })
+      writeFileSync(join(repo, f), `content of ${f}\n`)
+    }
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-q', '-m', 'nyx')
+    const target = join(tmp('export-out-'), 'public')
+    const r = run([target], repo)
+    expect(r.code, r.out).toBe(0)
+    expect(walk(target)).toEqual([...files].sort())
+  })
+
   it('writes exactly the tracked files minus the exclude list, with contents and the executable bit intact', () => {
     const { repo, keep } = fixtureRepo()
     const target = join(tmp('export-out-'), 'public')

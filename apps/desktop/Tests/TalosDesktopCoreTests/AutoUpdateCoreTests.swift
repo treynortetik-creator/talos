@@ -170,6 +170,18 @@ struct AutoUpdateCoreTests {
     #expect(!AutoUpdate.bridgeOnOlderCode(status(commit: "0123456", started: now), commit: commit))
   }
 
+  @Test func afterAnUpdateMainOnTheSdkIsHealthyWhenItIsUpAndNotOtherwise() {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    // the helper's Main keeps its old bridge, outside this app: no child, no new commit, no fresh start, no status needed
+    func ok(_ sdk: Bool?) -> Bool {
+      AutoUpdate.healthyAfterUpdate(
+        mainRunning: false, bridge: nil, now: now, pidAlive: { _ in false }, commit: "0123456789", since: now, bridgeUnderMain: false, sdkMainUp: sdk)
+    }
+    #expect(ok(true), "on the SDK with Main up")
+    #expect(!ok(false), "on the SDK with Main down: it rolls back")
+    #expect(!ok(nil), "pane or cli runtime: the same rule as ever")
+  }
+
   @Test func aRolledBackVersionWaitsAWeekThenIsTriedOnceMore() {
     let at = 1_800_000_000.0
     #expect(AutoUpdate.skipped(["1.5.0": at], version: "1.5.0", now: at + 6 * 24 * 3600))

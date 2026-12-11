@@ -705,6 +705,9 @@ EOF
 # The six contexts ci-local.sh posts for a full run. A verdict needs every one of them; a missing one is no verdict, so a commit
 # that stubs a job or shortens JOBS in ci-local.sh cannot read as green here, whatever it does to its own run.
 CI_CONTEXTS="check mod browser image desktop mobile"
+# local-ci/nyx is the seventh, posted only by a run whose plan includes the nyx job (ci-affected.sh: a path under apps/nyx). It is
+# never missing: a run that did not post it (no Nyx path in the change) needs none. When it is there it counts like the six, and a
+# check skipped as unaffected is no longer "no verdict" (a Nyx-only change skips check on purpose).
 
 # ci_classify: reads "context<TAB>state<TAB>description" lines on stdin (the statuses of one commit, the latest per context) and
 # prints "<class><TAB><detail>". Classes, most to least blocking:
@@ -723,13 +726,16 @@ CI_CONTEXTS="check mod browser image desktop mobile"
 #   green        all six final, each "passed on ..." (or skipped for that one reason). "passed on ..., passed on retry (...)" is a
 #                pass too (a test failed once and passed when run again; ci-local.sh logs it in flakes.tsv); the detail names them.
 ci_classify() {
-  local ctx state desc c n=0 missing="" pending="" skipped="" errored="" failed="" passed="" unaffected="" retried="" seen=" " quick=""
+  local ctx state desc c n=0 missing="" pending="" skipped="" errored="" failed="" passed="" unaffected="" retried="" seen=" " quick="" rows nyx=0 t nl
+  t=$'\t' nl=$'\n'
+  rows="$(cat)"
+  case "$rows" in "local-ci/nyx$t"* | *"${nl}local-ci/nyx$t"*) nyx=1 ;; esac
   while IFS=$'\t' read -r ctx state desc; do
     case "$ctx" in local-ci/*) ;; *) continue ;; esac
     c="${ctx#local-ci/}"
     # local-ci/quick is not one of the six (the first, newest, row of it is its state)
     if [ "$c" = quick ]; then [ -n "$quick" ] || quick="$state"; continue; fi
-    case " $CI_CONTEXTS " in *" $c "*) ;; *) continue ;; esac # only the six: an older script may post local-ci/fast
+    case " $CI_CONTEXTS nyx " in *" $c "*) ;; *) continue ;; esac # the six and nyx: an older script may post local-ci/fast
     case "$seen" in *" $c "*) continue ;; esac # the first one wins: the API lists the newest first
     seen="$seen$c "
     n=$((n + 1))
@@ -741,14 +747,16 @@ ci_classify() {
         "skipped: no affected files" | "skipped: no $c inputs changed since "*)
           case "${desc#skipped: no affected files}" in
             *" since "*[!0-9a-f]* | *" since ") skipped="$skipped $c" ;; # the commit is not a sha: no verdict
-            *) if [ "$c" = check ]; then skipped="$skipped $c"; else unaffected="$unaffected $c"; fi ;;
+            *) if [ "$c" = check ] && [ "$nyx" = 0 ]; then skipped="$skipped $c"; else unaffected="$unaffected $c"; fi ;;
           esac ;;
         *) skipped="$skipped $c" ;;
       esac ;;
       failure) failed="$failed $c" ;;
       *) errored="$errored $c" ;; # error, or a state this script does not know: never a pass
     esac
-  done
+  done <<ROWS
+$rows
+ROWS
   for c in $CI_CONTEXTS; do case "$seen" in *" $c "*) ;; *) missing="$missing $c" ;; esac; done
   # a failed or pending quick check counts as one of the six does (main is red, or not finished); a passed one counts as nothing.
   # An error of it (the Mac slept, the run was cancelled or swept: infrastructure, never a bug) is no verdict, as on the six: only a

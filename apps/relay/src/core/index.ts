@@ -94,7 +94,7 @@ const APP_PAGE_MAX_BYTES = 8 * MIB
 /** Spec M3.5, byte for byte. */
 const APP_PERMISSIONS_POLICY =
   'camera=(), microphone=(), geolocation=(), clipboard-read=(), clipboard-write=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), display-capture=(), fullscreen=()'
-const RESERVED = /^\/(api|hook|bridge|media|ws|healthz|p|\.well-known)(\/|$)/
+const RESERVED = /^\/(api|hook|bridge|media|ws|healthz|p|oauth|\.well-known)(\/|$)/
 
 /** The descriptor's body per relay instance, made at register(): the public route only reads it. */
 const descriptors = new WeakMap<object, string>()

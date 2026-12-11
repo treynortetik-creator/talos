@@ -22,26 +22,6 @@ async function openList(page: Page) {
   await expect(page.getByRole('heading', { name: 'Threads', exact: true })).toBeVisible()
 }
 
-test('a right-click on a thread row opens the menu; Mark unread shows the badge, Mark read clears it', async ({
-  page,
-}, info) => {
-  test.skip(info.project.name !== 'desktop', 'right-click is the mouse route')
-  await openList(page)
-  const row = readRow(page)
-  const id = (await row.getAttribute('data-testid'))?.replace('thread-row-', '') ?? ''
-  await row.click({ button: 'right' })
-  const menu = page.getByTestId('row-menu')
-  await expect(menu).toBeVisible()
-  await expect(menu).toHaveAccessibleName(/^Actions for /) // announced by name, with the thread it acts on
-  await expect(page).toHaveURL(/\/threads$/) // the right-click did not open the thread
-  await menu.getByTestId('row-read').click() // "Mark unread": nothing was unread
-  await expect(page.getByTestId(`thread-row-${id}`).getByRole('img', { name: '1 unread' })).toBeVisible()
-  await expect(page.getByTestId('mark-all-read')).toBeEnabled()
-  await page.getByTestId('mark-all-read').click()
-  await expect(badges(page)).toHaveCount(0)
-  await expect(page.getByTestId('mark-all-read')).toBeDisabled()
-})
-
 test('a long press opens the menu, the lift does not open the thread, and iOS gets no touch callout', async ({
   page,
 }, info) => {

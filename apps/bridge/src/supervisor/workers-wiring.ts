@@ -153,6 +153,7 @@ export function dedicatedThreads(
         name: typeof t.name === 'string' ? t.name : null,
         ...(runtime === 'sdk' ? { runtime } : {}),
         idleParkMin: opts.success ? opts.data.idle_park_min : ThreadSessionOpts.parse({}).idle_park_min,
+        ...(opts.success && opts.data.memory === false ? { memory: false } : {}),
         ...(opts.success && opts.data.compact_window !== undefined ? { compactWindow: opts.data.compact_window } : {}),
         ...(opts.success && opts.data.fleet_lead === true ? { fleetLead: true as const } : {}),
         ...(eff.mcpAllow !== undefined ? { mcpAllow: eff.mcpAllow } : {}),
@@ -179,6 +180,7 @@ export function dedicatedThreads(
       name: typeof t.name === 'string' ? t.name : null,
       ...(runtime === 'sdk' ? { runtime } : {}),
       idleParkMin: o.idle_park_min,
+      ...(o.memory === false ? { memory: false } : {}),
       ...(o.compact_window !== undefined ? { compactWindow: o.compact_window } : {}),
       ...(o.fleet_lead === true ? { fleetLead: true as const } : {}),
       ...(mcpAllow !== undefined ? { mcpAllow } : {}),
@@ -621,7 +623,7 @@ export function workerPlanner(given: PlannerInputs) {
     const mcpFile = mcp ? null : talosOnlyMcpConfig(i, p.thread.id, folder, p.dry === true, p.sdk === true)
     if (p.sdk && !mcp && mcpFile === null) return refuse(NO_TALOS_APP_FOR_SDK)
     const main = withOwnPluginServers(mainCeiling(i, read), i.claudeDir, folder, threadPlugins)
-    const memory = workerMemory(i, read, p.thread.id)
+    const memory = p.thread.memory === false ? { autoMemoryEnabled: false } : workerMemory(i, read, p.thread.id)
     const permissionFlag = main.permissionArgs.find((a) => PERMISSION_FLAGS.test(a)) ?? null
     try {
       const sessionRules = sessionSettingsRules(i, read, [...fences, ...chain], !sw.threadFence)
@@ -637,6 +639,7 @@ export function workerPlanner(given: PlannerInputs) {
         talosHome: i.talosHome,
         agentDir: i.agentDir,
         permissionHook: hook,
+        memory: p.thread.memory !== false,
         stateFence,
         cwd: folder === realOrNull(i.agentDir) ? null : folder,
         parentCwd,
@@ -647,7 +650,7 @@ export function workerPlanner(given: PlannerInputs) {
         ...(threadPlugins.length > 0 ? { threadPlugins } : {}),
         nonce: p.nonce,
         permissionFlag,
-        preamble: workerPreamble(i.agentDir, p.thread.id, stateFolder, sharedOk, stateFence),
+        preamble: workerPreamble(i.agentDir, p.thread.id, stateFolder, sharedOk, stateFence, p.thread.memory),
         settingSources: sources,
         // outside the agent folder the preamble and the thread's instruction files come from the worker's own file
         systemPromptFile: !isAgentFolder,

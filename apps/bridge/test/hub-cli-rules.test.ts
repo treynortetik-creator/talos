@@ -4,14 +4,19 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { newId } from '@talos-app/protocol'
+import { loadExampleConfig, t } from '@talos-app/testkit'
 import { runCli } from '../src/cli.ts'
 import { BridgeRefusedError, callBridge } from '../src/cli-link.ts'
 import { paths } from '../src/config.ts'
 import { replyFrame } from '../src/frames-out.ts'
 import { HOME_NEVER } from '../src/guards/rules.ts'
+import { HistoryStore } from '../src/history-store.ts'
+import { cliParityRefusal } from '../src/hub/cli-parity.ts'
 import { pgidOf } from '../src/hub/server.ts'
+import { RelayHttpError } from '../src/relay-http.ts'
 import { SETTINGS_LOCKED } from '../src/trust.ts'
-import { type Harness, startHarness, waitFor } from './helpers.ts'
+import { workersJsonPath } from '../src/worker/files.ts'
+import { type Harness, sleep, startHarness, systemNotices, tempHome, waitFor } from './helpers.ts'
 
 let h: Harness | undefined
 afterEach(async () => {
@@ -179,6 +184,14 @@ describe('a thread session posts only into its own thread', () => {
     expect(peerCalls(h as Harness)).toEqual([])
   })
 
+  test('the terminal flag does not help a proven thread session: it is still refused and nothing reaches the relay', async () => {
+    const home = await start()
+    ;(h as Harness).bridge.ctx.store.kvSet('outside_text_at:general', String(Date.now() - 1000))
+    const e = await refusal(callBridge(sock(home), 'peer_create', { name: 'alice' }, { proof, terminal: true }))
+    expect((e as BridgeRefusedError).code).toBe('not_available')
+    expect(peerCalls(h as Harness)).toEqual([])
+  })
+
   test('a wrong nonce is refused', async () => {
     const home = await start()
     const bad = await refusal(
@@ -257,7 +270,7 @@ describe('R4: the lock and the outside-text and latest-device rules hold on the 
     h = await startHarness()
     const first = Object.keys(h.pinned)[0] as string
     addDevice(h.home, 'd_bbbbbbbbbbbbbbbbbbbb')
-    latestDevice(h, 'd_bbbbbbbbbbbbbbbbbbbb', Date.now() - 120_000)
+    latestDevice(h, 'd_bbbbbbbbbbbbbbbbbbbb', Date.now() - 3_600_000)
     h.bridge.ctx.store.kvSet('outside_text_at:general', String(Date.now() - 1000)) // outside text AFTER his latest words
     h.bridge.ctx.devices.revoke(first, new Date().toISOString())
     const asks: [string, Record<string, unknown>, string][] = [
@@ -283,6 +296,183 @@ describe('R4: the lock and the outside-text and latest-device rules hold on the 
     }
   })
 
+  test(
+    '(1429) on the socket: older outside text in a live session thread and his words 2 minutes ago warn (printed, audited) and run; an hour ago refuses',
+    async () => {
+      h = await startHarness()
+      const first = Object.keys(h.pinned)[0] as string
+      await callBridge(sock(h.home), 'peer_create', { name: 'alice' }) // the relay knows alice before any outside text exists
+      writeFileSync(
+        workersJsonPath(h.home),
+        JSON.stringify({
+          v: 1,
+          supervisor: { pid: 1, heartbeat_at: '2026-11-19T00:00:00.000Z', workers_supported: true },
+          threads: {
+            trip: {
+              state: 'busy',
+              session_id: '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41',
+              tmux: 't-trip',
+              pane_pid: 1,
+              cwd: '/home/alex/trip',
+              error: null,
+            },
+          },
+        }),
+      )
+      h.bridge.ctx.store.kvSet('outside_text_at:trip', String(Date.now() - 30 * 60_000))
+      latestDevice(h, first, Date.now() - 2 * 60_000)
+      const seen: string[] = []
+      const e = await callBridge(
+        sock(h.home),
+        'peer_link_mint',
+        { name: 'alice' },
+        { onWarning: (l) => seen.push(l) },
+      ).catch((x) => x)
+      // the relay stub has no code-minted peer, so the op fails AFTER the gate: the notice still comes through
+      expect(e).toBeInstanceOf(RelayHttpError)
+      expect((e as RelayHttpError).status).toBe(409)
+      expect(seen.join('\n')).toMatch(/^talos-app peer link: .*outside text reached thread trip/)
+      // the owner is told too, once, naming the op, the peer and the thread whose outside text was let through
+      const hx = h
+      await waitFor(() => systemNotices(hx).length > 0)
+      const told = systemNotices(h).filter((x) => x.includes('outside text in thread trip'))
+      expect(told.length).toBe(1)
+      expect(told[0]).toContain('"peer link" for "alice"')
+      latestDevice(h, first, Date.now() - 60 * 60_000)
+      const old = await refusal(callBridge(sock(h.home), 'peer_link_mint', { name: 'alice' }))
+      expect((old as BridgeRefusedError).code).toBe('outside_text')
+      await sleep(t(100))
+      expect(systemNotices(h).filter((x) => x.includes('outside text in thread trip')).length).toBe(1) // a refusal posts nothing
+    },
+    t(30_000),
+  )
+  test('(1429) the parity gate writes an audit line when it lets a warned op through, and none for a refusal', () => {
+    const home = tempHome('talos-parity-')
+    const store = new HistoryStore(join(home, 'history.sqlite'))
+    const now = Date.now()
+    store.kvSet('last_owner_device', JSON.stringify({ device_id: 'd_aaaaaaaaaaaaaaaaaaaa', at: now - 2 * 60_000 }))
+    store.kvSet('outside_text_at:trip', String(now - 30 * 60_000))
+    writeFileSync(
+      workersJsonPath(home),
+      JSON.stringify({
+        v: 1,
+        supervisor: { pid: 1, heartbeat_at: '2026-11-19T00:00:00.000Z', workers_supported: true },
+        threads: {
+          trip: {
+            state: 'busy',
+            session_id: '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41',
+            tmux: 't-trip',
+            pane_pid: 1,
+            cwd: '/home/alex/trip',
+            error: null,
+          },
+        },
+      }),
+    )
+    const logged: Array<[string, Record<string, unknown> | undefined]> = []
+    const ctx = {
+      store,
+      clock: { now: () => now },
+      paths: { home },
+      config: { config: loadExampleConfig('default') },
+      log: { info: (m: string, f?: Record<string, unknown>) => logged.push([m, f]), warn: () => {} },
+    } as never
+    const seen: string[] = []
+    expect(cliParityRefusal(ctx, 'peer_link_mint', { name: 'alice' }, { warn: (l) => seen.push(l) })).toBeUndefined()
+    expect(seen.length).toBe(1)
+    expect(logged).toEqual([['agent cli', { session: 'hub', command: 'peer link', outcome: 'warned' }]])
+    store.kvSet('outside_text_at:general', String(now - 60_000)) // after his words: a refusal, no audit line from here
+    logged.length = 0
+    expect(cliParityRefusal(ctx, 'peer_link_mint', { name: 'alice' })?.code).toBe('outside_text')
+    expect(logged).toEqual([])
+    store.close()
+  })
+  test('(1429) a clean run posts no owner notice', async () => {
+    h = await startHarness()
+    latestDevice(h, Object.keys(h.pinned)[0] as string, Date.now() - 2 * 60_000)
+    await callBridge(sock(h.home), 'peer_link_mint', { name: 'alice' }).catch(() => {})
+    await sleep(t(100))
+    expect(systemNotices(h).filter((x) => x.includes('outside text'))).toEqual([])
+  })
+  test(
+    '(1429) the terminal flag skips the outside-text check on the socket; without it the same state refuses',
+    async () => {
+      h = await startHarness()
+      latestDevice(h, Object.keys(h.pinned)[0] as string, Date.now() - 60 * 60_000)
+      h.bridge.ctx.store.kvSet('outside_text_at:general', String(Date.now() - 1000))
+      const no = await refusal(callBridge(sock(h.home), 'peer_create', { name: 'alice' }))
+      expect((no as BridgeRefusedError).code).toBe('outside_text')
+      expect(no.message).toContain('run it in a terminal')
+      expect(peerCalls(h)).toEqual([])
+      const yes = await callBridge(sock(h.home), 'peer_create', { name: 'alice' }, { terminal: true }).catch((x) => x)
+      if (yes instanceof Error) expect(yes).not.toBeInstanceOf(BridgeRefusedError)
+      expect(peerCalls(h).length).toBeGreaterThan(0)
+      // the flag is the caller's word: overriding outside text tells the owner, so a faked terminal is never silent
+      const hx = h
+      await waitFor(() => systemNotices(hx).some((x) => x.includes('ran from a terminal while outside text')))
+      expect(systemNotices(h).filter((x) => x.includes('ran from a terminal')).length).toBe(1)
+    },
+    t(15_000),
+  ) // above its two waits as the timing lint counts them (9 s)
+  test('(1429) a terminal run with no outside text posts no notice', async () => {
+    h = await startHarness()
+    latestDevice(h, Object.keys(h.pinned)[0] as string, Date.now() - 60 * 60_000)
+    const yes = await callBridge(sock(h.home), 'peer_create', { name: 'alice' }, { terminal: true }).catch((x) => x)
+    if (yes instanceof Error) expect(yes).not.toBeInstanceOf(BridgeRefusedError)
+    expect(peerCalls(h).length).toBeGreaterThan(0)
+    await sleep(t(200))
+    expect(systemNotices(h).filter((x) => x.includes('ran from a terminal'))).toEqual([])
+  })
+  test('(1429) the command sends the terminal flag only from a terminal: runCli peer create', async () => {
+    h = await startHarness()
+    latestDevice(h, Object.keys(h.pinned)[0] as string, Date.now() - 60 * 60_000)
+    h.bridge.ctx.store.kvSet('outside_text_at:general', String(Date.now() - 1000))
+    const hy = h
+    const run = async (isTerminal: boolean) => {
+      const out: string[] = []
+      const io = {
+        out: (l: string) => out.push(l),
+        err: (l: string) => out.push(l),
+        prompt: async () => 'n',
+        sleep: async () => {},
+        now: () => Date.now(),
+        isTerminal,
+      }
+      await runCli(['peer', 'create', 'alice'], io, { TALOS_APP_HOME: hy.home, TALOS_APP_RELAY_URL: hy.relay.httpUrl })
+      return out.join('\n')
+    }
+    expect(await run(false)).toMatch(/outside text/)
+    expect(peerCalls(h)).toEqual([])
+    await run(true)
+    expect(peerCalls(h).length).toBeGreaterThan(0)
+  })
+  test('(1429) the parity gate writes a terminal audit line when the flag skips the check', () => {
+    const home = tempHome('talos-parity-')
+    const store = new HistoryStore(join(home, 'history.sqlite'))
+    store.kvSet('outside_text_at:general', String(Date.now() - 1000))
+    const logged: Array<[string, Record<string, unknown> | undefined]> = []
+    const ctx = {
+      store,
+      clock: { now: () => Date.now() },
+      paths: { home },
+      config: { config: loadExampleConfig('default') },
+      log: { info: (m: string, f?: Record<string, unknown>) => logged.push([m, f]), warn: () => {} },
+    } as never
+    expect(cliParityRefusal(ctx, 'peer_link_mint', { name: 'alice' }, { terminal: true })).toBeUndefined()
+    expect(logged).toEqual([['agent cli', { session: 'hub', command: 'peer link', outcome: 'terminal' }]])
+    logged.length = 0
+    expect(cliParityRefusal(ctx, 'peer_link_mint', { name: 'alice' })?.code).toBe('outside_text')
+    expect(logged).toEqual([])
+    store.close()
+  })
+  test('(1429) on the socket: outside text after his words 2 minutes ago still refuses', async () => {
+    h = await startHarness()
+    latestDevice(h, Object.keys(h.pinned)[0] as string, Date.now() - 2 * 60_000)
+    h.bridge.ctx.store.kvSet('outside_text_at:general', String(Date.now() - 60_000))
+    const e = await refusal(callBridge(sock(h.home), 'peer_link_mint', { name: 'alice' }))
+    expect((e as BridgeRefusedError).code).toBe('outside_text')
+  })
+
   test('the device his latest message came from is not revoked, and neither is any when the bridge cannot tell', async () => {
     h = await startHarness()
     const first = Object.keys(h.pinned)[0] as string
@@ -291,12 +481,12 @@ describe('R4: the lock and the outside-text and latest-device rules hold on the 
     // no record of where his latest message came from
     const unknown = await refusal(callBridge(sock(h.home), 'devices_revoke', { id: first }))
     expect(unknown.message).toBe(
-      "talos-app devices revoke: I can't tell which device the owner's latest message came from, so no approved device is revoked for the agent. He can do it in a terminal. Use the app, or revoke it from another device.",
+      "talos-app devices revoke: I can't tell which device the owner's latest message came from, so no approved device is revoked for the agent. Use the app, or revoke it from another device.",
     )
     latestDevice(h, first)
     const same = await refusal(callBridge(sock(h.home), 'devices_revoke', { id: first }))
     expect(same.message).toBe(
-      "talos-app devices revoke: that is the device the owner's latest message came from; revoking it would lock him out. He can do it in a terminal. Use the app, or revoke it from another device.",
+      "talos-app devices revoke: that is the device the owner's latest message came from; revoking it would lock him out. Use the app, or revoke it from another device.",
     )
     expect(revokeCalls(h)).toEqual([])
     latestDevice(h, 'd_bbbbbbbbbbbbbbbbbbbb')

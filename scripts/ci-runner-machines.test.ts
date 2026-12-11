@@ -726,6 +726,12 @@ describe('ci-runner.sh run on Titan, and Lemnos when image is on Titan', () => {
     expect(s.called()).toBe('')
   })
 
+  it('CI_REMOTE_JOBS naming nyx is refused until the plan can send nyx to another machine (S1-1 deferred)', () => {
+    const s = setup()
+    for (const bad of ['image,nyx', 'nyx'])
+      expect(s.run('run', { ...push(s.real), CI_PLAN_SHA: s.real, CI_REMOTE_JOBS: bad }).code, bad).toBe(1)
+  })
+
   it('Lemnos is told which jobs another machine runs (CI_REMOTE_JOBS); anything but image and browser, or no planned commit, is refused', () => {
     const s = setup()
     s.run('run', { ...push(s.real), CI_PLAN_SHA: s.real, CI_REMOTE_JOBS: 'image' })

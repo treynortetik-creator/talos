@@ -1,6 +1,9 @@
 // Ownership passes to WP6. Shared by WP4, WP6 and WP7: every `*.spec.ts` under `apps/web/test/**` runs here, so nobody has
 // to edit this file to get CI to pick up a spec. Vitest files are `*.test.ts(x)`, so the two never mix.
-//   iphone / pixel / desktop   everything
+// Each spec runs on ONE project (the browser lane has an 8-minute budget): the desktop-specific ones, DESKTOP_SPECS below, on
+// `desktop` (Chromium); every other spec on `iphone` (WebKit). A new spec is a phone spec unless it is added to DESKTOP_SPECS.
+// `iphone-se` takes only the permission sheet's spec; `desktop-amphora` only its four smoke files. (The Pixel project went with this
+// cut, and its Chromium touch tests with it.)
 // (The chromium-media project, Chromium with a fake microphone for test/voice, went with voice input: archived 2026-11-19,
 // tag archive/voice-2026-11-19, docs/archived/voice.md.)
 // The app is served in fake mode (`VITE_FAKE=1`, the in-memory client) from a production build, so specs need no relay.
@@ -36,8 +39,8 @@ const chromiumArgs = [
   ...(process.env.CI_FLAKE_FILE ? ['--no-proxy-server'] : []),
   disableFeatures('NativeNotifications'),
 ]
-// `@mac-only` marks a test that exercises something Linux browsers do not do (Chromium's synthetic touch scroll, WebKit's
-// media playback): every run here includes it; a Linux runner (Titan's WSL gate) passes --grep-invert @mac-only, so the
+// `@mac-only` marks a test that exercises something Linux browsers do not do (WebKit's media playback; Chromium's
+// synthetic touch scroll too, before the Pixel project went): every run here includes it; a Linux runner (Titan's WSL gate) passes --grep-invert @mac-only, so the
 // macOS runs keep covering it.
 
 /** The flows that also run with the Amphora look on (project desktop-amphora). */
@@ -47,6 +50,28 @@ const AMPHORA_SMOKE = [
   '**/threads/stop-line.spec.ts',
   '**/composer/composer-row.spec.ts',
 ]
+
+/**
+ * The specs that run on `desktop` and nowhere else: a desktop layout, a mouse or keyboard path, or a Chromium-only API (a virtual
+ * authenticator, the share target, push events, CDP). Every other spec is a phone spec and runs on `iphone`.
+ */
+const DESKTOP_SPECS = [
+  '**/agents/{agents,review-a2}.spec.ts',
+  '**/bugreport/{bug-report,capture-give-up,entry-points}.spec.ts',
+  '**/composer/{composer-row,no-voice-input,refocus,send-not-stop}.spec.ts',
+  '**/look/*.spec.ts',
+  '**/panes/*.spec.ts',
+  '**/relay/{composer-sending-review,device-list,device-proof,enroll,first-run,frame-guards,native-shell}.spec.ts',
+  '**/relay/{presence-still-cursor,push-sw,pwa,review-share,share}.spec.ts',
+  '**/review/threads-pr60.spec.ts',
+  '**/session/session-dock.spec.ts',
+  '**/shell/{escape-in-boxes,no-page-scroll,palette,review-scroll,sidebar-collapse,utility-menu}.spec.ts',
+  '**/terminal/{remote-shell,remote-terminal,remote-typing,terminal-item,terminal-tabs}.spec.ts',
+  '**/themes/*.spec.ts',
+  '**/threads/{drag-nest,image-viewer,markdown-viewer,message-row,needs-you-chip,sidebar-search}.spec.ts',
+  '**/ui/*.spec.ts',
+]
+const PERMISSION_SHEET = '**/cards/permission-sheet.spec.ts'
 
 export default defineConfig({
   testDir: 'test',
@@ -79,16 +104,16 @@ export default defineConfig({
     },
   ],
   projects: [
-    { name: 'iphone', use: { ...devices['iPhone 15'] } }, // WebKit
-    // The narrowest phone the app supports (an iPhone SE, 320 pt): the approval sheet's spec runs here (and in the others)
+    { name: 'iphone', testIgnore: [...DESKTOP_SPECS, PERMISSION_SHEET], use: { ...devices['iPhone 15'] } }, // WebKit
+    // The narrowest phone the app supports (an iPhone SE, 320 pt): the approval sheet's spec runs here, and only here
     {
       name: 'iphone-se',
       testMatch: '**/cards/permission-sheet.spec.ts',
       use: { ...devices['iPhone SE'], viewport: { width: 320, height: 568 } },
     },
-    { name: 'pixel', use: { ...devices['Pixel 8'], launchOptions: { args: chromiumArgs } } }, // Chromium
     {
       name: 'desktop',
+      testMatch: DESKTOP_SPECS,
       use: {
         ...devices['Desktop Chrome'],
         viewport: { width: 1440, height: 900 },

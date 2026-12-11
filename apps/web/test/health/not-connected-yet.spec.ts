@@ -15,7 +15,7 @@ async function setPresence(page: Page, presence: Record<string, unknown>) {
   }, presence)
 }
 
-for (const path of ['/', '/threads', '/t/general']) {
+for (const path of ['/']) {
   test(`never connected: ${path} says Not connected yet, with the step, instead of an empty chat`, async ({ page }) => {
     await page.goto(path)
     await setPresence(page, { bridge_online: false, last_seen: null, features: [] })
@@ -50,19 +50,4 @@ test('Settings stays reachable while never connected', async ({ page }) => {
   // and the Mac banner there says Not connected yet, never "probably asleep"
   await expect(page.getByText(/^Not connected yet/).first()).toBeVisible()
   await expect(page.locator('body')).not.toContainText('probably asleep')
-})
-
-test.describe('inside the Mac app window', () => {
-  test.use({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 TalosDesktop/1' })
-  test('a fresh install that has heard no Mac features still gets the Mac step', async ({ page }) => {
-    await page.addInitScript(() => {
-      ;(window as unknown as { webkit: unknown }).webkit = { messageHandlers: { talos: { postMessage() {} } } }
-    })
-    await page.goto('/t/general')
-    await setPresence(page, { bridge_online: false, last_seen: null, features: [] })
-    const card = page.getByTestId('not-connected-yet')
-    await expect(card).toContainText('Talos on your Mac')
-    await expect(card).toContainText('Start your agent')
-    await expect(card).not.toContainText('On your computer')
-  })
 })

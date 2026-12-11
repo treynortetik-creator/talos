@@ -2,6 +2,9 @@ import { z } from 'zod'
 import { CardId, DeviceId, IsoTs, ThreadId } from './ids.ts'
 import { cardExpiryMs } from './models.ts'
 
+// The action identifiers already understood by the phone.
+export const CARD_PUSH_ACTIONS = { approve: 'TALOS_ACT_APPROVE', reply: 'TALOS_ACT_REPLY' } as const
+
 export const PushPayload = z.object({
   web_push: z.literal(8030), // Declarative Web Push (iOS 18.4+); the SW path parses the same JSON
   notification: z.object({
@@ -19,6 +22,7 @@ export const PushPayload = z.object({
     kind: z.enum(['reply', 'card', 'digest', 'voice_result', 'system']),
     thread_id: ThreadId.optional(),
     card_id: CardId.optional(),
+    actions: z.array(z.enum(CARD_PUSH_ACTIONS)).optional(),
   }),
 })
 export type PushPayloadT = z.infer<typeof PushPayload>
@@ -246,7 +250,7 @@ export function badgeCount(
   return cards + unread
 }
 
-export function buildPushPayload(intent: PushIntent, config: PushConfig): PushPayloadT {
+export function buildPushPayload(intent: PushIntent, config: PushConfig, openOnly = false): PushPayloadT {
   const agent = config.agent.name
   const thread = threadLabel(intent, config)
   const n = Math.max(0, Math.trunc(Number(intent.count ?? 0)))
@@ -315,6 +319,12 @@ export function buildPushPayload(intent: PushIntent, config: PushConfig): PushPa
   const talos: PushPayloadT['talos'] = { v: 1, kind: entry.kind }
   if (tid) talos.thread_id = tid
   if (cid) talos.card_id = cid
+  if (entry.kind === 'card' && cid) {
+    const actions: NonNullable<PushPayloadT['talos']['actions']> = []
+    if (!openOnly) actions.push(CARD_PUSH_ACTIONS.approve)
+    if (tid) actions.push(CARD_PUSH_ACTIONS.reply)
+    if (actions.length) talos.actions = actions
+  }
   return { web_push: 8030, notification, talos }
 }
 
@@ -430,5 +440,7 @@ export function buildApnsBody(
   if (n.app_badge !== undefined) aps.badge = Math.max(0, n.app_badge)
   if (n.tag) aps['thread-id'] = n.tag
   if (pushIsCard(p)) aps['interruption-level'] = 'time-sensitive'
-  return { aps, talos: { ...p.talos, navigate: n.navigate } }
+  const talos = { ...p.talos, navigate: n.navigate }
+  if (opts.openOnly && talos.actions) talos.actions = talos.actions.filter((a) => a !== CARD_PUSH_ACTIONS.approve)
+  return { aps, talos }
 }

@@ -87,8 +87,8 @@ describe('no Terminal or talos-app command for a Mac', () => {
     }
     expect(LINUX_PAIR).toContain('talos-app enroll') // Linux keeps its one command, said plainly
     // the Advanced step is there for the key problems, marked, so whoever runs the server has a real path
-    for (const t of [hostSteps('mac').keyFix, hostSteps('mac').rotate])
-      expect(t).toContain('An Advanced step for whoever runs your server')
+    expect(hostSteps('mac').keyDetail).toContain('talos-app doctor --key-details')
+    expect(hostSteps('mac').rotate).toContain('An Advanced step for whoever runs your server')
   })
 
   it('no other owner-facing source line sends a Mac to a command, a prompt or Terminal', () => {

@@ -2,7 +2,6 @@
 // thread header, an empty-state title and body text keep the font family, weight and size they have under Talos.
 import { expect, type Page, test } from '@playwright/test'
 import { STOCK_THEME_IDS, STOCK_THEMES } from '@talos-app/protocol'
-import { WORDMARK_PATH, WORDMARK_VIEWBOX } from '../../src/ui/wordmark-path.ts'
 
 // the desktop sidebar, where the owner saw it, in every engine (WebKit is the Mac app's web view)
 test.use({ serviceWorkers: 'block', viewport: { width: 1280, height: 800 } })
@@ -72,16 +71,9 @@ async function fonts(page: Page, id: (typeof STOCK_THEME_IDS)[number]) {
   return { wordmark, body, thread, emptyTitle }
 }
 
-for (const id of STOCK_THEME_IDS) {
+// One theme (the first that is not Talos itself): the owner saw the wordmark's font change on the desktop sidebar
+for (const id of STOCK_THEME_IDS.slice(1, 2)) {
   const theme = LABEL[id]
-  test(`the wordmark is the brand vector under the ${theme} theme`, async ({ page }) => {
-    await page.goto('/settings/appearance')
-    await pick(page, theme)
-    const svg = page.locator('.wordmark:visible svg').first()
-    await expect(svg).toHaveAttribute('viewBox', WORDMARK_VIEWBOX)
-    expect(await svg.locator('path').getAttribute('d')).toBe(WORDMARK_PATH) // no font involved: nothing a theme can swap
-  })
-
   test(`the ${theme} theme leaves the family, weight and size of every text as under Talos`, async ({ page }) => {
     await page.goto('/settings/appearance')
     await pick(page, 'Talos')

@@ -151,7 +151,7 @@ extension AutoUpdater {
     var attr: posix_spawnattr_t?
     posix_spawnattr_init(&attr)
     defer { posix_spawnattr_destroy(&attr) }
-    posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT))
+    ChildSignals.configure(&attr, flags: POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT)
     var fa: posix_spawn_file_actions_t?
     posix_spawn_file_actions_init(&fa)
     defer { posix_spawn_file_actions_destroy(&fa) }
@@ -164,5 +164,16 @@ extension AutoUpdater {
     var pid: pid_t = 0
     let rc = posix_spawn(&pid, argv[0], &fa, &attr, cArgs, cEnv)
     return rc == 0 ? pid : nil
+  }
+}
+
+extension AutoUpdater {
+  /// The update window's Install this update while automatic updates are off (#1323): the owner's check for this one release, then the
+  /// usual fetch, verify, quiet wait and install. The setting stays off; `once` ends with that check or install.
+  public func installOnce() {
+    queue.async {
+      self.once = true
+      self.manualCheckLocked(manual: true)
+    }
   }
 }

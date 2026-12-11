@@ -76,7 +76,7 @@ export const WAKE_NOTICE = {
 } as const
 
 /** The taps of a thread's session; a `command` is a line for an SDK session's input, not a tap, and has no gap, cap or notice of its own. */
-export type WakeControlActionT = Exclude<WakeFileT['action'], 'pointer' | 'command'>
+export type WakeControlActionT = Exclude<WakeFileT['action'], 'pointer' | 'command' | 'rewind'>
 type ControlAction = WakeControlActionT
 /** `{done}`: what was carried out. */
 export const WAKE_DONE: Record<Exclude<ControlAction, 'fresh'>, string> = {
@@ -152,7 +152,7 @@ export function wakeDoneNotice(
   wake: WakeFileT,
   o: { transcriptPath?: string; busy?: boolean } = {},
 ): string | undefined {
-  if (wake.action === 'pointer' || wake.action === 'command') return undefined
+  if (wake.action === 'pointer' || wake.action === 'command' || wake.action === 'rewind') return undefined
   const reason = WAKE_REASON_TEXT[wake.reason]
   if (wake.action === 'restart' && o.busy) return fill(WAKE_NOTICE.restart_after_turn, { reason })
   if (wake.action !== 'fresh') return fill(WAKE_NOTICE.done, { done: WAKE_DONE[wake.action], reason })
@@ -180,7 +180,7 @@ export function wakeAgeRefusal(
 export function wakeDecision(i: WakeDecisionInputT): WakeDecisionT {
   const w = i.wake
   // a `command` is the SDK runner's own (it checks its age itself); a pane reader drops it before it gets here (wake-reader.ts)
-  if (w.action === 'pointer' || w.action === 'command') return { take: true, counted: false }
+  if (w.action === 'pointer' || w.action === 'command' || w.action === 'rewind') return { take: true, counted: false }
   const action: ControlAction = w.action
   const stale = wakeAgeRefusal(action, w.at, i.now)
   if (stale) return stale

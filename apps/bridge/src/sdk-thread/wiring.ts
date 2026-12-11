@@ -6,6 +6,7 @@
 import { join } from 'node:path'
 import { query as sdkQuery } from '@anthropic-ai/claude-agent-sdk'
 import {
+  REWIND_WAKE_MS,
   type SdkUsageEventT,
   WAKE_MAX_AGE_MS,
   WAKE_MAX_FUTURE_MS,
@@ -14,6 +15,7 @@ import {
   type WorkerThread,
   wakeAudit,
 } from '@talos-app/protocol'
+import { noteInit } from '../nyx-agents/entry.ts'
 import { BACKFILL_EVERY_MS, backfillAllThreads } from '../usage/ledger-backfill.ts'
 import { SdkUsageRecorder } from '../usage/sdk-usage-recorder.ts'
 import { TokenLedger } from '../usage/token-ledger.ts'
@@ -157,6 +159,7 @@ export function createSdkRunner(p: SdkWiringPieces) {
     audit: p.audit,
     usage: (t, s, m, q) => {
       expired?.(t, m)
+      noteInit(p.home, t, m) // what a start shows of Nyx, for an agent the owner added it to
       usage.onMessage(t, s, m, q)
     },
     turnUsage: createTurnUsageHook({
@@ -250,6 +253,12 @@ export function createSdkRunner(p: SdkWiringPieces) {
           while (port.runtime(id) === 'sdk') {
             const wake = takeWake(p.home, id)
             if (!wake) break
+            if (wake.action === 'rewind') {
+              const deadline = Date.parse(wake.at) + REWIND_WAKE_MS
+              if (wake.control_id && p.clock.now() < deadline)
+                await runner.rewind(id, { controlId: wake.control_id, messageId: wake.message_ids[0]!, deadline })
+              continue
+            }
             if (wake.action !== 'pointer' && wake.action !== 'command') {
               const state = runner.stateOf(id)
               const decision = decideControl(

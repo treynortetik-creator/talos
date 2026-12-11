@@ -22,6 +22,7 @@ import {
   withLegacyMirror,
 } from '../src/index.ts'
 import { browserFixtures } from './fixtures-browser.ts'
+import { nyxReadFixtures } from './fixtures-nyx.ts'
 import { readFixtures } from './fixtures-reads.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -953,6 +954,9 @@ unsigned['term.closed'] = { ...env('term.closed', 148), term_id: termId, why: 'c
   const reads = readFixtures({ env, ulid, msgId, mdId, owner, SHA })
   Object.assign(unsigned, reads.unsigned)
   Object.assign(signedSrc, reads.signed)
+  const nyx = nyxReadFixtures({ env, ulid, owner })
+  Object.assign(unsigned, nyx.unsigned)
+  Object.assign(signedSrc, nyx.signed)
   const browser = browserFixtures({ env, ulid, owner })
   Object.assign(unsigned, browser.unsigned)
   Object.assign(signedSrc, browser.signed)

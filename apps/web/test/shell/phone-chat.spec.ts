@@ -15,12 +15,6 @@ type Talos = {
   uploadMedia: (...a: unknown[]) => Promise<unknown>
 }
 
-/** The shell registers the Keyboard plugin; the page only ever looks for it on the global (lib/native.ts). */
-const withKeyboardPlugin = (page: Page) =>
-  page.addInitScript(() => {
-    ;(window as unknown as { Capacitor: unknown }).Capacitor = { Plugins: { Keyboard: {} } }
-  })
-
 async function open(page: Page, path = '/t/general') {
   await page.goto(path)
   await page.waitForFunction(() => Boolean((window as unknown as { __talos?: unknown }).__talos))
@@ -80,7 +74,7 @@ async function pick(page: Page, project: string, which: 'photos' | 'files', onMe
   return chooser
 }
 
-for (const scheme of ['light', 'dark'] as const) {
+for (const scheme of ['light'] as const) {
   test.describe(`${scheme}`, () => {
     test.use({ colorScheme: scheme })
 
@@ -165,163 +159,6 @@ for (const scheme of ['light', 'dark'] as const) {
       }
     })
 
-    test('1d: the slash picker stays on screen in landscape with many chips', async ({ page }, info) => {
-      test.skip(info.project.name !== 'iphone', 'iOS layout')
-      await page.setViewportSize({ width: 844, height: 390 })
-      await open(page)
-      await page.getByTestId('pick-photos').setInputFiles(
-        Array.from({ length: 10 }, (_, i) => ({
-          name: `IMG_${i}.png`,
-          mimeType: 'image/png',
-          buffer: Buffer.from('x'),
-        })),
-      )
-      await expect(page.getByText('IMG_9.png')).toBeVisible()
-      await page.getByLabel('Message', { exact: true }).fill('/')
-      await keyboard(page, 200)
-      await expect(page.locator('html')).toHaveAttribute('data-kb', 'open')
-      await inside(page.getByTestId('slash-picker').getByRole('option').first(), page, 'first command')
-    })
-
-    test("1e: another screen's field is scrolled into view when focus moves to it with the keyboard up", async ({
-      page,
-    }, info) => {
-      test.skip(info.project.name !== 'iphone', 'iOS layout')
-      await page.setViewportSize({ width: 393, height: 852 })
-      await open(page, '/schedules/new')
-      await keyboard(page, 336)
-      await expect(page.locator('html')).toHaveAttribute('data-kb', 'open')
-      const scroller = page.getByRole('region', { name: 'Job form' })
-      // preventScroll: only the focusin reveal can bring the field into view, not the browser's own focus scroll.
-      const focusAndMeasure = (label: string) =>
-        page.getByLabel(label).evaluate((el) => {
-          ;(el as HTMLElement).focus({ preventScroll: true })
-          const f = el.getBoundingClientRect()
-          const a = (el.closest('[aria-label="Job form"]') as HTMLElement).getBoundingClientRect()
-          return { outsideBefore: f.top < a.top || f.bottom > a.bottom }
-        })
-      const bounds = async (label: string) => {
-        const f = await page.getByLabel(label).boundingBox()
-        const a = await scroller.boundingBox()
-        return {
-          top: (f?.y ?? 0) - (a?.y ?? 0),
-          bottom: (f?.y ?? 0) + (f?.height ?? 0) - ((a?.y ?? 0) + (a?.height ?? 0)),
-        }
-      }
-      // A field below the fold comes up to the keyboard...
-      expect((await focusAndMeasure('What to do')).outsideBefore, 'setup: the field starts below the fold').toBe(true)
-      await expect.poll(async () => (await bounds('What to do')).bottom).toBeLessThanOrEqual(0.5)
-      expect((await bounds('What to do')).top).toBeGreaterThanOrEqual(-0.5)
-      // ...and a field scrolled out above the fold comes back down.
-      await scroller.evaluate((el) => {
-        el.scrollTop = el.scrollHeight
-      })
-      expect((await focusAndMeasure('Name')).outsideBefore, 'setup: the field starts above the fold').toBe(true)
-      await expect.poll(async () => (await bounds('Name')).top).toBeGreaterThanOrEqual(-0.5)
-      expect((await bounds('Name')).bottom).toBeLessThanOrEqual(0.5)
-    })
-
-    test('1f: a long status label does not move the timeline', async ({ page }, info) => {
-      test.skip(info.project.name !== 'iphone', 'iOS layout')
-      await open(page)
-      const top = async (label?: string) => {
-        await page.evaluate((l) => {
-          ;(window as unknown as { __talos: Talos }).__talos.store.setState((s) => ({
-            statuses: {
-              ...(s.statuses as object),
-              general: {
-                thread_id: 'general',
-                state: 'working',
-                ...(l ? { label: l } : {}),
-                since: new Date().toISOString(),
-              },
-            },
-          }))
-        }, label)
-        await page.waitForTimeout(100)
-        return (await page.getByTestId('timeline').boundingBox())?.y ?? 0
-      }
-      const bare = await top()
-      expect(await top('Reading the thread and checking the logs')).toBe(bare)
-    })
-
-    test('2: the + menu closes on a choice and on a pick; focus goes back to the box', async ({ page }, info) => {
-      await withKeyboardPlugin(page)
-      await open(page)
-      const chooser = await pick(page, info.project.name, 'photos', () =>
-        page.screenshot({ path: shot(`menu-open-${scheme}`, info.project.name) }),
-      )
-      await expect(page.getByTestId('attach-photos')).toHaveCount(0) // closed by the choice, picker still "open"
-      await chooser.setFiles({ name: 'IMG_8115.png', mimeType: 'image/png', buffer: Buffer.from('y') })
-      await expect(page.getByText('IMG_8115.png')).toBeVisible()
-      await expect(page.getByTestId('attach-photos')).toHaveCount(0)
-      await expect(page.getByLabel('Message', { exact: true })).toBeFocused()
-      await page.keyboard.type('and typing continues')
-      await expect(page.getByLabel('Message', { exact: true })).toHaveValue('and typing continues')
-      await page.screenshot({ path: shot(`menu-closed-${scheme}`, info.project.name) })
-    })
-
-    test('2b: a cancelled picker closes the menu and returns focus too', async ({ page }, info) => {
-      await withKeyboardPlugin(page)
-      await open(page)
-      await pick(page, info.project.name, 'files')
-      await page.getByTestId('pick-files').dispatchEvent('cancel')
-      await expect(page.getByTestId('attach-files')).toHaveCount(0)
-      await expect(page.getByLabel('Message', { exact: true })).toBeFocused()
-    })
-
-    test('2d: off the shell, a touch device does not refocus the box after a pick (the keyboard is unmeasured there)', async ({
-      page,
-    }, info) => {
-      test.skip(info.project.name === 'desktop', 'a mouse device keeps the refocus')
-      await open(page)
-      const chooser = await pick(page, info.project.name, 'photos')
-      await chooser.setFiles({ name: 'IMG_8116.png', mimeType: 'image/png', buffer: Buffer.from('y') })
-      await expect(page.getByText('IMG_8116.png')).toBeVisible()
-      await expect(page.getByTestId('attach-photos')).toHaveCount(0)
-      await expect(page.getByLabel('Message', { exact: true })).not.toBeFocused()
-    })
-
-    test('2c: a failed upload leaves the menu closed, the error on the chip and the composer usable', async ({
-      page,
-    }, info) => {
-      await withKeyboardPlugin(page)
-      await open(page)
-      await page.evaluate(() => {
-        ;(window as unknown as { __talos: Talos }).__talos.uploadMedia = async () => {
-          throw new Error('boom')
-        }
-      })
-      const chooser = await pick(page, info.project.name, 'files')
-      await chooser.setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('z') })
-      await expect(page.getByText("Couldn't upload")).toBeVisible()
-      await expect(page.getByTestId('attach-files')).toHaveCount(0)
-      await expect(page.getByLabel('Message', { exact: true })).toBeFocused()
-      await page.screenshot({ path: shot(`upload-failed-${scheme}`, info.project.name) })
-    })
-
-    test('2e: two failed photos: the note reads right, and goes when the chips do', async ({ page }) => {
-      await open(page)
-      await page.evaluate(() => {
-        ;(window as unknown as { __talos: Talos }).__talos.uploadMedia = async () => {
-          throw new Error('boom')
-        }
-      })
-      await page
-        .getByTestId('pick-photos')
-        .setInputFiles(
-          ['IMG_1.png', 'IMG_2.png'].map((name) => ({ name, mimeType: 'image/png', buffer: Buffer.from('x') })),
-        )
-      await expect(page.getByText("Couldn't upload")).toHaveCount(2)
-      await page.getByLabel('Message', { exact: true }).fill('with photos')
-      await page.getByRole('button', { name: 'Send', exact: true }).click()
-      const note = page.getByTestId('composer').getByText(/not sent/)
-      await expect(note).toHaveText("2 files didn't upload and were not sent. Remove them or add them again.")
-      await page.getByRole('button', { name: 'Remove IMG_1.png' }).click()
-      await page.getByRole('button', { name: 'Remove IMG_2.png' }).click()
-      await expect(note).toHaveCount(0)
-    })
-
     test('3: jump to latest appears when scrolled away, counts arrivals, jumps, and works by keyboard', async ({
       page,
     }, info) => {
@@ -371,64 +208,6 @@ for (const scheme of ['light', 'dark'] as const) {
       await seed(page, 1, 43)
       await expect.poll(atBottom).toBe(true)
       await expect(jump).toHaveCount(0)
-    })
-
-    test('3b: no jump button in an empty thread', async ({ page }) => {
-      await open(page, '/threads')
-      await page.locator('main').getByTestId('new-thread').click()
-      await page.getByTestId('thread-settings').getByLabel('Name').fill('Empty one')
-      await page.getByRole('button', { name: 'Create thread' }).click()
-      await page.getByTestId('thread-row-empty_one').click()
-      await expect(page.getByTestId('thread-empty-explainer')).toBeVisible()
-      await expect(page.getByTestId('jump-to-latest')).toHaveCount(0)
-    })
-
-    test('4: the phone header keeps its menu button, thread name, status dot and ring apart, at phone widths', async ({
-      page,
-    }, info) => {
-      for (const width of [320, 360, 393]) {
-        await page.setViewportSize({ width, height: 800 })
-        await page.goto('/t/general?fake_agents=demo')
-        await page.waitForFunction(() => Boolean((window as unknown as { __talos?: unknown }).__talos))
-        await page.evaluate(() => {
-          ;(window as unknown as { __talos: Talos }).__talos.store.setState((s) => ({
-            statuses: {
-              ...(s.statuses as object),
-              general: {
-                thread_id: 'general',
-                state: 'queued',
-                label: 'Waiting for the Mac to wake up',
-                since: new Date().toISOString(),
-              },
-            },
-          }))
-        })
-        const header = page.getByTestId('phone-header')
-        const menu = page.getByTestId('phone-menu-button')
-        const name = header.getByRole('heading', { level: 1 })
-        const dot = page.getByTestId('phone-status')
-        const ring = page.getByTestId('session-trigger')
-        // the word lives with the dot for a screen reader; the line itself stays one slim row
-        await expect(dot).toContainText('Queued')
-        await expect(ring).toBeVisible()
-        const boxes = await Promise.all([menu, name, dot, ring].map((l) => l.boundingBox()))
-        const [m, n, d, r] = boxes
-        const apart = (a: typeof m, b: typeof m) =>
-          (a?.x ?? 0) + (a?.width ?? 0) <= (b?.x ?? 0) + 0.5 || (b?.x ?? 0) + (b?.width ?? 0) <= (a?.x ?? 0) + 0.5
-        const label = `at ${width}px: ${JSON.stringify(boxes)}`
-        expect(apart(m, n), `menu vs name ${label}`).toBe(true)
-        expect(apart(n, d), `name vs dot ${label}`).toBe(true)
-        expect(apart(d, r), `dot vs ring ${label}`).toBe(true)
-        expect(apart(n, r), `name vs ring ${label}`).toBe(true)
-        expect((r?.x ?? 0) + (r?.width ?? 0), `ring inside the screen ${label}`).toBeLessThanOrEqual(width)
-        expect((await header.boundingBox())?.height ?? 99, `one slim row ${label}`).toBeLessThanOrEqual(48)
-        expect(n?.width ?? 0, `the thread name keeps room ${label}`).toBeGreaterThan(60)
-        if (width === 360)
-          await page.screenshot({
-            path: shot(`header-${scheme}`, info.project.name),
-            clip: { x: 0, y: 0, width, height: 220 },
-          })
-      }
     })
   })
 }

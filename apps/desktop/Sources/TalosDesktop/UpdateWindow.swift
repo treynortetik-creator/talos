@@ -165,11 +165,11 @@ final class UpdateController: ObservableObject {
       apply(.couldntCheck(p))
     case .newer(let v):
       watchdog?.cancel()
-      if !updatesAreOn() {
-        apply(.available(version: v))
-      } else if !isSetUp() {
+      if !isSetUp() {
         // before setup there is no Talos code folder to update: said, with nothing to press, and installed after setup
         apply(.availableAfterSetup(version: v))
+      } else if !updatesAreOn() {
+        apply(.available(version: v))  // with Install this update: the updater runs only on a set-up Mac
       } else if let u = updater {
         // the existing path: fetch, verify, "ready" with Install (or its own plain reason). No timeout watches it now: the fetch of the
         // release can take longer than the look did, and the updater has its own limits. "Getting Talos x" stands until it speaks.
@@ -186,6 +186,13 @@ final class UpdateController: ObservableObject {
     updateNowPresses += 1
     dismissBanner()
     updater?.updateNow()
+  }
+
+  /// Reached only from `RealClickButton`: Install this update while automatic updates are off (`AutoUpdater.installOnce`).
+  func installOnce() {
+    guard case .available(let v) = status, let u = updater else { return }
+    apply(.fetching(version: v))
+    u.installOnce()
   }
 
   /// Reached only from `RealClickButton`: skips the rest of the thread agents' wait (never Main's running turn).
@@ -454,6 +461,10 @@ struct UpdateWindow: View {
       // only thread agents are left: their wait is the line above; Main's own turn never gets this button
       UpdateTextButton(title: "Later", escape: true) { controller.later() }
       RealClickButton(title: UpdateStatus.skipThreadWaitButton, accent: true, width: 170) { controller.skipThreadWait() }
+    } else if s.offersInstallOnce {
+      // automatic updates are off: this one release, without a trip to Mac settings (#1323); the setting stays off
+      UpdateTextButton(title: "Close", escape: true) { NSApp.keyWindow?.close() }
+      RealClickButton(title: UpdateStatus.installOnceButton, accent: true, width: 170) { controller.installOnce() }
     } else if s.pendingVersion != nil {
       UpdateTextButton(title: "Later", escape: true) { controller.later() }
       RealClickButton(title: AboutCopy.installButton, accent: true, width: 110) { controller.updateNow() }

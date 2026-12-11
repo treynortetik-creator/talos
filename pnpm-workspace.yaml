@@ -1,5 +1,8 @@
 packages:
   - apps/*
+  # apps/nyx is its own npm project (its own package-lock.json and tests), kept out of the Talos workspace on the nyx branch
+  - "!apps/nyx"
+  - "!apps/nyx/**"
   - packages/*
   - e2e
 

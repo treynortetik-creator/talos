@@ -108,6 +108,7 @@ export function restartActorWiring(o: {
     wallMs: () => Date.now(),
     launchedAtMs: Math.trunc(Date.now()),
     status: () => o.main.status(),
+    appRunsPane: () => o.main.status().paneRunBy === 'app',
     extras: o.extras,
     inputs: () =>
       restartInputs({

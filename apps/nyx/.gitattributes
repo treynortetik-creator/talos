@@ -1,0 +1,2 @@
+# Nyx files whose bytes matter: this fixture keeps its CRLF line endings (the importer must read Windows-saved notes).
+test/fixtures/wiki/classes/Beginner[[:space:]]class[[:space:]]plan.md -text

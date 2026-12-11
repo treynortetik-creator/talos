@@ -234,6 +234,7 @@ export type WorkerInputs = {
   autoContinueAtLimit?: boolean
   /** The thread's stored "Always allow" rules as Claude Code rule strings (always-rules.ts), read for this start; written into `permissions.allow`. */
   alwaysAllow?: readonly string[]
+  memory?: boolean
   autoMemory?: { autoMemoryEnabled: boolean; autoMemoryDirectory?: string } // Main's auto-memory, mirrored; absent: Claude Code's default
 }
 
@@ -317,12 +318,10 @@ export type HookFixed = {
   talosHome: string
   home: string
   thread: string
-  /**
-   * The session's own folder, whose Claude Code settings the hook reads again at every prompt (TALOS_APP_HOOK_CHECK_DIR, the
-   * Mac's too: kit/hooks/permission-relay.py), and whether hooks of its own count there (not in the agent folder).
-   */
+  /** Folder whose settings the permission hook checks at each prompt. Its hooks count outside the agent folder. */
   folder?: string
   folderHooksCount?: boolean
+  memory?: boolean
   /**
    * A Talos distro (rooted-kit.ts): the hook runs root's file in place, reads no cache from the talos user's home, and a hook
    * file that is gone (an "Update the kit" removed its release) denies the prompt with words, never lets it wait unseen (Fable R3).
@@ -485,7 +484,7 @@ function addThreadState(base: Json, perms: Json, i: WorkerInputs, script: string
   if (!hooked) return 'the settings hooks cannot take the thread-state hook'
   // a lead's fence denies Edit on the state file, so it has none and no rule for it: its BOARD.md is its state
   const spot = stateRuleSpot(i.cwd, i.agentDir, i.threadId, hookSharedState(i.permissionHook.state), i.stateFence)
-  if (spot === null) return { ...hooked, permissions: perms }
+  if (i.memory === false || spot === null) return { ...hooked, permissions: perms }
   const allow = perms.allow
   if (allow !== undefined && (!Array.isArray(allow) || !allow.every((r) => typeof r === 'string')))
     return 'the settings permissions.allow is not a list of rules'
@@ -502,6 +501,7 @@ export function workerHookFixed(i: WorkerInputs): HookFixed {
     talosHome: i.talosHome,
     home: i.userHome ?? i.baseEnv.HOME ?? '/',
     thread: i.threadId,
+    ...(i.memory === false ? { memory: false } : {}),
     // the folder the hook reads again at every prompt; the agent folder's own hooks are the kit's
     folder: i.cwd ?? i.agentDir,
     folderHooksCount: i.cwd !== null,
@@ -650,9 +650,9 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
   const noChannel = noChannelDir(i.talosHome)
   env.TALOS_APP_WORKER_THREAD = i.threadId
   env.TALOS_SESSION_ROLE = 'worker'
-  // the kit's session-start and compaction-guard leave Main's state to Main only for a session whose own state hook is registered
-  // (addThreadState below): a worker without it (a Talos distro, the Mac app) keeps today's behaviour exactly
+  // Keep Main's state out of a worker with its own hook, even when that hook's memory switch is off.
   if (i.permissionHook.state) env[THREAD_STATE_ENV] = '1'
+  if (i.memory === false) env.TALOS_MEMORY_REFLEX_OFF = '1'
   env.TALOS_APP_HOME = i.talosHome
   env.TALOS_APP_WORKER_NONCE = i.nonce
   // after the strip above: a login environment that had them never carries them in; only a resume of a cut turn does

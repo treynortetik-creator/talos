@@ -542,7 +542,7 @@ public final class WorkerManager: @unchecked Sendable {
       supervisor: .init(
         pid: getpid(), heartbeat_at: ISOTime.string(now()), workers_supported: true, main_pane_pid: mainPanePid(),
         main_dialog: mainDialogFeed.current(), subthreads_supported: true, subthreads_own_folder: true,
-        subthreads_shared_folder: true, subthreads_folderless_parent: true),
+        subthreads_shared_folder: true, subthreads_folderless_parent: true, nyx_agents: true),
       threads: threads)
   }
 
@@ -711,7 +711,7 @@ public final class WorkerManager: @unchecked Sendable {
     let resumes = resume && !unsaved
     let nonce = Self.nonce()
     let rerun = cutTurnPlan(id, sessionId: sessionId, resumes: resumes, now: t)  // a turn the last launch had cut, to resume (WorkerCutTurn.swift)
-    seedThreadState(id, name: s.name, cwd: cwd)
+    if s.memory { seedThreadState(id, name: s.name, cwd: cwd) }
     let d = dir(id)
     let launch = d + "/launch.sh"
     try? FileManager.default.createDirectory(
@@ -755,7 +755,7 @@ public final class WorkerManager: @unchecked Sendable {
     rt[id]?.entry.started_at = ISOTime.string(t)
     let launched = WorkersFile.Launched(
       cwd: cwd, model: s.model, effort: s.effort, mcp_allow: s.mcpAllow, spec_hash: specHash, update_tried_hash: r.entry.launched?.update_tried_hash,
-      instructions_hash: instructionsHash, compact_window: s.compactWindow)
+      instructions_hash: instructionsHash, compact_window: s.compactWindow, memory: s.memory)
     rt[id]?.entry.launched = launched  // a spec tried stays tried
     writeFile()
     if sandboxRefusedAtSpawn(id, cwd: cwd, base: base, launch: launch, mcp: plan) { return }  // the check again, as the last step (WorkerLaunchPlan.swift)

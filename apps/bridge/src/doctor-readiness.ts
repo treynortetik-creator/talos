@@ -6,6 +6,7 @@ export function readinessChecks({
   claude,
   account,
   mainRuntime,
+  connectionWarning,
   tmux,
 }: Awaited<ReturnType<typeof readReadiness>>): Check[] {
   const checks: Check[] = []
@@ -27,6 +28,7 @@ export function readinessChecks({
     )
   }
   add(mainRuntime ? 'ok' : 'warn', 'Main runtime', mainRuntime ?? 'could not read Main’s supervisor configuration')
+  if (connectionWarning) add('warn', 'Main’s connections', connectionWarning)
   const sdk = sdkPackageVersion('version')
   add(
     sdk ? 'ok' : 'FAIL',

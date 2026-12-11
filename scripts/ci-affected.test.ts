@@ -66,6 +66,69 @@ const jobs = (dir: string, base: string, head: string) => {
   return { code: r.status, out: r.stdout.trim() ? r.stdout.trim().split(/\s+/) : [], err: r.stderr }
 }
 
+describe('ci-affected.sh jobs: apps/nyx is the seventh job, nyx, and only a Nyx path selects it', () => {
+  const seed = {
+    'apps/web/src/a.ts': 'a',
+    'apps/nyx/src/a.ts': 'a',
+    'apps/nyx/package-lock.json': '{}',
+    'apps/nyx/web/package-lock.json': '{}',
+    'apps/desktop/Sources/a.swift': 'a',
+    'packages/protocol/src/a.ts': 'a',
+    'pnpm-lock.yaml': 'a',
+    'docs/a.md': 'a',
+  }
+  const run = (change: Record<string, string | null>) => {
+    const w = work()
+    const base = w.commit(seed, 'base')
+    return jobs(w.dir, base, w.commit(change, 'change'))
+  }
+  it('Nyx alone, for source and for each of its two locks: nyx only, without check, mod or image', () => {
+    for (const p of ['apps/nyx/src/b.ts', 'apps/nyx/package-lock.json', 'apps/nyx/web/package-lock.json']) {
+      expect(run({ [p]: 'changed' }), p).toMatchObject({ code: 0, out: ['nyx'] })
+    }
+  })
+  it('Talos-only changes never select nyx, shared ones included', () => {
+    for (const p of [
+      'apps/web/src/a.ts',
+      'docs/a.md',
+      'apps/desktop/Sources/a.swift',
+      'pnpm-lock.yaml',
+      'scripts/x.sh',
+    ]) {
+      expect(run({ [p]: 'changed' }).out, p).not.toContain('nyx')
+    }
+  })
+  it('mixed changes are the union, with nyx last', () => {
+    expect(run({ 'apps/nyx/src/a.ts': 'x', 'apps/web/src/a.ts': 'x' }).out).toEqual(only('browser').concat('nyx'))
+    expect(run({ 'apps/nyx/src/a.ts': 'x', 'docs/a.md': 'x' }).out).toEqual(only('browser').concat('nyx'))
+    expect(run({ 'apps/nyx/src/a.ts': 'x', 'apps/desktop/Sources/a.swift': 'x' }).out).toEqual(
+      only('desktop').concat('nyx'),
+    )
+    expect(run({ 'apps/nyx/src/a.ts': 'x', 'packages/protocol/src/a.ts': 'x' }).out).toEqual([...ALL, 'nyx'])
+  })
+  it('a rename counts both paths, in and out of apps/nyx; a deletion counts the old path', () => {
+    for (const [from, to, want] of [
+      ['apps/web/src/a.ts', 'apps/nyx/src/moved.ts', only('browser').concat('nyx')],
+      ['apps/nyx/src/a.ts', 'apps/web/src/moved.ts', only('browser').concat('nyx')],
+      ['apps/nyx/src/a.ts', 'apps/nyx/src/moved.ts', ['nyx']],
+    ] as const) {
+      const w = work()
+      const base = w.commit(seed, 'base')
+      w.git('mv', from, to)
+      w.git('commit', '-qm', 'move')
+      expect(jobs(w.dir, base, w.git('rev-parse', 'HEAD')).out, `${from} -> ${to}`).toEqual(want)
+    }
+    expect(run({ 'apps/nyx/package-lock.json': null }).out).toEqual(['nyx'])
+  })
+  it('a look-alike folder is unknown (everything, no nyx); a missing base is exit 2 with nothing printed', () => {
+    expect(run({ 'apps/nyx2/a.ts': 'x' }).out).toEqual(ALL)
+    const w = work()
+    const head = w.commit(seed, 'base')
+    expect(jobs(w.dir, '', head)).toMatchObject({ code: 2, out: [] })
+    expect(jobs(w.dir, '0'.repeat(40), head)).toMatchObject({ code: 2, out: [] })
+  })
+})
+
 describe('ci-affected.sh jobs: a path class decides the jobs', () => {
   // Every file of the base commit exists, so a change is a change and a deletion is a deletion.
   const seed = {
@@ -524,6 +587,63 @@ describe("ci-affected.sh plan: each job is compared with the last commit where t
     expect(r.skips).toEqual([`desktop ${g}`, `mobile ${g}`])
     // every job's base is listed too (report-ci/fast runs the unit tests the change since check's base can reach)
     expect(r.bases).toEqual(ALL.map((j) => `${j} ${g}`))
+  })
+
+  it('nyx: a Nyx-only change runs nyx alone and skips the six; a web-only change after a passed nyx skips it', () => {
+    const w = world()
+    const g = w.commit({ ...seedFiles, 'apps/nyx/src/a.ts': 'a' }, 'green')
+    w.status(g, [...greenRows, ok('nyx')])
+    const nyxOnly = w.commit({ 'apps/nyx/src/a.ts': 'changed' }, 'nyx only')
+    w.publish()
+    const r = w.plan(nyxOnly)
+    expect(r.jobs).toEqual(['nyx'])
+    expect(r.skips.map((l) => l.split(' ')[0])).toEqual(ALL)
+    w.status(nyxOnly, [...ALL.map(skippedOk), ok('nyx')])
+    const web1 = w.commit(web(), 'web only')
+    w.publish()
+    expect(w.plan(web1).jobs).toEqual(only('browser'))
+  })
+
+  it('nyx: a red nyx is never forgotten: green g, a mixed M with nyx not passed, then a web-only T still runs nyx', () => {
+    for (const state of ['failure', 'error', 'pending']) {
+      const w = world()
+      const g = w.commit({ ...seedFiles, 'apps/nyx/src/a.ts': 'a' }, 'green')
+      w.status(g, [...greenRows, ok('nyx')])
+      const m = w.commit({ ...web(), 'apps/nyx/src/a.ts': 'broken' }, 'mixed')
+      w.status(m, [...greenRows, `local-ci/nyx\t${state}\tfailed on ci-runner`])
+      const t = w.commit(web(2), 'web only')
+      w.publish()
+      expect(w.plan(t).jobs, state).toEqual(only('browser').concat('nyx'))
+    }
+  })
+
+  it('nyx: when git cannot compare (affected_jobs fails), nyx runs with the six instead of being dropped', () => {
+    const w = world()
+    const g = w.commit({ ...seedFiles, 'apps/nyx/src/a.ts': 'a' }, 'green')
+    w.status(g, [...greenRows, ok('nyx')])
+    const head = w.commit(web(), 'web only')
+    w.publish()
+    const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+    writeFileSync(
+      join(w.T, 'bin', 'git'),
+      `#!/bin/bash\n[ -n "$GIT_FAIL_DIFF" ] && [[ " $* " == *" diff "* ]] && exit 1\nexec ${real} "$@"\n`,
+    )
+    chmodSync(join(w.T, 'bin', 'git'), 0o755)
+    expect(w.plan(head).jobs).toEqual(only('browser'))
+    expect(w.plan(head, { GIT_FAIL_DIFF: '1' }).jobs).toEqual([...ALL, 'nyx'])
+  })
+
+  it('nyx: with no apps/nyx in the tree the plan is unchanged, and with no base at all nyx runs beside the rest', () => {
+    const w = world()
+    const head = w.commit({ ...seedFiles, 'apps/nyx/src/a.ts': 'a' }, 'first')
+    w.publish()
+    expect(w.plan(head).jobs).toEqual([...ALL, 'nyx'])
+    const w2 = world()
+    const g = w2.commit(seedFiles, 'green')
+    w2.status(g, greenRows)
+    const h2 = w2.commit(web(), 'web')
+    w2.publish()
+    expect(w2.plan(h2).jobs).toEqual(only('browser'))
   })
 
   it('inner commits that never got a status are passed over, and what they changed counts', () => {
@@ -1016,7 +1136,7 @@ describe('ci-affected.sh quick-base: the nearest earlier passed quick or full ch
 
 // ---------- ci-local.sh with stub jobs ----------
 describe('ci-local.sh: it runs the jobs the change can affect and answers honestly for the rest', () => {
-  const stubs = ALL.map((j) => `job_${j}() { echo ${j} >> "$CALLS"; }`).join('\n')
+  const stubs = [...ALL, 'nyx'].map((j) => `job_${j}() { echo ${j} >> "$CALLS"; }`).join('\n')
 
   function run(opts: { affectedScript?: boolean } = {}) {
     const w = world()
@@ -1055,6 +1175,7 @@ describe('ci-local.sh: it runs the jobs the change can affect and answers honest
       HOME: home,
       CALLS: calls,
       TMPDIR: w.T,
+      NYX_TEST_ADMIN_URL: '', // a machine not set up for the nyx job; the tests of a set-up machine name a server (NYX)
     }
     // commit in the clone and publish to origin/main, as a push to main leaves it
     const land = (files: Record<string, string | null>, msg: string) => {
@@ -1103,8 +1224,75 @@ describe('ci-local.sh: it runs the jobs the change can affect and answers honest
     return { ...w, g0, clone, land, start, ran, posts, post, env }
   }
   const sorted = (...j: string[]) => [...j].sort()
+  const NYX = 'postgres://u:p@h:1' // a disposable server: only its being set matters, the stub nyx job never connects
   // a skip names the commit where the job last passed: here the seed commit, g0
   const SKIP = (r: { g0: string }, j: string) => `description=skipped: no ${j} inputs changed since ${r.g0.slice(0, 7)}`
+
+  it('a Nyx-only change runs the nyx job alone; the six answer as skipped, none runs', () => {
+    const r = run()
+    r.env.NYX_TEST_ADMIN_URL = NYX
+    r.status(r.g0, greenRows)
+    r.land({ 'apps/nyx/src/a.ts': 'x' }, 'nyx only')
+    const out = r.start()
+    expect(out.status, out.stdout + out.stderr).toBe(0)
+    expect(r.ran()).toEqual(['nyx'])
+    for (const j of ALL) expect(r.post(j, 'success').join('\n'), j).toContain(SKIP(r, j))
+    expect(r.post('nyx', 'success').join('\n')).toContain('passed on')
+  })
+
+  it('nyx joins every run that cannot plan (no script, an empty plan) and --full, when the tree has apps/nyx; never --jobs or a tree without it', () => {
+    const every = sorted(...ALL, 'nyx')
+    const noScript = run({ affectedScript: false })
+    noScript.env.NYX_TEST_ADMIN_URL = NYX
+    noScript.land({ 'apps/nyx/src/a.ts': 'x' }, 'nyx tree')
+    expect(noScript.start().status).toBe(0)
+    expect(noScript.ran()).toEqual(every)
+    const empty = run()
+    empty.env.NYX_TEST_ADMIN_URL = NYX
+    empty.land({ 'apps/nyx/src/a.ts': 'x' }, 'nyx tree')
+    writeFileSync(join(empty.clone, 'scripts/ci-affected.sh'), 'exit 0\n')
+    expect(empty.start().status).toBe(0)
+    expect(empty.ran()).toEqual(every)
+    const full = run()
+    full.env.NYX_TEST_ADMIN_URL = NYX
+    full.land({ 'apps/nyx/src/a.ts': 'x' }, 'nyx tree')
+    expect(full.start(['--ref', 'HEAD', '--full']).status).toBe(0)
+    expect(full.ran()).toEqual(every)
+    const named = run()
+    named.env.NYX_TEST_ADMIN_URL = NYX
+    named.land({ 'apps/nyx/src/a.ts': 'x' }, 'nyx tree')
+    expect(named.start(['--ref', 'HEAD', '--jobs', 'check']).status).toBe(0)
+    expect(named.ran()).toEqual(['check'])
+    const none = run({ affectedScript: false })
+    expect(none.start().status).toBe(0)
+    expect(none.ran()).toEqual(sorted(...ALL))
+  })
+
+  it('a machine without NYX_TEST_ADMIN_URL never runs or posts nyx: not for a Nyx change, a mixed one, a run that cannot plan or --full', () => {
+    const six = sorted(...ALL)
+    const nyxOnly = run()
+    nyxOnly.status(nyxOnly.g0, greenRows)
+    nyxOnly.land({ 'apps/nyx/src/a.ts': 'x' }, 'nyx only')
+    expect(nyxOnly.start().status).toBe(0)
+    expect(nyxOnly.ran()).toEqual(six) // nothing is left to run once nyx is out, so the list stays the six
+    expect(nyxOnly.post('nyx')).toEqual([])
+    const mixed = run()
+    mixed.status(mixed.g0, greenRows)
+    mixed.land({ ...web(), 'apps/nyx/src/a.ts': 'x' }, 'web and nyx')
+    expect(mixed.start().status).toBe(0)
+    expect(mixed.ran()).toEqual(sorted('check', 'mod', 'browser', 'image'))
+    expect(mixed.post('nyx')).toEqual([])
+    const noScript = run({ affectedScript: false })
+    noScript.land({ 'apps/nyx/src/a.ts': 'x' }, 'nyx tree')
+    expect(noScript.start().status).toBe(0)
+    expect(noScript.ran()).toEqual(six)
+    expect(noScript.post('nyx')).toEqual([])
+    const full = run()
+    full.land({ 'apps/nyx/src/a.ts': 'x' }, 'nyx tree')
+    expect(full.start(['--ref', 'HEAD', '--full']).status).toBe(0)
+    expect(full.ran()).toEqual(six)
+    expect(full.post('nyx')).toEqual([])
+  })
 
   it('a web-only change on a green base: check, mod, browser and image run; desktop and mobile are skipped and say so', () => {
     const r = run()

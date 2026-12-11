@@ -301,6 +301,8 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
   /// Whether a tmux SERVER process of this user runs for our private socket: argv[0] is `tmux`, `-L <socket>` are two of its own arguments, and it is
   /// not a client (a client names a command that talks to a server). Another account's process, or a command that merely quotes the words, never
   /// counts. The server keeps its argv, so it shows while it is refusing connections; a socket file left by a killed server shows none.
+  public var tmuxServerRuns: Bool { serverProcessRuns() }
+
   func serverProcessRuns() -> Bool {
     let r = runner(["/bin/ps", "-u", "\(getuid())", "-o", "command="], ["PATH": "/usr/bin:/bin"], 5)
     guard r.ok else { return true }  // cannot tell: never "gone"
@@ -313,10 +315,26 @@ public final class TmuxPtyHost: PtyHost, @unchecked Sendable {
     "if-shell", "pipe-pane", "select-pane", "resize-window", "set-window-option",
   ]
 
-  public static func listsServer(_ psOutput: String, socket: String) -> Bool {
+  /// The words of a `ps` line when its first word is tmux; else, for a path with a space in it ("Talos 2.app"), the words after the executable,
+  /// which is the text up to a `/tmux` that is an executable file; else nil.
+  static func tmuxWords(_ line: Substring, isExecutable: (String) -> Bool) -> [String]? {
+    let t = line.split(separator: " ").map(String.init)
+    if let first = t.first, URL(fileURLWithPath: first).lastPathComponent == "tmux" { return t }
+    guard line.hasPrefix("/") else { return nil }
+    var from = line.startIndex
+    while let r = line.range(of: "/tmux", range: from..<line.endIndex) {
+      from = r.upperBound
+      guard r.upperBound == line.endIndex || line[r.upperBound] == " ", isExecutable(String(line[..<r.upperBound])) else { continue }
+      return ["tmux"] + line[r.upperBound...].split(separator: " ").map(String.init)
+    }
+    return nil
+  }
+
+  public static func listsServer(
+    _ psOutput: String, socket: String, isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+  ) -> Bool {
     psOutput.split(separator: "\n").contains { line in
-      let t = line.split(separator: " ").map(String.init)
-      guard let first = t.first, URL(fileURLWithPath: first).lastPathComponent == "tmux" else { return false }
+      guard let t = tmuxWords(line, isExecutable: isExecutable) else { return false }
       guard let i = t.firstIndex(of: "-L"), t.indices.contains(i + 1), t[i + 1] == socket else { return false }
       // the server keeps the argv of the client that made it: a `new-session` with the launch markers chained after it (`; set-option …`) is
       // still the server, whatever else follows the `;`

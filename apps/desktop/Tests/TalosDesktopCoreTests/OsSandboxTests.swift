@@ -1418,7 +1418,7 @@ struct OsSandboxLaunchTests {
     #expect(r.refusal == nil && r.args == ["--settings", GuardsSettings.mainLaunchPath(talosHome: home)])
     let bytes = try #require(wrote)
     let o = try #require(SettingsJSON.object(bytes))
-    #expect(OsSandbox.carries(o, p) && ((o["permissions"] as? [String: Any])?["deny"] as? [String]) == ["Bash(rm:*)"])
+    #expect(OsSandbox.carries(o, p) && ((o["permissions"] as? [String: Any])?["deny"] as? [String]) == ["Bash(rm:*)", NyxEntry.deny])
   }
 
   @Test func aRefusedPreflightIsTheLaunchsRefusalAndTheArgsAreUntouched() {

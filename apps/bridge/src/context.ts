@@ -338,6 +338,10 @@ export type BridgeContext = {
   filesSent?: import('./files/sent.ts').FilesSentService
   /** Which folders Memory's Notes show, picked in Settings (src/memory/roots.ts): a live main bridge. */
   memoryRoots?: import('./memory/roots.ts').MemoryRoots
+  /** The Memory view's Nyx sign-in and reads (src/nyx-signin.ts): a live main bridge; `available` only with `memory.nyx_url` saved. */
+  nyxRead?: import('./nyx-signin.ts').NyxClient
+  /** Nyx added to agents (src/nyx-agents): a live main bridge, with its own `agents` grant. */
+  nyxAgents?: import('./nyx-agents/service.ts').NyxAgents
   /** The bug reporter's read of versions, filed errors and the cleaned log tail (live main bridge only); absent = `bug.context` answers a fixed error. */
   bugContext?: BugContextSeam
   /** The remote terminal's read-only view of the agent's pane (src/term): the live main bridge with tmux. Absent elsewhere. */
@@ -419,6 +423,7 @@ export async function postSystemNotice(
     thread?: ThreadRef
     id?: string
     handoff?: MessageT['handoff']
+    rewindAfterSeq?: number
     /** Buttons the row offers (the quiet-agent notice's Open terminal): client-side only, no authority (protocol MessageAction). */
     actions?: MessageT['actions']
     /** The agent changed a setting that decides which alerts reach the owner: pushed through quiet hours (frames.ts). */
@@ -446,6 +451,7 @@ export async function postSystemNotice(
     via: 'app',
     created_at: new Date(now).toISOString(),
     ...(opts.handoff ? { handoff: opts.handoff } : {}),
+    ...(opts.rewindAfterSeq !== undefined ? { rewind_after_seq: opts.rewindAfterSeq } : {}),
     ...(opts.actions ? { actions: opts.actions } : {}),
   }
   ctx.store.addMessage(message)

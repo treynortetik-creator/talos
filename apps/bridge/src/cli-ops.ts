@@ -41,16 +41,25 @@ export const CliLine = z.looseObject({
   thread_id: ThreadId.optional(),
   pid: z.number().int().positive().optional(),
   nonce: z.string().min(16).max(64).optional(),
+  /** The command ran from a real terminal (the same flag agent-cli.ts judges by). The caller says so; a faked tty is accepted there too. */
+  terminal: z.boolean().optional(),
 })
 
 export type CliResult =
-  | { t: 'cli_result'; id: string; ok: true; data?: unknown }
+  | {
+      t: 'cli_result'
+      id: string
+      ok: true
+      data?: unknown /** A notice the command prints; it was let through. */
+      warning?: string
+    }
   | {
       t: 'cli_result'
       id: string
       ok: false
       code: string
       message: string
+      warning?: string
       /** The relay's own refusal, so the command can say why (a 401 gets the clock and key hints). */
       relay?: { status: number; message: string; detail?: string; server_date?: number }
     }
@@ -79,11 +88,19 @@ export type CliOpDeps = {
   /** Set when the line carried a thread session's proof: its thread, and what the hub's fence says about a frame it sends. */
   caller?: { thread: string; frameProblem(f: Frame): { code: string; message: string } | undefined }
   now(): number
+  /** The line said it came from a real terminal. */
+  terminal?: boolean
+  /** Set by `runCliOp`: where the parity rules leave a notice for the answer. */
+  noteWarning?: (line: string) => void
   /**
    * The rest of the CLI's agent rules for this op (the settings lock for a device, the outside-text rule, the device his latest message
    * came from), judged by the bridge from its own records; a refusal is the CLI's own line. Undefined for an op they do not cover.
    */
-  parity?(op: string, args: Record<string, unknown>): { code: string; message: string } | undefined
+  parity?(
+    op: string,
+    args: Record<string, unknown>,
+    o: { warn: (line: string) => void; terminal?: boolean },
+  ): { code: string; message: string } | undefined
   /** A reply's thread problem (unknown or archived), in the words the reply tool uses; undefined when fine. */
   threadProblem(thread: string): string | undefined
   /** Reads a local file and uploads it as the bridge does for its own agent (a command-line `codex` attaching what Codex made). */
@@ -215,8 +232,27 @@ export const CLI_OPS: Record<string, Op> = {
   }),
 }
 
-/** Runs one op. Never throws: every failure is an answer the command can print. */
+/**
+ * Runs one op. Never throws: every failure is an answer the command can print. A notice the parity rules raise (the op was let
+ * through with a warning) rides on the answer, ok or not, so the command prints it either way.
+ */
 export async function runCliOp(d: CliOpDeps, id: string, opName: string, rawArgs: unknown): Promise<CliResult> {
+  let warning: string | undefined
+  const r = await runOne(
+    {
+      ...d,
+      noteWarning: (l) => {
+        warning = l
+      },
+    },
+    id,
+    opName,
+    rawArgs,
+  )
+  return warning ? { ...r, warning } : r
+}
+
+async function runOne(d: CliOpDeps, id: string, opName: string, rawArgs: unknown): Promise<CliResult> {
   const fail = (code: string, message: string): CliResult => ({
     t: 'cli_result',
     id,
@@ -230,7 +266,10 @@ export async function runCliOp(d: CliOpDeps, id: string, opName: string, rawArgs
   if (!a.success) return fail('bad_args', `${opName}: ${a.error.issues[0]?.message ?? 'the arguments are not right'}`)
   if (d.caller && opName !== 'reply') return fail('not_available', NOT_IN_THREAD_SESSION)
   if (o.peers && d.settingsLocked()) return fail('settings_locked', PEERS_LOCKED)
-  const par = d.parity?.(opName, a.data as Record<string, unknown>)
+  const par = d.parity?.(opName, a.data as Record<string, unknown>, {
+    warn: d.noteWarning ?? (() => {}),
+    ...(d.terminal ? { terminal: true } : {}),
+  })
   if (par) return fail(par.code, par.message)
   if (!d.keyInfo()) return fail('no_key', 'The bridge has no key. Run: talos-app init --relay-url <url>.')
   try {

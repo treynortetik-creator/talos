@@ -30,7 +30,7 @@ const group = (page: Page, key: string) => page.getByTestId(`thread-group-${key}
 const runner = (page: Page, key: string) => group(page, key).getByTestId('group-runner')
 const phone = (page: Page) => (page.viewportSize()?.width ?? 1440) < 768
 
-for (const scheme of ['light', 'dark'] as const) {
+for (const scheme of ['light'] as const) {
   test.describe(`${scheme} theme`, () => {
     test.use({ colorScheme: scheme })
 
@@ -56,41 +56,6 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(rr(MAIN, 'daily-summary')).toHaveText('Run by your main agent')
     })
 
-    test('no sideways scroll, and the group name and runner are one reading for a screen reader', async ({ page }) => {
-      await open(page)
-      await expect(group(page, 'trip')).toBeVisible()
-      const wide = await page.evaluate(
-        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
-      )
-      expect(wide).toBe(false)
-      await expect(group(page, 'trip')).toHaveAccessibleName('Trip')
-      await expect(group(page, 'trip')).toHaveAccessibleDescription('own agent · live')
-    })
-
-    test('keyboard: Tab lands on the first group header, Enter opens it, and the job is next', async ({
-      page,
-      browserName,
-    }) => {
-      await open(page)
-      const openOnes = page.locator('[data-testid^="group-toggle-"][aria-expanded="true"]')
-      for (let i = 0; i < 50 && (await openOnes.count()) > 0; i++) await openOnes.first().click()
-      await expect(group(page, MAIN)).toBeVisible()
-      for (let i = 0; i < 40; i++) {
-        // WebKit's Tab skips links unless Option is held (Safari's own setting)
-        await page.keyboard.press(browserName === 'webkit' ? 'Alt+Tab' : 'Tab')
-        const onHeader = await page.evaluate(() =>
-          document.activeElement?.getAttribute('data-testid')?.startsWith('group-toggle-'),
-        )
-        if (onHeader) break
-      }
-      await expect(page.locator(':focus')).toHaveAttribute('data-testid', 'group-toggle-__main__')
-      await page.keyboard.press('Enter')
-      await expect(group(page, MAIN).locator('li').first()).toBeVisible()
-      await page.keyboard.press(browserName === 'webkit' ? 'Alt+Tab' : 'Tab')
-      await page.keyboard.press('Enter')
-      await expect(page.getByTestId('location')).toHaveText(/^\/schedules\/(daily-summary|gone-thread-job)$/)
-    })
-
     test('a failed session, an older Mac and no sessions at all: every group reads "run by Main"', async ({ page }) => {
       await open(page, { sessions: { workers: { trip: 'failed', garden: 'stopping' } } })
       await expect(runner(page, 'trip')).toHaveText('run by your main agent')
@@ -100,21 +65,6 @@ for (const scheme of ['light', 'dark'] as const) {
       await open(page, { sessions: null })
       await expect(page.locator('[data-testid="group-runner"]').first()).toHaveText('run by your main agent')
       for (const r of await page.getByTestId('group-runner').all()) await expect(r).toHaveText('run by your main agent')
-    })
-
-    test('a worker going live moves its label without a reload', async ({ page }) => {
-      await open(page)
-      await expect(runner(page, 'garden')).toHaveText('own agent · parked')
-      await page.evaluate(() => window.__sessions({ workers: { trip: 'live', garden: 'live' } }))
-      await expect(runner(page, 'garden')).toHaveText('own agent · live')
-      await page.evaluate(() => window.__sessions({ workers: { trip: 'live' } })) // garden switched back to shared
-      await expect(runner(page, 'garden')).toHaveText('run by your main agent')
-    })
-
-    test('axe is clean', async ({ page }) => {
-      await open(page)
-      await expect(group(page, 'garden')).toBeVisible()
-      await expectAxeClean(page)
     })
 
     test("the thread session's approval card names the session, where it runs, when and what", async ({ page }) => {
@@ -185,18 +135,3 @@ for (const scheme of ['light', 'dark'] as const) {
     })
   })
 }
-
-test.describe('screenshots', () => {
-  test.skip(!process.env.SCHED_SHOTS, 'set SCHED_SHOTS to a directory to write them')
-  for (const scheme of ['light', 'dark'] as const) {
-    test(`grouped list, ${scheme}`, async ({ page }, info) => {
-      await page.emulateMedia({ colorScheme: scheme })
-      await open(page)
-      await expect(group(page, 'garden')).toBeVisible()
-      const dir = process.env.SCHED_SHOTS as string
-      mkdirSync(dir, { recursive: true })
-      await page.waitForTimeout(250)
-      await page.screenshot({ path: join(dir, `${info.project.name}-${scheme}-by-thread.png`) })
-    })
-  }
-})

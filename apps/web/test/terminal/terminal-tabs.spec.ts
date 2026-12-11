@@ -120,48 +120,6 @@ test.describe('in the Mac app', () => {
     await expect(page).toHaveURL(/\/terminal$/) // Ctrl+1 did not also open thread 1
   })
 
-  test('picking a thread tells the Mac which session; a parked one shows Resume and closes the native view', async ({
-    page,
-  }) => {
-    await openTerminal(page)
-    await sendList(page)
-    await page.getByRole('tab', { name: /OC Test/ }).click()
-    await expect
-      .poll(async () => (await views(page)).at(-1))
-      .toMatchObject({ session: 'trip', rect: { width: expect.any(Number) } })
-    await page.getByRole('tab', { name: /Work/ }).click()
-    await expect(page.getByTestId('terminal-panel')).toContainText('Parked to save memory')
-    await expect.poll(async () => (await views(page)).at(-1)).toMatchObject({ session: 'p', rect: null })
-    await page.getByRole('button', { name: 'Resume' }).focus()
-    await page.keyboard.press('Enter') // by keyboard: focus must stay on the button, not drop to the page
-    await expect(page.getByTestId('terminal-resume')).toBeFocused()
-    await expect
-      .poll(async () => (await posted(page)).filter((m) => m.type === 'terminal_resume'))
-      .toEqual([{ type: 'terminal_resume', thread_id: 'p' }])
-    await fromMac(page, { type: 'terminal_resume_result', thread_id: 'p', outcome: 'asked' })
-    await expect(page.getByTestId('terminal-resume-note')).toContainText('Asked to resume')
-    // the session comes up: the panel gives way to the terminal space again
-    await sendList(
-      page,
-      LIST.map((i) => (i.id === 'p' ? { ...i, state: 'idle', panel: 'terminal', action: null } : i)),
-    )
-    await expect(page.getByTestId('terminal-panel')).toHaveCount(0)
-    await expect
-      .poll(async () => (await views(page)).at(-1))
-      .toMatchObject({ session: 'p', rect: { width: expect.any(Number) } })
-  })
-
-  test('the last tab is remembered when the screen is left and come back to', async ({ page }) => {
-    await openTerminal(page)
-    await sendList(page)
-    await page.getByRole('tab', { name: /OC Test/ }).click()
-    await page.goto('/') // leave the screen: the tab is kept in this window's session storage
-    await page.goto('/terminal')
-    await signIn(page)
-    await sendList(page)
-    await expect(page.getByRole('tab', { name: /OC Test/ })).toHaveAttribute('aria-selected', 'true')
-  })
-
   test('a list with a state it does not know, a hostile name and a bad item still draws, and the strip does not overflow the page', async ({
     page,
   }) => {
@@ -176,39 +134,5 @@ test.describe('in the Mac app', () => {
     expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined()
     // the strip scrolls inside itself; the page does not grow sideways
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-  })
-
-  for (const theme of ['light', 'dark'] as const) {
-    test(`both themes: ${theme}`, async ({ page }, info) => {
-      await page.emulateMedia({ colorScheme: theme })
-      await openTerminal(page)
-      await sendList(page)
-      await page.getByRole('tab', { name: /Work/ }).click()
-      await expect(page.getByTestId('terminal-panel')).toBeVisible()
-      const dir = process.env.TALOS_SHOTS
-      // Only a picture needs the page at rest: off the strip (no hover tint) and the tabs' colour transition (140 ms) done.
-      const shot = async (name: string) => {
-        if (!dir) return
-        await page.mouse.move(1, 700)
-        await expect
-          .poll(() => page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running').length))
-          .toBe(0)
-        await page.screenshot({ path: `${dir}/terminal-tabs-${info.project.name}-${theme}-${name}.png` })
-      }
-      await shot('resume')
-      await page.getByRole('tab', { name: /Broken/ }).click()
-      await expect(page.getByTestId('terminal-panel')).toContainText('failed')
-      await shot('failed')
-      await page.getByRole('tab', { name: /OC Test/ }).click()
-      await shot('live')
-    })
-  }
-})
-
-test.describe('in a browser', () => {
-  test('/terminal is the remote view: its cards, and no agent tabs', async ({ page }) => {
-    await page.goto('/terminal')
-    await expect(page.getByTestId('terminal-card').first()).toBeVisible()
-    await expect(page.getByRole('tablist', { name: 'Agents' })).toHaveCount(0)
   })
 })

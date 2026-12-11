@@ -1,0 +1,14 @@
+<script lang="ts">
+  import { W } from '#lib/words.ts';
+  import PlaceList from '#lib/ui/PlaceList.svelte';
+
+  let { data } = $props();
+</script>
+
+<svelte:head><title>{W.titles.company}{W.titleSuffix}</title></svelte:head>
+
+{#if data.screen === 'list'}
+  <PlaceList view={data.view} q={data.q} filter={data.filter} sent={data.sent} />
+{:else}
+  <h1 class="title">{W.titles.company}</h1>
+{/if}

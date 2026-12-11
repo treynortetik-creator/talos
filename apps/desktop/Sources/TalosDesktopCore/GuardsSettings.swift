@@ -115,7 +115,8 @@ public enum GuardsSettings {
     mcp: ((_ ownerArgs: [String]) -> McpLaunch)? = nil,
     notice: ((String) -> Void)? = nil,
     read: (String) -> Data? = { FileManager.default.contents(atPath: $0) },
-    write: (Data, String) throws -> Void = { try AtomicFile.write($0, to: $1) }
+    write: (Data, String) throws -> Void = { try AtomicFile.write($0, to: $1) },
+    nyx: NyxEntry.Env? = nil
   ) -> (args: [String], warnings: [String], refusal: String?) {
     let file = path(talosHome: talosHome)
     let guards = read(file)
@@ -157,6 +158,8 @@ public enum GuardsSettings {
       case .ready(let flags, let rest, let deny): (mcpFlags, launchArgs, lockDeny) = (flags, rest, deny)
       }
     }
+    // with the lock off Main reads the owner's own MCP config; Nyx, for an approved Main, is one more file beside it (not strict, so it adds)
+    let nyxFlags = pieces == nil ? nyxMainFlags(talosHome: talosHome, nyx: nyx, write: write) : []
     let carrying = { (o: [String: Any]) in pieces.map { OsSandbox.with(o, $0) } ?? o }
     var obj: [String: Any] = [:]
     if let guards {
@@ -173,6 +176,8 @@ public enum GuardsSettings {
       guard let withDeny = WorkerFence.adding(deny: lockDeny, to: obj) else { return (args, [], "the guards' file cannot take the extra lock's edit rules; and \(sandboxNotOn), so Main is not started") }
       obj = withDeny
     }
+    // Main not approved for Nyx: its tools are denied (an approved Main gets the entry instead, and the two read tools allowed below)
+    if guards != nil, !NyxEntry.isApproved(talosHome: talosHome, agent: "main"), let withNyx = WorkerFence.adding(deny: [NyxEntry.deny], to: obj) { obj = withNyx }
     // with the lock on, an edit rule that names a path is not passed on: it would make that path a sandbox write root
     let alwaysAll = WorkerAlwaysRules.mainRules(talosHome: talosHome)
     let always = lockedAlwaysRules(alwaysAll, lockOn: pieces != nil)
@@ -194,14 +199,23 @@ public enum GuardsSettings {
       if pieces != nil { return (args, [], "\(why); and \(sandboxNotOn), so Main is not started") }
       return (guards == nil ? args : allowFlags() + ["--settings", file] + args, [why], nil)
     }
-    guard guards != nil else { return (["--settings", String(decoding: data, as: UTF8.self)] + mcpFlags + launchArgs, warnings, nil) }
+    guard guards != nil else { return (["--settings", String(decoding: data, as: UTF8.self)] + mcpFlags + nyxFlags + launchArgs, warnings, nil) }
     do { try write(data, launch) } catch {
       let why = "\(launch) could not be written (\(error)): \(notDenied)"
       if pieces != nil { return (args, [], "\(why); and \(sandboxNotOn), so Main is not started") }
       return (allowFlags() + ["--settings", file] + args, [why], nil)
     }
     if pathRulesOff { notice?(pathEditOffLine) }
-    return (["--settings", launch] + mcpFlags + launchArgs, warnings, nil)
+    return (["--settings", launch] + mcpFlags + nyxFlags + launchArgs, warnings, nil)
+  }
+
+  /// `--mcp-config=<home>/guards/nyx-main.json` for Main's Nyx entry (the file written fresh), or nothing when Main is not approved for Nyx, the
+  /// entry cannot be made, or the file cannot be written. No `--strict-mcp-config`: the file adds to the servers Claude Code already has.
+  static func nyxMainFlags(talosHome: String, nyx: NyxEntry.Env?, write: (Data, String) throws -> Void) -> [String] {
+    guard let entry = NyxEntry.build(talosHome: talosHome, agent: "main", trusted: nyx?.trusted, writable: nyx?.writable) else { return [] }
+    let file = talosHome + "/guards/" + NyxEntry.mainFile
+    do { try write(Data(NyxEntry.mainFileText(entry).utf8), file) } catch { return [] }
+    return ["--mcp-config=" + file]
   }
 
   /// What the MCP step of Main's start gives back with the lock on: a refusal, or the flags to add after `--settings` and the owner's arguments without his own

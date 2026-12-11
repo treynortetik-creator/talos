@@ -16,6 +16,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { t } from '@talos-app/testkit'
 import { renderUnicodeCompact } from 'uqr'
 import { type CliDeps, runCli } from '../src/cli.ts'
 import { formatLogLine } from '../src/cli-main.ts'
@@ -108,16 +109,20 @@ describe('D55 doctor and status prove the relay accepts this Mac', () => {
     const bad = await homeWithUnknownKey(h.relay.httpUrl)
     const badBridge = await startCliHubStub(bad.home, h.relay.httpUrl) // the bridge that signs with that key
     const c = cliIO()
-    const code = await runCli(['doctor', '--agent-dir', bad.home], c.io, envOf(bad.home, h.relay.httpUrl))
+    const code = await runCli(
+      ['doctor', '--key-details', '--agent-dir', bad.home],
+      c.io,
+      envOf(bad.home, h.relay.httpUrl),
+    )
     const text = c.out.join('\n')
     expect(code).toBe(1)
-    expect(text).toMatch(/FAIL\s+relay accepts this Mac: The relay turned away this Mac's key/)
+    expect(text).toMatch(/FAIL\s+relay accepts this Mac: Your server turned away this Mac's key/)
     expect(text).toContain(`BRIDGE_PUBKEY=${bad.pub}`)
-    expect(text).toContain('Deploy')
+    expect(text).toContain('Send this to whoever runs your server')
     expect(text).toMatch(/ok\s+relay \/healthz/) // reachable is not accepted: both lines, different verdicts
     const s = cliIO()
     await runCli(['status'], s.io, envOf(bad.home, h.relay.httpUrl))
-    expect(s.out.join('\n')).toMatch(/relay accepts this Mac: NO\. The relay turned away this Mac's key/)
+    expect(s.out.join('\n')).toMatch(/relay accepts this Mac: NO\. Your server turned away this Mac's key/)
     const j = cliIO()
     await runCli(['status', '--json'], j.io, envOf(bad.home, h.relay.httpUrl))
     await badBridge.stop()
@@ -186,7 +191,7 @@ describe('D56 and D59 talos-app enroll', () => {
     expect(await runCli(['enroll'], c.io, envOf(bad.home, h.relay.httpUrl))).toBe(1)
     const err = c.err.join('\n')
     expect(err).toContain("turned away this Mac's key")
-    expect(err).toContain(`BRIDGE_PUBKEY=${bad.pub}`)
+    expect(err).not.toContain('BRIDGE_PUBKEY')
     expect(err).not.toContain('relay said 401')
     expect(readdirSync(paths(bad.home).enrollPending)).toEqual([])
   })
@@ -457,56 +462,66 @@ describe('D62 talos-app logs', () => {
 })
 
 describe('D62 talos-app report is redacted', () => {
-  test('bundles doctor, status --json and the log, with no key, token, setup code or home folder in it', async () => {
-    h = await startHarness()
-    await waitFor(() => existsSync(paths(h?.home ?? '').status), 3000, 'status.json')
-    const key = JSON.parse(readFileSync(paths(h.home).bridgeKey, 'utf8')) as { public: string; pkcs8: string }
-    const code = 'Zq9XkLm3Vb7Rt2Yw8Hn4Jc6Pd5Fs1Ga0'
-    writeFileSync(
-      paths(h.home).log,
-      [
-        { level: 'warn', time: 1, msg: `open ${h.relay.httpUrl}/enroll#${code}` },
-        {
-          level: 'error',
-          time: 2,
-          msg: 'call failed',
-          authorization: 'TalosBridge abc.def.ghi',
-          token: 'tok_1234567890',
-        },
-        { level: 'info', time: 3, msg: 'plain line stays', pkcs8: key.pkcs8 },
-      ]
-        .map((l) => JSON.stringify(l))
-        .join('\n'),
-    )
-    const c = cliIO()
-    const outFile = join(tempHome(), 'report.txt')
-    expect(
-      await runCli(['report', '--agent-dir', h.home, '--out', outFile], c.io, envOf(h.home, h.relay.httpUrl), aliveAll),
-    ).toBe(0)
-    const text = readFileSync(outFile, 'utf8')
-    expect((statSync(outFile).mode & 0o777).toString(8)).toBe('600')
-    for (const must of [
-      '== doctor ==',
-      '== status --json ==',
-      '== bridge.log',
-      'relay accepts this Mac',
-      '"relay_reachable": true',
-      'plain line stays',
-      'talos-app report: talos-app',
-    ])
-      expect(text).toContain(must)
-    for (const secret of [
-      key.public,
-      key.pkcs8,
-      code,
-      'abc.def.ghi',
-      'tok_1234567890',
-      process.env.HOME ?? '/nope/nope',
-    ])
-      expect(text).not.toContain(secret)
-    expect(text).toContain('BRIDGE_PUBKEY=[redacted]')
-    expect(text).toContain('$TALOS_APP_HOME')
-  })
+  test(
+    'bundles doctor, status --json and the log, with no key, token, setup code or home folder in it',
+    async () => {
+      h = await startHarness()
+      await waitFor(() => existsSync(paths(h?.home ?? '').status), 3000, 'status.json')
+      const key = JSON.parse(readFileSync(paths(h.home).bridgeKey, 'utf8')) as { public: string; pkcs8: string }
+      const code = 'Zq9XkLm3Vb7Rt2Yw8Hn4Jc6Pd5Fs1Ga0'
+      writeFileSync(
+        paths(h.home).log,
+        [
+          { level: 'warn', time: 1, msg: `open ${h.relay.httpUrl}/enroll#${code}` },
+          {
+            level: 'error',
+            time: 2,
+            msg: 'call failed',
+            authorization: 'TalosBridge abc.def.ghi',
+            token: 'tok_1234567890',
+          },
+          { level: 'info', time: 3, msg: 'plain line stays', pkcs8: key.pkcs8 },
+          { level: 'info', time: 4, msg: `BRIDGE_PUBKEY=${key.public}` },
+        ]
+          .map((l) => JSON.stringify(l))
+          .join('\n'),
+      )
+      const c = cliIO()
+      const outFile = join(tempHome(), 'report.txt')
+      expect(
+        await runCli(
+          ['report', '--agent-dir', h.home, '--out', outFile],
+          c.io,
+          envOf(h.home, h.relay.httpUrl),
+          aliveAll,
+        ),
+      ).toBe(0)
+      const text = readFileSync(outFile, 'utf8')
+      expect((statSync(outFile).mode & 0o777).toString(8)).toBe('600')
+      for (const must of [
+        '== doctor ==',
+        '== status --json ==',
+        '== bridge.log',
+        'relay accepts this Mac',
+        '"relay_reachable": true',
+        'plain line stays',
+        'talos-app report: talos-app',
+      ])
+        expect(text).toContain(must)
+      for (const secret of [
+        key.public,
+        key.pkcs8,
+        code,
+        'abc.def.ghi',
+        'tok_1234567890',
+        process.env.HOME ?? '/nope/nope',
+      ])
+        expect(text).not.toContain(secret)
+      expect(text).toContain('BRIDGE_PUBKEY=[redacted]')
+      expect(text).toContain('$TALOS_APP_HOME')
+    },
+    t(15_000),
+  )
 
   test('without --out it prints to the terminal, with the reminder to read it', async () => {
     const home = tempHome()

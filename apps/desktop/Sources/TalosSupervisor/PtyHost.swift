@@ -93,6 +93,8 @@ public protocol PtyHost: AnyObject, Sendable {
   func attachIfRunning() -> Bool
   /// Like `attachIfRunning`, but a tmux that does not answer is `.unknown`, never "nothing running": nothing is started over it.
   func attachState() -> AttachState
+  /// Whether a tmux server of this user runs for the host's socket, asked of `ps` alone (no tmux is started). Hosts with no tmux say no.
+  var tmuxServerRuns: Bool { get }
   /// Kills the session like `close()`, and says whether tmux confirmed it (the session is gone or already was). False: tmux did not answer, the
   /// session may still run.
   func closeChecked() -> Bool
@@ -162,6 +164,7 @@ extension PtyHost {
     return true
   }
   public func attachState() -> AttachState { attachIfRunning() ? .running : .notRunning }
+  public var tmuxServerRuns: Bool { false }
   public func closeChecked() -> Bool {
     close()
     return true

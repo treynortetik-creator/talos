@@ -93,6 +93,8 @@ the `d_*` entries in `talos_clips.py`. The 8 web clips and 3 reference stills ar
 python3 assets/mascot/3d/tools/atlas.py measure   # largest even 2x cell every pose fits (sets CELL2_RENDER)
 python3 assets/mascot/3d/tools/atlas.py build     # renders, finishes and packs apps/desktop/Resources/companion/ (about a minute)
 python3 assets/mascot/3d/tools/check_atlas.py     # spec 11.1 acceptance 1 and 3; exit 0 = pass
+python3 assets/mascot/3d/tools/atlas.py build --season christmas   # the Christmas set (hat on, crest hidden) into Resources/companion/christmas, same layout
+python3 assets/mascot/3d/tools/check_atlas.py apps/desktop/Resources/companion/christmas     # its checks: the hat's felt red joins the palette
 python3 assets/mascot/3d/tools/atlas_proof.py sheet <dir> <out.png> <photo.jpg>   # every state at 1:1 on white, black and a photo
 python3 assets/mascot/3d/tools/atlas_proof.py real <dir> <out_dir> <photo.jpg>    # REAL-SIZE sheets (see below)
 python3 -m unittest discover -s assets/mascot/3d/tools -p 'test_atlas.py'         # the unit tests; each one goes red on the art it guards

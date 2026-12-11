@@ -28,6 +28,7 @@ export const configFrames = {
     }
     this.fire(configSyncFrame(ctx.clock.now(), r.config, f.id))
     ctx.config.markSynced(r.config)
+    ctx.nyxRead?.configChanged() // a saved Nyx address is listed as nyx-read/1 from the next hello
     // the folders this signed patch set are the owner's choice: the supervisor pre-accepts folder trust for those and no others
     try {
       recordOwnerFolders(ctx.paths.home, before.threads, r.config.threads, (rawPatch as { threads?: unknown }).threads)

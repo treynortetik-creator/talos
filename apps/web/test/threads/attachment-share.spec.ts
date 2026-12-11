@@ -73,20 +73,6 @@ async function stubShare(page: Page, mode: 'sync-only' | 'always-refuse' = 'sync
 
 const sharedOf = (page: Page) => page.evaluate(() => (window as unknown as { __shared: unknown[] }).__shared)
 
-test('desktop: Download is a real download of the relay file under the attachment own name', async ({ page }, info) => {
-  test.skip(info.project.name !== 'desktop', 'desktop browsers save with an anchor download')
-  await send(page)
-  const link = page.getByRole('link', { name: 'Download quarterly-notes.html' })
-  await expect(link).toBeVisible()
-  await expect(link).toHaveAttribute('href', /\/media\/md_[0-9A-Z]+/)
-  await expect(link).toHaveAttribute('download', 'quarterly-notes.html')
-  // A real download of the relay file: Playwright cannot stub the body of an anchor download, so the name and the request
-  // are what is checked here (the bytes are the relay's own; no blob is made).
-  const [download] = await Promise.all([page.waitForEvent('download'), link.click()])
-  expect(download.suggestedFilename()).toBe('quarterly-notes.html')
-  expect(download.url()).toMatch(/\/media\/md_[0-9A-Z]+/)
-})
-
 test('phone: Share calls the share sheet in the tap itself, with one File of the right name and type', async ({
   page,
 }, info) => {

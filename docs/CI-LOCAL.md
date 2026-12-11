@@ -39,6 +39,9 @@ A run used to start all six jobs for every commit, so a one-line docs change wai
 | `apps/desktop` only                                                                                               | check, desktop (+ mod, image) |
 | `apps/mobile` only                                                                                                | check, mobile (+ mod, image)  |
 | `packages/protocol`, `packages/testkit`, `scripts/`, `pnpm-lock.yaml`, root config, or any path not in this table | all six                       |
+| `apps/nyx` only (its source and its two npm locks)                                                                | nyx alone                     |
+
+The `nyx` job is a seventh, outside the six: it is selected only by a path under `apps/nyx` (alone, it skips check, mod and image; with other paths it is added to what they select), runs `npm ci` in `apps/nyx` and `apps/nyx/web`, then Nyx's typecheck and tests against a Postgres the machine already runs, named by `NYX_TEST_ADMIN_URL` (no default: the job fails at once without it). It is never in a default run for a Talos-only change. Only a machine with `NYX_TEST_ADMIN_URL` set (the runners set up for it) puts nyx in a default run or the plan, so any other machine neither runs nor posts `local-ci/nyx`, and the verdict never waits for it; a run that names `--jobs nyx` without the variable still fails at once. On such a machine a change under `apps/nyx` alone leaves nothing else to select, so the six run as for a run that cannot plan.
 
 Mobile does not read the web app: its `package.json` says the shell loads the relay origin and ships no web assets, and its tests do read `apps/web` (`apps/mobile/test/config.test.ts` reads `../../web/src`), which is harmless: the `check` job runs that test and is never skipped. `mod` and `image` are short (3 s and 15 to 30 s) and nothing here proves they can be dropped, so they always run. A change that
 spans classes runs the union: web and desktop together run check, browser, desktop (+ mod, image). One unknown path anywhere in
@@ -467,6 +470,9 @@ fails closed; there is no warning-only mode. Run by a hook, not a doc, because a
    (`gate.sh --fast`, which falls back to the full gate where it must, and prints which gate ran and why), measured from the
    remote's old tip, or for a new branch from its merge base with `<remote>/main`. A hook takes no flags: `GATE_FULL=1 git push`
    runs the full gate, and `gate.sh --push --full` sets it for the push it makes.
+
+Set `TALOS_MACHINE` to the machine's fleet name in its shell. The commit hook adds `Machine: <name>` to each commit.
+A fleet push warns if a commit is missing its machine name and continues. Leave `TALOS_MACHINE` unset for your own commits.
 
 **The `Verified:` trailer (observe mode).** Beside those two, `scripts/verified-trailer.sh` looks at each commit being pushed
 (merges skipped, commits already on the remote's main not counted) for a `Verified:` trailer: what was driven and where the

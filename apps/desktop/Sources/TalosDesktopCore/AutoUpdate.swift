@@ -95,6 +95,7 @@ public enum AutoUpdate {
       + "\(AllowUpdatesCopy.whereToAnswer) Allow updates only if it is the folder you installed from."
   }
   public static let notHealthyLine = "Talos can\u{2019}t update right now because your agent isn\u{2019}t running normally. Fix that, then try again."
+  public static let sdkRestartLine = "Talos will close and reopen to install the update. Your agent keeps running on its current version until your Mac restarts."
   public static let cannotRestartLine =
     "Talos can\u{2019}t update right now because your agent might not come back after a restart. Check the Talos window, then try again."
   public static func busyLine(_ version: String, old: String) -> String {
@@ -329,8 +330,13 @@ public enum AutoUpdate {
   /// `bridge_commit` is the release's commit), started after the swap began (a Main left running across the swap, as tmux keeps it,
   /// is not it), under this app's own Main (`bridgeUnderMain`: its process is the supervisor's child or below it).
   public static func healthyAfterUpdate(
-    mainRunning: Bool, bridge: BridgeStatus?, now: Date, pidAlive: (Int32) -> Bool, commit: String, since: Date, bridgeUnderMain: Bool
+    mainRunning: Bool, bridge: BridgeStatus?, now: Date, pidAlive: (Int32) -> Bool, commit: String, since: Date, bridgeUnderMain: Bool,
+    sdkMainUp: Bool? = nil
   ) -> Bool {
+    // Main on the SDK runs under the launchd helper, not this app: no child to be under, and the swap leaves it running as it was.
+    // So on the SDK this only proves the new app runs, not that Main runs the release: the real fix (kickstart the helper and
+    // require a Main started after the swap) is tracked with #1419.
+    if let up = sdkMainUp { return up }
     guard healthy(mainRunning: mainRunning, bridge: bridge, now: now, pidAlive: pidAlive), let b = bridge, bridgeUnderMain else { return false }
     guard let c = b.bridgeCommit, c.count >= 7, commit.lowercased().hasPrefix(c.lowercased()) else { return false }
     guard let started = b.startedAt, started > since else { return false }

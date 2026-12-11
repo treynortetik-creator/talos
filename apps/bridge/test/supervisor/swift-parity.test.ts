@@ -712,6 +712,14 @@ describe('the thread compact point (compact_window)', () => {
     expect(swift('TalosDesktopCore/SubThreads.swift')).toContain('o?["compact_window"]')
     expect(swift('TalosDesktopCore/LaunchChange.swift')).toContain('changed.append("compact_window")')
   })
+  it('a thread with memory off restarts a running session on both sides, and gets the same short preamble', () => {
+    expect(swift('TalosDesktopCore/LaunchChange.swift')).toContain('changed.append("memory")')
+    const off = 'You are the dedicated session for the Talos thread \\"\\(id)\\". In the agent folder: no git commands.'
+    expect(swift('TalosSupervisor/WorkerSupport.swift')).toContain(off)
+    expect(swift('../../bridge/src/supervisor/worker-preamble.ts')).toContain(
+      'You are the dedicated session for the Talos thread "${id}". In the agent folder: no git commands.',
+    )
+  })
 })
 
 describe('Main auto-memory and the usage-limit switch in the worker settings', () => {

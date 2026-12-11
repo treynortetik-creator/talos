@@ -177,6 +177,15 @@ describe('relay logs carry no address, user agent, URL or device detail (item 0.
     for (const s of ['dev_123', 'r-9', '410', 'session_stopped', 'TypeError', '130']) expect(text).toContain(s)
   })
 
+  it.each([
+    [`cafe:${IPV6}`, '[ip]'],
+    [`${IPV6}:443`, '[ip]'],
+    [`cafe:${IPV6}:65535`, '[ip]'],
+    ['ec2-203-0-113-7', 'ec2-[ip]'],
+  ])('scrubs the whole address in %s', (input, expected) => {
+    expect(scrubText(input)).toBe(expected)
+  })
+
   it('times and version numbers are not mistaken for addresses', () => {
     expect(scrubText('at 08:30:15 on build 1.2.3 (4 of 12)')).toBe('at 08:30:15 on build 1.2.3 (4 of 12)')
   })

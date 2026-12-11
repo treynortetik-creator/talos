@@ -1,6 +1,7 @@
 import { buildPushPayload, newId, PUSH_TEMPLATES, withPushWords } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
 import {
+  notificationClickTarget,
   notificationForPush,
   notificationFromPayload,
   parsePush,
@@ -109,6 +110,21 @@ describe('a push with real words', () => {
     threads: [{ id: 'general', name: 'General', kind: 'fixed' as const }],
   }
   const generic = buildPushPayload({ template: 'reply', thread_id: 'general' }, cfg)
+
+  it('a card offers approval on the card and a reply in its own thread', () => {
+    const card_id = newId('c')
+    const intent = { template: 'needs_you', card_id, thread_id: 'general' } as const
+    const { options } = notificationForPush(buildPushPayload(intent, cfg))
+    expect(options.actions).toEqual([
+      { action: 'TALOS_ACT_APPROVE', title: 'Approve' },
+      { action: 'TALOS_ACT_REPLY', title: 'Reply' },
+    ])
+    const origin = 'https://app.example.com'
+    expect(notificationClickTarget('TALOS_ACT_REPLY', options.data, origin)).toBe('/t/general')
+    expect(notificationClickTarget('TALOS_ACT_APPROVE', options.data, origin)).toBe(`/card/${card_id}`)
+    expect(notificationForPush(buildPushPayload(intent, cfg, true)).options.actions).toEqual([options.actions?.[1]])
+    expect(notificationForPush(generic).options.actions).toBeUndefined()
+  })
 
   it('shows the thread name and the preview, and asks to be heard again', () => {
     const n = notificationForPush(withPushWords(generic, { thread: 'General', text: 'Lunch is at noon.' }))

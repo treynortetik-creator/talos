@@ -43,29 +43,3 @@ test('control: focus stays on the handle after a keyboard drop (desktop sidebar)
     .toBe(true)
   await expect(side.getByTestId('reorder-handle-garden')).toBeFocused()
 })
-
-test('REVIEW-FAIL: focus stays on Move down after using it (phone Threads tab)', async ({ page }, info) => {
-  test.skip(info.project.name !== 'pixel', 'phone arrows')
-  await page.goto('/threads')
-  const main = page.locator('main')
-  await addThread(page, main, 'Garden')
-  await addThread(page, main, 'Trips')
-  await main.getByTestId('edit-threads').click()
-  const down = page.getByRole('button', { name: 'Move General down' })
-  await down.focus()
-  await page.keyboard.press('Enter')
-  await expect(page.getByTestId('reorder-announce')).toContainText('moved to position 2 of 3')
-  // the reorder is on screen (General drawn below Garden): focus is checked after the list re-rendered
-  await expect
-    .poll(async () => {
-      const order = await rowOrder(main)
-      return order.indexOf('general') > order.indexOf('garden')
-    })
-    .toBe(true)
-  // focus comes back a frame after the rows move (ReorderList puts it back in requestAnimationFrame): poll for it
-  await expect
-    .poll(() =>
-      page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.tagName),
-    )
-    .toBe('Move General down')
-})

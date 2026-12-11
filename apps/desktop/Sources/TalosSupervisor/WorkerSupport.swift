@@ -38,13 +38,14 @@ extension WorkerManager {
   /// `folder`: the session's folder (nil: the agent folder). When it is a folder of its own the default text names the state file by its
   /// absolute path: the one the start seeds under the agent folder, for a lead its own BOARD.md, for another thread in a lead's folder <folder>/.talos-threads/<id>.state.md (ThreadStateSeed.stateHome decides).
   /// The text for a thread in the agent folder is unchanged (the bridge's swift-parity test reads this literal).
-  func preamble(_ id: String, folder: String? = nil) -> String {
+  func preamble(_ id: String, folder: String? = nil, memory: Bool = true) -> String {
     let path = options.agentDir + "/threads/\(id)/WORKER.md"
     if let d = FileManager.default.contents(atPath: path), let s = String(data: d, encoding: .utf8),
       !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     {
       return String(s.prefix(8000))
     }
+    if !memory { return "You are the dedicated session for the Talos thread \"\(id)\". In the agent folder: no git commands." }
     let text = defaultPreamble(id)
     guard let folder, ThreadStateSeed.isOwnFolder(folder, agentDir: options.agentDir) else { return text }
     let file = ThreadStateSeed.stateHome(cwd: folder, agentDir: options.agentDir, threadId: id).file

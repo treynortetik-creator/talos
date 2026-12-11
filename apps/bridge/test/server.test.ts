@@ -29,11 +29,7 @@ import {
   SCHEDULE_BRIDGE_TOOLS,
   SCREEN_BRIDGE_TOOLS,
 } from '../src/tools/table.ts'
-import { stopRelay, tempHome } from './helpers.ts'
-
-/** A real `bun run src/server.ts` start, up to its first `ready` (scaled by waitScale like every wait). The 3 s default lost the
- * race under the gate's own parallel bridge workers; the start itself is not slower (main and this change both take about 48 s alone). */
-const BRIDGE_UP_MS = 15_000
+import { BRIDGE_UP_MS, stopRelay, tempHome } from './helpers.ts'
 
 // the waits of one test (the process start, the relay, the exit) add up past bun's 5 s default
 setDefaultTimeout(t(30_000))

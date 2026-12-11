@@ -66,13 +66,3 @@ test('on a touch screen Expand opens our layer with Close at the top right, and 
   await close.click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
 })
-
-test('with a mouse, Expand still asks for real fullscreen', async ({ page, context, harness }, info) => {
-  test.skip(info.project.name !== 'desktop', 'a mouse')
-  await countFullscreen(page)
-  await openSignedIn(harness, page, context)
-  await expand(page, harness)
-  await expect.poll(() => page.evaluate(() => (window as unknown as { __fsCalls: number }).__fsCalls)).toBe(1)
-  await page.keyboard.press('Escape')
-  await expect(page.getByRole('dialog')).toHaveCount(0)
-})

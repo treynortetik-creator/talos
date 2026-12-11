@@ -50,6 +50,7 @@ export function workerPreamble(
   folder: string | null = null,
   sharedOk = true,
   fence?: string | null,
+  memory = true,
 ): string {
   let text: string | null = null
   try {
@@ -60,5 +61,7 @@ export function workerPreamble(
     text = null
   }
   if (text !== null && !BLANK.test(text)) return firstCharacters(text, PREAMBLE_MAX)
+  if (!memory)
+    return `You are the dedicated session for the Talos thread "${id}". In the agent folder: no git commands.`
   return defaultPreamble(id, folder === null ? undefined : stateHome(folder, agentDir, id, sharedOk, fence).file)
 }

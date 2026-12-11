@@ -17,6 +17,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { t } from '@talos-app/testkit'
 import {
   type ClaudeFacts,
   claudeInstallStatusFile,
@@ -307,6 +308,20 @@ describe('talos-app claude install (the CLI)', () => {
   })
 })
 
+/** SIGKILL lands at once, but a dead orphan only leaves the process table once init reaps it, which lags under load: poll for ESRCH. */
+async function expectGone(pid: number): Promise<void> {
+  const isAlive = () => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+  for (const end = Date.now() + t(10_000); isAlive() && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20))
+  expect(isAlive(), `grandchild pid ${pid} still exists after the group kill`).toBe(false)
+}
+
 describe('spawnInstaller', () => {
   test('past the limit the whole process group is killed, children too, and it says timed out', async () => {
     const dir = mk()
@@ -321,13 +336,7 @@ describe('spawnInstaller', () => {
     expect(r.timedOut).toBe(true)
     const child = Number(readFileSync(pidFile, 'utf8').trim())
     expect(Number.isInteger(child) && child > 0).toBe(true)
-    let alive = true
-    try {
-      process.kill(child, 0)
-    } catch {
-      alive = false
-    }
-    expect(alive).toBe(false)
+    await expectGone(child)
   })
 
   test('a clean exit and a failing exit pass their codes through; output goes to a 0600 log only', async () => {
@@ -512,13 +521,7 @@ describe('being stopped (R1-4)', () => {
     expect(statusOf(home)).toMatchObject({ phase: 'failed', code: 'interrupted' })
     expect(existsSync(join(home, 'run', 'claude-install.lock'))).toBe(false)
     const child = Number(readFileSync(pidFile, 'utf8').trim())
-    let alive = true
-    try {
-      process.kill(child, 0)
-    } catch {
-      alive = false
-    }
-    expect(alive).toBe(false)
+    await expectGone(child)
   })
 
   test('the CLI puts back the signal handlers it added', async () => {

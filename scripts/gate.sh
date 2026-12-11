@@ -36,7 +36,7 @@
 #                 file directly and the guards that read it (scripts/gate-fast.sh); no old-client step, and of the e2e specs only those with a
 #                 `// gate-reads:` line that matches a changed file (under the heavy lock). Of the browser
 #                 specs only the changed spec files themselves, each on every Playwright project that takes it (desktop, iphone,
-#                 pixel), under the heavy lock; with no changed spec there is no browser step and no
+#                 iphone-se), under the heavy lock; with no changed spec there is no browser step and no
 #                 heavy lock. CI runs everything else after the push. A change on the keep-out list (scripts/gate-fast-keepout.txt) or
 #                 one the import scan cannot follow runs the full gate instead, and says why. A change to only test files
 #                 (*.test.ts, *.test.tsx, *.spec.ts, Swift Tests/) is fast too, wherever they are. Its personal step scans this change only (its files and commit messages, base..HEAD); the full gate, the whole tree
@@ -233,7 +233,7 @@ E2E_GUARDS=""
 # a change under apps/web/src/features/<x>/ runs apps/web/test/<x>/*.spec.ts, a changed spec runs itself, and a change to
 # what every screen is built from (ui, lib, theme, the shell, the entry, the service worker, the build) runs this smoke
 # set, a few specs over the main paths. On Chromium (the desktop project); the change's own
-# specs also on WebKit and Pixel (web_own_specs_for; the fast gate runs only the changed spec files, on every project: gate-fast.sh).
+# specs also on WebKit (web_own_specs_for; the fast gate runs only the changed spec files, on every project: gate-fast.sh).
 WEB_SMOKE="threads/threads.spec.ts threads/message-row.spec.ts composer/send-leaves-no-text.spec.ts home/home.spec.ts \
 settings/settings-home.spec.ts session/session.spec.ts fake-mode.spec.ts"
 
@@ -440,7 +440,7 @@ if command -v bun >/dev/null 2>&1; then
 else
   say "no bun on PATH"
 fi
-# the web app's Playwright and its Chromium, for its browser specs (Pixel, in the WebKit step below, is Chromium too)
+# the web app's Playwright and its Chromium, for its browser specs 
 if [ "$WEB_ALL" = 1 ] || [ "${#WEB[@]}" -gt 0 ] || [ "${#WEBKIT[@]}" -gt 0 ]; then
   (cd apps/web 2>/dev/null && twrap node -e "const {chromium}=require('@playwright/test');process.exit(require('fs').existsSync(chromium.executablePath())?0:1)") >/dev/null 2>&1 ||
     refuse "the web app's Playwright or its Chromium is not installed, so its browser specs cannot run: pnpm install, then (in apps/web) pnpm exec playwright install chromium"
@@ -765,15 +765,14 @@ if [ "$WEB_ALL" = 1 ] || [ "${#WEB[@]}" -gt "$(web_specs_max)" ]; then WEB_LIMIT
 else WEB_LIMIT_NAME=WEB_SPECS_LIMIT WEB_LIMIT="${WEB_SPECS_LIMIT:-900}" WEB_DEFAULT=900; fi
 case "$WEB_LIMIT" in '' | *[!0-9]* | 0) WEB_LIMIT=$WEB_DEFAULT ;; esac
 export WEB_LIMIT_NAME
-if [ "$WEB_ALL" = 1 ] || [ "${#WEB[@]}" -gt 0 ]; then
-  [ "$WEB_ALL" = 1 ] && WEB=() # every spec: no file arguments
-  tstep "tests (web browser specs, Chromium)" web_specs_run "$WEB_LIMIT" desktop -- "${WEB[@]+"${WEB[@]}"}"
-fi
-# the change's own specs on WebKit (the iphone project, and iphone-se for its one spec) and on Pixel too: a spec that only fails
-# there (Tab skips buttons) reached main
-if [ "$WEB_ALL" = 0 ] && [ "${#WEBKIT[@]}" -gt 0 ]; then
-  read -r -a WK_PROJECTS <<<"$(web_webkit_projects)"
-  tstep "tests (web browser specs, own specs on WebKit and Pixel)" web_specs_run "$WEB_LIMIT" "${WK_PROJECTS[@]}" -- "${WEBKIT[@]}"
+# ONE run, all three projects: each spec runs on the project that owns it (apps/web/playwright.config.ts: DESKTOP_SPECS on desktop,
+# the permission sheet on iphone-se, the rest on iphone), so a project that owns none of the named specs runs nothing and the run
+# fails only when NO project ran a test (no pass-with-no-tests flag: a spec that matches no project is an error, never a pass). The
+# change's own specs (WEBKIT) are a subset of WEB; both are named. --full and a change over the cap name no file: every spec.
+if [ "$WEB_ALL" = 1 ] || [ "${#WEB[@]}" -gt 0 ] || [ "${#WEBKIT[@]}" -gt 0 ]; then
+  WEB_RUN=()
+  [ "$WEB_ALL" = 1 ] || uniq_into WEB_RUN "${WEB[@]+"${WEB[@]}"}" "${WEBKIT[@]+"${WEBKIT[@]}"}"
+  tstep "tests (web browser specs, Chromium)" web_specs_run "$WEB_LIMIT" desktop iphone iphone-se -- "${WEB_RUN[@]+"${WEB_RUN[@]}"}"
 fi
 [ "$IN_LOCK" = 1 ] && exit 0 # the run outside says passed
 [ "$CHECKS_ONLY" = 0 ] || checks_stamp

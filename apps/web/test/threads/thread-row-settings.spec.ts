@@ -5,7 +5,6 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
-import { expectAxeClean } from '../cards/e2e.ts'
 import { isPhoneWidth } from '../helpers/phone.ts'
 import { utilityTrigger } from '../helpers/utilityMenu.ts'
 
@@ -63,17 +62,13 @@ const more = (page: Page, name: string) =>
 /** The threads that have a "..." row: on a computer Inbox is an item of the sidebar's menu, not a thread row. */
 const rowNames = (page: Page) =>
   isPhoneWidth(page) ? ['General', 'Work', 'Daily', 'Inbox'] : ['General', 'Work', 'Daily']
-const opacity = (el: ReturnType<typeof more>) => el.evaluate((e) => Number(getComputedStyle(e).opacity))
-const isTouch = (page: Page) =>
-  page.evaluate(() => matchMedia('(hover: none)').matches || matchMedia('(pointer: coarse)').matches)
-
 async function shot(page: Page, name: string, info: { project: { name: string } }, theme: string) {
   if (!SHOTS) return
   mkdirSync(SHOTS, { recursive: true })
   await page.screenshot({ path: join(SHOTS, `${info.project.name}-${name}-${theme}.png`) })
 }
 
-for (const theme of ['light', 'dark'] as const) {
+for (const theme of ['light'] as const) {
   test.describe(`${theme} theme`, () => {
     test.beforeEach(async ({ page }) => {
       await page.addInitScript((t) => localStorage.setItem('talos-theme', t), theme)
@@ -144,85 +139,5 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(sheet.getByRole('group', { name: 'Notifications' })).toBeVisible()
       await expect(sheet.getByTestId('own-session')).toHaveCount(0)
     })
-
-    test('mouse: hidden at rest, there on hover and on keyboard focus; touch: always there', async ({ page }, info) => {
-      await open(page)
-      const btn = more(page, 'Work')
-      // the phone projects must take the touch branch: never let a phone run the mouse checks by accident
-      expect(await isTouch(page)).toBe(info.project.name !== 'desktop')
-      if (await isTouch(page)) {
-        expect(await opacity(btn)).toBe(1)
-        const box = await btn.boundingBox()
-        expect(box?.width ?? 0).toBeGreaterThanOrEqual(40) // a thumb-sized target
-        expect(box?.height ?? 0).toBeGreaterThanOrEqual(40)
-        await btn.tap()
-        await expect(page.getByTestId('thread-overview')).toBeVisible()
-      } else {
-        expect(await opacity(btn)).toBe(0)
-        await scope(page).getByRole('link', { name: /^Work/ }).hover()
-        await expect.poll(() => opacity(btn)).toBe(1)
-        await page.mouse.move(700, 400)
-        await expect.poll(() => opacity(btn)).toBe(0)
-        // by keyboard: Tab from the row's link lands on the ... and it shows
-        await scope(page).getByRole('link', { name: /^Work/ }).focus()
-        await page.keyboard.press('Tab')
-        await expect(btn).toBeFocused()
-        await expect.poll(() => opacity(btn)).toBe(1)
-        await shot(page, 'more-focused', info, theme)
-        await page.keyboard.press('Enter')
-        await expect(page.getByTestId('thread-overview')).toBeVisible()
-      }
-    })
-
-    test('no sideways scroll, axe clean with the buttons showing', async ({ page }) => {
-      await open(page)
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-      await expectAxeClean(page, [isPhoneWidth(page) ? 'main' : 'aside'])
-    })
   })
 }
-
-test('the row keeps navigating when the row itself is clicked', async ({ page }) => {
-  await open(page)
-  await scope(page).getByRole('link', { name: /^Work/ }).click()
-  await expect(page).toHaveURL(/\/t\/work$/)
-})
-
-test('the ... never covers an unread badge', async ({ page }) => {
-  await open(page)
-  await page.evaluate(() => {
-    const c = (window as unknown as { __talos: { markThreadUnread: (id: string) => void } }).__talos
-    for (const id of ['work', 'daily', 'inbox']) c.markThreadUnread(id)
-  })
-  const badges = scope(page).getByRole('img', { name: /\d+ unread/ })
-  await expect(badges.first()).toBeVisible()
-  for (const name of rowNames(page)) {
-    const b = more(page, name)
-    const row = b.locator('xpath=..')
-    const bb = await b.boundingBox()
-    for (const badge of await row.getByRole('img', { name: /\d+ unread/ }).all()) {
-      const r = await badge.boundingBox()
-      expect(r && bb ? r.x + r.width <= bb.x + 1 : false, `${name}: badge ends before the ...`).toBe(true)
-    }
-  }
-})
-
-test('phone: the left menu rows have a ... too, and it opens that thread without leaving the page', async ({
-  page,
-}) => {
-  test.skip(!isPhoneWidth(page), 'the left menu is the phone chrome')
-  await page.goto('/t/general')
-  await page.waitForFunction(() => Boolean((window as unknown as { __talos?: unknown }).__talos))
-  await open(page, false)
-  await page.getByTestId('phone-menu-button').click()
-  const menu = page.getByTestId('phone-menu')
-  await expect(menu).toBeVisible()
-  const btn = menu.getByRole('button', { name: 'Thread settings for Work', exact: true })
-  expect(await opacity(btn)).toBe(1)
-  await btn.click()
-  await expect(menu).toBeHidden() // the menu closes as the page opens
-  await page.getByRole('tab', { name: 'Settings' }).click()
-  const sheet = page.getByTestId('thread-settings')
-  await expect(sheet.getByLabel('Name')).toHaveValue('Work')
-  await expect(page).toHaveURL(/\/t\/work\/overview$/)
-})

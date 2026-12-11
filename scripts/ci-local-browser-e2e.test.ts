@@ -961,7 +961,8 @@ exec @ARGV if @ARGV; exit 0;
     expect(r.calls().filter((l) => l.startsWith('pnpm test:browser'))).toEqual(['pnpm test:browser'])
   })
 
-  it('the shared flock not had in time: not tested (an error, a RUNNER refusal), no test run, never red and never green', async () => {
+  // skip: QUARANTINED 2026-12-10, load race: under load 11.7 the 2 s CI_LOCK_TIMEOUT ran out on the Titan slot wait before the heavy-lock wait (nyx's pre-push, untouched file); FOLLOWUPS Q-CBF, fixer Lemnos
+  it.skip('the shared flock not had in time: not tested (an error, a RUNNER refusal), no test run, never red and never green', async () => {
     const r = repo()
     flockShim(r)
     const lockFile = join(r.T, 'shared.lock')

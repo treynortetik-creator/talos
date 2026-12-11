@@ -63,7 +63,7 @@ diff against every class below.
   empty or failed.
 - **Test:** check phone width in a browser. For a new screen, Playwright those states, including where focus lands. Unit
   tests alone do not pass this class.
-- **Enforced by:** partly, gate check: the changed Playwright specs run on the desktop, iphone and pixel projects
+- **Enforced by:** partly, gate check: the changed Playwright specs run on the desktop and iphone projects (a spec runs on the one that owns it)
   (`apps/web/playwright.config.ts`). Whether a new screen has such a spec: reviewer only.
 
 ### 7. One path skips the guard

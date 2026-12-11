@@ -152,6 +152,31 @@ describe('buildHome', () => {
 })
 
 describe('HomeScreen', () => {
+  it('shows the chat tip once per app, even when the owner leaves without dismissing it', () => {
+    localStorage.clear()
+    const client = setup()
+    const openHome = () => renderWith(<HomeScreen />, client)
+    const first = openHome()
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    expect(screen.queryByLabelText('Chat tip')).toBeNull()
+    first.unmount()
+    const next = openHome()
+    expect(screen.queryByLabelText('Chat tip')).toBeNull()
+    next.unmount()
+
+    vi.stubGlobal('Capacitor', { isNativePlatform: () => true, getPlatform: () => 'ios' })
+    try {
+      const mobile = openHome()
+      expect(screen.getByLabelText('Chat tip')).toBeTruthy()
+      mobile.unmount()
+      openHome()
+      expect(screen.queryByLabelText('Chat tip')).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+      localStorage.clear()
+    }
+  })
+
   it('renders the groups in order with their counts and the tab count', () => {
     const { client } = seeded()
     renderWith(<HomeScreen />, client)

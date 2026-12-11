@@ -208,7 +208,7 @@ struct MainAlwaysRulesTests {
     let launch = FileManager.default.contents(atPath: GuardsSettings.mainLaunchPath(talosHome: d))
     #expect(allow(launch) == ["Bash(ls)"] + inFile, "\(r.args) \(r.warnings)")
     let perms = launch.flatMap(SettingsJSON.object)?["permissions"] as? [String: Any]
-    #expect(perms?["deny"] as? [String] == ["Bash(rm:*)"])
+    #expect(perms?["deny"] as? [String] == ["Bash(rm:*)", NyxEntry.deny])
     #expect(r.warnings.isEmpty)
   }
 
@@ -252,7 +252,7 @@ struct MainAlwaysRulesTests {
       #expect(r.args == ["--settings", launch, "--x"] && r.refusal == nil, "\(r.args)")
       let written = try #require(FileManager.default.contents(atPath: launch))
       #expect(!String(decoding: written, as: UTF8.self).contains("git status"))
-      #expect(((SettingsJSON.object(written)?["permissions"]) as? [String: Any])?["deny"] as? [String] == ["Bash(rm:*)"])
+      #expect(((SettingsJSON.object(written)?["permissions"]) as? [String: Any])?["deny"] as? [String] == ["Bash(rm:*)", NyxEntry.deny])
       #expect(r.warnings.count == 1 && r.warnings[0].contains("Always allow"), "\(r.warnings)")
     }
   }

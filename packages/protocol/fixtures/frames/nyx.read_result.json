@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "type": "nyx.read_result",
+  "id": "01JBF3V7Q8K2M4N6P8R0S2T4DG",
+  "ts": "2026-10-28T15:32:10.120Z",
+  "request_id": "01JBF3V7Q8K2M4N6P8R0S2T4DF",
+  "state": "ok",
+  "items": [
+    {
+      "id": "5d2c9f1e-7a33-4b0e-9a55-0d6a2b1c3e4f",
+      "title": "Juniper team",
+      "scope": "team",
+      "team_name": "Atlas",
+      "citation": "https://nyx.example.com/page/5d2c9f1e-7a33-4b0e-9a55-0d6a2b1c3e4f",
+      "snippet": "Minutes from the planning call."
+    }
+  ]
+}

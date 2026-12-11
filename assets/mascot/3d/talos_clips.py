@@ -1186,6 +1186,11 @@ if os.environ.get('TALOS_SEASONAL') == '1':
     })
 if os.environ.get('TALOS_DESKTOP') == '1':
     CLIPS.update(DESKTOP_CLIPS)
+    if os.environ.get('TALOS_COMPANION_SEASON') == 'christmas':
+        # The desktop companion's Christmas set (tools/atlas.py build --season christmas): every desktop clip with the hat on and
+        # the crest hidden, same motion and same frames, so the Mac app can swap the whole atlas folder in season.
+        for _name, (_n, _loop, _fn, _opts) in DESKTOP_CLIPS.items():
+            CLIPS[_name] = (_n, _loop, (lambda f: lambda i, n: santa(f(i, n)))(_fn), _opts)
 # stills matched against the three reference icons (critic + silhouette score)
 STILLS = {
     'ref-pleased': c_ref,

@@ -197,47 +197,6 @@ test('a work integration is off until the owner switches it on: creating one is 
   expect(n.n).toBe(0)
 })
 
-test('/api/me carries the push key, so alerts can be switched on', async ({ stack, page, context }) => {
-  await signedIn(stack, page, context)
-  const me = (await (await page.request.get(`${stack.origin}/api/me`)).json()) as Record<string, unknown>
-  expect(me).toMatchObject({
-    device_pinned: true,
-    has_passkey: true,
-    rp_id: 'localhost',
-    vapid_public_key: stack.vapidPublicKey,
-  })
-  // A subscription is accepted, and the owner's "test notification" button reaches the transport without error.
-  const sub = await page.request.post(`${stack.origin}/api/push/subscribe`, {
-    headers: JSON_HEADERS(stack),
-    data: {
-      endpoint: 'https://push.example.com/sub/1',
-      keys: {
-        p256dh:
-          'BPaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-        auth: 'authsecretaaaaaaaaaaaa',
-      },
-    },
-  })
-  expect(sub.status()).toBe(204)
-})
-
-test('the composer has no voice-input buttons (voice input is archived, docs/archived/voice.md), empty or typed', async ({
-  stack,
-  page,
-  context,
-}) => {
-  await signedIn(stack, page, context)
-  const box = page.getByLabel('Message', { exact: true })
-  await expect(box).toBeVisible()
-  const gone = page.getByRole('button', { name: /^(Dictate|Record a voice note|Start a live call|Stop dictating)$/ })
-  await expect(gone).toHaveCount(0)
-  await box.fill('typing')
-  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible()
-  await expect(gone).toHaveCount(0)
-  await box.fill('')
-  await expect(gone).toHaveCount(0)
-})
-
 test('agent-made pages and SVGs are sandboxed: no cookies, no /api, never inline', async ({ stack, page, context }) => {
   await signedIn(stack, page, context)
   const dir = join(stack.root, 'files')

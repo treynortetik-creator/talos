@@ -1,0 +1,16 @@
+.git
+**/node_modules
+.env
+.env.*
+test
+docs
+scripts
+**/*.log
+web/build
+web/.svelte-kit
+web/test
+# development only: never in any image layer
+src/dev-routes.ts
+src/auth.ts
+# a local run's staged uploads must never reach an image (the image makes its own empty folder)
+data/imports

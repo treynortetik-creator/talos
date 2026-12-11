@@ -1,0 +1,47 @@
+# Local stack: Caddy on 127.0.0.1:43940 in front of the core (3939) and the web app (43941).
+# Every address can be overridden by an environment variable so tests can pick free ports.
+{
+	admin off
+	persist_config off
+	auto_https off
+	# The default logger carries Caddy's own errors (an upstream down, a bad request). It gets the same filter as the access log, so a
+	# query string (code, state, req) or a header never reaches it either.
+	log {
+		output {$NYX_EDGE_ERR_LOG:stderr}   # "file /path" to write a file
+		format filter {
+			wrap json
+			request>uri regexp ^(/upload/import/)[^?]*|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}(?:\.|%2[eE])[^?]*|\?.* $1
+			request>headers delete
+			resp_headers delete
+		}
+	}
+	servers {
+		timeouts {
+			read_header 10s
+			idle 120s
+		}
+	}
+}
+
+import routes.caddy
+
+http://127.0.0.1:{$NYX_EDGE_PORT:43940} {
+	bind 127.0.0.1
+	import nyx_access_log
+	# /auth/dev exists on the dev edge only (the core still answers it only with NYX_DEV=1 and a loopback peer).
+	@dev path /auth/dev
+	handle @dev {
+		reverse_proxy {$NYX_CORE_ADDR:127.0.0.1:3939} {
+			header_up Host {$NYX_PUBLIC_HOST:127.0.0.1:43940}
+			header_down -Via
+			header_up -X-Forwarded-For
+			header_up -X-Forwarded-Host
+			header_up -X-Forwarded-Proto
+			header_up -X-Forwarded-Port
+			header_up -Via
+			header_up Nyx-Client-IP {client_ip}
+			header_up Nyx-Edge-Key {$NYX_EDGE_KEY:dev-edge-key}
+		}
+	}
+	import nyx_routes
+}

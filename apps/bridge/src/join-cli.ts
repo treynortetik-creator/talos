@@ -32,9 +32,10 @@ import type { CliIO } from './cli-main.ts'
 import { assertSecureRelayUrl, type BridgeEnv, type BridgePaths, parseEnvFile, paths } from './config.ts'
 import { ensureDir, removeFile, writeFileAtomic, writeJsonAtomic } from './fsutil.ts'
 import { type Lock, lockTestSeam, takeLock } from './join-lock.ts'
+import { type RestartAsk, type RestartDep, restartNote, withRestart } from './join-restart.ts'
 import { restorableKey } from './join-saved-key.ts'
 import { linkFromStdin, StdinTimeout } from './join-stdin.ts'
-import { JOIN_WHY } from './join-text.ts'
+import { JOIN_WHY, REASONS } from './join-text.ts'
 import { readJsonCapped } from './json-capped.ts'
 import {
   ensureKeyDirAt,
@@ -46,6 +47,7 @@ import {
   storedKeyOf,
   writeKeyFile,
 } from './keys.ts'
+import { preInviteRelease } from './relay/invite-cli.ts'
 import { RelayHttp } from './relay-http.ts'
 
 export { JOIN_WHY }
@@ -64,7 +66,7 @@ export type JoinCliDeps = {
   fromAgent?: boolean
   /** True when the environment allows a plain-http or loopback server (a developer's own relay, the tests): TALOS_APP_JOIN_DEV=1. */
   devAllowed?: boolean
-}
+} & RestartDep
 
 const REQUEST_MS = 20_000
 const WRAPPERS = /^["'“”‘’<(\s]+|["'“”‘’>).,;:!?\s]+$/g
@@ -75,14 +77,21 @@ const ID_VAR = 'TALOS_APP_RELAY_SWAP'
 const NONE = '-'
 
 export type JoinResult =
-  | { ok: true; host: string; fp: string }
+  | { ok: true; host: string; fp: string; restart?: RestartAsk }
   /**
    * `need: 'replace'` (with `current_host`): this computer already works with another server; ask the owner, then run again with --replace.
    * `need: 'discard_unfinished'`: a signed change that cannot be finished is in the way; the app runs `join --discard-unfinished`.
    * `need: 'undo'` / `'rejoin'` (from --discard-unfinished, which has moved the marker aside and changed no key or address): this Mac's
    *   key and its server do not match; with the earlier server kept, the app offers `--undo`, otherwise a new invite.
    */
-  | { ok: false; why: string; need?: 'replace' | 'discard_unfinished' | 'undo' | 'rejoin'; current_host?: string }
+  | {
+      ok: false
+      code?: 'relay_too_old'
+      release?: string
+      why: string
+      need?: 'replace' | 'discard_unfinished' | 'undo' | 'rejoin'
+      current_host?: string
+    }
 export type Invite = { origin: string; host: string; code: string }
 
 /** The invite named by the arguments, or null. `--link` is the whole pasted text; `--host` and `--code` are its two halves. */
@@ -97,17 +106,6 @@ export function inviteFrom(a: { link?: string; host?: string; code?: string }): 
   if (!p || !JOIN_CODE_RE.test(code)) return null
   return { origin: p.origin, host: p.host, code }
 }
-
-const REASONS: Record<string, string> = {
-  used: JOIN_WHY.used,
-  expired: JOIN_WHY.expired,
-  revoked: JOIN_WHY.revoked,
-  has_mac: JOIN_WHY.hasMac,
-  invalid: JOIN_WHY.notInvite,
-  wrong_host: JOIN_WHY.wrongHost,
-}
-
-// ---- small files ---------------------------------------------------------------------------------------------------------
 
 /** The host of a relay URL, or undefined (none set, or not a URL). */
 function hostOf(url: string | undefined | null): string | undefined {
@@ -615,7 +613,7 @@ export async function joinServer(
     const current = hostOf(relayUrl)
     const leaving = current !== undefined && current !== invite.host
     if (leaving && !replace) return needReplace(current)
-    return await joinLocked(p, invite, deps, detail, lock, { leaving, current, marker })
+    return await withRestart(p, deps, () => joinLocked(p, invite, deps, detail, lock, { leaving, current, marker }))
   } finally {
     lock.release()
   }
@@ -684,6 +682,10 @@ async function joinLocked(
   const r = json as { ok?: unknown; reason?: unknown } | null
   if (!(res.ok && r?.ok === true)) {
     const why = !res.ok && r?.ok === false && typeof r.reason === 'string' ? REASONS[r.reason] : undefined
+    if (!why && (res.status === 404 || res.status === 405)) {
+      const release = await preInviteRelease(invite.origin, fetchFn)
+      if (release) return { ok: false, code: 'relay_too_old', release, why: JOIN_WHY.older(release) }
+    }
     // the candidate goes only when the relay says the code is spent, out of time or cancelled: then no retry can reach it
     if (fresh && typeof r?.reason === 'string' && ['used', 'expired', 'revoked'].includes(r.reason))
       removeFile(candidatePath(p, invite.host))
@@ -966,7 +968,7 @@ export async function cmdJoin(env: BridgeEnv, args: string[], io: CliIO, deps: J
     return usageError(io, wantJson, JOIN_WHY.usage)
   const finish = (r: JoinResult): number => {
     if (values.json) io.out(JSON.stringify(r))
-    else if (r.ok) io.out(`Joined ${r.host}.`)
+    else if (r.ok) io.out(`Joined ${r.host}.${restartNote(r.restart)}`)
     else io.err(r.why)
     return r.ok ? 0 : 1
   }

@@ -1,12 +1,13 @@
 // Pure helpers shared by the service worker and the tests. The payload is a fixed template, or for a reply the thread name
 // and a short preview the relay put in the same title and body fields (spec 3.7); the worker shows whichever it gets.
-import { MsgId, PushPayload, type PushPayloadT } from '@talos-app/protocol'
+import { CARD_PUSH_ACTIONS, MsgId, PushPayload, type PushPayloadT, ThreadId } from '@talos-app/protocol'
 
 export type ShownNotification = {
   title: string
   options: {
     body: string
     tag?: string
+    actions?: Array<{ action: string; title: string }>
     renotify?: boolean
     icon: string
     badge: string
@@ -26,6 +27,12 @@ export function notificationFromPayload(p: PushPayloadT): ShownNotification {
     title: n.title,
     options: {
       body: n.body,
+      ...(p.talos.actions && {
+        actions: p.talos.actions.map((action) => ({
+          action,
+          title: action === CARD_PUSH_ACTIONS.approve ? 'Approve' : 'Reply',
+        })),
+      }),
       ...(n.tag ? { tag: n.tag } : {}),
       ...(n.tag && n.renotify ? { renotify: true } : {}),
       icon: '/brand/talos/talos-icon-192.png',
@@ -59,6 +66,16 @@ export function fallbackNotification(): ShownNotification {
 export function notificationForPush(raw: unknown): ShownNotification {
   const payload = parsePush(raw)
   return payload ? notificationFromPayload(payload) : fallbackNotification()
+}
+
+export function notificationClickTarget(
+  action: string,
+  data: ShownNotification['options']['data'] | null,
+  origin: string,
+): string {
+  if (action === CARD_PUSH_ACTIONS.reply && data?.kind === 'card' && ThreadId.safeParse(data.thread_id).success)
+    return `/t/${data.thread_id}`
+  return safeNavigateTarget(data?.navigate, origin)
 }
 
 /** Only in-scope, same-origin paths are ever opened from a notification click. Anything else falls back to `/`. */

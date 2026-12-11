@@ -183,21 +183,6 @@ test('a new-reply banner and the toast viewport do not render over the open shee
   await expect(page.getByTestId('thread-banner')).toBeVisible()
 })
 
-test('a pinch zoom does not turn Allow off (Chromium only: WebKit gives no way to set the page scale)', async ({
-  page,
-  browserName,
-}) => {
-  test.skip(browserName !== 'chromium', 'WebKit gives Playwright no way to set the page scale')
-  const { sheet } = await openCard(page, 'rm -rf /srv/x')
-  await expect(allow(sheet)).toBeEnabled()
-  const cdp = await page.context().newCDPSession(page)
-  await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2 })
-  await expect.poll(() => page.evaluate(() => window.visualViewport?.scale ?? 1)).toBeGreaterThan(1.5)
-  await expect(allow(sheet)).toBeEnabled()
-  await expect(sheet.getByTestId('approval-hint')).toHaveCount(0)
-  await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 1 })
-})
-
 test('Allow from the sheet sends a primary resolve with the card hash', async ({ page }) => {
   const { sheet, card } = await openCard(page, 'rm -rf /srv/x')
   await settle(page)

@@ -1,5 +1,80 @@
 # Changelog
 
+## The Mac app says version 0.1.20
+
+- This release is 0.1.20. Your agents can make and show a peer link code when you ask for one, and a command you type in your own Terminal goes through. If an agent makes one because you spoke a moment ago while text from outside had reached another thread, Talos tells you in your thread. Permission questions from your Main agent on a Mac reach you again. Everything in 0.1.19 is here too.
+
+## The Mac app says version 0.1.19
+
+- This release is 0.1.19. If your Mac runs 0.1.18 and Talos says it can't update, download 0.1.19 and install it over the old copy: your agents, settings and conversations are kept. After installing, restart your Mac once so your agent runs the new version. Update now works when your agent runs in the background, and the agent picks up the new version after your Mac restarts. Connect this Mac sees an agent that runs in the background, a changed key or relay address restarts the agent so it uses the new one, and two Talos copies or two agents never run side by side. Return sends a chat message and Shift+Return starts a new line. Everything in 0.1.18 is here too.
+- Known issue: on a new install, Restart your agent in the Mac menu is greyed out. To restart, use Restart agent on your phone, or restart your Mac. A fix is coming in the next update.
+
+## Two new starter skills
+
+- Ask “What should I build next?” for ideas ranked from today’s and yesterday’s activity. Ask for a social post or reply to get a draft you can edit and share yourself.
+## Memory in agent threads
+
+- Open a thread’s Memory tab to choose whether its agent uses your shared notes and remembers where it left off. Memory starts on for each agent.
+## Rewind a chat
+
+- In a chat with its own saved conversation, open the menu on one of your earlier messages and choose **Rewind chat**. You can carry on from that message. Later messages stay visible in grey, and any work the agent already did stays in place.
+## Read a video on your computer
+
+- The kit has an optional skill that writes down speech, takes pictures of important moments, and reads words on screen. Ask “What happens in this recording?” and give Talos the file.
+## Linked threads
+
+- Choose where a thread can pass tasks in its settings. Each task shows up in both threads with a link between them. The agent answers in the thread that got the task.
+## Notes between agents
+
+- Threads show one line when an agent hands another agent a note. Tap it to read the note, and tap again to fold it.
+## Pictures in chat from web searches
+
+- When a web search turns up useful pictures, Talos can include up to three with its answer. Tap a picture to see it full size.
+## Web research in Nyx
+
+- Ask an agent connected to Nyx to research a question. It saves a page with the answer, its sources and the date it checked them. Say “Refresh this page” to have it check again and update the same page.
+## Starting a chat
+
+- The first time you visit Home on the web, Mac or iPhone, a short tip shows you how to start a chat. Choose Got it to close it.
+## Start a side chat and review a plan
+
+- Open the thread menu and choose **Start a side chat** to have a separate conversation in the same folder.
+- When Claude asks to start its plan in an SDK session, you can read it, start it, or send back changes.
+## Sounds and Greek flourishes
+
+- Turn on Chat sounds in Settings → Notifications to hear a clay tap when you send and a lyre pluck when Talos replies in the open thread.
+- Pottery figures decorate the loading screen and empty chats. The idle status ring has a Greek-key pattern. The resting mascot holds a pumpkin in October, wears a laurel wreath on October 28, and dresses in a toga for New Year.
+## Memory search
+
+- New notes show up sooner when several folders share the search index or the disk rounds file times to seconds. Rebuilding the index now tells you when some notes were left out of search.
+## Main’s connections
+
+- Doctor now tells you when Main started with only Talos tools and could not load your Claude connectors or the servers you added.
+## Text size in Appearance
+
+- Use the arrow keys to choose a text size in Settings → Appearance.
+## Pasting an image with a caption
+
+- Paste an image and its caption together, and both appear in your message.
+## Creating a thread with Enter
+
+- Pressing Enter again while a new thread is saving creates it only once, with the first name you entered. At 40 threads, the form keeps the limit message and leaves your draft open.
+## Unreleased
+
+- Invites now tell you when the server needs an update. If the server turns away your computer’s key, Talos explains who can help.
+## Card notifications
+
+- In browsers that show notification buttons, choose Approve to review the card or Reply to open its conversation.
+## Scheduled jobs
+
+- If you clear the time and press Save, the form now asks you to enter a time.
+## Starting a plan
+
+- The approval card explains that Claude gets its previous access back when the plan starts. Each plan needs its own approval.
+## Mac app settings
+
+- If a setting in desktop.json is mistyped, the bridge skips it and keeps using the other settings. Run `talos-app doctor` to see which setting to fix.
+
 ## The Mac app says version 0.1.18
 
 - This release is 0.1.18. Read aloud no longer goes quiet between pieces: it makes the next pieces ahead and waits to start until playback cannot run dry, and pieces held back after a later one fails still play. Everything in 0.1.17 is here too.
@@ -267,6 +342,25 @@
 
 - The web mascot lies down to sleep when the Mac is asleep and gets up again. From 1 to 26 December it wears a Santa hat and varies its idle poses. A seasonal look plays only where its art is shipped and never on a phone layout, and the Seasonal looks switch in Appearance appears only where a look can show.
 
+## Add Nyx to agents
+
+- Memory > Nyx can now add Nyx's search and open tools to Main or to a thread's own agent, one box each. Your computer signs in to Nyx once for all of them and hands each approved agent a short-lived key only when that agent asks, so turning a box off stops new keys at once and a running session loses Nyx within about 15 minutes. Each row says what the session really showed (on, waiting, or why it did not work); a thread that shares Main's session says it uses Main. It needs a Mac that lists the new feature, and a thread with no MCP list needs the extra lock on.
+
+## Nyx in the public export and its own CI job
+
+- The public export now includes Nyx, with the same privacy scan on its files. A change under Nyx alone runs one Nyx job (its own installs, typecheck and tests) and skips the Talos jobs, and Nyx's two lock files no longer force the full push gate.
+## Nyx read-only connections
+
+- Nyx's `/mcp` now accepts a read-only grant (`pages:read`) and shows it only the two read tools, so an approved agent can search and open pages without any write tool. A full `nyx` grant works as before.
+- The Nyx job runs on the Node version Nyx needs (26.13 or newer, through fnm where it is installed) and says so plainly when that Node is missing, instead of failing the install on the runner's default Node.
+
+## Search Nyx from Memory
+
+- With a Nyx address saved, Memory can sign in to Nyx, search it and open pages, with each result marked Mine, your team's name or Company. Your computer keeps the sign-in and makes every call; what Nyx returns is shown and not stored. If Nyx is slow or the sign-in ended, Memory says so and the Open Nyx link stays.
+
+## Nyx sign-in groundwork
+
+- The relay can now pass a Nyx sign-in result back to your computer through one fixed return address, so Memory can later search Nyx without keeping a copy of what it finds. Nothing changes in the app yet.
 ## Agent requests to start Main
 
 - The Bash guard refuses, best effort, a `supervise start` when the command wraps the start in a pseudo-terminal or clears `CLAUDECODE`. An agent can still request a start directly, with the supervisor checking the owner’s Stop.

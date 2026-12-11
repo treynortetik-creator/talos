@@ -225,4 +225,24 @@ struct UpdateCheckCoreTests {
     #expect(UpdateMenu.title(.couldntCheck(.offline)) == UpdateMenu.checkTitle && !UpdateMenu.showsDot(.couldntCheck(.other)))
     #expect(UpdateMenu.title(.available(version: "0.1.9")) == UpdateMenu.checkTitle)
   }
+
+  // MARK: updates switched off (#1323): the real toggle and where it is, and this one update without the detour
+
+  @Test func updatesOffNamesTheRealToggleAndWhereItIs() {
+    let place = MacWords.path(MacWords.tabGeneral)
+    for s in [UpdateStatus.off, .available(version: "0.1.18")] {
+      let d = s.words.detail
+      #expect(d.contains(MacSettingsText.autoUpdateTitle), "\(d)")
+      #expect(d.contains(place), "\(d)")
+      #expect(!d.contains("automatically in Settings") && !d.contains("(General)"), "\(d)")
+    }
+  }
+
+  @Test func anAvailableUpdateOffersInstallingJustThisOne() {
+    #expect(UpdateStatus.available(version: "0.1.18").offersInstallOnce)
+    #expect(UpdateStatus.available(version: "0.1.18").words.detail.contains(UpdateStatus.installOnceButton))
+    for s in [UpdateStatus.off, .idle, .ready(version: "0.1.18"), .availableAfterSetup(version: "0.1.18"), .fetching(version: "0.1.18")] {
+      #expect(!s.offersInstallOnce, "\(s)")
+    }
+  }
 }

@@ -61,7 +61,7 @@ guards_reading() { # guards_reading <file> [<pool>]: prints each guard of the po
 }
 web_smoke() { local t; for t in $WEB_SMOKE; do [ -e "apps/web/test/$t" ] && echo "test/$t"; done; }
 web_specs_in() { local d t; for d in "$@"; do for t in apps/web/test/"$d"/*.spec.ts; do [ -e "$t" ] && echo "${t#apps/web/}"; done; done; return 0; }
-# The change's own browser specs, which also run on WebKit and on Pixel (the iphone and pixel projects): a changed spec, and the
+# The change's own browser specs, which also run on WebKit (the iphone project): a changed spec, and the
 # specs of a changed feature or spec folder. Never the smoke set (shared code is not WebKit-specific; CI's browser job runs
 # every project for all of it). A WebKit-only failure (Tab skips buttons there) reached
 # main when the gate ran Chromium alone. The second count says the same in plan-check.cjs (webOwn).
@@ -87,34 +87,36 @@ web_spec_itself() {
   case "$1" in apps/web/test/*.spec.ts) [ ! -e "$1" ] || echo "${1#apps/web/}" ;; esac
   return 0
 }
-# web_specs_max: the most browser specs a gate plans with WebKit and Pixel (over it: every touched spec on Chromium, WebKit left to CI) (WEB_SPECS_MAX, 40; a value that is not a number is the default)
+# web_specs_max: the most browser specs a gate plans with WebKit (over it: every touched spec on Chromium, WebKit left to CI) (WEB_SPECS_MAX, 40; a value that is not a number is the default)
 web_specs_max() {
   local max="${WEB_SPECS_MAX:-40}"
   case "$max" in '' | *[!0-9]*) max=40 ;; esac
   echo "$max"
 }
-# The Playwright projects (apps/web/playwright.config.ts) the gate names for the lists. WEB runs on desktop; WEBKIT, the own specs, on iphone and pixel, and on iphone-se for the spec its testMatch names.
+# The Playwright projects (apps/web/playwright.config.ts): the gate runs desktop, iphone and iphone-se in ONE run; a spec lands on its owner.
 # A project added to or changed in the config is changed here too: scripts/gate-web-specs.test.ts reads the config and checks.
-spec_on_iphone_se() { case "$1" in */cards/permission-sheet.spec.ts) return 0 ;; esac; return 1; }
-web_webkit_projects() { # the projects of the WebKit and Pixel step, one line
-  local s p="iphone pixel"
-  for s in "${WEBKIT[@]+"${WEBKIT[@]}"}"; do ! spec_on_iphone_se "$s" || p="iphone iphone-se pixel"; done
-  echo "$p"
+# web_spec_project <spec>: the ONE project a spec runs on: the twin of DESKTOP_SPECS and the permission sheet in the config
+# (scripts/gate-web-specs.test.ts expands the config's list and checks this against it for every spec).
+web_spec_project() {
+  case "$1" in
+    */cards/permission-sheet.spec.ts) echo iphone-se ;;
+    */agents/agents.spec.ts | */agents/review-a2.spec.ts | */bugreport/bug-report.spec.ts | */bugreport/capture-give-up.spec.ts | */bugreport/entry-points.spec.ts) echo desktop ;;
+    */composer/composer-row.spec.ts | */composer/no-voice-input.spec.ts | */composer/refocus.spec.ts | */composer/send-not-stop.spec.ts) echo desktop ;;
+    */look/*.spec.ts | */panes/*.spec.ts | */themes/*.spec.ts | */ui/*.spec.ts) echo desktop ;;
+    */relay/composer-sending-review.spec.ts | */relay/device-list.spec.ts | */relay/device-proof.spec.ts | */relay/enroll.spec.ts | */relay/first-run.spec.ts | */relay/frame-guards.spec.ts | */relay/native-shell.spec.ts) echo desktop ;;
+    */relay/presence-still-cursor.spec.ts | */relay/push-sw.spec.ts | */relay/pwa.spec.ts | */relay/review-share.spec.ts | */relay/share.spec.ts) echo desktop ;;
+    */review/threads-pr60.spec.ts | */session/session-dock.spec.ts) echo desktop ;;
+    */shell/escape-in-boxes.spec.ts | */shell/no-page-scroll.spec.ts | */shell/palette.spec.ts | */shell/review-scroll.spec.ts | */shell/sidebar-collapse.spec.ts | */shell/utility-menu.spec.ts) echo desktop ;;
+    */terminal/remote-shell.spec.ts | */terminal/remote-terminal.spec.ts | */terminal/remote-typing.spec.ts | */terminal/terminal-item.spec.ts | */terminal/terminal-tabs.spec.ts) echo desktop ;;
+    */threads/drag-nest.spec.ts | */threads/image-viewer.spec.ts | */threads/markdown-viewer.spec.ts | */threads/message-row.spec.ts | */threads/needs-you-chip.spec.ts | */threads/sidebar-search.spec.ts) echo desktop ;;
+    *) echo iphone ;;
+  esac
 }
-web_projects_report() { # one "web projects: <spec> -> <projects>" line per planned spec (stderr of --plan; stdout stays the plan)
-  local s w all=() in_web in_wk p
+web_projects_report() { # one "web projects: <spec> -> <project>" line per planned spec (stderr of --plan; stdout stays the plan)
+  local s all=()
   uniq_into all "${WEB[@]+"${WEB[@]}"}" "${WEBKIT[@]+"${WEBKIT[@]}"}"
   for s in "${all[@]+"${all[@]}"}"; do
-    in_web=0 in_wk=0 p=""
-    for w in "${WEB[@]+"${WEB[@]}"}"; do [ "$w" != "$s" ] || in_web=1; done
-    for w in "${WEBKIT[@]+"${WEBKIT[@]}"}"; do [ "$w" != "$s" ] || in_wk=1; done
-    [ "$in_web" != 1 ] || p=desktop
-    if [ "$in_wk" = 1 ]; then
-      p="${p:+$p }iphone"
-      ! spec_on_iphone_se "$s" || p="$p iphone-se"
-      p="$p pixel"
-    fi
-    printf 'web projects: %s -> %s\n' "$s" "$p"
+    printf 'web projects: %s -> %s\n' "$s" "$(web_spec_project "$s")"
   done
 }
 web_specs_for() { # prints the specs, relative to apps/web, a changed (or deleted) web file runs
@@ -296,12 +298,12 @@ plan_suites() {
   uniq_into WEB "${web[@]+"${web[@]}"}"
   uniq_into WEBKIT "${webkit[@]+"${webkit[@]}"}"
   # a change across many screens runs EVERY spec it touches on Chromium (a batch crosses the cap; swapping them for the smoke set
-  # let a red Timeline change reach main). Only the WebKit and Pixel run is left to CI's browser job, for time. The fast gate
+  # let a red Timeline change reach main). Only the WebKit run is left to CI's browser job, for time. The fast gate
   # never gets here over the cap: gate-fast.sh turns itself off and the full gate plans this.
   local max
   max="$(web_specs_max)"
   if [ "${#WEB[@]}" -gt "$max" ]; then
-    say "this change touches ${#WEB[@]} web browser specs: the gate runs all of them on Chromium, and CI's browser job runs WebKit and Pixel"
+    say "this change touches ${#WEB[@]} web browser specs: the gate runs all of them, each on the project that owns it"
     WEBKIT=() # a change that wide is CI's to run on every other browser
   fi
   return 0

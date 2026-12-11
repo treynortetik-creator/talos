@@ -30,11 +30,11 @@ enum SignInAction {
     PairingController.shared.start(config: model.supervisor.currentConfig(), web: WebController.shared, purpose: .phone, ownWindow: true)
   }
 
-  /// What the pairing window asks of the app: the details pane, the supervisor's phase (is the agent running?) and the Start button.
+  /// What the pairing window asks of the app: the details pane, whether the agent is running (the pane phase, or Main up on the SDK) and the Start button.
   static func wire(model: SupervisorController) {
     TerminalWindowController.shared.attach(model: model)
     let sup = model.supervisor
-    PairingController.shared.agentState = { sup.status.phase.pairingState }
+    PairingController.shared.agentState = { sup.status.pairingState }
     PairingController.shared.startAgent = { [weak model] in _ = model?.start() }
   }
 

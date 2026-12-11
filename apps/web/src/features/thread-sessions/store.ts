@@ -30,8 +30,8 @@ type State = {
 export type ThreadSessionsController = {
   readonly store: StoreApi<State>
   start(): () => void
-  /** `wakeId` only with `cancel_wake`: the pending wake_me timer to remove. */
-  control(threadId: string, action: ThreadSessionActionT, wakeId?: string): Promise<ControlOutcome>
+  /** The target is a timer ID for cancel_wake or a message ID for rewind. */
+  control(threadId: string, action: ThreadSessionActionT, targetId?: string): Promise<ControlOutcome>
 }
 
 const RESULT_WAIT_MS = 30_000
@@ -72,7 +72,7 @@ export function createThreadSessionsController(client: TalosClient): ThreadSessi
         }
       }
     },
-    async control(threadId, action, wakeId) {
+    async control(threadId, action, targetId) {
       const send = client.sendOwnerFrame
       if (!send) return { ok: false, text: 'This build cannot send that.' }
       const id = newUlid()
@@ -85,7 +85,7 @@ export function createThreadSessionsController(client: TalosClient): ThreadSessi
           control_id: id,
           thread_id: threadId,
           action,
-          ...(wakeId !== undefined ? { wake_id: wakeId } : {}),
+          ...(targetId === undefined ? {} : action === 'rewind' ? { message_id: targetId } : { wake_id: targetId }),
         })
       } catch (e) {
         settle(id, {

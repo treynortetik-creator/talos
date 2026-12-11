@@ -13,12 +13,13 @@ export function permissionResultFromDecision(input: {
   readonly managedCeiling?: boolean
 }): PermissionResult {
   if (input.decision === 'accept' || input.decision === 'acceptForSession') {
+    const forSession = input.decision === 'acceptForSession' && input.suggestions?.length !== 0
     return {
       behavior: 'allow',
       updatedInput: input.toolInput,
       toolUseID: input.toolUseID,
-      decisionClassification: input.decision === 'acceptForSession' ? 'user_permanent' : 'user_temporary',
-      ...(input.decision === 'acceptForSession'
+      decisionClassification: forSession ? 'user_permanent' : 'user_temporary',
+      ...(forSession
         ? {
             updatedPermissions: toSessionPermissionUpdates(
               input.toolName,

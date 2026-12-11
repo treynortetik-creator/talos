@@ -10,7 +10,7 @@ import { useThreadPatch } from './useThreadPatch.ts'
 export const MAX_THREADS = 40
 export type Notify = ThreadT['notify']
 
-export function useThreadForm(thread: ThreadT | undefined, defaultName?: string) {
+export function useThreadForm(thread: ThreadT | undefined, defaultName?: string, parentId?: string) {
   const client = useTalosClient()
   const patch = useThreadPatch()
   const { threads, rich, apply } = patch
@@ -62,6 +62,7 @@ export function useThreadForm(thread: ThreadT | undefined, defaultName?: string)
     const ok = await apply((latest) => {
       if (thread) return latest.map((t) => (t.id === thread.id ? fields(t) : t))
       created = fields(newThread(trimmed, latest, new Date().toISOString()))
+      if (parentId) created = { ...created, parent_id: parentId, session: 'dedicated' }
       return [...latest, created]
     })
     const id = thread?.id ?? created?.id
@@ -74,6 +75,7 @@ export function useThreadForm(thread: ThreadT | undefined, defaultName?: string)
         saved.created_at !== created.created_at ||
         saved.name !== created.name ||
         saved.notify !== created.notify ||
+        (parentId && (saved.parent_id !== parentId || saved.session !== 'dedicated')) ||
         (rich && (saved.icon !== created.icon || saved.color !== created.color || saved.topic !== created.topic))
       ) {
         patch.setErr('Another change reached your Mac first. Try again to create this thread.')

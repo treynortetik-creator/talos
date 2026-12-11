@@ -76,6 +76,7 @@ enum AppMenuActions {
     case .settings: window("settings")
     case .help: HelpRouter.open(model: model, via: open)
     case .setupChecklist:
+      model.setAsideIfStale()  // a file that is no longer good opens the setup screens, not Advanced (#1362)
       window(OnboardingMarker.isNeeded(configured: model.configured, pending: OnboardingMarker.isPending(home: NSHomeDirectory())) ? "onboarding" : "advanced-setup")
     case .permissions: SettingsRouter.open(.access, via: open)
     case .about: window("about")  // the Talos About window, never the stock panel

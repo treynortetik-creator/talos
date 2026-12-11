@@ -1,7 +1,16 @@
 // Review fixes on the setup-and-recovery PR (#125): a missing `uqr` must not break other commands, a clock that is off must
 // not send the owner to Railway, and the bridge CLI must never load the current folder's .env.
 import { describe, expect, test } from 'bun:test'
-import { cpSync, existsSync, mkdirSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { join, resolve } from 'node:path'
 import { runCli } from '../src/cli.ts'
 import { keyRefusedHint, renderQr } from '../src/cli-main.ts'
@@ -85,16 +94,58 @@ describe('a 401 is not always the key', () => {
     expect(await keyRefusedHint(env(), e, now)).toContain('3 minutes behind')
   })
 
-  test('a clock that agrees keeps the Railway fix, hedged with a clock check', async () => {
+  test('a clock that agrees gets the refused-key message', async () => {
     const e = new RelayHttpError(401, 'x', undefined, now - 2_000)
     const hint = await keyRefusedHint(env(), e, now)
-    expect(hint).toContain("turned away this Mac's key")
-    expect(hint).toContain('BRIDGE_PUBKEY=')
-    expect(hint).toContain('date and time')
+    expect(hint).toBe(
+      "Your server turned away this Mac's key. Ask whoever runs your server to check the key. For details to send them, run talos-app doctor --key-details.",
+    )
   })
 
-  test('no Date header: the Railway fix', async () => {
-    expect(await keyRefusedHint(env(), new RelayHttpError(401, 'x'), now)).toContain('BRIDGE_PUBKEY=')
+  describe('the running bridge may still hold the key from before (#1415)', () => {
+    const homeWith = (startedAt: string, keyAtMs: number) => {
+      const e = env()
+      mkdirSync(e.home, { recursive: true })
+      writeFileSync(join(e.home, 'bridge.key'), JSON.stringify({ v: 1 }))
+      utimesSync(join(e.home, 'bridge.key'), keyAtMs / 1000, keyAtMs / 1000)
+      writeFileSync(
+        join(e.home, 'status.json'),
+        JSON.stringify({
+          v: 1,
+          pid: 1,
+          mode: 'live',
+          relay: { connected: false },
+          updated_at: startedAt,
+          started_at: startedAt,
+        }),
+      )
+      return e
+    }
+    const refused = new RelayHttpError(401, 'x', undefined, now - 1_000)
+
+    test('a bridge that started before the key file changed is told to restart, with no Railway line', async () => {
+      const hint = await keyRefusedHint(homeWith('2026-11-01T10:00:00Z', now - 60_000), refused, now, true)
+      expect(hint).toContain('still using the old key')
+      expect(hint).toContain('Restart the agent')
+      expect(hint).not.toContain('BRIDGE_PUBKEY')
+      expect(hint).not.toContain('Railway')
+    })
+
+    test('a 401 that did not come through the running bridge (enroll signs with the key on disk) keeps the refused-key message', async () => {
+      const hint = await keyRefusedHint(homeWith('2026-11-01T10:00:00Z', now - 60_000), refused, now)
+      expect(hint).toContain('whoever runs your server')
+      expect(hint).not.toContain('still using the old key')
+    })
+
+    test('a bridge that started after the key file changed is refused for real: the refused-key message stays', async () => {
+      const hint = await keyRefusedHint(homeWith('2026-11-01T11:59:00Z', now - 3_600_000), refused, now, true)
+      expect(hint).toContain('whoever runs your server')
+      expect(hint).not.toContain('still using the old key')
+    })
+  })
+
+  test('no Date header: the refused-key message', async () => {
+    expect(await keyRefusedHint(env(), new RelayHttpError(401, 'x'), now)).toContain('whoever runs your server')
   })
 
   test('end to end: doctor against a relay that answers 401 with a Date 10 minutes off blames the clock', async () => {

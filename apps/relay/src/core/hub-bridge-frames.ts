@@ -162,6 +162,7 @@ export const bridgeFrames = {
       case 'files.put_result':
       case 'files.sent_list':
       case 'memory.folders_result':
+      case 'nyx.read_result':
       case 'voice.local_result':
         return this.ephemeral.onResponse(frame, raw)
       case 'health.beat':

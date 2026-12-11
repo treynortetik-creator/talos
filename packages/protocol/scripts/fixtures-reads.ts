@@ -23,6 +23,20 @@ export function readFixtures({ env, ulid, msgId, mdId, owner, SHA }: FixtureHelp
     card_id: `c_${ulid(153)}`,
     code: `talos-link:relay.example.com/cn_${ulid(154).slice(0, 22).toLowerCase()}/${'A'.repeat(43)}`,
   }
+  // nyx.connect / nyx.callback (frames-nyx.ts): a made-up state, issuer and code
+  unsigned['nyx.connect'] = {
+    ...env('nyx.connect', 420),
+    state: 'N'.repeat(43),
+    consumer: 'memory',
+    client_id: 'client-example',
+    issuer: 'https://nyx.example.com',
+  }
+  unsigned['nyx.callback'] = {
+    ...env('nyx.callback', 421),
+    state: 'N'.repeat(43),
+    code: 'code-example',
+    iss: 'https://nyx.example.com',
+  }
   signed['readiness.request'] = { ...env('readiness.request', 410), request_id: ulid(411), ...owner }
   unsigned['readiness.response'] = {
     ...env('readiness.response', 412),

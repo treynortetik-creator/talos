@@ -92,6 +92,14 @@ describe('security headers and static serving', () => {
     )
   })
 
+  it('leaves the Nyx sign-in return to its own route when the web app is served', async () => {
+    relay = await startTestRelay({ webDir: webDir() })
+    const bad = await fetch(`${relay.httpBase}/oauth/nyx?state=junk`)
+    expect(bad.status).toBe(400)
+    expect(await bad.text()).toContain('That sign-in did not finish')
+    expect((await fetch(`${relay.httpBase}/oauth/nyx`, { method: 'HEAD' })).status).toBe(405)
+  })
+
   it('does not serve files outside the web directory', async () => {
     const dir = webDir()
     writeFileSync(join(dir, '..', 'talos-outside.txt'), 'outside')

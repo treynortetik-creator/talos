@@ -6,6 +6,7 @@ import type { MainLaunchConfig } from '@talos-app/protocol'
 import { mainClaudeDir } from '../claude-dir.ts'
 import { smallText } from '../fsutil.ts'
 import { mcpEntry } from '../mcp-config.ts'
+import { NYX_MAIN_FILE } from '../nyx-agents/entry.ts'
 import { billingSettingLine, loadedBillingSettings, SDK_SETTINGS_MAX_BYTES } from '../sdk-thread/checks.ts'
 import { buildSdkThreadOptions } from '../sdk-thread/options.ts'
 import type { buildMainEnv } from './launch-env.ts'
@@ -121,7 +122,8 @@ export function mainSdkOptions(
   }
   options.env = { ...options.env, ...bridgeRuntime }
   const mcpFile = options.extraArgs?.['mcp-config']
-  if (mcpFile) {
+  // Nyx's own file (the extra lock off) only adds a server: Main still gets its in-process talos-app below, and the file rides on
+  if (mcpFile && basename(mcpFile) !== NYX_MAIN_FILE) {
     const configured = JSON.parse(readFileSync(resolve(cfg.agentDir, mcpFile), 'utf8'))
     if (!configured?.mcpServers?.['talos-app']) throw new Error('Main’s MCP config needs the talos-app server.')
   } else {
@@ -132,13 +134,14 @@ export function mainSdkOptions(
   }
   // Main had the owner's own servers and claude.ai connectors in its pane: so not strict, unless the extra lock is on or the global
   // config cannot be read. Unapproved project servers are switched off in the settings (main-mcp-scope.ts).
+  const locked = argv.includes('--strict-mcp-config')
   const scope = mainMcpScope({
     cwd: cfg.agentDir,
     userHome: env.HOME ?? homedir(),
     claudeDir: inputs.claudeDir,
     env,
     loadsProject: sources.includes('project'),
-    locked: argv.includes('--strict-mcp-config'),
+    locked,
   })
   // A settings source that is not JSON at all is ignored by Claude Code, so it carries no billing key, but Talos cannot add its switched-off
   // servers to it either: Main starts strict (Talos's own servers only) and the audit names the file (never its text).
@@ -168,5 +171,5 @@ export function mainSdkOptions(
   }
   const refusal = guarded.start.beforeStart?.()
   if (refusal) throw new Error(refusal)
-  return options
+  return { options, limitedConnections: options.strictMcpConfig === true && !locked }
 }

@@ -37,6 +37,7 @@ export function threadStateHookCommand(
     'TALOS_SESSION_ROLE=worker',
     `TALOS_APP_WORKER_THREAD=${shq(fixed.thread)}`,
     `CLAUDE_PROJECT_DIR=${shq(agentDir)}`,
+    ...(fixed.memory === false ? ['TALOS_THREAD_STATE_OFF=1'] : []),
     ...(board ? [`TALOS_APP_THREAD_BOARD=${shq(board)}`] : []), // a lead: its BOARD.md is the state file; another thread in a lead's folder: <folder>/.talos-threads/<id>.state.md
     `XDG_STATE_HOME="\${XDG_STATE_HOME-}"`,
   ]

@@ -353,6 +353,64 @@ job_three() { sleep 1; }`)
     expect(await bad.done).toBe(64)
   })
 
+  describe('the nyx job (apps/nyx)', () => {
+    const URL = { NYX_TEST_ADMIN_URL: 'postgres://u:p@h:1' }
+    const sudo = (code: number) => `echo "sudo $*" >> "$CALLS"; exit ${code}`
+    const fakeNpm = 'echo "npm $* DB=${NYX_TEST_ADMIN_URL:+set}" >> "$CALLS"; exit 0'
+    const nyxLog = (r: ReturnType<typeof repo>) => r.log('nyx')
+    // a node new enough for Nyx's version check (jobs-nyx.sh), unless a test brings its own
+    const go = async (tools: Record<string, string>, extra: Record<string, string>) => {
+      const r = repo('', { node: 'exit 0', ...tools })
+      // NYX_CI_NO_DOCKER cleared: a runner that sets it for its own nyx job must not skip the Docker check under test
+      const run = r.start(['--ref', 'HEAD', '--jobs', 'nyx', '--no-status'], { NYX_CI_NO_DOCKER: '', ...extra })
+      return { r, run, code: await run.done }
+    }
+    it('without NYX_TEST_ADMIN_URL it fails loudly, before any install', async () => {
+      const { r, run, code } = await go({ npm: fakeNpm, sudo: sudo(0) }, { NYX_TEST_ADMIN_URL: '' })
+      expect(code, run.out()).toBe(1)
+      expect(nyxLog(r)).toContain('NYX_TEST_ADMIN_URL is not set')
+      expect(existsSync(join(r.T, 'calls'))).toBe(false) // no npm, no pnpm
+    })
+    it('with it: Docker check, frozen installs of both roots, typecheck and tests of both, no pnpm install', async () => {
+      const { r, run, code } = await go({ npm: fakeNpm, sudo: sudo(0) }, URL)
+      expect(code, run.out()).toBe(0)
+      expect(r.calledLines().map((c) => c.replace(/ --maxWorkers=\d+/, ''))).toEqual([
+        'sudo -n docker info',
+        'npm ci --prefix apps/nyx DB=set',
+        'npm ci --prefix apps/nyx/web DB=set',
+        'npm run typecheck --prefix apps/nyx DB=set',
+        'npm run typecheck --prefix apps/nyx/web DB=set',
+        'npm test --prefix apps/nyx -- DB=set',
+        'npm test --prefix apps/nyx/web DB=set',
+      ])
+      expect(nyxLog(r)).not.toContain('postgres://')
+    })
+    it('with a Node older than Nyx needs it fails before any install, naming the version', async () => {
+      const { r, run, code } = await go({ npm: fakeNpm, sudo: sudo(0), node: 'exit 1' }, URL)
+      expect(code, run.out()).toBe(1)
+      expect(nyxLog(r)).toContain('Nyx needs Node >= 26.13.0')
+      expect(r.calledLines().some((c) => c.startsWith('npm'))).toBe(false)
+    })
+    it('a failing web typecheck stops it before any test; a failing typecheck of the core does too', async () => {
+      for (const prefix of ['apps/nyx', 'apps/nyx/web']) {
+        const npm = `echo "npm $*" >> "$CALLS"; [[ "$*" == "run typecheck --prefix ${prefix}" ]] && exit 1; exit 0`
+        const { r, run, code } = await go({ npm, sudo: sudo(0) }, URL)
+        expect(code, run.out()).toBe(1)
+        expect(r.calledLines().some((c) => c.startsWith('npm test'))).toBe(false)
+      }
+    })
+    it('without a working Docker it fails loudly before any install; NYX_CI_NO_DOCKER=1 says the coverage is skipped and runs on', async () => {
+      const bad = await go({ npm: fakeNpm, sudo: sudo(1) }, URL)
+      expect(bad.code, bad.run.out()).toBe(1)
+      expect(nyxLog(bad.r)).toContain('sudo -n docker info failed')
+      expect(bad.r.calledLines()).toEqual(['sudo -n docker info'])
+      const off = await go({ npm: fakeNpm, sudo: sudo(1) }, { ...URL, NYX_CI_NO_DOCKER: '1' })
+      expect(off.code, off.run.out()).toBe(0)
+      expect(nyxLog(off.r)).toContain('Docker coverage skipped')
+      expect(off.r.calledLines().some((c) => c.startsWith('sudo'))).toBe(false)
+    })
+  })
+
   it('a failing job fails the run, the others still finish, and each result is posted on its own', async () => {
     const r = repo(`
 job_bad() { echo "the reason" >> "$1"; return 1; }

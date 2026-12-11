@@ -33,6 +33,7 @@ export const memoryNoteReadTool: ToolRecord = {
   async handler(ctx, args) {
     const { root, path } = args
     if (typeof root !== 'string' || typeof path !== 'string' || !path) return ok(NOT_FOUND)
+    ctx.config.refresh()
     const s = scopeFor(ctx)
     const o = s?.scope.open(root, path)
     if (!s || !o) return ok(NOT_FOUND)

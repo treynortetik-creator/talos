@@ -75,6 +75,7 @@ export type WorkerThread = {
   idleParkMin?: number
   /** session_opts.compact_window: tokens to compact at; absent = the same as the owner's other sessions. */
   compactWindow?: number
+  memory?: boolean
   /** session_opts.mcp_allow: absent = no list; a list, even empty = strict. */
   mcpAllow?: string[]
   /** session_opts.fleet_lead is on: the thread's session is pre-allowed `fleet_send` (nothing else is). Absent: not the fleet lead. */

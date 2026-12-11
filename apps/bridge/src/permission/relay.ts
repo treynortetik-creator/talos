@@ -115,7 +115,7 @@ export class PermissionRelay {
   /** Open hook cards (cardId) that won over the channel's card and wait for a channel request that is not here yet. */
   private readonly hookOffers = new Map<string, HookOffer>()
   private ancestors: readonly number[] = []
-  private get sessionPids(): readonly number[] {
+  get sessionPids(): readonly number[] {
     return this.ctx.independentOfMain ? hostedMainPids(this.ctx.paths.home, ppidViaPs) : this.ancestors
   }
   private readonly graceWake = new Set<() => void>()

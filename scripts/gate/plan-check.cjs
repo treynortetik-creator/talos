@@ -312,7 +312,7 @@ for (const t of folder) (t.startsWith('apps/bridge/') ? want.BUN : want.VIT).pus
 for (const k of ['VIT', 'BUN', 'E2E', 'VPROJ', 'WEB', 'WEBKIT']) want[k] = sorted(want[k])
 const max = /^[0-9]+$/.test(process.env.WEB_SPECS_MAX || '') ? Number(process.env.WEB_SPECS_MAX) : 40
 if (want.WEB.length > max) {
-  want.WEBKIT = [] // every touched spec still runs on Chromium; WebKit and Pixel are CI's
+  want.WEBKIT = [] // every touched spec still runs on Chromium; WebKit is CI's
 }
 
 // the installer's core tests again with a corepack pnpm first on PATH: whenever the plan runs the root installer's test

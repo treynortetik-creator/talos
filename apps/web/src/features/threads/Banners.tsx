@@ -122,7 +122,10 @@ export function Banners() {
       kind: health.kind,
       icon: 'worried',
       cause: health.text,
-      detail: health.next,
+      detail:
+        health.kind === 'key_refused'
+          ? `${health.next} Send this to whoever runs your server: ${hostSteps(host).keyDetail}`
+          : health.next,
       action: <HealthLink className="inline-flex min-h-11 shrink-0 items-center px-1 font-semibold underline" />,
     })
   }

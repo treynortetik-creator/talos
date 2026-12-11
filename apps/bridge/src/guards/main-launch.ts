@@ -3,12 +3,15 @@
 // the words and the order are the same. The flag goes first, so the owner's trailing `--` and prompt stay last. The owner's own
 // `--settings` stays in place: the deny rides beside it as `--disallowedTools` (review R2-4), and the guards
 // stay off for that launch, as before, with a warning. The owner's file is never read or copied.
+
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { MCP_ALWAYS_DENIED } from '@talos-app/protocol'
 import { alwaysAllowRules } from '../always-rules.ts'
 import { writeFileAtomic } from '../fsutil.ts'
+import { NYX_DENY, NYX_MAIN_FILE, NYX_SERVER, nyxEntry } from '../nyx-agents/entry.ts'
+import { isApproved } from '../nyx-agents/files.ts'
 import { claudeJsonHome } from '../supervisor/worker-mcp.ts'
 import { settingsFileRules } from '../supervisor/worker-policy.ts'
 import {
@@ -154,6 +157,19 @@ export type MainLaunch = {
 
 /** The words that say why the extra lock is not on for a launch that has the switch on. */
 const SANDBOX_NOT_ON = 'the extra lock on protected files (OS sandbox) is NOT active'
+
+/** `--mcp-config=<file>` for Main's Nyx entry (written fresh), or nothing when Main is not approved for Nyx or the file cannot be written. */
+function nyxMainFlags(talosHome: string, write: (p: string, d: string) => void): string[] {
+  const entry = nyxEntry({ talosHome, agent: 'main' })
+  if (!entry) return []
+  const file = join(talosHome, 'guards', NYX_MAIN_FILE)
+  try {
+    write(file, JSON.stringify({ mcpServers: { [NYX_SERVER]: entry } }))
+    return [`--mcp-config=${file}`]
+  } catch {
+    return []
+  }
+}
 
 export function mainLaunchArgs(args: string[], talosHome: string, given: LaunchIo = {}): MainLaunch {
   const io: LaunchIo =
@@ -309,6 +325,8 @@ export function mainLaunchArgs(args: string[], talosHome: string, given: LaunchI
     }
   }
   const sandboxed = (s: Json): Json => (pieces ? withOsSandbox(s, pieces) : s)
+  // with the lock off Main reads the owner's own MCP config; Nyx, for an approved Main, is one more file beside it (not strict, so it adds)
+  const nyxFlags = pieces ? [] : nyxMainFlags(talosHome, write)
   const recheck = {
     ...(pieces
       ? {
@@ -327,6 +345,7 @@ export function mainLaunchArgs(args: string[], talosHome: string, given: LaunchI
         '--settings',
         JSON.stringify(sandboxed(allowingStored(denyingComputerUse({}), always))),
         ...(mcp?.flags ?? []),
+        ...nyxFlags,
         ...(mcp?.args ?? args),
       ],
       warnings: [],
@@ -342,7 +361,8 @@ export function mainLaunchArgs(args: string[], talosHome: string, given: LaunchI
   // the installed rules, with any this version adds that they lack (guards installed by an older Talos)
   const perms = (typeof g.permissions === 'object' && g.permissions !== null ? g.permissions : {}) as Json
   const had = Array.isArray(perms.deny) ? (perms.deny as unknown[]) : []
-  const deny = [...had, ...[...supervisorDenyRules(talosHome), ...lockDeny].filter((r) => !had.includes(r))]
+  const nyxDeny = isApproved(talosHome, 'main') ? [] : [NYX_DENY]
+  const deny = [...had, ...[...supervisorDenyRules(talosHome), ...lockDeny, ...nyxDeny].filter((r) => !had.includes(r))]
   const current = { ...g, permissions: { ...perms, deny } }
   try {
     write(launch, JSON.stringify(sorted(sandboxed(allowingStored(denyingComputerUse(current), always)))))
@@ -351,5 +371,9 @@ export function mainLaunchArgs(args: string[], talosHome: string, given: LaunchI
     if (pieces) return { args, warnings: [], refusal: `${why}; and ${SANDBOX_NOT_ON}, so Main is not started` }
     return { args: [...allowFlags, '--settings', file, ...args], warnings: [why] }
   }
-  return { args: ['--settings', launch, ...(mcp?.flags ?? []), ...(mcp?.args ?? args)], warnings: [], ...recheck }
+  return {
+    args: ['--settings', launch, ...(mcp?.flags ?? []), ...nyxFlags, ...(mcp?.args ?? args)],
+    warnings: [],
+    ...recheck,
+  }
 }

@@ -14,7 +14,7 @@ import {
 import { announce } from '../../lib/announce.ts'
 import { ANNOUNCE, SOURCE, sendResultWords } from '../../lib/announceText.ts'
 import { type TalosClient, TalosClientError } from '../../lib/client.ts'
-import { getPlatform } from '../../lib/platform.ts'
+import { getPlatform, playChatSound, unlockChatAudio } from '../../lib/platform.ts'
 import { MAX_MESSAGE_CHARS } from '../../lib/socketClient.ts'
 import type { Storage as AppStorage } from '../../lib/storage.ts'
 import type { useSessionController } from '../session/store.ts'
@@ -131,6 +131,7 @@ export function useComposerSend(o: {
       })
     }
     void saveDraft(storage, threadId, '')
+    unlockChatAudio()
     getPlatform().haptic('light')
     keepFocus()
     // Until the send is answered those files are in no chip list: an open of the thread must not put their words back.
@@ -144,6 +145,7 @@ export function useComposerSend(o: {
         ...(replyTarget ? { replyTo: replyTarget.id } : {}),
       })
       // The box just empties, which says nothing to a screen reader. A failure shows in the box's own alert instead.
+      if (sent.state === 'sent') playChatSound('send')
       announce(sendResultWords(sent.state, ANNOUNCE.sent), SOURCE.sent)
       // Accepted: the words kept aside for the files this send carried are in the message now. A file that was not sent (a
       // failed upload, one made while this waited) keeps its own entry, and so does every file of a send that fails.

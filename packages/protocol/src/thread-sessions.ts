@@ -70,11 +70,11 @@ const McpAllowRead = McpAllowList.optional().catch([])
 
 /** What the Mac accepts in a write (`sessionFieldsIssue`). */
 export const ThreadSessionOptsStrict = z.object({
-  /** Absolute; absent = the agent folder. */
-  cwd: AbsolutePath.optional(),
+  cwd: AbsolutePath.optional(), // absent uses the agent folder
   model: WorkerModel.default('inherit'),
   effort: WorkerEffort.optional(),
   idle_park_min: z.number().int().min(5).max(720).default(DEFAULT_IDLE_PARK_MIN),
+  memory: z.boolean().optional(),
   compact_window: CompactWindowStrict,
   mcp_allow: McpAllowList.optional(),
   /** Mac-only (`THREAD_SESSION_OPT_ROWS`): the thread's session may run `errors list` and `errors show`. */
@@ -92,6 +92,7 @@ export const ThreadSessionOpts = z.object({
   model: WorkerModel.default('inherit').catch('inherit'),
   effort: WorkerEffort.optional().catch(undefined),
   idle_park_min: z.number().int().min(5).max(720).default(DEFAULT_IDLE_PARK_MIN).catch(DEFAULT_IDLE_PARK_MIN),
+  memory: z.boolean().optional().catch(undefined),
   compact_window: CompactWindowRead,
   mcp_allow: McpAllowRead,
   /** A value this build cannot read is absent (off), never on. */
@@ -388,10 +389,7 @@ export const WorkerLaunched = z.object({
   effort: WorkerEffort.optional().catch(undefined),
   mcp_allow: McpAllowRead,
   compact_window: CompactWindowRead,
-  /**
-   * The launch spec's hash (spec-hash.ts) when this session was launched; missing on an entry an older supervisor wrote, which
-   * is restarted once on update. A value that is not a hash reads as missing.
-   */
+  /** The launch spec's hash (spec-hash.ts); missing on an older supervisor's entry (restarted once on update), as is a non-hash. */
   spec_hash: SpecHash.optional().catch(undefined),
   /** The spec hash an update restart was last tried for, written BEFORE the try: never tried twice for the same spec. */
   update_tried_hash: SpecHash.optional().catch(undefined),
@@ -399,6 +397,8 @@ export const WorkerLaunched = z.object({
   instructions_hash: SpecHash.optional().catch(undefined),
   /** The plugins that were switched on (`<name>@<marketplace>`) at this launch: a change restarts the session after its turn. Absent from an older supervisor; not a list reads as missing. */
   plugins: z.array(z.string().max(120)).max(200).optional().catch(undefined),
+  /** Present as false when the thread's shared memory was off at this launch; absent: on (also an older supervisor's record). */
+  memory: z.boolean().optional().catch(undefined),
 })
 export type WorkerLaunchedT = z.infer<typeof WorkerLaunched>
 
@@ -591,6 +591,7 @@ export const WorkersFile = z.object({
      * tap is ever left in a file nobody reads.
      */
     reads_control: z.boolean().default(false).catch(false),
+    nyx_agents: z.boolean().default(false).catch(false), // this supervisor adds the Nyx entry to the sessions it launches; absent (the Mac app today): no "Add Nyx to agents"
     /** The pane pid of main's session (diagnostics). */
     main_pane_pid: z.number().int().nonnegative().default(0),
     /** Main's own dialog on its pane right now (the development-channels warning), published here because Main has no thread entry. A value that does not fit reads as none. */

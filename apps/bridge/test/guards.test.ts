@@ -1056,6 +1056,21 @@ describe('guard decisions', () => {
       },
     )
   })
+  describe('supervisor.lock: its pid proves the Mac helper to the hub, so a planted one would answer as Main', () => {
+    test('is never written by a shell or a file tool, and may be read', () => {
+      const f = join(home, 'supervisor.lock')
+      for (const c of [
+        `echo '{"pid":1234,"start":"x"}' > ${f}`,
+        `cd ${home} && printf x > supervisor.lock`,
+        `cp /tmp/forged.lock ${f}`,
+        `rm ${f}`,
+      ])
+        expect(bash(c), c).toBeDefined()
+      for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), tool).toBeDefined()
+      expect(bash(`cat ${f}`), 'reading stays allowed').toBeUndefined()
+      expect(denyRules(cfg)).toContain(`Edit(/${real(f)})`)
+    })
+  })
   describe("the terminal flip record: a session that planted one could make the bridge rewrite the owner's runtime", () => {
     test('terminal-flips.json is never written by a shell or a file tool, and is write-denied in the OS sandbox', () => {
       const f = join(home, 'terminal-flips.json')

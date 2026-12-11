@@ -4,7 +4,7 @@ import { WORKER_TIMING, type WorkerEntryT, type WorkerThread } from '@talos-app/
 import { type LaunchDebounce, NO_CHANGE_PENDING, type WorkerAsked } from '../worker-lifecycle/index.ts'
 import { createToolAsks, type ToolAskSink, type ToolAsks } from './can-use-tool.ts'
 import type { SdkInput } from './input.ts'
-import type { Clock, SdkMessage, SdkQuery, StoredSdk } from './port.ts'
+import type { Clock, RewindResult, SdkMessage, SdkQuery, StoredSdk } from './port.ts'
 import type { TurnRecord } from './rerun.ts'
 import { isoOf, SDK_HOLD_S } from './runner-util.ts'
 import type { SdkState } from './states.ts'
@@ -15,6 +15,7 @@ export type Rec = {
   id: string
   state: SdkState
   entry: WorkerEntryT
+  rewindResult: RewindResult | undefined
   q: SdkQuery | null
   input: SdkInput | null
   /** The child's process (its pid is its group's id) and its start time, from the spawn until its group is proved gone; null: none. */
@@ -71,6 +72,7 @@ export function makeRec(id: string, entry: WorkerEntryT, state: SdkState, start:
     id,
     state,
     entry,
+    rewindResult: undefined,
     q: null,
     input: null,
     // a pid the file still names whose group could not be ended: the next start ends it first
@@ -243,6 +245,7 @@ export function recordFailure(rec: Rec, clock: Clock, code: string, detail: stri
 }
 
 export function restoreRec(rec: Rec, s: StoredSdk): void {
+  rec.rewindResult = s.rewindResult
   rec.switchingUntil = s.switchingUntil ?? null
   rec.rerunNext = s.owed && s.rerunNext === true
   rec.retryable = rec.state === 'failed' && s.retryable === true

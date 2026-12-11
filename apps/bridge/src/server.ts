@@ -179,7 +179,9 @@ async function main() {
       capabilities: { tools: {}, experimental },
       instructions: agentInstructions({
         worker: Boolean(worker),
+        memory: bridge.ctx.config.config.threads.find((t) => t.id === env.workerThread)?.session_opts?.memory !== false,
         appInstructions: env.apps ? APP_INSTRUCTIONS : undefined,
+        nyxUrl: bridge.ctx.config.config.memory.nyx_url,
         trust: trustOn(bridge.ctx.config.config),
         env: process.env,
         // the relay reports no version in hello or ready (only /healthz), so none is passed and the line is left out

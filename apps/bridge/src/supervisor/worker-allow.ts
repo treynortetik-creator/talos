@@ -26,8 +26,8 @@ export function sharedMemoryAllowRules(agentDir: string): string[] {
 }
 
 /** The shared-memory Edit rules a session in a folder of its own carries (none in the agent folder, which loads Main's settings). */
-export const ownFolderMemoryRules = (i: Pick<WorkerInputs, 'cwd' | 'agentDir'>): string[] =>
-  i.cwd !== null ? sharedMemoryAllowRules(i.agentDir) : []
+export const ownFolderMemoryRules = (i: Pick<WorkerInputs, 'cwd' | 'agentDir' | 'memory'>): string[] =>
+  i.memory !== false && i.cwd !== null ? sharedMemoryAllowRules(i.agentDir) : []
 
 /**
  * The worker's two channel tools (the talos-app MCP server's inbox read and reply): exactly these, never the server's other tools.
@@ -54,15 +54,17 @@ export function workerAllowRules(
     | 'alwaysAllow'
     | 'osSandbox'
     | 'fleetLead'
+    | 'memory'
     | 'stateFence'
   >,
 ): string[] {
   // a Talos distro's settings only narrow (rootedHookOnly): no allow rule is ever written there (an SDK session passes the
   // channel tools as `allowedTools` instead: sdk-thread/options.ts)
   if (i.rooted) return []
-  const spot = i.permissionHook.state
-    ? stateRuleSpot(i.cwd, i.agentDir, i.threadId, hookSharedState(i.permissionHook.state), i.stateFence)
-    : null
+  const spot =
+    i.memory !== false && i.permissionHook.state
+      ? stateRuleSpot(i.cwd, i.agentDir, i.threadId, hookSharedState(i.permissionHook.state), i.stateFence)
+      : null
   const state = spot ? fileRules(spot.root, spot.rel, '') : []
   // a session in a folder of its own writes the shared memory in the agent folder; one in the agent folder loads Main's settings
   const memory = ownFolderMemoryRules(i)
@@ -80,7 +82,7 @@ export function workerAllowRules(
 /** `perms.allow` with the worker's channel tools, the shared-memory rules (a folder of its own) and the stored Always allow rules, filtered by the extra lock, added (a union); a reason when `allow` is not a list of rules. */
 export function addAlwaysAllow(
   perms: Json,
-  i: Pick<WorkerInputs, 'cwd' | 'agentDir' | 'alwaysAllow' | 'osSandbox' | 'fleetLead'>,
+  i: Pick<WorkerInputs, 'cwd' | 'agentDir' | 'alwaysAllow' | 'osSandbox' | 'fleetLead' | 'memory'>,
 ): string | null {
   const rules = [
     ...CHANNEL_TOOLS,

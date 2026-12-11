@@ -54,6 +54,7 @@ interface Season {
   name: string
   start: number
   end: number
+  accessory?: string
   variants: Partial<Record<Pose, string>>
 }
 const seasons: Season[] = [
@@ -71,9 +72,11 @@ const seasons: Season[] = [
       idle_stretch: 'christmas_idle_stretch',
     },
   },
-  { name: 'halloween', start: 1025, end: 1031, variants: { idle: 'halloween_idle' } },
+  // Talos and his first portrait arrived on October 28.
+  { name: 'birthday', start: 1028, end: 1028, accessory: 'laurel', variants: {} },
+  { name: 'halloween', accessory: 'pumpkin', start: 1001, end: 1031, variants: { idle: 'halloween_idle' } },
   { name: 'st_patricks', start: 314, end: 317, variants: { idle: 'st_patricks_idle' } },
-  { name: 'new_year', start: 1231, end: 102, variants: { idle: 'new_year_idle' } },
+  { name: 'new_year', accessory: 'toga', start: 1231, end: 102, variants: { idle: 'new_year_idle' } },
 ]
 const seasonOf = (date: Date) => {
   const day = 100 * (date.getMonth() + 1) + date.getDate()
@@ -81,11 +84,15 @@ const seasonOf = (date: Date) => {
 }
 /** True once at least one season has real art for some pose. */
 export const hasSeasonalArt = (art: ReadonlySet<string> = mascotArt) =>
-  seasons.some((s) => Object.values(s.variants).some((stem) => stem !== undefined && art.has(stem)))
+  seasons.some(
+    (s) =>
+      (s.accessory && art.has('idle')) || Object.values(s.variants).some((stem) => stem !== undefined && art.has(stem)),
+  )
 export function pickClip(pose: Pose, date: Date, seasonal: boolean, art: ReadonlySet<string> = mascotArt) {
   const season = seasonal ? seasonOf(date) : undefined
   const variant = season?.variants[pose]
   if (season && variant !== undefined && art.has(variant)) return { name: variant, asset: variant, season: season.name }
   const name = art.has(pose) ? pose : (ordinary[pose] ?? 'idle')
-  return { name, asset: name, season: undefined }
+  const accessory = name === 'idle' ? season?.accessory : undefined
+  return { name, asset: name, season: accessory ? season?.name : undefined, accessory }
 }

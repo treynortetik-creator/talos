@@ -22,7 +22,13 @@ if [ -d "$d" ]; then
 else
   mkdir -p "$d" || exit 0
 fi
-IFS= read -r in || [ -n "$in" ] || exit 0
+# Count bytes and skip a possibly truncated record before extracting its fields.
+export LC_ALL=C
+in=$(head -c 4000200) || exit 0
+[ ${#in} -lt 4000200 ] || exit 0
+nl='
+'
+case "$in" in *"$nl"*) in=${in%%"$nl"*} ;; esac
 q='"'
 fld() { case "$1" in *"\"$2\":\""*) val=${1##*"\"$2\":\""}; val=${val%%"$q"*} ;; *) val= ;; esac; }
 case "$in" in '{'*) ;; *) exit 0 ;; esac

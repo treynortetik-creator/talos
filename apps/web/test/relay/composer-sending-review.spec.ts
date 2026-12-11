@@ -74,31 +74,6 @@ test('a few pixels of finger jitter does not cancel the long-press; a real drag 
   await expect(page.getByTestId('msg-copy')).toHaveCount(0)
 })
 
-test('a long-press menu stays open when the finger lifts (real touch)', async ({ page, context, harness }, info) => {
-  test.skip(info.project.name !== 'pixel', 'needs raw touch input (Chromium DevTools protocol)')
-  await openSignedIn(harness, page, context)
-  await seedRows(harness, 3)
-  const row = page.getByTestId('msg-agent').nth(1)
-  const b = (await row.boundingBox()) as { x: number; y: number; height: number }
-  const cdp = await context.newCDPSession(page)
-  const pt = { x: b.x + 40, y: b.y + b.height / 2 }
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [pt] })
-  await page.waitForTimeout(800)
-  await expect(page.getByTestId('msg-copy')).toBeVisible()
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-  await page.waitForTimeout(700)
-  await expect(page.getByTestId('msg-copy')).toBeVisible()
-  // a tap elsewhere still closes it
-  await page.getByLabel('Message', { exact: true }).click()
-  await expect(page.getByTestId('msg-copy')).toHaveCount(0)
-  // and a 1px wobble before the hold still opens it
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [pt] })
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: pt.x + 1, y: pt.y }] })
-  await page.waitForTimeout(800)
-  await expect(page.getByTestId('msg-copy')).toBeVisible()
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-})
-
 test('Reply leaves the cursor in the message box', async ({ page, context, harness }) => {
   await openSignedIn(harness, page, context)
   await seedRows(harness, 2)

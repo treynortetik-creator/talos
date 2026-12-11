@@ -2,6 +2,7 @@
 // for the settings file of the session that scope names: Main's `--settings` (guards/main-launch.ts) and a thread worker's own file
 // (supervisor/worker-allow.ts). Read from config.json at the moment a session is launched, so a rule the owner removed is gone from the
 // next file written. A file that cannot be read gives no rules: the session then asks, which is the safe side.
+
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
@@ -11,6 +12,7 @@ import {
   MAIN_SCOPE,
   projectRelativeRule,
 } from '@talos-app/protocol'
+import { nyxAllowRules } from './nyx-agents/entry.ts'
 import { grantedToolEntries } from './tripwire.ts'
 
 /**
@@ -35,7 +37,9 @@ export function alwaysAllowRules(
     const raw = JSON.parse(text) as { always_allow_tools?: unknown } | null
     // only the rules the owner granted with his own tap (tripwire.ts granted_tools); any other entry is left out, so that session asks
     const list = granted(home, AlwaysToolList.parse(raw?.always_allow_tools) ?? [])
-    return alwaysToolRuleStrings(where === 'file' ? list.filter((e) => !projectRelativeRule(e)) : list, scope)
+    const stored = alwaysToolRuleStrings(where === 'file' ? list.filter((e) => !projectRelativeRule(e)) : list, scope)
+    // Nyx's two read tools, for an agent the owner approved for Nyx: they ask no card
+    return [...stored, ...nyxAllowRules(home, scope).filter((r) => !stored.includes(r))]
   } catch {
     return []
   }

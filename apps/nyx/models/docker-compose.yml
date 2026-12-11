@@ -1,0 +1,37 @@
+# Nyx model service: one text-vector (embed) service and one rerank service, both Hugging Face
+# text-embeddings-inference (TEI), CPU only. Everything that varies is an environment setting so a
+# deploy can read it: see env.example for names, defaults and the pinned image digests.
+name: nyx-models
+
+x-tei: &tei
+  image: ${NYX_TEI_IMAGE:?set NYX_TEI_IMAGE (see env.example)}
+  cpus: ${NYX_CPUS:-2}
+  volumes:
+    - hf-cache:/data
+  restart: "no"
+
+services:
+  embed:
+    <<: *tei
+    environment:
+      MODEL_ID: ${NYX_EMBED_MODEL:-BAAI/bge-base-en-v1.5}
+      REVISION: ${NYX_EMBED_REVISION:-a5beb1e3e68b9ab74eb54cfd186867f64f240e1a}
+      AUTO_TRUNCATE: "true"
+      MAX_BATCH_TOKENS: ${NYX_MAX_BATCH_TOKENS:-2048}
+      MAX_CLIENT_BATCH_SIZE: ${NYX_MAX_CLIENT_BATCH:-32}
+    ports:
+      - "127.0.0.1:${NYX_EMBED_PORT:-8081}:80"
+
+  rerank:
+    <<: *tei
+    environment:
+      MODEL_ID: ${NYX_RERANK_MODEL:-cross-encoder/ms-marco-MiniLM-L6-v2}
+      REVISION: ${NYX_RERANK_REVISION:-233902d25c440f23af6f7d6e94d2946bac0bee0a}
+      AUTO_TRUNCATE: "true"
+      MAX_BATCH_TOKENS: ${NYX_MAX_BATCH_TOKENS:-2048}
+      MAX_CLIENT_BATCH_SIZE: ${NYX_MAX_CLIENT_BATCH:-32}
+    ports:
+      - "127.0.0.1:${NYX_RERANK_PORT:-8082}:80"
+
+volumes:
+  hf-cache:

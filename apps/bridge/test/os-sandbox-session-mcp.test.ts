@@ -466,7 +466,12 @@ describe('a thread with the lock on', () => {
       expect(p.argv.slice(p.argv.indexOf('--strict-mcp-config'))[1]).toBe(`--mcp-config=${lockedThreadFile(w)}`)
       expect(p.argv).not.toContain('--no-chrome')
       expect(Object.keys(fileOf(lockedThreadFile(w)).mcpServers)).toEqual(['a', 'b', 'talos-app'])
-      expect(JSON.stringify(p.settings.permissions?.deny ?? [])).not.toContain('mcp__')
+      // no rule about the owner's servers; Nyx's own tools are denied until the owner adds them
+      expect(
+        ((p.settings.permissions?.deny ?? []) as string[]).filter(
+          (r) => r.startsWith('mcp__') && r !== 'mcp__talos-nyx__*',
+        ),
+      ).toEqual([])
       expect(p.settings.disableClaudeAiConnectors).toBeUndefined()
       expect(p.env.ENABLE_CLAUDEAI_MCP_SERVERS).toBeUndefined()
     },

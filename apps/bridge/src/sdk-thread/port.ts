@@ -51,7 +51,10 @@ export interface SdkQuery {
 export type SdkQueryFn = (p: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => SdkQuery
 
 /** What the runner keeps of one thread in workers.json: the entry (with `runtime: 'sdk'`) and the supervisor-side fields. */
+export type RewindResult = { id: string; ok: boolean; text: string }
+
 export type StoredSdk = {
+  rewindResult?: RewindResult
   entry: WorkerEntryT
   reportedMode?: string
   /** A message waits for a pointer (kept across a park, a stop and a restart: the next start delivers it once). */

@@ -2,6 +2,7 @@
 import { Database } from 'bun:sqlite'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { readDesktopSettings } from './app-managed.ts'
 import { bunDoctorRow } from './bun-floor.ts'
 import { CHANNEL_OFF_TEXT } from './claude-env.ts'
 import { type CliDeps, type CliIO, describeBridge, probeRelayAuth } from './cli-main.ts'
@@ -31,6 +32,7 @@ import { readLaunchReadiness, resolveClaudeLaunch } from './readiness.ts'
 import { isConnected, relayConnectRow } from './relay/doctor.ts'
 import { RelayHttp } from './relay-http.ts'
 import { feedDeps, relayReleaseReport } from './release-feed.ts'
+import { sdkDesktopPath } from './sdk-thread/default-runtime.ts'
 import { probeFts5 } from './search/schema.ts'
 import { bridgeLiveness, runningBridge } from './status-file.ts'
 import { BRIDGE_COMMIT, commitReport, versionSkew } from './version.ts'
@@ -112,6 +114,11 @@ export async function runDoctorChecks(
   const doctorCommit = commitReport(runningBridge(bridgeLiveness(p.status, io.now(), deps.alive)), BRIDGE_COMMIT)
   const checks: Check[] = []
   const add = (level: Check['level'], name: string, detail: string) => checks.push({ level, name, detail })
+  const desktop = sdkDesktopPath(env.home, env.userHome, deps.platform)
+  if (desktop)
+    readDesktopSettings(desktop, (message) =>
+      add('warn', say({ mac: 'Mac app settings', linux: 'app settings' }), message),
+    )
   const bun = bunDoctorRow(Bun.version)
   add(bun.level, 'bun version', bun.detail)
   try {

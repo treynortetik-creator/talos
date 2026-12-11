@@ -12,7 +12,17 @@ export function StatusDot({ shape, size = 10, className }: { shape: DotShape; si
       className={`inline-block shrink-0 ${className ?? ''}`}
       fill="currentColor"
     >
-      {shape === 'ring' && <circle cx="5" cy="5" r="3.75" fill="none" stroke="currentColor" strokeWidth="1.5" />}
+      {shape === 'ring' && (
+        <g fill="none" stroke="currentColor" strokeWidth=".65">
+          {[0, 60, 120, 180, 240, 300].map((angle) => (
+            <path
+              key={angle}
+              transform={`rotate(${angle} 5 5)`}
+              d="M5 .55a4.45 4.45 0 0 1 3.85 2.23l-1.77 1.02a2.4 2.4 0 0 0-1.36-1.09l.24-.78.83.37"
+            />
+          ))}
+        </g>
+      )}
       {shape === 'solid' && <circle cx="5" cy="5" r="4" />}
       {shape === 'half' && (
         <>

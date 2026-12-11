@@ -48,6 +48,20 @@ struct NewInstallSdkTests {
     #expect(r.starts.isEmpty, "Main is on the SDK from its first start: \(r.starts)")
   }
 
+  @Test func aReopenedAppAfterSetupStillRunsMainOnTheSdk() throws {
+    // #1386: setup, quit, reopen. The second launch is no new install, so the switch must come from the file alone, and Main must not start a pane.
+    let r = try rig(fileThere: false)
+    defer { r.teardown() }
+    r.sup.createConfig(.defaults, newInstall: true, appVersion: "0.1.19")
+    r.sup.drain()
+    r.sup.detach()
+    r.makeSupervisor()  // a fresh supervisor over the same temp home: the relaunch
+    r.sup.attachOrStart(allowColdStart: true)
+    #expect(r.wait(10) { r.sup.tickNow(); return r.sup.status.mainRuntime == .sdk && r.phase() == .idle }, "\(r.phase()), audit: \(r.audit)")
+    #expect(r.starts.isEmpty, "no pane after a reopen: \(r.starts)")
+    #expect(try keys(r)["sdk_default"] as? Bool == true, "the save of a relaunch never drops the switch")
+  }
+
   @Test func anUpgradeKeepsItsFileWithoutTheSwitch() throws {
     let r = try rig(fileThere: true)
     defer { r.teardown() }
@@ -58,6 +72,24 @@ struct NewInstallSdkTests {
     let o = try keys(r)
     #expect(o["sdk_default"] == nil, "an upgrade never gets the key: \(o)")
     #expect(runtime(r) == .cli)
+  }
+
+  @Test func theSetupThatMakesTheFileStampsIt() throws {
+    let r = try rig(fileThere: false)
+    defer { r.teardown() }
+    r.sup.createConfig(.defaults, newInstall: false, appVersion: "0.1.19")  // an Adopt creates the file too: stamped, no switch
+    r.sup.drain()
+    let o = try keys(r)
+    #expect((o["setup_by"] as? [String: Any])?["app_version"] as? String == "0.1.19", "\(o)")
+    #expect(o["sdk_default"] == nil)
+  }
+
+  @Test func aSaveOverAnExistingFileDoesNotStampIt() throws {
+    let r = try rig(fileThere: true)
+    defer { r.teardown() }
+    r.sup.createConfig(r.config, newInstall: true, appVersion: "0.1.19")
+    r.sup.drain()
+    #expect(try keys(r)["setup_by"] == nil, "only the setup that creates the file stamps it; an older file stays as it was")
   }
 
   @Test func aFileThatAppearedMeanwhileIsNotGivenTheSwitchEvenIfLaunchSaidNew() throws {

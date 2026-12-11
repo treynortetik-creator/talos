@@ -477,8 +477,12 @@ const scopes = new WeakMap<
  * live main bridge's. Null (no pointers, and the tool says "not found") when there is no memory.json, it is off or unreadable,
  * or the app's Memory switch is off. Cached until memory.json changes.
  */
-export function scopeFor(ctx: BridgeContext): { scope: MemoryScope; agentDir: string; maxBytes: number } | null {
+export function scopeFor(
+  ctx: BridgeContext,
+  thread = ctx.worker?.thread,
+): { scope: MemoryScope; agentDir: string; maxBytes: number } | null {
   try {
+    if (ctx.config.config.threads.find((t) => t.id === thread)?.session_opts?.memory === false) return null
     if (!ctx.config.config.memory_browser) return null
     const mtimeMs = memoryJsonMtime(ctx.env.home)
     let hit = scopes.get(ctx)
@@ -562,7 +566,7 @@ export function lookupNotes(ctx: BridgeContext, text: string, thread = 'main'): 
   try {
     if (ctx.config.config.dev?.note_lookup === false) return []
     if (process.env.TALOS_MEMORY_REFLEX_OFF === '1') return []
-    const s = scopeFor(ctx)
+    const s = scopeFor(ctx, thread)
     if (!s) return []
     const path = gazetteerPath(s.agentDir, process.env)
     if (existsSync(join(dirname(path), KILL_NAME))) return []

@@ -9,6 +9,7 @@ struct CompanionCard: View {
   @AppStorage(CompanionController.Key.size) private var size = "standard"
   @AppStorage(CompanionController.Key.moments) private var moments = true
   @AppStorage(CompanionController.Key.replyBubbles) private var replyBubbles = true
+  @AppStorage(CompanionController.Key.seasonal) private var seasonal = true
 
   var body: some View {
     SettingsCard {
@@ -36,6 +37,8 @@ struct CompanionCard: View {
       SettingsSwitchRow(title: "Let it wander now and then", isOn: $moments)
       SettingsDivider()
       SettingsSwitchRow(title: "It brings me new replies", isOn: $replyBubbles)
+      SettingsDivider()
+      SettingsSwitchRow(title: "Seasonal looks", isOn: $seasonal)
       if let until = companion.snoozedUntil {
         SettingsDivider()
         SettingsRow(title: "Snoozed until \(until.formatted(date: .omitted, time: .shortened))", size: 13) {

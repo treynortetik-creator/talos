@@ -97,6 +97,8 @@ public final class AutoUpdater: @unchecked Sendable {
     /// This app is healthy now (`AutoUpdate.healthy`: Main running, the bridge live on the relay). Only the version a pending update
     /// is for ever reports it.
     public var healthy: @Sendable () -> Bool = { false }
+    /// Main runs on the SDK under the helper and is up: this app has no Main of its own, so only an Update now may go on without `healthy`.
+    public var sdkMainUp: @Sendable () -> Bool = { false }
     /// This app is healthy after an update to `commit` that began at `since` (wall seconds): `AutoUpdate.healthyAfterUpdate`, the
     /// bridge running the release's code, started after the swap, under this app's Main.
     public var healthyAfterUpdate: @Sendable (_ commit: String, _ since: Double) -> Bool = { _, _ in false }
@@ -182,6 +184,8 @@ public final class AutoUpdater: @unchecked Sendable {
   var phase: Phase
   private var timer: DispatchSourceTimer?
   private var saidOff = false
+  /// Install this update with the setting off (#1323, `installOnce`): this release only; it ends when the updater is idle again.
+  var once = false
   private var saidNoKey = false
   /// When the swap of this process's own pending update was asked to stop (over `applyCap`).
   var stopAskedAt: Double?
@@ -301,6 +305,10 @@ public final class AutoUpdater: @unchecked Sendable {
       _status = s
       return true
     }
+    switch s {
+    case .upToDate, .failed, .couldntCheck, .done: once = false
+    default: break
+    }
     if changed { hooks.onStatus(s) }
   }
 
@@ -368,9 +376,9 @@ public final class AutoUpdater: @unchecked Sendable {
 
   /// `manual`: the owner clicked (`checkNow()`): a release that failed today is tried again. A request file is anyone's to write, so it
   /// runs the same check the timer would, with the same backoff.
-  private func manualCheckLocked(manual: Bool = false) {
+  func manualCheckLocked(manual: Bool = false) {
     let s = hooks.settings()
-    guard s.on else { return setStatus(.off) }
+    guard s.on || once else { return setStatus(.off) }
     // "Check again" after a failure: the failure is cleared and the look is made again
     statusLock.withLock { if case .failed = _status { _status = .idle } }
     reportHealthIfDue()
@@ -411,10 +419,11 @@ public final class AutoUpdater: @unchecked Sendable {
   func tickLocked() {
     reportHealthIfDue()
     if !ownsPending { guard settlePending() else { return } }
-    let s = hooks.settings()
-    if s.on, !ownsPending, claimCheckNow() { return manualCheckLocked(manual: false) }
-    if !s.on { _ = claimCheckNow() }  // switched off: the request is answered by the window's own words, never left to pile up
-    guard s.on else {
+    if once, case .idle = phase { once = false }  // Install this update's one try is over, however it ended (gave up, no folder, refused)
+    let s = hooks.settings(), on = s.on || once
+    if on, !ownsPending, claimCheckNow() { return manualCheckLocked(manual: false) }
+    if !on { _ = claimCheckNow() }  // switched off: the request is answered by the window's own words, never left to pile up
+    guard on else {
       if !saidOff { audit("off") }
       saidOff = true
       switch phase {
@@ -482,7 +491,8 @@ public final class AutoUpdater: @unchecked Sendable {
       if case .go = wait.look(quiet: true, now: now, cap: .infinity) {
         // this app must pass the health check itself right before the swap: one that does not (Main stopped, the relay or the
         // network down) could not tell a bad release from its own trouble. Postponed, nothing said; the next window tries again.
-        guard hooks.healthy() else {
+        let sdk = forced && hooks.sdkMainUp()
+        guard sdk || hooks.healthy() else {
           restore(ready, ref: ref)
           if forced { fail(AutoUpdate.notHealthyLine) }
           return postpone(ready, why: [.appNotHealthy], say: false)
@@ -848,6 +858,7 @@ public final class AutoUpdater: @unchecked Sendable {
       // after the prepare the folder is on the new version's code: a folder that cannot be put back has its own words
       return why == .checkoutConfig ? refuseMoved(m, pending: readPending()) : refuseApply(m, why)
     }
+    if forced && hooks.sdkMainUp() { hooks.post(AutoUpdate.sdkRestartLine) }  // the preflight passed: only the spawn can still refuse
     guard var p = readPending(), let swapEnv = applyEnv(deps: true), let pid = hooks.spawn(argv, swapEnv, dir + "/apply.log") else {
       restore(r, ref: ref)
       hooks.draftSettled(m.version, .neverStarted)  // nothing quit: the text is still in Main's box

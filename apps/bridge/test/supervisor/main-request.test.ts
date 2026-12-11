@@ -240,6 +240,23 @@ describe('a session’s request (no proof)', () => {
     expect(x.posts).toEqual(['Main is restarting, asked by a session in thread “trip”.'])
     expect(x.posts.join(' ')).not.toContain('stuck')
   })
+  it('SDK Main held for the Mac app (the host seal is not intact) is still restarted by this actor (#1415)', async () => {
+    const x = setup()
+    x.status = { ...x.status, phase: 'starting', panePid: null, note: 'the host seal is not intact' }
+    x.agent(1)
+    await x.tick()
+    await x.tick()
+    expect(x.calls).toEqual(['stop', 'start'])
+  })
+  it('the app runs the pane: this actor leaves the request file where it is', async () => {
+    const x = setup()
+    x.deps.appRunsPane = () => true
+    x.restartSupervisor()
+    x.agent(1)
+    await x.tick()
+    expect(existsSync(join(x.home, AGENT_REQUEST_FILE))).toBe(true)
+    expect(x.calls).toEqual([])
+  })
   it('each reason refuses it: nothing stopped, last says refused with the reason, one line', async () => {
     const cases: Array<[string, (x: ReturnType<typeof setup>) => void]> = [
       ['launch_changed', (x) => (x.inputs.approved = false)],

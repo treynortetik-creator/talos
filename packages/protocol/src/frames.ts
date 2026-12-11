@@ -28,6 +28,8 @@ import { FilesPutFrame, FilesPutResultFrame } from './frames-files-put.ts'
 import { FilesSentFrame, FilesSentListFrame } from './frames-files-sent.ts'
 import { MemoryGraphFrame, MemoryGraphResultFrame } from './frames-memory-graph.ts'
 import { MemoryFoldersFrame, MemoryFoldersResultFrame, MemoryRootsSetFrame } from './frames-memory-roots.ts'
+import { NyxCallbackFrame, NyxConnectFrame } from './frames-nyx.ts'
+import { NyxReadFrame, NyxReadResultFrame } from './frames-nyx-read.ts'
 import {
   TermAckFrame,
   TermClosedFrame,
@@ -692,13 +694,18 @@ export const SessionSpawnFrame = ownerFrame('session.spawn', {
 // `session.state`: not durable, the relay keeps the last one for `ready`.
 
 /** `cancel_wake` removes one pending `wake_me` timer (`wake_id`) of that thread's session, or of main when `thread_id` is main's. */
-export const ThreadSessionAction = z.enum(['park', 'resume', 'restart', 'fresh', 'cancel_wake'])
+export const REWIND_FEATURE = 'chat-rewind/1'
+export const ThreadSessionAction = z.enum(['park', 'resume', 'restart', 'fresh', 'cancel_wake', 'rewind'])
 export type ThreadSessionActionT = z.infer<typeof ThreadSessionAction>
 export const ThreadSessionControlFrame = ownerFrame('thread.session.control', {
   control_id: Ulid,
   thread_id: ThreadId,
   action: ThreadSessionAction,
   wake_id: z.string().max(64).optional(), // cancel_wake only; the bridge checks the id and that the wake is that lane's
+  message_id: MsgId.optional(),
+}).refine((f) => (f.action === 'rewind') === (f.message_id !== undefined), {
+  path: ['message_id'],
+  message: 'only rewind names a message',
 })
 export const WorkersStatusFrame = frame('workers.status', { status: WorkersStatus })
 
@@ -1095,6 +1102,7 @@ export const V2_READ_RESPONSE_FOR = {
   'voice.local': 'voice.local_result',
   'memory.folders': 'memory.folders_result',
   'memory.roots_set': 'memory.folders_result',
+  'nyx.read': 'nyx.read_result',
 } as const satisfies Record<(typeof V2_READ_OWNER_FRAME_TYPES)[number], (typeof V2_READ_RESPONSE_FRAME_TYPES)[number]>
 
 // ---- registry ---------------------------------------------------------------------------------------------------
@@ -1202,6 +1210,10 @@ export const frameSchemas = {
   'files.put': FilesPutFrame,
   'files.put_result': FilesPutResultFrame,
   'files.sent': FilesSentFrame,
+  'nyx.connect': NyxConnectFrame,
+  'nyx.callback': NyxCallbackFrame,
+  'nyx.read': NyxReadFrame,
+  'nyx.read_result': NyxReadResultFrame,
   'memory.folders': MemoryFoldersFrame,
   'memory.roots_set': MemoryRootsSetFrame,
   'memory.folders_result': MemoryFoldersResultFrame,

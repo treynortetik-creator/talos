@@ -41,7 +41,7 @@ struct MainComputerUseDeniedTests {
     let data = try #require(FileManager.default.contents(atPath: launch))
     let obj = try #require(SettingsJSON.object(data))
     #expect((obj["deniedMcpServers"] as? [[String: Any]])?.compactMap { $0["serverName"] as? String } == ["computer-use"])
-    #expect((obj["permissions"] as? [String: Any])?["deny"] as? [String] == ["Bash(rm:*)"])
+    #expect((obj["permissions"] as? [String: Any])?["deny"] as? [String] == ["Bash(rm:*)", NyxEntry.deny])
   }
 }
 

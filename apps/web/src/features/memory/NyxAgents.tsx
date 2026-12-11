@@ -1,7 +1,13 @@
-// "Add Nyx to agents": one row per agent (Main, then each live thread's own agent). A STUB: the boxes are off and say so. The real
-// write (adding Nyx to an agent's own Claude setup) is bridge work; docs/FOLLOWUPS.md names it.
-import { useId } from 'react'
-import { useTalos } from '../../lib/client.ts'
+// "Add Nyx to agents": one row per agent (Main, then each live thread's own agent). A box asks the Mac, with the address on this
+// screen, to add or take away Nyx's two read tools for that agent. The Mac says what each row is: off, pending (waiting for the Nyx
+// sign-in or a restart), on (the session showed the tools connected), failed (with why), unavailable, or a thread that uses Main's
+// session. Nothing here claims "on" that the Mac did not say.
+import { NYX_AGENTS_FEATURE } from '@talos-app/protocol'
+import { useCallback, useEffect, useId, useState } from 'react'
+import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
+import { getPlatform } from '../../lib/platform.ts'
+import { type NyxAgentRow, useFeature } from '../../lib/v2Client.ts'
+import { ownSignInUrl } from './NyxSearch.tsx'
 import { NYX_TEXT } from './nyxText.ts'
 
 export type AgentRow = { id: string; name: string }
@@ -19,38 +25,113 @@ export function agentRows(
   ]
 }
 
-export function NyxAgents() {
+const failText = (e: unknown) =>
+  e instanceof TalosClientError && e.code === 'mac_offline' ? NYX_TEXT.macOffline : NYX_TEXT.slow
+const known = (state: string | undefined) => (state && state in NYX_TEXT.agentState ? state : 'unavailable')
+
+export function NyxAgents({ saved }: { saved: string }) {
   const threads = useTalos((s) => s.threads)
   const defaultThread = useTalos((s) => s.config?.default_thread)
+  const client = useTalosClient()
+  const listed = useFeature(NYX_AGENTS_FEATURE) === 'on' && client.nyxRead !== undefined
   const heading = useId()
-  const soon = useId()
-  const rows = agentRows(threads, defaultThread)
+  const intro = useId()
+  const [rows, setRows] = useState<Map<string, NyxAgentRow>>(new Map())
+  const [busy, setBusy] = useState<string | null>(null)
+  const [note, setNote] = useState<string | null>(null)
+  const [signIn, setSignIn] = useState<string | null>(null)
+  const nyx = listed ? client.nyxRead : undefined
+
+  const take = useCallback((agents: NyxAgentRow[] | undefined) => {
+    if (agents) setRows(new Map(agents.map((a) => [a.id, a])))
+  }, [])
+  const check = useCallback(async () => {
+    try {
+      const r = await nyx?.agents()
+      setNote(r && r.state !== 'ok' ? NYX_TEXT.slow : null)
+      take(r?.agents)
+    } catch (e) {
+      setNote(failText(e))
+    }
+  }, [nyx, take])
+  useEffect(() => {
+    void check()
+  }, [check])
+
+  const toggle = async (id: string, on: boolean) => {
+    if (!nyx || busy) return
+    setBusy(id)
+    setNote(null)
+    try {
+      const r = await (on ? nyx.agentAdd(id, saved) : nyx.agentRemove(id, saved))
+      if (r.state !== 'ok') setNote(NYX_TEXT.slow)
+      take(r.agents)
+      const url = on ? ownSignInUrl(saved, r.url) : null
+      if (url) {
+        getPlatform().openExternal(url)
+        setSignIn(url)
+      } else if (!on) setNote(NYX_TEXT.agentRemoved)
+    } catch (e) {
+      setNote(failText(e))
+    } finally {
+      setBusy(null)
+    }
+  }
+
   return (
     <section aria-labelledby={heading} className="flex flex-col gap-2" data-testid="nyx-agents">
       <h2 id={heading} className="m-0 text-base font-semibold">
         {NYX_TEXT.agentsTitle}
       </h2>
-      <p id={soon} className="m-0 text-sm text-text-2" data-testid="nyx-agents-soon">
-        {NYX_TEXT.agentsSoon}
+      <p id={intro} className="m-0 text-sm text-text-2" data-testid="nyx-agents-intro">
+        {listed ? NYX_TEXT.agentsIntro : NYX_TEXT.agentsOldMac}
       </p>
+      {note && (
+        <p role="status" className="m-0 text-sm text-text-2" data-testid="nyx-agents-note">
+          {note}
+        </p>
+      )}
+      {signIn && (
+        <a href={signIn} target="_blank" rel="noopener noreferrer" className="text-sm text-accent-text underline">
+          {NYX_TEXT.agentsSignIn}
+        </a>
+      )}
       <ul className="m-0 flex list-none flex-col p-0">
-        {rows.map((a) => (
-          <li key={a.id} className="border-b border-line/60 last:border-b-0">
-            <label className="flex min-h-11 items-center gap-3 text-text-2">
-              <input
-                type="checkbox"
-                disabled
-                checked={false}
-                readOnly
-                aria-describedby={soon}
-                data-testid={`nyx-agent-${a.id}`}
-                className="size-5"
-              />
-              <span className="min-w-0 flex-1 truncate">{a.name}</span>
-            </label>
-          </li>
-        ))}
+        {agentRows(threads, defaultThread).map((a) => {
+          const row = rows.get(a.id)
+          const state = listed ? known(row?.state ?? 'off') : 'unavailable'
+          const why = id(a.id)
+          const wanted = state === 'pending' || state === 'on' || state === 'failed'
+          const text = row?.why ?? (state === 'on' && row?.tools ? row.tools.join(', ') : '')
+          return (
+            <li key={a.id} className="border-b border-line/60 last:border-b-0">
+              <label className="flex min-h-11 items-center gap-3">
+                <input
+                  type="checkbox"
+                  checked={wanted}
+                  disabled={!listed || state === 'unavailable' || state === 'uses_main'}
+                  aria-describedby={`${why} ${intro}`}
+                  data-testid={`nyx-agent-${a.id}`}
+                  className="size-5"
+                  onChange={(e) => void toggle(a.id, e.target.checked)}
+                />
+                <span className="min-w-0 flex-1 truncate">{a.name}</span>
+                <span id={why} className={state === 'failed' ? 'text-sm text-danger' : 'text-sm text-text-2'}>
+                  {NYX_TEXT.agentState[state]}
+                  {text && `: ${text}`}
+                </span>
+              </label>
+            </li>
+          )
+        })}
       </ul>
+      {listed && (
+        <button type="button" className="self-start text-sm text-accent-text underline" onClick={() => void check()}>
+          {NYX_TEXT.agentsCheck}
+        </button>
+      )}
     </section>
   )
 }
+
+const id = (agent: string) => `nyx-agent-state-${agent}`

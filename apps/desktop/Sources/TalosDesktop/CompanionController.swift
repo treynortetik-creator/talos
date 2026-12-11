@@ -43,6 +43,7 @@ final class CompanionController: NSObject, ObservableObject {
   private var started = false
   private var builtMini = false
   private var observer: NSObjectProtocol?
+  private var dayObserver: NSObjectProtocol?
 
   var spritePanel: CompanionPanel?
   private var bubblePanel: CompanionPanel?
@@ -69,6 +70,9 @@ final class CompanionController: NSObject, ObservableObject {
   /// snooze's end must still end it at the wake (timers don't count sleep).
   private var snoozeWakeObservers: [(NotificationCenter, NSObjectProtocol)] = []
   private var atlasDirectory: URL?
+  /// What `locate` last returned (the Christmas folder even when it failed to load and the plain one is on screen), so a day change
+  /// reloads only when the answer changes and a broken set isn't retried on every settings write.
+  private var locatedDirectory: URL?
   /// What the model has already reported or planned, kept across a rebuild of the model.
   private var carry = CompanionModel.Carry()
   private var startingRounds = false
@@ -135,6 +139,8 @@ final class CompanionController: NSObject, ObservableObject {
   var cardIsShowing: Bool { cardPanel?.isVisible == true }
   var outsideMonitorCount: Int { outsideMonitors.count }
   var currentBubbleForTest: CompanionBubble? { currentBubble }
+  var seasonalOn: Bool { defaults.object(forKey: Key.seasonal) as? Bool ?? true }
+  var atlasDirectoryForTest: URL? { atlasDirectory }
   var replyBannersOn: Bool { defaults.bool(forKey: Key.replyBanners) }
   var replyBubblesOn: Bool { defaults.object(forKey: Key.replyBubbles) as? Bool ?? true }
   var spritePanelForTest: NSPanel? { spritePanel }
@@ -182,6 +188,10 @@ final class CompanionController: NSObject, ObservableObject {
       [weak self] _ in
       MainActor.assumeIsolated { self?.reconcile(hello: true) }
     }
+    dayObserver = NotificationCenter.default.addObserver(forName: NSNotification.Name.NSCalendarDayChanged, object: nil, queue: .main) {
+      [weak self] _ in
+      MainActor.assumeIsolated { self?.refreshSeason() }
+    }
     QuickCompose.shared.anchorProvider = { [weak self] in self?.anchorForCompose() }
     QuickCompose.shared.onShown = { [weak self] in self?.noteActivity() }
     reconcile(hello: false)
@@ -191,6 +201,8 @@ final class CompanionController: NSObject, ObservableObject {
   func shutdown() {
     if let o = observer { NotificationCenter.default.removeObserver(o) }
     observer = nil
+    if let o = dayObserver { NotificationCenter.default.removeObserver(o) }
+    dayObserver = nil
     teardown()
     snoozeTimer?.invalidate()
     snoozeTimer = nil
@@ -231,6 +243,7 @@ final class CompanionController: NSObject, ObservableObject {
         teardown()
         build(hello: false)
       } else {
+        refreshSeason()  // the Seasonal looks switch may have just changed
         pump { $0.update(self.inputsProvider(), env: self.currentEnv(), mono: $1, wall: $2) }
       }
     } else if spritePanel != nil {
@@ -376,6 +389,37 @@ final class CompanionController: NSObject, ObservableObject {
     reapply()
   }
 
+  /// Where the art is now: the Christmas set in season with Seasonal looks on, else the plain one.
+  private func locateArt(seasonal: Bool) -> URL? {
+    CompanionAtlas.locate(
+      bundleResources: Bundle.main.resourceURL, environment: ProcessInfo.processInfo.environment,
+      exists: { FileManager.default.fileExists(atPath: $0.path) }, date: nowProvider().wall, seasonal: seasonal)
+  }
+
+  /// The day changed, the Mac woke, or Seasonal looks was switched: if the season now picks another folder, swap the atlas in place
+  /// the way a scale change does. A set that can't be loaded leaves the one on screen, and a broken Christmas set falls back to the
+  /// plain one without a problem line.
+  func refreshSeason() {
+    guard let sv = spriteView, let old = atlas, !dragging else { return }  // a drag ending runs this again
+    let wanted = locateArt(seasonal: seasonalOn)
+    guard let wanted, wanted != locatedDirectory else { return }
+    locatedDirectory = wanted
+    guard wanted != atlasDirectory, let plain = locateArt(seasonal: false) else { return }
+    let loaded = LoadedAtlas.load(preferring: wanted, fallback: plain, scale: currentScale(), mini: builtMini)
+    guard case .success(let fresh) = loaded.result else {
+      Self.log.error("companion art: the \(wanted.lastPathComponent, privacy: .public) set can't be loaded; keeping the one on screen")
+      return
+    }
+    guard loaded.directory != atlasDirectory else { return }
+    atlasDirectory = loaded.directory
+    clearReloadProblem()
+    if artProblem == nil || artProblem == Self.rejectedLine(old) { artProblem = Self.rejectedLine(fresh) }
+    atlas = fresh
+    sv.setAtlas(fresh, mini: builtMini)
+    old.release()
+    reapply()
+  }
+
   private func clearReloadProblem() {
     if let r = reloadStatus.cleared(), artProblem == r { artProblem = nil }
   }
@@ -392,17 +436,18 @@ final class CompanionController: NSObject, ObservableObject {
     atlas = nil
     artProblem = nil
     reloadStatus = ArtReloadStatus()
-    let dir = CompanionAtlas.locate(
-      bundleResources: Bundle.main.resourceURL, environment: ProcessInfo.processInfo.environment,
-      exists: { FileManager.default.fileExists(atPath: $0.path) })
-    guard let dir else {
+    let wanted = locateArt(seasonal: seasonalOn)
+    locatedDirectory = wanted
+    guard let wanted, let plain = locateArt(seasonal: false) else {
       let tried = Bundle.main.resourceURL?.appendingPathComponent("companion").path ?? "the app bundle"
       artProblem = "Character art is missing: no companion.json in \(tried)"
       Self.log.error("companion art: \(self.artProblem ?? "", privacy: .public)")
       return
     }
+    let loaded = LoadedAtlas.load(preferring: wanted, fallback: plain, scale: scale, mini: isMini)
+    let dir = loaded.directory
     atlasDirectory = dir
-    switch LoadedAtlas.load(directory: dir, scale: scale, mini: isMini) {
+    switch loaded.result {
     case .success(let a):
       atlas = a
       artProblem = Self.rejectedLine(a)
@@ -526,6 +571,7 @@ final class CompanionController: NSObject, ObservableObject {
     // The model first: its sleep is measured against the wall time of its last evaluation, and reconcile pumps an update that
     // moves that to now. Reconciling first made an 8-hour lid close read as no time at all and he never napped.
     pump { $0.woke(mono: $1, wall: $2) }
+    refreshSeason()  // a Mac that slept through midnight
     reconcile(hello: false)  // a snooze may have ended while asleep
   }
 
@@ -1113,6 +1159,7 @@ final class CompanionController: NSObject, ObservableObject {
     homeAfterCutWalk = nil  // the drop is his new saved spot
     saveSpot()
     reloadAtlasIfNeeded()
+    refreshSeason()
     pump { $0.dragEnded(mono: $1, wall: $2) }
     // The held bubble goes through the same gate as every other: known quiet state, not quiet, no mic.
     let open = inputsProvider().quiet == false && !currentEnv().micRunning
