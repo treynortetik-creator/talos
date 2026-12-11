@@ -62,6 +62,20 @@ struct MainRuntimeSupervisorTests {
 
   // MARK: sdk: no pane
 
+  /// The helper (the bridge's supervisor) restarts SDK Main and reads agent-request.json for it; the app's supervisor cannot restart it, so it leaves the file (#1415).
+  @Test func onTheSdkTheAppLeavesTheRestartRequestToTheHelper() throws {
+    let r = try rig("sdk")
+    defer { r.teardown() }
+    r.start()
+    #expect(r.wait(10) { r.sup.tickNow(); return r.sup.status.mainRuntime == .sdk && r.phase() == .idle }, "\(r.phase()), audit: \(r.audit)")
+    let path = r.talosHome + "/" + AgentRequest.fileName
+    let ts = Int(r.clock.wallMs())
+    try #"{"v":1,"control_id":"req-sdk-1","action":"restart","ts":\#(ts)}"#.write(toFile: path, atomically: true, encoding: .utf8)
+    settle(r)
+    #expect(FileManager.default.fileExists(atPath: path), "the request was taken: \(r.audit)")
+    #expect(!r.audit.contains("agent_request"), "nothing was decided about it: \(r.audit)")
+  }
+
   @Test func onTheSdkNoPaneIsLaunchedByAnyWayOfStarting() throws {
     let r = try rig("sdk")
     defer { r.teardown() }
@@ -97,14 +111,13 @@ struct MainRuntimeSupervisorTests {
     #expect(r.sup.status.mainRuntime == .cli && r.sup.status.mainRuntimeChange == nil)
   }
 
-  @Test func aValueThatIsNeitherStartsNothingAndNamesTheField() throws {
+  @Test func aValueThatIsNeitherFallsBackToTheTerminalAndTheAuditNamesTheFieldNotTheValue() throws {
     let r = try rig("tmux")
     defer { r.teardown() }
-    r.start()
-    #expect(r.wait(10) { r.sup.tickNow(); if case .stopped(.startFailed) = r.phase() { return true }; return false }, "\(r.phase())")
-    guard case .stopped(.startFailed(let why)) = r.phase() else { Issue.record("\(r.phase())"); return }
-    #expect(why.contains("main.runtime"), Comment(rawValue: why))
-    #expect(r.starts.isEmpty)
+    runningFirstStart(r)
+    #expect(r.sup.status.mainRuntime == .cli && r.starts.count == 1, "Main starts on the default: \(r.phase())")
+    let said = r.audit.split(separator: "\n").filter { $0.contains("main_runtime_skipped") }
+    #expect(said.count == 1 && said[0].contains("field=main.runtime") && !said[0].contains("tmux"), "\(r.audit)")
   }
 
   // MARK: cli to sdk: at idle, quietly

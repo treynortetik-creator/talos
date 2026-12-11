@@ -42,6 +42,7 @@ export const ThreadColor = z.string().regex(/^[a-z]{1,16}$/)
 export const THREAD_TOPIC_MAX = 200
 /** Bridge feature: it keeps `Thread.color` and `Thread.topic` and tells the agent about thread edits (docs/THREADS.md). */
 export const THREADS_FEATURE = 'threads/2'
+export const LINKED_THREADS_FEATURE = 'linked-threads/1'
 
 export const Thread = z.object({
   id: ThreadId,
@@ -59,6 +60,8 @@ export const Thread = z.object({
   created_at: IsoTs,
   /** Sub-threads (sub-threads.ts): the thread this one sits under, one level deep. A value this build can't read is none. */
   parent_id: ThreadId.optional().catch(undefined),
+  /** The thread the owner lets this thread pass tasks to. */
+  handoff_to: ThreadId.optional().catch(undefined),
   /** Option C (docs/OPTION-C.md): `dedicated` = this thread's own worker session. Absent = `shared`. */
   session: ThreadSessionMode.optional().catch(undefined),
   /** The plugins (name@marketplace) switched on for this thread only, on top of the ones switched on for the whole agent. A list this build can't read is none. */
@@ -147,6 +150,7 @@ export const Message = z
     text: z.string().max(32_000).optional(),
     format: z.enum(['markdown', 'plain']).default('plain'),
     reply_to: MsgId.optional(),
+    rewind_after_seq: z.number().int().positive().optional().catch(undefined),
     attachments: z.array(AttachmentRef).max(MAX_MESSAGE_ATTACHMENTS).default([]),
     transcript: z
       .object({ text: z.string(), engine: z.string().max(40), status: z.enum(['pending', 'done', 'failed']) })
@@ -186,7 +190,11 @@ export const Message = z
      * here, not part of `text`, so the body cannot imitate it. An unreadable value reads as absent.
      */
     handoff: z
-      .object({ label: z.string().min(1).max(160), type: z.enum(['TASK', 'RESULT', 'BLOCK']) })
+      .object({
+        label: z.string().min(1).max(160),
+        type: z.enum(['TASK', 'RESULT', 'BLOCK']),
+        other_thread_id: ThreadId.optional().catch(undefined),
+      })
       .optional()
       .catch(undefined),
     /**

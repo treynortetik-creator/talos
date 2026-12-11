@@ -11,21 +11,21 @@ const APPS = 'APPS TEXT'
 
 describe('what the agent is told', () => {
   const cases: Array<[string, Parameters<typeof agentInstructions>[0], string]> = [
-    ['main', { worker: false, trust: false }, '610c864e87335b122bdd1eb4c45e7c17121270d3b0610b80d063ee6c71636a58'],
+    ['main', { worker: false, trust: false }, '9cb987ff3283f30aeb6218623f0217f37df3a9e6d0cfc13489fef4daab037307'],
     [
       'main with apps',
       { worker: false, trust: false, appInstructions: APPS },
-      'f7d0052f152206ea314189ff4e25d2e92c61a3bbf3bf4053b3bc6a6813cd5b04',
+      'dfa465a18e798aa56e1b5e0cbd297310f56fc630bde593135fb053cd4e9a34dd',
     ],
     [
       'main with trust',
       { worker: false, trust: true },
-      'd798e1295749077c5d1120a7d2acbc1f02969f1a1a78b253efdd92aae4d26232',
+      '242824bb08fdc38bc246eaccf63d8800bbc2bf6aff1d0f2989e371b7e29949ed',
     ],
     [
       'main with trust and apps',
       { worker: false, trust: true, appInstructions: APPS },
-      '37a81228c1c0faca370000533bd20e01f30c2d339f11f39b1ee4959fe5a81f2d',
+      '12ea1cd0d7dcaf21ca05667503988a255763debd7c66f8ab938710414b9d954f',
     ],
     [
       'main with the self-map',
@@ -34,13 +34,13 @@ describe('what the agent is told', () => {
         trust: false,
         self: { bridgeDir: '/home/alex/talos-app', commit: 'abc1234', relayVersion: '9f8e7d6' },
       },
-      '07dce33e5ebe06efe4bf6cec07f471d8113a3892f5e9b6a43862f22e628f2fe2',
+      '0d4e030574d9ff86db92473c467dfcbbb9de98d177ea93c8a1fe1d942affb07e',
     ],
-    ['worker', { worker: true, trust: false }, '1de576312d0955836de48591bed212f33a759fa693d167525eb16b8b11cfec10'],
+    ['worker', { worker: true, trust: false }, 'c8b4e7c00c70964e767dfcf135be6dd00f8d930c24fe808cbf7f2aef53eb903b'],
     [
       'worker, trust and apps (neither reaches it)',
       { worker: true, trust: true, appInstructions: APPS },
-      '1de576312d0955836de48591bed212f33a759fa693d167525eb16b8b11cfec10',
+      'c8b4e7c00c70964e767dfcf135be6dd00f8d930c24fe808cbf7f2aef53eb903b',
     ],
   ]
   for (const [name, opts, hash] of cases)
@@ -75,6 +75,17 @@ describe('what the agent is told', () => {
       /instructions: agentInstructions\(\{[^}]*env: process\.env/s,
     )
   })
+
+  for (const worker of [false, true]) {
+    test(`the ${worker ? 'worker' : 'main'} session can save and refresh research at the configured Nyx address`, () => {
+      const opts = { worker, trust: false }
+      expect(agentInstructions(opts)).not.toContain('nyx_remember')
+      const words = agentInstructions({ ...opts, nyxUrl: 'https://example.com/nyx/' })
+      expect(words).toContain('https://example.com/nyx/page/<returned id>')
+      expect(words).toContain('nyx_remember (action: create')
+      expect(words).toContain('action: update, the same id, the opened version')
+    })
+  }
 
   test('bridge.ts exports the same text instructions.ts holds', () => {
     expect(INSTRUCTIONS).toBe(moved.INSTRUCTIONS)

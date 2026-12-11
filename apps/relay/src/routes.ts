@@ -6,6 +6,7 @@ import { routes as authRoutes } from './auth/index.ts'
 import { globalBodyCap } from './core/body-guard.ts'
 import { routes as coreRoutes } from './core/index.ts'
 import { scrubError } from './core/log.ts'
+import { nyxRoutes } from './core/nyx-signin.ts'
 import { isClientHangup, recorderOf } from './core/problems.ts'
 import { routes as hookRoutes } from './hooks/index.ts'
 import { assertRouteTable } from './route-table.ts'
@@ -41,6 +42,7 @@ export function buildApp(services: RelayServices): Hono<AppEnv> {
     new URL(c.req.url).pathname === '/bridge' ? next() : rateLimit('bridge_http')(c, next),
   )
   app.route('/', coreRoutes)
+  app.route('/', nyxRoutes)
   app.route('/', authRoutes)
   app.route('/', hookRoutes)
   app.route('/', v2Routes) // docs/V2-FEATURES.md V1.4: declared-guard placeholders until WP-V1 / WP-V4 land

@@ -20,6 +20,16 @@ const draft = document.querySelector('textarea')
 const send = document.querySelector('button')
 const list = document.querySelector('section')
 let thread, sending = false, pending, snapshot
+// A reply's **bold** and `code` as elements, the rest as text: built from nodes, never parsed as HTML
+function marks(text) {
+  return text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/).filter(Boolean).map(part => {
+    const tag = part.startsWith('**') && part.length > 4 ? 'b' : part.startsWith('`') && part.length > 2 ? 'code' : null
+    if (!tag) return part
+    const el = document.createElement(tag)
+    el.textContent = tag === 'b' ? part.slice(2, -2) : part.slice(1, -1)
+    return el
+  })
+}
 const update = () => { send.disabled = sending || !thread || !draft.value.trim() }
 async function refresh() {
   const result = await api({ op: 'history' })
@@ -31,7 +41,7 @@ async function refresh() {
       const article = document.createElement('article')
       const author = document.createElement('strong')
       author.textContent = row.author === 'owner' ? 'You' : row.author === 'agent' ? 'Main' : 'Talos'
-      article.append(author, document.createTextNode(row.text || ''))
+      article.append(author, ...(row.author === 'agent' ? marks(row.text || '') : [row.text || '']))
       return article
     }))
     if (atEnd) list.scrollTop = list.scrollHeight
@@ -47,6 +57,12 @@ async function poll() {
   setTimeout(poll, 2000)
 }
 draft.oninput = () => { pending = null; update() }
+// Return sends, Shift+Return is a new line; Return that ends an input-method composition (keyCode 229) is left to the IME
+draft.onkeydown = event => {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  if (!send.disabled) send.click()
+}
 document.querySelector('form').onsubmit = async event => {
   event.preventDefault()
   if (send.disabled) return

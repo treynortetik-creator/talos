@@ -1,10 +1,12 @@
 // The Needs-you home (spec 8.2). Tabs, grouped rows, long-press menu, "What did I miss?" chip, "Ask {agent}" FAB.
 import type { ThreadStatusT } from '@talos-app/protocol'
 import { ownValue } from '@talos-app/protocol'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { NavigateFunction } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { shortAge } from '../../lib/format.ts'
+import { detectShell } from '../../lib/native/detect.ts'
+import { capacitorPlatform } from '../../lib/native.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconChat, IconClock, IconMore } from '../../ui/icons.tsx'
 import {
@@ -148,6 +150,39 @@ function dateLine(nowMs: number, timeZone: string): string {
   }
 }
 
+function FirstChatTip({ chatButton }: { chatButton: string }) {
+  const app = detectShell() === 'desktop' ? 'desktop' : capacitorPlatform()
+  const key = `talos.firstChatTip.seen.${app}`
+  const [visible, setVisible] = useState(() => {
+    try {
+      return localStorage.getItem(key) === null
+    } catch {
+      return false
+    }
+  })
+  useEffect(() => {
+    if (visible) {
+      try {
+        localStorage.setItem(key, '1')
+      } catch {
+        // Storage may be read-only. Got it still closes the tip.
+      }
+    }
+  }, [key, visible])
+
+  if (!visible) return null
+  return (
+    <aside aria-label="Chat tip" className="incised flex items-center gap-3 rounded-card bg-surface p-4">
+      <p className="m-0 flex-1 text-sm">
+        Choose <strong>{chatButton}</strong> to start a chat. Try asking “What can you help me with?”
+      </p>
+      <Button variant="ghost" onClick={() => setVisible(false)}>
+        Got it
+      </Button>
+    </aside>
+  )
+}
+
 export function HomeScreen(_props: HomeScreenProps) {
   return <NavScope>{(navigate) => <HomeScreenInner navigate={navigate} />}</NavScope>
 }
@@ -267,6 +302,7 @@ function HomeScreenInner({ navigate }: { navigate: NavigateFunction }) {
       <HealthBanner />
 
       <div className="flex flex-col gap-3 px-4 pt-4">
+        <FirstChatTip chatButton={allEmpty ? `Talk to ${agent}` : `Ask ${agent}`} />
         <SetupCard onSettings={() => navigate('/settings/notifications')} />
         <div className="flex items-center gap-2">
           <Input

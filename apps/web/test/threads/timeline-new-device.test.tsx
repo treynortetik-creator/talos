@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { firstUnreadKey, keepPlace } from '../../src/features/threads/jumpToLatest.ts'
 import { ThreadScreen } from '../../src/features/threads/ThreadScreen.tsx'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
+import * as platform from '../../src/lib/platform.ts'
 import { renderWith, setup } from '../cards/helpers.tsx'
 
 const msg = (seq: number, author: 'agent' | 'owner' = 'agent'): MessageT => ({
@@ -40,6 +41,21 @@ function newDevice(opts: { macOffline?: boolean } = {}) {
 }
 
 const open = (client: FakeClient) => renderWith(<ThreadScreen />, client, '/t/general', '/t/:thread')
+
+it('plays the pluck for an agent reply in the open thread', () => {
+  const sound = vi.spyOn(platform, 'playChatSound').mockImplementation(() => {})
+  const client = setup()
+  open(client)
+  act(() => {
+    client.emit('reply', { message: msg(1), silent: true })
+    client.emit('reply', { message: { ...msg(2), thread_id: 'elsewhere' } })
+    client.emit('reply', { message: msg(3, 'owner') })
+  })
+  expect(sound).not.toHaveBeenCalled()
+  act(() => client.emit('reply', { message: msg(4) }))
+  expect(sound.mock.calls).toEqual([['reply']])
+  sound.mockRestore()
+})
 
 describe('a new device opens a thread', () => {
   it('loads history by itself instead of saying "No messages yet" next to 30 unread', async () => {

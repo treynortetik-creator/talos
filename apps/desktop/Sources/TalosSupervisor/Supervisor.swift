@@ -182,7 +182,7 @@ public final class Supervisor: @unchecked Sendable {
   /// `allowColdStart`, a cold start (the owner presses Enter).
   public func attachOrStart(allowColdStart: Bool) {
     q.async {
-      self.detached = false
+      self.detached = false; if self.settledOnSdkBeforeAttach() { return }  // #1386: the runtime is read before tmux is asked
       if self.attachLocked() {
         // a surviving pane is adopted even when the config says sdk (two Mains must never share the bridge): it switches at its idle
         if self.options.readsMainRuntime { self.mainRuntime.decided = true; self.mainRuntime.active = .cli; self.readMainRuntime() }
@@ -984,7 +984,7 @@ public final class Supervisor: @unchecked Sendable {
       configUnreadable: configUnreadable, mainNarrowed: launch?.narrowed, launchPending: launchPendingNow, agentUnreachable: doubt.unreachable.told || doubt.unreachable.ownerAsked, tmuxWait: tmuxWaitNow,
       runningArgs: recovery.confirmedArgs, devStartMode: launchStartMode,
       mainRuntime: options.readsMainRuntime ? mainRuntime.active : nil,
-      mainRuntimeChange: options.readsMainRuntime && mainRuntime.invalid == nil && mainRuntime.desired != mainRuntime.active ? mainRuntime.desired : nil,
+      mainRuntimeChange: options.readsMainRuntime && mainRuntime.desired != mainRuntime.active ? mainRuntime.desired : nil,
       mainWaitsOnSdkHost: mainRuntime.waitsOnSdk, sdkMainUp: mainRuntime.sdkUp)
     statusLock.withLock { _status = s }
   }

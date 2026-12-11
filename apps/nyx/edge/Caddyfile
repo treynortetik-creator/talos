@@ -1,0 +1,48 @@
+# Production edge. The platform terminates TLS and hands plain HTTP to this port; Caddy is the only public service.
+# Core, web app and Postgres stay on the private network.
+#
+# Environment:
+#   PORT               listen port (default 8080)
+#   NYX_CORE_ADDR      private address of the core, e.g. core.internal:3939
+#   NYX_WEB_ADDR       private address of the web app
+#   NYX_PUBLIC_HOST    the public host name (sent as Host to both)
+#   NYX_EDGE_KEY       shared secret the core checks before it believes Nyx-Client-IP
+#   NYX_TRUSTED_PROXIES  CIDRs of the platform's own proxies whose X-Forwarded-For may be believed. NOT CONFIRMED for Railway: until
+#                        it is set from the platform's documentation, no forwarded address is trusted (the default is a documentation range nothing connects from) and Nyx-Client-IP is the peer.
+{
+	admin off
+	persist_config off
+	auto_https off
+	# The default logger carries Caddy's own errors (an upstream down, a bad request). It gets the same filter as the access log, so a
+	# query string (code, state, req) or a header never reaches it either.
+	log {
+		output {$NYX_EDGE_ERR_LOG:stderr}   # "file /path" to write a file
+		format filter {
+			wrap json
+			request>uri regexp ^(/upload/import/)[^?]*|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}(?:\.|%2[eE])[^?]*|\?.* $1
+			request>headers delete
+			resp_headers delete
+		}
+	}
+	servers {
+		trusted_proxies static {$NYX_TRUSTED_PROXIES:192.0.2.0/32}
+		client_ip_headers X-Forwarded-For
+		timeouts {
+			read_header 10s
+			idle 120s
+		}
+	}
+}
+
+import routes.caddy
+
+:{$PORT:8080} {
+	import nyx_access_log
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	# The platform's healthcheck. Caddy answers it itself (it says Caddy is up and what it lets through; the core and the web app have their own /healthz).
+	@health path_regexp health ^/healthz$
+	handle @health {
+		import nyx_edge_health
+	}
+	import nyx_routes
+}

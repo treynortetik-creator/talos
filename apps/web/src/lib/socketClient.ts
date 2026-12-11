@@ -38,6 +38,7 @@ import { createSocketFiles } from './socketFiles.ts'
 import { createSocketFolders } from './socketFolders.ts'
 import { createSocketMemory } from './socketMemory.ts'
 import { createSocketMemoryFolders } from './socketMemoryFolders.ts'
+import { createSocketNyxRead } from './socketNyxRead.ts'
 import { createSocketSchedules, NO_ANSWER_MS } from './socketSchedules.ts'
 import { createSocketSearch } from './socketSearch.ts'
 import { createSocketSpeak } from './socketSpeak.ts'
@@ -133,6 +134,7 @@ export function createSocketClient(opts: SocketClientOptions): SocketClient {
   const agentsMd = createSocketAgentsMd({ ask: (frame) => c.askRead(frame, 'agents_md.file') })
   const voiceLocal = createSocketVoiceLocal({ ask: (frame) => c.askRead(frame, 'voice.local_result', 28_000) })
   const memoryFolders = createSocketMemoryFolders({ ask: (frame) => c.askRead(frame, 'memory.folders_result') })
+  const nyxRead = createSocketNyxRead({ ask: (frame) => c.askRead(frame, 'nyx.read_result', 28_000) })
   const bugs = createSocketBugs({
     ask: (frame) => c.askRead(frame, 'bug.context_result'),
     ensureKey: () => c.ensureKey(),
@@ -176,6 +178,7 @@ export function createSocketClient(opts: SocketClientOptions): SocketClient {
     files,
     agentsMd,
     memoryFolders,
+    nyxRead,
     voiceLocal,
     bugs,
     term: createSocketTerm(c),

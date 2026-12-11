@@ -1,18 +1,24 @@
 #!/usr/bin/env bash
 # The fresh public snapshot, up to the push and never past it. Run it on the machine that keeps the private personal-data
-# list (scripts/personal-denylist.txt), from a clean checkout of origin/main, or of origin/green (the six-green commit CI keeps
-# at refs/heads/green): that commit must also be on origin/main and carry six local-ci successes (check mod browser image desktop
-# mobile, the newest of each "passed on ..." or, but for check, "skipped: no <job> inputs changed since <sha>"), read with gh from
-# the CI repo (origin's GitHub name, or PUBLISH_CI_REPO=OWNER/NAME). Any other HEAD is refused:
+# list (scripts/personal-denylist.txt), from a clean checkout of origin/main, or of any older commit of origin/main (a release
+# cut while main moves on; origin/green, the six-green commit CI keeps at refs/heads/green, is one): every such HEAD, main's
+# tip too, must carry
+# six local-ci successes (check mod browser image desktop mobile, the newest of each "passed on ..." or, but for check,
+# "skipped: no <job> inputs changed since <sha>"), read with gh from the CI repo (origin's GitHub name, or
+# PUBLISH_CI_REPO=OWNER/NAME). Any other HEAD is refused:
 #
 #   scripts/publish-public.sh PUBLIC_REPO_URL WORKDIR
 #
 #   1. refuses unless the private list is there (here, in the main checkout, or named in PUBLISH_PRIVATE_LIST): only that
 #      machine can check everything the snapshot carries
 #   2. runs the privacy check on this checkout (the generic list and the private one): a hit stops it
-#   3. writes the export (scripts/export-public.sh: the excluded paths left out, the export checked) to WORKDIR/export
+#   3. writes the export (export-public.sh: the excluded paths left out, the export checked) to WORKDIR/export
+#      Steps 2 to 4 always use the NEWEST rules: export-public.sh (its EXCLUDE list), check-no-personal.sh and the generic
+#      denylist are read from origin/main's tip, not from the commit being published, so a path or rule added to main later
+#      applies to an older commit's tree too. If main's copies cannot be read, it refuses.
 #   4. runs the privacy check again on that exported folder, every file read (CHECK_ALL_FILES=1): what would be published
-#   5. clones PUBLIC_REPO_URL to WORKDIR/public, replaces its whole tree with the export (its .git kept) and stages that
+#   5. clones PUBLIC_REPO_URL to WORKDIR/public (refusing a HEAD older than the public head's Talos-Source), replaces its
+#      whole tree with the export (its .git kept) and stages that
 #   6. prints what the snapshot changes: counts added / changed / removed, the removed files, and every NEW file (public
 #      for the first time) grouped by top-level folder with counts, before the push commands
 # Then it stops and prints the two commands that publish it (a commit with a changelog message, and the push). It never
@@ -61,32 +67,28 @@ if [ ! -f "$HERE/private-docs.txt" ] && [ -n "$MAIN" ] && [ -f "$MAIN/scripts/pr
   done < "$MAIN/scripts/private-docs.txt"
 fi
 
-# only a clean checkout of main as origin has it, or of the six-green commit CI keeps at origin's green branch (below)
+# only a clean checkout of main as origin has it, or of an older commit of main with six local-ci successes (below)
 git -C "$SRC" fetch --quiet origin +refs/heads/main:refs/remotes/origin/main 2>/dev/null || die "could not fetch origin main. Nothing was done."
 HEAD_SHA="$(git -C "$SRC" rev-parse HEAD)"
 # full ref names: a local tag or branch called "origin/main" must never stand in for the fetched one
-if [ "$HEAD_SHA" != "$(git -C "$SRC" rev-parse --verify -q refs/remotes/origin/main)" ]; then
-  # not main's head: allowed only at origin/green (refs/heads/green, which ci-runner.sh moves to a six-green commit of main), when
-  # HEAD is also on main and carries all six local-ci successes right now (the same rule as apps/desktop/scripts/release-publish.sh)
-  if git -C "$SRC" fetch --quiet origin '+refs/heads/green:refs/remotes/origin/green' 2>/dev/null; then
-    GREEN_SHA="$(git -C "$SRC" rev-parse -q --verify refs/remotes/origin/green 2>/dev/null || true)"
-  else
-    git -C "$SRC" update-ref -d refs/remotes/origin/green 2>/dev/null || true # no green, or origin unreadable: never a stale one
-    GREEN_SHA=""
-  fi
-  [ -n "$GREEN_SHA" ] && [ "$HEAD_SHA" = "$GREEN_SHA" ] ||
-    die "HEAD is not origin/main or origin/green: check out the current main (or the green branch) first. Nothing was done."
+# main's tip is not exempt: every HEAD needs the six local-ci successes. Any commit already on main is allowed (origin/green, which
+# ci-runner.sh moves to a six-green commit of main, is one; a release cut from main while main moves on is another).
+# green itself is not required: it can lag a release cut by hours. (The same rule as apps/desktop/scripts/release-publish.sh.)
+{
+  # full ref names: a local tag or branch called "origin/main" must never stand in for the fetched one
   git -C "$SRC" merge-base --is-ancestor "$HEAD_SHA" refs/remotes/origin/main ||
-    die "HEAD is origin/green but is not on origin/main. Nothing was done."
+    die "HEAD is not on origin/main: check out a commit of main first. Nothing was done."
   CIREPO="${PUBLISH_CI_REPO:-$(git -C "$SRC" remote get-url origin 2>/dev/null | sed -nE 's#^(https://github\.com/|git@github\.com:)([^/]+/[^/]+)$#\2#p' | sed 's/\.git$//')}"
   [[ "$CIREPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] ||
-    die "HEAD is not origin/main and the CI repository is unknown (PUBLISH_CI_REPO=OWNER/NAME). Nothing was done."
-  command -v gh >/dev/null || die "HEAD is not origin/main and gh is needed to read its CI statuses. Nothing was done."
+    die "the CI repository is unknown (PUBLISH_CI_REPO=OWNER/NAME). Nothing was done."
+  command -v gh >/dev/null || die "gh is needed to read its CI statuses. Nothing was done."
   echo "publish-public: reading the CI statuses of ${HEAD_SHA:0:7} on $CIREPO"
   ROWS="$(GH_PROMPT_DISABLED=1 gh api --paginate "repos/$CIREPO/commits/$HEAD_SHA/statuses?per_page=100" --jq '.[] | [.context, .state, .description] | @tsv' </dev/null 2>/dev/null)" ||
     die "could not read the CI statuses of ${HEAD_SHA:0:7} on $CIREPO. Nothing was done."
   for job in check mod browser image desktop mobile; do
-    row="$(printf '%s\n' "$ROWS" | awk -F'\t' -v c="local-ci/$job" '$1 == c { print; exit }')"
+    # a here-string, not a pipe: awk stops at the first match, and a writer still feeding it older rows would die of
+    # SIGPIPE, which pipefail and set -e turn into the whole script exiting 141 (Q-PPS)
+    row="$(awk -F'\t' -v c="local-ci/$job" '$1 == c { print; exit }' <<<"$ROWS")"
     [ -n "$row" ] || die "${HEAD_SHA:0:7} is not six-green: no local-ci/$job status. Nothing was done."
     state="$(printf '%s' "$row" | cut -f2)" desc="$(printf '%s' "$row" | cut -f3)"
     [ "$state" = success ] || die "${HEAD_SHA:0:7} is not six-green: local-ci/$job is $state. Nothing was done."
@@ -97,7 +99,7 @@ if [ "$HEAD_SHA" != "$(git -C "$SRC" rev-parse --verify -q refs/remotes/origin/m
       *) die "${HEAD_SHA:0:7} is not six-green: local-ci/$job says \"$desc\", not a pass. Nothing was done." ;;
     esac
   done
-fi
+}
 [ -z "$(git -C "$SRC" status --porcelain --untracked-files=no)" ] || die "the checkout has uncommitted changes. Nothing was done."
 # never the private repository itself
 [ "$URL" != "$(git -C "$SRC" remote get-url origin)" ] && [ "$URL" != "$SRC" ] && [ "$URL" != "$COMMON" ] ||
@@ -113,9 +115,26 @@ while :; do
   a="$(dirname "$a")"
 done
 
+# The newest rules, whatever commit is published: the export script (its EXCLUDE list), the privacy check and the generic
+# denylist are read from origin/main's tip, never from the checked-out commit. A path excluded, or a rule added, after an older
+# commit was made then still applies to that commit's tree. Anything unreadable refuses: never publish on older rules.
+RULES="$(mktemp -d "${TMPDIR:-/tmp}/publish-rules.XXXXXX")" || die "could not make a folder for main's scripts. Nothing was done."
+trap 'rm -rf "$RULES"' EXIT
+for f in export-public.sh check-no-personal.sh denylist.generic.txt; do
+  git -C "$SRC" show "refs/remotes/origin/main:scripts/$f" > "$RULES/$f" 2>/dev/null && [ -s "$RULES/$f" ] ||
+    die "could not read scripts/$f from origin/main's tip: the newest rules are needed. Nothing was done."
+done
+# check-no-personal.sh reads exactly three files beside itself: the generic denylist (taken from main above) and the two gitignored
+# private files, personal-denylist.txt and private-docs.txt. The checkout's own copies of those two are overlaid here, so the
+# check sees what it saw when it ran from the checkout, whatever PUBLISH_PRIVATE_LIST names.
+for f in personal-denylist.txt private-docs.txt; do
+  [ ! -f "$HERE/$f" ] || cp "$HERE/$f" "$RULES/$f"
+done
+echo "publish-public: rules (export list, privacy check, denylists) from origin/main's tip $(git -C "$SRC" rev-parse --short refs/remotes/origin/main)"
+
 check() { # $1 = folder; the rest: extra environment for the check
   local root="$1"; shift
-  env "$@" CHECK_EXTRA_RULES="$LIST" CHECK_PRIVATE_DOCS="$DOCS" bash "$HERE/check-no-personal.sh" "$root"
+  env "$@" CHECK_EXTRA_RULES="$LIST" CHECK_PRIVATE_DOCS="$DOCS" bash "$RULES/check-no-personal.sh" "$root"
 }
 
 echo "== 2/6 the privacy check on this checkout ($(git -C "$SRC" rev-parse --short HEAD))"
@@ -123,7 +142,7 @@ check "$SRC" || die "the privacy check found something in this checkout (above):
 
 echo "== 3/6 the export"
 mkdir -p "$WORK"
-bash "$HERE/export-public.sh" "$WORK/export" || die "export-public.sh failed (above)." 1
+EXPORT_SOURCE="$SRC" bash "$RULES/export-public.sh" "$WORK/export" || die "export-public.sh failed (above)." 1
 # the export copied the checkout as it is now: it must still be the commit checked above, and clean
 [ "$(git -C "$SRC" rev-parse HEAD)" = "$HEAD_SHA" ] && [ -z "$(git -C "$SRC" status --porcelain --untracked-files=no)" ] ||
   die "the checkout moved or changed while the export ran: run it again. Nothing was staged." 1
@@ -137,6 +156,15 @@ git clone --quiet -- "$URL" "$WORK/public" || die "could not clone $URL." 1
 # whatever the URL's spelling: a clone that holds this checkout's commit is the private repository, not the public one
 if git -C "$WORK/public" cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
   die "$URL holds this checkout's commit: it is the private repository, not the public one. Nothing was staged." 2
+fi
+# never backwards: the public head names the private commit it was made from (Talos-Source); a HEAD older than that commit
+# would roll the public snapshot back to code it already moved past. The same commit again, or one the private repository
+# does not hold (an older layout, a rewritten history), is let through.
+PREV_SOURCE="$({ git -C "$WORK/public" log -1 --format='%(trailers:key=Talos-Source,valueonly,separator=%x20)' 2>/dev/null || true; } | tr -d '[:space:]')" # an empty public repository has no head
+if [[ "$PREV_SOURCE" =~ ^[0-9a-f]{40}$ ]] && [ "$PREV_SOURCE" != "$HEAD_SHA" ] &&
+  git -C "$SRC" cat-file -e "${PREV_SOURCE}^{commit}" 2>/dev/null &&
+  git -C "$SRC" merge-base --is-ancestor "$HEAD_SHA" "$PREV_SOURCE"; then
+  die "${HEAD_SHA:0:7} is older than the public snapshot's source (${PREV_SOURCE:0:7}): publishing it would move the public code backwards. Nothing was staged." 2
 fi
 find "$WORK/public" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
 cp -R "$WORK/export/." "$WORK/public/"

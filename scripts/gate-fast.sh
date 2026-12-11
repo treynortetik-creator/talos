@@ -98,7 +98,10 @@ fast_plan() {
   ins="$(list_at_base scripts/gate-inputs.txt | sed 's/.*/(&)/' | paste -sd'|' -)"
   # every input line but the ^scripts/ one: a test file is let past the gate-inputs rule only when no other line names it
   ins_rest="$(list_at_base scripts/gate-inputs.txt | grep -vxF '^scripts/' | sed 's/.*/(&)/' | paste -sd'|' -)"
-  keep="$(list_at_base scripts/gate-fast-keepout.txt | sed 's/.*/(&)/' | paste -sd'|' -)"
+  # a line starting with ! is an exception (a bare ! excepts nothing): a path it matches is never kept out by the other lines
+  keep="$(list_at_base scripts/gate-fast-keepout.txt | grep -v '^!' | sed 's/.*/(&)/' | paste -sd'|' -)"
+  keep_not="$(list_at_base scripts/gate-fast-keepout.txt | grep '^!.' | sed 's/^!/(/; s/$/)/' | paste -sd'|' -)"
+  [ -n "$keep_not" ] || keep_not='^$never-matches'
   lines_of "$(list_at_base docs/protected-paths.txt | sed 's#/*$##')"
   prot=("${_LO_LINES[@]+"${_LO_LINES[@]}"}")
   for f in "${CHANGED[@]+"${CHANGED[@]}"}"; do
@@ -110,7 +113,7 @@ fast_plan() {
       FAST_HITS+=("$f")
       continue
     fi
-    if [ "$tf" = 0 ] && printf '%s\n' "$f" | LC_ALL=C grep -iqE -e "$keep"; then
+    if [ "$tf" = 0 ] && printf '%s\n' "$f" | LC_ALL=C grep -iqE -e "$keep" && ! printf '%s\n' "$f" | LC_ALL=C grep -iqE -e "$keep_not"; then
       fast_off "$f is on the keep-out list (scripts/gate-fast-keepout.txt)"
       FAST_HITS+=("$f")
       continue
@@ -290,12 +293,14 @@ function fastPlan(c) {
       /(\.test\.tsx?|\.spec\.ts|\/Tests\/.*\.swift)$/.test(f) &&
       fs.lstatSync(B(f), { throwIfNoEntry: false })?.isFile() === true &&
       !restRe?.test(f)
-    const keep = anyOf(lists[1])
+    const keep = anyOf(lists[1].filter((l) => !l.startsWith('!')))
+    const ex = lists[1].filter((l) => l.length > 1 && l.startsWith('!')).map((l) => l.slice(1))
+    const keepNot = ex.length ? anyOf(ex) : null
     const prot = lists[2].map((p) => p.replace(/\/+$/, ''))
     const seeds = []
     for (const f of changed) {
       const tf = gateTest(f)
-      if (!tf && (ins.test(f) || keep.test(f))) return true
+      if (!tf && (ins.test(f) || (keep.test(f) && !keepNot?.test(f)))) return true
       if (prot.some((p) => f === p || f.startsWith(`${p}/`))) return true
       if (f.startsWith('apps/bridge/') && !exists(f)) return true
       if (BRIDGE_TEST(f)) continue

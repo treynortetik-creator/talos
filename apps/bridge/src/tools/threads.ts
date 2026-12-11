@@ -26,15 +26,17 @@ export const listThreads: ToolRecord = {
   instructions: `Messages you start yourself (briefs, reminders, results of background work) go to the thread whose name or topic (\`list_threads\` shows each thread's "what goes here" line) matches; never dump everything in General or the default thread.`,
   told: ['main'],
   description:
-    'List the threads (id, name, topic, kind, notify, unread). `topic` is the owner\'s "what goes here" line: route by it. `unread` counts owner messages in that thread you have been told about and have not answered or touched yet. Also gives default_thread, where proactive messages go when no thread matches.',
+    'List the threads (id, name, topic, kind, notify, unread). When the owner linked a destination, handoff_to is its thread id. `topic` is the owner\'s "what goes here" line: route by it. `unread` counts owner messages in that thread you have been told about and have not answered or touched yet. Also gives default_thread, where proactive messages go when no thread matches.',
   inputSchema: { type: 'object', properties: {} },
   async handler(ctx) {
+    ctx.config.refresh()
     const c = ctx.config.config
     // a headless job Chronos started (CHRONOS_JOB) posts to its own thread by default (docs/SCHEDULES.md S3.6)
     const jobThread = ctx.schedules?.jobThreadMark() ?? null
     // A lead (a dedicated thread's session) sees its own lane only (its own thread and its live sub-threads), so it cannot learn
     // the other threads' names or topics.
     const own = ctx.worker?.thread
+    const linked = new Set(c.threads.filter((t) => !t.archived).map((t) => t.id))
     const threads = c.threads
       .filter(
         (t) => !t.archived && (own === undefined || t.id === own || (t.parent_id === own && canBeDedicated(c, t.id))),
@@ -43,6 +45,7 @@ export const listThreads: ToolRecord = {
         id: t.id,
         name: t.id === jobThread ? `${t.name} (this job's thread)` : t.name,
         ...(t.topic ? { topic: t.topic } : {}),
+        ...(t.handoff_to && linked.has(t.handoff_to) ? { handoff_to: t.handoff_to } : {}),
         kind: t.kind,
         notify: t.notify,
         unread: ctx.seen.count(t.id),

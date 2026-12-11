@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { t } from '@talos-app/testkit'
 import { readinessChecks } from '../src/doctor-readiness.ts'
 import { accountReport, type ProbeQuery, probeAccount } from '../src/readiness-account.ts'
+import { MAIN_CONNECTION_WARNING } from '../src/supervisor/main-mcp-scope.ts'
 import { readyClaude } from './ready-claude.ts'
 
 describe('local Claude initialization', () => {
@@ -242,7 +243,16 @@ for await (const line of createInterface({input: process.stdin})) {
           problem: null,
         },
       })
+      writeFileSync(
+        join(dir, 'supervisor-status.json'),
+        JSON.stringify({ phase: 'running', note: MAIN_CONNECTION_WARNING }),
+      )
       const rows = (await invoke('doctor')).checks
+      expect(rows).toContainEqual({
+        name: 'Main’s connections',
+        level: 'warn',
+        detail: expect.stringContaining('your Claude connectors and the servers you added'),
+      })
       for (const [name, level, detail] of [
         ['Claude Code', 'ok', '2.1.304'],
         ['Claude account', 'ok', 'Claude Pro Subscription'],

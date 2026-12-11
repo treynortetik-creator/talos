@@ -83,6 +83,11 @@ export class RelayClient {
    * queued or retried, so a request that outlived its socket is simply not answered. Set once, before the first dial.
    */
   onAttest?: (req: { id: string; nonce: string }) => Promise<Record<string, unknown> | null>
+  /**
+   * The relay's `nyx.callback`: the code Nyx returned for a sign-in this Mac registered. It goes to this one hook, never to the
+   * general frame handler or a log. With no hook set the frame is dropped.
+   */
+  onNyxCallback?: (cb: { state: string; code: string; iss: string }) => void
   private ws: WebSocket | null = null
   private attempt = 0
   /** When the current socket opened (the clock's ms): the `relay authed` line says how long the hello took. */
@@ -383,6 +388,8 @@ export class RelayClient {
         return
       }
       const raw = parsed.raw
+      // a nyx.callback carries a sign-in code: one that fails the parse is dropped here, never reported or logged
+      if (raw && typeof raw === 'object' && (raw as { type?: unknown }).type === 'nyx.callback') return
       this.o.events.onBadFrame(
         raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : undefined,
         parsed.message,
@@ -460,6 +467,10 @@ export class RelayClient {
     if (frame.type === 'pong' || frame.type === 'ready' || frame.type === 'challenge') return
     if (frame.type === 'attest.request') {
       void this.answerAttest(ws, frame)
+      return
+    }
+    if (frame.type === 'nyx.callback') {
+      this.onNyxCallback?.({ state: frame.state, code: frame.code, iss: frame.iss })
       return
     }
     this.o.events.onFrame(raw, frame)

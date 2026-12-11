@@ -114,7 +114,9 @@ function runProblem(d: WorkerRpcDeps, runId: string): string | undefined {
   const route = d.store.route(runId)
   if (!route || route.thread_id !== d.thread) return 'that run was not handed to this thread session'
   if (route.notification.meta.kind !== 'schedule_run') return 'that is not a scheduled run'
-  return d.store.claimedBy(runId) === `worker:${d.thread}` ? undefined : 'the main session took that run'
+  const claimedBy = d.store.claimedBy(runId)
+  if (claimedBy === 'main') return 'Main has this run. Do not call schedule_run_done from this thread.'
+  return claimedBy === `worker:${d.thread}` ? undefined : 'this thread session has not claimed that run'
 }
 
 /** Starts in progress, by run id (one process, one hub: the claim itself is the service's). */

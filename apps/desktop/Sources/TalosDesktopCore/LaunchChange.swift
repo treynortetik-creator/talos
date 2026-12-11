@@ -18,8 +18,11 @@ public enum LaunchChange: Equatable, Sendable {
     public var effort: String?
     public var mcpAllow: [String]?
     public var compactWindow: Int?
-    public init(cwd: String?, model: String, effort: String?, mcpAllow: [String]?, compactWindow: Int? = nil) {
+    /// The thread's shared memory switch (on unless the thread turns it off).
+    public var memory: Bool
+    public init(cwd: String?, model: String, effort: String?, mcpAllow: [String]?, compactWindow: Int? = nil, memory: Bool = true) {
       self.compactWindow = compactWindow
+      self.memory = memory
       self.cwd = cwd
       self.model = model
       self.effort = effort
@@ -46,6 +49,7 @@ public enum LaunchChange: Equatable, Sendable {
     if !isUnread("effort"), l.effort != wanted.effort { changed.append("effort") }
     if l.mcp_allow?.sorted() != wanted.mcpAllow { changed.append("mcp_allow") }
     if l.compact_window != wanted.compactWindow { changed.append("compact_window") }
+    if (l.memory ?? true) != wanted.memory { changed.append("memory") }
     return changed.isEmpty ? .none : .restart(wanted: wanted, changed: changed)
   }
 

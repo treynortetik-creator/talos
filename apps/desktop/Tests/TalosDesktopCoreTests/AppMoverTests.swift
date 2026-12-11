@@ -18,6 +18,12 @@ private final class World: @unchecked Sendable {
   /// Runs while the download flag is being cleared, between the modes being loosened and being put back.
   var duringStrip: ((String) -> Void)?
   var trashCount = 0
+  /// What the stubbed quit did: the paths it was asked to quit, and whether the app goes away. Nothing real is quit.
+  var quitAsked: [String] = []
+  var quitWorks = true
+  /// What the stubbed question did: how often it was asked, and the answer. No window opens.
+  var replaceAsked = 0
+  var replaceAnswer = false
   let mineTeam = "TEAM123456"
 
   init() throws {
@@ -66,6 +72,12 @@ private final class World: @unchecked Sendable {
         let to = self.trashDir + "/\((p as NSString).lastPathComponent)-\(self.trashCount)"
         return (try? FileManager.default.moveItem(atPath: p, toPath: to)) != nil ? to : nil
       })
+    s.terminate = { p in
+      self.quitAsked.append(p)
+      if self.quitWorks { self.running.remove(p) }
+      return self.quitWorks
+    }
+    s.confirmReplace = { self.replaceAsked += 1; return self.replaceAnswer }
     let copy = s.copy
     s.copy = { a, b in
       if self.failCopy { throw CocoaError(.fileWriteOutOfSpace) }
@@ -294,39 +306,93 @@ struct AppMoverTests {
     #expect(w.marker(dest) == "same")
   }
 
-  @Test func aRunningOlderTalosIsNeverTouched() throws {
+  @Test func aRunningOlderTalosIsQuitThenReplaced() throws {
     let (w, src, dest, _) = try fresh()
     defer { w.cleanUp() }
     try w.app(dest, short: "0.1.5", build: "105", marker: "running")
     w.running = [dest]
-    #expect(AppMover.move(from: src, home: w.home, seam: w.seam(), tag: "b3") == .kept(at: dest, isTalos: true))
-    #expect(w.marker(dest) == "running" && w.trashed().isEmpty)
+    #expect(AppMover.move(from: src, home: w.home, seam: w.seam(), tag: "b3") == .moved(to: dest, originalTrashed: true))
+    #expect(w.quitAsked == [dest] && w.replaceAsked == 0, "same signer: quit, no question")
+    #expect(w.marker(dest) == "new" && w.trashed().compactMap { w.marker(w.trashDir + "/" + $0) }.contains("running"))
   }
 
-  @Test func aSourceBuiltTalosFromInstallShIsNeverTouchedEvenWhenOlder() throws {
+  @Test func aRunningOlderTalosThatWontQuitIsSaidAndNothingChanges() throws {
+    let (w, src, dest, dir) = try fresh()
+    defer { w.cleanUp() }
+    try w.app(dest, short: "0.1.5", build: "105", marker: "running")
+    w.running = [dest]
+    w.quitWorks = false
+    let r = AppMover.move(from: src, home: w.home, seam: w.seam(), tag: "b3b")
+    #expect(r == .wontQuit(dir: dir))
+    #expect(w.marker(dest) == "running" && w.trashed().isEmpty && w.marker(src) == "new")
+    #expect(((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []) == ["Talos.app"], "no half copy")
+    let c = AppMoveOfferTests.Calls()
+    #expect(AppMoveOfferTests().run("/home/alex/Downloads/Talos.app", outcome: r, c) == .failed(AppMoveCopy.wontQuit(dir)))
+    #expect(c.reports.map { $0.1 } == [AppMoveCopy.wontQuit(dir)], "said in its own words, with no advice about dragging")
+    #expect(c.relaunched.isEmpty, "the old one is not opened")
+  }
+
+  @Test func aSourceBuiltTalosFromInstallShIsNeverTouchedEvenWhenOlderAndNeverAsked() throws {
     let (w, src, dest, _) = try fresh()
     defer { w.cleanUp() }
     try w.app(dest, short: "0.1.5", build: "105", checkout: true, marker: "mine")
-    #expect(AppMover.move(from: src, home: w.home, seam: w.seam(), tag: "b4") == .kept(at: dest, isTalos: true))
-    #expect(w.marker(dest) == "mine" && w.trashed().isEmpty)
+    w.replaceAnswer = true
+    #expect(AppMover.move(from: src, home: w.home, seam: w.seam(), tag: "b4") == .keptOlder(at: dest))
+    #expect(w.marker(dest) == "mine" && w.trashed().isEmpty && w.replaceAsked == 0)
   }
 
-  @Test func anOlderTalosSignedByAnotherTeamOrNotSignedIsNeverTouched() throws {
+  @Test func anOlderTalosSignedByAnotherTeamOrNotSignedIsAskedOnceThenTrashedOnYes() throws {
     for team in ["OTHERTEAM1", nil] as [String?] {
       let (w, src, dest, _) = try fresh()
       defer { w.cleanUp() }
       try w.app(dest, short: "0.1.5", build: "105", team: team, marker: "theirs")
-      #expect(AppMover.move(from: src, home: w.home, seam: w.seam(), tag: "b5") == .kept(at: dest, isTalos: true), Comment(rawValue: String(describing: team)))
-      #expect(w.marker(dest) == "theirs" && w.trashed().isEmpty)
+      w.replaceAnswer = true
+      #expect(AppMover.move(from: src, home: w.home, seam: w.seam(), tag: "b5") == .moved(to: dest, originalTrashed: true), Comment(rawValue: String(describing: team)))
+      #expect(w.replaceAsked == 1 && w.marker(dest) == "new")
+      #expect(w.trashed().compactMap { w.marker(w.trashDir + "/" + $0) }.contains("theirs"))
     }
   }
 
-  @Test func aCopyWithNoSigningTeamOfItsOwnNeverReplacesAnything() throws {
+  @Test func anOlderTalosSignedByAnotherTeamIsKeptAndNeverOpenedOnNo() throws {
+    let (w, src, dest, _) = try fresh()
+    defer { w.cleanUp() }
+    try w.app(dest, short: "0.1.5", build: "105", team: "OTHERTEAM1", marker: "theirs")
+    let r = AppMover.move(from: src, home: w.home, seam: w.seam(), tag: "b5b")
+    #expect(r == .keptOlder(at: dest) && w.replaceAsked == 1)
+    #expect(w.marker(dest) == "theirs" && w.trashed().isEmpty && w.quitAsked.isEmpty)
+    let c = AppMoveOfferTests.Calls()
+    #expect(AppMoveOfferTests().run("/home/alex/Downloads/Talos.app", outcome: r, c) == .kept(dest))
+    #expect(c.relaunched.isEmpty && c.reports.count == 1 && c.reports[0].1 == AppMoveCopy.keptOlder, "said, and the old one is not opened")
+  }
+
+  @Test func aRunningOlderTalosOfAnotherTeamIsAskedBeforeItIsQuit() throws {
+    let (w, src, dest, _) = try fresh()
+    defer { w.cleanUp() }
+    try w.app(dest, short: "0.1.5", build: "105", team: "OTHERTEAM1", marker: "theirs")
+    w.running = [dest]
+    #expect(AppMover.move(from: src, home: w.home, seam: w.seam(), tag: "b5c") == .keptOlder(at: dest))
+    #expect(w.quitAsked.isEmpty, "a no quits nothing")
+    w.replaceAnswer = true
+    #expect(AppMover.move(from: src, home: w.home, seam: w.seam(), tag: "b5d") == .moved(to: dest, originalTrashed: true))
+    #expect(w.quitAsked == [dest])
+  }
+
+  @Test func anUnknownVersionIsNeverReplacedNorAsked() throws {
+    let (w, src, dest, _) = try fresh()
+    defer { w.cleanUp() }
+    try w.app(dest, short: "dev", build: "1", team: "OTHERTEAM1", marker: "odd")
+    w.running = [dest]
+    w.replaceAnswer = true
+    #expect(AppMover.move(from: src, home: w.home, seam: w.seam(), tag: "b5e") == .kept(at: dest, isTalos: true))
+    #expect(w.marker(dest) == "odd" && w.trashed().isEmpty && w.replaceAsked == 0 && w.quitAsked.isEmpty)
+  }
+
+  @Test func aCopyWithNoSigningTeamOfItsOwnReplacesNothingWithoutAYes() throws {
     let (w, _, dest, _) = try fresh()
     defer { w.cleanUp() }
     let src = try w.app(w.home + "/Downloads/Other/Talos.app", team: nil, marker: "new")
     try w.app(dest, short: "0.1.5", build: "105", team: nil, marker: "old")
-    #expect(AppMover.move(from: src, home: w.home, seam: w.seam(), tag: "b6") == .kept(at: dest, isTalos: true))
+    #expect(AppMover.move(from: src, home: w.home, seam: w.seam(), tag: "b6") == .keptOlder(at: dest))
     #expect(w.marker(dest) == "old")
   }
 
@@ -347,6 +413,16 @@ struct AppMoverTests {
     #expect(w.trashed().compactMap { w.marker(w.trashDir + "/" + $0) }.sorted() == ["new", "old"], "the old one is recoverable in the Trash")
   }
 
+  @Test func anOlderShortVersionWithAHugeBuildNumberIsStillReplaced() throws {
+    let w = try World()
+    defer { w.cleanUp() }
+    let src = try w.app(w.home + "/Desktop/Talos.app", short: "0.1.18", build: "412", marker: "new")
+    let dest = w.home + "/Applications/Talos.app"
+    try w.app(dest, short: "0.1.11", build: "5217.88", marker: "old")
+    #expect(AppMover.move(from: src, home: w.home, seam: w.seam(), tag: "c3") == .moved(to: dest, originalTrashed: true), "#1348")
+    #expect(w.marker(dest) == "new")
+  }
+
   @Test func ifTheFinalRenameFailsAfterTheOldOneWasTrashedItIsPutBackAndSaid() throws {
     let (w, src, dest, dir) = try fresh()
     defer { w.cleanUp() }
@@ -360,12 +436,19 @@ struct AppMoverTests {
     #expect(((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []) == ["Talos.app"], "no hidden half copy")
   }
 
-  @Test func versionsCompareByNumberAndOnlyAClearlyOlderOneCounts() {
+  @Test func versionsCompareByShortVersionAndTheBuildOnlyBreaksATie() {
     func f(_ s: String?, _ b: String?) -> BundleFacts { BundleFacts(bundleID: AppMover.bundleID, shortVersion: s, buildVersion: b, hasCheckoutStamp: false, team: "T", running: false) }
     #expect(AppVersion.isOlder(f("0.1.9", "109"), than: f("0.1.10", "110")), "0.1.9 is older than 0.1.10, not newer as text would say")
     #expect(!AppVersion.isOlder(f("0.1.10", "110"), than: f("0.1.9", "109")))
     #expect(!AppVersion.isOlder(f("0.1.8", "108"), than: f("0.1.8", "108")))
-    #expect(!AppVersion.isOlder(f("0.1.7", "200"), than: f("0.1.8", "108")), "older short version but a newer build: not clearly older")
+    #expect(AppVersion.isOlder(f("0.1.7", "200"), than: f("0.1.8", "108")), "the short version decides; a bigger old build number does not veto")
+    #expect(AppVersion.isOlder(f("0.1.11", "5217.88"), than: f("0.1.18", "412")), "#1348: 0.1.11 (build 5217.88) is older than 0.1.18 (build 412)")
+    #expect(!AppVersion.isOlder(f("0.1.18", "412"), than: f("0.1.11", "5217.88")))
+    #expect(AppVersion.isOlder(f("0.1.8", "107"), than: f("0.1.8", "108")), "equal short versions: the build breaks the tie")
+    #expect(!AppVersion.isOlder(f("0.1.8", "109"), than: f("0.1.8", "108")))
+    #expect(!AppVersion.isOlder(f("0.1.8", "108"), than: f("0.1.8", "108")), "equal short and equal build: not older")
+    #expect(!AppVersion.isOlder(f("0.1.8", nil), than: f("0.1.8", "108")) && !AppVersion.isOlder(f("0.1.8", "x"), than: f("0.1.8", "108")), "tie with a missing or unreadable build: cannot tell, keep")
+    #expect(AppVersion.isOlder(f("0.1.7", nil), than: f("0.1.8", nil)), "a clear short-version gap needs no build")
     #expect(!AppVersion.isOlder(f(nil, "1"), than: f("0.1.8", "108")) && !AppVersion.isOlder(f("beta", "1"), than: f("0.1.8", "108")))
   }
 
@@ -424,12 +507,89 @@ struct AppMoveOfferTests {
 
   func run(
     _ path: String, release: Bool = true, declined: Bool = false, answer: Bool = true, other: Bool = false,
-    outcome: AppMover.Outcome = .moved(to: "/home/alex/Applications/Talos.app", originalTrashed: true), _ c: Calls
+    outcome: AppMover.Outcome = .moved(to: "/home/alex/Applications/Talos.app", originalTrashed: true), otherPath: String? = nil,
+    facts: @escaping (String) -> BundleFacts? = { _ in nil }, _ c: Calls
   ) -> AppMoveOffer.Result {
     AppMoveOffer.run(
       bundlePath: path, home: "/home/alex", isRelease: release, declinedBefore: declined, otherInstanceRunning: other,
       ask: { c.asked.append($0); return answer }, move: { c.moves.append($0); return outcome }, relaunch: { c.relaunched.append($0) },
-      activateOther: { c.activated += 1 }, rememberDecline: { c.declines += 1 }, report: { c.reports.append(($0, $1)) })
+      activateOther: { c.activated += 1 }, rememberDecline: { c.declines += 1 }, report: { c.reports.append(($0, $1)) },
+      otherPath: otherPath, facts: facts)
+  }
+
+  private func facts(_ short: String, build: String = "1") -> BundleFacts {
+    BundleFacts(bundleID: AppMover.bundleID, shortVersion: short, buildVersion: build, hasCheckoutStamp: false, team: "T", running: true)
+  }
+  private let dest = "/home/alex/Applications/Talos.app"
+  private let mine = "/home/alex/Downloads/Talos.app"
+
+  @Test func aRunningOlderCopyAtTheDestinationDoesNotStopTheMoveAndIsNeverBroughtForward() {
+    let c = Calls()
+    let table = [dest: facts("0.1.5"), mine: facts("0.1.8")]
+    let r = run(mine, other: true, otherPath: dest, facts: { table[$0] }, c)
+    #expect(r == .moved(dest), "#1373")
+    #expect(c.activated == 0 && c.moves == [mine] && c.relaunched == [dest])
+  }
+
+  @Test func aRunningOlderCopyWithDoNotMoveIsBroughtForwardAndThisOneQuits() {
+    let c = Calls()
+    let table = [dest: facts("0.1.5"), mine: facts("0.1.8")]
+    #expect(run(mine, declined: true, other: true, otherPath: dest, facts: { table[$0] }, c) == .declined)
+    #expect(c.activated == 1 && c.moves.isEmpty && c.relaunched.isEmpty)
+    let c2 = Calls()
+    #expect(run(mine, answer: false, other: true, otherPath: dest, facts: { table[$0] }, c2) == .declined)
+    #expect(c2.activated == 1 && c2.moves.isEmpty)
+  }
+
+  @Test func aRunningOlderSourceBuildIsBroughtForwardNeverAskedAndNeverMoved() {
+    let c = Calls()
+    var old = facts("0.1.5"); old.hasCheckoutStamp = true
+    let table = [dest: old, mine: facts("0.1.8")]
+    #expect(run(mine, other: true, otherPath: dest, facts: { table[$0] }, c) == .otherRunning)
+    #expect(c.activated == 1 && c.asked.isEmpty && c.moves.isEmpty)
+  }
+
+  @Test func aRunningOlderCopyThatWontQuitIsSaidThenBroughtForwardAndThisOneQuits() {
+    let c = Calls()
+    let table = [dest: facts("0.1.5"), mine: facts("0.1.8")]
+    #expect(run(mine, other: true, outcome: .wontQuit(dir: "/home/alex/Applications"), otherPath: dest, facts: { table[$0] }, c) == .failed(AppMoveCopy.wontQuit("/home/alex/Applications")))
+    #expect(c.reports.map { $0.1 } == [AppMoveCopy.wontQuit("/home/alex/Applications")])
+    #expect(c.activated == 1 && c.relaunched.isEmpty)
+  }
+
+  @Test func aRunningOlderCopyThatIsReplacedMovesWithNoActivate() {
+    let c = Calls()
+    let table = [dest: facts("0.1.5"), mine: facts("0.1.8")]
+    #expect(run(mine, other: true, otherPath: dest, facts: { table[$0] }, c) == .moved(dest))
+    #expect(c.activated == 0 && c.relaunched == [dest])
+  }
+
+  @Test func aRunningNewerOrUndatedCopyAtTheDestinationIsStillBroughtForward() {
+    for theirs in [facts("0.2.0"), facts("0.1.8"), facts("dev")] {
+      let c = Calls()
+      let table = [dest: theirs, mine: facts("0.1.8")]
+      #expect(run(mine, other: true, otherPath: dest, facts: { table[$0] }, c) == .otherRunning)
+      #expect(c.activated == 1 && c.moves.isEmpty && c.asked.isEmpty)
+    }
+  }
+
+  @Test func aRunningCopyElsewhereIsStillBroughtForwardEvenWhenOlder() {
+    let c = Calls()
+    let other = "/home/alex/Desktop/Talos.app"
+    let table = [other: facts("0.1.5"), mine: facts("0.1.8")]
+    #expect(run(mine, other: true, otherPath: other, facts: { table[$0] }, c) == .otherRunning)
+    #expect(c.activated == 1 && c.moves.isEmpty)
+  }
+
+  @Test func waitingForAQuitStopsAsSoonAsTheProcessIsGoneAndGivesUpAtTheLimit() {
+    var polls = 0, pauses = 0
+    #expect(AppQuitWait.untilGone([7], alive: { _ in polls += 1; return polls <= 3 }, pause: { _ in pauses += 1 }))
+    #expect(pauses == 3, "gone after three looks")
+    var looks = 0
+    #expect(!AppQuitWait.untilGone([7], limit: 1, interval: 0.25, alive: { _ in looks += 1; return true }, pause: { _ in }))
+    #expect(looks == 5, "four pauses and a last look")
+    #expect(AppQuitWait.limit > QuitPlan.stopLimit, "longer than the old copy's own held quit")
+    #expect(AppQuitWait.pidAlive(ProcessInfo.processInfo.processIdentifier))
   }
 
   @Test func theRightPlaceAsksNothingAndMovesNothing() {
@@ -489,6 +649,13 @@ struct AppMoveOfferTests {
     #expect(run("/home/alex/Downloads/Talos.app", outcome: .kept(at: at, isTalos: true), c) == .kept(at))
     #expect(c.reports.map { $0.1 } == ["There's already a Talos in your Applications folder. Talos will keep using that one."])
     #expect(c.relaunched == [at], "the one that is there is the one that opens")
+  }
+
+  @Test func anOlderKeptCopyIsSaidAndNeverOpened() {
+    let c = Calls()
+    let at = "/home/alex/Applications/Talos.app"
+    #expect(run("/home/alex/Downloads/Talos.app", outcome: .keptOlder(at: at), c) == .kept(at))
+    #expect(c.reports.map { $0.1 } == [AppMoveCopy.keptOlder] && c.relaunched.isEmpty)
   }
 
   @Test func aForeignAppThereIsLeftAloneAndNeverOpenedAsIfItWereTalos() {

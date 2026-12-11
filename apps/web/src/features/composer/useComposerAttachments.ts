@@ -156,7 +156,6 @@ export function useComposerAttachments(o: {
     if (imgs.length > 0) {
       e.preventDefault()
       void attach(imgs)
-      return
     }
     // Insert plain text ourselves, synchronously. Chrome's default paste re-reads the system clipboard and silently
     // drops the insert if it changed meanwhile, which dictation tools do (they restore the old clipboard right after).

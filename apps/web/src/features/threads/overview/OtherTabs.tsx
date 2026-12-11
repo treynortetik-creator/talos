@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import { useTalos, useTalosClient } from '../../../lib/client.ts'
 import { useFeature } from '../../../lib/v2Client.ts'
-import { Button } from '../../../ui/index.ts'
+import { Button, Switch } from '../../../ui/index.ts'
 import { GroupSection } from '../../schedules/GroupList.tsx'
 import { groupByThread, type OrgGroup, organize, runnerOf } from '../../schedules/logic.ts'
 import { Notice } from '../../schedules/shared.tsx'
@@ -170,12 +170,36 @@ function OpenGroup({
   return <GroupSection g={g} open={open} onOpen={setOpen} when={when} onNotice={onNotice} />
 }
 
-/** There is no memory per thread: say so, and where memory is. */
-export function MemoryTab() {
+export function MemoryTab({ thread }: { thread: ThreadT }) {
+  const { dedicated } = useThreadSessionView(thread.id)
+  const { macOnline, busy, apply, err } = useThreadPatch()
   return (
     <Panel title="Memory" className="max-w-2xl">
-      <p className={note}>
-        Memory is shared across all threads, so there is nothing kept for this one alone.{' '}
+      {dedicated ? (
+        <>
+          <div className="flex items-center justify-between gap-4">
+            <label htmlFor="thread-memory">Use memory in this thread</label>
+            <Switch
+              id="thread-memory"
+              checked={thread.session_opts?.memory !== false}
+              disabled={!macOnline || busy}
+              onCheckedChange={(memory) => void saveSessionOpts(apply, thread.id, { memory })}
+            />
+          </div>
+          <p className={note}>
+            This agent can read your shared notes, find notes by names you mention, and remember where it left off.
+            Changes take full effect the next time it starts.
+          </p>
+          {err && (
+            <p role="alert" className="text-danger">
+              {err}
+            </p>
+          )}
+        </>
+      ) : (
+        <p className={note}>The main agent answers this thread using its memory.</p>
+      )}
+      <p className="mt-2">
         <Link to="/memory" className="text-accent-text underline">
           Memory
         </Link>

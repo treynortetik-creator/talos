@@ -173,7 +173,8 @@ extension Supervisor {
       notice: { line in
         // told once per run, whichever start says it first (Main and the threads share the claim)
         if OsSandboxLaunch.firstTold(talosHome: self.talosAppHome, line: line) { _ = self.postToPhone { _ in line } }
-      })
+      },
+      nyx: .init(trusted: OsSandboxLaunch.recordedBridge(talosHome: talosAppHome, home: options.home)))
     if let why = guarded.refusal { return why }
     // the bridge reads whether this launch carries the lock (only the owner's own `--settings` leaves it off)
     OsSandboxLaunch.recordMainLock(

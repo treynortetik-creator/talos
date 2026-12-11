@@ -30,6 +30,7 @@ import { runCli } from '../src/cli.ts'
 import { loadEnv, paths } from '../src/config.ts'
 import { buildGuardConfig, denyRules, guardDecision } from '../src/guards/rules.ts'
 import { candidatePath, joinServer, lockTestSeam, repairJoin, rotateGuard, takeJoinLock } from '../src/join-cli.ts'
+import { withRestart } from '../src/join-restart.ts'
 import { commitRotation, ensureBridgeKey, keyWriteTestSeam, prepareRotation, writeKeyFile } from '../src/keys.ts'
 import { joinLockStartTime } from '../src/proc-identity.ts'
 import { mintJoinCode } from '../src/relay/invite-cli.ts'
@@ -64,6 +65,7 @@ async function run(
     stdin?: string
     stream?: NodeJS.ReadableStream
     stdinMs?: number
+    restartBridge?: () => 'asked' | 'failed'
   } = {},
 ) {
   const home = opts.home ?? tempHome()
@@ -86,11 +88,18 @@ async function run(
         ...(opts.stdin !== undefined ? { readStdin: async () => opts.stdin as string } : {}),
         ...(opts.stream ? { stdin: opts.stream } : {}),
         ...(opts.stdinMs !== undefined ? { stdinTimeoutMs: opts.stdinMs } : {}),
+        ...(opts.restartBridge ? { restartBridge: opts.restartBridge } : {}),
       },
       relay: { fetch: opts.fetch ?? relayDescriptor },
     },
   )
-  return { code, out, err, home, json: out.length ? JSON.parse(out[out.length - 1] as string) : undefined }
+  return {
+    code,
+    out,
+    err,
+    home,
+    json: out.length && out[out.length - 1]?.startsWith('{') ? JSON.parse(out[out.length - 1] as string) : undefined,
+  }
 }
 
 /**
@@ -3612,6 +3621,30 @@ if (!parentClosed) {
     }
   })
 
+  test('a missing join route identifies an older release only when health confirms it', async () => {
+    for (const release of ['0.1.9', '0.1.18', '0.10.0', 'dev', undefined]) {
+      const requests: string[] = []
+      const f = (async (url: string, init: RequestInit) => {
+        requests.push(`${init.method ?? 'GET'} ${url}`)
+        return url.endsWith('/healthz') ? Response.json({ release }) : new Response('Not Found', { status: 404 })
+      }) as unknown as typeof fetch
+      const r = await run(['join', '--link', `https://relay.example.com/join#c=${CODE}`, '--json'], { fetch: f })
+      expect(requests).toEqual(['POST https://relay.example.com/bridge/join', 'GET https://relay.example.com/healthz'])
+      expect(r.code).toBe(1)
+      expect(r.json).toEqual(
+        release === '0.1.9'
+          ? {
+              ok: false,
+              code: 'relay_too_old',
+              release,
+              why: 'This server runs an older Talos (0.1.9). Ask whoever runs it to update it, then try the invite again.',
+            }
+          : { ok: false, why: "Can't reach that server. Check the link and your internet connection." },
+      )
+      expect(existsSync(join(r.home, 'bridge.env'))).toBe(false)
+    }
+  })
+
   test('a 429 says to wait a minute', async () => {
     const home = tempHome()
     const relay = fakeRelay(
@@ -3742,5 +3775,104 @@ describe('talos-app relay invite', () => {
       code: r.json.code,
     })
     expect(existsSync(join(r.home, 'bridge.key'))).toBe(false)
+  })
+})
+
+describe('talos-app join: the running bridge is restarted onto the new key (#1415)', () => {
+  const ok = (home: string) =>
+    fakeRelay(
+      () => home,
+      () => ({ ok: true, fp: 'x' }),
+    )
+  const link = (h: string) => ['join', '--link', `https://${h}.example.com/join#c=${CODE}`, '--json']
+
+  test('a --replace that succeeds asks for exactly one restart', async () => {
+    const home = tempHome()
+    await run(link('a'), { fetch: ok(home).f, home })
+    const restarts: string[] = []
+    const r = await run([...link('b'), '--replace'], {
+      fetch: ok(home).f,
+      home,
+      restartBridge: () => (restarts.push('restart'), 'asked' as const),
+    })
+    expect(r.json).toMatchObject({ ok: true, restart: 'asked' })
+    expect(restarts).toHaveLength(1)
+  })
+
+  test('the plain answer says a restart was asked for, not that it happened; a request that cannot be written says to restart by hand', async () => {
+    const home = tempHome()
+    await run(link('a'), { fetch: ok(home).f, home })
+    const plain = (b: string[], h: string) => run(b, { fetch: ok(h).f, home: h })
+    const asked = await plain(['join', '--link', `https://b.example.com/join#c=${CODE}`, '--replace'], home)
+    expect(asked.out.join('\n')).toBe('Joined b.example.com. Talos was asked to restart to use the new key.')
+    const home2 = tempHome()
+    await run(link('a'), { fetch: ok(home2).f, home: home2 })
+    mkdirSync(join(home2, 'agent-request.json')) // the request cannot be written here
+    const failed = await plain(['join', '--link', `https://b.example.com/join#c=${CODE}`, '--replace'], home2)
+    expect(failed.out.join('\n')).toBe('Joined b.example.com. Restart Talos to use the new key.')
+    const json = await plain([...link('b'), '--replace'], home2) // the same server again: nothing moved, nothing said
+    expect(json.json).toEqual({ ok: true, host: 'b.example.com', fp: expect.any(String) })
+  })
+
+  test('the same key but a changed relay address also asks for one restart', async () => {
+    const home = tempHome()
+    await run(link('a'), { fetch: ok(home).f, home })
+    const p = paths(home)
+    const asks: string[] = []
+    const r = await withRestart(p, { restartBridge: () => (asks.push('x'), 'asked') }, async () => {
+      writeFileSync(p.envFile, 'TALOS_APP_RELAY_URL=https://elsewhere.example.com\n')
+      return { ok: true as const }
+    })
+    expect(r.restart).toBe('asked')
+    expect(asks).toHaveLength(1)
+  })
+
+  test('the default route is the restart request the supervisor already reads (agent-request.json), with a live bridge in place', async () => {
+    const home = tempHome()
+    await run(link('a'), { fetch: ok(home).f, home })
+    writeFileSync(join(home, 'status.json'), '{}') // a bridge has run here
+    expect(existsSync(join(home, 'agent-request.json'))).toBe(false)
+    const r = await run([...link('b'), '--replace'], { fetch: ok(home).f, home })
+    expect(r.json.ok).toBe(true)
+    const req = JSON.parse(readFileSync(join(home, 'agent-request.json'), 'utf8'))
+    expect(req).toMatchObject({ v: 1, action: 'restart' })
+    expect(req.proof).toBeUndefined() // no owner's proof is claimed: the Mac's own restart check still decides
+  })
+
+  test('a failed join, a refused key, and a join that keeps the same key ask for none', async () => {
+    const home = tempHome()
+    await run(link('a'), { fetch: ok(home).f, home })
+    const restarts: string[] = []
+    const restartBridge = () => (restarts.push('restart'), 'asked' as const)
+    const down = (async () => {
+      throw new Error('offline')
+    }) as unknown as typeof fetch
+    await run([...link('b'), '--replace'], { fetch: down, home, restartBridge })
+    const refused = fakeRelay(
+      () => home,
+      () => ({ ok: true, fp: 'x' }),
+      200,
+      401,
+    )
+    await run([...link('b'), '--replace'], { fetch: refused.f, home, restartBridge })
+    await run(link('a'), { fetch: ok(home).f, home, restartBridge }) // the same server again: same key
+    expect(restarts).toHaveLength(0)
+    expect(existsSync(join(home, 'agent-request.json'))).toBe(false)
+  })
+
+  test('the first join on a computer with no key has no running bridge to move: no restart', async () => {
+    const restarts: string[] = []
+    const home = tempHome()
+    await run(link('a'), { fetch: ok(home).f, home, restartBridge: () => (restarts.push('restart'), 'asked' as const) })
+    expect(restarts).toHaveLength(0)
+  })
+
+  test('a restart request that cannot be written does not undo the join', async () => {
+    const home = tempHome()
+    await run(link('a'), { fetch: ok(home).f, home })
+    mkdirSync(join(home, 'agent-request.json')) // the request cannot be written here
+    const r = await run([...link('b'), '--replace'], { fetch: ok(home).f, home })
+    expect(r.json).toMatchObject({ ok: true, restart: 'failed' })
+    expect(readFileSync(join(home, 'bridge.env'), 'utf8')).toContain('https://b.example.com')
   })
 })

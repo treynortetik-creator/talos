@@ -289,7 +289,7 @@ public enum WorkerMcp {
   /// Talos's own locked one.
   public static func plan(
     allow: [String]?, lock: Lock? = nil, agentDir: String, cwd: String, home: String, claudeDir: String, talosHome: String, threadId: String,
-    configDirSet: Bool = false
+    configDirSet: Bool = false, nyx: NyxEntry.Env? = nil
   ) -> Plan? {
     let agent = object(at: agentDir + "/.mcp.json")
     let talos = agent.flatMap { table($0["mcpServers"])[appName] }
@@ -352,6 +352,11 @@ public enum WorkerMcp {
       servers[name] = def
       allowed.append(name)
     }
+    // Talos's own Nyx entry, for an agent the owner approved: it never comes from the owner's catalog, so no list or proposal can add it
+    let nyxEntry = NyxEntry.build(
+      talosHome: talosHome, agent: threadId, lock: lock.map { ($0.ctx.launcher, $0.ctx.mcpCwd) }, trusted: nyx?.trusted,
+      writable: lock.map { $0.ctx.writable } ?? nyx?.writable)
+    if let nyxEntry { servers[NyxEntry.server] = nyxEntry }
     // the servers that exist for main or for this folder, less the ones the list opens
     var known = Set(cat.keys).union(entries(cwd: agentDir, home: home, claudeDir: claudeDir, configDirSet: configDirSet).keys)
     known.subtract(allowed)
@@ -363,6 +368,7 @@ public enum WorkerMcp {
       var seen = Set<String>()
       rules = rules.filter { seen.insert($0).inserted }
     }
+    if nyxEntry == nil, !rules.contains(NyxEntry.deny) { rules.append(NyxEntry.deny) }
     // every installed plugin whose servers are not on the list is off for this session
     let listed = Set(allowed.compactMap { n -> String? in
       let p = n.split(separator: ":", omittingEmptySubsequences: false)

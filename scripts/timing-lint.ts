@@ -223,6 +223,7 @@ const defaultTimeout = (r: Runner, file: string) =>
 // ---- files ---------------------------------------------------------------------------------------------------------------
 export function isTestFile(file: string): boolean {
   if (/(^|\/)(node_modules|fixtures)\//.test(file) || /\.d\.ts$/.test(file)) return false
+  if (file.startsWith('apps/nyx/')) return false // Nyx-owned: runs in the nyx CI job (its own npm project and test conventions)
   if (/^kit\/scripts\/test-[^/]+\.sh$/.test(file)) return true
   if (/(^|\/)[A-Za-z]*Tests?\/.*\.swift$/.test(file)) return true // the (d) skip rule only: lintSource sends Swift there
   if (!/\.(m?ts|tsx)$/.test(file)) return false

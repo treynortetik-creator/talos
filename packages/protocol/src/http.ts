@@ -50,7 +50,18 @@ export type RouteAuth =
   // POST /bridge/join: no cookie and no bridge signature (the Mac has no trusted key yet). The credential is a one-time join
   // code plus the new key's own signature over it (talos-join/1|<relay host>|<code>). One route.
   | 'join-code'
-export type RouteOwner = 'WP-N0' | 'WP1' | 'WP2' | 'WP3' | 'WP4' | 'WP8' | 'WP-V1' | 'WP-V4' | 'ORG-PAGES' | 'BYOR'
+export type RouteOwner =
+  | 'WP-N0'
+  | 'WP1'
+  | 'WP2'
+  | 'WP3'
+  | 'WP4'
+  | 'WP8'
+  | 'WP-V1'
+  | 'WP-V4'
+  | 'ORG-PAGES'
+  | 'BYOR'
+  | 'NYX'
 
 // ---- shared pieces ----------------------------------------------------------------------------------------------
 
@@ -881,6 +892,14 @@ export const routes = {
   },
   ...peerLinkRouteDefs,
   ...orgPageRouteDefs,
+  nyxCallback: {
+    id: 'nyxCallback',
+    method: 'GET',
+    path: '/oauth/nyx',
+    auth: 'none',
+    owner: 'NYX',
+    note: "the browser's return from Nyx sign-in; the one-time `state` a Mac registered over nyx.connect is the credential. Answers a fixed plain page, never the query",
+  },
   aasa: {
     id: 'aasa',
     method: 'GET',

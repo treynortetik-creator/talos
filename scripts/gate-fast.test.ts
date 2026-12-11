@@ -236,6 +236,10 @@ describe('gate.sh --fast falls back to the full gate, and says why', () => {
     ['a gate input', { 'scripts/new-tool.sh': '#\n' }, 'is a gate input'],
     ['a package.json', { 'apps/bridge/package.json': '{}\n' }, 'is a gate input'],
     ['a lock file', { 'apps/x/bun.lock': 'x\n' }, 'keep-out list'],
+    ['a root package-lock.json', { 'package-lock.json': '{}\n' }, 'keep-out list'],
+    ['an apps/web package-lock.json', { 'apps/web/package-lock.json': '{}\n' }, 'keep-out list'],
+    ['a package-lock.json deeper in Nyx', { 'apps/nyx/web/x/package-lock.json': '{}\n' }, 'keep-out list'],
+    ['a look-alike of the Nyx folder', { 'apps/nyx2/package-lock.json': '{}\n' }, 'keep-out list'],
     ['a tsconfig', { 'apps/web/tsconfig.json': '{}\n' }, 'is a gate input'],
     ['the protocol', { 'packages/protocol/src/frames.ts': 'x\n' }, 'keep-out list'],
     ['a bridge guard', { 'apps/bridge/src/guards/hook.ts': 'x\n' }, 'keep-out list'],
@@ -260,6 +264,13 @@ describe('gate.sh --fast falls back to the full gate, and says why', () => {
     // and the plan is the full gate's own, step for step
     const full = r.plan().lines
     expect(r.plan('--fast').lines.slice(1)).toEqual(full)
+  })
+
+  it("Nyx's two npm locks are not kept out by the lock rule (the nyx CI job owns them)", () => {
+    for (const f of ['apps/nyx/package-lock.json', 'apps/nyx/web/package-lock.json']) {
+      const c = choice(repo(), { [f]: '{}\n' })
+      expect(c, f).not.toContain('keep-out list')
+    }
   })
 
   it('a deleted bridge file: the scan cannot follow a file that is gone', () => {
@@ -311,6 +322,24 @@ describe('gate.sh --fast falls back to the full gate, and says why', () => {
         'full-gate: scripts/gate-fast-keepout.txt is missing or empty at the base, so the keep-out list cannot be read',
       )
     }
+  })
+
+  it('an empty ! exception line excepts nothing, in both counts: a lock still forces the full gate and the counts agree', () => {
+    const r = repo()
+    r.put('scripts/gate-fast-keepout.txt', `${readFileSync(join(r.T, 'scripts/gate-fast-keepout.txt'), 'utf8')}!\n! \n`)
+    r.git('add', '-A')
+    r.git('commit', '-qm', 'list')
+    const base = r.git('rev-parse', 'HEAD')
+    r.commit({ 'apps/web/package-lock.json': '{}\n' })
+    const p = spawnSync('bash', ['scripts/gate.sh', '--plan', '--fast', '--base', base], {
+      cwd: r.T,
+      env,
+      encoding: 'utf8',
+    })
+    expect(p.stderr).not.toContain('plan-check:')
+    expect(p.stdout.split('\n')[0]).toBe(
+      'full-gate: apps/web/package-lock.json is on the keep-out list (scripts/gate-fast-keepout.txt)',
+    )
   })
 
   it("the lists are the base's: a change that empties the keep-out list is still kept out by it", () => {

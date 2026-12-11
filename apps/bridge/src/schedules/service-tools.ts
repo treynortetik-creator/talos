@@ -178,6 +178,8 @@ export function toolRunDoneQueued(
         }
         return yes('late: noted on the closed run')
       }
+      if (this.sidecar.note(a.runId)?.ran_in_main_for && !this.sidecar.inflightOf(a.runId))
+        return yes('not started: call schedule_run_start with this run_id, then schedule_run_done')
       return yes('not yours: this run belongs to another session or is not running')
     }
     const note = this.sidecar.note(a.runId)

@@ -719,9 +719,11 @@ describe('SettingsScreen', () => {
       stubStatus()
       const view = at(client, `/settings/${id}`)
       await waitFor(() => expect(document.querySelector('section')).toBeTruthy())
-      // the driving rows and microphone choice are per-device preferences, not synced config: they stay usable
+      // Chat sounds, driving rows and the microphone choice are device settings and stay usable offline.
+      const sounds = id === 'notifications' ? screen.getByRole('switch', { name: 'Chat sounds' }) : null
+      if (sounds) expect((sounds as HTMLButtonElement).disabled).toBe(false)
       const sw = [...view.container.querySelectorAll('[role="switch"], select, textarea, input[type="url"]')].filter(
-        (el) => !el.closest('[data-testid="driving-row"]'),
+        (el) => el !== sounds && !el.closest('[data-testid="driving-row"]'),
       )
       expect(sw.length, id).toBeGreaterThan(0)
       for (const el of sw)

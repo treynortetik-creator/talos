@@ -5,6 +5,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
+import { bridgeIdentity } from '../bridge-identity.ts'
+import { paths } from '../config.ts'
 import { processStartTime } from '../proc-identity.ts'
 import { REPO_DIR, resolveVersion } from '../version.ts'
 import { holdsLock } from './lock.ts'
@@ -14,6 +16,8 @@ type Live = {
   client: Client
   transport: StdioClientTransport
   launch: string
+  /** The key id and relay address the bridge started with (ids only): a join that changes them leaves it signing with the old ones. */
+  identity: string
   start: string | null
   /** Set when the bridge process went away on its own; the entry stays only so the next attach knows to relaunch. */
   dead?: boolean
@@ -34,6 +38,8 @@ class Cancelled extends Error {
     super('The bridge launch was cancelled.')
   }
 }
+
+const identityNow = async (home: string) => JSON.stringify(await bridgeIdentity(paths(home)))
 
 export class MainBridge {
   private live?: Live
@@ -97,7 +103,15 @@ export class MainBridge {
   private async launchBridge(params: Params, launch: string, build: string, home: string, gen: number) {
     const client = new Client({ name: 'talos-supervisor', version: '1' })
     const transport = this.makeTransport(params)
-    const live: Live = { client, transport, launch, start: null, since: Date.now(), ready: false }
+    const live: Live = {
+      client,
+      transport,
+      launch,
+      identity: await identityNow(home),
+      start: null,
+      since: Date.now(),
+      ready: false,
+    }
     this.live = live
     this.last = { params, build, launch, home }
     client.onclose = () => {
@@ -110,6 +124,7 @@ export class MainBridge {
       await client.connect(transport)
       live.start = transport.pid === null ? null : this.startOf(transport.pid)
       if (!live.start) throw new Error('The supervisor could not verify the bridge process.')
+      if (live.identity.includes('"key":""')) live.identity = await identityNow(home) // a first start makes its key now
       if (this.gen !== gen) throw new Cancelled()
     } catch (error) {
       if (this.live === live) this.live = undefined
@@ -180,7 +195,9 @@ export class MainBridge {
     const launch = JSON.stringify([params, build])
     await this.serial(async () => {
       const live = this.live
-      if (build && live?.ready && !live.dead && live.transport.pid && live.launch === launch) return
+      if (build && live?.ready && !live.dead && live.transport.pid && live.launch === launch) {
+        if (live.identity === (await identityNow(home))) return
+      }
       const relaunching = !!live?.dead && live.launch === launch
       const waited = this.waited
       // the old bridge goes, and so does a timer that would relaunch it; Main's session ends below with the new one

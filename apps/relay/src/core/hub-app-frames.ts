@@ -156,6 +156,8 @@ export const appFrames = {
       // which folders Memory's Notes show (frames-memory-roots.ts): the list and the save go to the Mac and back, never stored
       case 'memory.folders':
       case 'memory.roots_set':
+      // the Memory view's read of Nyx (frames-nyx-read.ts): the ask and the answer go to the Mac and back, snippets never stored here
+      case 'nyx.read':
         if (!this.ownerDeviceOk(a, frame.device_id, frame.id)) return
         return this.ephemeral.onRequest(a.id, frame, raw)
       // MCP Apps (spec M3.4): signed, never stored or replayed, answered to this socket only

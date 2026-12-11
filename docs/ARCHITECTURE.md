@@ -36,6 +36,7 @@ plugin are the two parts that are not.
 | `apps/bridge`           | The Mac side (Bun): MCP channel server, local history, media, TTS, device pins, the `talos-app` command.   |
 | `apps/mobile`           | The iPhone app: a Capacitor shell that loads the web app from the relay.                                   |
 | `apps/desktop`          | The Mac menu-bar app (Swift, built with Swift Package Manager, not pnpm). See `docs/desktop.md`.           |
+| `apps/nyx`              | The Nyx memory service (Node, Postgres): its own npm project and CI job, outside the pnpm workspace.       |
 | `e2e`                   | End-to-end suite: the built relay, the built app and the real bridge together.                             |
 | `plugins/talos-app-mod` | Optional Claude Code plugin that gives the bridge a closer view of the session. See its README.            |
 

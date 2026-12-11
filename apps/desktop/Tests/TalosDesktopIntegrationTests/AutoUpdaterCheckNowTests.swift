@@ -111,6 +111,45 @@ struct AutoUpdaterCheckNowTests {
     #expect(seen.get().last == .off, "the menu's own check says why nothing happened")
   }
 
+  /// #1323: Install this update with the setting off fetches and readies this one release; the timer's next look keeps it (it is not
+  /// dropped as "switched off"), and the setting itself stays off.
+  @Test func switchedOffInstallThisUpdateReadiesThisOneAndTheSettingStaysOff() throws {
+    let r = try Rig()
+    try r.publish()
+    r.on.set(false)
+    let (seen, tweak) = Self.recorder()
+    let u = r.updater(hooks: tweak)
+    u.installOnce()
+    u.queue.sync {}
+    #expect(seen.get().last == .ready(version: "1.5.0"), "\(seen.get())")
+    #expect(r.downloads.get() == 1)
+    u.tick()
+    #expect(u.status == .ready(version: "1.5.0"), "a look while off keeps the update the owner asked for")
+    #expect(!r.on.get())
+  }
+
+  /// Install this update ends with its own try: a wait that gives up drops the download, and the setting being off holds from then on (no
+  /// later check, fetch or install happens by itself).
+  @Test func installThisUpdateThatGivesUpLeavesUpdatesOff() throws {
+    let r = try Rig()
+    try r.publish()
+    r.on.set(false)
+    r.busy.set(["main busy"])
+    let u = r.updater()
+    u.installOnce()
+    u.queue.sync {}
+    #expect(r.downloads.get() == 1)
+    r.clock.edit { $0 += AutoUpdate.quietCap }
+    u.tick()
+    #expect(r.audit().contains("gave_up_waiting version=1.5.0"))
+    r.busy.set([])
+    r.clock.edit { $0 += AutoUpdate.checkEvery + 60 }
+    u.tick()
+    u.tick()
+    #expect(r.downloads.get() == 1 && r.spawns.get().isEmpty, "switched off: nothing more by itself")
+    #expect(u.status == .off || u.status == .idle, "\(u.status)")
+  }
+
   // MARK: the window's live state
 
   @Test func theWindowSeesCheckingDownloadingThenReady() throws {
@@ -406,6 +445,47 @@ struct AutoUpdaterCheckNowTests {
     #expect(waited >= AutoUpdate.quietCap, "and not before: \(waited) s")
     #expect(u.status == .failed(line: AutoUpdate.busyLine("1.5.0", old: "1.4.0"), logPath: u.logPathForOwner))
     #expect(r.head() == r.a && r.branch() == "main" && r.spawns.get().isEmpty, "the clone is back")
+  }
+
+  @Test func updateNowGoesAheadWhenMainRunsOnTheSdkAndSaysSoFirst() throws {
+    let r = try Rig()
+    try r.publish()
+    r.healthyNow.set(false)  // on the SDK this app has no Main of its own
+    let u = r.updater(realSwap: true, hooks: { $0.sdkMainUp = { true } })
+    u.tick()
+    u.updateNow()
+    u.queue.sync {}
+    for _ in 0..<6 { Self.step(r, u) }
+    #expect(r.spawns.get().count == 1, "the swap started")
+    #expect(r.posts.get().last == AutoUpdate.sdkRestartLine, "\(r.posts.get())")
+    if case .failed = u.status { Issue.record("failed: \(u.status)") }
+  }
+
+  @Test func updateNowStillStopsOnTheSdkWhenItsMainIsDown() throws {
+    let r = try Rig()
+    try r.publish()
+    r.healthyNow.set(false)
+    let u = r.updater(realSwap: true, hooks: { $0.sdkMainUp = { false } })
+    u.tick()
+    u.updateNow()
+    u.queue.sync {}
+    for _ in 0..<6 { Self.step(r, u) }
+    #expect(r.spawns.get().isEmpty)
+    #expect(u.status == .failed(line: AutoUpdate.notHealthyLine, logPath: u.logPathForOwner))
+  }
+
+  @Test func theAutomaticUpdateStillPostponesOnTheSdk() throws {
+    let r = try Rig()
+    try r.publish()
+    r.healthyNow.set(false)
+    let u = r.updater(hooks: { $0.sdkMainUp = { true } })
+    for _ in 0..<12 {
+      u.tick()
+      r.clock.edit { $0 += 30 }
+    }
+    #expect(r.spawns.get().isEmpty, "never swapped")
+    #expect(r.audit().contains("postponed version=1.5.0 why=this app is not healthy itself"))
+    #expect(!r.posts.get().contains(AutoUpdate.sdkRestartLine))
   }
 
   @Test func updateNowStillStopsWhenThisAppIsNotHealthy() throws {

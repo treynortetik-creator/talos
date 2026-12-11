@@ -69,6 +69,16 @@ public final class LoadedAtlas {
     return .success(a)
   }
 
+  /// Loads `preferred`; if that fails and it is not the `fallback`, loads the fallback instead. A broken Christmas set never costs
+  /// the plain character, and says nothing. The folder that was used comes back with the result. If the fallback fails too, its error
+  /// is the one returned.
+  public static func load(preferring preferred: URL, fallback: URL, scale: Int, mini: Bool) -> (directory: URL, result: Result<LoadedAtlas, LoadError>) {
+    let first = load(directory: preferred, scale: scale, mini: mini)
+    if case .success = first { return (preferred, first) }
+    guard preferred != fallback else { return (preferred, first) }
+    return (fallback, load(directory: fallback, scale: scale, mini: mini))
+  }
+
   private init(manifest: CompanionAtlas, directory: URL, scale: Int) {
     self.manifest = manifest
     self.directory = directory

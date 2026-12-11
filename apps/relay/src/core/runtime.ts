@@ -16,6 +16,7 @@ import { Hub } from './hub.ts'
 import { closeBridgeNotOnKey } from './hub-bridge-conn.ts'
 import { createLogger, logHashKeyFor } from './log.ts'
 import { FileMediaStore } from './media.ts'
+import { registerNyxSignIn } from './nyx-signin.ts'
 import { pagesBytes, sweepPages } from './pages-store.ts'
 import { CorePush, createWebPushTransport, NoopTransport } from './push.ts'
 import { type ApnsSender, apnsConfigFromEnv, createApnsSender } from './push-apns.ts'
@@ -250,6 +251,7 @@ export function createRelayServices(opts: CreateOptions): RelayServices {
     env,
     onBridgeKeyRotated: (newKeyId) => closeBridgeNotOnKey(hubDeps, newKeyId),
   }
+  registerNyxSignIn(services) // the Mac's pending Nyx sign-ins (the browser's return is GET /oauth/nyx, routes.ts)
   runtimes.set(services, {
     attest,
     sessionWait,

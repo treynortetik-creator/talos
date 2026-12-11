@@ -98,7 +98,7 @@ extension ProcessRunner {
     var attr: posix_spawnattr_t?
     posix_spawnattr_init(&attr)
     defer { posix_spawnattr_destroy(&attr) }
-    posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT))
+    ChildSignals.configure(&attr, flags: POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT)
     posix_spawnattr_setpgroup(&attr, 0)  // a new group led by the child
     var fa: posix_spawn_file_actions_t?
     posix_spawn_file_actions_init(&fa)

@@ -88,8 +88,9 @@
 # a release older than HEAD is refused as "older-release".
 # The checkout's own files steer git as well (config keys, .git/info/attributes, grafts, refs/replace, a .git that is a link), so before
 # any other git call preflight() refuses a checkout that is not a plain clone (why "checkout-config"): .git a real folder, every key of
-# its own config on a short list, none of those control files, --show-toplevel the checkout itself. The clean check also sees ignored
-# files and assume-unchanged / skip-worktree entries. The release's commit is fetched only from --repo-url (an https address the app
+# its own config on a short list, none of those control files, --show-toplevel the checkout itself. The clean check also sees files hidden
+# by .git/info/exclude, a planted .gitignore, and assume-unchanged / skip-worktree entries (what the tracked .gitignore files ignore is
+# left alone: `clean`). The release's commit is fetched only from --repo-url (an https address the app
 # gives), never from the checkout's own remote. This is a TRIPWIRE for the git path: the main protection is the write guard on the
 # checkout's folder (kit/hooks/pre-tool-guard.py, apps/bridge/src/guards/rules.ts); the real fix is the sha256-pinned release tarball
 # (the archive checkout, which has no .git at all).
@@ -264,14 +265,26 @@ deps() {
     if [ "${TALOS_JS_RUNTIME:-}" = bun ] || ! command -v pnpm >/dev/null 2>&1; then TALOS_NO_HOOKS=1 bun install --frozen-lockfile --ignore-scripts </dev/null
     else pnpm install --frozen-lockfile </dev/null; fi )
 }
-# Clean: no change, no untracked file, no ignored file but node_modules (what the install makes), and no entry git was told to skip
-# (assume-unchanged shows as a lower-case tag in ls-files -v, skip-worktree as S).
+# Changes of its own: a tracked file changed, a file the repo's own TRACKED .gitignore files do not ignore (so .git/info/exclude hides
+# nothing), an untracked .gitignore in any case (it could hide the rest; the Mac's disk reads .GITIGNORE as one), or an assume-unchanged /
+# skip-worktree entry (a lower-case tag in ls-files -v, or S). What those .gitignore files
+# ignore is left alone (#1322): node_modules, the local relay's apps/web/dist and apps/relay/dist, __pycache__, .env files; checking out
+# the release keeps them. CLEAN_WHAT names the first few for the refusal. Any step that fails (git, awk, tr) is a refusal.
 clean() {
-  local out
-  out="$(g -c core.untrackedCache=false status --porcelain --untracked-files=all --ignored --ignore-submodules=all 2>/dev/null)" || return 1
-  [ -z "$(printf '%s\n' "$out" | "$GREP" -v -E '^!! (.*/)?node_modules(/|$)')" ] || return 1
+  local out bad
+  CLEAN_WHAT=""
+  out="$(g -c core.untrackedCache=false status --porcelain --untracked-files=no --ignore-submodules=all 2>/dev/null)" || return 1
+  bad="$(printf '%s\n' "$out" | "$AWK" 'length { print substr($0, 4) }')" || return 1
+  out="$(g ls-files --others --exclude-per-directory=.gitignore 2>/dev/null)" || return 1
+  bad="$bad"$'\n'"$out"
+  # -z: no quoting (a quoted "caf\303\251/.gitignore" would not end in the name); a newline in a name only splits it, and the last piece
+  # still ends in .gitignore. Matched without case.
+  out="$(g ls-files -z --others --ignored --exclude-per-directory=.gitignore 2>/dev/null | "$TR" '\0' '\n'; p=("${PIPESTATUS[@]}"); [ "${p[0]}" = 0 ] && [ "${p[1]}" = 0 ])" || return 1
+  bad="$bad"$'\n'"$(printf '%s\n' "$out" | "$AWK" '{ l = tolower($0) } l ~ /(^|\/)\.gitignore$/ && l !~ /(^|\/)node_modules\//')" || return 1
   out="$(g ls-files -v 2>/dev/null)" || return 1
-  ! printf '%s\n' "$out" | "$GREP" -q -E '^[a-zS] '
+  bad="$bad"$'\n'"$(printf '%s\n' "$out" | "$AWK" '/^[a-zS] / { print substr($0, 3) }')" || return 1
+  CLEAN_WHAT="$(printf '%s\n' "$bad" | "$AWK" 'length { n++; gsub(/[^ -~]/, "?"); if (n <= 3) w = w (n > 1 ? ", " : "") $0 } END { if (n > 3) w = w " and " n - 3 " more"; print w }')" || return 1
+  [ -z "$CLEAN_WHAT" ]
 }
 
 # Whether REF (a branch, or a commit) is the release's commit or in its history. With no --commit there is nothing to compare with.
@@ -548,7 +561,7 @@ if [ "$ARCHIVE" != 1 ] && ! preflight; then
 fi
 
 if [ "$MODE" = preflight ]; then
-  clean || { result false dirty; say "the checkout has changes of its own (or hides some); nothing was changed" >&2; exit 20; }
+  clean || { result false dirty; say "the checkout $CHECKOUT has changes of its own (or hides some): ${CLEAN_WHAT:-unreadable}; nothing was changed" >&2; exit 20; }
   result true; say "the checkout is a plain clone with no changes of its own"; exit 0
 fi
 
@@ -560,7 +573,7 @@ fi
 
 if [ "$MODE" = prepare ]; then
   # A checkout with nothing of its own changed: an edited install.sh would decide the swap.
-  clean || { result false dirty; say "the checkout has changes of its own; nothing was changed" >&2; exit 20; }
+  clean || { result false dirty; say "the checkout $CHECKOUT has changes of its own: ${CLEAN_WHAT:-unreadable}; nothing was changed" >&2; exit 20; }
   OLD_REF="$(g symbolic-ref --quiet --short HEAD 2>/dev/null || g rev-parse HEAD)"
   # The release's commit, from the public repo (fetched while the app waited; once more here if it is not there).
   if ! g cat-file -e "$COMMIT^{commit}" 2>/dev/null; then
@@ -625,7 +638,7 @@ if [ "$ARCHIVE" = 1 ]; then
   if [ "$rc" != 0 ]; then fail_back checkout; say "could not move $NEXT into place" >&2; exit 21; fi
   say "$NEXT is now $CHECKOUT (the one before is $PREV)"
 elif [ "$(g rev-parse HEAD 2>/dev/null)" != "$COMMIT" ] || ! clean; then
-  fail_back checkout; say "the checkout is no longer the prepared commit, or has changes of its own" >&2; exit 21
+  fail_back checkout; say "the checkout $CHECKOUT is no longer the prepared commit, or has changes of its own${CLEAN_WHAT:+: $CLEAN_WHAT}" >&2; exit 21
 fi
 # The release's own install.sh: it checks the zip again (sha256, codesign, Gatekeeper, the team), quits Talos, swaps with the old
 # copy kept, and opens the new one. A failure there leaves the old app in place (install.sh's own rule).

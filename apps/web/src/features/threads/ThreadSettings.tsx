@@ -1,8 +1,10 @@
 // Entry points to thread settings: the "..." menu in a thread's header (it opens the thread's Overview page, overview/), and
 // "New thread" (the create sheet, manage/ThreadEditor.tsx).
-import type { ThreadT } from '@talos-app/protocol'
+import { SUBTHREADS_FEATURE, type ThreadT, threadSessionsAllowed } from '@talos-app/protocol'
 import { type RefObject, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
+import { useTalos } from '../../lib/client.ts'
+import { useFeature } from '../../lib/v2Client.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconBook, IconBug, IconMore, IconPlus, IconSettings, IconTerminal } from '../../ui/icons.tsx'
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover.tsx'
@@ -36,6 +38,11 @@ export const THREAD_MENU_TEXT = {
  * and the palette, where the owner did not find it). The reporter takes its picture once the menu has closed.
  */
 export function ThreadSettings({ thread, paneRows = false }: { thread: ThreadT; paneRows?: boolean }) {
+  const [sideChat, setSideChat] = useState(false)
+  const subthreads = useFeature(SUBTHREADS_FEATURE)
+  const sessionsOn = useTalos((s) => !!s.config && threadSessionsAllowed(s.config))
+  const canStartSideChat =
+    subthreads === 'on' && sessionsOn && !thread.parent_id && !thread.archived && thread.kind !== 'system'
   const panes = usePaneMenuItems(thread.id)
   const nav = useNavigate()
   const [menu, setMenu] = useState(false)
@@ -82,6 +89,20 @@ export function ThreadSettings({ thread, paneRows = false }: { thread: ThreadT; 
               <IconSettings width={18} height={18} aria-hidden="true" />
               {THREAD_MENU_TEXT.settings}
             </button>
+            {canStartSideChat && (
+              <button
+                type="button"
+                role="menuitem"
+                className={item}
+                onClick={() => {
+                  setMenu(false)
+                  setSideChat(true)
+                }}
+              >
+                <IconPlus width={18} height={18} aria-hidden="true" />
+                Start a side chat
+              </button>
+            )}
             {/* the header had no room to show the panes by name: they are here */}
             {paneRows &&
               panes.map((p) => (
@@ -138,6 +159,16 @@ export function ThreadSettings({ thread, paneRows = false }: { thread: ThreadT; 
           </div>
         </PopoverContent>
       </Popover>
+      {canStartSideChat && sideChat && (
+        <ThreadEditor
+          key={thread.id}
+          parent={thread}
+          open
+          onOpenChange={setSideChat}
+          onCreated={(id) => nav(`/t/${id}`)}
+          onCloseAutoFocus={backTo(btn)}
+        />
+      )}
       {curtainOn && (
         <CurtainSheet threadId={thread.id} open={curtain} onOpenChange={setCurtain} onCloseAutoFocus={backTo(btn)} />
       )}

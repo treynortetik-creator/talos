@@ -45,3 +45,8 @@
 ^apps/[^/]+/src/	-	d_rjxnk4xufxem5xago5zd
 # Talos message ids (m_ then a ULID) have no place in public docs. docs/SPEC.md keeps made-up ids in its frame examples.
 ^docs/	-	m_01[0-9A-Z]{20,}	^docs/SPEC\.md:
+# Nyx accepts wiki imports. Keep local vault locations and dated journal entries out of the source tree.
+^apps/nyx/	i	obsidian://(open|advanced-uri)\?|[/\\]([^/\\]*[[:blank:]])?vaults?[/\\]|[/\\]\.obsidian[/\\]
+^apps/nyx/	i	#{1,6}[[:blank:]]+(daily note|personal journal|daily journal|diary entry)[^[:alnum:]]+[0-9]{4}-[0-9]{2}-[0-9]{2}
+# Literal wiki links belong in generated import input. A pasted fixture, including JSON or SQL, is a hit.
+^apps/nyx/(.*/)?fixtures?(/|\.)	-	\[\[[^][]+\]\]

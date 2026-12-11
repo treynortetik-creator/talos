@@ -89,7 +89,8 @@ extension Supervisor {
     permissionPendingTick(now)
     if phase != .starting { recovery.postColdStart = false }
     guard !recovery.restoreInFlight else { return }
-    let file = AgentRequestFile.read(path: requestPath)
+    // On the SDK the bridge's helper runs Main and is the one that can restart it: it takes agent-request.json, and this copy must not eat it.
+    let file: AgentRequestFile = mainRuntime.active == .sdk ? .absent : AgentRequestFile.read(path: requestPath)
     // Only the copy that holds the session lock acts, so a second copy of the app never restarts or restores behind the first.
     guard holdsSessionLock || (file != .absent && tryLock()) else { return }
 

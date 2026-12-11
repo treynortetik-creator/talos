@@ -286,12 +286,29 @@ public struct CompanionAtlas: Equatable, Sendable {
 
   // MARK: where the files are
 
+  /// Whether the Christmas set is in season: December 1 to 26 inclusive by `calendar` (the local one unless a test injects it). The
+  /// same window as the web's `seasons` table in `mascotClips.ts`.
+  public static func inChristmasWindow(_ date: Date, calendar: Calendar = .current) -> Bool {
+    let c = calendar.dateComponents([.month, .day], from: date)
+    return c.month == 12 && (1...26).contains(c.day ?? 0)
+  }
+
   /// The folder holding `companion.json`: the app bundle's `Resources/companion`, then `TALOS_COMPANION_DIR` (for `swift run`).
-  /// nil means "no art", which the app shows as the app icon still.
-  public static func locate(bundleResources: URL?, environment: [String: String], exists: (URL) -> Bool) -> URL? {
+  /// nil means "no art", which the app shows as the app icon still. While `seasonal` is on, in the Christmas window, and the found
+  /// folder has a `christmas/companion.json`, that subfolder is returned instead (the same layout, hat on). Both Standard and Small
+  /// use it: the Christmas set has its own mini sheets.
+  public static func locate(
+    bundleResources: URL?, environment: [String: String], exists: (URL) -> Bool, date: Date, seasonal: Bool,
+    calendar: Calendar = .current
+  ) -> URL? {
     var candidates: [URL] = []
     if let b = bundleResources { candidates.append(b.appendingPathComponent("companion", isDirectory: true)) }
     if let e = environment["TALOS_COMPANION_DIR"], !e.isEmpty { candidates.append(URL(fileURLWithPath: e, isDirectory: true)) }
-    return candidates.first { exists($0.appendingPathComponent("companion.json")) }
+    guard let found = candidates.first(where: { exists($0.appendingPathComponent("companion.json")) }) else { return nil }
+    if seasonal, inChristmasWindow(date, calendar: calendar) {
+      let xmas = found.appendingPathComponent("christmas", isDirectory: true)
+      if exists(xmas.appendingPathComponent("companion.json")) { return xmas }
+    }
+    return found
   }
 }

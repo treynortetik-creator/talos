@@ -28,6 +28,7 @@ import { CliLine, runCliOp } from '../cli-ops.ts'
 import { settingsReadText } from '../config-propose/settings-read.ts'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import type { PublicKeyInfo } from '../keys.ts'
+import { nyxHeader } from '../nyx-agents/hub.ts'
 import { wakeFleetLead } from '../peer/fleet-arrival.ts'
 import { peerInProcessTree } from '../permission/always-tools.ts'
 import { recordedSupervisor } from '../permission/main-sdk-proof.ts'
@@ -257,6 +258,8 @@ export class HubServer {
     if (typeof raw === 'object' && raw !== null && (raw as { t?: unknown }).t === 'notify') return this.onNotify(c, raw)
     // a `talos-app` command asks for one named operation (cli-ops.ts), before the worker lines
     if (typeof raw === 'object' && raw !== null && (raw as { t?: unknown }).t === 'cli') return this.onCli(c, raw)
+    if (typeof raw === 'object' && raw !== null && (raw as { t?: unknown }).t === 'nyx_header')
+      return this.onNyxHeader(c, raw)
     const m = HubWorkerLine.safeParse(raw)
     if (!m.success) return c.thread ? undefined : this.refuse(c, 'bad_frame', 'not a hub line')
     const msg = m.data
@@ -573,6 +576,15 @@ export class HubServer {
       m.data.args,
     )
     this.write(c, result)
+    c.sock.end()
+  }
+
+  /** A Nyx headersHelper asks for its agent's header (nyx-agents/hub.ts). One line per connection; always answered. */
+  private async onNyxHeader(c: Conn, raw: unknown) {
+    if (c.perm || c.thread || c.cli) return
+    c.cli = true
+    const mainPids = () => this.ctx.permission.sessionPids
+    this.write(c, await nyxHeader({ ctx: this.ctx, workers: this.workers, mainPids }, c.peer_pid, raw))
     c.sock.end()
   }
 

@@ -3,7 +3,7 @@
 // so nothing here touches a real remote. The private list is a rule file in the source's scripts/ folder, never tracked.
 // gate-reads: scripts/publish-public.sh scripts/export-public.sh scripts/check-no-personal.sh scripts/denylist.generic.txt
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -32,7 +32,24 @@ const put = (root: string, path: string, text: string) => {
 // A private-list term assembled at run time, so this file itself carries nothing a list would flag
 const SECRET = ['Quill', 'mark', 'Labs'].join('')
 
-function world(opts: { privateList?: boolean; sourceExtra?: Record<string, string>; emptyPublic?: boolean } = {}) {
+// A synthetic Nyx tree: nested source, a fixture and the deploy guide, all invented for the test
+const NYX_FILES: Record<string, string> = {
+  'apps/nyx/src/core/server.ts': 'export const nyx = 1\n',
+  'apps/nyx/test/fixtures/sample.md': '# Sample page\n\nInvented text for a test.\n',
+  'apps/nyx/DEPLOY.md': '# Deploy\n\nSet the variables, start the stack, check health.\n',
+}
+// Prose that only a private rule knows about (no wiki syntax, no path), assembled at run time
+const PROSE = ['Quarterly', 'harbor', 'ledger', 'draft'].join(' ')
+
+function world(
+  opts: {
+    privateList?: boolean
+    privateRules?: string
+    sourceExtra?: Record<string, string>
+    emptyPublic?: boolean
+    exportInject?: boolean
+  } = {},
+) {
   const root = mkdtempSync(join(tmpdir(), 'pubpub-'))
   const src = join(root, 'src')
   mkdirSync(join(src, 'scripts'), { recursive: true })
@@ -43,7 +60,19 @@ function world(opts: { privateList?: boolean; sourceExtra?: Record<string, strin
   put(src, 'docs/SPEC.md', 'private spec\n') // in export-public.sh's EXCLUDE: never published
   put(src, 'docs/audits/a.md', 'an internal audit\n') // excluded too
   for (const [p, t] of Object.entries(opts.sourceExtra ?? {})) put(src, p, t)
-  if (opts.privateList !== false) put(src, 'scripts/personal-denylist.txt', `!^third_party/\t-\t${SECRET}\n`)
+  if (opts.privateList !== false)
+    put(src, 'scripts/personal-denylist.txt', `!^third_party/\t-\t${SECRET}\n${opts.privateRules ?? ''}`)
+  if (opts.exportInject) {
+    // the export step is wrapped: the real script runs, then INJECT_TEXT lands in INJECT_FILE of the export only
+    writeFileSync(join(src, 'scripts', 'export-real.sh'), readFileSync(join(here, 'export-public.sh')))
+    put(
+      src,
+      'scripts/export-public.sh',
+      // EXPORT_REAL names the real script: publish-public runs main's copy of this wrapper from a rules folder, not from
+      // scripts/, and a temp path written into a tracked file would trip the privacy check itself
+      `bash "$EXPORT_REAL" "$@" || exit $?\nmkdir -p "$(dirname "$1/$INJECT_FILE")"\nprintf '%s\\n' "$INJECT_TEXT" >> "$1/$INJECT_FILE"\n`,
+    )
+  }
   git(root, 'init', '-q', '-b', 'main', src)
   git(src, 'add', '-A')
   git(src, 'commit', '-q', '-m', 'source')
@@ -75,6 +104,22 @@ function world(opts: { privateList?: boolean; sourceExtra?: Record<string, strin
   }
   return { root, src, bare, work: join(root, 'work') }
 }
+const SIX = ['check', 'mod', 'browser', 'image', 'desktop', 'mobile']
+const passed = (job: string) =>
+  job === 'check' ? 'passed on delphi' : `skipped: no ${job} inputs changed since abc1234`
+const six = (over: Record<string, [string, string]> = {}): Array<[string, string, string]> =>
+  SIX.map((j) => [`local-ci/${j}`, ...(over[j] ?? ['success', passed(j)])] as [string, string, string])
+// Every HEAD needs six green, the tip too: unless a test brings its own gh, a stub answers six successes for any commit
+const defaultGh = (w: { root: string }) => {
+  const bin = join(w.root, 'gh-default')
+  mkdirSync(bin, { recursive: true })
+  const rows = six()
+    .map((r) => r.join('\\t'))
+    .join('\\n')
+  writeFileSync(join(bin, 'gh'), `#!/bin/sh\nprintf '${rows}\\n'\n`)
+  chmodSync(join(bin, 'gh'), 0o755)
+  return { PATH: `${bin}:${process.env.PATH}`, PUBLISH_CI_REPO: 'owner/repo' }
+}
 const publish = (
   w: ReturnType<typeof world>,
   o: {
@@ -87,7 +132,7 @@ const publish = (
   const checkout = o.checkout ?? w.src
   return spawnSync('bash', [join(checkout, 'scripts', 'publish-public.sh'), o.url ?? w.bare, o.work ?? w.work], {
     cwd: checkout,
-    env: { ...env, ...o.extraEnv },
+    env: { ...env, ...(o.extraEnv?.PATH ? {} : defaultGh(w)), ...o.extraEnv },
     encoding: 'utf8',
   })
 }
@@ -136,6 +181,33 @@ describe('publish-public.sh', () => {
     expect(git(join(w.work, 'public'), 'log', '-1', '--format=%(trailers:key=Talos-Source,valueonly)')).toBe(source)
   })
 
+  it('ships the Nyx tree: nested source, a fixture and the deploy guide are staged', () => {
+    const w = world({ sourceExtra: NYX_FILES })
+    const r = publish(w)
+    expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
+    const staged = git(join(w.work, 'public'), 'diff', '--cached', '--name-only').split('\n')
+    for (const f of Object.keys(NYX_FILES)) expect(staged, f).toContain(f)
+  })
+
+  // Injected into the export only: the source passes its own scan, so only step 4 can stop it, and before anything is staged.
+  const VAULT = ['~/Documents/', 'Obsidian Vault/', 'Notes.md'].join('')
+  const WIKI = ['[', '[Sample page]', ']'].join('')
+  it.each([
+    ['a vault path', 'apps/nyx/DEPLOY.md', `Import from ${VAULT}`],
+    ['a wikilink', 'apps/nyx/test/fixtures/sample.md', `See ${WIKI}`],
+    ['a private-denylist prose excerpt', 'apps/nyx/src/core/server.ts', `// ${PROSE} was agreed`],
+  ])('%s injected into the Nyx export stops it before staging', (_name, file, text) => {
+    const w = world({ sourceExtra: NYX_FILES, privateRules: `!^third_party/\t-\t${PROSE}\n`, exportInject: true })
+    const r = publish(w, {
+      extraEnv: { INJECT_FILE: file, INJECT_TEXT: text, EXPORT_REAL: join(w.src, 'scripts', 'export-real.sh') },
+    })
+    const out = `${r.stdout}${r.stderr}`
+    expect(r.status, out).toBe(1)
+    expect(out).toContain('found something in the export')
+    expect(out).not.toContain(PROSE)
+    expect(existsSync(join(w.work, 'public'))).toBe(false)
+  })
+
   it('refuses to start without the private list: nothing exported, nothing cloned', () => {
     const w = world({ privateList: false })
     const r = publish(w)
@@ -180,19 +252,21 @@ describe('publish-public.sh', () => {
     git(w.src, 'commit', '-q', '-m', 'not on origin')
     const r = publish(w)
     expect(r.status).toBe(2)
-    expect(r.stderr).toContain('HEAD is not origin/main')
+    expect(r.stderr).toContain('HEAD is not on origin/main')
     expect(existsSync(w.work)).toBe(false)
   })
 
-  describe('HEAD at origin/green instead of main (a snapshot needs no landing freeze)', () => {
-    const SIX = ['check', 'mod', 'browser', 'image', 'desktop', 'mobile']
-    const passed = (job: string) =>
-      job === 'check' ? 'passed on delphi' : `skipped: no ${job} inputs changed since abc1234`
+  describe('HEAD at an older six-green commit of main (origin/green or a release cut; a snapshot needs no landing freeze)', () => {
     // main moves on one commit past HEAD (c1); returns c1, c2 and a fake gh that answers statuses[sha] and logs every call
-    function moved(statuses: Record<string, Array<[string, string, string]>>) {
-      const w = world()
+    function moved(
+      statuses: Record<string, Array<[string, string, string]>>,
+      extra: Record<string, string> = {},
+      afterC1?: (src: string) => void,
+    ) {
+      const w = world({ sourceExtra: extra })
       const c1 = git(w.src, 'rev-parse', 'HEAD')
       put(w.src, 'apps/web/later.ts', 'export const y = 2\n')
+      afterC1?.(w.src)
       git(w.src, 'add', '-A')
       git(w.src, 'commit', '-q', '-m', 'later')
       const c2 = git(w.src, 'rev-parse', 'HEAD')
@@ -219,8 +293,6 @@ describe('publish-public.sh', () => {
         ghCalled: () => existsSync(join(w.root, 'gh-calls')),
       }
     }
-    const six = (over: Record<string, [string, string]> = {}): Array<[string, string, string]> =>
-      SIX.map((j) => [`local-ci/${j}`, ...(over[j] ?? ['success', passed(j)])] as [string, string, string])
     const setGreen = (w: ReturnType<typeof world>, sha: string) =>
       git(w.root, '--git-dir', join(w.root, 'src.git'), 'update-ref', 'refs/heads/green', sha)
 
@@ -237,21 +309,48 @@ describe('publish-public.sh', () => {
       expect(r.stdout).toContain(`Talos-Source: ${m.c1}`)
     })
 
-    it('an ancestor of main that is not green is refused, without reading statuses', () => {
-      const m = moved({ x: [] })
+    it('an ancestor of main with six successes is accepted when green is elsewhere (a release cut while main moved on)', () => {
+      const m = moved({})
+      writeFileSync(
+        join(m.w.root, `status-${m.c1}`),
+        `${six()
+          .map((r) => r.join('\t'))
+          .join('\n')}\n`,
+      )
       setGreen(m.w, m.c2) // green is elsewhere (main's head)
       const r = publish(m.w, { extraEnv: m.extraEnv })
-      expect(r.status).toBe(2)
-      expect(r.stderr).toContain('HEAD is not origin/main or origin/green')
-      expect(m.ghCalled()).toBe(false)
-      expect(existsSync(m.w.work)).toBe(false)
+      expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
+      expect(r.stdout).toContain(`Talos-Source: ${m.c1}`)
     })
 
-    it('no green branch at all is refused', () => {
+    it('an ancestor of main with six successes is accepted with no green branch at all', () => {
+      const m = moved({})
+      writeFileSync(
+        join(m.w.root, `status-${m.c1}`),
+        `${six()
+          .map((r) => r.join('\t'))
+          .join('\n')}\n`,
+      )
+      const r = publish(m.w, { extraEnv: m.extraEnv })
+      expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
+    })
+
+    it('a long status list (older statuses after the six) is read whole: no SIGPIPE exit 141 (Q-PPS)', () => {
+      // GitHub lists the newest statuses first, then every older one. Past a pipe buffer of rows, a reader that stops at
+      // the first match once left the writer to die of SIGPIPE, and pipefail plus set -e made the whole script exit 141.
+      const m = moved({})
+      const older = Array.from({ length: 4000 }, (_, i) => `report-ci/old-${i}\tsuccess\tpassed on runner ${i}`)
+      writeFileSync(join(m.w.root, `status-${m.c1}`), `${[...six().map((r) => r.join('\t')), ...older].join('\n')}\n`)
+      const r = publish(m.w, { extraEnv: m.extraEnv })
+      expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
+    })
+
+    it('an ancestor of main with no statuses is refused as not six-green', () => {
       const m = moved({})
       const r = publish(m.w, { extraEnv: m.extraEnv })
       expect(r.status).toBe(2)
-      expect(r.stderr).toContain('HEAD is not origin/main or origin/green')
+      expect(r.stderr).toContain('not six-green')
+      expect(existsSync(m.w.work)).toBe(false)
     })
 
     it('green with a missing, failed, pending or skipped-check status is refused, naming the job', () => {
@@ -321,6 +420,176 @@ describe('publish-public.sh', () => {
       expect(existsSync(join(w.root, 'gh-calls'))).toBe(false)
     })
 
+    // the public head as a snapshot made from `source`: an empty commit carrying the Talos-Source trailer
+    const stampPublic = (w: ReturnType<typeof world>, source: string) => {
+      const pub = join(w.root, 'stamp')
+      git(w.root, 'clone', '-q', w.bare, pub)
+      const c = spawnSync(
+        'git',
+        [
+          '-c',
+          'user.name=Snapshot Bot',
+          '-c',
+          'user.email=snap@example.org',
+          'commit',
+          '-q',
+          '--allow-empty',
+          '-m',
+          `snapshot\n\nTalos-Source: ${source}`,
+        ],
+        { cwd: pub, env },
+      )
+      if (c.status !== 0) throw new Error(String(c.stderr))
+      git(pub, 'push', '-q', 'origin', 'HEAD:main')
+    }
+
+    it("a six-green HEAD older than the public head's Talos-Source is refused: the public code never goes backwards", () => {
+      const m = moved({})
+      writeFileSync(
+        join(m.w.root, `status-${m.c1}`),
+        `${six()
+          .map((r) => r.join('\t'))
+          .join('\n')}\n`,
+      )
+      stampPublic(m.w, m.c2) // the public snapshot was already made from main's head
+      const r = publish(m.w, { extraEnv: m.extraEnv })
+      expect(r.status, `${r.stdout}${r.stderr}`).toBe(2)
+      expect(r.stderr).toContain('would move the public code backwards')
+      expect(existsSync(join(m.w.work, 'public', 'apps'))).toBe(false)
+    })
+
+    it("a HEAD newer than the public head's Talos-Source, or one naming a commit this repository lacks, is published", () => {
+      for (const prev of ['older', 'unknown']) {
+        const m = moved({})
+        // c2 is main's tip, and the tip needs six green too (#1321)
+        for (const c of [m.c1, m.c2]) {
+          writeFileSync(
+            join(m.w.root, `status-${c}`),
+            `${six()
+              .map((r) => r.join('\t'))
+              .join('\n')}\n`,
+          )
+        }
+        // older: the public snapshot was made from c1, and HEAD is c2, main's head and c1's child
+        git(m.w.src, 'checkout', '-q', '--detach', m.c2)
+        stampPublic(m.w, prev === 'older' ? m.c1 : 'f'.repeat(40))
+        const r = publish(m.w, { extraEnv: m.extraEnv })
+        expect(r.status, `${prev}: ${r.stdout}${r.stderr}`).toBe(0)
+        expect(r.stdout, prev).toContain(`Talos-Source: ${m.c2}`)
+      }
+    })
+
+    it("an older six-green commit is exported with main's newest EXCLUDE list: a path excluded later never ships (R1-1)", () => {
+      const m = moved({}, { 'docs/later-private.md': 'a doc that became private after this commit\n' }, (src) => {
+        const f = join(src, 'scripts', 'export-public.sh')
+        writeFileSync(
+          f,
+          readFileSync(f, 'utf8').replace('  "docs/SPEC.md"\n', '  "docs/SPEC.md"\n  "docs/later-private.md"\n'),
+        )
+      })
+      writeFileSync(
+        join(m.w.root, `status-${m.c1}`),
+        `${six()
+          .map((r) => r.join('\t'))
+          .join('\n')}\n`,
+      )
+      // the old commit's own list does not know the path: only main's tip does
+      expect(readFileSync(join(m.w.src, 'scripts', 'export-public.sh'), 'utf8')).not.toContain('later-private')
+      const r = publish(m.w, { extraEnv: m.extraEnv })
+      const out = `${r.stdout}${r.stderr}`
+      expect(r.status, out).toBe(0)
+      expect(existsSync(join(m.w.work, 'export', 'docs', 'later-private.md'))).toBe(false)
+      expect(existsSync(join(m.w.work, 'public', 'docs', 'later-private.md'))).toBe(false)
+      expect(git(join(m.w.work, 'public'), 'diff', '--cached', '--name-only')).not.toContain('later-private')
+      expect(out).toContain(`Talos-Source: ${m.c1}`)
+    })
+
+    it("an older six-green commit is checked against main's newest denylist: a later rule that matches its tree refuses it (R1-1)", () => {
+      const word = ['hush', 'puppy', 'token'].join('')
+      const m = moved({}, { 'apps/web/old.ts': `export const v = '${word}'\n` }, (src) => {
+        const f = join(src, 'scripts', 'denylist.generic.txt')
+        writeFileSync(f, `${readFileSync(f, 'utf8')}!^third_party/\t-\t${word}\n`)
+      })
+      writeFileSync(
+        join(m.w.root, `status-${m.c1}`),
+        `${six()
+          .map((r) => r.join('\t'))
+          .join('\n')}\n`,
+      )
+      const r = publish(m.w, { extraEnv: m.extraEnv })
+      expect(r.status, `${r.stdout}${r.stderr}`).toBe(1)
+      expect(`${r.stdout}${r.stderr}`).toContain('found something in this checkout')
+      expect(`${r.stdout}${r.stderr}`).not.toContain(word)
+      expect(existsSync(join(m.w.work, 'export'))).toBe(false)
+      expect(existsSync(join(m.w.work, 'public'))).toBe(false)
+    })
+
+    it("the checkout's own personal-denylist.txt still applies when PUBLISH_PRIVATE_LIST names another file (R1-1)", () => {
+      const m = moved({}, { 'docs/note.md': `built for ${SECRET}\n` })
+      writeFileSync(
+        join(m.w.root, `status-${m.c1}`),
+        `${six()
+          .map((r) => r.join('\t'))
+          .join('\n')}\n`,
+      )
+      // the checkout's list (written by world) holds SECRET; the one named in the environment holds something else
+      const other = join(m.w.root, 'other-list.txt')
+      writeFileSync(other, '!^third_party/\t-\tnothing-like-this-anywhere\n')
+      const r = publish(m.w, { extraEnv: { ...m.extraEnv, PUBLISH_PRIVATE_LIST: other } })
+      expect(r.status, `${r.stdout}${r.stderr}`).toBe(1)
+      expect(`${r.stdout}${r.stderr}`).toContain('found something in this checkout')
+      expect(`${r.stdout}${r.stderr}`).not.toContain(SECRET)
+      expect(existsSync(join(m.w.work, 'export'))).toBe(false)
+    })
+
+    it('a main tip that lacks, or has an empty, export-public.sh, check-no-personal.sh or denylist.generic.txt is refused (R1-2)', () => {
+      for (const file of ['export-public.sh', 'check-no-personal.sh', 'denylist.generic.txt']) {
+        for (const how of ['missing', 'empty']) {
+          const m = moved({}, {}, (src) => {
+            const f = join(src, 'scripts', file)
+            if (how === 'missing') unlinkSync(f)
+            else writeFileSync(f, '')
+          })
+          writeFileSync(
+            join(m.w.root, `status-${m.c1}`),
+            `${six()
+              .map((r) => r.join('\t'))
+              .join('\n')}\n`,
+          )
+          const r = publish(m.w, { extraEnv: m.extraEnv })
+          const name = `${file} ${how}`
+          expect(r.status, `${name}: ${r.stdout}${r.stderr}`).toBe(2)
+          expect(r.stderr, name).toContain(`could not read scripts/${file} from origin/main's tip`)
+          expect(r.stderr, name).toContain('Nothing was done')
+          expect(existsSync(m.w.work), name).toBe(false)
+        }
+      }
+    })
+
+    it('a stale local origin/main: the fetch brings in the newest EXCLUDE list another clone pushed (R1-4)', () => {
+      const m = moved({}, { 'docs/pushed-later.md': 'excluded by a commit this clone has not fetched\n' })
+      writeFileSync(
+        join(m.w.root, `status-${m.c1}`),
+        `${six()
+          .map((r) => r.join('\t'))
+          .join('\n')}\n`,
+      )
+      // another clone adds the EXCLUDE entry on main; this checkout's origin/main still points at c2
+      const other = join(m.w.root, 'other-clone')
+      git(m.w.root, 'clone', '-q', join(m.w.root, 'src.git'), other)
+      const f = join(other, 'scripts', 'export-public.sh')
+      writeFileSync(
+        f,
+        readFileSync(f, 'utf8').replace('  "docs/SPEC.md"\n', '  "docs/SPEC.md"\n  "docs/pushed-later.md"\n'),
+      )
+      git(other, 'commit', '-q', '-am', 'exclude another doc')
+      git(other, 'push', '-q', 'origin', 'HEAD:main')
+      expect(git(m.w.src, 'rev-parse', 'refs/remotes/origin/main')).toBe(m.c2) // stale
+      const r = publish(m.w, { extraEnv: m.extraEnv })
+      expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
+      expect(existsSync(join(m.w.work, 'public', 'docs', 'pushed-later.md'))).toBe(false)
+    })
+
     it('a local tag named origin/main does not stand in for the fetched main', () => {
       const w = world()
       git(w.src, 'checkout', '-q', '-b', 'side')
@@ -334,21 +603,46 @@ describe('publish-public.sh', () => {
       chmodSync(join(bin, 'gh'), 0o755)
       const r = publish(w, { extraEnv: { PATH: `${bin}:${process.env.PATH}`, PUBLISH_CI_REPO: 'owner/repo' } })
       expect(r.status).toBe(2)
-      expect(r.stderr).toContain('HEAD is not origin/main or origin/green')
+      expect(r.stderr).toContain('HEAD is not on origin/main')
       expect(existsSync(w.work)).toBe(false)
     })
 
-    it('HEAD == origin/main still works with no green branch and no gh call', () => {
+    it('the tip with six successes passes, and its statuses are read like any other commit', () => {
       const w = world()
+      const tip = git(w.src, 'rev-parse', 'HEAD')
       const bin = join(w.root, 'bin')
       mkdirSync(bin)
-      writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho x >> "${w.root}/gh-calls"\nexit 1\n`)
+      writeFileSync(
+        join(bin, 'gh'),
+        `#!/bin/sh\necho "$*" >> "${w.root}/gh-calls"\nprintf '${six()
+          .map((r) => r.join('\\t'))
+          .join('\\n')}\\n'\n`,
+      )
       chmodSync(join(bin, 'gh'), 0o755)
-      const r = publish(w, {
-        extraEnv: { PATH: `${bin}:${process.env.PATH}` },
-      })
+      const r = publish(w, { extraEnv: { PATH: `${bin}:${process.env.PATH}`, PUBLISH_CI_REPO: 'owner/repo' } })
       expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
-      expect(existsSync(join(w.root, 'gh-calls'))).toBe(false)
+      expect(readFileSync(join(w.root, 'gh-calls'), 'utf8')).toContain(`commits/${tip}/statuses`)
+    })
+
+    it('the tip with no statuses, a missing one or a pending one is refused, and nothing is cloned', () => {
+      const cases: Array<[string, Array<[string, string, string]>, string]> = [
+        ['none at all', [], 'no local-ci/check status'],
+        ['missing', six().filter((r) => r[0] !== 'local-ci/mobile'), 'no local-ci/mobile status'],
+        ['pending', six({ mod: ['pending', 'running'] }), 'local-ci/mod is pending'],
+      ]
+      for (const [name, rows, why] of cases) {
+        const w = world()
+        const bin = join(w.root, 'bin')
+        mkdirSync(bin)
+        const text = rows.length ? `${rows.map((r) => r.join('\\t')).join('\\n')}\\n` : ''
+        writeFileSync(join(bin, 'gh'), `#!/bin/sh\nprintf '${text}'\n`)
+        chmodSync(join(bin, 'gh'), 0o755)
+        const r = publish(w, { extraEnv: { PATH: `${bin}:${process.env.PATH}`, PUBLISH_CI_REPO: 'owner/repo' } })
+        expect(r.status, name).toBe(2)
+        expect(r.stderr, name).toContain('not six-green')
+        expect(r.stderr, name).toContain(why)
+        expect(existsSync(w.work), name).toBe(false)
+      }
     })
   })
 

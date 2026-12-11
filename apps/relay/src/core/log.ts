@@ -117,7 +117,7 @@ const dropKey = (k: string): boolean => {
 }
 
 const V4 = /(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.]*\d)/g
-const DASHED_V4 = /(?<!\d)\d{1,3}(?:-\d{1,3}){3}(?!\d)/g
+const DASHED_V4 = /(?<![a-zA-Z\d])\d{1,3}(?:-\d{1,3}){3}(?!\d)/g
 const V6_CANDIDATE = /[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*(?:%[\w.-]+)?/g
 const URL_RE = /\b[a-z][a-z0-9+.-]{1,15}:\/\/[^\s"'<>)]*/gi
 const HOST_PATH_RE = /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\/[^\s"'<>)]*/gi
@@ -145,6 +145,12 @@ function scrubV6(s: string): string {
       const core = body.slice(a, body.length - b)
       if (b && !/[:.]$/.test(body)) continue
       if (isIP(core) === 6) return `${body.slice(0, a)}[ip]${body.slice(body.length - b)}`
+    }
+    // A hex label or a decimal port can also look like part of the address. Hide the whole run if either reading fits.
+    const withoutLabel = body.replace(/^[0-9a-f]{1,4}:/i, '')
+    const withoutPort = body.replace(/:\d{1,5}$/, '')
+    if (isIP(withoutLabel) === 6 || isIP(withoutPort) === 6 || isIP(withoutLabel.replace(/:\d{1,5}$/, '')) === 6) {
+      return '[ip]'
     }
     return m
   })

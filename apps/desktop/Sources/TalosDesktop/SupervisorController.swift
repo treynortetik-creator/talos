@@ -97,12 +97,25 @@ final class SupervisorController: ObservableObject {
   /// The config the app starts with and whether `desktop.json` exists. Without the file, settings changed before setup come back.
   /// `unreadable`: the file is there and cannot be read. The defaults stand in only so the app can come up and say so; nothing is
   /// started from them and nothing is saved over the file (the supervisor refuses both).
-  static func startupConfig(store: SettingsStore) -> (config: DesktopConfig, hasFile: Bool, unreadable: Bool) {
-    switch ConfigFile.read(configPath) {
-    case .loaded(let c): return (c, true, false)
-    case .unreadable: return (.defaults, true, true)
-    case .missing: return (PreSetup.startupConfig(file: nil, store: store), false, false)
-    }
+  /// A file whose agent folder is gone is set aside as desktop-old-<date>.json first (`StaleConfig`), so it reads as no file.
+  static func startupConfig(
+    store: SettingsStore, path: String = configPath, home: String = NSHomeDirectory()
+  ) -> (config: DesktopConfig, hasFile: Bool, unreadable: Bool) {
+    StaleConfig.startup(path: path, home: home, store: store)
+  }
+
+  /// The app's version, for the `setup_by` stamp of the desktop.json its setup creates.
+  static let appVersion: String = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"
+
+  /// The menu's "Set up Talos…": a desktop.json that went stale while the app ran (the agent folder deleted, say) is set aside now, as at
+  /// launch, so the setup screens open instead of Advanced. True when it was.
+  @discardableResult
+  func setAsideIfStale() -> Bool {
+    guard StaleConfig.setAside(configPath: Self.configPath, home: NSHomeDirectory()) != nil else { return false }
+    configured = false
+    newInstall = true  // the setup that follows has no valid file: it is a fresh one (`NewInstall`)
+    configRevision += 1
+    return true
   }
 
   /// This launch is a new install (`NewInstall.isNew`, decided in App.init before anything made desktop.json). The first setup that creates
@@ -124,7 +137,19 @@ final class SupervisorController: ObservableObject {
     let host: PtyHost
     var attach: [String]?
     var has: [String]?
-    let foundTmux = Self.findTmux(env: env)
+    let located = Self.locateTmux(env: env)
+    var foundTmux = located.path
+    // The probe did not answer in time, which says nothing about tmux, and a server of ours is alive (a pane Main from before): this launch
+    // attaches through tmux, as it always did, rather than leave that pane unwatched.
+    if foundTmux == nil, let c = located.check, c.timedOut, let t = located.tried, TmuxServerCheck.runs(socket: socket) { foundTmux = t }
+    // The bundled tmux crashed on start (#1386): Main moves to the SDK by itself, and the owner gets one plain line (below, after the supervisor exists).
+    var tmuxFallbackLine: String?
+    if let c = located.check, !c.works, TmuxHealth.isBundled(located.tried ?? "", dir: BundledTools.dir) {
+      tmuxFallbackLine = TmuxFallback.apply(
+        c, configPath: Self.configPath, bridgeConfigPath: Self.talosHome(cfg: cfg, env: env) + "/config.json",
+        ownServerRuns: c.timedOut && TmuxServerCheck.runs(socket: socket))
+      TmuxFallback.audit(c, to: Self.auditPath)
+    }
     let tmuxConf = Bundle.main.path(forResource: "tmux", ofType: "conf")
     tmuxUsable = foundTmux != nil && tmuxConf != nil  // what the host choice below can actually use
     if cfg.host != .direct, let tmux = foundTmux, let conf = tmuxConf {
@@ -154,6 +179,7 @@ final class SupervisorController: ObservableObject {
     // talos home, the one the pane file and the hold use, so a home the config moves to is followed and the app's process env never decides.
     opts.readsSdkLive = true
     opts.configKnownUnreadable = start.unreadable
+    opts.ownTmuxSocket = socket  // "is our tmux server alive?" is a ps look at this socket, whatever host the probe left us with
     opts.tmuxPath = foundTmux  // the takeover check asks every tmux server of this user which panes run in the agent folder
     opts.resetHold = { [box] on in box.manager?.holdForReset(on) }  // the thread sessions' manager holds still while the server is reset
     let sup = Supervisor(options: opts, host: host, probe: probe)
@@ -189,6 +215,7 @@ final class SupervisorController: ObservableObject {
       startAutoUpdater()
       startSuperviseAgent()
     }
+    if let line = tmuxFallbackLine, notice.isEmpty { notice = line }
     // A tap on a banner opens the pane before any menu button has attached a model to it.
     Self.current = self
     TerminalWindowController.shared.attach(model: self)
@@ -369,17 +396,28 @@ final class SupervisorController: ObservableObject {
   /// How many times tmux was looked for (it runs `tmux -V`). A test asserts a window being open adds none.
   nonisolated(unsafe) static var findTmuxCalls = 0
   private static let findTmuxLock = NSLock()
+  /// What the probe said about each tmux path in this launch (guarded by `findTmuxLock`).
+  nonisolated(unsafe) private static var probed: [String: TmuxHealth.Check] = [:]
 
-  static func findTmux(env: [String: String]) -> String? {
+  static func findTmux(env: [String: String]) -> String? { locateTmux(env: env).path }
+
+  /// The tmux the app uses, and how it was judged. `tried` is the one that was found and asked, `path` is it when it answered. The copy
+  /// inside the app is asked once per app version (`TmuxHealth`); one the owner installed is asked every time.
+  static func locateTmux(env: [String: String]) -> (path: String?, tried: String?, check: TmuxHealth.Check?) {
     findTmuxLock.withLock { findTmuxCalls += 1 }
     // the process PATH, then Homebrew and ~/.local (a Finder or login-item launch has none of them on its PATH)
     guard
       let t = TalosAppLocator.findTmux(
         envPath: env["PATH"], home: NSHomeDirectory(), isExecutable: FileManager.default.isExecutableFile)
     else {
-      return nil
+      return (nil, nil, nil)
     }
-    return TmuxPtyHost.isUsable(t) ? t : nil
+    // once per launch per tmux: makeWorkers asks again, and a probe is a process start (or two)
+    if let known = findTmuxLock.withLock({ probed[t] }) { return (known.works ? t : nil, t, known) }
+    let c = TmuxHealth.check(
+      t, bundledDir: BundledTools.dir, appVersion: appVersion, cachePath: AutoSetup.appFolder(home: NSHomeDirectory()) + "/tmux-probe.json")
+    if !c.timedOut { findTmuxLock.withLock { probed[t] = c } }  // like the cache on disk: a time-out is asked again
+    return (c.works ? t : nil, t, c)
   }
 
   /// What "open the terminal when the agent needs you" does. Tests replace it with a spy.
@@ -662,8 +700,9 @@ final class SupervisorController: ObservableObject {
     guard !refusedForUnreadableConfig() else { return false }
     // "New" has to hold for the home this setup chose (an Import may set TALOS_APP_HOME): a supervisor.json there is an upgrade.
     let home = Self.talosHome(cfg: c, env: launchEnv)
-    let isNew = allowed && newInstall && !FileManager.default.fileExists(atPath: home + "/supervisor.json")
-    supervisor.createConfig(c, newInstall: isNew)  // a new install's file starts with sdk_default: true, before any start below
+    // A supervisor.json counts only when this app stamped it (#1362): an old install's leftover must not keep a fresh setup off the SDK.
+    let isNew = allowed && newInstall && !NewInstall.supervisorIsOurs(atPath: home + "/supervisor.json")
+    supervisor.createConfig(c, newInstall: isNew, appVersion: Self.appVersion)  // a new install's file starts with sdk_default: true, before any start below
     supervisor.drain()
     pendingConfig = nil  // every edit queued before this has been applied, and `c` replaced the config
     guard FileManager.default.fileExists(atPath: Self.configPath) else { return false }

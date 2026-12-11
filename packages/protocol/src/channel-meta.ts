@@ -89,7 +89,7 @@ export const ChannelMeta = z
     reason: z.string().optional(),
     // handoff: who sent it and what it asks
     handoff_type: z.enum(['TASK', 'RESULT', 'BLOCK']).optional(),
-    handoff_from: z.enum(['main', 'lead']).optional(),
+    handoff_from: z.enum(['main', 'lead', 'thread']).optional(),
     // wake: which wake fired, and whose it is (main's own, a thread session's, or a thread session's that was dropped and
     // reaches main only as a report)
     wake_id: z.string().optional(),

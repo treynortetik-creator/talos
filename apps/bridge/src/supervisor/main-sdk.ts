@@ -16,6 +16,7 @@ import {
   mainSessionHome,
   mainWake,
 } from '../main-wake.ts'
+import { noteInit } from '../nyx-agents/entry.ts'
 import { accountReport } from '../readiness-account.ts'
 import { claimSdkStop } from '../router/main-stop-claim.ts'
 import { withoutCanUseToolShadowedWarning } from '../sdk-thread/ask-wire.ts'
@@ -42,6 +43,7 @@ import { MainBridge } from './main-bridge.ts'
 import { CONTINUE_PROMPT, cutMarkerFresh, MainContinuation } from './main-continuation.ts'
 import type { MainDeps } from './main-deps.ts'
 import { MAIN_HOLD_RETRY_S } from './main-mac-host.ts'
+import { MAIN_CONNECTION_WARNING } from './main-mcp-scope.ts'
 import { restoredMainMode } from './main-permission-state.ts'
 import { applyMainPermission, mainResultLine } from './main-sdk-control.ts'
 import { mainSdkOptions } from './main-sdk-options.ts'
@@ -308,7 +310,8 @@ export class MainSdkHost {
       if (saved && !cfg.session.conversationSeen) this.d.markConversationSeen?.(id)
       this.seen = saved || !!cfg.session.conversationSeen
       this.state.sessionId = id
-      let options = mainSdkOptions(this.d, bridgeHome, cfg, id, this.seen, env)
+      const launch = mainSdkOptions(this.d, bridgeHome, cfg, id, this.seen, env)
+      let options = launch.options
       const restored = restoredMainMode(bridgeHome, id, () => options.permissionMode ?? 'default', this.d.tell)
       if (restored) options.permissionMode = restored
       if (mac) {
@@ -407,6 +410,7 @@ export class MainSdkHost {
       this.state.phase = 'running'
       this.newTurnState()
       this.releaseHold()
+      if (launch.limitedConnections) this.state.note = MAIN_CONNECTION_WARNING
       this.publish()
       void this.pump(child, cfg.agentDir, bridgeHome)
       if (cut && cutMarkerFresh(marker.at, this.d.wallMs())) {
@@ -568,6 +572,8 @@ export class MainSdkHost {
             this.publish()
           }
         }
+        if (msg.type === 'system' && msg.subtype === 'init')
+          noteInit(this.env?.TALOS_APP_HOME ?? this.home, 'main', msg)
         if (msg.type === 'system' && (msg.subtype === 'init' || msg.subtype === 'status'))
           this.asked.setMode((msg as { permissionMode?: unknown }).permissionMode)
         if (msg.type === 'assistant' && rootOutput) this.assistantUuid = msg.uuid

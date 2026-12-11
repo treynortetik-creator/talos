@@ -32,6 +32,7 @@ import {
   PERMISSION_TOO_LONG_BODY,
   permissionCallTail,
   permissionCardAllowsPrimary,
+  permissionRequestOf,
   type SessionRuleT,
   sessionAllowWords,
 } from '@talos-app/protocol'
@@ -77,6 +78,19 @@ type Props = {
 /** The placeholder an older bridge put in a too-long card's body (before 2026-11-13). */
 const LEGACY_TOO_LONG_BODY = 'This call is too long to show here whole. Approve or deny it at the Mac.'
 
+// A plan can carry extra tool arguments. Keep their bound preview on the card too.
+function proposedPlan(card: CardT): { text: string; hasOtherInputs: boolean } | undefined {
+  if (permissionRequestOf(card)?.tool_name !== 'ExitPlanMode') return
+  try {
+    const input = JSON.parse(card.body ?? '')
+    if (input && typeof input.plan === 'string' && input.plan.trim())
+      return { text: input.plan, hasOtherInputs: Object.keys(input).length > 1 }
+  } catch {
+    // A shortened preview stays in its original form.
+  }
+  return undefined
+}
+
 export function PermissionCardLive(props: Props) {
   const { card, header, titleId, rootRef, pulse, hash, now, busy, error, timeZone, onDeny } = props
   const allowable = permissionCardAllowsPrimary(card)
@@ -94,6 +108,7 @@ export function PermissionCardLive(props: Props) {
     card.warning === PERMISSION_DEFAULT_NO_WARNING || // a card from an older bridge carries the note but not the field
     (shown.kind === 'ready' && shown.explain.mismatch)
   const sessionWords = sessionWordsOf(card, allowable, mismatch, props.onAllowSession)
+  const plan = allowable ? proposedPlan(card) : undefined
   const call = (
     <>
       <p className="mt-2 text-xs font-semibold uppercase tracking-[var(--tracking-caps)] text-text-2">The call</p>
@@ -136,10 +151,15 @@ export function PermissionCardLive(props: Props) {
     >
       {header}
       <h3 id={titleId} className="mt-1 text-lg font-medium text-text">
-        {revealHidden(card.title)}
+        {plan ? 'Review the plan' : revealHidden(card.title)}
       </h3>
       <ExplainBlock shown={shown} />
-      {call}
+      {plan ? (
+        <div className="my-3 max-h-80 overflow-auto whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">
+          {revealHidden(plan.text)}
+        </div>
+      ) : null}
+      {(!plan || plan.hasOtherInputs) && call}
       {summary && !allowable ? <SummaryBlock label={summary.label} value={summary.value} /> : null}
       {reason ? (
         <p role="status" className="mt-3 flex items-start gap-1.5 text-sm text-warn">
@@ -153,6 +173,11 @@ export function PermissionCardLive(props: Props) {
         </p>
       ) : null}
       <AskedWhy card={card} />
+      {allowable && permissionRequestOf(card)?.tool_name === 'ExitPlanMode' ? (
+        <p className="mt-2 text-sm text-text-2">
+          Starting this plan gives Claude the same access it had before planning. That may include full access.
+        </p>
+      ) : null}
       {maybeAnswered ? <p className="mt-2 text-sm text-text-2">{PERMISSION_MAYBE_ANSWERED}</p> : null}
       {error && !open ? (
         <p role="alert" className="mt-2 text-sm text-danger">
@@ -175,7 +200,7 @@ export function PermissionCardLive(props: Props) {
               onClick={props.onAllow}
               data-card-primary=""
             >
-              {mismatch ? 'Allow anyway' : card.primary_label}
+              {mismatch ? 'Allow anyway' : plan ? 'Start this plan' : card.primary_label}
             </Button>
           </>
         ) : null}

@@ -143,6 +143,7 @@ export function Mascot({
   className,
   decorative,
   animate = true,
+  seasonal = true,
 }: {
   state?: MascotState
   size?: number
@@ -155,6 +156,8 @@ export function Mascot({
   decorative?: boolean
   /** false: always the still (banners, rows). */
   animate?: boolean
+  /** false: never a seasonal look (the sidebar's Talos logo is the plain figure all year). */
+  seasonal?: boolean
 }) {
   const root = useRef<HTMLSpanElement | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
@@ -166,7 +169,8 @@ export function Mascot({
   const loaded = usePageLoaded()
   const turn = useClipTurn(size, wants, root) && loaded
   const { pose, ended } = useMascotPose(state, turn)
-  const clip = pickClip(pose, useLocalDate(), useSeasonalActive())
+  const seasonalOn = useSeasonalActive()
+  const clip = pickClip(pose, useLocalDate(), seasonal && seasonalOn)
   // The head follows the cursor only over a clip whose head a gaze sheet draws: the plain idle, and the Christmas idle with its hat.
   const sheet = gazeSheets.get(clip.name)
   const frame = useMascotGaze(root, turn && sheet !== undefined)
@@ -216,6 +220,7 @@ export function Mascot({
       ) : (
         <img src={still} alt="" width={size} height={size} draggable={false} />
       )}
+      {clip.accessory && <img src={`/brand/mascot/${clip.accessory}.svg`} alt="" draggable={false} />}
     </span>
   )
 }

@@ -1,0 +1,167 @@
+# The Railway-shaped stack, locally: the same images that deploy, wired the way Railway wires them.
+#   edge   the ONLY service with a published port (127.0.0.1 here; a public domain on Railway)
+#   core, web, embed, rerank, db   private network only (no published port, and the network has no route out)
+#   migrate   one-shot, the only service that holds the admin database address
+#   admin     one-off admin commands (profile "admin"): docker compose -f docker-compose.railway.yml --profile admin run --rm admin set-password-link <handle>
+#   backup    the nightly job (profile "backup": docker compose -f docker-compose.railway.yml --profile backup run --rm backup)
+# Every value below marked "local" is a placeholder for this stack only; the real ones are Railway variables (see DEPLOY.md).
+# NODE_ENV is the one difference from a deploy: "development" lets the local stack use plain http on loopback and a stand-in for Google
+# (a production core requires an https address and the real Google). Nothing else about the images changes, and the dev routes are not in them.
+name: nyx-rw
+
+x-digests:
+  pgvector: &pgvector pgvector/pgvector:pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
+
+networks:
+  private:
+    internal: true
+  front: {}
+
+volumes:
+  dbdata: {}
+  backups: {}
+
+services:
+  db:
+    image: *pgvector
+    environment:
+      POSTGRES_USER: nyx_admin
+      POSTGRES_PASSWORD: ${NYX_ADMIN_PASSWORD:-local-admin-password}
+      POSTGRES_DB: nyx
+    volumes: ["dbdata:/var/lib/postgresql/data"]
+    networks: [private]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nyx_admin -d nyx"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    build: { context: ., dockerfile: Dockerfile }
+    image: nyx-rw-core
+    command: ["node", "src/migrate-cli.ts"]
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      NYX_ADMIN_URL: postgres://nyx_admin:${NYX_ADMIN_PASSWORD:-local-admin-password}@db:5432/nyx
+      NYX_APP_PASSWORD: ${NYX_APP_PASSWORD:-local-app-password}
+      NYX_BACKUP_DB_PASSWORD: ${NYX_BACKUP_DB_PASSWORD:-local-backup-db-password}
+    networks: [private]
+    restart: "no"
+
+  admin:
+    # One-off, like the Railway service of the same name: docker compose -f docker-compose.railway.yml --profile admin run --rm admin add-user <handle> "<Name>"
+    profiles: ["admin"]
+    image: nyx-rw-core
+    entrypoint: ["node", "src/admin-cli.ts"]
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      NYX_ADMIN_URL: postgres://nyx_admin:${NYX_ADMIN_PASSWORD:-local-admin-password}@db:5432/nyx
+      NYX_PUBLIC_URL: ${NYX_PUBLIC_URL:-http://127.0.0.1:43960}
+    networks: [private]
+    restart: "no"
+
+  embed:
+    build: { context: ., dockerfile: railway/embed.Dockerfile }
+    image: nyx-rw-embed
+    cpus: 1 # the sizes DEPLOY.md step 5 gives
+    mem_limit: 1g
+    environment:
+      NYX_MODEL_KEY: ${NYX_MODEL_KEY:-local-model-key-local-model-key-0000}
+    networks: [private]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+
+  rerank:
+    build: { context: ., dockerfile: railway/rerank.Dockerfile }
+    image: nyx-rw-rerank
+    cpus: 2
+    mem_limit: 512m
+    environment:
+      NYX_MODEL_KEY: ${NYX_MODEL_KEY:-local-model-key-local-model-key-0000}
+    networks: [private]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+
+  core:
+    image: nyx-rw-core
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      embed: { condition: service_healthy }
+      rerank: { condition: service_healthy }
+    environment:
+      NODE_ENV: ${NYX_STACK_NODE_ENV:-development} # local only; Railway leaves the image's production
+      NYX_DATABASE_URL: postgres://nyx_app:${NYX_APP_PASSWORD:-local-app-password}@db:5432/nyx
+      NYX_PORT: "3939"
+      NYX_RELAY_CALLBACK: ${NYX_RELAY_CALLBACK:-}
+      NYX_PUBLIC_URL: ${NYX_PUBLIC_URL:-http://127.0.0.1:43960}
+      NYX_JWT_KEYS: ${NYX_JWT_KEYS:-k1:bG9jYWwtb25seS1qd3Qta2V5LWxvY2FsLW9ubHktand0LWtleS0wMDAx}
+      NYX_COOKIE_KEY: ${NYX_COOKIE_KEY:-bG9jYWwtb25seS1jb29raWUta2V5LWxvY2FsLW9ubHktY29va2llLTAx}
+      NYX_EDGE_KEY: ${NYX_EDGE_KEY:-local-edge-key-local-edge-key-00000}
+      NYX_ALLOWED_EMAILS: ${NYX_ALLOWED_EMAILS:-owner@example.com}
+      NYX_GOOGLE_CLIENT_ID: ${NYX_GOOGLE_CLIENT_ID:-}
+      NYX_GOOGLE_CLIENT_SECRET: ${NYX_GOOGLE_CLIENT_SECRET:-}
+      NYX_GOOGLE_DISCOVERY_URL: ${NYX_GOOGLE_DISCOVERY_URL:-}
+      NYX_SEMANTIC: ${NYX_SEMANTIC:-1}
+      NYX_SEMANTIC_MAX_DISTANCE: ${NYX_SEMANTIC_MAX_DISTANCE:-0.55}
+      NYX_EMBED_URL: http://embed:8080
+      NYX_RERANK_URL: http://rerank:8080
+      NYX_MODEL_KEY: ${NYX_MODEL_KEY:-local-model-key-local-model-key-0000}
+    networks: [private]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3939/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  web:
+    build:
+      context: .
+      dockerfile: railway/web.Dockerfile
+      args: { NYX_PUBLIC_URL: "${NYX_PUBLIC_URL:-http://127.0.0.1:43960}" }
+    image: nyx-rw-web
+    environment:
+      NYX_PUBLIC_URL: ${NYX_PUBLIC_URL:-http://127.0.0.1:43960}
+      NYX_CORE_URL: http://core:3939
+      NYX_DRAFT_SECRET: ${NYX_DRAFT_SECRET:-local-draft-secret-local-draft-secret-0000}
+      HOST: 0.0.0.0
+      PORT: "3000"
+    networks: [private]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  edge:
+    build: { context: ., dockerfile: edge/Dockerfile }
+    image: nyx-rw-edge
+    depends_on:
+      core: { condition: service_healthy }
+      web: { condition: service_healthy }
+    environment:
+      PORT: "8080"
+      NYX_CORE_ADDR: core:3939
+      NYX_WEB_ADDR: web:3000
+      NYX_PUBLIC_HOST: ${NYX_PUBLIC_HOST:-127.0.0.1:43960}
+      NYX_EDGE_KEY: ${NYX_EDGE_KEY:-local-edge-key-local-edge-key-00000}
+    networks: [private, front]
+    ports: ["127.0.0.1:43960:8080"]
+
+  backup:
+    profiles: ["backup"]
+    build: { context: ., dockerfile: railway/backup.Dockerfile }
+    image: nyx-rw-backup
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      NYX_BACKUP_DATABASE_URL: postgres://nyx_backup:${NYX_BACKUP_DB_PASSWORD:-local-backup-db-password}@db:5432/nyx
+      NYX_BACKUP_KEY: ${NYX_BACKUP_KEY:-local-backup-key-local-backup-key-00}
+      NYX_BACKUP_DIR: /backups
+    volumes: ["backups:/backups"]
+    networks: [private]
+    restart: "no"

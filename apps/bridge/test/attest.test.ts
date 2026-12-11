@@ -584,9 +584,12 @@ describe('talos-app rotate', () => {
     expect(stub.hits.some((h) => h.includes('/bridge/rotate'))).toBe(false)
   })
 
-  test('the FORCE hint of the key-refused line says phones paired before going back to an older key pair again', async () => {
-    const src = readFileSync(new URL('../src/cli-main.ts', import.meta.url), 'utf8')
-    expect(src.match(/Phones paired before going back to an older key have to pair again\./g)?.length).toBe(2)
+  test('the key details warn that phones need to pair again after restoring an older key', async () => {
+    stub = relayStub('down')
+    const home = await homeFor(stub.url)
+    const c = cliIO()
+    await runCli(['doctor', '--key-details'], c.io, { TALOS_APP_HOME: home })
+    expect(c.out).toContain('Phones paired before going back to an older key have to pair again.')
   })
 })
 

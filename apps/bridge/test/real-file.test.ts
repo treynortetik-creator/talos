@@ -385,7 +385,10 @@ const FOLDER_ONLY: Record<string, string[]> = {
   ],
   // the folders compared: a hook's clone against this clone, desktop.json's agent_dir against the folder
   'safe-settings.ts': ['realpathSync,', 'r = realpathSync(root)'],
-  'app-managed.ts': ["import { existsSync, readFileSync, realpathSync } from 'node:fs'", 'return realpathSync(p)'],
+  'app-managed.ts': [
+    "import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'",
+    'return realpathSync(p)',
+  ],
   'rollback.ts': ["import { existsSync, realpathSync } from 'node:fs'", 'return realpathSync(p)'],
   // a checkout folder (a folder has one name)
   'updater-git.ts': [

@@ -432,8 +432,9 @@ export async function cmdMemory(env: BridgeEnv, args: string[], io: MemoryIO): P
         return 1
       }
       try {
-        const n = await svc.reindex()
-        io.out(`Indexed ${n} notes.`)
+        const { indexed, skipped } = await svc.reindex()
+        io.out(`Indexed ${indexed} ${indexed === 1 ? 'note' : 'notes'}.`)
+        if (skipped) io.out('Some notes were left out of search because the text limit was reached.')
         return 0
       } catch (e) {
         io.err(`Reindex failed. ${(e as Error).message}`)

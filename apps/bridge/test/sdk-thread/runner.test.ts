@@ -32,7 +32,6 @@ import {
 import { runEnded } from '../../src/router/reasons.ts'
 import {
   CANCELLED_MESSAGE,
-  NO_ANSWER_CARD_MESSAGE,
   NO_QUESTIONS_MESSAGE,
   NO_TURN_MESSAGE,
   type ToolAsk,
@@ -2138,12 +2137,15 @@ describe('canUseTool on every query', () => {
     expect(o.settingSources).toEqual(['user', 'project', 'local'])
   })
 
-  it('denies ExitPlanMode with a clear message, without an ask; an AskUserQuestion with no questions in it asks nobody either', async () => {
+  it('asks the owner before leaving plan mode and returns the reviewed plan', async () => {
     const t = seen()
     const { r, f } = await running({ toolAsks: t })
-    expectDeny(await askCanUseTool(f, 'ExitPlanMode', {}), { message: NO_ANSWER_CARD_MESSAGE })
     expectDeny(await askCanUseTool(f, 'AskUserQuestion', {}), { message: NO_QUESTIONS_MESSAGE })
-    expect(t.asked).toEqual([])
+    const input = { plan: 'Sort the photos by month.' }
+    const plan = startCanUseTool(f, 'ExitPlanMode', input, { toolUseID: 'plan' })
+    expect(t.asked).toMatchObject([{ toolName: 'ExitPlanMode', toolInput: input, updates: [] }])
+    expect(ans(r, 'plan', 'accept')).toBe(true)
+    expectAllow(await plan.answer, input)
     expect(r.runner.asksOf('trip')?.pending()).toEqual([])
   })
 

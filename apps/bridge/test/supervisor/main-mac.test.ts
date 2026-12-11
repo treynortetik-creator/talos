@@ -331,22 +331,15 @@ it('sdk to cli waits for the turn to end, stops quietly, and the app’s pane ge
   await main.stop()
 })
 
-it('a value that is not cli or sdk starts nothing and names the field', async () => {
+it('Main starts with the usual setting when the Mac runtime choice cannot be read', async () => {
   for (const main of [{ runtime: 'both' }, { runtime: 7 }, 'sdk', []]) {
     const w = world(undefined)
-    w.writeDesktop({ main })
-    const read = readSupervisorConfig(w.home, w.userHome)
-    expect(read).toHaveProperty('error')
-    expect((read as { error: string }).error).toContain('"main.runtime" must be cli or sdk')
-    expect((read as { error: string }).error).toContain('desktop.json')
+    w.writeDesktop({ main, sdk_default: true })
     const m = w.runtime()
     await m.attachOrStart(true)
-    await m.start()
-    expect(w.sdk.children).toHaveLength(0)
-    expect(w.hostPane.launches).toHaveLength(0)
-    expect(m.status()).toMatchObject({ phase: 'stopped', stopReason: 'start_failed' })
-    expect(m.status().note).toContain('main.runtime')
-    expect(w.audit).toContain('main_runtime_invalid')
+    expect(w.sdk.children).toHaveLength(1)
+    expect(m.status().phase).toBe('running')
+    await m.stop()
   }
 })
 

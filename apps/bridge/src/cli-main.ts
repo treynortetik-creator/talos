@@ -54,7 +54,7 @@ import { feedDeps, relayReleaseReport } from './release-feed.ts'
 import { runCommand } from './run-command.ts'
 import { cmdSchedules } from './schedules/cli.ts'
 import { releaseCheckout, type SourceStamp, stampName } from './source-stamp.ts'
-import { type BridgeLiveness, bridgeLiveness, runningBridge } from './status-file.ts'
+import { type BridgeLiveness, bridgeLiveness, readStatusFile, runningBridge } from './status-file.ts'
 import { mainTee } from './subagent-tee.ts'
 import {
   describeTeePlan,
@@ -186,7 +186,12 @@ const CLOCK_SKEW_LIMIT_MS = 90_000
  * (unknown key, a clock past 120 s off, a replayed nonce), so the relay's own `Date` header decides: if this Mac's clock
  * disagrees with it, the clock is the problem and redeploying Railway would not help.
  */
-export async function keyRefusedHint(env: BridgeEnv, e?: RelayHttpError, localNowMs = Date.now()): Promise<string> {
+export async function keyRefusedHint(
+  env: BridgeEnv,
+  e?: RelayHttpError,
+  localNowMs = Date.now(),
+  viaRunningBridge = false,
+): Promise<string> {
   if (e?.serverDate !== undefined) {
     const skew = localNowMs - e.serverDate
     if (Math.abs(skew) > CLOCK_SKEW_LIMIT_MS) {
@@ -197,9 +202,19 @@ export async function keyRefusedHint(env: BridgeEnv, e?: RelayHttpError, localNo
       })
     }
   }
-  const key = readPublicOrUndefined(paths(env.home).bridgeKey)
-  const line = key ? `BRIDGE_PUBKEY=${key.publicKeyB64}` : 'BRIDGE_PUBKEY=<run: talos-app init>'
-  return `The relay turned away ${say({ mac: "this Mac's", linux: "this computer's" })} key. Most likely fix: in Railway open your relay service, set the variable ${line} and press Deploy (if you have run \`talos-app rotate\`, also set BRIDGE_PUBKEY_FORCE=1 for that one deploy, then remove it). Phones paired before going back to an older key have to pair again. If that line is already there, check ${say({ mac: "this Mac's", linux: "this computer's" })} date and time is set to automatic: the relay also answers 401 when the clock is more than 2 minutes off.`
+  // Only for a call the RUNNING bridge signed (enroll signs with the key on disk, so its 401 is about that key). A key file newer than the bridge's start: the bridge signs with the key it loaded then (a join --replace or a rotate
+  // changed the file since), so the relay is refusing the OLD key and nothing is wrong on Railway.
+  const startedAt = Date.parse(readStatusFile(paths(env.home).status)?.started_at ?? '')
+  const keyAt = (() => {
+    try {
+      return statSync(paths(env.home).bridgeKey).mtimeMs
+    } catch {
+      return undefined
+    }
+  })()
+  if (viaRunningBridge && Number.isFinite(startedAt) && keyAt !== undefined && keyAt > startedAt)
+    return `Talos is still using the old key: ${say({ mac: "this Mac's", linux: "this computer's" })} key changed after Talos started. Restart the agent (Restart agent, in the Talos menu or on your phone; quitting the app alone does not do it), then run this again. Nothing needs changing on the relay.`
+  return `Your server turned away ${say({ mac: "this Mac's", linux: "this computer's" })} key. Ask whoever runs your server to check the key. For details to send them, run talos-app doctor --key-details.`
 }
 
 export type RelayAuth =
@@ -215,7 +230,7 @@ export async function probeRelayAuth(
   nowMs: number,
   answerMs = RELAY_CHECK_WAIT_MS,
 ): Promise<RelayAuth> {
-  if (!env.relayUrl) return { ok: false, refused: false, message: 'TALOS_APP_RELAY_URL is not set' }
+  if (!env.relayUrl) return { ok: false, refused: false, message: 'No server address is set.' }
   // a thread session may only post into its own thread on the bridge's socket, so this check is Main's to make (it changes nothing)
   if (proofFromEnv(env))
     return {
@@ -244,7 +259,7 @@ export async function probeRelayAuth(
         message: 'Talos did not answer in time, so the relay was not checked',
       }
     if (e instanceof RelayHttpError && e.status === 401)
-      return { ok: false, refused: true, message: await keyRefusedHint(env, e) }
+      return { ok: false, refused: true, message: await keyRefusedHint(env, e, Date.now(), true) }
     if (e instanceof RelayHttpError)
       return { ok: false, refused: false, message: `the relay answered ${e.status} to a signed call` }
     return { ok: false, refused: false, message: `could not ask the relay: ${(e as Error).message}` }
@@ -685,6 +700,7 @@ async function cmdDoctor(env: BridgeEnv, args: string[], io: CliIO, deps: CliDep
       'claude-dir': { type: 'string' },
       deep: { type: 'boolean' },
       json: { type: 'boolean' },
+      'key-details': { type: 'boolean' },
       'no-kit': { type: 'boolean' },
       'fix-mcp': { type: 'boolean' },
     },
@@ -712,10 +728,8 @@ async function cmdDoctor(env: BridgeEnv, args: string[], io: CliIO, deps: CliDep
   }
   for (const c of checks) io.out(`${c.level.padEnd(4)}  ${c.name}: ${c.detail}`)
   // The line the server needs when it turns this Mac's key away (the app's "key refused" banner points here).
-  if (key) {
-    io.out(
-      `If the app says the server turned away ${say({ mac: "this Mac's", linux: "this computer's" })} key, put this line in the relay variables on Railway and deploy:`,
-    )
+  if (key && values['key-details']) {
+    io.out('Send this to whoever runs your server: update the server setting below and deploy again.')
     io.out(`BRIDGE_PUBKEY=${key.publicKeyB64}`)
     io.out('If you have run `talos-app rotate`, also set BRIDGE_PUBKEY_FORCE=1 for that one deploy, then remove it.')
     io.out('Phones paired before going back to an older key have to pair again.')

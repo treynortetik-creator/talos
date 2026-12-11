@@ -15,6 +15,8 @@ extension CompanionController {
     static let replyBanners = "companion.replyBanners"
     /// Mini Talos delivers thread replies in his bubble (header, first line, Open and Later). On unless turned off; off is the plain one-line bubble.
     static let replyBubbles = "companion.replyBubbles"
+    /// Seasonal looks: the Christmas set Dec 1 to 26. On unless turned off (the web's switch has the same default).
+    static let seasonal = "companion.seasonal"
   }
 
   /// Everything the controller needs from the rest of the app, so tests can stand in for it.

@@ -72,7 +72,7 @@ stub_install() {
 # the kit: every tree carries a stand-in plugin-release.py (logs its arguments, exits ENSURE_RC when set) and the real _talos_py.sh; commit K swaps in the real one
 ENSURE_STUB="$T/ensure-stub.py"; mkdir -p "$SRC/kit/scripts"; cp "$HERE/../../kit/scripts/_talos_py.sh" "$SRC/kit/scripts/"
 printf 'import os, sys\nif sys.argv[1:2] == ["paths"]:\n    print("vendor=" + os.environ.get("STUB_VENDOR", "")); sys.exit(0)\nif os.environ.get("STUBLOG"): open(os.environ["STUBLOG"], "a").write("kit-ensure " + " ".join(sys.argv[1:]) + "\\n")\nif os.environ.get("ENSURE_RC"): print(os.environ.get("ENSURE_MSG") or "stand-in ensure refused"); sys.exit(int(os.environ["ENSURE_RC"]))\n' > "$ENSURE_STUB"; cp "$ENSURE_STUB" "$SRC/kit/scripts/plugin-release.py"
-stub_install A; echo '{}' > "$SRC/package.json"; echo 'node_modules/' > "$SRC/.gitignore"
+stub_install A; echo '{}' > "$SRC/package.json"; printf 'node_modules/\ndist/\n__pycache__/\n.env.*\n' > "$SRC/.gitignore"
 git -C "$SRC" add -A; git -C "$SRC" commit -qm A; A="$(git -C "$SRC" rev-parse HEAD)"
 stub_install B; echo '{"v":2}' > "$SRC/package.json"
 git -C "$SRC" add -A; git -C "$SRC" commit -qm B; B="$(git -C "$SRC" rev-parse HEAD)"
@@ -369,12 +369,11 @@ else bad "submodule filter: exit $rc, result $(res), marks: $(ls "$MARKS" | tr '
 # the clean check sees what plain status hides: ignored files, assume-unchanged and skip-worktree
 fresh; mkdir -p "$T/co/apps/bridge/node_modules/x"; echo y > "$T/co/node_modules.txt"; : > "$T/co/apps/bridge/node_modules/x/f"; rm "$T/co/node_modules.txt"; prepare; rc=$?
 [ "$rc" = 0 ] && head_is "$B" && ok "an ignored node_modules (what the install makes) is not a change" || bad "node_modules: exit $rc, result $(res)"
-fresh; echo 'evil.sh' >> "$T/co/.git/info/exclude"; echo x > "$T/co/evil.sh"; prepare; rc=$?
-[ "$rc" = 20 ] && [ "$(res)" = '{"v":1,"ok":false,"step":"prepare","why":"dirty"}' ] && ok "a file hidden by .git/info/exclude is seen by the clean check" || bad "hidden by exclude: exit $rc, result $(res)"
 for flag in assume-unchanged skip-worktree; do
   fresh; git -C "$T/co" update-index --"$flag" apps/desktop/scripts/install.sh; echo edited >> "$T/co/apps/desktop/scripts/install.sh"; prepare; rc=$?
   [ "$rc" = 20 ] && [ "$(res)" = '{"v":1,"ok":false,"step":"prepare","why":"dirty"}' ] && ok "an edit hidden by $flag is refused" || bad "$flag: exit $rc, result $(res)"
 done
+. "$HERE/scripts/auto-update-apply-clean-cases.sh"   # built outputs and ignored config pass, planted and hidden files are named
 # a release OLDER than the checkout is not a local commit: its own word
 fresh; git -C "$T/co" checkout -q --detach "$B"; REL="$A" prepare; rc=$?
 [ "$rc" = 20 ] && [ "$(res)" = '{"v":1,"ok":false,"step":"prepare","why":"older-release"}' ] && head_is "$B" && ok "prepare: a release older than HEAD is refused as older-release" || bad "older release: exit $rc, result $(res)"

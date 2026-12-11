@@ -99,6 +99,14 @@ public enum UpdateStatus: Equatable, Sendable {
     return nil
   }
 
+  /// The update window's button for one update while automatic updates are off: this release only; the setting stays off (#1323).
+  public static let installOnceButton = "Install this update"
+  /// A newer release is known and automatic updates are off: the window offers installing just this one.
+  public var offersInstallOnce: Bool {
+    if case .available = self { return true }
+    return false
+  }
+
   /// Still working: the window shows it is live.
   public var isBusy: Bool {
     switch self {
@@ -123,7 +131,7 @@ public enum UpdateStatus: Equatable, Sendable {
     case .off:
       return Words(
         headline: "Automatic updates are off",
-        detail: "Turn on Update Talos automatically in Settings (General), then check again.")
+        detail: "Turn on \(MacSettingsText.autoUpdateTitle) in \(MacWords.path(MacWords.tabGeneral)), then check again.")
     case .downloading(let v):
       return Words(headline: "Downloading Talos \(UpdateStatus.one(v))", detail: "Talos checks the download is genuine before it uses it.")
     case .ready(let v):
@@ -174,7 +182,8 @@ public enum UpdateStatus: Equatable, Sendable {
     case .available(let v):
       return Words(
         headline: "Talos \(UpdateStatus.one(v)) is available",
-        detail: "Automatic updates are off. Turn on Update Talos automatically in Settings (General), then check again.")
+        detail:
+          "Automatic updates are off. Press \(UpdateStatus.installOnceButton) to install just this one, or turn on \(MacSettingsText.autoUpdateTitle) in \(MacWords.path(MacWords.tabGeneral)).")
     case .couldntCheck(let why):
       let headline = "Talos couldn\u{2019}t check for updates"
       switch why {

@@ -1,0 +1,202 @@
+# The one public path table (API.md 4.2), shared by Caddyfile.dev and Caddyfile.
+# Exact paths, matched case-sensitively on the decoded path. Anything that looks like a path trick goes to the web app (which has no such
+# page), never to the core. /api/* is not on the list: the web server calls it privately.
+
+(nyx_access_log) {
+	log {
+		output {$NYX_EDGE_LOG:stdout}   # "file /path" to write a file
+		format filter {
+			wrap json
+			# No query strings (they can hold codes and state), and no request or response headers at all
+			# (Cookie, Set-Cookie and Authorization can never be written). The one-time upload token is part of the path
+			# /upload/import/<token>: the path is cut after the folder name, so the token is never written.
+			request>uri regexp ^(/upload/import/)[^?]*|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}(?:\.|%2[eE])[^?]*|\?.* $1
+			request>headers delete
+			resp_headers delete
+		}
+	}
+}
+
+# The edge's own /healthz answer: what this edge lets through, so a deployed edge older than the core is caught (scripts/deploy-check.ts).
+# upload_max is the max_size of @web_upload and @core_upload below. routes_hash is one sha256 over the bytes of Caddyfile then this file, worked out
+# when the image is built (edge/Dockerfile writes it to /etc/caddy/routes.sha256) and read from that file as it answers, so it can never be stale;
+# the core's EDGE_ROUTES_HASH (src/edge.ts) is the same hash, held to the files by test/edge-limits.test.ts. Any edit, a comment too, changes it.
+# NYX_EDGE_ROUTES_HASH_FILE is for tests and local runs only (never set in production); without the file routes_hash is "". Caddy puts the file's
+# text in as it is: scripts/deploy-check.ts accepts only 64 hex digits. Nothing secret goes in here.
+(nyx_edge_health) {
+	header Content-Type application/json
+	header Cache-Control no-store
+	respond `{"ok":true,"edge":{"upload_max":209715200,"routes_hash":"{file.{$NYX_EDGE_ROUTES_HASH_FILE:/etc/caddy/routes.sha256}}"}}` 200
+}
+
+(nyx_routes) {
+	# Nothing a visitor sends in these headers is believed, towards either upstream.
+	request_header -Forwarded
+	request_header -X-Forwarded-*
+	request_header -X-Real-IP
+	request_header -Nyx-*
+	# 1 MB for every request except the one-time import upload, which has its own, larger cap below (a cap set inside a handle can only be
+	# lower than one set here, so the general cap must not apply to that one path).
+	# The RAW request target is tested, not the decoded path: any %xx in it (%2e, %41 ...) keeps the 1 MB cap.
+	@capped expression `!({http.request.method} == "POST" && ({http.request.uri}.matches("^/upload/import/[A-Za-z0-9_.-]{20,200}$") || {http.request.uri} == "/import/upload"))`
+	request_body @capped {
+		max_size 1048576
+	}
+	# A body that SAYS it is over the cap is refused here, before an upstream sees it: request_body only cuts a body while it is read, so an upstream
+	# that answers before reading would otherwise take it in (leading zeros in the length are allowed for). A body of unknown length is still cut
+	# on read by request_body above.
+	# The upload-path test is written three times (@capped, @capped_too_big, and @web_upload with @core_upload below); test/edge-limits.test.ts
+	# fails unless all three say the same.
+	@capped_too_big expression `!({http.request.method} == "POST" && ({http.request.uri}.matches("^/upload/import/[A-Za-z0-9_.-]{20,200}$") || {http.request.uri} == "/import/upload")) && ({http.request.header.Content-Length}.matches("^0*[1-9][0-9]{15,}$") || ({http.request.header.Content-Length}.matches("^0*[0-9]{1,15}$") && int({http.request.header.Content-Length}) > 1048576))`
+	header -Server
+	header -Via
+
+	@tricky path_regexp tricky (?i)(%2f|%5c|%2e|\\|//|/\.\.?(/|$))
+	# The raw request target, path part only (the query may hold encoded slashes legitimately, e.g. a redirect_uri).
+	@tricky_raw expression `{http.request.uri}.matches("(?i)^[^?]*(%2f|%5c|%2e|\\\\|//|/\\.\\.?(/|$|\\?))")`
+
+	@core_bearer path_regexp core_bearer ^/(mcp|hook/chart|read/search|read/open|token|register|revoke|\.well-known/oauth-protected-resource|\.well-known/oauth-protected-resource/mcp|\.well-known/oauth-authorization-server)$
+	# The one-time import upload: POST only, the token in the path (the core checks it). The ONLY path with a body over 1 MB: 200 MB, the
+	# core's own limit. Exact shape (the token characters only), so it never matches a trick path.
+	# The web form's folder or zip upload: the web app's own path, exact, POST only, no query. Any other spelling keeps the 1 MB cap.
+	@web_upload expression `{http.request.method} == "POST" && {http.request.uri} == "/import/upload"`
+	@core_upload expression `{http.request.method} == "POST" && {http.request.uri}.matches("^/upload/import/[A-Za-z0-9_.-]{20,200}$")`
+	@core_form path_regexp core_form ^/(auth/password|auth/set-password|auth/check-link)$
+	@core_browser path_regexp core_browser ^/(authorize|oauth/consent|auth/google|auth/google/callback|auth/oidc|auth/oidc/callback)$
+	@core_signout {
+		path /auth/sign-out
+		method POST
+	}
+
+	handle @capped_too_big {
+		respond 413 {
+			close
+		}
+	}
+	handle @tricky {
+		reverse_proxy {$NYX_WEB_ADDR:127.0.0.1:43941} {
+			header_up Host {$NYX_PUBLIC_HOST:127.0.0.1:43940}
+			header_down -Via
+			header_up -X-Forwarded-For
+			header_up -X-Forwarded-Host
+			header_up -X-Forwarded-Proto
+			header_up -X-Forwarded-Port
+			header_up -Via
+		}
+	}
+	handle @tricky_raw {
+		reverse_proxy {$NYX_WEB_ADDR:127.0.0.1:43941} {
+			header_up Host {$NYX_PUBLIC_HOST:127.0.0.1:43940}
+			header_down -Via
+			header_up -X-Forwarded-For
+			header_up -X-Forwarded-Host
+			header_up -X-Forwarded-Proto
+			header_up -X-Forwarded-Port
+			header_up -Via
+		}
+	}
+	# Bearer paths: no cookie in, no cookie out. /mcp streams, so nothing is buffered.
+	handle @core_bearer {
+		request_header -Cookie
+		reverse_proxy {$NYX_CORE_ADDR:127.0.0.1:3939} {
+			flush_interval -1
+			header_up Host {$NYX_PUBLIC_HOST:127.0.0.1:43940}
+			header_down -Via
+			header_up -X-Forwarded-For
+			header_up -X-Forwarded-Host
+			header_up -X-Forwarded-Proto
+			header_up -X-Forwarded-Port
+			header_up -Via
+			header_up Nyx-Client-IP {client_ip}
+			header_up Nyx-Edge-Key {$NYX_EDGE_KEY:dev-edge-key}
+			header_down -Set-Cookie
+		}
+	}
+	handle @web_upload {
+		request_body {
+			max_size 209715200
+		}
+		reverse_proxy {$NYX_WEB_ADDR:127.0.0.1:43941} {
+			header_up Host {$NYX_PUBLIC_HOST:127.0.0.1:43940}
+			header_down -Via
+			header_up -X-Forwarded-For
+			header_up -X-Forwarded-Host
+			header_up -X-Forwarded-Proto
+			header_up -X-Forwarded-Port
+			header_up -Via
+		}
+	}
+	handle @core_upload {
+		request_header -Cookie
+		request_body {
+			max_size 209715200
+		}
+		reverse_proxy {$NYX_CORE_ADDR:127.0.0.1:3939} {
+			flush_interval -1
+			header_up Host {$NYX_PUBLIC_HOST:127.0.0.1:43940}
+			header_down -Via
+			header_up -X-Forwarded-For
+			header_up -X-Forwarded-Host
+			header_up -X-Forwarded-Proto
+			header_up -X-Forwarded-Port
+			header_up -Via
+			header_up Nyx-Client-IP {client_ip}
+			header_up Nyx-Edge-Key {$NYX_EDGE_KEY:dev-edge-key}
+			header_down -Set-Cookie
+		}
+	}
+	handle @core_form {
+		request_body {
+			max_size 4096
+		}
+		reverse_proxy {$NYX_CORE_ADDR:127.0.0.1:3939} {
+			header_up Host {$NYX_PUBLIC_HOST:127.0.0.1:43940}
+			header_down -Via
+			header_up -X-Forwarded-For
+			header_up -X-Forwarded-Host
+			header_up -X-Forwarded-Proto
+			header_up -X-Forwarded-Port
+			header_up -Via
+			header_up Nyx-Client-IP {client_ip}
+			header_up Nyx-Edge-Key {$NYX_EDGE_KEY:dev-edge-key}
+		}
+	}
+	handle @core_browser {
+		reverse_proxy {$NYX_CORE_ADDR:127.0.0.1:3939} {
+			header_up Host {$NYX_PUBLIC_HOST:127.0.0.1:43940}
+			header_down -Via
+			header_up -X-Forwarded-For
+			header_up -X-Forwarded-Host
+			header_up -X-Forwarded-Proto
+			header_up -X-Forwarded-Port
+			header_up -Via
+			header_up Nyx-Client-IP {client_ip}
+			header_up Nyx-Edge-Key {$NYX_EDGE_KEY:dev-edge-key}
+		}
+	}
+	handle @core_signout {
+		reverse_proxy {$NYX_CORE_ADDR:127.0.0.1:3939} {
+			header_up Host {$NYX_PUBLIC_HOST:127.0.0.1:43940}
+			header_down -Via
+			header_up -X-Forwarded-For
+			header_up -X-Forwarded-Host
+			header_up -X-Forwarded-Proto
+			header_up -X-Forwarded-Port
+			header_up -Via
+			header_up Nyx-Client-IP {client_ip}
+			header_up Nyx-Edge-Key {$NYX_EDGE_KEY:dev-edge-key}
+		}
+	}
+	# Everything else is the web app.
+	handle {
+		reverse_proxy {$NYX_WEB_ADDR:127.0.0.1:43941} {
+			header_up Host {$NYX_PUBLIC_HOST:127.0.0.1:43940}
+			header_down -Via
+			header_up -X-Forwarded-For
+			header_up -X-Forwarded-Host
+			header_up -X-Forwarded-Proto
+			header_up -X-Forwarded-Port
+			header_up -Via
+		}
+	}
+}

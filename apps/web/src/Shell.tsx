@@ -40,6 +40,7 @@ import { useGlobalKeys } from './lib/useKeyboard.ts'
 import { cn } from './ui/cn.ts'
 import { IconClose } from './ui/icons.tsx'
 import { Sheet, SheetClose, SheetContent, SheetTitle } from './ui/index.ts'
+import { PotteryFrieze } from './ui/Meander.tsx'
 import { ToastProvider, ToastViewport } from './ui/toast.tsx'
 
 export function Shell() {
@@ -181,7 +182,14 @@ export function Shell() {
               )}
               id="main"
             >
-              <Suspense fallback={<div className="p-6 text-text-2">Loading…</div>}>
+              <Suspense
+                fallback={
+                  <div role="status" className="flex flex-col items-center gap-3 p-6 text-text-2">
+                    <PotteryFrieze />
+                    Loading…
+                  </div>
+                }
+              >
                 {neverConnected && showsAgent ? <NotConnectedYet /> : <Outlet />}
               </Suspense>
             </main>

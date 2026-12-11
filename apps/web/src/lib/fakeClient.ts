@@ -82,6 +82,7 @@ import { createFakeBrowser, type FakeBrowser } from './fakeBrowser.ts'
 import { checkFields, missingRequired } from './fakeConnectionFields.ts'
 import { createFakeFilesSent } from './fakeFilesSent.ts'
 import { createFakeMemoryFolders } from './fakeMemoryFolders.ts'
+import { createFakeNyxRead } from './fakeNyxRead.ts'
 import { createFakeSchedules, type FakeSchedulesClient } from './fakeSchedules.ts'
 import { createFakeSession, type FakeAgentsMode, type FakeModMode, type FakeSession } from './fakeSession.ts'
 import { createFakeTerm, type FakeTerm } from './fakeTerm.ts'
@@ -636,6 +637,10 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
     agentsMd: fakeAgentsMd,
     fakeAgentsMd,
     memoryFolders: createFakeMemoryFolders({ macOnline: () => store.getState().presence.bridge_online }),
+    nyxRead: createFakeNyxRead({
+      macOnline: () => store.getState().presence.bridge_online,
+      nyxUrl: () => store.getState().config?.memory?.nyx_url,
+    }),
     voiceLocal: fakeVoiceLocal,
     fakeVoiceLocal,
     bugs,

@@ -11,6 +11,9 @@ import { WORKER_MCP_APP } from '@talos-app/protocol'
 import { claudeConfigFile } from '../claude-dir.ts'
 import { claudeJsonHome, ownerMcpCatalog } from './worker-mcp.ts'
 
+export const MAIN_CONNECTION_WARNING =
+  'Main started with only Talos tools. It could not load your Claude connectors and the servers you added. Check your Claude settings and Main’s project folder, then restart Main.'
+
 export type MainMcpScope = { strict: true; why?: string } | { strict: false; disable: string[] }
 
 export function mainMcpScope(o: {

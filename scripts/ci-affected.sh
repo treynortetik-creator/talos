@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# ci-affected.sh: which of the six CI jobs can a change affect? scripts/ci-local.sh asks and skips the rest (docs/CI-LOCAL.md,
+# ci-affected.sh: which of the CI jobs (the six, and nyx) can a change affect? scripts/ci-local.sh asks and skips the rest (docs/CI-LOCAL.md,
 # "Running only what a change can affect").
 #   ci-affected.sh jobs <base> <head>   the jobs the difference between the two commits can affect, on one line, in the order
-#                                       check mod browser image desktop mobile. Exit 2 (nothing printed): git could not say.
+#                                       check mod browser image desktop mobile nyx. Exit 2 (nothing printed): git could not say.
 #   ci-affected.sh plan <repo> <head>   each job is compared with the last commit before <head> where THAT job passed, read
 #                                       from GitHub's statuses with gh. Line 1 is the jobs to run, line 2 says why, line 3 is
 #                                       "kit-tests: skip" when check has a base and `kit` says skip, else "kit-tests: run", then
@@ -14,13 +14,16 @@
 # The rules: apps/web, apps/bridge, apps/relay, docs and CHANGELOG.md touch the browser job; apps/mobile touches the mobile job;
 # desktop is whatever scripts/ci-desktop-gate.sh says (its path list is the one list of desktop paths); anything else (the
 # protocol, testkit, scripts, the lockfile, root config, a path nobody listed) is all six. check, mod and image always run:
-# they are short and nothing here is sure enough to drop them. --no-renames, so a rename counts both the old path and the new.
+# they are short and nothing here is sure enough to drop them, except for a change under apps/nyx and nothing else (Talos
+# source, locks and config are not in it): that is the seventh job, nyx, alone. apps/nyx/ with anything else adds nyx to
+# what the rest selects. Nyx is never part of the six: a change with no apps/nyx path never selects nyx.
+# --no-renames, so a rename counts both the old path and the new.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ALL="check mod browser image desktop mobile"
 
 affected_jobs() { # affected_jobs <base> <head>
-  local list f web=0 mobile=0 other=0 rc j out="" want=" check mod image "
+  local list f web=0 mobile=0 nyx=0 other=0 rc j out="" want=" check mod image "
   case "$1" in '' | -*) return 2 ;; esac
   # A file, not a pipe: NUL-separated names are read whole (spaces, newlines, quotes) and a failing git is seen.
   list="$(mktemp)" || return 2
@@ -30,17 +33,26 @@ affected_jobs() { # affected_jobs <base> <head>
       apps/web/* | apps/bridge/* | apps/relay/* | docs/* | CHANGELOG.md) web=1 ;;
       apps/desktop/*) ;; # asked of the desktop gate below
       apps/mobile/*) mobile=1 ;;
+      apps/nyx/*) nyx=1 ;; # Nyx-owned: runs in the nyx CI job (both of its npm roots are installed there, not by pnpm)
       *) other=1 ;;
     esac
   done < "$list"
   rm -f "$list"
-  [ "$other" = 0 ] || { echo "$ALL"; return 0; }
+  if [ "$other" != 0 ]; then
+    if [ "$nyx" = 1 ]; then echo "$ALL nyx"; else echo "$ALL"; fi
+    return 0
+  fi
   bash "$HERE/ci-desktop-gate.sh" "$1" "$2"
   rc=$?
   [ "$web" = 0 ] || want="${want}browser "
   [ "$rc" = 1 ] || want="${want}desktop " # 1 is the gate's one "skip"; 0 (differs) and 2 (error) both run it
   [ "$mobile" = 0 ] || want="${want}mobile "
-  for j in $ALL; do case "$want" in *" $j "*) out="${out:+$out }$j" ;; esac; done
+  # A change under apps/nyx alone reaches only the nyx job: no Talos source or lock is in it, so check, mod and image are skipped.
+  if [ "$nyx" = 1 ]; then
+    [ "$web" = 1 ] || [ "$mobile" = 1 ] || [ "$rc" != 1 ] || want=" "
+    want="${want}nyx "
+  fi
+  for j in $ALL nyx; do case "$want" in *" $j "*) out="${out:+$out }$j" ;; esac; done
   echo "$out"
 }
 
@@ -83,6 +95,8 @@ earlier_rows() {
     $1 ~ /^(local-ci|ci-part|report-ci)\// && (a == "" || index($NF, a) != 1) { print $1 "\t" $2 "\t" $NF }'
 }
 
+has_nyx() { git rev-parse -q --verify "$1:apps/nyx" > /dev/null 2>&1; } # does this commit's tree have apps/nyx
+
 # job_bases <repo> <head>: for each job, the nearest commit before <head> where THAT job passed: prints "base <job> <sha>" for each
 # job that has one and "nobase <job> <state> at <sha7>" for one decided otherwise (rc 0), or why no job can have one (rc 1).
 # Walks back from the parent of a commit that is on origin/main, or from the merge-base of one that is not (a PR), over the
@@ -106,7 +120,7 @@ job_bases() {
   else
     start="$mb"
   fi
-  left=" $ALL "
+  left=" $ALL$(has_nyx "$head" && echo " nyx") " # nyx is walked like the six where the tree has apps/nyx: its red is never forgotten
   for c in $(git rev-list --first-parent -n 30 "$start" 2>/dev/null); do
     rows="$(status_rows "$1" "$c")" || { echo "could not read the statuses of ${c:0:7}"; return 1; }
     for j in $left; do
@@ -162,10 +176,10 @@ quick_base() {
 plan() {
   local bases j b jobs run="" skips="" kit=run why="" lastb="" lastjobs="" bases_out=""
   if ! bases="$(job_bases "$1" "$2")"; then
-    printf '%s\n%s; running every job\nkit-tests: run\n' "$ALL" "$bases"
+    printf '%s\n%s; running every job\nkit-tests: run\n' "$ALL$(has_nyx "$2" && echo " nyx")" "$bases"
     return 0
   fi
-  for j in $ALL; do
+  for j in $ALL $(has_nyx "$2" && echo nyx); do
     b="$(printf '%s\n' "$bases" | awk -v j="$j" '$1 == "base" && $2 == j { print $3 }')"
     if [ -z "$b" ]; then
       run="$run $j"
@@ -179,7 +193,7 @@ plan() {
     fi
     why="$why $j: ${b:0:7},"
     bases_out="${bases_out}base $j $b"$'\n'
-    case " ${lastjobs:-$ALL} " in
+    case " ${lastjobs:-$ALL$(has_nyx "$2" && echo " nyx")} " in
       *" $j "*) run="$run $j" ;;
       *) skips="${skips}skip $j $b"$'\n' ;;
     esac

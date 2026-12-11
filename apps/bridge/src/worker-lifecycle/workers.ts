@@ -221,7 +221,8 @@ export class WorkerManager {
         if (pending(t.id)) continue // a wake waits until the session is adopted or found gone
         if (takeLook(this.d.home, t.id)) await this.look(this.workers.get(t.id), 'nudge') // the hub refused a hello: only a look
         const act = async (w: WakeFileT) => {
-          if (w.action !== 'command') await this.onWake(t.id, w.action, Date.parse(w.at), w.reason) // a command is an SDK session's (the reader drops it)
+          if (w.action !== 'command' && w.action !== 'rewind')
+            await this.onWake(t.id, w.action, Date.parse(w.at), w.reason) // SDK-only actions are dropped by the reader
         }
         await this.wakes.take(t.id, () => this.workers.get(t.id), act) // wake-reader.ts decides, has it done, says what was
       }

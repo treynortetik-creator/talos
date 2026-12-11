@@ -200,7 +200,8 @@ export class WakeReader {
     }
     const wake = got.wake
     // a slash command is for an SDK session's input: a pane thread never gets one, and one that is here is not carried out
-    if (wake.action === 'command') return this.d.audit('wake_dropped', { thread: threadId, why: 'not_sdk' })
+    if (wake.action === 'command' || wake.action === 'rewind')
+      return this.d.audit('wake_dropped', { thread: threadId, why: 'not_sdk' })
     if (wake.action === 'pointer') return act(wake) // always taken, never counted, no line (its staleness is onWake's)
     const w0 = session()
     const idle = w0?.entry.state !== 'busy' && !w0?.turnWait

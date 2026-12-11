@@ -119,6 +119,10 @@ extension Supervisor {
     public var guardsTmpRoots: [String] = GuardsRefresh.tmpRoots
     /// The tmux the app found: the takeover check asks every tmux server of this user which panes run in the agent folder. nil: none asked.
     public var tmuxPath: String?
+    /// The tmux socket the app's own agent lives on. With it, "does a server of ours run?" is a `ps` look at that socket (`serverCheck`) whatever
+    /// host was picked: after the probe turns tmux down the host is not tmux, and a pane Main from before may still be alive on it. nil: the host's own answer.
+    public var ownTmuxSocket: String?
+    public var serverCheck: @Sendable (String) -> Bool = { TmuxServerCheck.runs(socket: $0) }
     /// The app's own process: a claude below it is Talos's own (a direct-pty session). A test whose fake agents are children of the test process sets another.
     public var appPid: Int32 = getpid()
     /// A Claude counts as the owner's only with a controlling terminal. A test whose fake agents have none turns this off.

@@ -1,5 +1,5 @@
 // The Nyx screen (/memory): the empty, connect and connected states, the https-only address check (no http, no javascript:, no
-// spaces), the open-Nyx links, and the "Add Nyx to agents" list, which is a stub with every box off. Real components on the fake
+// spaces), the open-Nyx links, and the "Add Nyx to agents" list on a Mac that cannot do it yet (every box off, saying so). Real components on the fake
 // client, which refuses what the Mac refuses.
 import type { AgentConfigT, ThreadT } from '@talos-app/protocol'
 import { cleanup, screen, waitFor, within } from '@testing-library/react'
@@ -241,7 +241,7 @@ describe('connected state', () => {
   })
 })
 
-describe('Add Nyx to agents (a stub)', () => {
+describe('Add Nyx to agents (a Mac that does not list nyx-agents/1)', () => {
   it('has a row for Main and for each live thread agent, and none for archived or the inbox', () => {
     const c = connected()
     c.store.setState((s) => ({
@@ -257,7 +257,7 @@ describe('Add Nyx to agents (a stub)', () => {
     expect(within(list).getByRole('heading', { name: 'Add Nyx to agents' })).toBeTruthy()
     const names = within(list)
       .getAllByRole('checkbox')
-      .map((b) => b.closest('label')?.textContent)
+      .map((b) => b.closest('label')?.querySelector('.truncate')?.textContent)
     expect(names).toContain('Main agent')
     expect(names).toContain('Trip')
     expect(names).not.toContain('Old one')
@@ -266,7 +266,7 @@ describe('Add Nyx to agents (a stub)', () => {
     expect(names).not.toContain(c.store.getState().threads.find((t) => t.id === def)?.name)
   })
 
-  it('every box is off and disabled, a click changes nothing, and the line says it is coming', async () => {
+  it('every box is off and disabled, a click changes nothing, and the line says the Mac needs updating', async () => {
     const c = connected()
     c.store.setState((s) => ({ threads: [...s.threads, thread('trip', 'Trip')] }))
     mount(c)
@@ -275,11 +275,11 @@ describe('Add Nyx to agents (a stub)', () => {
     for (const b of boxes) {
       expect(b.disabled).toBe(true)
       expect(b.checked).toBe(false)
-      expect(b.getAttribute('aria-describedby')).toBe(screen.getByTestId('nyx-agents-soon').id)
+      expect(b.getAttribute('aria-describedby')).toContain(screen.getByTestId('nyx-agents-intro').id)
       await userEvent.click(b)
       expect(b.checked).toBe(false)
     }
-    expect(screen.getByText("Coming soon: this adds Nyx to each agent's own Claude setup.")).toBeTruthy()
+    expect(screen.getByText('This needs a newer Talos on your Mac.')).toBeTruthy()
     expect(patches(c)).toHaveLength(0)
     await waitFor(() => expect(opened).not.toHaveBeenCalled())
   })

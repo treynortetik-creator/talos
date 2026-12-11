@@ -8,10 +8,10 @@
 // A file that cannot be read is never written over: a torn file, or an entry that does not parse, is reported (`unreadable`) and the
 // runner holds those threads until ownership is known; every other thread's entry is kept as it is.
 import { readFileSync } from 'node:fs'
-import { ThreadId, WorkerEntry } from '@talos-app/protocol'
+import { ThreadId, Ulid, WorkerEntry } from '@talos-app/protocol'
 import { writeFileAtomic } from '../fsutil.ts'
 import { sdkWorkersPath } from '../worker/files.ts'
-import type { SdkStore, StoredSdk } from './port.ts'
+import type { RewindResult, SdkStore, StoredSdk } from './port.ts'
 import { readTurn } from './rerun.ts'
 
 export { SDK_WORKERS_FILE, sdkWorkersPath } from '../worker/files.ts'
@@ -52,6 +52,22 @@ export function sdkThreadIds(home: string): string[] {
 
 const parses = (raw: unknown) => WorkerEntry.safeParse({ ...(raw as object), runtime: 'sdk' })
 
+function parseRewindResult(value: unknown): RewindResult | undefined {
+  const result = value as Partial<RewindResult> | null
+  if (
+    result &&
+    typeof result.id === 'string' &&
+    Ulid.safeParse(result.id).success &&
+    typeof result.ok === 'boolean' &&
+    typeof result.text === 'string'
+  )
+    return { id: result.id, ok: result.ok, text: result.text }
+}
+
+export function readRewindResult(home: string, threadId: string): RewindResult | undefined {
+  return parseRewindResult(readSdkWorkersRaw(home).threads?.[threadId]?.sdk_rewind_result)
+}
+
 export function fileSdkStore(home: string): SdkStore {
   return {
     load() {
@@ -62,7 +78,9 @@ export function fileSdkStore(home: string): SdkStore {
         if (!ThreadId.safeParse(id).success || !raw) continue
         const entry = parses(raw)
         if (!entry.success) continue
+        const rewindResult = parseRewindResult(raw.sdk_rewind_result)
         out[id] = {
+          ...(rewindResult ? { rewindResult } : {}),
           entry: entry.data,
           owed: raw.sdk_owed === true,
           start: typeof raw.pane_start === 'string' ? raw.pane_start : null,
@@ -92,6 +110,7 @@ export function fileSdkStore(home: string): SdkStore {
         if (threads[id] !== undefined && !parses(threads[id]).success) return false // this thread's own entry is kept as it is
         threads[id] = {
           ...s.entry,
+          ...(s.rewindResult ? { sdk_rewind_result: s.rewindResult } : {}),
           ...(s.reportedMode ? { sdk_reported_mode: s.reportedMode } : {}),
           ...(s.holdSince !== undefined ? { sdk_hold_since: s.holdSince } : {}),
           ...(s.owed ? { sdk_owed: true } : {}),

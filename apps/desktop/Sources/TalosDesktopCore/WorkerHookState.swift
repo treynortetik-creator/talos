@@ -36,7 +36,7 @@ extension WorkerHook {
     let set = [
       "HOME=\(quote(s.home))", "PATH=/usr/bin:/bin", "LANG=en_US.UTF-8", "TALOS_SESSION_ROLE=worker",
       "TALOS_APP_WORKER_THREAD=\(quote(s.threadId))", "CLAUDE_PROJECT_DIR=\(quote(agentDir))",
-    ] + (board.map { ["TALOS_APP_THREAD_BOARD=\(quote($0))"] } ?? []) + ["XDG_STATE_HOME=\"${XDG_STATE_HOME-}\""]
+    ] + (s.memory ? [] : ["TALOS_THREAD_STATE_OFF=1"]) + (board.map { ["TALOS_APP_THREAD_BOARD=\(quote($0))"] } ?? []) + ["XDG_STATE_HOME=\"${XDG_STATE_HOME-}\""]
     return "f=\(quote(script)); exec /usr/bin/env -i \(set.joined(separator: " ")) /bin/sh -c \(quote(stateCleanLine)) \"$f\" \(quote(python)) \(mode) \(quote(agentDir)) \(quote(stateBytecodeDir))"
   }
 
@@ -165,6 +165,7 @@ extension WorkerSpec {
     else { return nil }
     // a lead's state is its BOARD.md: no rule for any state file, its fence is left whole. Any other thread has the rules for its own
     // state file: under the agent folder, or in a lead's folder (`rules`) for a thread that shares it
+    if !session.memory { return out }
     let spot = rules ?? (board == nil ? (agentDir, "threads") : nil)
     guard let spot else { return out }
     var perms = out["permissions"] as? [String: Any] ?? [:]

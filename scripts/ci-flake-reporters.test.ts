@@ -111,6 +111,7 @@ describe('every Playwright config retries once and reports flakes in CI, and onl
   const configs = execFileSync('git', ['ls-files', '*playwright.config.ts'], { cwd: root, encoding: 'utf8' })
     .trim()
     .split('\n')
+    .filter((c) => !c.startsWith('apps/nyx/')) // Nyx-owned: runs in the nyx CI job (its own npm project and Playwright config)
 
   it('finds the four configs', () => {
     expect(configs.length).toBeGreaterThanOrEqual(4)

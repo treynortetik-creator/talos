@@ -2,8 +2,15 @@
 
 import { constants } from 'node:fs'
 import { type FileHandle, open } from 'node:fs/promises'
-import { getSessionMessages, type SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk'
+import { dirname, join } from 'node:path'
+import { forkSession, getSessionMessages, type Options, type SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk'
+import { writeFileAtomic } from '../fsutil.ts'
 import { findTranscript } from '../session-transcript.ts'
+import { childConfigDir } from './checks.ts'
+import type { SdkThreadPort } from './port.ts'
+import type { Rec } from './rec.ts'
+import { isUuid, withSessionId } from './runner-util.ts'
+import { launchChanged } from './session-launch.ts'
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
 
@@ -97,11 +104,11 @@ async function readRange(file: FileHandle, start: number, length: number): Promi
   return bytes.toString('utf8', 0, offset)
 }
 
-async function boundaryEntries(path: string): Promise<SessionStoreEntry[]> {
+async function boundaryEntries(path: string, maxBytes = MAX_BOUNDARY_BYTES): Promise<SessionStoreEntry[]> {
   const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK)
   try {
     const stat = await file.stat()
-    if (!stat.isFile() || stat.size > MAX_BOUNDARY_BYTES) return []
+    if (!stat.isFile() || stat.size > maxBytes) return []
     const entries: SessionStoreEntry[] = []
     for (const line of (await readRange(file, 0, stat.size)).split('\n')) {
       if (!line.trim()) continue
@@ -176,6 +183,62 @@ function claudeTranscriptHasUnseenMessages(
   return anchored ? claudeMessagesBeforeTrailingAborts(unseen) > 0 : undefined
 }
 
+// The inbox tool saves the original Talos message IDs in Claude's transcript. A batch is
+// one native message, so only its last item has a point that keeps no later inbox item.
+function ownerMessageBoundary(history: readonly unknown[], thread: string, messageId: string): string | undefined {
+  const inboxCalls = new Set<string>()
+  for (const row of history) {
+    if (!isClaudeTranscriptConversationLine(row) || !Array.isArray(row.message.content)) continue
+    for (const block of row.message.content) {
+      if (!isRecord(block)) continue
+      if (block.type === 'tool_use' && block.name === 'mcp__talos-app__read_inbound' && typeof block.id === 'string')
+        inboxCalls.add(block.id)
+      if (block.type !== 'tool_result' || typeof block.tool_use_id !== 'string' || !inboxCalls.has(block.tool_use_id))
+        continue
+      const content = block.content
+      const text = Array.isArray(content) && content.length === 1 && isRecord(content[0]) ? content[0].text : content
+      if (typeof text !== 'string') continue
+      let batch: unknown
+      try {
+        batch = JSON.parse(text)
+      } catch {
+        continue
+      }
+      if (!isRecord(batch) || !Array.isArray(batch.messages)) continue
+      const last = batch.messages.at(-1)
+      if (isRecord(last) && isRecord(last.meta) && last.meta.thread_id === thread && last.meta.message_id === messageId)
+        return row.uuid
+    }
+  }
+}
+
+async function forkAtOwnerMessage(
+  cwd: string,
+  sessionId: string,
+  configDir: string,
+  thread: string,
+  messageId: string,
+): Promise<string | undefined> {
+  const path = findTranscript(cwd, sessionId, configDir)
+  if (!path) return undefined
+  const entries = await boundaryEntries(path, CLAUDE_TRANSCRIPT_WIDE_TAIL_BYTES)
+  const sessionStore = {
+    load: async () => entries,
+    async append(key: { sessionId: string }, forked: SessionStoreEntry[]) {
+      writeFileAtomic(
+        join(dirname(path), `${key.sessionId}.jsonl`),
+        `${forked.map((row) => JSON.stringify(row)).join('\n')}\n`,
+        0o600,
+      )
+    },
+  }
+  const options = { dir: cwd, sessionStore }
+  const history = await getSessionMessages(sessionId, options)
+  const boundary = ownerMessageBoundary(history, thread, messageId)
+  if (!boundary) return undefined
+  return (await forkSession(sessionId, { ...options, upToMessageId: boundary })).sessionId
+}
+
 export async function transcriptHasUnseenMessages(path: string, emittedUuids: ReadonlySet<string>): Promise<boolean> {
   if (emittedUuids.size === 0) return false
   try {
@@ -213,5 +276,91 @@ export class ClaudeConversationNotFoundError extends Error {
       return new ClaudeConversationNotFoundError('Claude Code could not find this conversation to resume.', { cause })
     }
     return undefined
+  }
+}
+
+export function applySavedResumeBoundary(
+  options: Options,
+  cwd: string,
+  port: Pick<SdkThreadPort, 'audit'>,
+  thread: string,
+) {
+  const configDir = childConfigDir(options.env ?? {})
+  if (!options.resume || !isUuid(options.resume) || !configDir) return
+  return savedResumeBoundary(cwd, options.resume, configDir)
+    .then((boundary) => {
+      if (boundary) options.resumeSessionAt = boundary
+    })
+    .catch(() => port.audit('sdk_resume_boundary_unreadable', { thread }))
+}
+
+export type RewindRequest = { controlId: string; messageId: string; deadline: number }
+
+export async function rewindStoredThread(
+  rec: Rec,
+  port: SdkThreadPort,
+  { controlId, messageId, deadline }: RewindRequest,
+  runner: { park(threadId: string, why: 'owner'): Promise<void> },
+  save: () => boolean,
+): Promise<void> {
+  if (rec.rewindResult?.id === controlId) return
+  const thread = port.threads()?.find((entry) => entry.id === rec.id)
+  if (!thread) return
+  const finish = (text: string, sessionId?: string) => {
+    const before = rec.entry
+    const previousResult = rec.rewindResult
+    if (sessionId) rec.entry = withSessionId(rec.entry, sessionId)
+    rec.rewindResult = { id: controlId, ok: sessionId !== undefined, text }
+    if (!save()) {
+      rec.entry = before
+      rec.rewindResult = previousResult
+    }
+  }
+  if (rec.beginning || rec.owed || !['idle', 'parked', 'off'].includes(rec.state)) {
+    finish('The agent is still working. Let it finish or stop it, then try again.')
+    return
+  }
+  const source = rec.entry.session_id
+  const env = port.loginEnv()
+  if (!source || !env || !isUuid(source) || launchChanged(rec, thread)) {
+    finish('This message has no saved point to go back to.')
+    return
+  }
+  const plan = port.plan({
+    thread,
+    sessionId: source,
+    resume: true,
+    nonce: port.nonce(rec.id),
+    baseEnv: env,
+    sdk: true,
+  })
+  const configDir = 'refused' in plan ? null : childConfigDir(plan.launch.env)
+  if (!configDir) {
+    finish('The computer could not open this saved conversation.')
+    return
+  }
+  try {
+    const turn = rec.lastTurnStart
+    const fork = await forkAtOwnerMessage(thread.cwd, source, configDir, rec.id, messageId)
+    if (!fork) {
+      finish('This message has no saved point to go back to.')
+      return
+    }
+    if (rec.lastTurnStart === turn && rec.state === 'idle') await runner.park(rec.id, 'owner')
+    if (port.clock.now() >= deadline) return
+    if (
+      rec.beginning ||
+      rec.owed ||
+      rec.child ||
+      rec.q ||
+      rec.lastTurnStart !== turn ||
+      rec.entry.session_id !== source
+    ) {
+      finish('The conversation changed while rewinding. Try again.')
+      return
+    }
+    finish('Chat rewound. Send a message to continue from here.', fork)
+  } catch {
+    finish('The computer could not rewind this conversation.')
   }
 }

@@ -211,8 +211,9 @@ export function Sidebar() {
       data-collapsed={collapsed ? 'true' : 'false'}
     >
       <div className={cn('flex items-center pt-5 pb-4', collapsed ? 'flex-col gap-3 pr-1.5 pl-0' : 'gap-3 px-4')}>
-        {/* the mascot at rest too: the owner asked for it back over the black-figure tile */}
-        <Mascot state={mood} size={36} name={agent} />
+        {/* the Talos logo: the mascot's plain still (the owner asked for it back over the black-figure tile). Never a clip and
+            never a seasonal look: the season is for the mascot itself, not the logo (owner, 2026-12-10). */}
+        <Mascot state={mood} size={36} name={agent} animate={false} seasonal={false} />
         {!collapsed && (
           <Wordmark
             name={agent}

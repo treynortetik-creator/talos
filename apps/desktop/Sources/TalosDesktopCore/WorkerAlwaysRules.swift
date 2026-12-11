@@ -43,7 +43,18 @@ public enum WorkerAlwaysRules {
       && !bytes[(open + 1)..<(bytes.count - 1)].contains { $0 == UInt8(ascii: "(") || $0 == UInt8(ascii: ")") }
   }
 
+  /// The stored rules, then Nyx's two read tools when the owner approved this scope for Nyx (they ask no card), none of them twice.
   private static func stored(talosHome: String, scope: String, asFlags: Bool) -> [String] {
+    withNyx(owned(talosHome: talosHome, scope: scope, asFlags: asFlags), talosHome: talosHome, scope: scope)
+  }
+
+  /// `rules` with the two Nyx read-tool rules added after them when `scope` (`main` or a thread id) is approved, skipping any already there.
+  static func withNyx(_ rules: [String], talosHome: String, scope: String) -> [String] {
+    var seen = Set(rules.map { Data($0.utf8) })
+    return rules + NyxEntry.allowRules(talosHome: talosHome, scope: scope).filter { seen.insert(Data($0.utf8)).inserted }
+  }
+
+  private static func owned(talosHome: String, scope: String, asFlags: Bool) -> [String] {
     guard let config = object(talosHome + "/config.json") else { return [] }
     let list = entries(config["always_allow_tools"])
     guard !list.isEmpty else { return [] }

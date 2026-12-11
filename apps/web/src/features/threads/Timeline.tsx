@@ -1,17 +1,23 @@
 import type { CardT, InboxItemT, MessageT } from '@talos-app/protocol'
-import { cardExpiryMs, ownValue } from '@talos-app/protocol'
+import { cardExpiryMs, ownValue, REWIND_FEATURE } from '@talos-app/protocol'
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useStore } from 'zustand'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { dayLabel } from '../../lib/format.ts'
 import { editingInside } from '../../lib/keyboardViewport.ts'
+import { playChatSound, unlockChatAudio } from '../../lib/platform.ts'
+import { useFeature } from '../../lib/v2Client.ts'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../ui/dialog.tsx'
 import { RowErrorBoundary } from '../../ui/ErrorBoundary.tsx'
 import { IconArrowDown } from '../../ui/icons.tsx'
 import { Button } from '../../ui/index.ts'
 import { Mascot } from '../../ui/Mascot.tsx'
+import { PotteryFrieze } from '../../ui/Meander.tsx'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
 import { needsOwnerNow, placedAt } from '../cards/logic.ts'
 import { useNow } from '../cards/util.ts'
 import { isCovered, whenUncovered } from '../look/idle/cover.ts'
+import { hasSdkSession, useThreadSessionsController } from '../thread-sessions/store.ts'
 import { ImageViewer, useVoiceOrder, VoiceOrderContext } from './Attachments.tsx'
 import { shownChoicesId } from './ChoiceButtons.tsx'
 import {
@@ -124,6 +130,25 @@ export function useTimelineRows(threadId: string): { rows: Row[]; messages: Mess
   return { rows, messages, cards }
 }
 
+/** Each rewind keeps its own interval, so continuing the chat does not bring back an older discarded stretch. */
+export function rewoundMessages(messages: readonly MessageT[]): Set<string> {
+  const ranges = messages.flatMap((m) =>
+    m.author === 'system' && m.seq !== undefined && m.rewind_after_seq !== undefined
+      ? [{ after: m.rewind_after_seq, before: m.seq }]
+      : [],
+  )
+  return new Set(
+    messages
+      .filter(
+        (m) =>
+          m.rewind_after_seq === undefined &&
+          m.seq !== undefined &&
+          ranges.some((range) => m.seq! > range.after && m.seq! < range.before),
+      )
+      .map((m) => m.id),
+  )
+}
+
 export function Timeline({
   threadId,
   highlightCard,
@@ -143,6 +168,25 @@ export function Timeline({
   footer?: ReactNode
 }) {
   const client = useTalosClient()
+  useEffect(() => {
+    window.addEventListener('click', unlockChatAudio)
+    window.addEventListener('keydown', unlockChatAudio)
+    const off = client.onFrame('reply', (frame, meta) => {
+      if (
+        !document.hidden &&
+        !meta?.catchup &&
+        !frame.silent &&
+        frame.message.author === 'agent' &&
+        frame.message.thread_id === threadId
+      )
+        playChatSound('reply')
+    })
+    return () => {
+      off()
+      window.removeEventListener('click', unlockChatAudio)
+      window.removeEventListener('keydown', unlockChatAudio)
+    }
+  }, [client, threadId])
   const agent = useAgentName()
   const macOnline = useTalos((s) => s.presence.bridge_online)
   const inbox = useTalos((s) => s.inbox)
@@ -151,6 +195,23 @@ export function Timeline({
   const system = useTalos((s) => s.threads.find((t) => t.id === threadId)?.kind === 'system')
   const threadName = useThreadName(threadId)
   const { rows, messages, cards } = useTimelineRows(threadId)
+  const dimmed = useMemo(() => rewoundMessages(messages), [messages])
+  const session = useThreadSessionsController()
+  const workerStatus = useStore(session.store, (s) => s.status)
+  const thread = useTalos((s) => s.threads.find((t) => t.id === threadId))
+  const rewindEnabled = useFeature(REWIND_FEATURE) === 'on' && hasSdkSession(thread, workerStatus)
+  const [rewindTarget, setRewindTarget] = useState<MessageT | null>(null)
+  const [rewindBusy, setRewindBusy] = useState(false)
+  const [rewindError, setRewindError] = useState('')
+  const confirmRewind = async () => {
+    if (!rewindTarget || rewindBusy) return
+    setRewindBusy(true)
+    setRewindError('')
+    const result = await session.control(threadId, 'rewind', rewindTarget.id)
+    setRewindBusy(false)
+    if (result.ok) setRewindTarget(null)
+    else setRewindError(result.text)
+  }
   const turns = useMemo(() => outlineTurns(rows), [rows])
   const order = useVoiceOrder(messages)
   const { viewer, openViewer, closeViewer } = useImageViewer()
@@ -598,6 +659,7 @@ export function Timeline({
           {rows.length === 0 && !hasMore && (
             <div className={`flex flex-col items-center gap-4 px-6 text-center ${system ? 'py-8' : 'py-16'}`}>
               <Mascot state={macOnline ? 'pleased' : 'worried'} size={system ? 72 : 120} name={agent} />
+              <PotteryFrieze />
               {system ? (
                 <p data-testid="thread-empty-explainer" className="m-0 max-w-[30ch] text-text-2">
                   {inbox.length > 0
@@ -617,6 +679,14 @@ export function Timeline({
             </div>
           )}
           {rows.map((r) => {
+            const message = r.message
+            const grey = dimmed.has(r.key)
+            const canRewind =
+              rewindEnabled &&
+              message?.author === 'owner' &&
+              message.seq !== undefined &&
+              message.seq < lastSeq &&
+              !grey
             const day = dayLabel(r.at)
             const sep = day !== prevDay
             prevDay = day
@@ -640,24 +710,61 @@ export function Timeline({
                     <span aria-hidden="true" className="h-px flex-1 bg-accent" />
                   </div>
                 )}
-                <RowErrorBoundary>
-                  {r.message ? (
-                    <MessageView
-                      message={r.message}
-                      cards={cards}
-                      inbox={inbox}
-                      onOpenImage={openViewer}
-                      onOpenItem={onOpenItem}
-                      choicesOpen={r.message.id === choicesId}
-                    />
-                  ) : r.card ? (
-                    <TimelineCard card={r.card} threadName={threadName} highlighted={r.card.id === highlightCard} />
-                  ) : null}
-                </RowErrorBoundary>
+                <div className={grey ? 'opacity-60' : 'contents'} data-rewound={grey || undefined}>
+                  <RowErrorBoundary>
+                    {message ? (
+                      <MessageView
+                        message={message}
+                        cards={cards}
+                        inbox={inbox}
+                        onOpenImage={openViewer}
+                        onOpenItem={onOpenItem}
+                        choicesOpen={!grey && message.id === choicesId}
+                        onRewind={
+                          canRewind
+                            ? () => {
+                                setRewindError('')
+                                setRewindTarget(message)
+                              }
+                            : undefined
+                        }
+                      />
+                    ) : r.card ? (
+                      <TimelineCard card={r.card} threadName={threadName} highlighted={r.card.id === highlightCard} />
+                    ) : null}
+                  </RowErrorBoundary>
+                </div>
               </Fragment>
             )
           })}
           {footer}
+          <Dialog
+            open={rewindTarget?.thread_id === threadId}
+            onOpenChange={(open) => {
+              if (!open && !rewindBusy) setRewindTarget(null)
+            }}
+          >
+            <DialogContent>
+              <DialogTitle>Rewind chat?</DialogTitle>
+              <DialogDescription>
+                The agent will pick up from this message. Later messages will stay here in grey. Any work the agent
+                already did, including changes to files, stays as it is.
+              </DialogDescription>
+              {rewindError && (
+                <p role="alert" className="mt-3 text-sm text-text">
+                  {rewindError}
+                </p>
+              )}
+              <div className="mt-5 flex justify-end gap-2">
+                <Button variant="outline" onClick={() => setRewindTarget(null)} disabled={rewindBusy}>
+                  Cancel
+                </Button>
+                <Button onClick={() => void confirmRewind()} disabled={rewindBusy}>
+                  {rewindBusy ? 'Rewinding…' : 'Rewind chat'}
+                </Button>
+              </div>
+            </DialogContent>
+          </Dialog>
           <div ref={live} className="sr-only [overflow-anchor:none]" aria-live="polite" role="log">
             {lastAgent?.text ? `${agent}: ${lastAgent.text.slice(0, 200)}` : ''}
           </div>

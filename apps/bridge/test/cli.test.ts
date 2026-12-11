@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { t } from '@talos-app/testkit'
+import { desktopJsonPath } from '../src/app-managed.ts'
 import { runCli } from '../src/cli.ts'
 import { paths } from '../src/config.ts'
 import { ConfigFile, parseConfig } from '../src/config-file.ts'
@@ -264,6 +265,23 @@ describe('talos-app post, digest, status, doctor', () => {
     expect(text).toContain('TTS: not configured')
   })
 
+  test('doctor names a mistyped Mac setting and still passes', async () => {
+    h = await startHarness({ startBridge: false })
+    const user = tempHome()
+    const agent = writeKit(tempHome())
+    const raw = { ...env(h), HOME: user }
+    await runCli(['install-mcp', '--agent-dir', agent], cliIO().io, raw)
+    mkdirSync(join(user, 'Library', 'Application Support', 'Talos'), { recursive: true })
+    writeFileSync(desktopJsonPath(user), JSON.stringify({ env: { TALOS_APP_HOME: h.home }, sdk_default: 'on' }))
+    const { out, io } = cliIO()
+    expect(
+      await runCli(['doctor', '--agent-dir', agent], io, raw, { platform: 'darwin', readReadiness: readyClaude }),
+    ).toBe(0)
+    expect(
+      out.some((line) => line.startsWith('warn') && line.includes('sdk_default') && line.includes('Use true or false')),
+    ).toBe(true)
+  })
+
   test('doctor passes on a healthy setup and fails on a world-readable key or a missing .mcp.json entry', async () => {
     h = await startHarness({ startBridge: false })
     const agent = writeKit(mkdtempSync(join(tmpdir(), 'talos-agent-')))
@@ -274,10 +292,7 @@ describe('talos-app post, digest, status, doctor', () => {
     expect(ok.out.some((l) => l.startsWith('ok') && l.includes('relay /healthz'))).toBe(true)
     expect(ok.out.some((l) => l.includes('MCP SDK version') && l.includes('1.32.2'))).toBe(true)
     expect(ok.out.some((l) => l.startsWith('FAIL'))).toBe(false)
-    // D40: the refused-key banner sends the owner here, so doctor must print the line the relay needs (the real base64url key)
-    const pub = (JSON.parse(readFileSync(paths(h.home).bridgeKey, 'utf8')) as { public: string }).public
-    expect(ok.out).toContain(`BRIDGE_PUBKEY=${pub}`)
-    expect(ok.out.some((l) => l.includes('BRIDGE_PUBKEY_FORCE=1'))).toBe(true)
+    expect(ok.out.join('\n')).not.toContain('BRIDGE_PUBKEY')
     const { chmodSync } = await import('node:fs')
     chmodSync(paths(h.home).bridgeKey, 0o644)
     const bad = cliIO()

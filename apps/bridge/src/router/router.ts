@@ -37,8 +37,8 @@ import {
   firstWords,
   HANDOFF_CLAIM_MS,
   HandoffLedger,
-  handoffLabel,
   handoffNotification,
+  postHandoffRows,
   type StoredHandoff,
 } from '../worker/handoff.ts'
 import { placeFilesInInbox } from '../worker/inbox.ts'
@@ -196,37 +196,37 @@ export class ThreadRouter {
     const { ctx } = this
     const ref = threadRef(ctx, row.lead)
     const mainName = ctx.config.config.agent.name
-    const n = handoffNotification(row, { mainName, leadName: ref.name, ts: new Date(row.at).toISOString() })
+    const source = row.source ? threadRef(ctx, row.source) : undefined
+    const id = `m_${row.id.slice(2)}`
+    const n = handoffNotification(row, {
+      mainName,
+      leadName: ref.name,
+      ts: new Date(row.at).toISOString(),
+      ...(source ? { sourceName: source.name, messageId: id } : {}),
+    })
     if (row.posted_at === null) {
-      const id = `m_${row.id.slice(2)}`
-      if (!ctx.store.getMessage(id))
-        await postSystemNotice(ctx, cleanHandoffText(row.text), {
-          thread: ref,
-          id,
-          handoff: { label: handoffLabel(row, mainName, ref.name), type: row.type },
-        })
+      await postHandoffRows(ctx, row, { id, ref, source })
       this.handoffs.markPosted(row.id, now)
     }
-    const into = row.dir === 'to_main' ? 'main' : { worker: workerFolder(ctx, this.workers.read(), row.lead) }
+    const lead =
+      row.dir === 'linked' ? leadThreadFor(ctx.config.config, row.lead) : row.dir === 'to_lead' ? row.lead : undefined
+    const into = lead ? { worker: workerFolder(ctx, this.workers.read(), lead) } : 'main'
     await waitForRestore(ctx, into)
     noteHandOver(ctx, into)
-    if (row.dir === 'to_main') await this.mainEmit(n)
-    else {
-      const cold = (() => {
-        const d = this.reach(row.lead)
-        return d.to === 'worker' ? d.cold : true
-      })()
+    if (lead) {
+      const decision = this.reach(lead)
+      const cold = decision.to === 'worker' ? decision.cold : true
       const fresh = this.store.addRoute({
         message_id: row.id,
-        thread_id: row.lead,
+        thread_id: lead,
         notification: n,
         woke_at: now,
         deadline_at: now,
         cold,
       })
-      this.wake(row.lead, 'message')
-      if (cold && fresh) startRow(ctx, row.lead, now)
-    }
+      this.wake(lead, 'message')
+      if (cold && fresh) startRow(ctx, lead, now)
+    } else await this.mainEmit(n)
     this.handoffs.markDelivered(row.id, now)
   }
 
@@ -652,7 +652,7 @@ export class ThreadRouter {
       const msgThread = row.notification.meta.thread_id
       const answers =
         row.notification.meta.kind === 'card_action' ||
-        row.notification.meta.kind === 'handoff' ||
+        (row.notification.meta.kind === 'handoff' && row.notification.meta.handoff_from !== 'thread') ||
         row.notification.meta.kind === 'schedule_run' ||
         row.notification.meta.kind === 'wake' ||
         row.notification.meta.kind === 'fleet' ||

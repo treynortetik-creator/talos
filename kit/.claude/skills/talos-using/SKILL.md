@@ -1,6 +1,6 @@
 ---
 name: talos-using
-description: How to use Talos to show the owner things and get things done with him: send a file, publish an HTML page, ask for approval with a card, give a spoken version, open a thread or sub-thread, set a status, retry a failed attachment, propose a schedule or a setting. Use whenever you have something for the owner that is not a short text answer, or you are not sure which Talos tool to reach for.
+description: How to use Talos to show the owner things and get things done with him. Send a file, publish an HTML page, ask for approval with a card, give a spoken version, open a thread or sub-thread, set a status, retry a failed attachment, propose a schedule or a setting. Use when a web search returns useful pictures, when you have something for the owner that is not a short text answer, or you are not sure which Talos tool to reach for.
 ---
 
 # Using Talos
@@ -28,6 +28,10 @@ its own thread (and, for a lead, the sub-threads it answers); the main session c
 
 `files` is a list of absolute paths: up to 10 per message, 50 MB each. The path must exist and be readable by you. Say in `text`
 what the files are.
+
+When a web search returns pictures that help answer the question, save up to three of the most relevant ones as local image
+files. Give them descriptive names with the correct image extension. Attach them with `files` in the same reply as your answer
+and include the source links in `text`.
 
 ```
 reply  thread_id: "taxes"

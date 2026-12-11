@@ -5,6 +5,7 @@
   "filesOverLimit": {
     "apps/bridge/scripts/capture-schedules.ts": 1006,
     "apps/bridge/src/apps/service.ts": 1174,
+    "apps/bridge/src/bridge.ts": 1002,
     "apps/bridge/src/cli-main.ts": 1101,
     "apps/chronos/lib/chronos_runlog.py": 1072,
     "apps/chronos/lib/chronoslib.py": 2163,
@@ -25,8 +26,8 @@
     "packages/protocol/src/memory-links.ts::maskNote": 335,
     "plugins/talos-app-mod/hooks/register.ts::register": 313
   },
-  "filesListedCount": 9,
-  "filesListedLines": 11352,
+  "filesListedCount": 10,
+  "filesListedLines": 12354,
   "functionsListedCount": 10,
   "functionsListedLines": 3927
 }

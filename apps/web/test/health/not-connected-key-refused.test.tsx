@@ -54,6 +54,9 @@ describe('NotConnectedYet', () => {
   it('a refused key: the key message, not Start your agent', async () => {
     show(statusOf({ bridge: never({ auth_refused_at: new Date().toISOString() }) }), { features: ['host/mac'] })
     await waitFor(() => expect(text()).toMatch(/turned away this Mac.s key/))
+    const details = screen.getByText('Send this to whoever runs your server').closest('details')
+    expect(details?.open).toBe(false)
+    expect(details?.textContent).toContain('talos-app doctor --key-details')
     expect(text()).not.toContain('Start your agent')
     expect(text()).not.toMatch(/never connected/)
   })

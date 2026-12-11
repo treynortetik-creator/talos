@@ -1,6 +1,6 @@
 // The Nyx screen (/memory) in a real browser (fake mode, VITE_FAKE=1) on the iPhone, Pixel and desktop projects: the empty
 // screen, an address that is refused, connecting (the address is saved and Nyx sign-in opens in a new tab), the connected screen
-// with its stubbed "Add Nyx to agents" list, changing the address, no console errors, and axe clean in both themes.
+// with its "Add Nyx to agents" list (off, on a Mac that does not list it), changing the address, no console errors, and axe clean in both themes.
 import { expect, type Page, test } from '@playwright/test'
 import { expectAxeClean } from '../cards/e2e.ts'
 import { isPhoneWidth } from '../helpers/phone.ts'
@@ -108,14 +108,14 @@ test('connecting saves the address, opens Nyx sign-in in a new tab, and shows th
   await expect(openLink).toHaveAttribute('target', '_blank')
   await expect(page.getByRole('button', { name: 'Change address' })).toBeVisible()
 
-  // the stub: a row for Main, every box off, and the line that says it is coming
+  // a Mac that does not list nyx-agents/1: a row for Main, every box off and disabled, and the line that says why
   const boxes = page.getByTestId('nyx-agents').getByRole('checkbox')
   expect(await boxes.count()).toBeGreaterThanOrEqual(1)
   for (const b of await boxes.all()) {
     await expect(b).toBeDisabled()
     await expect(b).not.toBeChecked()
   }
-  await expect(page.getByText("Coming soon: this adds Nyx to each agent's own Claude setup.")).toBeVisible()
+  await expect(page.getByText('This needs a newer Talos on your Mac.')).toBeVisible()
   if (isPhoneWidth(page)) expect(await noSideScroll(page)).toBe(true)
   await expectAxeClean(page)
   expect(errors).toEqual([])

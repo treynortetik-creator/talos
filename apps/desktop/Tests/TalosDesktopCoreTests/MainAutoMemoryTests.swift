@@ -181,6 +181,16 @@ struct WorkerSpecMemoryTests {
     #expect(j["autoContinueAtUsageLimit"] as? Bool == true)
   }
 
+  @Test func turningOffOneThreadStopsItsNameLookupAndAutoMemory() throws {
+    var i = inputs()
+    i.memory = false
+    i.autoMemory = MainAutoMemory(enabled: true, directory: "/home/alex/shared")
+    let j = try settings(i)
+    #expect(j["autoMemoryEnabled"] as? Bool == false)
+    #expect(j["autoMemoryDirectory"] == nil)
+    #expect(try WorkerSpec.build(i).env["TALOS_MEMORY_REFLEX_OFF"] == "1")
+  }
+
   @Test func aMainWithMemoryOffGivesJustTheSwitch() throws {
     var i = inputs()
     i.autoMemory = MainAutoMemory(enabled: false, directory: nil)

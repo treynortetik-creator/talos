@@ -455,6 +455,10 @@ export class Hub implements Bus {
   bridgeOnline(): boolean {
     return Boolean(this.bridge?.authed)
   }
+  /** The key the connected Mac signed in with, or null with no Mac connected. */
+  bridgeKeyId(): string | null {
+    return this.bridge?.authed ? this.bridge.keyId : null
+  }
   appCount(): number {
     return [...this.apps.values()].filter((a) => a.authed).length
   }

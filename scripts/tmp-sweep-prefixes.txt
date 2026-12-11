@@ -277,3 +277,17 @@ talos-pp-burn-
 
 # settings-nonjson capture (scripts/captures/settings-nonjson-capture.sh: its work folder and results folder)
 talos-settings-nonjson-
+
+# Companion season tests (a copy of the fixture atlas with a christmas/ folder)
+talos-season-
+# Nyx on agents, Mac half (NyxEntryTests: a Talos home and a cloned bridge folder for the entry and readback)
+talos-nyx-
+talos-nyx-clone-
+# ChildSignalsTests.swift: the log a detached child writes its signal state to.
+talos-child-signals-
+
+# Stale desktop.json tests (a scratch Support folder and home; StaleConfigTests)
+talos-stale-config-
+
+# Bundled-tmux health tests (a scratch app folder with stub tmux scripts; TmuxHealthTests)
+talos-tmux-health-

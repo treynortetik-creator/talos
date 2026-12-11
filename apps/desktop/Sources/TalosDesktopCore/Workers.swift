@@ -20,18 +20,22 @@ public struct WorkersFile: Codable, Equatable, Sendable {
     /// This build also starts a dedicated sub-thread with a folder of its own under a parent with none, judged against the agent folder (where
     /// that parent runs). Written only when true.
     public var subthreads_folderless_parent: Bool
+    /// This build adds Talos's Nyx entry (and the allow and deny rules around it) to the agents the owner approved for Nyx. Written only when true;
+    /// absent, or anything but a boolean, reads false, and the bridge then shows every row as unavailable.
+    public var nyx_agents: Bool
     public var main_pane_pid: Int32
     /// Main's own dialog on its pane (the development-channels warning), published here because Main has no thread entry. The bridge makes
     /// a card from it for the default thread. A value that does not fit reads as none.
     public var main_dialog: DialogOffer?
     enum CodingKeys: String, CodingKey {
       case pid, heartbeat_at, workers_supported, subthreads_supported, subthreads_own_folder, subthreads_shared_folder, subthreads_folderless_parent
+      case nyx_agents
       case main_pane_pid, main_dialog
     }
     public init(
       pid: Int32, heartbeat_at: String, workers_supported: Bool, main_pane_pid: Int32, main_dialog: DialogOffer? = nil,
       subthreads_supported: Bool = false, subthreads_own_folder: Bool = false, subthreads_shared_folder: Bool = false,
-      subthreads_folderless_parent: Bool = false
+      subthreads_folderless_parent: Bool = false, nyx_agents: Bool = false
     ) {
       self.pid = pid
       self.heartbeat_at = heartbeat_at
@@ -40,6 +44,7 @@ public struct WorkersFile: Codable, Equatable, Sendable {
       self.subthreads_own_folder = subthreads_own_folder
       self.subthreads_shared_folder = subthreads_shared_folder
       self.subthreads_folderless_parent = subthreads_folderless_parent
+      self.nyx_agents = nyx_agents
       self.main_pane_pid = main_pane_pid
       self.main_dialog = main_dialog
     }
@@ -52,6 +57,7 @@ public struct WorkersFile: Codable, Equatable, Sendable {
       subthreads_own_folder = ((try? c.decodeIfPresent(Bool.self, forKey: .subthreads_own_folder)) ?? nil) ?? false
       subthreads_shared_folder = ((try? c.decodeIfPresent(Bool.self, forKey: .subthreads_shared_folder)) ?? nil) ?? false
       subthreads_folderless_parent = ((try? c.decodeIfPresent(Bool.self, forKey: .subthreads_folderless_parent)) ?? nil) ?? false
+      nyx_agents = ((try? c.decodeIfPresent(Bool.self, forKey: .nyx_agents)) ?? nil) ?? false
       main_pane_pid = try c.decodeIfPresent(Int32.self, forKey: .main_pane_pid) ?? 0
       main_dialog = ((try? c.decodeIfPresent(DialogOffer.self, forKey: .main_dialog)) ?? nil).flatMap { $0.isValid ? $0 : nil }
     }
@@ -65,6 +71,7 @@ public struct WorkersFile: Codable, Equatable, Sendable {
       if subthreads_own_folder { try c.encode(true, forKey: .subthreads_own_folder) }
       if subthreads_shared_folder { try c.encode(true, forKey: .subthreads_shared_folder) }
       if subthreads_folderless_parent { try c.encode(true, forKey: .subthreads_folderless_parent) }
+      if nyx_agents { try c.encode(true, forKey: .nyx_agents) }
       try c.encode(main_pane_pid, forKey: .main_pane_pid)
       try c.encodeIfPresent(main_dialog, forKey: .main_dialog)
     }
@@ -167,11 +174,14 @@ public struct WorkersFile: Codable, Equatable, Sendable {
     public var instructions_hash: String?
     /// The compact point it was started with (`session_opts.compact_window`); nil: none, or one that cannot be read.
     public var compact_window: Int?
+    /// Set to false when the thread's shared memory was off at this start; nil: on (an older build's record reads as on).
+    public var memory: Bool?
 
     public init(
       cwd: String, model: String, effort: String?, mcp_allow: [String]?, spec_hash: String? = nil, update_tried_hash: String? = nil,
-      instructions_hash: String? = nil, compact_window: Int? = nil
+      instructions_hash: String? = nil, compact_window: Int? = nil, memory: Bool? = nil
     ) {
+      self.memory = memory == false ? false : nil
       self.compact_window = compact_window.flatMap { WorkerSpec.compactWindowRange.contains($0) ? $0 : nil }
       self.cwd = cwd
       self.model = model
@@ -182,7 +192,7 @@ public struct WorkersFile: Codable, Equatable, Sendable {
       self.instructions_hash = instructions_hash.flatMap { SpecHash.isValid($0) ? $0 : nil }
     }
 
-    enum CodingKeys: String, CodingKey { case cwd, model, effort, mcp_allow, spec_hash, update_tried_hash, instructions_hash, compact_window }
+    enum CodingKeys: String, CodingKey { case cwd, model, effort, mcp_allow, spec_hash, update_tried_hash, instructions_hash, compact_window, memory }
 
     public init(from d: Decoder) throws {
       let c = try d.container(keyedBy: CodingKeys.self)
@@ -202,6 +212,7 @@ public struct WorkersFile: Codable, Equatable, Sendable {
       update_tried_hash = hash(.update_tried_hash)
       instructions_hash = hash(.instructions_hash)
       compact_window = ((try? c.decodeIfPresent(Int.self, forKey: .compact_window)) ?? nil).flatMap { WorkerSpec.compactWindowRange.contains($0) ? $0 : nil }
+      memory = ((try? c.decodeIfPresent(Bool.self, forKey: .memory)) ?? nil) == false ? false : nil
     }
 
     public func encode(to e: Encoder) throws {
@@ -214,6 +225,7 @@ public struct WorkersFile: Codable, Equatable, Sendable {
       try c.encodeIfPresent(update_tried_hash, forKey: .update_tried_hash)
       try c.encodeIfPresent(instructions_hash, forKey: .instructions_hash)
       try c.encodeIfPresent(compact_window, forKey: .compact_window)
+      try c.encodeIfPresent(memory, forKey: .memory)
     }
   }
 
@@ -466,6 +478,8 @@ public struct ThreadSessionSettings: Equatable, Sendable {
   /// (it restarts nothing), and a start whose folder it hides is refused (`unreadFolderField`). The MCP list is not among them: one that
   /// cannot be read is the empty list, and a narrowing is never put off.
   public var optsUnread: [String] = []
+  /// The thread's shared memory switch (`session_opts.memory`); on unless the owner turned it off.
+  public var memory = true
   /// `config.threads[].runtime` is `sdk`: the bridge runs this thread's session inside itself (the Agent SDK), not in a pane. Nothing here starts
   /// it; the app only hands the SDK host its facts for the thread's folder (SdkHostFacts).
   public var runtimeSdk = false
@@ -637,11 +651,12 @@ public struct DedicatedSettings: Equatable, Sendable {
         sub?.parentCwd = nil
       }
       let isSdk = SdkDefault.runtimeIsSdk(t, on: sdkDefault)
-      let made = ThreadSessionSettings(
+      var made = ThreadSessionSettings(
         threadId: id, cwd: cwd, model: (sub == nil ? raw["model"] as? String : eff.model) ?? "inherit",
         effort: sub == nil ? raw["effort"] as? String : eff.effort, idleParkMin: idle, mcpAllow: eff.mcpAllow, sub: sub,
         optsUnread: sub == nil ? ThreadSessionSettings.unreadOpts(t) : [], name: t["name"] as? String,
         compactWindow: SubThreads.compactWindow(t), runtimeSdk: isSdk)
+      made.memory = JSONValue.bool(raw["memory"]) ?? true
       if isSdk { sdkOut[id] = made } else { out[id] = made }
     }
     var settings = DedicatedSettings(enabled: true, maxLive: maxLive, threads: out)

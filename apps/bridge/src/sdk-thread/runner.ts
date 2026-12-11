@@ -14,7 +14,7 @@ import {
 } from '@talos-app/protocol'
 import { crashLooping, type Handoff, type WorkerAsked, type WorkerEvent } from '../worker-lifecycle/index.ts'
 import { askCallbacks, type ToolAsks, withoutCanUseToolShadowedWarning } from './ask-wire.ts'
-import { accountProblem, accountSentence, childConfigDir, olderVersion, pinnedClaudeVersion } from './checks.ts'
+import { accountProblem, accountSentence, olderVersion, pinnedClaudeVersion } from './checks.ts'
 import { isNativeMaintenanceCommand } from './command-policy.ts'
 import { DEFAULT_BOUNDS, type GroupBounds, stopGroup } from './group.ts'
 import { sdkInput, userText } from './input.ts'
@@ -39,14 +39,14 @@ import {
   turnStamp,
 } from './rec.ts'
 import { cutTurn, recordToolUse } from './rerun.ts'
-import { savedResumeBoundary } from './resume-at.ts'
-import type { NotifyResult } from './runner-util.ts'
+import { applySavedResumeBoundary, type RewindRequest, rewindStoredThread } from './resume-at.ts'
 import {
   bounded,
   exitedEvent,
   idleVictim,
   isoOf,
   isUuid,
+  type NotifyResult,
   SDK_HOLD_S,
   storedOf,
   TimedOut,
@@ -302,6 +302,11 @@ export class SdkThreadRunner {
     if (until === rec.switchingUntil) return
     rec.switchingUntil = until
     this.save(rec)
+  }
+
+  rewind(threadId: string, request: RewindRequest) {
+    const rec = this.recs.get(threadId)
+    if (rec) return rewindStoredThread(rec, this.p, request, this, () => !this.detached && this.save(rec))
   }
 
   /** The owner's park (or the cap's): after the turn that is running, if one is. */
@@ -562,14 +567,9 @@ export class SdkThreadRunner {
       this.fail(rec, 'start_failed', e.message)
       return 'failed'
     }
-    const configDir = childConfigDir(options.env ?? {})
-    if (options.resume && isUuid(options.resume) && configDir) {
-      try {
-        const boundary = await savedResumeBoundary(plan.cwd, options.resume, configDir)
-        if (boundary) options.resumeSessionAt = boundary
-      } catch {
-        p.audit('sdk_resume_boundary_unreadable', { thread: rec.id })
-      }
+    const boundary = applySavedResumeBoundary(options, plan.cwd, p, rec.id)
+    if (boundary) {
+      await boundary
       if (rec.gen !== gen || rec.state !== 'starting' || this.detached) return 'unavailable'
     }
     rec.input = input

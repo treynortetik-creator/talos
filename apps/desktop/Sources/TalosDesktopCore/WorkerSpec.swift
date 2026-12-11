@@ -204,6 +204,8 @@ public struct WorkerSpec: Equatable, Sendable {
     public var compactWindow: Int?
     /// The thread's granted "Always allow" rules as Claude Code rule strings (`WorkerAlwaysRules`), read for this start.
     public var alwaysAllow: [String] = []
+    /// The thread's shared memory switch: off writes the memory-off settings and leaves the state file out.
+    public var memory = true
     /// Main's auto-memory, mirrored into the settings (`MainAutoMemory`, the twin of main-auto-memory.ts); nil when it could not be told:
     /// the keys are left out and Claude Code's own default stands.
     public var autoMemory: MainAutoMemory?
@@ -282,6 +284,7 @@ public struct WorkerSpec: Equatable, Sendable {
     env["TALOS_SESSION_ROLE"] = "worker"
     // the kit's session-start and compaction-guard leave Main's state to Main only for a session whose own state hook is registered
     // (`addingThreadState` below): a worker without it (an app built without the hook) keeps today's behaviour exactly
+    if !i.memory { env["TALOS_MEMORY_REFLEX_OFF"] = "1" }
     if i.permissionHook.stateBytes != nil { env[WorkerHook.threadStateEnv] = "1" }
     env["TALOS_APP_HOME"] = i.talosHome
     env["TALOS_APP_WORKER_NONCE"] = i.nonce
@@ -346,7 +349,11 @@ public struct WorkerSpec: Equatable, Sendable {
     var settings = InstructionFiles.merged(["enabledPlugins": plugins])
     if let e = i.effort { settings["effortLevel"] = e }
     settings[AutoContinueAtLimit.settingsKey] = i.autoContinueAtLimit  // always written: a missing key reads as on
-    if let m = i.autoMemory { settings.merge(m.settingsKeys) { _, new in new } }
+    if !i.memory {
+      settings["autoMemoryEnabled"] = false
+    } else if let m = i.autoMemory {
+      settings.merge(m.settingsKeys) { _, new in new }
+    }
     // the compact point rides in the settings env too: the owner's user settings env would otherwise win over the one in the process env
     let compact = compactWindowEnv(i.compactWindow)
     if !compact.isEmpty { settings["env"] = compact }
@@ -419,7 +426,7 @@ public struct WorkerSpec: Equatable, Sendable {
     let board = stateAt.hookFile
     if i.permissionHook.stateBytes != nil {
       guard let added = addingThreadState(
-        fenced, hook: i.permissionHook, session: .init(home: hookSession.home, talosHome: i.talosHome, threadId: i.threadId),
+        fenced, hook: i.permissionHook, session: .init(home: hookSession.home, talosHome: i.talosHome, threadId: i.threadId, memory: i.memory),
         talosHome: i.talosHome, agentDir: i.agentDir, threadId: i.threadId, board: board, rules: stateAt.rules)
       else { throw BuildError.fenceUnmergeable }
       fenced = added
@@ -430,7 +437,7 @@ public struct WorkerSpec: Equatable, Sendable {
     guard let allowed = WorkerAlwaysRules.adding(always, to: fenced) else { throw BuildError.fenceUnmergeable }
     fenced = allowed
     // the allow rules are the supervisor's own, exactly: the state file's, the thread's stored ones and the guards'
-    let stateAllow = i.permissionHook.stateBytes != nil && stateAt.rules != nil
+    let stateAllow = i.memory && i.permissionHook.stateBytes != nil && stateAt.rules != nil
       ? WorkerHook.stateAllowRules(agentDir: stateAt.rules!.root, threadId: i.threadId, dir: stateAt.rules!.dir) : []
     let allow = stateAllow + always + WorkerAlwaysRules.guardsAllow(talosHome: i.talosHome)
     // the status line records the session's plan-usage reading for the bridge (WorkerUsage), run by the hook's python3; it takes

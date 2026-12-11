@@ -136,6 +136,7 @@ export function ScheduleForm(p: Props) {
         errs.tools =
           'A tool name starts with a letter and uses letters, digits, _ and -. A pattern goes in brackets after it, with no commas.'
     }
+    if (!f.time) errs.time = 'Enter a time.'
     if (f.kind === 'days' && f.days.length === 0) errs.when = 'Pick at least one day.'
     if (f.kind === 'once' && !f.onceDate) errs.when = 'Pick a date.'
     if (f.kind === 'monthdays' && !/^\s*\d+([\s,]+\d+)*\s*$/.test(f.monthdays))
@@ -347,8 +348,10 @@ export function ScheduleForm(p: Props) {
                   )}
                 </Field>
               ) : null}
-              <Field label="Time">
-                {(a) => <Input {...a} type="time" value={f.time} onChange={(e) => up('time', e.target.value)} />}
+              <Field label="Time" error={errors.time}>
+                {(a) => (
+                  <Input {...a} type="time" required value={f.time} onChange={(e) => up('time', e.target.value)} />
+                )}
               </Field>
               {f.kind === 'days' && errors.when ? (
                 <p role="alert" className="text-sm text-danger">

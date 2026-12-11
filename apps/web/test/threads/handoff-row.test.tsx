@@ -1,7 +1,7 @@
 // A hand-off between Talos sessions is a system row whose label is structured data: the body cannot imitate the label or a
 // bridge notice, and does not get the "security check" mascot.
 import type { MessageT } from '@talos-app/protocol'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { MessageView } from '../../src/features/threads/MessageView.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
@@ -40,10 +40,25 @@ function mount(m: MessageT) {
 }
 
 describe('hand-off rows', () => {
-  it('draw the label and the body as separate elements', () => {
-    mount(row())
-    expect(screen.getByTestId('handoff-label').textContent).toBe('Talos → Trip lead: TASK')
-    expect(screen.getByTestId('handoff-body').textContent).toBe('Draft the packing list.')
+  it.each([
+    ['Talos → Trip lead: TASK', 'Talos handed a note to Trip lead'],
+    ['Delphi → Pantheon', 'Delphi handed a note to Pantheon'],
+  ])('folds %s until its summary is tapped', (label, summary) => {
+    mount(row({ handoff: { label, type: 'TASK' } }))
+    const details = screen.getByTestId('msg-handoff') as HTMLDetailsElement
+    const toggle = screen.getByText(summary)
+    expect(details.tagName).toBe('DETAILS')
+    expect(details.open).toBe(false)
+    fireEvent.click(toggle)
+    expect(details.open).toBe(true)
+    expect(details.querySelector('blockquote')?.textContent).toBe('Draft the packing list.')
+    fireEvent.click(toggle)
+    expect(details.open).toBe(false)
+  })
+
+  it('keeps a bridge delivery notice visible', () => {
+    mount(row({ handoff: { label: 'Talos (the bridge)', type: 'BLOCK' } }))
+    expect(screen.getByRole('status').contains(screen.getByTestId('handoff-body'))).toBe(true)
   })
 
   it('a body that imitates a label or a bridge notice stays inside the body', () => {

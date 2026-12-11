@@ -336,6 +336,20 @@ test('list: Chronos jobs in groups with their words; pause and resume are signed
 
 // ---- edit through a card ---------------------------------------------------------------------------------------------
 
+test('saving a daily job with an empty time shows which field to fill', async ({ stack, mac, page, context }) => {
+  mac.add({ id: 'morning', name: 'Morning check', when: { type: 'daily', time: '09:00' } })
+  await onSchedules(stack, mac, page, context, ['morning'])
+  await row(page, 'morning').getByRole('link').click()
+  await page.getByTestId('action-bar').getByRole('button', { name: 'Edit', exact: true }).click()
+  const time = page.getByLabel('Time', { exact: true })
+  await time.fill('')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByRole('alert')).toHaveText('Enter a time.')
+  await expect(time).toHaveAccessibleDescription('Enter a time.')
+  await expect(time).toHaveAttribute('required', '')
+  expect(sentFrames(page, 'schedule.patch')).toHaveLength(0)
+})
+
 test('edit: the form sends only the touched field, Save applies at once with no card, the bridge writes it; a conflict saves nothing', async ({
   stack,
   mac,

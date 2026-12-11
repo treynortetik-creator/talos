@@ -116,7 +116,7 @@ export function ThreadOverviewPage({
             <SchedulesTab thread={thread} />
           </TabsContent>
           <TabsContent value="memory">
-            <MemoryTab />
+            <MemoryTab thread={thread} />
           </TabsContent>
           <TabsContent value="activity">
             <ActivityTab thread={thread} />

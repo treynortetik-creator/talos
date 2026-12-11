@@ -80,7 +80,7 @@ describe('a seasonal variant needs its art', () => {
   })
 
   it('a season with art shows it, a season without stays plain', () => {
-    const halloween = new Date(2026, 9, 28)
+    const halloween = new Date(2026, 9, 31)
     expect(pickClip('idle', halloween, true).name).toBe('idle')
     expect(pickClip('idle', halloween, true, new Set([...mascotArt, 'halloween_idle'])).name).toBe('halloween_idle')
   })
@@ -92,7 +92,8 @@ describe('a seasonal variant needs its art', () => {
 
   it('knows whether any season has art', () => {
     expect(hasSeasonalArt(mascotArt)).toBe(true)
-    expect(hasSeasonalArt(withoutChristmas)).toBe(false)
+    expect(hasSeasonalArt(withoutChristmas)).toBe(true)
+    expect(hasSeasonalArt(new Set())).toBe(false)
   })
 })
 

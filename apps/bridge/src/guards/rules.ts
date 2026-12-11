@@ -280,6 +280,7 @@ export const HOME_READ_ONLY = [
   'apps/catalog.json',
   'config.json',
   'owner-folders.json',
+  ...['nyx-agents.json', 'nyx-agents-seen.json'], // the Nyx approvals: readable, never written by a command
   // which relay service is redeployed, the auto-update switch and the one attempt being followed (no secret in either)
   'relay-connect.json',
   'relay-auto.json',
@@ -331,6 +332,7 @@ export const HOME_WRITE_DENIED = [
   'agent-request.json',
   'permission-mode-request.json',
   'main-restart-check.json',
+  ...['nyx-agents.json', 'nyx-agents-seen.json'], // the Nyx approvals and what each session showed: an agent that could write them would approve itself
   'last-good',
   'config-history',
   'relay-connect.json',

@@ -1900,6 +1900,30 @@ describe('ci-runner.sh verdict: the last verdict on main, and why newer commits 
     it('all six contexts, each "passed on ...", is green', () => {
       expect(classify(allPassed)[0]).toBe('green')
     })
+    describe('local-ci/nyx: required when the run posted it, never when it did not', () => {
+      const skipped = (c: string) => `local-ci/${c}\tsuccess\tskipped: no ${c} inputs changed since abc1234`
+      const nyxOnly = (nyx: string) => [...six.map(skipped), nyx]
+      it('a Nyx-only plan (the six skipped as unaffected) with nyx red is red', () => {
+        expect(classify(nyxOnly('local-ci/nyx\tfailure\tfailed on ci-runner'))[0]).toBe('red')
+        expect(classify(nyxOnly('local-ci/nyx\tpending\trunning'))[0]).toBe('pending')
+        expect(classify(nyxOnly('local-ci/nyx\terror\tcancelled'))[0]).toBe('interrupted')
+      })
+      it('a Nyx-only plan with nyx green is green, the six listed as skipped', () => {
+        const r = classify(nyxOnly(ok('nyx')))
+        expect(r[0]).toBe('green')
+        expect(r[1]).toContain('passed: nyx')
+      })
+      it('a Talos-only plan has no nyx and needs none; check skipped without nyx is still no verdict', () => {
+        expect(classify(allPassed)[0]).toBe('green')
+        expect(classify(six.map(skipped))[0]).toBe('skipped')
+      })
+      it('a mixed plan needs both: the six green with nyx red is red, and nyx green beside them is green', () => {
+        expect(classify([...allPassed, 'local-ci/nyx\tfailure\tfailed on ci-runner'])[0]).toBe('red')
+        expect(classify([...allPassed, ok('nyx')])[0]).toBe('green')
+        expect(classify([...allPassed.slice(0, 5), 'local-ci/mobile\tfailure\tx', ok('nyx')])[0]).toBe('red')
+        expect(classify([...allPassed.slice(1), ok('nyx')])[0]).toBe('partial') // check never reported
+      })
+    })
     it('a commit a main run stood aside from (settle) has only report-ci/superseded: no verdict, neither red nor green', () => {
       const mark = "report-ci/superseded\tsuccess\tnot tested: superseded by abc1234; CI tests main's newest commit"
       expect(classify([mark])[0]).toBe('none')

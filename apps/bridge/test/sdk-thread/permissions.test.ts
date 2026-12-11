@@ -22,6 +22,18 @@ describe('permissionResultFromDecision', () => {
     expect('updatedPermissions' in result).toBe(false)
   })
 
+  it('allows a plan once when a session answer has no permission updates', () => {
+    const result = permissionResultFromDecision({
+      toolName: 'ExitPlanMode',
+      decision: 'acceptForSession',
+      toolInput: { plan: 'Group the photos by month.' },
+      toolUseID: 'plan',
+      suggestions: [],
+    })
+    expect(result).toMatchObject({ behavior: 'allow', decisionClassification: 'user_temporary' })
+    expect(result).not.toHaveProperty('updatedPermissions')
+  })
+
   it('cancel denies and interrupts the turn', () => {
     const result = permissionResultFromDecision({
       toolName: 'Bash',

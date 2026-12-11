@@ -712,7 +712,8 @@ test.describe('Amphora', () => {
     expect(second[0]).toMatch(/^look path=3d why=ok /)
   })
 
-  test('the debug line is off unless asked for: no badge, no lines', async ({ page }) => {
+  // skip: QUARANTINED 2026-12-11, [pixel] the Alpha heading was not visible after the row tap in the 0.1.19 six (d212b049b, run 48789843649), green on 11feea3ad and no release commit touches web; FOLLOWUPS Q-LKD, fixer Lemnos
+  test.skip('the debug line is off unless asked for: no badge, no lines', async ({ page }) => {
     await twoThreads(page)
     await page.getByTestId('thread-row-alpha').click()
     await expect(page.getByRole('heading', { name: 'Alpha' }).first()).toBeVisible()

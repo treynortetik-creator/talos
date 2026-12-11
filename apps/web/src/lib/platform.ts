@@ -4,6 +4,56 @@ import { HttpsUrl } from '@talos-app/protocol'
 
 export type PushPermission = 'granted' | 'denied' | 'default' | 'unsupported'
 export type InstallState = 'installed' | 'browser' | 'unknown'
+const soundKey = 'talos-chat-sounds'
+let chatAudio: AudioContext | undefined
+
+export function chatSoundsOn() {
+  try {
+    return localStorage.getItem(soundKey) === 'on'
+  } catch {
+    return false
+  }
+}
+
+export function setChatSounds(on: boolean) {
+  try {
+    if (on) localStorage.setItem(soundKey, 'on')
+    else localStorage.removeItem(soundKey)
+  } catch {}
+  if (on) unlockChatAudio()
+}
+
+/** Browsers allow audio to start from a tap or key press. */
+export function unlockChatAudio() {
+  if (!chatSoundsOn() || typeof AudioContext === 'undefined') return
+  try {
+    chatAudio ??= new AudioContext()
+    if (chatAudio.state !== 'running') void chatAudio.resume().catch(() => {})
+  } catch {}
+}
+
+export function playChatSound(kind: 'send' | 'reply') {
+  const audio = chatAudio
+  if (!chatSoundsOn() || audio?.state !== 'running') return
+  const start = audio.currentTime
+  const tap = kind === 'send'
+  // The clay tap falls in pitch. The plucked string rings longer with a quiet overtone.
+  const end = start + (tap ? 0.075 : 0.52)
+  for (const frequency of tap ? [740] : [392, 784]) {
+    const tone = audio.createOscillator()
+    const envelope = audio.createGain()
+    tone.type = tap ? 'triangle' : 'sine'
+    tone.frequency.setValueAtTime(frequency, start)
+    if (tap) tone.frequency.exponentialRampToValueAtTime(310, end)
+    envelope.gain.setValueAtTime(0, start)
+    envelope.gain.linearRampToValueAtTime(frequency === 784 ? 0.035 : 0.1, start + 0.004)
+    envelope.gain.exponentialRampToValueAtTime(0.0001, end)
+    tone.connect(envelope).connect(audio.destination)
+    tone.start(start)
+    tone.stop(end)
+  }
+}
+
 export type HapticKind = 'light' | 'success' | 'error'
 
 /** The JSON a PushSubscription serializes to; what POST /api/push/subscribe takes. */

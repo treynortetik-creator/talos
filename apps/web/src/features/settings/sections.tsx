@@ -10,9 +10,10 @@ import { detectShell } from '../../lib/native/detect.ts'
 import { type MacNotifyPermission, useMacNotifyPermission } from '../../lib/native/notifyPermission.ts'
 import { isNativeShell } from '../../lib/native.ts'
 import { onIphone } from '../../lib/onIphone.ts'
-import { getPlatform } from '../../lib/platform.ts'
+import { chatSoundsOn, getPlatform, setChatSounds } from '../../lib/platform.ts'
 import { useStorage } from '../../lib/storageContext.tsx'
 import { setTextSize, setTheme, type TextSize, type ThemeChoice, useTextSize, useTheme } from '../../lib/theme.ts'
+import { buttonVariants } from '../../ui/button.tsx'
 import { cn } from '../../ui/cn.ts'
 import { GreekIcon } from '../../ui/GreekIcon.tsx'
 import { setIconTile, useIconTile } from '../../ui/greekIcons.ts'
@@ -347,6 +348,7 @@ export function NotificationsSection({ readOnly }: SectionProps) {
   const client = useTalosClient()
   const config = useTalos((s) => s.config)
   const threads = useTalos((s) => s.threads)
+  const [sounds, setSounds] = useState(chatSoundsOn)
   const push = usePushState()
   const install = getPlatform().installState()
   const ios = getPlatform().isIos()
@@ -380,6 +382,24 @@ export function NotificationsSection({ readOnly }: SectionProps) {
       <H>
         <span id="notif">Notifications</span>
       </H>
+      <Row>
+        <span>
+          <label htmlFor="chat-sounds" className="block">
+            Chat sounds
+          </label>
+          <span className="block text-xs text-text-2">
+            A tap when you send and a pluck when Talos replies in your open thread.
+          </span>
+        </span>
+        <Switch
+          id="chat-sounds"
+          checked={sounds}
+          onCheckedChange={(on) => {
+            setChatSounds(on)
+            setSounds(chatSoundsOn())
+          }}
+        />
+      </Row>
       {ios && install !== 'installed' && (
         <p className="m-0 rounded-card border border-line bg-surface p-3 text-sm">
           On iPhone, notifications work from the Home Screen app. Tap Share, then Add to Home Screen, and open it from
@@ -710,15 +730,22 @@ export function AppearanceSection(p: SectionProps) {
       <h3 className="m-0 mt-2 text-base font-medium">Text size</h3>
       <div role="radiogroup" aria-label="Text size" className="flex flex-wrap gap-2">
         {TEXT_SIZES.map((t) => (
-          <Button
+          <label
             key={t.id}
-            role="radio"
-            aria-checked={size === t.id}
-            variant={size === t.id ? 'primary' : 'outline'}
-            onClick={() => setTextSize(t.id)}
+            className={cn(
+              buttonVariants({ variant: size === t.id ? 'primary' : 'outline' }),
+              'relative has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus',
+            )}
           >
+            <input
+              type="radio"
+              name="text-size"
+              checked={size === t.id}
+              onChange={() => setTextSize(t.id)}
+              className="absolute inset-0 size-full opacity-0"
+            />
             {t.label}
-          </Button>
+          </label>
         ))}
       </div>
       <p className="m-0 text-sm text-text-2">Makes the whole app bigger or smaller on this device only.</p>

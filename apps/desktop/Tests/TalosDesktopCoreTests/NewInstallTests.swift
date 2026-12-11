@@ -4,7 +4,8 @@ import Testing
 @testable import TalosDesktopCore
 import TalosTestSupport
 
-/// #301: "new" is decided from two paths only: no desktop.json and no supervisor.json.
+/// #301, #1362: "new" is decided from two paths: no desktop.json, and no supervisor.json that this app stamped. A leftover supervisor.json
+/// (an old install, the CLI kit) is not an upgrade: it must not keep a fresh setup off the SDK.
 @Suite("A new install is told by two files")
 struct NewInstallTests {
   private func scratch() throws -> String {
@@ -28,10 +29,33 @@ struct NewInstallTests {
     #expect(!NewInstall.isNew(desktopJson: d + "/desktop.json", supervisorJson: d + "/supervisor.json"))
   }
 
-  @Test func onlyASupervisorFileMeansUpgrade() throws {
+  @Test func aLeftoverSupervisorFileWithoutOurStampStillMeansNew() throws {
     let d = try scratch()
     defer { try? FileManager.default.removeItem(atPath: d) }
     try put(d + "/supervisor.json")
+    #expect(NewInstall.isNew(desktopJson: d + "/desktop.json", supervisorJson: d + "/supervisor.json"))
+  }
+
+  @Test func aSupervisorFileThatIsNotJsonStillMeansNew() throws {
+    let d = try scratch()
+    defer { try? FileManager.default.removeItem(atPath: d) }
+    try Data("not json".utf8).write(to: URL(fileURLWithPath: d + "/supervisor.json"))
+    #expect(NewInstall.isNew(desktopJson: d + "/desktop.json", supervisorJson: d + "/supervisor.json"))
+  }
+
+  @Test func aSupervisorFileWithAStampFromThisAppMeansUpgrade() throws {
+    let d = try scratch()
+    defer { try? FileManager.default.removeItem(atPath: d) }
+    try Data(#"{"setup_by": {"app_version": "0.1.19", "at": "2026-12-10T12:00:00Z"}}"#.utf8).write(to: URL(fileURLWithPath: d + "/supervisor.json"))
     #expect(!NewInstall.isNew(desktopJson: d + "/desktop.json", supervisorJson: d + "/supervisor.json"))
+    #expect(NewInstall.supervisorIsOurs(atPath: d + "/supervisor.json"))
+  }
+
+  @Test func aBrokenStampOnTheSupervisorFileDoesNotCount() throws {
+    let d = try scratch()
+    defer { try? FileManager.default.removeItem(atPath: d) }
+    try Data(#"{"setup_by": "me"}"#.utf8).write(to: URL(fileURLWithPath: d + "/supervisor.json"))
+    #expect(!NewInstall.supervisorIsOurs(atPath: d + "/supervisor.json"))
+    #expect(!NewInstall.supervisorIsOurs(atPath: d + "/none.json"))
   }
 }

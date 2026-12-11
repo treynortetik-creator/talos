@@ -10,6 +10,7 @@ import {
   AGENTS_FEATURE,
   MAX_THREAD_SESSION_STATES,
   newUlid,
+  REWIND_FEATURE,
   THREAD_SESSIONS_FEATURE,
   UNDO_FEATURE,
   USAGE_AS_OF_FEATURE,
@@ -111,6 +112,7 @@ export function register(services: RelayServices): void {
   registerRelayFeature(AGENTS_FEATURE)
   // Option C: this relay passes thread.session.control and workers.status (and keeps per-thread states for ready)
   registerRelayFeature(THREAD_SESSIONS_FEATURE)
+  registerRelayFeature(REWIND_FEATURE)
   // this relay's schema (and the app it serves) reads `rate_limits[].as_of`, so the bridge may send it
   registerRelayFeature(USAGE_AS_OF_FEATURE)
   // The bridge sends results durably and waits for an ack by ref.

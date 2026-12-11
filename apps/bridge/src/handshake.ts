@@ -22,6 +22,7 @@ import {
   HOST_MAC_FEATURE,
   HOST_WINDOWS_FEATURE,
   type Host,
+  LINKED_THREADS_FEATURE,
   MAIN_CONTROL_FEATURE,
   MAIN_TRACE_FEATURE,
   MEMORY_FEATURE,
@@ -29,6 +30,8 @@ import {
   MEMORY_ROOTS_FEATURE,
   NATIVE_ACT_DEVICE_FEATURE,
   NATIVE_ACT_FEATURE,
+  NYX_AGENTS_FEATURE,
+  NYX_READ_FEATURE,
   newUlid,
   ORIGINAL_TS_FEATURE,
   PEER_FEATURE,
@@ -104,6 +107,10 @@ export function bridgeFeatures(svc: {
   filesSent?: { available: boolean } | undefined
   /** Which folders Notes shows (src/memory/roots.ts): a live main bridge. */
   memoryRoots?: { available: boolean } | undefined
+  /** Signing in to Nyx for the Memory view (src/nyx-signin.ts): listed only once this Mac can take the sign-in's result. */
+  nyxRead?: { available: boolean } | undefined
+  /** Adding Nyx to agents (src/nyx-agents): listed beside nyx-read/1 on a Mac that can do it. */
+  nyxAgents?: { available: boolean } | undefined
   /** Problem reports (docs/ERRORS.md): present on a live bridge, which is the one that files them. */
   problems?: unknown
   /** Linked agents (src/peer): present on a live main bridge, which is the one that takes `peer.message`. */
@@ -183,6 +190,8 @@ export function bridgeFeatures(svc: {
     NATIVE_ACT_DEVICE_FEATURE,
     // a `peer link` card's pairing code goes to the approving app through the relay (card-code.ts); before attest/1, which a test pins last
     CARD_CODE_FEATURE,
+    // shows the linked-thread hand-off controls (#1334): always on; before attest/1, which a test pins last
+    LINKED_THREADS_FEATURE,
     // answers a phone's attest.request (BYOR phase 4): last, where an older page goes without it
     ATTEST_FEATURE,
     // last: an older page goes without it. Only while the Mac app's run channel is connected
@@ -206,6 +215,9 @@ export function bridgeFeatures(svc: {
     ...(svc.threadTrace?.available ? [THREAD_TRACE_FEATURE, THREAD_TRACE_PAGE_FEATURE] : []),
     ...(svc.threadTrace?.mainAvailable ? [MAIN_TRACE_FEATURE] : []),
     ...(supportsPhoneMainControl(svc) ? [MAIN_CONTROL_FEATURE] : []),
+    // can take a Nyx sign-in's result through the relay (nyx.connect / nyx.callback): newest, so an older page goes without it first
+    ...(svc.nyxRead?.available ? [NYX_READ_FEATURE] : []),
+    ...(svc.nyxAgents?.available ? [NYX_AGENTS_FEATURE] : []),
     // reads a relay `ready` of up to 64 features (the relay's own list past 20); only the relay reads it, so last
     READY_WIDE_FEATURE,
   ]

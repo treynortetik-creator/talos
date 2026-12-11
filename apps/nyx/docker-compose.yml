@@ -1,0 +1,42 @@
+name: nyx-core
+services:
+  db:
+    image: postgres:16.15-bookworm
+    environment:
+      POSTGRES_USER: nyx_admin
+      POSTGRES_PASSWORD: ${NYX_ADMIN_PASSWORD:-nyx_dev_only}
+      POSTGRES_DB: nyx
+    ports:
+      - "127.0.0.1:55432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nyx_admin -d nyx"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  migrate:
+    # One-shot: the only service that holds the superuser URL.
+    build: .
+    command: ["node", "src/migrate-cli.ts"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NYX_ADMIN_URL: postgres://nyx_admin:${NYX_ADMIN_PASSWORD:-nyx_dev_only}@db:5432/nyx
+      NYX_APP_PASSWORD: ${NYX_APP_PASSWORD:-nyx_app_dev_only}
+    restart: "no"
+  server:
+    build: .
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      # The server only ever sees the nyx_app login, never the superuser.
+      NYX_DATABASE_URL: postgres://nyx_app:${NYX_APP_PASSWORD:-nyx_app_dev_only}@db:5432/nyx
+      # Local demo only: NYX_DEV=1 lets anyone who can reach the port mint a token for any user.
+      # The image is production by default; the local demo (NYX_DEV=1) must say it is not.
+      NODE_ENV: ${NODE_ENV:-development}
+      NYX_DEV: ${NYX_DEV:-1}
+      NYX_DEV_KEY: ${NYX_DEV_KEY:-}
+      NYX_PORT: "3939"
+    ports:
+      - "127.0.0.1:3939:3939"

@@ -8,11 +8,14 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import {
   chmodSync,
+  closeSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   realpathSync,
   rmSync,
   statSync,
@@ -105,6 +108,22 @@ describe('permission-pre.sh: a record per call, and nothing else', () => {
     expect(statSync(spool(home)).mode & 0o777).toBe(0o700)
   })
 
+  test('leaves oversized input unread and exits quietly without a record', () => {
+    const home = newHome()
+    const path = join(home, 'input.json')
+    writeFileSync(path, preJson('Write', { content: 'x'.repeat(5_000_000) }))
+    const fd = openSync(path, 'r')
+    try {
+      const r = Bun.spawnSync(['sh', PRE], { stdin: fd, env: { ...process.env, TALOS_APP_HOME: home } })
+      expect(r.exitCode).toBe(0)
+      expect(r.stdout.length + r.stderr.length).toBe(0)
+      expect(readSync(fd, Buffer.alloc(1))).toBe(1)
+      expect(records(home)).toEqual([])
+    } finally {
+      closeSync(fd)
+    }
+  })
+
   test('a subagent call carries its agent id in the name', () => {
     const home = newHome()
     runPre(
@@ -172,7 +191,7 @@ describe('permission-pre.sh: a record per call, and nothing else', () => {
       .filter((l) => !l.trim().startsWith('#'))
       .join('\n')
     expect(body).not.toMatch(/\[\[|\(\(\s|\bfunction\b|<<<|\$'|\blocal\b|\bsource\b|=~|\bdeclare\b|\barray\b/)
-    expect(body).not.toMatch(/\b(sed|awk|grep|sha256sum|shasum|head -c|tail -c|stat|readlink|find|xargs)\b/) // one fork for cksum and one for date, no more
+    expect(body).not.toMatch(/\b(sed|awk|grep|sha256sum|shasum|tail -c|stat|readlink|find|xargs)\b/)
   })
 })
 

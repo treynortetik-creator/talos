@@ -4,9 +4,9 @@
 // agent there. A second `talos-app start` (or start-talos.sh) would take over the shared bridge.pid and stop the app's bridge, so start
 // refuses, but only while that lock is held: with the app quit, deleted or never started, the desktop.json that is left behind says
 // nothing. `--even-with-app` (or TALOS_EVEN_WITH_APP=1 for start-talos.sh) starts anyway. On Linux there is no app and no such file.
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { readJsonFile } from './fsutil.ts'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { isAbsolute, join, resolve } from 'node:path'
+import { isSessionId } from './supervisor/launch-approval.ts'
 
 const real = (p: string): string => {
   try {
@@ -18,11 +18,75 @@ const real = (p: string): string => {
 
 export const desktopJsonPath = (userHome: string) =>
   join(userHome, 'Library', 'Application Support', 'Talos', 'desktop.json')
+const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+const folder = (v: unknown): v is string =>
+  typeof v === 'string' && !v.includes('\0') && (isAbsolute(v) || v === '~' || v.startsWith('~/'))
+const bool = (v: unknown) => typeof v === 'boolean'
+
+/** Read only the settings used by the bridge. A bad setting costs just that setting. */
+export function readDesktopSettings(path: string, warn?: (message: string, key?: string) => void) {
+  let raw: unknown
+  try {
+    if (statSync(path).isFile()) raw = JSON.parse(readFileSync(path, 'utf8'))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+  }
+  if (!object(raw)) {
+    warn?.('desktop.json cannot be read. The bridge will use its usual settings.')
+    return undefined
+  }
+  function field<T>(key: string, value: unknown, accepts: (v: unknown) => v is T, want: string) {
+    if (accepts(value)) return value
+    if (value !== undefined) warn?.(`The bridge skipped "${key}" in desktop.json. Use ${want}.`, key)
+    return undefined
+  }
+  const env = field('env', raw.env, object, 'a group of named settings')
+  const main = field('main', raw.main, object, 'a group of settings for Main')
+  const session = field('session', raw.session, object, 'a group of conversation settings')
+  const previous = field('session.previous_ids', session?.previous_ids, Array.isArray, 'a list of conversation IDs')
+  const previousIds = previous?.filter(isSessionId) ?? []
+  if (previous && previous.length !== previousIds.length)
+    warn?.(
+      'The bridge skipped invalid conversation IDs in "session.previous_ids" in desktop.json.',
+      'session.previous_ids',
+    )
+  if (previousIds.length > 5)
+    warn?.(
+      'The bridge uses only the last five conversation IDs in "session.previous_ids" in desktop.json.',
+      'session.previous_ids',
+    )
+  const id = field('session.id', session?.id ?? undefined, isSessionId, 'a lowercase conversation ID')
+  const seen = field(
+    'session.conversation_seen',
+    session?.conversation_seen ?? undefined,
+    isSessionId,
+    'a lowercase conversation ID',
+  )
+  const wantFolder = 'a folder path starting with / or ~/'
+  return {
+    appHome: field(
+      'env.TALOS_APP_HOME',
+      env?.TALOS_APP_HOME === '' ? undefined : env?.TALOS_APP_HOME,
+      folder,
+      wantFolder,
+    ),
+    agentDir: field('agent_dir', raw.agent_dir, folder, wantFolder),
+    args: field(
+      'args',
+      raw.args,
+      (v): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string'),
+      'a list of text values',
+    ),
+    runtime: field('main.runtime', main?.runtime, (v): v is 'cli' | 'sdk' => v === 'cli' || v === 'sdk', 'cli or sdk'),
+    sdkDefault: field('sdk_default', raw.sdk_default, bool, 'true or false'),
+    autoUpdate: field('auto_update', raw.auto_update, bool, 'true or false'),
+    session: id ? { id, previousIds: previousIds.slice(-5), conversationSeen: seen === id } : undefined,
+  }
+}
+
 /** The bridge home the Mac app runs: desktop.json's `env.TALOS_APP_HOME`, else ~/.config/talos/app. */
 export function macAppHome(userHome: string): string {
-  const file = readJsonFile<{ env?: { TALOS_APP_HOME?: unknown } }>(desktopJsonPath(userHome))
-  const set = file?.env?.TALOS_APP_HOME
-  const raw = typeof set === 'string' && set !== '' ? set : join(userHome, '.config', 'talos', 'app')
+  const raw = readDesktopSettings(desktopJsonPath(userHome))?.appHome ?? join(userHome, '.config', 'talos', 'app')
   return resolve(raw === '~' ? userHome : raw.startsWith('~/') ? join(userHome, raw.slice(2)) : raw)
 }
 /** The app's lock for the main agent: `<desktop.json>.agent.lock`. */
@@ -30,16 +94,8 @@ export const agentLockPath = (userHome: string) => `${desktopJsonPath(userHome)}
 
 /** The folder the app manages, as the app wrote it, or undefined (no app, no file, unreadable, no agent_dir). */
 export function appManagedDir(userHome: string): string | undefined {
-  const file = desktopJsonPath(userHome)
-  try {
-    if (!existsSync(file)) return undefined
-    const j = JSON.parse(readFileSync(file, 'utf8')) as { agent_dir?: unknown }
-    const d = j && typeof j === 'object' ? j.agent_dir : undefined
-    if (typeof d !== 'string' || d === '') return undefined
-    return d === '~' || d.startsWith('~/') ? join(userHome, d.slice(1)) : d
-  } catch {
-    return undefined
-  }
+  const d = readDesktopSettings(desktopJsonPath(userHome))?.agentDir
+  return d?.startsWith('~/') || d === '~' ? join(userHome, d.slice(1)) : d
 }
 
 type Flock = (fd: number, op: number) => number

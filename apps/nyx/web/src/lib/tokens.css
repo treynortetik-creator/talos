@@ -1,0 +1,174 @@
+/* Every value from the UI spec, section 3, and the restyle palette. This is the only file with raw colors, type sizes and pixel measures:
+   everything else uses these names. Two looks, chosen by html[data-theme] (set before first paint by the inline script in app.html, stored in
+   localStorage "nyx-theme"). Dark is the default: with no attribute, and with scripts off, the page is dark. One breakpoint: 700 px (written as 700px in media queries). */
+
+/* Dark (the default) */
+:root {
+  color-scheme: dark;
+  --bg: #0b1416;
+  --panel: #0f1d20;
+  --panel-2: #0c181b;
+  --border: #16282c;
+  --text: #e7eef0;
+  --muted: #7d9398;
+  --accent: #00adb4;
+  --accent-ink: #04282b;
+  --accent-hover: #2fc6cc;
+  --me-bg: rgba(0, 173, 180, 0.15);
+  --me-fg: #4fd4da;
+  --org-bg: rgba(212, 170, 80, 0.14);
+  --org-fg: #e0bd6e;
+  --review: #c98bdb;
+  --error: #d9806f;
+  --error-tint: rgba(217, 128, 111, 0.12);
+  --error-border: rgba(217, 128, 111, 0.45);
+  /* "late", "due", "moved": its own warm set, apart from the org gold (which means Company) */
+  --warn: #f0a45c;
+  --warn-tint: rgba(240, 164, 92, 0.14);
+  --warn-border: rgba(240, 164, 92, 0.45);
+  --edge: #5b767b;
+  --note-border: rgba(0, 173, 180, 0.4);
+  /* The night band (the brief's header, the set-up done band) */
+  --night: #04282b;
+  --night-soft: #9fc3c6;
+  --on-night: #e7eef0;
+}
+
+/* Light. Where the brief's value fails WCAG AA, the value here is the nearest one that passes; the brief's is in the comment. */
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg: #f3f6f6;
+  --panel: #ffffff;
+  --panel-2: #eef3f3;
+  --border: #e0e8e8;
+  --text: #11292c;
+  --muted: #587074; /* brief #5d7378: 4.48:1 on --panel-2, under 4.5 */
+  --accent: #007a80; /* brief #008c93: 4.06:1 as link text on white and as a button fill under white text, under 4.5 */
+  --accent-ink: #ffffff;
+  --accent-hover: #00666c;
+  --me-bg: rgba(0, 140, 147, 0.12);
+  --me-fg: #006a70; /* brief #00767c: 4.2:1 on the tint over --panel-2, under 4.5 */
+  --org-bg: rgba(176, 130, 40, 0.13);
+  --org-fg: #7d5c12; /* brief #9a7320: 3.78:1 on its tint, under 4.5 */
+  --review: #9a4fb5;
+  --error: #a8402c; /* brief's error #d9806f is the dark value; as text on white it is 2.89:1, under 4.5 */
+  --error-tint: rgba(168, 64, 44, 0.08);
+  --error-border: rgba(168, 64, 44, 0.4);
+  --warn: #8a4b0a;
+  --warn-tint: rgba(176, 96, 20, 0.12);
+  --warn-border: rgba(176, 96, 20, 0.45);
+  --edge: #6f8a8f;
+  --note-border: rgba(0, 122, 128, 0.4);
+  --night: #004548;
+  --night-soft: #b8dde0;
+  --on-night: #ffffff;
+}
+
+:root {
+  /* Fixed in both looks */
+  --pending: #7c3aa6;
+  --on-pending: #ffffff;
+  --logo-tile: #004548;
+  --logo-moon: #00adb4;
+
+  /* The names the components use, kept; each is one of the colors above */
+  --surface: var(--panel);
+  --sunk: var(--panel-2);
+  --line: var(--border);
+  --text-quiet: var(--muted);
+  --lake: var(--accent);
+  --lake-deep: var(--accent-hover);
+  --on-lake: var(--accent-ink);
+  --lake-tint: var(--me-bg);
+  --lake-on-tint: var(--me-fg);
+  --amber: var(--warn);
+  --amber-tint: var(--warn-tint);
+  --amber-border: var(--warn-border);
+  --brick: var(--error);
+  --brick-tint: var(--error-tint);
+  --brick-border: var(--error-border);
+  --off-text: var(--muted);
+  --loading-bar: var(--border);
+  --team-fg: var(--accent);
+
+  /* Type: faces (the system's own; nothing is downloaded) */
+  --font-read: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-app: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+
+  /* Type: size / line height, computer first */
+  --t-title: 2rem;
+  --lh-title: 2.5rem;
+  --t-line: 1.25rem;
+  --lh-line: 2rem;
+  --t-text: 1.125rem;
+  --lh-text: 1.875rem;
+  --t-inner: 1.375rem;
+  --lh-inner: 1.875rem;
+  --t-brief: 1.0625rem;
+  --lh-brief: 1.75rem;
+  --t-section: 1.25rem;
+  --lh-section: 1.75rem;
+  --t-small-head: 1rem;
+  --lh-small-head: 1.5rem;
+  --t-button: 1rem;
+  --lh-button: 1.375rem;
+  --t-app: 1rem;
+  --lh-app: 1.5rem;
+  --t-meta: 0.875rem;
+  --lh-meta: 1.25rem;
+  --t-tab: 0.8125rem;
+  --lh-tab: 1rem;
+  /* Line lengths: 34 and 36 times the size of the type they are set in */
+  --measure-line: calc(34 * var(--t-line));
+  --measure-text: calc(36 * var(--t-text));
+
+  /* Space, corners */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --corner: 8px;
+  --corner-label: 4px;
+  --panel-pad: 24px;
+  --margin-top: 40px;
+  --margin-side: 48px;
+
+  /* Widths */
+  --content-max: 960px;
+  --form-max: 720px;
+  --setup-max: 760px;
+  --side-list: 232px;
+  --side-column: 296px;
+  --history-list: 280px;
+  --graph-panel: 360px;
+
+  /* Sizes */
+  --target: 44px;
+  --field: 48px;
+  --field-search: 56px;
+  --tab-height: 52px;
+  --hairline: 1px;
+  --focus-width: 3px;
+  --focus-gap: 2px;
+  --icon: 20px;
+  --dot: 6px;
+  --stroke: 2px;
+  --nudge: 2px;
+}
+
+@media (max-width: 699.98px) {
+  :root {
+    --t-title: 1.625rem;
+    --lh-title: 2.125rem;
+    --t-line: 1.125rem;
+    --lh-line: 1.8125rem;
+    --t-text: 1.0625rem;
+    --lh-text: 1.75rem;
+    --panel-pad: 16px;
+    --margin-top: 24px;
+    --margin-side: 16px;
+  }
+}

@@ -47,15 +47,34 @@ struct MainRuntimeChoiceTests {
     #"{"main":{"runtime":"tmux"}}"#, #"{"main":{"runtime":""}}"#, #"{"main":{"runtime":"SDK"}}"#, #"{"main":{"runtime":true}}"#,
     #"{"main":{"runtime":null}}"#, #"{"main":"sdk"}"#, #"{"main":null}"#, #"{"main":[]}"#,
   ])
-  func aBadValueIsAnErrorThatNamesTheField(file: String) {
-    let o = read(file)
-    guard case .invalid(let line) = o else { Issue.record("\(file) read as \(o)"); return }
-    #expect(line.contains("main.runtime"))
-    #expect(runtime(o) == nil)
+  func aBadValueFallsBackToTheDefaultAndTheWarningNamesTheField(file: String) {
+    #expect(runtime(read(file)) == .cli)
+    #expect(runtime(read(file.dropLast() + #","sdk_default":true}"#)) == .sdk, "sdk_default decides, as on the bridge")
+    let line = MainRuntimeChoice.warning(desktop: Data(file.utf8))
+    #expect(line?.contains("\"main") == true, "\(file)")
+    #expect(line?.contains("tmux") != true && line?.contains("SDK") != true)
   }
 
-  @Test func aBadValueIsAnErrorEvenWhenTheDefaultIsSdk() {
-    guard case .invalid = read(#"{"sdk_default":true,"main":{"runtime":"x"}}"#) else { Issue.record("not an error"); return }
+  @Test func theWarningNamesTheFieldNeverTheValue() {
+    let w = MainRuntimeChoice.warning(desktop: Data(#"{"main":{"runtime":"secret-word"}}"#.utf8))
+    #expect(w?.contains("main.runtime") == true)
+    #expect(w?.contains("secret-word") == false)
+    #expect(MainRuntimeChoice.warning(desktop: Data(#"{"main":"secret-word"}"#.utf8))?.contains("secret-word") == false)
+    for ok in [nil, "{}", #"{"main":{}}"#, #"{"main":{"runtime":"sdk"}}"#, "not json"] {
+      #expect(MainRuntimeChoice.warning(desktop: ok.map { Data($0.utf8) }) == nil, "\(ok ?? "nil")")
+    }
+  }
+
+  @Test func theSharedVectorsGiveTheSameAnswerHere() throws {
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent("Fixtures/sdk-handoff/main-runtime.json")
+    let table = try #require((try JSONSerialization.jsonObject(with: Data(contentsOf: url))) as? [String: Any])
+    let cases = try #require(table["cases"] as? [[String: Any]])
+    #expect(cases.count > 10)
+    for c in cases {
+      let o = read(c["desktop"] as? String, c["config"] as? String)
+      #expect(runtime(o)?.rawValue == c["runtime"] as? String, "\(c["name"] ?? "?")")
+    }
   }
 
   // MARK: the fleet lead

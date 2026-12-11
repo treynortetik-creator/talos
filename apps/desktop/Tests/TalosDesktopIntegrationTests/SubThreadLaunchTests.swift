@@ -228,3 +228,13 @@ struct SubThreadLaunchTests {
     #expect(r.mgr.snapshot().supervisor.subthreads_folderless_parent)
   }
 }
+
+extension SubThreadLaunchTests {
+  /// "Add Nyx to agents": a supervisor that plans the entry, the allow rules and the deny says so in workers.json, and the bridge's rows come alive.
+  @Test func theMacSaysInWorkersJsonThatItAddsNyxToAgents() throws {
+    let r = try rig { _ in "{}" }
+    defer { r.teardown() }
+    #expect(r.wait(5) { FileManager.default.contents(atPath: r.talosHome + "/workers.json").flatMap(WorkersFile.decode)?.supervisor.nyx_agents == true })
+    #expect(r.mgr.snapshot().supervisor.nyx_agents)
+  }
+}

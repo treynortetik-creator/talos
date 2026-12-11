@@ -165,6 +165,10 @@ leaves_repo() { # $1: the link's path from the root, $2: its relative target. Tr
 }
 while IFS= read -r -d '' f; do
   f="${f#./}"
+  case "$f" in
+    apps/nyx/*/.obsidian/* | apps/nyx/.obsidian/* | apps/nyx/*/[Vv]ault/* | apps/nyx/[Vv]ault/*)
+      if [ -e "$f" ] || [ -L "$f" ]; then printf '[vault path] %s:1\n' "$f"; fi ;;
+  esac
   [ -L "$f" ] || continue
   t="$(readlink -- "$f")" || { echo "check-no-personal: a link could not be read; nothing is known clean" >&2; exit 2; }
   case "$t" in

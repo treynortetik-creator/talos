@@ -119,6 +119,8 @@ Every agent, every PR.
 
 ## How to test a change
 
+See [How we write tests](docs/TESTING.md) for when to add a test and what to do with a flaky one.
+
 Tests must fail when the code breaks. A test that answers a review finding must prove it: break the code on purpose, watch the
 test go red, then restore it. Do not set fixed millisecond limits or depend on wall-clock time: measure growth or use the fake
 clock in `packages/testkit`. Failure classes: [`CODING_STANDARDS.md`](CODING_STANDARDS.md).

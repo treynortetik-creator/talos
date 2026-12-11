@@ -88,13 +88,19 @@ describe('drop to attach', () => {
     expect(await screen.findByText("Couldn't upload: disk full")).toBeTruthy()
   })
 
-  it('still attaches a pasted image', async () => {
+  it('attaches a pasted image and inserts its caption', async () => {
     const { client } = mount()
     const up = vi.spyOn(client, 'uploadMedia')
-    fireEvent.paste(screen.getByLabelText('Message'), {
-      clipboardData: { files: [file('shot.png', 'image/png')], getData: () => '' },
+    const message = screen.getByLabelText('Message') as HTMLTextAreaElement
+    const caption = 'Meeting caption 🌙 שלום'
+    fireEvent.paste(message, {
+      clipboardData: {
+        files: [file('shot.png', 'image/png')],
+        getData: (type: string) => (type === 'text/plain' ? caption : ''),
+      },
     })
     await waitFor(() => expect(up).toHaveBeenCalledTimes(1))
+    expect(message.value).toBe(caption)
   })
 })
 

@@ -33,7 +33,7 @@ extension WorkerManager {
       threadId: id, claudePath: options.claudePath, baseEnv: base, talosHome: options.talosHome,
       agentDir: options.agentDir, permissionHook: hook, cwd: cwd, model: s.model, effort: s.effort,
       permissionFlag: main.noBypass ? nil : options.permissionFlag,
-      sessionId: sessionId, resume: resume, nonce: nonce, preamble: preamble(id, folder: cwd),
+      sessionId: sessionId, resume: resume, nonce: nonce, preamble: preamble(id, folder: cwd, memory: s.memory),
       mcpConfigPath: plan == nil ? mcpConfigPath : nil, mcp: plan,
       mainMcpServers: WorkerMcp.visibleNames(
         cwd: options.agentDir, home: options.home, claudeDir: claudeDir, configDirSet: WorkerMcp.configDirSet(env: base)),
@@ -43,6 +43,7 @@ extension WorkerManager {
     i.osSandbox = osSandbox
     i.resumeCutTurn = resumeCutTurn
     i.compactWindow = s.compactWindow
+    i.memory = s.memory
     i.autoMemory = autoMemory
     i.autoContinueAtLimit = autoContinueAtLimit
     // the thread's granted Always allow rules, read now (the dry plan too, so both hash the same settings)
@@ -151,7 +152,8 @@ extension WorkerManager {
     }
     let plan = WorkerMcp.plan(
       allow: allow, agentDir: options.agentDir, cwd: cwd, home: options.home, claudeDir: claudeDir, talosHome: options.talosHome, threadId: id,
-      configDirSet: WorkerMcp.configDirSet(env: base))
+      configDirSet: WorkerMcp.configDirSet(env: base),
+      nyx: .init(trusted: OsSandboxLaunch.recordedBridge(talosHome: options.talosHome, home: options.home, tmpRoots: options.sandboxTmpRoots ?? GuardsRefresh.tmpRoots), writable: options.sandboxWritableRoots))
     return plan == nil ? .refused("the MCP list needs a talos-app server in the agent folder's .mcp.json") : .plan(plan)
   }
 

@@ -21,7 +21,8 @@ const input = (over: Record<string, unknown> = {}) => ({
 //    gets options from sdk-thread/options.ts, which sets `pathToClaudeCodeExecutable` from the plan's program, and the runner adds a spawn
 //    hook that runs that same file (sdk-thread/launch-parity.test.ts asserts the command the real SDK hands its spawn hook);
 //  - sdk-thread/checks.ts: not an import: it resolves the package's own package.json to read the claude version it was built with.
-//  - sdk-thread/resume-at.ts: reads saved messages with getSessionMessages, without launching a session.
+//  - sdk-thread/resume-at.ts: reads saved messages with getSessionMessages and copies a saved transcript up to one message with
+//    forkSession (a rewind), both through a store of our own and without launching a session.
 // Types alone (`import type`) are fine anywhere.
 //  - supervisor/sdk-wiring.ts and supervisor/main-sdk.ts (#218): the supervisor's own thread runner and Main on the SDK. Both take
 //    their options from buildSdkThreadOptions (the installed claude) and spawn through spawnDetached, as wiring.ts does.
@@ -56,9 +57,9 @@ describe('the Agent SDK is used in one place only, always with the installed cla
   })
 
   it('every runtime use of the SDK goes through options that name the installed claude, never the bundled one', () => {
-    // The resume boundary reads history and imports no session launcher.
+    // The resume boundary reads and forks saved history (a rewind) and imports no session launcher: no `query`.
     expect(mentions('sdk-thread/resume-at.ts')).toEqual([
-      "import { getSessionMessages, type SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk'",
+      "import { forkSession, getSessionMessages, type Options, type SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk'",
     ])
     // the scan: its options are built in sdk-source.ts and carry the path (tested below)
     const scan = readFileSync(join(src, 'apps/sdk-source.ts'), 'utf8')

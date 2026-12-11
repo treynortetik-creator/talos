@@ -150,16 +150,14 @@ struct CompanionAtlasTests {
 
   @Test func theArtIsFoundInTheBundleThenTheEnvironmentThenNowhere() {
     let bundle = URL(fileURLWithPath: "/App/Contents/Resources")
-    let inBundle = CompanionAtlas.locate(bundleResources: bundle, environment: ["TALOS_COMPANION_DIR": "/dev/art"]) {
-      $0.path == "/App/Contents/Resources/companion/companion.json"
-    }
+    let inBundle = CompanionAtlas.locate(bundleResources: bundle, environment: ["TALOS_COMPANION_DIR": "/dev/art"],
+      exists: { $0.path == "/App/Contents/Resources/companion/companion.json" }, date: Date(), seasonal: false)
     #expect(inBundle?.path == "/App/Contents/Resources/companion")
-    let env = CompanionAtlas.locate(bundleResources: bundle, environment: ["TALOS_COMPANION_DIR": "/dev/art"]) {
-      $0.path == "/dev/art/companion.json"
-    }
+    let env = CompanionAtlas.locate(bundleResources: bundle, environment: ["TALOS_COMPANION_DIR": "/dev/art"],
+      exists: { $0.path == "/dev/art/companion.json" }, date: Date(), seasonal: false)
     #expect(env?.path == "/dev/art")
-    #expect(CompanionAtlas.locate(bundleResources: bundle, environment: [:], exists: { _ in false }) == nil)
-    #expect(CompanionAtlas.locate(bundleResources: nil, environment: ["TALOS_COMPANION_DIR": ""], exists: { _ in true }) == nil)
+    #expect(CompanionAtlas.locate(bundleResources: bundle, environment: [:], exists: { _ in false }, date: Date(), seasonal: false) == nil)
+    #expect(CompanionAtlas.locate(bundleResources: nil, environment: ["TALOS_COMPANION_DIR": ""], exists: { _ in true }, date: Date(), seasonal: false) == nil)
   }
 }
 

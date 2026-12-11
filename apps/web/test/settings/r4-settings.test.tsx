@@ -51,9 +51,13 @@ describe('Text size (D53)', () => {
     expect(group).toBeTruthy()
     await userEvent.click(screen.getByRole('radio', { name: 'Largest' }))
     expect(document.documentElement.style.fontSize).toBe(`${TEXT_SIZE_PERCENT.largest}%`)
-    expect(screen.getByRole('radio', { name: 'Largest' }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByRole('radio', { name: 'Largest', checked: true })).toBeTruthy()
     await userEvent.click(screen.getByRole('radio', { name: 'Default' }))
     expect(document.documentElement.style.fontSize).toBe('') // back to exactly what it was before the control
+    await userEvent.keyboard('{ArrowRight}')
+    const large = screen.getByRole('radio', { name: 'Large', checked: true })
+    expect(document.activeElement).toBe(large)
+    expect(document.documentElement.style.fontSize).toBe(`${TEXT_SIZE_PERCENT.large}%`)
   })
 
   it('is kept per device and applied on launch by applyTheme (what main.tsx calls)', () => {

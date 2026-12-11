@@ -14,9 +14,10 @@ import {
   workerUsagePath,
 } from '@talos-app/protocol'
 import { FAKE_THREAD, fakeClock, fakeSdkQuery } from '@talos-app/testkit'
+import { seenAll, setApproved } from '../../src/nyx-agents/files.ts'
 import type { ExpiryLine } from '../../src/sdk-thread/auth-expiry.ts'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
-import { fileSdkStore, sdkWorkersPath } from '../../src/sdk-thread/store.ts'
+import { fileSdkStore, readRewindResult, sdkWorkersPath } from '../../src/sdk-thread/store.ts'
 import { tracePath } from '../../src/sdk-thread/trace.ts'
 import { createSdkRunner } from '../../src/sdk-thread/wiring.ts'
 import { writeControl, writeWake } from '../../src/worker/files.ts'
@@ -342,6 +343,31 @@ describe('the runner beside the lifecycle', () => {
     expect(x.audits.some(([e]) => e === 'sdk_usage_probe_failed')).toBe(true)
   })
 
+  it('keeps what a start message shows of Nyx for a thread the owner approved: failed, then on only with the tools and a connected server', async () => {
+    const x = rig(() => [SDK])
+    setApproved(x.home, 'trip', 1)
+    await x.w.runner.restore()
+    x.wake('trip')
+    await x.w.tick()
+    await flush()
+    const c = x.sdk.last()
+    const tools = ['mcp__talos-nyx__nyx_search', 'mcp__talos-nyx__nyx_open']
+    const init = (status: string) =>
+      c.say({
+        type: 'system',
+        subtype: 'init',
+        session_id: c.sessionId,
+        tools,
+        mcp_servers: [{ name: 'talos-nyx', status }],
+      } as never)
+    init('failed')
+    await flush()
+    expect(seenAll(x.home).trip).toMatchObject({ state: 'failed' })
+    init('connected')
+    await flush()
+    expect(seenAll(x.home).trip).toEqual({ state: 'on', tools: ['nyx_search', 'nyx_open'] })
+  })
+
   it('keeps the stream as the trace: text, tool calls and the turn’s end, in <home>/threads/trip.trace.jsonl', async () => {
     const x = rig(() => [SDK])
     await x.w.runner.restore()
@@ -660,4 +686,90 @@ it('records an accepted restart and applies the same gap to a subsequent fresh s
   await x.w.tick()
   expect(x.audits.some(([event, f]) => event === 'wake_refused' && f?.why === 'gap')).toBe(true)
   expect(x.sdk.children).toHaveLength(1)
+})
+
+it('forks the native conversation at the selected owner message and keeps the source history', async () => {
+  let configDir = ''
+  const x = rig(
+    () => [SDK],
+    () => ({ PATH: '/usr/bin', HOME: '/home/alex', CLAUDE_CONFIG_DIR: configDir }),
+  )
+  configDir = join(x.home, 'claude')
+  await x.w.runner.notify('trip')
+  const sessionId = x.sdk.last().sessionId
+  x.sdk.last().finishTurn()
+  await flush()
+
+  const cwd = SDK.cwd
+  const project = join(configDir, 'projects', cwd.replace(/[^A-Za-z0-9]/g, '-'))
+  const chosen = `m_${newUlid()}`
+  const file = join(project, `${sessionId}.jsonl`)
+  const metadata = (message_id: string) => ({ meta: { thread_id: 'trip', message_id } })
+  const content = [
+    ['user', 'Read your Talos inbox.'],
+    ['assistant', [{ type: 'tool_use', id: 'call', name: 'mcp__talos-app__read_inbound', input: {} }]],
+    [
+      'user',
+      [
+        {
+          type: 'tool_result',
+          tool_use_id: 'call',
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                messages: [metadata('earlier'), metadata(chosen)],
+              }),
+            },
+          ],
+        },
+      ],
+    ],
+    ['assistant', [{ type: 'text', text: 'Later answer' }]],
+  ] as const
+  const ids = content.map((_, i) => `e150ee6b-0646-45f6-a0a4-b0053c347b5${i}`)
+  const original = content
+    .map(([type, content], i) =>
+      JSON.stringify({
+        type,
+        uuid: ids[i],
+        parentUuid: ids[i - 1] ?? null,
+        sessionId,
+        isSidechain: false,
+        timestamp: '2026-01-01T00:00:00.000Z',
+        cwd,
+        message: { role: type, content },
+      }),
+    )
+    .join('\n')
+  mkdirSync(project, { recursive: true })
+  writeFileSync(file, original)
+
+  const rewind = async (messageId: string) => {
+    const controlId = newUlid()
+    writeControl(x.home, {
+      v: 1,
+      action: 'rewind',
+      reason: 'control',
+      thread_id: 'trip',
+      control_id: controlId,
+      message_ids: [messageId],
+      at: x.clock.iso(),
+    })
+    await x.w.tick()
+    return readRewindResult(x.home, 'trip')
+  }
+  expect(await rewind(`m_${newUlid()}`)).toMatchObject({ ok: false })
+  expect(x.w.runner.entryOf('trip')?.session_id).toBe(sessionId)
+  expect(await rewind(chosen)).toMatchObject({ ok: true })
+  const fork = fileSdkStore(x.home).load().trip?.entry.session_id
+  expect(fork).toBeTruthy()
+  expect(fork).not.toBe(sessionId)
+  const saved = readFileSync(join(project, `${fork}.jsonl`), 'utf8')
+  expect(saved).toContain(chosen)
+  expect(saved).not.toContain('Later answer')
+  expect(readFileSync(file, 'utf8')).toBe(original)
+  x.wake('trip')
+  await x.w.tick()
+  expect(x.sdk.last().options.resume).toBe(fork)
 })

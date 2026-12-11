@@ -100,8 +100,11 @@ export const WORKER_INSTRUCTIONS = `${toolInstructions('read_inbound')} \`trust=
  * The shared memory, told to a worker that knows the agent folder's absolute path (it is the server's TALOS_AGENT_DIR). Main's setup,
  * not a second one: the same folders, the same search. Not in the preamble: the Mac app keeps a literal copy of that.
  */
-export const workerMemoryWords = (agentDir: string): string =>
-  `Memory: the agent folder is ${agentDir}. Its wiki/, memory/ and .learnings/ are the one memory shared with the main session and every thread; search it with ${agentDir}/scripts/recall.py. The standing rules are in ${agentDir}/CLAUDE.md and ${agentDir}/.claude/rules/: read them. Change shared files with Edit only (no shell writes). Never write memory/STATE.md or anything under memory/personal/.`
+export const workerMemoryWords = (agentDir: string, memory = true): string =>
+  (memory
+    ? `Memory: the agent folder is ${agentDir}. Its wiki/, memory/ and .learnings/ are the one memory shared with the main session and every thread; search it with ${agentDir}/scripts/recall.py.`
+    : 'Memory is off for this thread.') +
+  ` The standing rules are in ${agentDir}/CLAUDE.md and ${agentDir}/.claude/rules/: read them. Change shared files with Edit only (no shell writes). Never write memory/STATE.md or anything under memory/personal/.`
 
 /** What the running bridge knows about itself. Any part that is unknown is left out of the text. */
 export type SelfMap = {
@@ -141,14 +144,22 @@ export function selfMapBlock(s: SelfMap, homeDir: string = homedir()): string {
  */
 export function agentInstructions(o: {
   worker: boolean
+  memory?: boolean
   appInstructions?: string | undefined
   trust: boolean
+  nyxUrl?: string | undefined
   self?: SelfMap | undefined
   /** The server's environment: a worker whose TALOS_AGENT_DIR names the agent folder (absolute) is told the shared memory. */
   env?: Record<string, string | undefined> | undefined
 }): string {
   const agentDir = o.worker ? agentDirFromEnv(o.env ?? {}) : undefined
-  if (o.worker) return agentDir ? `${WORKER_INSTRUCTIONS}\n\n${workerMemoryWords(agentDir)}` : WORKER_INSTRUCTIONS
+  const research = o.nyxUrl
+    ? `When the owner asks for web research for Nyx, use the question as the page title. In the body, give the findings with [source names](https://...) beside the claims they support and a "Last checked" date. Save in Mine with nyx_remember (action: create, title, body). Include review_by if the owner gave a date to check again. After Nyx confirms, link to ${o.nyxUrl.replace(/\/+$/, '')}/page/<returned id> and say "You can ask me to refresh this page." To refresh, open the page by id with nyx_open (find it by name with nyx_search in mine if needed). Research its question again, revisit its sources, and keep the owner's other notes. Use nyx_remember with action: update, the same id, the opened version and the revised body, links and checked date. Say what changed and which sources you couldn't check. If none could be checked, leave the page as it was. If Nyx can't save, give the findings and links in chat and say the page wasn't saved.`
+    : ''
+  if (o.worker)
+    return [WORKER_INSTRUCTIONS, agentDir && workerMemoryWords(agentDir, o.memory), research]
+      .filter(Boolean)
+      .join('\n\n')
   const pointer = o.env?.TALOS_APP_MAIN_RUNTIME === 'sdk' ? readInboundTool.sdkMainInstructions : ''
   return [
     pointer ? INSTRUCTIONS.replace(toolInstructions('permission_mode'), sdkPermissionWords) : INSTRUCTIONS,
@@ -156,6 +167,7 @@ export function agentInstructions(o: {
     o.self ? selfMapBlock(o.self) : '',
     o.appInstructions ?? '',
     o.trust ? TRUST_INSTRUCTIONS : '',
+    research,
   ]
     .filter(Boolean)
     .join('\n\n')

@@ -541,6 +541,7 @@ it('Main is not strict, so user-scope servers and claude.ai connectors load as i
   const o = w.sdk.last().options as Options
   expect(o.strictMcpConfig).toBe(false)
   expect(o.mcpServers?.['talos-app']).toBeDefined()
+  expect(w.host.status().note).toBeUndefined()
   expect(w.audit).toContain('main_mcp_scope')
 })
 
@@ -566,7 +567,23 @@ it('Main stays strict (Talos servers only) when the global config exists but can
   const o = w.sdk.last().options as Options
   expect(o.strictMcpConfig).toBe(true)
   expect(disabledOf(o)).toEqual([])
+  expect(w.host.status()).toMatchObject({
+    phase: 'running',
+    note: expect.stringContaining('your Claude connectors and the servers you added'),
+  })
   expect(w.audit).toContain('main_mcp_scope_strict')
+})
+
+it('Main warns about missing connections when it cannot locate the project repository', async () => {
+  const w = mcpScopeWorld()
+  w.cfg.args.push('--setting-sources=user')
+  w.save()
+  writeFileSync(join(w.home, '.git'), 'gitdir: missing')
+  await w.host.attachOrStart(true)
+  expect(w.host.status()).toMatchObject({
+    phase: 'running',
+    note: expect.stringContaining('your Claude connectors and the servers you added'),
+  })
 })
 
 it('Main switches off a project server that shares its name with a user-scope server (the project one wins in Claude Code)', async () => {
@@ -627,6 +644,10 @@ it('Main starts strict, and the audit names the file, when its --settings file i
   expect(w.host.status().phase).not.toBe('stopped')
   const o = w.sdk.last().options as Options
   expect(o.strictMcpConfig).toBe(true)
+  expect(w.host.status()).toMatchObject({
+    phase: 'running',
+    note: expect.stringContaining('your Claude connectors and the servers you added'),
+  })
   expect(w.audit).toContain('main_mcp_scope_strict')
   const why = w.auditFields.find((f) => f.event === 'main_mcp_scope_strict')?.why ?? ''
   expect(why).toContain('main-settings.txt')
@@ -667,6 +688,7 @@ it('Main stays strict when the extra lock already put --strict-mcp-config in its
   w.cfg.args.push('--strict-mcp-config')
   w.save()
   await w.host.attachOrStart(true)
+  expect(w.host.status().note).toBeUndefined()
   expect((w.sdk.last().options as Options).strictMcpConfig).toBe(true)
 })
 
