@@ -714,3 +714,130 @@ describe('publish-public.sh', () => {
     expect(`${r2.stdout}${r2.stderr}`).toContain('found something in this checkout')
   })
 })
+
+describe('publish-public.sh: the snapshot descends from the previous release, not from main', () => {
+  // A release commit on the public repository that main never gets: built off main, tagged, only the tag pushed (the way a
+  // release-candidate cut leaves main where it was). Returns the commit.
+  // `source` is the private commit it names in its Talos-Source trailer.
+  const release = (w: ReturnType<typeof world>, tag: string, source?: string) => {
+    const dir = mkdtempSync(join(w.root, 'rel-'))
+    git(w.root, 'clone', '-q', w.bare, dir)
+    put(dir, 'release.txt', `${tag}\n`)
+    git(dir, 'add', '-A')
+    git(dir, 'commit', '-q', '-m', `release ${tag}${source ? `\n\nTalos-Source: ${source}` : ''}`)
+    git(dir, 'tag', tag)
+    git(dir, 'push', '-q', 'origin', `refs/tags/${tag}`)
+    return git(dir, 'rev-parse', 'HEAD')
+  }
+  const head = (w: ReturnType<typeof world>) => git(join(w.work, 'public'), 'rev-parse', 'HEAD')
+  const withFlag = (w: ReturnType<typeof world>, tag: string) =>
+    spawnSync('bash', [join(w.src, 'scripts', 'publish-public.sh'), '--parent', tag, w.bare, w.work], {
+      cwd: w.src,
+      env: { ...env, ...defaultGh(w) },
+      encoding: 'utf8',
+    })
+
+  it('the new snapshot is built on the newest release tag, so it descends from it', () => {
+    const w = world()
+    const c20 = release(w, 'mac-v0.1.20')
+    const r = publish(w)
+    expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
+    expect(head(w)).toBe(c20)
+    git(join(w.work, 'public'), 'commit', '-q', '-m', 'snapshot')
+    expect(git(join(w.work, 'public'), 'rev-parse', 'HEAD^')).toBe(c20)
+    expect(r.stdout).toContain('parent is mac-v0.1.20')
+    // the printed steps work from a detached checkout: tag, push the tag, and say that main does not move
+    expect(r.stdout).toContain('tag mac-v<version>')
+    expect(r.stdout).toContain('push origin refs/tags/mac-v<version>')
+    expect(r.stdout).toContain('public main does NOT move')
+    expect(r.stdout).not.toContain('push origin HEAD')
+  })
+
+  it('a release candidate or a stray tag is never the parent', () => {
+    const w = world()
+    const c21 = release(w, 'mac-v0.1.21')
+    release(w, 'mac-v0.1.21-rc1')
+    release(w, 'mac-vtest')
+    const r = publish(w)
+    expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
+    expect(head(w)).toBe(c21)
+  })
+
+  it('--parent cannot ship code older than the newest release: HEAD between the two sources is refused', () => {
+    const w = world()
+    const s20 = git(w.src, 'rev-parse', 'HEAD')
+    put(w.src, 'apps/web/mid.ts', 'export const mid = 1\n')
+    git(w.src, 'add', '-A')
+    git(w.src, 'commit', '-q', '-m', 'mid')
+    const mid = git(w.src, 'rev-parse', 'HEAD')
+    put(w.src, 'apps/web/tip.ts', 'export const tip = 1\n')
+    git(w.src, 'add', '-A')
+    git(w.src, 'commit', '-q', '-m', 'tip')
+    const s21 = git(w.src, 'rev-parse', 'HEAD')
+    git(w.src, 'push', '-q', 'origin', 'main')
+    git(w.src, 'reset', '-q', '--hard', mid)
+    release(w, 'mac-v0.1.20', s20)
+    release(w, 'mac-v0.1.21', s21)
+    const refs = git(w.root, '--git-dir', w.bare, 'for-each-ref')
+    const r = withFlag(w, 'mac-v0.1.20')
+    expect(r.status, `${r.stdout}${r.stderr}`).toBe(2)
+    expect(r.stderr).toContain('would move the public code backwards')
+    expect(git(w.root, '--git-dir', w.bare, 'for-each-ref')).toBe(refs)
+  })
+
+  it('chained: 0.1.21 made by the script on 0.1.20, then 0.1.22 on 0.1.21, so 0.1.20 is an ancestor of 0.1.22', () => {
+    const w = world()
+    const c20 = release(w, 'mac-v0.1.20')
+    const cut = (work: string, tag: string) => {
+      const r = publish(w, { work })
+      expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
+      const pub = join(work, 'public')
+      git(pub, 'commit', '-q', '--allow-empty', '-m', tag)
+      git(pub, 'tag', tag)
+      git(pub, 'push', '-q', 'origin', `refs/tags/${tag}`)
+      return git(pub, 'rev-parse', 'HEAD')
+    }
+    const c21 = cut(w.work, 'mac-v0.1.21')
+    const c22 = cut(join(w.root, 'work2'), 'mac-v0.1.22')
+    expect(git(w.root, '--git-dir', w.bare, 'rev-parse', 'mac-v0.1.22^')).toBe(c21)
+    git(w.root, '--git-dir', w.bare, 'merge-base', '--is-ancestor', c20, c22)
+    expect(git(w.root, '--git-dir', w.bare, 'merge-base', c20, c22)).toBe(c20)
+  })
+
+  it('--parent picks the named tag over a newer one', () => {
+    const w = world()
+    const c20 = release(w, 'mac-v0.1.20')
+    release(w, 'mac-v0.1.21')
+    const r = withFlag(w, 'mac-v0.1.20')
+    expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
+    expect(head(w)).toBe(c20)
+  })
+
+  it('the newest tag wins by version, not by name order or date: 0.1.10 beats 0.1.9', () => {
+    const w = world()
+    const c10 = release(w, 'mac-v0.1.10')
+    release(w, 'mac-v0.1.9') // made last, and sorts last as text
+    const r = publish(w)
+    expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
+    expect(head(w)).toBe(c10)
+  })
+
+  it('no release tag: the snapshot is built on main, as before', () => {
+    const w = world()
+    const r = publish(w)
+    expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
+    expect(head(w)).toBe(git(w.root, '--git-dir', w.bare, 'rev-parse', 'main'))
+    expect(r.stdout).toContain('parent is main')
+  })
+
+  it('an unknown --parent tag fails loudly, stages nothing and pushes nothing', () => {
+    const w = world()
+    release(w, 'mac-v0.1.20')
+    const refs = git(w.root, '--git-dir', w.bare, 'for-each-ref')
+    const r = withFlag(w, 'mac-v9.9.9')
+    expect(r.status).not.toBe(0)
+    expect(r.stderr).toContain('no tag mac-v9.9.9')
+    expect(r.stdout).not.toContain('Staged in')
+    expect(git(w.root, '--git-dir', w.bare, 'for-each-ref')).toBe(refs)
+  })
+})

@@ -291,3 +291,5 @@ talos-stale-config-
 
 # Bundled-tmux health tests (a scratch app folder with stub tmux scripts; TmuxHealthTests)
 talos-tmux-health-
+talos-tmux-repair-
+talos-tp-test-

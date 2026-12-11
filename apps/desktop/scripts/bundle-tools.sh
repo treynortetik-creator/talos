@@ -98,7 +98,7 @@ fi
 
 # ---- tmux: from source, libevent static, system ncurses
 if want_tool tmux; then
-  BUILT="$CACHE/tmux-$TMUX_VERSION-libevent-$LIBEVENT_VERSION-utf8proc-$UTF8PROC_VERSION-$ARCH"
+  BUILT="$CACHE/tmux-$TMUX_VERSION-libevent-$LIBEVENT_VERSION-utf8proc-$UTF8PROC_VERSION-r2-$ARCH"
   if [ ! -x "$BUILT/tmux" ]; then
     fetch "tmux-$TMUX_VERSION.tar.gz" "$TMUX_URL" "$TMUX_SHA"
     fetch "libevent-$LIBEVENT_VERSION.tar.gz" "$LIBEVENT_URL" "$LIBEVENT_SHA"
@@ -112,8 +112,10 @@ if want_tool tmux; then
     # a clean PATH: no Homebrew pkg-config, compilers or libraries may leak into what ships
     export MACOSX_DEPLOYMENT_TARGET=14.0 PATH=/usr/bin:/bin:/usr/sbin:/sbin
     unset PKG_CONFIG_PATH LIBRARY_PATH CPATH C_INCLUDE_PATH CFLAGS LDFLAGS CPPFLAGS
+    # ac_cv_func_pipe2=no: the newest SDK declares pipe2 (macOS 27), libevent's configure finds it and calls it without asking whether it
+    # exists at run time. On an older Mac the weakly linked symbol is null and event_init jumps to address 0: tmux crashed on every start (#1435).
     ( cd "$SRC/libevent-$LIBEVENT_VERSION" \
-      && CFLAGS="$ARCHFLAGS $MAP -O2" ./configure --prefix="$STAGE/prefix" --disable-shared --enable-static --disable-openssl --disable-samples \
+      && ac_cv_func_pipe2=no CFLAGS="$ARCHFLAGS $MAP -O2" ./configure --prefix="$STAGE/prefix" --disable-shared --enable-static --disable-openssl --disable-samples \
            --disable-libevent-regress --disable-dependency-tracking >"$STAGE/libevent.log" 2>&1 \
       && make -j4 >>"$STAGE/libevent.log" 2>&1 && make install >>"$STAGE/libevent.log" 2>&1 ) || { tail -20 "$STAGE/libevent.log" >&2; die "libevent did not build"; }
     ( cd "$SRC/utf8proc-$UTF8PROC_VERSION" \
@@ -137,6 +139,10 @@ if want_tool tmux; then
   # only system libraries may be named by the binary
   BAD="$(/usr/bin/otool -L "$BUILT/tmux" | grep -E '^[[:space:]]' | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/)' || true)"
   [ -z "$BAD" ] || die "the tmux build depends on a library outside the system: $BAD"
+  # no symbol that only a newer macOS has: a weak import is null on an older Mac and a call through it is a crash (#1435)
+  bash "$HERE/scripts/weak-imports-check.sh" "$BUILT/tmux" || die "the tmux build weakly links a symbol an older macOS lacks (see above)"
+  # and it must really run: start a server on a private socket, make a session, stop it (never the owner's socket)
+  bash "$HERE/scripts/tmux-probe.sh" "$BUILT/tmux" || die "the tmux build crashes or fails when it starts (see above)"
   cp "$BUILT/tmux" "$STAGE/bin/tmux"; chmod 0755 "$STAGE/bin/tmux"
   cp "$BUILT/licenses.txt" "$STAGE/licenses/tmux.txt"
 fi

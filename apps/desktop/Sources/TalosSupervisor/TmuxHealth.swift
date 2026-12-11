@@ -29,8 +29,8 @@ public enum TmuxHealth {
   /// Asks tmux two things, each with a time limit, each in a process group of its own that is ended whole on a time-out. First `-V`, the
   /// version. That alone is NOT enough: `-V` prints and exits before tmux sets up its event loop, and that setup (`event_init`, libevent's
   /// signal init) is exactly where the bundled 3.8 crashed, so a tmux that answers `-V` can still die on any real command. Second,
-  /// `start-server` on a private socket in a folder of its own with no config file: it runs the same setup the app's own start does,
-  /// creates no session and leaves nothing running. A crash (a signal ends the process), a nonzero exit, no answer in time and a version
+  /// `start-server`, `new-session -d` and `kill-server` on a private socket in a folder of its own with no config file: the same setup the app's
+  /// own start does, and nothing is left running. A crash (a signal ends the process), a nonzero exit, no answer in time and a version
   /// below the minimum (`TmuxCommands.versionIsSupported`) are all "does not work".
   public static func probe(_ tmux: String, timeout: Double = 5) -> Check {
     let v = ProcessRunner.run([tmux] + TmuxCommands.version(), timeout: timeout, killGroup: true)
@@ -40,9 +40,16 @@ public enum TmuxHealth {
     let dir = NSTemporaryDirectory() + "talos-tp-" + String(UUID().uuidString.prefix(8))
     guard (try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil
     else { return Check(works: false, reason: "no folder for the check", fresh: true) }
-    defer { try? FileManager.default.removeItem(atPath: dir) }
-    let s = ProcessRunner.run([tmux, "-S", dir + "/s", "-f", "/dev/null", "start-server"], timeout: timeout, killGroup: true)
-    if let bad = failure(s, timeout: timeout, step: "start") { return bad }
+    defer {
+      // a step that failed after the session began must not leave a server on our private socket
+      if FileManager.default.fileExists(atPath: dir + "/s") { _ = ProcessRunner.run([tmux, "-S", dir + "/s", "kill-server"], timeout: 2, killGroup: true) }
+      try? FileManager.default.removeItem(atPath: dir)
+    }
+    // start-server, a session, then stop: the three steps the release build asks too (scripts/tmux-probe.sh)
+    for (step, args) in [("start", ["start-server"]), ("session", ["new-session", "-d"]), ("stop", ["kill-server"])] {
+      let s = ProcessRunner.run([tmux, "-S", dir + "/s", "-f", "/dev/null"] + args, timeout: timeout, killGroup: true)
+      if let bad = failure(s, timeout: timeout, step: step) { return bad }
+    }
     return Check(works: true, fresh: true)
   }
 

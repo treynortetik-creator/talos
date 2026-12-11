@@ -742,11 +742,12 @@ export class HubServer {
     }
     const live = readMainLive(ctx.paths.home)
     if (!live) return refuse('not_owner')
-    const supervisor = recordedSupervisor(ctx.paths.home, ctx.clock.now())
+    if (peer === undefined) return refuse('not_owner')
+    // A live supervisor.lock holder (the Mac helper, `supervise`) is Main's asker with or without workers.json; others need its pid
+    const supervisor =
+      peer === lockHolder(ctx.paths.home)?.pid ? peer : recordedSupervisor(ctx.paths.home, ctx.clock.now())
     if (supervisor === undefined) return refuse('worker_unavailable')
-    // On a Mac workers.json carries the app's pid while the ask comes from the helper (`supervise`), which holds supervisor.lock.
-    if (peer === undefined || (peer !== supervisor && peer !== lockHolder(ctx.paths.home)?.pid))
-      return refuse('not_owner')
+    if (peer !== supervisor) return refuse('not_owner')
     if (!sameText(live.nonce, nonce)) return refuse('not_owner')
     return this.settingsRefusal(MAIN_ASK_KEY, 'sdk permission request from Main', 'sdk')
   }

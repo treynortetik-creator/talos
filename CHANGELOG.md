@@ -1,5 +1,13 @@
 # Changelog
 
+## The Mac app says version 0.1.22
+
+- This release is 0.1.22. The tmux that comes with the Mac app no longer crashes on start on macOS versions before 27, so agents in each thread run again instead of falling back to running directly. Builds now check that tmux starts before they ship. Updates now follow on from the release you have, so moving from 0.1.20 works. Everything in 0.1.21 is here too.
+
+## The Mac app says version 0.1.21
+
+- This release is 0.1.21. Permission questions from your Main agent on a Mac now reach you even when the Mac app has not refreshed its worker list, so sending to a linked peer works again. Everything in 0.1.20 is here too.
+
 ## The Mac app says version 0.1.20
 
 - This release is 0.1.20. Your agents can make and show a peer link code when you ask for one, and a command you type in your own Terminal goes through. If an agent makes one because you spoke a moment ago while text from outside had reached another thread, Talos tells you in your thread. Permission questions from your Main agent on a Mac reach you again. Everything in 0.1.19 is here too.

@@ -7,7 +7,7 @@
 # "skipped: no <job> inputs changed since <sha>"), read with gh from the CI repo (origin's GitHub name, or
 # PUBLISH_CI_REPO=OWNER/NAME). Any other HEAD is refused:
 #
-#   scripts/publish-public.sh PUBLIC_REPO_URL WORKDIR
+#   scripts/publish-public.sh [--parent TAG] PUBLIC_REPO_URL WORKDIR
 #
 #   1. refuses unless the private list is there (here, in the main checkout, or named in PUBLISH_PRIVATE_LIST): only that
 #      machine can check everything the snapshot carries
@@ -17,12 +17,15 @@
 #      denylist are read from origin/main's tip, not from the commit being published, so a path or rule added to main later
 #      applies to an older commit's tree too. If main's copies cannot be read, it refuses.
 #   4. runs the privacy check again on that exported folder, every file read (CHECK_ALL_FILES=1): what would be published
-#   5. clones PUBLIC_REPO_URL to WORKDIR/public (refusing a HEAD older than the public head's Talos-Source), replaces its
-#      whole tree with the export (its .git kept) and stages that
+#   5. clones PUBLIC_REPO_URL to WORKDIR/public, checks out the parent release there (--parent TAG, else the newest mac-v* tag
+#      by version order among plain mac-v<x>.<y>.<z> tags, else main when there is none: release cuts never move main, so
+#      building on main would make siblings of the releases and the app updater refuses a release that does not descend from
+#      the one before), refuses a HEAD older than the Talos-Source of the NEWEST release (newest tag and public main, whatever
+#      --parent chose), replaces its whole tree with the export (its .git kept) and stages that
 #   6. prints what the snapshot changes: counts added / changed / removed, the removed files, and every NEW file (public
 #      for the first time) grouped by top-level folder with counts, before the push commands
-# Then it stops and prints the two commands that publish it (a commit with a changelog message, and the push). It never
-# commits or pushes; WORKDIR is left for a look.
+# Then it stops and prints the commands that publish it: a commit with a changelog message, then, on a release parent, a tag
+# and the push of that tag (public main does not move), else the push of main. It never commits, tags or pushes; WORKDIR is left for a look.
 # The snapshot commit names the private commit it was made from in a trailer, `Talos-Source: <private sha>`: a commit-msg hook in
 # the clone adds it to whatever message the commit is given (replacing one already there). A Mac release names the public commit,
 # and apps/desktop/scripts/release-publish.sh follows this trailer back to the private commit whose CI must be green.
@@ -31,7 +34,13 @@
 set -euo pipefail
 
 die() { echo "publish-public: $1" >&2; exit "${2:-2}"; }
-[ $# -eq 2 ] || die "usage: publish-public.sh PUBLIC_REPO_URL WORKDIR"
+PARENT_TAG=""
+if [ "${1:-}" = "--parent" ]; then
+  [ $# -ge 2 ] && [ -n "$2" ] || die "usage: publish-public.sh [--parent TAG] PUBLIC_REPO_URL WORKDIR"
+  PARENT_TAG="$2"
+  shift 2
+fi
+[ $# -eq 2 ] || die "usage: publish-public.sh [--parent TAG] PUBLIC_REPO_URL WORKDIR"
 URL="$1"
 WORK="$2"
 case "$WORK" in /*) ;; *) WORK="$PWD/$WORK" ;; esac
@@ -157,15 +166,36 @@ git clone --quiet -- "$URL" "$WORK/public" || die "could not clone $URL." 1
 if git -C "$WORK/public" cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
   die "$URL holds this checkout's commit: it is the private repository, not the public one. Nothing was staged." 2
 fi
-# never backwards: the public head names the private commit it was made from (Talos-Source); a HEAD older than that commit
-# would roll the public snapshot back to code it already moved past. The same commit again, or one the private repository
-# does not hold (an older layout, a rewritten history), is let through.
-PREV_SOURCE="$({ git -C "$WORK/public" log -1 --format='%(trailers:key=Talos-Source,valueonly,separator=%x20)' 2>/dev/null || true; } | tr -d '[:space:]')" # an empty public repository has no head
-if [[ "$PREV_SOURCE" =~ ^[0-9a-f]{40}$ ]] && [ "$PREV_SOURCE" != "$HEAD_SHA" ] &&
-  git -C "$SRC" cat-file -e "${PREV_SOURCE}^{commit}" 2>/dev/null &&
-  git -C "$SRC" merge-base --is-ancestor "$HEAD_SHA" "$PREV_SOURCE"; then
-  die "${HEAD_SHA:0:7} is older than the public snapshot's source (${PREV_SOURCE:0:7}): publishing it would move the public code backwards. Nothing was staged." 2
+# the newest release: plain mac-v<major>.<minor>.<patch> tags only (a release candidate or a stray tag is never one), by version
+NEWEST_TAG="$(git -C "$WORK/public" tag -l 'mac-v*' | grep -E '^mac-v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)"
+# the snapshot's parent is the previous release, not main: --parent names its tag, else the newest mac-v* tag by version
+# (sort -V, not by date), else main when the public repository has no such tag. A named tag that is missing is an error.
+if [ -n "$PARENT_TAG" ]; then
+  git -C "$WORK/public" rev-parse --verify --quiet "refs/tags/$PARENT_TAG^{commit}" >/dev/null ||
+    die "the public repository has no tag $PARENT_TAG (--parent). Nothing was staged." 2
+else
+  PARENT_TAG="$NEWEST_TAG"
 fi
+if [ -n "$PARENT_TAG" ]; then
+  git -C "$WORK/public" checkout --quiet --detach "refs/tags/$PARENT_TAG^{commit}" ||
+    die "could not check out the parent release $PARENT_TAG. Nothing was staged." 1
+  echo "publish-public: the snapshot's parent is $PARENT_TAG ($(git -C "$WORK/public" rev-parse --short HEAD))"
+else
+  echo "publish-public: no mac-v* tag in the public repository: the snapshot's parent is main"
+fi
+# never backwards: a public snapshot names the private commit it was made from (Talos-Source); a HEAD older than that commit
+# would roll the public code back to what it already moved past. It is compared with the NEWEST release (the newest tag, and
+# public main's head), whatever --parent chose, so an older parent cannot ship older code. The same commit again, or one the
+# private repository does not hold (an older layout, a rewritten history), is let through.
+for ref in ${NEWEST_TAG:+"refs/tags/$NEWEST_TAG^{commit}"} refs/remotes/origin/main; do
+  # an empty public repository has no head; a ref that is missing reads as nothing
+  PREV_SOURCE="$({ git -C "$WORK/public" log -1 --format='%(trailers:key=Talos-Source,valueonly,separator=%x20)' "$ref" -- 2>/dev/null || true; } | tr -d '[:space:]')"
+  if [[ "$PREV_SOURCE" =~ ^[0-9a-f]{40}$ ]] && [ "$PREV_SOURCE" != "$HEAD_SHA" ] &&
+    git -C "$SRC" cat-file -e "${PREV_SOURCE}^{commit}" 2>/dev/null &&
+    git -C "$SRC" merge-base --is-ancestor "$HEAD_SHA" "$PREV_SOURCE"; then
+    die "${HEAD_SHA:0:7} is older than the public snapshot's source (${PREV_SOURCE:0:7}): publishing it would move the public code backwards. Nothing was staged." 2
+  fi
+done
 find "$WORK/public" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
 cp -R "$WORK/export/." "$WORK/public/"
 git -C "$WORK/public" add -A --force # the export holds tracked files only: none of them may be dropped by an ignore rule
@@ -206,10 +236,22 @@ if [ "$(count A)" != 0 ]; then
 fi
 [ -n "$NS" ] || echo "   nothing: the public repository already holds exactly this tree"
 
-cat <<EOF
+if [ -n "$PARENT_TAG" ]; then
+  cat <<EOF
+
+Staged in $WORK/public, NOT committed, NOT pushed. The commit gets the trailer Talos-Source: $SOURCE_SHA (a hook in the clone).
+The snapshot is built on $PARENT_TAG (a detached checkout), so public main does NOT move: only the new release tag is pushed.
+To publish (after a look at the summary above; <version> is the new release's):
+  git -C $(printf '%q' "$WORK/public") commit -F <changelog message file>
+  git -C $(printf '%q' "$WORK/public") tag mac-v<version>
+  git -C $(printf '%q' "$WORK/public") push origin refs/tags/mac-v<version>
+EOF
+else
+  cat <<EOF
 
 Staged in $WORK/public, NOT committed, NOT pushed. The commit gets the trailer Talos-Source: $SOURCE_SHA (a hook in the clone).
 To publish (after a look at the summary above):
   git -C $(printf '%q' "$WORK/public") commit -F <changelog message file>
   git -C $(printf '%q' "$WORK/public") push origin HEAD
 EOF
+fi

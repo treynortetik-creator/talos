@@ -1,7 +1,7 @@
 // Main's SDK ask through a REAL live bridge (#236): a `perm` line with `sdk: true` and no thread_id is Main's, proven by the supervisor's own
 // process, main.runtime = sdk, Main's nonce and the settings check. Everything else stays refused, and a thread's own proof is untouched.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { mkdirSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { join } from 'node:path'
 import type { CardT } from '@talos-app/protocol'
@@ -168,8 +168,33 @@ describe("the hub: Main's SDK ask", () => {
     expect(await rawCall(x.home, mainLine()).result).toMatchObject({ reason: 'not_owner' })
   })
 
-  test('the lock holder alone, with no fresh workers.json, is worker_unavailable', async () => {
+  test('a live lock holder proves Main with a stale workers.json (the Mac app may not keep it fresh)', async () => {
+    const x = await start({ supervisorPid: process.ppid, lockPid: process.pid, heartbeat: new Date(0).toISOString() })
+    rawCall(x.home, mainLine())
+    await eventually(() => expect(cards(x)).toHaveLength(1))
+  })
+
+  test('a live lock holder proves Main with no workers.json at all (host direct never writes one)', async () => {
+    const x = await start({ lockPid: process.pid })
+    unlinkSync(join(x.home, 'workers.json'))
+    rawCall(x.home, mainLine())
+    await eventually(() => expect(cards(x)).toHaveLength(1))
+  })
+
+  test('no workers.json and no live lock holder is still worker_unavailable', async () => {
+    const x = await start({ lockPid: process.ppid })
+    unlinkSync(join(x.home, 'workers.json'))
+    expect(await rawCall(x.home, mainLine()).result).toMatchObject({ reason: 'worker_unavailable' })
+  })
+
+  test('a live lock holder with a wrong nonce is still refused (not_owner)', async () => {
     const x = await start({ lockPid: process.pid, heartbeat: new Date(0).toISOString() })
+    expect(await rawCall(x.home, mainLine({ nonce: 'f'.repeat(30) })).result).toMatchObject({ reason: 'not_owner' })
+    expect(cards(x)).toHaveLength(0)
+  })
+
+  test('a caller that does not hold the lock still needs a fresh workers.json (worker_unavailable)', async () => {
+    const x = await start({ lockPid: process.ppid, heartbeat: new Date(0).toISOString() })
     expect(await rawCall(x.home, mainLine()).result).toMatchObject({ reason: 'worker_unavailable' })
   })
 

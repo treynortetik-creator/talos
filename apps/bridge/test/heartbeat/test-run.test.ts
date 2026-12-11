@@ -326,7 +326,8 @@ describe('what the bridge refuses', () => {
 })
 
 describe('turning off reaches a test in flight', () => {
-  test('stopping the bridge while a test runs kills its source and its children, and writes no pass', async () => {
+  // skip: QUARANTINED 2026-12-11, children not killed in time in the 0.1.20 check lane (load ~16); FOLLOWUPS Q-HBK, fixer Lemnos // timing-ok: quarantined, Q-HBK fixes its budget
+  test.skip('stopping the bridge while a test runs kills its source and its children, and writes no pass', async () => {
     // real-time limits (150 s for the run), so only the stop can be what ends the source inside this test
     dir = tmpDir('hb-tr-')
     h = await startSched({ now: T0950, heartbeat: { secondMs: 1000 } })

@@ -61,7 +61,7 @@ struct TmuxHealthTests {
     let c = s.check()
     #expect(!c.works)
     #expect(c.reason?.hasPrefix("start") == true, "\(c.reason ?? "nil")")
-    #expect(s.runs() == 2, "asked the version, then started")
+    #expect(s.runs() == 2, "asked the version, then started (and stopped there)")
   }
 
   @Test func theStartIsAskedOnAPrivateSocketWithNoConfigAndLeavesNothingBehind() throws {
@@ -69,10 +69,20 @@ struct TmuxHealthTests {
     try s.stub("echo \"$@\" >> '\(s.root)/args'; echo 'tmux 3.8'")
     #expect(s.check().works)
     let args = try String(contentsOfFile: s.root + "/args", encoding: .utf8).split(separator: "\n").map(String.init)
-    #expect(args.count == 2 && args[0] == "-V")
+    #expect(args.count == 4 && args[0] == "-V")
     #expect(args[1].hasPrefix("-S ") && args[1].hasSuffix(" -f /dev/null start-server"), "\(args[1])")
+    #expect(args[2].hasSuffix(" -f /dev/null new-session -d"), "\(args[2])")
+    #expect(args[3].hasSuffix(" -f /dev/null kill-server"), "\(args[3])")
     let socketFolder = String(args[1].dropFirst(3).prefix(while: { $0 != " " })).split(separator: "/").dropLast().joined(separator: "/")
     #expect(!FileManager.default.fileExists(atPath: "/" + socketFolder), "the private folder is removed")
+  }
+
+  @Test func aTmuxThatStartsButCrashesMakingASessionIsNotTrusted() throws {
+    let s = try Scratch()
+    try s.stub("case \"$*\" in *new-session*) kill -SEGV $$ ;; *) echo 'tmux 3.8' ;; esac")
+    let c = s.check()
+    #expect(!c.works)
+    #expect(c.reason?.hasPrefix("session") == true, "\(c.reason ?? "nil")")
   }
 
   @Test func aTmuxThatExitsOneIsNotTrusted() throws {
@@ -101,11 +111,11 @@ struct TmuxHealthTests {
   @Test func theAnswerIsNotAskedAgainForTheSameAppVersion() throws {
     let s = try Scratch()
     try s.stub(Self.works)
-    #expect(s.check().works && s.runs() == 2)
+    #expect(s.check().works && s.runs() == 4)
     try s.stub("kill -SEGV $$")  // would fail now; the cache answers instead
     let again = s.check()
     #expect(again.works && !again.fresh)
-    #expect(s.runs() == 2, "tmux was not run a second time")
+    #expect(s.runs() == 4, "tmux was not run a second time")
   }
 
   @Test func aBrokenAnswerIsRememberedToo() throws {
@@ -124,7 +134,7 @@ struct TmuxHealthTests {
     #expect(!s.check(version: "0.1.19").works)
     try s.stub(Self.works)  // the next release ships a tmux that runs
     #expect(s.check(version: "0.1.20").works)
-    #expect(s.runs() == 3)
+    #expect(s.runs() == 5)
   }
 
   @Test func aCacheForAnotherTmuxPathIsNotUsed() throws {
@@ -142,7 +152,7 @@ struct TmuxHealthTests {
     let s = try Scratch()
     try s.stub(Self.works)
     try "not json".write(toFile: s.cache, atomically: true, encoding: .utf8)
-    #expect(s.check().works && s.runs() == 2)
+    #expect(s.check().works && s.runs() == 4)
   }
 
   @Test func aTmuxOutsideTheAppIsAskedEveryTimeAndNeverCached() throws {
@@ -151,7 +161,7 @@ struct TmuxHealthTests {
     try s.stub(Self.works)
     #expect(TmuxHealth.check(s.tmux, bundledDir: s.root + "/elsewhere", appVersion: "0.1.19", osVersion: "15.7.7", cachePath: s.cache, timeout: 5).works)
     #expect(TmuxHealth.check(s.tmux, bundledDir: s.root + "/elsewhere", appVersion: "0.1.19", osVersion: "15.7.7", cachePath: s.cache, timeout: 5).works)
-    #expect(s.runs() == 4)
+    #expect(s.runs() == 8)
     #expect(!FileManager.default.fileExists(atPath: s.cache))
   }
 
@@ -237,8 +247,8 @@ struct TmuxHealthTests {
   @Test func anOsUpdateAsksAgain() throws {
     let s = try Scratch()
     try s.stub(Self.works)
-    #expect(s.check(os: "15.7.7").works && s.runs() == 2)
-    #expect(s.check(os: "15.7.7").works && s.runs() == 2, "same OS: remembered")
+    #expect(s.check(os: "15.7.7").works && s.runs() == 4)
+    #expect(s.check(os: "15.7.7").works && s.runs() == 4, "same OS: remembered")
     try s.stub("exit 1")
     #expect(!s.check(os: "26.7.2").works, "a new OS asks tmux again")
   }

@@ -136,6 +136,14 @@ for tool in bun tmux; do
 done
 codesign -d --entitlements - --xml "$APP/Contents/Helpers/bun" 2>/dev/null | grep -q 'cs.allow-jit' || die "the bundled bun lacks its JIT entitlement (it would crash under the hardened runtime)"
 /usr/bin/otool -L "$APP/Contents/Helpers/tmux" | grep -E '^[[:space:]]' | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/)' && die "the bundled tmux depends on a library outside the system"
+# The signed tmux must really start (#1435: a build that printed its version still crashed on every start). Each slice this Mac can run is
+# asked on a private socket; a crash or a non-zero exit stops the release. An x86_64 slice with no Rosetta here cannot be asked: it says so.
+for slice in $(lipo -archs "$APP/Contents/Helpers/tmux"); do
+  if [ "$slice" != "$(uname -m)" ] && ! /usr/bin/arch "-$slice" /usr/bin/true >/dev/null 2>&1; then
+    echo "release-app: NOT PROBED: the $slice slice of the bundled tmux cannot run on this Mac" >&2; continue
+  fi
+  bash "$HERE/scripts/tmux-probe.sh" "$APP/Contents/Helpers/tmux" --arch "$slice" || die "the bundled tmux ($slice) crashes or fails when it starts"
+done
 
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 BUILD_NUM="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")"

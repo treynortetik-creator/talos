@@ -68,6 +68,7 @@ step install-test.sh bash scripts/install-test.sh "$OUT/Talos.app"
 step release-install-test.sh bash scripts/release-install-test.sh "$OUT/Talos.app"
 step review-d6-install-test.sh bash scripts/review-d6-install-test.sh
 step bundle-tools-test.sh bash scripts/bundle-tools-test.sh
+step tmux-probe-test.sh bash scripts/tmux-probe-test.sh
 # The release's own steps with no Developer ID: a universal build with the bundled tools, ad hoc, the nested-code listing, the
 # path-leak check. Only when a release script, the entitlements or the version changed (release-dryrun-wanted.sh); TALOS_RELEASE_DRYRUN=1 forces it.
 step release-dryrun-wanted-test.sh bash scripts/release-dryrun-wanted-test.sh
